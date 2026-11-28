@@ -76,6 +76,37 @@ way), and archives it (`status: "archived"`,
 (30). Runs at the end of every scheduler cycle (`scheduler/index.ts`), after
 `runNotifyOnGreenMatch()`.
 
+## Match bands, rank buckets and gate reasons (`src/lib/matching/`)
+
+Three per-group signals sit beside the gate and tiering. None of them
+changes what `gate()` or `tier()` decide.
+
+- **Match band** (`match-band.ts`, `computeMatchBand()`, rate-band-match-quality
+  epic) answers "is the rate in range": `in-band` (clears at least one
+  applicable engagement profile, using `gate.ts`'s own `matchProfiles()`),
+  `near-band` (failed only on rate, within `nearBandTolerancePct` of the
+  floor, default 15%) or `out-of-band`. Stored on the gig as
+  `matchBand`/`matchedGroupBands` and recomputed by stale-gig maintenance.
+  Gigs with no band data fail open (`resolveDisplayBand()`). Tunable per
+  group via `GroupConfig.matchQuality` at `/config/match-quality`. Every
+  gig list has a band filter, and auto-draft/auto-fire require `in-band`.
+- **Rank bucket** (`rank-bucket.ts`, `assignRankBucket()`, rank-buckets
+  epic): owner-named buckets from `GroupConfig.rankBuckets`, first matching
+  rule wins, all criteria in a rule must match, a rule with no criteria
+  matches nothing. `rank-bucket-ai-overlay.ts` adds an opt-in
+  (`rankBucketAiOverlay`) AI suggestion on top of the rule result, bounded
+  by a per-call timeout and per-cycle cap; it never replaces the rule result
+  silently. Configured at `/config/rank-buckets`; the user can confirm or
+  override a bucket in every gig list.
+- **Gate reasons in the UI** (`src/app/gate-reasons.ts`): `explainGate()`
+  (`gate.ts`) returns every rule's outcome and reason against the user's
+  own config. The gig detail panel's "Gate check" section shows all of
+  them; the All Gigs ⚠ tooltip shows the failed ones. The UI file only
+  groups and formats; no rule list lives there.
+
+Today's Picks orders by `matchScore` (newest first on ties), and All Gigs
+has a sortable Score column.
+
 ## Config loading (`src/lib/config/`)
 
 `Config` (`src/lib/types.ts`) lives in a `config.json` file OUTSIDE the repo
@@ -570,6 +601,12 @@ than assume this one generalizes.
 - [x] Custom, config-only LLM-driven `Source` adapters (`llm-custom-sources` epic) — `SourceConfig.kind: "custom-llm"`, `src/lib/sources/custom-llm-source.ts`, `src/lib/sources/custom-source-recipe.ts` (cached-selector-recipe fast path, LLM-derivation fallback), a "Custom (LLM)" toggle + "Test extraction now" in `/config`. The core/user-layer boundary fix this doc's own opening rule has been pointing at since the first epic — an owner adds ANY site with zero edits to this repo. See "Custom LLM sources" below.
 - [x] Verification-challenge detection + in-UI human co-pilot (`verification-copilot` epic) — `src/lib/sources/verification-challenge.ts`'s `VerificationChallengeError` (wired into `withBrowserSession()`), a distinct `"Needs human verification"` issue, and `src/lib/auth/verification-copilot-session.ts` powering "Open browser to help clear it" in `/issues`. See "Verification-challenge co-pilot" below.
 - [x] Opt-in auto-draft-on-scan (`auto-draft-on-scan` epic) — `Config.autoDraftOnScan`, capped per cycle, wired into the scheduler right after a successful scan cycle; reuses `assisted-apply-drafting`'s `generateDraft()`/`stageApplication()` foundation unchanged. See "Scheduler" below.
+- [x] Rate-aware match bands, band filter on every gig list, tunable at `/config/match-quality` (rate-band-match-quality epic). See "Match bands, rank buckets and gate reasons" above.
+- [x] Rule-based rank buckets with an opt-in AI overlay, settings at `/config/rank-buckets` (rank-buckets epic).
+- [x] Per-rule gate reasons in the gig detail panel and the All Gigs ⚠ tooltip (`gate-reasons-in-dashboard` story).
+- [x] Axial Search public source (`src/lib/sources/axialsearch.ts`, `auth: "none"`) and a BTG custom-source preset (`src/lib/sources/source-presets.ts`).
+- [x] Session keepalive (`src/lib/auth/session-keepalive.ts`): the scheduler opens each browser-session source in `KEEPALIVE_TARGETS` (GoFractional, A.Team, Wellfound) every 10 minutes (`DEFAULT_KEEPALIVE_INTERVAL_CRON`), dwells so the site can refresh its own session, saves the refreshed storageState, and backs off dead sessions. Best effort: a hard server-side expiry still needs a new Capture Login.
+- [x] One shared real-Chrome session across Capture Login, the verification co-pilot and profile-assist; unattended scans reach the real-Chrome self-heal tier headlessly; `closeRealChrome()` verifies the process is gone and escalates if not.
 
 ## Running the dashboard
 
@@ -1696,6 +1733,12 @@ the rest of this doc:
   never-return discipline as "Secrets" above.
 - The `127.0.0.1` binding of `dev`/`start` is unchanged; how Pantheon
   reaches the port is its compose service's concern, not this repo's.
+- **Known gap ([#210](https://github.com/mdostal/gigradar/issues/210)):**
+  inside Pantheon's hermetic container the browser-session sources
+  (GoFractional, A.Team, Wellfound, browser-session custom sources) have no
+  working credential path: the `portunus` backend needs a host binary, and
+  a `local` session file can only be captured on that machine. Public
+  sources work.
 
 ## Owner's private overlay (Mathew)
 
