@@ -10,7 +10,8 @@ All notable changes to this project are documented in this file.
   start a radar run, check on it, and read the shortlist back — every gig
   that passed and every one that didn't, each with the reasons the gate
   gave. It can also stage a draft for a shortlisted gig, but never submit
-  one: approving and sending stay with you in Drafts. See
+  one: approving and sending stay with you in Drafts. Each shortlisted
+  gig carries its rate, hours, freshness and any staged draft. See
   `docs/pantheon-adapter.md`.
 
 ### Changed
@@ -20,6 +21,123 @@ All notable changes to this project are documented in this file.
   reason (e.g. "$26/hr is below your $150/hr floor", "contract-to-hire is
   excluded"). The All Gigs ⚠ tooltip now lists the specific rules a gig
   failed instead of a generic "didn't meet your requirements" message.
+
+### Fixed
+
+- "Sweep now" on the dashboard failed every source with "no such
+  registered source" when it was the first thing you did after the app
+  started. It now loads the source adapters before scanning.
+
+## [0.59.0] - 2026-09-16
+
+### Fixed
+
+- A.Team listings whose client chose not to be named showed the client
+  as "Not Interested" (the literal value A.Team's own API sends). They
+  now show no company, like any other undisclosed client.
+
+## [0.58.0] - 2026-09-15
+
+### Fixed
+
+- Gigs scanned before match bands existed never had their band
+  recomputed, so they could show up as in-band when they weren't. Stale
+  gig maintenance now re-bands them.
+- Today's Picks is now ordered by match score (newest first among
+  equal scores) instead of by recency alone.
+
+### Added
+
+- A sortable "Score" column on All Gigs and each group's gig list.
+
+## [0.57.0] - 2026-09-15
+
+### Fixed
+
+- The desktop app could leave real Chrome instances running after a
+  login or keepalive, enough of them over a few days to run the machine
+  out of memory. Closing Chrome is now verified and escalated if the
+  process is still alive, and keepalive backs off sessions that are
+  dead instead of retrying them every cycle.
+
+## [0.56.0] - 2026-09-10
+
+### Fixed
+
+- Clicking Capture Login on a source you'd added but not saved yet gave
+  a developer-facing error. It now tells you to save the config first.
+
+## [0.55.0] - 2026-09-10
+
+### Added
+
+- Business Talent Group (BTG) as a source preset (login-gated, like
+  Catalant and Gun.io).
+
+## [0.54.0] - 2026-09-09
+
+### Added
+
+- Session keepalive for GoFractional, A.Team and Wellfound: the
+  scheduler opens each saved login every 10 minutes and stays on the
+  site long enough for it to refresh its own session, then saves the
+  refreshed session. Best effort: a site with a hard expiry still needs
+  a new Capture Login.
+
+## [0.53.0] - 2026-09-09
+
+### Fixed
+
+- Errors caught inside the app's actions (Capture Login, Sweep now,
+  saving config and the rest) were shown in the UI but never logged, so
+  they couldn't be diagnosed afterwards. They are now logged on the
+  server too.
+
+## [0.52.0] - 2026-09-09
+
+### Fixed
+
+- The packaged desktop app wrote no logs at all (logging was only on in
+  debug builds). Release builds now log.
+
+## [0.51.0] - 2026-09-08
+
+### Fixed
+
+- Scheduled scans couldn't use the real-Chrome fallback for
+  browser-session sources, so a session that a fresh Capture Login had
+  just fixed could fail again on the next unattended scan. Unattended
+  scans now reach that fallback, headlessly.
+
+## [0.50.0] - 2026-09-08
+
+### Added
+
+- Axial Search (axialsearch.com/jobs) as a public job-board source, no
+  login needed.
+
+## [0.49.0] - 2026-09-08
+
+### Fixed
+
+- Logging in through Capture Login, the verification co-pilot and
+  profile-assist could open several browser windows and ask you to log
+  in again each time. All three now share one Chrome profile and one
+  saved session.
+- Removed the leftover icon and "gigradar" text from the in-app
+  navigation bar.
+
+## [0.48.0] - 2026-09-08
+
+### Added
+
+- A settings gear in the top-right of the header that opens Config.
+- Today's Picks and the Full Roster now open the same gig detail panel
+  as the dashboard when you click a gig.
+
+### Changed
+
+- The desktop app's title bar no longer shows the text "gigradar".
 
 ## [0.47.0] - 2026-09-07
 
