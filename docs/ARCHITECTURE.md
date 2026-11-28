@@ -1666,6 +1666,10 @@ needs real resolved credentials. See
 [`docs/mcp-setup.md`](./mcp-setup.md) for copy-pasteable client config for
 both Claude Desktop and Claude Code — not duplicated here.
 
+The MCP server is becoming GigRadar's main user surface inside T3 Code
+(tools plus MCP Apps). What moves to T3, what we drop and what stays as a
+local fallback page is decided in [`docs/t3-integration.md`](./t3-integration.md).
+
 ## Pantheon adapter (`pantheon-adapter` story, PANT-1207)
 
 `src/lib/pantheon/` + `src/app/api/pantheon/*` let Pantheon trigger a run,
