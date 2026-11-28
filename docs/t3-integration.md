@@ -1,0 +1,256 @@
+# GigRadar and T3 Code: what each one owns
+
+Decision doc for PANT-1555, story 2 of the PANT-1560 epic. Written 2026-11-28.
+
+The founder asked for the back-and-forth with the user to move into
+[T3 Code](https://github.com/pingdotgg/t3code). This doc maps every
+GigRadar page and flow to one of two answers: "T3 already does it" or
+"GigRadar must build it". It then says what we drop, what becomes an MCP
+tool or MCP App, and what stays as a small local fallback page. Stories 3
+to 6 (PANT-1556 to PANT-1559) build to this doc.
+
+Sources read:
+
+- GigRadar `dev` at `4ddf68a`: `src/app/**`, `src/mcp/server.ts`,
+  `src/lib/chat/agent-chat-loop.ts`, `docs/ARCHITECTURE.md`,
+  `docs/mcp-setup.md`.
+- T3 Code `main` at `fd421e7` (2026-11-28), `docs/user/`: `html-renders`,
+  `question-attachments`, `permission-modes`, `remote-access`,
+  `mobile-notifications`, `outside-agents`, `prompt-links`,
+  `project-settings`, `t3-json`, `secrets`, `workflows`, `browser`,
+  `providers-claude`, `composer`.
+
+## Decision in one paragraph
+
+GigRadar keeps its core: sources, the explainable gate, tiering and
+ranking, drafts, prep packets, the scheduler, issues, the store, and the
+Pantheon adapter. Its **MCP server becomes the main user surface**. An
+agent in a T3 thread drives the whole loop through MCP tools, and three
+**MCP Apps** (shortlist, gig detail, draft review) render inside the
+thread on desktop, web and phone. T3 already provides the chat, approvals,
+questions with file attachments, phone access, push notifications, charts
+and the in-app browser, so we drop our own versions of those: `/chat`,
+the contextual chat trigger, `/profile-assist`, `/metrics`, the dashboard
+pages, the theme system and the setup wizard. A **minimal local fallback
+page** stays for the things that have to happen on the host machine with a
+human present: capturing logins in a real Chrome, Gmail OAuth, clearing a
+verification challenge, auto-fire and the kill switch, and an offline,
+read-only view of gigs and approved drafts. We don't fork T3 Code. If T3
+needs a change, it goes upstream as a PR.
+
+## What T3 Code gives us (from its own docs)
+
+| T3 capability | Doc | What it replaces in GigRadar |
+| --- | --- | --- |
+| Agent threads with any provider (Claude Code, Codex, ...), skills from `.claude/skills` | `providers-claude.md` | `/chat` and `src/lib/chat/agent-chat-loop.ts` (our own Anthropic tool loop) |
+| **MCP Apps** ([ext-apps](https://github.com/modelcontextprotocol/ext-apps)) render below their tool call, on web, desktop and mobile, in light and dark. T3 asks before an app runs a **non-read-only** tool. Requires Codex or Claude Code 2.1.301+. Interacting requires the thread's agent session to be running. | `html-renders.md` | The interactive tables and forms of `/`, `/gigs`, `/today`, `/drafts` |
+| **Visual replies** (sandboxed HTML charts and tables, theme-aware) | `html-renders.md` | `/metrics` charts, the dashboard's metrics teaser |
+| **Permission modes** (Supervised, Auto-accept edits, Auto, Full access) and in-thread approvals, subagent approvals included | `permission-modes.md` | Our chat loop's "propose, then approve" step (`resolveChatApprovalAction`) |
+| **Questions with file attachments**: the agent gets the saved file path | `question-attachments.md` | `/setup` wizard steps, resume upload in `/config` |
+| **Remote access** (T3 Connect, LAN, Tailscale, SSH): drive the host from phone or browser | `remote-access.md` | Our need for a phone-friendly UI. The app's `127.0.0.1` binding stays. |
+| **Mobile notifications** when an agent finishes, fails or needs approval or input | `mobile-notifications.md` | Nothing today. Desktop `notify-send`/`osascript` (`src/lib/notify/desktop.ts`) stays for the scheduler. |
+| **Built-in browser** shared by user and agent, with profiles and cookie import | `browser.md` | `/profile-assist` (our LLM-plus-Playwright loop) |
+| **Prompt links** that open a prefilled draft and never auto-send | `prompt-links.md` | The contextual "ask about this" chat trigger |
+| **Scheduled tasks** and webhooks, which start agent threads | `project-settings.md` | Nothing replaced. Optional daily summary thread (see Scheduler below). |
+| **`t3.json`** project actions (setup, dev, test scripts), plus project settings | `t3-json.md` | Run instructions in README. Story 6 ships one. |
+| **`request_secret`** private card | `secrets.md` | Not adopted for GigRadar secrets (see Secrets below) |
+
+## Page-by-page and flow-by-flow map
+
+Legend for **Decision**:
+
+- **Drop**: removed in story 6 once its replacement reaches parity.
+- **Tool**: becomes MCP tools (story 3).
+- **App**: becomes part of an MCP App (story 4).
+- **Thread**: done through T3's question flow and a skill (story 5).
+- **Fallback**: stays on the minimal local page.
+- **Core**: no UI change. Stays as it is.
+
+| GigRadar page or flow | What it does today | T3 covers? | Decision |
+| --- | --- | --- | --- |
+| `/` Dashboard (`dashboard-overview-client.tsx`), `/[group]` | Glance tiles, today's top 5, metrics teaser, links deeper | Partly. A thread can show a summary, but there's no glance page. | **Drop** the page. Glance tiles become the **header of the Shortlist App**. `get_status_summary` stays as a tool. Group pages become a `groupId` argument. |
+| Sonar sweep header, "Sweep now" | Last scan time, `sweepNowAction` | Approvals, yes. The sweep itself, no. | **Tool** `run_scan` (exists; mark it a write tool). The Shortlist App shows last-scan time and a Sweep button that calls `run_scan` through T3's consent prompt. |
+| `/gigs`, `/[group]/gigs` All Gigs table | Per-column filters, status `<select>`, bulk "applied elsewhere" | No | **App: Shortlist** (filters, status change, bulk action). **Tools** `list_gigs` (exists, add filters), `update_gig_status` (exists), `bulk_update_gig_status`. |
+| Sync-status dropdown (`sync-status-registry.ts`) | Pulls real application status back from GoFractional and Wellfound | No | **Tool** `reconcile_statuses(sourceId?)`, driven by the same registry. A menu item in the Shortlist App. |
+| `/today` daily shortlist | Daily view: rank buckets, hide out-of-band rates, confirm a rank bucket | No | **App: Shortlist** with a `today` preset (same data, as today). **Tool** `confirm_rank_bucket`. |
+| Gig detail slide-over (`gig-detail-panel.tsx`, `gate-reasons.ts`) | Full JD, per-rule gate reasons, prev/next, draft and prep sections | No | **App: Gig detail** (JD, gate reasons rule by rule, status, draft and prep buttons). **Tools** `get_gig` (exists, add gate reasons), `explain_gate(key)` (why a gig passed or was rejected, verbatim reasons). |
+| `/gigs/[key]/interview` interview workspace | Prep packet for a gig | No | **Tool** `generate_prep_packet`, `get_prep_packet`. Shown as a **tab in the Gig detail App**. |
+| "Generate draft" (`generateDraftAction`) | LLM draft from profile, gig and resume | No | **Tool** `generate_draft(key, resumeId?)`. |
+| `/drafts` review and approve | Edit while `draft`, approve or reject, copy-ready text, link to the real gig, "Mark submitted" | Approvals, yes. Draft editing, no. | **App: Draft review**. **Tools** `list_drafts`, `get_draft`, `update_draft_content` (refuses unless status is `draft`, as today), `set_draft_status(approved \| rejected)`, `mark_draft_submitted`. **Approving never submits.** `mark_draft_submitted` only records that the human sent it themselves. It sends nothing, and the agent calls it only when the user says they submitted. |
+| `/metrics` | Weekly throughput charts | **Yes**, as visual replies | **Drop** the page. **Tool** `get_metrics(range)` returns the numbers from `metrics-calc.ts`, and the agent draws them with T3's HTML renders when asked. No MCP App. |
+| `/chat` and `agent-chat-loop.ts` | Our own agent: ~19 tools, propose-then-approve, memory | **Yes**: threads, approvals, permission modes, phone | **Drop** the page and the loop. Its tool set moves to the MCP server (story 3). `note_preference`/memory becomes the skill's job (story 6) or a `note_preference` tool if story 5 finds it needed. |
+| Contextual chat trigger (`contextual-chat/`) | "Ask about this" from a page | **Yes**: prompt links | **Drop**. The fallback page links "Open in T3" with a prompt link (`https://app.t3.codes/new?prompt=...&repo=mdostal/gigradar`). The link only opens a draft. It never sends anything. |
+| `/profile-assist` | LLM drives Playwright to fill profile fields, with guided and full-auto modes | **Yes**: T3's built-in browser shared with the agent, plus approvals | **Drop** in story 6 after a parity check. The agent reads a profile page in T3's browser and writes through `propose_config_edit`. |
+| `/setup` wizard | Guided first-run and "change preferences" | **Yes**: questions with attachments | **Thread** (story 5). Tools `get_config` (raw, never resolved), `propose_config_edit` / `save_config_section`, `list_role_templates`, `list_source_presets`. **Drop** the wizard in story 6. |
+| `/config` Profile, Groups, Needs, role areas, tier scoring | Full form editor | **Yes**, through the thread | **Thread** plus the tools above. Story 6 drops the forms. |
+| Resume ingestion (`extractProfileFromResumeAction`, `resume-store.ts`) | Upload a resume, extract the profile | **Yes**: attachments give the agent a file path | **Tool** `ingest_resume(path)`, `list_resumes`, `remove_resume`. The path comes from T3's attachment. |
+| `/config` Sources: enable or disable, settings, add from preset, custom LLM source test | Pairs editor, test extraction | Partly | **Tools** `list_sources` (raw settings, `env:` refs shown as literal strings), `set_source_enabled`, `add_source`, `test_custom_source` (network, so not read-only). |
+| `/config` Sources: **Capture login**, embedded capture, Google capture | Opens a real, non-fingerprinted Chrome on the host for the human to log in | **No**. T3's browser is a different profile and isn't the anti-bot-safe Chrome that `real-chrome.ts` exists for. | **Fallback** ("Connections" section). Tools report state only: `get_source_health` (needs login, session age, last error). |
+| `/config` Sources: **Gmail OAuth** | OAuth redirect to `127.0.0.1` callback | No | **Fallback** (Connections). |
+| `/config` Schedule | Cron string plus timezone | **Yes**, through the thread | **Thread** via `save_config_section("schedule")`. |
+| `/config` Automation: apply-profile, auto-draft, notify on green | Toggles | **Yes**, through the thread | **Thread**, except auto-fire (next row). |
+| `/config` Automation: **auto-fire rules and kill switch** | Arms real submission per source and tier | Must not | **Fallback only.** No MCP tool may arm auto-fire or edit its rules. The one write allowed over MCP is `engage_kill_switch` (turns auto-fire **off**), because it only ever makes things safer. Reading the current state is fine (`get_status_summary`). |
+| `/config` Appearance (themes, app icon) | Theme picker for our UI | MCP Apps follow T3's light and dark | **Drop** with the pages. The fallback page uses one plain theme. |
+| LLM API key (`setLlmApiKeyAction`) | Writes a key | See Secrets | **Fallback** (or `.env` / Portunus directly). Never through an MCP tool argument. |
+| `/issues` | Severity-tiered issues, resolve, retry a source, verification co-pilot | Partly: phone alerts, the thread | **Tools** `list_issues`, `resolve_issue`, `retry_source`. The **verification co-pilot** opens a real Chrome on the host, so it stays on the **Fallback** page. Tools return a fallback-page link for it. |
+| Scheduler (`npm run scheduler`), backoff, auto-draft on scan, desktop notify | Deterministic sweeps on cron | No (T3 scheduled tasks start an LLM thread, which costs tokens and isn't deterministic) | **Core**, unchanged. Optional: a T3 scheduled task once a day that calls `list_gigs` for new greens and `list_issues`, so the summary lands on the phone through T3's notifications. Document it in story 6. Don't replace the scheduler. |
+| Pantheon adapter (`/api/pantheon/*`) | Pantheon triggers runs and stages drafts | Not related | **Core**, unchanged. |
+| Electron wrapper, Tauri `.app` with auto-update | Native desktop shell for our UI | **Mostly yes**: T3 desktop, web and mobile, plus remote access | **Founder decision needed** (see open questions). Recommendation: freeze now, drop in story 6 once the app works from T3 alone. The fallback page runs with `npm run start`. |
+
+## MCP tools (story 3, PANT-1556)
+
+Every tool carries MCP `annotations`. T3 asks before an MCP App runs any
+tool that isn't read-only, so `readOnlyHint` has to be accurate. A read
+tool marked as a write tool causes needless prompts. A write tool marked
+read-only skips the user's consent, and that is a bug.
+
+| Tool | Status | Annotations |
+| --- | --- | --- |
+| `list_gigs` (filters: tier, status, search, groupId, band, rank bucket, seen window, `view: "today"`) | exists, extend | read-only |
+| `get_gig` (now includes gate reasons) | exists, extend | read-only |
+| `explain_gate` | new | read-only |
+| `get_status_summary` | exists | read-only |
+| `get_metrics` | new | read-only |
+| `list_drafts`, `get_draft`, `get_prep_packet` | new | read-only |
+| `list_issues`, `list_sources`, `get_source_health`, `get_config` (raw) | new | read-only |
+| `list_role_templates`, `list_source_presets`, `list_resumes` | new | read-only |
+| `update_gig_status`, `bulk_update_gig_status`, `confirm_rank_bucket` | exists / new | write, idempotent |
+| `run_scan`, `reconcile_statuses`, `retry_source`, `test_custom_source` | exists / new | write, open-world (network) |
+| `generate_draft`, `generate_prep_packet` | new | write (LLM call, stores a row) |
+| `update_draft_content`, `set_draft_status` | new | write |
+| `mark_draft_submitted` | new | write. Description: "records that the user submitted this themselves; sends nothing" |
+| `resolve_issue` | new | write |
+| `propose_config_edit` / `save_config_section`, `set_source_enabled`, `add_source` | new (story 5 may own these) | write |
+| `ingest_resume`, `remove_resume` | new (story 5 may own these) | write (`remove_resume` destructive) |
+| `engage_kill_switch` | new | write. It can only turn auto-fire **off**. |
+
+Rules that bind every tool:
+
+- **Never return a resolved secret.** Only `run_scan` (and anything else
+  that calls the pipeline) uses `loadConfig()`. Every other tool reads
+  `readRawConfig()`, where `env:` refs come back as literal strings.
+- **No submit path.** The MCP server imports nothing from `src/lib/submit/`
+  or `src/lib/apply/autofire.ts`. Copy the import check from
+  `src/lib/pantheon/__tests__/no-submit-path.test.ts` for `src/mcp/`.
+- **Tools are thin clients of `src/lib`**, the same as the Pantheon
+  adapter and today's server actions. No gating, tiering or reason
+  rewriting in the MCP layer.
+- Transport stays stdio (`npm run mcp`). T3 runs Claude Code or Codex, and
+  they pick the server up from the repo's `.mcp.json`. After a change, run
+  **Restart agent session** in T3 (`composer.md`). `docs/mcp-setup.md`
+  gains a "T3 Code" section.
+
+## MCP Apps (story 4, PANT-1557)
+
+Three apps, built to the ext-apps standard and served as `ui://` resources
+from the same MCP server. Each app calls the story 3 tools, so T3's
+consent prompt covers every write.
+
+1. **Shortlist**: glance header (counts by tier, last scan, open issues,
+   Sweep button), a filterable table, `today` preset, per-row status,
+   bulk "applied elsewhere", confirm a rank bucket. Opening a row opens
+   Gig detail. This replaces `/`, `/gigs`, `/[group]/*` and `/today`.
+2. **Gig detail**: JD, the gate's per-rule reasons (passed and rejected),
+   tier and band, status, Generate draft, and a prep packet tab. This
+   replaces the slide-over and `/gigs/[key]/interview`.
+3. **Draft review**: edit cover text and answers while `draft`,
+   Approve or Reject, copy-ready text, a link to the real gig URL, and
+   "I submitted it" (`mark_draft_submitted`). This replaces `/drafts`.
+
+No app for metrics (visual replies cover it), setup (questions cover it)
+or issues (a list in the thread is enough; a fourth app can come later).
+
+Limits to design around, from `html-renders.md`: apps stay viewable after
+a turn but only respond while the agent session runs. They need Codex or
+Claude Code 2.1.301+. Navigating away from the app's own page stops it,
+so the gig link opens externally.
+
+## Back-and-forth setup in the thread (story 5, PANT-1558)
+
+- The agent asks profile, needs, groups and source questions with T3's
+  question flow. The user attaches a resume or a LinkedIn PDF, and the
+  agent receives a path. It calls `ingest_resume(path)` and proposes
+  config edits. Each edit goes through `saveConfig()` (shallow merge,
+  zod-validated) as today.
+- `config.json` keeps only `env:VAR_NAME` references. A tool that writes
+  config must reject a raw value in a field meant to hold a secret and ask
+  for an `env:` reference instead. No such guard exists in `saveConfig()`
+  today (checked `src/lib/config/`), so story 5 adds it with tests.
+
+## Secrets
+
+GigRadar secrets stay where they are: `.env` (and Portunus for
+`env:` resolution). We don't adopt T3's `request_secret` for them yet.
+For a third-party MCP server, T3 can only pass the value to a shell
+command through a temporary file the agent's commands can read for about
+24 hours (`secrets.md`), and that conflicts with "never log or return a
+secret". The thread tells the user which `env:` name to set, and the
+fallback page keeps the existing API key form. If we want an in-thread
+secret card later, it's an upstream T3 PR (a `request_secret` that targets
+an MCP server's tool directly), not a fork.
+
+## What we drop (story 6, PANT-1559)
+
+Once stories 4 and 5 reach parity:
+
+- Pages: `/`, `/[group]`, `/gigs`, `/[group]/gigs`, `/today`, `/metrics`,
+  `/drafts`, `/chat`, `/profile-assist`, `/setup`, `/gigs/[key]/interview`,
+  and the `/config` section forms except Connections and Automation.
+- Code that only those pages use: `dashboard-*`, `today/`, `metrics-client`,
+  `gig-detail-panel`, `chat/` and `src/lib/chat/`, `contextual-chat/`,
+  `profile-assist/` with `src/lib/apply/profile-assist-loop.ts` and
+  `profile-suggest.ts`, the setup wizard, the theme system (`themes/`,
+  `ui-theme.ts`) and app icons.
+- Keep any `src/lib` function that a tool or the scheduler still calls,
+  even if its page goes (for example `metrics-calc.ts` moves under
+  `src/lib`).
+- Electron and Tauri: only if the founder confirms (open question 1).
+
+## The minimal local fallback page
+
+One page, `npm run start` on `127.0.0.1`, works offline with no T3:
+
+- **Connections**: Capture login per source, Gmail connect and disconnect,
+  Google capture, source health.
+- **Needs you**: open issues, with "Open browser to help clear it" for
+  verification challenges, plus Retry source.
+- **Automation**: auto-fire rules and the kill switch. This is the only
+  place auto-fire can be armed.
+- **Read-only gigs and approved drafts**: a plain list plus the
+  copy-ready draft text and "Mark submitted", so applying still works if
+  T3 is down.
+- **LLM API key** form (writes `.env`, never echoes it).
+- Every gig and draft has an "Open in T3" prompt link.
+
+## Rules carried across
+
+- **Never auto-submit.** Approving a draft never submits it. No MCP tool,
+  app, skill or T3 workflow can arm auto-fire or call a `SubmitAdapter`.
+- **Never log or return a secret**, in tool results, app payloads, errors
+  or the skill.
+- **Core and user layer stay separate.** The tools and apps live in this
+  repo and know nothing about one user. A user's private sources still
+  plug in through config.
+- **No fork of T3 Code.** If T3 needs a change, it goes upstream as a PR.
+
+## Open questions for the founder
+
+1. **Electron and Tauri.** T3's desktop, web and mobile apps plus remote
+   access cover what our native shell does. Drop both in story 6 (and the
+   `tauri-release` workflow), or keep Tauri as the packaged host for the
+   fallback page? Recommendation: drop.
+2. **Profile-assist full-auto mode.** T3's browser plus an agent covers
+   guided mode. Is anyone relying on full-auto against a specific site?
+   If yes, it moves to a story of its own instead of being dropped.
+3. **Daily phone summary.** Do you want the optional T3 scheduled task
+   (daily new greens and open issues) shipped as part of story 6?
+
+## Assumptions (not verified yet)
+
+- That `@modelcontextprotocol/sdk` ^1.30 `registerTool` accepts
+  `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`,
+  `openWorldHint`) and the ext-apps `_meta` UI resource link. Story 3
+  checks this against the installed SDK before building.
+- That T3 picks up a project's `.mcp.json` for Claude Code threads the
+  same way Claude Code does on its own. Story 3 confirms this on dragon
+  with a real T3 thread.
