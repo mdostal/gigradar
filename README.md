@@ -55,7 +55,7 @@ Either way, a local dashboard comes up at `127.0.0.1:3000` by default (falling b
 Everything is set up through the `/config` page in the running app — no hand-editing JSON required, though `config.example.json`/`.env.example` at the repo root show the underlying shape if you want to see it. There you set:
 
 - **Your profile & needs** — roles, skills, rate/hours thresholds (see `Needs`/`EngagementProfile` below), remote-only, etc.
-- **Sources** — pick from the built-in adapter presets (LinkedIn, GoFractional, A.Team, Wellfound, Braintrust, and more) or add your own via a source URL + an LLM-driven extraction recipe (no code required).
+- **Sources** — pick from the built-in adapter presets (LinkedIn, GoFractional, A.Team, Wellfound, Braintrust, Axial Search, plus custom-source presets such as Indeed, Greenhouse and BTG) or add your own via a source URL + an LLM-driven extraction recipe (no code required).
 - **Credentials — BYOK.** gigradar never ships or proxies any API key on your behalf. LLM-driven features (custom-source extraction, assisted-apply drafting, profile-assist) need your own Anthropic API key, entered directly in `/config`; browser-session sources need a one-time guided login (`Capture Login`) so gigradar can replay your own authenticated session. Google-account sources (e.g. Gmail digest ingestion) need your own OAuth client — see [`docs/gmail-oauth-setup.md`](docs/gmail-oauth-setup.md) for the one-time setup.
 
 Want gigradar's data queryable from Claude Desktop/Claude Code instead of (or alongside) the dashboard? It ships an MCP server (`npm run mcp`) exposing `list_gigs`/`get_gig`/`update_gig_status`/`get_status_summary`/`run_scan` over stdio — see [`docs/mcp-setup.md`](docs/mcp-setup.md) for copy-pasteable client config.
@@ -85,7 +85,16 @@ const needs: Needs = {
 
 ## Status
 
-`v0.32.0` — real source adapters (LinkedIn, GoFractional, A.Team, Wellfound, Braintrust, and more, plus LLM-driven custom sources and Gmail digest ingestion), a real **Dashboard** (metrics/last-scan overview) split from the **All Gigs** giglist (per-column filters, tier/status/source/profile-match/rate/seen-window, sticky and actually usable), a **Config dashboard** — card-grid home + collapsible sidebar + a full page per section (Profile/Sources/Groups/Schedule/Automation/Appearance) — multi-group support with per-group tiering/scoring, an opt-in AI-verification pass that catches keyword false positives (and automatically re-tiers/archives stale unseen gigs), guided browser-session login, assisted-apply drafting with a career-tracker/interview-prep layer, an MCP server for Claude Desktop/Code, a cron scheduler with desktop notifications, a dynamic per-source sync-status dropdown, a severity-tiered issues view with an in-UI human-verification co-pilot, and an opt-in, trust-gated auto-fire submission system. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design and build-out roadmap. Try it live at [mdostal.github.io/gigradar](https://mdostal.github.io/gigradar/).
+`v0.59.0` is the latest release ([releases](https://github.com/mdostal/gigradar/releases)); `dev` carries the unreleased changes listed in [`CHANGELOG.md`](CHANGELOG.md). What ships today:
+
+- **Sources:** LinkedIn, GoFractional, A.Team, Wellfound, Braintrust, Built In, FractionalJobs, Fractionus, FractionalFinders, Axial Search, LLM-driven custom sources (with ready-made presets for Indeed, Greenhouse, Ashby, Catalant, Gun.io, BTG and others), and Gmail digest ingestion. Saved logins for GoFractional, A.Team and Wellfound are kept alive by the scheduler.
+- **Matching:** the explainable gate (every rule's pass/fail reason is shown in the gig detail panel and the All Gigs ⚠ tooltip), per-group tiering and scoring, rate-aware match bands (in/near/out of band), rule-based rank buckets with an opt-in AI overlay, and an opt-in AI-verification pass for keyword false positives.
+- **App:** Dashboard, All Gigs, Today's Picks, Drafts, Issues and a Config dashboard; runs in the browser, in Electron, or as the packaged macOS app with auto-update.
+- **Apply:** assisted-apply drafting with resume management and profile-assist. Submitting stays with you; the only automated submission is the opt-in, trust-gated auto-fire system, which is off by default.
+- **Integrations:** an MCP server (5 tools, [`docs/mcp-setup.md`](docs/mcp-setup.md)), and a Pantheon adapter that can start runs, read the explained shortlist and stage (never submit) drafts ([`docs/pantheon-adapter.md`](docs/pantheon-adapter.md)).
+- **Scheduler:** cron-driven scans with per-source backoff and desktop notifications.
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design and build-out roadmap. Project site: [mdostal.github.io/gigradar](https://mdostal.github.io/gigradar/).
 
 ## Support this project
 
