@@ -1,0 +1,212 @@
+// Data the three MCP Apps render (PANT-1557, story 4 of the T3 epic; see
+// docs/t3-integration.md's "MCP Apps" section). Each open_* tool returns one
+// of these views as structuredContent, and the app re-calls the same tool
+// (read-only, so T3 never asks) to refresh after a write.
+//
+// Thin client of the story 3 tool functions and src/lib: no gating, tiering
+// or reason rewriting here. The shapes are slimmed for an iframe payload:
+// rows drop `raw` and the full description; the gig view keeps the
+// description but never `raw` (an arbitrary scraped payload).
+//
+// Config reads are readRawConfig() only. Nothing here resolves a secret.
+import { extractRankBucketLabels, resolvePrimaryGroupId } from "../../lib/config/raw-config-views.js";
+import { readRawConfig } from "../../lib/config/save.js";
+import { resolveDisplayBand, resolveDisplayRankBucket, resolveDisplayTier } from "../../lib/gigs/display-filter.js";
+import { getDraft, listDrafts } from "../../lib/store/drafts.js";
+import { getGig, listGigs } from "../../lib/store/gigs.js";
+import { listIssues } from "../../lib/notify/issues.js";
+import { getInterviewPrep } from "../../lib/store/prep.js";
+import type { DraftStatus, GigStatus, StoredGig } from "../../lib/store/types.js";
+import type { MatchBand, RankBucketAssignment, Tier } from "../../lib/types.js";
+import { getDraftView, type DraftView } from "../tools/drafts.js";
+import { gateViewFor, listGigsView, statusSummary, type GateView, type ListGigsArgs } from "../tools/gigs.js";
+import { notFound } from "../tool-kit.js";
+
+/** A shortlist table holds at most this many rows; the rest is reported as `truncatedFrom`. */
+export const SHORTLIST_ROW_LIMIT = 200;
+
+export interface ShortlistRow {
+  key: string;
+  title: string;
+  company: string | null;
+  sourceId: string;
+  url: string;
+  tier: Tier | null;
+  band: MatchBand;
+  rankBucket: RankBucketAssignment | null;
+  status: GigStatus;
+  matchScore: number | null;
+  rate: StoredGig["rate"] | null;
+  weeklyHours: number | null;
+  remote: boolean | null;
+  firstSeen: string;
+  draftStatus: DraftStatus | null;
+  pick: boolean;
+}
+
+export interface ShortlistArgs {
+  view?: "today" | "all";
+  groupId?: string;
+  tier?: Tier;
+  status?: GigStatus;
+  search?: string;
+  rankBucket?: string;
+}
+
+export interface ShortlistView {
+  view: "today" | "all";
+  filters: ShortlistArgs;
+  groupId: string | null;
+  groups: { id: string; label: string }[];
+  rankBuckets: string[];
+  glance: {
+    tierCounts: Record<Tier | "none", number>;
+    newCount: number;
+    openIssues: number;
+    lastScanLabel: string;
+    sourcesLabel: string;
+    profileLabel: string;
+  };
+  rows: ShortlistRow[];
+  total: number;
+  truncatedFrom: number | null;
+}
+
+function configGroups(raw: Record<string, unknown>): { id: string; label: string }[] {
+  const groups = Array.isArray(raw.groups) ? raw.groups : [];
+  return groups.flatMap((g) => {
+    if (!g || typeof g !== "object") return [];
+    const { id, label } = g as { id?: unknown; label?: unknown };
+    if (typeof id !== "string") return [];
+    return [{ id, label: typeof label === "string" ? label : id }];
+  });
+}
+
+function toRow(g: StoredGig, groupId: string | undefined, rankGroupId: string | undefined, drafts: Map<string, DraftStatus>, picks: Set<string>): ShortlistRow {
+  return {
+    key: g.key,
+    title: g.title,
+    company: g.company ?? null,
+    sourceId: g.sourceId,
+    url: g.url,
+    tier: resolveDisplayTier(g, groupId) ?? null,
+    band: resolveDisplayBand(g, groupId),
+    rankBucket: resolveDisplayRankBucket(g, rankGroupId) ?? null,
+    status: g.status,
+    matchScore: (groupId ? g.matchedGroupScores?.[groupId] : undefined) ?? g.matchScore ?? null,
+    rate: g.rate ?? null,
+    weeklyHours: g.weeklyHours ?? null,
+    remote: g.remote ?? null,
+    firstSeen: g.firstSeen,
+    draftStatus: drafts.get(g.key) ?? null,
+    pick: picks.has(g.key),
+  };
+}
+
+/** The Shortlist app's payload: glance header, rank-bucket labels and the filtered rows (picks first in the today view). */
+export function shortlistView(args: ShortlistArgs = {}, nowMs: number = Date.now()): ShortlistView {
+  const view = args.view ?? "today";
+  const raw = readRawConfig();
+  const listArgs: ListGigsArgs = {
+    view,
+    groupId: args.groupId,
+    tier: args.tier,
+    status: args.status,
+    search: args.search,
+    rankBucket: args.rankBucket,
+  };
+  const result = listGigsView(listArgs, nowMs);
+  const picks = Array.isArray(result) ? [] : result.picks;
+  const gigs = Array.isArray(result) ? result : result.gigs;
+  const pickKeys = new Set(picks.map((g) => g.key));
+  // Today: picks lead, in their ranked order, then everything else as listed.
+  const ordered = view === "today" ? [...picks, ...gigs.filter((g) => !pickKeys.has(g.key))] : gigs;
+
+  const drafts = new Map(listDrafts().map((d) => [d.gigKey, d.status]));
+  const rankGroupId = args.groupId ?? resolvePrimaryGroupId(raw);
+  const allInGroup = listGigs(args.groupId ? { groupId: args.groupId } : {});
+  const tierCounts: Record<Tier | "none", number> = { green: 0, yellow: 0, red: 0, none: 0 };
+  let newCount = 0;
+  for (const g of allInGroup) {
+    tierCounts[resolveDisplayTier(g, args.groupId) ?? "none"]++;
+    if (g.status === "new") newCount++;
+  }
+  const summary = statusSummary(args.groupId);
+
+  return {
+    view,
+    filters: args,
+    groupId: args.groupId ?? null,
+    groups: configGroups(raw),
+    rankBuckets: extractRankBucketLabels(raw, rankGroupId),
+    glance: {
+      tierCounts,
+      newCount,
+      openIssues: listIssues({ open: true }).length,
+      lastScanLabel: summary.lastScanLabel,
+      sourcesLabel: summary.sourcesLabel,
+      profileLabel: summary.profileLabel,
+    },
+    rows: ordered.slice(0, SHORTLIST_ROW_LIMIT).map((g) => toRow(g, args.groupId, rankGroupId, drafts, pickKeys)),
+    total: ordered.length,
+    truncatedFrom: ordered.length > SHORTLIST_ROW_LIMIT ? ordered.length : null,
+  };
+}
+
+export interface GigDetailView {
+  gig: Omit<StoredGig, "raw">;
+  tier: Tier | null;
+  band: MatchBand;
+  gate: GateView | null;
+  rankBuckets: string[];
+  rankBucket: RankBucketAssignment | null;
+  rankGroupId: string | null;
+  draftStatus: DraftStatus | null;
+  prep: ReturnType<typeof getInterviewPrep> | null;
+}
+
+/** The Gig detail app's payload: the gig (no `raw`), its per-rule gate verdict, rank bucket, draft status and prep packet. */
+export function gigDetailView(key: string, groupId?: string): GigDetailView {
+  const found = getGig(key);
+  if (!found) throw notFound("open_gig", "gig", key);
+  const { raw: _raw, ...gig } = found;
+  const rawConfig = readRawConfig();
+  const rankGroupId = groupId ?? resolvePrimaryGroupId(rawConfig) ?? null;
+  return {
+    gig,
+    tier: resolveDisplayTier(found, groupId) ?? null,
+    band: resolveDisplayBand(found, groupId),
+    gate: gateViewFor(found, groupId),
+    rankBuckets: rankGroupId ? extractRankBucketLabels(rawConfig, rankGroupId) : [],
+    rankBucket: resolveDisplayRankBucket(found, rankGroupId ?? undefined) ?? null,
+    rankGroupId,
+    draftStatus: getDraft(key)?.status ?? null,
+    prep: getInterviewPrep(key) ?? null,
+  };
+}
+
+export interface DraftReviewView {
+  draft: DraftView | null;
+  gigKey: string;
+  /** Cover text plus each answer, ready to paste into the job site. */
+  copyText: string;
+}
+
+/** Formats a draft's cover text and answers as one paste-ready block. */
+export function copyReadyText(draft: Pick<DraftView, "content">): string {
+  const parts = [draft.content.coverText.trim()];
+  for (const [question, answer] of Object.entries(draft.content.answers ?? {})) {
+    parts.push(`${question}\n${answer}`);
+  }
+  return parts.filter((p) => p.length > 0).join("\n\n");
+}
+
+/** The Draft review app's payload. `draft` is null when the gig has no draft yet (the app offers Generate draft). */
+export function draftReviewView(key: string): DraftReviewView {
+  if (!getDraft(key)) {
+    if (!getGig(key)) throw notFound("open_draft", "gig or draft", key);
+    return { draft: null, gigKey: key, copyText: "" };
+  }
+  const draft = getDraftView(key);
+  return { draft, gigKey: key, copyText: copyReadyText(draft) };
+}
