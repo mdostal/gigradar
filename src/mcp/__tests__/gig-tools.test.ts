@@ -1,0 +1,156 @@
+import { describe, expect, it } from "vitest";
+import { saveConfig } from "../../lib/config/save.js";
+import { getGig, listGigs, recordScan, saveDraft, setDraftStatus } from "../../lib/store/index.js";
+import { callTool, expectToolError, makeGig, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
+
+useIsolatedGigradarHome();
+
+const DAY = 24 * 60 * 60 * 1000;
+
+function seedGigs(): void {
+  const now = Date.now();
+  recordScan(
+    [
+      {
+        sourceId: "braintrust",
+        gigs: [
+          { ...makeGig({ sourceId: "braintrust", externalId: "1", title: "Fractional CTO", company: "Acme" }), tier: "green", matchBand: "in-band", matchScore: 0.9 },
+          { ...makeGig({ sourceId: "braintrust", externalId: "2", title: "Platform Lead" }), tier: "green", matchBand: "out-of-band", matchScore: 0.5 },
+          { ...makeGig({ sourceId: "braintrust", externalId: "3", title: "Data Engineer" }), tier: "yellow", matchBand: "near-band" },
+        ],
+      },
+      {
+        sourceId: "wellfound",
+        gigs: [{ ...makeGig({ sourceId: "wellfound", externalId: "9", title: "Head of Eng" }), tier: "green", matchBand: "in-band", matchScore: 0.7 }],
+      },
+    ],
+    { now: new Date(now - 2 * DAY).toISOString() },
+  );
+}
+
+describe("list_gigs filters", () => {
+  it("filters by band, source, search and limit", async () => {
+    seedGigs();
+    const byBand = parseJsonResult(await callTool("list_gigs", { band: "in-band" })) as { key: string }[];
+    expect(byBand.map((g) => g.key).sort()).toEqual(["braintrust:1", "wellfound:9"]);
+
+    const bySource = parseJsonResult(await callTool("list_gigs", { sourceId: "wellfound" })) as { key: string }[];
+    expect(bySource.map((g) => g.key)).toEqual(["wellfound:9"]);
+
+    const bySearch = parseJsonResult(await callTool("list_gigs", { search: "acme" })) as { key: string }[];
+    expect(bySearch.map((g) => g.key)).toEqual(["braintrust:1"]);
+
+    const limited = parseJsonResult(await callTool("list_gigs", { limit: 2 })) as unknown[];
+    expect(limited).toHaveLength(2);
+  });
+
+  it("hideOutOfBand drops out-of-band gigs; the default keeps every gig", async () => {
+    seedGigs();
+    const all = parseJsonResult(await callTool("list_gigs")) as unknown[];
+    expect(all).toHaveLength(listGigs().length);
+    const hidden = parseJsonResult(await callTool("list_gigs", { hideOutOfBand: true })) as { key: string }[];
+    expect(hidden.map((g) => g.key)).not.toContain("braintrust:2");
+    expect(hidden).toHaveLength(3);
+  });
+
+  it("seen window filters by first-seen time", async () => {
+    seedGigs();
+    expect(parseJsonResult(await callTool("list_gigs", { seen: "24h" }))).toEqual([]);
+    expect(parseJsonResult(await callTool("list_gigs", { seen: "7d" }))).toHaveLength(4);
+  });
+
+  it("view today returns the top green + new picks ranked by match score", async () => {
+    seedGigs();
+    const today = parseJsonResult(await callTool("list_gigs", { view: "today", hideOutOfBand: false })) as {
+      picks: { key: string }[];
+      gigs: unknown[];
+    };
+    expect(today.picks.map((g) => g.key)).toEqual(["braintrust:1", "wellfound:9", "braintrust:2"]);
+    expect(today.gigs).toHaveLength(4);
+  });
+
+  it("rejects an unknown band before the handler runs", async () => {
+    expectToolError(await callTool("list_gigs", { band: "great" }));
+  });
+});
+
+describe("get_gig and explain_gate", () => {
+  it("get_gig includes the gate verdict against the primary group", async () => {
+    saveConfig(validConfigDoc());
+    seedGigs();
+    const gig = parseJsonResult(await callTool("get_gig", { key: "braintrust:1" })) as {
+      key: string;
+      gate: { groupId: string; pass: boolean; rules: { outcome: string; reason: string }[] } | null;
+    };
+    expect(gig.key).toBe("braintrust:1");
+    expect(gig.gate?.groupId).toBe("g1");
+    expect(typeof gig.gate?.pass).toBe("boolean");
+    expect(gig.gate?.rules.length).toBeGreaterThan(0);
+  });
+
+  it("get_gig's gate is null before setup", async () => {
+    seedGigs();
+    const gig = parseJsonResult(await callTool("get_gig", { key: "braintrust:1" })) as { gate: unknown };
+    expect(gig.gate).toBeNull();
+  });
+
+  it("explain_gate returns per-rule reasons, and errors for an unknown group or gig", async () => {
+    saveConfig(validConfigDoc());
+    seedGigs();
+    const view = parseJsonResult(await callTool("explain_gate", { key: "braintrust:3", groupId: "g1" })) as {
+      groupLabel: string;
+      rules: { reason: string }[];
+    };
+    expect(view.groupLabel).toBe("Group 1");
+    expect(view.rules.every((r) => typeof r.reason === "string")).toBe(true);
+
+    expect(expectToolError(await callTool("explain_gate", { key: "braintrust:3", groupId: "nope" }))).toContain('no group "nope"');
+    expect(expectToolError(await callTool("explain_gate", { key: "missing:1" }))).toContain("no gig found");
+  });
+});
+
+describe("status writes", () => {
+  it("bulk_update_gig_status updates every key and reports bad ones without stopping", async () => {
+    seedGigs();
+    const result = parseJsonResult(
+      await callTool("bulk_update_gig_status", { keys: ["braintrust:1", "missing:1", "wellfound:9"], status: "applied" }),
+    ) as { updated: number; errors: { key: string }[] };
+    expect(result.updated).toBe(2);
+    expect(result.errors.map((e) => e.key)).toEqual(["missing:1"]);
+    expect(getGig("braintrust:1")?.status).toBe("applied");
+    expect(getGig("wellfound:9")?.status).toBe("applied");
+  });
+
+  it("confirm_rank_bucket stores a manual confirmed bucket, and refuses a label the group doesn't have", async () => {
+    saveConfig(validConfigDoc());
+    seedGigs();
+    const result = parseJsonResult(await callTool("confirm_rank_bucket", { key: "braintrust:1", bucket: "Top" })) as { groupId: string };
+    expect(result.groupId).toBe("g1");
+    expect(getGig("braintrust:1")?.matchedRankBuckets?.g1).toEqual({ bucket: "Top", source: "manual", confirmed: true });
+
+    expect(expectToolError(await callTool("confirm_rank_bucket", { key: "braintrust:1", bucket: "Invented" }))).toContain("not a rank bucket");
+
+    parseJsonResult(await callTool("confirm_rank_bucket", { key: "braintrust:1", bucket: null }));
+    expect(getGig("braintrust:1")?.matchedRankBuckets?.g1).toEqual({ bucket: null, source: "manual", confirmed: true });
+  });
+});
+
+describe("get_metrics", () => {
+  it("returns the /metrics rollups", async () => {
+    seedGigs();
+    saveDraft("braintrust:1", { coverText: "Hi", answers: {} });
+    setDraftStatus("braintrust:1", "approved");
+    const metrics = parseJsonResult(await callTool("get_metrics", { range: "all" })) as {
+      range: string;
+      gigsInRange: number;
+      draftFunnel: Record<string, number>;
+      discoveredByDay: unknown[];
+      graphWindowDays: number;
+    };
+    expect(metrics.range).toBe("all");
+    expect(metrics.gigsInRange).toBe(4);
+    expect(metrics.draftFunnel.approved).toBe(1);
+    expect(metrics.graphWindowDays).toBe(30);
+    expect(metrics.discoveredByDay.length).toBeGreaterThan(0);
+  });
+});
