@@ -104,15 +104,40 @@ function parseJsonResult(result: Awaited<ReturnType<Client["callTool"]>>): unkno
 }
 
 describe("createServer: tool registration", () => {
-  it("exposes exactly the 5 documented tools", async () => {
+  it("exposes exactly the documented tools (docs/mcp-setup.md)", async () => {
     const { client, close } = await connectedClient();
     try {
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name).sort()).toEqual([
+        "bulk_update_gig_status",
+        "confirm_rank_bucket",
+        "engage_kill_switch",
+        "explain_gate",
+        "generate_draft",
+        "generate_prep_packet",
+        "get_config",
+        "get_draft",
         "get_gig",
+        "get_metrics",
+        "get_prep_packet",
+        "get_source_health",
         "get_status_summary",
+        "list_drafts",
         "list_gigs",
+        "list_issues",
+        "list_resumes",
+        "list_role_templates",
+        "list_source_presets",
+        "list_sources",
+        "mark_draft_submitted",
+        "reconcile_statuses",
+        "resolve_issue",
+        "retry_source",
         "run_scan",
+        "save_config_section",
+        "set_draft_status",
+        "test_custom_source",
+        "update_draft_content",
         "update_gig_status",
       ]);
     } finally {

@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
+import { readRawConfig, saveConfig } from "../../lib/config/save.js";
+import { SOURCE_PRESETS } from "../../lib/sources/source-presets.js";
+import { REDACTED } from "../tools/config.js";
+import { callTool, expectToolError, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
+
+useIsolatedGigradarHome();
+
+const RULE = { sourceId: "braintrust", tier: "green", enabled: true, minApprovals: 3, dailyCap: 2 };
+
+describe("get_config", () => {
+  it("returns the raw document: env: references kept, pasted secret values masked", async () => {
+    saveConfig(
+      validConfigDoc({
+        sources: [{ id: "my-board", enabled: true, kind: "custom-llm", settings: { url: "https://jobs.example.com", apiKey: "sk-live-pasted-value", token: "env:BOARD_TOKEN", customAuth: "browser-session", authMode: "sk-live-other" } }],
+      }),
+    );
+    const result = await callTool("get_config");
+    const config = parseJsonResult(result) as { sources: { settings: Record<string, string> }[]; profile: { name: string } };
+    expect(config.profile.name).toBe("Ada");
+    expect(config.sources[0]?.settings).toEqual({ url: "https://jobs.example.com", apiKey: REDACTED, token: "env:BOARD_TOKEN", customAuth: "browser-session", authMode: REDACTED });
+    expect(JSON.stringify(result)).not.toContain("sk-live-pasted-value");
+  });
+
+  it("returns an empty document before setup", async () => {
+    expect(parseJsonResult(await callTool("get_config"))).toEqual({});
+  });
+});
+
+describe("catalog tools", () => {
+  it("list_role_templates and list_source_presets return the built-in catalogs", async () => {
+    expect(parseJsonResult(await callTool("list_role_templates"))).toEqual(JSON.parse(JSON.stringify(ROLE_TEMPLATES)));
+    expect(parseJsonResult(await callTool("list_source_presets"))).toEqual(JSON.parse(JSON.stringify(SOURCE_PRESETS)));
+  });
+
+  it("list_resumes returns id/label/uploadedAt and never the stored path", async () => {
+    saveConfig(validConfigDoc({ applyProfile: { email: "a@example.com", resumes: [{ id: "r1", label: "CTO resume", path: "/private/cto.pdf", uploadedAt: "2026-11-01T00:00:00Z" }] } }));
+    const result = await callTool("list_resumes");
+    expect(parseJsonResult(result)).toEqual([{ id: "r1", label: "CTO resume", uploadedAt: "2026-11-01T00:00:00Z" }]);
+    expect(JSON.stringify(result)).not.toContain("/private/cto.pdf");
+    expect(parseJsonResult(await callTool("list_resumes"))).toHaveLength(1);
+  });
+});
+
+describe("save_config_section", () => {
+  it("saves the schedule and toggles and describes the cron", async () => {
+    saveConfig(validConfigDoc());
+    const result = parseJsonResult(await callTool("save_config_section", { schedule: "0 8 * * *", autoDraftOnScan: true })) as {
+      saved: string[];
+      schedule: string;
+      scheduleDescription: string;
+    };
+    expect(result.saved.sort()).toEqual(["autoDraftOnScan", "schedule"]);
+    expect(result.scheduleDescription).toEqual(expect.any(String));
+    expect(readRawConfig()).toMatchObject({ schedule: "0 8 * * *", autoDraftOnScan: true, profile: { name: "Ada" } });
+  });
+
+  it("replaces groups (criteria edits) after validating them", async () => {
+    saveConfig(validConfigDoc());
+    const groups = (validConfigDoc().groups as Record<string, unknown>[]).map((g) => ({ ...g, label: "Renamed" }));
+    parseJsonResult(await callTool("save_config_section", { groups }));
+    expect((readRawConfig().groups as { label: string }[])[0]?.label).toBe("Renamed");
+
+    expectToolError(await callTool("save_config_section", { groups: [] }));
+    expect((readRawConfig().groups as unknown[]).length).toBe(1);
+  });
+
+  it("rejects autoFire, sources and other sections, an empty edit and a bad cron, writing nothing", async () => {
+    saveConfig(validConfigDoc());
+    const before = JSON.stringify(readRawConfig());
+    expectToolError(await callTool("save_config_section", { autoFire: { killSwitch: false, rules: [RULE] } }));
+    expectToolError(await callTool("save_config_section", { sources: [{ id: "x", enabled: true }] }));
+    expectToolError(await callTool("save_config_section", { applyProfile: { email: "x@example.com" } }));
+    expectToolError(await callTool("save_config_section", {}));
+    expect(expectToolError(await callTool("save_config_section", { schedule: "whenever" }))).toContain("cron");
+    expect(JSON.stringify(readRawConfig())).toBe(before);
+  });
+});
+
+describe("engage_kill_switch", () => {
+  it("sets killSwitch true and keeps the rules; repeat calls are idempotent", async () => {
+    saveConfig(validConfigDoc({ autoFire: { killSwitch: false, rules: [RULE] } }));
+    expect(parseJsonResult(await callTool("engage_kill_switch"))).toEqual({ killSwitch: true, rulesKept: 1 });
+    expect(parseJsonResult(await callTool("engage_kill_switch"))).toEqual({ killSwitch: true, rulesKept: 1 });
+    expect(readRawConfig().autoFire).toEqual({ killSwitch: true, rules: [RULE] });
+  });
+
+  it("works with no auto-fire configured (rules stay empty, nothing is armed)", async () => {
+    saveConfig(validConfigDoc());
+    expect(parseJsonResult(await callTool("engage_kill_switch"))).toEqual({ killSwitch: true, rulesKept: 0 });
+    expect(readRawConfig().autoFire).toEqual({ killSwitch: true, rules: [] });
+  });
+});

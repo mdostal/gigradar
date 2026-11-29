@@ -1,0 +1,67 @@
+// T3 Code (and other MCP clients) decide whether to prompt before a tool
+// call from its annotations. Every tool is pinned to its profile here, so a
+// write tool can't ship marked read-only by accident (docs/t3-integration.md).
+import { describe, expect, it } from "vitest";
+import { READ_ONLY, WRITE, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD } from "../tool-kit.js";
+import { connectedClient, useIsolatedGigradarHome } from "./mcp-test-helpers.js";
+
+useIsolatedGigradarHome();
+
+const EXPECTED = {
+  list_gigs: READ_ONLY,
+  get_gig: READ_ONLY,
+  explain_gate: READ_ONLY,
+  get_status_summary: READ_ONLY,
+  get_metrics: READ_ONLY,
+  list_drafts: READ_ONLY,
+  get_draft: READ_ONLY,
+  get_prep_packet: READ_ONLY,
+  list_issues: READ_ONLY,
+  list_sources: READ_ONLY,
+  get_source_health: READ_ONLY,
+  get_config: READ_ONLY,
+  list_role_templates: READ_ONLY,
+  list_source_presets: READ_ONLY,
+  list_resumes: READ_ONLY,
+  update_gig_status: WRITE_IDEMPOTENT,
+  bulk_update_gig_status: WRITE_IDEMPOTENT,
+  confirm_rank_bucket: WRITE_IDEMPOTENT,
+  resolve_issue: WRITE_IDEMPOTENT,
+  engage_kill_switch: WRITE_IDEMPOTENT,
+  run_scan: WRITE_OPEN_WORLD,
+  reconcile_statuses: WRITE_OPEN_WORLD,
+  retry_source: WRITE_OPEN_WORLD,
+  test_custom_source: WRITE_OPEN_WORLD,
+  generate_draft: WRITE,
+  update_draft_content: WRITE,
+  set_draft_status: WRITE,
+  mark_draft_submitted: WRITE,
+  generate_prep_packet: WRITE,
+  save_config_section: WRITE,
+} as const;
+
+describe("tool annotations", () => {
+  it("every tool carries its expected annotations, title and description", async () => {
+    const { client, close } = await connectedClient();
+    try {
+      const { tools } = await client.listTools();
+      expect(tools.map((t) => t.name).sort()).toEqual(Object.keys(EXPECTED).sort());
+      for (const tool of tools) {
+        const expected = EXPECTED[tool.name as keyof typeof EXPECTED];
+        expect({ name: tool.name, annotations: tool.annotations }).toEqual({ name: tool.name, annotations: expected });
+        expect(tool.title, tool.name).toEqual(expect.any(String));
+        expect(tool.description?.length ?? 0, tool.name).toBeGreaterThan(20);
+      }
+    } finally {
+      await close();
+    }
+  });
+
+  it("only tools that change nothing are read-only, and none is marked destructive", () => {
+    for (const [name, a] of Object.entries(EXPECTED)) {
+      const reads = /^(list_|get_|explain_)/.test(name);
+      expect({ name, readOnly: a.readOnlyHint }).toEqual({ name, readOnly: reads });
+      expect(a.destructiveHint).toBe(false);
+    }
+  });
+});
