@@ -27,7 +27,8 @@ function walk(dir: string): string[] {
 }
 
 function sourceFiles(): string[] {
-  return walk(mcpDir).filter((f) => f.endsWith(".ts") && !f.includes(`${path.sep}__tests__${path.sep}`));
+  // .js covers the MCP Apps view code (apps/ui/app.js), which runs in the host's iframe.
+  return walk(mcpDir).filter((f) => (f.endsWith(".ts") || f.endsWith(".js")) && !f.includes(`${path.sep}__tests__${path.sep}`));
 }
 
 /** Source with line and block comments removed, so doc comments naming the rule don't trip it. */

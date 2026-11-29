@@ -23,6 +23,9 @@ const EXPECTED = {
   list_role_templates: READ_ONLY,
   list_source_presets: READ_ONLY,
   list_resumes: READ_ONLY,
+  open_shortlist: READ_ONLY,
+  open_gig: READ_ONLY,
+  open_draft: READ_ONLY,
   update_gig_status: WRITE_IDEMPOTENT,
   bulk_update_gig_status: WRITE_IDEMPOTENT,
   confirm_rank_bucket: WRITE_IDEMPOTENT,
@@ -59,7 +62,7 @@ describe("tool annotations", () => {
 
   it("only tools that change nothing are read-only, and none is marked destructive", () => {
     for (const [name, a] of Object.entries(EXPECTED)) {
-      const reads = /^(list_|get_|explain_)/.test(name);
+      const reads = /^(list_|get_|explain_|open_)/.test(name);
       expect({ name, readOnly: a.readOnlyHint }).toEqual({ name, readOnly: reads });
       expect(a.destructiveHint).toBe(false);
     }
