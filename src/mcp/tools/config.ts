@@ -27,6 +27,10 @@ import { READ_ONLY, WRITE, WRITE_IDEMPOTENT, runTool } from "../tool-kit.js";
 
 const SECRET_KEY_PATTERN = /key|token|secret|password|passwd|cookie|credential|auth/i;
 export const REDACTED = "[redacted]";
+const NON_SECRET_ENUMS: Record<string, readonly string[]> = {
+  llmCredentialKind: ["api-key", "claude-code-harness"],
+  customAuth: ["browser-session"],
+};
 
 /** Deep copy of `value` with every non-"env:" string under a secret-shaped key replaced by REDACTED. */
 export function redactSecrets(value: unknown, keyName = ""): unknown {
@@ -35,8 +39,10 @@ export function redactSecrets(value: unknown, keyName = ""): unknown {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactSecrets(v, k)]));
   }
   if (typeof value === "string" && SECRET_KEY_PATTERN.test(keyName) && !value.startsWith("env:") && value.length > 0) {
-    // Enum-like values (e.g. customAuth: "browser-session", llmCredentialKind: "api-key") aren't secrets.
-    if (/^[a-z]+(-[a-z]+)*$/.test(value) && value.length <= 32) return value;
+    // Known enum-valued settings whose names merely look secret-shaped.
+    // An explicit list, not a "looks like an enum" heuristic: a pasted
+    // value like "sk-live-..." would pass any such heuristic.
+    if (NON_SECRET_ENUMS[keyName]?.includes(value)) return value;
     return REDACTED;
   }
   return value;
