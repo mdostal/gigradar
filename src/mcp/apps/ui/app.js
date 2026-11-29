@@ -634,7 +634,7 @@
     // Keep the scroll position and the focused field across re-renders.
     var scrollY = window.scrollY;
     root.replaceChildren(bar || document.createTextNode(""), status || document.createTextNode(""), screen);
-    window.scrollTo(0, scrollY);
+    try { window.scrollTo(0, scrollY); } catch (_e) { /* host without scrollTo */ }
   }
 
   // ---------- host wiring ----------

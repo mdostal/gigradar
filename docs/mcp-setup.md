@@ -1,10 +1,12 @@
 # Using gigradar as an MCP tool
 
-gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 30 tools
+gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 33 tools
 over stdio, so any MCP client (T3 Code, Claude Code, Claude Desktop, or
 another agent) can do everything the dashboard does: sweep, list and filter
 gigs, explain a rejection, edit the criteria and schedule, stage, edit and
-approve drafts, and work through issues.
+approve drafts, and work through issues. Three of them open **MCP Apps**
+(Shortlist, Gig detail, Draft review) that render inline in the thread; see
+"MCP Apps" below.
 
 Run it directly with:
 
@@ -39,6 +41,9 @@ sites or an LLM over the network. No tool is marked destructive.
 | `get_source_health` | read-only | Per source: login session state and open issues; plus the last scan cycle. |
 | `get_config` | read-only | The raw config document. `env:` references come back as literal strings; any other secret-looking value is masked. |
 | `list_role_templates`, `list_source_presets`, `list_resumes` | read-only | The setup catalogs, and the stored resumes (id, label, upload time). |
+| `open_shortlist` | read-only | Opens the **Shortlist** app: glance header, Sweep button, filterable table. Same filters as `list_gigs` (`view`, `groupId`, `tier`, `status`, `search`, `rankBucket`). |
+| `open_gig` | read-only | Opens the **Gig detail** app for one gig: JD, per-rule gate reasons, rank bucket, draft, prep packet. |
+| `open_draft` | read-only | Opens the **Draft review** app for a gig's draft: edit, approve or reject, copy-ready text, "I submitted it". |
 | `update_gig_status`, `bulk_update_gig_status` | write, idempotent | Set one or many gigs' pipeline status. |
 | `confirm_rank_bucket` | write, idempotent | Confirm (or clear) a gig's rank bucket in a group. |
 | `resolve_issue` | write, idempotent | Mark an issue resolved. |
@@ -101,6 +106,37 @@ MCP servers from the repo's `.mcp.json` (per T3's own docs; see
 Things to ask for: "sweep and show me today's picks", "why was
 braintrust:123 rejected?", "raise my minimum rate in group 1 to 150",
 "draft an application for the top pick", "I submitted it, mark it".
+
+## MCP Apps
+
+Three apps, built to the [MCP Apps](https://github.com/modelcontextprotocol/ext-apps)
+standard (`@modelcontextprotocol/ext-apps`), render below their tool call in
+a T3 Code thread on desktop, web and phone, in the host's light or dark
+theme. Each is a `ui://gigradar/*.html` resource served by the same MCP
+server (`src/mcp/apps/`); the agent opens one by calling its `open_*` tool.
+
+| App | Opened by | What you can do in it |
+| --- | --- | --- |
+| Shortlist | `open_shortlist` | See counts by tier, new gigs, open issues and the last scan; **Sweep now** (`run_scan`); switch Today/All; filter by group, tier, status, rank bucket and text; change a row's status (`update_gig_status`); tick rows and mark them **Applied elsewhere** (`bulk_update_gig_status`); confirm a rank bucket (`confirm_rank_bucket`); open a gig. |
+| Gig detail | `open_gig`, or a row in Shortlist | Read the JD and every gate rule with its pass/fail reason; set status and rank bucket; **Generate draft** (`generate_draft`); the prep packet tab (`generate_prep_packet`); open the job page outside the app. |
+| Draft review | `open_draft`, or Gig detail | Edit cover text and answers while the draft is `draft` (`update_draft_content`); **Approve** or **Reject** (`set_draft_status`); copy the ready text; open the job page; **I submitted it** (`mark_draft_submitted`). |
+
+- **Every write asks first.** App buttons call the tools in the table
+  above. The `open_*` tools are read-only (the apps re-call them to refresh);
+  everything else isn't, so T3 asks before each one runs.
+- **Nothing submits.** Approving only records your sign-off. You paste the
+  copy-ready text into the job site and send it yourself, then press
+  "I submitted it", which records that and sends nothing.
+- **Requirements**: T3 Code with Codex or Claude Code 2.1.301+. Apps stay
+  visible after a turn but only respond while the thread's agent session is
+  running. Job links open through the host (outside the app), because
+  navigating the app's own frame would stop it.
+- **No network from the app.** Each resource is one self-contained HTML
+  document (the ext-apps runtime is inlined at serve time, no build step)
+  with an empty CSP allow-list. Gig text is shown as text, never as HTML.
+
+Things to ask for: "open my shortlist", "show me braintrust:123",
+"open the draft for the top pick".
 
 ## Claude Desktop (`claude_desktop_config.json`)
 

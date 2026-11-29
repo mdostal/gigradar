@@ -147,6 +147,12 @@ Rules that bind every tool:
 
 ## MCP Apps (story 4, PANT-1557)
 
+**Status: built** (`src/mcp/apps/`, tools `open_shortlist`, `open_gig`,
+`open_draft`; user-facing notes in `docs/mcp-setup.md`'s "MCP Apps"). The
+three apps share one inlined HTML document; Shortlist can navigate to Gig
+detail and on to Draft review in place, so the whole loop stays in one
+rendered app. Not verified yet: a recorded run inside T3 Code itself.
+
 Three apps, built to the ext-apps standard and served as `ui://` resources
 from the same MCP server. Each app calls the story 3 tools, so T3's
 consent prompt covers every write.

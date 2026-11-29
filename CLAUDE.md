@@ -65,9 +65,11 @@ release pipeline.
 ## Using gigradar as an MCP tool
 
 gigradar ships an MCP server (`src/mcp/server.ts`, tools in `src/mcp/tools/`,
-run via `npm run mcp`) exposing 30 tools over stdio that cover the whole
+run via `npm run mcp`) exposing 33 tools over stdio that cover the whole
 dashboard loop: sweep, list and filter, explain a rejection, edit criteria
-and schedule, stage/edit/approve drafts, issues. Every tool carries an
+and schedule, stage/edit/approve drafts, issues. Three of them (`open_shortlist`,
+`open_gig`, `open_draft`) open MCP Apps from `src/mcp/apps/` (view code in
+`src/mcp/apps/ui/`, served inline; gig text only via `textContent`). Every tool carries an
 accurate `readOnlyHint` (pinned by `src/mcp/__tests__/annotations.test.ts`).
 No tool may submit, arm auto-fire or edit its rules, and nothing under
 `src/mcp/` may import `src/lib/submit/`, `src/lib/apply/autofire.ts` or

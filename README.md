@@ -91,7 +91,7 @@ const needs: Needs = {
 - **Matching:** the explainable gate (every rule's pass/fail reason is shown in the gig detail panel and the All Gigs ⚠ tooltip), per-group tiering and scoring, rate-aware match bands (in/near/out of band), rule-based rank buckets with an opt-in AI overlay, and an opt-in AI-verification pass for keyword false positives.
 - **App:** Dashboard, All Gigs, Today's Picks, Drafts, Issues and a Config dashboard; runs in the browser, in Electron, or as the packaged macOS app with auto-update.
 - **Apply:** assisted-apply drafting with resume management and profile-assist. Submitting stays with you; the only automated submission is the opt-in, trust-gated auto-fire system, which is off by default.
-- **Integrations:** an MCP server (30 tools covering the dashboard loop, [`docs/mcp-setup.md`](docs/mcp-setup.md)), and a Pantheon adapter that can start runs, read the explained shortlist and stage (never submit) drafts ([`docs/pantheon-adapter.md`](docs/pantheon-adapter.md)).
+- **Integrations:** an MCP server (33 tools covering the dashboard loop, plus Shortlist, Gig detail and Draft review MCP Apps that render in T3 Code threads, [`docs/mcp-setup.md`](docs/mcp-setup.md)), and a Pantheon adapter that can start runs, read the explained shortlist and stage (never submit) drafts ([`docs/pantheon-adapter.md`](docs/pantheon-adapter.md)).
 - **Scheduler:** cron-driven scans with per-source backoff and desktop notifications.
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design and build-out roadmap. Project site: [mdostal.github.io/gigradar](https://mdostal.github.io/gigradar/).

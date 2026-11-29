@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- Three MCP Apps for T3 Code threads: **Shortlist** (counts by tier, a
+  Sweep button, a filterable table with a Today view, per-row status, bulk
+  "applied elsewhere", rank buckets), **Gig detail** (the job description,
+  every gate rule with its reason, Generate draft, the prep packet) and
+  **Draft review** (edit, approve or reject, copy-ready text, "I submitted
+  it"). Every change asks you first in T3, and nothing is ever submitted
+  for you. See `docs/mcp-setup.md`'s "MCP Apps".
 - A Pantheon adapter: when gigradar runs inside Pantheon, Pantheon can
   start a radar run, check on it, and read the shortlist back — every gig
   that passed and every one that didn't, each with the reasons the gate
