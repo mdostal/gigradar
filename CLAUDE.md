@@ -64,8 +64,13 @@ release pipeline.
 
 ## Using gigradar as an MCP tool
 
-gigradar ships an MCP server (`src/mcp/server.ts`, run via `npm run mcp`)
-exposing 5 tools over stdio: `list_gigs`, `get_gig`, `update_gig_status`,
-`get_status_summary`, `run_scan`. See
-[`docs/mcp-setup.md`](docs/mcp-setup.md) for copy-pasteable client config
-for both Claude Desktop and Claude Code.
+gigradar ships an MCP server (`src/mcp/server.ts`, tools in `src/mcp/tools/`,
+run via `npm run mcp`) exposing 30 tools over stdio that cover the whole
+dashboard loop: sweep, list and filter, explain a rejection, edit criteria
+and schedule, stage/edit/approve drafts, issues. Every tool carries an
+accurate `readOnlyHint` (pinned by `src/mcp/__tests__/annotations.test.ts`).
+No tool may submit, arm auto-fire or edit its rules, and nothing under
+`src/mcp/` may import `src/lib/submit/`, `src/lib/apply/autofire.ts` or
+`src/app` (`src/mcp/__tests__/no-submit-path.test.ts`). See
+[`docs/mcp-setup.md`](docs/mcp-setup.md) for the tool table and client
+config for T3 Code, Claude Code and Claude Desktop.

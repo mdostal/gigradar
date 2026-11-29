@@ -99,6 +99,11 @@ Legend for **Decision**:
 
 ## MCP tools (story 3, PANT-1556)
 
+Shipped in PANT-1556; `docs/mcp-setup.md` has the final tool table. Deferred
+to story 5: `add_source`, `set_source_enabled`, `ingest_resume`,
+`remove_resume` (and `propose_config_edit`; `save_config_section` shipped).
+`resolve_issue` and `engage_kill_switch` shipped as write, idempotent.
+
 Every tool carries MCP `annotations`. T3 asks before an MCP App runs any
 tool that isn't read-only, so `readOnlyHint` has to be accurate. A read
 tool marked as a write tool causes needless prompts. A write tool marked
