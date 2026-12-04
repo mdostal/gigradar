@@ -1,3 +1,4 @@
+import { listAvoidedDraftPhrases } from "@/lib/store/draft-learning";
 import { listContent } from "@/lib/store/content";
 import { listDrafts } from "@/lib/store";
 import { ContentForm } from "./content-form";
@@ -8,6 +9,7 @@ const field = "block w-full rounded border border-slate-300 p-2 text-sm";
 
 export default function ContentPage() {
   const items = listContent();
+  const avoidedPhrases = listAvoidedDraftPhrases();
   const usage = new Map<string, number>();
   for (const draft of listDrafts()) {
     const review = draft.content.grounding;
@@ -52,6 +54,15 @@ export default function ContentPage() {
         </div>
       </section>
       <ContentForm action="refresh" label="Refresh configured folders and URLs" />
+      <section className="space-y-2" aria-labelledby="avoid-phrases">
+        <h2 id="avoid-phrases" className="font-semibold">Phrases to avoid</h2>
+        <p className="text-sm text-slate-600">Drafts try to avoid three-word phrases you removed from at least two applications.</p>
+        {avoidedPhrases.length > 0 ? (
+          <ul className="list-disc pl-5 text-sm">
+            {avoidedPhrases.map((phrase) => <li key={phrase}>{phrase}</li>)}
+          </ul>
+        ) : <p className="text-sm text-slate-600">No repeated removals yet.</p>}
+      </section>
       <section className="space-y-3" aria-label="Library items">
         {items.length === 0 && <p className="text-sm text-slate-600">Your library is empty.</p>}
         {items.map((item) => (

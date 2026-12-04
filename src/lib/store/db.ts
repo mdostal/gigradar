@@ -128,6 +128,7 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   // "which profile did this gig clear," only the primary group's own).
   ensureColumn(db, "gigs", "matched_group_profile_ids", "TEXT");
   ensureDraftsSubmittingStatus(db);
+  ensureApplicantAnswersTopicShape(db);
   return db;
 }
 
@@ -176,6 +177,40 @@ function ensureDraftsSubmittingStatus(db: DatabaseSyncType): void {
   });
 }
 
+/**
+ * `applicant_answers` briefly existed on `dev` in a second shape
+ * (`id`, `question_key`, ... with no `topic`). A database created in that
+ * window keeps the old table, because `CREATE TABLE IF NOT EXISTS` never
+ * reshapes one, and every answer-memory read would then fail on the missing
+ * `topic` column. Rebuild it in the current shape, keeping the rows: the
+ * normalised question becomes the topic.
+ */
+function ensureApplicantAnswersTopicShape(db: DatabaseSyncType): void {
+  const cols = (db.prepare(`PRAGMA table_info(applicant_answers)`).all() as Array<{ name: string }>).map((c) => c.name);
+  if (cols.length === 0 || cols.includes("topic")) return;
+
+  withTransaction(db, () => {
+    db.exec(`ALTER TABLE applicant_answers RENAME TO applicant_answers_pre_topic`);
+    execWithBusyRetry(db, SCHEMA_SQL, DEFAULT_BUSY_TIMEOUT_MS);
+    db.exec(`INSERT OR IGNORE INTO applicant_answers (topic, question, answer, category, source, updated_at)
+      SELECT question_key, question, answer, NULL, source, updated_at FROM applicant_answers_pre_topic`);
+    db.exec(`DROP TABLE applicant_answers_pre_topic`);
+  });
+}
+
+/**
+ * `DatabaseSync.isOpen` does not exist on every Node this runs on (Node
+ * 22.12, the version CI and the packaged sidecar pin, has no such
+ * property). Reading it as "closed" there made every getDb() call open a
+ * new connection, and a second connection opened inside withTransaction()
+ * waits on the first one's write lock until "database is locked". Only
+ * closeDb() closes the shared connection, and it clears `shared` when it
+ * does, so a missing property means open.
+ */
+function isOpen(db: DatabaseSyncType): boolean {
+  return (db as { isOpen?: boolean }).isOpen ?? true;
+}
+
 export interface GetDbOptions {
   /** Override the db file path. Defaults to GIGRADAR_DB_PATH env, then the XDG data dir. Pass ":memory:" in tests. */
   path?: string;
@@ -191,7 +226,7 @@ export interface GetDbOptions {
 export function getDb(opts: GetDbOptions = {}): DatabaseSyncType {
   const dbPath = opts.path ?? process.env.GIGRADAR_DB_PATH ?? getDefaultDbPath();
 
-  if (shared?.isOpen) {
+  if (shared && isOpen(shared)) {
     if (sharedPath === dbPath) return shared;
     throw new Error(
       `gigradar store: getDb() already holds a connection open at "${sharedPath}"; ` +
@@ -207,7 +242,7 @@ export function getDb(opts: GetDbOptions = {}): DatabaseSyncType {
 
 /** Closes the shared connection if open. For tests and graceful shutdown. */
 export function closeDb(): void {
-  if (shared?.isOpen) shared.close();
+  if (shared && isOpen(shared)) shared.close();
   shared = undefined;
   sharedPath = undefined;
 }

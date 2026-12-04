@@ -72,3 +72,13 @@ export function reviewGrounding(
 export function editedGrounding(): DraftGrounding {
   return { evidenceIds: [], voiceIds: [], citations: [], warnings: [{ question: null, sentence: "", reason: "edited" }] };
 }
+
+export function applicationWording(draft: Pick<DraftContent, "coverText" | "answers">): string {
+  return [draft.coverText, ...Object.values(draft.answers)].map((text) => text.trim()).filter(Boolean).join("\n\n");
+}
+
+export function editedApplicationWording(draft: DraftContent): string | undefined {
+  if (!draft.originalWording) return undefined;
+  const text = applicationWording(draft);
+  return text && text !== applicationWording(draft.originalWording) ? text : undefined;
+}

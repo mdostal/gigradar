@@ -166,6 +166,8 @@ export interface FixtureResult {
 }
 
 export interface EvalReport {
+  /** Present on built-in runs recorded after draft-quality scoring was added. */
+  draftQuality?: import("../draft-quality/run.js").DraftEvalReport;
   candidate: string;
   suite: string;
   ranAt: string;
