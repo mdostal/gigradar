@@ -159,7 +159,6 @@ export const ResumeRecordSchema = z.object({
   label: z.string().min(1),
   path: z.string().min(1),
   uploadedAt: z.string(),
-  /** PANT-1840: the uploaded file name, compared against the job site's review page. */
 });
 
 /** True when `pattern` compiles as a JavaScript regular expression. */

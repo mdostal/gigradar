@@ -169,7 +169,6 @@ export interface ResumeRecord {
   path: string;
   /** ISO datetime this resume was uploaded/added. */
   uploadedAt: string;
-
 }
 
 /**

@@ -38,6 +38,7 @@ const EXPECTED = {
   mark_draft_submitted: WRITE,
   generate_prep_packet: WRITE,
   save_config_section: WRITE,
+  save_resume_rules: WRITE_IDEMPOTENT,
 } as const;
 
 describe("tool annotations", () => {

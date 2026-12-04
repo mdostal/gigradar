@@ -51,7 +51,7 @@ export async function updateDraftContentAction(
   }
 
   try {
-    saveDraft(gigKey, { ...content, resumeId: existing.content.resumeId });
+    saveDraft(gigKey, { ...content, resumeId: existing.content.resumeId, resumeReason: existing.content.resumeReason });
   } catch (e) {
     return actionErr(e);
   }

@@ -135,6 +135,7 @@ describe("createServer: tool registration", () => {
         "retry_source",
         "run_scan",
         "save_config_section",
+        "save_resume_rules",
         "set_draft_status",
         "test_custom_source",
         "update_draft_content",

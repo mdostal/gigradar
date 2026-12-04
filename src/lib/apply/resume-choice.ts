@@ -13,8 +13,6 @@ export interface ResumeChoice {
   reason: string;
   /** 1-based index into `applyProfile.resumeRules` when `source` is "rule". */
   ruleNumber?: number;
-  /** Rules or settings that point at a resume that is no longer stored; shown so they can be fixed. */
-  warnings: string[];
 }
 
 /** A per-gig choice made by the owner, persisted by store/resume-overrides.ts. */
@@ -67,18 +65,16 @@ function describe(record: ResumeRecord): string {
 export function chooseResume(gig: GigText, applyProfile: ResumeProfile, override?: ResumeOverride | null): ResumeChoice {
   const resumes = applyProfile?.resumes ?? [];
   const byId = new Map(resumes.map((r) => [r.id, r]));
-  const warnings: string[] = [];
   const chosen = (record: ResumeRecord, source: ResumeChoiceSource, reason: string, ruleNumber?: number): ResumeChoice => ({
     resumeId: record.id,
     label: record.label,
     source,
     reason,
     ...(ruleNumber !== undefined ? { ruleNumber } : {}),
-    warnings,
   });
 
   if (resumes.length === 0) {
-    return { resumeId: null, label: null, source: "none", reason: "No resume is stored yet. Upload one under Profile.", warnings };
+    return { resumeId: null, label: null, source: "none", reason: "No resume is stored yet. Upload one under Profile." };
   }
 
   if (override) {
@@ -87,7 +83,7 @@ export function chooseResume(gig: GigText, applyProfile: ResumeProfile, override
       const note = override.note?.trim();
       return chosen(record, "override", `Chosen by hand for this gig${note ? `: ${note}` : ""}.`);
     }
-    return { resumeId: null, label: null, source: "none", reason: `The manually chosen resume (${override.resumeId}) is no longer stored. Choose another resume or clear the override.`, warnings };
+    return { resumeId: null, label: null, source: "none", reason: `The manually chosen resume (${override.resumeId}) is no longer stored. Choose another resume or clear the override.` };
   }
 
   const rules = applyProfile?.resumeRules ?? [];
@@ -96,7 +92,7 @@ export function chooseResume(gig: GigText, applyProfile: ResumeProfile, override
     if (!why) continue;
     const record = byId.get(rule.resumeId);
     if (!record) {
-      return { resumeId: null, label: null, source: "none", reason: `Rule ${i + 1} matched, but resume ${rule.resumeId} is no longer stored. Update the rule.`, warnings };
+      return { resumeId: null, label: null, source: "none", reason: `Rule ${i + 1} matched, but resume ${rule.resumeId} is no longer stored. Update the rule.` };
     }
     const note = rule.note?.trim();
     return chosen(record, "rule", `Rule ${i + 1}: ${why}${note ? ` (${note})` : ""}, so ${describe(record)}.`, i + 1);
@@ -108,7 +104,7 @@ export function chooseResume(gig: GigText, applyProfile: ResumeProfile, override
     if (record) {
       return chosen(record, "default", `No rule matched; using the default resume ${describe(record)}.`);
     }
-    return { resumeId: null, label: null, source: "none", reason: `The default resume (${defaultId}) is no longer stored. Update the default.`, warnings };
+    return { resumeId: null, label: null, source: "none", reason: `The default resume (${defaultId}) is no longer stored. Update the default.` };
   }
 
   if (resumes.length === 1) {
@@ -121,7 +117,6 @@ export function chooseResume(gig: GigText, applyProfile: ResumeProfile, override
     label: null,
     source: "none",
     reason: `No rule matched and no default resume is set, so none of the ${resumes.length} stored resumes was chosen. Add a rule or a default under Resumes, or pick one for this gig.`,
-    warnings,
   };
 }
 

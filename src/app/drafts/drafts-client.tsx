@@ -228,10 +228,10 @@ function DraftCard({ item, checked, onToggleChecked }: { item: DraftListItem; ch
             <>
               <p>Chosen resume · {item.resumeChoice.label ?? "None"}</p>
               <p>{item.resumeChoice.reason}</p>
-              {item.resumeChoice.warnings.map((warning) => <p key={warning}>{warning}</p>)}
             </>
           )}
           <p>Draft resume · {item.resumes?.find((resume) => resume.id === item.content.resumeId)?.label ?? item.content.resumeId ?? "None"}</p>
+          {item.content.resumeReason && item.content.resumeReason !== item.resumeChoice.reason && <p>{item.content.resumeReason}</p>}
           {item.status !== "submitted" && item.status !== "submitting" && (
             <>
               <label className="flex max-w-sm flex-col">

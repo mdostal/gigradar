@@ -529,7 +529,11 @@ export async function stageApplication(
     throw new Error(`Unknown stored resume "${resumeId}".`);
   }
   const choice = chooseResume(r.gig, config.applyProfile, resumeId === undefined ? override : { resumeId });
-  const content = await generateDraft(r.gig, config.profile, config.applyProfile, credential, format, choice.resumeId ?? null, config.applicationTerms);
+  const generated = await generateDraft(r.gig, config.profile, config.applyProfile, credential, format, choice.resumeId ?? null, config.applicationTerms);
+  const content = choice.resumeId ? {
+    ...generated,
+    resumeReason: generated.resumeId ? choice.reason : `The chosen resume "${choice.label}" could not be read.`,
+  } : generated;
   saveDraft(key, content, storeOpts);
 
   return { gig: r.gig, content, status: "draft" };
