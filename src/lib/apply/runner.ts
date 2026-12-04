@@ -16,6 +16,7 @@ import { gigKey, listGroupScores, recordScan, saveDraft } from "../store/index.j
 import type { DbOption, RecordScanOptions, SourceScanBatch } from "../store/index.js";
 import { loadConfig } from "../config/load.js";
 import { generateDraft, resolveApplicationFormat } from "./draft.js";
+import { buildSavedAnswersBlock, recallAnswers } from "./answer-memory.js";
 
 /**
  * scan-pipeline-per-source-timeout story (usability-and-completeness-audit
@@ -520,7 +521,15 @@ export async function stageApplication(
   // falls back to generateDraft()'s own default (the first stored resume),
   // preserving the old single-resume behavior byte-for-byte. The resume
   // actually used (if any) rides through on `content.resumeId`.
-  const content = await generateDraft(r.gig, config.profile, config.applyProfile, credential, format, resumeId);
+  const content = await generateDraft(
+    r.gig,
+    config.profile,
+    config.applyProfile,
+    credential,
+    format,
+    resumeId,
+    buildSavedAnswersBlock(recallAnswers(undefined, storeOpts)),
+  );
   saveDraft(gigKey(r.gig.sourceId, r.gig.externalId), content, storeOpts);
 
   return { gig: r.gig, content, status: "draft" };

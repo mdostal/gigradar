@@ -206,6 +206,8 @@ export async function generateDraft(
   credential: LlmCredential,
   format: DraftFormat = "cover-letter",
   resumeId?: string,
+  /** answer-memory story: buildSavedAnswersBlock()'s output (apply/answer-memory.ts), the owner's saved form answers. Omitted = none saved. */
+  savedAnswersBlock?: string,
 ): Promise<DraftContent> {
   const selectedResume = pickResume(applyProfile.resumes, resumeId);
   const resumeFile = selectedResume ? loadResume(selectedResume.path) : undefined;
@@ -229,6 +231,7 @@ export async function generateDraft(
         "not explicitly present in the applicant data/resume below. If something isn't stated, do not claim it.",
     },
     { type: "text", text: buildApplicantDataBlock(profile, applyProfile) },
+    ...(savedAnswersBlock ? [{ type: "text" as const, text: savedAnswersBlock }] : []),
     ...(resumeBlock ? [{ type: "text" as const, text: "The applicant's real, current resume file follows:" }, resumeBlock] : []),
     { type: "text", text: buildGigDataBlock(gig) },
     { type: "text", text: `Now report the complete drafted application via the ${DRAFT_TOOL_NAME} structured output.` },

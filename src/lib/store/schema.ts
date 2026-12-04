@@ -232,4 +232,21 @@ CREATE TABLE IF NOT EXISTS adapter_run_results (
   gig      TEXT NOT NULL,            -- JSON-stringified Gig snapshot without raw
   PRIMARY KEY (run_id, gig_key)
 ) STRICT;
+
+-- Answer memory (answer-memory story). The owner's own confirmed answers to
+-- the questions application forms keep asking (work authorization, address,
+-- availability, past-project facts), so nobody has to be asked twice. One
+-- row per topic; saving a topic again REPLACES its answer (a correction),
+-- it never appends a second, conflicting one. source says where the answer
+-- came from ("owner, 2026-12-03", a file, a profile page) so a reader can
+-- tell a confirmed answer from an inferred one. Personal data: lives only
+-- in the owner's own database, never in this repo.
+CREATE TABLE IF NOT EXISTS applicant_answers (
+  topic       TEXT PRIMARY KEY,   -- short stable slug, e.g. "work-authorization"
+  question    TEXT NOT NULL,      -- how forms phrase it, for matching
+  answer      TEXT NOT NULL,
+  category    TEXT,               -- free-form grouping, e.g. "eligibility"
+  source      TEXT,               -- where the answer came from
+  updated_at  TEXT NOT NULL       -- ISO datetime
+) STRICT;
 `;

@@ -231,3 +231,16 @@ export interface StoredAdapterRunResult {
   /** The gig as gated, without `Gig.raw`. */
   gig: Omit<Gig, "raw">;
 }
+
+/** One remembered form answer (applicant_answers, schema.ts). */
+export interface StoredApplicantAnswer {
+  /** Short stable slug; saving the same topic again replaces the answer. */
+  topic: string;
+  /** How forms phrase the question, used for matching. */
+  question: string;
+  answer: string;
+  category: string | null;
+  /** Where the answer came from (the owner on a date, a file, a profile page). */
+  source: string | null;
+  updatedAt: string;
+}
