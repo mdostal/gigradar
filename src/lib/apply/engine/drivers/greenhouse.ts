@@ -148,7 +148,7 @@ function readLabel(el: Element | null | undefined): { text: string; required: bo
   return { text: label, required };
 }
 
-function detectChallenge(document: Document): FormSnapshot["humanVerification"] | undefined {
+export function detectChallenge(document: Document): FormSnapshot["humanVerification"] | undefined {
   for (const frame of visible(document, "iframe")) {
     const src = (frame.getAttribute("src") ?? "").toLowerCase();
     const title = (frame.getAttribute("title") ?? "").toLowerCase();
@@ -459,7 +459,15 @@ function snapshot(html: string, url: string): FormSnapshot {
 
   const form = visible(document, FORM_SELECTOR)[0];
   if (form) {
-    const questions = readQuestions(document, form);
+    let questions: FormQuestion[];
+    try {
+      questions = readQuestions(document, form);
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith("cannot address required control")) {
+        throw new Error(`greenhouse: ${err.message}`, { cause: err });
+      }
+      throw err;
+    }
     const submit = visible(form, SUBMIT_SELECTOR)[0];
     const submitId = submit?.getAttribute("id");
     const formId = form.getAttribute("id") ?? "";
@@ -496,7 +504,7 @@ export function plan(snap: FormSnapshot, answers: ResolvedAnswer[]): FillAction[
   const actions: FillAction[] = [];
   for (const answer of answers) {
     const question = snap.questions.find((q) => q.id === answer.question.id);
-    if (!question) throw new Error(`greenhouse: answer for a question that is not on the form: "${answer.question.label}"`);
+    if (!question) throw new Error(`${snap.driverId}: answer for a question that is not on the form: "${answer.question.label}"`);
     const { id: questionId, selector } = question;
     const wanted = answer.values ?? [answer.value];
     const have = (question.currentValue ?? "").split(";").map((v) => v.trim().toLowerCase());
@@ -520,12 +528,12 @@ export function plan(snap: FormSnapshot, answers: ResolvedAnswer[]): FillAction[
         else if (question.kind === "select") actions.push({ type: "select-native", questionId, selector, optionText: answer.value });
         else if (question.kind === "multiselect") {
           // select-native picks one option; a second would replace the first.
-          if (wanted.length !== 1 || wanted[0] === undefined) throw new Error(`greenhouse: cannot choose several options in the native list "${question.label}"`);
+          if (wanted.length !== 1 || wanted[0] === undefined) throw new Error(`${snap.driverId}: cannot choose several options in the native list "${question.label}"`);
           actions.push({ type: "select-native", questionId, selector, optionText: wanted[0] });
         } else actions.push({ type: "type", questionId, selector, value: answer.value });
         break;
       default:
-        throw new Error(`greenhouse: unknown control "${question.control}" for "${question.label}"`);
+        throw new Error(`${snap.driverId}: unknown control "${question.control}" for "${question.label}"`);
     }
   }
   return actions;

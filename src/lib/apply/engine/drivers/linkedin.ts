@@ -1,9 +1,10 @@
 import { parseHTML } from "linkedom";
 import type { AtsDriver, FormQuestion, FormSnapshot } from "../types.js";
-import { plan, readQuestions, visible } from "./greenhouse.js";
+import { detectChallenge, plan, readQuestions, visible } from "./greenhouse.js";
 
 const ID = "linkedin-easy-apply";
 const DIALOG = ".jobs-easy-apply-modal, dialog[open], [role=dialog]";
+const RESUME_NAME = ".jobs-document-upload__title, .jobs-document-upload-redesign-card__file-name, .jobs-easy-apply-review__file-name";
 const FOLLOW = /^follow (company\b|.+ to stay up to date\b)/i;
 const DAILY_LIMIT = /(?:daily (?:application |easy apply )?limit|limit (?:for|of) (?:today|daily|easy apply)|(?:reached|exceeded).{0,80}(?:application|easy apply).{0,30}limit|too many applications today)/i;
 const APPLIED = /^(?:applied(?:\s+(?:on\b|\d+\b|today\b|yesterday\b).*)?|you(?:'ve| have) already applied|application submitted)$/i;
@@ -39,10 +40,12 @@ function snapshot(html: string, url: string): FormSnapshot {
   const notices = visible(document, `${NOTICE}, dialog[open] h2, [role=dialog] h2`).map((el) => clean(el.textContent));
   if (notices.some((notice) => DAILY_LIMIT.test(notice))) return { ...base, state: "rate-limited" };
 
+  const humanVerification = detectChallenge(document);
+  if (humanVerification) return { ...base, state: "human-verification", humanVerification };
+  const confirmation = notices.find((notice) => CONFIRMED.test(notice));
   const dialog = dialogs.find((el) => el.matches(".jobs-easy-apply-modal") ||
     visible(el, "h1, h2, h3").some((heading) => /^(?:easy apply|apply to\b|review your application)/i.test(clean(heading.textContent))));
   if (!dialog) {
-    const confirmation = notices.find((notice) => CONFIRMED.test(notice));
     if (confirmation) return { ...base, state: "confirmation", confirmationText: confirmation };
 
     const statuses = visible(document, JOB_STATUS).map((el) => clean(el.textContent));
@@ -57,7 +60,8 @@ function snapshot(html: string, url: string): FormSnapshot {
   const buttons = visible(dialog, "button");
   const next = buttons.find((button) => /^(?:next|review|continue to next step|review your application)$/i.test(buttonLabel(button)));
   const submit = buttons.find((button) => /^submit application$/i.test(buttonLabel(button)));
-  const heading = visible(dialog, "h2, h3, h4").map((el) => clean(el.textContent)).join("|");
+  if (confirmation && !submit && !next) return { ...base, state: "confirmation", confirmationText: confirmation };
+  const headings = visible(dialog, "h2, h3, h4").map((el) => clean(el.textContent));
   const progress = visible(dialog, 'progress, [role=progressbar]')[0];
   const questions = readQuestions(document, dialog).map((question): FormQuestion => (
     question.kind === "checkbox" && FOLLOW.test(question.label) ? { ...question, kind: "consent" } : question
@@ -65,16 +69,14 @@ function snapshot(html: string, url: string): FormSnapshot {
   const errors = [...new Set(visible(dialog, `${NOTICE}, .fb-dash-form-element__error-field, [id$="-error"]`)
     .map((el) => clean(el.textContent)).filter(Boolean))];
 
-  const review = visible(dialog, '.jobs-easy-apply-review, .jobs-easy-apply-content').find((el) =>
-    visible(el, "h2, h3, h4").some((title) => /^review your application$/i.test(clean(title.textContent))));
+  const review = headings.some((heading) => /^review your application$/i.test(heading));
   const reviewResumes = review
-    ? [...new Set(visible(review, '.jobs-document-upload__title, a[download], a[href*=".pdf"]')
-      .map((el) => clean(el.textContent)).filter(Boolean))]
+    ? [...new Set(visible(dialog, RESUME_NAME).map((el) => clean(el.textContent)).filter(Boolean))]
     : [];
   return {
     ...base,
     state: "form",
-    step: JSON.stringify([heading, progress?.getAttribute("value") ?? progress?.getAttribute("aria-valuenow"),
+    step: JSON.stringify([headings, progress?.getAttribute("value") ?? progress?.getAttribute("aria-valuenow"),
       next && buttonLabel(next), !!submit, questions.map((q) => q.id)]),
     questions,
     errors,

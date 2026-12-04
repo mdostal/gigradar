@@ -196,9 +196,9 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
     const duplicate = await deps.findDuplicate?.(item);
     if (duplicate) return finish("duplicate", [duplicate.reason]);
 
-    const matchedDriver = deps.resolveDriver(item.url);
-    if (!matchedDriver) return finish("skipped", [`no ATS driver matches ${item.url}`]);
-    const driver = matchedDriver;
+    const driver = deps.resolveDriver(item.url);
+    if (!driver) return finish("skipped", [`no ATS driver matches ${item.url}`]);
+    const activeDriver = driver;
     result.driverId = driver.id;
     await deps.onAttemptStart?.(item, driver.id);
 
@@ -230,7 +230,7 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
       const previous = form;
       let clickError: string | undefined;
       try {
-        await deps.actuator.perform({ type: "click", questionId: "", selector: selector });
+        await deps.actuator.perform({ type: "click", questionId: "", selector });
       } catch (err) {
         clickError = messageOf(err);
       }
@@ -269,10 +269,10 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
         if (round === MAX_FILL_ROUNDS) return finish("failed", [`the form was still adding questions after ${MAX_FILL_ROUNDS} fill rounds`]);
         for (const q of pending) seen.add(q.id);
 
-        const declines = pending.filter((q) => q.kind === "consent" && !q.required && driver.declineConsent?.(q));
+        const declines = pending.filter((q) => q.kind === "consent" && !q.required && activeDriver.declineConsent?.(q));
         const resolution = resolveAnswers(pending.filter((q) => !declines.includes(q)), knowledge);
         for (const question of declines) {
-          const source = `rule:${driver.id}:decline-optional-consent`;
+          const source = `rule:${activeDriver.id}:decline-optional-consent`;
           resolution.resolved.push({ question, value: "unchecked", source });
           resolution.consents.push({ questionId: question.id, text: question.label, decision: "declined", source });
         }
@@ -288,35 +288,59 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
           );
         }
 
-        for (const action of driver.plan(form, resolution.resolved)) await deps.actuator.perform(action);
+        try {
+          for (const action of activeDriver.plan(form, resolution.resolved)) await deps.actuator.perform(action);
+        } catch (err) {
+          const afterError = await read().catch(() => undefined);
+          if (afterError?.state === "rate-limited") return finish("rate-limited", ["the site is limiting applications"]);
+          throw err;
+        }
         result.answersUsed.push(...resolution.resolved.map((a) => ({ questionId: a.question.id, label: a.question.label, source: a.source })));
-        result.consents.push(...resolution.consents);
         const resume = resolution.resolved.find((a) => a.question.kind === "file" && a.source.startsWith("resume:"));
         if (resume) result.resumeUsed = resume.source.slice("resume:".length);
-        for (const consent of resolution.consents) await deps.onConsent?.(consent, item);
 
         form = await read();
         const afterFill = nonFormOutcome(form);
         if (afterFill) return finish(afterFill.status, afterFill.reasons);
         if (form.state !== "form") return finish("failed", ["the page left the form before anything was submitted"]);
         const errors = [...form.errors.map(fromPage), ...fillErrors(answers.slice(stepAnswersStart), form)];
-        if (errors.length > 0) return finish("failed", errors);
+        for (const consent of resolution.consents) {
+          const current = form.questions.find((question) => question.id === consent.questionId);
+          if (!current || (current.currentValue === "checked") !== (consent.decision === "given")) continue;
+          result.consents.push(consent);
+          await deps.onConsent?.(consent, item);
+        }
+        if (errors.length > 0) return finish("failed", [
+          ...errors,
+          ...(form.advance ? form.questions.map((q) => `field on step: "${fromPage(q.label)}"`) : []),
+        ]);
       }
-
     }
 
     const decision = await deps.decideSubmit(item);
     if (!decision.allowed) return finish("filled", decision.reasons);
 
+    if (driver.reviewErrors) {
+      const rechecked = await read();
+      const outcome = nonFormOutcome(rechecked);
+      if (outcome) return finish(outcome.status, outcome.reasons);
+      if (rechecked.state !== "form" || rechecked.step !== form.step) {
+        return finish("failed", ["the review step changed before submit"]);
+      }
+      const errors = [...rechecked.errors, ...driver.reviewErrors(rechecked, knowledge.resumes?.resume)];
+      if (errors.length > 0) return finish("failed", errors.map(fromPage));
+      form = rechecked;
+    }
     const submit = driver.submitAction(form);
     if (!submit) return finish("failed", ["no submit control found on the form"]);
     // Set before the click: a click that lands and then throws (a navigation
     // timeout, a detached element) may still have sent the form.
     result.submitAttempted = true;
+    let submitError: string | undefined;
     try {
       await deps.actuator.perform(submit);
     } catch (err) {
-      return finish("failed", [`the submit click failed, and the form may still have been sent: ${fromPage(messageOf(err))}`]);
+      submitError = `the submit click failed, and the form may still have been sent: ${fromPage(messageOf(err))}`;
     }
 
     // The page may be mid-navigation: a read that throws, or a page the driver
@@ -335,6 +359,8 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
       }
     }
 
+    if (after?.state === "rate-limited") return finish("rate-limited", ["the site is limiting applications"]);
+    if (submitError) return finish("failed", [submitError]);
     if (!after) return finish("failed", ["no confirmation observed after submit", `the page could not be read: ${fromPage(readError ?? "unknown error")}`]);
     if (after.state === "confirmation") {
       if (after.confirmationText) result.confirmation = fromPage(shortConfirmation(after.confirmationText));
