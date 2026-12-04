@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   runRadar: vi.fn(),
   reconcileGoFractional: vi.fn(),
   reconcileWellfound: vi.fn(),
+  keepAliveSession: vi.fn(),
 }));
 
 vi.mock("../../lib/config/env-store.js", async (importOriginal) => ({
@@ -17,6 +18,10 @@ vi.mock("../../lib/config/env-store.js", async (importOriginal) => ({
 vi.mock("../../lib/apply/runner.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/apply/runner.js")>()),
   runRadar: mocks.runRadar,
+}));
+vi.mock("../../lib/auth/session-keepalive.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/auth/session-keepalive.js")>()),
+  keepAliveSession: mocks.keepAliveSession,
 }));
 vi.mock("../../lib/sources/gofractional-status.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/sources/gofractional-status.js")>()),
@@ -47,6 +52,7 @@ beforeEach(() => {
   mocks.runRadar.mockReset();
   mocks.reconcileGoFractional.mockReset();
   mocks.reconcileWellfound.mockReset();
+  mocks.keepAliveSession.mockReset();
 });
 
 describe("run_scan", () => {
@@ -57,6 +63,48 @@ describe("run_scan", () => {
     expect(result).toEqual({ passedCount: 2, newCount: 1, errors: [{ sourceId: "braintrust", message: "boom" }] });
     expect(mocks.runRadar.mock.calls[0]?.[0].sources.map((s: { id: string }) => s.id)).toEqual(["braintrust", "gofractional", "my-board"]);
     expect(getLastScanCycle()).toMatchObject({ sourcesTotal: 2, incompleteSourceIds: ["braintrust"] });
+  });
+
+  it("refreshes Portunus-backed saved sessions after the scan and reports the ones that failed (PANT-1845)", async () => {
+    saveConfig(validConfigDoc({
+      sources: [
+        { id: "gofractional", enabled: true, settings: { sessionBackend: "portunus" } },
+        { id: "ateam", enabled: true, settings: { sessionBackend: "portunus" } },
+        // Its scan failed, so its session is not refreshed.
+        { id: "wellfound", enabled: true, settings: { sessionBackend: "portunus" } },
+      ],
+    }));
+    mocks.runRadar.mockResolvedValue({ results: [], passed: [], errors: [{ sourceId: "wellfound", message: "needs login" }], newlyInsertedKeys: [] });
+    mocks.keepAliveSession.mockImplementation(async (target: { sourceId: string }) => {
+      if (target.sourceId === "ateam") throw new Error("sign in again");
+    });
+
+    const result = parseJsonResult(await callTool("run_scan")) as { sessionRefreshFailures?: string[] };
+
+    expect(mocks.keepAliveSession.mock.calls.map(([target, source]) => [target.sourceId, source.id])).toEqual([
+      ["gofractional", "gofractional"],
+      ["ateam", "ateam"],
+    ]);
+    // Source ids only: the refresh error text is not returned.
+    expect(result.sessionRefreshFailures).toEqual(["ateam"]);
+    expect(JSON.stringify(result)).not.toContain("sign in again");
+  });
+
+  it("does not refresh a session that is disabled or not Portunus-backed, and omits sessionRefreshFailures when none failed", async () => {
+    saveConfig(validConfigDoc({
+      sources: [
+        { id: "gofractional", enabled: false, settings: { sessionBackend: "portunus" } },
+        { id: "ateam", enabled: true, settings: {} },
+        { id: "wellfound", enabled: true, settings: { sessionBackend: "portunus" } },
+      ],
+    }));
+    mocks.runRadar.mockResolvedValue({ results: [], passed: [], errors: [], newlyInsertedKeys: [] });
+    mocks.keepAliveSession.mockResolvedValue(undefined);
+
+    const result = parseJsonResult(await callTool("run_scan")) as Record<string, unknown>;
+
+    expect(mocks.keepAliveSession.mock.calls.map(([target]) => target.sourceId)).toEqual(["wellfound"]);
+    expect(result).not.toHaveProperty("sessionRefreshFailures");
   });
 
   it("is a clean tool error with no config", async () => {

@@ -1,3 +1,19 @@
+// stale-pages-and-source-status epic, source-login-status-badge story. A
+// cheap, passive check for the /config Sources list badge and the
+// dashboard's sign-in alerts (src/app/session-alerts.tsx) — deliberately
+// NOT the same thing as capture-guidance.ts's checkCaptureReadiness(),
+// which needs a live, currently-open Playwright Page and an LLM call, and
+// only makes sense mid-Capture-Login. This module answers a narrower
+// question with no browser/LLM involved at all: "does source X already have
+// a captured session on disk (or in Portunus) that at least PARSES as a
+// storageState, and when does it stop being kept?"
+//
+// PANT-1845 added the expiry half. Two deadlines are read, never a cookie
+// value: the Portunus record's retention deadline, and the earliest
+// persistent expiry among the auth cookies the owner names in
+// `settings.sessionExpiryCookieNames` (other cookies are ignored, since
+// tracking and preference cookies expire on unrelated schedules). Neither
+// proves the session still works: a site can revoke it at any time.
 import { resolveAllowedOrigins, SOURCE_ORIGINS } from "../sources/origins.js";
 import { resolveEnvString } from "../config/load.js";
 import type { SourceConfig } from "../types.js";
@@ -18,7 +34,22 @@ function needsBrowserSessionAuth(cfg: SourceConfig): boolean {
   return cfg.settings?.customAuth === "browser-session";
 }
 
-/** Reads stored session metadata without opening a browser or exposing cookie values. */
+/**
+ * Reads stored session metadata without opening a browser or calling an
+ * LLM, and without exposing cookie values — safe to call for every
+ * configured source on a page render.
+ *
+ * The local backend reuses readStorageStateFile() (decrypt + shape-check,
+ * migrate-on-read for legacy plaintext files): session files are encrypted
+ * at rest, so a decrypt-free read would misreport every encrypted session
+ * as "needs-login". The Portunus backend is a real subprocess spawn (same
+ * cost as isPortunusAvailable()).
+ *
+ * Any thrown error (missing file, bad decrypt, wrong shape, Portunus
+ * unavailable or not found, an unrecognized settings.sessionBackend) is
+ * reported as "needs-login" and never reaches the caller: this is a
+ * passive status check and must never be the reason a page fails to load.
+ */
 export async function inspectSession(cfg: SourceConfig): Promise<{
   readiness: SessionReadiness;
   cookieExpiry: number | null;
