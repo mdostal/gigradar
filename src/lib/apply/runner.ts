@@ -19,7 +19,7 @@ import { computeTier } from "../matching/score-tiering.js";
 import { applyAiVerification } from "../matching/ai-verify.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
 import { applyRankBucketAiOverlay, ruleOnlyRankBucketAssignment } from "../matching/rank-bucket-ai-overlay.js";
-import { gigKey, listGigs, listGroupScores, recordScan, saveDraft } from "../store/index.js";
+import { gigKey, listApplyQueue, listGigs, listGroupScores, recordScan, saveDraft } from "../store/index.js";
 import type { DbOption, RecordScanOptions, SourceScanBatch } from "../store/index.js";
 import { loadConfig } from "../config/load.js";
 import { generateDraft, resolveApplicationFormat } from "./draft.js";
@@ -488,7 +488,7 @@ export async function runRadar(
     const db = storeOpts.db ?? getDb();
     const opts = { ...storeOpts, db };
     const sources = new Map(inboxSources.map((source) => [source.id, source]));
-    for (const lead of listInboxLeads(opts, true)) {
+    for (const lead of listInboxLeads(opts, true).reverse()) {
       const source = sources.get(lead.gig.sourceId);
       if (!source) continue;
       const { matches } = await evaluateBatch(source, [lead.gig]);
@@ -501,8 +501,10 @@ export async function runRadar(
         }
         const identity = { gigKey: key, company: match.gig.company, role: match.gig.title };
         const existing = listGigs({}, opts).some((gig) =>
-          gig.url === match.gig.url || sameCompanyRole(identity, { company: gig.company, role: gig.title }));
-        if (existing || findDuplicateApplication(identity, opts)) {
+          gig.url === match.gig.url ||
+          (gig.status === "new" && sameCompanyRole(identity, { company: gig.company, role: gig.title })));
+        const alreadyQueued = listApplyQueue({ state: "queued" }, opts).some((item) => sameCompanyRole(identity, item));
+        if (existing || alreadyQueued || findDuplicateApplication(identity, opts)) {
           finishInboxLead(lead, "duplicate", opts);
           return false;
         }

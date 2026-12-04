@@ -1,5 +1,5 @@
 "use client";
-import type { listInboxFollowups, listInboxLeads, listInboxMailOutcomes } from "@/lib/store/inbox-followups";
+import type { listInboxFollowups, listInboxLeads, listInboxOutcomes } from "@/lib/store/inbox-followups";
 
 // gigradar-command-center epic, daily-shortlist-page story. The fast
 // daily check-in counterpart to Dashboard's full working view (Signal
@@ -227,7 +227,7 @@ export function TodayClient({
 }: {
   gigs: StoredGig[];
   inboxFollowups?: ReturnType<typeof listInboxFollowups>;
-  inboxMailOutcomes?: ReturnType<typeof listInboxMailOutcomes>;
+  inboxMailOutcomes?: ReturnType<typeof listInboxOutcomes>;
   inboxLeads?: ReturnType<typeof listInboxLeads>;
   draftedGigKeys?: ReadonlySet<string>;
   initialPrepByGigKey?: Readonly<Record<string, PrepPacketContent>>;

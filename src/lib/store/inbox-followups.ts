@@ -155,7 +155,7 @@ export function listMailOutcomeHistory(gigKey: string, opts: DbOption = {}) {
 }
 
 export function listUnmatchedMailOutcomes(opts: DbOption = {}) {
-  return listInboxOutcomes(opts, true);
+  return listInboxOutcomes(opts, true).map(({ gigKey: _gigKey, ...item }) => item);
 }
 
 export function listInboxOutcomes(opts: DbOption = {}, unmatchedOnly = false) {

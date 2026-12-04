@@ -29,7 +29,7 @@ const ACTIONS: ReadonlyArray<[RegExp, string]> = [
 
 export function currentMessageBody(message: InboxMessage): string {
   return message.body
-    .split(/(?:^|\n)\s*(?:On .{0,250}wrote:|>+\s|[- ]*Original Message[- ]*|[- ]*Forwarded message[- ]*)/i)[0];
+    .split(/(?:^|\n)\s*(?:On .{0,250}wrote:|>+\s|[- ]*Original Message[- ]*|[- ]*Forwarded message[- ]*)/i)[0] ?? "";
 }
 
 export function currentMessageText(message: InboxMessage): string {

@@ -97,8 +97,11 @@ be sent to Google's real consent screen, then redirected back — gigradar
 never sees your Gmail password, only the token Google issues after you
 approve.
 
-## Application follow-ups
+## Inbox sweep
 
-Each scan checks enabled Gmail digest connections for application-related messages, including messages from outside the configured digest sender list. It searches the last 120 days and skips messages already linked or dismissed as pitches. It uses the existing Gmail read-only permission and works locally without sending follow-up email text to an LLM.
+Each scheduled radar scan checks enabled Gmail digest connections for application-related messages, including messages from outside the configured digest sender list. It searches the last 120 days and skips messages already linked or dismissed as pitches. It uses the existing Gmail read-only permission and works locally without sending follow-up email text to an LLM.
 
 Open **Today → Waiting on me** or call MCP `get_status_summary` for the requested actions. Matches use the gig's company and role title, or a previously linked Gmail thread. Ambiguous or unmatched messages can still appear with an action, but they leave gig status alone. A matching confirmation can mark a gig applied, and a matching decline can archive it as rejected. Personal Gmail messages asking for a CV are filtered out.
+
+
+**Today** also shows **Mail outcomes** and **Inbox leads**. The sweep recognizes a direct recruiter lead when the subject names the role and company (for example, `New role: Staff Engineer at Example Labs`) and the current message includes a labeled HTTPS posting link such as `Job posting: https://example.com/jobs/staff`. Leads that clear the configured matching rules and duplicate checks enter the ordinary application queue. Digest-sender extraction remains available through the Gmail digest source. Follow-up replies are handled in Gmail using the thread link.

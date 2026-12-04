@@ -16,8 +16,8 @@ import os from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { closeDb, getDb, listApplications, listGigs, recordApplication } from "../../store/index.js";
-import { listInboxFollowups, listMailOutcomeHistory, listUnmatchedMailOutcomes, recordInboxMessages } from "../../store/inbox-followups.js";
+import { closeDb, getDb, listApplications, listApplyQueue, listGigs, recordApplication } from "../../store/index.js";
+import { listInboxFollowups, listInboxLeads, listInboxOutcomes, listMailOutcomeHistory, listUnmatchedMailOutcomes, recordInboxMessages } from "../../store/inbox-followups.js";
 import { getGigView, statusSummary } from "../../../mcp/tools/gigs.js";
 import type { Config } from "../../types.js";
 
@@ -98,6 +98,7 @@ function setUpFakeGmailAndAnthropic(listings: Array<{ title: string; url: string
   global.fetch = fetchMock as unknown as typeof fetch;
 
   mockGenerateText.mockResolvedValue({ output: { listings } });
+  return fetchMock;
 }
 
 let tmpDir: string;
@@ -142,6 +143,48 @@ function makeConfig(): Config {
 }
 
 describe('runRadar(): kind:"gmail-digest" routing fallback', () => {
+  it("lists recruiter requests and outcomes and queues only gated, unique leads across repeated sweeps", async () => {
+    const fetchMock = setUpFakeGmailAndAnthropic([], [
+      { subject: "Quick question", body: "Could you reply by Thursday?", threadId: "reply-thread", sender: "Sam Recruiter <sam@example.test>" },
+      { subject: "Application update", body: "Your application was rejected.", threadId: "outcome-thread" },
+      { subject: "New role: Staff Engineer at Acme Inc", body: "Location: Remote\nJob posting: https://jobs.example.test/staff?utm_source=mail", threadId: "lead-thread" },
+      { subject: "New role: Staff Engineer at Acme", body: "Location: Remote\nJob posting: https://jobs.example.test/repost", threadId: "duplicate-thread" },
+      { subject: "New role: Staff Engineer at Other Corp", body: "Location: Onsite\nJob posting: https://jobs.example.test/onsite", threadId: "filtered-thread" },
+      { subject: "New role: CTO at Cold Co", body: "On Monday Recruiter wrote:\nJob posting: https://jobs.example.test/quoted", threadId: "quoted-thread" },
+    ]);
+    const config = makeConfig();
+    config.profile.roles = ["Staff Engineer"];
+    config.groups[0]!.needs.remoteOnly = true;
+    config.groups[0]!.needs.engagementProfiles = [{
+      id: "contract", label: "Contract", types: ["contract"], minRate: 0, highRate: 100,
+      maxHours: 40, maxHoursAtHighRate: 40, rateUnit: "hour",
+    }];
+
+    const first = await runRadar(config, { db }, { credential: FAKE_CREDENTIAL });
+    const second = await runRadar(config, { db }, { credential: FAKE_CREDENTIAL });
+    expect(first.errors).toEqual([]);
+    expect(second.errors).toEqual([]);
+    const leads = listInboxLeads({ db });
+    expect(leads.map((lead) => lead.state).sort()).toEqual(["duplicate", "filtered", "queued"]);
+    const queued = listApplyQueue({}, { db });
+    expect(queued).toHaveLength(1);
+    expect(queued[0]?.role).toBe("Staff Engineer");
+    expect(first.newlyInsertedKeys).toEqual([queued[0]?.gigKey]);
+    expect(second.newlyInsertedKeys).toEqual([]);
+    expect(listInboxOutcomes({ db })).toEqual([expect.objectContaining({ outcome: "rejection" })]);
+    expect(listInboxFollowups(listGigs({}, { db }), true, { db })).toEqual([
+      expect.objectContaining({
+        sender: "Sam Recruiter <sam@example.test>",
+        receivedAt: new Date(1700000000000).toISOString(),
+        gmailUrl: expect.stringContaining("#all/reply-thread"),
+      }),
+    ]);
+    for (const [url, options] of fetchMock.mock.calls as unknown as [string, RequestInit?][]) {
+      expect(new URL(url).pathname).toMatch(/\/(?:profile|messages)(?:\/[^/]+)?$/);
+      expect(options?.method ?? "GET").toBe("GET");
+    }
+  });
+
   it("fetches real gigs for an id with NO registerSource() call at all, purely via config", async () => {
     setUpFakeGmailAndAnthropic([{ title: "Fractional CTO", url: "https://linkedin.com/jobs/1" }]);
 
