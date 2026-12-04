@@ -62,3 +62,6 @@ export type {
 } from "./types.js";
 
 export { countRecentApplications, listApplications, recordApplication } from "./applications.js";
+
+export { claimApply, enqueueApply, finishApply, listApplyQueue, resumeApply } from "./apply-queue.js";
+export type { ApplyQueueItem, ApplyQueueResult } from "./apply-queue.js";
