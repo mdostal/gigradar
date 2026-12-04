@@ -2,9 +2,9 @@ import { parseHTML } from "linkedom";
 import type { AtsDriver, FillAction, FormQuestion, FormSnapshot, ResolvedAnswer } from "../types.js";
 
 const FIELD = '.ashby-application-form-field-entry, [class*="_fieldEntry_"]';
-const YES_NO = 'button[type="button"], button[role="radio"]';
+const YES_NO = '.ashby-application-form-input-yesno-option, button[type="button"], button[role="radio"]';
 const INPUT = 'input:not([type="hidden"]), textarea, select';
-const SUBMIT = 'button[type="submit"], input[type="submit"]';
+const SUBMIT = '.ashby-application-form-submit-button, button[type="submit"], input[type="submit"]';
 const OPTION = '[role="option"]';
 const CONSENT = /\b(consent|i agree|i acknowledge|i accept|i have read|privacy (policy|notice)|terms (of|and))\b/i;
 
@@ -42,40 +42,51 @@ function questionFor(document: Document, field: Element): FormQuestion | undefin
   const group = buttons.length > 0;
   const input = controls[0];
   const control = group ? field : input;
-  const rawLabel = text(field.querySelector("legend, label")?.textContent ?? control?.getAttribute("aria-label"));
+  const heading = field.querySelector("legend, .ashby-application-form-question-title, label");
+  const rawLabel = text(heading?.textContent ?? control?.getAttribute("aria-label"));
   const label = rawLabel.replace(/^\*\s*|\s*\*$/, "").trim();
-  const isRequired = required(field) || controls.some(required) || label !== rawLabel;
+  const isRequired = required(field) || controls.some(required) || label !== rawLabel ||
+    Array.from(heading?.classList ?? []).some((name) => name.startsWith("_required_"));
+  const fieldId = field.getAttribute("data-field-entry-id");
+  const fieldSelector = fieldId ? attr("data-field-entry-id", fieldId) : address(document, field);
+  const uniqueField = fieldSelector && document.querySelectorAll(fieldSelector).length === 1 ? fieldSelector : undefined;
   if (!control || !label) {
     if (isRequired) throw new Error(`ashby: cannot read required field "${label}"`);
     return undefined;
   }
 
   if (group) {
-    const anchor = address(document, field) ?? address(document, buttons[0]!);
-    const selector = anchor && (buttons[0] === document.querySelector(anchor) ? `:is(${FIELD}):has(${anchor})` : anchor);
-    if (!selector || document.querySelectorAll(selector).length !== 1 || buttons.length !== 2 ||
-        new Set(buttons.map((button) => text(button.textContent).toLowerCase())).size !== 2) {
+    if (!uniqueField || buttons.length !== 2 || new Set(buttons.map((button) => text(button.textContent).toLowerCase())).size !== 2) {
       throw new Error(`ashby: cannot address Yes/No group "${label}"`);
     }
-    const selected = buttons.find((button) => button.matches('[aria-pressed="true"], [aria-checked="true"], [data-state="on"]'));
+    const selected = buttons.find((button) => button.matches('[aria-pressed="true"], [aria-checked="true"]'));
     return {
-      id: anchor!, selector, label, required: isRequired, kind: "radio", control: "yes-no",
+      id: fieldId ?? uniqueField, selector: uniqueField, label, required: isRequired, kind: "radio", control: "yes-no",
       options: buttons.map((button) => text(button.textContent)),
       ...(selected ? { currentValue: text(selected.textContent) } : {}),
     };
   }
 
-  const selector = address(document, control);
-  if (!selector || controls.length !== 1) {
+  // Optional radio and checkbox groups (including surveys) have no fill action here.
+  if (controls.length !== 1 || control.matches('input[type="radio"]')) {
+    if (isRequired) throw new Error(`ashby: unsupported required field "${label}"`);
+    return undefined;
+  }
+  const typeahead = control.matches('input[role="combobox"]');
+  const selector = address(document, control) ?? (uniqueField && typeahead ? `${uniqueField} input[role="combobox"]` : undefined);
+  if (!selector || document.querySelectorAll(selector).length !== 1) {
     throw new Error(`ashby: cannot address field "${label}"`);
   }
-  const id = control.getAttribute("id") ?? control.getAttribute("name") ?? selector;
+  const id = control.getAttribute("id") ?? fieldId ?? control.getAttribute("name") ?? selector;
   const base = { id, selector, label, required: isRequired };
-  if (control.matches('[role="combobox"]')) {
-    const listId = control.getAttribute("aria-controls") || control.getAttribute("aria-owns");
-    const list = listId ? document.getElementById(listId) : field;
-    const selected = list?.querySelector('[role="option"][aria-selected="true"]');
-    return { ...base, kind: "select", control: "typeahead", ...(selected && visible(selected) ? { currentValue: text(selected.textContent) } : {}) };
+  if (typeahead) {
+    // Ashby closes the popup on selection and shows the chosen value in the input.
+    // plan() always requires the option click before the engine verifies this value.
+    const currentValue = control.getAttribute("value");
+    return {
+      ...base, kind: "select", control: "typeahead",
+      ...(currentValue && control.getAttribute("aria-expanded") === "false" ? { currentValue } : {}),
+    };
   }
   if (control.matches("select")) {
     const options = Array.from(control.querySelectorAll('option:not([disabled]):not([value=""])'));
@@ -90,7 +101,6 @@ function questionFor(document: Document, field: Element): FormQuestion | undefin
   if (control.matches("textarea")) kind = "textarea";
   else if (type === "number" || type === "email" || type === "tel" || type === "url" || type === "file") kind = type;
   else if (type === "checkbox") kind = CONSENT.test(label) ? "consent" : "checkbox";
-  else if (type === "radio") throw new Error(`ashby: unsupported radio field "${label}"`);
 
   const currentValue = kind === "checkbox" || kind === "consent"
     ? (control.hasAttribute("checked") ? "checked" : "unchecked")
@@ -130,14 +140,14 @@ function plan(form: FormSnapshot, answers: ResolvedAnswer[]): FillAction[] {
     const { id: questionId, selector, kind, control, currentValue } = question;
     const target = { questionId, selector };
     if (control === "yes-no" || control === "typeahead") {
-      if (currentValue?.toLowerCase() === value.toLowerCase()) continue;
       if (control === "yes-no") {
+        if (currentValue?.toLowerCase() === value.toLowerCase()) continue;
         actions.push({ ...target, type: "click-option", optionText: value, optionSelector: YES_NO });
       } else {
         actions.push({ ...target, type: "type", value });
         actions.push({
           questionId, type: "click-option", optionText: value, optionSelector: OPTION, typeaheadInput: selector,
-          selector: `:is(${FIELD}):has(${selector}), [role="listbox"]:is([id])`,
+          selector: `[role="listbox"]`,
         });
       }
     } else if (kind === "file") actions.push({ ...target, type: "upload", fileRef: value });

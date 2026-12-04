@@ -109,7 +109,8 @@ export function createPlaywrightActuator(page: PageLike, options: PlaywrightActu
         case "click-option": {
           // By the option's exact visible text, never by position. Only option elements are
           // candidates: a legend or heading that happens to read the same is not an option.
-          const option = target.locator(action.optionSelector ?? OPTION_ELEMENTS)
+          const optionSelector = action.optionSelector ?? OPTION_ELEMENTS;
+          const option = target.locator(action.typeaheadInput ? `:is(${optionSelector}):visible` : optionSelector)
             .filter({ hasText: exactText(action.optionText) }).first();
           if (action.typeaheadInput) {
             try {
