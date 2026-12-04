@@ -455,12 +455,12 @@ describe("runApplyItem: after the submit click", () => {
     });
   });
 
-  it("does not record the submit as attempted when the click itself fails", async () => {
+  it("records the submit as attempted even when the click itself throws: it may have landed", async () => {
     const { deps } = setup({ transition: untilFilled, failOn: (action) => (isSubmit(action) ? "locator.click: Timeout 30000ms exceeded" : undefined) });
 
     const result = await runApplyItem(ITEM, deps);
 
-    expect(result).toMatchObject({ status: "failed", reasons: ["the submit click failed: locator.click: Timeout 30000ms exceeded"], submitAttempted: false });
+    expect(result).toMatchObject({ status: "failed", reasons: ["the submit click failed, and the form may still have been sent: locator.click: Timeout 30000ms exceeded"], submitAttempted: true });
   });
 
   it("returns the result when the result log throws, and says so", async () => {

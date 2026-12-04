@@ -254,12 +254,14 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
 
     const submit = driver.submitAction(form);
     if (!submit) return finish("failed", ["no submit control found on the form"]);
+    // Set before the click: a click that lands and then throws (a navigation
+    // timeout, a detached element) may still have sent the form.
+    result.submitAttempted = true;
     try {
       await deps.actuator.perform(submit);
     } catch (err) {
-      return finish("failed", [`the submit click failed: ${fromPage(messageOf(err))}`]);
+      return finish("failed", [`the submit click failed, and the form may still have been sent: ${fromPage(messageOf(err))}`]);
     }
-    result.submitAttempted = true;
 
     // The page may be mid-navigation: a read that throws, or a page the driver
     // cannot place yet, is retried until the page settles or the attempts run out.
