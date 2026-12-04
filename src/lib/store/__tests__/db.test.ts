@@ -105,3 +105,33 @@ describe("ensureDraftsSubmittingStatus (pre-existing DB migration)", () => {
     expect(getDraft("src-a:1", { db: db2 })).toBeDefined();
   });
 });
+
+it("preserves question-keyed answers and their provenance when reopening a dev database", async () => {
+  const legacy = new DatabaseSync(dbPath);
+  legacy.exec(`
+    CREATE TABLE applicant_answers (
+      id TEXT PRIMARY KEY, question_key TEXT NOT NULL UNIQUE, question TEXT NOT NULL,
+      answer TEXT NOT NULL, source TEXT NOT NULL CHECK (source IN ('owner', 'agent')),
+      updated_at TEXT NOT NULL
+    ) STRICT;
+    INSERT INTO applicant_answers VALUES
+      ('saved-1', 'availability', 'Availability?', 'Mondays', 'owner', '2026-01-01'),
+      ('saved-2', 'travel', 'Travel?', 'Tuesdays', 'agent', '2026-01-02');
+  `);
+  legacy.close();
+
+  const { listApplicantAnswers } = await import("../answers.js");
+  const { listConfirmedDraftAnswers, saveCorrectedDraftAnswer } = await import("../../content/answer-sources.js");
+  const db = getDb({ path: dbPath });
+  expect(listApplicantAnswers({ db })).toEqual([
+    { topic: "saved-1", question: "Availability?", answer: "Mondays", source: "owner", category: null, updatedAt: "2026-01-01" },
+    { topic: "saved-2", question: "Travel?", answer: "Tuesdays", source: "agent", category: null, updatedAt: "2026-01-02" },
+  ]);
+  expect(listConfirmedDraftAnswers(db)).toEqual([{ id: "saved-1", question: "Availability?", answer: "Mondays" }]);
+  saveCorrectedDraftAnswer(db, "availability", "Wednesdays");
+  closeDb();
+
+  const reopened = getDb({ path: dbPath });
+  expect(listConfirmedDraftAnswers(reopened)).toEqual([{ id: "saved-1", question: "availability", answer: "Wednesdays" }]);
+  expect(listApplicantAnswers({ db: reopened })).toHaveLength(2);
+});
