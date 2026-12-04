@@ -125,9 +125,9 @@ export function listApplications(opts: DbOption = {}) {
 
 export const CONFIRMATION_LOOKBACK_DAYS = 30;
 
-export function hasRecentApplications(now: number): boolean {
+export function hasRecentApplications(now: number, opts: DbOption = {}): boolean {
   const cutoff = new Date(now - CONFIRMATION_LOOKBACK_DAYS * 86_400_000).toISOString();
-  return Boolean(getDb().prepare("SELECT 1 FROM applications WHERE submitted_at >= ? LIMIT 1").get(cutoff));
+  return Boolean((opts.db ?? getDb()).prepare("SELECT 1 FROM applications WHERE submitted_at >= ? LIMIT 1").get(cutoff));
 }
 
 function listingIdentity(value: string): string | undefined {
