@@ -186,7 +186,7 @@ describe('runRadar(): kind:"gmail-digest" routing fallback', () => {
         expect.objectContaining({ title: "Field CTO", action: expect.stringContaining("Complete the application") }),
       ]);
       expect(db.prepare("SELECT COUNT(*) AS count FROM inbox_followups").get()?.count).toBe(fixtures.length);
-      expect(statusSummary().waitingOnMe).toEqual(followups.map(({ gmailUrl: _gmailUrl, ...item }) => item));
+      expect((await statusSummary()).waitingOnMe).toEqual(followups.map(({ gmailUrl: _gmailUrl, ...item }) => item));
     }
   });
 

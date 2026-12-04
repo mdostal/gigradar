@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- Apply-quality evals: recorded application forms (LinkedIn Easy Apply,
+  SmartRecruiters, Lever, Braintrust, Fillout) are replayed and scored. A run
+  passes a form only if every answer traces back to your profile, saved
+  answers or resume; it used the right resume; no field shows an error; it
+  never submits with a required question empty; and it never applies twice.
+  `npm run eval:apply` runs them, CI runs them on every PR, and the new
+  Evals page shows the score. Your own recorded forms plug in through
+  `GIGRADAR_EVAL_FIXTURES_DIR`.
 - A Pantheon adapter: when gigradar runs inside Pantheon, Pantheon can
   start a radar run, check on it, and read the shortlist back — every gig
   that passed and every one that didn't, each with the reasons the gate

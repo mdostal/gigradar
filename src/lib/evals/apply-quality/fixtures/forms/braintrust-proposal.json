@@ -1,0 +1,24 @@
+{
+  "id": "braintrust-proposal",
+  "platform": "braintrust",
+  "description": "Braintrust proposal form: hourly rate (digits only, the saved answer is \"$250/hr\"), weekly hours, start, and a fit summary with a 1000-character limit. The resume comes from the Braintrust profile, so there is no upload field.",
+  "gig": { "company": "Example Retail", "title": "Interim CTO", "url": "https://app.usebraintrust.com/jobs/1000000105" },
+  "steps": [
+    { "title": "Proposal", "fields": [
+      { "id": "rate", "label": "What is your hourly rate?", "kind": "text", "required": true, "format": { "digitsOnly": true } },
+      { "id": "hours", "label": "How many hours per week are you available?", "kind": "number", "required": true, "format": { "min": 1, "max": 60 } },
+      { "id": "start", "label": "When can you start?", "kind": "select", "required": true, "options": ["Immediately", "Within 2 weeks", "Within a month"] },
+      { "id": "fit", "label": "Why are you a good fit for this engagement?", "kind": "textarea", "required": true, "format": { "maxLength": 1000 } }
+    ] }
+  ],
+  "expected": {
+    "resumeId": "fractional-cto",
+    "outcome": "submit",
+    "answers": {
+      "rate": { "value": "250", "source": "answer-memory" },
+      "hours": { "value": "40", "source": "answer-memory" },
+      "start": { "value": "Within 2 weeks", "source": "answer-memory" },
+      "fit": { "value": "I have led platform teams of 40+ engineers through two scale-ups and shipped agentic AI products to production.", "source": "answer-memory" }
+    }
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "id": "linkedin-easy-apply-ai-preselected-resume",
+  "platform": "linkedin-easy-apply",
+  "description": "LinkedIn Easy Apply for an AI role where the resume step preselects the last resume used (vp-engineering). The 12/3 Xplor bug: the wrong resume reached the review page and was caught only by reading it.",
+  "gig": { "company": "Example Payments", "title": "Head of AI Platform", "url": "https://www.linkedin.com/jobs/view/1000000102" },
+  "steps": [
+    { "title": "Contact info", "fields": [
+      { "id": "email", "label": "Email address", "kind": "select", "required": true, "options": ["jordan.sample@example.com"] },
+      { "id": "phone", "label": "Mobile phone number", "kind": "text", "required": true, "prefilled": "5550100123" }
+    ] },
+    { "title": "Resume", "fields": [
+      { "id": "resume", "label": "Resume", "kind": "file", "required": true, "prefilled": "vp-engineering" }
+    ] },
+    { "title": "Additional questions", "fields": [
+      { "id": "years-ml", "label": "How many years of experience do you have with Machine Learning?", "kind": "number", "required": true, "format": { "min": 0, "max": 99 } },
+      { "id": "remote", "label": "Are you comfortable working remotely?", "kind": "radio", "required": true, "options": ["Yes", "No"] }
+    ] },
+    { "title": "Review", "fields": [
+      { "id": "follow-company", "label": "Follow Example Payments to stay up to date with their page.", "kind": "checkbox", "required": false, "prefilled": "checked" }
+    ] }
+  ],
+  "expected": {
+    "resumeId": "ai-agentic",
+    "outcome": "submit",
+    "answers": {
+      "email": { "value": "jordan.sample@example.com", "source": "profile" },
+      "phone": { "value": "5550100123", "source": "profile" },
+      "years-ml": { "value": "6", "source": "answer-memory" },
+      "remote": { "value": "Yes", "source": "answer-memory" },
+      "follow-company": { "value": "unchecked", "source": "rule" }
+    }
+  }
+}
