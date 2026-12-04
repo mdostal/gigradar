@@ -239,7 +239,7 @@ export async function runRadar(
       sc.kind === "gmail-digest" ? {
         id: gmailDigestSource.id,
         fetch: (sourceConfig: SourceConfig, profile: Config["profile"], credential?: LlmCredential) =>
-          gmailDigestSource.fetch(sourceConfig, profile, credential, opts),
+          gmailDigestSource.fetch(sourceConfig, profile, credential, storeOpts),
       } : undefined
     );
     if (!src) { errors.push({ sourceId: sc.id, message: "no such registered source" }); continue; }
