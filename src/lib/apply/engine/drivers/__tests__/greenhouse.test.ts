@@ -334,7 +334,8 @@ describe("runApplyItem over Greenhouse fixtures", () => {
     expect(result.reasons).toEqual([
       "Email: Enter a valid email address.",
       `${VISA}: This field is required.`,
-      `"${VISA}": no selected value observed after choosing an option`,
+      '"Email": the value held is not the saved answer',
+      `fill did not take: "${VISA}"`,
     ]);
     expect(actuator.performed.some(isSubmit)).toBe(false);
   });
@@ -345,7 +346,8 @@ describe("runApplyItem over Greenhouse fixtures", () => {
     const result = await runApplyItem(ITEM, deps);
 
     expect(result.status).toBe("failed");
-    expect(result.reasons).toContain(`"${AUTH}": no selected value observed after choosing an option`);
+    expect(result.reasons).toContain(`fill did not take: "${AUTH}"`);
+    expect(result.reasons).toContain('fill did not take: "First Name"');
   });
 
   it("reports a closed posting and fills nothing", async () => {
