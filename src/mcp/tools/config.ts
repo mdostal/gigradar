@@ -18,6 +18,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import { ResumeRulesEditSchema, saveResumeRules } from "../../lib/config/resume-rules.js";
 import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
 import { readRawConfig, saveConfig } from "../../lib/config/save.js";
 import { GroupConfigSchema, ProfileSchema } from "../../lib/config/schema.js";
@@ -108,6 +109,16 @@ export function engageKillSwitch(): { killSwitch: true; rulesKept: number } {
 }
 
 export function registerConfigTools(server: McpServer): void {
+  server.registerTool(
+    "save_resume_rules",
+    {
+      title: "Save resume rules",
+      description: "Replace the ordered role-to-resume rules and default. Read them with get_config and look up resume IDs with list_resumes. Use null to clear the default.",
+      inputSchema: ResumeRulesEditSchema,
+      annotations: WRITE_IDEMPOTENT,
+    },
+    (edits) => runTool(() => saveResumeRules(edits)),
+  );
   server.registerTool(
     "get_config",
     {
