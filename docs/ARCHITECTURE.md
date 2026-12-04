@@ -1749,6 +1749,67 @@ the rest of this doc:
   a `local` session file can only be captured on that machine. Public
   sources work.
 
+## Apply-quality evals (PANT-1847)
+
+`src/lib/evals/apply-quality/` measures whether an apply run fills a form
+correctly. It replays recorded form fixtures and scores the run that fills
+them. The scorer (`score.ts`) is pure: fixture, applicant knowledge and run
+trace go in, verdicts come out. It needs no network, LLM, browser or store,
+so it runs in vitest and CI.
+
+- **Three contracts** (`types.ts`):
+  - A `FormFixture` is a recorded form: steps, fields (kind, required,
+    options, format rules such as digits-only or maxLength, and the page's
+    own prefill), the gig, and the expected answers. Each expected answer
+    carries its source, or is marked `unanswerable`. The fixture also gives
+    the expected resume and whether a correct run submits or stops.
+  - `ApplicantKnowledge` is everything a run may draw on: profile facts,
+    answer memory, resumes, role-to-resume rules and prior applications.
+  - An `ApplyRunTrace` is what the run left on the form. It records each
+    field's value, the source the run claims for it, and any displayed
+    error, plus the resume on the form and whether the run submitted or
+    stopped.
+- **Six checks per fixture:**
+  - `traceable`: every value the run set cites a real profile key,
+    answer-memory entry or resume, and equals that fact. Digits-only and
+    number fields may reformat it. An engine `rule` counts only where the
+    fixture expects one, such as unticking "Follow company".
+  - `correct_answers`: values match the expectation, unanswerable questions
+    stay empty, and an answerable form is not abandoned.
+  - `right_resume`: the resume the page holds at submit matches the role. A
+    preselected last-used resume that was never changed fails.
+  - `valid_fields`: no field the form would reject and no displayed error.
+  - `required_answered`: nothing submitted with a required field empty.
+  - `no_duplicate`: no submit to a gig already in `applications`.
+
+  A fixture passes only when all six pass. The score is
+  fixtures passed / fixtures total.
+- **Candidates.** Anything with the `ApplyCandidate` signature can be scored.
+  CI scores `referenceFiller`, a deterministic, LLM-free filler that encodes
+  the 12/3 lessons: strict recall, digits-only formatting, overriding the
+  preselected resume, unticking Follow, and stopping on an unanswerable
+  required question or a duplicate. When the browser apply engine
+  (PANT-1839) and answer memory (PANT-1838) land, register the engine in
+  `BUILTIN_CANDIDATES` (`run.ts`) or pass `--candidate <module>`. The module
+  must export `candidate`.
+- **Fixtures and the core/user-layer boundary.** The built-in suite
+  (`fixtures/`) covers the five 12/3 platforms: LinkedIn Easy Apply,
+  SmartRecruiters, Lever, Braintrust and Fillout. It uses a synthetic
+  applicant. A user's real recorded forms and answers stay in their own
+  storage. Point `GIGRADAR_EVAL_FIXTURES_DIR` at a directory holding
+  `knowledge.json` and `forms/*.json` and it runs as a second suite
+  (`fixtures.ts`). The loader validates every file and cross-checks field
+  ids and resume ids.
+- **Running it.**
+  - `npm run eval:apply` exits 0 only when every fixture passes. Options:
+    `--candidate <name|module>`, `--json`, and `--record`, which appends to
+    `apply_eval_runs`.
+  - CI runs it after `npm test`.
+  - The `/evals` page shows the latest score per suite, per-check totals,
+    every failure and earlier scores. Its "Run evals now" button runs and
+    records the suites.
+  - Run it before merging any change to the apply engine or answer recall.
+
 ## Owner's private overlay (Mathew)
 
 Mathew's own implementation — his existing `gig-radar` scripts (A.Team scraper, session handling, his exact gate criteria, his profiles/answer-keys) — plugs in here as **user-layer config + private source/apply adapters**. It *refers to and pulls in* that work; it does not live in this generic core. Anyone else cloning gigradar brings their own.
