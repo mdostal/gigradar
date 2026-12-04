@@ -40,6 +40,10 @@ implements delisting detection: a gig is flagged `unavailableSince` only
 when its source *did* return results this scan but that gig didn't reappear
 — never when a source returns zero results or errors.
 
+The same module holds the apply loop's persistence (the apply queue, the
+result log, the needs-answer inbox and the consent log); see "Apply queue,
+result log, needs-answer and consent stores" below.
+
 ## Tiering (`src/lib/matching/tiering.ts`)
 
 A pure function, sibling to `gate.ts`, that classifies a gated gig as
@@ -1738,6 +1742,158 @@ cycle; if that reload fails the cycle is skipped.
 - Rule for contributors: do not add code, tests or docs that forbid a mode
   or make it unreachable from a surface. Guard the mechanism (everything
   goes through `evaluateAutoFire()`), not the owner's choice.
+
+## Apply queue, result log, needs-answer and consent stores
+
+Four additive store tables plus two small modules in `src/lib/apply/`
+(PANT-1863, PANT-1868, PANT-1864, PANT-1865, and the store half of
+PANT-1838). They are the persistence under the apply loop: nothing here
+opens a browser or decides whether an application is sent (that stays the
+owner's `Config.submitPolicy`, above). Whatever applies, the engine or an
+agent, claims work with `nextApplyItem()`, does it, and reports back with
+`recordApplyResult()`.
+
+Why they exist: a platform stops accepting applications after some number a
+day, so the work has to sit in a queue that survives restarts and is
+drained a day at a time; a run that dies mid-way must leave a record of
+every posting it touched; the same role reaches the shortlist through
+several channels and must be applied to once; a question nobody has a
+confirmed answer for must reach the person verbatim; and every consent
+ticked for the applicant must be on record.
+
+### Tables (`src/lib/store/schema.ts`)
+
+| Table | One row is | Store module |
+| --- | --- | --- |
+| `apply_queue` | one gig on one platform waiting to be applied to (`UNIQUE(gig_key, platform)`), with its `state`, `attempts`, `not_before`, last result and a lease while running | `apply-queue.ts` |
+| `apply_attempts` | one try at a posting: inserted as `running` when it starts, updated once when it ends, never deleted | `apply-attempts.ts` |
+| `needs_answer` + `needs_answer_gigs` | one unanswered form question, verbatim, linked to every posting that asked it | `needs-answer.ts` |
+| `consent_log` | one consent given or declined for the applicant, wording verbatim; append-only (the module exports no update or delete) | `consent-log.ts` |
+
+`apply_queue` copies `url`, `company`, `role`, `pay_top` and `has_draft` in
+at enqueue, so a drain orders and dedupes without joining `gigs`, and a
+posting can be queued whether or not a scan stored it. `gig_key` is
+therefore not a foreign key on these tables.
+
+`apply_attempts.answers_used` holds `{label, source}` pairs: which question
+was answered and where the answer came from. `finishApplyAttempt()` rebuilds
+each pair field by field, so an answer value passed along by mistake never
+reaches the row. `submitted` is only accepted with the confirmation that
+was observed; a form sent with nothing seen afterwards is `filled` or
+`failed`, not a known submission.
+
+`withTransaction()` (`db.ts`) joins a transaction already open on the
+connection, which is what lets the policy layer compose several store
+calls into one unit.
+
+### Queue states and the result mapping
+
+An item is `queued`, `running` (claimed, under a lease), `done`, `parked`
+(waiting on the person) or `deferred` (held back by a rate limit).
+`completeApplyItem()` maps an attempt's terminal status to the item's next
+state (`queueStateForStatus()`):
+
+| Attempt status | Queue state |
+| --- | --- |
+| `submitted`, `duplicate`, `closed`, `skipped` | `done` |
+| `needs-answer`, `needs-human`, `blocked`, `filled` | `parked` |
+| `failed`, `interrupted` | `queued` again, until the item has been claimed `maxAttempts` times (default 3, `Config.apply.maxAttempts`), then `parked` |
+| `rate-limited` | `deferred` until `not_before`; the attempt is not counted against the item |
+
+- **Drain order** (`claimNextApplyItem()`, one transaction): among `queued`
+  items, and `deferred` items whose hold has passed, with `not_before` null
+  or past: `has_draft DESC, pay_top DESC NULLS LAST, created_at ASC`. A
+  draft already written first, then highest pay, then oldest.
+- **Idempotent enqueue.** `enqueueApplication()` on a `(gig_key, platform)`
+  already present changes no state, in whatever state the item is. A repeat
+  only carries over a draft that now exists or a pay figure, since those
+  change the order.
+- **Crash recovery.** A claim sets `lease_owner` and `lease_expires_at`.
+  `recoverStaleApplyItems()` returns a `running` item whose lease expired to
+  `queued` with `last_status = 'interrupted'` (or parks it once its attempts
+  are used up, so an item that kills its runner is not retried forever);
+  `markInterruptedAttempts()` turns the `running` attempts a dead process
+  left behind into `interrupted`. `nextApplyItem()` does both on every call.
+  A caller handed an item with `lastStatus: "interrupted"` checks for a
+  submission that did go through (`findDuplicateApplication()`, the result
+  log) before filling the form again. An attempt reported `interrupted`
+  that was only slow may still record its real result.
+- **A recorded submission is final.** An item `done` as `submitted` ignores
+  later results, so a second lane's late `failed` cannot requeue it.
+- **`requeueParked(gigKeys)`** puts parked items back with a fresh attempt
+  count; `resolveNeedsAnswer()` returns the gig keys to pass it.
+
+### Rate limits (`src/lib/apply/queue.ts`, `Config.apply`)
+
+```json
+"apply": { "rateLimits": { "linkedin-easy-apply": { "perDay": 40 } }, "maxAttempts": 3 }
+```
+
+`rateLimits` is keyed by platform id (`platformForUrl()` maps the known
+applicant-tracking hosts to `greenhouse`, `lever`, `ashby`, `workable`,
+`smartrecruiters`, `linkedin.com/jobs` to `linkedin-easy-apply`, and
+anything else to its hostname). A config entry replaces the built-in
+default for its platform (`DEFAULT_PLATFORM_RATE_LIMITS`: LinkedIn Easy
+Apply, 40 a day); a platform with neither is uncapped; `perDay: 0` switches
+a platform off. This paces applications that are being sent. It is
+separate from `submitPolicy.dailyCap`, which caps recorded applications
+across all channels.
+
+- **No counter.** `remainingToday()` is the cap minus the `apply_attempts`
+  rows that ended `submitted` on that platform in the rolling 24 hours, so
+  the count cannot drift from the log and frees up as submissions age out.
+- **`nextApplyItem()`** recovers stale items, then returns `{item: null,
+  reason}` with `cap-reached` (submitted plus items other lanes hold have
+  reached the cap; `availableAt` says when a slot frees), `deferred`
+  (everything waiting is held back) or `empty`, else the claimed item.
+- **`recordApplyResult()`** finishes the attempt and completes the queue
+  item in one transaction. On `rate-limited` it also calls
+  `deferPlatform()`: every waiting item of that platform gets `not_before`
+  set to the same time next day (24 hours on), which stops that platform's
+  drain until then. It does not write `applications`; the caller that
+  observed the submission records that with `recordApplication()`.
+
+### Cross-channel dedupe (`src/lib/apply/dedupe.ts`)
+
+`companyRoleKey(company, role)` is a pure normalisation: lower case,
+punctuation and spacing collapsed, bracketed text dropped; for the company
+a leading "the" and trailing legal suffixes (Inc, LLC, Ltd, GmbH, Corp, Co,
+PLC and similar); for the role, location and remote trailers, so "Staff
+Engineer (Remote, US)" and "Staff Engineer - Remote" are one role.
+Seniority words are kept ("Senior Engineer" and "Staff Engineer" are two
+roles) and so is any trailer that is not plainly a location ("Staff
+Engineer - Platform"). With no company there is no key: a role title alone
+never identifies a duplicate.
+
+`findDuplicateApplication({gigKey, company, role})` returns the earlier
+application under a different gig key, or null. It checks recorded
+`applications` (joined to `gigs` for title and company) on any channel,
+including ones recorded by hand or imported, then `apply_queue` items that
+finished `submitted` or that another lane is running right now. Of two
+lanes that started the same role at once, only the one that claimed later
+sees the duplicate. The result names the earlier application
+(`gigKey`, `channel`, `title`, `company`, `submittedAt`, `inFlight`) so the
+person can be told what it was; the caller records the attempt as
+`duplicate`.
+
+### Needs-answer inbox and consent log
+
+`raiseNeedsAnswer()` keys a question on `needsAnswerKey()` (case,
+punctuation, spacing and required/optional markers ignored; wording
+otherwise kept, so one answer is never assumed to cover a differently
+worded question). The same question from another posting links that
+posting to the existing item. An item already `answered` or `dismissed` is
+not reopened, but the posting is still linked. `resolveNeedsAnswer(id,
+{answerTopic})` records which answer-memory topic settled it and returns
+the gig keys that were waiting. Saving the answer itself is answer memory's
+job (`rememberAnswer()`).
+
+`logConsent()` appends `{gigKey, platform, consentText, decision, source}`
+with `decision` `given` or `declined` and `source` naming the saved answer
+or config rule that decided it. `listConsents()` reads it back.
+
+Not wired yet: the scheduler, the MCP server and the dashboard do not call
+any of this. That is the next step.
 
 ## Agent integration: MCP server (`agent-integration` epic)
 
