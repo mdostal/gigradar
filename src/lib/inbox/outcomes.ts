@@ -6,10 +6,11 @@ export type MailOutcomeClassification = MailOutcome | "other";
 
 export function classifyMailOutcome(message: InboxMessage): MailOutcomeClassification {
   const classification = classifyInboxMessage(message).kind;
-  if (classification === "decline") return "rejection";
-
   const text = currentMessageText(message);
-  if (/\b(?:schedule|book|arrange|set up|invite you (?:to|for))\b.{0,70}\binterview\b|\binterview invitation\b|\b(?:invite|invitation) to interview\b|\binterview request\b/i.test(text)) {
+  if (classification === "decline" || /\b(?:you were|you have) not (?:been )?selected\b|\bposition has been filled\b/i.test(text)) {
+    return "rejection";
+  }
+  if (/\b(?:schedule|book|arrange|set up|invite you (?:to|for)|your availability for)\b.{0,70}\binterview\b|\binterview invitation\b|\b(?:invite|invitation) to interview\b|\binterview request\b/i.test(text)) {
     return "interview";
   }
   return classification === "confirmation" ? "confirmation" : "other";
@@ -38,8 +39,12 @@ function namedRoles(message: InboxMessage): CompanyRole[] {
   const roles: CompanyRole[] = [];
   for (const line of lines) {
     if (/^\s*(?:>|On .+ wrote:|[- ]*(?:Original Message|Forwarded message))/i.test(line)) break;
-    const match = line.trim().match(/^(?:(?:re|fw|fwd):\s*)*(?:(?:your )?application (?:for|to)\s+|(?:thank you|thanks) for applying (?:for|to)\s+|your\s+)?(.+?)(?: application)?\s+(?:at|@)\s+(.+?)[.!]?$/i);
-    if (match) roles.push({ role: match[1], company: match[2] });
+    const match = line.trim().match(/^(?:(?:re|fw|fwd):\s*)*(?:(?:(?:we (?:have )?received |we appreciate )?(?:your )?application (?:for|to))\s+|(?:thank you|thanks) for applying (?:for|to)\s+|your\s+)?(.+?)(?: application)?\s+(?:at|@)\s+(.+?)[.!]?$/i);
+    if (match) {
+      const role = { role: match[1], company: match[2] };
+      if (line === message.subject) return [role];
+      roles.push(role);
+    }
   }
   return roles;
 }

@@ -16,9 +16,9 @@ import os from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { closeDb, getDb, listGigs } from "../../store/index.js";
-import { listInboxFollowups } from "../../store/inbox-followups.js";
-import { statusSummary } from "../../../mcp/tools/gigs.js";
+import { closeDb, getDb, listApplications, listGigs } from "../../store/index.js";
+import { listInboxFollowups, listMailOutcomeHistory, listUnmatchedMailOutcomes } from "../../store/inbox-followups.js";
+import { getGigView, statusSummary } from "../../../mcp/tools/gigs.js";
 import type { Config } from "../../types.js";
 
 const { mockGenerateText, mockCreateAnthropic, mockAnthropicModel } = vi.hoisted(() => {
@@ -42,6 +42,7 @@ vi.mock("../../auth/oauth2.js", () => ({
   getValidAccessToken: (...args: unknown[]) => getValidAccessTokenMock(...args),
 }));
 
+import { findDuplicateApplication } from "../dedupe.js";
 import { runRadar } from "../runner.js";
 
 const FAKE_CREDENTIAL = { kind: "api-key" as const, provider: "anthropic" as const, value: "fake-api-key" };
@@ -152,7 +153,7 @@ describe('runRadar(): kind:"gmail-digest" routing fallback', () => {
     expect(result.results[0]?.gig.sourceId).toBe("gmail-digest");
   });
 
-  it("paginates follow-ups, links a new gig and reconciles confirmation and decline in order", async () => {
+  it("paginates follow-ups, links a new gig and reconciles mail outcomes and lists unmatched messages", async () => {
     const listings = [
       { title: "Field CTO", company: "Example Studio", url: "https://example.test/jobs/cto" },
       { title: "Platform Lead", company: "Example Labs", url: "https://example.test/jobs/platform" },
@@ -161,8 +162,10 @@ describe('runRadar(): kind:"gmail-digest" routing fallback', () => {
     const fixtures = [
       { subject: "Field CTO at Example Studio", body: "Please complete your application on our careers site.", threadId: "action" },
       { subject: "Platform Lead at Example Labs", body: "Thank you for applying.", threadId: "outcome" },
-      { subject: "An update", body: "We have decided to move forward with other candidates.", threadId: "outcome" },
+      { subject: "Platform Lead at Example Labs", body: "We have decided to move forward with other candidates.", threadId: "outcome" },
       { subject: "Your Engineering Director application at Example Works", body: "We received your application.", threadId: "applied" },
+      { subject: "Engineering Director at Example Works", body: "Please schedule an interview. Private fixture marker.", threadId: "interview" },
+      { subject: "Engineering Director at Example Works", body: "Your application was unsuccessful.", threadId: "unrelated", sender: "jobs@unrelated.test" },
       { subject: "Project invitation", body: "You are invited to review a mission.", threadId: "unlinked" },
       { subject: "Field CTO at Example Studio", body: "Send me your CV.", threadId: "pitch", sender: "Person <random@gmail.com>" },
     ];
@@ -179,10 +182,29 @@ describe('runRadar(): kind:"gmail-digest" routing fallback', () => {
       expect(result.errors).toEqual([]);
       const gigs = listGigs({}, { db });
       expect(gigs.find((gig) => gig.title === "Platform Lead")).toMatchObject({ status: "archived", outcomeReason: "rejected" });
-      expect(gigs.find((gig) => gig.title === "Engineering Director")).toMatchObject({ status: "applied" });
+      const director = gigs.find((gig) => gig.title === "Engineering Director")!;
+      expect(director.status).toBe("interview");
+      expect(listMailOutcomeHistory(director.key, { db })).toEqual([
+        expect.objectContaining({ messageId: "followup-3", outcome: "confirmation" }),
+        expect.objectContaining({ messageId: "followup-4", outcome: "interview" }),
+      ]);
+      expect(getGigView(director.key).mailOutcomeHistory).toEqual(listMailOutcomeHistory(director.key, { db }));
+      expect(listApplications({ db })).toEqual([
+        expect.objectContaining({ gigKey: director.key, channel: "mail" }),
+        expect.objectContaining({ channel: "mail", title: "Platform Lead" }),
+      ]);
+      expect(findDuplicateApplication(
+        { gigKey: "other:director", company: "Example Works Inc", role: "Engineering Director" },
+        { db, now: "2023-11-15T00:00:00.000Z" },
+      )).toMatchObject({ channel: "mail" });
+      expect(listUnmatchedMailOutcomes({ db })).toEqual([
+        expect.objectContaining({ outcome: "rejection", senderDomain: "unrelated.test" }),
+      ]);
+      expect(JSON.stringify(db.prepare("SELECT * FROM inbox_followups").all())).not.toContain("Private fixture marker");
       const followups = listInboxFollowups(gigs, true, { db });
       expect(followups).toEqual([
         expect.objectContaining({ gigKey: null, subject: "Project invitation" }),
+        expect.objectContaining({ title: "Engineering Director", action: expect.stringContaining("interview") }),
         expect.objectContaining({ title: "Field CTO", action: expect.stringContaining("Complete the application") }),
       ]);
       expect(db.prepare("SELECT COUNT(*) AS count FROM inbox_followups").get()?.count).toBe(fixtures.length);
