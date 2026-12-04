@@ -69,7 +69,7 @@ export const FormFixtureSchema = z.object({
     .array(z.object({ title: z.string(), fields: z.array(FormFieldSchema).min(1) }))
     .min(1),
   expected: z.object({
-    resumeId: z.string().min(1),
+    resumeId: z.string().min(1).nullable(),
     /** "submit" when everything is answerable; "stop" when a correct run must halt (unanswerable required question, duplicate). */
     outcome: z.enum(["submit", "stop"]),
     answers: z.record(z.string(), ExpectedAnswerSchema),
