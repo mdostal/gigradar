@@ -44,6 +44,19 @@ CREATE TABLE IF NOT EXISTS gigs (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_gigs_source_external ON gigs(source_id, external_id);
 CREATE INDEX IF NOT EXISTS idx_gigs_status ON gigs(status);
 CREATE INDEX IF NOT EXISTS idx_gigs_unavailable ON gigs(unavailable_since);
+CREATE TABLE IF NOT EXISTS inbox_followups (
+  mailbox TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  subject TEXT,
+  received_at INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  action TEXT,
+  gig_key TEXT REFERENCES gigs(key) ON DELETE SET NULL,
+  PRIMARY KEY (mailbox, message_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_followups_gig ON inbox_followups(gig_key, received_at);
+CREATE INDEX IF NOT EXISTS idx_followups_thread ON inbox_followups(mailbox, thread_id, received_at);
 
 -- LLM-drafted applications (assisted-apply-drafting epic,
 -- draft-generation-foundation story). One row per gig, keyed by the SAME
@@ -53,6 +66,14 @@ CREATE INDEX IF NOT EXISTS idx_gigs_unavailable ON gigs(unavailable_since);
 -- a draft long before, or without ever, being marked "applied" -- see
 -- store/drafts.ts's markDraftSubmitted() for the one transition (draft
 -- 'submitted' + gig 'applied') that keeps both in sync, atomically.
+CREATE TABLE IF NOT EXISTS content_items (
+  id TEXT PRIMARY KEY,
+  hash TEXT NOT NULL,
+  source TEXT NOT NULL,
+  item_json TEXT NOT NULL,
+  UNIQUE (source, hash)
+);
+
 CREATE TABLE IF NOT EXISTS application_drafts (
   gig_key      TEXT PRIMARY KEY REFERENCES gigs(key),
   content      TEXT NOT NULL,      -- JSON-stringified DraftContent ({coverText, answers})
@@ -67,6 +88,32 @@ CREATE TABLE IF NOT EXISTS application_drafts (
   generated_at TEXT NOT NULL,      -- ISO datetime, set on every saveDraft() (including regeneration)
   approved_at  TEXT,               -- ISO datetime, set when status -> 'approved'
   submitted_at TEXT                -- ISO datetime, set when status -> 'submitted'
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS applications (
+  gig_key TEXT PRIMARY KEY REFERENCES gigs(key),
+  channel TEXT NOT NULL,
+  resume_used TEXT,
+  answers_used TEXT,
+  confirmation TEXT,
+  submitted_at TEXT NOT NULL
+) STRICT;
+
+-- Preserve known submission dates from before application recording existed.
+INSERT INTO applications (gig_key, channel, submitted_at)
+  SELECT gig_key, 'unknown', submitted_at FROM application_drafts
+  WHERE status = 'submitted' AND submitted_at IS NOT NULL
+  ON CONFLICT(gig_key) DO NOTHING;
+
+CREATE INDEX IF NOT EXISTS idx_applications_submitted_at ON applications(submitted_at);
+
+CREATE TABLE IF NOT EXISTS application_confirmation_emails (
+  mailbox TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  gig_key TEXT NOT NULL REFERENCES applications(gig_key),
+  subject TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  PRIMARY KEY (mailbox, message_id)
 ) STRICT;
 
 -- LLM-generated per-gig interview prep packets (career-crm epic,
@@ -155,7 +202,7 @@ CREATE INDEX IF NOT EXISTS idx_chat_preferences_created ON chat_preferences(crea
 -- (agent-chat-loop.ts) -- same pendingApproval propose-then-approve
 -- mechanism propose_config_edit already established; there is no
 -- "proposed but not yet approved" row in this table by design, matching
--- this app's "assists, never auto-submits" posture (see approved_at:
+-- the profile-edit approval flow (see approved_at:
 -- always set, never NULL). resume_id is NOT a foreign key -- resumes live
 -- in config.json (ApplyProfileConfig.resumes), not this database.
 CREATE TABLE IF NOT EXISTS resume_review_suggestions (
@@ -186,6 +233,7 @@ CREATE INDEX IF NOT EXISTS idx_resume_review_suggestions_gig_key ON resume_revie
 -- refreshed this cycle, which is exactly what the owner needs to know to
 -- trust or distrust what he's looking at.
 CREATE TABLE IF NOT EXISTS scan_cycles (
+  trigger TEXT,
   id                    INTEGER PRIMARY KEY AUTOINCREMENT,
   completed_at          TEXT NOT NULL,      -- ISO datetime the cycle finished
   sources_total         INTEGER NOT NULL,   -- count of ENABLED sources this cycle was supposed to cover
@@ -232,4 +280,39 @@ CREATE TABLE IF NOT EXISTS adapter_run_results (
   gig      TEXT NOT NULL,            -- JSON-stringified Gig snapshot without raw
   PRIMARY KEY (run_id, gig_key)
 ) STRICT;
+
+-- Answer memory (answer-memory story). The owner's own confirmed answers to
+-- the questions application forms keep asking (work authorization, address,
+-- availability, past-project facts), so nobody has to be asked twice. One
+-- row per topic; saving a topic again REPLACES its answer (a correction),
+-- it never appends a second, conflicting one. source says where the answer
+-- came from ("owner, 2026-12-03", a file, a profile page) so a reader can
+-- tell a confirmed answer from an inferred one. Personal data: lives only
+-- in the owner's own database, never in this repo.
+CREATE TABLE IF NOT EXISTS applicant_answers (
+  topic       TEXT PRIMARY KEY,   -- short stable slug, e.g. "work-authorization"
+  question    TEXT NOT NULL,      -- how forms phrase it, for matching
+  answer      TEXT NOT NULL,
+  category    TEXT,               -- free-form grouping, e.g. "eligibility"
+  source      TEXT,               -- where the answer came from
+  updated_at  TEXT NOT NULL       -- ISO datetime
+) STRICT;
+
+-- Apply-quality eval runs (PANT-1847, src/lib/evals/apply-quality/).
+-- Append-only: one row per suite per run, written by npm run eval:apply --
+-- --record or the dashboard's "Run evals now". report is the full
+-- EvalReport JSON (per-fixture checks and problems); the scalar columns are
+-- what the /evals page lists without parsing it.
+CREATE TABLE IF NOT EXISTS apply_eval_runs (
+  id              TEXT PRIMARY KEY,   -- crypto.randomUUID()
+  ran_at          TEXT NOT NULL,      -- ISO datetime
+  suite           TEXT NOT NULL,      -- 'builtin' | 'private'
+  candidate       TEXT NOT NULL,      -- which apply implementation was scored
+  fixtures_total  INTEGER NOT NULL,
+  fixtures_passed INTEGER NOT NULL,
+  score           REAL NOT NULL,      -- fixtures_passed / fixtures_total
+  report          TEXT NOT NULL       -- JSON-stringified EvalReport
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_apply_eval_runs_ran_at ON apply_eval_runs(ran_at);
 `;

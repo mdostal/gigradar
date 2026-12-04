@@ -96,3 +96,9 @@ In `/config`, click **Connect Gmail** on the source you just added. You'll
 be sent to Google's real consent screen, then redirected back — gigradar
 never sees your Gmail password, only the token Google issues after you
 approve.
+
+## Application follow-ups
+
+Each scan checks enabled Gmail digest connections for application-related messages, including messages from outside the configured digest sender list. It searches the last 120 days and skips messages already linked or dismissed as pitches. It uses the existing Gmail read-only permission and works locally without sending follow-up email text to an LLM.
+
+Open **Today → Waiting on me** or call MCP `get_status_summary` for the requested actions. Matches use the gig's company and role title, or a previously linked Gmail thread. Ambiguous or unmatched messages can still appear with an action, but they leave gig status alone. A matching confirmation can mark a gig applied, and a matching decline can archive it as rejected. Personal Gmail messages asking for a CV are filtered out.

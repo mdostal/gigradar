@@ -279,7 +279,7 @@ export function InterviewWorkspaceClient({
             >
               {isGeneratingDraft ? "Generating…" : draftButtonLabel(false)}
             </button>
-            <p className="mt-1 text-xs text-theme-text-dim">Generates a real draft, staged for your review on /drafts — never auto-submitted.</p>
+            <p className="mt-1 text-xs text-theme-text-dim">Generates a real draft, staged for your review on /drafts. Whether it is then sent for you follows your submit policy.</p>
           </div>
         ) : (
           <p className="mt-2 text-sm text-theme-text-dim">This gig is tier "red" — no draft can be generated for it.</p>

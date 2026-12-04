@@ -185,7 +185,7 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
     expect(storedGig.status).toBe("applied");
   });
 
-  it("a SubmitAdapter throwing is caught, logged, never crashes the cycle, and leaves the draft safely 'approved' (not stuck 'submitting')", async () => {
+  it("a SubmitAdapter throwing is caught, logged, never crashes the cycle, and puts the never-approved draft back to 'draft' (not stuck 'submitting', not recorded as approved)", async () => {
     const sourceId = "src-adapter-throws";
     seedGraduatingHistory(sourceId, 3);
     recordScan([{ sourceId, gigs: [makeGig(sourceId, "new-1", "green")] }], { db, now: "2026-01-02T00:00:00.000Z" });
@@ -206,7 +206,7 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
       runAutoDraft(config, [matchResultFor(gig)], stageApplicationFn, (k) => getDraft(k, { db })),
     ).resolves.toEqual({ state: "completed", drafted: 1, draftFailures: 0, submitted: 0, held: 0, failed: 1 });
 
-    expect(getDraft(key, { db })?.status).toBe("approved"); // NOT stuck 'submitting', NOT falsely 'submitted'
+    expect(getDraft(key, { db })?.status).toBe("draft"); // back to what it was: NOT stuck 'submitting', NOT falsely 'submitted', NOT recorded as approved
     const storedGig = db.prepare("SELECT status FROM gigs WHERE key = ?").get(key) as { status: string };
     expect(storedGig.status).toBe("new"); // markDraftSubmitted() never ran
     expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining("Cloudflare interstitial blocked the form"));
@@ -256,7 +256,7 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
 
     await runAutoDraft(config, [matchResultFor(failGig), matchResultFor(okGig)], stageApplicationFn, (k) => getDraft(k, { db }));
 
-    expect(getDraft(`${sourceId}:fail-1`, { db })?.status).toBe("approved");
+    expect(getDraft(`${sourceId}:fail-1`, { db })?.status).toBe("draft");
     expect(getDraft(`${sourceId}:ok-1`, { db })?.status).toBe("submitted");
   });
 });

@@ -1,6 +1,6 @@
 // Config tools (PANT-1556): read the criteria, edit the criteria and the
 // schedule, list the setup catalogs (role templates, source presets, stored
-// resumes), and the auto-fire kill switch.
+// resumes), and the submit policy.
 //
 // Every read here is readRawConfig(), never loadConfig(): the raw document
 // stores "env:VAR_NAME" references, not values. get_config additionally
@@ -10,19 +10,23 @@
 // Writes go through saveConfig() (shallow top-level merge, validated
 // against ConfigSchema, nothing written on failure). save_config_section
 // accepts ONLY the criteria and scheduling sections; it can't touch
-// autoFire (arming or rules), sources, the LLM settings or the apply
-// profile. engage_kill_switch can only turn auto-fire OFF: it sets
-// autoFire.killSwitch = true and keeps the rules as they are. No tool here
-// can clear the kill switch. Source and resume edits are deferred to
-// story 5 (docs/t3-integration.md).
+// sources, the LLM settings or the apply profile.
+//
+// The submit policy is the owner's setting and is fully editable here:
+// set_submit_policy sets the default mode (manual, on-approval, graduated,
+// auto), the overrides, caps, dry run, the graduated rules and the kill
+// switch (on or off). engage_kill_switch is the one-call stop. Source and
+// resume edits are deferred to story 5 (docs/t3-integration.md).
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
 import { readRawConfig, saveConfig } from "../../lib/config/save.js";
-import { GroupConfigSchema, ProfileSchema } from "../../lib/config/schema.js";
+import { AutoFireRuleConfigSchema, GroupConfigSchema, ProfileSchema, SubmitPolicySchema } from "../../lib/config/schema.js";
 import { describeCron } from "../../lib/schedule/describe-cron.js";
+import { LEGACY_DEFAULT_SUBMIT_MODE } from "../../lib/apply/submit-policy.js";
 import { SOURCE_PRESETS } from "../../lib/sources/source-presets.js";
+import { listSubmitAdapters } from "../../lib/submit/adapter.js";
 import { READ_ONLY, WRITE, WRITE_IDEMPOTENT, runTool } from "../tool-kit.js";
 
 const SECRET_KEY_PATTERN = /key|token|secret|password|passwd|cookie|credential|auth/i;
@@ -97,14 +101,73 @@ export function saveConfigSection(edits: ConfigSectionEdits): { saved: string[];
   return { saved: Object.keys(parsed.data), schedule, scheduleDescription: schedule ? describeCron(schedule) : null };
 }
 
-/** Turns auto-fire OFF (killSwitch = true), keeping its rules. There is deliberately no tool that turns it back on. */
-export function engageKillSwitch(): { killSwitch: true; rulesKept: number } {
+function rawAutoFire(): { killSwitch: boolean; rules: unknown[]; rest: Record<string, unknown> } {
   const raw = readRawConfig();
-  const autoFire = typeof raw.autoFire === "object" && raw.autoFire !== null ? (raw.autoFire as Record<string, unknown>) : {};
-  const rules = Array.isArray(autoFire.rules) ? autoFire.rules : [];
-  const result = saveConfig({ autoFire: { ...autoFire, rules, killSwitch: true } });
+  const rest = typeof raw.autoFire === "object" && raw.autoFire !== null ? (raw.autoFire as Record<string, unknown>) : {};
+  return { killSwitch: rest.killSwitch === true, rules: Array.isArray(rest.rules) ? rest.rules : [], rest };
+}
+
+/** Stops every automatic submission (killSwitch = true), keeping the policy and rules. set_submit_policy turns it back off. */
+export function engageKillSwitch(): { killSwitch: true; rulesKept: number } {
+  const { rules, rest } = rawAutoFire();
+  const result = saveConfig({ autoFire: { ...rest, rules, killSwitch: true } });
   if (!result.ok) throw new Error(result.error);
   return { killSwitch: true, rulesKept: rules.length };
+}
+
+export interface SubmitPolicyView {
+  /** The saved policy, or null when none is set. */
+  policy: unknown;
+  /** The mode in effect for a gig no override matches. */
+  defaultMode: string;
+  killSwitch: boolean;
+  /** The per source/tier rules "graduated" mode uses. */
+  graduatedRules: unknown[];
+  /** Sources gigradar can submit to itself. Any other source needs the form filled by the user or an agent. */
+  sourcesWithSubmitAdapter: string[];
+}
+
+export function getSubmitPolicy(): SubmitPolicyView {
+  const raw = readRawConfig();
+  const policy = typeof raw.submitPolicy === "object" && raw.submitPolicy !== null ? (raw.submitPolicy as Record<string, unknown>) : null;
+  const { killSwitch, rules } = rawAutoFire();
+  return {
+    policy,
+    defaultMode: typeof policy?.default === "string" ? policy.default : LEGACY_DEFAULT_SUBMIT_MODE,
+    killSwitch,
+    graduatedRules: rules,
+    sourcesWithSubmitAdapter: listSubmitAdapters().map((a) => a.id),
+  };
+}
+
+export const SubmitPolicyEditsSchema = z
+  .object({
+    policy: SubmitPolicySchema.optional().describe(
+      "The whole submit policy; replaces the saved one. `default` is the mode for every gig: manual (never send), on-approval (send when the draft is approved), graduated (the per source/tier rules decide) or auto (send every drafted gig that passes the checks). `overrides` change the mode per sourceId/tier/groupId, first match wins. `dailyCap` caps applications per 24h, counted across every source and channel. `autoTiers` and `requireInBand` tune auto mode. `dryRun` logs decisions and sends nothing.",
+    ),
+    graduatedRules: z.array(AutoFireRuleConfigSchema).optional().describe("The per source/tier rules for graduated mode; replaces the saved list."),
+    killSwitch: z.boolean().optional().describe("true stops every automatic submission; false lets the policy run again."),
+  })
+  .strict()
+  .refine((edits) => Object.keys(edits).length > 0, { message: "pass policy, graduatedRules and/or killSwitch" });
+
+export type SubmitPolicyEdits = z.infer<typeof SubmitPolicyEditsSchema>;
+
+export function setSubmitPolicy(edits: SubmitPolicyEdits): SubmitPolicyView {
+  const parsed = SubmitPolicyEditsSchema.safeParse(edits);
+  if (!parsed.success) {
+    throw new Error(`set_submit_policy: ${parsed.error.issues.map((i) => `${i.path.join(".") || "edits"}: ${i.message}`).join("; ")}`);
+  }
+  const { policy, graduatedRules, killSwitch } = parsed.data;
+  const update: Record<string, unknown> = {};
+  if (policy !== undefined) update.submitPolicy = policy;
+  if (graduatedRules !== undefined || killSwitch !== undefined) {
+    const current = rawAutoFire();
+    update.autoFire = { ...current.rest, rules: graduatedRules ?? current.rules, killSwitch: killSwitch ?? current.killSwitch };
+  }
+  const result = saveConfig(update);
+  if (!result.ok) throw new Error(result.error);
+  return getSubmitPolicy();
 }
 
 export function registerConfigTools(server: McpServer): void {
@@ -154,7 +217,7 @@ export function registerConfigTools(server: McpServer): void {
     {
       title: "Edit criteria and schedule",
       description:
-        "Replace whole config sections: profile, groups (each group's needs, role area, engagement profiles, rate bands, rank buckets), schedule (a cron expression), and the autoDraftOnScan / notifyOnGreenMatch / autoPrepOnApply toggles. Read get_config first and send each section complete: a section you pass replaces the saved one. The result is validated before anything is written. Can't change sources, auto-fire, LLM settings or the apply profile.",
+        "Replace whole config sections: profile, groups (each group's needs, role area, engagement profiles, rate bands, rank buckets), schedule (a cron expression), and the autoDraftOnScan / notifyOnGreenMatch / autoPrepOnApply toggles. Read get_config first and send each section complete: a section you pass replaces the saved one. The result is validated before anything is written. Can't change sources, LLM settings or the apply profile; the submit policy has its own tool, set_submit_policy.",
       inputSchema: ConfigSectionEditsSchema,
       annotations: WRITE,
     },
@@ -162,11 +225,34 @@ export function registerConfigTools(server: McpServer): void {
   );
 
   server.registerTool(
+    "get_submit_policy",
+    {
+      title: "Get submit policy",
+      description:
+        "Read the submit policy: the default mode (manual, on-approval, graduated or auto), overrides, caps, dry run, the graduated rules, the kill switch, and which sources gigradar can submit to itself.",
+      annotations: READ_ONLY,
+    },
+    () => runTool(getSubmitPolicy),
+  );
+
+  server.registerTool(
+    "set_submit_policy",
+    {
+      title: "Set submit policy",
+      description:
+        "Set who decides when an application is sent: the default mode (manual, on-approval, graduated or auto), per source/tier/group overrides, daily cap, dry run, the graduated rules, and the kill switch (on or off). This is the user's setting; set it to what they ask for. Read get_submit_policy first and send `policy` complete.",
+      inputSchema: SubmitPolicyEditsSchema,
+      annotations: WRITE_IDEMPOTENT,
+    },
+    (args) => runTool(() => setSubmitPolicy(args)),
+  );
+
+  server.registerTool(
     "engage_kill_switch",
     {
-      title: "Stop auto-fire (kill switch)",
+      title: "Stop automatic submission (kill switch)",
       description:
-        "Turn automatic submission OFF by engaging the auto-fire kill switch. Keeps the auto-fire rules as they are. This can only stop auto-fire: no tool can turn it back on; the user does that in /config.",
+        "Stop every automatic submission at once by engaging the kill switch. Keeps the submit policy and rules as they are. set_submit_policy with killSwitch: false turns it back off.",
       annotations: WRITE_IDEMPOTENT,
     },
     () => runTool(engageKillSwitch),

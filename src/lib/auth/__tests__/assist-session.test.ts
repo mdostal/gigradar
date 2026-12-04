@@ -364,6 +364,17 @@ describe("resolveAssistSessionContext (embedded-pane path -- never spawns a brow
     expect(attachToRealChromeMock).not.toHaveBeenCalled();
   });
 
+  it("opens a tracked marketplace listing only within the source's HTTPS allowlist", async () => {
+    const { resolveAssistSessionContext } = await import("../assist-session.js");
+    const storage = writeStorageStateFixture();
+    const source = { id: "catalant", enabled: true, settings: { allowedOrigins: ["gocatalant.com"] } };
+    const url = "https://app.gocatalant.com/example-project";
+    await expect(resolveAssistSessionContext(source.id, storage, "local", source, url))
+      .resolves.toMatchObject({ profileUrl: url });
+    await expect(resolveAssistSessionContext(source.id, storage, "local", source, "https://gocatalant.com.example.test/project"))
+      .rejects.toThrow(/outside the allowed HTTPS origins/);
+  });
+
   it("throws the same actionable errors as startAssistSession() for registry gaps, without spawning a browser", async () => {
     const { resolveAssistSessionContext } = await import("../assist-session.js");
     const storageStatePath = writeStorageStateFixture();

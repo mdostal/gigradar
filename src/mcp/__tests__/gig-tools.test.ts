@@ -15,7 +15,7 @@ function seedGigs(): void {
         sourceId: "braintrust",
         gigs: [
           { ...makeGig({ sourceId: "braintrust", externalId: "1", title: "Fractional CTO", company: "Acme" }), tier: "green", matchBand: "in-band", matchScore: 0.9 },
-          { ...makeGig({ sourceId: "braintrust", externalId: "2", title: "Platform Lead" }), tier: "green", matchBand: "out-of-band", matchScore: 0.5 },
+          { ...makeGig({ sourceId: "braintrust", externalId: "2", title: "Platform Lead" }), tier: "green", matchBand: "out-of-band", matchScore: 0.5, rate: { max: 250, unit: "hour" } },
           { ...makeGig({ sourceId: "braintrust", externalId: "3", title: "Data Engineer" }), tier: "yellow", matchBand: "near-band" },
         ],
       },
@@ -59,14 +59,14 @@ describe("list_gigs filters", () => {
     expect(parseJsonResult(await callTool("list_gigs", { seen: "7d" }))).toHaveLength(4);
   });
 
-  it("view today returns the top green + new picks ranked by match score", async () => {
+  it("view today ranks new gigs by pay before score and before applying the limit", async () => {
     seedGigs();
-    const today = parseJsonResult(await callTool("list_gigs", { view: "today", hideOutOfBand: false })) as {
+    const today = parseJsonResult(await callTool("list_gigs", { view: "today", hideOutOfBand: false, limit: 1 })) as {
       picks: { key: string }[];
-      gigs: unknown[];
+      gigs: { key: string }[];
     };
-    expect(today.picks.map((g) => g.key)).toEqual(["braintrust:1", "wellfound:9", "braintrust:2"]);
-    expect(today.gigs).toHaveLength(4);
+    expect(today.picks.map((g) => g.key)).toEqual(["braintrust:2", "braintrust:1", "wellfound:9"]);
+    expect(today.gigs.map((g) => g.key)).toEqual(["braintrust:2"]);
   });
 
   it("rejects an unknown band before the handler runs", async () => {

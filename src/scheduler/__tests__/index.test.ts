@@ -221,6 +221,44 @@ describe("startScheduler: a valid Config.schedule fires runRadar at the schedule
     expect(runRadarFn.mock.calls.length).toBeGreaterThanOrEqual(1);
   }, 5000);
 
+  it("re-reads the config at the start of every cycle, so a kill switch engaged after start reaches the next cycle", async () => {
+    let killSwitch = false;
+    const runRadarFn = vi.fn(async (_config: Config): Promise<RunRadarResult> => emptyResult());
+    const handle = start({
+      loadConfigFn: () => makeConfig({ schedule: "*/1 * * * * *", autoFire: { killSwitch, rules: [] } }),
+      runRadarFn,
+      exitFn: vi.fn(),
+    });
+
+    await (handle.getJob() as Cron).trigger();
+    killSwitch = true;
+    await (handle.getJob() as Cron).trigger();
+
+    expect(runRadarFn.mock.calls[0]?.[0]?.autoFire?.killSwitch).toBe(false);
+    expect(runRadarFn.mock.calls[1]?.[0]?.autoFire?.killSwitch).toBe(true);
+  });
+
+  it("skips the cycle when the config cannot be reloaded, rather than running on the startup snapshot", async () => {
+    let broken = false;
+    const config = makeConfig({ schedule: "*/1 * * * * *" });
+    const runRadarFn = vi.fn(async (_config: Config): Promise<RunRadarResult> => emptyResult());
+    const exitFn = vi.fn();
+    const handle = start({
+      loadConfigFn: () => {
+        if (broken) throw new Error("config.json is not valid");
+        return config;
+      },
+      runRadarFn,
+      exitFn,
+    });
+
+    broken = true;
+    await (handle.getJob() as Cron).trigger();
+
+    expect(runRadarFn).not.toHaveBeenCalled();
+    expect(exitFn).not.toHaveBeenCalled();
+  });
+
   it("job.trigger() fires runRadarFn immediately with the (backoff-filtered) cycle Config — used by the rest of this suite to avoid real scheduling delays", async () => {
     const config = makeConfig({ sources: [{ id: "braintrust", enabled: true }] });
     const runRadarFn = vi.fn(async (_config: Config): Promise<RunRadarResult> => emptyResult());
