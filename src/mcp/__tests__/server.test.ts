@@ -176,6 +176,35 @@ describe("createServer: tool registration", () => {
   });
 });
 
+describe("record_application", () => {
+  it("records a browser submission without a draft and returns the original record on retry", async () => {
+    recordScan([{ sourceId: "test-source", gigs: [
+      makeGig({ sourceId: "test-source", externalId: "sent", title: "Platform engineer" }),
+    ] }]);
+    const { client, close } = await connectedClient();
+    const details = {
+      gigKey: "test-source:sent",
+      channel: "browser",
+      resumeUsed: "platform.pdf",
+      answersUsed: { "Availability?": "Immediate" },
+      confirmation: "Application received",
+      submittedAt: "2026-12-03T22:00:00-02:00",
+    };
+    try {
+      const first = parseJsonResult(await client.callTool({ name: "record_application", arguments: details }));
+      expect(first).toMatchObject({ ...details, submittedAt: "2026-12-04T00:00:00.000Z" });
+      const retry = parseJsonResult(await client.callTool({
+        name: "record_application", arguments: { ...details, confirmation: "retry" },
+      }));
+      expect(retry).toEqual(first);
+      const gig = parseJsonResult(await client.callTool({ name: "get_gig", arguments: { key: details.gigKey } }));
+      expect(gig).toMatchObject({ status: "applied" });
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe("list_gigs", () => {
   it("given a tier filter, returns exactly the gigs listGigs() itself would return for that filter", async () => {
     recordScan([

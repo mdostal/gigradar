@@ -46,7 +46,8 @@ import { resolveLlmCredential } from "../lib/config/env-store.js";
 import { sendDesktopNotification } from "../lib/notify/desktop.js";
 import { raiseIssue, resolveIssuesForSource } from "../lib/notify/issues.js";
 import { registerAllSources } from "../lib/sources/register-all.js";
-import { getDraft, getGig, gigKey, markDraftFailed, markDraftSubmitting, recordApplication, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
+import { getDraft, getGig, gigKey, markDraftFailed, recordApplication, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
+import { reserveApplicationSubmission } from "../lib/store/applications.js";
 import { KEEPALIVE_TARGETS, keepAliveSession } from "../lib/auth/session-keepalive.js";
 import { getSubmitAdapter } from "../lib/submit/adapter.js";
 import type { ApplyProfileConfig, Config, Gig, MatchResult, SourceConfig } from "../lib/types.js";
@@ -273,7 +274,7 @@ async function attemptAutoFire(
     return;
   }
 
-  markDraftSubmitting(key);
+  if (!decision.ruleSnapshot || !reserveApplicationSubmission(key, decision.ruleSnapshot.dailyCap)) return;
   let submitted = false;
   try {
     const result = await adapter.submit(gig, draft.content, applyProfile);

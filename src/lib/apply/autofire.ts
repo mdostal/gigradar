@@ -327,14 +327,6 @@ export function evaluateAutoFire(gigKey: string, config: Config, opts: DbOption 
   if (!checkGigIsFresh(gig.status, gig.unavailableSince)) {
     failedChecks.push(`freshness check failed: status="${gig.status}", unavailableSince=${gig.unavailableSince ?? "null"}`);
   }
-  // group-aware-auto-fire-trust story: deliberately NOT group-scoped, unlike
-  // approvedCount()/isGraduated() above -- the daily cap is a cross-channel
-  // rate limit (design-discussion.md §3 explicitly keeps the graduated-trust
-  // MECHANISM, only WHICH gigs a rule considers, in scope for this story). A
-  // group-scoped rule's fires still count toward the SAME source's global
-  // cap, which is the conservative direction: it prevents an owner from
-  // effectively multiplying a source's daily fire budget by adding several
-  // per-group rules on it, rather than loosening anything.
   if (!checkDailyCapNotExceeded(rule, now, { db: opts.db })) {
     failedChecks.push(`daily fire cap reached (${rule.dailyCap}/day) for source "${gig.sourceId}"`);
   }

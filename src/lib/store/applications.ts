@@ -184,3 +184,20 @@ export function matchApplicationConfirmation(email: ConfirmationEmail, opts: DbO
     return gigKey;
   });
 }
+
+/** Reserve capacity before sending so overlapping scheduler runs cannot use the same slot. */
+export function reserveApplicationSubmission(gigKey: string, dailyCap: number, opts: DbOption = {}): boolean {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    const pending = db.prepare("SELECT COUNT(*) AS total FROM application_drafts WHERE status = 'submitting'")
+      .get() as { total: number };
+    if (countRecentApplications(new Date().toISOString(), { db }) + pending.total >= dailyCap) return false;
+
+    const result = db.prepare(`UPDATE application_drafts SET status = 'submitting'
+      WHERE gig_key = ? AND status IN ('draft', 'approved')
+        AND EXISTS (SELECT 1 FROM gigs WHERE gigs.key = application_drafts.gig_key AND gigs.status = 'new' AND gigs.unavailable_since IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM applications WHERE applications.gig_key = application_drafts.gig_key)`)
+      .run(gigKey);
+    return Number(result.changes) === 1;
+  });
+}
