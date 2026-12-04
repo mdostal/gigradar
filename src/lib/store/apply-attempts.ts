@@ -25,6 +25,8 @@ interface ApplyAttemptRow {
   answers_used: string | null;
   confirmation: string | null;
   reasons: string | null;
+  claim_seq: number | null;
+  outcome_unknown: number;
 }
 
 function toStored(row: ApplyAttemptRow): StoredApplyAttempt {
@@ -42,6 +44,8 @@ function toStored(row: ApplyAttemptRow): StoredApplyAttempt {
     answersUsed: row.answers_used === null ? null : (JSON.parse(row.answers_used) as ApplyAnswerUsed[]),
     confirmation: row.confirmation,
     reasons: row.reasons === null ? [] : (JSON.parse(row.reasons) as string[]),
+    claimSeq: row.claim_seq,
+    outcomeUnknown: row.outcome_unknown === 1,
   };
 }
 
@@ -62,6 +66,13 @@ export interface StartApplyAttemptInput {
   driverId?: string | null;
   lane?: string | null;
   resumeUsed?: string | null;
+  /**
+   * The claim this attempt is made under: `claimSeq` of the item the lane
+   * was handed. Omitted: read from the queue item as it is right now,
+   * which is the caller's claim as long as the attempt is started straight
+   * after claiming. A lane that may start its attempt late should pass it.
+   */
+  claimSeq?: number | null;
 }
 
 export interface FinishApplyAttemptInput {
@@ -73,6 +84,12 @@ export interface FinishApplyAttemptInput {
   answersUsed?: ApplyAnswerUsed[] | null;
   /** Overrides the resume recorded at the start, when the choice was made during the attempt. */
   resumeUsed?: string | null;
+  /**
+   * The submit control was used and no confirmation was seen. Recorded on
+   * the attempt so it counts against the platform's daily cap like an
+   * interrupted one, until the item is verified as not sent.
+   */
+  outcomeUnknown?: boolean;
 }
 
 /** One attempt by id. */
@@ -82,16 +99,38 @@ export function getApplyAttempt(id: number, opts: DbOption = {}): StoredApplyAtt
   return row ? toStored(row) : undefined;
 }
 
-/** Writes the `running` row for an attempt that is about to touch a posting. Returns its id. */
+/**
+ * Writes the `running` row for an attempt that is about to touch a posting.
+ * Returns its id. For an attempt on a queue item the row records which
+ * claim of the item it belongs to (`claimSeq`, or else the item's current
+ * claim): recordApplyResult() only lets the attempt change the queue item
+ * while that is still the item's claim.
+ */
 export function startApplyAttempt(input: StartApplyAttemptInput, opts: NowOption = {}): number {
   const db = opts.db ?? getDb();
-  const result = db
-    .prepare(
-      `INSERT INTO apply_attempts (queue_id, gig_key, platform, driver_id, lane, status, started_at, resume_used)
-       VALUES (?, ?, ?, ?, ?, 'running', ?, ?)`,
-    )
-    .run(input.queueId ?? null, input.gigKey, input.platform, input.driverId ?? null, input.lane ?? null, iso(opts.now), input.resumeUsed ?? null);
-  return Number(result.lastInsertRowid);
+  return withTransaction(db, () => {
+    let claimSeq = input.claimSeq ?? null;
+    if (input.claimSeq === undefined && input.queueId != null) {
+      const row = db.prepare("SELECT claim_seq FROM apply_queue WHERE id = ?").get(input.queueId) as { claim_seq: number | null } | undefined;
+      claimSeq = row?.claim_seq ?? null;
+    }
+    const result = db
+      .prepare(
+        `INSERT INTO apply_attempts (queue_id, gig_key, platform, driver_id, lane, status, started_at, resume_used, claim_seq)
+         VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?)`,
+      )
+      .run(
+        input.queueId ?? null,
+        input.gigKey,
+        input.platform,
+        input.driverId ?? null,
+        input.lane ?? null,
+        iso(opts.now),
+        input.resumeUsed ?? null,
+        claimSeq,
+      );
+    return Number(result.lastInsertRowid);
+  });
 }
 
 /**
@@ -124,7 +163,7 @@ export function finishApplyAttempt(id: number, result: FinishApplyAttemptInput, 
     }
     db.prepare(
       `UPDATE apply_attempts SET status = ?, finished_at = ?, resume_used = COALESCE(?, resume_used),
-         answers_used = ?, confirmation = ?, reasons = ? WHERE id = ?`,
+         answers_used = ?, confirmation = ?, reasons = ?, outcome_unknown = ? WHERE id = ?`,
     ).run(
       result.status,
       iso(opts.now),
@@ -132,6 +171,7 @@ export function finishApplyAttempt(id: number, result: FinishApplyAttemptInput, 
       answersUsed === null ? null : JSON.stringify(answersUsed),
       confirmation,
       JSON.stringify(result.reasons ?? []),
+      result.outcomeUnknown === true && result.status !== "submitted" ? 1 : 0,
       id,
     );
     return getApplyAttempt(id, { db })!;
@@ -211,9 +251,15 @@ export function countAttemptsSince(
  * entry per gig, from any of:
  *
  * 1. an attempt on the platform that ended `submitted`;
- * 2. an attempt on the platform that ended `interrupted` whose queue item
- *    was later recorded as `submitted` (the lane died after sending; the
- *    time used is when it was marked interrupted);
+ * 2. an attempt on the platform that ended `interrupted` (its lane died,
+ *    perhaps after sending), or that was recorded with `outcomeUnknown`
+ *    (submit was used, no confirmation seen), for as long as nobody has verified that nothing
+ *    was sent: its queue item still has `needs_check` set, or was finished
+ *    as `submitted` or as a `duplicate`. The time used is when the attempt
+ *    was marked interrupted. It stops counting once the item is reported
+ *    with `verifiedNotSent` (a result, or requeueApplyItem()). Counting an
+ *    application that may not exist costs a slot for a day; not counting
+ *    one that does overshoots the platform's limit;
  * 3. a recorded application (`applications`) whose `channel` IS the
  *    platform id, e.g. one sent by hand and recorded with channel
  *    "linkedin-easy-apply". The mapping is exact string equality: an
@@ -233,8 +279,8 @@ export function platformSubmissionTimes(platform: string, sinceIso: string, opts
            WHERE platform = ? AND status = 'submitted' AND finished_at > ?
          UNION ALL
          SELECT a.gig_key, a.finished_at AS t FROM apply_attempts a JOIN apply_queue q ON q.id = a.queue_id
-           WHERE a.platform = ? AND a.status = 'interrupted' AND a.finished_at > ?
-             AND q.state = 'done' AND q.last_status = 'submitted'
+           WHERE a.platform = ? AND (a.status = 'interrupted' OR a.outcome_unknown = 1) AND a.finished_at > ?
+             AND (q.needs_check = 1 OR (q.state = 'done' AND q.last_status IN ('submitted', 'duplicate')))
          UNION ALL
          SELECT gig_key, submitted_at AS t FROM applications WHERE channel = ? AND submitted_at > ?
        ) GROUP BY gig_key ORDER BY t, gig_key`,

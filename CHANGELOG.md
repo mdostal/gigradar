@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Your pay floor stays private.** The floor in `applicationTerms` was
+  being sent to the model as a "minimum acceptable rate", so a draft could
+  state it. It is now only a filter: it decides whether a gig is drafted
+  at all, is never sent to the model by draft generation, is not in the
+  error for a skipped gig, and is masked in `get_config`. Only a posted
+  maximum counts as a ceiling. A gig below the floor is skipped quietly by
+  the scheduler instead of raising an "Auto-draft failed" issue. Drafts quote the top of the posted range, else your ask; a new
+  optional `annualAsk` covers full-time roles with no posted range.
+
 ### Added
 
 - **The apply loop, end to end.** Queue a gig (`enqueue_application`, or
@@ -33,6 +44,35 @@ All notable changes to this project are documented in this file.
   reaches a running scheduler on its next cycle. An `auto` override for one
   group only fires on that group's fit. `check_submit` is advisory: it does
   not reserve a slot under the cap.
+- **Apply queue** (the storage under the apply loop; nothing drains it
+  from the dashboard yet). Applications wait in a queue that survives
+  restarts and is drained per platform under a daily cap. It is built so
+  the same application is never sent twice:
+  - An item whose run died mid-way is flagged "needs check" and stays
+    flagged until something confirms whether it was sent: a recorded
+    submission, a check of the site that found nothing, or you saying so.
+    Until then it uses a slot under the platform's daily cap and other
+    copies of the same role wait behind it. The same happens when submit
+    was clicked and no confirmation was seen.
+  - You can settle one yourself: "I sent it" finishes it and its copies;
+    "I checked, it was not sent" puts it back as an ordinary item.
+  - Two runs can no longer finish each other's items, even with no lane
+    name or the same one.
+  - The same role found on several boards is applied to once. Postings
+    that only look alike are kept apart: "Remote - EMEA" and "Remote -
+    APAC", "Contract" and "Full-time", "Onsite" and "Remote", "Example
+    Group (UK)" and "(Canada)", "Example GmbH" and "Example Inc". A role
+    you applied to more than 180 days ago no longer blocks a new posting
+    of it under another listing.
+  - A copy waiting on another copy that sits untouched in the queue for a
+    week is released. One waiting on a filled-but-unsent or unverified
+    copy keeps waiting for you.
+  - An item waiting on a question you dismissed stays parked. A question
+    that comes up again after it was answered is reopened: the saved
+    answer did not fit that form.
+  - Lifting a platform's rate-limit hold also releases the items it held.
+  - Databases created by earlier builds of this branch are upgraded in
+    place.
 - Three MCP Apps for T3 Code threads: **Shortlist** (counts by tier, a
   Sweep button, a filterable table with a Today view, per-row status, bulk
   "applied elsewhere", rank buckets), **Gig detail** (the job description,

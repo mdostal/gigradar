@@ -129,7 +129,33 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "gigs", "matched_group_profile_ids", "TEXT");
   ensureDraftsSubmittingStatus(db);
   ensureApplicantAnswersTopicShape(db);
+  ensureApplyQueueColumns(db);
   return db;
+}
+
+/**
+ * The apply tables changed shape after they were first created
+ * (PANT-1863): a database made by the first version has `apply_queue`
+ * without `claimed_at`, `claim_seq`, `duplicate_of` and `needs_check`,
+ * `apply_attempts` without `claim_seq` and `outcome_unknown`, and `needs_answer` without `scope`.
+ * `CREATE TABLE IF NOT EXISTS` never adds them, and every claim would then
+ * fail on a missing column. Every column added to these tables after their
+ * first CREATE is listed here.
+ *
+ * `needs_check` replaces reading `last_status = 'interrupted'`: an item an
+ * older version left interrupted is flagged when the column is added, so
+ * it is still verified before it is filled again.
+ */
+function ensureApplyQueueColumns(db: DatabaseSyncType): void {
+  ensureColumn(db, "apply_queue", "claimed_at", "TEXT");
+  ensureColumn(db, "apply_queue", "claim_seq", "INTEGER");
+  ensureColumn(db, "apply_queue", "duplicate_of", "INTEGER REFERENCES apply_queue(id)");
+  if (ensureColumn(db, "apply_queue", "needs_check", "INTEGER NOT NULL DEFAULT 0")) {
+    db.prepare("UPDATE apply_queue SET needs_check = 1 WHERE last_status = 'interrupted'").run();
+  }
+  ensureColumn(db, "apply_attempts", "claim_seq", "INTEGER");
+  ensureColumn(db, "apply_attempts", "outcome_unknown", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "needs_answer", "scope", "TEXT NOT NULL DEFAULT 'global' CHECK (scope IN ('global', 'posting'))");
 }
 
 /**
@@ -141,11 +167,13 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
  * doesn't support `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` syntax
  * (confirmed: throws a syntax error), so the existence check is done in JS
  * via `PRAGMA table_info` instead of relying on SQL-level idempotency.
+ * Returns whether the column was added by this call.
  */
-function ensureColumn(db: DatabaseSyncType, table: string, column: string, sqlType: string): void {
+function ensureColumn(db: DatabaseSyncType, table: string, column: string, sqlType: string): boolean {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
-  if (cols.some((c) => c.name === column)) return;
+  if (cols.some((c) => c.name === column)) return false;
   db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${sqlType}`);
+  return true;
 }
 
 /**
