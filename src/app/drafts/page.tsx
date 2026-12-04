@@ -1,6 +1,6 @@
 import { readRawConfig } from "@/lib/config/save";
 import { getGig, listDrafts } from "@/lib/store";
-import { extractGroupSummaries } from "../layout";
+import { extractGroupSummaries } from "../group-summaries";
 import { DraftsClient } from "./drafts-client";
 import { resolveDraftMatchedGroups, type DraftListItem } from "./drafts-filter";
 
