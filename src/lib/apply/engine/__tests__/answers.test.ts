@@ -68,6 +68,16 @@ describe("resolveAnswers: profile", () => {
     expect(unanswered).toHaveLength(2);
   });
 
+  it("prefers the profile key that spells the label over an alias", () => {
+    const profile = { location: "Austin, TX", city: "Austin", website: "https://alex.example.com", portfolio: "https://portfolio.example.com/alex" };
+    const { resolved } = resolveAnswers([q({ label: "City" }), q({ label: "Portfolio URL" }), q({ label: "Location" }), q({ label: "Website" })], knowledge({ profile }));
+    expect(resolved.map((r) => r.source)).toEqual(["profile:city", "profile:portfolio", "profile:location", "profile:website"]);
+  });
+
+  it("does not answer City from a location that may hold more than the city", () => {
+    expect(resolveAnswers([q({ label: "City" })], knowledge()).resolved).toEqual([]);
+  });
+
   it("uses a profile key that spells the label", () => {
     const { resolved } = resolveAnswers([q({ label: "Preferred Name" })], knowledge({ profile: { preferredName: "Al" } }));
     expect(resolved[0]).toMatchObject({ value: "Al", source: "profile:preferredName" });
@@ -80,9 +90,39 @@ describe("resolveAnswers: answer memory", () => {
     expect(resolved[0]).toMatchObject({ value: "Yes", source: "answer:work-authorization" });
   });
 
-  it("uses a saved answer when the label is its topic", () => {
-    const { resolved } = resolveAnswers([q({ label: "Work Authorization" })], knowledge());
-    expect(resolved[0]).toMatchObject({ value: "Yes", source: "answer:work-authorization" });
+  it("uses a saved answer for the same question reworded: same meaningful words, topic words present", () => {
+    const k = knowledge({ recall: () => [{ topic: "visa-sponsorship", question: "Do you require visa sponsorship?", answer: "No" }] });
+    const { resolved } = resolveAnswers([q({ label: "Visa sponsorship: do you require it?" })], k);
+    expect(resolved[0]).toMatchObject({ value: "No", source: "answer:visa-sponsorship" });
+  });
+
+  it("does not answer a bare heading from a longer saved question: the heading hides what the question asked", () => {
+    const { resolved, unanswered } = resolveAnswers([q({ label: "Work Authorization" })], knowledge());
+    expect(resolved).toEqual([]);
+    expect(unanswered).toHaveLength(1);
+  });
+
+  it.each([
+    ["Are you authorized to work in the US without sponsorship?", "Are you authorized to work in the US?", "us-work-authorized"],
+    ["Have you been convicted of a felony other than a traffic violation?", "Have you been convicted of a felony?", "felony-convicted"],
+    ["Will you now or in the future require visa sponsorship?", "Do you require visa sponsorship now?", "visa-sponsorship"],
+  ])("does not carry the answer to %j over to %j", (savedQuestion, label, topic) => {
+    const k = knowledge({ recall: () => [{ topic, question: savedQuestion, answer: "Yes" }] });
+    const { resolved, unanswered } = resolveAnswers([q({ label })], k);
+    expect(resolved).toEqual([]);
+    expect(unanswered).toHaveLength(1);
+  });
+
+  it.each([
+    ["How many years of experience do you have with C++?", "How many years of experience do you have with C#?"],
+    ["How many years of experience do you have with C++?", "How many years of experience do you have with C?"],
+    ["Do you have experience with .NET?", "Do you have experience with NET?"],
+    ["Do you have > 5 years of experience?", "Do you have < 5 years of experience?"],
+    ["Do you have 5+ years of experience?", "Do you have 5 years of experience?"],
+  ])("keeps meaning-bearing symbols: %j is not %j", (savedQuestion, label) => {
+    const k = knowledge({ recall: () => [{ topic: "experience", question: savedQuestion, answer: "6" }] });
+    expect(resolveAnswers([q({ label })], k).resolved).toEqual([]);
+    expect(resolveAnswers([q({ label: savedQuestion.toUpperCase() })], k).resolved).toHaveLength(1);
   });
 
   it("never infers one answer from another: work authorisation is not a citizenship answer", () => {
@@ -134,7 +174,7 @@ describe("resolveAnswers: choices", () => {
 
   it("leaves the question unanswered when no option is the saved answer", () => {
     const { resolved, unanswered } = resolveAnswers(
-      [q({ label: "Work Authorization", kind: "select", options: ["US citizen", "Green card", "Need sponsorship"] })],
+      [q({ label: "Are you legally authorized to work in the United States?", kind: "select", options: ["US citizen", "Green card", "Need sponsorship"] })],
       knowledge(),
     );
     expect(resolved).toEqual([]);
@@ -142,7 +182,7 @@ describe("resolveAnswers: choices", () => {
   });
 
   it("passes the answer text through when the options are not rendered yet", () => {
-    const { resolved } = resolveAnswers([q({ label: "Work Authorization", kind: "select", control: "react-select" })], knowledge());
+    const { resolved } = resolveAnswers([q({ label: "Are you legally authorized to work in the United States?", kind: "select", control: "react-select" })], knowledge());
     expect(resolved[0]?.value).toBe("Yes");
   });
 
@@ -169,7 +209,7 @@ describe("resolveAnswers: formats", () => {
     const { resolved } = resolveAnswers(
       [
         q({ label: "What are your salary expectations?", format: { digitsOnly: true } }),
-        q({ id: "n", label: "Salary expectation", kind: "number" }),
+        q({ id: "n", label: "What are your salary expectations?", kind: "number" }),
       ],
       knowledge(),
     );
@@ -181,7 +221,23 @@ describe("resolveAnswers: formats", () => {
     const field = q({ label: "Hourly rate", format: { digitsOnly: true } });
     expect(resolveAnswers([field], k("negotiable")).resolved).toEqual([]);
     expect(resolveAnswers([field], k("150-200")).resolved).toEqual([]);
-    expect(resolveAnswers([field], k("$250/hr")).resolved[0]?.value).toBe("250");
+  });
+
+  it("only reformats an answer that is plainly one number, and expands a k suffix exactly", () => {
+    const k = (answer: string) => knowledge({ recall: () => [{ topic: "pay", question: "Expected pay", answer }] });
+    const digits = q({ label: "Expected pay", format: { digitsOnly: true } });
+    const fit = (answer: string) => resolveAnswers([digits], k(answer)).resolved[0]?.value;
+    expect(fit("$185,000")).toBe("185000");
+    expect(fit("185000")).toBe("185000");
+    expect(fit("185,000 USD")).toBe("185000");
+    expect(fit("185000.00")).toBe("185000");
+    expect(fit("$185k")).toBe("185000");
+    expect(fit("185.5K")).toBe("185500");
+    for (const changed of ["2 weeks", "$250/hr", "185k-200k", "about 185000", "185000.50", "1,85,000", "185.5555k"]) {
+      expect(fit(changed), changed).toBeUndefined();
+    }
+    const number = q({ label: "Expected pay", kind: "number" });
+    expect(resolveAnswers([number], k("185000.50")).resolved[0]?.value).toBe("185000.50");
   });
 
   it("never truncates: an answer over maxLength is unanswered", () => {

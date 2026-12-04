@@ -7,7 +7,8 @@
 //   NOT known. Nothing is guessed and nothing is composed.
 // - recall is strict. A saved answer is used only when its own question IS
 //   this question; one answer is never carried over to a neighbouring
-//   question (work authorisation is not a citizenship answer).
+//   question (work authorisation is not a citizenship answer, and an answer
+//   about C++ is not an answer about C#).
 // - choices are made by option TEXT, never by position.
 // - a value that does not fit the field (not an option, over the length
 //   limit, not numeric) leaves the field unanswered instead of bending the
@@ -46,35 +47,40 @@ export interface AnswerResolution {
   consents: ConsentRecord[];
 }
 
-/** Lowercase, punctuation and whitespace collapsed. "E-mail *" and "e mail" are the same text. */
-export function normalizeText(s: string): string {
-  return s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
+// A word, keeping the symbols that change what it names: "c++", "c#", "5+",
+// ".net", and the comparison signs. Other punctuation separates words.
+const TOKEN = /(?<![a-z0-9])\.[a-z][a-z0-9]*|[a-z0-9]+[+#]+|[a-z0-9]+|[<>]=?|\+/g;
+
+function allTokens(s: string): string[] {
+  return s.toLowerCase().match(TOKEN) ?? [];
 }
 
-// Filler words only. Negations and qualifiers ("not", "other", "future") are
-// deliberately absent: they change what a question asks.
-const STOP_WORDS = new Set([
-  "a", "an", "and", "are", "as", "at", "be", "by", "do", "does", "for", "have", "how", "i", "in", "is", "it", "my", "of",
-  "on", "or", "our", "please", "that", "the", "this", "to", "us", "we", "what", "which", "will", "with", "you", "your",
-]);
+/**
+ * Lowercase, with punctuation and whitespace collapsed, but meaning-bearing
+ * symbols kept: "E-mail *" and "e mail" are the same text; "C++", "C#" and
+ * "C" are three different ones.
+ */
+export function normalizeText(s: string): string {
+  return allTokens(s).join(" ");
+}
 
-const QUALIFIER_TOKENS = new Set([
-  "not", "no", "never", "none", "without", "except", "excluding", "other", "than", "non", "ever", "previously", "former",
-  "formerly", "future", "currently", "current", "only", "unless",
+// Filler words only. Anything that can change what a question asks stays a
+// meaningful word: negations and qualifiers ("not", "other", "future"),
+// tense ("will", "have", "did"), and "and"/"or".
+const STOP_WORDS = new Set([
+  "a", "an", "are", "at", "be", "do", "does", "for", "i", "in", "is", "it", "my", "of", "on", "our", "please", "that", "the",
+  "this", "to", "us", "we", "you", "your",
 ]);
 
 function tokens(s: string): Set<string> {
-  return new Set(
-    normalizeText(s)
-      .split(" ")
-      .filter((t) => t !== "" && !STOP_WORDS.has(t)),
-  );
+  return new Set(allTokens(s).filter((t) => !STOP_WORDS.has(t)));
 }
 
-/** Label aliases for the standard identity questions, each with the profile keys that may hold the fact. */
+/**
+ * Label aliases for the standard identity questions, each with the profile
+ * keys that may hold the fact, most specific first. A key that spells the
+ * label itself always wins over an alias (see profileFact()).
+ */
 const PROFILE_ALIASES: Array<{ keys: string[]; labels: string[] }> = [
   { keys: ["firstName"], labels: ["first name", "given name", "legal first name"] },
   { keys: ["lastName"], labels: ["last name", "surname", "family name", "legal last name"] },
@@ -88,11 +94,11 @@ const PROFILE_ALIASES: Array<{ keys: string[]; labels: string[] }> = [
     keys: ["linkedin", "linkedInUrl", "linkedinUrl"],
     labels: ["linkedin", "linkedin profile", "linkedin url", "linkedin profile url", "your linkedin profile"],
   },
-  {
-    keys: ["website", "portfolio"],
-    labels: ["website", "personal website", "website url", "portfolio", "portfolio url", "website or portfolio", "portfolio or website"],
-  },
-  { keys: ["location", "city"], labels: ["location", "city", "location city", "current location", "your location"] },
+  { keys: ["portfolio", "website"], labels: ["portfolio", "portfolio url", "portfolio link", "portfolio or website"] },
+  { keys: ["website", "portfolio"], labels: ["website", "personal website", "website url", "website or portfolio"] },
+  // A city question is answered only by a city: a location may hold a region or country too.
+  { keys: ["city"], labels: ["city", "current city"] },
+  { keys: ["location", "city"], labels: ["location", "location city", "current location", "your location"] },
 ];
 
 function profileLabel(label: string): string {
@@ -103,6 +109,10 @@ function profileLabel(label: string): string {
 function profileFact(label: string, profile: Record<string, string>): { key: string; fact: string } | undefined {
   const wanted = profileLabel(label);
   if (wanted === "") return undefined;
+  // A profile key that spells the label itself ("city", "pronouns", "preferredName" -> "preferred name") comes first.
+  for (const [key, fact] of Object.entries(profile)) {
+    if (fact.trim() !== "" && normalizeText(key.replace(/([a-z0-9])([A-Z])/g, "$1 $2")) === wanted) return { key, fact };
+  }
   for (const alias of PROFILE_ALIASES) {
     if (!alias.labels.includes(wanted)) continue;
     for (const key of alias.keys) {
@@ -110,10 +120,6 @@ function profileFact(label: string, profile: Record<string, string>): { key: str
       if (fact !== undefined && fact.trim() !== "") return { key, fact };
     }
     return undefined;
-  }
-  // A profile key that spells the label itself ("pronouns", "preferredName" -> "preferred name").
-  for (const [key, fact] of Object.entries(profile)) {
-    if (fact.trim() !== "" && normalizeText(key.replace(/([a-z0-9])([A-Z])/g, "$1 $2")) === wanted) return { key, fact };
   }
   return undefined;
 }
@@ -136,31 +142,31 @@ function sameAnswer(candidates: RecalledAnswer[]): RecalledAnswer | undefined {
 /**
  * The saved answer that IS this question, or undefined.
  * - exact: the saved question equals the label after normalisation;
- * - by topic (only when `allowTopic`): every meaningful word of the saved
- *   topic is in the label, and the label adds no meaningful word that is in
- *   neither the topic nor the saved question, and no negation/qualifier the
- *   saved question lacks. A near miss returns nothing.
+ * - reworded (only when `allowReworded`): every meaningful word of the saved
+ *   topic is in the label, and the label and the saved question have the
+ *   same meaningful words. The check runs both ways: a word the label adds,
+ *   or a word of the saved question the label drops ("without sponsorship",
+ *   "other than a traffic violation", "in the future"), means it is a
+ *   different question. A near miss returns nothing.
  */
-export function matchSavedAnswer(label: string, candidates: RecalledAnswer[], allowTopic: boolean): RecalledAnswer | undefined {
+export function matchSavedAnswer(label: string, candidates: RecalledAnswer[], allowReworded: boolean): RecalledAnswer | undefined {
   const wanted = normalizeText(label);
   if (wanted === "") return undefined;
   const exact = candidates.filter((c) => normalizeText(c.question) === wanted);
   if (exact.length > 0) return sameAnswer(exact);
-  if (!allowTopic) return undefined;
+  if (!allowReworded) return undefined;
 
   const labelTokens = tokens(label);
-  const byTopic = candidates.filter((c) => {
+  const reworded = candidates.filter((c) => {
     const topicTokens = tokens(c.topic);
     if (topicTokens.size === 0) return false;
     for (const t of topicTokens) if (!labelTokens.has(t)) return false;
     const questionTokens = tokens(c.question);
-    for (const t of labelTokens) {
-      if (QUALIFIER_TOKENS.has(t) && !questionTokens.has(t)) return false;
-      if (!topicTokens.has(t) && !questionTokens.has(t)) return false;
-    }
+    for (const t of labelTokens) if (!topicTokens.has(t) && !questionTokens.has(t)) return false;
+    for (const t of questionTokens) if (!labelTokens.has(t)) return false;
     return true;
   });
-  return sameAnswer(byTopic);
+  return sameAnswer(reworded);
 }
 
 const YES = new Set(["yes", "y", "true", "checked", "agree", "i agree", "accept", "i accept", "given", "consent", "i consent"]);
@@ -176,6 +182,31 @@ function yesNo(fact: string): "checked" | "unchecked" | undefined {
 function optionFor(options: string[], wanted: string): string | undefined {
   const w = wanted.trim().toLowerCase();
   return options.find((o) => o.trim().toLowerCase() === w);
+}
+
+const CURRENCY = "(?:[$\u20ac\u00a3\u00a5]|usd|eur|gbp|cad|aud)";
+const PLAIN_NUMBER = new RegExp(`^${CURRENCY}?\\s*(\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.(\\d+))?\\s*(k)?\\s*${CURRENCY}?$`, "i");
+
+/**
+ * The digits of an answer that is plainly ONE number: an optional currency
+ * symbol or code, thousands separators, and a `k` suffix that is expanded
+ * exactly ("$185k" -> "185000"). Anything else is not reformatted, because
+ * dropping a unit or half a range changes the fact: "2 weeks", "$250/hr"
+ * and "150-200" all return undefined.
+ */
+function plainNumber(fact: string, digitsOnly: boolean): string | undefined {
+  const m = PLAIN_NUMBER.exec(fact.trim());
+  if (!m || m[1] === undefined) return undefined;
+  let whole = m[1].replace(/,/g, "");
+  let fraction = m[2] ?? "";
+  if (m[3]) {
+    if (fraction.length > 3) return undefined;
+    whole += fraction.padEnd(3, "0");
+    fraction = "";
+  }
+  whole = whole.replace(/^0+(?=\d)/, "");
+  if (!digitsOnly) return fraction === "" ? whole : `${whole}.${fraction}`;
+  return /^0*$/.test(fraction) ? whole : undefined;
 }
 
 /** Shapes `fact` to what `question` accepts, or undefined when it cannot without changing the fact. */
@@ -201,11 +232,9 @@ function fitToQuestion(question: FormQuestion, fact: string): { value: string; v
   }
 
   if (question.format?.digitsOnly || question.kind === "number") {
-    // "$185,000" -> "185000"; "$250/hr" -> "250". Two separate numbers ("150-200") is not one answer.
-    const groups = v.match(/\d[\d,]*(\.\d+)?/g) ?? [];
-    if (groups.length !== 1 || groups[0] === undefined) return undefined;
-    v = groups[0].replace(/,/g, "");
-    if (question.format?.digitsOnly && !/^\d+$/.test(v)) return undefined;
+    const number = plainNumber(v, question.format?.digitsOnly === true);
+    if (number === undefined) return undefined;
+    v = number;
   }
 
   if ((question.kind === "select" || question.kind === "radio") && question.options) {
@@ -269,7 +298,7 @@ export function resolveAnswers(questions: FormQuestion[], knowledge: ApplyKnowle
       fact = profileHit.fact;
       source = `profile:${profileHit.key}`;
     } else {
-      // Long free text is answered only from an exact saved answer, never from a topic.
+      // Long free text is answered only from an exact saved answer, never from a reworded one.
       const saved = matchSavedAnswer(question.label, knowledge.recall(question.label), question.kind !== "textarea");
       if (saved) {
         fact = saved.answer;
