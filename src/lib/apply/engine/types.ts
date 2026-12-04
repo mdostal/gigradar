@@ -60,6 +60,9 @@ export interface FormSnapshot {
   errors: string[];
   /** The form's submit control, when the page shows one. A driver's submitAction() clicks this. */
   submit?: { selector: string };
+  /** For multi-step forms, identifies the current step independently of its answers and errors. */
+  step?: string;
+  advance?: { selector: string };
 }
 
 interface FillActionBase {
@@ -113,6 +116,10 @@ export interface AtsDriver {
   matches(url: string): boolean;
   snapshot(html: string, url: string): FormSnapshot;
   plan(snapshot: FormSnapshot, answers: ResolvedAnswer[]): FillAction[];
+  /** Explicit platform rule for an optional consent. */
+  declineConsent?(question: FormQuestion): boolean;
+  /** Final read-back checks, before asking the submit policy. */
+  reviewErrors?(snapshot: FormSnapshot, resume?: { id: string; fileRef: string }): string[];
   /** The action that submits the form, or null when the snapshot shows no submit control. */
   submitAction(snapshot: FormSnapshot): FillAction | null;
 }

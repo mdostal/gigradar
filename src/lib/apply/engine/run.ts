@@ -71,6 +71,7 @@ const OPTION_KINDS = new Set<FormQuestion["kind"]>(["select", "multiselect", "ra
 const TICK_KINDS = new Set<FormQuestion["kind"]>(["checkbox", "consent"]);
 /** How many times the form may reveal new questions after a fill before the attempt is abandoned. */
 const MAX_FILL_ROUNDS = 3;
+const MAX_ADVANCES = 15;
 const CONFIRMATION_MAX = 160;
 
 function sameChoice(a: string, b: string): boolean {
@@ -195,8 +196,9 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
     const duplicate = await deps.findDuplicate?.(item);
     if (duplicate) return finish("duplicate", [duplicate.reason]);
 
-    const driver = deps.resolveDriver(item.url);
-    if (!driver) return finish("skipped", [`no ATS driver matches ${item.url}`]);
+    const matchedDriver = deps.resolveDriver(item.url);
+    if (!matchedDriver) return finish("skipped", [`no ATS driver matches ${item.url}`]);
+    const driver = matchedDriver;
     result.driverId = driver.id;
     await deps.onAttemptStart?.(item, driver.id);
 
@@ -213,40 +215,94 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
       ? { ...deps.knowledge, resumes: { ...deps.knowledge.resumes, resume: item.resume } }
       : deps.knowledge;
 
-    // Fill in rounds: a form can reveal new (conditional) questions once earlier ones are answered.
-    const seen = new Set<string>();
-    for (let round = 0; ; round++) {
-      const pending = form.questions.filter((q) => !seen.has(q.id));
-      if (pending.length === 0) break;
-      if (round === MAX_FILL_ROUNDS) return finish("failed", [`the form was still adding questions after ${MAX_FILL_ROUNDS} fill rounds`]);
-      for (const q of pending) seen.add(q.id);
+    const attempts = Math.max(1, deps.settle?.attempts ?? 10);
+    const delayMs = deps.settle?.delayMs ?? 1000;
+    const sleep = deps.settle?.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
-      const resolution = resolveAnswers(pending, knowledge);
-      answers.push(...resolution.resolved);
-      result.unanswered.push(...withoutValues(resolution.unanswered));
+    for (let advances = 0; ; advances++) {
+      const stepAnswersStart = answers.length;
+      const fillFailure = await fillQuestions(stepAnswersStart);
+      if (fillFailure) return fillFailure;
+      if (!form.advance) break;
+      if (advances === MAX_ADVANCES) return finish("failed", ["too many form steps"]);
 
-      const blocking = resolution.unanswered.filter((q) => q.required);
-      if (blocking.length > 0) {
-        for (const question of withoutValues(blocking)) await deps.onNeedsAnswer?.(question, item);
-        return finish(
-          "needs-answer",
-          blocking.map((q) => `required question has no saved answer: "${q.label}"`),
-        );
+      const { selector } = form.advance;
+      const previous = form;
+      let clickError: string | undefined;
+      try {
+        await deps.actuator.perform({ type: "click", questionId: "", selector: selector });
+      } catch (err) {
+        clickError = messageOf(err);
       }
 
-      for (const action of driver.plan(form, resolution.resolved)) await deps.actuator.perform(action);
-      result.answersUsed.push(...resolution.resolved.map((a) => ({ questionId: a.question.id, label: a.question.label, source: a.source })));
-      result.consents.push(...resolution.consents);
-      const resume = resolution.resolved.find((a) => a.question.kind === "file" && a.source.startsWith("resume:"));
-      if (resume) result.resumeUsed = resume.source.slice("resume:".length);
-      for (const consent of resolution.consents) await deps.onConsent?.(consent, item);
+      for (let i = 0; i < attempts; i++) {
+        if (i > 0) await sleep(delayMs);
+        try {
+          form = await read();
+        } catch {
+          continue;
+        }
+        const outcome = nonFormOutcome(form);
+        if (outcome) return finish(outcome.status, outcome.reasons);
+        if (form.state !== "form") return finish("failed", ["the page left the form before anything was submitted"]);
+        if (form.step !== previous.step || form.errors.length > 0 || clickError) break;
+      }
+      if (form.step === previous.step || form.errors.length > 0 || clickError) {
+        return finish("failed", [
+          "the form step did not advance cleanly",
+          ...form.errors.map(fromPage),
+          ...(clickError ? [fromPage(clickError)] : []),
+          ...form.questions.map((q) => `field on step: "${fromPage(q.label)}"`),
+        ]);
+      }
+    }
 
-      form = await read();
-      const afterFill = nonFormOutcome(form);
-      if (afterFill) return finish(afterFill.status, afterFill.reasons);
-      if (form.state !== "form") return finish("failed", ["the page left the form before anything was submitted"]);
-      const errors = [...form.errors.map(fromPage), ...fillErrors(answers, form)];
-      if (errors.length > 0) return finish("failed", errors);
+    const reviewErrors = [...form.errors, ...(driver.reviewErrors?.(form, knowledge.resumes?.resume) ?? [])];
+    if (reviewErrors.length > 0) return finish("failed", reviewErrors.map(fromPage));
+
+    async function fillQuestions(stepAnswersStart: number): Promise<ApplyResult | undefined> {
+      // Fill in rounds: a form can reveal new (conditional) questions once earlier ones are answered.
+      const seen = new Set<string>();
+      for (let round = 0; ; round++) {
+        const pending = form.questions.filter((q) => !seen.has(q.id));
+        if (pending.length === 0) break;
+        if (round === MAX_FILL_ROUNDS) return finish("failed", [`the form was still adding questions after ${MAX_FILL_ROUNDS} fill rounds`]);
+        for (const q of pending) seen.add(q.id);
+
+        const declines = pending.filter((q) => q.kind === "consent" && !q.required && driver.declineConsent?.(q));
+        const resolution = resolveAnswers(pending.filter((q) => !declines.includes(q)), knowledge);
+        for (const question of declines) {
+          const source = `rule:${driver.id}:decline-optional-consent`;
+          resolution.resolved.push({ question, value: "unchecked", source });
+          resolution.consents.push({ questionId: question.id, text: question.label, decision: "declined", source });
+        }
+        answers.push(...resolution.resolved);
+        result.unanswered.push(...withoutValues(resolution.unanswered));
+
+        const blocking = resolution.unanswered.filter((q) => q.required);
+        if (blocking.length > 0) {
+          for (const question of withoutValues(blocking)) await deps.onNeedsAnswer?.(question, item);
+          return finish(
+            "needs-answer",
+            blocking.map((q) => `required question has no saved answer: "${q.label}"`),
+          );
+        }
+
+        for (const action of driver.plan(form, resolution.resolved)) await deps.actuator.perform(action);
+        result.answersUsed.push(...resolution.resolved.map((a) => ({ questionId: a.question.id, label: a.question.label, source: a.source })));
+        result.consents.push(...resolution.consents);
+        const resume = resolution.resolved.find((a) => a.question.kind === "file" && a.source.startsWith("resume:"));
+        if (resume) result.resumeUsed = resume.source.slice("resume:".length);
+        for (const consent of resolution.consents) await deps.onConsent?.(consent, item);
+
+        form = await read();
+        const afterFill = nonFormOutcome(form);
+        if (afterFill) return finish(afterFill.status, afterFill.reasons);
+        if (form.state !== "form") return finish("failed", ["the page left the form before anything was submitted"]);
+        const errors = [...form.errors.map(fromPage), ...fillErrors(answers.slice(stepAnswersStart), form)];
+        if (errors.length > 0) return finish("failed", errors);
+      }
+
     }
 
     const decision = await deps.decideSubmit(item);
@@ -265,9 +321,6 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
 
     // The page may be mid-navigation: a read that throws, or a page the driver
     // cannot place yet, is retried until the page settles or the attempts run out.
-    const attempts = Math.max(1, deps.settle?.attempts ?? 10);
-    const delayMs = deps.settle?.delayMs ?? 1000;
-    const sleep = deps.settle?.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     let after: FormSnapshot | undefined;
     let readError: string | undefined;
     for (let i = 0; i < attempts; i++) {
