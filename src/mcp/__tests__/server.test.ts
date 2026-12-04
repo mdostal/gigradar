@@ -110,7 +110,6 @@ describe("createServer: tool registration", () => {
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name).sort()).toEqual([
         "add_content",
-        "apply_tally",
         "bulk_update_gig_status",
         "check_submit",
         "confirm_rank_bucket",
@@ -118,6 +117,7 @@ describe("createServer: tool registration", () => {
         "explain_gate",
         "generate_draft",
         "generate_prep_packet",
+        "get_apply_tally",
         "get_config",
         "get_draft",
         "get_gig",
@@ -189,7 +189,7 @@ describe("createServer: tool registration", () => {
   });
 });
 
-describe("apply_tally", () => {
+describe("get_apply_tally", () => {
   it("returns daily counts from the persisted attempt log", async () => {
     const id = startApplyAttempt({ gigKey: "test:1", platform: "lever" }, { now: "2026-12-03T23:59:00Z" });
     finishApplyAttempt(id, { status: "submitted", confirmation: "Received" }, { now: "2026-12-04T00:01:00Z" });
@@ -197,7 +197,7 @@ describe("apply_tally", () => {
     const { client, close } = await connectedClient();
     try {
       expect(parseJsonResult(await client.callTool({
-        name: "apply_tally", arguments: { sinceIso: "2026-12-04T00:00:00Z" },
+        name: "get_apply_tally", arguments: { sinceIso: "2026-12-04T00:00:00Z" },
       }))).toEqual([{ day: "2026-12-04", platform: "lever", status: "submitted", count: 1 }]);
     } finally {
       await close();

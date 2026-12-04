@@ -1815,7 +1815,7 @@ state (`queueStateForStatus()`):
   for verification. If the lease expired before an attempt started, the
   item can be claimed again within its retry budget. A late observed
   confirmation can still be recorded.
-- **Daily tally.** Applied and the read-only MCP tool `apply_tally` show
+- **Daily tally.** Applied and the read-only MCP tool `get_apply_tally` show
   attempt counts by UTC day, platform and status.
 - **A recorded submission is final.** An item `done` as `submitted` ignores
   later results, so a second lane's late `failed` cannot requeue it.

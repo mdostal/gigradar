@@ -5,7 +5,7 @@ import { recordApplication } from "../../lib/store/applications.js";
 import { READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
 
 export function registerApplicationTools(server: McpServer): void {
-  server.registerTool("apply_tally", {
+  server.registerTool("get_apply_tally", {
     title: "Read application attempt counts",
     description: "Count local application attempts by UTC day, platform and status.",
     inputSchema: {
