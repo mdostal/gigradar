@@ -4,10 +4,11 @@
 // needs no edit here.
 import { ateamDriver } from "./drivers/ateam.js";
 import { greenhouseDriver } from "./drivers/greenhouse.js";
+import { leverDriver } from "./drivers/lever.js";
 import { getAtsDriver, registerAtsDriver } from "./registry.js";
 import type { AtsDriver } from "./types.js";
 
-export const BUILTIN_ATS_DRIVERS: AtsDriver[] = [greenhouseDriver, ateamDriver];
+export const BUILTIN_ATS_DRIVERS: AtsDriver[] = [greenhouseDriver, leverDriver, ateamDriver];
 
 export function registerBuiltinAtsDrivers(): void {
   for (const driver of BUILTIN_ATS_DRIVERS) {
