@@ -31,6 +31,8 @@ export interface SubmitResult {
   ok: true;
   /** Whatever real, observed confirmation the target site showed (e.g. a confirmation message, a submitted-application id) — for the audit trail, never fabricated. */
   confirmation: string;
+  resumeUsed?: string;
+  answersUsed?: Record<string, string>;
 }
 
 const registry = new Map<string, SubmitAdapter>();

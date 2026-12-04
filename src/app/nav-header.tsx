@@ -46,6 +46,7 @@ export const NAV_LINKS = [
   { href: "/metrics", label: "Metrics" },
   { href: "/evals", label: "Evals" },
   { href: "/drafts", label: "Drafts" },
+  { href: "/applied", label: "Applied" },
   { href: "/profile-assist", label: "Profile assist" },
   { href: "/chat", label: "Chat" },
   { href: "/issues", label: "Issues" },
@@ -93,7 +94,7 @@ export function NavHeader({
           already resolves to the Dashboard nav link below, so no separate
           home link is needed either. */}
       <nav className="mx-auto flex max-w-6xl items-center gap-6 px-6 py-3">
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {NAV_LINKS.map((link) => {
             const active = pathname === link.href;
             return (

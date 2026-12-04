@@ -518,8 +518,8 @@ export interface Config {
  * One `(sourceId, tier)` pair's auto-fire trust configuration
  * (graduated-auto-fire-trust epic). `minApprovals` is the graduation
  * threshold -- see `approvedCount()`/`isGraduated()` in
- * `src/lib/apply/autofire.ts`. `dailyCap` bounds how many auto-fires this
- * pair can trigger per day even once graduated and enabled.
+ * `src/lib/apply/autofire.ts`. `dailyCap` stops this rule from auto-firing when
+ * recorded applications across all channels reach its rolling 24-hour limit.
  *
  * `groupId` (group-aware-auto-fire-trust story, group-scoped-automation-
  * fixes epic) is OPTIONAL. `undefined` -- the default, and every rule

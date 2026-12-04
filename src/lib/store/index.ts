@@ -60,3 +60,5 @@ export type {
   StoredInterviewPrep,
   StoredScanCycle,
 } from "./types.js";
+
+export { countRecentApplications, listApplications, recordApplication } from "./applications.js";
