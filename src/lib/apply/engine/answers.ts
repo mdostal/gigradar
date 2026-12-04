@@ -216,6 +216,11 @@ function fitToQuestion(question: FormQuestion, fact: string): { value: string; v
   let v = fact.trim();
   if (v === "") return undefined;
 
+  if (question.kind === "date") {
+    const date = new Date(v);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== v) return undefined;
+  }
+
   if (question.kind === "checkbox") {
     const state = yesNo(v);
     return state ? { value: state } : undefined;

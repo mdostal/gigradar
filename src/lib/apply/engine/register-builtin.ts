@@ -3,10 +3,11 @@
 // plugin registers its own private drivers with registerAtsDriver() and
 // needs no edit here.
 import { greenhouseDriver } from "./drivers/greenhouse.js";
+import { workableDriver } from "./drivers/workable.js";
 import { getAtsDriver, registerAtsDriver } from "./registry.js";
 import type { AtsDriver } from "./types.js";
 
-export const BUILTIN_ATS_DRIVERS: AtsDriver[] = [greenhouseDriver];
+export const BUILTIN_ATS_DRIVERS: AtsDriver[] = [greenhouseDriver, workableDriver];
 
 export function registerBuiltinAtsDrivers(): void {
   for (const driver of BUILTIN_ATS_DRIVERS) {
