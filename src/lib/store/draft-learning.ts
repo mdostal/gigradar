@@ -1,5 +1,5 @@
 import { saveCorrectedDraftAnswer } from "../content/answer-sources.js";
-import { editedGrounding } from "../content/review.js";
+import { applicationWording, editedApplicationWording, editedGrounding } from "../content/review.js";
 import type { DraftContent } from "../types.js";
 import { addContent } from "./content.js";
 import { getDb, withTransaction } from "./db.js";
@@ -17,10 +17,6 @@ function phrases(text: string): Set<string> {
   return result;
 }
 
-function draftText(draft: Pick<DraftContent, "coverText" | "answers">): string {
-  return [draft.coverText, ...Object.values(draft.answers)].map((text) => text.trim()).filter(Boolean).join("\n\n");
-}
-
 export function saveApplicantDraftEdit(
   gigKey: string,
   edit: Pick<DraftContent, "coverText" | "answers">,
@@ -36,10 +32,10 @@ export function saveApplicantDraftEdit(
     if (!changed) return;
 
     const original = draft.content.originalWording ?? { coverText, answers };
-    const revisedPhrases = phrases(draftText(edit));
+    const revisedPhrases = phrases(applicationWording(edit));
     db.prepare("DELETE FROM draft_phrase_removals WHERE gig_key = ?").run(gigKey);
     const recordRemoval = db.prepare("INSERT INTO draft_phrase_removals (gig_key, phrase) VALUES (?, ?)");
-    for (const phrase of phrases(draftText(original))) {
+    for (const phrase of phrases(applicationWording(original))) {
       if (!revisedPhrases.has(phrase)) recordRemoval.run(gigKey, phrase);
     }
     for (const [question, answer] of Object.entries(edit.answers)) {
@@ -66,15 +62,14 @@ export function saveDraftVoiceExemplar(gigKey: string, expectedContent: DraftCon
   const db = getDb();
   return withTransaction(db, () => {
     const draft = getDraft(gigKey, { db });
-    const original = draft?.content.originalWording;
-    if (!draft || !original || (draft.status !== "approved" && draft.status !== "submitted")) {
+    if (!draft || (draft.status !== "approved" && draft.status !== "submitted")) {
       throw new Error("Approve an edited draft before adding it to your library.");
     }
     if (JSON.stringify(draft.content) !== JSON.stringify(expectedContent)) {
       throw new Error("This draft changed. Reload it before adding it to your library.");
     }
-    const text = draftText(draft.content);
-    if (!text || text === draftText(original)) throw new Error("This draft has no edited writing to save.");
+    const text = editedApplicationWording(draft.content);
+    if (!text) throw new Error("This draft has no edited writing to save.");
     return addContent({
       title: "Edited application draft",
       kind: "application",

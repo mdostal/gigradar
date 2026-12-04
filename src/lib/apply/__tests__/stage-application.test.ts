@@ -165,9 +165,11 @@ describe("stageApplication: successful draft generation and persistence (AC7)", 
   });
 
   it("feeds the corrected answer and repeated removals into the next application", async () => {
-    const gigs = ["first", "second", "next"].map((externalId) => makeGig({ sourceId: "braintrust", externalId }));
-    for (const gig of gigs) seedGig(gig);
-    for (const gig of gigs.slice(0, 2)) {
+    const nextGig = makeGig({ sourceId: "braintrust", externalId: "next" });
+    seedGig(nextGig);
+    for (const externalId of ["first", "second"]) {
+      const gig = makeGig({ sourceId: "braintrust", externalId });
+      seedGig(gig);
       const key = `braintrust:${gig.externalId}`;
       saveDraft(key, { coverText: "I move mountains.", answers: { "Availability?": "Mondays" } }, { db });
       saveApplicantDraftEdit(key, { coverText: "I led the migration.", answers: { "Availability?": "Tuesdays" } }, { db });
@@ -175,9 +177,9 @@ describe("stageApplication: successful draft generation and persistence (AC7)", 
     const config = makeConfig(REAL_APPLY_PROFILE);
     const credential = { kind: "api-key", provider: "anthropic", value: "fake-api-key" } as const;
     mockGenerateDraft.mockResolvedValueOnce({ coverText: "Next draft", answers: {} });
-    await stageApplication(makeMatchResult(gigs[2], "green"), config, credential, { db });
+    await stageApplication(makeMatchResult(nextGig, "green"), config, credential, { db });
     expect(mockGenerateDraft).toHaveBeenCalledWith(
-      gigs[2], config.profile, config.applyProfile, credential, "cover-letter", undefined, undefined, {},
+      nextGig, config.profile, config.applyProfile, credential, "cover-letter", undefined, undefined, {},
       [{ id: expect.any(String), question: "Availability?", answer: "Tuesdays" }], ["i move mountains"],
     );
   });

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { editedApplicationWording } from "@/lib/content/review";
 import type { DraftStatus } from "@/lib/store";
 import type { DraftContent, DraftFormat } from "@/lib/types";
 import { markSubmittedAction, saveDraftVoiceExemplarAction, setDraftStatusAction, updateDraftContentAction } from "./actions";
@@ -342,7 +343,7 @@ function DraftCard({ item, checked, onToggleChecked }: { item: DraftListItem; ch
             </div>
           )}
 
-          {showApprovedView && item.content.originalWording && (
+          {showApprovedView && Boolean(editedApplicationWording(item.content)) && (
             exemplarId ? (
               <a href={`/content#${exemplarId}`} className="text-sm text-blue-800 underline">View saved voice exemplar</a>
             ) : (
