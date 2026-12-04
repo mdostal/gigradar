@@ -4,6 +4,26 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.60.0] - 2026-12-04
+
+The first release since 0.59.0 (2026-09-16). It adds the agent side of
+gigradar: an MCP server that covers the whole loop, a submit policy you
+set, and an apply engine that works under that policy.
+
+### Not in this release
+
+- Signed-in feed sources beyond the existing saved logins, resume choice
+  per application, the profile knowledge tree, browser session lifecycle
+  management, and the consent and decision log views are still in review.
+- The submit decision log (`autofire_decisions`) is written on every
+  decision but has no page or MCP tool to read it yet. `/apply` and
+  `list_apply_attempts` show each attempt; `list_consents` shows consents.
+- No source ships an API submit adapter. Sending goes through the browser
+  apply engine (`npm run apply:drain`, or the daily drain), or you send it
+  yourself and record it.
+- The apply drivers are tested against saved pages. No run against a live
+  site is recorded in this repo yet; use `dryRun` first.
+
 ### Fixed
 
 - **Your pay floor stays private.** The floor in `applicationTerms` was
@@ -29,9 +49,39 @@ All notable changes to this project are documented in this file.
   check the site and tell `/apply` whether it went through. Each attempt, each consent
   given, and each sent application is logged; the log names the questions
   answered, never the answers. Seven new MCP tools cover the queue, the
-  inbox, the result log and the consent log. Greenhouse is the one driver
-  so far, tested against saved pages; the runner has not been run against
-  a live site yet, and the scheduler does not drain the queue yet.
+  inbox, the result log and the consent log. Drivers: Greenhouse, Lever,
+  Ashby, Workable, SmartRecruiters, LinkedIn Easy Apply and A.Team
+  proposals, each tested against saved pages.
+- **Daily drain.** Set `apply.dailyDrainTime` (for example `"07:15"`) and
+  the scheduler drains the apply queue once a day under your submit policy
+  and the per-platform limits. The kill switch is checked before each item
+  and again just before sending. Each run posts a summary in Issues.
+- **Demo mode.** `npm run demo:seed`, then `npm run demo` (dashboard) or
+  `npm run demo:mcp` (MCP server) run gigradar on invented sample data in
+  `.demo-data`, apart from your own. The sample config is
+  `demo/demo-config.json`; it has dry run on, so nothing is sent. See
+  `docs/demo.md`.
+- **Content library.** Keep reusable facts and stories about your work
+  (`list_content`, `add_content`, `search_content`); drafts cite the
+  entries they used.
+- **Application records.** Every sent application is recorded, including
+  ones you send yourself (`record_application`), and counts toward the
+  daily cap.
+- **Inbox follow-ups.** With Gmail connected, gigradar finds reply
+  requests, application outcomes and new leads in your mail and shows
+  them on Today.
+- **Learning from your edits.** Changes you make to drafts and saved
+  answers are kept and used for later drafts.
+- **Draft-quality evals**, and the apply-quality evals now score the real
+  apply engine in CI.
+- **T3 assisted apply.** A skill (`.claude/skills/gigradar-apply`) that
+  walks an agent through applying with you in a T3 thread, and a summary
+  after each scheduled sweep.
+- **Today ranks by pay**, and marketplace listings (A.Team, Catalant,
+  GoFractional) open with profile assist. See `docs/marketplace-apply.md`.
+- **Linux supervision.** systemd units, a watchdog and `/api/health` keep
+  the dashboard and scheduler running and flag a missed daily sweep. See
+  `docs/linux-supervision.md`.
 - **Submit policy.** You choose when gigradar sends an application:
   `manual` (never), `on-approval` (when you approve the draft),
   `graduated` (per source and tier, after enough approvals) or `auto`
@@ -46,8 +96,7 @@ All notable changes to this project are documented in this file.
   reaches a running scheduler on its next cycle. An `auto` override for one
   group only fires on that group's fit. `check_submit` is advisory: it does
   not reserve a slot under the cap.
-- **Apply queue** (the storage under the apply loop; nothing drains it
-  from the dashboard yet). Applications wait in a queue that survives
+- **Apply queue** (the storage under the apply loop). Applications wait in a queue that survives
   restarts and is drained per platform under a daily cap. It is built so
   the same application is never sent twice:
   - An item whose run died mid-way is flagged "needs check" and stays

@@ -1,6 +1,6 @@
 {
   "name": "gigradar",
-  "version": "0.59.0",
+  "version": "0.60.0",
   "private": false,
   "license": "MIT",
   "description": "Open-source gig radar: define your accounts, needs, and role — it tracks and finds matching fractional/contract roles across the sources you enable, runs on a schedule, and assists the apply.",
@@ -25,6 +25,9 @@
     "mcp": "NODE_OPTIONS=--experimental-sqlite tsx src/mcp/server.ts",
     "scheduler": "NODE_OPTIONS=--experimental-sqlite tsx src/scheduler/index.ts",
     "apply:drain": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/drain-cli.ts",
+    "demo:seed": "NODE_OPTIONS=--experimental-sqlite tsx scripts/demo.ts seed",
+    "demo": "tsx scripts/demo.ts dev",
+    "demo:mcp": "tsx scripts/demo.ts mcp",
     "eval:apply": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/evals/apply-quality/cli.ts",
     "electron": "npm run build && electron electron/main.ts",
     "update": "bash scripts/update.sh"
