@@ -18,7 +18,7 @@ export function classifyMailOutcome(message: InboxMessage): MailOutcomeClassific
 
 export function senderDomain(sender: string): string | undefined {
   const address = sender.trim().match(/<([^<>]+)>$/)?.[1] ?? sender.trim();
-  return /^[^@\s<>]+@([a-z\d-]+(?:\.[a-z\d-]+)+)$/i.exec(address)?.[1].toLowerCase();
+  return /^[^@\s<>]+@([a-z\d-]+(?:\.[a-z\d-]+)+)$/i.exec(address)?.[1]?.toLowerCase();
 }
 
 function listingDomain(url: string): string | undefined {
@@ -49,7 +49,7 @@ function namedRoles(message: InboxMessage): CompanyRole[] {
   return roles;
 }
 
-export function matchMailOutcome<T extends { company: string | null; title: string; url: string }>(
+export function matchMailOutcome<T extends { company?: string | null; title: string; url: string }>(
   message: InboxMessage,
   gigs: readonly T[],
 ): T | undefined {
