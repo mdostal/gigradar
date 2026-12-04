@@ -235,9 +235,14 @@ export async function runRadar(
     // email-digest-ingestion epic extends the SAME fallback chain a
     // second time for kind:"gmail-digest" — not a second, parallel
     // mechanism.
-    const src =
-      getSource(sc.id) ??
-      (sc.kind === "custom-llm" ? customLlmSource : sc.kind === "gmail-digest" ? gmailDigestSource : undefined);
+    const src = getSource(sc.id) ?? (
+      sc.kind === "custom-llm" ? customLlmSource :
+      sc.kind === "gmail-digest" ? {
+        id: gmailDigestSource.id,
+        fetch: (sourceConfig: SourceConfig, profile: Config["profile"], credential?: LlmCredential) =>
+          gmailDigestSource.fetch(sourceConfig, profile, credential, storeOpts),
+      } : undefined
+    );
     if (!src) { errors.push({ sourceId: sc.id, message: "no such registered source" }); continue; }
     let gigs: Gig[] = [];
     try {

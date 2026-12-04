@@ -1611,7 +1611,7 @@ function AutoFireRulesEditor({
                 />
               </label>
               <label>
-                <span className={labelClass}>Daily fire cap</span>
+                <span className={labelClass}>24-hour application cap (all channels)</span>
                 <input
                   type="number"
                   value={r.dailyCap}

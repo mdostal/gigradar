@@ -46,7 +46,8 @@ import { resolveLlmCredential } from "../lib/config/env-store.js";
 import { sendDesktopNotification } from "../lib/notify/desktop.js";
 import { raiseIssue, resolveIssuesForSource } from "../lib/notify/issues.js";
 import { registerAllSources } from "../lib/sources/register-all.js";
-import { getDraft, getGig, gigKey, markDraftFailed, markDraftSubmitted, markDraftSubmitting, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
+import { getDraft, getGig, gigKey, markDraftFailed, recordApplication, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
+import { reserveApplicationSubmission } from "../lib/store/applications.js";
 import { KEEPALIVE_TARGETS, keepAliveSession } from "../lib/auth/session-keepalive.js";
 import { getSubmitAdapter } from "../lib/submit/adapter.js";
 import type { ApplyProfileConfig, Config, Gig, MatchResult, SourceConfig } from "../lib/types.js";
@@ -273,21 +274,29 @@ async function attemptAutoFire(
     return;
   }
 
-  markDraftSubmitting(key);
+  if (!decision.ruleSnapshot || !reserveApplicationSubmission(key, decision.ruleSnapshot.dailyCap)) return;
+  let submitted = false;
   try {
-    await adapter.submit(gig, draft.content, applyProfile);
-    markDraftSubmitted(key);
+    const result = await adapter.submit(gig, draft.content, applyProfile);
+    submitted = true;
+    recordApplication({
+      gigKey: key,
+      channel: `adapter:${adapter.id}`,
+      resumeUsed: result.resumeUsed ?? null,
+      answersUsed: result.answersUsed ?? null,
+      confirmation: result.confirmation,
+    }, { requireDraft: true, allowInFlight: true });
     console.log(`gigradar scheduler: auto-fired application for "${gig.title}" (${key}).`);
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    markDraftFailed(key, message);
+    if (!submitted) markDraftFailed(key, message);
     // severity "error", not "warning" -- unlike an evaluation bug above,
     // this is a real submission ATTEMPT that failed; a materially bigger
     // deal (see design-discussion.md §3.3 in the notifications-epic docs).
     await raiseIssue({
       severity: "error",
       source: `autofire-submit:${key}`,
-      title: "Auto-fire submit failed",
+      title: submitted ? "Application sent but recording failed" : "Auto-fire submit failed",
       message,
       context: { gigKey: key, sourceId: gig.sourceId },
     });
