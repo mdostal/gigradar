@@ -292,7 +292,7 @@ export function isStorageStateShape(value: unknown): value is StorageState {
  * allowlist entry of "example.com". Only an exact hostname match or a
  * proper subdomain (ending in "." + allowedDomain) counts.
  */
-function domainMatchesAllowlist(domain: string, allowedOrigins: string[]): boolean {
+export function domainMatchesAllowlist(domain: string, allowedOrigins: string[]): boolean {
   const normalized = domain.replace(/^\./, "").toLowerCase();
   return allowedOrigins.some((allowed) => {
     const allowedNormalized = allowed.replace(/^\./, "").toLowerCase();

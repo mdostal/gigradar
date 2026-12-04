@@ -191,6 +191,15 @@ describe("compareTierRank", () => {
 // CTO contract scoring 0.41 -- the highest real matchScore in the owner's
 // own database -- purely because Today's Picks sorted by firstSeen alone.
 describe("comparePicksRank", () => {
+  it("ranks by the top posted pay across units before looking at match score", () => {
+    const hourly = makeGig({ key: "hourly", rate: { min: 100, max: 250, unit: "hour" }, matchScore: 0.1 });
+    const annual = makeGig({ key: "annual", rate: { max: 300_000, unit: "year" }, matchScore: 0.2 });
+    const monthly = makeGig({ key: "monthly", rate: { min: 30_000, unit: "month" }, matchScore: 0.3 });
+    const unpriced = makeGig({ key: "unpriced", rate: undefined, matchScore: 0.9 });
+    expect([unpriced, annual, hourly, monthly].sort(comparePicksRank).map((gig) => gig.key))
+      .toEqual(["hourly", "monthly", "annual", "unpriced"]);
+  });
+
   it("ranks a higher matchScore first, even when it was seen earlier", () => {
     const weak = makeGig({ key: "weak", matchScore: 0.1, firstSeen: "2026-09-14T00:00:00.000Z" });
     const strong = makeGig({ key: "strong", matchScore: 0.41, firstSeen: "2026-08-22T00:00:00.000Z" });

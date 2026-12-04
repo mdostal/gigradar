@@ -211,21 +211,24 @@ export function passesRankBucketFilter(assignment: RankBucketAssignment | undefi
   return assignment?.bucket === filter;
 }
 
-/**
- * gigs-picks-rank-by-score story (rate-band-match-quality epic follow-up
- * to the picks-quality audit). today-client.tsx's "Today's Picks" ranking
- * -- highest `matchScore` first, most-recently-seen as the tiebreak (and
- * the fallback ordering for the many gigs with no computed score at all).
- * A missing score sorts as `-Infinity`, never as `0` ("no score yet" must
- * never look identical to "scored zero, a confirmed bad match") -- so an
- * unscored gig always ranks below any real score, and unscored gigs keep
- * exactly their old firstSeen-only order relative to each other.
- *
- * Extracted here (rather than left inline in the component) so it's
- * directly unit-testable without React Testing Library, matching this
- * file's own `compareByField()`/`compareTierRank()` precedent.
- */
+const HOURS_PER_YEAR = 40 * 52;
+
+function annualizedPostedPay(gig: StoredGig): number {
+  const rate = gig.rate;
+  const amount = rate?.max ?? rate?.min;
+  if (!rate || amount === undefined || !Number.isFinite(amount) || amount <= 0) {
+    return Number.NEGATIVE_INFINITY;
+  }
+  if (rate.unit === "hour") return amount * HOURS_PER_YEAR;
+  if (rate.unit === "month") return amount * 12;
+  return amount;
+}
+
+/** Highest posted rate first, using a 40-hour week to compare pay units. */
 export function comparePicksRank(a: StoredGig, b: StoredGig): number {
+  const payA = annualizedPostedPay(a);
+  const payB = annualizedPostedPay(b);
+  if (payA !== payB) return payB - payA;
   const scoreA = a.matchScore ?? Number.NEGATIVE_INFINITY;
   const scoreB = b.matchScore ?? Number.NEGATIVE_INFINITY;
   if (scoreA !== scoreB) return scoreB - scoreA;

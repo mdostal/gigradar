@@ -520,7 +520,7 @@ export async function stageApplication(
   // falls back to generateDraft()'s own default (the first stored resume),
   // preserving the old single-resume behavior byte-for-byte. The resume
   // actually used (if any) rides through on `content.resumeId`.
-  const content = await generateDraft(r.gig, config.profile, config.applyProfile, credential, format, resumeId);
+  const content = await generateDraft(r.gig, config.profile, config.applyProfile, credential, format, resumeId, config.applicationTerms);
   saveDraft(gigKey(r.gig.sourceId, r.gig.externalId), content, storeOpts);
 
   return { gig: r.gig, content, status: "draft" };
