@@ -204,6 +204,10 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
 
     opened = true;
     await deps.actuator.open(item.url);
+    if (driver.embeddedFormUrl) {
+      const frameUrl = driver.embeddedFormUrl(await deps.actuator.html(), await deps.actuator.url());
+      if (frameUrl) await deps.actuator.open(frameUrl);
+    }
     let form = await read();
     const notAForm = nonFormOutcome(form);
     if (notAForm) return finish(notAForm.status, notAForm.reasons);

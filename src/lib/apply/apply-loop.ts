@@ -122,6 +122,10 @@ export function applyKnowledgeFromConfig(config: Config, opts: DbOption & { gigK
   const own = opts.gigKey === undefined ? undefined : postingCategory(opts.gigKey);
   return {
     profile,
+    rateAsks: {
+      hourly: config.applicationTerms?.hourlyAsk,
+      annual: config.applicationTerms?.annualAsk,
+    },
     recall: (question) =>
       recallAnswers(question, { db: opts.db })
         .filter((a: ApplicantAnswer) => !isPostingCategory(a.category) || a.category === own)
