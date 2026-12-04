@@ -34,6 +34,8 @@ import {
 } from "../store/index.js";
 import type { Config, PlatformRateLimit } from "../types.js";
 
+import { findDuplicateApplication } from "./dedupe.js";
+
 const DAY_MS = 86_400_000;
 
 /**
@@ -115,17 +117,38 @@ export type NextApplyItemResult =
  * drain order. Items other lanes are working on count against the cap, so
  * lanes running in parallel cannot overshoot it.
  *
- * An item returned after a crash carries `lastStatus: "interrupted"`:
- * check findDuplicateApplication() and the result log for a submission
- * that did go through before filling the form again.
+ * Reconcile expired claims against recorded applications before claiming again.
+ * If an attempt started and its outcome is unknown, park it for verification.
  */
 export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): NextApplyItemResult {
   const db = opts.db ?? getDb();
   const now = iso(input.now);
   const { platform, config } = input;
   return withTransaction(db, () => {
-    const recovered = recoverStaleApplyItems(now, { db, maxAttempts: config.apply?.maxAttempts });
-    markInterruptedAttempts(now, 0, { db, queueIds: recovered.map((i) => i.id) });
+    const expired = recoverStaleApplyItems(now, { db, maxAttempts: config.apply?.maxAttempts });
+    const interrupted = markInterruptedAttempts(now, 0, { db, queueIds: expired.map((item) => item.id) });
+    const interruptedIds = new Set(interrupted.map((attempt) => attempt.queueId));
+    const recordedApplication = db.prepare("SELECT channel FROM applications WHERE gig_key = ?");
+    const recovered = expired.map((item) => {
+      const recorded = recordedApplication.get(item.gigKey) as { channel: string } | undefined;
+      const logged = listApplyAttempts({ gigKey: item.gigKey, status: "submitted", limit: 1 }, { db })[0];
+      const duplicate = findDuplicateApplication({ gigKey: item.gigKey, company: item.company, role: item.role }, { db });
+      const channel = recorded?.channel ?? logged?.platform ?? (duplicate?.inFlight ? undefined : duplicate?.channel);
+      if (channel !== undefined) {
+        return completeApplyItem(item.id, {
+          status: "duplicate",
+          note: `An application was already recorded through ${channel}.`,
+        }, { db, now });
+      }
+      if (interruptedIds.has(item.id)) {
+        return completeApplyItem(item.id, {
+          status: "interrupted",
+          note: "The submission outcome is unknown. Verify it before requeueing.",
+          maxAttempts: item.attempts,
+        }, { db, now });
+      }
+      return item;
+    });
 
     const cap = platformDailyCap(platform, config);
     if (cap !== null) {
@@ -213,6 +236,9 @@ export function recordApplyResult(
     if (!started) throw new Error(`apply queue: no apply attempt with id ${attemptId}`);
     if (started.queueId !== null && started.queueId !== queueId) {
       throw new Error(`apply queue: attempt ${attemptId} belongs to queue item ${started.queueId}, not ${queueId}`);
+    }
+    if (started.status === "interrupted" && result.status !== "submitted") {
+      throw new Error(`apply queue: interrupted attempt ${attemptId} requires an observed submission to update its result`);
     }
     const rateLimited = result.status === "rate-limited";
     const deferredUntil = rateLimited ? new Date(Date.parse(now) + DAY_MS).toISOString() : null;

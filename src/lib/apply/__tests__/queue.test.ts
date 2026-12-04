@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeDb, getDb } from "../../store/db.js";
 import {
   enqueueApplication,
+  finishApplyAttempt,
   getApplyAttempt,
   getApplyItem,
   listApplyAttempts,
@@ -190,7 +191,7 @@ describe("nextApplyItem", () => {
     });
   });
 
-  it("recovers an item whose lane died, marks its attempt interrupted and hands it out again", () => {
+  it("recovers an item whose lane died, parks its interrupted attempt until the outcome is verified", () => {
     enqueue("1");
     const first = nextApplyItem({ platform: "greenhouse", lane: "lane-1", config: cfg(), now: at(0), leaseMs: 5 * 60_000 }, { db });
     const attemptId = startApplyAttempt({ queueId: first.item!.id, gigKey: "src:1", platform: "greenhouse", lane: "lane-1" }, { db, now: at(0) });
@@ -201,8 +202,23 @@ describe("nextApplyItem", () => {
 
     const next = nextApplyItem({ platform: "greenhouse", lane: "lane-2", config: cfg(), now: at(6) }, { db });
     expect(next.recovered.map((i) => i.gigKey)).toEqual(["src:1"]);
-    expect(next.item).toMatchObject({ gigKey: "src:1", state: "running", attempts: 2, leaseOwner: "lane-2", lastStatus: "interrupted" });
+    expect(next.item).toBeNull();
+    expect(next.recovered[0]).toMatchObject({ state: "parked", lastStatus: "interrupted" });
+    expect(() => recordApplyResult(first.item!.id, attemptId, { status: "failed" }, { db, now: at(7) })).toThrow("interrupted");
     expect(getApplyAttempt(attemptId, { db })).toMatchObject({ status: "interrupted", finishedAt: at(6) });
+  });
+
+  it("closes an expired claim when a submission for the same gig is in the result log", () => {
+    enqueue("1");
+    const first = nextApplyItem({ platform: "greenhouse", config: cfg(), now: at(0), leaseMs: 60_000 }, { db });
+    const interrupted = startApplyAttempt({ queueId: first.item!.id, gigKey: "src:1", platform: "greenhouse" }, { db, now: at(0) });
+    const confirmed = startApplyAttempt({ gigKey: "src:1", platform: "lever" }, { db, now: at(0) });
+    finishApplyAttempt(confirmed, { status: "submitted", confirmation: "Application received" }, { db, now: at(0) });
+
+    const next = nextApplyItem({ platform: "greenhouse", config: cfg(), now: at(2) }, { db });
+    expect(next.item).toBeNull();
+    expect(next.recovered[0]).toMatchObject({ state: "done", lastStatus: "duplicate", lastNote: expect.stringContaining("lever") });
+    expect(getApplyAttempt(interrupted, { db })?.status).toBe("interrupted");
   });
 
   it("parks an item that keeps killing its lane, using the configured attempt maximum", () => {
