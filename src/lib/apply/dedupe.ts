@@ -106,7 +106,8 @@ export interface DuplicateApplication {
 
 /**
  * Looks for an earlier application to the same company and role under a
- * different gig key. Checked, in this order:
+ * different gig key. With a queue ID, also checks the same gig and excludes
+ * only the current queue row. Checked, in this order:
  *
  * 1. Recorded applications (`applications` joined to `gigs` for the title
  *    and company) on ANY channel: sent by gigradar, recorded by hand, or
@@ -120,41 +121,43 @@ export interface DuplicateApplication {
  * Returns null when there is none, or when the company is unknown.
  */
 export function findDuplicateApplication(
-  input: { gigKey: string; company: string | null | undefined; role: string },
+  input: { gigKey: string; company: string | null | undefined; role: string; queueId?: number },
   opts: DbOption = {},
 ): DuplicateApplication | null {
   const key = companyRoleKey(input.company, input.role);
-  if (!key) return null;
+  if (!key && input.queueId === undefined) return null;
   const db = opts.db ?? getDb();
 
   const applications = db
     .prepare(
       `SELECT applications.gig_key, applications.channel, applications.submitted_at, gigs.title, gigs.company
        FROM applications JOIN gigs ON gigs.key = applications.gig_key
-       WHERE applications.gig_key != ? AND gigs.company IS NOT NULL
+       WHERE (applications.gig_key = ? AND ? IS NOT NULL)
+          OR (applications.gig_key != ? AND gigs.company IS NOT NULL)
        ORDER BY applications.submitted_at, applications.gig_key`,
     )
-    .all(input.gigKey) as unknown as { gig_key: string; channel: string; submitted_at: string; title: string; company: string }[];
+    .all(input.gigKey, input.queueId ?? null, input.gigKey) as unknown as { gig_key: string; channel: string; submitted_at: string; title: string; company: string | null }[];
   for (const row of applications) {
-    if (companyRoleKey(row.company, row.title) === key) {
+    if (row.gig_key === input.gigKey || (key && companyRoleKey(row.company, row.title) === key)) {
       return { gigKey: row.gig_key, channel: row.channel, title: row.title, company: row.company, submittedAt: row.submitted_at, inFlight: false };
     }
   }
 
   // The caller's own claim, if its gig is running: (updated_at, id) of a running row is when it was claimed.
   const own = db
-    .prepare("SELECT updated_at, id FROM apply_queue WHERE gig_key = ? AND state = 'running' ORDER BY updated_at, id LIMIT 1")
-    .get(input.gigKey) as { updated_at: string; id: number } | undefined;
+    .prepare("SELECT updated_at, id FROM apply_queue WHERE gig_key = ? AND state = 'running' AND (? IS NULL OR id = ?) ORDER BY updated_at, id LIMIT 1")
+    .get(input.gigKey, input.queueId ?? null, input.queueId ?? null) as { updated_at: string; id: number } | undefined;
   const queued = db
     .prepare(
       `SELECT id, gig_key, platform, company, role, state, updated_at FROM apply_queue
-       WHERE gig_key != ? AND company IS NOT NULL
+       WHERE (id != ? OR ? IS NULL)
+         AND ((gig_key = ? AND ? IS NOT NULL) OR (gig_key != ? AND company IS NOT NULL))
          AND (state = 'running' OR (state = 'done' AND last_status = 'submitted'))
        ORDER BY CASE state WHEN 'done' THEN 0 ELSE 1 END, updated_at, id`,
     )
-    .all(input.gigKey) as unknown as { id: number; gig_key: string; platform: string; company: string; role: string; state: string; updated_at: string }[];
+    .all(input.queueId ?? null, input.queueId ?? null, input.gigKey, input.queueId ?? null, input.gigKey) as unknown as { id: number; gig_key: string; platform: string; company: string | null; role: string; state: string; updated_at: string }[];
   for (const row of queued) {
-    if (companyRoleKey(row.company, row.role) !== key) continue;
+    if (row.gig_key !== input.gigKey && (!key || companyRoleKey(row.company, row.role) !== key)) continue;
     const running = row.state === "running";
     if (running && own && (row.updated_at > own.updated_at || (row.updated_at === own.updated_at && row.id > own.id))) continue;
     return {

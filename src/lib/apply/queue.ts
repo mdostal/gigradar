@@ -25,6 +25,7 @@ import {
   listApplyQueue,
   markInterruptedAttempts,
   recoverStaleApplyItems,
+  startApplyAttempt,
   withTransaction,
   type ApplyAnswerUsed,
   type ApplyAttemptStatus,
@@ -114,7 +115,7 @@ export type NextApplyItemResult =
  * The next item a lane should apply to on a platform, or why there is
  * none. In one transaction: takes back items whose lease expired (and marks
  * their attempts `interrupted`), checks the platform's cap, then claims in
- * drain order. Items other lanes are working on count against the cap, so
+ * drain order. Duplicate claims are logged and skipped before any item is returned. Items other lanes are working on count against the cap, so
  * lanes running in parallel cannot overshoot it.
  *
  * Reconcile expired claims against recorded applications before claiming again.
@@ -170,8 +171,26 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
       }
     }
 
-    const item = claimNextApplyItem({ platform, lane: input.lane, leaseMs: input.leaseMs, now }, { db });
-    if (item) return { item, reason: null, recovered };
+    while (true) {
+      const item = claimNextApplyItem({ platform, lane: input.lane, leaseMs: input.leaseMs, now }, { db });
+      if (!item) break;
+      const duplicate = findDuplicateApplication(
+        { gigKey: item.gigKey, company: item.company, role: item.role, queueId: item.id },
+        { db },
+      );
+      if (!duplicate) return { item, reason: null, recovered };
+
+      const attemptId = startApplyAttempt(
+        { queueId: item.id, gigKey: item.gigKey, platform, lane: input.lane },
+        { db, now },
+      );
+      const activity = duplicate.inFlight ? "An application is in progress" : "An application was already recorded";
+      const company = duplicate.company ? ` at ${duplicate.company}` : "";
+      recordApplyResult(item.id, attemptId, {
+        status: "duplicate",
+        note: `${activity} for ${duplicate.title}${company} (${duplicate.gigKey}) through ${duplicate.channel}.`,
+      }, { db, now, config });
+    }
 
     const held = listApplyQueue({ platform, state: ["queued", "deferred"] }, { db })
       .map((i) => i.notBefore)
