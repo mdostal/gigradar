@@ -61,7 +61,7 @@ function apply(outcome: "confirmation" | "challenge", saved = SAVED) {
     gigKey: "lever:example-posting", url: APPLY, role: "Example engineer",
     resume: { id: "fixture-resume", fileRef: "/fixture/morgan-test.pdf" },
   }, {
-    actuator, resolveDriver: resolveAtsDriver, onNeedsAnswer, decideSubmit, settle: async () => {},
+    actuator, resolveDriver: resolveAtsDriver, onNeedsAnswer, decideSubmit, settle: { sleep: async () => {} },
     knowledge: { profile: { fullName: "Morgan Test" }, recall: () => saved },
   });
   return { actuator, result, onNeedsAnswer, decideSubmit };
