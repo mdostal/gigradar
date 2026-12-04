@@ -30,6 +30,12 @@ import { getValidAccessToken } from "../auth/oauth2.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { GMAIL_PROVIDER } from "../auth/oauth-providers/gmail.js";
 import { createAiSdkModel, generateHarnessObject } from "../config/llm-client.js";
+import {
+  CONFIRMATION_LOOKBACK_DAYS,
+  hasRecentApplications,
+  isConfirmationSubject,
+  matchApplicationConfirmation,
+} from "../store/applications.js";
 import type { LlmCredential } from "../config/env-store.js";
 
 const MODULE_PREFIX = "gigradar gmail-digest-source";
@@ -51,6 +57,7 @@ interface GmailMessagesListResponse {
 }
 
 interface GmailMessagePart {
+  headers?: Array<{ name: string; value: string }>;
   mimeType?: string;
   body?: { data?: string };
   parts?: GmailMessagePart[];
@@ -58,6 +65,7 @@ interface GmailMessagePart {
 
 interface GmailMessage {
   id: string;
+  internalDate?: string;
   payload?: GmailMessagePart;
 }
 
@@ -194,6 +202,26 @@ async function extractListingsFromEmail(sourceId: string, bodyText: string, cred
     });
 }
 
+async function matchConfirmationEmails(mailbox: string, accessToken: string): Promise<void> {
+  if (!hasRecentApplications(Date.now())) return;
+  const query = `newer_than:${CONFIRMATION_LOOKBACK_DAYS}d {subject:"application submitted" subject:"application received" subject:"application was submitted" subject:"application was received" subject:"your application" subject:"for applying" subject:"applied to"}`;
+  const response = await gmailApiFetch(
+    `/messages?q=${encodeURIComponent(query)}&maxResults=${MAX_MESSAGES_PER_CYCLE}`, accessToken,
+  ) as GmailMessagesListResponse;
+  for (const { id } of response.messages ?? []) {
+    const message = await gmailApiFetch(`/messages/${id}?format=full`, accessToken) as GmailMessage;
+    const subject = message.payload?.headers?.find((header) => header.name.toLowerCase() === "subject")?.value;
+    if (!subject || !isConfirmationSubject(subject) || !message.internalDate) continue;
+    const receivedAt = new Date(Number(message.internalDate));
+    if (!Number.isFinite(receivedAt.getTime())) continue;
+    const body = extractBodyText(message.payload)?.slice(0, MAX_BODY_CHARS) ?? "";
+    const urls = (body.match(/https?:\/\/[^\s<>"']+/gi) ?? []).map((url) =>
+      url.replaceAll("&amp;", "&").replace(/[).,;]+$/, ""),
+    );
+    matchApplicationConfirmation({ mailbox, messageId: id, subject, receivedAt: receivedAt.toISOString(), urls });
+  }
+}
+
 export const gmailDigestSource: Source = {
   id: "gmail-digest",
   label: "Gmail digest",
@@ -206,6 +234,8 @@ export const gmailDigestSource: Source = {
     const { clientId, clientSecret } = gmailCredentialsFrom(cfg);
     const backend = sessionBackendFrom(cfg);
     const accessToken = await getValidAccessToken(GMAIL_PROVIDER, cfg.id, backend, clientId, clientSecret);
+
+    await matchConfirmationEmails(cfg.id, accessToken);
 
     const senders = digestSendersFrom(cfg);
     const query = senders.map((s) => `from:${s}`).join(" OR ");

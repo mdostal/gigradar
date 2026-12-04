@@ -107,7 +107,12 @@ export function listApplications(opts: DbOption = {}) {
   const rows = db.prepare(`${APPLICATION_QUERY} ORDER BY submitted_at DESC, gig_key`).all() as unknown as ApplicationRow[];
   const emails = db.prepare(`SELECT * FROM application_confirmation_emails
     ORDER BY received_at DESC`).all() as unknown as ConfirmationEmailRow[];
-  const emailsByGig = Map.groupBy(emails, (email) => email.gig_key);
+  const emailsByGig = new Map<string, ConfirmationEmailRow[]>();
+  for (const email of emails) {
+    const existing = emailsByGig.get(email.gig_key);
+    if (existing) existing.push(email);
+    else emailsByGig.set(email.gig_key, [email]);
+  }
   return rows.map((row) => ({
     ...toApplication(row),
     emails: (emailsByGig.get(row.gig_key) ?? []).map((email) => ({
@@ -116,4 +121,66 @@ export function listApplications(opts: DbOption = {}) {
       receivedAt: email.received_at,
     })),
   }));
+}
+
+export const CONFIRMATION_LOOKBACK_DAYS = 30;
+
+export function hasRecentApplications(now: number): boolean {
+  const cutoff = new Date(now - CONFIRMATION_LOOKBACK_DAYS * 86_400_000).toISOString();
+  return Boolean(getDb().prepare("SELECT 1 FROM applications WHERE submitted_at >= ? LIMIT 1").get(cutoff));
+}
+
+function listingIdentity(value: string): string | undefined {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
+    const linkedinJob = /^(?:www\.)?linkedin\.com$/.test(url.hostname)
+      ? url.pathname.match(/^\/jobs\/view\/(?:[^/]*-)?(\d+)\/?$/)?.[1]
+      : undefined;
+    if (linkedinJob) return `linkedin:${linkedinJob}`;
+    url.hash = "";
+    for (const key of [...url.searchParams.keys()]) {
+      if (key.toLowerCase().startsWith("utm_")) url.searchParams.delete(key);
+    }
+    url.searchParams.sort();
+    return url.href;
+  } catch {
+    return undefined;
+  }
+}
+
+interface ConfirmationEmail {
+  mailbox: string;
+  messageId: string;
+  subject: string;
+  receivedAt: string;
+  urls: string[];
+}
+
+export function isConfirmationSubject(subject: string): boolean {
+  return /^(?:thank(?:s| you) for applying\b|(?:your )?application (?:was |has been |successfully )?(?:submitted|received)\b|you (?:have )?applied(?: successfully)? to\b|(?:we received|we've received) your application\b)/i.test(subject.trim());
+}
+
+/** Attach only a confirmation with a unique, previously sent listing match. */
+export function matchApplicationConfirmation(email: ConfirmationEmail, opts: DbOption = {}): string | undefined {
+  if (!isConfirmationSubject(email.subject)) return undefined;
+  const db = opts.db ?? getDb();
+  const receivedAt = new Date(email.receivedAt).toISOString();
+  const matches = new Set(email.urls.map(listingIdentity).filter(Boolean));
+  if (matches.size === 0) return undefined;
+  return withTransaction(db, () => {
+    const prior = db.prepare("SELECT gig_key FROM application_confirmation_emails WHERE mailbox = ? AND message_id = ?")
+      .get(email.mailbox, email.messageId) as { gig_key: string } | undefined;
+    if (prior) return prior.gig_key;
+
+    const cutoff = new Date(Date.parse(receivedAt) - CONFIRMATION_LOOKBACK_DAYS * 86_400_000).toISOString();
+    const rows = db.prepare(`${APPLICATION_QUERY} WHERE submitted_at BETWEEN ? AND ?`)
+      .all(cutoff, receivedAt) as unknown as ApplicationRow[];
+    const candidates = rows.filter((row) => matches.has(listingIdentity(row.url)));
+    if (candidates.length !== 1) return undefined;
+    const gigKey = candidates[0]!.gig_key;
+    db.prepare(`INSERT INTO application_confirmation_emails (mailbox, message_id, gig_key, subject, received_at)
+      VALUES (?, ?, ?, ?, ?)`).run(email.mailbox, email.messageId, gigKey, email.subject, receivedAt);
+    return gigKey;
+  });
 }
