@@ -5,7 +5,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { saveConfig } from "../../lib/config/save.js";
-import { closeDb, getGig, listGigs, recordScan } from "../../lib/store/index.js";
+import { appendConsentDecision } from "../../lib/store/consent-log.js";
+import { closeDb, getDb, getGig, listGigs, recordScan } from "../../lib/store/index.js";
 import type { Gig } from "../../lib/types.js";
 import { GIG_STATUS_VALUES, createServer } from "../server.js";
 
@@ -174,6 +175,33 @@ describe("createServer: tool registration", () => {
       const tool = tools.find((t) => t.name === "update_gig_status");
       const statusSchema = (tool?.inputSchema.properties as Record<string, { enum?: string[] }>)?.status;
       expect(statusSchema?.enum?.slice().sort()).toEqual([...GIG_STATUS_VALUES].sort());
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("list_consent_log", () => {
+  it("reads given and declined decisions without changing the original evidence", async () => {
+    const details = { gigKey: "example:123", channel: "greenhouse", text: "Privacy notice:\n  Keep my data?" };
+    const given = appendConsentDecision({ ...details, decision: "given", source: "saved-answer" });
+    const declined = appendConsentDecision({ ...details, decision: "declined", source: "engine-rule" });
+    const db = getDb();
+    for (const statement of [
+      "UPDATE consent_log SET decision = 'declined' WHERE id = ?",
+      "DELETE FROM consent_log WHERE id = ?",
+      "INSERT OR REPLACE INTO consent_log SELECT * FROM consent_log WHERE id = ?",
+    ]) {
+      expect(() => db.prepare(statement).run(given.id)).toThrow("consent_log is append-only");
+    }
+    expect(new Date(given.recordedAt).toISOString()).toBe(given.recordedAt);
+    const { client, close } = await connectedClient();
+    try {
+      const page = (args: { beforeId?: number; limit: number }) =>
+        client.callTool({ name: "list_consent_log", arguments: args }).then(parseJsonResult);
+      expect(await page({ limit: 1 })).toEqual([{ ...declined, ...details, decision: "declined", source: "engine-rule" }]);
+      expect(await page({ beforeId: declined.id, limit: 1 })).toEqual([{ ...given, ...details, decision: "given", source: "saved-answer" }]);
+      expect(await page({ beforeId: given.id, limit: 1 })).toEqual([]);
     } finally {
       await close();
     }

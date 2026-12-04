@@ -132,6 +132,14 @@ CREATE TABLE IF NOT EXISTS consent_log (
   recorded_at TEXT NOT NULL
 ) STRICT;
 
+-- Block INSERT OR REPLACE even when SQLite recursive triggers are disabled.
+CREATE TRIGGER IF NOT EXISTS consent_log_no_replace
+BEFORE INSERT ON consent_log
+WHEN EXISTS (SELECT 1 FROM consent_log WHERE id = NEW.id)
+BEGIN
+  SELECT RAISE(ABORT, 'consent_log is append-only');
+END;
+
 CREATE TRIGGER IF NOT EXISTS consent_log_no_update
 BEFORE UPDATE ON consent_log
 BEGIN
