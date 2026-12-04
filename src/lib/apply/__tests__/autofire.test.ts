@@ -5,6 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Config, Gig } from "../../types.js";
 import { closeDb, getDb } from "../../store/db.js";
+import { countRecentApplications, recordApplication } from "../../store/applications.js";
 import { recordScan } from "../../store/gigs.js";
 import { saveDraft, setDraftStatus } from "../../store/drafts.js";
 import { setStatus } from "../../store/gigs.js";
@@ -17,7 +18,6 @@ import {
   checkGigIsFresh,
   checkMatchBandInBand,
   checkTierIsGreen,
-  dailyFireCount,
   evaluateAutoFire,
   findAutoFireRule,
   isGraduated,
@@ -107,13 +107,20 @@ const RULE_3: Config["autoFire"] = {
 };
 
 describe("approvedCount", () => {
-  it("counts approved AND submitted drafts, never draft/rejected", () => {
+  it("counts approved drafts and submitted drafts that were approved first, never draft/rejected", () => {
     seedDraftWithStatus("src-a", "1", "green", "draft");
     seedDraftWithStatus("src-a", "2", "green", "rejected");
     seedApprovedDraft("src-a", "3", "green");
-    seedDraftWithStatus("src-a", "4", "green", "submitted");
+    seedApprovedDraft("src-a", "4", "green");
+    setDraftStatus("src-a:4", "submitted", { db, now: "2026-01-01T00:00:00.000Z" });
 
     expect(approvedCount("src-a", "green", { db })).toBe(2);
+  });
+
+  it("a draft sent with no approval (auto mode, or recorded by hand) does not count toward graduation", () => {
+    seedDraftWithStatus("src-a", "1", "green", "submitted");
+
+    expect(approvedCount("src-a", "green", { db })).toBe(0);
   });
 
   it("only counts drafts for the matching (sourceId, tier) pair", () => {
@@ -282,32 +289,22 @@ describe("the 4 default checks (design-discussion.md §3.4)", () => {
     expect(checkGigIsFresh("new", "2026-01-01T00:00:00.000Z")).toBe(false);
   });
 
-  it("checkDailyCapNotExceeded", () => {
-    const gigKey = seedApprovedDraft2("src-a", "1", "green");
+  it("counts sent applications across sources and channels, with no retry duplicates", () => {
+    seedApprovedDraft("src-a", "1", "green");
+    seedApprovedDraft("src-b", "2", "green");
     const rule = { sourceId: "src-a", tier: "green" as const, enabled: true, minApprovals: 1, dailyCap: 2 };
+    const now = "2026-01-02T00:00:00.000Z";
 
-    expect(checkDailyCapNotExceeded("src-a", rule, "2026-01-02T00:00:00.000Z", { db })).toBe(true);
-    expect(dailyFireCount("src-a", "2026-01-02T00:00:00.000Z", { db })).toBe(0);
+    expect(checkDailyCapNotExceeded(rule, now, { db })).toBe(true);
+    const details = { resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: "2026-01-01T12:00:00.000Z" };
+    recordApplication({ ...details, gigKey: "src-a:1", channel: "browser" }, { db });
+    recordApplication({ ...details, gigKey: "src-a:1", channel: "browser" }, { db });
+    recordApplication({ ...details, gigKey: "src-b:2", channel: "email" }, { db });
 
-    recordFired(gigKey, "2026-01-01T12:00:00.000Z");
-    recordFired(gigKey, "2026-01-01T13:00:00.000Z");
-
-    expect(dailyFireCount("src-a", "2026-01-02T00:00:00.000Z", { db })).toBe(2);
-    expect(checkDailyCapNotExceeded("src-a", rule, "2026-01-02T00:00:00.000Z", { db })).toBe(false);
-    // Outside the trailing-24h window from the earlier fires -- cap resets.
-    expect(checkDailyCapNotExceeded("src-a", rule, "2026-01-03T00:00:00.000Z", { db })).toBe(true);
+    expect(countRecentApplications(now, { db })).toBe(2);
+    expect(checkDailyCapNotExceeded(rule, now, { db })).toBe(false);
+    expect(checkDailyCapNotExceeded(rule, "2026-01-03T00:00:00.000Z", { db })).toBe(true);
   });
-
-  function seedApprovedDraft2(sourceId: string, externalId: string, tier: Gig["tier"]): string {
-    seedApprovedDraft(sourceId, externalId, tier);
-    return `${sourceId}:${externalId}`;
-  }
-
-  function recordFired(gigKey: string, at: string): void {
-    db.prepare(
-      `INSERT INTO autofire_decisions (gig_key, decided_at, fired, reasons, rule_snapshot) VALUES (?, ?, 1, '["fired"]', NULL)`,
-    ).run(gigKey, at);
-  }
 });
 
 describe("evaluateAutoFire — the full decision tree, every stop point independently tested", () => {
@@ -504,13 +501,15 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     const config: Config = {
       autoFire: { rules: [{ sourceId: ADAPTER_ID, tier: "green", enabled: true, minApprovals: 3, dailyCap: 1 }] },
     } as Config;
-    db.prepare(
-      `INSERT INTO autofire_decisions (gig_key, decided_at, fired, reasons, rule_snapshot) VALUES (?, ?, 1, '["fired"]', NULL)`,
-    ).run(gigKey, "2026-01-01T00:00:00.000Z");
+    seedApprovedDraft("another-source", "sent", "green");
+    recordApplication({
+      gigKey: "another-source:sent", channel: "browser", resumeUsed: null, answersUsed: null, confirmation: null,
+      submittedAt: "2026-01-01T00:00:00.000Z",
+    }, { db });
 
     const decision = evaluateAutoFire(gigKey, config, { db, now: "2026-01-01T06:00:00.000Z" });
     expect(decision.fired).toBe(false);
-    expect(decision.reasons.some((r) => r.includes("daily fire cap reached"))).toBe(true);
+    expect(decision.reasons.some((r) => r.includes("daily cap reached"))).toBe(true);
   });
 
   it("step 6: every check passes -- decision says fire, rule snapshot attached, persisted", () => {
@@ -527,8 +526,10 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     expect(decision.fired).toBe(true);
     expect(decision.reasons).toEqual(["all checks passed"]);
     expect(decision.ruleSnapshot).toEqual(rule);
+    expect(decision.mode).toBe("graduated");
     const persisted = listAutoFireDecisions(gigKey, { db });
-    expect(persisted[0]).toEqual(decision);
+    // `mode` is returned to the caller but has no column of its own.
+    expect(persisted[0]).toEqual({ ...decision, mode: undefined });
   });
 
   it("every evaluateAutoFire() call persists exactly one autofire_decisions row, whatever the outcome", () => {

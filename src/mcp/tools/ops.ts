@@ -1,4 +1,3 @@
-import { KEEPALIVE_TARGETS, keepAliveSession } from "../../lib/auth/session-keepalive.js";
 // Pipeline and source-operations tools (PANT-1556): sweep, reconcile a
 // source's application statuses, retry one source, try a custom source
 // without saving it, the issues list, and source health.
@@ -19,6 +18,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import { runRadar } from "../../lib/apply/runner.js";
+import { KEEPALIVE_TARGETS, keepAliveSession } from "../../lib/auth/session-keepalive.js";
 import { checkSessionReadiness, type SessionReadiness } from "../../lib/auth/session-readiness.js";
 import { resolveLlmCredential } from "../../lib/config/env-store.js";
 import { loadConfig } from "../../lib/config/load.js";
@@ -38,11 +38,12 @@ const RECONCILABLE_SOURCES = ["gofractional", "wellfound"] as const;
 type ReconcilableSource = (typeof RECONCILABLE_SOURCES)[number];
 
 /** The dashboard's "Sweep now": one radar pass over every enabled source, recorded as a scan cycle. */
-export async function runScan(): Promise<{ passedCount: number; newCount: number; errors: { sourceId: string; message: string }[]; sessionRefreshFailures?: string[] }> {
+export async function runScan(trigger?: "t3-scheduled"): Promise<{ passedCount: number; newCount: number; errors: { sourceId: string; message: string }[]; sessionRefreshFailures?: string[] }> {
   await registerAllSources();
   const config = loadConfig();
   const { passed, errors, newlyInsertedKeys } = await runRadar(config, {}, { credential: resolveLlmCredential() });
   recordScanCycle({
+    trigger,
     sourcesTotal: config.sources.filter((s) => s.enabled).length,
     incompleteSourceIds: errors.map((e) => e.sourceId),
   });
@@ -168,9 +169,12 @@ export function registerOpsTools(server: McpServer): void {
       title: "Run a scan (sweep)",
       description:
         "Runs one radar scan across every enabled, configured source: fetches current listings, gates them against your needs, tiers them by role-area fit, and persists the results. Slow and network-bound (it makes real HTTP requests to every enabled source) — don't call it repeatedly in a tight loop. Returns passed and newly found counts and any per-source errors, never a secret value.",
+      inputSchema: {
+        trigger: z.literal("t3-scheduled").optional().describe("Set only in the configured daily T3 sweep."),
+      },
       annotations: WRITE_OPEN_WORLD,
     },
-    () => runTool(runScan),
+    (args) => runTool(() => runScan(args.trigger)),
   );
 
   server.registerTool(

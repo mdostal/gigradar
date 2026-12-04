@@ -1,3 +1,5 @@
+import { listConfirmedDraftAnswers } from "../content/answer-sources.js";
+import { sweepGmailFollowups } from "../inbox/gmail-sweep.js";
 import type { Config, DraftContent, Gig, MatchResult, RankBucketAssignment, SourceConfig } from "../types.js";
 import { resolveLlmCredential, type LlmCredential } from "../config/env-store.js";
 import { getSource, type Source } from "../sources/source.js";
@@ -189,7 +191,7 @@ export async function fetchWithTimeout(
 export async function runRadar(
   config: Config,
   storeOpts: RecordScanOptions = {},
-  runOpts: { credential?: LlmCredential } = {},
+  runOpts: { credential?: LlmCredential; inboxSources?: readonly SourceConfig[] } = {},
 ): Promise<{
   results: MatchResult[];
   passed: MatchResult[];
@@ -234,9 +236,14 @@ export async function runRadar(
     // email-digest-ingestion epic extends the SAME fallback chain a
     // second time for kind:"gmail-digest" — not a second, parallel
     // mechanism.
-    const src =
-      getSource(sc.id) ??
-      (sc.kind === "custom-llm" ? customLlmSource : sc.kind === "gmail-digest" ? gmailDigestSource : undefined);
+    const src = getSource(sc.id) ?? (
+      sc.kind === "custom-llm" ? customLlmSource :
+      sc.kind === "gmail-digest" ? {
+        id: gmailDigestSource.id,
+        fetch: (sourceConfig: SourceConfig, profile: Config["profile"], credential?: LlmCredential) =>
+          gmailDigestSource.fetch(sourceConfig, profile, credential, storeOpts),
+      } : undefined
+    );
     if (!src) { errors.push({ sourceId: sc.id, message: "no such registered source" }); continue; }
     let gigs: Gig[] = [];
     try {
@@ -455,6 +462,18 @@ export async function runRadar(
     batches.length > 0 ? recordScan(batches, storeOpts).upserted.filter((u) => u.inserted).map((u) => u.key) : [];
 
   const passed = results.filter((r) => r.pass).sort((a, b) => b.score - a.score);
+  const sweptMailboxes = new Set<string>();
+  for (const source of (runOpts.inboxSources ?? config.sources).filter((s) => s.enabled && s.kind === "gmail-digest")) {
+    try {
+      await sweepGmailFollowups(source, sweptMailboxes, storeOpts);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const previous = errors.find((entry) => entry.sourceId === source.id);
+      if (!previous) errors.push({ sourceId: source.id, message: `Gmail follow-ups: ${message}` });
+      else if (previous.message !== message) previous.message += ` Gmail follow-ups: ${message}`;
+    }
+  }
+
   return { results, passed, errors, newlyInsertedKeys };
 }
 
@@ -520,7 +539,11 @@ export async function stageApplication(
   // falls back to generateDraft()'s own default (the first stored resume),
   // preserving the old single-resume behavior byte-for-byte. The resume
   // actually used (if any) rides through on `content.resumeId`.
-  const content = await generateDraft(r.gig, config.profile, config.applyProfile, credential, format, resumeId);
+  const confirmedAnswers = listConfirmedDraftAnswers(storeOpts.db);
+  const content = await generateDraft(
+    r.gig, config.profile, config.applyProfile, credential, format, resumeId,
+    config.applicationTerms, config.content ?? {}, confirmedAnswers,
+  );
   saveDraft(gigKey(r.gig.sourceId, r.gig.externalId), content, storeOpts);
 
   return { gig: r.gig, content, status: "draft" };

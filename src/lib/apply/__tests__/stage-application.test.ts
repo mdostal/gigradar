@@ -149,12 +149,13 @@ describe("stageApplication: successful draft generation and persistence (AC7)", 
     const gig = makeGig({ sourceId: "braintrust", externalId: "1", company: "Acme" });
     seedGig(gig);
     const config = makeConfig(REAL_APPLY_PROFILE);
+    config.applicationTerms = { hourlyAsk: 250, hourlyFloor: 100, annualFloor: 250_000, availableWeeklyHours: 40 };
     const content: DraftContent = { coverText: "Dear Acme team...", answers: { "Why?": "Great fit." } };
     mockGenerateDraft.mockResolvedValueOnce(content);
 
     const result = await stageApplication(makeMatchResult(gig, "green"), config, { kind: "api-key", provider: "anthropic", value: "fake-api-key" }, { db });
 
-    expect(mockGenerateDraft).toHaveBeenCalledWith(gig, config.profile, config.applyProfile, { kind: "api-key", provider: "anthropic", value: "fake-api-key" }, "cover-letter", undefined);
+    expect(mockGenerateDraft).toHaveBeenCalledWith(gig, config.profile, config.applyProfile, { kind: "api-key", provider: "anthropic", value: "fake-api-key" }, "cover-letter", undefined, config.applicationTerms, {}, []);
     expect(result).toEqual({ gig, content, status: "draft" });
 
     const stored = getDraft(`${gig.sourceId}:${gig.externalId}`, { db });

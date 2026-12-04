@@ -1,3 +1,5 @@
+import type { DraftGrounding } from "./content/review.js";
+import type { ContentConfig } from "./content/schema.js";
 // Core domain types for gigradar. One place; everything imports from here.
 
 /** Who you are and what you're looking for — the user's config. */
@@ -374,7 +376,17 @@ export interface RankBucketAssignment {
 }
 
 /** Full user configuration. Lives in the user's own storage, never in the repo. */
+export interface ApplicationTerms {
+  hourlyAsk: number;
+  hourlyFloor: number;
+  annualFloor: number;
+  availableWeeklyHours: number;
+}
+
 export interface Config {
+  content?: ContentConfig;
+  /** Optional application compensation and availability preferences in USD. */
+  applicationTerms?: ApplicationTerms;
   profile: Profile;
   sources: SourceConfig[];
   /**
@@ -404,7 +416,8 @@ export interface Config {
    * applyProfile isn't configured. Omitted/false => no behavior change from
    * before this flag existed — same "omission is a meaningful, valid
    * do-nothing default" pattern as roleArea/schedule/applyProfile above.
-   * Auto-DRAFTING only, never auto-SUBMITTING — see
+   * This flag only drafts; whether a draft is then submitted is
+   * `submitPolicy` below — see
    * .pHive/epics/auto-draft-on-scan/docs/design-discussion.md.
    */
   autoDraftOnScan?: boolean;
@@ -453,6 +466,14 @@ export interface Config {
     killSwitch?: boolean;
     rules: AutoFireRuleConfig[];
   };
+  /**
+   * The owner's submit policy: who decides when an application is actually
+   * sent. See `SubmitPolicyConfig` below and `src/lib/apply/submit-policy.ts`.
+   * Omitted => `"graduated"` everywhere, i.e. exactly the `autoFire` rules
+   * above and nothing else (the behaviour before this field existed).
+   * `autoFire.killSwitch` still stops every mode.
+   */
+  submitPolicy?: SubmitPolicyConfig;
   /**
    * Which app-icon option (favicon + in-app header mark) to render — an id
    * from `APP_ICONS` in src/lib/app-icons.ts. Omitted (or an id that no
@@ -509,8 +530,8 @@ export interface Config {
  * One `(sourceId, tier)` pair's auto-fire trust configuration
  * (graduated-auto-fire-trust epic). `minApprovals` is the graduation
  * threshold -- see `approvedCount()`/`isGraduated()` in
- * `src/lib/apply/autofire.ts`. `dailyCap` bounds how many auto-fires this
- * pair can trigger per day even once graduated and enabled.
+ * `src/lib/apply/autofire.ts`. `dailyCap` stops this rule from auto-firing when
+ * recorded applications across all channels reach its rolling 24-hour limit.
  *
  * `groupId` (group-aware-auto-fire-trust story, group-scoped-automation-
  * fixes epic) is OPTIONAL. `undefined` -- the default, and every rule
@@ -540,6 +561,47 @@ export interface AutoFireRuleConfig {
 }
 
 /**
+ * Who decides when an application is sent.
+ *
+ * - `manual`: gigradar never submits. The owner applies by hand and records it.
+ * - `on-approval`: a draft is submitted as soon as the owner approves it.
+ * - `graduated`: the `autoFire` rules decide (per source/tier, after
+ *   `minApprovals` approvals). This is what an omitted policy means.
+ * - `auto`: every drafted gig that passes the checks is submitted with no
+ *   per-draft approval.
+ */
+export type SubmitMode = "manual" | "on-approval" | "graduated" | "auto";
+
+/** Overrides the default mode for the gigs it matches. Every field given must match; first matching override wins. */
+export interface SubmitPolicyOverride {
+  sourceId?: string;
+  /** Matches when the gig has this tier (for `groupId` if given, else for any group). */
+  tier?: Tier;
+  /** Matches when the gig matched this group. */
+  groupId?: string;
+  mode: SubmitMode;
+}
+
+/**
+ * The owner-configurable submit policy (`Config.submitPolicy`). The mode is
+ * a setting, not a rule of the core: every value from `manual` to `auto`
+ * is supported, per source/tier/group through `overrides`.
+ */
+export interface SubmitPolicyConfig {
+  /** The mode for every gig no override matches. */
+  default: SubmitMode;
+  overrides?: SubmitPolicyOverride[];
+  /** Cap on applications recorded in a rolling 24h, counted across every source and channel, for `on-approval` and `auto` (`graduated` uses each rule's own `dailyCap`, counted the same way). Omitted => no cap. */
+  dailyCap?: number;
+  /** `auto` only: tiers that may be submitted. Omitted => `["green"]`. */
+  autoTiers?: Tier[];
+  /** `auto` only: require the rate to be in-band for the same group. Omitted => true. */
+  requireInBand?: boolean;
+  /** Evaluate and log every decision, but send nothing. For testing a policy before turning it on. */
+  dryRun?: boolean;
+}
+
+/**
  * One row of `evaluateAutoFire()`'s append-only decision log
  * (`autofire_decisions` table, graduated-auto-fire-trust epic) -- written
  * for EVERY evaluation, fired or not, so a config-drift question ("why did
@@ -553,6 +615,10 @@ export interface AutoFireDecision {
   reasons: string[];
   /** The AutoFireRuleConfig in effect at decision time, or undefined when no per-pair rule was ever loaded (e.g. the kill switch stopped evaluation first). */
   ruleSnapshot?: AutoFireRuleConfig;
+  /** The submit mode this decision was made under (not persisted as its own column; named in `reasons`). Undefined when evaluation stopped before the mode was resolved. */
+  mode?: SubmitMode;
+  /** True when every check passed but `submitPolicy.dryRun` held the submission back. */
+  dryRun?: boolean;
 }
 
 /** A normalized gig, whatever source it came from. */
@@ -684,6 +750,7 @@ export interface Gig {
  * JSON-stringified in `application_drafts.content` (`src/lib/store/`).
  */
 export interface DraftContent {
+  grounding?: DraftGrounding;
   coverText: string;
   answers: Record<string, string>;
   /**

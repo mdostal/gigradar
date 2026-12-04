@@ -1,0 +1,271 @@
+// The owner's submit policy (Config.submitPolicy): every mode from "manual"
+// to "auto" is a setting, resolved per gig, and evaluateAutoFire() is the
+// one place that decides. Real temp SQLite db, same setup as autofire.test.ts.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../../notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async () => undefined) }));
+
+import { closeDb, getDb } from "../../store/db.js";
+import { getDraft, listAutoFireDecisions, saveDraft, setDraftStatus } from "../../store/drafts.js";
+import { getGig, recordScan } from "../../store/gigs.js";
+import { recordApplication } from "../../store/applications.js";
+import { registerSubmitAdapter } from "../../submit/adapter.js";
+import type { Config, DraftContent, Gig, SubmitPolicyConfig } from "../../types.js";
+import { evaluateAutoFire } from "../autofire.js";
+import { passesAutoFit, resolveSubmitMode } from "../submit-policy.js";
+import { attemptSubmit } from "../submit-runner.js";
+
+const SOURCE = "policy-test-source";
+const NO_ADAPTER_SOURCE = "policy-test-no-adapter";
+const submit = vi.fn(async () => ({ ok: true as const, confirmation: "application #42 received" }));
+registerSubmitAdapter({ id: SOURCE, submit });
+
+const GOOD: DraftContent = { coverText: "Dear hiring team, I'm excited to apply for this fractional CTO role given my background.", answers: {} };
+const NOW = "2026-01-02T00:00:00.000Z";
+
+let tmpDir: string;
+let db: DatabaseSync;
+// Every gig a test has seeded, per source. Each seed re-records the whole
+// list: a scan that returns a source's results without an earlier gig would
+// flag that gig as delisted (recordScan()'s unavailableSince), which is not
+// what these tests are about.
+let seeded: Record<string, Gig[]>;
+
+beforeEach(() => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-submit-policy-test-"));
+  vi.stubEnv("GIGRADAR_DB_PATH", path.join(tmpDir, "gigs.db"));
+  vi.stubEnv("XDG_DATA_HOME", tmpDir);
+  db = getDb();
+  seeded = {};
+  submit.mockClear();
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  closeDb();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+function seed(externalId: string, gig: Partial<Gig> = {}, sourceId = SOURCE): string {
+  const full: Gig = { sourceId, externalId, title: `Gig ${externalId}`, url: `https://example.test/${externalId}`, tier: "green", matchBand: "in-band", ...gig };
+  seeded[sourceId] = [...(seeded[sourceId] ?? []), full];
+  recordScan([{ sourceId, gigs: seeded[sourceId] }], { db, now: "2026-01-01T00:00:00.000Z" });
+  const key = `${sourceId}:${externalId}`;
+  saveDraft(key, GOOD, { db, now: "2026-01-01T00:00:00.000Z" });
+  return key;
+}
+
+function cfg(submitPolicy?: SubmitPolicyConfig, extra: Partial<Config> = {}): Config {
+  return { submitPolicy, ...extra } as Config;
+}
+
+describe("resolveSubmitMode", () => {
+  const gig = { sourceId: "a", externalId: "1", title: "t", url: "u", tier: "yellow", matchedGroupTiers: { g1: "green", g2: "yellow" } } as Gig;
+
+  it("no policy means graduated (the autoFire rules decide, as before)", () => {
+    expect(resolveSubmitMode(gig, {})).toEqual({ mode: "graduated", from: "unset" });
+  });
+
+  it("uses the policy default when no override matches", () => {
+    expect(resolveSubmitMode(gig, { submitPolicy: { default: "auto", overrides: [{ sourceId: "b", mode: "manual" }] } }).mode).toBe("auto");
+  });
+
+  it("the first matching override wins; sourceId, tier and groupId must all match", () => {
+    const policy: SubmitPolicyConfig = {
+      default: "manual",
+      overrides: [
+        { sourceId: "a", groupId: "g2", tier: "green", mode: "graduated" },
+        { sourceId: "a", groupId: "g1", tier: "green", mode: "auto" },
+        { sourceId: "a", mode: "on-approval" },
+      ],
+    };
+    expect(resolveSubmitMode(gig, { submitPolicy: policy }).mode).toBe("auto");
+    expect(resolveSubmitMode({ ...gig, matchedGroupTiers: { g2: "yellow" } }, { submitPolicy: policy }).mode).toBe("on-approval");
+    expect(resolveSubmitMode({ ...gig, sourceId: "c" }, { submitPolicy: policy }).mode).toBe("manual");
+  });
+});
+
+describe("passesAutoFit", () => {
+  // Yellow and out of band for group A, green and in band for group B.
+  const gig = {
+    sourceId: "a", externalId: "1", title: "t", url: "u", tier: "green",
+    matchedGroupTiers: { A: "yellow", B: "green" },
+    matchedGroupBands: { A: "below-band", B: "in-band" },
+  } as unknown as Gig;
+
+  it("an auto override scoped to one group does not fire on the gig's fit in another group", () => {
+    const policy: SubmitPolicyConfig = { default: "manual", overrides: [{ groupId: "A", mode: "auto" }] };
+    const resolved = resolveSubmitMode(gig, { submitPolicy: policy });
+    expect(resolved.mode).toBe("auto");
+    expect(passesAutoFit(gig, policy, resolved.override)).toBe(false);
+    const forB: SubmitPolicyConfig = { default: "manual", overrides: [{ groupId: "B", mode: "auto" }] };
+    expect(passesAutoFit(gig, forB, resolveSubmitMode(gig, { submitPolicy: forB }).override)).toBe(true);
+  });
+
+  it("with no override scope (default auto), any one group's fit counts", () => {
+    expect(passesAutoFit(gig, { default: "auto" })).toBe(true);
+  });
+});
+
+describe("evaluateAutoFire under each submit mode", () => {
+  it("manual: never fires, and says why", () => {
+    const key = seed("m1");
+    setDraftStatus(key, "approved", { db });
+    const d = evaluateAutoFire(key, cfg({ default: "manual" }), { db, now: NOW });
+    expect(d.fired).toBe(false);
+    expect(d.mode).toBe("manual");
+    expect(d.reasons[0]).toContain('"manual"');
+  });
+
+  it("auto: fires a never-approved draft with no rule and no approval history", () => {
+    const key = seed("a1");
+    const d = evaluateAutoFire(key, cfg({ default: "auto" }), { db, now: NOW });
+    expect(d).toMatchObject({ fired: true, mode: "auto", reasons: ["all checks passed (submit policy: auto)"] });
+    expect(listAutoFireDecisions(key, { db })).toHaveLength(1);
+  });
+
+  it("auto: green + in-band by default; autoTiers and requireInBand widen it", () => {
+    const yellow = seed("a2", { tier: "yellow" });
+    const outOfBand = seed("a3", { matchBand: "out-of-band" });
+    expect(evaluateAutoFire(yellow, cfg({ default: "auto" }), { db, now: NOW }).fired).toBe(false);
+    expect(evaluateAutoFire(outOfBand, cfg({ default: "auto" }), { db, now: NOW }).fired).toBe(false);
+    expect(evaluateAutoFire(yellow, cfg({ default: "auto", autoTiers: ["green", "yellow"] }), { db, now: NOW }).fired).toBe(true);
+    expect(evaluateAutoFire(outOfBand, cfg({ default: "auto", requireInBand: false }), { db, now: NOW }).fired).toBe(true);
+  });
+
+  it("on-approval: waits for the approval, then fires whatever the tier", () => {
+    const key = seed("o1", { tier: "yellow", matchBand: "out-of-band" });
+    const before = evaluateAutoFire(key, cfg({ default: "on-approval" }), { db, now: NOW });
+    expect(before.fired).toBe(false);
+    expect(before.reasons[0]).toContain("not yet approved");
+    setDraftStatus(key, "approved", { db });
+    expect(evaluateAutoFire(key, cfg({ default: "on-approval" }), { db, now: NOW }).fired).toBe(true);
+  });
+
+  it("an override puts one source on auto while the default stays manual", () => {
+    const key = seed("v1");
+    const policy: SubmitPolicyConfig = { default: "manual", overrides: [{ sourceId: SOURCE, mode: "auto" }] };
+    expect(evaluateAutoFire(key, cfg(policy), { db, now: NOW }).fired).toBe(true);
+  });
+
+  it("the kill switch stops every mode", () => {
+    const key = seed("k1");
+    const d = evaluateAutoFire(key, cfg({ default: "auto" }, { autoFire: { killSwitch: true, rules: [] } }), { db, now: NOW });
+    expect(d).toMatchObject({ fired: false, reasons: ["kill switch enabled"] });
+  });
+
+  it("dryRun: passes every check, records it, fires nothing and doesn't use up the cap", () => {
+    const key = seed("d1");
+    const policy: SubmitPolicyConfig = { default: "auto", dryRun: true, dailyCap: 1 };
+    const d = evaluateAutoFire(key, cfg(policy), { db, now: NOW });
+    expect(d).toMatchObject({ fired: false, dryRun: true });
+    expect(d.reasons[0]).toContain("dry run");
+    expect(evaluateAutoFire(key, cfg({ default: "auto", dailyCap: 1 }), { db, now: NOW }).fired).toBe(true);
+  });
+
+  it("dailyCap limits auto and on-approval by the applications recorded in the last 24h", () => {
+    const first = seed("c1");
+    const second = seed("c2");
+    const policy: SubmitPolicyConfig = { default: "auto", dailyCap: 1 };
+    expect(evaluateAutoFire(first, cfg(policy), { db, now: NOW }).fired).toBe(true);
+    recordApplication({ gigKey: first, channel: "adapter:test", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: NOW }, { db });
+    const capped = evaluateAutoFire(second, cfg(policy), { db, now: NOW });
+    expect(capped.fired).toBe(false);
+    expect(capped.reasons.join(" ")).toContain("daily cap reached (1 applications");
+  });
+
+  it("a rejected or already-submitted draft never fires", () => {
+    const key = seed("r1");
+    setDraftStatus(key, "rejected", { db });
+    const d = evaluateAutoFire(key, cfg({ default: "auto" }), { db, now: NOW });
+    expect(d.fired).toBe(false);
+    expect(d.reasons).toContain('draft is "rejected"');
+
+    const sent = seed("r2");
+    setDraftStatus(sent, "submitted", { db });
+    const again = evaluateAutoFire(sent, cfg({ default: "auto" }), { db, now: NOW });
+    expect(again.fired).toBe(false);
+    expect(again.reasons).toContain('draft is "submitted"');
+  });
+
+  it("needs a SubmitAdapter on the adapter channel; the agent channel only needs the policy's verdict", () => {
+    const key = seed("n1", {}, NO_ADAPTER_SOURCE);
+    const viaAdapter = evaluateAutoFire(key, cfg({ default: "auto" }), { db, now: NOW });
+    expect(viaAdapter.reasons).toEqual([`no SubmitAdapter registered for source "${NO_ADAPTER_SOURCE}"`]);
+    expect(evaluateAutoFire(key, cfg({ default: "auto" }), { db, now: NOW, channel: "agent" }).fired).toBe(true);
+    expect(evaluateAutoFire(key, cfg({ default: "manual" }), { db, now: NOW, channel: "agent" }).fired).toBe(false);
+  });
+});
+
+describe("attemptSubmit", () => {
+  const APPLY_PROFILE = { email: "me@example.test" };
+
+  it("auto: submits through the adapter and marks the draft submitted and the gig applied", async () => {
+    const key = seed("s1");
+    const outcome = await attemptSubmit(key, cfg({ default: "auto" }), APPLY_PROFILE);
+    expect(outcome).toEqual({ status: "submitted", mode: "auto", confirmation: "application #42 received" });
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(getDraft(key)?.status).toBe("submitted");
+    expect(getGig(key)?.status).toBe("applied");
+  });
+
+  it("manual: sends nothing and reports the reasons", async () => {
+    const key = seed("s2");
+    const outcome = await attemptSubmit(key, cfg({ default: "manual" }), APPLY_PROFILE);
+    expect(outcome.status).toBe("not-submitted");
+    expect(submit).not.toHaveBeenCalled();
+    expect(getDraft(key)?.status).toBe("draft");
+  });
+
+  it("dry run: sends nothing", async () => {
+    const key = seed("s3");
+    const outcome = await attemptSubmit(key, cfg({ default: "auto", dryRun: true }), APPLY_PROFILE);
+    expect(outcome).toMatchObject({ status: "not-submitted", dryRun: true });
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("a failed submit puts the draft back to the status it had: 'draft' stays unapproved, 'approved' stays approved", async () => {
+    submit.mockRejectedValueOnce(new Error("form changed")).mockRejectedValueOnce(new Error("form changed"));
+    const unapproved = seed("f1");
+    const approved = seed("f2");
+    setDraftStatus(approved, "approved", { db });
+
+    expect(await attemptSubmit(unapproved, cfg({ default: "auto" }), APPLY_PROFILE)).toMatchObject({ status: "failed", error: "form changed" });
+    expect(getDraft(unapproved)).toMatchObject({ status: "draft", approvedAt: null });
+
+    const approvedAt = getDraft(approved)?.approvedAt;
+    expect((await attemptSubmit(approved, cfg({ default: "on-approval" }), APPLY_PROFILE)).status).toBe("failed");
+    expect(getDraft(approved)).toMatchObject({ status: "approved", approvedAt });
+  });
+
+  it("dailyCap: the second submit in 24h is held back and its draft is left as it was", async () => {
+    const first = seed("cap1");
+    const second = seed("cap2");
+    const policy: SubmitPolicyConfig = { default: "auto", dailyCap: 1 };
+    expect((await attemptSubmit(first, cfg(policy), APPLY_PROFILE)).status).toBe("submitted");
+    expect((await attemptSubmit(second, cfg(policy), APPLY_PROFILE)).status).toBe("not-submitted");
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(getDraft(second)?.status).toBe("draft");
+  });
+
+  it("a draft can't be regenerated while its submission is in flight, so it is never sent twice", async () => {
+    const key = seed("flight1");
+    let regenerate: unknown;
+    submit.mockImplementationOnce(async () => {
+      try {
+        saveDraft(key, GOOD);
+      } catch (e) {
+        regenerate = e;
+      }
+      return { ok: true as const, confirmation: "ok" };
+    });
+    expect((await attemptSubmit(key, cfg({ default: "auto" }), APPLY_PROFILE)).status).toBe("submitted");
+    expect(String(regenerate)).toContain("has a submission in flight");
+    expect((await attemptSubmit(key, cfg({ default: "auto" }), APPLY_PROFILE)).status).toBe("not-submitted");
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+});

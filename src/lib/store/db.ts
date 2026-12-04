@@ -101,6 +101,7 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   execWithBusyRetry(db, "PRAGMA journal_mode = WAL", busyTimeoutMs);
   db.exec("PRAGMA foreign_keys = ON");
   execWithBusyRetry(db, SCHEMA_SQL, busyTimeoutMs);
+  ensureColumn(db, "scan_cycles", "trigger", "TEXT");
   ensureColumn(db, "gigs", "employment_type", "TEXT");
   ensureColumn(db, "gigs", "matched_profile_ids", "TEXT");
   ensureColumn(db, "gigs", "outcome_reason", "TEXT");

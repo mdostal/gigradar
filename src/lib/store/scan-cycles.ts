@@ -15,6 +15,7 @@ import type { StoredScanCycle } from "./types.js";
 export interface RecordScanCycleInput {
   /** ISO datetime the cycle finished. Defaults to `opts.now` / `new Date().toISOString()`. */
   completedAt?: string;
+  trigger?: "t3-scheduled";
   /** Count of enabled sources this cycle was supposed to cover. */
   sourcesTotal: number;
   /** Source ids that errored or were skipped (backoff) this cycle -- [] means a full, clean cycle. */
@@ -46,10 +47,11 @@ export function recordScanCycle(input: RecordScanCycleInput, opts: DbOption & { 
   const db = opts.db ?? getDb();
   const completedAt = input.completedAt ?? opts.now ?? new Date().toISOString();
   db.prepare(
-    `INSERT INTO scan_cycles (completed_at, sources_total, incomplete_source_ids)
-     VALUES (:completed_at, :sources_total, :incomplete_source_ids)`,
+    `INSERT INTO scan_cycles (completed_at, sources_total, incomplete_source_ids, trigger)
+     VALUES (:completed_at, :sources_total, :incomplete_source_ids, :trigger)`,
   ).run({
     completed_at: completedAt,
+    trigger: input.trigger ?? null,
     sources_total: input.sourcesTotal,
     incomplete_source_ids: JSON.stringify(input.incompleteSourceIds),
   });
@@ -62,8 +64,11 @@ export function recordScanCycle(input: RecordScanCycleInput, opts: DbOption & { 
  * `completed_at` first (the real-world "most recent" the owner cares about),
  * `id` as a tiebreaker for two cycles stamped with the same timestamp.
  */
-export function getLastScanCycle(opts: DbOption = {}): StoredScanCycle | undefined {
+export function getLastScanCycle(opts: DbOption & { trigger?: RecordScanCycleInput["trigger"] } = {}): StoredScanCycle | undefined {
   const db = opts.db ?? getDb();
-  const row = db.prepare(`SELECT * FROM scan_cycles ORDER BY completed_at DESC, id DESC LIMIT 1`).get() as ScanCycleRow | undefined;
+  const latest = "ORDER BY completed_at DESC, id DESC LIMIT 1";
+  const row = (opts.trigger
+    ? db.prepare(`SELECT * FROM scan_cycles WHERE trigger = ? AND sources_total > 0 ${latest}`).get(opts.trigger)
+    : db.prepare(`SELECT * FROM scan_cycles ${latest}`).get()) as ScanCycleRow | undefined;
   return row ? toStoredScanCycle(row) : undefined;
 }

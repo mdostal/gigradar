@@ -1,0 +1,37 @@
+// Approving or rejecting a draft, for every surface (the dashboard's
+// /drafts page and the MCP server's set_draft_status). One implementation
+// so the "on-approval" submit mode behaves the same wherever the owner
+// approves: approving a draft whose source has a SubmitAdapter sends it
+// through attemptSubmit() (submit-runner.ts), which asks the policy engine.
+//
+// Reads the raw, unresolved config (readRawConfig): the submit policy and
+// apply profile hold no secrets, so nothing here resolves one.
+import { readRawConfig } from "../config/save.js";
+import { ConfigSchema } from "../config/schema.js";
+import { getDraft, setDraftStatus } from "../store/drafts.js";
+import { getGig } from "../store/gigs.js";
+import { getSubmitAdapter } from "../submit/adapter.js";
+import type { Config } from "../types.js";
+import { resolveSubmitMode } from "./submit-policy.js";
+import { attemptSubmit, type SubmitOutcome } from "./submit-runner.js";
+
+/**
+ * Records the owner's review. Returns the submit outcome when approving
+ * also sent (or tried to send) the application under "on-approval", and
+ * undefined when approving only recorded the sign-off. Throws for a
+ * missing draft or one that is already submitted or in flight.
+ */
+export async function reviewDraft(gigKey: string, status: "approved" | "rejected"): Promise<SubmitOutcome | undefined> {
+  const draft = getDraft(gigKey);
+  if (draft && (draft.status === "submitted" || draft.status === "submitting")) {
+    throw new Error(`draft "${gigKey}" is already "${draft.status}" and can't be re-reviewed`);
+  }
+  setDraftStatus(gigKey, status);
+  if (status !== "approved") return undefined;
+  const parsed = ConfigSchema.safeParse(readRawConfig());
+  const gig = getGig(gigKey);
+  if (!parsed.success || !gig) return undefined;
+  const config = parsed.data as Config;
+  if (resolveSubmitMode(gig, config).mode !== "on-approval" || !getSubmitAdapter(gig.sourceId) || !config.applyProfile) return undefined;
+  return attemptSubmit(gigKey, config, config.applyProfile);
+}

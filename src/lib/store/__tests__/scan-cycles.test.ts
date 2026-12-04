@@ -26,6 +26,22 @@ describe("getLastScanCycle", () => {
     expect(getLastScanCycle({ db })).toBeUndefined();
   });
 
+  it("distinguishes scheduled T3 completions from manual and zero-source sweeps", () => {
+    recordScanCycle({ trigger: "t3-scheduled", sourcesTotal: 2, incompleteSourceIds: ["a"] },
+      { db, now: "2026-09-07T13:03:00.000Z" });
+    recordScanCycle({ trigger: "t3-scheduled", sourcesTotal: 0, incompleteSourceIds: [] },
+      { db, now: "2026-09-08T13:00:00.000Z" });
+    recordScanCycle({ sourcesTotal: 2, incompleteSourceIds: [] },
+      { db, now: "2026-09-08T14:00:00.000Z" });
+
+    expect(getLastScanCycle({ db })?.completedAt).toBe("2026-09-08T14:00:00.000Z");
+    expect(getLastScanCycle({ db, trigger: "t3-scheduled" })).toEqual({
+      completedAt: "2026-09-07T13:03:00.000Z",
+      sourcesTotal: 2,
+      incompleteSourceIds: ["a"],
+    });
+  });
+
   it("round-trips a fully-completed cycle (empty incompleteSourceIds)", () => {
     recordScanCycle({ sourcesTotal: 8, incompleteSourceIds: [] }, { db, now: "2026-09-07T09:00:00.000Z" });
     expect(getLastScanCycle({ db })).toEqual({

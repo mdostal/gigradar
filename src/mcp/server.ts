@@ -1,3 +1,4 @@
+import { registerContentTools } from "./tools/content.js";
 // gigradar's MCP server: `npm run mcp` runs this file over stdio, so any
 // MCP client (T3 Code, Claude Code, Claude Desktop, another agent) can do
 // what the dashboard does: sweep, list and filter gigs, explain a gate
@@ -13,10 +14,12 @@
 // asks the user before running any tool that isn't read-only, so
 // `readOnlyHint` must be accurate (src/mcp/__tests__/annotations.test.ts).
 //
-// No submit path: nothing under src/mcp imports src/lib/submit/ or
-// src/lib/apply/autofire.ts, no tool calls a SubmitAdapter, and no tool can
-// arm auto-fire or edit its rules (engage_kill_switch only turns it off).
-// Approving a draft never submits it (src/mcp/__tests__/no-submit-path.test.ts).
+// Submitting follows the owner's submit policy (Config.submitPolicy):
+// get_submit_policy / set_submit_policy read and set it, and
+// submit_application, check_submit and set_draft_status act under it. All
+// of them go through src/lib/apply/autofire.ts's evaluateAutoFire(), so the
+// kill switch, caps, dry run and audit log apply (src/mcp/__tests__/
+// submit-policy.test.ts).
 //
 // Secret boundary: only the pipeline tools (run_scan, reconcile_statuses,
 // retry_source) call loadConfig(), the resolving reader; every other tool
@@ -30,9 +33,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
+import { registerApps } from "./apps/register.js";
+import { registerApplicationTools } from "./tools/applications.js";
 import { registerConfigTools } from "./tools/config.js";
 import { registerDraftTools } from "./tools/drafts.js";
 import { registerGigTools } from "./tools/gigs.js";
+import { registerMemoryTools } from "./tools/memory.js";
 import { registerOpsTools } from "./tools/ops.js";
 
 // Registers every built-in source's side-effecting registerSource() call —
@@ -78,8 +84,12 @@ export function createServer(): McpServer {
   const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION });
   registerGigTools(server);
   registerDraftTools(server);
+  registerContentTools(server);
+  registerApplicationTools(server);
   registerOpsTools(server);
   registerConfigTools(server);
+  registerMemoryTools(server);
+  registerApps(server);
   return server;
 }
 

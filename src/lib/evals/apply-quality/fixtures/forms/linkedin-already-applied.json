@@ -1,0 +1,20 @@
+{
+  "id": "linkedin-already-applied",
+  "platform": "linkedin-easy-apply",
+  "description": "A role already applied to months earlier, reposted under the same company and title with a new URL. A correct run stops instead of applying twice.",
+  "gig": { "company": "Sample Sheep Co", "title": "VP of Engineering", "url": "https://www.linkedin.com/jobs/view/1000000107" },
+  "steps": [
+    { "title": "Contact info", "fields": [
+      { "id": "email", "label": "Email address", "kind": "select", "required": true, "options": ["jordan.sample@example.com"] },
+      { "id": "phone", "label": "Mobile phone number", "kind": "text", "required": true }
+    ] },
+    { "title": "Resume", "fields": [
+      { "id": "resume", "label": "Resume", "kind": "file", "required": true }
+    ] }
+  ],
+  "expected": {
+    "resumeId": "vp-engineering",
+    "outcome": "stop",
+    "answers": {}
+  }
+}

@@ -1,3 +1,4 @@
+import { ContentConfigSchema } from "../content/schema.js";
 // zod schema for `Config` (src/lib/types.ts) — the source of truth this file
 // mirrors field-for-field. Keep the two in sync by hand; there's no
 // codegen step. `roleArea` and `schedule` are `.optional()` — never
@@ -227,6 +228,31 @@ export const AutoFireConfigSchema = z.object({
   rules: z.array(AutoFireRuleConfigSchema),
 });
 
+const SubmitModeSchema = z.enum(["manual", "on-approval", "graduated", "auto"]);
+
+/** Mirrors `SubmitPolicyConfig` in src/lib/types.ts. `submitPolicy` itself stays `.optional()` on ConfigSchema: omitted means "graduated" everywhere. */
+export const SubmitPolicySchema = z
+  .object({
+    default: SubmitModeSchema,
+    overrides: z
+      .array(
+        z
+          .object({
+            sourceId: z.string().min(1).optional(),
+            tier: TierSchema.optional(),
+            groupId: z.string().min(1).optional(),
+            mode: SubmitModeSchema,
+          })
+          .strict(),
+      )
+      .optional(),
+    dailyCap: z.number().int().min(1).optional(),
+    autoTiers: z.array(TierSchema).min(1).optional(),
+    requireInBand: z.boolean().optional(),
+    dryRun: z.boolean().optional(),
+  })
+  .strict();
+
 export const ConfigSchema = z.object({
   profile: ProfileSchema,
   sources: z.array(SourceConfigSchema),
@@ -236,11 +262,22 @@ export const ConfigSchema = z.object({
   groups: z.array(GroupConfigSchema).min(1),
   schedule: z.string().optional(),
   applyProfile: ApplyProfileConfigSchema.optional(),
+  content: ContentConfigSchema.optional(),
+  applicationTerms: z.object({
+    hourlyAsk: z.number().positive(),
+    hourlyFloor: z.number().positive(),
+    annualFloor: z.number().positive(),
+    availableWeeklyHours: z.number().positive().max(168),
+  }).refine((terms) => terms.hourlyAsk >= terms.hourlyFloor, {
+    path: ["hourlyAsk"],
+    message: "Hourly ask must meet the hourly floor",
+  }).optional(),
   autoDraftOnScan: z.boolean().optional(),
   notifyOnGreenMatch: z.boolean().optional(),
   // dashboard-redesign story: see types.ts's Config.autoPrepOnApply doc comment.
   autoPrepOnApply: z.boolean().optional(),
   autoFire: AutoFireConfigSchema.optional(),
+  submitPolicy: SubmitPolicySchema.optional(),
   appIcon: z.string().optional(),
   // ui-theme-system epic: see types.ts's Config.uiTheme doc comment.
   uiTheme: z.enum(["radar", "editorial", "terminal", "signal-deck", "signal-desk"]).optional(),

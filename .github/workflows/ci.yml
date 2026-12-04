@@ -37,6 +37,13 @@ jobs:
 
       - run: npm test
 
+      # PANT-1847: apply-quality evals. Fails the PR when any recorded form
+      # fixture gets an invented answer, the wrong resume, a field in an
+      # error state, a submit with a required question empty, or a
+      # duplicate application. Must stay green for every change to the
+      # apply engine or answer recall.
+      - run: npm run eval:apply
+
       - run: npx playwright install --with-deps chromium
 
       - run: npm run test:e2e
