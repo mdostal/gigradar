@@ -5,9 +5,10 @@ import type { AtsDriver, FormQuestion } from "../types.js";
 
 const ID = "smartrecruiters";
 const SUBMIT = 'button[type="submit"], input[type="submit"]';
+const FINAL_SUBMIT = /^(?:submit(?: application)?|send application|apply now)$/i;
 const DIALOG = 'dialog[open], [role="dialog"]';
-const DATE_LABEL = /\b(start|end|employment) date\b/i;
-const AMBIGUOUS_DATE_LABEL = /^(?:(?:start|end|employment) date|from|to)$/i;
+const DATE_LABEL = /\b(?:start|end|employment) date\b|\bdate (?:started|ended)\b/i;
+const AMBIGUOUS_DATE_LABEL = /^(?:(?:start|end|employment) date|date (?:started|ended)|from|to)$/i;
 const CONFIRMATION = /^(?:thank you for (?:your application|applying)|your application (?:has been|was) (?:submitted|received))(?:[.!]|$)/i;
 
 function isSmartRecruiters(url: string, base?: string): boolean {
@@ -65,10 +66,13 @@ export const smartRecruitersDriver: AtsDriver = {
     const active = dialogs.length ? dialogs : candidates;
     if (active.length === 1) {
       const form = active[0]!;
-      const buttons = visible(form, SUBMIT);
+      const buttons = visible(form, SUBMIT).filter((button) => {
+        const label = button.getAttribute("aria-label") ?? button.getAttribute("value") ?? button.textContent ?? "";
+        return FINAL_SUBMIT.test(label.trim());
+      });
       const submitId = buttons.length === 1 ? buttons[0]?.getAttribute("id") : undefined;
       const formId = form.getAttribute("id");
-      const selector = submitId ? byId(submitId) : formId && buttons.length === 1 ? `${byId(formId)} :is(${SUBMIT})` : undefined;
+      const selector = submitId ? byId(submitId) : formId && buttons.length === 1 && visible(form, SUBMIT).length === 1 ? `${byId(formId)} :is(${SUBMIT})` : undefined;
       const questions = readQuestions(document, form, ID).map((question) => formatQuestion(question, form));
       if (questions.length === 0) throw new Error("smartrecruiters: no readable application questions");
       return { ...base, state: "form", questions, errors: readErrors(document, questions), ...(selector ? { submit: { selector } } : {}) };
@@ -82,7 +86,11 @@ export const smartRecruitersDriver: AtsDriver = {
     throw new Error("smartrecruiters: no unambiguous application form or confirmation found");
   },
   plan(snapshot, answers) {
-    return planFormControls(snapshot, answers);
+    return planFormControls(snapshot, answers).map((action) => {
+      if (action.type !== "type" || !snapshot.questions.find((q) => q.id === action.questionId)?.format?.digitsOnly) return action;
+      if (!/^\d+$/.test(action.value)) throw new Error("smartrecruiters: expected digits in numeric fill");
+      return { ...action, type: "type-digits" };
+    });
   },
   submitAction(snapshot) {
     if (snapshot.state !== "form" || !snapshot.submit) return null;

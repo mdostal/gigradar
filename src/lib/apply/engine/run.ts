@@ -45,7 +45,9 @@ export interface SubmitDecision {
 type MaybePromise<T> = T | Promise<T>;
 
 export interface ApplyDeps {
-  resolveDriver(url: string): AtsDriver | undefined;
+  resolveDriver(url: string, html?: string): AtsDriver | undefined;
+  /** Allow an already-rendered board dialog to identify its ATS from the initial HTML. */
+  discoverDriverOnPage?: boolean;
   actuator: FormActuator;
   knowledge: ApplyKnowledge;
   /** A prior application to the same gig. When it returns one, nothing is opened. */
@@ -199,16 +201,28 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
     const duplicate = await deps.findDuplicate?.(item);
     if (duplicate) return finish("duplicate", [duplicate.reason]);
 
-    const driver = deps.resolveDriver(item.url);
-    if (!driver) return finish("skipped", [`no ATS driver matches ${item.url}`]);
-    result.driverId = driver.id;
-    await deps.onAttemptStart?.(item, driver.id);
-
-    const read = async (): Promise<FormSnapshot> => driver.snapshot(await deps.actuator.html(), await deps.actuator.url());
+    let driver = deps.resolveDriver(item.url);
+    const unsupported = () => finish("skipped", [`no ATS driver matches ${item.url}`]);
+    if (!driver && !deps.discoverDriverOnPage) return unsupported();
+    if (driver) {
+      result.driverId = driver.id;
+      await deps.onAttemptStart?.(item, driver.id);
+    }
 
     opened = true;
     await deps.actuator.open(item.url);
-    let form = await read();
+    const initialHtml = await deps.actuator.html();
+    const initialUrl = await deps.actuator.url();
+    if (!driver) {
+      driver = deps.resolveDriver(initialUrl, initialHtml);
+      if (!driver) return unsupported();
+      result.driverId = driver.id;
+      await deps.onAttemptStart?.(item, driver.id);
+    }
+
+    const selectedDriver = driver;
+    const read = async (): Promise<FormSnapshot> => selectedDriver.snapshot(await deps.actuator.html(), await deps.actuator.url());
+    let form = driver.snapshot(initialHtml, initialUrl);
     const notAForm = nonFormOutcome(form);
     if (notAForm) return finish(notAForm.status, notAForm.reasons);
     if (form.state === "confirmation") return finish("failed", ["the page showed a confirmation before anything was submitted"]);

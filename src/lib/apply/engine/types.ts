@@ -72,7 +72,7 @@ interface FillActionBase {
 }
 
 export type FillAction =
-  | (FillActionBase & { type: "type"; selector: string; value: string })
+  | (FillActionBase & { type: "type" | "type-digits"; selector: string; value: string })
   | (FillActionBase & { type: "select-native"; selector: string; optionText: string })
   /** A REAL click (pointer events), never a synthetic value set. */
   | (FillActionBase & { type: "click"; selector: string })

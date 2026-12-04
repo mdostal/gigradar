@@ -11,6 +11,7 @@ function fakePage() {
   const locator = (path: string): LocatorLike => ({
     click: async () => void calls.push(`${path}.click()`),
     fill: async (value) => void calls.push(`${path}.fill(${JSON.stringify(value)})`),
+    pressSequentially: async (value) => void calls.push(`${path}.pressSequentially(${JSON.stringify(value)})`),
     selectOption: async (option) => void calls.push(`${path}.selectOption(${JSON.stringify(option)})`),
     setInputFiles: async (files) => void calls.push(`${path}.setInputFiles(${JSON.stringify(files)})`),
     setChecked: async (checked) => void calls.push(`${path}.setChecked(${checked})`),

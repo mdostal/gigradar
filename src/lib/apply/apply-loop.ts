@@ -240,8 +240,10 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     return finish(stopped("blocked", 'submit policy is "manual" for this gig: gigradar does not apply for it'));
   }
 
-  // Nothing can fill a form no driver understands, so no browser is opened for it.
-  if (!driver) return finish(stopped("skipped", "no apply driver recognises this URL"));
+  // LinkedIn Easy Apply can already contain a third-party application dialog
+  // when the actuator opens the job view. Require an ATS match in that view.
+  const discoverDriverOnPage = /^https?:\/\/(?:www\.)?linkedin\.com\/jobs\//i.test(item.url);
+  if (!driver && !discoverDriverOnPage) return finish(stopped("skipped", "no apply driver recognises this URL"));
 
   const resume = pickResume(config.applyProfile?.resumes, undefined);
   let duplicateQueueId: number | null = null;
@@ -264,6 +266,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     },
     {
       resolveDriver: resolveAtsDriver,
+      discoverDriverOnPage,
       actuator,
       knowledge: applyKnowledgeFromConfig(config, { db, gigKey: item.gigKey }),
       settle: opts.settle,
@@ -288,7 +291,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
       onNeedsAnswer: (question) => {
         raiseNeedsAnswer(
           {
-            question: question.label,
+            question: question.exactAnswerLabel || question.label,
             kind: question.kind,
             options: question.options ?? null,
             gigKey: item.gigKey,
