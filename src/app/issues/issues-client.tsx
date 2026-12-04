@@ -5,7 +5,9 @@ import { cancelCaptureAction, checkCaptureReadinessAction, finishCaptureAction, 
 import type { StoredIssue } from "@/lib/notify/issues";
 import {
   checkCopilotReadinessAction,
+  finishApplyCopilotAction,
   finishCopilotSessionAction,
+  openApplyCopilotAction,
   openCopilotSessionAction,
   resolveIssueAction,
   retrySourceAction,
@@ -17,6 +19,13 @@ const SEVERITY_BADGE_CLASS: Record<StoredIssue["severity"], string> = {
 };
 
 const VERIFICATION_ISSUE_TITLE = "Needs human verification";
+/** Same value as HUMAN_VERIFICATION_ISSUE_TITLE in lib/apply/apply-loop.ts (not imported: that module is server-only). */
+const APPLY_VERIFICATION_ISSUE_TITLE = "Application needs human verification";
+
+/** An application parked on a challenge: the co-pilot opens on it by issue id (the server reads the queue item from the issue). */
+function isApplyVerification(issue: StoredIssue): boolean {
+  return issue.title === APPLY_VERIFICATION_ISSUE_TITLE && typeof issue.context?.applyQueueId === "number";
+}
 
 function formatDate(iso: string): string {
   const d = new Date(iso);
@@ -198,16 +207,29 @@ function CaptureLoginAction({ sourceId }: { sourceId: string }) {
  * together (finishCopilotSessionAction does both server-side); this
  * component just reflects that back by clearing local session state.
  */
-function VerificationCopilot({ issueId, sourceId, blockedUrl }: { issueId: string; sourceId: string; blockedUrl: string }) {
+type CopilotTarget = { kind: "source"; sourceId: string; blockedUrl: string } | { kind: "apply" };
+
+function VerificationCopilot({ issueId, target }: { issueId: string; target: CopilotTarget }) {
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sourceId, setSourceId] = useState<string>(target.kind === "source" ? target.sourceId : "");
   const [readinessNote, setReadinessNote] = useState<string | null>(null);
 
   function handleOpen() {
     setError(null);
     startTransition(async () => {
-      const result = await openCopilotSessionAction(sourceId, blockedUrl);
+      if (target.kind === "apply") {
+        const result = await openApplyCopilotAction(issueId);
+        if (!result.ok) {
+          setError(result.error);
+          return;
+        }
+        setSourceId(result.data.sessionKey);
+        setSessionId(result.data.sessionId);
+        return;
+      }
+      const result = await openCopilotSessionAction(target.sourceId, target.blockedUrl);
       if (!result.ok) {
         setError(result.error);
         return;
@@ -234,6 +256,16 @@ function VerificationCopilot({ issueId, sourceId, blockedUrl }: { issueId: strin
     if (!sessionId) return;
     setError(null);
     startTransition(async () => {
+      if (target.kind === "apply") {
+        const result = await finishApplyCopilotAction(sessionId, issueId);
+        if (!result.ok) {
+          setError(result.error);
+          return;
+        }
+        setSessionId(null);
+        setReadinessNote(result.data.note);
+        return;
+      }
       const result = await finishCopilotSessionAction(sessionId, issueId);
       if (!result.ok) {
         setError(result.error);
@@ -325,7 +357,8 @@ function IssueRow({ issue, resolvable, captureEligibleSourceIds }: { issue: Stor
           </button>
         )}
       </div>
-      {verification && <VerificationCopilot issueId={issue.id} sourceId={verification.sourceId} blockedUrl={verification.blockedUrl} />}
+      {verification && <VerificationCopilot issueId={issue.id} target={{ kind: "source", ...verification }} />}
+      {resolvable && isApplyVerification(issue) && <VerificationCopilot issueId={issue.id} target={{ kind: "apply" }} />}
       {sourceDownId && captureEligibleSourceIds.has(sourceDownId) && <CaptureLoginAction sourceId={sourceDownId} />}
       {sourceDownId && <RetryNowButton sourceId={sourceDownId} />}
       {error && <p className="mt-2 text-xs text-red-700">{error}</p>}

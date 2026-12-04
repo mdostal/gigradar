@@ -4,11 +4,12 @@ import { revalidatePath } from "next/cache";
 import { actionErr, actionOk } from "@/lib/actions/result";
 import { runRadar } from "@/lib/apply/runner";
 import { checkCaptureReadiness, type CaptureReadiness } from "@/lib/auth/capture-guidance";
-import { closeCopilotSession, getCopilotPage, openCopilotSession } from "@/lib/auth/verification-copilot-session";
+import { HUMAN_VERIFICATION_ISSUE_TITLE, resumeAfterHumanVerification } from "@/lib/apply/apply-loop";
+import { closeCopilotSession, getCopilotPage, openApplyCopilotSession, openCopilotSession } from "@/lib/auth/verification-copilot-session";
 import { loadConfig } from "@/lib/config/load";
 import { resolveLlmCredential } from "@/lib/config/env-store";
 import { readRawConfig } from "@/lib/config/save";
-import { resolveIssue, resolveIssuesForSource } from "@/lib/notify/issues";
+import { listIssues, resolveIssue, resolveIssuesForSource } from "@/lib/notify/issues";
 import { registerAllSources } from "@/lib/sources/register-all";
 import type { ActionResult } from "@/lib/actions/result";
 
@@ -132,6 +133,63 @@ export async function finishCopilotSessionAction(sessionId: string, issueId: str
   revalidatePath("/issues");
   revalidatePath("/");
   return actionOk(null);
+}
+
+// ---------------------------------------------------------------------------
+// Apply co-pilot (PANT-1867): the same co-pilot, opened on an application
+// that stopped on a CAPTCHA, a Cloudflare check or an emailed security
+// code. The queue item and URL come from the issue as stored, never from
+// the client. "I'm done" closes the window, resolves the issue and puts
+// the parked application back in the queue (resumeAfterHumanVerification(),
+// which leaves an item that may already have been sent for the owner to
+// check instead).
+// ---------------------------------------------------------------------------
+
+/** The parked application an open apply-verification issue points at. */
+function applyVerificationTarget(issueId: string): { queueId: number; blockedUrl: string } {
+  const issue = listIssues({ open: true }).find((i) => i.id === issueId);
+  if (!issue) throw new Error("gigradar issues: this issue is no longer open.");
+  const queueId = issue.context?.applyQueueId;
+  const blockedUrl = issue.context?.blockedUrl;
+  if (issue.title !== HUMAN_VERIFICATION_ISSUE_TITLE || typeof queueId !== "number" || typeof blockedUrl !== "string") {
+    throw new Error("gigradar issues: this issue is not an application waiting on human verification.");
+  }
+  return { queueId, blockedUrl };
+}
+
+/** Opens the co-pilot browser on the application form the issue's queue item stopped on. */
+export async function openApplyCopilotAction(issueId: string): Promise<ActionResult<{ sessionId: string; sessionKey: string }>> {
+  try {
+    const { queueId, blockedUrl } = applyVerificationTarget(issueId);
+    const { sessionId, sourceId } = await openApplyCopilotSession(queueId, blockedUrl);
+    return actionOk({ sessionId, sessionKey: sourceId });
+  } catch (e) {
+    return actionErr(e);
+  }
+}
+
+/**
+ * "I'm done" for an application: closes the co-pilot window, resumes the
+ * parked application and resolves the issue. The window is closed whatever
+ * else fails. The note says whether the application went back in the queue.
+ */
+export async function finishApplyCopilotAction(sessionId: string, issueId: string): Promise<ActionResult<{ resumed: boolean; note: string }>> {
+  await closeCopilotSession(sessionId);
+  let outcome: { resumed: boolean; note: string };
+  try {
+    const { queueId } = applyVerificationTarget(issueId);
+    const resumed = resumeAfterHumanVerification(queueId);
+    outcome = resumed.resumed
+      ? { resumed: true, note: "The application is back in the queue." }
+      : { resumed: false, note: `The application was not requeued: ${resumed.reason}.` };
+    resolveIssue(issueId);
+  } catch (e) {
+    return actionErr(e);
+  }
+  revalidatePath("/issues");
+  revalidatePath("/apply");
+  revalidatePath("/");
+  return actionOk(outcome);
 }
 
 // ---------------------------------------------------------------------------
