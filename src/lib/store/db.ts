@@ -128,7 +128,23 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   // "which profile did this gig clear," only the primary group's own).
   ensureColumn(db, "gigs", "matched_group_profile_ids", "TEXT");
   ensureDraftsSubmittingStatus(db);
+  migrateQuestionKeyedApplicantAnswers(db);
   return db;
+}
+
+/** Preserve answer IDs and provenance from the question-keyed table shipped on dev. */
+function migrateQuestionKeyedApplicantAnswers(db: DatabaseSyncType): void {
+  const needsMigration = () => db.prepare("PRAGMA table_info(applicant_answers)").all()
+    .some((column) => column.name === "question_key");
+  if (!needsMigration()) return;
+  withTransaction(db, () => {
+    if (!needsMigration()) return;
+    db.exec("ALTER TABLE applicant_answers RENAME TO applicant_answers_question_keyed");
+    db.exec(SCHEMA_SQL);
+    db.exec(`INSERT INTO applicant_answers (topic, question, answer, source, updated_at)
+      SELECT id, question, answer, source, updated_at FROM applicant_answers_question_keyed`);
+    db.exec("DROP TABLE applicant_answers_question_keyed");
+  });
 }
 
 /**

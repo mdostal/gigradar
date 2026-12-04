@@ -115,12 +115,13 @@ it("flags long reuse and refuses a protected excerpt even across sentences", () 
     .toThrow("Draft repeated protected writing");
 });
 
-it("feeds drafts the answers saved in answer memory, keyed by topic", async () => {
+it("feeds drafts only owner-confirmed answers saved in answer memory", async () => {
   const { getDb } = await import("../../store/db.js");
   const { listConfirmedDraftAnswers } = await import("../answer-sources.js");
   const { rememberAnswer } = await import("../../apply/answer-memory.js");
   const db = getDb();
   expect(listConfirmedDraftAnswers(db)).toEqual([]);
-  rememberAnswer({ topic: "Availability", question: "Availability?", answer: "Mondays" }, { db });
+  rememberAnswer({ topic: "Availability", question: "Availability?", answer: "Mondays", source: "owner" }, { db });
+  rememberAnswer({ topic: "Travel", question: "Travel?", answer: "Tuesdays", source: "agent" }, { db });
   expect(listConfirmedDraftAnswers(db)).toEqual([{ id: "availability", question: "Availability?", answer: "Mondays" }]);
 });
