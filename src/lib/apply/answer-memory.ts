@@ -9,8 +9,24 @@
 // saved; it never infers one answer from another (being authorized to work
 // is not a citizenship answer).
 //
-// Storage is src/lib/store/answers.ts. Like chat/memory.ts, this file is
-// the seam a richer memory backend would swap behind.
+// Storage goes through the memory adapter (src/lib/memory/, #255). The
+// built-in SQLite backend is the default and is always written; this file
+// registers how an answer is kept in it (applicant_answers, via
+// src/lib/store/answers.ts). When `Config.memory` names a second backend,
+// each saved answer is also copied to it, and recallAnswersFromMemory()
+// asks it for more candidates. That backend failing never fails a save or
+// a recall here.
+import {
+  flushMemoryWrites,
+  localMemoryBackend,
+  mirrorRemovalToMemory,
+  mirrorToMemory,
+  registerLocalMemoryKind,
+  searchMemory,
+  type MemoryHit,
+  type MemoryOptions,
+  type MemoryRecord,
+} from "../memory/index.js";
 import {
   deleteApplicantAnswer,
   listApplicantAnswers,
@@ -38,25 +54,91 @@ export function normalizeTopic(topic: string): string {
   return tokens(topic.replace(/[_/]+/g, " ")).join("-") || topic.trim().toLowerCase();
 }
 
-/** Saves (or corrects) one answer. Throws if the topic, question or answer is blank. */
+/** The memory-record kind answers are stored under. */
+export const ANSWER_MEMORY_KIND = "answer";
+
+/** An answer as a memory record. `match` leaves the answer text out, so a search never matches on it. */
+export function answerToMemoryRecord(a: ApplicantAnswer): MemoryRecord {
+  return {
+    kind: ANSWER_MEMORY_KIND,
+    key: a.topic,
+    text: `Application form answer (${a.topic})${a.category ? ` [${a.category}]` : ""}\nQuestion: ${a.question}\nAnswer: ${a.answer}`,
+    match: `${a.topic.replace(/-/g, " ")} ${a.question} ${a.category ?? ""}`,
+    fields: { topic: a.topic, question: a.question, answer: a.answer, category: a.category },
+    source: a.source,
+    updatedAt: a.updatedAt,
+  };
+}
+
+function rankAnswers(all: ApplicantAnswer[], query: string | undefined): Array<{ a: ApplicantAnswer; score: number }> {
+  const wanted = query ? tokens(query) : [];
+  if (wanted.length === 0) return all.map((a) => ({ a, score: 1 }));
+  return all
+    .map((a) => {
+      const have = new Set(tokens(`${a.topic.replace(/-/g, " ")} ${a.question} ${a.category ?? ""}`));
+      return { a, score: wanted.filter((t) => have.has(t)).length };
+    })
+    .filter((x) => x.score > 0)
+    .sort((x, y) => y.score - x.score || x.a.topic.localeCompare(y.a.topic));
+}
+
+// How the built-in backend keeps an answer: one applicant_answers row per topic.
+registerLocalMemoryKind({
+  kind: ANSWER_MEMORY_KIND,
+  save(record, opts) {
+    const { question, answer, category } = record.fields;
+    if (!record.key || !question || !answer) throw new Error("answer memory: topic, question and answer are all required");
+    saveApplicantAnswer(
+      { topic: record.key, question, answer, category: category ?? undefined, source: record.source ?? undefined },
+      { db: opts.db, now: record.updatedAt },
+    );
+  },
+  search(query, opts): MemoryHit[] {
+    return rankAnswers(listApplicantAnswers(opts), query.text).map(({ a, score }) => {
+      const record = answerToMemoryRecord(a);
+      return { kind: record.kind, key: record.key, text: record.text, score, source: record.source, record };
+    });
+  },
+  remove: (key, opts) => deleteApplicantAnswer(key, opts),
+});
+
+/**
+ * Saves (or corrects) one answer. Throws if the topic, question or answer
+ * is blank. The answer is in the local store when this returns; a copy to
+ * the configured memory backend, if any, is sent without waiting for it.
+ */
 export function rememberAnswer(
   input: { topic: string; question: string; answer: string; category?: string; source?: string },
-  opts: DbOption & { now?: string } = {},
+  opts: DbOption & { now?: string } & Pick<MemoryOptions, "config" | "raise"> = {},
 ): ApplicantAnswer {
   const topic = normalizeTopic(input.topic);
   const question = input.question.trim();
   const answer = input.answer.trim();
   if (!topic || !question || !answer) throw new Error("answer memory: topic, question and answer are all required");
-  return saveApplicantAnswer(
-    { topic, question, answer, category: input.category?.trim() || undefined, source: input.source?.trim() || undefined },
-    opts,
-  );
+  const saved: ApplicantAnswer = {
+    topic,
+    question,
+    answer,
+    category: input.category?.trim() || null,
+    source: input.source?.trim() || null,
+    updatedAt: opts.now ?? new Date().toISOString(),
+  };
+  const record = answerToMemoryRecord(saved);
+  localMemoryBackend({ db: opts.db }).saveSync(record);
+  mirrorToMemory(record, { db: opts.db, config: opts.config, raise: opts.raise });
+  return saved;
 }
 
 /** Removes one saved answer. Returns whether it existed. */
-export function forgetAnswer(topic: string, opts: DbOption = {}): boolean {
-  return deleteApplicantAnswer(normalizeTopic(topic), opts);
+export function forgetAnswer(topic: string, opts: DbOption & Pick<MemoryOptions, "config" | "raise"> = {}): boolean {
+  const key = normalizeTopic(topic);
+  const existed = localMemoryBackend({ db: opts.db }).removeSync(ANSWER_MEMORY_KIND, key);
+  if (existed) mirrorRemovalToMemory(ANSWER_MEMORY_KIND, key, { db: opts.db, config: opts.config, raise: opts.raise });
+  return existed;
 }
+
+/** Waits for answer copies still on their way to the configured memory backend. */
+export const flushAnswerMemory = flushMemoryWrites;
 
 /**
  * Saved answers relevant to `query` (a form question or a few keywords),
@@ -68,15 +150,31 @@ export function forgetAnswer(topic: string, opts: DbOption = {}): boolean {
  * matches a question merely by containing a common word.
  */
 export function recallAnswers(query?: string, opts: DbOption = {}): ApplicantAnswer[] {
-  const all = listApplicantAnswers(opts);
-  const wanted = query ? tokens(query) : [];
-  if (wanted.length === 0) return all;
-  return all
-    .map((a) => {
-      const have = new Set(tokens(`${a.topic.replace(/-/g, " ")} ${a.question} ${a.category ?? ""}`));
-      return { a, score: wanted.filter((t) => have.has(t)).length };
-    })
-    .filter((x) => x.score > 0)
-    .sort((x, y) => y.score - x.score || x.a.topic.localeCompare(y.a.topic))
-    .map((x) => x.a);
+  return rankAnswers(listApplicantAnswers(opts), query).map((x) => x.a);
+}
+
+/**
+ * recallAnswers() plus the configured memory backend. The local matches
+ * come first, unchanged. A backend that matches the question differently
+ * (by meaning, say) can add candidates, but only answers that are saved
+ * locally under the topic it names, and with the local, current text: a
+ * backend never supplies an answer the owner did not save here, and a
+ * corrected answer never comes back in its old wording. With no backend
+ * configured, or when it fails, this is exactly recallAnswers().
+ */
+export async function recallAnswersFromMemory(query?: string, opts: DbOption & Pick<MemoryOptions, "config" | "raise"> = {}): Promise<ApplicantAnswer[]> {
+  const local = recallAnswers(query, opts);
+  if (!query || tokens(query).length === 0) return local;
+  const found = await searchMemory({ text: query, kind: ANSWER_MEMORY_KIND, limit: 10 }, opts);
+  if (found.backend === "local") return local;
+  const byTopic = new Map(listApplicantAnswers(opts).map((a) => [a.topic, a]));
+  const seen = new Set(local.map((a) => a.topic));
+  const extra: ApplicantAnswer[] = [];
+  for (const hit of found.hits) {
+    const answer = hit.kind === ANSWER_MEMORY_KIND && hit.key ? byTopic.get(hit.key) : undefined;
+    if (!answer || seen.has(answer.topic)) continue;
+    seen.add(answer.topic);
+    extra.push(answer);
+  }
+  return [...local, ...extra];
 }
