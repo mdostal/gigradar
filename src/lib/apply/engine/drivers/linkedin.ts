@@ -33,7 +33,7 @@ function isFollow(question: FormQuestion): boolean {
   return question.kind === "consent" && FOLLOW.test(question.label);
 }
 
-function snapshot(html: string, url: string): FormSnapshot {
+function snapshot(html: string, url: string): LinkedInSnapshot {
   const { document } = parseHTML(html);
   const base = { driverId: ID, url, questions: [], errors: [] };
   const dialogs = visible(document, DIALOG);
@@ -83,7 +83,7 @@ function snapshot(html: string, url: string): FormSnapshot {
     ...(next && !submit ? { advance: { selector: selectorFor(next) } } : {}),
     ...(submit ? { submit: { selector: selectorFor(submit) } } : {}),
     reviewResumes,
-  } satisfies LinkedInSnapshot;
+  };
 }
 
 interface LinkedInSnapshot extends FormSnapshot {
