@@ -13,6 +13,8 @@ import type { AnswerSource, ApplyCandidate } from "./types.js";
 function answerSource(ref: string | undefined): AnswerSource | undefined {
   if (ref?.startsWith("profile:")) return { kind: "profile", key: ref.slice("profile:".length) };
   if (ref?.startsWith("answer:")) return { kind: "answer-memory", id: ref.slice("answer:".length) };
+  if (ref === "config:hourlyAsk") return { kind: "config", rateUnit: "hourly" };
+  if (ref === "config:annualAsk") return { kind: "config", rateUnit: "annual" };
   if (ref?.startsWith("resume:")) return { kind: "resume", resumeId: ref.slice("resume:".length) };
   return undefined;
 }
@@ -62,6 +64,7 @@ export const engineCandidate: ApplyCandidate = async (fixture, knowledge) => {
       resolveDriver: resolveAtsDriver,
       knowledge: {
         profile: knowledge.profile,
+        rateAsks: knowledge.rateAsks,
         recall: () => knowledge.answers.map(({ id, question, answer }) => ({ topic: id, question, answer })),
         resumes: resume ? { resume: { id: resume.id, fileRef: resume.id } } : undefined,
       },

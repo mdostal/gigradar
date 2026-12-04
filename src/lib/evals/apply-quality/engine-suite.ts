@@ -1,7 +1,7 @@
 import { BUILTIN_ATS_DRIVERS } from "../../apply/engine/register-builtin.js";
 import { BUILTIN_KNOWLEDGE } from "./builtin.js";
 import { buildSuite, type EvalSuite } from "./fixtures.js";
-import type { FormFixture } from "./types.js";
+import { ApplicantKnowledgeSchema, type FormFixture } from "./types.js";
 
 const gig = {
   company: "Example Robotics",
@@ -59,6 +59,102 @@ const fixtures: FormFixture[] = [
       answers: { certification: { unanswerable: true } },
     },
   },
+  {
+    id: "ateam",
+    platform: "ateam",
+    description: "Configured hourly ask and a saved proposal",
+    gig: { ...gig, url: "https://platform.a.team/mission/000000000000000000000001" },
+    steps: [{
+      title: "Proposal",
+      fields: [
+        { id: "rate", label: "Hourly rate (USD)", kind: "number", required: true },
+        { id: "proposal", label: "Proposal", kind: "textarea", required: true, format: { maxLength: 200 } },
+      ],
+    }],
+    expected: {
+      outcome: "submit",
+      resumeId: null,
+      answers: {
+        rate: { value: "250", source: "config" },
+        proposal: { value: "I build reliable data pipelines.", source: "answer-memory" },
+      },
+    },
+  },
+  {
+    id: "smartrecruiters",
+    platform: "smartrecruiters",
+    description: "Digits-only salary entered through the production actuator",
+    gig: { ...gig, url: "https://jobs.smartrecruiters.com/oneclick-ui/company/ExampleRobotics/publication/123" },
+    steps: [{
+      title: "Application",
+      fields: [{ id: "salary", label: "What is your desired salary?", kind: "number", required: true, format: { digitsOnly: true } }],
+    }],
+    expected: {
+      outcome: "submit", resumeId: null,
+      answers: { salary: { value: "290000", source: "answer-memory" } },
+    },
+  },
+  {
+    id: "workable",
+    platform: "workable",
+    description: "Native office select and required resume",
+    gig: { ...gig, url: "https://apply.workable.com/example-robotics/j/A1B2C3D4E5/apply/" },
+    steps: [{
+      title: "Application",
+      fields: [
+        { id: "first_name", label: "First name", kind: "text", required: true },
+        { id: "office", label: "Preferred office", kind: "select", required: true, options: ["West Campus", "East Campus"] },
+        { id: "resume", label: "Resume/CV", kind: "file", required: true },
+      ],
+    }],
+    expected: {
+      outcome: "submit",
+      resumeId: "ai-agentic",
+      answers: {
+        first_name: { value: "Jordan", source: "profile" },
+        office: { value: "East Campus", source: "answer-memory" },
+        resume: { value: "ai-agentic", source: "resume" },
+      },
+    },
+  },
+  {
+    id: "ashby",
+    platform: "ashby",
+    description: "Work authorization answered through a Yes/No button group",
+    gig: { ...gig, url: "https://jobs.ashbyhq.com/example-robotics/test-role/application" },
+    steps: [{
+      title: "Application",
+      fields: [
+        { id: "name", label: "Name", kind: "text", required: true },
+        { id: "authorization", label: "Are you legally authorized to work in the United States?", kind: "radio", required: true, options: ["No", "Yes"] },
+      ],
+    }],
+    expected: {
+      outcome: "submit",
+      resumeId: null,
+      answers: {
+        name: { value: "Jordan Sample", source: "profile" },
+        authorization: { value: "Yes", source: "answer-memory" },
+      },
+    },
+  },
+  {
+    id: "lever",
+    platform: "lever",
+    description: "A required custom radio card with No before Yes",
+    gig: { ...gig, url: "https://jobs.lever.co/example-robotics/example-posting/apply" },
+    steps: [{
+      title: "Application",
+      fields: [{
+        id: "cards[authorization][field0]", label: "Are you legally authorized to work in the United States?",
+        kind: "radio", required: true, options: ["No", "Yes"],
+      }],
+    }],
+    expected: {
+      outcome: "submit", resumeId: null,
+      answers: { "cards[authorization][field0]": { value: "Yes", source: "answer-memory" } },
+    },
+  },
 ];
 
 export function loadEngineSuite(): EvalSuite {
@@ -68,5 +164,11 @@ export function loadEngineSuite(): EvalSuite {
     }
   }
   const dir = "src/lib/evals/apply-quality/fixtures/engine";
-  return buildSuite("engine", dir, BUILTIN_KNOWLEDGE, fixtures.map((data) => ({ file: `${dir}/${data.id}.html`, data })));
+  const knowledge = ApplicantKnowledgeSchema.parse(BUILTIN_KNOWLEDGE);
+  knowledge.rateAsks = { hourly: 250 };
+  knowledge.answers.push(
+    { id: "ans-proposal", question: "Proposal", answer: "I build reliable data pipelines." },
+    { id: "ans-office", question: "Preferred office", answer: "East Campus" },
+  );
+  return buildSuite("engine", dir, knowledge, fixtures.map((data) => ({ file: `${dir}/${data.id}.html`, data })));
 }
