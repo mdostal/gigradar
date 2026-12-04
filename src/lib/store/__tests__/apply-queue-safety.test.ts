@@ -7,7 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
-import { finishApplyAttempt, getApplyAttempt, listApplyAttempts, platformSubmissionTimes, startApplyAttempt } from "../apply-attempts.js";
+import { finishApplyAttempt, getApplyAttempt, listApplyAttempts, NO_CLAIM, platformSubmissionTimes, startApplyAttempt } from "../apply-attempts.js";
+import { recordApplyResult } from "../../apply/queue.js";
 import {
   claimNextApplyItem,
   clearPlatformHold,
@@ -125,8 +126,38 @@ describe("lease ownership by claim", () => {
     const item = enqueue("1");
     const claimed = claim(0)!;
     expect(claimed.claimSeq).toEqual(expect.any(Number));
-    const attemptId = startApplyAttempt({ queueId: item.id, gigKey: item.gigKey, platform: PLATFORM }, { db: t.db(), now: at(0) });
+    const attemptId = startApplyAttempt({ queueId: item.id, gigKey: item.gigKey, platform: PLATFORM, claimSeq: claimed.claimSeq }, { db: t.db(), now: at(0) });
     expect(getApplyAttempt(attemptId, { db: t.db() })?.claimSeq).toBe(claimed.claimSeq);
+  });
+
+  it("an attempt started without the token by a lane that cannot show it holds the item never changes the item", () => {
+    const item = enqueue("1");
+    claim(0); // unnamed lane A claims and starts nothing yet
+    recoverStaleApplyItems(at(11), { db: t.db() }); // A's lease ran out
+    const live = claimAs(20, undefined)!; // unnamed lane B has it now
+    expect(live.id).toBe(item.id);
+    const stale = startApplyAttempt({ queueId: item.id, gigKey: item.gigKey, platform: PLATFORM }, { db: t.db(), now: at(21) });
+    expect(getApplyAttempt(stale, { db: t.db() })?.claimSeq).toBe(NO_CLAIM);
+
+    const outcome = recordApplyResult(item.id, stale, { status: "failed" }, { db: t.db(), now: at(22) });
+
+    expect(outcome.ignored).toBe(true);
+    expect(getApplyItem(item.id, { db: t.db() })).toMatchObject({ state: "running", claimSeq: live.claimSeq });
+  });
+
+  it("refuses an attempt whose gig or platform is not the item's", () => {
+    const item = enqueue("1");
+    claim(0);
+    expect(() => startApplyAttempt({ queueId: item.id, gigKey: "src:other", platform: PLATFORM }, { db: t.db(), now: at(0) })).toThrow(/not src:other/);
+    expect(() => startApplyAttempt({ queueId: 9999, gigKey: item.gigKey, platform: PLATFORM }, { db: t.db(), now: at(0) })).toThrow(/no apply_queue item/);
+  });
+
+  it("a lane that reports its own attempt as interrupted leaves the item flagged", () => {
+    const item = enqueue("1");
+    const claimed = claim(0)!;
+    const attemptId = startApplyAttempt({ queueId: item.id, gigKey: item.gigKey, platform: PLATFORM, claimSeq: claimed.claimSeq }, { db: t.db(), now: at(0) });
+    recordApplyResult(item.id, attemptId, { status: "interrupted" }, { db: t.db(), now: at(1) });
+    expect(getApplyItem(item.id, { db: t.db() })?.needsCheck).toBe(true);
   });
 
   it("ignores a result from an earlier claim, for unnamed lanes and for lanes sharing a name", () => {

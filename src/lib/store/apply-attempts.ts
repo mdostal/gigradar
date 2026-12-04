@@ -102,17 +102,37 @@ export function getApplyAttempt(id: number, opts: DbOption = {}): StoredApplyAtt
 /**
  * Writes the `running` row for an attempt that is about to touch a posting.
  * Returns its id. For an attempt on a queue item the row records which
- * claim of the item it belongs to (`claimSeq`, or else the item's current
- * claim): recordApplyResult() only lets the attempt change the queue item
- * while that is still the item's claim.
+ * claim of the item it belongs to. Pass the claimed item's `claimSeq`.
+ * Without it, a named lane that holds the lease right now adopts the
+ * current claim; any other caller's attempt is logged but can never change
+ * the item. recordApplyResult() only lets an attempt change the queue item
+ * while its claim is still the item's claim. Throws when the item does not
+ * exist or is a different gig or platform.
  */
+/** The claim token of an attempt that could not show it holds its item. Matches no claim. */
+export const NO_CLAIM = -1;
+
 export function startApplyAttempt(input: StartApplyAttemptInput, opts: NowOption = {}): number {
   const db = opts.db ?? getDb();
   return withTransaction(db, () => {
     let claimSeq = input.claimSeq ?? null;
-    if (input.claimSeq === undefined && input.queueId != null) {
-      const row = db.prepare("SELECT claim_seq FROM apply_queue WHERE id = ?").get(input.queueId) as { claim_seq: number | null } | undefined;
-      claimSeq = row?.claim_seq ?? null;
+    if (input.queueId != null) {
+      const row = db.prepare("SELECT gig_key, platform, claim_seq, lease_owner, state FROM apply_queue WHERE id = ?").get(input.queueId) as
+        | { gig_key: string; platform: string; claim_seq: number | null; lease_owner: string | null; state: string }
+        | undefined;
+      if (!row) throw new Error(`gigradar store: no apply_queue item with id ${input.queueId}`);
+      if (row.gig_key !== input.gigKey || row.platform !== input.platform) {
+        throw new Error(`gigradar store: apply_queue item ${input.queueId} is ${row.gig_key} on ${row.platform}, not ${input.gigKey} on ${input.platform}`);
+      }
+      if (input.claimSeq === undefined) {
+        // Without the claim's token the only evidence of ownership is the
+        // lane name, so the current claim is adopted only for a named lane
+        // that holds the lease right now. Anyone else gets a token that
+        // matches no claim: the attempt is logged, and its result can never
+        // change an item another lane may be working on.
+        const holdsLease = row.state === "running" && input.lane != null && input.lane !== "" && row.lease_owner === input.lane;
+        claimSeq = holdsLease ? row.claim_seq : NO_CLAIM;
+      }
     }
     const result = db
       .prepare(

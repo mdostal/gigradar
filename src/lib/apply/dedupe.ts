@@ -31,7 +31,7 @@ import { foldText, getDb, keyTokens, type DbOption } from "../store/index.js";
  */
 const LEGAL_SUFFIXES = new Map<string, string | null>([
   ["inc", "us"], ["incorporated", "us"], ["llc", "us"], ["llp", "us"], ["lp", "us"], ["corp", "us"], ["corporation", "us"],
-  ["ltd", "uk"], ["limited", "uk"], ["plc", "uk"],
+  ["ltd", "uk"], ["limited", "uk"], ["plc", "uk"], ["pty", "uk"],
   ["gmbh", "de"],
   ["co", null], ["company", null],
 ]);
@@ -71,7 +71,7 @@ const REGION_WORDS = new Set([
 ]);
 
 /** Two spellings of one place. */
-const REGION_ALIASES: Record<string, string> = { usa: "us", amer: "americas", global: "worldwide", anywhere: "worldwide", international: "worldwide" };
+const REGION_ALIASES: Record<string, string> = { usa: "us", europe: "eu", amer: "americas", global: "worldwide", anywhere: "worldwide", international: "worldwide" };
 
 /** Filler that may sit inside a marker segment ("remote in the US", "100% remote", "remote-first"). */
 const FILLER_WORDS = new Set(["or", "and", "in", "only", "based", "within", "the", "fully", "100", "first", "friendly"]);
@@ -378,7 +378,9 @@ export function findDuplicateApplication(input: FindDuplicateInput, opts: FindDu
     )
     .all() as unknown as { gig_key: string; channel: string; submitted_at: string; title: string; company: string | null }[];
   for (const row of applications) {
-    if (sameRole(row.gig_key, row.company, row.title, new Date(row.submitted_at).toISOString())) {
+    // A timestamp that cannot be read is treated as recent: the application still counts, and one bad row never stops the queue.
+    const submitted = Number.isNaN(Date.parse(row.submitted_at)) ? new Date(nowMs).toISOString() : new Date(row.submitted_at).toISOString();
+    if (sameRole(row.gig_key, row.company, row.title, submitted)) {
       return {
         gigKey: row.gig_key,
         channel: row.channel,
