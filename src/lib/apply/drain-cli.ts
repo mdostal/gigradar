@@ -65,6 +65,11 @@ async function main(): Promise<void> {
       // Headed: pages stay open so a form that was filled but not sent, or
       // one that needs a person, can be finished by hand.
       openActuator: async () => createPlaywrightActuator((await context.newPage()) as unknown as PageLike, { keepOpen: args.headed }),
+      // A CAPTCHA, Cloudflare check or emailed code is never answered by
+      // gigradar (PANT-1867). Headed, the filled page is handed to the
+      // person as it stands; headless, the item parks and the issue's
+      // co-pilot reopens it in a real browser.
+      handOff: () => args.headed,
       onStep: (step) => {
         console.log(`${step.item.gigKey}: ${step.result.status}${step.result.reasons[0] ? ` (${step.result.reasons[0]})` : ""}`);
       },
