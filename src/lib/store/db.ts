@@ -198,6 +198,19 @@ function ensureApplicantAnswersTopicShape(db: DatabaseSyncType): void {
   });
 }
 
+/**
+ * `DatabaseSync.isOpen` does not exist on every Node this runs on (Node
+ * 22.12, the version CI and the packaged sidecar pin, has no such
+ * property). Reading it as "closed" there made every getDb() call open a
+ * new connection, and a second connection opened inside withTransaction()
+ * waits on the first one's write lock until "database is locked". Only
+ * closeDb() closes the shared connection, and it clears `shared` when it
+ * does, so a missing property means open.
+ */
+function isOpen(db: DatabaseSyncType): boolean {
+  return (db as { isOpen?: boolean }).isOpen ?? true;
+}
+
 export interface GetDbOptions {
   /** Override the db file path. Defaults to GIGRADAR_DB_PATH env, then the XDG data dir. Pass ":memory:" in tests. */
   path?: string;
@@ -213,7 +226,7 @@ export interface GetDbOptions {
 export function getDb(opts: GetDbOptions = {}): DatabaseSyncType {
   const dbPath = opts.path ?? process.env.GIGRADAR_DB_PATH ?? getDefaultDbPath();
 
-  if (shared?.isOpen) {
+  if (shared && isOpen(shared)) {
     if (sharedPath === dbPath) return shared;
     throw new Error(
       `gigradar store: getDb() already holds a connection open at "${sharedPath}"; ` +
@@ -229,7 +242,7 @@ export function getDb(opts: GetDbOptions = {}): DatabaseSyncType {
 
 /** Closes the shared connection if open. For tests and graceful shutdown. */
 export function closeDb(): void {
-  if (shared?.isOpen) shared.close();
+  if (shared && isOpen(shared)) shared.close();
   shared = undefined;
   sharedPath = undefined;
 }

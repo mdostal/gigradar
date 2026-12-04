@@ -117,3 +117,27 @@ describe("applicant_answers shape migration", () => {
     }
   });
 });
+
+describe("shared connection on a Node without DatabaseSync.isOpen", () => {
+  it("getDb() keeps returning the one shared connection (a second one would deadlock inside a transaction)", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { closeDb, getDb, withTransaction } = await import("../../store/db.js");
+    closeDb();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-isopen-"));
+    try {
+      const first = getDb({ path: path.join(dir, "gigs.db") });
+      // Node 22.12 (CI) has no isOpen at all, so this runs for real there.
+      // Newer Nodes define it as a fixed own property that cannot be hidden.
+      expect([true, undefined]).toContain((first as { isOpen?: boolean }).isOpen);
+      expect(getDb({ path: path.join(dir, "gigs.db") })).toBe(first);
+      withTransaction(first, () => {
+        expect(getDb({ path: path.join(dir, "gigs.db") })).toBe(first);
+      });
+    } finally {
+      closeDb();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
