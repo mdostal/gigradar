@@ -81,14 +81,15 @@ describe("apply queue", () => {
   });
 
   it("persists platform deferral for existing and newly enqueued items without stopping another platform", async () => {
-    const keys = ["first", "second", "third", "external"].map((id) => gig(id));
-    for (const key of keys.slice(0, 2)) enqueueApply(key, linkedin, { db, now: start });
+    const third = gig("third");
+    const external = gig("external");
+    for (const id of ["first", "second"]) enqueueApply(gig(id), linkedin, { db, now: start });
     const opts = drainOptions();
     const limited = vi.fn(async () => ({ status: "rate-limited" as const, submitAttempted: false }));
     await expect(drainApplyQueue(linkedin, { ...opts, attempt: limited }))
       .resolves.toEqual({ processed: 1, stopped: "deferred" });
-    enqueueApply(keys[2], linkedin, { db, now: start });
-    enqueueApply(keys[3], "lever", { db, now: start });
+    enqueueApply(third, linkedin, { db, now: start });
+    enqueueApply(external, "lever", { db, now: start });
 
     expect(listApplyQueue({ db }).filter((item) => item.channel === linkedin).map((item) => item.notBefore))
       .toEqual(Array(3).fill(nextDay.toISOString()));
