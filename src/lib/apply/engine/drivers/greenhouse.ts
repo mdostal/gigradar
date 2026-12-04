@@ -92,7 +92,7 @@ function isHidden(el: Element): boolean {
   return false;
 }
 
-function visible(root: Document | Element, selector: string): Element[] {
+export function visible(root: Document | Element, selector: string): Element[] {
   return Array.from(root.querySelectorAll(selector)).filter((el) => !isHidden(el));
 }
 
@@ -193,7 +193,7 @@ function address(form: Element, control: Element): { key: string; selector: stri
 function unaddressable(control: Element, label: string, why: string): Error {
   const type = control.getAttribute("type");
   const what = `${tagOf(control)}${type ? `[type=${type}]` : ""}`;
-  return new Error(`greenhouse: cannot address required control (${what}${label ? ` "${label}"` : ""}): ${why}`);
+  return new Error(`cannot address required control (${what}${label ? ` "${label}"` : ""}): ${why}`);
 }
 
 function inputKind(control: Element): FormQuestion["kind"] {
@@ -323,7 +323,7 @@ function loneTickQuestion(document: Document, form: Element, control: Element, c
   };
 }
 
-function readQuestions(document: Document, form: Element): FormQuestion[] {
+export function readQuestions(document: Document, form: Element): FormQuestion[] {
   const questions: FormQuestion[] = [];
   const handled = new Set<Element>();
 
@@ -492,7 +492,7 @@ function snapshot(html: string, url: string): FormSnapshot {
   throw new Error("greenhouse: no application form, confirmation or known notice found on the page");
 }
 
-function plan(snap: FormSnapshot, answers: ResolvedAnswer[]): FillAction[] {
+export function plan(snap: FormSnapshot, answers: ResolvedAnswer[]): FillAction[] {
   const actions: FillAction[] = [];
   for (const answer of answers) {
     const question = snap.questions.find((q) => q.id === answer.question.id);
