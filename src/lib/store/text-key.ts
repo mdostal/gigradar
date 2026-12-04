@@ -8,7 +8,9 @@
 // symbols that tell technologies apart survive inside a token ("c++",
 // "c#", "node.js", ".net"), and accents are folded only on Latin letters
 // (in other scripts a combining mark can be the difference between two
-// letters).
+// letters). Combining marks are part of a word: in Devanagari, Thai, Arabic
+// and others the vowels are marks, and a tokeniser that drops them turns
+// different words into the same consonants.
 
 /** Lower case, Latin accents folded ("Résumé" -> "resume"), everything else left as written. */
 export function foldText(text: string): string {
@@ -20,12 +22,13 @@ export function foldText(text: string): string {
 }
 
 /**
- * The words of an already folded text: runs of letters and digits in any
- * script, keeping `+`, `#` and `.` inside or after a word and a leading
+ * The words of an already folded text: runs of letters, digits and the
+ * combining marks attached to them in any script, keeping `+`, `#` and `.`
+ * inside or after a word and a leading
  * `.` before one (".net"). Trailing sentence dots are dropped ("inc." ->
  * "inc"); all other punctuation separates words.
  */
 export function keyTokens(folded: string): string[] {
-  const tokens = folded.match(/\.?[\p{L}\p{N}][\p{L}\p{N}+#.]*/gu) ?? [];
+  const tokens = folded.match(/\.?[\p{L}\p{N}][\p{L}\p{N}\p{M}+#.]*/gu) ?? [];
   return tokens.map((t) => t.replace(/\.+$/, "")).filter(Boolean);
 }
