@@ -321,4 +321,128 @@ CREATE TABLE IF NOT EXISTS apply_eval_runs (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_apply_eval_runs_ran_at ON apply_eval_runs(ran_at);
+
+-- Apply queue (PANT-1863). One row per gig per platform waiting to be
+-- applied to; drained a platform at a time, a day at a time (apply-queue.ts,
+-- policy in src/lib/apply/queue.ts). url/company/role/pay_top/has_draft are
+-- copied in at enqueue so a drain orders and dedupes without joining gigs.
+-- attempts counts claims. not_before holds an item back (a rate-limited
+-- platform, a deferral). A running row carries a lease; a lease that
+-- expired means the process died and the row goes back to queued.
+CREATE TABLE IF NOT EXISTS apply_queue (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  gig_key          TEXT NOT NULL,
+  platform         TEXT NOT NULL,      -- e.g. 'greenhouse', 'linkedin-easy-apply'
+  url              TEXT NOT NULL,
+  company          TEXT,
+  role             TEXT NOT NULL,
+  pay_top          REAL,
+  has_draft        INTEGER NOT NULL DEFAULT 0 CHECK (has_draft IN (0, 1)),
+  state            TEXT NOT NULL DEFAULT 'queued'
+                     CHECK (state IN ('queued', 'running', 'done', 'parked', 'deferred')),
+  attempts         INTEGER NOT NULL DEFAULT 0,
+  not_before       TEXT,               -- ISO datetime, NULL = claimable now
+  last_status      TEXT,               -- the last attempt's terminal status, or 'duplicate-pending'
+  last_note        TEXT,
+  lease_owner      TEXT,               -- the lane holding a running row
+  lease_expires_at TEXT,               -- ISO datetime
+  claimed_at       TEXT,               -- ISO datetime of the last claim
+  claim_seq        INTEGER,            -- strictly increasing across claims: which of two running rows was claimed first
+  duplicate_of     INTEGER REFERENCES apply_queue(id), -- the item this one is held as a duplicate of
+  created_at       TEXT NOT NULL,
+  updated_at       TEXT NOT NULL,      -- ISO datetime of the last state change
+  UNIQUE (gig_key, platform)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_apply_queue_drain ON apply_queue(platform, state, has_draft, pay_top, created_at);
+CREATE INDEX IF NOT EXISTS idx_apply_queue_state ON apply_queue(state);
+CREATE INDEX IF NOT EXISTS idx_apply_queue_gig_key ON apply_queue(gig_key);
+-- At most one running row per gig, whatever the platform: two lanes can
+-- never be applying to the same gig at once.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_apply_queue_one_running_per_gig ON apply_queue(gig_key) WHERE state = 'running';
+
+-- A platform that said "no more for now". While until is in the future
+-- nothing on the platform is claimable, including items enqueued after the
+-- hold was set. One row per platform; written by deferPlatform().
+CREATE TABLE IF NOT EXISTS apply_platform_holds (
+  platform   TEXT PRIMARY KEY,
+  until      TEXT NOT NULL,      -- ISO datetime
+  updated_at TEXT NOT NULL
+) STRICT;
+
+-- Apply result log (PANT-1868). One row is inserted when an attempt starts
+-- (status 'running') and updated once when it ends, so a process that dies
+-- mid-run leaves a record of what it touched. Rows are never deleted. The
+-- per-platform daily count is read from here (status 'submitted'), there is
+-- no separate counter. answers_used holds question labels and where each
+-- answer came from, never an answer value. queue_id is NULL for an attempt
+-- made outside the queue.
+CREATE TABLE IF NOT EXISTS apply_attempts (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  queue_id     INTEGER REFERENCES apply_queue(id),
+  gig_key      TEXT NOT NULL,
+  platform     TEXT NOT NULL,
+  driver_id    TEXT,
+  lane         TEXT,
+  status       TEXT NOT NULL CHECK (status IN (
+                 'running', 'submitted', 'filled', 'needs-answer', 'needs-human', 'duplicate',
+                 'closed', 'rate-limited', 'blocked', 'failed', 'skipped', 'interrupted')),
+  started_at   TEXT NOT NULL,      -- ISO datetime
+  finished_at  TEXT,               -- ISO datetime, NULL while running
+  resume_used  TEXT,
+  answers_used TEXT,               -- JSON-stringified {label, source}[]
+  confirmation TEXT,
+  reasons      TEXT                -- JSON-stringified string[]
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_apply_attempts_platform_status ON apply_attempts(platform, status, finished_at);
+CREATE INDEX IF NOT EXISTS idx_apply_attempts_gig_key ON apply_attempts(gig_key);
+CREATE INDEX IF NOT EXISTS idx_apply_attempts_queue_id ON apply_attempts(queue_id);
+CREATE INDEX IF NOT EXISTS idx_apply_attempts_started_at ON apply_attempts(started_at);
+
+-- Needs-answer inbox (PANT-1838, store half). A required form question
+-- with no confirmed answer, kept verbatim for the person. question_key is
+-- the normalised question, so the same question asked by several postings
+-- is ONE row, linked to each posting through needs_answer_gigs. A question
+-- whose answer is specific to the posting (scope 'posting') is keyed on
+-- the gig as well, so it is not shared.
+CREATE TABLE IF NOT EXISTS needs_answer (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  question_key TEXT NOT NULL UNIQUE,   -- needsAnswerKey(): kind class, question, option set, and the gig for scope 'posting'
+  scope        TEXT NOT NULL DEFAULT 'global' CHECK (scope IN ('global', 'posting')),
+  question     TEXT NOT NULL,      -- verbatim, as first seen
+  kind         TEXT NOT NULL,      -- the form field kind, e.g. 'text', 'select'
+  options      TEXT,               -- JSON-stringified string[]
+  status       TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'answered', 'dismissed')),
+  answer_topic TEXT,               -- the applicant_answers topic that resolved it
+  created_at   TEXT NOT NULL,
+  answered_at  TEXT
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_needs_answer_status ON needs_answer(status);
+
+CREATE TABLE IF NOT EXISTS needs_answer_gigs (
+  needs_answer_id INTEGER NOT NULL REFERENCES needs_answer(id),
+  gig_key         TEXT NOT NULL,
+  platform        TEXT NOT NULL,
+  PRIMARY KEY (needs_answer_id, gig_key, platform)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_needs_answer_gigs_gig_key ON needs_answer_gigs(gig_key);
+
+-- Consent log (PANT-1865). Append-only: every consent given or declined on
+-- the applicant's behalf, with its wording verbatim and what decided it.
+-- consent-log.ts exports no update or delete.
+CREATE TABLE IF NOT EXISTS consent_log (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  gig_key      TEXT NOT NULL,
+  platform     TEXT NOT NULL,
+  consent_text TEXT NOT NULL,
+  decision     TEXT NOT NULL CHECK (decision IN ('given', 'declined')),
+  source       TEXT NOT NULL,      -- a saved answer or a config rule
+  created_at   TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_consent_log_gig_key ON consent_log(gig_key);
+CREATE INDEX IF NOT EXISTS idx_consent_log_created_at ON consent_log(created_at);
 `;

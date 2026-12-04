@@ -1,4 +1,4 @@
-import { listApplications } from "@/lib/store";
+import { applyTally, listApplications } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
@@ -14,10 +14,38 @@ function timestamp(value: string) {
 
 export default function AppliedPage() {
   const applications = listApplications();
+  const tally = applyTally({ byDay: true }).reverse();
 
   return (
     <main className="mx-auto max-w-6xl p-6">
       <h1 className="text-2xl font-bold tracking-tight">Applied</h1>
+      <section className="mt-6" aria-labelledby="apply-attempts-heading">
+        <h2 id="apply-attempts-heading" className="text-lg font-semibold">Application attempts</h2>
+        {tally.length === 0 ? <p className="mt-2 text-brand-text-dim">No attempts recorded yet.</p> : (
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-brand-border">
+                  <th scope="col" className="p-2">Day (UTC)</th>
+                  <th scope="col" className="p-2">Platform</th>
+                  <th scope="col" className="p-2">Status</th>
+                  <th scope="col" className="p-2 text-right">Attempts</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tally.map(({ day, platform, status, count }) => (
+                  <tr key={JSON.stringify([day, platform, status])} className="border-b border-brand-border">
+                    <td className="p-2">{day}</td>
+                    <td className="p-2">{platform}</td>
+                    <td className="p-2">{status}</td>
+                    <td className="p-2 text-right tabular-nums">{count}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
       {applications.length === 0 && <p className="mt-3 text-brand-text-dim">No application records yet.</p>}
       <ul className="mt-4 space-y-3">
         {applications.map((application) => (

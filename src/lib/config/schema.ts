@@ -253,6 +253,18 @@ export const SubmitPolicySchema = z
   })
   .strict();
 
+/**
+ * Mirrors `ApplyConfig` in src/lib/types.ts: how the apply queue is drained
+ * (src/lib/apply/queue.ts). `rateLimits` is keyed by platform id; `perDay: 0`
+ * switches a platform off. Omitted => the built-in defaults.
+ */
+export const ApplyConfigSchema = z
+  .object({
+    rateLimits: z.record(z.string().min(1), z.object({ perDay: z.number().int().min(0) }).strict()).optional(),
+    maxAttempts: z.number().int().min(1).optional(),
+  })
+  .strict();
+
 export const ConfigSchema = z.object({
   profile: ProfileSchema,
   sources: z.array(SourceConfigSchema),
@@ -278,6 +290,7 @@ export const ConfigSchema = z.object({
   autoPrepOnApply: z.boolean().optional(),
   autoFire: AutoFireConfigSchema.optional(),
   submitPolicy: SubmitPolicySchema.optional(),
+  apply: ApplyConfigSchema.optional(),
   appIcon: z.string().optional(),
   // ui-theme-system epic: see types.ts's Config.uiTheme doc comment.
   uiTheme: z.enum(["radar", "editorial", "terminal", "signal-deck", "signal-desk"]).optional(),
