@@ -362,3 +362,49 @@ describe("platformForUrl", () => {
     expect(platformForUrl(url)).toBe(platform);
   });
 });
+
+describe("duplicate checks before handing an item to the caller", () => {
+  it.each(["manual", "import", "lever"])("skips a recorded %s application and returns a different role", (channel) => {
+    recordScan([{
+      sourceId: "original",
+      gigs: [{
+        sourceId: "original", externalId: "1", title: "Sr. Platform Engineer (Remote)",
+        company: "Example Robotics, Inc.", url: "https://example.test/original",
+      }],
+    }], { db, now: at(-60) });
+    recordApplication({
+      gigKey: "original:1", channel, resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: at(-30),
+    }, { db });
+    const duplicate = enqueueApplication({
+      gigKey: "board:2", platform: "greenhouse", url: "https://example.test/duplicate",
+      company: "example robotics llc", role: "Senior Platform Engineer", hasDraft: true,
+    }, { db, now: at(-10) }).item;
+    const available = enqueueApplication({
+      gigKey: "board:3", platform: "greenhouse", url: "https://example.test/available",
+      company: "Example Robotics", role: "Staff Platform Engineer",
+    }, { db, now: at(-10) }).item;
+
+    const next = nextApplyItem({ platform: "greenhouse", config: cfg(), now: at(0) }, { db });
+
+    expect(next.item?.id).toBe(available.id);
+    expect(getApplyItem(duplicate.id, { db })).toMatchObject({ state: "done", lastStatus: "duplicate" });
+    expect(listApplyAttempts({ gigKey: duplicate.gigKey }, { db })).toMatchObject([{
+      status: "duplicate",
+      reasons: [expect.stringContaining(`Sr. Platform Engineer (Remote) at Example Robotics, Inc. (original:1) through ${channel}`)],
+    }]);
+  });
+
+  it.each(["same-gig", "other-source"])("withholds a %s match while another platform has the claim", (source) => {
+    const first = enqueue("1", "lever");
+    const later = enqueueApplication({
+      gigKey: source === "same-gig" ? first.gigKey : "other:1",
+      platform: "greenhouse", url: "https://example.test/duplicate", company: first.company, role: first.role,
+    }, { db, now: at(-10) }).item;
+    expect(nextApplyItem({ platform: "lever", config: cfg(), now: at(0) }, { db }).item?.id).toBe(first.id);
+    expect(nextApplyItem({ platform: "greenhouse", config: cfg(), now: at(1) }, { db }).item).toBeNull();
+    expect(getApplyItem(later.id, { db })).toMatchObject({ state: "done", lastStatus: "duplicate" });
+    expect(listApplyAttempts({ platform: "greenhouse" }, { db })).toMatchObject([{
+      status: "duplicate", reasons: [expect.stringContaining("in progress")],
+    }]);
+  });
+});
