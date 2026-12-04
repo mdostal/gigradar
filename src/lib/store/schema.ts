@@ -56,6 +56,8 @@ CREATE TABLE IF NOT EXISTS inbox_followups (
   received_at INTEGER NOT NULL,
   kind TEXT NOT NULL,
   action TEXT,
+  mail_outcome TEXT,
+  sender_domain TEXT,
   gig_key TEXT REFERENCES gigs(key) ON DELETE SET NULL,
   PRIMARY KEY (mailbox, message_id)
 ) STRICT;

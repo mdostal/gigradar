@@ -1,4 +1,4 @@
-import { listInboxFollowups } from "../../lib/store/inbox-followups.js";
+import { listInboxFollowups, listMailOutcomeHistory } from "../../lib/store/inbox-followups.js";
 // Gig tools (PANT-1556): list and filter, inspect, explain the gate's
 // verdict, change status (one or many), confirm a rank bucket, and the
 // glance-level status/metrics reads. Every handler is a thin client of the
@@ -160,9 +160,9 @@ function requireGig(tool: string, key: string): StoredGig {
   return gig;
 }
 
-export function getGigView(key: string): StoredGig & { gate: GateView | null } {
+export function getGigView(key: string): StoredGig & { gate: GateView | null; mailOutcomeHistory: ReturnType<typeof listMailOutcomeHistory> } {
   const gig = requireGig("get_gig", key);
-  return { ...gig, gate: gateViewFor(gig) };
+  return { ...gig, gate: gateViewFor(gig), mailOutcomeHistory: listMailOutcomeHistory(key) };
 }
 
 export function explainGateView(key: string, groupId?: string): GateView {

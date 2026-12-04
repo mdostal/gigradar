@@ -50,7 +50,7 @@ function toApplication(row: ApplicationRow) {
 /** Record an observed submission once per gig, retaining its original evidence on retries. */
 export function recordApplication(
   details: ApplicationDetails,
-  opts: DbOption & { requireDraft?: boolean; allowInFlight?: boolean } = {},
+  opts: DbOption & { requireDraft?: boolean; allowInFlight?: boolean; preserveGigStatus?: boolean } = {},
 ) {
   const db = opts.db ?? getDb();
   const submittedAt = new Date(details.submittedAt ?? Date.now()).toISOString();
@@ -87,7 +87,9 @@ export function recordApplication(
       );
     db.prepare("UPDATE application_drafts SET status = 'submitted', submitted_at = ? WHERE gig_key = ?")
       .run(effectiveDate, details.gigKey);
-    if (gig.status === "new" || gig.status === "ignored") setStatus(details.gigKey, "applied", { db });
+    if (!opts.preserveGigStatus && (gig.status === "new" || gig.status === "ignored")) {
+      setStatus(details.gigKey, "applied", { db });
+    }
     return toApplication(db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as unknown as ApplicationRow);
   });
 }
