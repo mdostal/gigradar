@@ -13,8 +13,7 @@
 // autoFire (arming or rules), sources, the LLM settings or the apply
 // profile. engage_kill_switch can only turn auto-fire OFF: it sets
 // autoFire.killSwitch = true and keeps the rules as they are. No tool here
-// can clear the kill switch. Source and resume edits are deferred to
-// story 5 (docs/t3-integration.md).
+// can clear the kill switch. Resume rule changes use save_resume_rules.
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
@@ -34,11 +33,12 @@ const NON_SECRET_ENUMS: Record<string, readonly string[]> = {
 };
 
 /** Deep copy of `value` with every non-"env:" string under a secret-shaped key replaced by REDACTED. */
-export function redactSecrets(value: unknown, keyName = ""): unknown {
-  if (Array.isArray(value)) return value.map((v) => redactSecrets(v, keyName));
+export function redactSecrets(value: unknown, keyName = "", parentPath = ""): unknown {
+  if (Array.isArray(value)) return value.map((v) => redactSecrets(v, keyName, parentPath));
   if (typeof value === "object" && value !== null) {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactSecrets(v, k)]));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactSecrets(v, k, [parentPath, keyName].filter(Boolean).join("."))]));
   }
+  if (parentPath === "applyProfile.resumeRules" && keyName === "keywords") return value;
   if (typeof value === "string" && SECRET_KEY_PATTERN.test(keyName) && !value.startsWith("env:") && value.length > 0) {
     // Known enum-valued settings whose names merely look secret-shaped.
     // An explicit list, not a "looks like an enum" heuristic: a pasted

@@ -1,3 +1,4 @@
+import type { ResumeChoice } from "./apply/resume-choice.js";
 // Core domain types for gigradar. One place; everything imports from here.
 
 /** Who you are and what you're looking for — the user's config. */
@@ -591,6 +592,8 @@ export interface AutoFireDecision {
 
 /** A normalized gig, whatever source it came from. */
 export interface Gig {
+  /** Current resume selection when returned by a resume-aware scan or read surface. */
+  resumeChoice?: ResumeChoice;
   sourceId: string;
   externalId: string;         // stable id within the source (for dedup)
   title: string;

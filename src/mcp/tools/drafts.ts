@@ -40,7 +40,7 @@ const draftKeySchema = z.string().min(1).describe(DRAFT_KEY_DESCRIPTION);
 const resumeIdSchema = z
   .string()
   .optional()
-  .describe("A stored resume id (from list_resumes) to ground this in. Omit to use the first stored resume.");
+  .describe("A stored resume id (from list_resumes) to ground this in. Omit to use the configured choice for drafts, or the first stored resume for interview prep.");
 
 interface GigSummary {
   title: string;

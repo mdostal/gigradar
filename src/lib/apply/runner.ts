@@ -1,4 +1,4 @@
-import { getResumeOverride } from "../store/resume-overrides.js";
+import { getResumeOverride, listResumeOverrides } from "../store/resume-overrides.js";
 import { chooseResume } from "./resume-choice.js";
 import type { Config, DraftContent, Gig, MatchResult, RankBucketAssignment, SourceConfig } from "../types.js";
 import { resolveLlmCredential, type LlmCredential } from "../config/env-store.js";
@@ -456,6 +456,12 @@ export async function runRadar(
   const newlyInsertedKeys =
     batches.length > 0 ? recordScan(batches, storeOpts).upserted.filter((u) => u.inserted).map((u) => u.key) : [];
 
+  if (results.length > 0) {
+    const overrides = listResumeOverrides(storeOpts);
+    for (const { gig } of results) {
+      gig.resumeChoice = chooseResume(gig, config.applyProfile, overrides.get(gigKey(gig.sourceId, gig.externalId)));
+    }
+  }
   const passed = results.filter((r) => r.pass).sort((a, b) => b.score - a.score);
   return { results, passed, errors, newlyInsertedKeys };
 }

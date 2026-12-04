@@ -96,8 +96,7 @@ export function chooseResume(gig: GigText, applyProfile: ResumeProfile, override
     if (!why) continue;
     const record = byId.get(rule.resumeId);
     if (!record) {
-      warnings.push(`Rule ${i + 1} matched but points at resume ${rule.resumeId}, which is no longer stored; skipped.`);
-      continue;
+      return { resumeId: null, label: null, source: "none", reason: `Rule ${i + 1} matched, but resume ${rule.resumeId} is no longer stored. Update the rule.`, warnings };
     }
     const note = rule.note?.trim();
     return chosen(record, "rule", `Rule ${i + 1}: ${why}${note ? ` (${note})` : ""}, so ${describe(record)}.`, i + 1);
@@ -109,7 +108,7 @@ export function chooseResume(gig: GigText, applyProfile: ResumeProfile, override
     if (record) {
       return chosen(record, "default", `No rule matched; using the default resume ${describe(record)}.`);
     }
-    warnings.push(`The default resume (${defaultId}) is no longer stored.`);
+    return { resumeId: null, label: null, source: "none", reason: `The default resume (${defaultId}) is no longer stored. Update the default.`, warnings };
   }
 
   if (resumes.length === 1) {
