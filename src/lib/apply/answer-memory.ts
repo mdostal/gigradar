@@ -2,6 +2,7 @@
 // audit history. An optional external backend belongs behind this module.
 import { randomUUID } from "node:crypto";
 import { getDb, withTransaction } from "../store/db.js";
+import type { DbOption } from "../store/gigs.js";
 import { answerQuestionKey } from "./answer-question.js";
 
 export interface ApplicantAnswer {
@@ -28,8 +29,8 @@ function required(value: string, label: string): string {
   return trimmed;
 }
 
-export function listAnswers(): ApplicantAnswer[] {
-  return getDb().prepare(`SELECT ${answerColumns} FROM applicant_answers ORDER BY question_key`)
+export function listAnswers({ db = getDb() }: DbOption = {}): ApplicantAnswer[] {
+  return db.prepare(`SELECT ${answerColumns} FROM applicant_answers ORDER BY question_key`)
     .all() as unknown as ApplicantAnswer[];
 }
 
@@ -98,7 +99,7 @@ export function recordAnswerUse(applicationKey: string, fieldKey: string, answer
       VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
     `).run(
       required(applicationKey, "Application key"), required(fieldKey, "Field key"), required(answerId, "Answer ID"),
-      required(question, "Question"), required(filledValue, "Filled value"), new Date().toISOString(),
+      required(question, "Question"), filledValue, new Date().toISOString(),
     );
     db.prepare("DELETE FROM answer_requests WHERE application_key = ? AND field_key = ? AND question_key = ?")
       .run(applicationKey, fieldKey, answerQuestionKey(question));

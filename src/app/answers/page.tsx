@@ -45,8 +45,8 @@ export default function AnswersPage() {
         {questions.size === 0 && <p>No questions waiting for an answer.</p>}
         {[...questions].map(([key, question]) => (
           <form key={key} action={saveRequestedAnswer.bind(null, question)} className={panel}>
-            <label className="block font-medium" htmlFor={`request-${key}`}>{question}</label>
-            <textarea id={`request-${key}`} name="answer" className={input} required />
+            <label className="block font-medium" htmlFor={`request-${encodeURIComponent(key)}`}>{question}</label>
+            <textarea id={`request-${encodeURIComponent(key)}`} name="answer" className={input} required />
             <button className={button}>Save answer</button>
           </form>
         ))}

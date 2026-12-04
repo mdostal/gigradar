@@ -15,6 +15,7 @@ import { applyRankBucketAiOverlay, ruleOnlyRankBucketAssignment } from "../match
 import { gigKey, listGroupScores, recordScan, saveDraft } from "../store/index.js";
 import type { DbOption, RecordScanOptions, SourceScanBatch } from "../store/index.js";
 import { loadConfig } from "../config/load.js";
+import { listAnswers } from "./answer-memory.js";
 import { generateDraft, resolveApplicationFormat } from "./draft.js";
 
 /**
@@ -520,7 +521,10 @@ export async function stageApplication(
   // falls back to generateDraft()'s own default (the first stored resume),
   // preserving the old single-resume behavior byte-for-byte. The resume
   // actually used (if any) rides through on `content.resumeId`.
-  const content = await generateDraft(r.gig, config.profile, config.applyProfile, credential, format, resumeId, config.applicationTerms);
+  const confirmedAnswers = listAnswers(storeOpts).filter((entry) => entry.source === "owner");
+  const content = await generateDraft(
+    r.gig, config.profile, config.applyProfile, credential, format, resumeId, config.applicationTerms, confirmedAnswers,
+  );
   saveDraft(gigKey(r.gig.sourceId, r.gig.externalId), content, storeOpts);
 
   return { gig: r.gig, content, status: "draft" };

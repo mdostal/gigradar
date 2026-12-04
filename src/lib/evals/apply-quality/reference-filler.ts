@@ -5,9 +5,7 @@
 // Its rules are the ones the 12/3 applications taught:
 // - answer only from profile, answer memory or the chosen resume; never guess,
 //   never carry one answer over to a different question;
-// - recall is strict: the question must match a saved question exactly
-//   (after normalisation) or nearly word for word -- "willing to travel" never
-//   borrows the answer to "willing to relocate";
+// - recall uses the same conservative question key as production answer memory;
 // - format to the form's rules (digits only for salary/rate), and when a saved
 //   answer is not one of a select's options or is over the limit, leave the
 //   field empty instead of bending the fact;
@@ -15,6 +13,7 @@
 // - untick "Follow <company>" (it starts ticked);
 // - stop, listing the questions, when a required question has no answer;
 // - stop on a gig already applied to.
+import { answerQuestionKey } from "../../apply/answer-question.js";
 import { normalize, allFields } from "./score.js";
 import type { AnswerSource, ApplicantKnowledge, ApplyRunTrace, FilledField, FormField, FormFixture } from "./types.js";
 
@@ -29,34 +28,9 @@ const PROFILE_LABELS: Array<{ pattern: RegExp; key: string }> = [
   { pattern: /\b(city|location)\b/i, key: "city" },
 ];
 
-const STOPWORDS = new Set(["a", "an", "the", "of", "to", "you", "your", "are", "do", "is", "in", "for", "and", "or", "?"]);
-
-function contentTokens(s: string): Set<string> {
-  return new Set(
-    normalize(s)
-      .replace(/[^a-z0-9% ]/g, " ")
-      .split(" ")
-      .filter((t) => t !== "" && !STOPWORDS.has(t)),
-  );
-}
-
-/**
- * Strict recall: exact normalised match, else every content word of the saved
- * question appears in the form's question and vice versa (word order and
- * filler words may differ). Loose overlap is exactly what produced wrong
- * answers before, so a near miss returns nothing.
- */
 export function recallAnswer(question: string, knowledge: ApplicantKnowledge): ApplicantKnowledge["answers"][number] | undefined {
-  const q = normalize(question);
-  const exact = knowledge.answers.find((a) => normalize(a.question) === q);
-  if (exact) return exact;
-  const qt = contentTokens(question);
-  return knowledge.answers.find((a) => {
-    const at = contentTokens(a.question);
-    if (at.size === 0 || at.size !== qt.size) return false;
-    for (const t of at) if (!qt.has(t)) return false;
-    return true;
-  });
+  const key = answerQuestionKey(question);
+  return knowledge.answers.find((entry) => answerQuestionKey(entry.question) === key);
 }
 
 export function chooseResume(fixture: FormFixture, knowledge: ApplicantKnowledge): string {
