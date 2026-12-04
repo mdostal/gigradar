@@ -1,36 +1,64 @@
-import type { ApplyProfileConfig, DraftContent, Gig } from "../types.js";
+import { createHash } from "node:crypto";
+import { ResumeMismatchError } from "../apply/resume-choice.js";
+import { loadResume } from "../documents/resume-store.js";
+import type { ApplyProfileConfig, DraftContent, Gig, ResumeRecord } from "../types.js";
 
-/**
- * The plugin contract a REAL, live submission automation implements
- * (graduated-auto-fire-trust epic). Deliberately mirrors
- * `src/lib/sources/source.ts`'s `Source` interface/registry shape —
- * same registration pattern, same "throw rather than fake success"
- * contract — but is otherwise fully independent: a SubmitAdapter knows
- * nothing about trust/graduation/rules (that's `src/lib/apply/autofire.ts`)
- * and has no compile-time dependency on the store.
- *
- * `submit()` MUST only ever be invoked via the orchestration layer AFTER a
- * passing `evaluateAutoFire()` decision — never called directly, same
- * "internal-only, orchestration-gated" discipline this codebase already
- * documents for other internal call sites.
- */
+export interface ResumeAttachment {
+  fileName: string;
+  data: Buffer;
+  mediaType: string;
+}
+
+export interface ApplicationReview {
+  /** Read the single attached resume from the site's current review screen. */
+  readResumeFileName(): Promise<string | null>;
+  /** Click submit from that same screen and return the observed confirmation. */
+  submit(): Promise<SubmitResult>;
+  close?(): Promise<void>;
+}
+
 export interface SubmitAdapter {
-  /** Stable id — MUST match the source's own `Source.id` (e.g. "gofractional"), since a submit adapter always submits INTO the same platform its fetch-side Source scrapes. */
+  /** Stable id matching the fetch-side source. */
   id: string;
-  /**
-   * Attempts a real submission. MUST treat ONLY a real, observed
-   * post-submit confirmation state as success — never infer success from
-   * "the action didn't throw." Throw a specific, actionable error on any
-   * failure (network, auth, unexpected page shape, ambiguous outcome) —
-   * never return a fake/optimistic success.
-   */
-  submit(gig: Gig, draft: DraftContent, applyProfile: ApplyProfileConfig): Promise<SubmitResult>;
+  /** Select a previously uploaded attachment with this exact name, or upload its bytes, then navigate to review. */
+  prepare(gig: Gig, draft: DraftContent, profile: ApplyProfileConfig, attachment: ResumeAttachment): Promise<ApplicationReview>;
 }
 
 export interface SubmitResult {
   ok: true;
-  /** Whatever real, observed confirmation the target site showed (e.g. a confirmation message, a submitted-application id) — for the audit trail, never fabricated. */
   confirmation: string;
+}
+
+/** Include the content fingerprint so two versions with the same original filename cannot be confused. */
+export function readResumeAttachment(resume: ResumeRecord): ResumeAttachment {
+  const file = loadResume(resume.path);
+  if (!file) throw new ResumeMismatchError(`the stored resume "${resume.label}" could not be read`);
+  const fingerprint = createHash("sha256").update(file.data).digest("hex").slice(0, 24);
+  const extension = file.mediaType === "application/pdf" ? "pdf" : "txt";
+  return { ...file, fileName: `gigradar-${fingerprint}.${extension}` };
+}
+
+export async function submitReviewedApplication(
+  adapter: SubmitAdapter,
+  gig: Gig,
+  draft: DraftContent,
+  profile: ApplyProfileConfig,
+  attachment: ResumeAttachment,
+): Promise<SubmitResult> {
+  const review = await adapter.prepare(gig, draft, profile, attachment);
+  try {
+    const shown = await review.readResumeFileName();
+    if (shown?.trim() !== attachment.fileName) {
+      throw new ResumeMismatchError(`expected "${attachment.fileName}" on the review page, found ${shown ? `"${shown}"` : "no readable resume"}`);
+    }
+    return await review.submit();
+  } finally {
+    try {
+      await review.close?.();
+    } catch (error) {
+      console.warn("gigradar: could not close the application review", error);
+    }
+  }
 }
 
 const registry = new Map<string, SubmitAdapter>();

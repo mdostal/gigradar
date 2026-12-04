@@ -42,7 +42,7 @@ function toStoredDraft(row: DraftRow): StoredDraft {
 export function saveDraft(gigKey: string, content: DraftContent, opts: DbOption & { now?: string } = {}): void {
   const db = opts.db ?? getDb();
   const now = opts.now ?? new Date().toISOString();
-  db.prepare(
+  const result = db.prepare(
     `INSERT INTO application_drafts (gig_key, content, status, generated_at, approved_at, submitted_at)
      VALUES (:gig_key, :content, 'draft', :now, NULL, NULL)
      ON CONFLICT(gig_key) DO UPDATE SET
@@ -50,8 +50,10 @@ export function saveDraft(gigKey: string, content: DraftContent, opts: DbOption 
        status = 'draft',
        generated_at = excluded.generated_at,
        approved_at = NULL,
-       submitted_at = NULL`,
+       submitted_at = NULL
+     WHERE application_drafts.status <> 'submitting'`,
   ).run({ gig_key: gigKey, content: JSON.stringify(content), now });
+  if (result.changes === 0) throw new Error(`gigradar drafts: an application is submitting for "${gigKey}".`);
 }
 
 /** Fetch one draft by its linked gig's key. */

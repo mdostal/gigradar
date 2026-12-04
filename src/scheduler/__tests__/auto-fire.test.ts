@@ -20,6 +20,7 @@ import { closeDb, getDb } from "../../lib/store/db.js";
 import { recordScan } from "../../lib/store/gigs.js";
 import { getDraft, saveDraft, setDraftStatus } from "../../lib/store/drafts.js";
 import { listIssues } from "../../lib/notify/issues.js";
+import { saveResume } from "../../lib/documents/resume-store.js";
 import { registerSubmitAdapter } from "../../lib/submit/adapter.js";
 import { setEnvVar } from "../../lib/config/env-store.js";
 import type { ApplyProfileConfig, Config, DraftContent, Gig, MatchResult } from "../../lib/types.js";
@@ -59,10 +60,11 @@ afterEach(() => {
   fs.rmSync(keyTmpDir, { recursive: true, force: true });
 });
 
-const APPLY_PROFILE: ApplyProfileConfig = { email: "me@example.test" };
+const RESUME_ID = "test-resume";
 const GOOD_CONTENT: DraftContent = {
   coverText: "Dear hiring team, I'm excited to apply for this fractional CTO role given my background.",
   answers: {},
+  resumeId: RESUME_ID,
 };
 
 // rate-band-match-quality epic: matchBand defaults to "in-band" so every
@@ -99,7 +101,10 @@ function makeConfig(overrides: Partial<Config> = {}): Config {
     ],
     sources: [],
     autoDraftOnScan: true,
-    applyProfile: APPLY_PROFILE,
+    applyProfile: {
+      email: "me@example.test",
+      resumes: [{ ...saveResume(Buffer.from("fixture resume"), "text/plain", RESUME_ID), label: "Fixture", uploadedAt: "2026-01-01" }],
+    },
     ...overrides,
   };
 }
@@ -130,7 +135,13 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
     const gig = makeGig(sourceId, "1", "green");
     const stageApplicationFn = fakeStageApplicationFn();
     const adapterSubmit = vi.fn(async () => ({ ok: true as const, confirmation: "n/a" }));
-    registerSubmitAdapter({ id: sourceId, submit: adapterSubmit });
+    registerSubmitAdapter({
+      id: sourceId,
+      prepare: async (_gig, _draft, _profile, attachment) => ({
+        readResumeFileName: async () => attachment.fileName,
+        submit: adapterSubmit,
+      }),
+    });
 
     const config = makeConfig(); // no autoFire section at all
 
@@ -171,7 +182,13 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
     const gig = makeGig(sourceId, "new-1", "green");
     const stageApplicationFn = fakeStageApplicationFn();
     const adapterSubmit = vi.fn(async () => ({ ok: true as const, confirmation: "confirmed-abc" }));
-    registerSubmitAdapter({ id: sourceId, submit: adapterSubmit });
+    registerSubmitAdapter({
+      id: sourceId,
+      prepare: async (_gig, _draft, _profile, attachment) => ({
+        readResumeFileName: async () => attachment.fileName,
+        submit: adapterSubmit,
+      }),
+    });
 
     const config = makeConfig({
       autoFire: { rules: [{ sourceId, tier: "green", enabled: true, minApprovals: 3, dailyCap: 3 }] },
@@ -195,7 +212,13 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
     const adapterSubmit = vi.fn(async () => {
       throw new Error("gofractional: Cloudflare interstitial blocked the form");
     });
-    registerSubmitAdapter({ id: sourceId, submit: adapterSubmit });
+    registerSubmitAdapter({
+      id: sourceId,
+      prepare: async (_gig, _draft, _profile, attachment) => ({
+        readResumeFileName: async () => attachment.fileName,
+        submit: adapterSubmit,
+      }),
+    });
     const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     const config = makeConfig({
@@ -242,11 +265,14 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
     let callCount = 0;
     registerSubmitAdapter({
       id: sourceId,
-      submit: async () => {
-        callCount += 1;
-        if (callCount === 1) throw new Error("first one fails");
-        return { ok: true, confirmation: "ok" };
-      },
+      prepare: async (_gig, _draft, _profile, attachment) => ({
+        readResumeFileName: async () => attachment.fileName,
+        submit: async () => {
+          callCount += 1;
+          if (callCount === 1) throw new Error("first one fails");
+          return { ok: true, confirmation: "ok" };
+        },
+      }),
     });
     vi.spyOn(console, "error").mockImplementation(() => undefined);
 

@@ -168,14 +168,7 @@ export interface ResumeRecord {
   path: string;
   /** ISO datetime this resume was uploaded/added. */
   uploadedAt: string;
-  /**
-   * PANT-1840: the file name the resume was uploaded under (e.g.
-   * "jane-doe-ai.pdf"). A job site's review page shows the file name, not
-   * gigradar's label, so `apply/resume-choice.ts`'s
-   * `verifyReviewPageResume()` compares the page against this as well as
-   * `label`. Absent on resumes stored before this field existed.
-   */
-  fileName?: string;
+
 }
 
 /**

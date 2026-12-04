@@ -1,26 +1,3 @@
-// PANT-1840: which stored resume goes with which gig, and the check that the
-// job site is really holding that resume before anything is submitted.
-//
-// Why this exists: on 2026-12-03 a LinkedIn Easy Apply review page showed
-// the wrong resume (vp-engineering instead of ai-agentic) because LinkedIn
-// preselects the last resume used. The role-to-resume table lived in a
-// README outside the repo, and the mismatch was caught only by a person
-// reading the review page.
-//
-// Three pieces, all pure (no store, no config read, no browser):
-//
-// - chooseResume(): the resume for a gig and the reason, in this order:
-//   a per-gig override (store/resume-overrides.ts), the first matching
-//   `applyProfile.resumeRules` entry, `applyProfile.defaultResumeId`, and
-//   the only stored resume when there is exactly one. With several resumes
-//   and nothing matching, the answer is "none chosen" -- never the first
-//   one in the list, which is how the wrong resume got through before.
-// - resumeSubmitProblem(): what auto-fire checks before it lets a submit
-//   adapter run (a resume is chosen, and the draft was written against it).
-// - verifyReviewPageResume() / assertReviewPageResume(): what a submit
-//   adapter MUST call with the file name it reads off the site's review
-//   page, immediately before the final submit click. It refuses unless the
-//   page shows the chosen resume. See src/lib/submit/adapter.ts.
 import type { ApplyProfileConfig, Gig, ResumeRecord, ResumeRule } from "../types.js";
 
 /** Where a resume choice came from. `none` means no resume could be chosen and nothing may be submitted. */
@@ -149,16 +126,10 @@ export function chooseResume(gig: GigText, applyProfile: ResumeProfile, override
   };
 }
 
-/** The resume id a draft should be grounded in when the caller didn't pick one: the chosen resume, if any. */
-export function draftResumeId(choice: ResumeChoice): string | undefined {
-  return choice.resumeId ?? undefined;
-}
-
 /**
  * Why nothing may be submitted for this gig yet, or undefined when the
  * resume side is ready: a resume is chosen and the draft was written
- * against that same resume. Auto-fire runs this before it calls a submit
- * adapter (apply/autofire.ts).
+ * against that same resume. The scheduler checks this before preparing a submission.
  */
 export function resumeSubmitProblem(choice: ResumeChoice, draftResumeId: string | undefined): string | undefined {
   if (choice.resumeId === null) return `resume check failed: ${choice.reason}`;
@@ -171,43 +142,6 @@ export function resumeSubmitProblem(choice: ResumeChoice, draftResumeId: string 
   return undefined;
 }
 
-/** Lowercase, no extension, every run of non-alphanumerics folded to one space. "Jane_Doe-AI.pdf" -> "jane doe ai". */
-export function normalizeResumeName(name: string): string {
-  return name
-    .trim()
-    .replace(/\.(pdf|docx?|txt|rtf|odt)$/i, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-}
-
-export type ReviewPageCheck = { ok: true; matched: string } | { ok: false; reason: string };
-
-/**
- * Compares what a job site's review page shows as the attached resume
- * (usually a file name) against the chosen resume's `fileName` and
- * `label`. Exact match after normalizeResumeName(), never a substring: a
- * "CTO" resume must not pass for a "Fractional CTO" page. An empty or
- * unread value fails -- an adapter that couldn't read the page has not
- * verified anything.
- */
-export function verifyReviewPageResume(expected: ResumeRecord | undefined, shownOnPage: string | null | undefined): ReviewPageCheck {
-  if (!expected) return { ok: false, reason: "no resume was chosen for this gig, so nothing can be submitted" };
-  const shown = shownOnPage?.trim() ?? "";
-  if (shown === "") {
-    return { ok: false, reason: `could not read which resume the review page holds; expected "${expected.fileName ?? expected.label}"` };
-  }
-  const want = [expected.fileName, expected.label].filter((n): n is string => typeof n === "string" && n.trim() !== "");
-  const shownNorm = normalizeResumeName(shown);
-  const hit = want.find((n) => normalizeResumeName(n) === shownNorm);
-  if (hit) return { ok: true, matched: hit };
-  return {
-    ok: false,
-    reason: `the review page shows "${shown}" but the chosen resume is "${expected.label}"${expected.fileName ? ` (${expected.fileName})` : ""}`,
-  };
-}
-
-/** Thrown by assertReviewPageResume(): the site holds a different resume than the one chosen. */
 export class ResumeMismatchError extends Error {
   constructor(reason: string) {
     super(`gigradar apply: refusing to submit: ${reason}.`);
@@ -215,8 +149,3 @@ export class ResumeMismatchError extends Error {
   }
 }
 
-/** verifyReviewPageResume(), throwing ResumeMismatchError on failure. Submit adapters call this right before the final submit click. */
-export function assertReviewPageResume(expected: ResumeRecord | undefined, shownOnPage: string | null | undefined): void {
-  const check = verifyReviewPageResume(expected, shownOnPage);
-  if (!check.ok) throw new ResumeMismatchError(check.reason);
-}

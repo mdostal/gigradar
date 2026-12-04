@@ -80,7 +80,7 @@ describe("src/mcp has no submit path (behaviour)", () => {
   const SOURCE_ID = "mcp-no-submit-source";
   const KEY = `${SOURCE_ID}:1`;
   const submit = vi.fn();
-  registerSubmitAdapter({ id: SOURCE_ID, submit });
+  registerSubmitAdapter({ id: SOURCE_ID, prepare: submit });
 
   it("approving a draft and recording the user's own submission never call a SubmitAdapter", async () => {
     saveConfig(validConfigDoc({ sources: [{ id: SOURCE_ID, enabled: true }], applyProfile: { email: "a@example.com" } }));

@@ -40,6 +40,9 @@
 import { Cron } from "croner";
 import { startSidecarHealthCheck } from "./sidecar-health.js";
 import { evaluateAutoFire } from "../lib/apply/autofire.js";
+import { chooseResume, resumeSubmitProblem } from "../lib/apply/resume-choice.js";
+import { getDb, withTransaction } from "../lib/store/db.js";
+import { getResumeOverride } from "../lib/store/resume-overrides.js";
 import { runRadar, stageApplication } from "../lib/apply/runner.js";
 import { loadConfig } from "../lib/config/load.js";
 import { resolveLlmCredential } from "../lib/config/env-store.js";
@@ -48,7 +51,7 @@ import { raiseIssue, resolveIssuesForSource } from "../lib/notify/issues.js";
 import { registerAllSources } from "../lib/sources/register-all.js";
 import { getDraft, getGig, gigKey, markDraftFailed, markDraftSubmitted, markDraftSubmitting, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
 import { KEEPALIVE_TARGETS, keepAliveSession } from "../lib/auth/session-keepalive.js";
-import { getSubmitAdapter } from "../lib/submit/adapter.js";
+import { getSubmitAdapter, readResumeAttachment, submitReviewedApplication } from "../lib/submit/adapter.js";
 import type { ApplyProfileConfig, Config, Gig, MatchResult, SourceConfig } from "../lib/types.js";
 import { BackoffTracker, DEFAULT_MAX_BACKOFF_MS } from "./backoff.js";
 
@@ -273,14 +276,29 @@ async function attemptAutoFire(
     return;
   }
 
-  markDraftSubmitting(key);
+  const db = getDb();
+  let claimed = false;
   try {
-    await adapter.submit(gig, draft.content, applyProfile);
+    const preparation = withTransaction(db, () => {
+      const latest = getDraft(key, { db });
+      if (!latest || latest.status === "submitting" || latest.status === "submitted") return;
+      const choice = chooseResume(gig, applyProfile, getResumeOverride(key, { db }));
+      const problem = resumeSubmitProblem(choice, latest.content.resumeId);
+      if (problem) throw new Error(problem);
+      const resume = applyProfile.resumes?.find((record) => record.id === choice.resumeId);
+      if (!resume) throw new Error("The chosen resume is no longer stored.");
+      markDraftSubmitting(key, { db });
+      return { latest, resume };
+    });
+    if (!preparation) return;
+    claimed = true;
+    const { latest, resume } = preparation;
+    await submitReviewedApplication(adapter, gig, latest.content, applyProfile, readResumeAttachment(resume));
     markDraftSubmitted(key);
     console.log(`gigradar scheduler: auto-fired application for "${gig.title}" (${key}).`);
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    markDraftFailed(key, message);
+    if (claimed) markDraftFailed(key, message);
     // severity "error", not "warning" -- unlike an evaluation bug above,
     // this is a real submission ATTEMPT that failed; a materially bigger
     // deal (see design-discussion.md §3.3 in the notifications-epic docs).

@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ApplyProfileConfig, DraftContent, Gig } from "../../types.js";
-import { getSubmitAdapter, listSubmitAdapters, registerSubmitAdapter } from "../adapter.js";
+import { getSubmitAdapter, listSubmitAdapters, registerSubmitAdapter, submitReviewedApplication } from "../adapter.js";
 
 const GIG: Gig = { sourceId: "test-source", externalId: "1", title: "x", url: "https://example.test/1" };
 const DRAFT: DraftContent = { coverText: "hi", answers: {} };
@@ -10,7 +10,7 @@ describe("SubmitAdapter registry", () => {
   it("registers and looks up an adapter by id", () => {
     registerSubmitAdapter({
       id: "test-adapter-lookup",
-      submit: async () => ({ ok: true, confirmation: "done" }),
+      prepare: async () => { throw new Error("Unexpected browser preparation"); },
     });
 
     const found = getSubmitAdapter("test-adapter-lookup");
@@ -22,29 +22,38 @@ describe("SubmitAdapter registry", () => {
   });
 
   it("throws on a duplicate id registration", () => {
-    registerSubmitAdapter({ id: "test-adapter-dup", submit: async () => ({ ok: true, confirmation: "done" }) });
-    expect(() => registerSubmitAdapter({ id: "test-adapter-dup", submit: async () => ({ ok: true, confirmation: "done" }) })).toThrow(
+    registerSubmitAdapter({ id: "test-adapter-dup", prepare: async () => { throw new Error("Unexpected browser preparation"); } });
+    expect(() => registerSubmitAdapter({ id: "test-adapter-dup", prepare: async () => { throw new Error("Unexpected browser preparation"); } })).toThrow(
       /duplicate submit adapter id/,
     );
   });
 
   it("listSubmitAdapters includes every registered adapter", () => {
-    registerSubmitAdapter({ id: "test-adapter-list", submit: async () => ({ ok: true, confirmation: "done" }) });
+    registerSubmitAdapter({ id: "test-adapter-list", prepare: async () => { throw new Error("Unexpected browser preparation"); } });
     expect(listSubmitAdapters().some((a) => a.id === "test-adapter-list")).toBe(true);
   });
 
-  it("a registered adapter's submit() returns the SubmitResult shape and receives the real gig/draft/applyProfile", async () => {
-    let received: unknown;
-    registerSubmitAdapter({
-      id: "test-adapter-args",
-      submit: async (gig, draft, applyProfile) => {
-        received = { gig, draft, applyProfile };
-        return { ok: true, confirmation: "confirmed-123" };
-      },
-    });
+  it.each(["vp-engineering.pdf", null, ""] as const)("refuses review attachment %j", async (shown) => {
+    const submit = vi.fn();
+    const close = vi.fn();
+    const attachment = { fileName: "ai-agentic.pdf", data: Buffer.from("fixture"), mediaType: "application/pdf" };
+    const adapter = {
+      id: "review-mismatch",
+      prepare: vi.fn(async () => ({ readResumeFileName: async () => shown, submit, close })),
+    };
+    await expect(submitReviewedApplication(adapter, GIG, DRAFT, APPLY_PROFILE, attachment)).rejects.toThrow(/refusing to submit/);
+    expect(adapter.prepare).toHaveBeenCalledWith(GIG, DRAFT, APPLY_PROFILE, attachment);
+    expect(submit).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledOnce();
+  });
 
-    const result = await getSubmitAdapter("test-adapter-args")?.submit(GIG, DRAFT, APPLY_PROFILE);
-    expect(result).toEqual({ ok: true, confirmation: "confirmed-123" });
-    expect(received).toEqual({ gig: GIG, draft: DRAFT, applyProfile: APPLY_PROFILE });
+  it("submits after reading the expected attachment", async () => {
+    const attachment = { fileName: "ai-agentic.pdf", data: Buffer.from("fixture"), mediaType: "application/pdf" };
+    const submit = vi.fn(async () => ({ ok: true as const, confirmation: "confirmed" }));
+    const adapter = { id: "review-match", prepare: async () => ({ readResumeFileName: async () => attachment.fileName, submit }) };
+    await expect(submitReviewedApplication(adapter, GIG, DRAFT, APPLY_PROFILE, attachment)).resolves.toEqual({
+      ok: true, confirmation: "confirmed",
+    });
+    expect(submit).toHaveBeenCalledOnce();
   });
 });
