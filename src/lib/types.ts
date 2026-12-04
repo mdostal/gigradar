@@ -629,6 +629,8 @@ export interface PlatformRateLimit {
  * that are.
  */
 export interface ApplyConfig {
+  /** Local daily drain time (HH:mm in profile.timezone). Omit to disable. */
+  dailyDrainTime?: string;
   /**
    * Daily caps keyed by platform id (see `platformForUrl()`), e.g.
    * `{ "linkedin-easy-apply": { "perDay": 40 } }`. An entry here replaces
