@@ -37,6 +37,8 @@ export interface FormQuestion {
   required: boolean;
   /** Visible option texts. Undefined when the page has not rendered them yet (a closed react-select). */
   options?: string[];
+  /** The option list controlled by a custom select. */
+  optionsSelector?: string;
   format?: { digitsOnly?: boolean; maxLength?: number; numericUnit?: string };
   /** Driver-specific widget type, e.g. "native" | "react-select". The driver's own plan() reads it. */
   control: string;
