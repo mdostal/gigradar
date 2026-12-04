@@ -54,7 +54,7 @@ export function EvalsClient({ suites }: { suites: SuiteView[] }) {
         </p>
       )}
 
-      {suites.map((s) => (
+      {suites.map(({ draftQuality, ...s }) => (
         <section key={s.suite} className="mt-6 rounded-md border border-theme-surface-border bg-theme-surface p-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-base font-semibold text-theme-text">
@@ -65,33 +65,33 @@ export function EvalsClient({ suites }: { suites: SuiteView[] }) {
             </p>
           </div>
           <div className="mt-2 flex flex-wrap gap-x-8 gap-y-2">
-          <p className={`mt-1 text-2xl font-semibold ${scoreClass(s.scorePercent)}`}>
-            {s.scorePercent}%{" "}
-            <span className="text-sm font-normal text-theme-text-dim">
-              Form-fill · {s.fixturesPassed}/{s.fixturesTotal} forms pass
-            </span>
-          </p>
-          {s.draftQuality && (
-            <p className={`mt-1 text-2xl font-semibold ${scoreClass(Math.round(100 * s.draftQuality.passed / s.draftQuality.results.length))}`}>
-              {Math.round(100 * s.draftQuality.passed / s.draftQuality.results.length)}%{" "}
+            <p className={`mt-1 text-2xl font-semibold ${scoreClass(s.scorePercent)}`}>
+              {s.scorePercent}%{" "}
               <span className="text-sm font-normal text-theme-text-dim">
-                Draft quality · {s.draftQuality.passed}/{s.draftQuality.results.length} prompts pass
+                Form-fill · {s.fixturesPassed}/{s.fixturesTotal} forms pass
               </span>
             </p>
-          )}
+            {draftQuality && (
+              <p className={`mt-1 text-2xl font-semibold ${scoreClass(Math.round(100 * draftQuality.passed / draftQuality.results.length))}`}>
+                {Math.round(100 * draftQuality.passed / draftQuality.results.length)}%{" "}
+                <span className="text-sm font-normal text-theme-text-dim">
+                  Draft quality · {draftQuality.passed}/{draftQuality.results.length} prompts pass
+                </span>
+              </p>
+            )}
           </div>
-          {s.draftQuality && (
+          {draftQuality && (
             <div className="mt-3 text-sm text-theme-text">
-              <h3 className="font-medium">Draft checks · {s.draftQuality.candidate}</h3>
+              <h3 className="font-medium">Draft checks · {draftQuality.candidate}</h3>
               <ul className="mt-1 space-y-1">
                 {(Object.keys(DRAFT_CHECKS) as Array<keyof typeof DRAFT_CHECKS>).map((key) => (
                   <li key={key}>
-                    {DRAFT_CHECKS[key]} · {s.draftQuality!.results.filter((r) => r.checks[key]).length}/{s.draftQuality!.results.length}
+                    {DRAFT_CHECKS[key]} · {draftQuality.results.filter((r) => r.checks[key]).length}/{draftQuality.results.length}
                   </li>
                 ))}
               </ul>
               <ul className="mt-2 space-y-1 text-xs text-theme-text-dim">
-                {s.draftQuality.results.map((r) => (
+                {draftQuality.results.map((r) => (
                   <li key={r.id}>
                     {r.id} · {r.pass ? "Pass" : "Fail"} · Voice distance {r.adaptedDistance ?? "—"} vs {r.baselineDistance ?? "—"} without content
                   </li>

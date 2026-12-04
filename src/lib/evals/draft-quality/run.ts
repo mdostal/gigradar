@@ -1,5 +1,5 @@
 import { generateDraft, type DraftDependencies } from "../../apply/draft.js";
-import { draftContentContext, hasVerbatimReuse, styleProfile } from "../../content/retrieval.js";
+import { hasVerbatimReuse, styleProfile } from "../../content/retrieval.js";
 import { reviewSentences } from "../../content/review.js";
 import type { DraftContent } from "../../types.js";
 import { fixtures, type DraftText } from "./fixtures.js";
@@ -27,7 +27,7 @@ function expectedLine(fixture: Fixture, line: ReturnType<typeof reviewSentences>
 }
 
 export function scoreDraft(fixture: Fixture, draft: DraftContent, baseline: DraftText) {
-  const target = draftContentContext(fixture.library, query(fixture), fixture.title).style!;
+  const target = styleProfile(fixture.library.filter(({ useFor }) => useFor === "voice"))!;
   const adaptedDistance = voiceDistance(draft, target);
   const baselineDistance = voiceDistance(baseline, target);
   const lines = reviewSentences(draft);
@@ -49,17 +49,19 @@ export function scoreDraft(fixture: Fixture, draft: DraftContent, baseline: Draf
   return { id: fixture.id, adaptedDistance, baselineDistance, checks, pass: Object.values(checks).every(Boolean) };
 }
 
-function query(fixture: Fixture) {
-  return [fixture.title, fixture.prompt].join(" ");
-}
-
 function stubModel(fixture: Fixture): DraftDependencies["request"] {
   return async (schema, blocks, name) => {
     const prompt = blocks.flatMap((block) => block.type === "text" ? [block.text] : []);
     if (name === "draft_application") {
-      const context = draftContentContext(fixture.library, query(fixture), fixture.title);
-      const hasStyleAndEvidence = prompt.some((text) =>
-        text.startsWith("Applicant library data follows.") && text.endsWith(JSON.stringify(context)),
+      const libraryBlock = prompt.find((text) => text.startsWith("Applicant library data follows."));
+      const context = libraryBlock && JSON.parse(libraryBlock.slice(libraryBlock.indexOf("\n") + 1)) as {
+        style?: ReturnType<typeof styleProfile>;
+        passages: Array<{ id: string; text: string; purpose: string }>;
+      };
+      const hasStyleAndEvidence = context && context.style && fixture.library.every((item) =>
+        context.passages.some((passage) =>
+          passage.id === item.id && passage.text === item.text && passage.purpose === item.useFor,
+        ),
       );
       return schema.parse(hasStyleAndEvidence ? fixture.adapted : fixture.baseline);
     }
