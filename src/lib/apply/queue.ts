@@ -19,7 +19,7 @@ interface DrainOptions extends DbOption {
   /** Run the configured, policy-aware apply engine for this item. */
   attempt(item: ApplyQueueItem): Promise<AttemptResult>;
   /** Confirm whether the platform already received an interrupted attempt, or return "unknown". */
-  reconcile(item: ApplyQueueItem): Promise<"submitted" | "absent" | "unknown">;
+  reconcile(item: ApplyQueueItem): Promise<"absent" | "unknown" | { confirmation: string; submittedAt: string }>;
 }
 
 export function applyRateLimit(config: Pick<Config, "apply">, channel: string): number | undefined {
@@ -34,7 +34,13 @@ async function runClaim(item: ApplyQueueItem, opts: DrainOptions, now: () => Dat
   try {
     if (item.needsCheck) {
       const prior = await opts.reconcile(item);
-      if (prior === "submitted") return { result: "duplicate", needsCheck: false };
+      if (typeof prior === "object" && prior.confirmation.trim()) {
+        recordApplication({
+          gigKey: item.gigKey, channel: item.channel, confirmation: prior.confirmation,
+          resumeUsed: null, answersUsed: null, submittedAt: prior.submittedAt,
+        }, opts);
+        return { result: "submitted", needsCheck: false };
+      }
       if (prior !== "absent") return { result: "needs-human", needsCheck: true };
     }
 

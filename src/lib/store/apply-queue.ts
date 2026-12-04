@@ -74,7 +74,7 @@ function workerIsAlive(pid: number): boolean {
 
 export function claimApply(channel: string, cap: number | undefined, time: Date, opts: DbOption = {}):
   | { item: ApplyQueueItem }
-  | { stop: "busy" | "capped" | "deferred" | "empty" } {
+  | { stop: "busy" | "capped" | "deferred" | "empty" | "needs-reconciliation" } {
   const db = opts.db ?? getDb();
   const now = time.toISOString();
   return withTransaction(db, () => {
@@ -95,6 +95,10 @@ export function claimApply(channel: string, cap: number | undefined, time: Date,
     if (db.prepare("SELECT 1 FROM apply_queue_deferrals WHERE channel = ? AND not_before > ?").get(channel, now)) {
       return { stop: "deferred" };
     }
+    if (db.prepare(`SELECT 1 FROM apply_queue WHERE channel = ?
+      AND state = 'parked' AND needs_check = 1`).get(channel)) {
+      return { stop: "needs-reconciliation" };
+    }
     if (cap !== undefined) {
       const cutoff = new Date(time.getTime() - APPLY_DAY_MS).toISOString();
       const { total } = db.prepare(`SELECT COUNT(*) AS total FROM applications
@@ -107,7 +111,7 @@ export function claimApply(channel: string, cap: number | undefined, time: Date,
       LEFT JOIN application_drafts d ON d.gig_key = q.gig_key
       WHERE q.channel = ? AND q.state = 'queued' AND q.not_before <= ?
         AND NOT EXISTS (SELECT 1 FROM apply_queue r WHERE r.gig_key = q.gig_key AND r.state = 'running')
-      ORDER BY (d.gig_key IS NOT NULL) DESC,
+      ORDER BY q.needs_check DESC, (d.gig_key IS NOT NULL) DESC,
         -- Compare the top of the posted range as annualized pay.
         COALESCE(g.rate_max, g.rate_min) * CASE g.rate_unit WHEN 'hour' THEN 2080 WHEN 'month' THEN 12 ELSE 1 END DESC,
         q.created_at, q.gig_key LIMIT 1`).get(channel, now) as unknown as QueueRow | undefined;
