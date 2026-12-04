@@ -53,6 +53,14 @@ CREATE INDEX IF NOT EXISTS idx_gigs_unavailable ON gigs(unavailable_since);
 -- a draft long before, or without ever, being marked "applied" -- see
 -- store/drafts.ts's markDraftSubmitted() for the one transition (draft
 -- 'submitted' + gig 'applied') that keeps both in sync, atomically.
+CREATE TABLE IF NOT EXISTS content_items (
+  id TEXT PRIMARY KEY,
+  hash TEXT NOT NULL,
+  source TEXT NOT NULL,
+  item_json TEXT NOT NULL,
+  UNIQUE (source, hash)
+);
+
 CREATE TABLE IF NOT EXISTS application_drafts (
   gig_key      TEXT PRIMARY KEY REFERENCES gigs(key),
   content      TEXT NOT NULL,      -- JSON-stringified DraftContent ({coverText, answers})
