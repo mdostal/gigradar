@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createPlaywrightActuator } from "../../apply/engine/playwright-actuator.js";
 import { registerBuiltinAtsDrivers } from "../../apply/engine/register-builtin.js";
@@ -18,9 +19,11 @@ function answerSource(ref: string | undefined): AnswerSource | undefined {
 
 export const engineCandidate: ApplyCandidate = async (fixture, knowledge) => {
   registerBuiltinAtsDrivers();
-  const fixtureDir = new URL("./fixtures/engine/", import.meta.url);
-  const html = await readFile(new URL(`${fixture.id}.html`, fixtureDir), "utf8");
-  const confirmation = '<!DOCTYPE html><main id="application_confirmation"><h1>Thank you for applying.</h1></main>';
+  const fixtureDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "engine");
+  const [html, confirmation] = await Promise.all([
+    readFile(path.join(fixtureDir, `${fixture.id}.html`), "utf8"),
+    readFile(path.join(fixtureDir, `${fixture.platform}-confirmation.html`), "utf8"),
+  ]);
   const resume = knowledge.resumes.find(({ id }) => id === chooseResume(fixture, knowledge));
   const browser = await chromium.launch({ args: ["--disable-gpu"] });
   let tempDir: string | undefined;
