@@ -44,6 +44,19 @@ CREATE TABLE IF NOT EXISTS gigs (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_gigs_source_external ON gigs(source_id, external_id);
 CREATE INDEX IF NOT EXISTS idx_gigs_status ON gigs(status);
 CREATE INDEX IF NOT EXISTS idx_gigs_unavailable ON gigs(unavailable_since);
+CREATE TABLE IF NOT EXISTS inbox_followups (
+  mailbox TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  subject TEXT,
+  received_at INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  action TEXT,
+  gig_key TEXT REFERENCES gigs(key) ON DELETE SET NULL,
+  PRIMARY KEY (mailbox, message_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_followups_gig ON inbox_followups(gig_key, received_at);
+CREATE INDEX IF NOT EXISTS idx_followups_thread ON inbox_followups(mailbox, thread_id, received_at);
 
 -- LLM-drafted applications (assisted-apply-drafting epic,
 -- draft-generation-foundation story). One row per gig, keyed by the SAME
@@ -67,6 +80,32 @@ CREATE TABLE IF NOT EXISTS application_drafts (
   generated_at TEXT NOT NULL,      -- ISO datetime, set on every saveDraft() (including regeneration)
   approved_at  TEXT,               -- ISO datetime, set when status -> 'approved'
   submitted_at TEXT                -- ISO datetime, set when status -> 'submitted'
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS applications (
+  gig_key TEXT PRIMARY KEY REFERENCES gigs(key),
+  channel TEXT NOT NULL,
+  resume_used TEXT,
+  answers_used TEXT,
+  confirmation TEXT,
+  submitted_at TEXT NOT NULL
+) STRICT;
+
+-- Preserve known submission dates from before application recording existed.
+INSERT INTO applications (gig_key, channel, submitted_at)
+  SELECT gig_key, 'unknown', submitted_at FROM application_drafts
+  WHERE status = 'submitted' AND submitted_at IS NOT NULL
+  ON CONFLICT(gig_key) DO NOTHING;
+
+CREATE INDEX IF NOT EXISTS idx_applications_submitted_at ON applications(submitted_at);
+
+CREATE TABLE IF NOT EXISTS application_confirmation_emails (
+  mailbox TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  gig_key TEXT NOT NULL REFERENCES applications(gig_key),
+  subject TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  PRIMARY KEY (mailbox, message_id)
 ) STRICT;
 
 -- LLM-generated per-gig interview prep packets (career-crm epic,

@@ -27,6 +27,8 @@ export interface SubmitAdapter {
 export interface SubmitResult {
   ok: true;
   confirmation: string;
+  resumeUsed?: string;
+  answersUsed?: Record<string, string>;
 }
 
 /** Include the content fingerprint so two versions with the same original filename cannot be confused. */

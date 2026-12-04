@@ -41,7 +41,6 @@ import { Cron } from "croner";
 import { startSidecarHealthCheck } from "./sidecar-health.js";
 import { evaluateAutoFire } from "../lib/apply/autofire.js";
 import { chooseResume, resumeSubmitProblem } from "../lib/apply/resume-choice.js";
-import { getDb, withTransaction } from "../lib/store/db.js";
 import { getResumeOverride } from "../lib/store/resume-overrides.js";
 import { runRadar, stageApplication } from "../lib/apply/runner.js";
 import { loadConfig } from "../lib/config/load.js";
@@ -49,7 +48,8 @@ import { resolveLlmCredential } from "../lib/config/env-store.js";
 import { sendDesktopNotification } from "../lib/notify/desktop.js";
 import { raiseIssue, resolveIssuesForSource } from "../lib/notify/issues.js";
 import { registerAllSources } from "../lib/sources/register-all.js";
-import { getDraft, getGig, gigKey, markDraftFailed, markDraftSubmitted, markDraftSubmitting, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
+import { getDraft, getGig, gigKey, markDraftFailed, recordApplication, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
+import { reserveApplicationSubmission } from "../lib/store/applications.js";
 import { KEEPALIVE_TARGETS, keepAliveSession } from "../lib/auth/session-keepalive.js";
 import { getSubmitAdapter, readResumeAttachment, submitReviewedApplication } from "../lib/submit/adapter.js";
 import type { ApplyProfileConfig, Config, Gig, MatchResult, SourceConfig } from "../lib/types.js";
@@ -276,36 +276,36 @@ async function attemptAutoFire(
     return;
   }
 
-  const db = getDb();
-  let claimed = false;
+  if (!decision.ruleSnapshot || !reserveApplicationSubmission(key, decision.ruleSnapshot.dailyCap)) return;
+  let submitted = false;
   try {
-    const preparation = withTransaction(db, () => {
-      const latest = getDraft(key, { db });
-      if (!latest || latest.status === "submitting" || latest.status === "submitted") return;
-      const choice = chooseResume(gig, applyProfile, getResumeOverride(key, { db }));
-      const problem = resumeSubmitProblem(choice, latest.content.resumeId);
-      if (problem) throw new Error(problem);
-      const resume = applyProfile.resumes?.find((record) => record.id === choice.resumeId);
-      if (!resume) throw new Error("The chosen resume is no longer stored.");
-      markDraftSubmitting(key, { db });
-      return { latest, resume };
-    });
-    if (!preparation) return;
-    claimed = true;
-    const { latest, resume } = preparation;
-    await submitReviewedApplication(adapter, gig, latest.content, applyProfile, readResumeAttachment(resume));
-    markDraftSubmitted(key);
+    const latest = getDraft(key);
+    const choice = chooseResume(gig, applyProfile, getResumeOverride(key));
+    const problem = resumeSubmitProblem(choice, latest?.content.resumeId);
+    if (problem) throw new Error(problem);
+    const resume = applyProfile.resumes?.find((record) => record.id === choice.resumeId);
+    if (!latest || !resume) throw new Error("The draft or chosen resume is unavailable.");
+
+    const result = await submitReviewedApplication(adapter, gig, latest.content, applyProfile, readResumeAttachment(resume));
+    submitted = true;
+    recordApplication({
+      gigKey: key,
+      channel: `adapter:${adapter.id}`,
+      resumeUsed: resume.id,
+      answersUsed: result.answersUsed ?? null,
+      confirmation: result.confirmation,
+    }, { requireDraft: true, allowInFlight: true });
     console.log(`gigradar scheduler: auto-fired application for "${gig.title}" (${key}).`);
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    if (claimed) markDraftFailed(key, message);
+    if (!submitted) markDraftFailed(key, message);
     // severity "error", not "warning" -- unlike an evaluation bug above,
     // this is a real submission ATTEMPT that failed; a materially bigger
     // deal (see design-discussion.md §3.3 in the notifications-epic docs).
     await raiseIssue({
       severity: "error",
       source: `autofire-submit:${key}`,
-      title: "Auto-fire submit failed",
+      title: submitted ? "Application sent but recording failed" : "Auto-fire submit failed",
       message,
       context: { gigKey: key, sourceId: gig.sourceId },
     });
@@ -603,7 +603,11 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
       // claude-code-harness mode for every custom-llm/gmail-digest source's
       // real scheduled scan -- found live while verifying a new source
       // preset's Capture Login end to end).
-      const result = await runRadarFn(cycleConfig, {}, { credential: resolveLlmCredential() });
+      const result = await runRadarFn(cycleConfig, {}, {
+        credential: resolveLlmCredential(),
+        // Digest extraction can be in backoff independently of reading replies.
+        inboxSources: config.sources,
+      });
 
       const erroredIds = new Set(result.errors.map((e) => e.sourceId));
       for (const source of cycleConfig.sources as SourceConfig[]) {

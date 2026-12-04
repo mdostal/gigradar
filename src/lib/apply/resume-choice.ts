@@ -142,4 +142,3 @@ export class ResumeMismatchError extends Error {
     this.name = "ResumeMismatchError";
   }
 }
-
