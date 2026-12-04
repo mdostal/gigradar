@@ -1739,6 +1739,102 @@ cycle; if that reload fails the cycle is skipped.
   or make it unreachable from a surface. Guard the mechanism (everything
   goes through `evaluateAutoFire()`), not the owner's choice.
 
+## Apply engine (`src/lib/apply/engine/`)
+
+One engine fills an application form on any applicant-tracking system. A new
+ATS is a driver plugin, not an edit to the loop (PANT-1839; the first driver,
+Greenhouse, is PANT-1857).
+
+- **Three roles** (`types.ts`):
+  - An `AtsDriver` knows one ATS's markup: `matches(url)`,
+    `snapshot(html, url)`, `plan(snapshot, answers)` and
+    `submitAction(snapshot)`. **Drivers are pure.** HTML goes in and data
+    comes out; a driver never touches a browser or the network, so it is
+    tested against saved HTML. A driver throws on a page it does not
+    understand instead of guessing a state.
+  - A `FormActuator` is the only thing that touches a browser: `open`,
+    `html`, `url`, `perform(action)`, `close`.
+    `createPlaywrightActuator(page)` (`playwright-actuator.ts`) is the real
+    one. Its `html()` returns the live DOM with typed, ticked and selected
+    state written into attributes, because `page.content()` alone does not
+    show them. `createFixtureActuator()` (`testing/fixture-actuator.ts`) is
+    the scripted in-memory one that tests use.
+  - `runApplyItem(item, deps)` (`run.ts`) runs one application through
+    injected ports. It imports no store and no browser.
+- **What a driver returns.** A `FormSnapshot` has a `state` (`form`,
+  `confirmation`, `human-verification`, `closed`, `already-applied` or
+  `rate-limited`), the questions and the errors the page displays. Each
+  `FormQuestion` carries its verbatim label, kind, required flag, visible
+  option texts and format rules. A plan is a list of `FillAction`s: `type`,
+  `select-native`, `click` (a real click), `click-option` (the option with
+  this exact visible text), `upload` and `check`.
+- **Answers** (`answers.ts`, `resolveAnswers()`). An answer comes from the
+  profile, answer memory or the chosen resume, or the question stays
+  unanswered. Nothing is guessed or composed.
+  - Identity questions (name, email, phone, links) match a profile key on the
+    whole label.
+  - A saved answer is used only when its saved question equals the label
+    after normalisation, or when the label is its topic and adds no word the
+    saved question lacks. A near miss matches nothing: a work-authorisation
+    answer does not answer a sponsorship or citizenship question.
+  - A choice is made by option text, never by position. An answer that is not
+    one of the options leaves the question unanswered.
+  - Digits-only and number fields get plain digits (`$185,000` becomes
+    `185000`). An answer over `maxLength` is left out, never truncated.
+  - Long free text and consents need an exact saved answer. A legal
+    commitment (typed-name signature, NDA, non-compete, arbitration) is never
+    given by the engine. Every consent given or declined is returned as a
+    `ConsentRecord` with the verbatim text.
+- **The run.** `runApplyItem()` goes through these steps and stops at the
+  first that ends the attempt:
+  1. `findDuplicate` reports a prior application: `duplicate`, nothing
+     opened.
+  2. No driver matches the URL: `skipped`.
+  3. Open and snapshot. A page that is not a form maps to `closed`,
+     `duplicate` (already applied), `rate-limited` or `needs-human`.
+  4. Resolve answers. A required question with no answer calls
+     `onNeedsAnswer` for each one and returns `needs-answer`. Nothing is
+     filled.
+  5. Perform the planned actions and snapshot again. Displayed errors, or a
+     dropdown that does not show the chosen option, return `failed`.
+  6. Ask `decideSubmit(item)`. Not allowed returns `filled` with the
+     decision's reasons. This is where the caller applies the owner's submit
+     policy (`evaluateAutoFire()`, see "Submit policy" above); the engine has
+     no opinion of its own.
+  7. Perform the submit action and snapshot again, waiting a short while for
+     the page to change (`deps.settle`). A confirmation state returns
+     `submitted` with the text observed. Human verification returns
+     `needs-human`. Anything else returns `failed`.
+
+  **Success is only an observed confirmation.** A submit that did not throw
+  is not a success. `ApplyResult.submitAttempted` tells a `failed` or
+  `needs-human` after the click (outcome unknown, check before retrying)
+  from one before it. An exception from the driver or actuator returns
+  `failed` with its message. The actuator is always closed and
+  `onAttemptEnd` is called exactly once.
+- **What a result holds.** An `ApplyResult` has the status, the reasons, the
+  labels and sources of the answers used (`profile:<key>`, `answer:<topic>`,
+  `resume:<id>`), the unanswered questions, the consents and the resume id.
+  It never holds an answer value or anything from the browser session.
+- **Greenhouse** (`drivers/greenhouse.ts`) matches `boards.greenhouse.io`,
+  `job-boards.greenhouse.io` and any URL with a `gh_jid` parameter. It parses
+  the page with `linkedom`.
+  - Its dropdowns are react-select comboboxes. React ignores a synthetic
+    value, so each is planned as a `click` on the control and then a
+    `click-option` by visible text. The options are not in the HTML until the
+    control is open, so a closed control has `options: undefined` and the
+    engine checks the selected value after the fill.
+  - An emailed security-code prompt after submit is `human-verification`
+    (`security-code`), which the run reports as `needs-human`.
+  - Field errors (`[id$="-error"]`, `.helper-text--error`, `[role=alert]`)
+    are read with their field's label.
+- **Adding a driver.** Implement `AtsDriver`, save a few pages of the ATS as
+  HTML fixtures with invented applicant data, and test `snapshot()` and
+  `plan()` against them and `runApplyItem()` through
+  `createFixtureActuator()`. A built-in driver goes in
+  `register-builtin.ts`. A private one calls `registerAtsDriver()` from the
+  user layer and needs no core edit.
+
 ## Agent integration: MCP server (`agent-integration` epic)
 
 `src/mcp/server.ts` (`npm run mcp`) exposes gigradar over the Model Context
