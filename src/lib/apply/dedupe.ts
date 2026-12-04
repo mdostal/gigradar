@@ -188,7 +188,7 @@ interface QueueMatchRow {
   company: string | null;
   role: string;
   state: string;
-  claimed_at: string | null;
+  claim_seq: number | null;
   updated_at: string;
 }
 
@@ -258,7 +258,7 @@ export function findDuplicateApplication(input: FindDuplicateInput, opts: DbOpti
 
   const rows = db
     .prepare(
-      `SELECT id, gig_key, platform, company, role, state, claimed_at, updated_at FROM apply_queue
+      `SELECT id, gig_key, platform, company, role, state, claim_seq, updated_at FROM apply_queue
        WHERE state = 'running' OR (state = 'done' AND last_status = 'submitted') OR (state = 'parked' AND last_status = 'filled')
        ORDER BY CASE state WHEN 'done' THEN 0 WHEN 'parked' THEN 1 ELSE 2 END, updated_at, id`,
     )
@@ -271,9 +271,8 @@ export function findDuplicateApplication(input: FindDuplicateInput, opts: DbOpti
     const running = row.state === "running";
     if (running && own?.state === "running") {
       // Both lanes are on the same role: the earlier claim goes ahead, the later one is the duplicate.
-      const theirs = row.claimed_at ?? row.updated_at;
-      const mine = own.claimed_at ?? own.updated_at;
-      if (theirs > mine || (theirs === mine && row.id > own.id)) continue;
+      // claim_seq is strictly increasing across claims, so the order is exact even within one millisecond.
+      if ((row.claim_seq ?? 0) > (own.claim_seq ?? 0)) continue;
     }
     const submitted = row.state === "done";
     return {

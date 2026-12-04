@@ -5,7 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { saveConfig } from "../../lib/config/save.js";
-import { closeDb, getGig, listGigs, recordScan } from "../../lib/store/index.js";
+import { closeDb, finishApplyAttempt, getGig, listGigs, recordScan, startApplyAttempt } from "../../lib/store/index.js";
 import type { Gig } from "../../lib/types.js";
 import { GIG_STATUS_VALUES, createServer } from "../server.js";
 
@@ -117,6 +117,7 @@ describe("createServer: tool registration", () => {
         "explain_gate",
         "generate_draft",
         "generate_prep_packet",
+        "get_apply_tally",
         "get_config",
         "get_draft",
         "get_gig",
@@ -182,6 +183,22 @@ describe("createServer: tool registration", () => {
       const tool = tools.find((t) => t.name === "update_gig_status");
       const statusSchema = (tool?.inputSchema.properties as Record<string, { enum?: string[] }>)?.status;
       expect(statusSchema?.enum?.slice().sort()).toEqual([...GIG_STATUS_VALUES].sort());
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("get_apply_tally", () => {
+  it("returns daily counts from the persisted attempt log", async () => {
+    const id = startApplyAttempt({ gigKey: "test:1", platform: "lever" }, { now: "2026-12-03T23:59:00Z" });
+    finishApplyAttempt(id, { status: "submitted", confirmation: "Received" }, { now: "2026-12-04T00:01:00Z" });
+
+    const { client, close } = await connectedClient();
+    try {
+      expect(parseJsonResult(await client.callTool({
+        name: "get_apply_tally", arguments: { sinceIso: "2026-12-04T00:00:00Z" },
+      }))).toEqual([{ day: "2026-12-04", platform: "lever", status: "submitted", count: 1 }]);
     } finally {
       await close();
     }

@@ -27,6 +27,7 @@ import {
   markInterruptedAttempts,
   platformSubmissionTimes,
   recoverStaleApplyItems,
+  startApplyAttempt,
   withTransaction,
   type ApplyAnswerUsed,
   type ApplyAttemptStatus,
@@ -35,6 +36,7 @@ import {
   type StoredApplyQueueItem,
 } from "../store/index.js";
 import type { Config, PlatformRateLimit } from "../types.js";
+import { findDuplicateApplication, type DuplicateApplication } from "./dedupe.js";
 
 const DAY_MS = 86_400_000;
 
@@ -88,6 +90,12 @@ export interface NextApplyItemInput {
   leaseMs?: number;
 }
 
+/** A queue item nextApplyItem() claimed, found to be a duplicate, logged as one and did not hand out. */
+export interface SkippedDuplicate {
+  item: StoredApplyQueueItem;
+  duplicateOf: DuplicateApplication;
+}
+
 export type NextApplyItemResult =
   | {
       /**
@@ -99,6 +107,8 @@ export type NextApplyItemResult =
       reason: null;
       /** Items of any platform whose lane had died, recovered by this call (the claimed item may be one of them). */
       recovered: StoredApplyQueueItem[];
+      /** Items this call claimed and recorded as duplicates before reaching this one. */
+      duplicates: SkippedDuplicate[];
     }
   | {
       item: null;
@@ -114,6 +124,7 @@ export type NextApplyItemResult =
       /** When to try again, when that is known. */
       availableAt: string | null;
       recovered: StoredApplyQueueItem[];
+      duplicates: SkippedDuplicate[];
     };
 
 /**
@@ -123,6 +134,14 @@ export type NextApplyItemResult =
  * `interrupted`), checks the platform's hold and cap, then claims in drain
  * order. Items other lanes are working on count against the cap, so lanes
  * running in parallel cannot overshoot it.
+ *
+ * A claimed item is checked with findDuplicateApplication() before it is
+ * handed out. A duplicate is never returned: an attempt is logged for it as
+ * `duplicate` (naming the earlier application), the item is finished, or
+ * parked as `duplicate-pending` when that application is still in flight,
+ * and the next item is claimed instead. That covers what the store knows
+ * (recorded applications, the result log, the queue); an item with
+ * `needsCheck` still needs the site itself checked.
  *
  * The claim is a lease of `leaseMs`. A lane whose work may outlast it
  * calls extendApplyLease() as a heartbeat; when that returns null the lane
@@ -139,7 +158,7 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
 
     const hold = getPlatformHold(platform, { db, now });
     if (hold) {
-      return { item: null, reason: "deferred" as const, detail: `${platform}: on hold until ${hold} after a rate limit`, availableAt: hold, recovered };
+      return { item: null, reason: "deferred" as const, detail: `${platform}: on hold until ${hold} after a rate limit`, availableAt: hold, recovered, duplicates: [] };
     }
 
     const cap = platformDailyCap(platform, config);
@@ -156,12 +175,33 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
             `${platform}: ${times.length} of ${cap} applications submitted in the last 24 hours` + (inFlight > 0 ? `, ${inFlight} in progress` : ""),
           availableAt: freeing ? new Date(Date.parse(freeing) + DAY_MS).toISOString() : null,
           recovered,
+          duplicates: [],
         };
       }
     }
 
-    const item = claimNextApplyItem({ platform, lane: input.lane, leaseMs: input.leaseMs, now }, { db });
-    if (item) return { item, reason: null, recovered };
+    const duplicates: SkippedDuplicate[] = [];
+    for (;;) {
+      const item = claimNextApplyItem({ platform, lane: input.lane, leaseMs: input.leaseMs, now }, { db });
+      if (!item) break;
+      const duplicateOf = findDuplicateApplication({ gigKey: item.gigKey, company: item.company, role: item.role, queueId: item.id }, { db });
+      if (!duplicateOf) return { item, reason: null, recovered, duplicates };
+
+      const attemptId = startApplyAttempt({ queueId: item.id, gigKey: item.gigKey, platform, lane: input.lane }, { db, now });
+      const activity = duplicateOf.inFlight ? "An application is in progress" : "An application was already recorded";
+      const company = duplicateOf.company ? ` at ${duplicateOf.company}` : "";
+      const outcome = recordApplyResult(
+        item.id,
+        attemptId,
+        {
+          status: "duplicate",
+          note: `${activity} for ${duplicateOf.title}${company} (${duplicateOf.gigKey}) through ${duplicateOf.channel}.`,
+          duplicateOf: duplicateOf.queueId,
+        },
+        { db, now, config },
+      );
+      duplicates.push({ item: outcome.item, duplicateOf });
+    }
 
     const waiting = listApplyQueue({ platform, state: ["queued", "deferred"] }, { db });
     const ready = waiting.filter((i) => i.notBefore === null || i.notBefore <= now);
@@ -173,6 +213,7 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
         detail: `${platform}: ${ready.length} item(s) waiting on the same gig being applied to on another platform`,
         availableAt: null,
         recovered,
+        duplicates,
       };
     }
     const held = waiting.map((i) => i.notBefore!).sort();
@@ -183,9 +224,10 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
         detail: `${platform}: ${held.length} item(s) held back until ${held[0]}`,
         availableAt: held[0]!,
         recovered,
+        duplicates,
       };
     }
-    return { item: null, reason: "empty" as const, detail: `${platform}: nothing waiting in the apply queue`, availableAt: null, recovered };
+    return { item: null, reason: "empty" as const, detail: `${platform}: nothing waiting in the apply queue`, availableAt: null, recovered, duplicates };
   });
 }
 
@@ -293,7 +335,8 @@ export function recordApplyResult(
       {
         status: result.status,
         confirmation: result.confirmation,
-        reasons: result.reasons,
+        // The note is kept in the log too, so the attempt says why on its own.
+        reasons: result.note ? [...new Set([result.note, ...(result.reasons ?? [])])] : result.reasons,
         answersUsed: result.answersUsed,
         resumeUsed: result.resumeUsed,
       },

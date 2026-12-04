@@ -13,6 +13,7 @@ import { recordScan } from "../../store/gigs.js";
 import {
   enqueueApplication,
   extendApplyLease,
+  finishApplyAttempt,
   getApplyAttempt,
   getApplyItem,
   getPlatformHold,
@@ -261,6 +262,93 @@ describe("nextApplyItem", () => {
     enqueue("1", "lever");
     expect(nextApplyItem({ platform: "greenhouse", lane: "lane-1", config: cfg(), now: at(0) }, { db }).item?.platform).toBe("greenhouse");
     expect(nextApplyItem({ platform: "lever", lane: "lane-2", config: cfg(), now: at(1) }, { db })).toMatchObject({ item: null, reason: "in-flight" });
+  });
+});
+
+describe("duplicate checks before handing an item to the caller", () => {
+  it.each(["manual", "import", "lever"])("skips a recorded %s application and returns a different role", (channel) => {
+    recordScan(
+      [{ sourceId: "original", gigs: [{ sourceId: "original", externalId: "1", title: "Sr. Platform Engineer (Remote)", company: "Example Robotics, Inc.", url: "https://example.test/original" }] }],
+      { db, now: at(-60) },
+    );
+    recordApplication({ gigKey: "original:1", channel, resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: at(-30) }, { db });
+    const duplicate = enqueueApplication(
+      { gigKey: "board:2", platform: "greenhouse", url: "https://example.test/duplicate", company: "example robotics llc", role: "Senior Platform Engineer", hasDraft: true },
+      { db, now: at(-10) },
+    ).item;
+    const available = enqueueApplication(
+      { gigKey: "board:3", platform: "greenhouse", url: "https://example.test/available", company: "Example Robotics", role: "Staff Platform Engineer" },
+      { db, now: at(-10) },
+    ).item;
+
+    const next = nextApplyItem({ platform: "greenhouse", config: cfg(), now: at(0) }, { db });
+
+    expect(next.item?.id).toBe(available.id);
+    expect(next.duplicates).toMatchObject([{ item: { id: duplicate.id, state: "done" }, duplicateOf: { gigKey: "original:1", channel } }]);
+    expect(getApplyItem(duplicate.id, { db })).toMatchObject({ state: "done", lastStatus: "duplicate" });
+    expect(listApplyAttempts({ gigKey: duplicate.gigKey }, { db })).toMatchObject([
+      { status: "duplicate", reasons: [expect.stringContaining(`Sr. Platform Engineer (Remote) at Example Robotics, Inc. (original:1) through ${channel}`)] },
+    ]);
+  });
+
+  it("the same gig queued on a second platform is not handed out while the first is running, nor after it is submitted", () => {
+    const viaGreenhouse = enqueue("20", "greenhouse");
+    const viaLinkedIn = enqueue("20", "linkedin-easy-apply");
+    const first = nextApplyItem({ platform: "greenhouse", lane: "lane-1", config: cfg(), now: at(0) }, { db });
+    expect(first.item?.id).toBe(viaGreenhouse.id);
+    expect(nextApplyItem({ platform: "linkedin-easy-apply", lane: "lane-2", config: cfg(), now: at(1) }, { db })).toMatchObject({ item: null, reason: "in-flight" });
+    expect(getApplyItem(viaLinkedIn.id, { db })?.state).toBe("queued");
+
+    const attemptId = startApplyAttempt({ queueId: viaGreenhouse.id, gigKey: "src:20", platform: "greenhouse", lane: "lane-1" }, { db, now: at(1) });
+    recordApplyResult(viaGreenhouse.id, attemptId, { status: "submitted", confirmation: "Application received" }, { db, now: at(2) });
+
+    const second = nextApplyItem({ platform: "linkedin-easy-apply", lane: "lane-2", config: cfg(), now: at(3) }, { db });
+    expect(second.item).toBeNull();
+    expect(second.duplicates).toHaveLength(1);
+    expect(getApplyItem(viaLinkedIn.id, { db })).toMatchObject({ state: "done", lastStatus: "duplicate", lastNote: expect.stringContaining("greenhouse") });
+    expect(listApplyAttempts({ status: "submitted" }, { db })).toHaveLength(1);
+  });
+
+  it("the same role from another source is parked while the first copy is in progress, and released if that fails for good", () => {
+    const config = cfg({ maxAttempts: 1 });
+    const later = enqueueApplication(
+      { gigKey: "other:1", platform: "greenhouse", url: "https://example.test/duplicate", company: "Example Co 1", role: "Staff Engineer" },
+      { db, now: at(-10) },
+    ).item;
+    const first = enqueue("1", "lever");
+    expect(nextApplyItem({ platform: "lever", lane: "lane-1", config, now: at(0) }, { db }).item?.id).toBe(first.id);
+    // Same instant: claim order, not the clock, decides which copy goes ahead.
+    expect(nextApplyItem({ platform: "greenhouse", lane: "lane-2", config, now: at(0) }, { db }).item).toBeNull();
+    expect(getApplyItem(later.id, { db })).toMatchObject({ state: "parked", lastStatus: "duplicate-pending", duplicateOf: first.id });
+    expect(listApplyAttempts({ platform: "greenhouse" }, { db })).toMatchObject([{ status: "duplicate", reasons: [expect.stringContaining("in progress")] }]);
+
+    const attemptId = startApplyAttempt({ queueId: first.id, gigKey: "src:1", platform: "lever", lane: "lane-1" }, { db, now: at(1) });
+    recordApplyResult(first.id, attemptId, { status: "failed" }, { db, now: at(2), config });
+    expect(nextApplyItem({ platform: "greenhouse", lane: "lane-2", config, now: at(3) }, { db }).item?.id).toBe(later.id);
+  });
+
+  it("closes an expired claim when a submission for the same gig is in the result log", () => {
+    enqueue("1");
+    const first = nextApplyItem({ platform: "greenhouse", config: cfg(), now: at(0), leaseMs: 60_000 }, { db });
+    const interrupted = startApplyAttempt({ queueId: first.item!.id, gigKey: "src:1", platform: "greenhouse" }, { db, now: at(0) });
+    const confirmed = startApplyAttempt({ gigKey: "src:1", platform: "lever" }, { db, now: at(0) });
+    finishApplyAttempt(confirmed, { status: "submitted", confirmation: "Application received" }, { db, now: at(0) });
+
+    const next = nextApplyItem({ platform: "greenhouse", config: cfg(), now: at(2) }, { db });
+    expect(next.item).toBeNull();
+    expect(getApplyItem(first.item!.id, { db })).toMatchObject({ state: "done", lastStatus: "duplicate", lastNote: expect.stringContaining("lever") });
+    expect(getApplyAttempt(interrupted, { db })?.status).toBe("interrupted");
+  });
+
+  it("checks hand-recorded applications before handing a recovered item out again", () => {
+    enqueue("1");
+    recordScan([{ sourceId: "src", gigs: [{ sourceId: "src", externalId: "1", title: "Staff Engineer", url: "https://example.test/jobs/1" }] }], { db, now: at(-60) });
+    const first = nextApplyItem({ platform: "greenhouse", config: cfg(), now: at(0), leaseMs: 60_000 }, { db });
+    recordApplication({ gigKey: "src:1", channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: at(1) }, { db });
+
+    const next = nextApplyItem({ platform: "greenhouse", config: cfg(), now: at(2) }, { db });
+    expect(next.item).toBeNull();
+    expect(getApplyItem(first.item!.id, { db })).toMatchObject({ state: "done", lastStatus: "duplicate", lastNote: expect.stringContaining("manual") });
   });
 });
 

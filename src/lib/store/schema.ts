@@ -347,6 +347,7 @@ CREATE TABLE IF NOT EXISTS apply_queue (
   lease_owner      TEXT,               -- the lane holding a running row
   lease_expires_at TEXT,               -- ISO datetime
   claimed_at       TEXT,               -- ISO datetime of the last claim
+  claim_seq        INTEGER,            -- strictly increasing across claims: which of two running rows was claimed first
   duplicate_of     INTEGER REFERENCES apply_queue(id), -- the item this one is held as a duplicate of
   created_at       TEXT NOT NULL,
   updated_at       TEXT NOT NULL,      -- ISO datetime of the last state change

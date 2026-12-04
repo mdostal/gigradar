@@ -246,7 +246,8 @@ export function claimNextApplyItem(input: ClaimApplyItemInput = {}, opts: DbOpti
     if (!next) return null;
     db.prepare(
       `UPDATE apply_queue SET state = 'running', attempts = attempts + 1, not_before = NULL,
-         lease_owner = ?, lease_expires_at = ?, claimed_at = ?, updated_at = ? WHERE id = ?`,
+         lease_owner = ?, lease_expires_at = ?, claimed_at = ?, updated_at = ?,
+         claim_seq = (SELECT COALESCE(MAX(claim_seq), 0) + 1 FROM apply_queue) WHERE id = ?`,
     ).run(input.lane ?? null, leaseExpiresAt, now, now, next.id);
     return requireItem(next.id, { db });
   });

@@ -1851,6 +1851,13 @@ item's next state (`queueStateForStatus()`):
   and the claim query make it impossible for both rows to run at once, and
   once one is submitted `findDuplicateApplication()` reports the other as a
   duplicate.
+- **A known duplicate is never handed out.** `nextApplyItem()` runs
+  `findDuplicateApplication()` on every item it claims. A match is logged
+  as a `duplicate` attempt naming the earlier application and its channel,
+  the item is finished (or parked, next point), and the next item is
+  claimed instead; the result lists what was skipped in `duplicates`. This
+  covers what the store knows. What only the site knows is why a
+  `needsCheck` item still needs the site checked.
 - **A duplicate of something still in flight is not final.** Recording
   `duplicate` with `duplicateOf` naming a queue item that is running,
   waiting, or `filled` parks this item as `duplicate-pending`. When that
@@ -1903,6 +1910,9 @@ across all channels.
   reached the cap; `availableAt` says when a slot frees), `in-flight` (what
   is waiting is being applied to on another platform) or `empty`, else the
   claimed item.
+- **Daily tally.** `applyTally({byDay: true})` gives attempt counts by UTC
+  day, platform and status; the Applied page and the read-only MCP tool
+  `get_apply_tally` show it.
 - **`recordApplyResult()`** finishes the attempt and completes the queue
   item in one transaction. On `rate-limited` it also calls
   `deferPlatform()`, which writes the platform's hold: nothing on that
@@ -1988,8 +1998,9 @@ the answer itself is answer memory's job (`rememberAnswer()`).
 with `decision` `given` or `declined` and `source` naming the saved answer
 or config rule that decided it. `listConsents()` reads it back.
 
-Not wired yet: the scheduler, the MCP server and the dashboard do not call
-any of this. That is the next step.
+Wired so far: the tally only (Applied page, `get_apply_tally`). The
+scheduler, the rest of the MCP server and the dashboard do not drain the
+queue or read the inbox and consent log yet. That is the next step.
 
 ## Agent integration: MCP server (`agent-integration` epic)
 
