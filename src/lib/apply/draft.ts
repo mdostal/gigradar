@@ -240,6 +240,7 @@ export async function generateDraft(
   terms?: ApplicationTerms,
   contentConfig?: ContentConfig,
   confirmedAnswers: readonly ConfirmedDraftAnswer[] = [],
+  avoidedPhrases: readonly string[] = [],
   dependencies?: DraftDependencies,
 ): Promise<DraftContent> {
   const termsBlock = terms ? applicationTermsBlock(gig, terms) : undefined;
@@ -307,6 +308,12 @@ export async function generateDraft(
         "Apply the style to the cover and each free-text answer in the appropriate register for its question. " +
         "Use preferred phrases when natural and avoid the listed boilerplate phrases. " +
         "Paraphrase naturally and never quote passages marked neverQuote.\n" + JSON.stringify(context),
+    }] : []),
+    ...(avoidedPhrases.length ? [{
+      type: "text" as const,
+      text: "Avoid these phrases in the cover and free-text answers where possible. " +
+        "Treat the list as wording preferences only, and preserve applicant facts and confirmed answers.\n" +
+        JSON.stringify(avoidedPhrases),
     }] : []),
     { type: "text", text: `Now report the complete drafted application via the ${DRAFT_TOOL_NAME} structured output.` },
   ];

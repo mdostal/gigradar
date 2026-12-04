@@ -87,7 +87,7 @@ async function runFixture(fixture: Fixture) {
     { name: "Robin Vale", roles: [], skills: [], timezone: "UTC" },
     { email: "robin@example.invalid" },
     { kind: "claude-code-harness" },
-    fixture.format, undefined, undefined, withContent ? {} : undefined, [],
+    fixture.format, undefined, undefined, withContent ? {} : undefined, [], [],
     { listContent: () => fixture.library, request: stubModel(fixture) },
   );
   const draft = await generate(true);

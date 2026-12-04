@@ -9,7 +9,11 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { revalidatePath } from "next/cache";
 import { closeDb, getDraft, getGig, recordScan, saveDraft } from "@/lib/store";
-import { markSubmittedAction, setDraftStatusAction, updateDraftContentAction } from "../actions";
+import { listConfirmedDraftAnswers } from "@/lib/content/answer-sources";
+import { listContent } from "@/lib/store/content";
+import { listAvoidedDraftPhrases } from "@/lib/store/draft-learning";
+import { getDb } from "@/lib/store/db";
+import { markSubmittedAction, saveDraftVoiceExemplarAction, setDraftStatusAction, updateDraftContentAction } from "../actions";
 
 let tmpDir: string;
 
@@ -48,7 +52,10 @@ describe("updateDraftContentAction (AC1, AC2)", () => {
     expect(result).toEqual({ ok: true, data: { gigKey: GIG_KEY } });
     // Queried fresh from the store, not the in-memory `edited` value —
     // proves the edit actually persisted, not the original LLM output.
-    expect(getDraft(GIG_KEY)?.content).toEqual(edited);
+    expect(getDraft(GIG_KEY)?.content).toEqual({
+      ...edited,
+      originalWording: { coverText: "Original LLM output", answers: {} },
+    });
     expect(revalidatePath).toHaveBeenCalledWith("/drafts");
   });
 
@@ -136,5 +143,62 @@ describe("markSubmittedAction: atomic draft+gig status sync (AC4)", () => {
     expect(result.ok).toBe(false);
     expect(getGig(GIG_KEY)?.status).toBe("new");
     expect(revalidatePath).not.toHaveBeenCalled();
+  });
+});
+
+describe("applicant edit learning", () => {
+  it("offers an approved edit for opt-in, storing one voice-only copy even when retried", async () => {
+    seedGig({ sourceId: "src-a", externalId: "1" });
+    const original = { coverText: "Original LLM output", answers: {} };
+    saveDraft(GIG_KEY, original);
+    await setDraftStatusAction(GIG_KEY, "approved");
+    expect((await saveDraftVoiceExemplarAction(GIG_KEY, original)).ok).toBe(false);
+
+    saveDraft(GIG_KEY, original);
+    const edited = { coverText: "I led the migration.", answers: {} };
+    await updateDraftContentAction(GIG_KEY, edited);
+    const saved = getDraft(GIG_KEY)!.content;
+    expect((await saveDraftVoiceExemplarAction(GIG_KEY, saved)).ok).toBe(false);
+    await setDraftStatusAction(GIG_KEY, "approved");
+    expect(listContent()).toEqual([]);
+    expect((await saveDraftVoiceExemplarAction(GIG_KEY, original)).ok).toBe(false);
+
+    const result = await saveDraftVoiceExemplarAction(GIG_KEY, saved);
+    expect(result.ok).toBe(true);
+    expect(await saveDraftVoiceExemplarAction(GIG_KEY, saved)).toEqual(result);
+    expect(listContent()).toEqual([expect.objectContaining({
+      kind: "application", text: edited.coverText, useFor: "voice", neverQuote: true,
+    })]);
+  });
+
+  it("replaces the confirmed answer in place and skips unchanged generated answers", async () => {
+    seedGig({ sourceId: "src-a", externalId: "1" });
+    const answers = { "Availability?": "Mondays", "Travel?": "Yes" };
+    saveDraft(GIG_KEY, { coverText: "", answers });
+    getDb().prepare("INSERT INTO applicant_answers VALUES (?, ?, ?, ?, ?, ?)")
+      .run("saved", "availability", "Availability", "Mondays", "owner", "2026-01-01");
+    const result = await updateDraftContentAction(GIG_KEY, {
+      coverText: "", answers: { ...answers, "Availability?": "Tuesdays" },
+    });
+    expect(result.ok).toBe(true);
+    expect(listConfirmedDraftAnswers()).toEqual([
+      { id: "saved", question: "Availability?", answer: "Tuesdays" },
+    ]);
+  });
+
+  it("requires removal from distinct applications and clears a removal if restored", async () => {
+    const original = { coverText: "I move mountains.", answers: {} };
+    const edited = { coverText: "I led the migration.", answers: {} };
+    for (const externalId of ["1", "2"]) {
+      seedGig({ sourceId: "src-a", externalId });
+      saveDraft(`src-a:${externalId}`, original);
+    }
+    await updateDraftContentAction(GIG_KEY, edited);
+    await updateDraftContentAction(GIG_KEY, { ...edited, coverText: "I led a migration." });
+    expect(listAvoidedDraftPhrases()).toEqual([]);
+    await updateDraftContentAction("src-a:2", edited);
+    expect(listAvoidedDraftPhrases()).toEqual(["i move mountains"]);
+    await updateDraftContentAction("src-a:2", original);
+    expect(listAvoidedDraftPhrases()).toEqual([]);
   });
 });

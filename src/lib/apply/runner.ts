@@ -1,3 +1,4 @@
+import { listAvoidedDraftPhrases } from "../store/draft-learning.js";
 import { listConfirmedDraftAnswers } from "../content/answer-sources.js";
 import { sweepGmailFollowups } from "../inbox/gmail-sweep.js";
 import type { Config, DraftContent, Gig, MatchResult, RankBucketAssignment, SourceConfig } from "../types.js";
@@ -542,7 +543,7 @@ export async function stageApplication(
   const confirmedAnswers = listConfirmedDraftAnswers(storeOpts.db);
   const content = await generateDraft(
     r.gig, config.profile, config.applyProfile, credential, format, resumeId,
-    config.applicationTerms, config.content ?? {}, confirmedAnswers,
+    config.applicationTerms, config.content ?? {}, confirmedAnswers, listAvoidedDraftPhrases(storeOpts.db),
   );
   saveDraft(gigKey(r.gig.sourceId, r.gig.externalId), content, storeOpts);
 
