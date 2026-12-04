@@ -24,9 +24,12 @@ import {
   getDb,
   getPlatformHold,
   listApplyQueue,
+  markApplyItemNeedsCheck,
   markInterruptedAttempts,
   platformSubmissionTimes,
+  reconcileSubmittedApplyItems,
   recoverStaleApplyItems,
+  releaseStaleDuplicatePending,
   startApplyAttempt,
   withTransaction,
   type ApplyAnswerUsed,
@@ -39,6 +42,13 @@ import type { Config, PlatformRateLimit } from "../types.js";
 import { findDuplicateApplication, type DuplicateApplication } from "./dedupe.js";
 
 const DAY_MS = 86_400_000;
+
+/**
+ * The most items one nextApplyItem() call will claim and set aside as
+ * duplicates before it stops and asks to be called again. The call runs in
+ * one write transaction, so it must end whatever the data looks like.
+ */
+export const MAX_DUPLICATES_PER_CALL = 100;
 
 /**
  * Daily caps that apply when the config sets none for a platform. A
@@ -113,8 +123,10 @@ export type NextApplyItemResult =
   | {
       item: null;
       /**
-       * - `cap-reached`: the platform's daily cap is used up, by submissions or by items other lanes hold.
-       * - `deferred`: the platform is on hold after a rate limit, or everything waiting is held back.
+       * - `cap-reached`: the platform's daily cap is used up, by submissions, by items other lanes hold, or by
+       *   attempts that were interrupted and not yet verified as not sent.
+       * - `deferred`: the platform is on hold after a rate limit, or everything waiting is held back (also
+       *   returned, with `availableAt` now, when the call set aside MAX_DUPLICATES_PER_CALL duplicates: call again).
        * - `in-flight`: the only items waiting are gigs being applied to on another platform right now.
        * - `empty`: nothing is waiting on this platform.
        */
@@ -131,9 +143,14 @@ export type NextApplyItemResult =
  * The next item a lane should apply to on a platform, or why there is
  * none. In one transaction: takes back items whose lease expired (marking
  * their attempts, and any old attempt no running item stands behind,
- * `interrupted`), checks the platform's hold and cap, then claims in drain
- * order. Items other lanes are working on count against the cap, so lanes
- * running in parallel cannot overshoot it.
+ * `interrupted`), finishes items the result log says were submitted,
+ * releases `duplicate-pending` items whose earlier copy went stale, checks
+ * the platform's hold and cap, then claims in drain order. Items other
+ * lanes are working on count against the cap, and so does an interrupted
+ * attempt nobody has verified yet, so neither parallel lanes nor a lane
+ * that died after sending can overshoot it. When the cap is used up the
+ * only item still handed out is one flagged `needsCheck`: checking it adds
+ * no application the cap has not already counted.
  *
  * A claimed item is checked with findDuplicateApplication() before it is
  * handed out. A duplicate is never returned: an attempt is logged for it as
@@ -141,11 +158,17 @@ export type NextApplyItemResult =
  * parked as `duplicate-pending` when that application is still in flight,
  * and the next item is claimed instead. That covers what the store knows
  * (recorded applications, the result log, the queue); an item with
- * `needsCheck` still needs the site itself checked.
+ * `needsCheck` still needs the site itself checked. The loop is bounded
+ * (MAX_DUPLICATES_PER_CALL) and nothing it sets aside is claimable again
+ * within the call.
  *
  * The claim is a lease of `leaseMs`. A lane whose work may outlast it
- * calls extendApplyLease() as a heartbeat; when that returns null the lane
- * has lost the item and must stop.
+ * calls extendApplyLease(id, { lane, claimSeq: item.claimSeq }) as a
+ * heartbeat; when that returns null the lane has lost the item and must
+ * stop. Start the attempt straight after the claim (or pass `claimSeq:
+ * item.claimSeq` to startApplyAttempt()): the attempt carries the claim's
+ * token, and recordApplyResult() ignores a result from a claim that is no
+ * longer the item's.
  */
 export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): NextApplyItemResult {
   const db = opts.db ?? getDb();
@@ -155,6 +178,8 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
     const recovered = recoverStaleApplyItems(now, { db, maxAttempts: config.apply?.maxAttempts });
     markInterruptedAttempts(now, 0, { db, queueIds: recovered.map((i) => i.id) });
     markInterruptedAttempts(now, input.leaseMs ?? DEFAULT_APPLY_LEASE_MS, { db, detached: true });
+    reconcileSubmittedApplyItems(now, { db });
+    releaseStaleDuplicatePending(now, { db });
 
     const hold = getPlatformHold(platform, { db, now });
     if (hold) {
@@ -162,32 +187,37 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
     }
 
     const cap = platformDailyCap(platform, config);
+    let capReached: Extract<NextApplyItemResult, { item: null }> | null = null;
     if (cap !== null) {
       const times = platformSubmissionTimes(platform, minus24h(now), { db });
       const inFlight = listApplyQueue({ platform, state: "running" }, { db }).length;
       if (times.length + inFlight >= cap) {
         // A slot frees when enough of the oldest submissions have aged out of the window.
         const freeing = cap > 0 ? times[times.length - cap] : undefined;
-        return {
+        capReached = {
           item: null,
           reason: "cap-reached" as const,
           detail:
-            `${platform}: ${times.length} of ${cap} applications submitted in the last 24 hours` + (inFlight > 0 ? `, ${inFlight} in progress` : ""),
+            `${platform}: ${times.length} of ${cap} applications submitted (or interrupted and not yet verified) in the last 24 hours` +
+            (inFlight > 0 ? `, ${inFlight} in progress` : ""),
           availableAt: freeing ? new Date(Date.parse(freeing) + DAY_MS).toISOString() : null,
           recovered,
           duplicates: [],
         };
+        // perDay 0 switches the platform off altogether.
+        if (cap <= 0) return capReached;
       }
     }
 
     const duplicates: SkippedDuplicate[] = [];
-    for (;;) {
-      const item = claimNextApplyItem({ platform, lane: input.lane, leaseMs: input.leaseMs, now }, { db });
+    while (duplicates.length < MAX_DUPLICATES_PER_CALL) {
+      // With the cap used up, only an item that may already have been sent is handed out, to be verified.
+      const item = claimNextApplyItem({ platform, lane: input.lane, leaseMs: input.leaseMs, now, needsCheckOnly: capReached !== null }, { db });
       if (!item) break;
-      const duplicateOf = findDuplicateApplication({ gigKey: item.gigKey, company: item.company, role: item.role, queueId: item.id }, { db });
+      const duplicateOf = findDuplicateApplication({ gigKey: item.gigKey, company: item.company, role: item.role, queueId: item.id }, { db, now });
       if (!duplicateOf) return { item, reason: null, recovered, duplicates };
 
-      const attemptId = startApplyAttempt({ queueId: item.id, gigKey: item.gigKey, platform, lane: input.lane }, { db, now });
+      const attemptId = startApplyAttempt({ queueId: item.id, gigKey: item.gigKey, platform, lane: input.lane, claimSeq: item.claimSeq }, { db, now });
       const activity = duplicateOf.inFlight ? "An application is in progress" : "An application was already recorded";
       const company = duplicateOf.company ? ` at ${duplicateOf.company}` : "";
       const outcome = recordApplyResult(
@@ -202,6 +232,17 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
       );
       duplicates.push({ item: outcome.item, duplicateOf });
     }
+    if (duplicates.length >= MAX_DUPLICATES_PER_CALL) {
+      return {
+        item: null,
+        reason: "deferred" as const,
+        detail: `${platform}: ${duplicates.length} duplicates set aside in one call; call again for the next item`,
+        availableAt: now,
+        recovered,
+        duplicates,
+      };
+    }
+    if (capReached) return { ...capReached, duplicates };
 
     const waiting = listApplyQueue({ platform, state: ["queued", "deferred"] }, { db });
     const ready = waiting.filter((i) => i.notBefore === null || i.notBefore <= now);
@@ -248,6 +289,23 @@ export interface ApplyResultInput {
    * finished, and released if the other ends without a submission.
    */
   duplicateOf?: number | null;
+  /**
+   * The lane checked the site and found no application had been sent for
+   * this item. Clears the item's `needsCheck` flag whatever the status
+   * (e.g. `closed` or `failed` after the check). Without it, only
+   * `submitted` and a finishing `duplicate` clear the flag.
+   */
+  verifiedNotSent?: boolean;
+  /**
+   * The submit control was used but no confirmation was seen (report the
+   * status as `filled` or `failed`, never `submitted`). Sets the item's
+   * sticky `needsCheck` flag whatever the status, and even if this lane
+   * had lost the item: from then on the item is treated as in flight by
+   * the duplicate check, counts against the platform's daily cap like an
+   * interrupted attempt, and is never handed out with `needsCheck: false`
+   * until something verifies the outcome.
+   */
+  outcomeUnknown?: boolean;
 }
 
 export interface RecordApplyResultOutcome {
@@ -275,11 +333,14 @@ export interface RecordApplyResultOutcome {
  * moves the queue item to the matching state in ONE transaction, so the
  * log and the queue cannot disagree after a crash.
  *
- * The lane is taken from the attempt (the `lane` it was started with).
- * A result other than `submitted` only changes the queue item if that lane
- * still holds the item's lease and the attempt was not already written
- * off as `interrupted`; otherwise the attempt is still logged and the
- * outcome says `ignored`. `submitted` is applied whoever reports it.
+ * Ownership is by claim, not by lane name. The attempt carries the token
+ * of the claim it was started under (`claimSeq`, see startApplyAttempt()),
+ * and a result other than `submitted` only changes the queue item if that
+ * is still the item's current claim, the attempt's lane (if it named one)
+ * still holds the lease, and the attempt was not already written off as
+ * `interrupted`; otherwise the attempt is still logged and the outcome
+ * says `ignored`. Two unnamed lanes, or two processes sharing a lane name,
+ * are told apart by the token. `submitted` is applied whoever reports it.
  *
  * On `rate-limited` the platform is put on hold until the same time next
  * day (24 hours from now), which stops that platform's drain, including
@@ -311,9 +372,10 @@ export function recordApplyResult(
     const deferredUntil = rateLimited ? new Date(Date.parse(now) + DAY_MS).toISOString() : null;
     // An attempt already marked interrupted means the item was taken back from its lane.
     const writtenOff = started.status === "interrupted" && result.status !== "submitted";
+    const unknown = result.outcomeUnknown === true && result.status !== "submitted";
     const outcome = writtenOff
       ? {
-          item: before,
+          item: unknown ? markApplyItemNeedsCheck(queueId, { db }) : before,
           ignored: true,
           reason: `attempt ${attemptId} was marked interrupted: its lane no longer holds item ${queueId}`,
           released: [] as StoredApplyQueueItem[],
@@ -324,6 +386,10 @@ export function recordApplyResult(
             status: result.status,
             note: result.note ?? (result.reasons?.length ? result.reasons.join("; ") : null),
             lane: started.lane ?? undefined,
+            // An attempt on a queue item is held to the claim it was started under, named lane or not.
+            claimSeq: started.queueId === null ? undefined : started.claimSeq,
+            verifiedNotSent: result.verifiedNotSent,
+            outcomeUnknown: unknown,
             notBefore: deferredUntil ?? undefined,
             maxAttempts: opts.config?.apply?.maxAttempts,
             duplicateOf: result.duplicateOf,
@@ -339,6 +405,7 @@ export function recordApplyResult(
         reasons: result.note ? [...new Set([result.note, ...(result.reasons ?? [])])] : result.reasons,
         answersUsed: result.answersUsed,
         resumeUsed: result.resumeUsed,
+        outcomeUnknown: unknown,
       },
       { db, now },
     );

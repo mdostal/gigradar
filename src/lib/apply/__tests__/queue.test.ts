@@ -112,7 +112,7 @@ describe("platformDailyCap / remainingToday", () => {
     expect(remainingToday("greenhouse", config, { db, now: at(DAY + 2 * HOUR) })).toBe(5);
   });
 
-  it("counts a submission whose lane died before reporting it, once the item is known to be submitted", () => {
+  it("counts a submission whose lane died before reporting it from the moment it is interrupted, and only once", () => {
     const config = cfg({ rateLimits: { greenhouse: { perDay: 5 } } });
     enqueue("1");
     const claimed = nextApplyItem({ platform: "greenhouse", lane: "lane-1", config, now: at(0), leaseMs: 60_000 }, { db });
@@ -120,7 +120,8 @@ describe("platformDailyCap / remainingToday", () => {
     // lane-1 submits on the site and dies. The next call recovers the item.
     const again = nextApplyItem({ platform: "greenhouse", lane: "lane-2", config, now: at(5) }, { db });
     expect(again.item?.needsCheck).toBe(true);
-    expect(remainingToday("greenhouse", config, { db, now: at(6) })).toBe(5);
+    // Nobody has verified it yet: the application that may exist already uses a slot.
+    expect(remainingToday("greenhouse", config, { db, now: at(6) })).toBe(4);
 
     // lane-2's check finds the application on the site and records it.
     const attemptId = startApplyAttempt({ queueId: again.item!.id, gigKey: "src:1", platform: "greenhouse", lane: "lane-2" }, { db, now: at(6) });
