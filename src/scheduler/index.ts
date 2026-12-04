@@ -594,7 +594,11 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
       // claude-code-harness mode for every custom-llm/gmail-digest source's
       // real scheduled scan -- found live while verifying a new source
       // preset's Capture Login end to end).
-      const result = await runRadarFn(cycleConfig, {}, { credential: resolveLlmCredential() });
+      const result = await runRadarFn(cycleConfig, {}, {
+        credential: resolveLlmCredential(),
+        // Digest extraction can be in backoff independently of reading replies.
+        inboxSources: config.sources,
+      });
 
       const erroredIds = new Set(result.errors.map((e) => e.sourceId));
       for (const source of cycleConfig.sources as SourceConfig[]) {

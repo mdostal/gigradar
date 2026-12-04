@@ -1,3 +1,4 @@
+import { sweepGmailFollowups } from "../inbox/gmail-sweep.js";
 import type { Config, DraftContent, Gig, MatchResult, RankBucketAssignment, SourceConfig } from "../types.js";
 import { resolveLlmCredential, type LlmCredential } from "../config/env-store.js";
 import { getSource, type Source } from "../sources/source.js";
@@ -189,7 +190,7 @@ export async function fetchWithTimeout(
 export async function runRadar(
   config: Config,
   storeOpts: RecordScanOptions = {},
-  runOpts: { credential?: LlmCredential } = {},
+  runOpts: { credential?: LlmCredential; inboxSources?: readonly SourceConfig[] } = {},
 ): Promise<{
   results: MatchResult[];
   passed: MatchResult[];
@@ -460,6 +461,18 @@ export async function runRadar(
     batches.length > 0 ? recordScan(batches, storeOpts).upserted.filter((u) => u.inserted).map((u) => u.key) : [];
 
   const passed = results.filter((r) => r.pass).sort((a, b) => b.score - a.score);
+  const sweptMailboxes = new Set<string>();
+  for (const source of (runOpts.inboxSources ?? config.sources).filter((s) => s.enabled && s.kind === "gmail-digest")) {
+    try {
+      await sweepGmailFollowups(source, sweptMailboxes, storeOpts);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const previous = errors.find((entry) => entry.sourceId === source.id);
+      if (!previous) errors.push({ sourceId: source.id, message: `Gmail follow-ups: ${message}` });
+      else if (previous.message !== message) previous.message += ` Gmail follow-ups: ${message}`;
+    }
+  }
+
   return { results, passed, errors, newlyInsertedKeys };
 }
 

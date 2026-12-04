@@ -1,0 +1,60 @@
+import {
+  extractBodyText, getGmailAccessToken, gmailApiFetch,
+  type GmailMessage, type GmailMessagesListResponse,
+} from "../sources/gmail-digest-source.js";
+import { linkedInboxMessageIds, recordInboxMessages } from "../store/inbox-followups.js";
+import type { DbOption } from "../store/gigs.js";
+import type { SourceConfig } from "../types.js";
+import type { InboxMessage } from "./classify.js";
+
+const FOLLOWUP_QUERY = 'newer_than:120d -in:sent {application interview assessment onboarding availability resume résumé CV project mission opportunity}';
+
+function parseMessage(message: GmailMessage): InboxMessage | undefined {
+  const receivedAt = Number(message.internalDate);
+  if (!Number.isSafeInteger(receivedAt) || receivedAt <= 0 || !message.threadId) return undefined;
+  const header = (name: string) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
+  const body = (extractBodyText(message.payload, true) ?? "").slice(0, 50_000)
+    .replace(/<(?:blockquote|style|script)\b[^>]*>[\s\S]*?<\/(?:blockquote|style|script)>/gi, " ")
+    .replace(/<\/?(?:p|div|br|tr)\b[^>]*>/gi, "\n")
+    .replace(/<[a-z][^>]*>|<\/[a-z][^>]*>/gi, " ")
+    .replace(/&(?:nbsp|#160);/gi, " ")
+    .replace(/&(?:amp|#38);/gi, "&")
+    .replace(/&(?:apos|#39|#x27|rsquo);/gi, "'");
+  return { id: message.id, threadId: message.threadId, receivedAt, sender: header("from"), subject: header("subject"), body };
+}
+
+export async function sweepGmailFollowups(
+  source: SourceConfig,
+  sweptMailboxes: Set<string>,
+  opts: DbOption = {},
+): Promise<void> {
+  const accessToken = await getGmailAccessToken(source);
+  const signal = AbortSignal.timeout(30_000);
+  const profile = await gmailApiFetch("/profile", accessToken, signal) as { emailAddress?: string };
+  const mailbox = profile.emailAddress?.toLowerCase();
+  if (!mailbox) throw new Error("Gmail follow-ups could not identify the connected mailbox.");
+  if (sweptMailboxes.has(mailbox)) return;
+
+  const seen = linkedInboxMessageIds(mailbox, opts);
+  const collected: InboxMessage[] = [];
+  const query = new URLSearchParams({ q: FOLLOWUP_QUERY, maxResults: "100" });
+  try {
+    do {
+      const page = await gmailApiFetch(`/messages?${query}`, accessToken, signal) as GmailMessagesListResponse;
+      for (const { id } of page.messages ?? []) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const raw = await gmailApiFetch(`/messages/${encodeURIComponent(id)}?format=full`, accessToken, signal) as GmailMessage;
+        const message = parseMessage(raw);
+        if (message) collected.push(message);
+      }
+      if (!page.nextPageToken) break;
+      query.set("pageToken", page.nextPageToken);
+    } while (!signal.aborted);
+    signal.throwIfAborted();
+    sweptMailboxes.add(mailbox);
+  } finally {
+    // Preserve completed reads if Gmail times out partway through a page.
+    recordInboxMessages(mailbox, collected, opts);
+  }
+}

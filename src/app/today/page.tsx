@@ -1,3 +1,4 @@
+import { listInboxFollowups } from "@/lib/store/inbox-followups";
 import { readRawConfig } from "@/lib/config/save";
 import { TodayClient } from "./today-client";
 import { extractRankBucketLabels, loadDashboardData, resolveHideOutOfBandDefault, resolvePrimaryGroupId } from "../dashboard-data";
@@ -25,6 +26,7 @@ export default function TodayPage() {
   return (
     <TodayClient
       gigs={gigs}
+      inboxFollowups={listInboxFollowups(gigs)}
       draftedGigKeys={draftedGigKeys}
       initialPrepByGigKey={prepByGigKey}
       engagementProfiles={engagementProfiles}
