@@ -19,6 +19,12 @@ vi.mock("../browser-session.js", async () => {
   };
 });
 
+const persistCapturedSessionMock = vi.fn();
+vi.mock("../session-capture.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../session-capture.js")>()),
+  persistCapturedSession: (...args: unknown[]) => persistCapturedSessionMock(...args),
+}));
+
 // Imported AFTER the mock is registered (vi.mock is hoisted by vitest).
 import { decrypt } from "../../security/vault.js";
 import { KEEPALIVE_TARGETS, keepAliveSession, DEFAULT_KEEPALIVE_DWELL_MS } from "../session-keepalive.js";
@@ -47,6 +53,7 @@ beforeEach(() => {
   tmpKeyDir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-keepalive-key-"));
   process.env.XDG_CONFIG_HOME = tmpKeyDir;
   withBrowserSessionMock.mockReset();
+  persistCapturedSessionMock.mockReset();
 });
 
 afterEach(() => {
@@ -133,6 +140,20 @@ describe("keepAliveSession", () => {
     expect(fs.readFileSync(sessionStatePath, "utf8")).toBe("pre-existing-content-must-survive");
   });
 
+  it("stores only source-scoped cookies after a successful Portunus replay", async () => {
+    const cookie = { name: "session", value: "fixture", domain: "gofractional.com", path: "/", expires: -1, httpOnly: true, secure: true, sameSite: "Lax" };
+    const { page } = fakePage({ cookies: [cookie, { ...cookie, domain: "accounts.google.com" }], origins: [] });
+    const target = { ...gofractionalTarget, isAuthenticated: vi.fn().mockResolvedValue(true) };
+    withBrowserSessionMock.mockImplementation(async (options: { sessionBackend?: string }, run: (p: unknown) => Promise<void>) => {
+      expect(options.sessionBackend).toBe("portunus");
+      await run(page);
+    });
+
+    const cfg: SourceConfig = { id: "gofractional", enabled: true, settings: { sessionBackend: "portunus" } };
+    await keepAliveSession(target, cfg);
+    expect(persistCapturedSessionMock).toHaveBeenCalledWith("gofractional", { cookies: [cookie], origins: [] }, "portunus", ["gofractional.com"]);
+  });
+
   it("never renews the Portunus entry if authentication is lost during the dwell", async () => {
     const cookie = { name: "session", value: "old", domain: "gofractional.com", path: "/", expires: -1, httpOnly: true, secure: true, sameSite: "Lax" };
     const { page } = fakePage({ cookies: [cookie], origins: [] });
@@ -144,6 +165,7 @@ describe("keepAliveSession", () => {
 
     const cfg: SourceConfig = { id: "gofractional", enabled: true, settings: { sessionBackend: "portunus" } };
     await expect(keepAliveSession(target, cfg)).rejects.toThrow(/sign in again/);
+    expect(persistCapturedSessionMock).not.toHaveBeenCalled();
   });
 
   it("throws a specific, actionable error when the source has no sessionStatePath configured, before ever calling withBrowserSession()", async () => {
