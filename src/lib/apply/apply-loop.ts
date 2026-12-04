@@ -334,7 +334,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     try {
       recordApplication(
         { gigKey: item.gigKey, channel: platform, resumeUsed: result.resumeUsed ?? null, answersUsed: null, confirmation: result.confirmation ?? null, submittedAt: nowIso(opts) },
-        { db, allowInFlight: true },
+        { db, allowInFlight: true, learnedFrom: "apply-engine" },
       );
     } catch (e) {
       result.reasons.push(`submitted, but the application record could not be written: ${e instanceof Error ? e.message : String(e)}`);

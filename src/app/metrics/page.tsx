@@ -8,7 +8,7 @@ import { loadMetricsData } from "../metrics-data";
 export const dynamic = "force-dynamic";
 
 export default function MetricsPage() {
-  const { gigs, drafts } = loadMetricsData();
+  const { gigs, drafts, applications, history } = loadMetricsData();
   // Computed here (server-side, once) and passed down rather than
   // MetricsClient calling Date.now() itself during render -- a client
   // component calling Date.now() in its own render/useMemo produces a
@@ -18,5 +18,5 @@ export default function MetricsPage() {
   // agreed on before the client ever runs, closes that class of bug for
   // this page.
   const now = Date.now();
-  return <MetricsClient gigs={gigs} drafts={drafts} now={now} />;
+  return <MetricsClient gigs={gigs} drafts={drafts} applications={applications} history={history} now={now} />;
 }

@@ -1,6 +1,6 @@
 import { DashboardOverviewClient } from "./dashboard-overview-client";
 import { loadDashboardData } from "./dashboard-data";
-import { listDrafts } from "@/lib/store";
+import { listApplicationLedger, listDrafts } from "@/lib/store";
 
 // Same force-dynamic reasoning as every other data-reading route in this
 // app (the standalone scheduler process writes gigs/drafts with no
@@ -26,7 +26,7 @@ export default function HomePage() {
 
   return (
     <main className="mx-auto max-w-[88rem] p-6">
-      <DashboardOverviewClient gigs={gigs} drafts={drafts} now={now} />
+      <DashboardOverviewClient gigs={gigs} drafts={drafts} submissions={listApplicationLedger()} now={now} />
     </main>
   );
 }

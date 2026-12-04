@@ -1,4 +1,5 @@
 import { listInboxFollowups, listMailOutcomeHistory } from "../../lib/store/inbox-followups.js";
+import { listApplicationLedger, listStageHistory } from "../../lib/store/applications.js";
 // Gig tools (PANT-1556): list and filter, inspect, explain the gate's
 // verdict, change status (one or many), confirm a rank bucket, and the
 // glance-level status/metrics reads. Every handler is a thin client of the
@@ -37,6 +38,11 @@ import {
   computeDraftFunnel,
   computeOutcomeCounts,
   computeRunRate,
+  computeStageCounts,
+  computeStagesReached,
+  computeSubmissionBreakdown,
+  filterApplicationsByRange,
+  filterHistoryByRange,
   computeStatusCounts,
   computeSubmissionsByDay,
   filterDraftsByRange,
@@ -244,18 +250,25 @@ export async function statusSummary(groupId?: string) {
 export function metricsView(range: MetricsDateRange = "30d", nowMs: number = Date.now()) {
   const gigs = listGigs();
   const drafts = listDrafts();
+  const applications = listApplicationLedger();
   const rangedGigs = filterGigsByRange(gigs, range, nowMs);
   const rangedDrafts = filterDraftsByRange(drafts, range, nowMs);
+  const rangedApplications = filterApplicationsByRange(applications, range, nowMs);
+  const rangedHistory = filterHistoryByRange(listStageHistory(), range, nowMs);
   return {
     range,
     gigsInRange: rangedGigs.length,
     draftsInRange: rangedDrafts.length,
+    applicationsInRange: rangedApplications.length,
     statusCounts: computeStatusCounts(rangedGigs),
-    outcomeCounts: computeOutcomeCounts(rangedGigs),
+    outcomeCounts: computeOutcomeCounts(rangedGigs, applications, rangedHistory),
+    stageCounts: computeStageCounts(rangedApplications),
+    stagesReached: computeStagesReached(rangedHistory),
+    submissions: computeSubmissionBreakdown(rangedApplications),
     draftFunnel: computeDraftFunnel(rangedDrafts),
     graphWindowDays: METRICS_GRAPH_WINDOW_DAYS,
-    runRatePerDay: computeRunRate(drafts, METRICS_GRAPH_WINDOW_DAYS, nowMs),
-    submissionsByDay: computeSubmissionsByDay(drafts, METRICS_GRAPH_WINDOW_DAYS, nowMs),
+    runRatePerDay: computeRunRate(applications, METRICS_GRAPH_WINDOW_DAYS, nowMs),
+    submissionsByDay: computeSubmissionsByDay(applications, METRICS_GRAPH_WINDOW_DAYS, nowMs),
     discoveredByDay: computeDiscoveredByDay(gigs, METRICS_GRAPH_WINDOW_DAYS, nowMs),
   };
 }
@@ -382,7 +395,7 @@ export function registerGigTools(server: McpServer): void {
     {
       title: "Metrics",
       description:
-        "The numbers the /metrics page shows: gig counts by status and outcome, the draft funnel (draft/approved/rejected/submitted), the submission run rate, and per-day submissions and newly discovered gigs over the last 30 days.",
+        "The numbers the /metrics page shows: gig counts by status and outcome, applications by current stage and by stage reached (from the stage history), submissions by channel, source and resume, the draft funnel, the submission run rate, and per-day submissions (every recorded application) and newly discovered gigs over the last 30 days.",
       inputSchema: {
         range: z.enum(METRICS_RANGE_VALUES).optional().describe("Date range for the status/outcome/funnel counts. Defaults to \"30d\"."),
       },

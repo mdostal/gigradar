@@ -57,6 +57,7 @@ const EXPECTED = {
   enqueue_application: WRITE_IDEMPOTENT,
   answer_needed: WRITE_IDEMPOTENT,
   record_application: WRITE_IDEMPOTENT,
+  import_applications: WRITE_IDEMPOTENT,
   generate_prep_packet: WRITE,
   save_config_section: WRITE,
 } as const;

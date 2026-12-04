@@ -1,5 +1,18 @@
+import { createHash } from "node:crypto";
 import { getDb, withTransaction } from "./db.js";
-import { getGig, setStatus, type DbOption } from "./gigs.js";
+import { ensureGig, getGig, gigKey, setOutcome, setStatus, type DbOption } from "./gigs.js";
+import {
+  gigStatusForStage,
+  isApplicationStage,
+  outcomeForStage,
+  writeEvent,
+  writeInitialStage,
+  writeStage,
+  type ApplicationStage,
+  type StageChange,
+  type StageChangeMeta,
+  type StageSource,
+} from "./application-stages.js";
 
 export interface ApplicationDetails {
   gigKey: string;
@@ -17,6 +30,8 @@ interface ApplicationRow {
   answers_used: string | null;
   confirmation: string | null;
   submitted_at: string;
+  stage: string;
+  stage_updated_at: string | null;
   title: string;
   company: string | null;
   url: string;
@@ -41,6 +56,8 @@ function toApplication(row: ApplicationRow) {
     answersUsed: row.answers_used === null ? null : JSON.parse(row.answers_used) as Record<string, string>,
     confirmation: row.confirmation,
     submittedAt: row.submitted_at,
+    stage: row.stage as ApplicationStage,
+    stageUpdatedAt: row.stage_updated_at,
     title: row.title,
     company: row.company,
     url: row.url,
@@ -50,7 +67,14 @@ function toApplication(row: ApplicationRow) {
 /** Record an observed submission once per gig, retaining its original evidence on retries. */
 export function recordApplication(
   details: ApplicationDetails,
-  opts: DbOption & { requireDraft?: boolean; allowInFlight?: boolean; preserveGigStatus?: boolean } = {},
+  opts: DbOption & {
+    requireDraft?: boolean;
+    allowInFlight?: boolean;
+    preserveGigStatus?: boolean;
+    /** Where this application was learned, for its first history row. Defaults to `manual`. */
+    learnedFrom?: StageSource;
+    evidence?: string | null;
+  } = {},
 ) {
   const db = opts.db ?? getDb();
   const submittedAt = new Date(details.submittedAt ?? Date.now()).toISOString();
@@ -85,12 +109,204 @@ export function recordApplication(
         details.confirmation,
         effectiveDate,
       );
+    if (!existing) {
+      writeInitialStage(db, details.gigKey, {
+        source: opts.learnedFrom ?? "manual",
+        at: effectiveDate,
+        evidence: opts.evidence ?? details.confirmation,
+      });
+    }
     db.prepare("UPDATE application_drafts SET status = 'submitted', submitted_at = ? WHERE gig_key = ?")
       .run(effectiveDate, details.gigKey);
     if (!opts.preserveGigStatus && (gig.status === "new" || gig.status === "ignored")) {
       setStatus(details.gigKey, "applied", { db });
     }
     return toApplication(db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as unknown as ApplicationRow);
+  });
+}
+
+/**
+ * Moves an application to a stage: writes the history row and keeps the
+ * gig's own status and outcome in step, in one transaction. Throws when the
+ * gig has no application. A stage it is already at changes nothing.
+ */
+export function setApplicationStage(
+  gigKey: string,
+  stage: ApplicationStage,
+  meta: StageChangeMeta,
+  opts: DbOption = {},
+): StageChange {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    const change = writeStage(db, gigKey, stage, meta);
+    if (!change) throw new Error(`No application recorded for gig "${gigKey}"`);
+    if (!change.changed) return change;
+    const gig = getGig(gigKey, { db });
+    // An ignored gig stays ignored: that is the owner's call about the listing.
+    if (gig && gig.status !== "ignored") {
+      const status = gigStatusForStage(stage);
+      if (gig.status !== status) setStatus(gigKey, status, { db });
+      const outcome = outcomeForStage(stage);
+      if (gig.outcomeReason !== outcome) setOutcome(gigKey, outcome, outcome ? meta.evidence ?? null : null, { db });
+    }
+    return change;
+  });
+}
+
+/** Records an event that does not move the stage. See `writeEvent()`; false when it was already on record. */
+export function recordApplicationEvent(gigKey: string, event: string, meta: StageChangeMeta, opts: DbOption = {}): boolean {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    if (!db.prepare("SELECT 1 FROM applications WHERE gig_key = ?").get(gigKey)) {
+      throw new Error(`No application recorded for gig "${gigKey}"`);
+    }
+    return writeEvent(db, gigKey, event.trim().toLowerCase(), meta);
+  });
+}
+
+/** One application as the metrics read it. No answers, no confirmation text. */
+export interface ApplicationLedgerEntry {
+  gigKey: string;
+  sourceId: string;
+  channel: string;
+  resumeUsed: string | null;
+  submittedAt: string;
+  stage: ApplicationStage;
+  stageUpdatedAt: string | null;
+}
+
+export function listApplicationLedger(opts: DbOption = {}): ApplicationLedgerEntry[] {
+  const rows = (opts.db ?? getDb()).prepare(`SELECT a.gig_key, g.source_id, a.channel, a.resume_used, a.submitted_at, a.stage, a.stage_updated_at
+    FROM applications a JOIN gigs g ON g.key = a.gig_key ORDER BY a.submitted_at DESC, a.gig_key`).all() as unknown as {
+    gig_key: string; source_id: string; channel: string; resume_used: string | null; submitted_at: string; stage: string; stage_updated_at: string | null;
+  }[];
+  return rows.map((r) => ({
+    gigKey: r.gig_key,
+    sourceId: r.source_id,
+    channel: r.channel,
+    resumeUsed: r.resume_used,
+    submittedAt: r.submitted_at,
+    stage: r.stage as ApplicationStage,
+    stageUpdatedAt: r.stage_updated_at,
+  }));
+}
+
+export interface StageHistoryEntry {
+  id: number;
+  gigKey: string;
+  kind: "stage" | "event";
+  fromStage: ApplicationStage | null;
+  toStage: ApplicationStage;
+  event: string | null;
+  at: string;
+  learnedFrom: StageSource;
+  evidence: string | null;
+}
+
+/** Stage history, oldest first; for one application when `gigKey` is given. */
+export function listStageHistory(filter: { gigKey?: string } = {}, opts: DbOption = {}): StageHistoryEntry[] {
+  const db = opts.db ?? getDb();
+  const rows = (filter.gigKey === undefined
+    ? db.prepare("SELECT * FROM application_stage_history ORDER BY id").all()
+    : db.prepare("SELECT * FROM application_stage_history WHERE gig_key = ? ORDER BY id").all(filter.gigKey)) as unknown as {
+    id: number; gig_key: string; kind: string; from_stage: string | null; to_stage: string; event: string | null; at: string; learned_from: string; evidence: string | null;
+  }[];
+  return rows.map((r) => ({
+    id: r.id,
+    gigKey: r.gig_key,
+    kind: r.kind as "stage" | "event",
+    fromStage: r.from_stage as ApplicationStage | null,
+    toStage: r.to_stage as ApplicationStage,
+    event: r.event,
+    at: r.at,
+    learnedFrom: r.learned_from as StageSource,
+    evidence: r.evidence,
+  }));
+}
+
+/** One application made outside gigradar, as `importApplications()` takes it. */
+export interface ImportedApplication {
+  /** The real listing or application URL. */
+  url: string;
+  title: string;
+  company?: string;
+  /** With `externalId`, names the stored gig directly. Otherwise the gig is found by URL, or created under `import`. */
+  sourceId?: string;
+  externalId?: string;
+  /** How it was sent: a platform id (`linkedin-easy-apply`, `greenhouse`), `manual`, `mail`. */
+  channel: string;
+  submittedAt: string;
+  resumeUsed?: string | null;
+  confirmation?: string | null;
+  /** Where it stands now, when known. Defaults to `applied`. */
+  stage?: ApplicationStage;
+  /** When it reached that stage, when known. */
+  stageAt?: string;
+}
+
+export interface ImportedApplicationResult {
+  gigKey: string;
+  /** A gig row was created for it (no stored gig matched). */
+  gigCreated: boolean;
+  /** False when an application for that gig was already on record (nothing was overwritten). */
+  recorded: boolean;
+  stage: ApplicationStage;
+}
+
+/**
+ * Records applications that were made elsewhere (by hand before gigradar,
+ * by another tool, on a board gigradar does not scan) without a scan: each
+ * row is matched to a stored gig by `sourceId` + `externalId`, then by its
+ * URL, and otherwise gets a gig row of its own under the `import` source.
+ * All or nothing: one bad row rejects the whole batch. Importing the same
+ * rows again changes nothing.
+ */
+export function importApplications(rows: readonly ImportedApplication[], opts: DbOption = {}): ImportedApplicationResult[] {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    const byUrl = new Map<string, string>();
+    for (const g of db.prepare("SELECT key, url FROM gigs").all() as unknown as { key: string; url: string }[]) {
+      const identity = listingIdentity(g.url);
+      if (identity && !byUrl.has(identity)) byUrl.set(identity, g.key);
+    }
+    return rows.map((row, index) => {
+      const where = `import row ${index + 1}`;
+      const identity = listingIdentity(row.url);
+      if (!identity) throw new Error(`${where}: "url" must be the real http(s) listing or application URL`);
+      if (!row.title?.trim()) throw new Error(`${where}: "title" is required`);
+      if (!row.channel?.trim()) throw new Error(`${where}: "channel" is required`);
+      if (Number.isNaN(Date.parse(row.submittedAt))) throw new Error(`${where}: "submittedAt" is not a date`);
+      if (row.stage !== undefined && !isApplicationStage(row.stage)) throw new Error(`${where}: unknown stage "${String(row.stage)}"`);
+      if ((row.sourceId === undefined) !== (row.externalId === undefined)) {
+        throw new Error(`${where}: "sourceId" and "externalId" go together`);
+      }
+
+      let key = row.sourceId !== undefined && row.externalId !== undefined ? gigKey(row.sourceId, row.externalId) : byUrl.get(identity);
+      let gigCreated = false;
+      if (!key || !getGig(key, { db })) {
+        const sourceId = row.sourceId ?? "import";
+        const externalId = row.externalId ?? createHash("sha256").update(identity).digest("hex").slice(0, 16);
+        const made = ensureGig({ sourceId, externalId, title: row.title.trim(), company: row.company?.trim() || undefined, url: row.url }, { db });
+        key = made.key;
+        gigCreated = made.inserted;
+        byUrl.set(identity, key);
+      }
+
+      const recorded = !db.prepare("SELECT 1 FROM applications WHERE gig_key = ?").get(key);
+      const application = recordApplication({
+        gigKey: key,
+        channel: row.channel.trim(),
+        resumeUsed: row.resumeUsed ?? null,
+        answersUsed: null,
+        confirmation: row.confirmation ?? null,
+        submittedAt: row.submittedAt,
+      }, { db, learnedFrom: "import", evidence: row.url });
+      let stage = application.stage;
+      if (recorded && row.stage && row.stage !== "applied") {
+        stage = setApplicationStage(key, row.stage, { source: "import", at: row.stageAt, evidence: row.url }, { db }).to;
+      }
+      return { gigKey: key, gigCreated, recorded, stage };
+    });
   });
 }
 

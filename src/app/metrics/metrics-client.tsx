@@ -9,15 +9,20 @@
 // correctly under whichever theme is active (gigradar-command-center's
 // design-discussion.md §2 "Resolved" item 3).
 import { useMemo, useState } from "react";
-import type { StoredDraft, StoredGig } from "@/lib/store";
+import type { ApplicationLedgerEntry, StageHistoryEntry, StoredDraft, StoredGig } from "@/lib/store";
 import {
   computeDiscoveredByDay,
   computeDraftFunnel,
   computeOutcomeCounts,
   computeRunRate,
+  computeStageCounts,
+  computeStagesReached,
   computeStatusCounts,
+  computeSubmissionBreakdown,
   computeSubmissionsByDay,
+  filterApplicationsByRange,
   filterDraftsByRange,
+  filterHistoryByRange,
   filterGigsByRange,
   METRICS_DATE_RANGE_OPTIONS,
   type DayBucket,
@@ -77,17 +82,68 @@ export function BarChart({ buckets, color }: { buckets: DayBucket[]; color: stri
   );
 }
 
-export function MetricsClient({ gigs, drafts, now }: { gigs: StoredGig[]; drafts: StoredDraft[]; now: number }) {
+const STAGE_LABEL: Record<string, string> = {
+  applied: "Applied",
+  viewed: "Viewed",
+  assessment: "Assessment",
+  screen: "Screen",
+  interview: "Interview",
+  offer: "Offer",
+  rejected: "Rejected",
+  withdrawn: "Withdrawn",
+  expired: "Expired",
+  ghosted: "Ghosted",
+};
+
+function Breakdown({ title, counts }: { title: string; counts: Record<string, number> }) {
+  const rows = Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  return (
+    <div className="rounded-lg border border-theme-surface-border bg-theme-surface p-4">
+      <h3 className="text-sm font-semibold text-theme-text">{title}</h3>
+      {rows.length === 0 ? (
+        <p className="mt-2 text-sm text-theme-text-dim">Nothing recorded in this range.</p>
+      ) : (
+        <ul className="mt-2 space-y-1 text-sm">
+          {rows.map(([key, count]) => (
+            <li key={key} className="flex justify-between gap-3">
+              <span className="truncate text-theme-text-dim">{key}</span>
+              <span className="font-theme-mono text-theme-text">{count}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+export function MetricsClient({
+  gigs,
+  drafts,
+  applications,
+  history,
+  now,
+}: {
+  gigs: StoredGig[];
+  drafts: StoredDraft[];
+  applications: ApplicationLedgerEntry[];
+  history: StageHistoryEntry[];
+  now: number;
+}) {
   const [range, setRange] = useState<MetricsDateRange>("30d");
 
   const rangedGigs = useMemo(() => filterGigsByRange(gigs, range, now), [gigs, range, now]);
   const rangedDrafts = useMemo(() => filterDraftsByRange(drafts, range, now), [drafts, range, now]);
+  const rangedApplications = useMemo(() => filterApplicationsByRange(applications, range, now), [applications, range, now]);
+  const rangedHistory = useMemo(() => filterHistoryByRange(history, range, now), [history, range, now]);
 
   const statusCounts = useMemo(() => computeStatusCounts(rangedGigs), [rangedGigs]);
-  const outcomeCounts = useMemo(() => computeOutcomeCounts(rangedGigs), [rangedGigs]);
+  const outcomeCounts = useMemo(() => computeOutcomeCounts(rangedGigs, applications, rangedHistory), [rangedGigs, applications, rangedHistory]);
+  const stageCounts = useMemo(() => computeStageCounts(rangedApplications), [rangedApplications]);
+  const stagesReached = useMemo(() => computeStagesReached(rangedHistory), [rangedHistory]);
+  const submissions = useMemo(() => computeSubmissionBreakdown(rangedApplications), [rangedApplications]);
   const draftFunnel = useMemo(() => computeDraftFunnel(rangedDrafts), [rangedDrafts]);
-  const runRatePerDay = useMemo(() => computeRunRate(drafts, GRAPH_WINDOW_DAYS, now), [drafts, now]);
-  const submissionsByDay = useMemo(() => computeSubmissionsByDay(drafts, GRAPH_WINDOW_DAYS, now), [drafts, now]);
+  const runRatePerDay = useMemo(() => computeRunRate(applications, GRAPH_WINDOW_DAYS, now), [applications, now]);
+  const submissionsByDay = useMemo(() => computeSubmissionsByDay(applications, GRAPH_WINDOW_DAYS, now), [applications, now]);
   const discoveredByDay = useMemo(() => computeDiscoveredByDay(gigs, GRAPH_WINDOW_DAYS, now), [gigs, now]);
 
   const totalFailed = outcomeCounts.rejected + outcomeCounts.withdrawn + outcomeCounts.expired_unapplied;
@@ -120,7 +176,7 @@ export function MetricsClient({ gigs, drafts, now }: { gigs: StoredGig[]; drafts
 
       <section className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <Tile value={rangedGigs.length} label="Tracked" hint="In range" />
-        <Tile value={statusCounts.applied} label="Applied" />
+        <Tile value={submissions.total} label="Applications" hint="Recorded in range" />
         <Tile value={statusCounts.interview} label="Interviewing" />
         <Tile value={totalFailed} label="Failed" hint="Rejected + withdrawn + missed" />
         <Tile value={runRatePerDay.toFixed(1)} label="Run rate" hint={`Submissions/day, last ${GRAPH_WINDOW_DAYS}d`} />
@@ -133,6 +189,29 @@ export function MetricsClient({ gigs, drafts, now }: { gigs: StoredGig[]; drafts
           {(Object.keys(outcomeCounts) as (keyof typeof outcomeCounts)[]).map((reason) => (
             <Tile key={reason} value={outcomeCounts[reason]} label={OUTCOME_LABEL[reason] ?? reason} />
           ))}
+        </div>
+      </section>
+
+      <section className="mt-8">
+        <h2 className="font-theme-heading text-lg font-semibold text-theme-text">Where applications stand</h2>
+        <p className="text-sm text-theme-text-dim">
+          Each recorded application by its current stage. In this range {stagesReached.interview} reached an interview, {stagesReached.offer} an offer and{" "}
+          {stagesReached.rejected} a rejection (from the stage history).
+        </p>
+        <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5">
+          {(Object.keys(stageCounts) as (keyof typeof stageCounts)[]).map((stage) => (
+            <Tile key={stage} value={stageCounts[stage]} label={STAGE_LABEL[stage] ?? stage} />
+          ))}
+        </div>
+      </section>
+
+      <section className="mt-8">
+        <h2 className="font-theme-heading text-lg font-semibold text-theme-text">Applications sent</h2>
+        <p className="text-sm text-theme-text-dim">Every recorded application in range, however it was sent.</p>
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <Breakdown title="By channel" counts={submissions.byChannel} />
+          <Breakdown title="By source" counts={submissions.bySource} />
+          <Breakdown title="By resume" counts={submissions.byResume} />
         </div>
       </section>
 
