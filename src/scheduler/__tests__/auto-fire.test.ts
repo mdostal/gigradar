@@ -134,7 +134,10 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
 
     const config = makeConfig(); // no autoFire section at all
 
-    await runAutoDraft(config, [matchResultFor(gig)], stageApplicationFn, (k) => getDraft(k, { db }));
+    // PANT-1846: a draft the policy did not send is counted as held, not failed.
+    await expect(
+      runAutoDraft(config, [matchResultFor(gig)], stageApplicationFn, (k) => getDraft(k, { db })),
+    ).resolves.toEqual({ state: "completed", drafted: 1, draftFailures: 0, submitted: 0, held: 1, failed: 0 });
 
     expect(stageApplicationFn).toHaveBeenCalledTimes(1);
     expect(adapterSubmit).not.toHaveBeenCalled();
@@ -177,7 +180,9 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
       autoFire: { rules: [{ sourceId, tier: "green", enabled: true, minApprovals: 3, dailyCap: 3 }] },
     });
 
-    await runAutoDraft(config, [matchResultFor(gig)], stageApplicationFn, (k) => getDraft(k, { db }));
+    await expect(
+      runAutoDraft(config, [matchResultFor(gig)], stageApplicationFn, (k) => getDraft(k, { db })),
+    ).resolves.toEqual({ state: "completed", drafted: 1, draftFailures: 0, submitted: 1, held: 0, failed: 0 });
 
     expect(adapterSubmit).toHaveBeenCalledTimes(1);
     expect(getDraft(key, { db })?.status).toBe("submitted");

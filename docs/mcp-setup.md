@@ -137,12 +137,19 @@ MCP servers from the repo's `.mcp.json` (per T3's own docs; see
 
 For side-by-side applications, enable **Agent browser access** in T3,
 restart the agent session, and open the **Browser** panel. In a Claude
-Code thread, invoke `$gigradar-apply` from this checkout. In a Codex
+Code thread, invoke `/gigradar-apply` from this checkout. In a Codex
 thread, ask the agent to follow
 [the project skill](../.claude/skills/gigradar-apply/SKILL.md).
 Ask for inbox or sourcing lanes if you want them alongside the apply
-queue. For the final click, take control of the visible browser tab
-and confirm the outcome in the thread so GigRadar can record it.
+queue. Whether the agent sends a filled form follows your submit
+policy (see "Submitting" above): it calls `check_submit` and submits
+when the policy allows it. When it does not, take control of the
+visible browser tab for the final click and confirm the outcome in the
+thread so GigRadar can record it.
+
+Things to ask for: "sweep and show me today's picks", "why was
+braintrust:123 rejected?", "raise my minimum rate in group 1 to 150",
+"draft an application for the top pick", "I submitted it, mark it".
 
 ## Scheduled solo sweep
 
@@ -152,20 +159,17 @@ morning run in `profile.timezone`. Enable `autoDraftOnScan` and configure
 the application profile and LLM credentials to stage eligible drafts.
 Capture scheduler stdout and stderr in your service logs. The
 `gigradar scheduler: sweep summary` line reports the completion timestamp,
-scan counts, errored and skipped sources, and draft and auto-fire counts.
-A held application counts a draft that the existing auto-fire evaluator
-declined. See `list_issues` for actionable failures and `list_drafts`
-for draft status.
+scan counts, errored and skipped sources, and draft and submission counts
+(`drafted`, `draftFailures`, `submitted`, `held`, `failed`). A held
+application is a draft the submit policy did not send: the mode, a cap,
+a dry run, the kill switch, or no submit adapter for the source. See
+`list_issues` for actionable failures and `list_drafts` for draft status.
 
-The scheduler delegates eligible submissions to its existing auto-fire
-gate and needs a registered core submit adapter. Live rollout depends
-on the browser engine (PANT-1839) and answer memory (PANT-1838). Verify
-those integrations in dry run before enabling live submission through
-the local policy controls.
-
-Things to ask for: "sweep and show me today's picks", "why was
-braintrust:123 rejected?", "raise my minimum rate in group 1 to 150",
-"draft an application for the top pick", "I submitted it, mark it".
+The scheduler submits under your submit policy (see "Submitting" above)
+and re-reads the config at the start of every cycle. It sends through a
+source's submit adapter, so a source without one is always held; apply
+to those from a T3 thread instead. Set `dryRun: true` to see what a
+policy would send before turning it on.
 
 ## MCP Apps
 
