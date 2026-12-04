@@ -52,7 +52,7 @@ const ITEM: ApplyItem = {
   resume: { id: "resume-platform", fileRef: "/files/alex-rivera-resume.pdf" },
 };
 
-const SUBMIT: FillAction = { type: "click", questionId: "", selector: 'form[id^="application"] [type="submit"]' };
+const SUBMIT: FillAction = { type: "click", questionId: "", selector: '[id="application-form"] [type="submit"]' };
 const isSubmit = (a: FillAction) => a.type === "click" && a.selector === SUBMIT.selector;
 
 describe("greenhouseDriver.matches", () => {
@@ -65,7 +65,17 @@ describe("greenhouseDriver.matches", () => {
     expect(greenhouseDriver.matches(url)).toBe(true);
   });
 
-  it.each(["https://careers.example.com/open-roles/staff-platform-engineer", "https://greenhouse.io.example.com/jobs/1", "not a url"])(
+  it.each([
+    "https://careers.example.com/open-roles/staff-platform-engineer",
+    "https://greenhouse.io.example.com/jobs/1",
+    "not a url",
+    // gh_jid on another ATS's own host is that ATS's page, and only web pages can be opened.
+    "https://jobs.lever.co/examplerobotics/abc?gh_jid=4000001",
+    "https://examplerobotics.wd5.myworkdayjobs.com/careers/job/1?gh_jid=4000001",
+    "ftp://boards.greenhouse.io/examplerobotics/jobs/4000001",
+    "javascript:alert(1)//boards.greenhouse.io/?gh_jid=1",
+    "file:///srv/pages/form.html?gh_jid=4000001",
+  ])(
     "does not recognise %s",
     (url) => {
       expect(greenhouseDriver.matches(url)).toBe(false);
@@ -149,10 +159,10 @@ describe("greenhouseDriver.snapshot: other page states", () => {
     expect(JSON.stringify(snapshot)).not.toContain("alex@example.com");
   });
 
-  it("reads the confirmation page with its text", () => {
+  it("reads the confirmation page, keeping only its heading", () => {
     const snapshot = greenhouseDriver.snapshot(fixture("confirmation"), `${URL_FORM}/confirmation`);
     expect(snapshot.state).toBe("confirmation");
-    expect(snapshot.confirmationText).toMatch(/^Thank you for applying\. Your application has been received\./);
+    expect(snapshot.confirmationText).toBe("Thank you for applying.");
   });
 
   it("reads a closed posting", () => {
@@ -170,6 +180,135 @@ describe("greenhouseDriver.snapshot: other page states", () => {
 
   it("throws on a page it does not understand instead of guessing a state", () => {
     expect(() => greenhouseDriver.snapshot("<html><body><h1>Example Robotics careers</h1></body></html>", URL_FORM)).toThrow(/greenhouse: no application form/);
+  });
+});
+
+const doc = (body: string): string => `<!DOCTYPE html><html><body>${body}</body></html>`;
+const CHALLENGE = '<div style="visibility: visible"><iframe title="recaptcha challenge expires in two minutes" src="https://www.google.com/recaptcha/enterprise/bframe?k=fixture"></iframe></div>';
+
+describe("greenhouseDriver.snapshot: a confirmation is only a confirmation", () => {
+  it("does not take a confirm-your-details step on another form for a confirmation", () => {
+    const html = doc('<form id="job_app_form"><div class="confirmation">Please confirm your details</div><button type="submit">Continue</button></form>');
+    expect(() => greenhouseDriver.snapshot(html, URL_FORM)).toThrow(/greenhouse: no application form/);
+  });
+
+  it("does not take a thank-you heading for a confirmation while a submit control remains", () => {
+    const html = doc('<h1>Thank you for applying</h1><form id="step-two"><input type="submit" value="Finish" /></form>');
+    expect(() => greenhouseDriver.snapshot(html, URL_FORM)).toThrow(/greenhouse: no application form/);
+  });
+
+  it("reports a visible challenge frame before a thank-you heading", () => {
+    const snapshot = greenhouseDriver.snapshot(doc(`<h1>Thank you for applying</h1>${CHALLENGE}`), URL_FORM);
+    expect(snapshot).toMatchObject({ state: "human-verification", humanVerification: { kind: "recaptcha" } });
+  });
+
+  it("reports a security-code prompt before a confirmation element", () => {
+    const html = doc('<div id="application_confirmation">Thank you for applying.</div><input id="security-input-0" type="text" maxlength="1" />');
+    expect(greenhouseDriver.snapshot(html, URL_FORM)).toMatchObject({ state: "human-verification", humanVerification: { kind: "security-code" } });
+  });
+
+  it.each([
+    ['<div id="application_confirmation" style="display: none">Thank you for applying.</div>'],
+    ['<div id="application_confirmation" hidden>Thank you for applying.</div>'],
+    ['<div aria-hidden="true"><h1>Thank you for applying</h1></div>'],
+    ['<template><div id="application_confirmation">Thank you for applying.</div></template>'],
+  ])("ignores a confirmation that is not shown: %s", (hidden) => {
+    expect(() => greenhouseDriver.snapshot(doc(hidden), URL_FORM)).toThrow(/greenhouse: no application form/);
+    expect(greenhouseDriver.snapshot(fixture("application-form").replace("</body>", `${hidden}</body>`), URL_FORM).state).toBe("form");
+  });
+
+  it("names the iframe to open when the form is embedded from another origin", () => {
+    const html = doc('<h1>Staff Platform Engineer</h1><div id="grnhse_app"><iframe id="grnhse_iframe" src="https://boards.greenhouse.io/embed/job_app?for=examplerobotics&amp;token=4000001"></iframe></div>');
+    expect(() => greenhouseDriver.snapshot(html, "https://careers.example.com/roles/7?gh_jid=4000001")).toThrow(
+      "greenhouse: embedded Greenhouse form: open the iframe URL https://boards.greenhouse.io/embed/job_app?for=examplerobotics&token=4000001 directly",
+    );
+  });
+});
+
+describe("greenhouseDriver.snapshot: labels, required markers and odd controls", () => {
+  const form = (inner: string): string => doc(`<form id="application-form">${inner}<button type="submit">Submit application</button></form>`);
+  const questions = (inner: string) => greenhouseDriver.snapshot(form(inner), URL_FORM).questions;
+
+  it("stops the label at the required marker and leaves out the help text after it", () => {
+    const [question] = questions('<label for="li">LinkedIn * <span>Paste the full profile address</span></label><input id="li" type="text" />');
+    expect(question).toMatchObject({ label: "LinkedIn", required: true });
+  });
+
+  it("reads a marker in its own element, a leading marker, and (required)", () => {
+    const read = questions(
+      '<label for="a">Team size<abbr title="required">*</abbr><span class="help-text">people you managed</span></label><input id="a" type="text" />' +
+        '<label for="b">* Notice period</label><input id="b" type="text" />' +
+        '<label for="c">Start date (required)</label><input id="c" type="text" />' +
+        '<label for="d">Pronouns <span class="field-hint">optional</span></label><input id="d" type="text" />' +
+        '<label for="e">Current employer</label><input id="e" type="text" aria-required="true" />',
+    );
+    expect(read.map((q) => [q.label, q.required])).toEqual([
+      ["Team size", true],
+      ["Notice period", true],
+      ["Start date", true],
+      ["Pronouns", false],
+      ["Current employer", true],
+    ]);
+  });
+
+  it("reads each unrelated checkbox in one fieldset as its own question, with consents as consents", () => {
+    const html =
+      "<fieldset><legend>Before you submit</legend>" +
+      '<input type="checkbox" id="policy" name="policy" required /><label for="policy">I agree to the Example Robotics privacy policy</label>' +
+      '<input type="checkbox" id="pool" name="pool" /><label for="pool">Keep me in mind for future roles</label>' +
+      "</fieldset>";
+    const read = questions(html);
+    expect(read.map((q) => [q.id, q.label, q.kind, q.required, q.selector])).toEqual([
+      ["policy", "I agree to the Example Robotics privacy policy", "consent", true, '[id="policy"]'],
+      ["pool", "Keep me in mind for future roles", "checkbox", false, '[id="pool"]'],
+    ]);
+
+    const saved = [{ topic: "privacy", question: "I agree to the Example Robotics privacy policy", answer: "Yes" }];
+    const { consents } = resolveAnswers(read, { profile: {}, recall: () => saved });
+    expect(consents).toEqual([{ questionId: "policy", text: "I agree to the Example Robotics privacy policy", decision: "given", source: "answer:privacy" }]);
+  });
+
+  it("addresses a required input that has a name but no id", () => {
+    const [question] = questions('<label>Referral code *<input type="text" name="referral_code" /></label>');
+    expect(question).toMatchObject({ id: "referral_code", label: "Referral code", required: true, selector: '[name="referral_code"]' });
+  });
+
+  it("throws on a required input it cannot address, and skips an optional one", () => {
+    expect(() => questions('<label>Referral code *<input type="text" /></label>')).toThrow(/greenhouse: cannot address required control.*Referral code/);
+    expect(questions('<label>Referral code<input type="text" /></label>')).toEqual([]);
+  });
+
+  it("reads required radios in a labelled radiogroup outside any fieldset", () => {
+    const html =
+      '<div id="relocate-label">Are you willing to relocate?*</div><div role="radiogroup" aria-labelledby="relocate-label" aria-required="true">' +
+      '<label><input type="radio" name="relocate" value="1" /> Yes</label><label><input type="radio" name="relocate" value="0" /> No</label></div>';
+    expect(questions(html)).toEqual([
+      { id: "relocate", label: "Are you willing to relocate?", kind: "radio", required: true, options: ["Yes", "No"], control: "radio-group", selector: '[role="radiogroup"]:has([name="relocate"])' },
+    ]);
+  });
+
+  it("throws on required radios with no question text to read", () => {
+    const html = '<input type="radio" name="relocate" id="r1" required /><label for="r1">Yes</label><input type="radio" name="relocate" id="r2" /><label for="r2">No</label>';
+    expect(() => questions(html)).toThrow(/greenhouse: cannot address required control/);
+  });
+
+  it("reads a required checkbox group whose inputs have no id, and throws when it has no name either", () => {
+    const group = (name: string) =>
+      `<fieldset><legend>Which shifts can you work?*</legend><label><input type="checkbox" ${name} value="1" /> Days</label><label><input type="checkbox" ${name} value="2" /> Nights</label></fieldset>`;
+    expect(questions(group('name="shifts[]"'))).toEqual([
+      { id: "shifts[]", label: "Which shifts can you work?", kind: "multiselect", required: true, options: ["Days", "Nights"], control: "checkbox-group", selector: 'fieldset:has([name="shifts[]"])' },
+    ]);
+    expect(() => questions(group(""))).toThrow(/greenhouse: cannot address required control/);
+  });
+
+  it("skips a question the page is hiding", () => {
+    expect(questions('<div style="display:none"><label for="x">Hidden follow-up *</label><input id="x" type="text" /></div>')).toEqual([]);
+  });
+
+  it("offers no submit action when the form has no submit control", () => {
+    const snapshot = greenhouseDriver.snapshot(doc('<form id="application-form"><label for="a">First Name</label><input id="a" type="text" /></form>'), URL_FORM);
+    expect(snapshot.state).toBe("form");
+    expect(greenhouseDriver.submitAction(snapshot)).toBeNull();
   });
 });
 

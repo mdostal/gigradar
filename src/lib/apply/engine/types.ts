@@ -53,11 +53,13 @@ export interface FormSnapshot {
   url: string;
   state: FormState;
   humanVerification?: { kind: HumanVerificationKind; detail?: string };
-  /** The confirmation message the page shows, verbatim. Only set in state "confirmation". */
+  /** The confirmation message the page shows (its heading or first sentence, not the whole page). Only set in state "confirmation". */
   confirmationText?: string;
   questions: FormQuestion[];
   /** Field errors the page displays. */
   errors: string[];
+  /** The form's submit control, when the page shows one. A driver's submitAction() clicks this. */
+  submit?: { selector: string };
 }
 
 interface FillActionBase {
