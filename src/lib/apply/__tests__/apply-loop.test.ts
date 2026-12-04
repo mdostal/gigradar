@@ -738,6 +738,35 @@ describe("daily scheduled apply", () => {
     expect(listApplications({ db }).map(({ gigKey }) => gigKey)).toEqual([second, first]);
   });
 
+  it("reports outcomes across platforms in one daily notification", async () => {
+    const submit = seedGig("4000001", { company: "Submit Example" });
+    const missing = seedGig("4000002", { company: "Answer Example" });
+    const human = seedGig("4000003", { company: "Human Example" });
+    const deferred = seedGig("4000004", { company: "Deferred Example" });
+    enqueueGigForApply(submit, { db, now: NOW });
+    enqueueGigForApply(deferred, { db, now: NOW });
+    enqueueGigForApply(missing, { db, now: NOW, platform: "example-answers" });
+    enqueueGigForApply(human, { db, now: NOW, platform: "example-review" });
+    remember();
+    const cfg = config({ default: "auto" }, { apply: { rateLimits: { greenhouse: { perDay: 1 } } } });
+    const { opts } = loop(cfg);
+    await runDailyApply({
+      ...opts,
+      timezone: "UTC",
+      config: () => cfg,
+      openActuator: ({ gigKey }) => {
+        if (gigKey === missing) {
+          const html = fixture("application-form").replace(VISA, "Do you hold a municipal electrician license?");
+          return createFixtureActuator({ states: { form: html }, initial: "form" });
+        }
+        return gigKey === human ? page("confirmation", "code") : page();
+      },
+    });
+    const summary = listIssues({}, { db }).filter(({ title }) => title === "Daily apply queue summary");
+    expect(summary).toHaveLength(1);
+    expect(summary[0]?.context).toMatchObject({ submitted: 1, needsAnswer: 1, needsHuman: 1, deferred: 1 });
+  });
+
   it("runs at the configured local time and catches a time skipped by daylight saving", async () => {
     const cfg = config({ default: "manual" }, { apply: { dailyDrainTime: "02:15" } });
     cfg.profile.timezone = "America/Los_Angeles";
