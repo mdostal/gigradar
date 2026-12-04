@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS inbox_followups (
   mailbox TEXT NOT NULL,
   message_id TEXT NOT NULL,
   thread_id TEXT NOT NULL,
+  subject TEXT,
   received_at INTEGER NOT NULL,
   kind TEXT NOT NULL,
   action TEXT,

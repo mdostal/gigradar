@@ -11,19 +11,25 @@ export type InboxClassification =
   | { kind: "waiting-on-me"; action: string }
   | { kind: "decline" | "confirmation" | "pitch-or-scam"; action: null };
 
+const CV_REQUEST = /\b(?:send|share|attach|provide|upload)\b.{0,40}\b(?:resume|résumé|cv)\b/i;
+
 const ACTIONS: ReadonlyArray<[RegExp, string]> = [
-  [/\b(?:complete|finish|continue|submit)\b.{0,70}\b(?:application|form)\b|\bapplication\b.{0,40}\b(?:incomplete|unfinished)\b/i, "Complete the application using the instructions in Gmail."],
+  [/\b(?:complete|finish|continue|submit)\s+(?:(?:your|the|this|online|official|remaining|an?)\s+){0,4}\b(?:application|form)\b|\bapplication\b.{0,40}\b(?:incomplete|unfinished)\b|\b(?:incomplete|unfinished) application\b/i, "Complete the application using the instructions in Gmail."],
   [/\b(?:schedule|book|select|choose|confirm)\b.{0,60}\b(?:interview|call|time slot)\b/i, "Schedule or confirm the interview or call in Gmail."],
   [/\b(?:complete|take|finish)\b.{0,50}\b(?:assessment|screening|onboarding|profile)\b/i, "Complete the requested assessment, screening, or profile steps in Gmail."],
   [/\b(?:reply|respond)\b.{0,50}\b(?:availability|interest|questions)\b|\b(?:confirm|share|provide)\b.{0,30}\b(?:your )?availability\b|\b(?:invited|invitation)\b.{0,60}\b(?:project|mission|opportunity)\b/i, "Open Gmail and respond to the request."],
-  [/\b(?:send|share|attach|provide|upload)\b.{0,40}\b(?:resume|résumé|cv)\b/i, "Provide the requested résumé through the instructions in Gmail."],
+  [CV_REQUEST, "Provide the requested résumé through the instructions in Gmail."],
 ];
 
-export function classifyInboxMessage(message: InboxMessage): InboxClassification {
+export function currentMessageText(message: InboxMessage): string {
   const body = message.body
     .split(/\n\s*(?:On .{0,250}wrote:|>+\s|[- ]*Original Message[- ]*|[- ]*Forwarded message[- ]*)/i)[0];
-  const text = `${message.subject}\n${body}`.replace(/\s+/g, " ");
-  if (/@(?:gmail|googlemail)\.com(?=[>\s,]|$)/i.test(message.sender) && ACTIONS[4][0].test(text)) {
+  return `${message.subject}\n${body}`.replace(/\s+/g, " ");
+}
+
+export function classifyInboxMessage(message: InboxMessage): InboxClassification {
+  const text = currentMessageText(message);
+  if (/@(?:gmail|googlemail)\.com(?=[>\s,]|$)/i.test(message.sender) && CV_REQUEST.test(text)) {
     return { kind: "pitch-or-scam", action: null };
   }
   if (/\b(?:not|unable to|won't|will not) (?:be (?:able to )?)?(?:move|moving|proceed|proceeding|advance|advancing) forward\b|\b(?:decided|chosen) to (?:pursue|move forward with) other candidates\b|\byour application (?:was|has been|is) (?:unsuccessful|declined|rejected)\b/i.test(text)) {

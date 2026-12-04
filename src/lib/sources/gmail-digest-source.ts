@@ -46,19 +46,22 @@ const DEFAULT_DIGEST_SENDERS = [
   "noreply@ziprecruiter.com",
 ];
 
-interface GmailMessagesListResponse {
+export interface GmailMessagesListResponse {
   messages?: Array<{ id: string; threadId: string }>;
+  nextPageToken?: string;
 }
 
-interface GmailMessagePart {
+export interface GmailMessagePart {
   mimeType?: string;
   body?: { data?: string };
   parts?: GmailMessagePart[];
 }
 
-interface GmailMessage {
+export interface GmailMessage {
   id: string;
-  payload?: GmailMessagePart;
+  threadId?: string;
+  internalDate?: string;
+  payload?: GmailMessagePart & { headers?: Array<{ name: string; value: string }> };
 }
 
 function digestSendersFrom(cfg: SourceConfig): string[] {
@@ -80,25 +83,25 @@ function gmailCredentialsFrom(cfg: SourceConfig): { clientId: string; clientSecr
   return { clientId, clientSecret };
 }
 
-async function gmailApiFetch(path: string, accessToken: string): Promise<unknown> {
-  const res = await fetch(`${GMAIL_API_BASE}${path}`, { headers: { Authorization: `Bearer ${accessToken}` } });
+export async function gmailApiFetch(path: string, accessToken: string, signal?: AbortSignal): Promise<unknown> {
+  const res = await fetch(`${GMAIL_API_BASE}${path}`, { headers: { Authorization: `Bearer ${accessToken}` }, signal });
   if (!res.ok) {
-    throw new Error(`${MODULE_PREFIX}: Gmail API request to "${path}" failed (${res.status}).`);
+    throw new Error(`${MODULE_PREFIX}: Gmail API request failed (${res.status}).`);
   }
   return res.json();
 }
 
 /** Depth-first search for the first text/html part, falling back to the first text/plain part -- a digest email's job links live in the HTML, plain text is a fallback for senders that don't send multipart. */
-function extractBodyText(payload: GmailMessagePart | undefined): string | undefined {
+export function extractBodyText(payload: GmailMessagePart | undefined, preferPlain = false): string | undefined {
   if (!payload) return undefined;
 
-  let plainFallback: string | undefined;
+  let fallback: string | undefined;
 
   function walk(part: GmailMessagePart): string | undefined {
     if (part.body?.data) {
       const decoded = Buffer.from(part.body.data, "base64url").toString("utf8");
-      if (part.mimeType === "text/html") return decoded;
-      if (part.mimeType === "text/plain" && plainFallback === undefined) plainFallback = decoded;
+      if (part.mimeType === (preferPlain ? "text/plain" : "text/html")) return decoded;
+      if (part.mimeType === (preferPlain ? "text/html" : "text/plain")) fallback ??= decoded;
     }
     for (const child of part.parts ?? []) {
       const found = walk(child);
@@ -107,7 +110,7 @@ function extractBodyText(payload: GmailMessagePart | undefined): string | undefi
     return undefined;
   }
 
-  return walk(payload) ?? plainFallback;
+  return walk(payload) ?? fallback;
 }
 
 /**
@@ -194,6 +197,11 @@ async function extractListingsFromEmail(sourceId: string, bodyText: string, cred
     });
 }
 
+export function getGmailAccessToken(cfg: SourceConfig): Promise<string> {
+  const { clientId, clientSecret } = gmailCredentialsFrom(cfg);
+  return getValidAccessToken(GMAIL_PROVIDER, cfg.id, sessionBackendFrom(cfg), clientId, clientSecret);
+}
+
 export const gmailDigestSource: Source = {
   id: "gmail-digest",
   label: "Gmail digest",
@@ -203,9 +211,7 @@ export const gmailDigestSource: Source = {
       throw new Error(`${MODULE_PREFIX}: source "${cfg.id}" needs an LLM credential (BYOK API key or Claude Code harness) to extract listings from digest emails.`);
     }
 
-    const { clientId, clientSecret } = gmailCredentialsFrom(cfg);
-    const backend = sessionBackendFrom(cfg);
-    const accessToken = await getValidAccessToken(GMAIL_PROVIDER, cfg.id, backend, clientId, clientSecret);
+    const accessToken = await getGmailAccessToken(cfg);
 
     const senders = digestSendersFrom(cfg);
     const query = senders.map((s) => `from:${s}`).join(" OR ");
