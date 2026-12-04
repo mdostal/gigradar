@@ -14,7 +14,8 @@ function fakePage() {
     selectOption: async (option) => void calls.push(`${path}.selectOption(${JSON.stringify(option)})`),
     setInputFiles: async (files) => void calls.push(`${path}.setInputFiles(${JSON.stringify(files)})`),
     setChecked: async (checked) => void calls.push(`${path}.setChecked(${checked})`),
-    getByText: (text, options) => locator(`${path}.getByText(${JSON.stringify(text)}, ${JSON.stringify(options)})`),
+    locator: (selector) => locator(`${path}.locator(${selector})`),
+    filter: (options) => locator(`${path}.filter(${options.hasText})`),
     first: () => locator(`${path}.first()`),
   });
   const page: PageLike = {
@@ -57,10 +58,22 @@ describe("createPlaywrightActuator", () => {
       'locator(#a).fill("Alex")',
       'locator(#b).selectOption({"label":"Yes"})',
       "locator(.select__control).click()",
-      'locator(#listbox).getByText("No", {"exact":true}).first().click()',
+      'locator(#listbox).locator([role="option"], option, label, li).filter(/^\\s*No\\s*$/).first().click()',
       'locator(#resume).setInputFiles("/files/resume.pdf")',
       "locator(#agree).setChecked(false)",
     ]);
+  });
+
+  it("clicks an option by its whole text, among option elements only", async () => {
+    const { page, calls } = fakePage();
+    await createPlaywrightActuator(page).perform({ type: "click-option", questionId: "c", selector: "fieldset", optionText: "C++ (5+ years)" });
+
+    const pattern = /filter\((\/.*\/)\)/.exec(calls[0] ?? "")?.[1] ?? "";
+    const exact = new RegExp(pattern.slice(1, -1));
+    expect(calls[0]).toContain('locator(fieldset).locator([role="option"], option, label, li)');
+    expect(exact.test("  C++  (5+ years) ")).toBe(true);
+    expect(exact.test("C++ (5+ years) or more")).toBe(false);
+    expect(exact.test("C (5 years)")).toBe(false);
   });
 
   it("resolves a fileRef through the caller's resolver", async () => {

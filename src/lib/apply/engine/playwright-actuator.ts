@@ -14,7 +14,8 @@ export interface LocatorLike {
   selectOption(option: { label: string }): Promise<unknown>;
   setInputFiles(files: string): Promise<void>;
   setChecked(checked: boolean): Promise<void>;
-  getByText(text: string, options?: { exact?: boolean }): LocatorLike;
+  locator(selector: string): LocatorLike;
+  filter(options: { hasText: RegExp }): LocatorLike;
   first(): LocatorLike;
 }
 
@@ -69,6 +70,18 @@ function serializeLiveDom(): string {
   return `<!DOCTYPE html>${copy.outerHTML}`;
 }
 
+const OPTION_ELEMENTS = '[role="option"], option, label, li';
+
+/** Matches an element whose whole text is `text`, give or take surrounding and repeated whitespace. */
+function exactText(text: string): RegExp {
+  const escaped = text
+    .trim()
+    .split(/\s+/)
+    .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("\\s+");
+  return new RegExp(`^\\s*${escaped}\\s*$`);
+}
+
 export function createPlaywrightActuator(page: PageLike, options: PlaywrightActuatorOptions = {}): FormActuator {
   return {
     async open(url) {
@@ -93,8 +106,9 @@ export function createPlaywrightActuator(page: PageLike, options: PlaywrightActu
           await target.click();
           return;
         case "click-option":
-          // By the option's exact visible text, never by position.
-          await target.getByText(action.optionText, { exact: true }).first().click();
+          // By the option's exact visible text, never by position. Only option elements are
+          // candidates: a legend or heading that happens to read the same is not an option.
+          await target.locator(OPTION_ELEMENTS).filter({ hasText: exactText(action.optionText) }).first().click();
           return;
         case "upload":
           await target.setInputFiles(options.resolveFile ? await options.resolveFile(action.fileRef) : action.fileRef);

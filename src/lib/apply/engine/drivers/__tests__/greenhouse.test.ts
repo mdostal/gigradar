@@ -365,10 +365,25 @@ describe("greenhouseDriver.plan", () => {
 });
 
 describe("runApplyItem over Greenhouse fixtures", () => {
+  // The work-authorization dropdown renders its menu when clicked (so the option click is checked against
+  // real option markup); the page shows the filled state once the last field (the consent) is set.
+  const fillThen =
+    (afterSubmit: string, afterFill = "filled") =>
+    (state: string, action: FillAction): string | undefined => {
+      if (state === "form" && action.type === "click" && action.questionId === "question_1004") return "open";
+      if (state === "open" && action.type === "click-option") return "form";
+      if (state === "form" && action.type === "check") return afterFill;
+      if (state === afterFill && isSubmit(action)) return afterSubmit;
+      return undefined;
+    };
+
   function setup(actuatorOptions: Partial<FixtureActuatorOptions> = {}, over: Partial<ApplyDeps> = {}) {
     const actuator = createFixtureActuator({
+      // Every planned selector must resolve in the fixture the page is showing.
+      checkSelectors: true,
       states: {
         form: fixture("application-form"),
+        open: fixture("application-form-select-open"),
         filled: fixture("application-form-filled"),
         errors: fixture("application-form-errors"),
         code: fixture("security-code"),
@@ -377,11 +392,7 @@ describe("runApplyItem over Greenhouse fixtures", () => {
       },
       initial: "form",
       // The page shows the filled state once the last field (the consent) is set, and confirms on submit.
-      transition: (state, action) => {
-        if (state === "form" && action.type === "check") return "filled";
-        if (state === "filled" && isSubmit(action)) return "confirmation";
-        return undefined;
-      },
+      transition: (state, action) => fillThen("confirmation")(state, action),
       ...actuatorOptions,
     });
     const deps: ApplyDeps = {
@@ -409,7 +420,7 @@ describe("runApplyItem over Greenhouse fixtures", () => {
     ]);
     expect(actuator.performed).toHaveLength(19);
     expect(actuator.performed.at(-1)).toEqual(SUBMIT);
-    expect(actuator.visited).toEqual(["form", "filled", "confirmation"]);
+    expect(actuator.visited).toEqual(["form", "open", "form", "filled", "confirmation"]);
   });
 
   it("stops at a required question with no saved answer, naming it verbatim", async () => {
@@ -439,9 +450,7 @@ describe("runApplyItem over Greenhouse fixtures", () => {
   });
 
   it("reports an emailed security code after submit as needs-human, not success or failure", async () => {
-    const { deps } = setup({
-      transition: (state, action) => (state === "form" && action.type === "check" ? "filled" : state === "filled" && isSubmit(action) ? "code" : undefined),
-    });
+    const { deps } = setup({ transition: fillThen("code") });
 
     const result = await runApplyItem(ITEM, deps);
 
@@ -461,11 +470,11 @@ describe("runApplyItem over Greenhouse fixtures", () => {
     expect(result).toMatchObject({ status: "filled", reasons: ["submit policy: manual"], submitAttempted: false });
     expect(actuator.performed).toHaveLength(18);
     expect(actuator.performed.some(isSubmit)).toBe(false);
-    expect(actuator.visited).toEqual(["form", "filled"]);
+    expect(actuator.visited).toEqual(["form", "open", "form", "filled"]);
   });
 
   it("fails the attempt on the field errors the form shows after the fill", async () => {
-    const { actuator, deps } = setup({ transition: (state, action) => (state === "form" && action.type === "check" ? "errors" : undefined) });
+    const { actuator, deps } = setup({ transition: fillThen("confirmation", "errors") });
 
     const result = await runApplyItem(ITEM, deps);
 
@@ -487,6 +496,17 @@ describe("runApplyItem over Greenhouse fixtures", () => {
     expect(result.status).toBe("failed");
     expect(result.reasons).toContain(`fill did not take: "${AUTH}"`);
     expect(result.reasons).toContain('fill did not take: "First Name"');
+  });
+
+  it("fails, rather than submit, when the option to click is not among the rendered options", async () => {
+    const reworded = fixture("application-form-select-open").replace('tabindex="-1">Yes</div>', 'tabindex="-1">Yes, with no restrictions</div>');
+    const { actuator, deps } = setup({ states: { form: fixture("application-form"), open: reworded } });
+
+    const result = await runApplyItem(ITEM, deps);
+
+    expect(result.status).toBe("failed");
+    expect(result.reasons[0]).toMatch(/no option "Yes" in \[id="react-select-question_1004-listbox"\] in state "open"/);
+    expect(actuator.performed.some(isSubmit)).toBe(false);
   });
 
   it("reports a closed posting and fills nothing", async () => {

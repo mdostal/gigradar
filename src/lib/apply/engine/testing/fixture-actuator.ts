@@ -2,6 +2,7 @@
 // The "page" is one of a set of named HTML states; performed actions are
 // recorded and may move the page to another state through `transition`.
 // Driver tests and runApplyItem() tests share it.
+import { parseHTML } from "linkedom";
 import type { FillAction, FormActuator } from "../types.js";
 
 export interface FixtureActuatorOptions {
@@ -18,6 +19,42 @@ export interface FixtureActuatorOptions {
   urlFor?(state: string, openedUrl: string): string;
   /** Return a message to make performing `action` throw (a selector that is not there, a browser crash). */
   failOn?(action: FillAction): string | undefined;
+  /**
+   * Treat the states as real HTML and refuse an action a browser could not
+   * perform on the current state: its selector must match an element, and a
+   * `click-option` text must be one of the options the container renders.
+   * A driver test should set this, so a planned selector that resolves to
+   * nothing fails the test instead of passing unnoticed.
+   */
+  checkSelectors?: boolean;
+}
+
+const OPTION_ELEMENTS = '[role="option"], option, label, li';
+
+/**
+ * Throws when `action` could not be performed on `html`. One allowance: a
+ * `click-option` whose container is not in the HTML passes when the action
+ * before it was a `click` for the same question, because a static fixture
+ * cannot render the menu that click opens. Give the fixture an opened state
+ * (and a transition to it) to have the option text checked too.
+ */
+export function assertActionResolves(html: string, action: FillAction, previous: FillAction | undefined, stateName = "fixture"): void {
+  const { document } = parseHTML(html);
+  let found: Element[];
+  try {
+    found = Array.from(document.querySelectorAll(action.selector));
+  } catch (err) {
+    throw new Error(`fixture actuator: invalid selector for ${action.type} in state "${stateName}": ${action.selector} (${err instanceof Error ? err.message : String(err)})`);
+  }
+  if (action.type === "click-option" && found.length === 0 && previous?.type === "click" && previous.questionId === action.questionId) return;
+  const container = found[0];
+  if (!container) throw new Error(`fixture actuator: selector for ${action.type} matches nothing in state "${stateName}": ${action.selector}`);
+  if (action.type !== "click-option") return;
+  const text = (el: Element) => (el.textContent ?? "").replace(/\s+/g, " ").trim();
+  const options = Array.from(container.querySelectorAll(OPTION_ELEMENTS)).map(text);
+  if (!options.includes(action.optionText.replace(/\s+/g, " ").trim())) {
+    throw new Error(`fixture actuator: no option "${action.optionText}" in ${action.selector} in state "${stateName}" (rendered: ${options.join(" | ") || "none"})`);
+  }
 }
 
 export interface FixtureActuator extends FormActuator {
@@ -80,6 +117,7 @@ export function createFixtureActuator(options: FixtureActuatorOptions): FixtureA
       requireOpen();
       const failure = options.failOn?.(action);
       if (failure !== undefined) throw new Error(failure);
+      if (options.checkSelectors) assertActionResolves(htmlOf(state), action, performed[performed.length - 1], state);
       performed.push(action);
       const next = options.transition?.(state, action, performed);
       if (next !== undefined && next !== state) {
