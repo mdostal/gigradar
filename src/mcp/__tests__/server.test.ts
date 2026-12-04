@@ -131,6 +131,7 @@ describe("createServer: tool registration", () => {
         "list_sources",
         "mark_draft_submitted",
         "reconcile_statuses",
+        "record_application",
         "resolve_issue",
         "retry_source",
         "run_scan",

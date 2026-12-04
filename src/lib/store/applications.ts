@@ -23,6 +23,8 @@ interface ApplicationRow {
 }
 
 interface ConfirmationEmailRow {
+  mailbox: string;
+  message_id: string;
   gig_key: string;
   subject: string;
   received_at: string;
@@ -109,6 +111,7 @@ export function listApplications(opts: DbOption = {}) {
   return rows.map((row) => ({
     ...toApplication(row),
     emails: (emailsByGig.get(row.gig_key) ?? []).map((email) => ({
+      id: JSON.stringify([email.mailbox, email.message_id]),
       subject: email.subject,
       receivedAt: email.received_at,
     })),
