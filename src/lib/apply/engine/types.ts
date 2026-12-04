@@ -37,7 +37,7 @@ export interface FormQuestion {
   required: boolean;
   /** Visible option texts. Undefined when the page has not rendered them yet (a closed react-select). */
   options?: string[];
-  format?: { digitsOnly?: boolean; maxLength?: number };
+  format?: { digitsOnly?: boolean; maxLength?: number; numericUnit?: string };
   /** Driver-specific widget type, e.g. "native" | "react-select". The driver's own plan() reads it. */
   control: string;
   /** Use the exact saved question, including any position context supplied by the driver. */

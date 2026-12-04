@@ -242,6 +242,11 @@ function fitToQuestion(question: FormQuestion, fact: string): { value: string; v
   }
 
   if (question.format?.digitsOnly || question.kind === "number") {
+    const unit = question.format?.numericUnit;
+    if (unit) {
+      // The driver identifies the unit explicitly requested by the question.
+      v = v.replace(new RegExp(`\\s+${unit}s?$`, "i"), "");
+    }
     const number = plainNumber(v, question.format?.digitsOnly === true);
     if (number === undefined) return undefined;
     v = number;

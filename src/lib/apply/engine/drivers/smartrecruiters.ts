@@ -7,6 +7,7 @@ const ID = "smartrecruiters";
 const SUBMIT = 'button[type="submit"], input[type="submit"]';
 const FINAL_SUBMIT = /^(?:submit(?: application)?|send application|apply now)$/i;
 const DIALOG = 'dialog[open], [role="dialog"]';
+const NUMERIC_UNIT = /\b(year|month|week|day|hour)s?\b/gi;
 const DATE_LABEL = /\b(?:start|end|employment) date\b|\bdate (?:started|ended)\b/i;
 const AMBIGUOUS_DATE_LABEL = /^(?:(?:start|end|employment) date|date (?:started|ended)|from|to)$/i;
 const CONFIRMATION = /^(?:thank you for (?:your application|applying)|your application (?:has been|was) (?:submitted|received))(?:[.!]|$)/i;
@@ -32,7 +33,12 @@ function formatQuestion(question: FormQuestion, form: Element): FormQuestion {
   const type = control?.getAttribute("type")?.toLowerCase();
   const digitsOnly = question.kind === "number" || question.format?.digitsOnly;
   const kind = type === "date" || type === "month" ? type : question.kind;
-  const numeric = digitsOnly ? { format: { ...question.format, digitsOnly: true } } : {};
+  const units = new Set(Array.from(question.label.matchAll(NUMERIC_UNIT), (match) => match[1]?.toLowerCase()));
+  const numericUnit = units.size === 1 ? units.values().next().value : undefined;
+  const numeric = digitsOnly ? {
+    format: { ...question.format, digitsOnly: true, ...(numericUnit ? { numericUnit } : {}) },
+    exactAnswerLabel: question.label,
+  } : {};
 
   if (kind !== "date" && kind !== "month" && !DATE_LABEL.test(question.label)) return { ...question, ...numeric };
   const legend = control?.closest("fieldset")?.querySelector("legend")?.textContent?.trim();

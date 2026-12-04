@@ -65,6 +65,13 @@ describe("createPlaywrightActuator", () => {
     ]);
   });
 
+  it("clears a digits-only input and sends individual keystrokes", async () => {
+    const { page, calls } = fakePage();
+    await createPlaywrightActuator(page).perform({ type: "type-digits", questionId: "salary", selector: "#salary", value: "185000" });
+
+    expect(calls).toEqual(['locator(#salary).fill("")', 'locator(#salary).pressSequentially("185000")']);
+  });
+
   it("clicks an option by its whole text, among option elements only", async () => {
     const { page, calls } = fakePage();
     await createPlaywrightActuator(page).perform({ type: "click-option", questionId: "c", selector: "fieldset", optionText: "C++ (5+ years)" });
