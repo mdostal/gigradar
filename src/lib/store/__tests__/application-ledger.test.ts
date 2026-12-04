@@ -138,7 +138,10 @@ describe("importApplications", () => {
 
 describe("backfill for a database from before the ledger", () => {
   it("adds the columns and gives every existing application its history", () => {
-    const dbPath = path.join(path.dirname(temp.db().location()!), "gigs.db");
+    // The open database's own file, asked of SQLite: DatabaseSync.location()
+    // is not in the Node version CI runs (22.12).
+    const dbFile = (temp.db().prepare("PRAGMA database_list").get() as { file: string }).file;
+    const dbPath = path.join(path.dirname(dbFile), "gigs.db");
     const keys = ["c1", "c2", "c3", "c4"].map((id) => seed(id));
     for (const key of keys) record(key, "unknown", "2026-01-10T08:00:00.000Z");
     const db = temp.db();
