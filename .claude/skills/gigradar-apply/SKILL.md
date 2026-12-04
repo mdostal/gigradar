@@ -62,6 +62,13 @@ browser steps.
    `mark_draft_submitted` after they confirm a submission succeeded.
    For ambiguous outcomes, record the unresolved state in the thread
    and reconcile before trying again.
+
+   Whatever the policy says, stop and hand the tab to the user when the
+   page shows a captcha, any other human verification, a sign-in wall or
+   a two-factor prompt. Never try to solve or get around one. Continue
+   once the user says it is cleared. If the site itself says you already
+   applied, do not apply again: tell the user and, once they confirm it,
+   record it with `mark_draft_submitted`.
 5. Summarize the queue with submitted, waiting on input, and blocked
    items, plus the inbox and sourcing outcomes. Exclude private form
    answers, message bodies and credentials from the shared log.

@@ -145,7 +145,9 @@ queue. Whether the agent sends a filled form follows your submit
 policy (see "Submitting" above): it calls `check_submit` and submits
 when the policy allows it. When it does not, take control of the
 visible browser tab for the final click and confirm the outcome in the
-thread so GigRadar can record it.
+thread so GigRadar can record it. A captcha, sign-in wall or two-factor
+prompt always stops the agent and hands the tab to you, whatever the
+policy.
 
 Things to ask for: "sweep and show me today's picks", "why was
 braintrust:123 rejected?", "raise my minimum rate in group 1 to 150",
