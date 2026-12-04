@@ -32,6 +32,8 @@ sites or an LLM over the network. No tool is marked destructive.
 | `explain_gate` | read-only | Why a gig passed or was rejected by a group, rule by rule, in the gate's own words. |
 | `get_status_summary` | read-only | Sources configured and needing attention, profile completeness, last scan. |
 | `get_metrics` | read-only | The `/metrics` rollups: status and outcome counts, the draft funnel, daily discovered and submitted series. |
+| `list_content`, `search_content` | read-only | List applicant library metadata or search enabled excerpts. |
+| `add_content` | idempotent write | Save applicant-provided writing in the user data directory. |
 | `list_drafts`, `get_draft` | read-only | Drafts (optionally by status), each with a gig summary. |
 | `get_prep_packet` | read-only | The stored interview prep packet for a gig. |
 | `list_issues` | read-only | Open (or all) issues. |

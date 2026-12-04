@@ -114,3 +114,17 @@ it("flags long reuse and refuses a protected excerpt even across sentences", () 
   expect(() => reviewGrounding(draft, [{ ...passage, neverQuote: true }], new Map(), { assessments: [] }))
     .toThrow("Draft repeated protected writing");
 });
+
+it("reads only owner-confirmed answers when the answer-memory schema is present", async () => {
+  const { getDb } = await import("../../store/db.js");
+  const { listConfirmedDraftAnswers } = await import("../answer-sources.js");
+  const db = getDb();
+  expect(listConfirmedDraftAnswers(db)).toEqual([]);
+  db.exec(`
+    CREATE TABLE applicant_answers (id TEXT, question TEXT, answer TEXT, source TEXT);
+    INSERT INTO applicant_answers VALUES
+      ('owner-1', 'Availability?', 'Mondays', 'owner'),
+      ('agent-1', 'Availability?', 'Tuesdays', 'agent');
+  `);
+  expect(listConfirmedDraftAnswers(db)).toEqual([{ id: "owner-1", question: "Availability?", answer: "Mondays" }]);
+});
