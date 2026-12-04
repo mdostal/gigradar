@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
 import { readRawConfig, saveConfig } from "../../lib/config/save.js";
 import { SOURCE_PRESETS } from "../../lib/sources/source-presets.js";
-import { REDACTED } from "../tools/config.js";
+import { REDACTED, redactSecrets } from "../tools/config.js";
 import { callTool, expectToolError, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
 
 useIsolatedGigradarHome();
@@ -90,5 +90,17 @@ describe("engage_kill_switch", () => {
     saveConfig(validConfigDoc());
     expect(parseJsonResult(await callTool("engage_kill_switch"))).toEqual({ killSwitch: true, rulesKept: 0 });
     expect(readRawConfig().autoFire).toEqual({ killSwitch: true, rules: [] });
+  });
+});
+
+describe("get_config and the private pay floors", () => {
+  it("masks the floors and leaves the asks readable", () => {
+    const view = redactSecrets({
+      applicationTerms: { hourlyAsk: 140, hourlyFloor: 87, annualAsk: 210_000, annualFloor: 163_000, availableWeeklyHours: 30 },
+    }) as { applicationTerms: Record<string, unknown> };
+    expect(view.applicationTerms).toEqual({
+      hourlyAsk: 140, hourlyFloor: REDACTED, annualAsk: 210_000, annualFloor: REDACTED, availableWeeklyHours: 30,
+    });
+    expect(JSON.stringify(view)).not.toMatch(/\b87\b|163/);
   });
 });

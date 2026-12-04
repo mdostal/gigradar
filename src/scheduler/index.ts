@@ -349,6 +349,11 @@ export async function runAutoDraft(
       draftedCount += 1;
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
+      // Below the applicant's pay floor: the filter working, not a failure.
+      if (e instanceof Error && e.name === "BelowPayFloorError") {
+        console.log(`gigradar scheduler: not drafting "${r.gig.title}" (${key}): ${message}`);
+        continue;
+      }
       console.error(`gigradar scheduler: auto-draft failed for "${r.gig.title}" (${key}) — ${message}`);
       await raiseIssue({
         severity: "warning",
