@@ -312,12 +312,27 @@ export interface StoredApplyQueueItem {
   leaseExpiresAt: string | null;
   /** ISO datetime of the last claim; null if never claimed. */
   claimedAt: string | null;
+  /**
+   * The token of the item's last claim: strictly increasing across every
+   * claim in the queue, so each claim has its own. A lane passes the value
+   * from the item it was handed to startApplyAttempt() and
+   * extendApplyLease(); a result or heartbeat carrying an older claim's
+   * token is ignored. Null if never claimed.
+   */
+  claimSeq: number | null;
   /** The queue item this one is (or was held as) a duplicate of. */
   duplicateOf: number | null;
   /**
-   * True when the item's last attempt was `interrupted`: the lane that held
-   * it died (or was only slow) and may have submitted. Verify no
-   * application exists before filling the form again.
+   * True from the moment a lane holding the item died (or was only slow):
+   * it may have submitted. The flag is sticky. It outlives any later
+   * result that did not settle the question (`failed`, `rate-limited`,
+   * `needs-answer`, `blocked`, `needs-human`, `filled`, `closed`,
+   * `skipped`) and a requeue, and is cleared only by `submitted`, by a
+   * `duplicate` that finishes the item, by a result reported with
+   * `verifiedNotSent: true`, or by requeueApplyItem(id, { verifiedNotSent:
+   * true }). While it is set: verify no application exists before filling
+   * the form again, the item counts against its platform's daily cap, and
+   * other copies of the same role are held back as `duplicate-pending`.
    */
   needsCheck: boolean;
   createdAt: string;
@@ -349,6 +364,10 @@ export interface StoredApplyAttempt {
   /** The confirmation text or reference observed after sending. */
   confirmation: string | null;
   reasons: string[];
+  /** The claim of the queue item this attempt was made under (StoredApplyQueueItem.claimSeq); null outside the queue. */
+  claimSeq: number | null;
+  /** True when the attempt used the submit control and saw no confirmation: an application may exist. */
+  outcomeUnknown: boolean;
 }
 
 export type NeedsAnswerStatus = "open" | "answered" | "dismissed";

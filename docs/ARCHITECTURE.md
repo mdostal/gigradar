@@ -1895,7 +1895,7 @@ that was never applied to.
 
 | Table | One row is | Store module |
 | --- | --- | --- |
-| `apply_queue` | one gig on one platform waiting to be applied to (`UNIQUE(gig_key, platform)`), with its `state`, `attempts`, `not_before`, last result and a lease while running | `apply-queue.ts` |
+| `apply_queue` | one gig on one platform waiting to be applied to (`UNIQUE(gig_key, platform)`), with its `state`, `attempts`, `not_before`, last result, a lease and claim token while running, and the sticky `needs_check` flag | `apply-queue.ts` |
 | `apply_platform_holds` | a platform that said "no more for now", and until when | `apply-queue.ts` |
 | `apply_attempts` | one try at a posting: inserted as `running` when it starts, updated once when it ends, never deleted | `apply-attempts.ts` |
 | `needs_answer` + `needs_answer_gigs` | one unanswered form question, verbatim, linked to every posting that asked it | `needs-answer.ts` |
@@ -1912,6 +1912,13 @@ each pair field by field, so an answer value passed along by mistake never
 reaches the row. `submitted` is only accepted with the confirmation that
 was observed; a form sent with nothing seen afterwards is `filled` or
 `failed`, not a known submission.
+
+These tables changed shape after they were first created. `CREATE TABLE IF
+NOT EXISTS` never reshapes an existing table, so every column added later
+(`apply_queue.claimed_at`, `claim_seq`, `duplicate_of`, `needs_check`;
+`apply_attempts.claim_seq`, `outcome_unknown`; `needs_answer.scope`) is
+also added by `ensureApplyQueueColumns()` in `db.ts`. A new column goes in
+both places.
 
 `withTransaction()` (`db.ts`) joins a transaction already open on the
 connection, which is what lets the policy layer compose several store
@@ -1932,7 +1939,7 @@ item's next state (`queueStateForStatus()`):
 | `duplicate` | `done`; or `parked` as `duplicate-pending` while the application it duplicates is still in flight (below) |
 | `needs-answer`, `needs-human`, `blocked`, `filled` | `parked` |
 | `failed` | `queued` again after a backoff (5 minutes times the attempt count), until the item has been claimed `maxAttempts` times (default 3, `Config.apply.maxAttempts`), then `parked` |
-| `interrupted` (lease expired) | `queued` again, flagged `needsCheck`, until `maxAttempts`, then `parked` |
+| `interrupted` (lease expired) | `queued` again, flagged `needsCheck` (sticky, below), until `maxAttempts`, then `parked` |
 | `rate-limited` | `deferred` until `not_before`; the attempt is not counted against the item |
 
 - **Drain order** (`claimNextApplyItem()`, one transaction): among `queued`
@@ -1946,32 +1953,74 @@ item's next state (`queueStateForStatus()`):
 
 ### How a double submission is prevented
 
-- **A claim is a lease, and only its holder can change the item.** A claim
-  sets `lease_owner` and `lease_expires_at` (default 15 minutes). A lane
-  whose work may outlast that calls `extendApplyLease()` as a heartbeat;
-  when it returns null the lane has lost the item and must stop.
-  `completeApplyItem()` applies a result only to an item that is `running`
-  and, when a lane is given, whose lease that lane holds. Anything else is
-  returned as `{ignored: true, reason}` and changes nothing: a stale lane's
-  late `failed` cannot requeue an item another lane now holds, or one that
-  is already `done`. `recordApplyResult()` takes the lane from the attempt,
+- **A claim is a lease, and only that claim can change the item.** A claim
+  sets `lease_owner`, `lease_expires_at` (default 15 minutes) and a token,
+  `claim_seq`, that is strictly increasing across every claim in the queue
+  (`item.claimSeq`). Ownership is by that token, not by lane name: two
+  unnamed lanes, or two processes sharing a name, are different claims.
+  `startApplyAttempt()` records the item's current claim on the attempt
+  (or the `claimSeq` passed to it, for a lane that may start its attempt
+  late), and `recordApplyResult()` hands it to `completeApplyItem()`, which
+  applies a result only to an item that is `running`, whose current claim
+  is that token and, when a lane is named, whose lease that lane holds.
+  Anything else is returned as `{ignored: true, reason}` and changes
+  nothing: a stale lane's late `failed` cannot requeue an item another
+  lane now holds, or one that is already `done`. `recordApplyResult()`
   also ignores a result whose attempt was already written off as
   `interrupted`, and still finishes the attempt row, so the log keeps what
-  that lane saw.
+  that lane saw. A lane whose work may outlast the lease calls
+  `extendApplyLease(id, {lane, claimSeq})` as a heartbeat; when it returns
+  null the lane has lost the item and must stop. Without `claimSeq` the
+  heartbeat can only check the lane name.
 - **`submitted` is the exception: it is applied whoever reports it, in any
   state.** A real submission is never lost. It is also final: an item
-  `done` as `submitted` ignores every later result.
-- **Crash recovery flags the item.** `recoverStaleApplyItems()` returns a
-  `running` item whose lease expired to `queued` with `last_status =
-  'interrupted'` (or parks it once its attempts are used up, so an item
-  that kills its runner is not retried forever). The item, and the same
-  item when it is claimed again, has `needsCheck: true`: the lane may have
-  submitted before it died, so the next lane verifies no application exists
-  (`findDuplicateApplication()`, then the site itself) before filling the
-  form. `markInterruptedAttempts()` turns the `running` attempts a dead
-  process left behind into `interrupted`, including attempts made outside
-  the queue; an attempt that was only slow may still record its real
-  result. `nextApplyItem()` does all of this on every call.
+  `done` as `submitted` ignores every later result. The result log
+  outranks the queue row: an item with a `submitted` attempt behind it
+  that is not `done`/`submitted` (the lane logged the submission with
+  `finishApplyAttempt()` and died before completing the item) is finished
+  as submitted by `reconcileSubmittedApplyItems()`, which `nextApplyItem()`
+  runs before every claim.
+- **Crash recovery flags the item, and the flag is sticky.**
+  `recoverStaleApplyItems()` returns a `running` item whose lease expired
+  to `queued` with `last_status = 'interrupted'` (or parks it once its
+  attempts are used up, so an item that kills its runner is not retried
+  forever) and sets `needs_check`, exposed as `needsCheck: true`: the lane
+  may have submitted before it died, so the next lane verifies no
+  application exists (`findDuplicateApplication()`, then the site itself)
+  before filling the form. The flag is its own column, not a reading of
+  the last status, and it outlives every result that did not settle the
+  question. It is cleared only by:
+  - a `submitted` result;
+  - a `duplicate` result that finishes the item (an application to the
+    role is on record either way);
+  - any result reported with `verifiedNotSent: true` (the lane looked at
+    the site and found nothing had been sent);
+  - the owner: `requeueApplyItem(id, {verifiedNotSent: true})` ("I checked,
+    it was not sent") or `markApplyItemSent(id)` ("it was sent").
+
+  `failed`, `rate-limited`, `needs-answer`, `needs-human` and `blocked`
+  keep it, and so do `filled`, `closed` and `skipped` on their own: they
+  say what this lane did, not what the dead one had done. That is the
+  conservative choice. A `closed` posting whose earlier lane may have
+  submitted stays flagged until someone says which it was. A requeue
+  (`requeueAnswered()`, `requeueParked()`, plain `requeueApplyItem()`)
+  keeps it too.
+
+  While the flag is set the item (1) is handed out with `needsCheck:
+  true`, (2) counts as in flight for the duplicate check in whatever state
+  it is, so other copies of the role are parked behind it rather than
+  handed out, and (3) counts against its platform's daily cap.
+- **A blind submit sets the same flag.** A lane that used the submit
+  control and saw no confirmation reports its result (`filled` or
+  `failed`, never `submitted`) with `outcomeUnknown: true`.
+  `recordApplyResult()` then sets `needs_check` whatever the status, even
+  if the lane had lost the item, and marks the attempt, so the item is
+  treated exactly like one whose lane died.
+- **Dead attempts are written off.** `markInterruptedAttempts()` turns the
+  `running` attempts a dead process left behind into `interrupted`,
+  including attempts made outside the queue; an attempt that was only slow
+  may still record its real result. `nextApplyItem()` does the recovery
+  and this on every call.
 - **One running row per gig.** The same gig may be queued on two platforms.
   A partial unique index (`apply_queue(gig_key) WHERE state = 'running'`)
   and the claim query make it impossible for both rows to run at once, and
@@ -1984,23 +2033,78 @@ item's next state (`queueStateForStatus()`):
   claimed instead; the result lists what was skipped in `duplicates`. This
   covers what the store knows. What only the site knows is why a
   `needsCheck` item still needs the site checked.
+  The claim loop is bounded (`MAX_DUPLICATES_PER_CALL`, 100; past that the
+  call returns `deferred` with `availableAt` now) and nothing it sets
+  aside is claimable again within the call, so it ends whatever the data
+  looks like.
 - **A duplicate of something still in flight is not final.** Recording
   `duplicate` with `duplicateOf` naming a queue item that is running,
-  waiting, or `filled` parks this item as `duplicate-pending`. When that
-  other item is submitted the parked one becomes a finished duplicate; when
-  it ends any other way (failed for good, closed, blocked) the parked one
-  goes back to `queued`, so a role is not lost because its other copy never
-  went through.
+  waiting, `filled`, or flagged `needsCheck` parks this item as
+  `duplicate-pending`. When that other item is submitted the parked one
+  becomes a finished duplicate; when it ends any other way (failed for
+  good, closed, blocked) with no flag on it, the parked one goes back to
+  `queued`, so a role is not lost because its other copy never went
+  through. Naming an item that had already ended without a submission
+  sends this one back to `queued` after a 5 minute hold, never claimable
+  at once. An item parked as `duplicate-pending` is never itself the
+  match for another copy (the item it waits on stands in for it), so two
+  copies cannot park each other.
+- **How long `duplicate-pending` can wait.** Three cases:
+  - The earlier copy sits `queued` or `deferred`, unflagged, on a platform
+    nobody drains any more. `releaseStaleDuplicatePending()` (run by
+    `nextApplyItem()`) releases the waiting item once that copy has not
+    been touched for 7 days (`DUPLICATE_PENDING_STALE_MS`). Nothing was
+    sent for the earlier copy, and if it is ever claimed after the released
+    one was submitted, the duplicate check finishes it as a duplicate.
+  - The earlier copy is `filled` and waiting to be sent. The waiting item
+    stays parked with no time limit: the filled form can be sent at any
+    moment. It ends when that copy is submitted, marked sent, or requeued
+    and finished some other way.
+  - The earlier copy is flagged `needsCheck` and parked or done. Same: no
+    time limit, it waits for the owner (`markApplyItemSent()` or
+    `requeueApplyItem(id, {verifiedNotSent: true})`).
 
-### Requeueing
+  The last two are deliberate, and visible: `listApplyQueue({state:
+  "parked"})` shows such items with `lastStatus: "duplicate-pending"` and
+  `duplicateOf` naming what they wait on.
+- **The owner's word.** `markApplyItemSent(id, {confirmation?})` is "I
+  sent this one by hand" or "I checked, it went through": an item that is
+  not running becomes `done`/`submitted`, its flag is cleared, the items
+  parked behind it become finished duplicates, and a `submitted` attempt
+  (lane `owner`, no driver, confirmation defaulting to "confirmed by the
+  owner") goes into the result log, so it counts against the platform's
+  cap. It does not write `applications`; the caller records that with
+  `recordApplication()`.
+
+### Ownership rules a lane must follow
+
+- Pass the claimed item's `claimSeq` to `startApplyAttempt()` and
+  `extendApplyLease()`. Without it only a named lane that holds the lease
+  right now adopts the claim; any other attempt is logged with a token
+  that matches no claim, and its result never changes the item.
+- `startApplyAttempt()` throws when the item does not exist or is a
+  different gig or platform.
+- A lane that reports `interrupted` itself leaves the item flagged
+  `needsCheck`, the same as a lane that died.
+- `markApplyItemSent()` revokes the claim of any lane running the same gig
+  on another platform: its next `extendApplyLease()` returns null. Call
+  that right before sending.
+- With the platform cap used up, a flagged item is handed out for
+  checking only while its own unverified attempt is inside the cap's 24
+  hours (that attempt is what used the slot).
+
 
 - `requeueAnswered(needsAnswerId)` puts back the postings linked to an
   answered question, matched on gig and platform, that were parked as
-  `needs-answer` and have no other question still open. Items parked for
-  any other reason (`filled`, `blocked`, `needs-human`) are never touched.
+  `needs-answer` and whose questions are all answered. A question that is
+  still open blocks, and so does a dismissed one: it was never answered,
+  so the form still cannot be completed. Items parked for any other reason
+  (`filled`, `blocked`, `needs-human`) are never touched.
   `requeueParked(gigKeys)` applies the same rules by gig key.
 - `requeueApplyItem(id)` is the deliberate manual retry of one item,
-  whatever it was parked for. It refuses a running or submitted item.
+  whatever it was parked for. It refuses a running or submitted item. It
+  keeps `needsCheck`; `requeueApplyItem(id, {verifiedNotSent: true})`
+  clears it.
 
 ### Rate limits (`src/lib/apply/queue.ts`, `Config.apply`)
 
@@ -2024,18 +2128,25 @@ across all channels.
   submissions age out. The platform's own limit does not care how an
   application was sent, so one entry per gig is counted from any of: an
   attempt on the platform that ended `submitted`; an attempt that ended
-  `interrupted` whose queue item was later recorded as `submitted` (the
-  lane died after sending); a recorded application whose `channel` is the
-  platform id. That last mapping is exact string equality: an application
+  `interrupted` or was recorded with `outcomeUnknown`, for as long as
+  nobody has verified that nothing was sent (its item is still flagged
+  `needsCheck`, or was finished as `submitted` or `duplicate`); a recorded
+  application whose `channel` is the platform id. Counting an application
+  that may not exist costs a slot for a day; not counting one that does
+  overshoots the platform's limit, so a lane that dies after sending uses
+  its slot from the moment it is written off. The slot comes back when the
+  item is reported with `verifiedNotSent`. That last mapping is exact string equality: an application
   recorded under another channel name (`manual`, `unknown`) cannot be
   attributed to a platform and is not counted, so record a hand-sent
   application with the platform id as its channel if it should count.
 - **`nextApplyItem()`** recovers stale items, then returns `{item: null,
   reason}` with `deferred` (the platform is on hold, or everything waiting
-  is held back), `cap-reached` (submitted plus items other lanes hold have
-  reached the cap; `availableAt` says when a slot frees), `in-flight` (what
-  is waiting is being applied to on another platform) or `empty`, else the
-  claimed item.
+  is held back), `cap-reached` (submitted, unverified and items other
+  lanes hold have reached the cap; `availableAt` says when a slot frees),
+  `in-flight` (what is waiting is being applied to on another platform) or
+  `empty`, else the claimed item. With the cap used up it still hands out
+  an item flagged `needsCheck`, and only such an item: checking it adds no
+  application the cap has not already counted.
 - **Daily tally.** `applyTally({byDay: true})` gives attempt counts by UTC
   day, platform and status; the Applied page and the read-only MCP tool
   `get_apply_tally` show it.
@@ -2045,54 +2156,87 @@ across all channels.
   platform is claimable until the same time next day (24 hours on),
   including items enqueued after the limit was hit. The hold is recorded
   even when the reporting lane had lost its item; a rate limit is a fact
-  about the platform. `clearPlatformHold()` lifts it early. It does not
-  write `applications`; the caller that observed the submission records
+  about the platform. `clearPlatformHold()` lifts it early and also clears
+  the `not_before` of the platform's rate-limited items, so they are
+  claimable at once. `recordApplyResult()` does not write `applications`; the caller that observed the submission records
   that with `recordApplication()`.
 
 ### Cross-channel dedupe (`src/lib/apply/dedupe.ts`)
 
-`companyRoleKey(company, role)` is a pure normalisation, biased on purpose:
-**when unsure, do not merge.** A duplicate the key misses is still caught
-by the same-gig checks and by the site; a false duplicate silently drops a
-real role.
+Two pure functions, biased on purpose: **when unsure, do not merge.** A
+duplicate they miss is still caught by the same-gig checks and by the
+site; a false duplicate silently drops a real role.
+
+`companyRoleKey(company, role)` is the coarse key. Equal keys are
+necessary for a duplicate, not sufficient. `sameCompanyRole(a, b)` is the
+decision: the keys must be equal and what the key dropped must not
+disagree.
 
 - Both parts: lower case, Latin accents folded, punctuation and spacing
-  collapsed. Words in any script are kept, and so are the symbols inside a
+  collapsed. Words in any script are kept with their combining marks (in
+  Devanagari, Thai or Arabic the vowels are marks; without them different
+  words collapse to the same consonants), and so are the symbols inside a
   word, so `C++` and `C#` differ (`src/lib/store/text-key.ts`).
-- Company: bracketed qualifiers, a leading "the" and trailing legal
-  suffixes (Inc, LLC, Ltd, GmbH, Corp, Co, PLC and similar) are dropped,
-  with any joining word left dangling ("Eli Lilly and Company" is "Eli
-  Lilly").
+- Company: a leading "the", bracketed commentary ("(YC S21)", "(formerly
+  ...)", a stock ticker) and the common trailing legal suffixes (Inc,
+  Incorporated, LLC, LLP, LP, Corp, Corporation, Ltd, Limited, PLC, GmbH,
+  Co, Company) are dropped, with the joining word "Co"/"Company" leaves
+  dangling ("Eli Lilly and Company" is "Eli Lilly"). Everything else is
+  part of the name: other bracketed text ("Example Group (UK)" and
+  "Example Group (Canada)" are two employers), a single letter ("Vitamin E
+  Inc" is not "Vitamin Inc"), and entity forms that are also ordinary
+  words or names (AG, SA, AS, AB, SpA, NV, BV: "Glen Example Spa" is not
+  "Glen Example"). `sameCompanyRole()` also keeps two names apart when
+  both carry a legal suffix and the suffixes are of different families
+  (Inc/LLC/LLP/LP/Corp; Ltd/PLC; GmbH): "Example GmbH" and "Example Inc"
+  are different legal entities. A name with no suffix matches either.
 - Role: only a trailer that is purely a work-arrangement marker is dropped
-  (remote, hybrid, on-site, contract, full-time, part-time, a gender tag
-  such as "(m/f/d)"), together with a place that directly follows a remote
-  marker. "Staff Engineer (Remote, US)" and "Staff Engineer - Remote" are
-  one role.
+  from the key (remote, hybrid, on-site, contract, full-time, part-time, a
+  gender tag such as "(m/f/d)"), together with a place that directly
+  follows such a marker. "Staff Engineer (Remote, US)" and "Staff Engineer
+  - Remote" are one role. `sameCompanyRole()` remembers what was dropped,
+  in three groups: where the work is done (remote, hybrid, on-site), the
+  kind of engagement (contract, full-time, part-time) and the place. A
+  group only one posting states is no disagreement; one both state
+  differently is. So "Account Executive (Remote - EMEA)" is not "(Remote -
+  APAC)", "Product Designer (Contract)" is not "(Full-time)", "Support
+  Engineer (Onsite)" is not "(Remote)", and all of them still match the
+  bare title. The relation is therefore not transitive, which is why it is
+  a comparison and not a key.
 - Everything else is kept: seniority ("Senior" and "Staff" are two roles),
   team ("(Backend)" and "(Frontend)"), territory ("- EMEA" and "- APAC",
   "VP Sales EMEA" and "VP Sales APAC"), any other trailer ("- Platform").
 - With no company there is no key: a role title alone never identifies a
   duplicate.
 
-Known limits: a place is only recognised from a short list of regions and
-countries, so "Staff Engineer, Remote, Portugal" and "Staff Engineer -
-Remote" do not merge (a missed duplicate, the safe side); and a place
-directly after a remote marker is dropped, so "Sales Manager, Remote, EMEA"
-and "Sales Manager, Remote, APAC" do merge.
+Known limits, all on the safe side (a missed duplicate): a place is only
+recognised from a short list of regions and countries, so "Staff Engineer,
+Remote, Portugal" and "Staff Engineer - Remote" do not merge; "Example AG"
+and "Example" do not merge; and a posting already applied to as the bare
+title blocks every qualified variant of it ("Staff Engineer" blocks both
+"Staff Engineer (Remote, EMEA)" and "(Remote, APAC)").
 
-`findDuplicateApplication({gigKey, company, role, queueId})` returns the
-earlier application, or null. It checks, in order:
+`findDuplicateApplication({gigKey, company, role, queueId}, {now?,
+windowDays?})` returns the earlier application, or null. A finished
+application under ANOTHER gig key only counts if it was sent within the
+window (`DEFAULT_DUPLICATE_WINDOW_DAYS`, 180; an option of the call, not
+config): a company that posts the role again half a year later is a new
+opening. An application to this very gig key counts however old it is,
+and so does anything still in flight. It checks, in order:
 
 1. Recorded `applications` (joined to `gigs`) on any channel, including
    ones recorded by hand or imported: one for this very gig key always
-   counts, one for another gig counts when its key matches.
+   counts, one for another gig counts when `sameCompanyRole()` says so and
+   it is inside the window.
 2. The result log: an attempt on this gig key, on any platform, that ended
    `submitted`.
 3. `apply_queue` items other than the caller's own row (`queueId`), for
-   this gig key or a matching key: finished `submitted`, or in flight
-   (`running` under another lane, or `filled` and waiting to be sent). Of
-   two lanes that started the same role at once, only the one that claimed
-   later sees the other.
+   this gig key or a matching company and role: finished `submitted`
+   (inside the window, for another gig key), or in flight: `running` under
+   another lane, `filled` and waiting to be sent, or flagged `needsCheck`
+   in any state. Of two lanes that started the same role at once, only the
+   one that claimed later sees the other. An item parked as
+   `duplicate-pending` is never the match.
 
 The same-gig checks work without a company. The result names the earlier
 application (`gigKey`, `channel`, `title`, `company`, `submittedAt`,
@@ -2114,8 +2258,11 @@ those do not collapse across postings. The default, `"global"`, is one
 item for every posting that asks.
 
 The same question from another posting links that posting to the existing
-item. An item already `answered` or `dismissed` is not reopened, but the
-posting is still linked. `resolveNeedsAnswer(id, {answerTopic})` records
+item. Raising a question whose item is already `answered` reopens it
+(`{reopened: true}`, status `open`, the earlier topic kept for reference):
+a lane only raises what it could not fill, so the saved answer did not fit
+this form, and the posting must not be requeued on the strength of it. A
+`dismissed` item stays dismissed; the posting is linked either way. `resolveNeedsAnswer(id, {answerTopic})` records
 which answer-memory topic settled it and returns the postings that were
 waiting; it does not touch the queue (`requeueAnswered(id)` does). Saving
 the answer itself is answer memory's job (`rememberAnswer()`).

@@ -275,7 +275,11 @@ describe("lease ownership", () => {
     expect(recoverStaleApplyItems(at(11), { db: t.db() })[0]?.needsCheck).toBe(true);
     const again = claimNextApplyItem({ platform: PLATFORM, lane: "lane-2", now: at(12) }, { db: t.db() });
     expect(again).toMatchObject({ needsCheck: true, lastStatus: "interrupted", attempts: 2 });
-    expect(completeApplyItem(again!.id, { status: "failed", lane: "lane-2" }, { db: t.db(), now: at(13) }).item.needsCheck).toBe(false);
+    // A result that did not verify the outcome keeps the flag; one that did clears it.
+    expect(completeApplyItem(again!.id, { status: "failed", lane: "lane-2" }, { db: t.db(), now: at(13) }).item.needsCheck).toBe(true);
+    const third = claimNextApplyItem({ platform: PLATFORM, lane: "lane-3", now: at(60) }, { db: t.db() });
+    expect(third?.needsCheck).toBe(true);
+    expect(completeApplyItem(third!.id, { status: "submitted", lane: "lane-3" }, { db: t.db(), now: at(61) }).item.needsCheck).toBe(false);
   });
 
   it("the same gig is never running on two platforms at once", () => {
@@ -327,9 +331,17 @@ describe("a duplicate of an application still in flight", () => {
     expect(getApplyItem(second.id, { db: t.db() })).toMatchObject({ state: "done", lastStatus: "duplicate" });
   });
 
-  it("is released when the other copy's lane keeps dying until it is parked", () => {
-    const { second } = twoCopies();
+  it("keeps waiting when the other copy's lane dies until it is parked, and is released once that copy is verified as not sent", () => {
+    const { first, second } = twoCopies();
     recoverStaleApplyItems(at(30), { db: t.db(), maxAttempts: 1 });
+    // The dead lane may have submitted: the copy must not go ahead on a guess.
+    expect(getApplyItem(first.id, { db: t.db() })).toMatchObject({ state: "parked", lastStatus: "interrupted", needsCheck: true });
+    expect(getApplyItem(second.id, { db: t.db() })).toMatchObject({ state: "parked", lastStatus: "duplicate-pending" });
+
+    requeueApplyItem(first.id, { db: t.db(), now: at(31), verifiedNotSent: true });
+    claimNextApplyItem({ platform: first.platform, lane: "lane-3", now: at(32) }, { db: t.db() });
+    const closed = completeApplyItem(first.id, { status: "closed", lane: "lane-3" }, { db: t.db(), now: at(33) });
+    expect(closed.released.map((i) => i.id)).toEqual([second.id]);
     expect(getApplyItem(second.id, { db: t.db() })?.state).toBe("queued");
   });
 
@@ -440,14 +452,18 @@ describe("requeueing parked items", () => {
     expect(requeueAnswered(q2.id, { db: t.db() }).map((i) => i.id)).toEqual([a.id]);
   });
 
-  it("a dismissed question no longer blocks, but an open one that was never answered does", () => {
+  it("a dismissed question blocks like an open one: it was never answered, so the form still cannot be completed", () => {
     const a = park("1", "needs-answer");
     const q1 = ask("1", Q1);
     const q2 = ask("1", Q2);
     expect(requeueAnswered(q1.id, { db: t.db() })).toEqual([]); // q1 itself is still open
     dismissNeedsAnswer(q2.id, { db: t.db() });
     resolveNeedsAnswer(q1.id, { answerTopic: "work-authorization" }, { db: t.db() });
-    expect(requeueAnswered(q1.id, { db: t.db() }).map((i) => i.id)).toEqual([a.id]);
+    expect(requeueAnswered(q1.id, { db: t.db() })).toEqual([]);
+    expect(getApplyItem(a.id, { db: t.db() })?.state).toBe("parked");
+    // Answering it after all releases the item.
+    resolveNeedsAnswer(q2.id, { answerTopic: "notice-period" }, { db: t.db() });
+    expect(requeueAnswered(q2.id, { db: t.db() }).map((i) => i.id)).toEqual([a.id]);
   });
 
   it("only touches the platform the question was asked on, and only items parked for an answer", () => {

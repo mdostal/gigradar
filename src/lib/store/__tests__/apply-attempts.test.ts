@@ -48,6 +48,9 @@ describe("startApplyAttempt / finishApplyAttempt", () => {
       answersUsed: null,
       confirmation: null,
       reasons: [],
+      // The item was never claimed, so the attempt holds no claim on it.
+      claimSeq: -1,
+      outcomeUnknown: false,
     });
 
     const done = finishApplyAttempt(

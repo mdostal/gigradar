@@ -6,18 +6,22 @@
 //
 // The rules here exist to make a double submission impossible to reach by
 // accident:
-// - a claim is a lease, and only the lane holding it (while the row is
-//   still `running`) can change the row; a late result from a lane that
-//   lost its lease is ignored. The one exception is `submitted`, accepted
-//   from anyone in any state, because a real submission must never be lost.
+// - a claim is a lease with its own token (`claim_seq`), and only that
+//   claim (while the row is still `running`) can change the row; a late
+//   result from a claim that lost the row is ignored, whatever the lane is
+//   called. The one exception is `submitted`, accepted from anyone in any
+//   state, because a real submission must never be lost.
 // - at most one row per gig is `running`, whatever the platform (a partial
 //   unique index, and the claim skips such gigs).
-// - a row whose lane died comes back flagged `needsCheck`.
+// - a row whose lane died is flagged `needsCheck`, and stays flagged until
+//   something verified whether an application went out. Until then other
+//   copies of the same role are held back behind it.
 //
 // Every function that changes more than one thing runs in withTransaction(),
 // which joins a transaction the caller already opened, so the policy layer
 // can compose several of these into one.
 import type { DatabaseSync } from "node:sqlite";
+import { finishApplyAttempt, startApplyAttempt } from "./apply-attempts.js";
 import { getDb, withTransaction } from "./db.js";
 import type { DbOption } from "./gigs.js";
 import type { ApplyAttemptStatus, ApplyQueueLastStatus, ApplyQueueState, StoredApplyQueueItem } from "./types.js";
@@ -50,7 +54,9 @@ interface ApplyQueueRow {
   lease_owner: string | null;
   lease_expires_at: string | null;
   claimed_at: string | null;
+  claim_seq: number | null;
   duplicate_of: number | null;
+  needs_check: number;
   created_at: string;
   updated_at: string;
 }
@@ -73,8 +79,9 @@ function toStored(row: ApplyQueueRow): StoredApplyQueueItem {
     leaseOwner: row.lease_owner,
     leaseExpiresAt: row.lease_expires_at,
     claimedAt: row.claimed_at,
+    claimSeq: row.claim_seq,
     duplicateOf: row.duplicate_of,
-    needsCheck: row.last_status === "interrupted",
+    needsCheck: row.needs_check === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -208,6 +215,12 @@ export interface ClaimApplyItemInput {
   /** How long the claim is held before recoverStaleApplyItems() takes the item back. Default 15 minutes. */
   leaseMs?: number;
   now?: string;
+  /**
+   * Claim only an item flagged `needsCheck`. Used when a platform's daily
+   * cap is used up: checking an item that may already have been sent adds
+   * no application the cap has not counted.
+   */
+  needsCheckOnly?: boolean;
 }
 
 /**
@@ -220,8 +233,10 @@ export interface ClaimApplyItemInput {
  * is counted and it carries a lease: keep it alive with extendApplyLease()
  * for work that may outlast `leaseMs`.
  *
- * A returned item with `needsCheck: true` was abandoned mid-attempt by its
- * previous lane: verify no application exists before filling it again.
+ * A returned item with `needsCheck: true` was abandoned mid-attempt by a
+ * lane at some point and nobody has verified the outcome since: verify no
+ * application exists before filling it again. Its `claimSeq` is this
+ * claim's token; pass it to extendApplyLease() and startApplyAttempt().
  */
 export function claimNextApplyItem(input: ClaimApplyItemInput = {}, opts: DbOption = {}): StoredApplyQueueItem | null {
   const db = opts.db ?? getDb();
@@ -233,6 +248,13 @@ export function claimNextApplyItem(input: ClaimApplyItemInput = {}, opts: DbOpti
     if (input.platform !== undefined) {
       platformClause = " AND q.platform = ?";
       params.push(input.platform);
+    }
+    if (input.needsCheckOnly) {
+      // Only an item whose own unverified attempt is inside the cap's window: that attempt is what already used the slot.
+      platformClause +=
+        " AND q.needs_check = 1 AND EXISTS (SELECT 1 FROM apply_attempts a WHERE a.queue_id = q.id" +
+        " AND (a.status = 'interrupted' OR a.outcome_unknown = 1) AND a.finished_at > ?)";
+      params.push(new Date(Date.parse(now) - 86_400_000).toISOString());
     }
     const next = db
       .prepare(
@@ -256,21 +278,33 @@ export function claimNextApplyItem(input: ClaimApplyItemInput = {}, opts: DbOpti
 /**
  * Heartbeat: pushes a running item's lease out to `leaseMs` from now, so a
  * slow but live runner is not mistaken for a dead one. Returns the item,
- * or null when the caller no longer holds it (the item is not running, or
- * its lease belongs to another lane). On null the caller must stop working
- * on the item: another lane has it, or it is finished.
+ * or null when the caller no longer holds it (the item is not running, its
+ * lease belongs to another lane, or `claimSeq` is not the item's current
+ * claim). On null the caller must stop working on the item: another lane
+ * has it, or it is finished.
+ *
+ * Pass `claimSeq` (from the item the lane was handed). The lane name alone
+ * cannot tell two unnamed lanes, or two processes sharing a name, apart:
+ * without the token a lane whose item was taken back and claimed again by
+ * a lane of the same name would keep the other's lease alive and carry on.
  */
 export function extendApplyLease(
   id: number,
-  input: { lane?: string | null; leaseMs?: number; now?: string } = {},
+  input: { lane?: string | null; leaseMs?: number; now?: string; claimSeq?: number | null } = {},
   opts: DbOption = {},
 ): StoredApplyQueueItem | null {
   const db = opts.db ?? getDb();
   const now = iso(input.now);
   const leaseExpiresAt = new Date(Date.parse(now) + (input.leaseMs ?? DEFAULT_APPLY_LEASE_MS)).toISOString();
+  const params: (string | number | null)[] = [leaseExpiresAt, id, input.lane ?? null];
+  let claimClause = "";
+  if (input.claimSeq !== undefined) {
+    claimClause = " AND claim_seq IS ?";
+    params.push(input.claimSeq);
+  }
   const result = db
-    .prepare("UPDATE apply_queue SET lease_expires_at = ? WHERE id = ? AND state = 'running' AND lease_owner IS ?")
-    .run(leaseExpiresAt, id, input.lane ?? null);
+    .prepare(`UPDATE apply_queue SET lease_expires_at = ? WHERE id = ? AND state = 'running' AND lease_owner IS ?${claimClause}`)
+    .run(...params);
   return Number(result.changes) === 1 ? requireItem(id, { db }) : null;
 }
 
@@ -283,6 +317,28 @@ export interface CompleteApplyItemInput {
    * Omitted: only the item's state is checked (it must be `running`).
    */
   lane?: string | null;
+  /**
+   * The claim the result comes from (`claimSeq` of the item the lane was
+   * handed; recordApplyResult() takes it from the attempt). When given, a
+   * result other than `submitted` is only applied if this is still the
+   * item's current claim. This is what keeps two unnamed lanes, or two
+   * processes sharing a lane name, from finishing each other's items.
+   */
+  claimSeq?: number | null;
+  /**
+   * The lane checked the site and found that no application had been sent
+   * for this item. Clears the item's `needsCheck` flag whatever the status.
+   * Only say so after actually looking: this is what lets other copies of
+   * the role go ahead.
+   */
+  verifiedNotSent?: boolean;
+  /**
+   * The submit control was used but no confirmation was seen: an
+   * application may or may not exist. Sets the item's `needsCheck` flag
+   * whatever the status (other than `submitted`), and even when the result
+   * is otherwise ignored. Wins over `verifiedNotSent`.
+   */
+  outcomeUnknown?: boolean;
   /** `rate-limited` only: when the item may be tried again. Default 24h from now. */
   notBefore?: string;
   /** How many claims before `failed`/`interrupted` parks the item. Default 3. */
@@ -331,11 +387,118 @@ export function queueStateForStatus(status: ApplyAttemptStatus, attempts: number
   }
 }
 
-/** An application that may still become a submission: being worked on, waiting to be, or filled and waiting to be sent. */
+/**
+ * An application that may still become a submission, or may already be
+ * one: being worked on, waiting to be, filled and waiting to be sent, or
+ * abandoned by a lane that died with nobody having verified the outcome
+ * since (`needsCheck`, in whatever state the item now is).
+ */
 function isInFlight(item: StoredApplyQueueItem): boolean {
   return (
-    item.state === "running" || item.state === "queued" || item.state === "deferred" || (item.state === "parked" && item.lastStatus === "filled")
+    item.needsCheck ||
+    item.state === "running" ||
+    item.state === "queued" ||
+    item.state === "deferred" ||
+    (item.state === "parked" && item.lastStatus === "filled")
   );
+}
+
+const isSubmitted = (item: StoredApplyQueueItem): boolean => item.state === "done" && item.lastStatus === "submitted";
+
+function hasSubmittedAttempt(db: DatabaseSync, id: number): boolean {
+  return db.prepare("SELECT 1 FROM apply_attempts WHERE queue_id = ? AND status = 'submitted' LIMIT 1").get(id) !== undefined;
+}
+
+/** Finishes an item as submitted and settles the items waiting on it. */
+function finishAsSubmitted(db: DatabaseSync, id: number, now: string, note: string): StoredApplyQueueItem {
+  db.prepare(
+    `UPDATE apply_queue SET state = 'done', last_status = 'submitted', needs_check = 0, not_before = NULL, duplicate_of = NULL,
+       last_note = ?, lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ?`,
+  ).run(note, now, id);
+  settleDuplicatesOf(db, id, now);
+  return requireItem(id, { db });
+}
+
+const FROM_RESULT_LOG = "finished from the result log: an attempt on this item was recorded as submitted";
+
+/**
+ * A `submitted` attempt is final whatever the queue row says. A lane that
+ * logged its submission with finishApplyAttempt() and died before
+ * completeApplyItem() leaves an item that is not `done`/`submitted` with a
+ * submitted attempt behind it; this finishes every such item as submitted
+ * (clearing `needsCheck`, settling what was parked behind it) and returns
+ * them. nextApplyItem() runs it before every claim.
+ */
+export function reconcileSubmittedApplyItems(now?: string, opts: DbOption = {}): StoredApplyQueueItem[] {
+  const db = opts.db ?? getDb();
+  const nowIso = iso(now);
+  return withTransaction(db, () => {
+    const rows = db
+      .prepare(
+        `SELECT q.id FROM apply_queue q
+         WHERE NOT (q.state = 'done' AND q.last_status IS 'submitted')
+           AND EXISTS (SELECT 1 FROM apply_attempts a WHERE a.queue_id = q.id AND a.status = 'submitted')
+         ORDER BY q.id`,
+      )
+      .all() as unknown as { id: number }[];
+    return rows.map(({ id }) => finishAsSubmitted(db, id, nowIso, FROM_RESULT_LOG));
+  });
+}
+
+/** Sets the sticky flag on an item that is not already known to be submitted. */
+function flagNeedsCheck(db: DatabaseSync, id: number): void {
+  db.prepare("UPDATE apply_queue SET needs_check = 1 WHERE id = ? AND NOT (state = 'done' AND last_status IS 'submitted')").run(id);
+}
+
+/**
+ * Flags an item `needsCheck`: an application for it may exist and nobody
+ * has verified it. For the caller that used a submit control and saw no
+ * confirmation but has no result to complete the item with (its attempt
+ * was already written off). A submitted item is left alone. Returns the item.
+ */
+export function markApplyItemNeedsCheck(id: number, opts: DbOption = {}): StoredApplyQueueItem {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    requireItem(id, { db });
+    flagNeedsCheck(db, id);
+    return requireItem(id, { db });
+  });
+}
+
+/**
+ * The owner says "I sent this one by hand" or "I checked, it went
+ * through". Moves an item that is not running to `done`/`submitted`,
+ * clears `needsCheck`, finishes the items parked as `duplicate-pending`
+ * behind it as duplicates, and writes a `submitted` attempt to the result
+ * log (lane "owner", no driver, `confirmation` defaulting to "confirmed by
+ * the owner"), so the application counts against the platform's daily cap
+ * like any other. An item already recorded as submitted is returned as it
+ * is, with nothing written. Throws for a running item: its lane must
+ * finish or lose its lease first.
+ *
+ * This writes the queue and the result log only. Recording the
+ * application itself (`applications`, the gig's status) is
+ * recordApplication()'s job, for the caller.
+ */
+export function markApplyItemSent(id: number, opts: NowOption & { confirmation?: string } = {}): StoredApplyQueueItem {
+  const db = opts.db ?? getDb();
+  const now = iso(opts.now);
+  return withTransaction(db, () => {
+    const item = requireItem(id, { db });
+    if (isSubmitted(item)) return item;
+    if (item.state === "running") {
+      throw new Error(`gigradar store: apply_queue item ${id} is running; it cannot be marked as sent until its attempt ends`);
+    }
+    const confirmation = opts.confirmation?.trim() || "confirmed by the owner";
+    // A lane working on this gig's copy on another platform must not send
+    // it now. Its claim is revoked: its heartbeat returns null, its result
+    // is ignored, and once its lease runs out the copy is recovered and
+    // closed as a duplicate of this one.
+    db.prepare("UPDATE apply_queue SET claim_seq = (SELECT COALESCE(MAX(claim_seq), 0) + 1 FROM apply_queue), lease_owner = NULL WHERE gig_key = ? AND id <> ? AND state = 'running'").run(item.gigKey, id);
+    const attemptId = startApplyAttempt({ queueId: id, gigKey: item.gigKey, platform: item.platform, driverId: null, lane: "owner", claimSeq: item.claimSeq }, { db, now });
+    finishApplyAttempt(attemptId, { status: "submitted", confirmation, reasons: ["marked as sent by the owner"] }, { db, now });
+    return finishAsSubmitted(db, id, now, confirmation);
+  });
 }
 
 /**
@@ -348,12 +511,13 @@ function settleDuplicatesOf(db: DatabaseSync, id: number, now: string): StoredAp
   const pending = db
     .prepare("SELECT id FROM apply_queue WHERE duplicate_of = ? AND state = 'parked' AND last_status = 'duplicate-pending' ORDER BY id")
     .all(id) as unknown as { id: number }[];
-  if (pending.length === 0 || isInFlight(other)) return [];
-  if (other.state === "done" && other.lastStatus === "submitted") {
+  if (pending.length === 0) return [];
+  if (isSubmitted(other)) {
     const finish = db.prepare("UPDATE apply_queue SET state = 'done', last_status = 'duplicate', updated_at = ? WHERE id = ?");
     for (const row of pending) finish.run(now, row.id);
     return [];
   }
+  if (isInFlight(other)) return [];
   const release = db.prepare(
     `UPDATE apply_queue SET state = 'queued', last_status = NULL, duplicate_of = NULL, not_before = NULL, last_note = ?, updated_at = ? WHERE id = ?`,
   );
@@ -371,38 +535,70 @@ function settleDuplicatesOf(db: DatabaseSync, id: number, now: string): StoredAp
  * - `submitted` is applied whoever reports it and whatever state the item
  *   is in: a real submission is never lost. It is final; later results are
  *   ignored.
- * - Any other result is applied only to an item that is `running` and, when
- *   `lane` is given, whose lease that lane holds. Otherwise nothing changes
- *   and the outcome says `ignored` with the reason: a lane that lost its
- *   lease cannot requeue or finish an item another lane now holds.
+ * - Any other result is applied only to an item that is `running`, whose
+ *   current claim is `claimSeq` (when given) and whose lease `lane` holds
+ *   (when given). Otherwise nothing changes and the outcome says `ignored`
+ *   with the reason: a lane that lost its claim cannot requeue or finish an
+ *   item another lane now holds.
+ * - `needsCheck` is cleared only by `submitted`, by a `duplicate` that
+ *   finishes the item, or by `verifiedNotSent: true`. Every other result
+ *   leaves it set: a lane that could not verify what the dead lane did
+ *   (`failed`, `rate-limited`, `needs-answer`, `blocked`, ...) must not
+ *   erase the warning for the next one. `filled`, `closed` and `skipped`
+ *   keep it too unless reported with `verifiedNotSent`: on their own they
+ *   say what this lane did, not what the dead one had done.
+ * - `outcomeUnknown: true` SETS `needsCheck` (submit was clicked, nothing
+ *   was seen), whatever the status and even when the result is ignored.
  * - `failed` that goes back to the queue waits FAILED_RETRY_BACKOFF_MS
  *   times the attempt count first.
  * - `rate-limited` holds the item until `notBefore` (default 24h on) and
  *   does not count the attempt.
  * - `duplicate` with `duplicateOf` naming an item still in flight parks
  *   this one as `duplicate-pending` (attempt not counted) until that item
- *   is settled.
+ *   is settled. Naming an item that ended without a submission sends this
+ *   one back to `queued` after FAILED_RETRY_BACKOFF_MS, never claimable at
+ *   once, so a caller that keeps finding the same match cannot spin.
  */
 export function completeApplyItem(id: number, result: CompleteApplyItemInput, opts: NowOption = {}): CompleteApplyItemOutcome {
   const db = opts.db ?? getDb();
   const now = iso(opts.now);
   return withTransaction(db, () => {
     const item = requireItem(id, { db });
-    const ignore = (reason: string): CompleteApplyItemOutcome => ({ item, ignored: true, reason, released: [] });
+    const unknown = result.outcomeUnknown === true && result.status !== "submitted";
+    const ignore = (reason: string): CompleteApplyItemOutcome => {
+      // Even a result that may not change the item still tells us an application may exist.
+      if (unknown) flagNeedsCheck(db, id);
+      return { item: unknown ? requireItem(id, { db }) : item, ignored: true, reason, released: [] };
+    };
     const write = (
       state: ApplyQueueState,
       lastStatus: ApplyQueueLastStatus,
       extra: { attempts?: number; notBefore?: string | null; duplicateOf?: number | null } = {},
     ) => {
+      // Only a result that settles whether an application went out clears the flag; one that used submit blind sets it.
+      const verified = result.verifiedNotSent === true || lastStatus === "submitted" || (lastStatus === "duplicate" && state === "done");
+      // A lane that reports its own attempt as interrupted does not know how far it got either.
+      const needsCheck = unknown || lastStatus === "interrupted" ? 1 : verified ? 0 : null;
       db.prepare(
         `UPDATE apply_queue SET state = ?, attempts = ?, not_before = ?, last_status = ?, last_note = ?, duplicate_of = ?,
+           needs_check = COALESCE(?, needs_check),
            lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ?`,
-      ).run(state, extra.attempts ?? item.attempts, extra.notBefore ?? null, lastStatus, result.note ?? null, extra.duplicateOf ?? null, now, id);
+      ).run(
+        state,
+        extra.attempts ?? item.attempts,
+        extra.notBefore ?? null,
+        lastStatus,
+        result.note ?? null,
+        extra.duplicateOf ?? null,
+        needsCheck,
+        now,
+        id,
+      );
       const released = settleDuplicatesOf(db, id, now);
       return { item: requireItem(id, { db }), ignored: false, reason: null, released };
     };
 
-    if (item.state === "done" && item.lastStatus === "submitted") {
+    if (isSubmitted(item)) {
       return ignore(`item ${id} is done: its submission is already recorded`);
     }
     if (result.status === "submitted") return write("done", "submitted");
@@ -410,19 +606,29 @@ export function completeApplyItem(id: number, result: CompleteApplyItemInput, op
     if (item.state !== "running") {
       return ignore(`item ${id} is ${item.state}${item.lastStatus ? ` (${item.lastStatus})` : ""}, not running: a late "${result.status}" does not change it`);
     }
+    if (result.claimSeq !== undefined && (result.claimSeq ?? null) !== item.claimSeq) {
+      return ignore(
+        `item ${id} has been claimed again since (its current claim is ${item.claimSeq ?? "none"}, not ${result.claimSeq ?? "none"}): ` +
+          `a "${result.status}" from an earlier claim does not change it`,
+      );
+    }
     if (result.lane !== undefined && (result.lane ?? null) !== item.leaseOwner) {
       return ignore(`item ${id}'s lease is held by ${item.leaseOwner ?? "an unnamed lane"}, not ${result.lane ?? "an unnamed lane"}`);
     }
 
     const uncounted = Math.max(0, item.attempts - 1);
     if (result.status === "duplicate" && result.duplicateOf != null && result.duplicateOf !== id) {
-      const other = getApplyItem(result.duplicateOf, { db });
-      if (other && isInFlight(other)) {
+      let other = getApplyItem(result.duplicateOf, { db });
+      // The result log outranks the queue row: a submitted attempt means the other item was sent.
+      if (other && !isSubmitted(other) && hasSubmittedAttempt(db, other.id)) other = finishAsSubmitted(db, other.id, now, FROM_RESULT_LOG);
+      if (other && !isSubmitted(other) && isInFlight(other)) {
         return write("parked", "duplicate-pending", { attempts: uncounted, duplicateOf: other.id });
       }
-      if (other && !(other.state === "done" && other.lastStatus === "submitted")) {
+      if (other && !isSubmitted(other)) {
         // The match ended without a submission between the check and this call: not a duplicate after all.
-        return write("queued", "duplicate", { attempts: uncounted });
+        // Back to the queue, but never claimable at once: the caller's check may find the same match again.
+        const notBefore = new Date(Date.parse(now) + FAILED_RETRY_BACKOFF_MS).toISOString();
+        return write("queued", "duplicate", { attempts: uncounted, notBefore });
       }
       return write("done", "duplicate", { duplicateOf: other?.id ?? null });
     }
@@ -471,10 +677,19 @@ export function getPlatformHold(platform: string, opts: NowOption = {}): string 
   return row?.until ?? null;
 }
 
-/** Lifts a platform's hold early (the person knows the limit has reset). Returns whether there was one. */
+/**
+ * Lifts a platform's hold early (the person knows the limit has reset).
+ * The platform's items that were deferred by the rate limit lose their own
+ * `not_before` as well, so they are claimable again at once instead of
+ * waiting out the rest of the day. Returns whether there was a hold.
+ */
 export function clearPlatformHold(platform: string, opts: DbOption = {}): boolean {
   const db = opts.db ?? getDb();
-  return Number(db.prepare("DELETE FROM apply_platform_holds WHERE platform = ?").run(platform).changes) > 0;
+  return withTransaction(db, () => {
+    const had = Number(db.prepare("DELETE FROM apply_platform_holds WHERE platform = ?").run(platform).changes) > 0;
+    db.prepare("UPDATE apply_queue SET not_before = NULL WHERE platform = ? AND state = 'deferred' AND last_status = 'rate-limited'").run(platform);
+    return had;
+  });
 }
 
 /**
@@ -483,7 +698,8 @@ export function clearPlatformHold(platform: string, opts: DbOption = {}): boolea
  * `queued` with `last_status` `interrupted` (or to `parked` once it has
  * been claimed `maxAttempts` times, so an item that kills its runner is not
  * retried forever). Returns the recovered items; each has `needsCheck:
- * true`, and still has it when it is claimed again: the lane may have
+ * true`, and keeps it through later claims, results and requeues until the
+ * outcome is verified (see completeApplyItem()): the lane may have
  * submitted before it died, so verify no application exists
  * (findDuplicateApplication(), the site itself) before filling the form.
  */
@@ -495,7 +711,7 @@ export function recoverStaleApplyItems(now?: string, opts: DbOption & { maxAttem
       .prepare("SELECT * FROM apply_queue WHERE state = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= ?) ORDER BY id")
       .all(nowIso) as unknown as ApplyQueueRow[];
     const update = db.prepare(
-      `UPDATE apply_queue SET state = ?, last_status = 'interrupted', last_note = ?,
+      `UPDATE apply_queue SET state = ?, last_status = 'interrupted', last_note = ?, needs_check = 1,
          lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ?`,
     );
     return stale.map((row) => {
@@ -508,11 +724,16 @@ export function recoverStaleApplyItems(now?: string, opts: DbOption & { maxAttem
   });
 }
 
-/** Parked for an answer, and no question it was waiting on is still open. */
+/**
+ * Parked for an answer, and every question it was waiting on is answered.
+ * A dismissed question was never answered: the form still cannot be
+ * completed, so an item waiting on one stays parked just as it does for an
+ * open one.
+ */
 const ANSWERED_AND_PARKED = `q.state = 'parked' AND q.last_status = 'needs-answer'
   AND NOT EXISTS (
     SELECT 1 FROM needs_answer_gigs l JOIN needs_answer n ON n.id = l.needs_answer_id
-    WHERE l.gig_key = q.gig_key AND l.platform = q.platform AND n.status = 'open')`;
+    WHERE l.gig_key = q.gig_key AND l.platform = q.platform AND n.status <> 'answered')`;
 
 function requeueRows(db: DatabaseSync, ids: { id: number }[], now: string): StoredApplyQueueItem[] {
   const update = db.prepare("UPDATE apply_queue SET state = 'queued', attempts = 0, not_before = NULL, updated_at = ? WHERE id = ?");
@@ -526,8 +747,9 @@ function requeueRows(db: DatabaseSync, ids: { id: number }[], now: string): Stor
  * After a needs-answer item was answered: returns to `queued` (with a
  * fresh attempt count) the postings linked to it, matched on gig AND
  * platform, that were parked as `needs-answer` and have no other question
- * still open. Items parked for any other reason (`filled`, `blocked`,
- * `needs-human`, ...) are never touched. Returns the requeued items.
+ * still open or dismissed. Items parked for any other reason (`filled`,
+ * `blocked`, `needs-human`, ...) are never touched, and `needsCheck` is
+ * kept. Returns the requeued items.
  */
 export function requeueAnswered(needsAnswerId: number, opts: NowOption = {}): StoredApplyQueueItem[] {
   const db = opts.db ?? getDb();
@@ -546,8 +768,9 @@ export function requeueAnswered(needsAnswerId: number, opts: NowOption = {}): St
 
 /**
  * The same as requeueAnswered(), by gig key: of the given gigs' items,
- * those parked as `needs-answer` with no question still open go back to
- * `queued`. Nothing parked for another reason is touched; use
+ * those parked as `needs-answer` whose questions are all answered go back
+ * to `queued`. An item with a question still open, or dismissed, stays
+ * parked. Nothing parked for another reason is touched; use
  * requeueApplyItem() for a deliberate retry of one of those.
  */
 export function requeueParked(gigKeys: string[], opts: NowOption = {}): StoredApplyQueueItem[] {
@@ -566,8 +789,13 @@ export function requeueParked(gigKeys: string[], opts: NowOption = {}): StoredAp
  * A deliberate retry of one item, whatever it was parked, deferred or
  * finished for: back to `queued` with a fresh attempt count and no hold.
  * Throws for an item that is running or whose submission is recorded.
+ *
+ * `needsCheck` is kept unless `verifiedNotSent: true` is passed: that is
+ * the owner saying "I checked the site, it was not sent", and it clears
+ * the flag, so the item is handed out as an ordinary one and stops
+ * counting against its platform's daily cap.
  */
-export function requeueApplyItem(id: number, opts: NowOption = {}): StoredApplyQueueItem {
+export function requeueApplyItem(id: number, opts: NowOption & { verifiedNotSent?: boolean } = {}): StoredApplyQueueItem {
   const db = opts.db ?? getDb();
   const now = iso(opts.now);
   return withTransaction(db, () => {
@@ -576,7 +804,51 @@ export function requeueApplyItem(id: number, opts: NowOption = {}): StoredApplyQ
     if (item.state === "done" && item.lastStatus === "submitted") {
       throw new Error(`gigradar store: apply_queue item ${id} is already submitted; it cannot be requeued`);
     }
-    db.prepare("UPDATE apply_queue SET state = 'queued', attempts = 0, not_before = NULL, duplicate_of = NULL, updated_at = ? WHERE id = ?").run(now, id);
+    db.prepare(
+      `UPDATE apply_queue SET state = 'queued', attempts = 0, not_before = NULL, duplicate_of = NULL,
+         needs_check = CASE WHEN ? = 1 THEN 0 ELSE needs_check END, updated_at = ? WHERE id = ?`,
+    ).run(opts.verifiedNotSent === true ? 1 : 0, now, id);
     return requireItem(id, { db });
+  });
+}
+
+/** How long a `duplicate-pending` item waits on an earlier copy that sits untouched in the queue before it is released. */
+export const DUPLICATE_PENDING_STALE_MS = 7 * DAY_MS;
+
+/**
+ * A `duplicate-pending` item waits for the earlier copy to be settled. If
+ * that copy sits `queued` or `deferred` on a platform nobody drains any
+ * more, it never is. This releases (back to `queued`) the pending items
+ * whose earlier copy has not been touched for `staleMs` (default 7 days),
+ * is not running, and is not flagged `needsCheck`. That is safe: nothing
+ * was sent for the earlier copy, and if it is ever claimed after the
+ * released one was submitted, the duplicate check finishes it as a
+ * duplicate.
+ *
+ * Never released this way: an item waiting on a copy that is `filled` and
+ * waiting to be sent, or flagged `needsCheck`. Either may be (or become) a
+ * real application at any moment; those wait for the person, and show in
+ * listApplyQueue() as `duplicate-pending` with `duplicateOf`.
+ */
+export function releaseStaleDuplicatePending(now?: string, opts: DbOption & { staleMs?: number } = {}): StoredApplyQueueItem[] {
+  const db = opts.db ?? getDb();
+  const nowIso = iso(now);
+  const cutoff = new Date(Date.parse(nowIso) - (opts.staleMs ?? DUPLICATE_PENDING_STALE_MS)).toISOString();
+  return withTransaction(db, () => {
+    const rows = db
+      .prepare(
+        `SELECT p.id, o.id AS other FROM apply_queue p JOIN apply_queue o ON o.id = p.duplicate_of
+         WHERE p.state = 'parked' AND p.last_status = 'duplicate-pending'
+           AND o.state IN ('queued', 'deferred') AND o.needs_check = 0 AND o.updated_at <= ?
+         ORDER BY p.id`,
+      )
+      .all(cutoff) as unknown as { id: number; other: number }[];
+    const release = db.prepare(
+      `UPDATE apply_queue SET state = 'queued', last_status = NULL, duplicate_of = NULL, not_before = NULL, last_note = ?, updated_at = ? WHERE id = ?`,
+    );
+    return rows.map((row) => {
+      release.run(`released: the earlier application (queue item ${row.other}) has sat in the queue untouched since before ${cutoff}`, nowIso, row.id);
+      return requireItem(row.id, { db });
+    });
   });
 }

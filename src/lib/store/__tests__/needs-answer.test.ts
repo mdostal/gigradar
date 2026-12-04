@@ -88,11 +88,13 @@ describe("raiseNeedsAnswer", () => {
     expect(listNeedsAnswer({}, { db: t.db() })).toHaveLength(2);
   });
 
-  it("does not reopen an answered or dismissed item, but still links the posting", () => {
+  it("reopens an answered item (the saved answer did not fit), leaves a dismissed one dismissed, and links the posting either way", () => {
     const answered = raise("src:1").item;
     resolveNeedsAnswer(answered.id, { answerTopic: "work-authorization" }, { db: t.db(), now: at(1) });
-    const again = raise("src:2", QUESTION, "greenhouse", 2).item;
-    expect(again).toMatchObject({ id: answered.id, status: "answered", answerTopic: "work-authorization" });
+    const raised = raise("src:2", QUESTION, "greenhouse", 2);
+    const again = raised.item;
+    expect(raised).toMatchObject({ created: false, reopened: true });
+    expect(again).toMatchObject({ id: answered.id, status: "open", answerTopic: "work-authorization" });
     expect(again.gigs.map((g) => g.gigKey)).toEqual(["src:1", "src:2"]);
 
     const dismissed = raise("src:3", "What is your notice period?").item;
