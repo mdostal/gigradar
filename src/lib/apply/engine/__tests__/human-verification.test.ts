@@ -138,21 +138,21 @@ describe.each(CHALLENGES)("the engine stops on a $name challenge", ({ kind, page
   });
 
   it("hands the live page to a person and does not close it when the hand-off takes it", async () => {
-    const handOff = vi.fn(() => true);
+    const handOff = vi.fn((..._args: unknown[]) => true);
     const { actuator, deps } = greenhouse("after-fill", page(GH_FILLED), { handOff });
 
     const result = await runApplyItem(GH_ITEM, deps);
 
     expect(handOff).toHaveBeenCalledTimes(1);
     expect(handOff.mock.calls[0]?.[0]).toBe(GH_ITEM);
-    expect((handOff.mock.calls[0] as unknown[])[1]).toMatchObject({ kind });
-    expect((handOff.mock.calls[0] as unknown[])[2]).toBe(actuator);
+    expect(handOff.mock.calls[0]?.[1]).toMatchObject({ kind });
+    expect(handOff.mock.calls[0]?.[2]).toBe(actuator);
     expect(result.status).toBe("needs-human");
     expect(actuator.closed).toBe(0);
   });
 
   it("closes the page as usual when the hand-off declines it (headless)", async () => {
-    const handOff = vi.fn(() => false);
+    const handOff = vi.fn((..._args: unknown[]) => false);
     const { actuator, deps } = greenhouse("open", page(GH_FORM), { handOff });
 
     await runApplyItem(GH_ITEM, deps);
