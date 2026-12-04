@@ -74,6 +74,8 @@ export interface ApplyLoopOptions extends DbOption {
   openActuator(item: StoredApplyQueueItem): FormActuator | Promise<FormActuator>;
   /** Names this runner in the queue lease and the result log. */
   lane?: string;
+  /** Scheduled runs retry policy-deferred items on a later day. */
+  policyRetryAt?: () => string;
   now?: () => string;
   /** Passed through to the engine (tests shorten the post-submit wait). */
   settle?: { attempts?: number; delayMs?: number; sleep?(ms: number): Promise<void> };
@@ -122,6 +124,10 @@ export function applyKnowledgeFromConfig(config: Config, opts: DbOption & { gigK
   const own = opts.gigKey === undefined ? undefined : postingCategory(opts.gigKey);
   return {
     profile,
+    rateAsks: {
+      hourly: config.applicationTerms?.hourlyAsk,
+      annual: config.applicationTerms?.annualAsk,
+    },
     recall: (question) =>
       recallAnswers(question, { db: opts.db })
         .filter((a: ApplicantAnswer) => !isPostingCategory(a.category) || a.category === own)
@@ -197,6 +203,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
         resumeUsed: result.resumeUsed ?? null,
         duplicateOf,
         outcomeUnknown,
+        policyRetryAt: result.status === "blocked" ? opts.policyRetryAt?.() : undefined,
       },
       { db, now: nowIso(opts), config },
     );
@@ -235,8 +242,10 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   // unattended fill that nobody is watching helps no one, so nothing opens.
   const gig = getGig(item.gigKey, { db });
   if (!gig) return finish(stopped("skipped", `no gig with key "${item.gigKey}"`));
-  const mode = resolveSubmitMode(gig, config);
-  if (mode.mode === "manual") {
+  if (opts.policyRetryAt) {
+    const decision = evaluateAutoFire(item.gigKey, config, { db, now: nowIso(opts), channel: "agent" });
+    if (!decision.fired) return finish(stopped("blocked", decision.reasons.join("; ")));
+  } else if (resolveSubmitMode(gig, config).mode === "manual") {
     return finish(stopped("blocked", 'submit policy is "manual" for this gig: gigradar does not apply for it'));
   }
 
@@ -318,6 +327,9 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     return finish({ ...stopped("failed", `the apply run stopped unexpectedly: ${e instanceof Error ? e.message : String(e)}`), submitAttempted: true });
   }
 
+  if (result.status === "filled" && opts.policyRetryAt) {
+    return finish({ ...result, status: "blocked" });
+  }
   if (result.status === "submitted") {
     try {
       recordApplication(

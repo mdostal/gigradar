@@ -638,6 +638,9 @@ export function completeApplyItem(id: number, result: CompleteApplyItemInput, op
       const notBefore = iso(result.notBefore ?? new Date(Date.parse(now) + DAY_MS).toISOString());
       return write(state, result.status, { attempts: uncounted, notBefore });
     }
+    if (result.status === "blocked" && result.notBefore) {
+      return write("deferred", result.status, { attempts: uncounted, notBefore: iso(result.notBefore) });
+    }
     if (result.status === "failed" && state === "queued") {
       const notBefore = new Date(Date.parse(now) + FAILED_RETRY_BACKOFF_MS * item.attempts).toISOString();
       return write(state, result.status, { notBefore });

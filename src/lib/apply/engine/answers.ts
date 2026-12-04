@@ -37,6 +37,7 @@ export interface ApplyKnowledge {
    * resolveAnswers() decides whether a candidate really is the question.
    */
   recall(question: string): RecalledAnswer[];
+  rateAsks?: { hourly?: number; annual?: number };
   resumes?: { resume?: KnownFile; coverLetter?: KnownFile };
 }
 
@@ -283,6 +284,16 @@ export function resolveAnswers(questions: FormQuestion[], knowledge: ApplyKnowle
   for (const question of questions) {
     if (isLegalCommitment(question.label)) {
       unanswered.push(question);
+      continue;
+    }
+
+    if (question.rateUnit) {
+      const ask = knowledge.rateAsks?.[question.rateUnit];
+      const fitted = ask !== undefined && Number.isFinite(ask) && ask > 0
+        ? fitToQuestion(question, String(ask))
+        : undefined;
+      if (fitted) resolved.push({ question, ...fitted, source: `config:${question.rateUnit}Ask` });
+      else unanswered.push(question);
       continue;
     }
 

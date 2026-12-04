@@ -221,8 +221,19 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
     }
 
     const selectedDriver = driver;
-    const read = async (): Promise<FormSnapshot> => selectedDriver.snapshot(await deps.actuator.html(), await deps.actuator.url());
-    let form = driver.snapshot(initialHtml, initialUrl);
+    const read = async (): Promise<FormSnapshot> => selectedDriver.snapshot(await deps.actuator.html(), await deps.actuator.url(), item.url);
+    let form: FormSnapshot;
+    if (selectedDriver.embeddedFormUrl) {
+      const frameUrl = selectedDriver.embeddedFormUrl(initialHtml, initialUrl);
+      if (frameUrl) {
+        await deps.actuator.open(frameUrl);
+        form = await read();
+      } else {
+        form = selectedDriver.snapshot(initialHtml, initialUrl, item.url);
+      }
+    } else {
+      form = selectedDriver.snapshot(initialHtml, initialUrl, item.url);
+    }
     const notAForm = nonFormOutcome(form);
     if (notAForm) return finish(notAForm.status, notAForm.reasons);
     if (form.state === "confirmation") return finish("failed", ["the page showed a confirmation before anything was submitted"]);
@@ -244,6 +255,10 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
       result.unanswered.push(...withoutValues(resolution.unanswered));
 
       const blocking = resolution.unanswered.filter((q) => q.required);
+      const missingAsk = blocking.find((q) => q.rateUnit);
+      if (missingAsk) {
+        return finish("needs-human", [`set applicationTerms.${missingAsk.rateUnit}Ask to answer "${missingAsk.label}"`]);
+      }
       if (blocking.length > 0) {
         for (const question of withoutValues(blocking)) await deps.onNeedsAnswer?.(question, item);
         return finish(

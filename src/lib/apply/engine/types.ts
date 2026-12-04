@@ -42,6 +42,8 @@ export interface FormQuestion {
   control: string;
   /** Use the exact saved question, including any position context supplied by the driver. */
   exactAnswerLabel?: string;
+  /** A rate field answered exclusively from the corresponding configured ask. */
+  rateUnit?: "hourly" | "annual";
   /** Driver-specific selector for the control (or its container, for grouped controls). */
   selector: string;
   /** What the page holds for this question at snapshot time, when the HTML shows it. */
@@ -115,7 +117,9 @@ export interface AtsDriver {
   id: string;
   label: string;
   matches(url: string, html?: string): boolean;
-  snapshot(html: string, url: string): FormSnapshot;
+  /** Return a trusted embedded form URL to open once, before reading the form. */
+  embeddedFormUrl?(html: string, url: string): string | undefined;
+  snapshot(html: string, url: string, listingUrl?: string): FormSnapshot;
   plan(snapshot: FormSnapshot, answers: ResolvedAnswer[]): FillAction[];
   /** The action that submits the form, or null when the snapshot shows no submit control. */
   submitAction(snapshot: FormSnapshot): FillAction | null;
