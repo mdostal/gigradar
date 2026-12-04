@@ -267,10 +267,14 @@ export const ConfigSchema = z.object({
     hourlyAsk: z.number().positive(),
     hourlyFloor: z.number().positive(),
     annualFloor: z.number().positive(),
+    annualAsk: z.number().positive().optional(),
     availableWeeklyHours: z.number().positive().max(168),
   }).refine((terms) => terms.hourlyAsk >= terms.hourlyFloor, {
     path: ["hourlyAsk"],
     message: "Hourly ask must meet the hourly floor",
+  }).refine((terms) => terms.annualAsk === undefined || terms.annualAsk >= terms.annualFloor, {
+    path: ["annualAsk"],
+    message: "Annual ask must meet the annual floor",
   }).optional(),
   autoDraftOnScan: z.boolean().optional(),
   notifyOnGreenMatch: z.boolean().optional(),

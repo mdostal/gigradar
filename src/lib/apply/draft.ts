@@ -174,16 +174,30 @@ export function applicationTermsBlock(gig: Gig, terms: ApplicationTerms): string
   const top = rate?.max ?? rate?.min;
   const floor = fullTime ? terms.annualFloor : terms.hourlyFloor;
   const unit = fullTime ? "year" : "hour";
+  // The floor is a private filter: it decides whether to draft at all and
+  // goes nowhere else. It is never put in the prompt (anything the model
+  // sees can end up in the application text) and never in this error,
+  // which is stored in issues and logs.
   if (rate?.unit === unit && top !== undefined && top < floor) {
-    throw new Error(`Posted pay tops out at USD ${top}/${unit}, below the USD ${floor}/${unit} application floor.`);
+    throw new Error(`Posted pay tops out at USD ${top}/${unit}, below your configured pay floor.`);
   }
 
-  const hourlyAsk = rate?.unit === "hour" ? top ?? terms.hourlyAsk : terms.hourlyAsk;
+  // What to ask for: the top of the posted range, else the configured ask.
+  // With neither (a full-time role with no posted range and no annualAsk)
+  // the block says nothing about pay, so the question goes to the applicant.
+  const ask = fullTime
+    ? (rate?.unit === "year" ? top : undefined) ?? terms.annualAsk
+    : (rate?.unit === "hour" ? top : undefined) ?? terms.hourlyAsk;
   return [
     `Availability: ${terms.availableWeeklyHours} hours per week.`,
-    fullTime
-      ? `Minimum full-time salary: USD ${floor}/year. Use this only if asked for a minimum.`
-      : `If asked for an hourly rate, quote USD ${hourlyAsk}/hour. Minimum acceptable hourly rate: USD ${floor}/hour. Use the minimum only if asked for a minimum.`,
+    ...(ask === undefined
+      ? ["Do not state a pay figure. If the application asks for pay expectations, leave that question unanswered."]
+      : [
+          fullTime
+            ? `If asked for salary expectations, quote USD ${ask}/year.`
+            : `If asked for an hourly rate, quote USD ${ask}/hour.`,
+          "Never state, imply or offer any lower figure, a minimum, or flexibility on pay.",
+        ]),
   ].join("\n");
 }
 

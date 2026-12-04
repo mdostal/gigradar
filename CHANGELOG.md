@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Your pay floor stays private.** The floor in `applicationTerms` was
+  being sent to the model as a "minimum acceptable rate", so a draft could
+  state it. It is now only a filter: it decides whether a gig is drafted
+  at all and never reaches a prompt, a draft, a form answer or an error
+  message. Drafts quote the top of the posted range, else your ask; a new
+  optional `annualAsk` covers full-time roles with no posted range.
+
 ### Added
 
 - **Submit policy.** You choose when gigradar sends an application:

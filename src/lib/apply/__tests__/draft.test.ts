@@ -352,21 +352,52 @@ describe("buildApplicantDataBlock: applyProfile.links (career-documents epic)", 
 });
 
 describe("applicationTermsBlock", () => {
-  const terms = { hourlyAsk: 250, hourlyFloor: 100, annualFloor: 250_000, availableWeeklyHours: 40 };
+  // Invented figures. The floors (87, 163000) are chosen so that neither
+  // they nor anything derived from them can appear by coincidence.
+  const terms = { hourlyAsk: 140, hourlyFloor: 87, annualFloor: 163_000, availableWeeklyHours: 30 };
   const gig: Gig = { sourceId: "ateam", externalId: "mission", title: "Lead Engineer", url: "https://platform.a.team/mission" };
+  const fullTimeGig: Gig = { ...gig, employmentType: "full-time" };
 
   it("quotes the posted hourly ceiling or falls back to the configured ask and includes availability", () => {
-    expect(applicationTermsBlock(gig, terms)).toContain("quote USD 250/hour");
+    expect(applicationTermsBlock(gig, terms)).toContain("quote USD 140/hour");
     const text = applicationTermsBlock({ ...gig, rate: { min: 90, max: 175, unit: "hour" } }, terms);
     expect(text).toContain("quote USD 175/hour");
-    expect(text).toContain("USD 100/hour");
-    expect(text).toContain("40 hours per week");
+    expect(text).toContain("30 hours per week");
   });
 
   it("rejects hourly and full-time rates whose posted ceiling is below the applicable floor", () => {
-    expect(() => applicationTermsBlock({ ...gig, rate: { max: 99, unit: "hour" } }, terms)).toThrow(/floor/);
-    expect(() => applicationTermsBlock({ ...gig, rate: { max: 249_999, unit: "year" } }, terms)).toThrow(/floor/);
-    expect(applicationTermsBlock({ ...gig, rate: { max: 250_000, unit: "year" } }, terms)).toContain("USD 250000/year");
+    expect(() => applicationTermsBlock({ ...gig, rate: { max: 86, unit: "hour" } }, terms)).toThrow(/floor/);
+    expect(() => applicationTermsBlock({ ...gig, rate: { max: 162_999, unit: "year" } }, terms)).toThrow(/floor/);
+    expect(applicationTermsBlock({ ...gig, rate: { max: 190_000, unit: "year" } }, terms)).toContain("quote USD 190000/year");
+  });
+
+  it("never writes a floor into the prompt block or into the error for a gig below it", () => {
+    const blocks = [
+      applicationTermsBlock(gig, terms),
+      applicationTermsBlock({ ...gig, rate: { min: 90, max: 175, unit: "hour" } }, terms),
+      applicationTermsBlock(fullTimeGig, terms),
+      applicationTermsBlock(fullTimeGig, { ...terms, annualAsk: 210_000 }),
+      applicationTermsBlock({ ...gig, rate: { max: 190_000, unit: "year" } }, terms),
+    ].join("\n");
+    expect(blocks).not.toMatch(/\b87\b|163[,_]?000/);
+    expect(blocks.toLowerCase()).not.toContain("minimum acceptable");
+    for (const below of [{ max: 86, unit: "hour" as const }, { max: 162_999, unit: "year" as const }]) {
+      let message = "";
+      try {
+        applicationTermsBlock({ ...gig, rate: below }, terms);
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message).toMatch(/pay floor/);
+      expect(message).not.toMatch(/\b87\b|163[,_]?000/);
+    }
+  });
+
+  it("quotes annualAsk for a full-time role with no posted range, and no figure at all without one", () => {
+    expect(applicationTermsBlock(fullTimeGig, { ...terms, annualAsk: 210_000 })).toContain("quote USD 210000/year");
+    const none = applicationTermsBlock(fullTimeGig, terms);
+    expect(none).toContain("Do not state a pay figure");
+    expect(none).not.toMatch(/USD \d/);
   });
 });
 

@@ -1860,9 +1860,9 @@ so it runs in vitest and CI.
     records the suites.
   - Run it before merging any change to the apply engine or answer recall.
 
-## Owner's private overlay (Mathew)
+## The owner's private overlay
 
-Mathew's own implementation — his existing `gig-radar` scripts (A.Team scraper, session handling, his exact gate criteria, his profiles/answer-keys) — plugs in here as **user-layer config + private source/apply adapters**. It *refers to and pulls in* that work; it does not live in this generic core. Anyone else cloning gigradar brings their own.
+A user's own implementation (private scrapers, session handling, exact gate criteria, profiles and saved answers) plugs in as **user-layer config + private source/apply adapters**. It refers to and pulls in the core; it does not live in it. Anyone cloning gigradar brings their own.
 
 ## Applicant content library
 
