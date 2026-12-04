@@ -142,7 +142,7 @@ describe("apply queue", () => {
     });
     await expect(drainApplyQueue(linkedin, { ...opts, attempt }))
       .resolves.toEqual({ processed: 1, stopped: "needs-reconciliation" });
-    expect(resumeApply(key, linkedin, opts)).toBe(true);
+    expect(resumeApply(key, linkedin, { db, now: start })).toBe(true);
 
     const reconcile = vi.fn(async () => ({ confirmation: "Received", submittedAt: start.toISOString() }));
     await expect(drainApplyQueue(linkedin, { ...opts, reconcile }))
