@@ -17,6 +17,21 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **The apply loop, end to end.** Queue a gig (`enqueue_application`, or
+  from code), and `npm run apply:drain -- --platform greenhouse` opens the
+  form, fills it from your profile and saved answers, and sends it only if
+  your submit policy allows. A required question with no saved answer is
+  never guessed: it lands under **Questions for you** on the new `/apply`
+  page (and `list_needs_answer`); answer it once and every application
+  waiting on it goes back in the queue. A captcha, sign-in or emailed code
+  parks the application and raises an issue. If a send was started and no
+  confirmation was seen, the application is never retried on its own: you
+  check the site and tell `/apply` whether it went through. Each attempt, each consent
+  given, and each sent application is logged; the log names the questions
+  answered, never the answers. Seven new MCP tools cover the queue, the
+  inbox, the result log and the consent log. Greenhouse is the one driver
+  so far, tested against saved pages; the runner has not been run against
+  a live site yet, and the scheduler does not drain the queue yet.
 - **Submit policy.** You choose when gigradar sends an application:
   `manual` (never), `on-approval` (when you approve the draft),
   `graduated` (per source and tier, after enough approvals) or `auto`

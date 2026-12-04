@@ -1,0 +1,110 @@
+// The apply loop over MCP: what is queued, what is waiting on the owner,
+// what happened, and the two writes an agent needs (queue a gig, answer a
+// question). Running the queue is not here: that needs a browser and lives
+// in the runner (`npm run apply:drain`), where the submit policy decides
+// every send.
+//
+// Every read is local state. The result log and the consent log carry
+// question texts and which saved answer was used, never an answer's value.
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+
+import { answerNeeded, applyOverview, enqueueGigForApply } from "../../lib/apply/apply-loop.js";
+import { readRawConfig } from "../../lib/config/save.js";
+import { APPLY_QUEUE_STATES, listApplyAttempts, listApplyQueue, listConsents, listNeedsAnswer } from "../../lib/store/index.js";
+import type { Config } from "../../lib/types.js";
+import { READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
+
+/** Only the queue's own limits are read, straight from the raw document: nothing here resolves a secret. */
+function applyConfig(): Pick<Config, "apply"> {
+  const raw = readRawConfig() as { apply?: Config["apply"] } | undefined;
+  return { apply: raw?.apply };
+}
+
+const limit = z.number().int().min(1).max(500).optional().describe("Most rows to return. Default 100.");
+
+export function registerApplyTools(server: McpServer): void {
+  server.registerTool("get_apply_overview", {
+    title: "Read the apply queue overview",
+    description:
+      "The apply loop at a glance: per platform the queued, running, parked, deferred and done counts with the daily cap, what is left today and any hold; the open questions waiting on the owner; applications that need a human (captcha, sign-in, code); forms filled but not sent; and the attempt tally.",
+    inputSchema: {
+      sinceIso: z.iso.datetime({ offset: true }).optional().describe("Only count attempts after this timestamp in the tally."),
+    },
+    annotations: READ_ONLY,
+  }, ({ sinceIso }) => runTool(() => applyOverview(applyConfig(), { sinceIso })));
+
+  server.registerTool("list_apply_queue", {
+    title: "List the apply queue",
+    description: "Queued applications in the order they will run (a gig with a draft first, then highest pay, then oldest), with each item's state and last result.",
+    inputSchema: {
+      state: z.enum(APPLY_QUEUE_STATES).optional().describe("Only items in this state."),
+      platform: z.string().trim().min(1).optional().describe('Only this platform, e.g. "greenhouse".'),
+      gigKey: z.string().trim().min(1).optional(),
+      limit,
+    },
+    annotations: READ_ONLY,
+  }, ({ state, platform, gigKey, limit: max }) => runTool(() => listApplyQueue({ state, platform, gigKey, limit: max ?? 100 })));
+
+  server.registerTool("enqueue_application", {
+    title: "Queue a gig for applying",
+    description:
+      "Put a known gig on the apply queue. The platform is read from the gig's URL. Queuing the same gig twice changes nothing. This sends nothing: the runner fills the form later and the submit policy decides whether it is sent.",
+    inputSchema: {
+      gigKey: z.string().trim().min(1),
+    },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ gigKey }) => runTool(() => enqueueGigForApply(gigKey)));
+
+  server.registerTool("list_needs_answer", {
+    title: "List questions waiting on the owner",
+    description:
+      "Application questions no saved answer covered, each asked once however many postings ask it, with the gigs waiting on it. Ask the owner; never invent an answer.",
+    inputSchema: {
+      status: z.enum(["open", "answered", "dismissed"]).optional().describe('Default "open".'),
+    },
+    annotations: READ_ONLY,
+  }, ({ status }) => runTool(() => listNeedsAnswer({ status: status ?? "open" })));
+
+  server.registerTool("answer_needed", {
+    title: "Answer a waiting question",
+    description:
+      "Record the owner's answer to a needs-answer item. It is saved to answer memory so it is never asked again, the item is closed, and every application that waited only on it goes back in the queue. Use only an answer the owner gave.",
+    inputSchema: {
+      id: z.number().int().positive().describe("The needs-answer item id from list_needs_answer."),
+      answer: z.string().trim().min(1).max(5000),
+      topic: z.string().trim().min(1).max(120).optional().describe('A short stable name for this fact, e.g. "work-authorization". Defaults to the question.'),
+      category: z.string().trim().min(1).max(60).optional(),
+    },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ id, answer, topic, category }) =>
+    runTool(() => {
+      const done = answerNeeded(id, { answer, topic, category });
+      // The answer itself is not echoed back: the caller just supplied it.
+      return { id: done.item.id, status: done.item.status, topic: done.saved.topic, requeued: done.requeued.map((q) => ({ id: q.id, gigKey: q.gigKey, platform: q.platform })) };
+    }));
+
+  server.registerTool("list_apply_attempts", {
+    title: "List application attempts",
+    description:
+      "The result log, newest first: one row per attempt with its status (submitted, filled, needs-answer, needs-human, duplicate, rate-limited, failed and so on), the driver, the resume used, the reasons, and which questions were answered from where. Answer values are never stored here.",
+    inputSchema: {
+      gigKey: z.string().trim().min(1).optional(),
+      platform: z.string().trim().min(1).optional(),
+      sinceIso: z.iso.datetime({ offset: true }).optional(),
+      limit,
+    },
+    annotations: READ_ONLY,
+  }, ({ gigKey, platform, sinceIso, limit: max }) => runTool(() => listApplyAttempts({ gigKey, platform, sinceIso, limit: max ?? 100 })));
+
+  server.registerTool("list_consents", {
+    title: "List consents given on application forms",
+    description: "Every legal or privacy consent a form asked for, verbatim, with the decision made and which saved answer it came from. Newest first.",
+    inputSchema: {
+      gigKey: z.string().trim().min(1).optional(),
+      platform: z.string().trim().min(1).optional(),
+      limit,
+    },
+    annotations: READ_ONLY,
+  }, ({ gigKey, platform, limit: max }) => runTool(() => listConsents({ gigKey, platform, limit: max ?? 100 })));
+}

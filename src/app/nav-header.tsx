@@ -47,6 +47,7 @@ export const NAV_LINKS = [
   { href: "/evals", label: "Evals" },
   { href: "/drafts", label: "Drafts" },
   { href: "/content", label: "Content" },
+  { href: "/apply", label: "Apply" },
   { href: "/applied", label: "Applied" },
   { href: "/profile-assist", label: "Profile assist" },
   { href: "/chat", label: "Chat" },
