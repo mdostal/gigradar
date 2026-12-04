@@ -125,11 +125,19 @@ export interface RaiseNeedsAnswerInput {
  * Records that a posting is waiting on a question. The same question (by
  * needsAnswerKey(): wording, choice vs free text, option set, and the gig
  * for scope "posting") links the posting to the existing item instead of
- * adding one; the first wording seen is the one kept. An item already
- * answered or dismissed is not reopened, but the posting is still linked,
- * so the caller can see from `item.status` that an answer exists.
+ * adding one; the first wording seen is the one kept.
+ *
+ * Raising a question whose item is already `answered` REOPENS it (status
+ * `open`, `reopened: true`): a lane only raises a question it could not
+ * fill, so the saved answer evidently did not fit this form, and the
+ * posting must not be requeued on the strength of it. The topic that
+ * answered it before stays on the item for reference. A `dismissed` item
+ * stays dismissed. In both cases the posting is linked.
  */
-export function raiseNeedsAnswer(input: RaiseNeedsAnswerInput, opts: NowOption = {}): { item: StoredNeedsAnswer; created: boolean } {
+export function raiseNeedsAnswer(
+  input: RaiseNeedsAnswerInput,
+  opts: NowOption = {},
+): { item: StoredNeedsAnswer; created: boolean; reopened: boolean } {
   const db = opts.db ?? getDb();
   const scope = input.scope ?? "global";
   const key = needsAnswerKey(input.question, { kind: input.kind, options: input.options, scope, gigKey: input.gigKey });
@@ -148,7 +156,9 @@ export function raiseNeedsAnswer(input: RaiseNeedsAnswerInput, opts: NowOption =
       input.gigKey,
       input.platform,
     );
-    return { item: requireItem(db, row.id), created };
+    const reopened =
+      !created && Number(db.prepare("UPDATE needs_answer SET status = 'open' WHERE id = ? AND status = 'answered'").run(row.id).changes) === 1;
+    return { item: requireItem(db, row.id), created, reopened };
   });
 }
 

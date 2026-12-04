@@ -329,6 +329,10 @@ CREATE INDEX IF NOT EXISTS idx_apply_eval_runs_ran_at ON apply_eval_runs(ran_at)
 -- attempts counts claims. not_before holds an item back (a rate-limited
 -- platform, a deferral). A running row carries a lease; a lease that
 -- expired means the process died and the row goes back to queued.
+-- Columns added after the first version of this table (claimed_at,
+-- claim_seq, duplicate_of, needs_check) are also added to an existing
+-- database by ensureApplyQueueColumns() in db.ts: add any new column in
+-- both places, and never index one here (this script runs before that).
 CREATE TABLE IF NOT EXISTS apply_queue (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,
   gig_key          TEXT NOT NULL,
@@ -349,6 +353,7 @@ CREATE TABLE IF NOT EXISTS apply_queue (
   claimed_at       TEXT,               -- ISO datetime of the last claim
   claim_seq        INTEGER,            -- strictly increasing across claims: which of two running rows was claimed first
   duplicate_of     INTEGER REFERENCES apply_queue(id), -- the item this one is held as a duplicate of
+  needs_check      INTEGER NOT NULL DEFAULT 0, -- 1 from a lane dying mid-attempt until the outcome is verified
   created_at       TEXT NOT NULL,
   updated_at       TEXT NOT NULL,      -- ISO datetime of the last state change
   UNIQUE (gig_key, platform)
@@ -392,7 +397,9 @@ CREATE TABLE IF NOT EXISTS apply_attempts (
   resume_used  TEXT,
   answers_used TEXT,               -- JSON-stringified {label, source}[]
   confirmation TEXT,
-  reasons      TEXT                -- JSON-stringified string[]
+  reasons      TEXT,               -- JSON-stringified string[]
+  claim_seq    INTEGER,            -- the queue item's claim this attempt was made under (apply_queue.claim_seq)
+  outcome_unknown INTEGER NOT NULL DEFAULT 0 -- 1: submit was used and no confirmation was seen
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_apply_attempts_platform_status ON apply_attempts(platform, status, finished_at);

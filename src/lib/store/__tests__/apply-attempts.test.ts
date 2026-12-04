@@ -48,6 +48,8 @@ describe("startApplyAttempt / finishApplyAttempt", () => {
       answersUsed: null,
       confirmation: null,
       reasons: [],
+      claimSeq: null,
+      outcomeUnknown: false,
     });
 
     const done = finishApplyAttempt(
