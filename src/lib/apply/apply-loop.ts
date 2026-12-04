@@ -43,7 +43,10 @@ import {
   extendApplyLease,
   getDraft,
   getGig,
+  getApplyItem,
   getPlatformHold,
+  markApplyItemSent,
+  requeueApplyItem,
   listApplicantAnswers,
   listApplyQueue,
   listNeedsAnswer,
@@ -155,11 +158,20 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
 
   const driver = resolveAtsDriver(item.url);
   const attemptId = startApplyAttempt(
-    { queueId: item.id, gigKey: item.gigKey, platform, driverId: driver?.id, lane },
+    { queueId: item.id, gigKey: item.gigKey, platform, driverId: driver?.id, lane, claimSeq: item.claimSeq },
     { db, now: nowIso(opts) },
   );
 
-  const finish = (result: ApplyResult, duplicateOf?: number | null): ApplyLoopStep => {
+  const finish = async (reported: ApplyResult, duplicateOf?: number | null): Promise<ApplyLoopStep> => {
+    // The submit control was clicked and no confirmation was seen: the
+    // application may or may not have gone through. Retrying could send it
+    // twice, so whatever the engine called it, it goes to the owner to
+    // check and the queue keeps it flagged until someone says which it was.
+    const outcomeUnknown = reported.submitAttempted && reported.status !== "submitted";
+    const result: ApplyResult = outcomeUnknown
+      ? { ...reported, status: "needs-human", reasons: ["submit was clicked but no confirmation was seen: check the site before this is retried", ...reported.reasons] }
+      : reported;
+    if (outcomeUnknown) await raiseCheckIssue();
     const recorded = recordApplyResult(
       item.id,
       attemptId,
@@ -172,11 +184,22 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
         answersUsed: result.answersUsed.map((a) => ({ label: a.label, source: a.source })),
         resumeUsed: result.resumeUsed ?? null,
         duplicateOf,
+        outcomeUnknown,
       },
       { db, now: nowIso(opts), config },
     );
     return { ran: true, item: recorded.item, attemptId, result, ignored: recorded.ignored, deferredUntil: recorded.deferredUntil };
   };
+  const raiseCheckIssue = (): Promise<unknown> =>
+    raiseIssue(
+      {
+        severity: "warning",
+        source: `apply:${item.gigKey}`,
+        title: "Check whether this application was sent",
+        message: `${item.role}${item.company ? ` at ${item.company}` : ""}: an attempt stopped after it may have sent the application. Check ${item.url}, then on the Apply page mark it sent or say it was not.`,
+      },
+      { db, now: nowIso(opts) },
+    ).catch(() => undefined);
   const stopped = (status: ApplyResult["status"], reason: string): ApplyResult => ({
     status,
     driverId: driver?.id,
@@ -201,15 +224,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   // again: the owner checks the site and either records the application or
   // puts the item back in the queue.
   if (item.needsCheck) {
-    await raiseIssue(
-      {
-        severity: "warning",
-        source: `apply:${item.gigKey}`,
-        title: "Check whether this application was sent",
-        message: `${item.role}${item.company ? ` at ${item.company}` : ""}: an earlier attempt stopped part-way and may have sent it. Check ${item.url}, then record the application or requeue it.`,
-      },
-      { db, now: nowIso(opts) },
-    ).catch(() => undefined);
+    await raiseCheckIssue();
     return finish(stopped("needs-human", "an earlier attempt was interrupted and may have sent this application: check the site before it is retried"));
   }
 
@@ -250,7 +265,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
       decideSubmit: () => {
         // Still ours? A lane that lost its lease must not send: the item
         // may already be in another lane's hands.
-        if (!extendApplyLease(item.id, { lane, now: nowIso(opts) }, { db })) {
+        if (!extendApplyLease(item.id, { lane, now: nowIso(opts), claimSeq: item.claimSeq }, { db })) {
           return { allowed: false, reasons: ["this lane no longer holds the item's lease"] };
         }
         const decision = evaluateAutoFire(item.gigKey, config, { db, now: nowIso(opts), channel: "agent" });
@@ -284,7 +299,8 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     // the page may have been touched. Recorded as a failed attempt rather
     // than left running.
     await actuator.close().catch(() => undefined);
-    return finish(stopped("failed", `the apply run stopped unexpectedly: ${e instanceof Error ? e.message : String(e)}`));
+    // Where it stopped is unknown, so it is treated as possibly sent.
+    return finish({ ...stopped("failed", `the apply run stopped unexpectedly: ${e instanceof Error ? e.message : String(e)}`), submitAttempted: true });
   }
 
   if (result.status === "submitted") {
@@ -297,7 +313,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
       result.reasons.push(`submitted, but the application record could not be written: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
-  if (result.status === "needs-human") {
+  if (result.status === "needs-human" && !result.submitAttempted) {
     await raiseIssue(
       {
         severity: "warning",
@@ -386,6 +402,32 @@ export function answerNeeded(
   const resolved = resolveNeedsAnswer(id, { answerTopic: saved.topic }, { db: opts.db, now: opts.now });
   const requeued = requeueAnswered(id, { db: opts.db, now: opts.now });
   return { item: resolved.item, saved, requeued };
+}
+
+/**
+ * The owner says this application went through (sent by hand in the open
+ * page, or checked on the site after an attempt with an unknown outcome).
+ * Recorded as an application and finished in the queue, so it is never
+ * sent again.
+ */
+export function markApplicationSent(queueId: number, opts: DbOption & { now?: string } = {}): StoredApplyQueueItem {
+  const item = getApplyItem(queueId, { db: opts.db });
+  if (!item) throw new Error(`apply queue: no item with id ${queueId}`);
+  if (item.state === "running") throw new Error("apply queue: this application is being worked on right now; try again when it has finished");
+  recordApplication(
+    { gigKey: item.gigKey, channel: item.platform, resumeUsed: null, answersUsed: null, confirmation: "confirmed by the owner", submittedAt: opts.now },
+    { db: opts.db, allowInFlight: true },
+  );
+  return markApplyItemSent(queueId, { db: opts.db, now: opts.now });
+}
+
+/**
+ * The owner puts a parked application back in the queue. For one flagged
+ * "may have been sent", this is the owner saying it was not: the flag is
+ * cleared and the form will be opened again.
+ */
+export function requeueApplication(queueId: number, opts: DbOption & { now?: string } = {}): StoredApplyQueueItem {
+  return requeueApplyItem(queueId, { db: opts.db, now: opts.now, verifiedNotSent: true });
 }
 
 export interface ApplyPlatformOverview {

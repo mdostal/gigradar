@@ -2269,6 +2269,7 @@ touches a browser: the caller passes `openActuator`.
 | `runNextApplication({platform, config, openActuator, lane})` | One item: claim (`nextApplyItem`), start an attempt row, run the engine, record the result (`recordApplyResult`). |
 | `drainApplyQueue(...)` | Repeats until the queue is empty, the cap is reached, the platform says stop, or `max` items ran. |
 | `answerNeeded(id, {answer, topic})` | Saves the owner's answer to answer memory, closes the inbox item, requeues what waited only on it. |
+| `markApplicationSent(id)` / `requeueApplication(id)` | The owner's two answers for a parked application: it went through, or it did not. |
 | `applyOverview(config)` | The queue by platform (counts, cap, left today, hold), open questions, items that need a human, filled-not-sent items, and the tally. |
 
 The engine's ports are bound like this:
@@ -2315,13 +2316,20 @@ What the loop guarantees whatever a driver does:
 - The kill switch stops it before anything is claimed or opened.
 - A gig whose submit mode is `manual` is never opened; the attempt is
   recorded `blocked`.
-- An item whose earlier attempt was interrupted (`needsCheck`) is never
-  opened again unchecked. It is parked `needs-human` with an issue asking
-  the owner to check the site.
+- An application whose outcome is unknown is never retried unchecked.
+  That covers an earlier attempt that was interrupted, and an attempt
+  where the submit control was clicked and no confirmation was seen
+  (whatever the engine called the result). It is recorded `needs-human`
+  with `outcomeUnknown`, the queue keeps it flagged `needsCheck`, an issue
+  asks the owner to check the site, and the `/apply` page offers the two
+  answers: `markApplicationSent()` ("it was sent": recorded as an
+  application, finished in the queue) or `requeueApplication()` ("it was
+  not sent": the flag is cleared and the form is opened again).
 - A `submitted` result is also written with `recordApplication()`
   (channel = the platform), which marks the draft submitted and the gig
   applied, so dedupe and the daily cap see it on every channel.
-- `needs-human` raises an issue with the posting's URL.
+- `needs-human` before any submit (captcha, sign-in wall) raises an issue
+  with the posting's URL.
 - The result log stores question labels and where each answer came from,
   never an answer's value.
 

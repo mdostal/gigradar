@@ -15,7 +15,7 @@ import { listApplicantAnswers, raiseNeedsAnswer, recordApplication, getApplyItem
 import { listIssues } from "../../notify/issues.js";
 import type { Config, Gig } from "../../types.js";
 import { rememberAnswer } from "../answer-memory.js";
-import { answerNeeded, applyOverview, drainApplyQueue, enqueueGigForApply, runNextApplication } from "../apply-loop.js";
+import { answerNeeded, applyOverview, drainApplyQueue, enqueueGigForApply, markApplicationSent, requeueApplication, runNextApplication } from "../apply-loop.js";
 import { nextApplyItem } from "../queue.js";
 import { createFixtureActuator } from "../engine/testing/fixture-actuator.js";
 import type { FillAction } from "../engine/types.js";
@@ -279,7 +279,53 @@ describe("runNextApplication", () => {
     expect(step.ran && step.result.submitAttempted).toBe(true);
     expect(getApplyItem(item.id, { db })).toMatchObject({ state: "parked", lastStatus: "needs-human" });
     expect(listApplications({ db })).toEqual([]);
-    expect(listIssues({}, { db }).map((i) => i.title)).toContain("Application needs you");
+    expect(getApplyItem(item.id, { db })?.needsCheck).toBe(true);
+    expect(listIssues({}, { db }).map((i) => i.title)).toContain("Check whether this application was sent");
+  });
+
+  describe("submit was clicked and no confirmation was seen", () => {
+    // The click leaves the page on the filled form: the engine reports "failed" with submitAttempted.
+    async function unknownOutcome() {
+      const key = seedGig("4000001");
+      remember();
+      const { item } = enqueueGigForApply(key, { db, now: NOW });
+      const cfg = config({ default: "auto" });
+      const first = await runNextApplication(loop(cfg, page("filled")).opts);
+      return { key, item, cfg, first };
+    }
+    const LATER = "2026-03-02T12:00:00.000Z";
+
+    it("is parked for the owner to check and is not opened again, however much later", async () => {
+      const { item, cfg, first } = await unknownOutcome();
+      expect(first.ran && first.result.status).toBe("needs-human");
+      expect(getApplyItem(item.id, { db })).toMatchObject({ state: "parked", lastStatus: "needs-human", needsCheck: true });
+      expect(listIssues({}, { db }).map((i) => i.title)).toContain("Check whether this application was sent");
+
+      const again = loop(cfg);
+      const step = await runNextApplication({ ...again.opts, now: () => LATER });
+      expect(step.ran).toBe(false);
+      expect(again.openActuator).not.toHaveBeenCalled();
+    });
+
+    it('"it was sent" records the application and finishes the item', async () => {
+      const { key, item } = await unknownOutcome();
+
+      markApplicationSent(item.id, { db, now: LATER });
+
+      expect(getApplyItem(item.id, { db })).toMatchObject({ state: "done", lastStatus: "submitted", needsCheck: false });
+      expect(listApplications({ db })).toMatchObject([{ gigKey: key, channel: "greenhouse" }]);
+    });
+
+    it('"it was not sent" clears the flag and the next run opens the form again', async () => {
+      const { item, cfg } = await unknownOutcome();
+
+      requeueApplication(item.id, { db, now: LATER });
+      expect(getApplyItem(item.id, { db })).toMatchObject({ state: "queued", needsCheck: false });
+
+      const step = await runNextApplication({ ...loop(cfg).opts, now: () => LATER });
+      expect(step.ran && step.result.status).toBe("submitted");
+      expect(listApplications({ db })).toHaveLength(1);
+    });
   });
 
   it("an item whose earlier attempt died mid-run is not opened again: it goes to the owner to check", async () => {

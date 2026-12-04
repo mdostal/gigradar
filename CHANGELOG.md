@@ -24,7 +24,9 @@ All notable changes to this project are documented in this file.
   never guessed: it lands under **Questions for you** on the new `/apply`
   page (and `list_needs_answer`); answer it once and every application
   waiting on it goes back in the queue. A captcha, sign-in or emailed code
-  parks the application and raises an issue. Each attempt, each consent
+  parks the application and raises an issue. If a send was started and no
+  confirmation was seen, the application is never retried on its own: you
+  check the site and tell `/apply` whether it went through. Each attempt, each consent
   given, and each sent application is logged; the log names the questions
   answered, never the answers. Seven new MCP tools cover the queue, the
   inbox, the result log and the consent log. Greenhouse is the one driver

@@ -5,8 +5,8 @@
 // boundary (error.tsx) says what usually causes it. Next.js does not pass a
 // server error's message to the browser in production.
 import { revalidatePath } from "next/cache";
-import { answerNeeded } from "@/lib/apply/apply-loop";
-import { dismissNeedsAnswer, requeueApplyItem } from "@/lib/store";
+import { answerNeeded, markApplicationSent, requeueApplication } from "@/lib/apply/apply-loop";
+import { dismissNeedsAnswer } from "@/lib/store";
 
 function positiveInt(value: FormDataEntryValue | null, what: string): number {
   const n = Number(value);
@@ -31,8 +31,18 @@ export async function dismissNeededAction(formData: FormData): Promise<void> {
   revalidatePath("/apply");
 }
 
-/** Puts a parked application back in the queue (after the owner cleared a captcha, signed in, or changed the policy). */
+/**
+ * Puts a parked application back in the queue. For one that may already
+ * have been sent, pressing this is the owner saying it was not.
+ */
 export async function requeueApplyItemAction(formData: FormData): Promise<void> {
-  requeueApplyItem(positiveInt(formData.get("id"), "apply queue"));
+  requeueApplication(positiveInt(formData.get("id"), "apply queue"));
   revalidatePath("/apply");
+}
+
+/** The owner sent it by hand, or checked the site and it went through: recorded, never sent again. */
+export async function markSentAction(formData: FormData): Promise<void> {
+  markApplicationSent(positiveInt(formData.get("id"), "apply queue"));
+  revalidatePath("/apply");
+  revalidatePath("/applied");
 }

@@ -7,7 +7,7 @@ import { applyOverview } from "@/lib/apply/apply-loop";
 import { readRawConfig } from "@/lib/config/save";
 import { listApplyAttempts, type StoredApplyQueueItem } from "@/lib/store";
 import type { Config } from "@/lib/types";
-import { answerNeededAction, dismissNeededAction, requeueApplyItemAction } from "./actions";
+import { answerNeededAction, dismissNeededAction, markSentAction, requeueApplyItemAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +25,7 @@ function applyLimits(): Pick<Config, "apply"> {
   }
 }
 
-function ParkedList({ items, empty, action }: { items: StoredApplyQueueItem[]; empty: string; action: string }) {
+function ParkedList({ items, empty, action, canMarkSent = false }: { items: StoredApplyQueueItem[]; empty: string; action: string; canMarkSent?: boolean }) {
   if (items.length === 0) return <p className="mt-2 text-brand-text-dim">{empty}</p>;
   return (
     <ul className="mt-2 space-y-2">
@@ -37,10 +37,21 @@ function ParkedList({ items, empty, action }: { items: StoredApplyQueueItem[]; e
             <span className="text-brand-text-dim"> · {item.platform}</span>
           </p>
           {item.lastNote && <p className="mt-1 text-sm text-brand-text-dim">{item.lastNote}</p>}
-          <form action={requeueApplyItemAction} className="mt-2">
-            <input type="hidden" name="id" value={item.id} />
-            <button type="submit" className={BUTTON}>{action}</button>
-          </form>
+          {item.needsCheck && (
+            <p className="mt-1 text-sm font-medium">This one may already have been sent. Check the site before choosing.</p>
+          )}
+          <div className="mt-2 flex flex-wrap gap-2">
+            {(canMarkSent || item.needsCheck) && (
+              <form action={markSentAction}>
+                <input type="hidden" name="id" value={item.id} />
+                <button type="submit" className={BUTTON}>It was sent: record it</button>
+              </form>
+            )}
+            <form action={requeueApplyItemAction}>
+              <input type="hidden" name="id" value={item.id} />
+              <button type="submit" className={BUTTON}>{item.needsCheck ? "It was not sent: try again" : action}</button>
+            </form>
+          </div>
         </li>
       ))}
     </ul>
@@ -132,12 +143,12 @@ export default function ApplyPage() {
 
       <section className="mt-8" aria-labelledby="needs-human-heading">
         <h2 id="needs-human-heading" className="text-lg font-semibold">Needs you in the browser ({overview.needsHuman.length})</h2>
-        <ParkedList items={overview.needsHuman} empty="Nothing is stuck on a captcha, sign-in or code." action="Cleared it: put back in the queue" />
+        <ParkedList items={overview.needsHuman} empty="Nothing is stuck on a captcha, sign-in or code." action="Not sent: put back in the queue" canMarkSent />
       </section>
 
       <section className="mt-8" aria-labelledby="awaiting-send-heading">
         <h2 id="awaiting-send-heading" className="text-lg font-semibold">Filled, not sent ({overview.awaitingSend.length})</h2>
-        <ParkedList items={overview.awaitingSend} empty="No filled forms are waiting on your submit policy." action="Try again" />
+        <ParkedList items={overview.awaitingSend} empty="No filled forms are waiting on your submit policy." action="Try again" canMarkSent />
       </section>
 
       <section className="mt-8" aria-labelledby="blocked-heading">
