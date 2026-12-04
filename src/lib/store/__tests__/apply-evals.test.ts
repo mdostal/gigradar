@@ -1,0 +1,48 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { runApplyEvals } from "../../evals/apply-quality/run.js";
+import { closeDb, getDb } from "../db.js";
+import { listApplyEvalRuns, recordApplyEvalRun } from "../apply-evals.js";
+
+let tmpDir: string;
+let db: DatabaseSync;
+
+beforeEach(() => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-apply-evals-test-"));
+  db = getDb({ path: path.join(tmpDir, "gigs.db") });
+});
+
+afterEach(() => {
+  closeDb();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+describe("apply_eval_runs store (PANT-1847)", () => {
+  it("round-trips a real eval report and lists newest first", async () => {
+    const [older] = await runApplyEvals({ now: "2026-12-01T00:00:00.000Z" });
+    const [newer] = await runApplyEvals({ now: "2026-12-03T00:00:00.000Z" });
+    const id1 = recordApplyEvalRun(older, { db });
+    const id2 = recordApplyEvalRun(newer, { db });
+    expect(id1).not.toBe(id2);
+
+    const runs = listApplyEvalRuns({ db });
+    expect(runs.map((r) => r.id)).toEqual([id2, id1]);
+    expect(runs[0]).toMatchObject({
+      suite: "builtin",
+      candidate: "reference",
+      fixturesTotal: newer.fixturesTotal,
+      fixturesPassed: newer.fixturesPassed,
+      score: newer.score,
+    });
+    expect(runs[0].report).toEqual(newer);
+  });
+
+  it("honours the limit", async () => {
+    const [report] = await runApplyEvals();
+    for (let i = 0; i < 3; i++) recordApplyEvalRun({ ...report, ranAt: `2026-12-0${i + 1}T00:00:00.000Z` }, { db });
+    expect(listApplyEvalRuns({ db, limit: 2 })).toHaveLength(2);
+  });
+});
