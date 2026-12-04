@@ -18,6 +18,8 @@ export interface TrackerImportInput {
   html?: string;
   /** When the page was read (ISO). Defaults to now. Dates the snapshot and the stage changes learned from it. */
   takenAt?: string;
+  /** Which of the board's lists the page is (a LinkedIn tab), for rows that do not say. A row that names its list keeps it. */
+  list?: string;
 }
 
 export function importTrackerRows(trackerId: string, input: TrackerImportInput, opts: Omit<ReconcileOptions, "now"> = {}): TrackerSyncResult {
@@ -47,5 +49,7 @@ export function importTrackerRows(trackerId: string, input: TrackerImportInput, 
     if (Array.isArray(input.rows) && input.rows.length > MAX_IMPORT_ROWS) throw new Error(`too many rows (${input.rows.length}); at most ${MAX_IMPORT_ROWS} per import`);
     rows = parseTrackerRows(input.rows);
   }
+  const list = input.list?.trim();
+  if (list) rows = rows.map((row) => (row.list === undefined ? { ...row, list } : row));
   return applyTrackerRows(tracker, rows, "import", { ...opts, now: takenAt });
 }

@@ -3,10 +3,11 @@
 // picked up by everything that calls listTrackers() (reconcile_statuses,
 // the scheduler's daily sync, the dashboard's sync menu).
 import { gofractionalTracker } from "./gofractional.js";
+import { linkedinTracker } from "./linkedin.js";
 import { getTracker, registerTracker, type StatusTracker } from "./tracker.js";
 import { wellfoundTracker } from "./wellfound.js";
 
-export const BUILTIN_TRACKERS: readonly StatusTracker[] = [gofractionalTracker, wellfoundTracker];
+export const BUILTIN_TRACKERS: readonly StatusTracker[] = [gofractionalTracker, linkedinTracker, wellfoundTracker];
 
 export function registerAllTrackers(): void {
   for (const tracker of BUILTIN_TRACKERS) {
