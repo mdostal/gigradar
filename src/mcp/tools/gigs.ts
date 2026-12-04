@@ -42,6 +42,7 @@ import {
   filterGigsByRange,
   type MetricsDateRange,
 } from "../../lib/metrics/metrics-calc.js";
+import { probeDashboard } from "../../lib/status/dashboard-health.js";
 import { computeStatusStrip } from "../../lib/status/status-strip.js";
 import { listDrafts } from "../../lib/store/drafts.js";
 import { getGig, listGigs, setRankBucket, setStatus } from "../../lib/store/gigs.js";
@@ -216,9 +217,20 @@ export function confirmRankBucket(key: string, bucket: string | null, groupId?: 
   return { key, groupId: resolvedGroupId, assignment };
 }
 
-export function statusSummary(groupId?: string) {
+export async function statusSummary(groupId?: string) {
   const gigs = listGigs(groupId ? { groupId } : {});
-  return computeStatusStrip(gigs, readRawConfig(), Date.now(), getLastScanCycle() ?? null);
+  const cycle = getLastScanCycle();
+  const scheduled = getLastScanCycle({ trigger: "t3-scheduled" });
+  return {
+    ...computeStatusStrip(gigs, readRawConfig(), Date.now(), cycle ?? null),
+    operations: {
+      dashboard: await probeDashboard(),
+      lastSweepAt: cycle?.completedAt ?? null,
+      lastSweepIncompleteSourceIds: cycle?.incompleteSourceIds ?? null,
+      lastT3ScheduledSweepAt: scheduled?.completedAt ?? null,
+      lastT3ScheduledSweepIncompleteSourceIds: scheduled?.incompleteSourceIds ?? null,
+    },
+  };
 }
 
 /** The numbers /metrics shows, for one date range (30 days by default, like the page). */
@@ -349,7 +361,7 @@ export function registerGigTools(server: McpServer): void {
     {
       title: "Status summary",
       description:
-        "A glance-level dashboard status: how many sources are configured (and how many need attention), whether the profile is complete, and when the last scan ran. Never includes a resolved secret value — presence/shape/count information only.",
+        "A glance-level dashboard status: how many sources are configured (and how many need attention), whether the profile is complete, dashboard health, when the last scan and scheduled T3 sweep ran, and source IDs that failed or were skipped. Never includes a resolved secret value — presence/shape/count information only.",
       inputSchema: {
         groupId: groupIdSchema.describe("Scope 'last scan' to gigs matching this GroupConfig.id. Source counts/profile-complete stay global. Omit for the global summary."),
       },
