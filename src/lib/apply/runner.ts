@@ -190,7 +190,7 @@ export async function fetchWithTimeout(
 export async function runRadar(
   config: Config,
   storeOpts: RecordScanOptions = {},
-  runOpts: { credential?: LlmCredential } = {},
+  runOpts: { credential?: LlmCredential; inboxSources?: readonly SourceConfig[] } = {},
 ): Promise<{
   results: MatchResult[];
   passed: MatchResult[];
@@ -457,7 +457,7 @@ export async function runRadar(
 
   const passed = results.filter((r) => r.pass).sort((a, b) => b.score - a.score);
   const sweptMailboxes = new Set<string>();
-  for (const source of config.sources.filter((s) => s.enabled && s.kind === "gmail-digest")) {
+  for (const source of (runOpts.inboxSources ?? config.sources).filter((s) => s.enabled && s.kind === "gmail-digest")) {
     try {
       await sweepGmailFollowups(source, sweptMailboxes, storeOpts);
     } catch (error) {

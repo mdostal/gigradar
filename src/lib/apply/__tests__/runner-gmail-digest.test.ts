@@ -168,8 +168,14 @@ describe('runRadar(): kind:"gmail-digest" routing fallback', () => {
     ];
     setUpFakeGmailAndAnthropic(listings, fixtures);
 
-    for (let sweep = 0; sweep < 2; sweep++) {
-      const result = await runRadar(makeConfig(), { db }, { credential: FAKE_CREDENTIAL });
+    const config = makeConfig();
+    const firstSweep = await runRadar(config, { db }, { credential: FAKE_CREDENTIAL });
+    expect(firstSweep.errors).toEqual([]);
+
+    for (const result of [
+      firstSweep,
+      await runRadar({ ...config, sources: [] }, { db }, { inboxSources: config.sources }),
+    ]) {
       expect(result.errors).toEqual([]);
       const gigs = listGigs({}, { db });
       expect(gigs.find((gig) => gig.title === "Platform Lead")).toMatchObject({ status: "archived", outcomeReason: "rejected" });
