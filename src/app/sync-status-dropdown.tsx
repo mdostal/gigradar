@@ -1,27 +1,22 @@
 "use client";
 
-// sync-status-dynamic-per-source story (config-rebuild-and-match-quality
-// epic). Replaces the old hardcoded row of <SyncStatusButton>s (exactly 2,
-// GoFractional/Wellfound) with a single "Sync statuses" dropdown listing
-// EVERY entry in sync-status-registry.ts's SYNC_STATUS_SOURCES — owner's
-// own words: "allowed for each one in a drop down or something -- as you
-// sign up and add accounts, more should appear." Each item keeps its own
-// independent sync state (idle/syncing/done/error), same result-summary
-// shape SyncStatusButton already established -- this is a real UI
-// generalization of that component, not a parallel, drifting copy.
+// One "Sync statuses" menu listing every registered status tracker (the
+// list comes from sync-status-registry.ts's syncStatusSources(), computed
+// on the server). Each item keeps its own sync state and shows what the
+// sync changed.
 import { useState } from "react";
-import type { ActionResult } from "@/lib/actions/result";
-import type { ReconciliationResult } from "@/lib/sources/gofractional-status";
+import type { TrackerSyncResult } from "@/lib/trackers/reconcile";
+import { reconcileTrackerAction } from "./actions";
 import type { SyncStatusSource } from "./sync-status-registry";
 
-type SourceSyncState = { status: "idle" } | { status: "syncing" } | { status: "done"; result: ReconciliationResult } | { status: "error"; message: string };
+type SourceSyncState = { status: "idle" } | { status: "syncing" } | { status: "done"; result: TrackerSyncResult } | { status: "error"; message: string };
 
-function summarize(result: ReconciliationResult): string {
-  const parts = [`${result.updated.length} updated`];
-  if (result.backfilled.length > 0) parts.push(`${result.backfilled.length} newly tracked`);
-  if (result.alreadyCurrent.length > 0) parts.push(`${result.alreadyCurrent.length} already current`);
-  if (result.noMatch.length > 0) parts.push(`${result.noMatch.length} not tracked locally`);
-  if (result.ambiguous.length > 0) parts.push(`${result.ambiguous.length} ambiguous (skipped)`);
+export function summarize(result: TrackerSyncResult): string {
+  const parts = [`${result.moved.length} moved`];
+  if (result.found.length > 0) parts.push(`${result.found.length} newly tracked`);
+  if (result.current.length > 0) parts.push(`${result.current.length} already current`);
+  if (result.unmatched.length > 0) parts.push(`${result.unmatched.length} unmatched (skipped)`);
+  if (result.unknownLabels.length > 0) parts.push(`${result.unknownLabels.length} with a label gigradar does not know`);
   return parts.join(", ");
 }
 
@@ -33,7 +28,7 @@ export function SyncStatusDropdown({ sources }: { sources: readonly SyncStatusSo
 
   async function handleSync(source: SyncStatusSource) {
     setStates((prev) => ({ ...prev, [source.id]: { status: "syncing" } }));
-    const result: ActionResult<ReconciliationResult> = await source.action();
+    const result = await reconcileTrackerAction(source.id);
     setStates((prev) => ({
       ...prev,
       [source.id]: result.ok ? { status: "done", result: result.data } : { status: "error", message: result.error },

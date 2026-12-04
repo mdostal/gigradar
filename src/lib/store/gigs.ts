@@ -265,7 +265,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
  *   gone — auto-archived with `outcomeReason: "expired_unapplied"`.
  * - An `"applied"`/`"interview"` gig disappearing with no explicit rejection
  *   (that would already have come through a status-reconciliation pass —
- *   see gofractional-status.ts/wellfound-status.ts) means the company most
+ *   see src/lib/trackers/) means the company most
  *   likely pulled or filled the role without telling us — auto-archived
  *   with `outcomeReason: "withdrawn"`.
  * - An already-`"archived"`/`"ignored"` gig going unavailable gets ONLY
@@ -506,8 +506,7 @@ function stageMeta(opts: StageLearned, fallbackEvidence: string | null = null): 
  * Explicitly set (or clear, passing `null`) a gig's `outcomeReason` +
  * `outcomeNote` — see `OutcomeReason`'s own doc comment (types.ts) for what
  * each value means and who sets it. Independent of `setStatus()` on
- * purpose: a status-reconciliation pass (gofractional-status.ts,
- * wellfound-status.ts) determines status and outcome from the SAME scraped
+ * purpose: a status-reconciliation pass (src/lib/trackers/) determines status and outcome from the SAME scraped
  * row but the two are conceptually separate axes, and `recordScan()`'s own
  * auto-archival path (see flagUnavailableForSource()) sets both together
  * via raw SQL rather than this function, so this stays a single-purpose

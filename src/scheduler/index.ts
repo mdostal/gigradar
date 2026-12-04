@@ -40,6 +40,7 @@ import { refreshContentSources } from "../lib/content/ingest.js";
 // installer/service" scope discipline).
 import { Cron } from "croner";
 import { runDailyApply } from "./daily-apply.js";
+import { runDailyTrackerSync } from "./daily-trackers.js";
 import { startSidecarHealthCheck } from "./sidecar-health.js";
 import { evaluateAutoFire } from "../lib/apply/autofire.js";
 import { attemptSubmit } from "../lib/apply/submit-runner.js";
@@ -49,6 +50,7 @@ import { resolveLlmCredential } from "../lib/config/env-store.js";
 import { sendDesktopNotification } from "../lib/notify/desktop.js";
 import { raiseIssue, resolveIssuesForSource } from "../lib/notify/issues.js";
 import { registerAllSources } from "../lib/sources/register-all.js";
+import { registerAllTrackers } from "../lib/trackers/register-all.js";
 import { getDraft, gigKey, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
 import { KEEPALIVE_TARGETS, keepAliveSession } from "../lib/auth/session-keepalive.js";
 import { getSubmitAdapter } from "../lib/submit/adapter.js";
@@ -114,6 +116,8 @@ export interface SchedulerOptions {
   /** Test hook: called once the keepalive Cron job has been created, mirroring onScheduled above. No-op by default. */
   onKeepaliveScheduled?: (job: Cron) => void;
   runDailyApplyFn?: typeof runDailyApply;
+  /** Test seam for the once-a-day application-status sync (#289). */
+  runDailyTrackerSyncFn?: typeof runDailyTrackerSync;
 }
 
 export interface SchedulerHandle {
@@ -682,6 +686,20 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
           `gigradar scheduler: stale-gig maintenance — ${retiered} re-tiered, ${rebanded} re-banded, ${archived} archived (expired_unapplied).`,
         );
       }
+      // #289: once per local day, on the first cycle of that day, every
+      // status tracker whose source is enabled syncs its board. The day is
+      // claimed in the store, so later cycles and a restart do nothing.
+      // Uses the full config, like maintenance above. Never fails the cycle.
+      try {
+        const trackerSummary = await (options.runDailyTrackerSyncFn ?? runDailyTrackerSync)({
+          config,
+          timezone: config.profile.timezone,
+          now: new Date(nowFn()).toISOString(),
+        });
+        if (trackerSummary) console.log(`gigradar scheduler: application status sync ${JSON.stringify(trackerSummary)}`);
+      } catch (e) {
+        console.warn(`gigradar scheduler: application status sync failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`);
+      }
       const summary = {
         finishedAt: new Date(nowFn()).toISOString(),
         found: result.results.length,
@@ -811,6 +829,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
 // in that same test process).
 async function main(): Promise<void> {
   await registerAllSources();
+  registerAllTrackers();
 
   startScheduler();
   startSidecarHealthCheck();

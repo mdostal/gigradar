@@ -113,7 +113,11 @@ CREATE TABLE IF NOT EXISTS applications (
   -- application-stages.ts's APPLICATION_STAGES) and when it last moved.
   -- Both are also added by db.ts's ensureColumn() for a pre-existing DB.
   stage TEXT NOT NULL DEFAULT 'applied',
-  stage_updated_at TEXT
+  stage_updated_at TEXT,
+  -- 0 when the application was found on a board's tracker that does not
+  -- say when it was sent (#289): submitted_at is then when gigradar first
+  -- saw it, and it is left out of per-day counts and the daily cap.
+  date_known INTEGER NOT NULL DEFAULT 1
 ) STRICT;
 
 -- Preserve known submission dates from before application recording existed.
@@ -145,6 +149,25 @@ CREATE TABLE IF NOT EXISTS application_stage_history (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_stage_history_gig ON application_stage_history(gig_key, id);
 CREATE INDEX IF NOT EXISTS idx_stage_history_stage ON application_stage_history(to_stage, at);
+
+-- One row per run of a status tracker (#289), ok or not: what it changed,
+-- or why it could not run. The daily sync and the dashboard read the
+-- latest row per tracker. \`summary\` is counts and gig keys only.
+CREATE TABLE IF NOT EXISTS tracker_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tracker_id TEXT NOT NULL,
+  ran_at TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'needs-sign-in', 'needs-human', 'failed')),
+  summary TEXT,
+  error TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_tracker_runs_tracker ON tracker_runs(tracker_id, id);
+
+-- The durable once-a-day claim of the scheduler's tracker sync, like
+-- scheduled_apply_runs.
+CREATE TABLE IF NOT EXISTS tracker_sync_days (
+  local_day TEXT PRIMARY KEY
+) STRICT;
 
 CREATE TABLE IF NOT EXISTS application_confirmation_emails (
   mailbox TEXT NOT NULL,

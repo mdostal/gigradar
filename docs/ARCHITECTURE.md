@@ -721,12 +721,12 @@ gigs — dashboard is a mix of metrics, charts, the last scan, etc."
   server-side (`now = Date.now()`) and passed down as a prop, never called
   client-side during render, to avoid the hydration mismatch
   `metrics/page.tsx` hit once doing exactly that.
-- **`SyncStatusDropdown`** (`src/app/sync-status-dropdown.tsx`,
-  `sync-status-dynamic-per-source` story): a single dropdown on the giglist
-  routes listing every source with a real `reconcile*Statuses()` adapter —
-  driven by `sync-status-registry.ts`'s `SYNC_STATUS_SOURCES`, not
-  hardcoded JSX. Adding a new adapter needs one registry entry, no UI
-  changes.
+- **`SyncStatusDropdown`** (`src/app/sync-status-dropdown.tsx`): one menu
+  on the giglist routes listing every registered status tracker
+  (`syncStatusSources()` in `sync-status-registry.ts` reads
+  `listTrackers()` on the server). Each item calls
+  `reconcileTrackerAction(trackerId)`. A new tracker appears with no UI
+  change. See "Status trackers" below.
 
 `src/app/gigs/page.tsx` calls `listGigs()` (no filter, so the full stored
 set) once per request and passes it straight to
@@ -2323,6 +2323,77 @@ the application's stage.
   rejections and withdrawals from the history for recorded applications. A
   gig with an outcome and no application row (marked by hand before
   applications were recorded) still counts from its own status.
+
+## Status trackers (`src/lib/trackers/`)
+
+A board's own "my applications" page is where a rejection or an invitation
+usually shows first. A **`StatusTracker`** reads one such page; one shared
+reconciler turns its rows into stage history. Adding a board is a tracker
+plugin, never an edit to the reconciler, the MCP tool or the UI.
+
+- **The contract** (`tracker.ts`), next to `Source`: `id`, `label`, `auth`,
+  `listUrl`, `labels`, `fetchApplications(cfg)` and optionally `sourceId`
+  (the configured source whose session settings it reads; defaults to
+  `id`) and `jobIdFromUrl(url)`. A `TrackerRow` is what the page shows:
+  `company`, `title`, `stageLabel` (verbatim), and when the row has them
+  `updatedText`, `applicationUrl`, `jobUrl`, `jobId`, `appliedAt`,
+  `signals` and `list`. A tracker throws on a signed-out page (no silent
+  zero) and lets a `VerificationChallengeError` through.
+- **Registration.** `registerTracker()` / `getTracker()` /
+  `listTrackers()`, the same shape as `registerSource()`. Built-ins are
+  registered by `registerAllTrackers()` (`register-all.ts`). A private
+  tracker calls `registerTracker()` from the user layer; `reconcile_statuses`,
+  the daily sync and the sync menu all read `listTrackers()`.
+- **Labels live with the tracker.** `labels` maps a label (lower case) to
+  `{stage}` or `{event}`. An event records the fact and leaves the stage
+  alone. A label that is not in the map is returned in `unknownLabels` and
+  kept verbatim on the application as a `label: ...` event; the stage is
+  not touched.
+- **The reconciler** (`reconcile.ts`, `reconcileTrackerRows(tracker, rows)`)
+  takes rows from anywhere and opens no browser. Per row, in one
+  transaction:
+  1. **Match across every source id.** First by identity: the board's job
+     id (the `externalId` of one of the board's own gigs, or read out of
+     any stored gig's URL by `jobIdFromUrl`), or the row's job or
+     application URL (`listingIdentity()`). Then by company and normalised
+     title (`sameCompanyRole()`, the same comparison the apply queue
+     dedupes with); when either side has no company, by title alone among
+     the board's own gigs. Several fits narrow to the one that has an
+     application, then to the board's own gig. Anything still plural is
+     reported as `unmatched` (`ambiguous`) and nothing is written.
+  2. **Record the application if there is none**, marked as found on the
+     board: channel `tracker:<id>`, first history row learned from
+     `tracker`. It goes on the stored gig when one matched, under whatever
+     source, so no duplicate gig is made; only a row nothing matches gets a
+     gig of its own (`ensureGig()`, keyed by job id, else the application
+     path, else company + title). A row with no `appliedAt` is stored with
+     `date_known = 0`: it is left out of per-day submission counts and of
+     the rolling 24h count the daily cap reads, because nothing says when
+     it was sent.
+  3. **Apply the label.** `shouldMoveStage()` decides whether the board's
+     stage replaces the one on record: the board's `applied` never undoes
+     anything, a weaker in-progress label never undoes a stronger one
+     learned elsewhere, and `expired`/`ghosted` never replaces an explicit
+     decision. The history row's evidence is the label and the row's URL.
+  The result lists `moved`, `found`, `current`, `events`, `unmatched` and
+  `unknownLabels`. Running the same rows twice changes nothing the second
+  time.
+- **Running one.** `syncTracker(trackerId, config)` fetches with the
+  tracker's configured source, reconciles and logs the run in
+  `tracker_runs` (counts only). Callers: `reconcile_statuses` over MCP (any
+  registered tracker id), `reconcileTrackerAction()` behind the sync menu,
+  and the scheduler.
+- **Daily sync** (`src/scheduler/daily-trackers.ts`). On the first scan
+  cycle of each local day (`tracker_sync_days` holds the claim, so a
+  restart does not repeat it), every tracker whose source is enabled runs
+  once. A tracker that cannot run does not stop the others. One issue,
+  "Application status sync summary", gives moved, new, unmatched, needs
+  sign-in and needs human (with the URL to clear). The next day's run is
+  the retry.
+- **Shipped trackers**: GoFractional (`gofractional.ts`; rows carry no id
+  or link, so they match by company and title) and Wellfound
+  (`wellfound.ts`; the number after the dash in an application href is the
+  job listing id, which is matched before anything else).
 
 ## Apply loop (`src/lib/apply/apply-loop.ts`)
 

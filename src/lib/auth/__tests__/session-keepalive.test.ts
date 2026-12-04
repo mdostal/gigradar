@@ -1,6 +1,6 @@
 // Tests for src/lib/auth/session-keepalive.ts (session-keepalive-refresh
 // story, real-app-diagnosability epic follow-up). withBrowserSession() is
-// fully mocked (no real Chromium launch, matching gofractional-status.
+// fully mocked (no real Chromium launch, matching the status trackers'
 // test.ts's own convention) -- this file focuses on what's actually NEW
 // here: the dwell + re-save-regardless-of-tier write-back logic, and the
 // real per-source KEEPALIVE_TARGETS registry.
