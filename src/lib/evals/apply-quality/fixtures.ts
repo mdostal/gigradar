@@ -7,7 +7,7 @@
 //   <dir>/forms/*.json       one FormFixture per file
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { BUILTIN_FORMS, BUILTIN_KNOWLEDGE } from "./builtin.js";
 import { ApplicantKnowledgeSchema, FormFixtureSchema, type ApplicantKnowledge, type FormFixture } from "./types.js";
 
 export interface EvalSuite {
@@ -17,8 +17,6 @@ export interface EvalSuite {
   fixtures: FormFixture[];
 }
 
-export const BUILTIN_FIXTURES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
-
 function readJson(file: string): unknown {
   try {
     return JSON.parse(fs.readFileSync(file, "utf8"));
@@ -27,19 +25,21 @@ function readJson(file: string): unknown {
   }
 }
 
-/** Loads and validates one suite directory. Throws with the offending file named on any schema error. */
-export function loadSuite(dir: string, name: string): EvalSuite {
+/** Validates one suite's raw JSON. Throws with the offending file named on any schema error. */
+export function buildSuite(
+  name: string,
+  dir: string,
+  knowledgeRaw: unknown,
+  forms: Array<{ file: string; data: unknown }>,
+): EvalSuite {
   const knowledgeFile = path.join(dir, "knowledge.json");
-  const knowledge = ApplicantKnowledgeSchema.safeParse(readJson(knowledgeFile));
+  const knowledge = ApplicantKnowledgeSchema.safeParse(knowledgeRaw);
   if (!knowledge.success) throw new Error(`apply evals: ${knowledgeFile} is invalid: ${knowledge.error.message}`);
 
-  const formsDir = path.join(dir, "forms");
-  const files = fs.readdirSync(formsDir).filter((f) => f.endsWith(".json")).sort();
   const fixtures: FormFixture[] = [];
   const seen = new Set<string>();
-  for (const f of files) {
-    const file = path.join(formsDir, f);
-    const parsed = FormFixtureSchema.safeParse(readJson(file));
+  for (const { file, data } of [...forms].sort((a, b) => a.file.localeCompare(b.file))) {
+    const parsed = FormFixtureSchema.safeParse(data);
     if (!parsed.success) throw new Error(`apply evals: ${file} is invalid: ${parsed.error.message}`);
     const fixture = parsed.data;
     if (seen.has(fixture.id)) throw new Error(`apply evals: duplicate fixture id "${fixture.id}" in ${file}`);
@@ -53,13 +53,34 @@ export function loadSuite(dir: string, name: string): EvalSuite {
     }
     fixtures.push(fixture);
   }
-  if (fixtures.length === 0) throw new Error(`apply evals: no fixtures in ${formsDir}`);
+  if (fixtures.length === 0) throw new Error(`apply evals: no fixtures in ${path.join(dir, "forms")}`);
   return { name, dir, knowledge: knowledge.data, fixtures };
+}
+
+/** Loads and validates one suite directory (a private suite on disk). */
+export function loadSuite(dir: string, name: string): EvalSuite {
+  const formsDir = path.join(dir, "forms");
+  const forms = fs
+    .readdirSync(formsDir)
+    .filter((f) => f.endsWith(".json"))
+    .map((f) => ({ file: path.join(formsDir, f), data: readJson(path.join(formsDir, f)) }));
+  return buildSuite(name, dir, readJson(path.join(dir, "knowledge.json")), forms);
+}
+
+/** The built-in suite, from the statically imported fixtures (builtin.ts). */
+export function loadBuiltinSuite(): EvalSuite {
+  const dir = "src/lib/evals/apply-quality/fixtures";
+  return buildSuite(
+    "builtin",
+    dir,
+    BUILTIN_KNOWLEDGE,
+    Object.entries(BUILTIN_FORMS).map(([f, data]) => ({ file: `${dir}/forms/${f}`, data })),
+  );
 }
 
 /** The built-in suite, plus the private suite when GIGRADAR_EVAL_FIXTURES_DIR is set. */
 export function loadSuites(env: Partial<Record<string, string>> = process.env): EvalSuite[] {
-  const suites = [loadSuite(BUILTIN_FIXTURES_DIR, "builtin")];
+  const suites = [loadBuiltinSuite()];
   const privateDir = env.GIGRADAR_EVAL_FIXTURES_DIR;
   if (privateDir) suites.push(loadSuite(privateDir, "private"));
   return suites;

@@ -2,12 +2,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { BUILTIN_FIXTURES_DIR, loadSuite, loadSuites } from "../fixtures.js";
+import { fileURLToPath } from "node:url";
+import { BUILTIN_FORMS } from "../builtin.js";
+import { loadBuiltinSuite, loadSuite, loadSuites } from "../fixtures.js";
+
+const BUILTIN_FIXTURES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "fixtures");
 import { recallAnswer, referenceFiller } from "../reference-filler.js";
 import { runEval, scoreFixture, validateField } from "../score.js";
 import type { ApplyRunTrace, CheckId, FormFixture } from "../types.js";
 
-const suite = loadSuite(BUILTIN_FIXTURES_DIR, "builtin");
+const suite = loadBuiltinSuite();
 const { knowledge } = suite;
 
 function fixture(id: string): FormFixture {
@@ -167,6 +171,14 @@ describe("validateField", () => {
 });
 
 describe("suite loading", () => {
+  it("builtin.ts lists every fixture file on disk, and matches loading the directory", () => {
+    const onDisk = fs.readdirSync(path.join(BUILTIN_FIXTURES_DIR, "forms")).filter((f) => f.endsWith(".json")).sort();
+    expect(Object.keys(BUILTIN_FORMS).sort()).toEqual(onDisk);
+    const fromDisk = loadSuite(BUILTIN_FIXTURES_DIR, "builtin");
+    expect(loadBuiltinSuite().fixtures).toEqual(fromDisk.fixtures);
+    expect(loadBuiltinSuite().knowledge).toEqual(fromDisk.knowledge);
+  });
+
   let tmp: string | undefined;
   afterEach(() => {
     if (tmp) fs.rmSync(tmp, { recursive: true, force: true });

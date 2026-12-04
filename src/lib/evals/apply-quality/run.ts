@@ -22,7 +22,7 @@ export async function resolveCandidate(spec: string): Promise<{ name: string; ca
   if (!spec.includes("/") && !spec.includes(".")) {
     throw new Error(`apply evals: unknown candidate "${spec}" (built-in: ${Object.keys(BUILTIN_CANDIDATES).join(", ")}; or pass a module path)`);
   }
-  const mod = (await import(pathToFileURL(path.resolve(spec)).href)) as { candidate?: unknown };
+  const mod = (await import(/* webpackIgnore: true */ pathToFileURL(path.resolve(spec)).href)) as { candidate?: unknown };
   if (typeof mod.candidate !== "function") throw new Error(`apply evals: ${spec} does not export a "candidate" function`);
   return { name: path.basename(spec).replace(/\.[cm]?[jt]s$/, ""), candidate: mod.candidate as ApplyCandidate };
 }
