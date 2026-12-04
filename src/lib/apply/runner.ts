@@ -446,7 +446,7 @@ export async function runRadar(
     // Always add a batch for a source whose fetch succeeded — even an
     // explicit empty one — so recordScan sees "ran, found zero" rather than
     // treating it the same as a source that never ran at all.
-    batches.push({ sourceId: sc.id, gigs: deduped });
+    batches.push({ sourceId: sc.id, gigs: deduped, isFullScan: !src.incremental });
   }
 
   // Persist the scan + run delisting detection. Skipped when every enabled

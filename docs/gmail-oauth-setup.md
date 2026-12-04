@@ -55,6 +55,10 @@ same port in step 3 above (`http://127.0.0.1:3900/api/oauth/gmail/callback`)
 instead of 3000. As long as `GIGRADAR_PORT` stays free and set the same way
 every time you launch gigradar, this only needs doing once.
 
+For the dashboard on dragon (port 3917), register
+`http://127.0.0.1:3917/api/oauth/gmail/callback` and open the dashboard
+through that same loopback origin when connecting.
+
 Save, then copy the **Client ID** and **Client secret** Google shows you.
 
 ## 4. Enable the Gmail API

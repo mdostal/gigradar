@@ -44,6 +44,13 @@ const DEFAULT_DIGEST_SENDERS = [
   "jobalerts-noreply@linkedin.com",
   "alert@indeed.com",
   "noreply@ziprecruiter.com",
+  "talenthop.com",
+  "lensa.com",
+  "builtin.com",
+  "gofractional",
+  "fractionus",
+  "fractionaljobs.io",
+  "hackajob",
 ];
 
 interface GmailMessagesListResponse {
@@ -179,7 +186,12 @@ async function extractListingsFromEmail(sourceId: string, bodyText: string, cred
   }
 
   return parsed.listings
-    .filter((l) => typeof l.url === "string" && l.url.length > 0)
+    .filter((l) => {
+      const url = URL.parse(l.url);
+      if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) return false;
+      const title = l.title.trim();
+      return title.length > 0 && !/\b(radiologist|sales|junior|entry[- ]level|intern|internship)\b/i.test(title);
+    })
     .map((l) => {
       const gig: Gig = { sourceId, externalId: l.url, title: l.title, url: l.url };
       if (l.company) gig.company = l.company;
@@ -198,6 +210,7 @@ export const gmailDigestSource: Source = {
   id: "gmail-digest",
   label: "Gmail digest",
   auth: "oauth",
+  incremental: true,
   async fetch(cfg: SourceConfig, _profile: Profile, credential?: LlmCredential): Promise<Gig[]> {
     if (!credential) {
       throw new Error(`${MODULE_PREFIX}: source "${cfg.id}" needs an LLM credential (BYOK API key or Claude Code harness) to extract listings from digest emails.`);
