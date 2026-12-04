@@ -779,6 +779,8 @@ export interface Gig {
  * JSON-stringified in `application_drafts.content` (`src/lib/store/`).
  */
 export interface DraftContent {
+  /** Original generated wording, captured on the first applicant edit. */
+  originalWording?: Pick<DraftContent, "coverText" | "answers">;
   grounding?: DraftGrounding;
   coverText: string;
   answers: Record<string, string>;

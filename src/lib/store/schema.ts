@@ -66,6 +66,12 @@ CREATE INDEX IF NOT EXISTS idx_followups_thread ON inbox_followups(mailbox, thre
 -- a draft long before, or without ever, being marked "applied" -- see
 -- store/drafts.ts's markDraftSubmitted() for the one transition (draft
 -- 'submitted' + gig 'applied') that keeps both in sync, atomically.
+CREATE TABLE IF NOT EXISTS draft_phrase_removals (
+  gig_key TEXT NOT NULL REFERENCES gigs(key) ON DELETE CASCADE,
+  phrase TEXT NOT NULL,
+  PRIMARY KEY (gig_key, phrase)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS content_items (
   id TEXT PRIMARY KEY,
   hash TEXT NOT NULL,
