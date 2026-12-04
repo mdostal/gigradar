@@ -25,6 +25,9 @@
     "mcp": "NODE_OPTIONS=--experimental-sqlite tsx src/mcp/server.ts",
     "scheduler": "NODE_OPTIONS=--experimental-sqlite tsx src/scheduler/index.ts",
     "apply:drain": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/drain-cli.ts",
+    "demo:seed": "NODE_OPTIONS=--experimental-sqlite tsx scripts/demo.ts seed",
+    "demo": "tsx scripts/demo.ts dev",
+    "demo:mcp": "tsx scripts/demo.ts mcp",
     "eval:apply": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/evals/apply-quality/cli.ts",
     "electron": "npm run build && electron electron/main.ts",
     "update": "bash scripts/update.sh"
