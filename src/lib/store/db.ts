@@ -128,6 +128,7 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   // "which profile did this gig clear," only the primary group's own).
   ensureColumn(db, "gigs", "matched_group_profile_ids", "TEXT");
   ensureDraftsSubmittingStatus(db);
+  ensureApplicantAnswersTopicShape(db);
   return db;
 }
 
@@ -173,6 +174,27 @@ function ensureDraftsSubmittingStatus(db: DatabaseSyncType): void {
     execWithBusyRetry(db, SCHEMA_SQL, DEFAULT_BUSY_TIMEOUT_MS);
     db.exec(`INSERT INTO application_drafts SELECT * FROM application_drafts_pre_submitting`);
     db.exec(`DROP TABLE application_drafts_pre_submitting`);
+  });
+}
+
+/**
+ * `applicant_answers` briefly existed on `dev` in a second shape
+ * (`id`, `question_key`, ... with no `topic`). A database created in that
+ * window keeps the old table, because `CREATE TABLE IF NOT EXISTS` never
+ * reshapes one, and every answer-memory read would then fail on the missing
+ * `topic` column. Rebuild it in the current shape, keeping the rows: the
+ * normalised question becomes the topic.
+ */
+function ensureApplicantAnswersTopicShape(db: DatabaseSyncType): void {
+  const cols = (db.prepare(`PRAGMA table_info(applicant_answers)`).all() as Array<{ name: string }>).map((c) => c.name);
+  if (cols.length === 0 || cols.includes("topic")) return;
+
+  withTransaction(db, () => {
+    db.exec(`ALTER TABLE applicant_answers RENAME TO applicant_answers_pre_topic`);
+    execWithBusyRetry(db, SCHEMA_SQL, DEFAULT_BUSY_TIMEOUT_MS);
+    db.exec(`INSERT OR IGNORE INTO applicant_answers (topic, question, answer, category, source, updated_at)
+      SELECT question_key, question, answer, NULL, source, updated_at FROM applicant_answers_pre_topic`);
+    db.exec(`DROP TABLE applicant_answers_pre_topic`);
   });
 }
 

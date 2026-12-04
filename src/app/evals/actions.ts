@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
-import { runApplyEvals } from "@/lib/evals/apply-quality/run";
+import { evalReportPassed, runApplyEvals } from "@/lib/evals/apply-quality/run";
 import { recordApplyEvalRun } from "@/lib/store";
 
 /**
@@ -15,7 +15,7 @@ export async function runApplyEvalsAction(): Promise<ActionResult<{ suites: numb
     const reports = await runApplyEvals();
     for (const r of reports) recordApplyEvalRun(r);
     revalidatePath("/evals");
-    return actionOk({ suites: reports.length, passed: reports.every((r) => r.fixturesPassed === r.fixturesTotal) });
+    return actionOk({ suites: reports.length, passed: reports.every(evalReportPassed) });
   } catch (e) {
     return actionErr(e);
   }
