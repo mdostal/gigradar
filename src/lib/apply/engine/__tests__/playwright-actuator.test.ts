@@ -1,0 +1,84 @@
+import type { Page } from "playwright";
+import { describe, expect, it } from "vitest";
+import { createPlaywrightActuator, type LocatorLike, type PageLike } from "../playwright-actuator.js";
+
+// Compile-time check only: a real Playwright Page is accepted as-is.
+export const acceptsRealPage = (page: Page) => createPlaywrightActuator(page);
+
+/** A hand-written fake Page that records every call. No browser is launched. */
+function fakePage() {
+  const calls: string[] = [];
+  const locator = (path: string): LocatorLike => ({
+    click: async () => void calls.push(`${path}.click()`),
+    fill: async (value) => void calls.push(`${path}.fill(${JSON.stringify(value)})`),
+    selectOption: async (option) => void calls.push(`${path}.selectOption(${JSON.stringify(option)})`),
+    setInputFiles: async (files) => void calls.push(`${path}.setInputFiles(${JSON.stringify(files)})`),
+    setChecked: async (checked) => void calls.push(`${path}.setChecked(${checked})`),
+    getByText: (text, options) => locator(`${path}.getByText(${JSON.stringify(text)}, ${JSON.stringify(options)})`),
+    first: () => locator(`${path}.first()`),
+  });
+  const page: PageLike = {
+    goto: async (url) => void calls.push(`goto(${url})`),
+    url: () => "https://jobs.example.com/apply/1?step=2",
+    evaluate: async <R>(_fn: () => R) => {
+      calls.push("evaluate()");
+      return "<!DOCTYPE html><html><body>live</body></html>" as R;
+    },
+    locator: (selector) => locator(`locator(${selector})`),
+    close: async () => void calls.push("close()"),
+  };
+  return { page, calls };
+}
+
+describe("createPlaywrightActuator", () => {
+  it("opens the url and reads the page's url and live html", async () => {
+    const { page, calls } = fakePage();
+    const actuator = createPlaywrightActuator(page);
+
+    await actuator.open("https://jobs.example.com/apply/1");
+
+    expect(await actuator.url()).toBe("https://jobs.example.com/apply/1?step=2");
+    expect(await actuator.html()).toBe("<!DOCTYPE html><html><body>live</body></html>");
+    expect(calls).toEqual(["goto(https://jobs.example.com/apply/1)", "evaluate()"]);
+  });
+
+  it("performs each action as the matching real gesture", async () => {
+    const { page, calls } = fakePage();
+    const actuator = createPlaywrightActuator(page);
+
+    await actuator.perform({ type: "type", questionId: "a", selector: "#a", value: "Alex" });
+    await actuator.perform({ type: "select-native", questionId: "b", selector: "#b", optionText: "Yes" });
+    await actuator.perform({ type: "click", questionId: "c", selector: ".select__control" });
+    await actuator.perform({ type: "click-option", questionId: "c", selector: "#listbox", optionText: "No" });
+    await actuator.perform({ type: "upload", questionId: "d", selector: "#resume", fileRef: "/files/resume.pdf" });
+    await actuator.perform({ type: "check", questionId: "e", selector: "#agree", checked: false });
+
+    expect(calls).toEqual([
+      'locator(#a).fill("Alex")',
+      'locator(#b).selectOption({"label":"Yes"})',
+      "locator(.select__control).click()",
+      'locator(#listbox).getByText("No", {"exact":true}).first().click()',
+      'locator(#resume).setInputFiles("/files/resume.pdf")',
+      "locator(#agree).setChecked(false)",
+    ]);
+  });
+
+  it("resolves a fileRef through the caller's resolver", async () => {
+    const { page, calls } = fakePage();
+    const actuator = createPlaywrightActuator(page, { resolveFile: async (ref) => `/data/resumes/${ref}.pdf` });
+
+    await actuator.perform({ type: "upload", questionId: "d", selector: "#resume", fileRef: "resume-eng" });
+
+    expect(calls).toEqual(['locator(#resume).setInputFiles("/data/resumes/resume-eng.pdf")']);
+  });
+
+  it("closes the page, unless the caller keeps it", async () => {
+    const closing = fakePage();
+    await createPlaywrightActuator(closing.page).close();
+    expect(closing.calls).toEqual(["close()"]);
+
+    const kept = fakePage();
+    await createPlaywrightActuator(kept.page, { keepOpen: true }).close();
+    expect(kept.calls).toEqual([]);
+  });
+});
