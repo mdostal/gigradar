@@ -139,6 +139,7 @@ describe("createServer: tool registration", () => {
         "open_gig",
         "open_shortlist",
         "reconcile_statuses",
+        "apply_tally",
         "record_application",
         "remember_answer",
         "resolve_issue",

@@ -48,6 +48,7 @@ const EXPECTED = {
   set_draft_status: WRITE_OPEN_WORLD,
   mark_draft_submitted: WRITE,
   check_submit: WRITE,
+  apply_tally: READ_ONLY,
   record_application: WRITE_IDEMPOTENT,
   generate_prep_packet: WRITE,
   save_config_section: WRITE,
