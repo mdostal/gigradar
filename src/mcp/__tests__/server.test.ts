@@ -109,14 +109,12 @@ describe("createServer: tool registration", () => {
     try {
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name).sort()).toEqual([
+        "add_content",
         "bulk_update_gig_status",
         "confirm_rank_bucket",
         "engage_kill_switch",
         "explain_gate",
         "generate_draft",
-        "list_content",
-        "add_content",
-        "search_content",
         "generate_prep_packet",
         "get_config",
         "get_draft",
@@ -125,6 +123,7 @@ describe("createServer: tool registration", () => {
         "get_prep_packet",
         "get_source_health",
         "get_status_summary",
+        "list_content",
         "list_drafts",
         "list_gigs",
         "list_issues",
@@ -138,6 +137,7 @@ describe("createServer: tool registration", () => {
         "retry_source",
         "run_scan",
         "save_config_section",
+        "search_content",
         "set_draft_status",
         "test_custom_source",
         "update_draft_content",

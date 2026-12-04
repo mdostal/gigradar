@@ -72,7 +72,7 @@ const DraftResultSchema = z.object({
  */
 export function buildApplicantDataBlock(profile: Profile, applyProfile: ApplyProfileConfig): string {
   const lines: string[] = [
-    "Applicant data (real, provided directly by the user — the ONLY source of truth for this draft):",
+    "Applicant data provided directly by the user:",
     `Name: ${profile.name}`,
     `Roles: ${profile.roles.length > 0 ? profile.roles.join(", ") : "(none provided)"}`,
     `Skills: ${profile.skills.length > 0 ? profile.skills.join(", ") : "(none provided)"}`,
@@ -298,13 +298,13 @@ export async function generateDraft(
   ];
 
   const model = credential.kind === "claude-code-harness" ? undefined : createAiSdkModel(credential);
-  async function request<T extends z.ZodType>(schema: T, blocks: Array<TextPart | FilePart>, name: string): Promise<z.output<T>> {
-    if (!model) return await generateHarnessObject(schema, toHarnessContentBlocks(blocks)) as z.output<T>;
+  async function request<T>(schema: z.ZodType<T>, blocks: Array<TextPart | FilePart>, name: string): Promise<T> {
+    if (!model) return generateHarnessObject(schema, toHarnessContentBlocks(blocks));
     return (await generateText({
       model,
       messages: [{ role: "user", content: blocks }],
       output: Output.object({ schema, name }),
-    })).output as z.output<T>;
+    })).output;
   }
 
   let result;

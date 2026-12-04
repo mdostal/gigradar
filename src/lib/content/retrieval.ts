@@ -9,12 +9,12 @@ export function splitSentences(text: string): string[] {
     .filter(Boolean);
 }
 
-export function styleProfile(items: Pick<ContentItem, "text">[]) {
+export function styleProfile(items: Pick<ContentItem, "text">[], vocabularyExemplars: Pick<ContentItem, "text">[] = items) {
   const sentences = items.flatMap(({ text }) => splitSentences(text));
   const vocabulary = sentences.flatMap(words);
   if (!vocabulary.length) return undefined;
   const counts = new Map<string, number>();
-  for (const word of vocabulary) {
+  for (const word of vocabularyExemplars.flatMap(({ text }) => words(text))) {
     if (!stopWords.has(word)) counts.set(word, (counts.get(word) ?? 0) + 1);
   }
   return {
@@ -72,7 +72,7 @@ export function draftContentContext(
     remaining -= text.length;
     return [{ ...passage, text }];
   });
-  return { passages, style: styleProfile(voice) };
+  return { passages, style: styleProfile(voice, passages.filter(({ purpose }) => purpose === "voice")) };
 }
 
 export function hasVerbatimReuse(text: string, passage: string, threshold: number): boolean {

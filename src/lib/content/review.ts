@@ -54,13 +54,15 @@ export function reviewGrounding(
     } else if (verdict?.status !== "no-claim" || ids.length > 0) {
       review.warnings.push({ ...line, reason: "unsourced" });
     }
-    for (const passage of passages) {
-      if (hasVerbatimReuse(line.sentence, passage.text, passage.neverQuote ? 4 : 12)) {
-        if (passage.neverQuote) throw new Error("Draft repeated protected writing. Regenerate the draft.");
-        verbatimIds.add(passage.id);
-      }
-    }
   });
+  for (const text of [draft.coverText, ...Object.values(draft.answers)]) {
+    for (const passage of passages) {
+      const threshold = passage.neverQuote ? 4 : 12;
+      if (!hasVerbatimReuse(text, passage.text, threshold)) continue;
+      if (passage.neverQuote) throw new Error("Draft repeated protected writing. Regenerate the draft.");
+      verbatimIds.add(passage.id);
+    }
+  }
   const contentIds = new Set(passages.filter(({ purpose }) => purpose === "evidence").map(({ id }) => id));
   review.evidenceIds = [...new Set(review.citations.flatMap(({ ids }) => ids).filter((id) => contentIds.has(id)))];
   if (verbatimIds.size) review.warnings.push({ question: null, sentence: [...verbatimIds].join(", "), reason: "verbatim" });
