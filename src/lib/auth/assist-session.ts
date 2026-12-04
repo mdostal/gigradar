@@ -32,7 +32,7 @@
 // safety-critical and must never fork.
 import crypto from "node:crypto";
 import type { Browser, BrowserContext, Page } from "playwright";
-import { applyStorageStateToContext, filterStorageStateToAllowlist, readStorageStateFile, type StorageState } from "./browser-session.js";
+import { applyStorageStateToContext, domainMatchesAllowlist, filterStorageStateToAllowlist, readStorageStateFile, type StorageState } from "./browser-session.js";
 import { acquireRealChrome, closeRealChrome, positionChromeWindowSideBySide, releaseRealChrome, type RealChromeHandle } from "./real-chrome.js";
 import { PORTUNUS_SESSION_ACCOUNT, readSessionViaPortunus, type SessionBackend } from "./session-backend.js";
 import { resolveEnvString } from "../config/load.js";
@@ -147,6 +147,7 @@ export async function resolveAssistSessionContext(
   storageStatePathSetting?: string,
   sessionBackend: SessionBackend = "local",
   cfg: SourceConfig = { id: sourceId, enabled: true },
+  listingUrl?: string,
 ): Promise<{ profileUrl: string; scopedStorageState: StorageState }> {
   const allowedOrigins = resolveAllowedOrigins(sourceId, cfg);
   if (!allowedOrigins || allowedOrigins.length === 0) {
@@ -154,7 +155,14 @@ export async function resolveAssistSessionContext(
       `${MODULE_PREFIX}: no origin allowlist registered for source "${sourceId}" (see src/lib/sources/origins.ts, or set settings.allowedOrigins).`,
     );
   }
-  const profileUrl = resolveProfileUrl(sourceId, cfg);
+  if (listingUrl) {
+    const target = new URL(listingUrl);
+    if (target.protocol !== "https:" || target.username || target.password || target.port ||
+        !domainMatchesAllowlist(target.hostname, allowedOrigins)) {
+      throw new Error(`${MODULE_PREFIX}: listing URL is outside the allowed HTTPS origins for "${sourceId}".`);
+    }
+  }
+  const profileUrl = listingUrl ?? resolveProfileUrl(sourceId, cfg);
   if (!profileUrl) {
     throw new Error(
       `${MODULE_PREFIX}: no profile-edit URL registered for source "${sourceId}" (see SOURCE_PROFILE_URLS in src/lib/sources/origins.ts, or set settings.profileUrl).`,
@@ -184,6 +192,7 @@ export async function startAssistSession(
   storageStatePathSetting?: string,
   sessionBackend: SessionBackend = "local",
   cfg: SourceConfig = { id: sourceId, enabled: true },
+  listingUrl?: string,
 ): Promise<AssistSessionInfo> {
   for (const entry of sessions.values()) {
     if (entry.sourceId === sourceId) {
@@ -193,7 +202,7 @@ export async function startAssistSession(
     }
   }
 
-  const { profileUrl, scopedStorageState } = await resolveAssistSessionContext(sourceId, storageStatePathSetting, sessionBackend, cfg);
+  const { profileUrl, scopedStorageState } = await resolveAssistSessionContext(sourceId, storageStatePathSetting, sessionBackend, cfg, listingUrl);
 
   // real-chrome-session-sharing epic, cross-module-real-chrome-registry
   // story: reuses an already-live shared persistent browser (from THIS or
@@ -231,7 +240,7 @@ export async function startAssistSession(
   } catch (e) {
     await safeCloseBrowser(browser, realChrome);
     throw new Error(
-      `${MODULE_PREFIX}: failed to open the profile page for source "${sourceId}" at "${profileUrl}": ${e instanceof Error ? e.message : String(e)}`,
+      `${MODULE_PREFIX}: failed to open the page for source "${sourceId}" at "${profileUrl}": ${e instanceof Error ? e.message : String(e)}`,
     );
   }
 
