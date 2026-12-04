@@ -1,4 +1,5 @@
 import { resolveAllowedOrigins, SOURCE_ORIGINS } from "../sources/origins.js";
+import { resolveEnvString } from "../config/load.js";
 import type { SourceConfig } from "../types.js";
 import { filterStorageStateToAllowlist, readStorageStateFile } from "./browser-session.js";
 import { PORTUNUS_SESSION_ACCOUNT, readSessionViaPortunus, sessionBackendFrom } from "./session-backend.js";
@@ -30,7 +31,9 @@ export async function inspectSession(cfg: SourceConfig): Promise<{
     const configuredPath = cfg.settings?.sessionStatePath;
     const state = sessionBackendFrom(cfg) === "portunus"
       ? await readSessionViaPortunus(cfg.id, PORTUNUS_SESSION_ACCOUNT)
-      : readStorageStateFile(typeof configuredPath === "string" ? configuredPath : sessionStatePathFor(cfg.id));
+      : readStorageStateFile(typeof configuredPath === "string" && configuredPath.length > 0
+        ? resolveEnvString(configuredPath, "session state path")
+        : sessionStatePathFor(cfg.id));
     const domains = resolveAllowedOrigins(cfg.id, cfg);
     const cookies = domains ? filterStorageStateToAllowlist(state, [...domains]).cookies : [];
     // Track only explicitly configured auth cookies. Tracking or preference

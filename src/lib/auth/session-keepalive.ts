@@ -111,17 +111,21 @@ export async function keepAliveSession(target: KeepAliveTarget, cfg: SourceConfi
       // failure (real-chrome-unattended-self-heal story) rather than
       // giving up after tier 1 alone.
       attended: false,
+      snapshotOnly: sessionBackend === "portunus",
     },
     async (page) => {
       await page.waitForTimeout(dwellMs);
 
+      if (sessionBackend === "portunus" && !(await target.isAuthenticated(page))) {
+        throw new Error(`${MODULE_PREFIX}: sign in again to "${target.sourceId}" before refreshing its session.`);
+      }
       const fresh = (await page.context().storageState()) as StorageState;
       const scoped = filterStorageStateToAllowlist(fresh, [...allowedOrigins]);
 
       if (sessionBackend === "portunus") {
         // A login can expire or redirect while the page is dwelling.
         // Renew the vault entry only after the site's auth check succeeds again.
-        if (scoped.cookies.length === 0 || !(await target.isAuthenticated(page))) {
+        if (scoped.cookies.length === 0) {
           throw new Error(`${MODULE_PREFIX}: sign in again to "${target.sourceId}" before refreshing its session.`);
         }
         await persistCapturedSession(target.sourceId, scoped, sessionBackend, [...allowedOrigins]);

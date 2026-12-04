@@ -1,3 +1,4 @@
+import { KEEPALIVE_TARGETS, keepAliveSession } from "../../lib/auth/session-keepalive.js";
 // Pipeline and source-operations tools (PANT-1556): sweep, reconcile a
 // source's application statuses, retry one source, try a custom source
 // without saving it, the issues list, and source health.
@@ -37,7 +38,7 @@ const RECONCILABLE_SOURCES = ["gofractional", "wellfound"] as const;
 type ReconcilableSource = (typeof RECONCILABLE_SOURCES)[number];
 
 /** The dashboard's "Sweep now": one radar pass over every enabled source, recorded as a scan cycle. */
-export async function runScan(): Promise<{ passedCount: number; newCount: number; errors: { sourceId: string; message: string }[] }> {
+export async function runScan(): Promise<{ passedCount: number; newCount: number; errors: { sourceId: string; message: string }[]; sessionRefreshFailures: string[] }> {
   await registerAllSources();
   const config = loadConfig();
   const { passed, errors, newlyInsertedKeys } = await runRadar(config, {}, { credential: resolveLlmCredential() });
@@ -45,7 +46,18 @@ export async function runScan(): Promise<{ passedCount: number; newCount: number
     sourcesTotal: config.sources.filter((s) => s.enabled).length,
     incompleteSourceIds: errors.map((e) => e.sourceId),
   });
-  return { passedCount: passed.length, newCount: newlyInsertedKeys.length, errors };
+  const sessionRefreshFailures: string[] = [];
+  for (const target of KEEPALIVE_TARGETS) {
+    const source = config.sources.find((candidate) =>
+      candidate.id === target.sourceId && candidate.enabled && candidate.settings?.sessionBackend === "portunus");
+    if (!source || errors.some((error) => error.sourceId === target.sourceId)) continue;
+    try {
+      await keepAliveSession(target, source);
+    } catch {
+      sessionRefreshFailures.push(target.sourceId);
+    }
+  }
+  return { passedCount: passed.length, newCount: newlyInsertedKeys.length, errors, sessionRefreshFailures };
 }
 
 /** The dashboard's "Reconcile statuses" action for one source (pulls the site's own application statuses). */
