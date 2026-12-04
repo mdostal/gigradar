@@ -4,14 +4,16 @@ import { DRAFT_CHECKS } from "../draft-quality/checks.js";
 import { runDraftEvals } from "../draft-quality/run.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { loadEngineSuite } from "./engine-suite.js";
 import { loadSuites, type EvalSuite } from "./fixtures.js";
 import { referenceFiller } from "./reference-filler.js";
 import { runEval } from "./score.js";
 import type { ApplyCandidate, EvalReport } from "./types.js";
 
-/** Built-in candidates. The browser apply engine (PANT-1839) registers here once it can replay fixtures. */
+/** Built-in candidates for the recorded-form and saved-HTML suites. */
 export const BUILTIN_CANDIDATES: Record<string, ApplyCandidate> = {
   reference: referenceFiller,
+  engine: async (fixture, knowledge) => (await import("./engine-candidate.js")).engineCandidate(fixture, knowledge),
 };
 
 /**
@@ -35,7 +37,7 @@ export async function runApplyEvals(opts: {
   now?: string;
 } = {}): Promise<EvalReport[]> {
   const { name, candidate } = await resolveCandidate(opts.candidate ?? "reference");
-  const suites = opts.suites ?? loadSuites();
+  const suites = opts.suites ?? (name === "engine" ? [loadEngineSuite()] : loadSuites());
   const reports: EvalReport[] = [];
   for (const suite of suites) {
     const report = await runEval({

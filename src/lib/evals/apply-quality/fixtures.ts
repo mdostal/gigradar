@@ -48,7 +48,7 @@ export function buildSuite(
     for (const id of Object.keys(fixture.expected.answers)) {
       if (!fieldIds.has(id)) throw new Error(`apply evals: ${file} expects an answer for "${id}", which is not a field on the form`);
     }
-    if (!knowledge.data.resumes.some((r) => r.id === fixture.expected.resumeId)) {
+    if (fixture.expected.resumeId !== null && !knowledge.data.resumes.some((r) => r.id === fixture.expected.resumeId)) {
       throw new Error(`apply evals: ${file} expects resume "${fixture.expected.resumeId}", which is not in knowledge.json`);
     }
     fixtures.push(fixture);

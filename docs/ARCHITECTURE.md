@@ -2459,13 +2459,14 @@ so it runs in vitest and CI.
   A fixture passes only when all six pass. The score is
   fixtures passed / fixtures total.
 - **Candidates.** Anything with the `ApplyCandidate` signature can be scored.
-  CI scores `referenceFiller`, a deterministic, LLM-free filler that encodes
-  the 12/3 lessons: strict recall, digits-only formatting, overriding the
-  preselected resume, unticking Follow, and stopping on an unanswerable
-  required question or a duplicate. When the browser apply engine
-  (PANT-1839) and answer memory (PANT-1838) land, register the engine in
-  `BUILTIN_CANDIDATES` (`run.ts`) or pass `--candidate <module>`. The module
-  must export `candidate`.
+  CI scores both `reference` and `engine` from `BUILTIN_CANDIDATES`
+  (`run.ts`). The deterministic reference candidate replays the recorded
+  field descriptions. The engine candidate runs `runApplyItem` with the
+  shipped ATS drivers and the Playwright actuator against saved HTML. All
+  browser requests are intercepted, and the scorer sees the actual form
+  values or submitted payload. Add a saved form and independent expected
+  answers to the engine suite when shipping a driver.
+  Use `--candidate <module>` for a module exporting `candidate`.
 - **Fixtures and the core/user-layer boundary.** The built-in suite
   (`fixtures/`) covers the five 12/3 platforms: LinkedIn Easy Apply,
   SmartRecruiters, Lever, Braintrust and Fillout. It uses a synthetic
@@ -2478,10 +2479,12 @@ so it runs in vitest and CI.
   - `npm run eval:apply` exits 0 only when every fixture passes. Options:
     `--candidate <name|module>`, `--json`, and `--record`, which appends to
     `apply_eval_runs`.
-  - CI runs it after `npm test`.
+  - Install Chromium with `npx playwright install chromium` to run the
+    engine candidate locally. CI installs it before running the evals.
+    Use `--candidate engine` to run only the saved-HTML suite.
   - The `/evals` page shows the latest score per suite, per-check totals,
-    every failure and earlier scores. Its "Run evals now" button runs and
-    records the suites.
+    every failure and earlier scores. Its "Run evals now" button records
+    reference runs. Use the CLI with `--record` to include engine results.
   - Run it before merging any change to the apply engine or answer recall.
 
 ## The owner's private overlay
