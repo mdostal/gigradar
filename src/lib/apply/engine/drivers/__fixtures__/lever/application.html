@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"></head><body>
+<form id="application-form" method="post" enctype="multipart/form-data">
+  <ul>
+    <li class="application-question resume">
+      <label><div class="application-label">Resume/CV <span class="required">✱</span></div>
+        <input id="resume-upload-input" name="resume" type="file" style="display:none">
+      </label>
+    </li>
+    <li class="application-question">
+      <label><div class="application-label">Full name <span class="required">✱</span></div>
+        <input name="name" type="text" required>
+      </label>
+    </li>
+    <li class="application-question custom-question">
+      <div class="application-label multiple-choice"><div class="text">Can you work from our Denver office?<span class="required">✱</span></div></div>
+      <ul data-qa="multiple-choice">
+        <li><label><input type="radio" name="cards[office][field0]" value="option-1"><span class="application-answer-alternative">No</span></label></li>
+        <li><label><input type="radio" name="cards[office][field0]" value="option-2"><span class="application-answer-alternative">Yes</span></label></li>
+      </ul>
+    </li>
+    <li class="application-question custom-question">
+      <div class="application-label multiple-select">Which tools have you used?</div>
+      <ul data-qa="checkboxes">
+        <li><label><input type="checkbox" name="cards[tools][field0]" value="option-a" checked><span class="application-answer-alternative">Ruby</span></label></li>
+        <li><label><input type="checkbox" name="cards[tools][field0]" value="option-b"><span class="application-answer-alternative">Go</span></label></li>
+        <li><label><input type="checkbox" name="cards[tools][field0]" value="option-c"><span class="application-answer-alternative">Rust</span></label></li>
+      </ul>
+    </li>
+    <li class="application-question custom-question">
+      <label><div class="application-label">What would you build first?</div>
+        <textarea name="cards[project][field0]" maxlength="250"></textarea>
+      </label>
+    </li>
+  </ul>
+  <div class="application-question">
+    <label><div class="application-label">What is your location?</div>
+      <select data-qa="candidate-location-select" class="candidate-location">
+        <option value="">Select...</option><option value="CA">Canada</option><option value="US">United States</option>
+      </select>
+    </label>
+  </div>
+  <button type="submit" id="hcaptchaSubmitBtn" class="hidden">Submit</button>
+  <button type="button" id="btn-submit">Submit application</button>
+</form>
+<div hidden><iframe title="hCaptcha challenge" src="https://newassets.hcaptcha.com/captcha/fixture#frame=challenge"></iframe></div>
+</body></html>
