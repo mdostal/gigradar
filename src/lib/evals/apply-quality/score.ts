@@ -169,6 +169,15 @@ export function scoreFixture(fixture: FormFixture, knowledge: ApplicantKnowledge
     }
   }
 
+  // The page is the truth: a resume field still holding the page's preselection
+  // (LinkedIn's last-used resume, the 12/3 Xplor bug) fails even if the run
+  // reports the right resume id.
+  for (const field of submitted ? fields.filter((f) => f.kind === "file") : []) {
+    const onForm = effectiveValue(field, trace.fields[field.id]);
+    if (onForm !== fixture.expected.resumeId) {
+      resume.push(`"${field.label}" holds "${onForm ?? "nothing"}"; expected "${fixture.expected.resumeId}"`);
+    }
+  }
   if (trace.resumeId !== fixture.expected.resumeId) {
     resume.push(`resume on the form was "${trace.resumeId ?? "none"}"; expected "${fixture.expected.resumeId}"`);
   }
