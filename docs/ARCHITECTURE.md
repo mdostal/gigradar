@@ -2134,7 +2134,7 @@ touches a browser: the caller passes `openActuator`.
 
 | Function | What it does |
 |---|---|
-| `enqueueGigForApply(gigKey)` | Queues a known gig. The platform comes from its URL; pay and "has a draft" set its place in the drain order. Idempotent. |
+| `enqueueGigForApply(gigKey)` | Queues a known gig. The platform comes from its URL; the top of its posted rate and "has a draft" set its place in the drain order. Idempotent. |
 | `runNextApplication({platform, config, openActuator, lane})` | One item: claim (`nextApplyItem`), start an attempt row, run the engine, record the result (`recordApplyResult`). |
 | `drainApplyQueue(...)` | Repeats until the queue is empty, the cap is reached, the platform says stop, or `max` items ran. |
 | `answerNeeded(id, {answer, topic})` | Saves the owner's answer to answer memory, closes the inbox item, requeues what waited only on it. |
@@ -2142,9 +2142,12 @@ touches a browser: the caller passes `openActuator`.
 
 The engine's ports are bound like this:
 
-- **knowledge**: `Config.profile` and `Config.applyProfile` (name, email,
-  phone, LinkedIn URL, city) plus `recallAnswers()` over answer memory.
-  Nothing is derived beyond splitting the name.
+- **knowledge**: `Config.applyProfile` (email, phone, LinkedIn URL) plus
+  `recallAnswers()` over answer memory. `profile.name` is a display name
+  and is never typed into a form: a name field is answered from answer
+  memory like any other question, so the first form that asks puts it in
+  the inbox once. An answer saved for one posting (category
+  `posting:<gigKey>`) is only recalled for that posting.
 - **decideSubmit**: first `extendApplyLease()` (a lane that lost its lease
   does not send), then `evaluateAutoFire(gigKey, config, {channel:
   "agent"})`. That is the same decision engine every other send path uses,
@@ -2154,6 +2157,27 @@ The engine's ports are bound like this:
 - **onNeedsAnswer**: `raiseNeedsAnswer()`. A long free-text question is
   scoped to the posting; anything else is asked once for every posting.
 - **onConsent**: `logConsent()`.
+
+`config` may be a function. It is then called once per item, so the kill
+switch, dry run or a policy change reaches a running drain at the next
+item; the runner passes one.
+
+`answerNeeded()` takes only an open item. A choice question takes one of
+its choices. A posting-scoped question is saved under that posting's
+category. A saved answer is only ever replaced by a new answer to the same
+question: colliding default topics get a suffix, and an explicit topic
+that already holds another question is refused.
+
+Limits to know about:
+
+- The decision engine requires a draft for every mode (`no draft exists`
+  otherwise), so a queued gig with no draft is filled and left unsent. The
+  draft's text is not what goes on the form; the form is filled from saved
+  answers.
+- `submitPolicy.dailyCap` is checked at the moment of sending and not
+  reserved. Two drains on different platforms running at once can each
+  pass the check and overshoot by one. The per-platform cap is not
+  affected.
 
 What the loop guarantees whatever a driver does:
 

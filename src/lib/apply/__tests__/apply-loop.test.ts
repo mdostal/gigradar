@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeDb, getDb } from "../../store/db.js";
 import { saveDraft } from "../../store/drafts.js";
 import { recordScan } from "../../store/gigs.js";
-import { getApplyItem, startApplyAttempt, listApplyQueue, listApplications, listApplyAttempts, listConsents, listNeedsAnswer } from "../../store/index.js";
+import { listApplicantAnswers, raiseNeedsAnswer, recordApplication, getApplyItem, startApplyAttempt, listApplyQueue, listApplications, listApplyAttempts, listConsents, listNeedsAnswer } from "../../store/index.js";
 import { listIssues } from "../../notify/issues.js";
 import type { Config, Gig } from "../../types.js";
 import { rememberAnswer } from "../answer-memory.js";
@@ -36,6 +36,8 @@ const PRIVACY = "Candidate privacy I agree to the Example Robotics candidate pri
 const SUBMIT = '[id="application-form"] [type="submit"]';
 
 const SAVED = [
+  { topic: "legal-first-name", question: "First Name", answer: "Alex" },
+  { topic: "legal-last-name", question: "Last Name", answer: "Rivera" },
   { topic: "work-authorization", question: AUTH, answer: "Yes" },
   { topic: "visa-sponsorship", question: VISA, answer: "No" },
   { topic: "why-example-robotics", question: WHY, answer: "I have run warehouse automation platforms for six years and want to do it at robot scale." },
@@ -328,6 +330,171 @@ describe("runNextApplication", () => {
     expect(actuator.performed).toEqual([]);
     expect(listApplyQueue({}, { db }).map((q) => q.lastStatus)).toEqual(["submitted", "duplicate"]);
     expect(listApplications({ db }).map((a) => a.gigKey)).toEqual([first]);
+  });
+});
+
+describe("the send decision", () => {
+  async function runWith(cfg: Config, before?: () => void) {
+    const key = seedGig("4000001");
+    remember();
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    before?.();
+    const l = loop(cfg);
+    const step = await runNextApplication(l.opts);
+    return { key, item, step, ...l };
+  }
+  const clickedSubmit = (performed: FillAction[]) => performed.some((a) => a.type === "click" && a.selector === SUBMIT);
+
+  it("dry run fills the form and sends nothing", async () => {
+    const { step, actuator } = await runWith(config({ default: "auto", dryRun: true }));
+    expect(step.ran && step.result.status).toBe("filled");
+    expect(clickedSubmit(actuator.performed)).toBe(false);
+    expect(listApplications({ db })).toEqual([]);
+  });
+
+  it("the policy's daily cap stops the send once it is reached", async () => {
+    const earlier = seedGig("3999999", { company: "Example Logistics" });
+    recordApplication({ gigKey: earlier, channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: "2026-03-02T08:00:00.000Z" }, { db });
+    const { step, actuator } = await runWith(config({ default: "auto", dailyCap: 1 }));
+    expect(step.ran && step.result.status).toBe("filled");
+    expect(step.ran && step.result.reasons.join(" ")).toMatch(/daily cap reached/);
+    expect(clickedSubmit(actuator.performed)).toBe(false);
+  });
+
+  it("a lane that lost its lease does not send", async () => {
+    const key = seedGig("4000001");
+    remember();
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    const actuator = page();
+    const { opts } = loop(config({ default: "auto" }), actuator);
+    // Another lane takes the item over while this one is filling the form.
+    const perform = actuator.perform.bind(actuator);
+    let stolen = false;
+    actuator.perform = async (action) => {
+      if (!stolen) {
+        stolen = true;
+        db.prepare("UPDATE apply_queue SET lease_owner = 'lane-2', claim_seq = claim_seq + 1 WHERE id = ?").run(item.id);
+      }
+      return perform(action);
+    };
+
+    const step = await runNextApplication(opts);
+
+    expect(step.ran && step.result.status).toBe("filled");
+    expect(step.ran && step.result.reasons.join(" ")).toMatch(/no longer holds/);
+    expect(clickedSubmit(actuator.performed)).toBe(false);
+    expect(listApplications({ db })).toEqual([]);
+  });
+
+  it("reads the config again for every item, so the kill switch reaches a running drain", async () => {
+    const keys = [seedGig("4000001"), seedGig("4000002", { company: "Example Logistics" })];
+    remember();
+    for (const k of keys) enqueueGigForApply(k, { db, now: NOW });
+    let calls = 0;
+    const live = () => {
+      calls += 1;
+      return calls === 1 ? config({ default: "auto" }) : config({ default: "auto" }, { autoFire: { killSwitch: true, rules: [] } });
+    };
+    const openActuator = vi.fn(() => page());
+
+    const drained = await drainApplyQueue({ platform: "greenhouse", lane: "lane-1", config: live, db, now: () => NOW, openActuator, settle: { attempts: 2, delayMs: 0, sleep: async () => {} } });
+
+    expect(drained.steps.map((s) => s.result.status)).toEqual(["submitted"]);
+    expect(drained.stopped.reason).toBe("kill-switch");
+    expect(openActuator).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens no browser for a URL no driver recognises", async () => {
+    seeded.push({ sourceId: SOURCE, externalId: "x1", title: "Staff Engineer", company: "Example Freight", url: "https://careers.example.com/jobs/x1", tier: "green", matchBand: "in-band" });
+    recordScan([{ sourceId: SOURCE, gigs: [...seeded] }], { db, now: "2026-03-01T00:00:00.000Z" });
+    enqueueGigForApply(`${SOURCE}:x1`, { db, now: NOW, platform: "greenhouse" });
+    const { openActuator, opts } = loop(config({ default: "auto" }));
+
+    const step = await runNextApplication(opts);
+
+    expect(step.ran && step.result.status).toBe("skipped");
+    expect(openActuator).not.toHaveBeenCalled();
+  });
+});
+
+describe("what goes on the form", () => {
+  it("never types the display name: a name question with no saved answer goes to the inbox", async () => {
+    const key = seedGig("4000001");
+    remember(SAVED.filter((a) => !a.topic.startsWith("legal-")));
+    enqueueGigForApply(key, { db, now: NOW });
+    const { actuator, opts } = loop(config({ default: "auto" }));
+
+    const step = await runNextApplication(opts);
+
+    expect(step.ran && step.result.status).toBe("needs-answer");
+    expect(actuator.performed).toEqual([]);
+    expect(listNeedsAnswer({ status: "open" }, { db }).map((n) => n.question).sort()).toEqual(["First Name", "Last Name"]);
+  });
+
+  it("an answer written for one posting is not reused on another posting that asks the same thing", async () => {
+    const first = seedGig("4000001");
+    const second = seedGig("4000002", { company: "Example Logistics" });
+    remember(SAVED.filter((a) => a.topic !== "why-example-robotics"));
+    const cfg = config({ default: "auto" });
+    enqueueGigForApply(first, { db, now: NOW });
+    await runNextApplication(loop(cfg).opts);
+    const [open] = listNeedsAnswer({ status: "open" }, { db });
+    expect(open).toMatchObject({ question: WHY, scope: "posting" });
+
+    const answered = answerNeeded(open!.id, { answer: SAVED.find((a) => a.topic === "why-example-robotics")!.answer }, { db, now: NOW });
+    expect(answered.saved.category).toBe(`posting:${first}`);
+    const rerun = await runNextApplication(loop(cfg).opts);
+    expect(rerun.ran && rerun.result.status).toBe("submitted");
+    expect(listApplications({ db }).map((a) => a.gigKey)).toEqual([first]);
+
+    enqueueGigForApply(second, { db, now: NOW });
+    const { actuator, opts } = loop(cfg);
+    const step = await runNextApplication(opts);
+
+    expect(step.ran && step.result.status).toBe("needs-answer");
+    expect(actuator.performed).toEqual([]);
+    expect(listApplications({ db }).map((a) => a.gigKey)).toEqual([first]);
+  });
+});
+
+describe("answerNeeded", () => {
+  function raise(question: string, extra: { options?: string[]; kind?: string } = {}) {
+    const key = seeded[0] ? `${SOURCE}:${seeded[0].externalId}` : seedGig("4000001");
+    return raiseNeedsAnswer({ question, kind: extra.kind ?? "text", options: extra.options ?? null, gigKey: key, platform: "greenhouse" }, { db, now: NOW }).item;
+  }
+
+  it("refuses an unknown id and an item that is already answered", () => {
+    expect(() => answerNeeded(999, { answer: "x" }, { db })).toThrow(/no item with id/);
+    const item = raise("Do you have a driving licence?");
+    answerNeeded(item.id, { answer: "Yes" }, { db, now: NOW });
+    expect(() => answerNeeded(item.id, { answer: "No" }, { db, now: NOW })).toThrow(/already answered/);
+    expect(listApplicantAnswers({ db }).map((a) => a.answer)).toEqual(["Yes"]);
+  });
+
+  it("takes only one of the choices for a choice question, spelled as the form spells it", () => {
+    const item = raise("Are you over 18?", { kind: "select", options: ["Yes", "No"] });
+    expect(() => answerNeeded(item.id, { answer: "Absolutely" }, { db })).toThrow(/not one of the choices/);
+    expect(answerNeeded(item.id, { answer: "yes" }, { db, now: NOW }).saved.answer).toBe("Yes");
+  });
+
+  it("two questions whose default topics collide are both kept", () => {
+    const a = raise("Do you have C++ experience?");
+    const b = raise("Do you have C# experience?");
+    const first = answerNeeded(a.id, { answer: "Yes" }, { db, now: NOW });
+    const second = answerNeeded(b.id, { answer: "No" }, { db, now: NOW });
+
+    expect(second.saved.topic).not.toBe(first.saved.topic);
+    expect(listApplicantAnswers({ db }).map((x) => [x.question, x.answer]).sort()).toEqual([
+      ["Do you have C# experience?", "No"],
+      ["Do you have C++ experience?", "Yes"],
+    ]);
+  });
+
+  it("refuses an explicit topic that already holds another question's answer", () => {
+    rememberAnswer({ topic: "work-authorization", question: AUTH, answer: "Yes" }, { db, now: NOW });
+    const item = raise("Do you need relocation support?");
+    expect(() => answerNeeded(item.id, { answer: "No", topic: "work-authorization" }, { db })).toThrow(/different question/);
+    expect(listApplicantAnswers({ db })).toMatchObject([{ topic: "work-authorization", answer: "Yes" }]);
   });
 });
 

@@ -21,7 +21,8 @@
 //   daily cap see it on every channel;
 // - an item whose earlier attempt was interrupted is never re-opened unchecked;
 // - every attempt has a row in the result log from the moment it starts.
-import { recallAnswers, rememberAnswer, type ApplicantAnswer } from "./answer-memory.js";
+import { normalizeTopic, recallAnswers, rememberAnswer, type ApplicantAnswer } from "./answer-memory.js";
+import { answerQuestionKey } from "./answer-question.js";
 import { evaluateAutoFire } from "./autofire.js";
 import { findDuplicateApplication } from "./dedupe.js";
 import {
@@ -43,6 +44,7 @@ import {
   getDraft,
   getGig,
   getPlatformHold,
+  listApplicantAnswers,
   listApplyQueue,
   listNeedsAnswer,
   logConsent,
@@ -59,7 +61,12 @@ import type { Config } from "../types.js";
 
 export interface ApplyLoopOptions extends DbOption {
   platform: string;
-  config: Config;
+  /**
+   * The owner's config, or a function that reads it. A function is called
+   * once per item, so the kill switch, dry run or a policy change made while
+   * a drain is running reaches the very next item.
+   */
+  config: Config | (() => Config);
   /** Opens whatever will drive the browser for this item. Called at most once per item, never for an item that is not opened. */
   openActuator(item: StoredApplyQueueItem): FormActuator | Promise<FormActuator>;
   /** Names this runner in the queue lease and the result log. */
@@ -75,26 +82,35 @@ export type ApplyLoopStep =
 
 const nowIso = (opts: { now?: () => string }): string => opts.now?.() ?? new Date().toISOString();
 
-/** Profile facts the engine may put on a form. Only what the owner configured; nothing derived beyond splitting the name. */
-export function applyKnowledgeFromConfig(config: Config, opts: DbOption = {}): ApplyKnowledge {
+/** Category that marks a saved answer as written for one posting only. */
+export const postingCategory = (gigKey: string): string => `posting:${gigKey}`;
+const isPostingCategory = (category: string | null | undefined): boolean => category?.startsWith("posting:") === true;
+
+/**
+ * What the engine may put on a form for one gig: the contact details the
+ * owner configured, and saved answers.
+ *
+ * No name is taken from `profile.name`: that is a display name, not
+ * necessarily the name the owner applies under, and forms ask for a legal
+ * one. A name question is answered from answer memory like any other, so
+ * the first form that asks puts it in the inbox once.
+ *
+ * An answer written for one posting ("why this company?") is only recalled
+ * for that posting.
+ */
+export function applyKnowledgeFromConfig(config: Config, opts: DbOption & { gigKey?: string } = {}): ApplyKnowledge {
   const profile: Record<string, string> = {};
-  const name = config.profile.name?.trim();
-  if (name) {
-    profile.fullName = name;
-    const parts = name.split(/\s+/);
-    if (parts.length >= 2) {
-      profile.firstName = parts[0]!;
-      profile.lastName = parts.slice(1).join(" ");
-    }
-  }
   const apply = config.applyProfile;
   if (apply?.email) profile.email = apply.email;
   if (apply?.phone) profile.phone = apply.phone;
   if (apply?.linkedInUrl) profile.linkedin = apply.linkedInUrl;
-  if (config.profile.homeBase?.city) profile.city = config.profile.homeBase.city;
+  const own = opts.gigKey === undefined ? undefined : postingCategory(opts.gigKey);
   return {
     profile,
-    recall: (question) => recallAnswers(question, opts).map((a: ApplicantAnswer) => ({ topic: a.topic, question: a.question, answer: a.answer })),
+    recall: (question) =>
+      recallAnswers(question, { db: opts.db })
+        .filter((a: ApplicantAnswer) => !isPostingCategory(a.category) || a.category === own)
+        .map((a: ApplicantAnswer) => ({ topic: a.topic, question: a.question, answer: a.answer })),
   };
 }
 
@@ -117,7 +133,7 @@ export function enqueueGigForApply(
       url,
       company: gig.company ?? null,
       role: gig.title,
-      payTop: gig.rate?.max ?? gig.rate?.min ?? null,
+      payTop: gig.rate?.max ?? null,
       hasDraft: getDraft(gigKey, { db: opts.db }) !== undefined,
     },
     { db: opts.db, now: opts.now },
@@ -126,7 +142,8 @@ export function enqueueGigForApply(
 
 /** Runs one queued application for `platform`, or says why nothing ran. */
 export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyLoopStep> {
-  const { config, platform, lane, db } = opts;
+  const { platform, lane, db } = opts;
+  const config = typeof opts.config === "function" ? opts.config() : opts.config;
   if (config.autoFire?.killSwitch === true) {
     return { ran: false, reason: "kill-switch", detail: "kill switch enabled: nothing is claimed, opened or sent", availableAt: null };
   }
@@ -149,7 +166,8 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
       {
         status: result.status,
         note: result.reasons[0],
-        confirmation: result.confirmation ?? null,
+        // The log requires some confirmation for a submitted row; a driver that saw the page change but read no text still counts.
+        confirmation: result.confirmation ?? (result.status === "submitted" ? "submitted (the page showed no confirmation text)" : null),
         reasons: result.reasons,
         answersUsed: result.answersUsed.map((a) => ({ label: a.label, source: a.source })),
         resumeUsed: result.resumeUsed ?? null,
@@ -195,6 +213,9 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     return finish(stopped("needs-human", "an earlier attempt was interrupted and may have sent this application: check the site before it is retried"));
   }
 
+  // Nothing can fill a form no driver understands, so no browser is opened for it.
+  if (!driver) return finish(stopped("skipped", "no apply driver recognises this URL"));
+
   const resume = pickResume(config.applyProfile?.resumes, undefined);
   let duplicateQueueId: number | null = null;
   let actuator: FormActuator;
@@ -204,7 +225,9 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     return finish(stopped("failed", `could not open a browser for this item: ${e instanceof Error ? e.message : String(e)}`));
   }
 
-  const result = await runApplyItem(
+  let result: ApplyResult;
+  try {
+    result = await runApplyItem(
     {
       gigKey: item.gigKey,
       url: item.url,
@@ -215,7 +238,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     {
       resolveDriver: resolveAtsDriver,
       actuator,
-      knowledge: applyKnowledgeFromConfig(config, { db }),
+      knowledge: applyKnowledgeFromConfig(config, { db, gigKey: item.gigKey }),
       settle: opts.settle,
       findDuplicate: () => {
         const dup = findDuplicateApplication({ gigKey: item.gigKey, company: item.company, role: item.role, queueId: item.id }, { db });
@@ -256,6 +279,13 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
       },
     },
   );
+  } catch (e) {
+    // The engine reports failures as results; a throw here is unexpected, and
+    // the page may have been touched. Recorded as a failed attempt rather
+    // than left running.
+    await actuator.close().catch(() => undefined);
+    return finish(stopped("failed", `the apply run stopped unexpectedly: ${e instanceof Error ? e.message : String(e)}`));
+  }
 
   if (result.status === "submitted") {
     try {
@@ -287,7 +317,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
  * said to stop for the day, or `max` items ran.
  */
 export async function drainApplyQueue(
-  opts: ApplyLoopOptions & { max?: number },
+  opts: ApplyLoopOptions & { max?: number; /** Called after each item, so a caller can report progress as it happens. */ onStep?(step: Extract<ApplyLoopStep, { ran: true }>): void },
 ): Promise<{ steps: Extract<ApplyLoopStep, { ran: true }>[]; stopped: { reason: string; detail: string; availableAt: string | null } }> {
   const steps: Extract<ApplyLoopStep, { ran: true }>[] = [];
   const max = opts.max ?? 50;
@@ -295,6 +325,7 @@ export async function drainApplyQueue(
     const step = await runNextApplication(opts);
     if (!step.ran) return { steps, stopped: { reason: step.reason, detail: step.detail, availableAt: step.availableAt } };
     steps.push(step);
+    opts.onStep?.(step);
     if (step.result.status === "rate-limited") {
       return { steps, stopped: { reason: "rate-limited", detail: step.result.reasons[0] ?? "the platform said to stop for today", availableAt: step.deferredUntil } };
     }
@@ -314,8 +345,42 @@ export function answerNeeded(
 ): { item: StoredNeedsAnswer; saved: ApplicantAnswer; requeued: StoredApplyQueueItem[] } {
   const open = listNeedsAnswer({}, { db: opts.db }).find((n) => n.id === id);
   if (!open) throw new Error(`needs-answer: no item with id ${id}`);
+  if (open.status !== "open") throw new Error(`needs-answer: item ${id} is already ${open.status}`);
+  let answer = input.answer.trim();
+  if (!answer) throw new Error("needs-answer: the answer is empty");
+  if (open.options && open.options.length > 0) {
+    // A choice question takes one of its choices, spelled as the form spells it.
+    const match = open.options.find((o) => o.trim().toLowerCase() === answer.toLowerCase());
+    if (!match) throw new Error(`needs-answer: that answer is not one of the choices (${open.options.join(", ")})`);
+    answer = match;
+  }
+
+  // An answer written for one posting stays with that posting: it is saved
+  // under a topic and category of its own and never recalled for another.
+  const postingGig = open.scope === "posting" ? open.gigs[0]?.gigKey : undefined;
+  const category = postingGig !== undefined ? postingCategory(postingGig) : input.category;
+  const existing = listApplicantAnswers({ db: opts.db });
+  const sameQuestion = (topic: string) => {
+    const held = existing.find((a) => a.topic === topic);
+    return !held || answerQuestionKey(held.question) === answerQuestionKey(open.question);
+  };
+  let topic: string;
+  if (input.topic?.trim() && postingGig === undefined) {
+    topic = normalizeTopic(input.topic);
+    if (!sameQuestion(topic)) {
+      throw new Error(`needs-answer: the topic "${topic}" already holds the answer to a different question; choose another topic`);
+    }
+  } else {
+    // A saved answer is replaced only by a new answer to the same question:
+    // two questions whose default topics collide get distinct topics.
+    const base = normalizeTopic(postingGig !== undefined ? `${open.question} ${postingGig}` : open.question);
+    topic = base;
+    // ("v2", not "2": normalizeTopic() drops one-character tokens.)
+    for (let n = 2; !sameQuestion(topic); n += 1) topic = `${base}-v${n}`;
+  }
+
   const saved = rememberAnswer(
-    { topic: input.topic?.trim() || open.question, question: open.question, answer: input.answer, category: input.category, source: "owner (needs-answer inbox)" },
+    { topic, question: open.question, answer, category, source: "owner (needs-answer inbox)" },
     { db: opts.db, now: opts.now },
   );
   const resolved = resolveNeedsAnswer(id, { answerTopic: saved.topic }, { db: opts.db, now: opts.now });
@@ -362,12 +427,23 @@ export function applyOverview(config: Pick<Config, "apply">, opts: DbOption & { 
     p[item.state] += 1;
   }
   const parked = queue.filter((i) => i.state === "parked");
+  const needsAnswer = listNeedsAnswer({ status: "open" }, { db: opts.db });
+  const openQuestionGigs = new Set(needsAnswer.flatMap((n) => n.gigs.map((g) => `${g.gigKey}\u0000${g.platform}`)));
   return {
     platforms: [...platforms.values()].sort((a, b) => a.platform.localeCompare(b.platform)),
-    needsAnswer: listNeedsAnswer({ status: "open" }, { db: opts.db }),
+    needsAnswer,
     needsHuman: parked.filter((i) => i.lastStatus === "needs-human"),
     awaitingSend: parked.filter((i) => i.lastStatus === "filled"),
-    blocked: parked.filter((i) => i.lastStatus === "blocked" || i.lastStatus === "failed" || i.lastStatus === "interrupted"),
+    // Everything else that is parked, so nothing waits unseen: blocked or
+    // failed items, a duplicate waiting on its twin, and an application
+    // parked on a question that is no longer open (dismissed, or answered in
+    // a way the form did not accept).
+    blocked: parked.filter(
+      (i) =>
+        i.lastStatus !== "needs-human" &&
+        i.lastStatus !== "filled" &&
+        !(i.lastStatus === "needs-answer" && openQuestionGigs.has(`${i.gigKey}\u0000${i.platform}`)),
+    ),
     tally: applyTally({ sinceIso: opts.sinceIso }, { db: opts.db }),
   };
 }

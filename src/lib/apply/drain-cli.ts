@@ -27,7 +27,11 @@ export function parseDrainArgs(argv: string[]): DrainArgs {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--headed") args.headed = true;
-    else if (arg === "--platform") args.platform = (argv[++i] ?? "").trim();
+    else if (arg === "--platform") {
+      const platform = (argv[++i] ?? "").trim();
+      if (!platform || platform.startsWith("--")) throw new Error("--platform needs a name, e.g. --platform greenhouse");
+      args.platform = platform;
+    }
     else if (arg === "--max") {
       const max = Number(argv[++i]);
       if (!Number.isInteger(max) || max < 1 || max > 200) throw new Error("--max must be a whole number from 1 to 200");
@@ -38,31 +42,36 @@ export function parseDrainArgs(argv: string[]): DrainArgs {
   return args;
 }
 
-async function main(): Promise<void> {
-  const args = parseDrainArgs(process.argv.slice(2));
+function readConfig(): Config {
   const parsed = ConfigSchema.safeParse(readRawConfig());
   if (!parsed.success) throw new Error("gigradar config: your saved configuration is incomplete or invalid; check /config first.");
-  const config = parsed.data as Config;
+  return parsed.data as Config;
+}
+
+async function main(): Promise<void> {
+  const args = parseDrainArgs(process.argv.slice(2));
+  readConfig(); // fail before a browser opens if the config is unusable
 
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({ headless: !args.headed });
-  const context = await browser.newContext();
   try {
+    const context = await browser.newContext();
     const drained = await drainApplyQueue({
       platform: args.platform,
-      config,
+      // Re-read for every item: the kill switch or a policy change reaches a running drain at once.
+      config: readConfig,
       max: args.max,
-      lane: `drain-${process.pid}`,
+      lane: `drain-${process.pid}-${Date.now()}`,
       // Headed: pages stay open so a form that was filled but not sent, or
       // one that needs a person, can be finished by hand.
       openActuator: async () => createPlaywrightActuator((await context.newPage()) as unknown as PageLike, { keepOpen: args.headed }),
+      onStep: (step) => {
+        console.log(`${step.item.gigKey}: ${step.result.status}${step.result.reasons[0] ? ` (${step.result.reasons[0]})` : ""}`);
+      },
     });
-    for (const step of drained.steps) {
-      console.log(`${step.item.gigKey}: ${step.result.status}${step.result.reasons[0] ? ` (${step.result.reasons[0]})` : ""}`);
-    }
     console.log(`stopped: ${drained.stopped.reason} (${drained.stopped.detail})`);
     if (args.headed && drained.steps.some((s) => s.result.status === "filled" || s.result.status === "needs-human")) {
-      console.log("Pages that need you are still open. Close the browser window when you are done.");
+      console.log("Pages that need you are still open. If you send one by hand, mark it sent on the /apply page so it is not sent again. Close the browser window when you are done.");
       await new Promise<void>((resolve) => browser.on("disconnected", () => resolve()));
     }
   } finally {

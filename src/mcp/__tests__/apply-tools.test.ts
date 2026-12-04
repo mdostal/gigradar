@@ -57,10 +57,10 @@ describe("apply tools", () => {
       expect(overview.platforms).toMatchObject([{ platform: "greenhouse", parked: 1 }]);
       expect(overview.needsAnswer).toHaveLength(1);
 
-      const raw = await client.callTool({ name: "answer_needed", arguments: { id: open[0]!.id, answer: "No, never", topic: "visa-sponsorship" } });
-      expect(JSON.stringify(raw)).not.toContain("No, never");
+      const raw = await client.callTool({ name: "answer_needed", arguments: { id: open[0]!.id, answer: "no", topic: "visa-sponsorship" } });
+      expect(JSON.stringify(raw)).not.toMatch(/"answer"/);
       expect(parseJsonResult(raw)).toMatchObject({ status: "answered", topic: "visa-sponsorship", requeued: [{ gigKey, platform: "greenhouse" }] });
-      expect(listApplicantAnswers().map((a) => [a.topic, a.answer])).toEqual([["visa-sponsorship", "No, never"]]);
+      expect(listApplicantAnswers().map((a) => [a.topic, a.answer])).toEqual([["visa-sponsorship", "No"]]);
       expect(parseJsonResult(await client.callTool({ name: "list_needs_answer", arguments: {} }))).toEqual([]);
       expect(parseJsonResult(await client.callTool({ name: "list_apply_queue", arguments: { state: "queued" } }))).toMatchObject([{ gigKey }]);
     } finally {

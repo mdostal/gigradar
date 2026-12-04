@@ -2,7 +2,8 @@
 
 // Server actions for /apply. Each is a plain <form action> target: the page
 // has no client state, so a failed action throws and the route's error
-// boundary shows the message.
+// boundary (error.tsx) says what usually causes it. Next.js does not pass a
+// server error's message to the browser in production.
 import { revalidatePath } from "next/cache";
 import { answerNeeded } from "@/lib/apply/apply-loop";
 import { dismissNeedsAnswer, requeueApplyItem } from "@/lib/store";
@@ -18,6 +19,7 @@ export async function answerNeededAction(formData: FormData): Promise<void> {
   const id = positiveInt(formData.get("id"), "needs-answer");
   const answer = String(formData.get("answer") ?? "").trim();
   if (!answer) throw new Error("Type an answer first.");
+  if (answer.length > 5000) throw new Error("That answer is too long (5000 characters at most).");
   const topic = String(formData.get("topic") ?? "").trim();
   answerNeeded(id, { answer, topic: topic || undefined });
   revalidatePath("/apply");
