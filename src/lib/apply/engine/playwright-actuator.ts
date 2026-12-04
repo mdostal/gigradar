@@ -10,6 +10,7 @@ import type { FillAction, FormActuator } from "./types.js";
 /** The slice of Playwright's Locator this file uses. A real Locator satisfies it. */
 export interface LocatorLike {
   click(): Promise<void>;
+  waitFor(options: { state: "visible"; timeout: number }): Promise<void>;
   fill(value: string): Promise<void>;
   selectOption(option: { label: string }): Promise<unknown>;
   setInputFiles(files: string): Promise<void>;
@@ -105,11 +106,23 @@ export function createPlaywrightActuator(page: PageLike, options: PlaywrightActu
         case "click":
           await target.click();
           return;
-        case "click-option":
+        case "click-option": {
           // By the option's exact visible text, never by position. Only option elements are
           // candidates: a legend or heading that happens to read the same is not an option.
-          await target.locator(OPTION_ELEMENTS).filter({ hasText: exactText(action.optionText) }).first().click();
+          const option = target.locator(action.optionSelector ?? OPTION_ELEMENTS)
+            .filter({ hasText: exactText(action.optionText) }).first();
+          if (action.typeaheadInput) {
+            try {
+              await option.waitFor({ state: "visible", timeout: 5000 });
+            } catch (error) {
+              if (!(error instanceof Error) || error.name !== "TimeoutError") throw error;
+              await page.locator(action.typeaheadInput).fill("");
+              return false;
+            }
+          }
+          await option.click();
           return;
+        }
         case "upload":
           await target.setInputFiles(options.resolveFile ? await options.resolveFile(action.fileRef) : action.fileRef);
           return;

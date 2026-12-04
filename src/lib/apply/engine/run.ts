@@ -226,7 +226,6 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
       for (const q of pending) seen.add(q.id);
 
       const resolution = resolveAnswers(pending, knowledge);
-      answers.push(...resolution.resolved);
       result.unanswered.push(...withoutValues(resolution.unanswered));
 
       const blocking = resolution.unanswered.filter((q) => q.required);
@@ -242,8 +241,16 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
         );
       }
 
-      for (const action of driver.plan(form, resolution.resolved)) await deps.actuator.perform(action);
-      result.answersUsed.push(...resolution.resolved.map((a) => ({ questionId: a.question.id, label: a.question.label, source: a.source })));
+      // Include candidate answers in redaction even when a browser action fails.
+      answers.push(...resolution.resolved);
+      const missed = new Set<string>();
+      for (const action of driver.plan(form, resolution.resolved)) {
+        if (await deps.actuator.perform(action) === false) missed.add(action.questionId);
+      }
+      const applied = resolution.resolved.filter((a) => !missed.has(a.question.id));
+      const unmatched = withoutValues(resolution.resolved.filter((a) => missed.has(a.question.id)).map((a) => a.question));
+      result.unanswered.push(...unmatched);
+      result.answersUsed.push(...applied.map((a) => ({ questionId: a.question.id, label: a.question.label, source: a.source })));
       result.consents.push(...resolution.consents);
       const resume = resolution.resolved.find((a) => a.question.kind === "file" && a.source.startsWith("resume:"));
       if (resume) result.resumeUsed = resume.source.slice("resume:".length);
@@ -253,7 +260,13 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
       const afterFill = nonFormOutcome(form);
       if (afterFill) return finish(afterFill.status, afterFill.reasons);
       if (form.state !== "form") return finish("failed", ["the page left the form before anything was submitted"]);
-      const errors = [...form.errors.map(fromPage), ...fillErrors(answers, form)];
+      const requiredUnmatched = unmatched.filter((q) => q.required);
+      if (requiredUnmatched.length > 0) {
+        for (const question of requiredUnmatched) await deps.onNeedsAnswer?.(question, item);
+        return finish("needs-answer", requiredUnmatched.map((q) => `no matching option for required question: "${q.label}"`));
+      }
+      const usedIds = new Set(result.answersUsed.map((a) => a.questionId));
+      const errors = [...form.errors.map(fromPage), ...fillErrors(answers.filter((a) => usedIds.has(a.question.id)), form)];
       if (errors.length > 0) return finish("failed", errors);
     }
 

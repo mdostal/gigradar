@@ -9,6 +9,7 @@ export const acceptsRealPage = (page: Page) => createPlaywrightActuator(page);
 function fakePage() {
   const calls: string[] = [];
   const locator = (path: string): LocatorLike => ({
+    waitFor: async () => {},
     click: async () => void calls.push(`${path}.click()`),
     fill: async (value) => void calls.push(`${path}.fill(${JSON.stringify(value)})`),
     selectOption: async (option) => void calls.push(`${path}.selectOption(${JSON.stringify(option)})`),
