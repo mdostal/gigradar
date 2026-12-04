@@ -103,6 +103,10 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   execWithBusyRetry(db, SCHEMA_SQL, busyTimeoutMs);
   ensureColumn(db, "inbox_followups", "mail_outcome", "TEXT");
   ensureColumn(db, "inbox_followups", "sender_domain", "TEXT");
+  ensureColumn(db, "inbox_followups", "sender", "TEXT");
+  ensureColumn(db, "inbox_followups", "sweep_checked", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "inbox_followups", "lead", "TEXT");
+  ensureColumn(db, "inbox_followups", "lead_state", "TEXT");
   ensureColumn(db, "scan_cycles", "trigger", "TEXT");
   ensureColumn(db, "gigs", "employment_type", "TEXT");
   ensureColumn(db, "gigs", "matched_profile_ids", "TEXT");

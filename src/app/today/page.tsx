@@ -1,4 +1,4 @@
-import { listInboxFollowups, listUnmatchedMailOutcomes } from "@/lib/store/inbox-followups";
+import { listInboxFollowups, listInboxLeads, listInboxOutcomes } from "@/lib/store/inbox-followups";
 import { readRawConfig } from "@/lib/config/save";
 import { TodayClient } from "./today-client";
 import { extractRankBucketLabels, loadDashboardData, resolveHideOutOfBandDefault, resolvePrimaryGroupId } from "../dashboard-data";
@@ -27,7 +27,8 @@ export default function TodayPage() {
     <TodayClient
       gigs={gigs}
       inboxFollowups={listInboxFollowups(gigs)}
-      unmatchedMailOutcomes={listUnmatchedMailOutcomes()}
+      inboxMailOutcomes={listInboxOutcomes()}
+      inboxLeads={listInboxLeads()}
       draftedGigKeys={draftedGigKeys}
       initialPrepByGigKey={prepByGigKey}
       engagementProfiles={engagementProfiles}
