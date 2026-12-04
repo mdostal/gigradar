@@ -212,9 +212,19 @@ export function closeDb(): void {
   sharedPath = undefined;
 }
 
-/** Runs `fn` inside BEGIN IMMEDIATE / COMMIT, rolling back if `fn` throws. */
+const inTransaction = new WeakSet<DatabaseSyncType>();
+
+/**
+ * Runs `fn` inside BEGIN IMMEDIATE / COMMIT, rolling back if `fn` throws.
+ * A call made while one is already open on the same connection joins it
+ * (SQLite has no nested BEGIN), so store functions that each use a
+ * transaction can be composed into one: the outermost call commits, and a
+ * throw anywhere inside rolls the whole thing back.
+ */
 export function withTransaction<T>(db: DatabaseSyncType, fn: () => T): T {
+  if (inTransaction.has(db)) return fn();
   db.exec("BEGIN IMMEDIATE");
+  inTransaction.add(db);
   try {
     const result = fn();
     db.exec("COMMIT");
@@ -222,5 +232,7 @@ export function withTransaction<T>(db: DatabaseSyncType, fn: () => T): T {
   } catch (e) {
     db.exec("ROLLBACK");
     throw e;
+  } finally {
+    inTransaction.delete(db);
   }
 }
