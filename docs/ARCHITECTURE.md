@@ -1827,8 +1827,9 @@ Draft generation retrieves separately for voice and evidence. Enabled,
 role-scoped voice items contribute local style statistics and a few selected
 exemplars. Evidence excerpts compete for space in the same character budget
 and are labelled with source IDs. The model sees the selected excerpts and
-style statistics only during drafting. The grounding pass checks the cover
-and each free-text answer, and the app verifies exact supporting excerpts
+style statistics only during drafting. The grounding pass checks the cover and each free-text answer against the
+resume, owner-confirmed answer memory when available, configured terms and
+retrieved evidence, and the app verifies exact supporting excerpts
 before storing citations. Missing or unverified claims are flagged, and the
 review is invalidated after text edits. The model-based assessment can still
 miss a claim, so the draft review remains the applicant's sign-off.
