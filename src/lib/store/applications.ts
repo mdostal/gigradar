@@ -92,6 +92,11 @@ export function recordApplication(
   });
 }
 
+export function hasRecordedApplication(gigKey: string, opts: DbOption = {}): boolean {
+  const db = opts.db ?? getDb();
+  return Boolean(db.prepare("SELECT 1 FROM applications WHERE gig_key = ?").get(gigKey));
+}
+
 /** Count observed submissions across channels in the trailing 24 hours. */
 export function countRecentApplications(now: string, opts: DbOption = {}): number {
   const db = opts.db ?? getDb();
