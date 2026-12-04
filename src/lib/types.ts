@@ -374,7 +374,16 @@ export interface RankBucketAssignment {
 }
 
 /** Full user configuration. Lives in the user's own storage, never in the repo. */
+export interface ApplicationTerms {
+  hourlyAsk: number;
+  hourlyFloor: number;
+  annualFloor: number;
+  availableWeeklyHours: number;
+}
+
 export interface Config {
+  /** Optional application compensation and availability preferences in USD. */
+  applicationTerms?: ApplicationTerms;
   profile: Profile;
   sources: SourceConfig[];
   /**

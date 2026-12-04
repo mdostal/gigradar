@@ -236,6 +236,15 @@ export const ConfigSchema = z.object({
   groups: z.array(GroupConfigSchema).min(1),
   schedule: z.string().optional(),
   applyProfile: ApplyProfileConfigSchema.optional(),
+  applicationTerms: z.object({
+    hourlyAsk: z.number().positive(),
+    hourlyFloor: z.number().positive(),
+    annualFloor: z.number().positive(),
+    availableWeeklyHours: z.number().positive().max(168),
+  }).refine((terms) => terms.hourlyAsk >= terms.hourlyFloor, {
+    path: ["hourlyAsk"],
+    message: "Hourly ask must meet the hourly floor",
+  }).optional(),
   autoDraftOnScan: z.boolean().optional(),
   notifyOnGreenMatch: z.boolean().optional(),
   // dashboard-redesign story: see types.ts's Config.autoPrepOnApply doc comment.
