@@ -41,10 +41,14 @@ are placeholders, use your own):
   when there is one, and otherwise `hourlyAsk` (or `annualAsk` for a
   full-time role). With no posted range and no `annualAsk`, a full-time
   draft states no figure and leaves the pay question to you.
-- **Floors are private filters.** A gig whose posted ceiling is below the
-  floor is not drafted. The floor is never sent to the model and never
-  appears in a draft, a form answer or a message, so an application can
-  never reveal that you would accept less than you ask.
+- **Floors are private filters.** A gig whose posted maximum, in the same
+  unit (hourly against `hourlyFloor`, yearly against `annualFloor` for a
+  full-time role), is below the floor is not drafted. A posting with only a
+  minimum, or pay in another unit, is not filtered. The floor is never sent
+  to the model by gigradar's draft generation, never put in the error for a
+  skipped gig, and `get_config` masks it, so a draft cannot reveal that you
+  would accept less than you ask. Do not save a minimum as a remembered
+  answer: saved answers are given to the model as written.
 - Review unknown or differently denominated pay in the browser. Set the
   matching engagement profiles in Config if you also want the floors to
   filter search matches.

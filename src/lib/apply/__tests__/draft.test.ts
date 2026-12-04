@@ -357,11 +357,34 @@ describe("applicationTermsBlock", () => {
   const terms = { hourlyAsk: 140, hourlyFloor: 87, annualFloor: 163_000, availableWeeklyHours: 30 };
   const gig: Gig = { sourceId: "ateam", externalId: "mission", title: "Lead Engineer", url: "https://platform.a.team/mission" };
   const fullTimeGig: Gig = { ...gig, employmentType: "full-time" };
+  // Either floor in any common spelling: 87, 163000, 163,000, 163 000, 163.000, 163k.
+  const FLOOR_FIGURES = /\b87\b|\b163[\s,._]?000\b|\b163\s?k\b/i;
+
+  it("sends no floor to the model anywhere in the whole draft request", async () => {
+    const seen: string[] = [];
+    const request = async <T,>(_schema: unknown, blocks: Array<{ type: string; text?: string }>): Promise<T> => {
+      seen.push(JSON.stringify(blocks));
+      return { coverText: "A plain cover note that is long enough to pass the sanity check.", answers: {} } as T;
+    };
+    for (const g of [gig, { ...gig, rate: { min: 90, max: 175, unit: "hour" as const } }, fullTimeGig]) {
+      await generateDraft(
+        g, REAL_PROFILE, { ...REAL_APPLY_PROFILE, resumes: [] }, { kind: "claude-code-harness" }, "cover-letter", undefined,
+        terms, undefined, [], [], { listContent: () => [], request: request as never },
+      );
+    }
+    expect(seen.length).toBeGreaterThan(0);
+    for (const payload of seen) expect(payload).not.toMatch(FLOOR_FIGURES);
+    expect(seen.join("\n")).toContain("quote USD 140/hour");
+  });
 
   it("quotes the posted hourly ceiling or falls back to the configured ask and includes availability", () => {
     expect(applicationTermsBlock(gig, terms)).toContain("quote USD 140/hour");
     const text = applicationTermsBlock({ ...gig, rate: { min: 90, max: 175, unit: "hour" } }, terms);
     expect(text).toContain("quote USD 175/hour");
+    // A minimum alone is not a ceiling: not quoted, not filtered.
+    expect(applicationTermsBlock({ ...gig, rate: { min: 95, unit: "hour" } }, terms)).toContain("quote USD 140/hour");
+    expect(applicationTermsBlock({ ...gig, rate: { min: 60, unit: "hour" } }, terms)).toContain("quote USD 140/hour");
+    expect(applicationTermsBlock({ ...gig, rate: { max: Number.NaN, unit: "hour" } }, terms)).toContain("quote USD 140/hour");
     expect(text).toContain("30 hours per week");
   });
 
@@ -379,7 +402,7 @@ describe("applicationTermsBlock", () => {
       applicationTermsBlock(fullTimeGig, { ...terms, annualAsk: 210_000 }),
       applicationTermsBlock({ ...gig, rate: { max: 190_000, unit: "year" } }, terms),
     ].join("\n");
-    expect(blocks).not.toMatch(/\b87\b|163[,_]?000/);
+    expect(blocks).not.toMatch(FLOOR_FIGURES);
     expect(blocks.toLowerCase()).not.toContain("minimum acceptable");
     for (const below of [{ max: 86, unit: "hour" as const }, { max: 162_999, unit: "year" as const }]) {
       let message = "";
@@ -389,7 +412,7 @@ describe("applicationTermsBlock", () => {
         message = (e as Error).message;
       }
       expect(message).toMatch(/pay floor/);
-      expect(message).not.toMatch(/\b87\b|163[,_]?000/);
+      expect(message).not.toMatch(FLOOR_FIGURES);
     }
   });
 

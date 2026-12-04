@@ -9,8 +9,10 @@ All notable changes to this project are documented in this file.
 - **Your pay floor stays private.** The floor in `applicationTerms` was
   being sent to the model as a "minimum acceptable rate", so a draft could
   state it. It is now only a filter: it decides whether a gig is drafted
-  at all and never reaches a prompt, a draft, a form answer or an error
-  message. Drafts quote the top of the posted range, else your ask; a new
+  at all, is never sent to the model by draft generation, is not in the
+  error for a skipped gig, and is masked in `get_config`. Only a posted
+  maximum counts as a ceiling. A gig below the floor is skipped quietly by
+  the scheduler instead of raising an "Auto-draft failed" issue. Drafts quote the top of the posted range, else your ask; a new
   optional `annualAsk` covers full-time roles with no posted range.
 
 ### Added
