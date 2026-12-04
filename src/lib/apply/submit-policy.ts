@@ -1,0 +1,52 @@
+// The owner's submit policy (Config.submitPolicy): which SubmitMode applies
+// to a given gig. Pure functions over config and the gig; no store, no
+// network. evaluateAutoFire() (autofire.ts) is the only decision engine and
+// calls resolveSubmitMode() first.
+//
+// The mode is the owner's setting. Nothing in the core pins it: `manual`,
+// `on-approval`, `graduated` and `auto` are all supported, with a default
+// and per source/tier/group overrides.
+import type { Config, Gig, SubmitMode, SubmitPolicyConfig, SubmitPolicyOverride, Tier } from "../types.js";
+
+/** What an omitted `Config.submitPolicy` means: the `autoFire` rules decide, as before this setting existed. */
+export const LEGACY_DEFAULT_SUBMIT_MODE: SubmitMode = "graduated";
+
+export const DEFAULT_AUTO_TIERS: readonly Tier[] = ["green"];
+
+export interface ResolvedSubmitMode {
+  mode: SubmitMode;
+  /** Where the mode came from, for the decision's reasons. */
+  from: "override" | "default" | "unset";
+  override?: SubmitPolicyOverride;
+}
+
+/** One (tier, band) the gig has: per matched group, or the flat tier/band for a gig with no group data. */
+export function gigTierEntries(gig: Gig): { groupId: string | undefined; tier: Tier | undefined; band: Gig["matchBand"] }[] {
+  const tiers = gig.matchedGroupTiers;
+  if (tiers && Object.keys(tiers).length > 0) {
+    return Object.entries(tiers).map(([groupId, tier]) => ({ groupId, tier, band: gig.matchedGroupBands?.[groupId] }));
+  }
+  return [{ groupId: undefined, tier: gig.tier, band: gig.matchBand }];
+}
+
+function overrideMatches(o: SubmitPolicyOverride, gig: Gig): boolean {
+  if (o.sourceId !== undefined && o.sourceId !== gig.sourceId) return false;
+  if (o.groupId === undefined && o.tier === undefined) return true;
+  return gigTierEntries(gig).some((e) => (o.groupId === undefined || e.groupId === o.groupId) && (o.tier === undefined || e.tier === o.tier));
+}
+
+/** The mode for `gig`: the first matching override, else the policy's default, else `graduated` when no policy is set. */
+export function resolveSubmitMode(gig: Gig, config: Pick<Config, "submitPolicy">): ResolvedSubmitMode {
+  const policy = config.submitPolicy;
+  if (!policy) return { mode: LEGACY_DEFAULT_SUBMIT_MODE, from: "unset" };
+  const override = (policy.overrides ?? []).find((o) => overrideMatches(o, gig));
+  if (override) return { mode: override.mode, from: "override", override };
+  return { mode: policy.default, from: "default" };
+}
+
+/** `auto` mode's fit check: some group (the same one) has an allowed tier and, unless turned off, an in-band rate. */
+export function passesAutoFit(gig: Gig, policy: SubmitPolicyConfig | undefined): boolean {
+  const tiers = policy?.autoTiers ?? DEFAULT_AUTO_TIERS;
+  const requireInBand = policy?.requireInBand ?? true;
+  return gigTierEntries(gig).some((e) => e.tier !== undefined && tiers.includes(e.tier) && (!requireInBand || e.band === "in-band"));
+}

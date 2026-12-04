@@ -527,8 +527,10 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     expect(decision.fired).toBe(true);
     expect(decision.reasons).toEqual(["all checks passed"]);
     expect(decision.ruleSnapshot).toEqual(rule);
+    expect(decision.mode).toBe("graduated");
     const persisted = listAutoFireDecisions(gigKey, { db });
-    expect(persisted[0]).toEqual(decision);
+    // `mode` is returned to the caller but has no column of its own.
+    expect(persisted[0]).toEqual({ ...decision, mode: undefined });
   });
 
   it("every evaluateAutoFire() call persists exactly one autofire_decisions row, whatever the outcome", () => {

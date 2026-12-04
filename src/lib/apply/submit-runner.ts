@@ -1,0 +1,88 @@
+// Carries out one submission through a SubmitAdapter, after asking
+// evaluateAutoFire() (autofire.ts) whether the owner's submit policy
+// allows it. One shared implementation for every trigger: the scheduler
+// right after an auto-draft, approving a draft under "on-approval", and an
+// explicit "submit this now" from the MCP server.
+//
+// Never throws: every outcome comes back as a SubmitOutcome, and failures
+// also raise an issue (src/lib/notify/issues.ts). Has no config-resolving
+// read of its own; the caller passes the Config it already has.
+import { raiseIssue } from "../notify/issues.js";
+import { getDraft, getGig, markDraftFailed, markDraftSubmitted, markDraftSubmitting } from "../store/index.js";
+import { getSubmitAdapter } from "../submit/adapter.js";
+import type { ApplyProfileConfig, Config, SubmitMode } from "../types.js";
+import { evaluateAutoFire } from "./autofire.js";
+
+export type SubmitOutcome =
+  | { status: "submitted"; mode: SubmitMode | undefined; confirmation: string }
+  | { status: "not-submitted"; mode: SubmitMode | undefined; dryRun: boolean; reasons: string[] }
+  | { status: "failed"; mode: SubmitMode | undefined; error: string };
+
+export interface AttemptSubmitDeps {
+  evaluateAutoFireFn?: typeof evaluateAutoFire;
+  getSubmitAdapterFn?: typeof getSubmitAdapter;
+  /** Prefix for the log lines, so the scheduler's own lines stay recognisable. */
+  logPrefix?: string;
+}
+
+export async function attemptSubmit(key: string, config: Config, applyProfile: ApplyProfileConfig, deps: AttemptSubmitDeps = {}): Promise<SubmitOutcome> {
+  const evaluateAutoFireFn = deps.evaluateAutoFireFn ?? evaluateAutoFire;
+  const getSubmitAdapterFn = deps.getSubmitAdapterFn ?? getSubmitAdapter;
+  const logPrefix = deps.logPrefix ?? "gigradar";
+
+  let decision: ReturnType<typeof evaluateAutoFire>;
+  try {
+    decision = evaluateAutoFireFn(key, config);
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    console.error(`${logPrefix}: auto-fire evaluation failed for "${key}" — ${message}`);
+    await raiseIssue({
+      severity: "warning",
+      source: `autofire-eval:${key}`,
+      title: "Auto-fire evaluation failed",
+      message,
+      context: { gigKey: key },
+    });
+    return { status: "failed", mode: undefined, error: message };
+  }
+  if (!decision.fired) {
+    return { status: "not-submitted", mode: decision.mode, dryRun: decision.dryRun === true, reasons: decision.reasons };
+  }
+
+  const gig = getGig(key);
+  const draft = getDraft(key);
+  const adapter = gig ? getSubmitAdapterFn(gig.sourceId) : undefined;
+  if (!gig || !draft || !adapter) {
+    // Structurally shouldn't happen -- evaluateAutoFire() only returns
+    // fired:true after confirming a gig, a draft, and a registered adapter
+    // all exist. Defense-in-depth, not the primary mechanism.
+    const error = `auto-fire decision said fire for "${key}" but the gig/draft/adapter it needs is missing.`;
+    console.error(`${logPrefix}: ${error}`);
+    return { status: "failed", mode: decision.mode, error };
+  }
+
+  // The status to put back if the attempt fails: a never-approved draft
+  // must not come out of a failed attempt recorded as approved.
+  const restoreTo = draft.status === "approved" ? "approved" : "draft";
+  markDraftSubmitting(key);
+  try {
+    const result = await adapter.submit(gig, draft.content, applyProfile);
+    markDraftSubmitted(key);
+    console.log(`${logPrefix}: auto-fired application for "${gig.title}" (${key}).`);
+    return { status: "submitted", mode: decision.mode, confirmation: result?.confirmation ?? "" };
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    markDraftFailed(key, message, { restoreTo });
+    // severity "error", not "warning" -- unlike an evaluation bug above,
+    // this is a real submission ATTEMPT that failed; a materially bigger
+    // deal (see design-discussion.md §3.3 in the notifications-epic docs).
+    await raiseIssue({
+      severity: "error",
+      source: `autofire-submit:${key}`,
+      title: "Auto-fire submit failed",
+      message,
+      context: { gigKey: key, sourceId: gig.sourceId },
+    });
+    return { status: "failed", mode: decision.mode, error: message };
+  }
+}

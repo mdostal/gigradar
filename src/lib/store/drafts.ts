@@ -153,9 +153,26 @@ export function markDraftSubmitting(gigKey: string, opts: DbOption & { now?: str
  * surfaced to stderr here too so a failure is never completely silent even
  * if the caller's own logging path is somehow skipped.
  */
-export function markDraftFailed(gigKey: string, reason: string, opts: DbOption & { now?: string } = {}): void {
+export function markDraftFailed(
+  gigKey: string,
+  reason: string,
+  opts: DbOption & { now?: string; restoreTo?: "draft" | "approved" } = {},
+): void {
   console.error(`gigradar: auto-fire submit failed for "${gigKey}": ${reason}`);
-  setDraftStatus(gigKey, "approved", opts);
+  // `restoreTo` is the status the draft had before markDraftSubmitting().
+  // A draft that was never approved (graduated or auto mode) must go back
+  // to 'draft', not be recorded as approved: 'approved' counts toward
+  // graduation and stamps approved_at.
+  const restoreTo = opts.restoreTo ?? "approved";
+  if (restoreTo === "approved") {
+    setDraftStatus(gigKey, "approved", opts);
+    return;
+  }
+  const db = opts.db ?? getDb();
+  const result = db.prepare(`UPDATE application_drafts SET status = 'draft' WHERE gig_key = :gig_key`).run({ gig_key: gigKey });
+  if (Number(result.changes) === 0) {
+    throw new Error(`gigradar store: markDraftFailed: no draft with gig_key "${gigKey}"`);
+  }
 }
 
 interface AutoFireDecisionRow {
