@@ -8,9 +8,9 @@ test("resume rules and draft overrides survive a reload", async ({ page }) => {
   await rules.getByLabel("Default resume").selectOption({ label: "Leadership" });
   await rules.getByRole("button", { name: "Add rule" }).click();
   await rules.getByLabel("Title pattern").fill("Fractional CTO");
-  await rules.getByLabel("Resume", { exact: true }).selectOption({ label: "AI Engineering" });
+  await rules.getByRole("combobox", { name: "Resume", exact: true }).selectOption({ label: "AI Engineering" });
   await page.getByRole("button", { name: "Save config" }).click();
-  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
   await page.reload();
   await expect(rules.getByLabel("Title pattern")).toHaveValue("Fractional CTO");
 
@@ -19,7 +19,7 @@ test("resume rules and draft overrides survive a reload", async ({ page }) => {
   await expect(page.getByText("Draft resume · Leadership")).toBeVisible();
   await expect(page.getByText(/the title matched/)).toBeVisible();
 
-  const override = page.getByLabel("Resume override");
+  const override = page.getByRole("combobox", { name: "Resume override" });
   await override.selectOption({ label: "Leadership" });
   await expect(page.getByText("Chosen resume · Leadership")).toBeVisible();
   await page.reload();

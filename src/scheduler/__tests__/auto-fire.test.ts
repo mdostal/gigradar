@@ -200,6 +200,8 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
     expect(getDraft(key, { db })?.status).toBe("submitted");
     const storedGig = db.prepare("SELECT status FROM gigs WHERE key = ?").get(key) as { status: string };
     expect(storedGig.status).toBe("applied");
+    expect(db.prepare("SELECT resume_used FROM applications WHERE gig_key = ?").get(key))
+      .toMatchObject({ resume_used: RESUME_ID });
   });
 
   it("a SubmitAdapter throwing is caught, logged, never crashes the cycle, and leaves the draft safely 'approved' (not stuck 'submitting')", async () => {
@@ -265,11 +267,10 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
     let callCount = 0;
     registerSubmitAdapter({
       id: sourceId,
-      prepare: async (_gig, _draft, _profile, attachment) => ({
-        readResumeFileName: async () => attachment.fileName,
+      prepare: async (gig, _draft, _profile, attachment) => ({
+        readResumeFileName: async () => gig.externalId === "fail-1" ? "previous-resume.pdf" : attachment.fileName,
         submit: async () => {
           callCount += 1;
-          if (callCount === 1) throw new Error("first one fails");
           return { ok: true, confirmation: "ok" };
         },
       }),
@@ -284,5 +285,9 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
 
     expect(getDraft(`${sourceId}:fail-1`, { db })?.status).toBe("approved");
     expect(getDraft(`${sourceId}:ok-1`, { db })?.status).toBe("submitted");
+    expect(callCount).toBe(1);
+    expect(listIssues({ open: true }, { db })).toEqual(expect.arrayContaining([
+      expect.objectContaining({ message: expect.stringContaining("previous-resume.pdf") }),
+    ]));
   });
 });
