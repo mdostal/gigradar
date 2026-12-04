@@ -246,11 +246,14 @@ async function attemptAutoFire(
   applyProfile: ApplyProfileConfig,
   evaluateAutoFireFn: typeof evaluateAutoFire,
   getSubmitAdapterFn: typeof getSubmitAdapter,
-): Promise<void> {
+): Promise<"submitted" | "held" | "failed"> {
   // The shared implementation lives in src/lib/apply/submit-runner.ts so
   // every trigger (this one, approving under "on-approval", an explicit
-  // submit) decides and submits the same way.
-  await attemptSubmit(key, config, applyProfile, { evaluateAutoFireFn, getSubmitAdapterFn, logPrefix: "gigradar scheduler" });
+  // submit) decides and submits the same way. "held" is any decision not
+  // to send (policy, cap, dry run), which the sweep summary counts apart
+  // from a failed attempt.
+  const outcome = await attemptSubmit(key, config, applyProfile, { evaluateAutoFireFn, getSubmitAdapterFn, logPrefix: "gigradar scheduler" });
+  return outcome.status === "not-submitted" ? "held" : outcome.status;
 }
 
 /**
@@ -306,21 +309,22 @@ export async function runAutoDraft(
   getDraftFn: typeof getDraft,
   evaluateAutoFireFn: typeof evaluateAutoFire = evaluateAutoFire,
   getSubmitAdapterFn: typeof getSubmitAdapter = getSubmitAdapter,
-): Promise<void> {
-  if (!config.autoDraftOnScan) return;
+) {
+  const counts = { drafted: 0, draftFailures: 0, submitted: 0, held: 0, failed: 0 };
+  if (!config.autoDraftOnScan) return { ...counts, state: "disabled" as const };
 
   const credential = resolveLlmCredential();
   if (!credential) {
     console.log(
       "gigradar scheduler: autoDraftOnScan is enabled but ANTHROPIC_API_KEY is not set — skipping auto-draft this cycle.",
     );
-    return;
+    return { ...counts, state: "missing-credential" as const };
   }
   if (!config.applyProfile) {
     console.log(
       "gigradar scheduler: autoDraftOnScan is enabled but no apply profile is configured (set one up in /config) — skipping auto-draft this cycle.",
     );
-    return;
+    return { ...counts, state: "missing-profile" as const };
   }
   const applyProfile = config.applyProfile;
 
@@ -341,14 +345,19 @@ export async function runAutoDraft(
     .filter((r) => isGreenInBandForAnyGroup(r.gig) && getDraftFn(gigKey(r.gig.sourceId, r.gig.externalId)) === undefined)
     .slice(0, AUTO_DRAFT_CAP);
 
-  let draftedCount = 0;
   for (const r of eligible) {
     const key = gigKey(r.gig.sourceId, r.gig.externalId);
     try {
       await stageApplicationFn(r, config, credential);
-      draftedCount += 1;
+      counts.drafted += 1;
     } catch (e) {
+      counts.draftFailures += 1;
       const message = e instanceof Error ? e.message : String(e);
+      // Below the applicant's pay floor: the filter working, not a failure.
+      if (e instanceof Error && e.name === "BelowPayFloorError") {
+        console.log(`gigradar scheduler: not drafting "${r.gig.title}" (${key}): ${message}`);
+        continue;
+      }
       console.error(`gigradar scheduler: auto-draft failed for "${r.gig.title}" (${key}) — ${message}`);
       await raiseIssue({
         severity: "warning",
@@ -365,10 +374,12 @@ export async function runAutoDraft(
     // its own try/catch (attemptAutoFire) so one gig's auto-fire outcome
     // never affects another's, and never retroactively "fails" the
     // drafting step that already succeeded.
-    await attemptAutoFire(key, config, applyProfile, evaluateAutoFireFn, getSubmitAdapterFn);
+    const outcome = await attemptAutoFire(key, config, applyProfile, evaluateAutoFireFn, getSubmitAdapterFn);
+    counts[outcome] += 1;
   }
 
-  console.log(`gigradar scheduler: ${draftedCount} gig(s) auto-drafted this cycle.`);
+  console.log(`gigradar scheduler: ${counts.drafted} gig(s) auto-drafted this cycle.`);
+  return { ...counts, state: "completed" as const };
 }
 
 /**
@@ -647,7 +658,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
       // auto-draft-on-scan epic: opt-in, off by default (config.autoDraftOnScan
       // unset/false is a no-op inside runAutoDraft() itself) — see that
       // function's own doc comment above for the full behavior.
-      await runAutoDraft(config, result.passed, stageApplicationFn, getDraftFn);
+      const applications = await runAutoDraft(config, result.passed, stageApplicationFn, getDraftFn);
 
       // notify-on-green-match story: opt-in, off by default (same no-op
       // pattern as runAutoDraft() above) — see that function's own doc
@@ -666,6 +677,15 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
           `gigradar scheduler: stale-gig maintenance — ${retiered} re-tiered, ${rebanded} re-banded, ${archived} archived (expired_unapplied).`,
         );
       }
+      const summary = {
+        finishedAt: new Date(nowFn()).toISOString(),
+        found: result.results.length,
+        passed: result.passed.length,
+        failedSources: [...erroredIds],
+        skippedSources: skippedSourceIds,
+        applications,
+      };
+      console.log(`gigradar scheduler: sweep summary ${JSON.stringify(summary)}`);
     } catch (e) {
       // Anything that reaches here is, by construction, OUTSIDE runRadar()'s
       // own per-source try/catch (that function never throws for a single

@@ -376,10 +376,20 @@ export interface RankBucketAssignment {
 }
 
 /** Full user configuration. Lives in the user's own storage, never in the repo. */
+/**
+ * Pay and availability for applications, in USD. The asks are what gets
+ * quoted when a form or posting asks. The floors are private: they only
+ * decide whether a gig is worth drafting for, and are never written into a
+ * prompt, a draft, a form answer or a message.
+ */
 export interface ApplicationTerms {
   hourlyAsk: number;
+  /** Private. A filter only. */
   hourlyFloor: number;
+  /** Private. A filter only. */
   annualFloor: number;
+  /** Salary to quote for a full-time role with no posted range. Omitted: no figure is quoted. */
+  annualAsk?: number;
   availableWeeklyHours: number;
 }
 
@@ -474,6 +484,12 @@ export interface Config {
    * `autoFire.killSwitch` still stops every mode.
    */
   submitPolicy?: SubmitPolicyConfig;
+  /**
+   * How the apply queue is drained: per-platform daily caps and the retry
+   * limit. See `ApplyConfig` below and `src/lib/apply/queue.ts`. Omitted =>
+   * the built-in defaults (`DEFAULT_PLATFORM_RATE_LIMITS`, 3 attempts).
+   */
+  apply?: ApplyConfig;
   /**
    * Which app-icon option (favicon + in-app header mark) to render — an id
    * from `APP_ICONS` in src/lib/app-icons.ts. Omitted (or an id that no
@@ -599,6 +615,29 @@ export interface SubmitPolicyConfig {
   requireInBand?: boolean;
   /** Evaluate and log every decision, but send nothing. For testing a policy before turning it on. */
   dryRun?: boolean;
+}
+
+/** A cap on applications to one platform. */
+export interface PlatformRateLimit {
+  /** Most applications submitted on the platform in any rolling 24 hours. 0 switches the platform off. */
+  perDay: number;
+}
+
+/**
+ * Apply-queue settings (`Config.apply`). Separate from `submitPolicy`:
+ * that decides whether an application is sent at all, this paces the ones
+ * that are.
+ */
+export interface ApplyConfig {
+  /**
+   * Daily caps keyed by platform id (see `platformForUrl()`), e.g.
+   * `{ "linkedin-easy-apply": { "perDay": 40 } }`. An entry here replaces
+   * the built-in default for that platform; a platform with neither is
+   * uncapped.
+   */
+  rateLimits?: Record<string, PlatformRateLimit>;
+  /** How many times a queue item is tried before a `failed` result parks it. Omitted => 3. */
+  maxAttempts?: number;
 }
 
 /**

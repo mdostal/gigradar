@@ -150,7 +150,7 @@ describe("stageApplication: successful draft generation and persistence (AC7)", 
     const gig = makeGig({ sourceId: "braintrust", externalId: "1", company: "Acme" });
     seedGig(gig);
     const config = makeConfig(REAL_APPLY_PROFILE);
-    config.applicationTerms = { hourlyAsk: 250, hourlyFloor: 100, annualFloor: 250_000, availableWeeklyHours: 40 };
+    config.applicationTerms = { hourlyAsk: 140, hourlyFloor: 87, annualFloor: 163_000, availableWeeklyHours: 30 };
     const content: DraftContent = { coverText: "Dear Acme team...", answers: { "Why?": "Great fit." } };
     mockGenerateDraft.mockResolvedValueOnce(content);
 

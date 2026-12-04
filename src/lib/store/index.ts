@@ -1,6 +1,6 @@
 // Public API of the SQLite-backed Gig store. This is the only import path
 // anything outside src/lib/store should use — see docs/ARCHITECTURE.md.
-export { DEFAULT_BUSY_TIMEOUT_MS, closeDb, getDb } from "./db.js";
+export { DEFAULT_BUSY_TIMEOUT_MS, closeDb, getDb, withTransaction } from "./db.js";
 export { getDefaultDataDir, getDefaultDbPath } from "./path.js";
 export { getGig, getLastSeenMax, gigKey, listGigs, listGroupScores, recordScan, setOutcome, setRankBucket, setStatus, setTier } from "./gigs.js";
 export type { DbOption, RecordScanOptions } from "./gigs.js";
@@ -45,22 +45,80 @@ export { deleteApplicantAnswer, listApplicantAnswers, saveApplicantAnswer } from
 export type { GetDbOptions } from "./db.js";
 export type {
   AdapterRunStatus,
+  ApplyAnswerUsed,
+  ApplyAttemptStatus,
+  ApplyQueueLastStatus,
+  ApplyQueueState,
+  ConsentDecision,
   DraftFilter,
   DraftStatus,
   GigFilter,
   GigStatus,
+  NeedsAnswerScope,
+  NeedsAnswerStatus,
   OutcomeReason,
   ScanSummary,
   SourceScanBatch,
   StoredAdapterRun,
   StoredAdapterRunResult,
   StoredApplicantAnswer,
+  StoredApplyAttempt,
+  StoredApplyQueueItem,
   StoredAutoFireDecision,
   StoredChatPreference,
+  StoredConsent,
   StoredDraft,
   StoredGig,
   StoredInterviewPrep,
+  StoredNeedsAnswer,
   StoredScanCycle,
 } from "./types.js";
 
 export { countRecentApplications, listApplications, recordApplication } from "./applications.js";
+
+// Apply queue, result log, needs-answer inbox and consent log (PANT-1863,
+// PANT-1868, PANT-1838, PANT-1865). Policy on top of these (rate limits,
+// the daily cap) is src/lib/apply/queue.ts.
+export { APPLY_ATTEMPT_STATUSES, APPLY_QUEUE_STATES } from "./types.js";
+export {
+  DEFAULT_APPLY_LEASE_MS,
+  DEFAULT_MAX_APPLY_ATTEMPTS,
+  FAILED_RETRY_BACKOFF_MS,
+  claimNextApplyItem,
+  clearPlatformHold,
+  completeApplyItem,
+  deferPlatform,
+  enqueueApplication,
+  extendApplyLease,
+  getApplyItem,
+  getPlatformHold,
+  listApplyQueue,
+  queueStateForStatus,
+  recoverStaleApplyItems,
+  requeueAnswered,
+  requeueApplyItem,
+  requeueParked,
+} from "./apply-queue.js";
+export type {
+  ApplyQueueFilter,
+  ClaimApplyItemInput,
+  CompleteApplyItemInput,
+  CompleteApplyItemOutcome,
+  EnqueueApplicationInput,
+} from "./apply-queue.js";
+export {
+  applyTally,
+  countAttemptsSince,
+  finishApplyAttempt,
+  getApplyAttempt,
+  listApplyAttempts,
+  markInterruptedAttempts,
+  platformSubmissionTimes,
+  startApplyAttempt,
+} from "./apply-attempts.js";
+export type { ApplyAttemptFilter, ApplyTallyRow, FinishApplyAttemptInput, StartApplyAttemptInput } from "./apply-attempts.js";
+export { dismissNeedsAnswer, listNeedsAnswer, needsAnswerKey, raiseNeedsAnswer, resolveNeedsAnswer } from "./needs-answer.js";
+export type { NeedsAnswerKeyOptions, RaiseNeedsAnswerInput } from "./needs-answer.js";
+export { foldText, keyTokens } from "./text-key.js";
+export { listConsents, logConsent } from "./consent-log.js";
+export type { ConsentFilter, LogConsentInput } from "./consent-log.js";
