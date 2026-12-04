@@ -112,7 +112,7 @@ describe("page extractors", () => {
   it("ship a script for every built-in tracker that stands alone and returns what parse() returns", () => {
     const pages: Record<string, string[]> = {
       wellfound: ["wellfound-ongoing.html", "wellfound-archived.html"],
-      gofractional: ["gofractional-work.html"],
+      gofractional: ["gofractional-work.html", "gofractional-past-jobs.html"],
       linkedin: ["linkedin-applied-1.html", "linkedin-applied-2.html", "linkedin-interview.html", "linkedin-in-progress.html", "linkedin-saved.html"],
     };
     for (const tracker of BUILTIN_TRACKERS) {

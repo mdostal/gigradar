@@ -2473,6 +2473,15 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   days). LinkedIn is an `auth: "none"` source: the tracker needs
   `settings.cdpUrl` or `settings.sessionStatePath` on the `linkedin`
   source, or the pages imported from a signed-in browser.
+- **GoFractional past jobs** (#292). `/work` keeps "Past jobs (N)"
+  collapsed behind a button: the fetch opens it and throws when it then
+  reads fewer rows than the N the page reports. A past job carries `Job ID
+  #<8 chars>`, the suffix of its public slug, so it is matched to the
+  scanned gig by id (`jobIdFromGoFractionalUrl()`); its company name is
+  often anonymised, so a match by name would miss. `Not selected` is
+  rejected; `Job closed` is `expired`. A verification challenge on `/work`
+  is a `VerificationChallengeError`: the daily sync lists it as needs-human
+  with the URL and the next day's run tries again.
 - **Lists that are not applications.** A tracker's `lists` names lists by
   `TrackerRow.list`: `unfinished` rows (LinkedIn's in-progress tab) are
   returned in the result's `unfinished` and never recorded as applied;
