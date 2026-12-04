@@ -38,7 +38,7 @@ const OPTION_ELEMENTS = '[role="option"], option, label, li';
  * cannot render the menu that click opens. Give the fixture an opened state
  * (and a transition to it) to have the option text checked too.
  */
-export function assertActionResolves(html: string, action: FillAction, previous: FillAction | undefined, stateName = "fixture"): void {
+export function assertActionResolves(html: string, action: FillAction, previous: FillAction | undefined, stateName = "fixture"): void | false {
   const { document } = parseHTML(html);
   let found: Element[];
   try {
@@ -47,12 +47,14 @@ export function assertActionResolves(html: string, action: FillAction, previous:
     throw new Error(`fixture actuator: invalid selector for ${action.type} in state "${stateName}": ${action.selector} (${err instanceof Error ? err.message : String(err)})`);
   }
   if (action.type === "click-option" && found.length === 0 && previous?.type === "click" && previous.questionId === action.questionId) return;
+  if (found.length === 0 && action.type === "click-option" && action.typeaheadInput) return false;
   const container = found[0];
   if (!container) throw new Error(`fixture actuator: selector for ${action.type} matches nothing in state "${stateName}": ${action.selector}`);
   if (action.type !== "click-option") return;
   const text = (el: Element) => (el.textContent ?? "").replace(/\s+/g, " ").trim();
-  const options = Array.from(container.querySelectorAll(OPTION_ELEMENTS)).map(text);
+  const options = Array.from(container.querySelectorAll(action.optionSelector ?? OPTION_ELEMENTS)).map(text);
   if (!options.includes(action.optionText.replace(/\s+/g, " ").trim())) {
+    if (action.typeaheadInput) return false;
     throw new Error(`fixture actuator: no option "${action.optionText}" in ${action.selector} in state "${stateName}" (rendered: ${options.join(" | ") || "none"})`);
   }
 }
@@ -117,7 +119,7 @@ export function createFixtureActuator(options: FixtureActuatorOptions): FixtureA
       requireOpen();
       const failure = options.failOn?.(action);
       if (failure !== undefined) throw new Error(failure);
-      if (options.checkSelectors) assertActionResolves(htmlOf(state), action, performed[performed.length - 1], state);
+      const outcome = options.checkSelectors ? assertActionResolves(htmlOf(state), action, performed[performed.length - 1], state) : undefined;
       performed.push(action);
       const next = options.transition?.(state, action, performed);
       if (next !== undefined && next !== state) {
@@ -125,6 +127,7 @@ export function createFixtureActuator(options: FixtureActuatorOptions): FixtureA
         state = next;
         visited.push(state);
       }
+      return outcome;
     },
     async close() {
       closed += 1;
