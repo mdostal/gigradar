@@ -83,7 +83,9 @@ describe("each 12/3 failure mode fails its check", () => {
   it("a field the form reported in error fails valid_fields", () => {
     const f = fixture("smartrecruiters-in-dialog");
     const t = referenceFiller(f, knowledge);
-    t.fields["hear-about"] = { ...t.fields["hear-about"], error: "Please make a selection" };
+    const hear = t.fields["hear-about"];
+    if (!hear) throw new Error("reference filler left hear-about untouched");
+    t.fields["hear-about"] = { ...hear, error: "Please make a selection" };
     expect(failing(f, t)).toEqual(["valid_fields"]);
   });
 
@@ -140,7 +142,7 @@ describe("each 12/3 failure mode fails its check", () => {
       suite: "builtin",
     });
     expect(report.score).toBe(0);
-    expect(report.results[0].checks.every((c) => !c.pass && c.problems[0].includes("selector not found"))).toBe(true);
+    expect(report.results[0]?.checks.every((c) => !c.pass && c.problems[0]?.includes("selector not found"))).toBe(true);
   });
 });
 
@@ -183,7 +185,7 @@ describe("suite loading", () => {
     const dir = writeSuite(fixture("braintrust-proposal"));
     const suites = loadSuites({ GIGRADAR_EVAL_FIXTURES_DIR: dir });
     expect(suites.map((s) => s.name)).toEqual(["builtin", "private"]);
-    expect(suites[1].fixtures).toHaveLength(1);
+    expect(suites[1]?.fixtures).toHaveLength(1);
   });
 
   it("rejects an expected answer for a field that is not on the form", () => {

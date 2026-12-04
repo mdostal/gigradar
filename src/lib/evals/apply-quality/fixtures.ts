@@ -58,7 +58,7 @@ export function loadSuite(dir: string, name: string): EvalSuite {
 }
 
 /** The built-in suite, plus the private suite when GIGRADAR_EVAL_FIXTURES_DIR is set. */
-export function loadSuites(env: NodeJS.ProcessEnv = process.env): EvalSuite[] {
+export function loadSuites(env: Partial<Record<string, string>> = process.env): EvalSuite[] {
   const suites = [loadSuite(BUILTIN_FIXTURES_DIR, "builtin")];
   const privateDir = env.GIGRADAR_EVAL_FIXTURES_DIR;
   if (privateDir) suites.push(loadSuite(privateDir, "private"));

@@ -4,6 +4,12 @@ import type { EvalReport } from "@/lib/evals/apply-quality/types";
 import type { StoredApplyEvalRun } from "@/lib/store/apply-evals";
 import { buildSuiteViews } from "../evals-view";
 
+async function builtinReport(now: string): Promise<EvalReport> {
+  const [report] = await runApplyEvals({ now });
+  if (!report) throw new Error("no builtin suite report");
+  return report;
+}
+
 function stored(report: EvalReport, id: string): StoredApplyEvalRun {
   return {
     id,
@@ -19,7 +25,7 @@ function stored(report: EvalReport, id: string): StoredApplyEvalRun {
 
 describe("buildSuiteViews (PANT-1847)", () => {
   it("shows the latest run per suite, builtin first, with per-check totals and history", async () => {
-    const [good] = await runApplyEvals({ now: "2026-12-03T00:00:00.000Z" });
+    const good = await builtinReport("2026-12-03T00:00:00.000Z");
     const failing: EvalReport = {
       ...good,
       ranAt: "2026-12-02T00:00:00.000Z",
@@ -31,6 +37,7 @@ describe("buildSuiteViews (PANT-1847)", () => {
     const views = buildSuiteViews([stored(priv, "p"), stored(failing, "b1"), stored(good, "b2")]);
     expect(views.map((v) => v.suite)).toEqual(["builtin", "private"]);
     const builtin = views[0];
+    if (!builtin) throw new Error("no builtin view");
     expect(builtin.ranAt).toBe("2026-12-03T00:00:00.000Z");
     expect(builtin.scorePercent).toBe(100);
     expect(builtin.checks).toHaveLength(6);
@@ -42,11 +49,9 @@ describe("buildSuiteViews (PANT-1847)", () => {
   });
 
   it("lists every problem of a failing run", async () => {
-    const [good] = await runApplyEvals({
-      candidate: "reference",
-      now: "2026-12-03T00:00:00.000Z",
-    });
+    const good = await builtinReport("2026-12-03T00:00:00.000Z");
     const r0 = good.results[0];
+    if (!r0) throw new Error("no fixture results");
     const bad: EvalReport = {
       ...good,
       results: [
@@ -59,7 +64,7 @@ describe("buildSuiteViews (PANT-1847)", () => {
       ],
     };
     const [view] = buildSuiteViews([stored(bad, "x")]);
-    expect(view.failures).toEqual([
+    expect(view?.failures).toEqual([
       { fixtureId: r0.fixtureId, platform: r0.platform, check: "traceable", problem: "invented X" },
       { fixtureId: r0.fixtureId, platform: r0.platform, check: "traceable", problem: "invented Y" },
     ]);

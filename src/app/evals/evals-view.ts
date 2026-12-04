@@ -33,6 +33,7 @@ export function buildSuiteViews(runs: StoredApplyEvalRun[]): SuiteView[] {
   for (const [suite, list] of bySuite) {
     const sorted = [...list].sort((a, b) => b.ranAt.localeCompare(a.ranAt));
     const latest = sorted[0];
+    if (!latest) continue;
     const report: EvalReport = latest.report;
     views.push({
       suite,

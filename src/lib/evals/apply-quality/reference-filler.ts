@@ -121,8 +121,9 @@ export function referenceFiller(fixture: FormFixture, knowledge: ApplicantKnowle
     let value: string | undefined;
     let source: AnswerSource | undefined;
     const profileHit = PROFILE_LABELS.find((p) => p.pattern.test(field.label));
-    if (profileHit && knowledge.profile[profileHit.key] !== undefined) {
-      value = fitToField(field, knowledge.profile[profileHit.key]);
+    const profileFact = profileHit ? knowledge.profile[profileHit.key] : undefined;
+    if (profileHit && profileFact !== undefined) {
+      value = fitToField(field, profileFact);
       source = { kind: "profile", key: profileHit.key };
     } else {
       const saved = recallAnswer(field.label, knowledge);
