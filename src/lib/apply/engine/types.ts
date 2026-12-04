@@ -81,7 +81,7 @@ export type FillAction =
   /** A REAL click (pointer events), never a synthetic value set. */
   | (FillActionBase & { type: "click"; selector: string })
   /** Click the option whose visible text is exactly `optionText`, inside the container `selector`. */
-  | (FillActionBase & { type: "click-option"; selector: string; optionText: string })
+  | (FillActionBase & { type: "click-option"; selector: string; optionText: string; optionSelector?: string; typeaheadInput?: string })
   /** `fileRef` is opaque to drivers and the engine; the actuator resolves it (a local path for Playwright). */
   | (FillActionBase & { type: "upload"; selector: string; fileRef: string })
   | (FillActionBase & { type: "check"; selector: string; checked: boolean });
@@ -133,7 +133,8 @@ export interface FormActuator {
   /** The page as it is now. The engine re-snapshots through this after filling and after submit. */
   html(): Promise<string>;
   url(): Promise<string>;
-  perform(action: FillAction): Promise<void>;
+  /** False means a typeahead rendered no matching option and its query was cleared. */
+  perform(action: FillAction): Promise<void | false>;
   close(): Promise<void>;
 }
 
