@@ -122,6 +122,29 @@ INSERT INTO applications (gig_key, channel, submitted_at)
 
 CREATE INDEX IF NOT EXISTS idx_applications_submitted_at ON applications(submitted_at);
 
+CREATE TABLE IF NOT EXISTS apply_queue (
+  gig_key       TEXT NOT NULL REFERENCES gigs(key),
+  channel       TEXT NOT NULL,
+  state         TEXT NOT NULL CHECK (state IN ('queued', 'running', 'parked', 'finished')),
+  attempts      INTEGER NOT NULL DEFAULT 0,
+  not_before    TEXT NOT NULL,
+  last_result   TEXT,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  worker_pid    INTEGER,
+  needs_check   INTEGER NOT NULL DEFAULT 0 CHECK (needs_check IN (0, 1)),
+  PRIMARY KEY (gig_key, channel)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_apply_queue_running_channel ON apply_queue(channel) WHERE state = 'running';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_apply_queue_running_gig ON apply_queue(gig_key) WHERE state = 'running';
+CREATE INDEX IF NOT EXISTS idx_apply_queue_eligible ON apply_queue(channel, state, not_before);
+
+CREATE TABLE IF NOT EXISTS apply_queue_deferrals (
+  channel TEXT PRIMARY KEY,
+  not_before TEXT NOT NULL
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS application_confirmation_emails (
   mailbox TEXT NOT NULL,
   message_id TEXT NOT NULL,

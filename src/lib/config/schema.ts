@@ -237,6 +237,9 @@ export const ConfigSchema = z.object({
   groups: z.array(GroupConfigSchema).min(1),
   schedule: z.string().optional(),
   applyProfile: ApplyProfileConfigSchema.optional(),
+  apply: z.object({
+    rateLimits: z.record(z.string().regex(/^[a-z0-9][a-z0-9-]*$/), z.number().int().positive()).optional(),
+  }).optional(),
   content: ContentConfigSchema.optional(),
   applicationTerms: z.object({
     hourlyAsk: z.number().positive(),

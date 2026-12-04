@@ -384,6 +384,8 @@ export interface ApplicationTerms {
 }
 
 export interface Config {
+  /** Per-platform submission caps in the trailing 24 hours. */
+  apply?: { rateLimits?: Record<string, number> };
   content?: ContentConfig;
   /** Optional application compensation and availability preferences in USD. */
   applicationTerms?: ApplicationTerms;
