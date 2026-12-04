@@ -1758,7 +1758,9 @@ Greenhouse, is PANT-1857).
     one. Its `html()` returns the live DOM with typed, ticked and selected
     state written into attributes, because `page.content()` alone does not
     show them. `createFixtureActuator()` (`testing/fixture-actuator.ts`) is
-    the scripted in-memory one that tests use.
+    the scripted in-memory one that tests use. With `checkSelectors` it
+    refuses an action whose selector matches nothing in the current fixture,
+    or whose option text is not among the rendered options.
   - `runApplyItem(item, deps)` (`run.ts`) runs one application through
     injected ports. It imports no store and no browser.
 - **What a driver returns.** A `FormSnapshot` has a `state` (`form`,
@@ -1772,15 +1774,21 @@ Greenhouse, is PANT-1857).
   profile, answer memory or the chosen resume, or the question stays
   unanswered. Nothing is guessed or composed.
   - Identity questions (name, email, phone, links) match a profile key on the
-    whole label.
+    whole label. A key that spells the label wins over an alias: "City" is
+    answered by `city`, never by a `location` that may hold more.
   - A saved answer is used only when its saved question equals the label
-    after normalisation, or when the label is its topic and adds no word the
-    saved question lacks. A near miss matches nothing: a work-authorisation
-    answer does not answer a sponsorship or citizenship question.
+    after normalisation, or is the same question reworded: the topic's words
+    are in the label, and the label and the saved question have the same
+    meaningful words. The check runs both ways, so a word either side adds
+    ("without sponsorship", "in the future") makes it a different question.
+    Symbols that change the meaning are part of a word: `C++`, `C#`, `.NET`,
+    `5+`, `<` and `>`. A near miss matches nothing.
   - A choice is made by option text, never by position. An answer that is not
     one of the options leaves the question unanswered.
-  - Digits-only and number fields get plain digits (`$185,000` becomes
-    `185000`). An answer over `maxLength` is left out, never truncated.
+  - Digits-only and number fields get plain digits only when the saved answer
+    is plainly one number: `$185,000` and `$185k` both become `185000`. An
+    answer with a unit or a range (`2 weeks`, `$250/hr`, `150-200`) is left
+    out. An answer over `maxLength` is left out, never truncated.
   - Long free text and consents need an exact saved answer. A legal
     commitment (typed-name signature, NDA, non-compete, arbitration) is never
     given by the engine. Every consent given or declined is returned as a
@@ -1795,30 +1803,52 @@ Greenhouse, is PANT-1857).
   4. Resolve answers. A required question with no answer calls
      `onNeedsAnswer` for each one and returns `needs-answer`. Nothing is
      filled.
-  5. Perform the planned actions and snapshot again. Displayed errors, or a
-     dropdown that does not show the chosen option, return `failed`.
+  5. Perform the planned actions and snapshot again. Displayed errors return
+     `failed`. So does any answered question that does not hold its answer
+     when read back: a text field still empty or holding something else, a
+     choice or checkbox not showing the answer. An action that did not throw
+     proves nothing. (A file input cannot be read back; the form's own errors
+     cover a missing file.) If the fill revealed new questions, steps 4 and 5
+     repeat for them, at most three rounds, so a required question that only
+     appears later is answered or stops the run.
   6. Ask `decideSubmit(item)`. Not allowed returns `filled` with the
      decision's reasons. This is where the caller applies the owner's submit
      policy (`evaluateAutoFire()`, see "Submit policy" above); the engine has
      no opinion of its own.
   7. Perform the submit action and snapshot again, waiting a short while for
-     the page to change (`deps.settle`). A confirmation state returns
-     `submitted` with the text observed. Human verification returns
-     `needs-human`. Anything else returns `failed`.
+     the page to change (`deps.settle`). A read that throws while the page
+     is navigating is retried. A confirmation state returns `submitted` with
+     the text observed. Human verification returns `needs-human`. Anything
+     else returns `failed`.
 
   **Success is only an observed confirmation.** A submit that did not throw
   is not a success. `ApplyResult.submitAttempted` tells a `failed` or
   `needs-human` after the click (outcome unknown, check before retrying)
   from one before it. An exception from the driver or actuator returns
   `failed` with its message. The actuator is always closed and
-  `onAttemptEnd` is called exactly once.
+  `onAttemptEnd` is called exactly once; if it throws, the result is still
+  returned with a reason saying it could not be logged.
 - **What a result holds.** An `ApplyResult` has the status, the reasons, the
   labels and sources of the answers used (`profile:<key>`, `answer:<topic>`,
   `resume:<id>`), the unanswered questions, the consents and the resume id.
-  It never holds an answer value or anything from the browser session.
-- **Greenhouse** (`drivers/greenhouse.ts`) matches `boards.greenhouse.io`,
-  `job-boards.greenhouse.io` and any URL with a `gh_jid` parameter. It parses
-  the page with `linkedom`.
+  It never holds an answer value or anything from the browser session. Text
+  that comes off the page (form errors, the confirmation, exception messages)
+  has answer values, email addresses and phone numbers redacted, and the
+  confirmation is cut to its heading or first sentence.
+- **Greenhouse** (`drivers/greenhouse.ts`) matches `boards.greenhouse.io`
+  and `job-boards.greenhouse.io` over http(s), and a URL with a `gh_jid`
+  parameter unless its host is another ATS. It parses the page with
+  `linkedom`. Its fixtures are hand-written to mirror the real markup, so
+  **the selectors still need one confirmation against a live page**.
+  - A `gh_jid` careers page usually embeds the form in a cross-origin
+    iframe, which the page's HTML does not contain. The snapshot then throws
+    "embedded Greenhouse form: open the iframe URL ... directly", so the
+    caller can retry with that URL.
+  - Human verification is checked before anything else. A page is a
+    confirmation only when the form and every submit control are gone and
+    the confirmation is visible.
+  - A required control is never dropped. One with no label, or with neither
+    an id nor a unique name, makes the snapshot throw.
   - Its dropdowns are react-select comboboxes. React ignores a synthetic
     value, so each is planned as a `click` on the control and then a
     `click-option` by visible text. The options are not in the HTML until the
