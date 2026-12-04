@@ -2295,7 +2295,10 @@ The engine's ports are bound like this:
   and is never typed into a form: a name field is answered from answer
   memory like any other question, so the first form that asks puts it in
   the inbox once. An answer saved for one posting (category
-  `posting:<gigKey>`) is only recalled for that posting.
+  `posting:<gigKey>`) is only recalled for that posting, and never feeds
+  another gig's draft. A question is posting-specific when it is a long
+  free-text prompt or a short one about this company or role
+  (`isPostingQuestion()`).
 - **decideSubmit**: first `extendApplyLease()` (a lane that lost its lease
   does not send), then `evaluateAutoFire(gigKey, config, {channel:
   "agent"})`. That is the same decision engine every other send path uses,
@@ -2306,9 +2309,9 @@ The engine's ports are bound like this:
   scoped to the posting; anything else is asked once for every posting.
 - **onConsent**: `logConsent()`.
 
-`config` may be a function. It is then called once per item, so the kill
-switch, dry run or a policy change reaches a running drain at the next
-item; the runner passes one.
+`config` may be a function. It is then read before each item and again at
+the moment of sending, so the kill switch, dry run or a policy change
+stops even the application being filled; the runner passes one.
 
 `answerNeeded()` takes only an open item. A choice question takes one of
 its choices. A posting-scoped question is saved under that posting's

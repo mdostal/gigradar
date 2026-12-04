@@ -15,7 +15,8 @@ import { listApplicantAnswers, raiseNeedsAnswer, recordApplication, getApplyItem
 import { listIssues } from "../../notify/issues.js";
 import type { Config, Gig } from "../../types.js";
 import { rememberAnswer } from "../answer-memory.js";
-import { answerNeeded, applyOverview, drainApplyQueue, enqueueGigForApply, markApplicationSent, requeueApplication, runNextApplication } from "../apply-loop.js";
+import { listConfirmedDraftAnswers, saveCorrectedDraftAnswer } from "../../content/answer-sources.js";
+import { answerNeeded, applyOverview, isPostingQuestion, drainApplyQueue, enqueueGigForApply, markApplicationSent, requeueApplication, runNextApplication } from "../apply-loop.js";
 import { nextApplyItem } from "../queue.js";
 import { createFixtureActuator } from "../engine/testing/fixture-actuator.js";
 import type { FillAction } from "../engine/types.js";
@@ -436,14 +437,11 @@ describe("the send decision", () => {
     const keys = [seedGig("4000001"), seedGig("4000002", { company: "Example Logistics" })];
     remember();
     for (const k of keys) enqueueGigForApply(k, { db, now: NOW });
-    let calls = 0;
-    const live = () => {
-      calls += 1;
-      return calls === 1 ? config({ default: "auto" }) : config({ default: "auto" }, { autoFire: { killSwitch: true, rules: [] } });
-    };
+    let killed = false;
+    const live = () => (killed ? config({ default: "auto" }, { autoFire: { killSwitch: true, rules: [] } }) : config({ default: "auto" }));
     const openActuator = vi.fn(() => page());
 
-    const drained = await drainApplyQueue({ platform: "greenhouse", lane: "lane-1", config: live, db, now: () => NOW, openActuator, settle: { attempts: 2, delayMs: 0, sleep: async () => {} } });
+    const drained = await drainApplyQueue({ platform: "greenhouse", lane: "lane-1", config: live, db, now: () => NOW, openActuator, onStep: () => { killed = true; }, settle: { attempts: 2, delayMs: 0, sleep: async () => {} } });
 
     expect(drained.steps.map((s) => s.result.status)).toEqual(["submitted"]);
     expect(drained.stopped.reason).toBe("kill-switch");
@@ -541,6 +539,85 @@ describe("answerNeeded", () => {
     const item = raise("Do you need relocation support?");
     expect(() => answerNeeded(item.id, { answer: "No", topic: "work-authorization" }, { db })).toThrow(/different question/);
     expect(listApplicantAnswers({ db })).toMatchObject([{ topic: "work-authorization", answer: "Yes" }]);
+  });
+});
+
+describe("second review", () => {
+  it("a submit click that throws after landing is an unknown outcome: parked, flagged, never re-opened", async () => {
+    const key = seedGig("4000001");
+    remember();
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    const actuator = page();
+    const perform = actuator.perform.bind(actuator);
+    actuator.perform = async (action) => {
+      await perform(action);
+      if (action.type === "click" && action.selector === SUBMIT) throw new Error("Timeout 30000ms exceeded waiting for navigation");
+    };
+    const cfg = config({ default: "auto" });
+
+    const step = await runNextApplication(loop(cfg, actuator).opts);
+
+    expect(step.ran && step.result.status).toBe("needs-human");
+    expect(getApplyItem(item.id, { db })).toMatchObject({ state: "parked", needsCheck: true });
+    const again = loop(cfg);
+    expect((await runNextApplication({ ...again.opts, now: () => "2026-03-02T12:00:00.000Z" })).ran).toBe(false);
+    expect(again.openActuator).not.toHaveBeenCalled();
+  });
+
+  it("the kill switch engaged while the form is being filled stops that send", async () => {
+    const key = seedGig("4000001");
+    remember();
+    enqueueGigForApply(key, { db, now: NOW });
+    let killed = false;
+    const actuator = page();
+    const perform = actuator.perform.bind(actuator);
+    actuator.perform = async (action) => {
+      killed = true;
+      return perform(action);
+    };
+    const live = () => (killed ? config({ default: "auto" }, { autoFire: { killSwitch: true, rules: [] } }) : config({ default: "auto" }));
+
+    const step = await runNextApplication({ ...loop(config({ default: "auto" }), actuator).opts, config: live });
+
+    expect(step.ran && step.result.status).toBe("filled");
+    expect(actuator.performed.some((a) => a.type === "click" && a.selector === SUBMIT)).toBe(false);
+    expect(listApplications({ db })).toEqual([]);
+  });
+
+  it("a short question about this company is posting-specific; a standing fact is not", () => {
+    expect(isPostingQuestion("text", "Why do you want to work here?")).toBe(true);
+    expect(isPostingQuestion("text", "What interests you about this role?")).toBe(true);
+    expect(isPostingQuestion("textarea", "Anything else?")).toBe(true);
+    expect(isPostingQuestion("text", "First Name")).toBe(false);
+    expect(isPostingQuestion("text", "What are your salary expectations in USD?")).toBe(false);
+    expect(isPostingQuestion("select", "Why are you leaving your current role?")).toBe(false);
+  });
+
+  it("two postings whose default topics collide keep one answer each", () => {
+    const a = seedGig("7");
+    const b = seedGig("8", { company: "Example Logistics" });
+    const qa = raiseNeedsAnswer({ question: WHY, kind: "textarea", options: null, gigKey: a, platform: "greenhouse", scope: "posting" }, { db, now: NOW }).item;
+    const qb = raiseNeedsAnswer({ question: WHY, kind: "textarea", options: null, gigKey: b, platform: "greenhouse", scope: "posting" }, { db, now: NOW }).item;
+    expect(qb.id).not.toBe(qa.id);
+
+    answerNeeded(qa.id, { answer: "For the robots." }, { db, now: NOW });
+    answerNeeded(qb.id, { answer: "For the trucks." }, { db, now: NOW });
+
+    expect(listApplicantAnswers({ db }).map((x) => [x.category, x.answer]).sort()).toEqual([
+      [`posting:${a}`, "For the robots."],
+      [`posting:${b}`, "For the trucks."],
+    ]);
+  });
+
+  it("a posting's answer never feeds another gig's draft, and a draft edit does not rewrite it", () => {
+    const a = seedGig("4000001");
+    const q = raiseNeedsAnswer({ question: WHY, kind: "textarea", options: null, gigKey: a, platform: "greenhouse", scope: "posting" }, { db, now: NOW }).item;
+    answerNeeded(q.id, { answer: "For the robots." }, { db, now: NOW });
+    rememberAnswer({ topic: "work-authorization", question: AUTH, answer: "Yes" }, { db, now: NOW });
+
+    expect(listConfirmedDraftAnswers(db).map((x) => x.question)).toEqual([AUTH]);
+    saveCorrectedDraftAnswer(db, WHY, "A different company entirely.");
+    expect(listApplicantAnswers({ db }).filter((x) => x.category === `posting:${a}`).map((x) => x.answer)).toEqual(["For the robots."]);
   });
 });
 

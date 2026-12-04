@@ -85,6 +85,18 @@ export type ApplyLoopStep =
 
 const nowIso = (opts: { now?: () => string }): string => opts.now?.() ?? new Date().toISOString();
 
+/**
+ * Whether an answer to this question is about one posting rather than a
+ * standing fact about the owner: any long free-text prompt, and a short
+ * one that asks about this company, role or team ("Why do you want to work
+ * here?"). Choice questions are always standing facts.
+ */
+export function isPostingQuestion(kind: string, label: string): boolean {
+  if (kind === "textarea") return true;
+  if (kind !== "text") return false;
+  return /\bwhy\b|\bcover letter\b|\b(interest(ed|s)?|excites?|appeals?|attract(s|ed)?)\b.*\b(us|our|this|here|role|position|company|team)\b|\babout (us|this (role|position|job|company))\b/i.test(label);
+}
+
 /** Category that marks a saved answer as written for one posting only. */
 export const postingCategory = (gigKey: string): string => `posting:${gigKey}`;
 const isPostingCategory = (category: string | null | undefined): boolean => category?.startsWith("posting:") === true;
@@ -210,15 +222,6 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     submitAttempted: false,
   });
 
-  // "manual" means gigradar does not apply for this gig at all: an
-  // unattended fill that nobody is watching helps no one, so nothing opens.
-  const gig = getGig(item.gigKey, { db });
-  if (!gig) return finish(stopped("skipped", `no gig with key "${item.gigKey}"`));
-  const mode = resolveSubmitMode(gig, config);
-  if (mode.mode === "manual") {
-    return finish(stopped("blocked", 'submit policy is "manual" for this gig: gigradar does not apply for it'));
-  }
-
   // An earlier attempt at this item died mid-run and may already have sent
   // it. Nothing here can tell from the form alone, so it is not opened
   // again: the owner checks the site and either records the application or
@@ -226,6 +229,15 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   if (item.needsCheck) {
     await raiseCheckIssue();
     return finish(stopped("needs-human", "an earlier attempt was interrupted and may have sent this application: check the site before it is retried"));
+  }
+
+  // "manual" means gigradar does not apply for this gig at all: an
+  // unattended fill that nobody is watching helps no one, so nothing opens.
+  const gig = getGig(item.gigKey, { db });
+  if (!gig) return finish(stopped("skipped", `no gig with key "${item.gigKey}"`));
+  const mode = resolveSubmitMode(gig, config);
+  if (mode.mode === "manual") {
+    return finish(stopped("blocked", 'submit policy is "manual" for this gig: gigradar does not apply for it'));
   }
 
   // Nothing can fill a form no driver understands, so no browser is opened for it.
@@ -268,7 +280,9 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
         if (!extendApplyLease(item.id, { lane, now: nowIso(opts), claimSeq: item.claimSeq }, { db })) {
           return { allowed: false, reasons: ["this lane no longer holds the item's lease"] };
         }
-        const decision = evaluateAutoFire(item.gigKey, config, { db, now: nowIso(opts), channel: "agent" });
+        // Read again at the moment of sending: the kill switch engaged while the form was being filled stops this send too.
+        const current = typeof opts.config === "function" ? opts.config() : config;
+        const decision = evaluateAutoFire(item.gigKey, current, { db, now: nowIso(opts), channel: "agent" });
         return { allowed: decision.fired, reasons: decision.reasons };
       },
       onNeedsAnswer: (question) => {
@@ -279,9 +293,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
             options: question.options ?? null,
             gigKey: item.gigKey,
             platform,
-            // A long free-text prompt is about this posting ("why us?"); a
-            // short or multiple-choice one is asked everywhere.
-            scope: question.kind === "textarea" ? "posting" : "global",
+            scope: isPostingQuestion(question.kind, question.label) ? "posting" : "global",
           },
           { db, now: nowIso(opts) },
         );
@@ -376,9 +388,13 @@ export function answerNeeded(
   const postingGig = open.scope === "posting" ? open.gigs[0]?.gigKey : undefined;
   const category = postingGig !== undefined ? postingCategory(postingGig) : input.category;
   const existing = listApplicantAnswers({ db: opts.db });
+  // A topic may be reused only for the same question in the same scope: a
+  // posting's answer never replaces another posting's or a standing one.
   const sameQuestion = (topic: string) => {
     const held = existing.find((a) => a.topic === topic);
-    return !held || answerQuestionKey(held.question) === answerQuestionKey(open.question);
+    if (!held) return true;
+    const sameScope = postingGig !== undefined ? held.category === category : !isPostingCategory(held.category);
+    return sameScope && answerQuestionKey(held.question) === answerQuestionKey(open.question);
   };
   let topic: string;
   if (input.topic?.trim() && postingGig === undefined) {
@@ -389,7 +405,7 @@ export function answerNeeded(
   } else {
     // A saved answer is replaced only by a new answer to the same question:
     // two questions whose default topics collide get distinct topics.
-    const base = normalizeTopic(postingGig !== undefined ? `${open.question} ${postingGig}` : open.question);
+    const base = normalizeTopic(postingGig !== undefined ? `${open.question} ${postingGig}` : open.question).slice(0, 120);
     topic = base;
     // ("v2", not "2": normalizeTopic() drops one-character tokens.)
     for (let n = 2; !sameQuestion(topic); n += 1) topic = `${base}-v${n}`;
