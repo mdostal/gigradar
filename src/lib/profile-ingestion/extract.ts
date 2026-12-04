@@ -124,7 +124,7 @@ export function htmlToText(html: string): string {
   return decodeBasicHtmlEntities(withoutTags).replace(/\s+/g, " ").trim();
 }
 
-type LinkFetchResult = { text: string } | { warning: string };
+type LinkFetchResult = { text: string; links?: string[] } | { warning: string };
 
 /** Wall-clock cap on the whole fetch() call — see design-discussion.md §3 step 3. */
 const FETCH_TIMEOUT_MS = 10_000;
@@ -272,7 +272,7 @@ async function readBodyWithSizeCap(response: Response, controller: AbortControll
  * raw resolved IP, or raw exception text — link failures never carry
  * any of those).
  */
-async function fetchAndExtractLink(url: string): Promise<LinkFetchResult> {
+export async function fetchAndExtractLink(url: string, crawl = false): Promise<LinkFetchResult> {
   const blockedWarning = await findBlockedTargetWarning(url);
   if (blockedWarning) {
     return { warning: blockedWarning };
@@ -293,7 +293,7 @@ async function fetchAndExtractLink(url: string): Promise<LinkFetchResult> {
   try {
     let response: Response;
     try {
-      response = await fetch(url, { signal: controller.signal });
+      response = await fetch(url, { signal: controller.signal, ...(crawl ? { redirect: "error" } : {}) });
     } catch (e) {
       console.error(`fetchAndExtractLink: fetch failed for "${url}":`, e);
       return { warning: `Couldn't fetch "${url}": couldn't fetch this link.` };
@@ -336,7 +336,10 @@ async function fetchAndExtractLink(url: string): Promise<LinkFetchResult> {
       return { warning: `Couldn't fetch "${url}": couldn't fetch this link.` };
     }
 
-    return { text: htmlToText(html) };
+    if (!crawl) return { text: htmlToText(html) };
+    const links = Array.from(html.matchAll(/<a\b[^>]*?\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi),
+      (match) => match[1] ?? match[2] ?? match[3]);
+    return { text: htmlToText(html), links };
   } finally {
     clearTimeout(timeoutId);
   }

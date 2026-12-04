@@ -1,6 +1,5 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 
@@ -72,7 +71,7 @@ function addClaim(tree: ProfileTree, claim: ProfileClaim, evidence: Evidence, al
 }
 
 export async function ingestProfileDocuments(
-  documents: Iterable<ProfileDocument>,
+  documents: Iterable<ProfileDocument> | AsyncIterable<ProfileDocument>,
   cacheDir: string,
   extract: (text: string) => Promise<ProfileClaim[]>,
   employerAliases: Record<string, string> = {},
@@ -82,7 +81,7 @@ export async function ingestProfileDocuments(
   const aliases = new Map(Object.entries(employerAliases).map(([key, value]) => [normalize(key), value]));
   const failures: Array<{ source: string; stage: "read" | "extract" }> = [];
   let cacheHits = 0;
-  for (const document of documents) {
+  for await (const document of documents) {
     let stage: "read" | "extract" = "read";
     try {
       const text = await document.load();

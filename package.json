@@ -25,7 +25,8 @@
     "mcp": "NODE_OPTIONS=--experimental-sqlite tsx src/mcp/server.ts",
     "scheduler": "NODE_OPTIONS=--experimental-sqlite tsx src/scheduler/index.ts",
     "electron": "npm run build && electron electron/main.ts",
-    "update": "bash scripts/update.sh"
+    "update": "bash scripts/update.sh",
+    "profile:ingest": "tsx scripts/ingest-profile.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.39",
