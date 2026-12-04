@@ -109,6 +109,15 @@ async function seed(): Promise<void> {
   store.saveApplicantAnswer({ topic: "work-authorization", question: "Are you authorized to work in the United States?", answer: "Yes", category: "eligibility", source: "demo seed" });
   store.saveApplicantAnswer({ topic: "notice-period", question: "When can you start?", answer: "Within two weeks", category: "availability", source: "demo seed" });
 
+  // Apply queue (/apply): the two drafted gigs wait in the queue, and one
+  // form question waits for the owner in the needs-answer inbox.
+  const { platformForUrl } = await import("../src/lib/apply/queue.js");
+  for (const n of ["001", "002"]) {
+    const gig = store.getGig(key(n))!;
+    store.enqueueApplication({ gigKey: gig.key, platform: platformForUrl(gig.url), url: gig.url, company: gig.company ?? null, role: gig.title, payTop: gig.rate?.max ?? gig.rate?.min ?? null, hasDraft: true });
+  }
+  store.raiseNeedsAnswer({ question: "Do you hold an active security clearance?", kind: "select", options: ["Yes", "No"], gigKey: key("002"), platform: platformForUrl("https://jobs.example.test/demo-002") });
+
   // Audit log: ask the submit policy about four gigs, the same call an
   // agent makes through the MCP `check_submit` tool. Each call writes one
   // autofire_decisions row. Dry run is on, so nothing is ever "fired".
