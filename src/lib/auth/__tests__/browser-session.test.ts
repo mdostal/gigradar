@@ -54,12 +54,14 @@ const executablePathMock = vi.fn();
 // launchMock/connect already represents.
 const launchServerMock = vi.fn();
 const connectMock = vi.fn((...args: unknown[]) => launchMock(...args));
+const connectOverCDPMock = vi.fn();
 
 vi.mock("playwright", () => ({
   chromium: {
     launch: (...args: unknown[]) => launchMock(...args),
     launchServer: (...args: unknown[]) => launchServerMock(...args),
     connect: (...args: unknown[]) => connectMock(...args),
+    connectOverCDP: (...args: unknown[]) => connectOverCDPMock(...args),
     executablePath: (...args: unknown[]) => executablePathMock(...args),
   },
 }));
@@ -141,6 +143,7 @@ beforeEach(() => {
     close: vi.fn().mockResolvedValue(undefined),
   });
   connectMock.mockReset();
+  connectOverCDPMock.mockReset();
   connectMock.mockImplementation((...args: unknown[]) => launchMock(...args));
   executablePathMock.mockReset();
   readSessionViaPortunusMock.mockReset();
@@ -1419,5 +1422,100 @@ describe("withBrowserSession: self-healing persistent-real-chrome fallback (owne
     ).rejects.toThrow(VerificationChallengeError);
 
     expect(isAuthenticated).not.toHaveBeenCalled(); // the fast path never even reached the caller's own predicate
+  });
+});
+
+// #302: settings.cdpUrl attaches to a browser somebody else started and
+// signed in, instead of starting one from a stored session.
+describe("withBrowserSession attached to a running browser (cdpUrl)", () => {
+  const ENDPOINT = "http://127.0.0.1:9333/devtools/secret-token";
+
+  function runningBrowser(page: ReturnType<typeof createFakePage>, contexts = 1) {
+    const browser = {
+      contexts: vi.fn().mockReturnValue(contexts === 0 ? [] : [{ newPage: vi.fn().mockResolvedValue(page) }]),
+      newContext: vi.fn(),
+      close: vi.fn().mockResolvedValue(undefined),
+    };
+    connectOverCDPMock.mockResolvedValue(browser);
+    return browser;
+  }
+
+  const options = (overrides: Record<string, unknown> = {}) => ({
+    sourceId: "target",
+    cdpUrl: ENDPOINT,
+    allowedOrigins: TARGET_ALLOWLIST,
+    url: "https://app.targetsource.example/applications",
+    isAuthenticated: async () => true,
+    attended: false,
+    ...overrides,
+  });
+
+  it("opens one tab in the running browser's own profile, runs, closes the tab and only disconnects", async () => {
+    const page = createFakePage({ url: vi.fn().mockReturnValue("https://app.targetsource.example/applications") });
+    const browser = runningBrowser(page);
+
+    const result = await withBrowserSession(options(), async (p) => {
+      expect(p).toBe(page);
+      return "rows";
+    });
+
+    expect(result).toBe("rows");
+    expect(connectOverCDPMock).toHaveBeenCalledWith(ENDPOINT);
+    expect(page.goto).toHaveBeenCalledWith("https://app.targetsource.example/applications");
+    expect(page.close).toHaveBeenCalledTimes(1);
+    expect(browser.close).toHaveBeenCalledTimes(1);
+    // No browser of ours is started, no stored session is read, and no new profile is made.
+    expect(launchMock).not.toHaveBeenCalled();
+    expect(launchServerMock).not.toHaveBeenCalled();
+    expect(spawnRealChromeMock).not.toHaveBeenCalled();
+    expect(readSessionViaPortunusMock).not.toHaveBeenCalled();
+    expect(browser.newContext).not.toHaveBeenCalled();
+  });
+
+  it("resolves an env: reference to the endpoint", async () => {
+    process.env.GIGRADAR_TEST_CDP_URL = ENDPOINT;
+    try {
+      runningBrowser(createFakePage({ url: vi.fn().mockReturnValue("https://app.targetsource.example/applications") }));
+      await withBrowserSession(options({ cdpUrl: "env:GIGRADAR_TEST_CDP_URL" }), async () => undefined);
+      expect(connectOverCDPMock).toHaveBeenCalledWith(ENDPOINT);
+    } finally {
+      delete process.env.GIGRADAR_TEST_CDP_URL;
+    }
+  });
+
+  it("fails as a signed-out session when the profile is not signed in, with no retry in a browser of ours, and still closes the tab", async () => {
+    const page = createFakePage({ url: vi.fn().mockReturnValue("https://app.targetsource.example/login") });
+    const browser = runningBrowser(page);
+    const run = vi.fn();
+    await expect(withBrowserSession(options({ isAuthenticated: async () => false }), run)).rejects.toThrow(/session expired\/invalid for source "target"/);
+    expect(run).not.toHaveBeenCalled();
+    expect(page.close).toHaveBeenCalledTimes(1);
+    expect(browser.close).toHaveBeenCalledTimes(1);
+    expect(spawnRealChromeMock).not.toHaveBeenCalled();
+  });
+
+  it("reads nothing when the tab ended up on a site outside the allowlist", async () => {
+    runningBrowser(createFakePage({ url: vi.fn().mockReturnValue("https://elsewhere.example/applications") }));
+    const run = vi.fn();
+    await expect(withBrowserSession(options(), run)).rejects.toThrow(/sent to another site/);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("lets a verification challenge through as its own error", async () => {
+    runningBrowser(createFakePage({ title: vi.fn().mockResolvedValue("Just a moment... | Cloudflare"), url: vi.fn().mockReturnValue("https://app.targetsource.example/applications") }));
+    await expect(withBrowserSession(options(), async () => undefined)).rejects.toBeInstanceOf(VerificationChallengeError);
+  });
+
+  it("never puts the endpoint in an error when the browser cannot be reached or has no profile", async () => {
+    connectOverCDPMock.mockRejectedValue(new Error(`connect ECONNREFUSED ${ENDPOINT}`));
+    const unreachable = await withBrowserSession(options(), async () => undefined).catch((e: Error) => e.message);
+    expect(unreachable).toMatch(/could not attach to the running browser/);
+    expect(unreachable).not.toContain("9333");
+    expect(unreachable).not.toContain("secret-token");
+
+    runningBrowser(createFakePage(), 0);
+    const noProfile = await withBrowserSession(options(), async () => undefined).catch((e: Error) => e.message);
+    expect(noProfile).toMatch(/no open profile/);
+    expect(noProfile).not.toContain("secret-token");
   });
 });

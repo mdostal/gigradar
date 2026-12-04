@@ -1,0 +1,262 @@
+// #302: a board's rows reach the reconciler three ways (gigradar's own
+// fetch, a saved page, rows a page-side extractor returned) and all three
+// must end in the same ledger. Fixtures are saved pages with invented
+// data. No browser and no network: the "page" is the fixture, parsed, and
+// the extractor script is run over it as text, the way a browser would.
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseHTML } from "linkedom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Config, SourceConfig } from "../../types.js";
+
+const withBrowserSessionMock = vi.fn();
+vi.mock("../../auth/browser-session.js", () => ({
+  withBrowserSession: (...args: unknown[]) => withBrowserSessionMock(...args),
+}));
+
+import { closeDb, listApplicationLedger, listGigs } from "../../store/index.js";
+import { latestTrackerRuns } from "../../store/tracker-runs.js";
+import { listTrackerSnapshots } from "../../store/tracker-snapshots.js";
+import { runDailyTrackerSync } from "../../../scheduler/daily-trackers.js";
+import { importTrackerRows } from "../import.js";
+import { syncTracker } from "../reconcile.js";
+import { BUILTIN_TRACKERS, registerAllTrackers } from "../register-all.js";
+import { getTracker, registerTracker, type StatusTracker, type TrackerRow } from "../tracker.js";
+import { historyOf, seedApplication, seedGig, stageOf, useTrackerDb } from "./tracker-test-helpers.js";
+
+useTrackerDb();
+registerAllTrackers();
+
+const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
+const fixture = (name: string) => fs.readFileSync(path.join(FIXTURES, name), "utf8");
+
+/** Evaluates an extractor script against a saved page, as a browser's "evaluate" would against the live one. */
+function evaluateInPage(script: string, html: string): TrackerRow[] {
+  const run = new Function("document", `return ${script};`) as (doc: unknown) => TrackerRow[];
+  // Through JSON, as the rows would cross from a page to the caller.
+  return JSON.parse(JSON.stringify(run(parseHTML(html).document))) as TrackerRow[];
+}
+
+/** withBrowserSession() as the trackers use it: hands the callback a page that is the fixture for the URL asked for. */
+function servePages(pages: Record<string, string>) {
+  withBrowserSessionMock.mockImplementation(async (options: { url: string }, run: (page: unknown) => Promise<unknown>) => {
+    const html = pages[options.url];
+    if (html === undefined) throw new Error(`test: no fixture for ${options.url}`);
+    return run({
+      waitForLoadState: async () => undefined,
+      waitForSelector: async () => undefined,
+      evaluate: async (script: string) => evaluateInPage(script, html),
+    });
+  });
+}
+
+const AT = "2026-11-20T15:00:00.000Z";
+const configFor = (sourceId: string): Config => ({ sources: [{ id: sourceId, enabled: true, settings: { sessionStatePath: "/fake/session.json" } } as SourceConfig] }) as unknown as Config;
+
+/** Everything a sync leaves behind that the owner can see, without wall-clock columns. */
+function ledgerState() {
+  return {
+    gigs: listGigs().map((g) => [g.key, g.title, g.company ?? null, g.status, g.outcomeReason ?? null, g.url]).sort(),
+    applications: listApplicationLedger().map((a) => [a.gigKey, a.channel, a.stage, a.submittedAt, a.stageUpdatedAt, a.dateKnown]).sort(),
+    history: listGigs().map((g) => [g.key, historyOf(g.key)]).sort(),
+  };
+}
+
+/** Starts the test's database over, so two ways in can be compared from the same starting point. */
+function freshDb(): void {
+  closeDb();
+  fs.rmSync(process.env.GIGRADAR_DB_PATH!, { force: true });
+  for (const suffix of ["-wal", "-shm"]) fs.rmSync(`${process.env.GIGRADAR_DB_PATH}${suffix}`, { force: true });
+}
+
+function seedWellfound(): void {
+  // One scanned gig the board will match by job id, one application made
+  // elsewhere that the archived page will expire.
+  seedGig({ sourceId: "wellfound", externalId: "4100200-founding-cto", title: "Founding CTO (Remote)", url: "https://wellfound.com/jobs/4100200-founding-cto" });
+  const other = seedGig({ sourceId: "mail-digest", externalId: "d-17", title: "VP Engineering", company: "Lakeshore Analytics", url: "https://wellfound.com/jobs/4100300-vp-engineering" });
+  seedApplication(other, "manual");
+}
+
+function seedGoFractional(): void {
+  const key = seedGig({ sourceId: "gofractional", externalId: "head-of-data-1a2b3c4d", title: "Head of Data", company: "Lakeshore Analytics", url: "https://www.gofractional.com/job/head-of-data-1a2b3c4d" });
+  seedApplication(key, "manual");
+}
+
+const WELLFOUND_PAGES = {
+  "https://wellfound.com/jobs/applications": fixture("wellfound-ongoing.html"),
+  "https://wellfound.com/jobs/applications/archived": fixture("wellfound-archived.html"),
+};
+
+beforeEach(() => {
+  withBrowserSessionMock.mockReset();
+});
+
+describe("page extractors", () => {
+  it("parse a saved Wellfound page into rows, skipping the tab links", () => {
+    expect(getTracker("wellfound")!.parse!(fixture("wellfound-ongoing.html"))).toEqual([
+      { company: "Acme Robotics", title: "Founding CTO", stageLabel: "Pending", updatedText: "Nov 26", applicationUrl: "https://wellfound.com/jobs/applications/700100200-4100200" },
+      { company: "Harbor Labs", title: "Head of Platform", stageLabel: "Under Consideration", updatedText: "Nov 30", applicationUrl: "https://wellfound.com/jobs/applications/700100201-4100201" },
+    ]);
+  });
+
+  it("parse a saved GoFractional page into rows, reading the name and the title and not the cell around them", () => {
+    expect(getTracker("gofractional")!.parse!(fixture("gofractional-work.html"))).toEqual([
+      { company: "Northwind Robotics", title: "Fractional CTO", stageLabel: "Applied", updatedText: "3 days ago" },
+      { company: "Lakeshore Analytics", title: "Head of Data", stageLabel: "Passed", updatedText: "2 months ago" },
+    ]);
+  });
+
+  it("ship a script for every built-in tracker that stands alone and returns what parse() returns", () => {
+    const pages: Record<string, string[]> = { wellfound: ["wellfound-ongoing.html", "wellfound-archived.html"], gofractional: ["gofractional-work.html"] };
+    for (const tracker of BUILTIN_TRACKERS) {
+      expect(tracker.extractorScript, tracker.id).toBeTypeOf("string");
+      expect(tracker.parse, tracker.id).toBeTypeOf("function");
+      // A build helper or an import in the text would be undefined in a page.
+      expect(tracker.extractorScript).not.toMatch(/__name|__vite|import\(|require\(/);
+      expect(pages[tracker.id], `add a fixture page for ${tracker.id}`).toBeDefined();
+      for (const page of pages[tracker.id]!) {
+        const rows = evaluateInPage(tracker.extractorScript!, fixture(page));
+        expect(rows.length).toBeGreaterThan(0);
+        expect(rows).toEqual(tracker.parse!(fixture(page)));
+      }
+    }
+  });
+});
+
+describe("the same ledger whichever way the rows arrive", () => {
+  it("Wellfound: fetch, saved pages, and extractor rows", async () => {
+    seedWellfound();
+    servePages(WELLFOUND_PAGES);
+    const fetched = await syncTracker("wellfound", configFor("wellfound"), { now: AT });
+    const afterFetch = ledgerState();
+    expect(fetched.rows).toBe(3);
+    expect(fetched.found.map((f) => [f.gigKey, f.gigCreated])).toEqual([["wellfound:4100200-founding-cto", false], ["wellfound:4100201", true]]);
+    expect(fetched.moved.map((m) => [m.gigKey, m.to])).toEqual([["mail-digest:d-17", "expired"]]);
+    expect(fetched.unknownLabels.map((u) => u.label)).toEqual(["Under Consideration"]);
+
+    freshDb();
+    seedWellfound();
+    const fromHtml = [
+      importTrackerRows("wellfound", { html: WELLFOUND_PAGES["https://wellfound.com/jobs/applications"], takenAt: AT }),
+      importTrackerRows("wellfound", { html: WELLFOUND_PAGES["https://wellfound.com/jobs/applications/archived"], takenAt: AT }),
+    ];
+    expect(ledgerState()).toEqual(afterFetch);
+    expect(fromHtml.flatMap((r) => r.found)).toEqual(fetched.found);
+    expect(fromHtml.flatMap((r) => r.moved)).toEqual(fetched.moved);
+    expect(fromHtml.flatMap((r) => r.unknownLabels)).toEqual(fetched.unknownLabels);
+
+    freshDb();
+    seedWellfound();
+    const script = getTracker("wellfound")!.extractorScript!;
+    const rows = Object.values(WELLFOUND_PAGES).flatMap((html) => evaluateInPage(script, html));
+    const fromRows = importTrackerRows("wellfound", { rows, takenAt: AT });
+    expect(ledgerState()).toEqual(afterFetch);
+    expect({ ...fromRows }).toEqual({ ...fetched });
+  });
+
+  it("GoFractional: fetch and a saved page", async () => {
+    seedGoFractional();
+    servePages({ "https://app.gofractional.com/work": fixture("gofractional-work.html") });
+    const fetched = await syncTracker("gofractional", configFor("gofractional"), { now: AT });
+    const afterFetch = ledgerState();
+    expect(fetched.moved.map((m) => [m.gigKey, m.to])).toEqual([["gofractional:head-of-data-1a2b3c4d", "rejected"]]);
+    expect(fetched.found.map((f) => f.title)).toEqual(["Fractional CTO"]);
+
+    freshDb();
+    seedGoFractional();
+    const imported = importTrackerRows("gofractional", { html: fixture("gofractional-work.html"), takenAt: AT });
+    expect(ledgerState()).toEqual(afterFetch);
+    expect(imported).toEqual(fetched);
+  });
+});
+
+describe("importTrackerRows", () => {
+  const row = (stageLabel: string): TrackerRow => ({ company: "Acme Robotics", title: "Founding CTO", stageLabel, applicationUrl: "https://wellfound.com/jobs/applications/700100200-4100200" });
+
+  it("keeps the rows as a snapshot dated when the page was read, and dates the stage change the same", () => {
+    seedWellfound();
+    importTrackerRows("wellfound", { rows: [row("Pending")], takenAt: "2026-11-01T10:00:00Z" });
+    importTrackerRows("wellfound", { rows: [row("Expired")], takenAt: "2026-11-15T10:00:00Z" });
+
+    const snapshots = listTrackerSnapshots<TrackerRow>({ trackerId: "wellfound" });
+    expect(snapshots.map((s) => [s.takenAt, s.via, s.rows.map((r) => r.stageLabel)])).toEqual([
+      ["2026-11-01T10:00:00.000Z", "import", ["Pending"]],
+      ["2026-11-15T10:00:00.000Z", "import", ["Expired"]],
+    ]);
+    // Stored as reconciled: with the job id its URL implies.
+    expect(snapshots[0]!.rows[0]).toMatchObject({ jobId: "4100200", list: "ongoing" });
+    const application = listApplicationLedger().find((a) => a.gigKey === "wellfound:4100200-founding-cto")!;
+    expect([application.stage, application.stageUpdatedAt]).toEqual(["expired", "2026-11-15T10:00:00.000Z"]);
+    expect(latestTrackerRuns().map((r) => [r.trackerId, r.last.outcome, r.last.ranAt])).toEqual([["wellfound", "ok", "2026-11-15T10:00:00.000Z"]]);
+  });
+
+  it("changes nothing the second time the same rows arrive, and only moves the snapshot's last-seen date", () => {
+    seedWellfound();
+    importTrackerRows("wellfound", { rows: [row("Expired")], takenAt: "2026-11-01T10:00:00Z" });
+    const before = ledgerState();
+    const again = importTrackerRows("wellfound", { rows: [row("Expired")], takenAt: "2026-11-02T10:00:00Z" });
+    expect(again.moved).toEqual([]);
+    expect(again.found).toEqual([]);
+    expect(again.current).toHaveLength(1);
+    expect(ledgerState()).toEqual(before);
+    expect(listTrackerSnapshots({ trackerId: "wellfound" }).map((s) => [s.takenAt, s.lastSeenAt])).toEqual([["2026-11-01T10:00:00.000Z", "2026-11-02T10:00:00.000Z"]]);
+  });
+
+  it("stores the fetch path's read as a snapshot too", async () => {
+    servePages(WELLFOUND_PAGES);
+    await syncTracker("wellfound", configFor("wellfound"), { now: AT });
+    expect(listTrackerSnapshots<TrackerRow>({ trackerId: "wellfound" }).map((s) => [s.takenAt, s.via, s.rows.length])).toEqual([[AT, "fetch", 3]]);
+  });
+
+  it("refuses a saved page with no rows (a sign-in page) and writes nothing, but takes an explicitly empty list", () => {
+    expect(() => importTrackerRows("wellfound", { html: fixture("sign-in.html") })).toThrow(/no application rows found/);
+    expect(listTrackerSnapshots({ trackerId: "wellfound" })).toEqual([]);
+    expect(latestTrackerRuns()).toEqual([]);
+    expect(importTrackerRows("wellfound", { rows: [] }).rows).toBe(0);
+    expect(listTrackerSnapshots({ trackerId: "wellfound" })).toHaveLength(1);
+  });
+
+  it("rejects input it cannot trust, writing nothing", () => {
+    expect(() => importTrackerRows("wellfound", {})).toThrow(/either rows or html/);
+    expect(() => importTrackerRows("wellfound", { rows: [], html: "<p>" })).toThrow(/either rows or html/);
+    expect(() => importTrackerRows("nope", { rows: [] })).toThrow(/no status tracker "nope"/);
+    expect(() => importTrackerRows("wellfound", { rows: [row("Pending")], takenAt: "next tuesday" })).toThrow(/not a date/);
+    expect(() => importTrackerRows("wellfound", { rows: [row("Pending")], takenAt: "2999-01-01T00:00:00Z" })).toThrow(/future/);
+    expect(() => importTrackerRows("wellfound", { rows: { title: "not a list" } })).toThrow();
+    expect(() => importTrackerRows("wellfound", { rows: [{ title: 7 }] })).toThrow();
+    expect(() => importTrackerRows("wellfound", { rows: [{ ...row("Pending"), applicationUrl: "not a url" }] })).toThrow();
+    expect(listGigs()).toEqual([]);
+    expect(listTrackerSnapshots({ trackerId: "wellfound" })).toEqual([]);
+  });
+
+  it("drops keys a row should not have before anything is stored", () => {
+    importTrackerRows("wellfound", { rows: [{ ...row("Pending"), cookie: "x", html: "<b>" }] });
+    expect(Object.keys(listTrackerSnapshots<TrackerRow>({ trackerId: "wellfound" })[0]!.rows[0]!).sort()).toEqual(["applicationUrl", "company", "jobId", "list", "stageLabel", "title"]);
+  });
+});
+
+describe("a tracker with no fetch of its own", () => {
+  const importOnly: StatusTracker = {
+    id: "import-only-board",
+    label: "Import-only board",
+    auth: "browser-session",
+    listUrl: "https://board.example.com/applications",
+    labels: { open: { stage: "applied" }, closed: { stage: "rejected" } },
+  };
+
+  it("is fed by import, refuses a sync with a pointer to the import, and is skipped by the daily sync", async () => {
+    if (!getTracker(importOnly.id)) registerTracker(importOnly);
+    const result = importTrackerRows(importOnly.id, { rows: [{ company: "Harbor Labs", title: "Staff Engineer", stageLabel: "Closed", jobId: "j-9" }] });
+    expect(result.found.map((f) => [f.gigKey, f.stage])).toEqual([["import-only-board:j-9", "rejected"]]);
+    expect(stageOf("import-only-board:j-9")).toBe("rejected");
+
+    await expect(syncTracker(importOnly.id, configFor(importOnly.id))).rejects.toThrow(/no fetch of its own.*import_tracker_rows/);
+    expect(() => importTrackerRows(importOnly.id, { html: "<p>x</p>" })).toThrow(/cannot parse a saved page/);
+
+    const syncTrackerFn = vi.fn();
+    const summary = await runDailyTrackerSync({ config: configFor(importOnly.id), timezone: "UTC", syncTrackerFn });
+    expect(summary).toBeUndefined();
+    expect(syncTrackerFn).not.toHaveBeenCalled();
+  });
+});

@@ -24,13 +24,13 @@ function stub(rows: Scraped[]) {
   let captured: SessionOptions | undefined;
   withBrowserSessionMock.mockImplementation(async (options: SessionOptions) => {
     captured = options;
-    return rows;
+    return rows.map((r) => ({ company: r.company, title: r.title, stageLabel: r.statusLabel, updatedText: r.updatedText }));
   });
   return () => captured;
 }
 
 const cfg: SourceConfig = { id: "gofractional", enabled: true, settings: { sessionStatePath: "/fake/gf.json" } };
-const sync = async () => reconcileTrackerRows(gofractionalTracker, await gofractionalTracker.fetchApplications(cfg));
+const sync = async () => reconcileTrackerRows(gofractionalTracker, await gofractionalTracker.fetchApplications!(cfg));
 const seed = (externalId: string, title: string) => seedGig({ sourceId: "gofractional", externalId, title, url: `https://www.gofractional.com/job/${externalId}` });
 
 beforeEach(() => {
@@ -124,7 +124,7 @@ describe("gofractionalTracker", () => {
   });
 
   it("throws a specific error before opening a browser when settings.sessionStatePath is missing", async () => {
-    await expect(gofractionalTracker.fetchApplications({ id: "gofractional", enabled: true, settings: {} })).rejects.toThrow(/missing settings\.sessionStatePath/);
+    await expect(gofractionalTracker.fetchApplications!({ id: "gofractional", enabled: true, settings: {} })).rejects.toThrow(/missing settings\.sessionStatePath/);
     expect(withBrowserSessionMock).not.toHaveBeenCalled();
   });
 });

@@ -23,13 +23,14 @@ function stubTwoPages(ongoing: Scraped[], archived: Scraped[]) {
   const captured: SessionOptions[] = [];
   withBrowserSessionMock.mockImplementation(async (options: SessionOptions) => {
     captured.push(options);
-    return options.url.endsWith("/archived") ? archived : ongoing;
+    // What the page-side extractor returns: the href as an absolute URL.
+    return (options.url.endsWith("/archived") ? archived : ongoing).map(({ statusLabel, href, ...rest }) => ({ ...rest, stageLabel: statusLabel, applicationUrl: `https://wellfound.com${href}` }));
   });
   return () => captured;
 }
 
 const cfg: SourceConfig = { id: "wellfound", enabled: true, settings: { sessionStatePath: "/fake/wellfound.json" } };
-const sync = async () => reconcileTrackerRows(wellfoundTracker, await wellfoundTracker.fetchApplications(cfg));
+const sync = async () => reconcileTrackerRows(wellfoundTracker, await wellfoundTracker.fetchApplications!(cfg));
 const seed = (externalId: string, title: string) => seedGig({ sourceId: "wellfound", externalId, title, url: `https://wellfound.com/jobs/${externalId}` });
 
 beforeEach(() => {
@@ -129,7 +130,7 @@ describe("wellfoundTracker", () => {
   });
 
   it("throws a specific error before opening a browser when settings.sessionStatePath is missing", async () => {
-    await expect(wellfoundTracker.fetchApplications({ id: "wellfound", enabled: true, settings: {} })).rejects.toThrow(/missing settings\.sessionStatePath/);
+    await expect(wellfoundTracker.fetchApplications!({ id: "wellfound", enabled: true, settings: {} })).rejects.toThrow(/missing settings\.sessionStatePath/);
     expect(withBrowserSessionMock).not.toHaveBeenCalled();
   });
 });

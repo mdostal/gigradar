@@ -21,6 +21,7 @@ const EXPECTED = {
   get_prep_packet: READ_ONLY,
   list_issues: READ_ONLY,
   list_sources: READ_ONLY,
+  list_trackers: READ_ONLY,
   get_source_health: READ_ONLY,
   get_config: READ_ONLY,
   list_role_templates: READ_ONLY,
@@ -58,6 +59,7 @@ const EXPECTED = {
   answer_needed: WRITE_IDEMPOTENT,
   record_application: WRITE_IDEMPOTENT,
   import_applications: WRITE_IDEMPOTENT,
+  import_tracker_rows: WRITE_IDEMPOTENT,
   generate_prep_packet: WRITE,
   save_config_section: WRITE,
 } as const;

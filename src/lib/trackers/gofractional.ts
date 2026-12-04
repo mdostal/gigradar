@@ -4,6 +4,7 @@ import { withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { SOURCE_ORIGINS } from "../sources/origins.js";
 import { isAuthenticatedGoFractional } from "../sources/gofractional.js";
+import { cdpUrlFrom, pageExtractor } from "./extract.js";
 import type { StatusTracker, TrackerLabel, TrackerRow } from "./tracker.js";
 
 /**
@@ -67,14 +68,6 @@ async function isWorkPageHydrated(page: Page): Promise<boolean> {
 const WORK_URL = "https://app.gofractional.com/work";
 const ALLOWED_ORIGINS = SOURCE_ORIGINS["gofractional"]!;
 
-/** One `/work` table row, as scraped. */
-export interface ApplicationStatusRow {
-  company: string;
-  title: string;
-  statusLabel: string;
-  updatedText: string;
-}
-
 /**
  * GoFractional's status-badge text -> what it means. "applied", "under
  * review" and "passed" are LIVE-VERIFIED (the owner's account, 2026-08-31;
@@ -116,32 +109,36 @@ const LABELS: Readonly<Record<string, TrackerLabel>> = {
  * text node, don't trust the whole cell" discipline as the title read
  * above — falls back to the full cell's textContent if that class ever
  * disappears, rather than silently returning an empty company name.
+ *
+ * Shipped to the page as text: must stand alone (see extract.ts).
  */
-export async function scrapeApplicationStatuses(page: Page): Promise<ApplicationStatusRow[]> {
+export function extractGoFractionalRows(doc: Document): TrackerRow[] {
+  const rows: TrackerRow[] = [];
+  for (const tr of doc.querySelectorAll("table tbody tr")) {
+    const cells = [...tr.querySelectorAll("td")];
+    if (cells.length < 5) continue;
+    const company = (cells[0]?.querySelector(".line-clamp-1")?.textContent ?? cells[0]?.textContent ?? "").trim();
+    const titleCell = cells[1];
+    const title = (titleCell?.querySelector("div")?.textContent ?? titleCell?.textContent ?? "").trim();
+    const stageLabel = (cells[3]?.textContent ?? "").trim();
+    const updatedText = (cells[4]?.textContent ?? "").trim();
+    if (title.length > 0) rows.push({ company, title, stageLabel, updatedText });
+  }
+  return rows;
+}
+
+const EXTRACTOR = pageExtractor(extractGoFractionalRows);
+
+/** Waits for the table to render, then reads it with the page-side extractor. */
+export async function scrapeApplicationStatuses(page: Page): Promise<TrackerRow[]> {
   await page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => {});
   // "networkidle" alone is not a reliable signal that the table has
-  // actually rendered -- live-verified 2026-09-01 (self-healing-persistent-
-  // session-fix story): on a freshly-launched browser, the page can report
-  // idle network BEFORE the client-rendered rows appear, producing a
-  // false-empty scrape even though the account genuinely has applications.
-  // Wait for a real row to exist too; a timeout here just means the account
-  // genuinely has zero rows (or the table never renders for some other
-  // reason), same as before -- never thrown, never blocks a real empty result.
+  // rendered -- live-verified 2026-09-01: on a freshly launched browser the
+  // page can report idle network BEFORE the client-rendered rows appear,
+  // giving a false-empty read on an account that has applications. Wait
+  // for a real row too; a timeout here just means there are none.
   await page.waitForSelector("table tbody tr", { timeout: 15000 }).catch(() => {});
-  return page.evaluate(() => {
-    const rows: { company: string; title: string; statusLabel: string; updatedText: string }[] = [];
-    for (const tr of document.querySelectorAll("table tbody tr")) {
-      const cells = [...tr.querySelectorAll("td")];
-      if (cells.length < 5) continue;
-      const company = (cells[0]?.querySelector(".line-clamp-1")?.textContent ?? cells[0]?.textContent ?? "").trim();
-      const titleCell = cells[1];
-      const titleLine = (titleCell?.querySelector("div")?.textContent ?? titleCell?.textContent ?? "").trim();
-      const statusLabel = (cells[3]?.textContent ?? "").trim();
-      const updatedText = (cells[4]?.textContent ?? "").trim();
-      if (titleLine.length > 0) rows.push({ company, title: titleLine, statusLabel, updatedText });
-    }
-    return rows;
-  });
+  return page.evaluate<TrackerRow[]>(EXTRACTOR.script);
 }
 
 /** Required only for the "local" (default) session backend -- same convention as every other browser-session adapter's own sessionStatePathFrom(). */
@@ -159,13 +156,17 @@ function sessionStatePathFrom(cfg: SourceConfig): string {
 /** Reads the `/work` dashboard with the configured GoFractional session. Throws when the session is not signed in. */
 async function fetchApplications(cfg: SourceConfig): Promise<TrackerRow[]> {
   const sessionBackend = sessionBackendFrom(cfg);
-  const sessionStatePath = sessionBackend === "local" ? sessionStatePathFrom(cfg) : undefined;
+  // settings.cdpUrl: read the page in a browser that is already running
+  // and signed in. No stored session is needed then.
+  const cdpUrl = cdpUrlFrom(cfg);
+  const sessionStatePath = sessionBackend === "local" && !cdpUrl ? sessionStatePathFrom(cfg) : undefined;
 
-  const rows = await withBrowserSession(
+  return withBrowserSession(
     {
       sourceId: "gofractional",
       storageStatePathSetting: sessionStatePath,
       sessionBackend,
+      cdpUrl,
       allowedOrigins: [...ALLOWED_ORIGINS],
       url: WORK_URL,
       // isWorkPageHydrated() (this file, above) -- NOT the bare
@@ -179,7 +180,6 @@ async function fetchApplications(cfg: SourceConfig): Promise<TrackerRow[]> {
     },
     (page) => scrapeApplicationStatuses(page),
   );
-  return rows.map((row) => ({ company: row.company, title: row.title, stageLabel: row.statusLabel, updatedText: row.updatedText }));
 }
 
 export const gofractionalTracker: StatusTracker = {
@@ -189,4 +189,6 @@ export const gofractionalTracker: StatusTracker = {
   listUrl: WORK_URL,
   labels: LABELS,
   fetchApplications,
+  parse: EXTRACTOR.parse,
+  extractorScript: EXTRACTOR.script,
 };

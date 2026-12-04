@@ -4,6 +4,7 @@ import { withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom, type SessionBackend } from "../auth/session-backend.js";
 import { SOURCE_ORIGINS } from "../sources/origins.js";
 import { isAuthenticatedWellfound } from "../sources/wellfound.js";
+import { cdpUrlFrom, pageExtractor } from "./extract.js";
 import type { StatusTracker, TrackerLabel, TrackerRow } from "./tracker.js";
 
 /**
@@ -22,16 +23,6 @@ import type { StatusTracker, TrackerLabel, TrackerRow } from "./tracker.js";
 const APPLICATIONS_URL = "https://wellfound.com/jobs/applications";
 const ARCHIVED_APPLICATIONS_URL = "https://wellfound.com/jobs/applications/archived";
 const ALLOWED_ORIGINS = SOURCE_ORIGINS["wellfound"]!;
-
-/** One applications-page anchor, as scraped. */
-export interface ApplicationStatusRow {
-  company: string;
-  title: string;
-  statusLabel: string;
-  updatedText: string;
-  /** The row's real href, e.g. "/jobs/applications/985900737-4618021" or ".../archived/985900737-4618021". */
-  href: string;
-}
 
 /**
  * Wellfound's label -> what it means. "pending" and "expired" are
@@ -66,59 +57,67 @@ export function jobIdFromListingUrl(url: string): string | undefined {
   }
 }
 
-/** A scraped anchor as a tracker row. */
-export function toTrackerRow(row: ApplicationStatusRow): TrackerRow {
-  const out: TrackerRow = { company: row.company, title: row.title, stageLabel: row.statusLabel, updatedText: row.updatedText };
-  if (row.href.trim().length > 0) {
-    out.applicationUrl = `https://wellfound.com${row.href}`;
-    out.list = row.href.startsWith("/jobs/applications/archived/") ? "archived" : "ongoing";
-    const jobId = jobIdFromApplicationHref(row.href);
-    if (jobId) out.jobId = jobId;
+/** Fills in what an application URL implies: which list the row is on and the job listing's id. */
+function normalizeRow(row: TrackerRow): TrackerRow {
+  if (!row.applicationUrl) return row;
+  let href: string;
+  try {
+    href = new URL(row.applicationUrl).pathname;
+  } catch {
+    return row;
   }
+  const out: TrackerRow = { ...row, list: row.list ?? (href.startsWith("/jobs/applications/archived/") ? "archived" : "ongoing") };
+  const jobId = row.jobId ?? jobIdFromApplicationHref(href);
+  if (jobId) out.jobId = jobId;
   return out;
 }
 
 /**
- * Extracts every application-status row from one applications page (either
- * `/jobs/applications` or `/jobs/applications/archived`) via a leaf-text-
- * node walk — same technique as ateam.ts's/gofractional.ts's own
- * scrape functions (no stable CSS-module class name survives a rebuild;
- * reading visible text in document order does). Live-verified real order
- * per row: `[company, title, statusLabel, updatedText]` — the row's own
- * status "badge" `<div>` is empty (no text), so it contributes nothing and
- * never shifts this ordering.
+ * Every application row in one applications page (either
+ * `/jobs/applications` or `/jobs/applications/archived`), by a leaf-text
+ * walk: no CSS-module class name survives a rebuild, visible text in
+ * document order does. Live-verified order per row: `[company, title,
+ * statusLabel, updatedText]`; the row's status "badge" `<div>` is empty, so
+ * it never shifts that order.
+ *
+ * The "Ongoing"/"Archived" tab links (bare `/jobs/applications` and
+ * `/jobs/applications/archived`, no trailing id) match the same prefix and
+ * are not rows (live-observed 2026-09-01 producing an empty row).
+ *
+ * Shipped to the page as text: must stand alone (see extract.ts).
  */
-export async function scrapeApplicationStatuses(page: Page): Promise<ApplicationStatusRow[]> {
+export function extractWellfoundRows(doc: Document): TrackerRow[] {
+  const rows: TrackerRow[] = [];
+  for (const anchor of doc.querySelectorAll('a[href^="/jobs/applications/"]')) {
+    const href = anchor.getAttribute("href") ?? "";
+    if (href === "/jobs/applications/archived" || href === "/jobs/applications/") continue;
+    const texts: string[] = [];
+    for (const el of anchor.querySelectorAll("*")) {
+      const text = (el.textContent ?? "").trim();
+      if (el.children.length === 0 && text.length > 0) texts.push(text);
+    }
+    rows.push({
+      company: texts[0] ?? "",
+      title: texts[1] ?? "",
+      stageLabel: texts[2] ?? "",
+      updatedText: texts[3] ?? "",
+      applicationUrl: "https://wellfound.com" + href,
+    });
+  }
+  return rows;
+}
+
+const EXTRACTOR = pageExtractor(extractWellfoundRows);
+
+/** Waits for the list to render, then reads it with the page-side extractor. */
+export async function scrapeApplicationStatuses(page: Page): Promise<TrackerRow[]> {
   await page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => {});
-  // "networkidle" alone is not a reliable signal the rows have actually
-  // rendered -- see gofractional.ts's own scrapeApplicationStatuses()
-  // for the live-verified false-empty-scrape this guards against (same
-  // pattern, same fix). A timeout here just means zero real rows exist.
+  // "networkidle" alone is not a reliable sign the rows have rendered (see
+  // gofractional.ts's scrapeApplicationStatuses() for the live-verified
+  // false-empty read this guards against). A timeout here just means the
+  // list is empty.
   await page.waitForSelector('a[href^="/jobs/applications/"]', { timeout: 15000 }).catch(() => {});
-  return page.evaluate(() => {
-    // The "Ongoing"/"Archived" tab nav links themselves (bare
-    // "/jobs/applications" or "/jobs/applications/archived", no trailing
-    // "/{id}") also match this prefix — live-observed 2026-09-01 producing
-    // an empty-everything row. Excluded here rather than left to fall
-    // through to unknownStatusLabel, since it's not a real application row
-    // at all.
-    const anchors = [...document.querySelectorAll<HTMLAnchorElement>('a[href^="/jobs/applications/"]')].filter((a) => {
-      const href = a.getAttribute("href") ?? "";
-      return href !== "/jobs/applications" && href !== "/jobs/applications/archived";
-    });
-    return anchors.map((anchor) => {
-      const texts = [...anchor.querySelectorAll("*")]
-        .filter((el) => el.children.length === 0 && (el.textContent ?? "").trim().length > 0)
-        .map((el) => (el.textContent ?? "").trim());
-      return {
-        company: texts[0] ?? "",
-        title: texts[1] ?? "",
-        statusLabel: texts[2] ?? "",
-        updatedText: texts[3] ?? "",
-        href: anchor.getAttribute("href") ?? "",
-      };
-    });
-  });
+  return page.evaluate<TrackerRow[]>(EXTRACTOR.script);
 }
 
 /** Required only for the "local" (default) session backend -- same convention as every other browser-session adapter's own sessionStatePathFrom(). */
@@ -133,12 +132,13 @@ function sessionStatePathFrom(cfg: SourceConfig): string {
   return configured;
 }
 
-async function fetchApplicationsPage(url: string, sessionStatePath: string | undefined, sessionBackend: SessionBackend): Promise<ApplicationStatusRow[]> {
+async function fetchApplicationsPage(url: string, sessionStatePath: string | undefined, sessionBackend: SessionBackend, cdpUrl: string | undefined): Promise<TrackerRow[]> {
   return withBrowserSession(
     {
       sourceId: "wellfound",
       storageStatePathSetting: sessionStatePath,
       sessionBackend,
+      cdpUrl,
       allowedOrigins: [...ALLOWED_ORIGINS],
       url,
       isAuthenticated: isAuthenticatedWellfound,
@@ -157,13 +157,16 @@ async function fetchApplicationsPage(url: string, sessionStatePath: string | und
 /** Reads both applications pages with the configured Wellfound session. Throws when the session is not signed in. */
 async function fetchApplications(cfg: SourceConfig): Promise<TrackerRow[]> {
   const sessionBackend = sessionBackendFrom(cfg);
-  const sessionStatePath = sessionBackend === "local" ? sessionStatePathFrom(cfg) : undefined;
+  // settings.cdpUrl: read the page in a browser that is already running
+  // and signed in. No stored session is needed then.
+  const cdpUrl = cdpUrlFrom(cfg);
+  const sessionStatePath = sessionBackend === "local" && !cdpUrl ? sessionStatePathFrom(cfg) : undefined;
 
   const [ongoing, archived] = await Promise.all([
-    fetchApplicationsPage(APPLICATIONS_URL, sessionStatePath, sessionBackend),
-    fetchApplicationsPage(ARCHIVED_APPLICATIONS_URL, sessionStatePath, sessionBackend),
+    fetchApplicationsPage(APPLICATIONS_URL, sessionStatePath, sessionBackend, cdpUrl),
+    fetchApplicationsPage(ARCHIVED_APPLICATIONS_URL, sessionStatePath, sessionBackend, cdpUrl),
   ]);
-  return [...ongoing, ...archived].map(toTrackerRow);
+  return [...ongoing, ...archived];
 }
 
 export const wellfoundTracker: StatusTracker = {
@@ -171,7 +174,11 @@ export const wellfoundTracker: StatusTracker = {
   label: "Wellfound",
   auth: "browser-session",
   listUrl: APPLICATIONS_URL,
+  pageUrls: [APPLICATIONS_URL, ARCHIVED_APPLICATIONS_URL],
   labels: LABELS,
   fetchApplications,
+  parse: EXTRACTOR.parse,
+  extractorScript: EXTRACTOR.script,
+  normalizeRow,
   jobIdFromUrl: jobIdFromListingUrl,
 };
