@@ -150,10 +150,28 @@ function ensureApplyQueueColumns(db: DatabaseSyncType): void {
   ensureColumn(db, "apply_queue", "claimed_at", "TEXT");
   ensureColumn(db, "apply_queue", "claim_seq", "INTEGER");
   ensureColumn(db, "apply_queue", "duplicate_of", "INTEGER REFERENCES apply_queue(id)");
-  if (ensureColumn(db, "apply_queue", "needs_check", "INTEGER NOT NULL DEFAULT 0")) {
-    db.prepare("UPDATE apply_queue SET needs_check = 1 WHERE last_status = 'interrupted'").run();
-  }
   ensureColumn(db, "apply_attempts", "claim_seq", "INTEGER");
+  const cols = db.prepare("PRAGMA table_info(apply_queue)").all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === "needs_check")) {
+    // The column and its backfill land together or not at all: a crash
+    // between them would leave interrupted items unflagged for good.
+    // Flagged: every unfinished item that was ever interrupted, whatever
+    // was recorded for it afterwards (the old shape lost that knowledge
+    // on the next result).
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec("ALTER TABLE apply_queue ADD COLUMN needs_check INTEGER NOT NULL DEFAULT 0");
+      db.exec(
+        `UPDATE apply_queue SET needs_check = 1
+         WHERE state <> 'done' AND (last_status = 'interrupted'
+           OR EXISTS (SELECT 1 FROM apply_attempts a WHERE a.queue_id = apply_queue.id AND a.status = 'interrupted'))`,
+      );
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+  }
   ensureColumn(db, "apply_attempts", "outcome_unknown", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "needs_answer", "scope", "TEXT NOT NULL DEFAULT 'global' CHECK (scope IN ('global', 'posting'))");
 }

@@ -1950,7 +1950,23 @@ item's next state (`queueStateForStatus()`):
   cap. It does not write `applications`; the caller records that with
   `recordApplication()`.
 
-### Requeueing
+### Ownership rules a lane must follow
+
+- Pass the claimed item's `claimSeq` to `startApplyAttempt()` and
+  `extendApplyLease()`. Without it only a named lane that holds the lease
+  right now adopts the claim; any other attempt is logged with a token
+  that matches no claim, and its result never changes the item.
+- `startApplyAttempt()` throws when the item does not exist or is a
+  different gig or platform.
+- A lane that reports `interrupted` itself leaves the item flagged
+  `needsCheck`, the same as a lane that died.
+- `markApplyItemSent()` revokes the claim of any lane running the same gig
+  on another platform: its next `extendApplyLease()` returns null. Call
+  that right before sending.
+- With the platform cap used up, a flagged item is handed out for
+  checking only while its own unverified attempt is inside the cap's 24
+  hours (that attempt is what used the slot).
+
 
 - `requeueAnswered(needsAnswerId)` puts back the postings linked to an
   answered question, matched on gig and platform, that were parked as

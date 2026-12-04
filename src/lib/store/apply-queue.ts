@@ -249,7 +249,13 @@ export function claimNextApplyItem(input: ClaimApplyItemInput = {}, opts: DbOpti
       platformClause = " AND q.platform = ?";
       params.push(input.platform);
     }
-    if (input.needsCheckOnly) platformClause += " AND q.needs_check = 1";
+    if (input.needsCheckOnly) {
+      // Only an item whose own unverified attempt is inside the cap's window: that attempt is what already used the slot.
+      platformClause +=
+        " AND q.needs_check = 1 AND EXISTS (SELECT 1 FROM apply_attempts a WHERE a.queue_id = q.id" +
+        " AND (a.status = 'interrupted' OR a.outcome_unknown = 1) AND a.finished_at > ?)";
+      params.push(new Date(Date.parse(now) - 86_400_000).toISOString());
+    }
     const next = db
       .prepare(
         `SELECT q.id FROM apply_queue q
@@ -484,7 +490,12 @@ export function markApplyItemSent(id: number, opts: NowOption & { confirmation?:
       throw new Error(`gigradar store: apply_queue item ${id} is running; it cannot be marked as sent until its attempt ends`);
     }
     const confirmation = opts.confirmation?.trim() || "confirmed by the owner";
-    const attemptId = startApplyAttempt({ queueId: id, gigKey: item.gigKey, platform: item.platform, driverId: null, lane: "owner" }, { db, now });
+    // A lane working on this gig's copy on another platform must not send
+    // it now. Its claim is revoked: its heartbeat returns null, its result
+    // is ignored, and once its lease runs out the copy is recovered and
+    // closed as a duplicate of this one.
+    db.prepare("UPDATE apply_queue SET claim_seq = (SELECT COALESCE(MAX(claim_seq), 0) + 1 FROM apply_queue), lease_owner = NULL WHERE gig_key = ? AND id <> ? AND state = 'running'").run(item.gigKey, id);
+    const attemptId = startApplyAttempt({ queueId: id, gigKey: item.gigKey, platform: item.platform, driverId: null, lane: "owner", claimSeq: item.claimSeq }, { db, now });
     finishApplyAttempt(attemptId, { status: "submitted", confirmation, reasons: ["marked as sent by the owner"] }, { db, now });
     return finishAsSubmitted(db, id, now, confirmation);
   });
@@ -566,7 +577,8 @@ export function completeApplyItem(id: number, result: CompleteApplyItemInput, op
     ) => {
       // Only a result that settles whether an application went out clears the flag; one that used submit blind sets it.
       const verified = result.verifiedNotSent === true || lastStatus === "submitted" || (lastStatus === "duplicate" && state === "done");
-      const needsCheck = unknown ? 1 : verified ? 0 : null;
+      // A lane that reports its own attempt as interrupted does not know how far it got either.
+      const needsCheck = unknown || lastStatus === "interrupted" ? 1 : verified ? 0 : null;
       db.prepare(
         `UPDATE apply_queue SET state = ?, attempts = ?, not_before = ?, last_status = ?, last_note = ?, duplicate_of = ?,
            needs_check = COALESCE(?, needs_check),
