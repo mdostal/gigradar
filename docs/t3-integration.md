@@ -259,3 +259,34 @@ One page, `npm run start` on `127.0.0.1`, works offline with no T3:
 - That T3 picks up a project's `.mcp.json` for Claude Code threads the
   same way Claude Code does on its own. Story 3 confirms this on dragon
   with a real T3 thread.
+
+## Signed-in platform sessions
+
+| Platform | Where to use the signed-in account |
+| --- | --- |
+| LinkedIn | T3 pane for signed-in jobs and applications. Keep the existing public LinkedIn scan separate. |
+| Braintrust | T3 pane for signed-in work, with the existing public scan for discovery. |
+| GoFractional | T3 pane when the replay hits human verification. Complete verification in the browser. |
+| A.Team | Try the existing headless adapter with its scoped saved session. Use the pane when the adapter requires sign-in. |
+| Google | Use a regular browser for interactive Google sign-in and the Gmail OAuth connection for unattended mail. |
+
+For configured browser-session sources, the dashboard links to a T3 draft.
+Send the draft with agent browser access enabled to open the sign-in page
+in the pane. If a Google sign-in popup is invisible in T3, use the
+dashboard’s regular-browser link, complete the sign-in there, then use
+T3 desktop’s browser-profile import if you need that session in the pane.
+GigRadar’s **Capture login** on the Connections page is the path for
+saving a scoped session for headless use on a supported host.
+
+The local scheduler’s keepalive, and a T3 daily task that calls
+`run_scan`, refresh Portunus-backed saved sessions for the built-in
+GoFractional, A.Team and Wellfound adapters. Refresh requires the
+adapter’s authentication check to pass. A successful refresh rewrites
+the scoped session with the normal GigRadar vault TTL. An MCP scan
+reports any post-scan refresh failures in `sessionRefreshFailures`.
+
+Set `settings.sessionExpiryCookieNames` on a source to the names of its
+known auth cookies to show their earliest persistent expiration on the
+dashboard up to seven days in advance. This warning uses the browser
+cookie deadline. The Portunus record’s retention and a server-side
+revocation can follow separate timelines.

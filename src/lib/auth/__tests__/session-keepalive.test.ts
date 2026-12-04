@@ -133,6 +133,19 @@ describe("keepAliveSession", () => {
     expect(fs.readFileSync(sessionStatePath, "utf8")).toBe("pre-existing-content-must-survive");
   });
 
+  it("never renews the Portunus entry if authentication is lost during the dwell", async () => {
+    const cookie = { name: "session", value: "old", domain: "gofractional.com", path: "/", expires: -1, httpOnly: true, secure: true, sameSite: "Lax" };
+    const { page } = fakePage({ cookies: [cookie], origins: [] });
+    const target = { ...gofractionalTarget, isAuthenticated: vi.fn().mockResolvedValue(false) };
+    withBrowserSessionMock.mockImplementation(async (options: { snapshotOnly?: boolean }, run: (p: unknown) => Promise<void>) => {
+      expect(options.snapshotOnly).toBe(true);
+      await run(page);
+    });
+
+    const cfg: SourceConfig = { id: "gofractional", enabled: true, settings: { sessionBackend: "portunus" } };
+    await expect(keepAliveSession(target, cfg)).rejects.toThrow(/sign in again/);
+  });
+
   it("throws a specific, actionable error when the source has no sessionStatePath configured, before ever calling withBrowserSession()", async () => {
     const cfg: SourceConfig = { id: "gofractional", enabled: true };
     await expect(keepAliveSession(gofractionalTarget, cfg)).rejects.toThrow(/no settings.sessionStatePath configured/);

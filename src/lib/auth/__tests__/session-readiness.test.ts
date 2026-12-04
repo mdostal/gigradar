@@ -23,7 +23,7 @@ vi.mock("node:child_process", () => ({
   spawn: (...args: unknown[]) => spawnMock(...args),
 }));
 
-import { checkSessionReadiness } from "../session-readiness.js";
+import { checkSessionReadiness, inspectSession } from "../session-readiness.js";
 import { writeStorageStateAtomically } from "../session-capture.js";
 import type { SourceConfig } from "../../types.js";
 
@@ -72,6 +72,20 @@ describe("checkSessionReadiness: local backend", () => {
     writeStorageStateAtomically(filePath, { cookies: [], origins: [] });
 
     expect(await checkSessionReadiness(cfg)).toBe("connected");
+  });
+
+  it("reports only configured auth cookie deadlines on allowed domains", async () => {
+    const cfg: SourceConfig = {
+      id: "gofractional", enabled: true, settings: { sessionExpiryCookieNames: ["session"] },
+    };
+    const cookie = { name: "session", value: "fixture", domain: "gofractional.com", path: "/", expires: 2_000, httpOnly: true, secure: true, sameSite: "Lax" as const };
+    const filePath = path.join(tmpDataDir, "gigradar", "gofractional-session.json");
+    writeStorageStateAtomically(filePath, {
+      cookies: [cookie, { ...cookie, domain: "example.com", expires: 10 }, { ...cookie, name: "tracking", expires: 20 }],
+      origins: [],
+    });
+
+    expect(await inspectSession(cfg)).toEqual({ readiness: "connected", cookieExpiry: 2_000_000 });
   });
 
   it('returns "needs-login" when no session file exists yet (e.g. wellfound before Capture Login)', async () => {

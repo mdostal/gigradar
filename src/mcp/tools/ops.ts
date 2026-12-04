@@ -38,7 +38,7 @@ const RECONCILABLE_SOURCES = ["gofractional", "wellfound"] as const;
 type ReconcilableSource = (typeof RECONCILABLE_SOURCES)[number];
 
 /** The dashboard's "Sweep now": one radar pass over every enabled source, recorded as a scan cycle. */
-export async function runScan(): Promise<{ passedCount: number; newCount: number; errors: { sourceId: string; message: string }[]; sessionRefreshFailures: string[] }> {
+export async function runScan(): Promise<{ passedCount: number; newCount: number; errors: { sourceId: string; message: string }[]; sessionRefreshFailures?: string[] }> {
   await registerAllSources();
   const config = loadConfig();
   const { passed, errors, newlyInsertedKeys } = await runRadar(config, {}, { credential: resolveLlmCredential() });
@@ -57,7 +57,7 @@ export async function runScan(): Promise<{ passedCount: number; newCount: number
       sessionRefreshFailures.push(target.sourceId);
     }
   }
-  return { passedCount: passed.length, newCount: newlyInsertedKeys.length, errors, sessionRefreshFailures };
+  return { passedCount: passed.length, newCount: newlyInsertedKeys.length, errors, ...(sessionRefreshFailures.length ? { sessionRefreshFailures } : {}) };
 }
 
 /** The dashboard's "Reconcile statuses" action for one source (pulls the site's own application statuses). */
