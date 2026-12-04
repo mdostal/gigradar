@@ -202,10 +202,14 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
     result.driverId = driver.id;
     await deps.onAttemptStart?.(item, driver.id);
 
-    const read = async (): Promise<FormSnapshot> => driver.snapshot(await deps.actuator.html(), await deps.actuator.url());
+    const read = async (): Promise<FormSnapshot> => driver.snapshot(await deps.actuator.html(), await deps.actuator.url(), item.url);
 
     opened = true;
     await deps.actuator.open(item.url);
+    if (driver.embeddedFormUrl) {
+      const frameUrl = driver.embeddedFormUrl(await deps.actuator.html(), await deps.actuator.url());
+      if (frameUrl) await deps.actuator.open(frameUrl);
+    }
     let form = await read();
     const notAForm = nonFormOutcome(form);
     if (notAForm) return finish(notAForm.status, notAForm.reasons);
@@ -282,6 +286,10 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
         result.unanswered.push(...withoutValues(resolution.unanswered));
 
         const blocking = resolution.unanswered.filter((q) => q.required);
+        const missingAsk = blocking.find((q) => q.rateUnit);
+        if (missingAsk) {
+          return finish("needs-human", [`set applicationTerms.${missingAsk.rateUnit}Ask to answer "${missingAsk.label}"`]);
+        }
         if (blocking.length > 0) {
           for (const question of withoutValues(blocking)) await deps.onNeedsAnswer?.(question, item);
           return finish(

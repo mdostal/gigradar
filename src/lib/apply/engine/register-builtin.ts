@@ -2,12 +2,13 @@
 // start of a process that applies; it is safe to call again. A user-layer
 // plugin registers its own private drivers with registerAtsDriver() and
 // needs no edit here.
+import { ateamDriver } from "./drivers/ateam.js";
 import { greenhouseDriver } from "./drivers/greenhouse.js";
 import { linkedInDriver } from "./drivers/linkedin.js";
 import { getAtsDriver, registerAtsDriver } from "./registry.js";
 import type { AtsDriver } from "./types.js";
 
-export const BUILTIN_ATS_DRIVERS: AtsDriver[] = [greenhouseDriver, linkedInDriver];
+export const BUILTIN_ATS_DRIVERS: AtsDriver[] = [greenhouseDriver, ateamDriver, linkedInDriver];
 
 export function registerBuiltinAtsDrivers(): void {
   for (const driver of BUILTIN_ATS_DRIVERS) {

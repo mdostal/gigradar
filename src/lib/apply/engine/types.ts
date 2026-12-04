@@ -38,6 +38,8 @@ export interface FormQuestion {
   format?: { digitsOnly?: boolean; maxLength?: number };
   /** Driver-specific widget type, e.g. "native" | "react-select". The driver's own plan() reads it. */
   control: string;
+  /** A rate field answered exclusively from the corresponding configured ask. */
+  rateUnit?: "hourly" | "annual";
   /** Driver-specific selector for the control (or its container, for grouped controls). */
   selector: string;
   /** What the page holds for this question at snapshot time, when the HTML shows it. */
@@ -114,7 +116,9 @@ export interface AtsDriver {
   id: string;
   label: string;
   matches(url: string): boolean;
-  snapshot(html: string, url: string): FormSnapshot;
+  /** Return a trusted embedded form URL to open once, before reading the form. */
+  embeddedFormUrl?(html: string, url: string): string | undefined;
+  snapshot(html: string, url: string, listingUrl?: string): FormSnapshot;
   plan(snapshot: FormSnapshot, answers: ResolvedAnswer[]): FillAction[];
   /** Explicit platform rule for an optional consent. */
   declineConsent?(question: FormQuestion): boolean;
