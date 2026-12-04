@@ -51,9 +51,11 @@ function address(form: Element, field: Element): string | undefined {
 }
 
 function readQuestions(form: Element): FormQuestion[] {
-  const fields = Array.from(form.querySelectorAll(FIELDS)).filter((field) =>
-    !field.matches(":disabled") && (shown(field) || (field.matches('input[type="file"]') && !!field.closest(CARD) && shown(field.closest(CARD)!))),
-  );
+  const fields = Array.from(form.querySelectorAll(FIELDS)).filter((field) => {
+    const card = field.closest(CARD);
+    // Lever hides its file input behind an upload button. setInputFiles targets the input.
+    return !field.matches(":disabled") && (shown(field) || (field.matches('input[type="file"]') && card && shown(card)));
+  });
   const handled = new Set<Element>();
   const questions: FormQuestion[] = [];
 
@@ -62,11 +64,11 @@ function readQuestions(form: Element): FormQuestion[] {
     const card = field.closest(CARD);
     const heading = card?.querySelector(".application-label");
     const ownLabel = fieldLabel(form, field);
+    const type = field.getAttribute("type") ?? "text";
     const label = text(heading ?? ownLabel) || clean(field.getAttribute("aria-label"));
     const required = field.matches('[required], [aria-required="true"]')
       || !!heading?.querySelector(".required") || /[*✱]\s*$/.test((heading ?? ownLabel)?.textContent ?? "")
       || !!field.closest(".required-field");
-    const type = field.getAttribute("type") ?? "text";
     const name = field.getAttribute("name");
     const group = card && (type === "radio" || (type === "checkbox" && card.querySelector(".multiple-select, [data-qa=checkboxes]")));
     if (group && card && name) {
@@ -74,10 +76,11 @@ function readQuestions(form: Element): FormQuestion[] {
       const members = fields.filter((member) => member.closest(CARD) === card && member.matches(memberSelector));
       for (const member of members) handled.add(member);
       const selector = `${FORM} ${CARD}:has(${memberSelector})`;
-      const options = members.map((member) => {
+      const choices = members.map((member) => {
         const option = fieldLabel(form, member);
-        return text(option?.querySelector(".application-answer-alternative") ?? option);
+        return { label: text(option?.querySelector(".application-answer-alternative") ?? option), checked: member.hasAttribute("checked") };
       });
+      const options = choices.map((choice) => choice.label);
       if (!label || options.some((option) => !option) || new Set(options.map((o) => o.toLowerCase())).size !== options.length
         || form.querySelectorAll(`${CARD}:has(${memberSelector})`).length !== 1) {
         throw new Error("lever: ambiguous choice question");
@@ -85,7 +88,7 @@ function readQuestions(form: Element): FormQuestion[] {
       questions.push({
         id: name, label, required: required || members.some((member) => member.hasAttribute("required")),
         kind: type === "radio" ? "radio" : "multiselect", control: "choices", selector, options,
-        currentValue: options.filter((_, index) => members[index]?.hasAttribute("checked")).join("; "),
+        currentValue: choices.filter((choice) => choice.checked).map((choice) => choice.label).join("; "),
       });
       continue;
     }
@@ -95,7 +98,8 @@ function readQuestions(form: Element): FormQuestion[] {
       if (required || type === "radio") throw new Error("lever: cannot address a form question");
       continue;
     }
-    const base = { id: selector, label, required, selector, control: "native" };
+    const ownChoice = ownLabel?.querySelector(".application-answer-alternative");
+    const base = { id: selector, label: type === "checkbox" && ownChoice ? text(ownChoice) : label, required, selector, control: "native" };
     if (field.localName === "select") {
       const options = Array.from(field.querySelectorAll("option")).filter(
         (option) => shown(option) && !option.matches(":disabled") && (option.getAttribute("value") ?? text(option)) !== "",
@@ -153,7 +157,7 @@ function snapshot(html: string, url: string, listingUrl = url): FormSnapshot {
       ...(submit && shown(submit) ? { submit: { selector: SUBMIT } } : {}) };
   }
 
-  const confirmation = Array.from(document.querySelectorAll('h1, h2, h3, [role="status"]'))
+  const confirmation = Array.from(document.querySelectorAll('.confirmation-message h3, [data-qa="msg-submit-success"]'))
     .find((element) => shown(element) && CONFIRMATION.test(clean(element.textContent)));
   if (!form && confirmation) return { ...base, state: "confirmation", confirmationText: clean(confirmation.textContent) };
   throw new Error("lever: application form or confirmation was not recognised");
