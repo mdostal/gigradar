@@ -1,5 +1,9 @@
 import { listAvoidedDraftPhrases } from "../store/draft-learning.js";
 import { listConfirmedDraftAnswers } from "../content/answer-sources.js";
+import { enqueueGigForApply } from "./apply-loop.js";
+import { findDuplicateApplication, sameCompanyRole } from "./dedupe.js";
+import { getDb, withTransaction } from "../store/db.js";
+import { finishInboxLead, listInboxLeads } from "../store/inbox-followups.js";
 import { sweepGmailFollowups } from "../inbox/gmail-sweep.js";
 import type { Config, DraftContent, Gig, MatchResult, RankBucketAssignment, SourceConfig } from "../types.js";
 import { resolveLlmCredential, type LlmCredential } from "../config/env-store.js";
@@ -15,7 +19,7 @@ import { computeTier } from "../matching/score-tiering.js";
 import { applyAiVerification } from "../matching/ai-verify.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
 import { applyRankBucketAiOverlay, ruleOnlyRankBucketAssignment } from "../matching/rank-bucket-ai-overlay.js";
-import { gigKey, listGroupScores, recordScan, saveDraft } from "../store/index.js";
+import { gigKey, listGigs, listGroupScores, recordScan, saveDraft } from "../store/index.js";
 import type { DbOption, RecordScanOptions, SourceScanBatch } from "../store/index.js";
 import { loadConfig } from "../config/load.js";
 import { generateDraft, resolveApplicationFormat } from "./draft.js";
@@ -228,49 +232,8 @@ export async function runRadar(
   // rankBucketAiOverlayCallsThisCycle above, for the SAME reasons.
   let aiVerifyCallsThisCycle = 0;
 
-  for (const sc of config.sources.filter((s) => s.enabled)) {
-    // llm-custom-sources epic: a kind:"custom-llm" source is NEVER in the
-    // static registerSource() registry (its id is whatever the owner typed
-    // in, e.g. "monster") — see design-discussion.md §3 for why this ONE
-    // fallback line (not dynamic registerSource() calls, not codegen) is
-    // the chosen mechanism, and custom-llm-source.ts's own header comment.
-    // email-digest-ingestion epic extends the SAME fallback chain a
-    // second time for kind:"gmail-digest" — not a second, parallel
-    // mechanism.
-    const src = getSource(sc.id) ?? (
-      sc.kind === "custom-llm" ? customLlmSource :
-      sc.kind === "gmail-digest" ? {
-        id: gmailDigestSource.id,
-        fetch: (sourceConfig: SourceConfig, profile: Config["profile"], credential?: LlmCredential) =>
-          gmailDigestSource.fetch(sourceConfig, profile, credential, storeOpts),
-      } : undefined
-    );
-    if (!src) { errors.push({ sourceId: sc.id, message: "no such registered source" }); continue; }
-    let gigs: Gig[] = [];
-    try {
-      // scan-pipeline-per-source-timeout story: raced against a 60s
-      // deadline (see fetchWithTimeout's own doc comment above) so a
-      // source whose fetch() never settles can't block every source after
-      // it in this loop forever — see this story's progress_note for the
-      // live-confirmed hang this fixes.
-      gigs = await fetchWithTimeout(src, sc, config.profile, runOpts.credential);
-    } catch (e) {
-      // A source that needs login throws — report it, don't fake zero results.
-      // Crucially: do NOT push a batch for it either, so recordScan can tell
-      // "errored" apart from "ran, found zero" (see store/gigs.ts recordScan doc).
-      // A SourceFetchTimeoutError lands here too (thrown by the deadline
-      // race, not by src.fetch() itself) and is handled identically to a
-      // real thrown error — same errors[] entry shape, same "continue to
-      // the next source" behavior, same downstream backoff.ts treatment —
-      // just with its own distinguishable "timed out after Nms" message.
-      if (e instanceof VerificationChallengeError) {
-        errors.push({ sourceId: sc.id, message: e.message, needsVerification: true, blockedUrl: e.url });
-      } else {
-        errors.push({ sourceId: sc.id, message: e instanceof Error ? e.message : String(e) });
-      }
-      continue;
-    }
-
+  async function evaluateBatch(sc: SourceConfig, gigs: Gig[]) {
+    const matches: MatchResult[] = [];
     // multi-group-architecture epic: which of the owner's configured
     // groups this source's gigs get evaluated against. Absent
     // SourceConfig.groupIds means every group — a source is shared across
@@ -436,7 +399,7 @@ export async function runRadar(
       };
 
       deduped.push(gigWithTier);
-      results.push({
+      matches.push({
         ...gateResult,
         // "pass" reflects whether this gig cleared ANY in-scope group, not
         // just the primary one — the auto-draft/notify-on-green-match
@@ -451,10 +414,56 @@ export async function runRadar(
         reasons: [...gateResult.reasons, ...flatReasons],
       });
     }
-    // Always add a batch for a source whose fetch succeeded — even an
-    // explicit empty one — so recordScan sees "ran, found zero" rather than
-    // treating it the same as a source that never ran at all.
-    batches.push({ sourceId: sc.id, gigs: deduped });
+    return { gigs: deduped, matches };
+  }
+
+  for (const sc of config.sources.filter((s) => s.enabled)) {
+    // llm-custom-sources epic: a kind:"custom-llm" source is NEVER in the
+    // static registerSource() registry (its id is whatever the owner typed
+    // in, e.g. "monster") — see design-discussion.md §3 for why this ONE
+    // fallback line (not dynamic registerSource() calls, not codegen) is
+    // the chosen mechanism, and custom-llm-source.ts's own header comment.
+    // email-digest-ingestion epic extends the SAME fallback chain a
+    // second time for kind:"gmail-digest" — not a second, parallel
+    // mechanism.
+    const src = getSource(sc.id) ?? (
+      sc.kind === "custom-llm" ? customLlmSource :
+      sc.kind === "gmail-digest" ? {
+        id: gmailDigestSource.id,
+        fetch: (sourceConfig: SourceConfig, profile: Config["profile"], credential?: LlmCredential) =>
+          gmailDigestSource.fetch(sourceConfig, profile, credential, storeOpts),
+      } : undefined
+    );
+    if (!src) { errors.push({ sourceId: sc.id, message: "no such registered source" }); continue; }
+    let gigs: Gig[] = [];
+    try {
+      // scan-pipeline-per-source-timeout story: raced against a 60s
+      // deadline (see fetchWithTimeout's own doc comment above) so a
+      // source whose fetch() never settles can't block every source after
+      // it in this loop forever — see this story's progress_note for the
+      // live-confirmed hang this fixes.
+      gigs = await fetchWithTimeout(src, sc, config.profile, runOpts.credential);
+    } catch (e) {
+      // A source that needs login throws — report it, don't fake zero results.
+      // Crucially: do NOT push a batch for it either, so recordScan can tell
+      // "errored" apart from "ran, found zero" (see store/gigs.ts recordScan doc).
+      // A SourceFetchTimeoutError lands here too (thrown by the deadline
+      // race, not by src.fetch() itself) and is handled identically to a
+      // real thrown error — same errors[] entry shape, same "continue to
+      // the next source" behavior, same downstream backoff.ts treatment —
+      // just with its own distinguishable "timed out after Nms" message.
+      if (e instanceof VerificationChallengeError) {
+        errors.push({ sourceId: sc.id, message: e.message, needsVerification: true, blockedUrl: e.url });
+      } else {
+        errors.push({ sourceId: sc.id, message: e instanceof Error ? e.message : String(e) });
+      }
+      continue;
+    }
+
+    const evaluated = await evaluateBatch(sc, gigs);
+    results.push(...evaluated.matches);
+    // Mail digests are incremental and cannot tell us that a posting disappeared.
+    batches.push({ sourceId: sc.id, gigs: evaluated.gigs, isFullScan: sc.kind !== "gmail-digest" });
   }
 
   // Persist the scan + run delisting detection. Skipped when every enabled
@@ -462,9 +471,9 @@ export async function runRadar(
   const newlyInsertedKeys =
     batches.length > 0 ? recordScan(batches, storeOpts).upserted.filter((u) => u.inserted).map((u) => u.key) : [];
 
-  const passed = results.filter((r) => r.pass).sort((a, b) => b.score - a.score);
   const sweptMailboxes = new Set<string>();
-  for (const source of (runOpts.inboxSources ?? config.sources).filter((s) => s.enabled && s.kind === "gmail-digest")) {
+  const inboxSources = (runOpts.inboxSources ?? config.sources).filter((s) => s.enabled && s.kind === "gmail-digest");
+  for (const source of inboxSources) {
     try {
       await sweepGmailFollowups(source, sweptMailboxes, storeOpts);
     } catch (error) {
@@ -475,6 +484,40 @@ export async function runRadar(
     }
   }
 
+  if (inboxSources.length > 0) {
+    const db = storeOpts.db ?? getDb();
+    const opts = { ...storeOpts, db };
+    const sources = new Map(inboxSources.map((source) => [source.id, source]));
+    for (const lead of listInboxLeads(opts, true)) {
+      const source = sources.get(lead.gig.sourceId);
+      if (!source) continue;
+      const { matches } = await evaluateBatch(source, [lead.gig]);
+      const match = matches[0]!;
+      const key = gigKey(match.gig.sourceId, match.gig.externalId);
+      const queued = withTransaction(db, () => {
+        if (!match.pass || match.tier === "red") {
+          finishInboxLead(lead, "filtered", opts);
+          return false;
+        }
+        const identity = { gigKey: key, company: match.gig.company, role: match.gig.title };
+        const existing = listGigs({}, opts).some((gig) =>
+          gig.url === match.gig.url || sameCompanyRole(identity, { company: gig.company, role: gig.title }));
+        if (existing || findDuplicateApplication(identity, opts)) {
+          finishInboxLead(lead, "duplicate", opts);
+          return false;
+        }
+        if (!finishInboxLead(lead, "queued", opts)) return false;
+        recordScan([{ sourceId: source.id, gigs: [match.gig], isFullScan: false }], opts);
+        enqueueGigForApply(key, opts);
+        return true;
+      });
+      if (queued) {
+        results.push(match);
+        newlyInsertedKeys.push(key);
+      }
+    }
+  }
+  const passed = results.filter((r) => r.pass).sort((a, b) => b.score - a.score);
   return { results, passed, errors, newlyInsertedKeys };
 }
 
