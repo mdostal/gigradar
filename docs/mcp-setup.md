@@ -1,6 +1,6 @@
 # Using gigradar as an MCP tool
 
-gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 33 tools
+gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 39 tools
 over stdio, so any MCP client (T3 Code, Claude Code, Claude Desktop, or
 another agent) can do everything the dashboard does: sweep, list and filter
 gigs, explain a rejection, edit the criteria and schedule, stage, edit and
@@ -47,27 +47,56 @@ sites or an LLM over the network. No tool is marked destructive.
 | `update_gig_status`, `bulk_update_gig_status` | write, idempotent | Set one or many gigs' pipeline status. |
 | `confirm_rank_bucket` | write, idempotent | Confirm (or clear) a gig's rank bucket in a group. |
 | `resolve_issue` | write, idempotent | Mark an issue resolved. |
-| `engage_kill_switch` | write, idempotent | Turn auto-fire **off**. Keeps its rules. No tool can turn it back on. |
+| `get_submit_policy` | read-only | The submit policy: default mode, overrides, cap, dry run, graduated rules, kill switch, and which sources gigradar can submit to itself. |
+| `set_submit_policy` | write, idempotent | Set the submit policy: default mode (`manual`, `on-approval`, `graduated`, `auto`), overrides, cap, dry run, graduated rules, kill switch on or off. |
+| `engage_kill_switch` | write, idempotent | Stop every automatic submission at once. Keeps the policy and rules. `set_submit_policy` turns it back off. |
+| `list_answers` | read-only | Your saved answers to recurring application-form questions; pass the form's question to get the matching ones. Check it before answering any form. |
+| `remember_answer` | write, idempotent | Save one confirmed answer (or correct one by saving its topic again) so it is never asked for twice. |
 | `run_scan` | write, open-world | One sweep across every enabled source. Slow; don't loop it. |
 | `reconcile_statuses` | write, open-world | Pull real application status back from GoFractional or Wellfound. |
 | `retry_source` | write, open-world | Re-fetch one source and resolve its issues if it now works. |
 | `test_custom_source` | write, open-world | Try a custom LLM source URL once and show what it would extract. Persists nothing. |
 | `generate_draft` | write | Stage a draft (LLM) for a gig, optionally with a `resumeId`. |
 | `update_draft_content` | write | Edit a draft's cover text and answers. Only while it is a `draft`. |
-| `set_draft_status` | write | Approve or reject a draft. **Approving never submits.** |
-| `mark_draft_submitted` | write | Record that **you** submitted it yourself. Sends nothing. |
+| `set_draft_status` | write | Approve or reject a draft. Under the `on-approval` mode, approving submits it (when the source has a submit adapter). |
+| `submit_application` | write, open-world | Submit one gig's draft now through its source's submit adapter, if the policy allows it. |
+| `check_submit` | write | Ask the policy whether an agent that fills the form itself may send this one. Records the decision. |
+| `mark_draft_submitted` | write | Record a submission made outside gigradar's submit adapters (by you, or by the agent after `check_submit`). Sends nothing itself. |
 | `generate_prep_packet` | write | Generate and store an interview prep packet (LLM). |
 | `save_config_section` | write | Replace whole sections: `profile`, `groups` (needs, role area, rates, rank buckets), `schedule` (cron), and the auto-draft / notify / auto-prep toggles. Validated before anything is written. |
 
+### Submitting
+
+Who decides when an application is sent is your setting, the **submit
+policy** (`get_submit_policy` / `set_submit_policy`):
+
+| Mode | What happens |
+| --- | --- |
+| `manual` | Nothing is sent for you. You apply on the job site and the agent records it. |
+| `on-approval` | Approving a draft sends it. |
+| `graduated` | The per source/tier rules decide: after `minApprovals` approvals, new drafts for that pair are sent without asking. This is the mode when no policy is saved. |
+| `auto` | Every drafted gig that passes the checks is sent, no approval. Green and in-band by default; `autoTiers` and `requireInBand` change that. |
+
+`overrides` set a different mode per source, tier or group. `dailyCap`
+limits sends per source per 24 hours. `dryRun: true` logs what would have
+been sent and sends nothing, which is how to test a policy before turning
+it on. The kill switch stops every mode.
+
+Two ways an application gets sent:
+
+- **A submit adapter** for the source (`sourcesWithSubmitAdapter` in
+  `get_submit_policy`). The scheduler, `submit_application` and approving
+  under `on-approval` all use it.
+- **The agent fills the form** in a browser, for a source with no adapter.
+  It calls `check_submit` first. If the policy allows it, it submits and
+  calls `mark_draft_submitted`; if not, it fills the form and stops before
+  the final submit.
+
+Every decision, sent or not, is written to the `autofire_decisions` log
+with its reasons.
+
 What no tool can do, by design:
 
-- **Submit an application.** Nothing under `src/mcp/` imports
-  `src/lib/submit/` or `src/lib/apply/autofire.ts`
-  (`src/mcp/__tests__/no-submit-path.test.ts` checks this, statically and
-  behaviourally). Submitting is always your own step on the job site; tell
-  the agent afterwards and it calls `mark_draft_submitted`.
-- **Arm auto-fire or edit its rules.** `save_config_section` rejects
-  `autoFire`. The only auto-fire write is `engage_kill_switch`.
 - **Return a resolved secret.** Only the pipeline tools (`run_scan`,
   `reconcile_statuses`, `retry_source`) resolve config; every other tool
   reads the raw document.

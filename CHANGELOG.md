@@ -6,13 +6,23 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Submit policy.** You choose when gigradar sends an application:
+  `manual` (never), `on-approval` (when you approve the draft),
+  `graduated` (per source and tier, after enough approvals) or `auto`
+  (every drafted match that passes the checks). Set a default, override it
+  per source, tier or group, cap sends per day, and use `dryRun` to see
+  what would be sent before turning it on. Settable from a T3 thread
+  (`set_submit_policy`); `submit_application` sends one now, and
+  `check_submit` lets an agent that fills the form itself follow the same
+  policy. The kill switch stops everything and can be turned back off from
+  the thread. With no policy saved, behaviour is unchanged.
 - Three MCP Apps for T3 Code threads: **Shortlist** (counts by tier, a
   Sweep button, a filterable table with a Today view, per-row status, bulk
   "applied elsewhere", rank buckets), **Gig detail** (the job description,
   every gate rule with its reason, Generate draft, the prep packet) and
   **Draft review** (edit, approve or reject, copy-ready text, "I submitted
-  it"). Every change asks you first in T3, and nothing is ever submitted
-  for you. See `docs/mcp-setup.md`'s "MCP Apps".
+  it"). Every change asks you first in T3; whether approving also sends the
+  application follows your submit policy. See `docs/mcp-setup.md`'s "MCP Apps".
 - A Pantheon adapter: when gigradar runs inside Pantheon, Pantheon can
   start a radar run, check on it, and read the shortlist back — every gig
   that passed and every one that didn't, each with the reasons the gate
@@ -20,6 +30,11 @@ All notable changes to this project are documented in this file.
   one: approving and sending stay with you in Drafts. Each shortlisted
   gig carries its rate, hours, freshness and any staged draft. See
   `docs/pantheon-adapter.md`.
+
+### Fixed
+
+- A failed automatic submission no longer marks a draft you never approved
+  as approved; it goes back to `draft`.
 
 ### Changed
 

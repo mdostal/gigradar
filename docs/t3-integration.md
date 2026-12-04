@@ -89,7 +89,7 @@ Legend for **Decision**:
 | `/config` Sources: **Gmail OAuth** | OAuth redirect to `127.0.0.1` callback | No | **Fallback** (Connections). |
 | `/config` Schedule | Cron string plus timezone | **Yes**, through the thread | **Thread** via `save_config_section("schedule")`. |
 | `/config` Automation: apply-profile, auto-draft, notify on green | Toggles | **Yes**, through the thread | **Thread**, except auto-fire (next row). |
-| `/config` Automation: **auto-fire rules and kill switch** | Arms real submission per source and tier | Must not | **Fallback only.** No MCP tool may arm auto-fire or edit its rules. The one write allowed over MCP is `engage_kill_switch` (turns auto-fire **off**), because it only ever makes things safer. Reading the current state is fine (`get_status_summary`). |
+| `/config` Automation: **submit policy, auto-fire rules and kill switch** | Decides when an application is really sent | Yes, through the thread | **Tools** `get_submit_policy`, `set_submit_policy`, `engage_kill_switch`, `submit_application`, `check_submit`. *(Original decision, superseded:)* No MCP tool may arm auto-fire or edit its rules. The one write allowed over MCP is `engage_kill_switch` (turns auto-fire **off**), because it only ever makes things safer. Reading the current state is fine (`get_status_summary`). |
 | `/config` Appearance (themes, app icon) | Theme picker for our UI | MCP Apps follow T3's light and dark | **Drop** with the pages. The fallback page uses one plain theme. |
 | LLM API key (`setLlmApiKeyAction`) | Writes a key | See Secrets | **Fallback** (or `.env` / Portunus directly). Never through an MCP tool argument. |
 | `/issues` | Severity-tiered issues, resolve, retry a source, verification co-pilot | Partly: phone alerts, the thread | **Tools** `list_issues`, `resolve_issue`, `retry_source`. The **verification co-pilot** opens a real Chrome on the host, so it stays on the **Fallback** page. Tools return a fallback-page link for it. |
@@ -134,9 +134,11 @@ Rules that bind every tool:
 - **Never return a resolved secret.** Only `run_scan` (and anything else
   that calls the pipeline) uses `loadConfig()`. Every other tool reads
   `readRawConfig()`, where `env:` refs come back as literal strings.
-- **No submit path.** The MCP server imports nothing from `src/lib/submit/`
-  or `src/lib/apply/autofire.ts`. Copy the import check from
-  `src/lib/pantheon/__tests__/no-submit-path.test.ts` for `src/mcp/`.
+- **Submitting follows the owner's submit policy** (`Config.submitPolicy`,
+  superseding this doc's original "no submit path" rule, which went against
+  the founder's direction). `get_submit_policy` / `set_submit_policy` read
+  and set it; `submit_application`, `check_submit` and `set_draft_status`
+  act under it. Every submission goes through `evaluateAutoFire()`.
 - **Tools are thin clients of `src/lib`**, the same as the Pantheon
   adapter and today's server actions. No gating, tiering or reason
   rewriting in the MCP layer.
@@ -225,8 +227,8 @@ One page, `npm run start` on `127.0.0.1`, works offline with no T3:
   Google capture, source health.
 - **Needs you**: open issues, with "Open browser to help clear it" for
   verification challenges, plus Retry source.
-- **Automation**: auto-fire rules and the kill switch. This is the only
-  place auto-fire can be armed.
+- **Automation**: the submit policy, graduated rules and the kill switch
+  (also editable from a thread with `set_submit_policy`).
 - **Read-only gigs and approved drafts**: a plain list plus the
   copy-ready draft text and "Mark submitted", so applying still works if
   T3 is down.
@@ -235,8 +237,13 @@ One page, `npm run start` on `127.0.0.1`, works offline with no T3:
 
 ## Rules carried across
 
-- **Never auto-submit.** Approving a draft never submits it. No MCP tool,
-  app, skill or T3 workflow can arm auto-fire or call a `SubmitAdapter`.
+- **Submitting is the owner's setting.** `Config.submitPolicy` runs from
+  `manual` to `auto`, with a default and per source/tier/group overrides,
+  and it can be set from a thread. Tools, apps, skills and T3 scheduled
+  tasks submit only through `evaluateAutoFire()`, so the policy, kill
+  switch, daily cap, dry run and audit log apply to every one of them.
+  (This replaces the earlier "never auto-submit" rule, which was not what
+  the founder asked for.)
 - **Never log or return a secret**, in tool results, app payloads, errors
   or the skill.
 - **Core and user layer stay separate.** The tools and apps live in this

@@ -36,7 +36,7 @@ import { registerSource } from "./source.js";
  * personal data into this repo). That tool used an authenticated browser
  * session and was explicitly commented "fetch + flag only — never
  * auto-apply". This adapter reaches the same *never-auto-apply* posture
- * (gigradar has no auto-submit anywhere, full stop — see docs/ARCHITECTURE.md)
+ * (this adapter only fetches; submitting is governed separately by the owner's submit policy — see docs/ARCHITECTURE.md)
  * via a simpler, more resilient path: the legacy tool's own authenticated
  * session, when checked live during this story, was NOT actually
  * authenticating against LinkedIn any more (no "Me" nav, only "Sign
