@@ -3,7 +3,7 @@ import type { AtsDriver, FormQuestion, FormSnapshot } from "../types.js";
 import { detectChallenge, planFormControls, readQuestions, visible } from "./greenhouse.js";
 
 const ID = "linkedin-easy-apply";
-const DIALOG = ".jobs-easy-apply-modal, dialog[open], [role=dialog]";
+const DIALOG = ".jobs-easy-apply-modal:not(dialog), dialog[open], [role=dialog]:not(dialog)";
 const RESUME_NAME = ".jobs-document-upload__title, .jobs-document-upload-redesign-card__file-name, .jobs-easy-apply-review__file-name";
 const FOLLOW = /^follow (company\b|.+ to stay up to date\b)/i;
 const DAILY_LIMIT = /(?:daily (?:application |easy apply )?limit|limit (?:for|of) (?:today|daily|easy apply)|(?:reached|exceeded).{0,80}(?:application|easy apply).{0,30}limit|too many applications today)/i;
