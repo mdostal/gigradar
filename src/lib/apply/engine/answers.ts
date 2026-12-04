@@ -49,7 +49,9 @@ export interface AnswerResolution {
 
 // A word, keeping the symbols that change what it names: "c++", "c#", "5+",
 // ".net", and the comparison signs. Other punctuation separates words.
-const TOKEN = /(?<![a-z0-9])\.[a-z][a-z0-9]*|[a-z0-9]+[+#]+|[a-z0-9]+|[<>]=?|\+/g;
+// Letters, marks and digits of every script count: two labels that differ
+// only in non-Latin text are different questions.
+const TOKEN = /(?<![\p{L}\p{N}])\.[a-z][a-z0-9]*|[\p{L}\p{M}\p{N}]+[+#]+|[\p{L}\p{M}\p{N}]+|[<>]=?|\+/gu;
 
 function allTokens(s: string): string[] {
   return s.toLowerCase().match(TOKEN) ?? [];

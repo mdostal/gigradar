@@ -303,6 +303,12 @@ describe("resolveAnswers: consents", () => {
 });
 
 describe("matchSavedAnswer", () => {
+  it("keeps two labels apart that differ only in non-Latin text, and matches a non-Latin label to its own answer", () => {
+    const saved = [{ topic: "annual-pay-usd", question: "年収 (USD)", answer: "185000" }];
+    expect(matchSavedAnswer("希望通貨 (USD)", saved, true)).toBeUndefined();
+    expect(matchSavedAnswer("年収 (USD)", saved, true)?.answer).toBe("185000");
+  });
+
   it("returns nothing for an empty label or an empty topic", () => {
     expect(matchSavedAnswer("", SAVED, true)).toBeUndefined();
     expect(matchSavedAnswer("Anything", [{ topic: "", question: "Something else", answer: "x" }], true)).toBeUndefined();
