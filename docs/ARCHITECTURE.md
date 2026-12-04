@@ -2445,7 +2445,7 @@ the rest of this doc:
   each route's HTTP methods, the absence of those imports, and that a
   staged draft stays `draft` with a registered `SubmitAdapter` uncalled.
 - **Credentials via Pantheon's secrets facade only** (`POST
-  /api/secrets/inject`, `target: "file"`): the inbound operator token, and
+  /api/secrets/inject`, `target: "file"`): gigradar's inbound caller token, and
   any per-run secrets `GIGRADAR_PANTHEON_SECRETS` maps. Fail closed: no
   resolvable token means every request is refused. Same never-log,
   never-return discipline as "Secrets" above.
