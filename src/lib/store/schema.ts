@@ -251,4 +251,33 @@ CREATE TABLE IF NOT EXISTS apply_eval_runs (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_apply_eval_runs_ran_at ON apply_eval_runs(ran_at);
+CREATE TABLE IF NOT EXISTS applicant_answers (
+  id TEXT PRIMARY KEY,
+  question_key TEXT NOT NULL UNIQUE,
+  question TEXT NOT NULL,
+  answer TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('owner', 'agent')),
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS answer_requests (
+  application_key TEXT NOT NULL,
+  field_key TEXT NOT NULL,
+  question_key TEXT NOT NULL,
+  question TEXT NOT NULL,
+  requested_at TEXT NOT NULL,
+  PRIMARY KEY (application_key, field_key)
+) STRICT;
+
+-- Keep the value used even if the answer is edited or removed later.
+CREATE TABLE IF NOT EXISTS application_answer_uses (
+  application_key TEXT NOT NULL,
+  field_key TEXT NOT NULL,
+  answer_id TEXT NOT NULL,
+  question TEXT NOT NULL,
+  filled_value TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
+  PRIMARY KEY (application_key, field_key, answer_id, filled_value)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_application_answer_uses_answer ON application_answer_uses(answer_id);
 `;
