@@ -35,6 +35,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 
 import { registerApps } from "./apps/register.js";
 import { registerApplicationTools } from "./tools/applications.js";
+import { registerApplyTools } from "./tools/apply.js";
 import { registerConfigTools } from "./tools/config.js";
 import { registerDraftTools } from "./tools/drafts.js";
 import { registerGigTools } from "./tools/gigs.js";
@@ -86,6 +87,7 @@ export function createServer(): McpServer {
   registerDraftTools(server);
   registerContentTools(server);
   registerApplicationTools(server);
+  registerApplyTools(server);
   registerOpsTools(server);
   registerConfigTools(server);
   registerMemoryTools(server);

@@ -599,7 +599,7 @@ than assume this one generalizes.
 - [x] App icon picker (`icon-picker` story) — `Config.appIcon` (optional, defaults to `"iso-radar"`), an id into `src/lib/app-icons.ts`'s `APP_ICONS` registry (the original hand-drawn `"classic"` mark plus 10 Gemini-generated candidates). Drives the web app's favicon (`layout.tsx`'s `generateMetadata()`, reading raw config server-side) and a small nav-header mark, plus the desktop app's bundle icon (`src-tauri/icons/`, regenerated from the same source via `npx tauri icon`). A visual picker grid lives in `/config`'s new "Appearance" section, with a link to vote/suggest more on GitHub Discussions.
 - [x] Dashboard table rebuilt on TanStack Table (`src/app/dashboard-client.tsx`) — replaces the prior hand-rolled `<table>` + top filter panel. Every column now has both a sort control and its own filter control in the header: independent title/company text filters (previously one combined search box), tier/source/status filters, a min-rate threshold, a max-weekly-hours threshold, and a seen-within-window preset (24h/7d/30d) — the last three genuinely new. Sorting reuses `dashboard-sort.ts`'s `compareByField()` domain logic (tier/status rank, nullable-last, stable) unchanged via a thin `sortingFn` adapter.
 - [x] LLM+Playwright profile-assist, 3 autonomy modes (`profile-assist` epic) — `src/lib/apply/profile-suggest.ts` (single-shot suggest) and `src/lib/apply/profile-assist-loop.ts` (multi-turn `guided`/`full-auto` tool-use loop, ref-validated click/fill), at `/profile-assist`. See "LLM+Playwright profile-assist" below.
-- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 43 tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
+- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 50 tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
 - [x] Pantheon adapter (`pantheon-adapter` story, PANT-1207) — `/api/pantheon/*`: trigger a run, read its status, read the shortlist with per-rule reasons, stage (never submit) a draft; credentials via Pantheon's secrets facade. See "Pantheon adapter" below and [`docs/pantheon-adapter.md`](./pantheon-adapter.md).
 - [x] Real-Chrome spawn-then-attach + Portunus session backend + LLM capture-readiness check (`oauth-session-capture-v2` epic) — `src/lib/auth/real-chrome.ts`, `src/lib/auth/session-backend.ts`, `src/lib/auth/capture-guidance.ts`. Fixes Google OAuth rejecting Capture Login under `chromium.launch()`'s automation fingerprints. See "Real-Chrome sessions + Portunus backend" below.
 - [x] Custom, config-only LLM-driven `Source` adapters (`llm-custom-sources` epic) — `SourceConfig.kind: "custom-llm"`, `src/lib/sources/custom-llm-source.ts`, `src/lib/sources/custom-source-recipe.ts` (cached-selector-recipe fast path, LLM-derivation fallback), a "Custom (LLM)" toggle + "Test extraction now" in `/config`. The core/user-layer boundary fix this doc's own opening rule has been pointing at since the first epic — an owner adds ANY site with zero edits to this repo. See "Custom LLM sources" below.
@@ -2124,14 +2124,67 @@ the answer itself is answer memory's job (`rememberAnswer()`).
 with `decision` `given` or `declined` and `source` naming the saved answer
 or config rule that decided it. `listConsents()` reads it back.
 
-Wired so far: the tally only (Applied page, `get_apply_tally`). The
-scheduler, the rest of the MCP server and the dashboard do not drain the
-queue or read the inbox and consent log yet. That is the next step.
+These stores are driven by the apply loop (next section), read by the
+`/apply` and Applied pages, and exposed over MCP.
+
+## Apply loop (`src/lib/apply/apply-loop.ts`)
+
+The engine, the queue and the stores meet in one file. Nothing in it
+touches a browser: the caller passes `openActuator`.
+
+| Function | What it does |
+|---|---|
+| `enqueueGigForApply(gigKey)` | Queues a known gig. The platform comes from its URL; pay and "has a draft" set its place in the drain order. Idempotent. |
+| `runNextApplication({platform, config, openActuator, lane})` | One item: claim (`nextApplyItem`), start an attempt row, run the engine, record the result (`recordApplyResult`). |
+| `drainApplyQueue(...)` | Repeats until the queue is empty, the cap is reached, the platform says stop, or `max` items ran. |
+| `answerNeeded(id, {answer, topic})` | Saves the owner's answer to answer memory, closes the inbox item, requeues what waited only on it. |
+| `applyOverview(config)` | The queue by platform (counts, cap, left today, hold), open questions, items that need a human, filled-not-sent items, and the tally. |
+
+The engine's ports are bound like this:
+
+- **knowledge**: `Config.profile` and `Config.applyProfile` (name, email,
+  phone, LinkedIn URL, city) plus `recallAnswers()` over answer memory.
+  Nothing is derived beyond splitting the name.
+- **decideSubmit**: first `extendApplyLease()` (a lane that lost its lease
+  does not send), then `evaluateAutoFire(gigKey, config, {channel:
+  "agent"})`. That is the same decision engine every other send path uses,
+  so the mode, the overrides, the daily cap, dry run and the kill switch
+  all apply. Not allowed means the form is left `filled`.
+- **findDuplicate**: `findDuplicateApplication()`.
+- **onNeedsAnswer**: `raiseNeedsAnswer()`. A long free-text question is
+  scoped to the posting; anything else is asked once for every posting.
+- **onConsent**: `logConsent()`.
+
+What the loop guarantees whatever a driver does:
+
+- The kill switch stops it before anything is claimed or opened.
+- A gig whose submit mode is `manual` is never opened; the attempt is
+  recorded `blocked`.
+- An item whose earlier attempt was interrupted (`needsCheck`) is never
+  opened again unchecked. It is parked `needs-human` with an issue asking
+  the owner to check the site.
+- A `submitted` result is also written with `recordApplication()`
+  (channel = the platform), which marks the draft submitted and the gig
+  applied, so dedupe and the daily cap see it on every channel.
+- `needs-human` raises an issue with the posting's URL.
+- The result log stores question labels and where each answer came from,
+  never an answer's value.
+
+Surfaces: the `/apply` page (`src/app/apply/`), seven MCP tools
+(`src/mcp/tools/apply.ts`), and the runner `npm run apply:drain --
+--platform <name> [--max n] [--headed]` (`src/lib/apply/drain-cli.ts`),
+which opens pages with Playwright. With `--headed`, pages stay open so a
+filled or stuck form can be finished by hand.
+
+Not done yet: the scheduler does not drain the queue (PANT-1877), nothing
+enqueues matches automatically, the browser the runner opens has no saved
+sign-in session, and the runner has only been exercised against saved
+fixtures, not a live site.
 
 ## Agent integration: MCP server (`agent-integration` epic)
 
 `src/mcp/server.ts` (`npm run mcp`) exposes gigradar over the Model Context
-Protocol via stdio: 43 tools, registered from
+Protocol via stdio: 50 tools, registered from
 `src/mcp/tools/*.ts` and `src/mcp/apps/register.ts`, that cover the dashboard loop.
 They are thin clients of `src/lib` (shared helpers such as display filters
 and metrics live in `src/lib`, never `src/app`, which `src/mcp` must not

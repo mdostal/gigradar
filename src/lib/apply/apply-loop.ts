@@ -1,0 +1,373 @@
+// The apply loop: the queue, the engine and the stores wired together.
+//
+//   enqueueGigForApply()  a gig goes into the persistent queue
+//   runNextApplication()  one queued item: claim -> engine -> record
+//   drainApplyQueue()     runNextApplication() until the platform has nothing left to do today
+//   answerNeeded()        the owner answers an inbox question: saved to answer memory, waiting items requeued
+//   applyOverview()       what is queued, what is waiting on the owner, what happened
+//
+// The engine (./engine) is pure orchestration over ports; this file is where
+// those ports meet the real things: answer memory, the submit policy
+// (evaluateAutoFire(), the one decision engine), the needs-answer inbox, the
+// consent log, the result log and the applications table. Nothing here
+// touches a browser: the caller supplies `openActuator`.
+//
+// What this file guarantees, whatever the driver does:
+// - the kill switch stops the loop before anything is claimed or opened;
+// - a gig whose submit mode is "manual" is never opened (recorded `blocked`);
+// - the form is submitted only when evaluateAutoFire() says so, and only
+//   while this lane still holds the item's lease;
+// - a `submitted` result is recorded as an application, so dedupe and the
+//   daily cap see it on every channel;
+// - an item whose earlier attempt was interrupted is never re-opened unchecked;
+// - every attempt has a row in the result log from the moment it starts.
+import { recallAnswers, rememberAnswer, type ApplicantAnswer } from "./answer-memory.js";
+import { evaluateAutoFire } from "./autofire.js";
+import { findDuplicateApplication } from "./dedupe.js";
+import {
+  registerBuiltinAtsDrivers,
+  resolveAtsDriver,
+  runApplyItem,
+  type ApplyKnowledge,
+  type ApplyResult,
+  type FormActuator,
+} from "./engine/index.js";
+import { nextApplyItem, platformDailyCap, platformForUrl, recordApplyResult, remainingToday } from "./queue.js";
+import { resolveSubmitMode } from "./submit-policy.js";
+import { pickResume } from "../documents/resume-store.js";
+import { raiseIssue } from "../notify/issues.js";
+import {
+  applyTally,
+  enqueueApplication,
+  extendApplyLease,
+  getDraft,
+  getGig,
+  getPlatformHold,
+  listApplyQueue,
+  listNeedsAnswer,
+  logConsent,
+  raiseNeedsAnswer,
+  recordApplication,
+  requeueAnswered,
+  resolveNeedsAnswer,
+  startApplyAttempt,
+  type DbOption,
+  type StoredApplyQueueItem,
+  type StoredNeedsAnswer,
+} from "../store/index.js";
+import type { Config } from "../types.js";
+
+export interface ApplyLoopOptions extends DbOption {
+  platform: string;
+  config: Config;
+  /** Opens whatever will drive the browser for this item. Called at most once per item, never for an item that is not opened. */
+  openActuator(item: StoredApplyQueueItem): FormActuator | Promise<FormActuator>;
+  /** Names this runner in the queue lease and the result log. */
+  lane?: string;
+  now?: () => string;
+  /** Passed through to the engine (tests shorten the post-submit wait). */
+  settle?: { attempts?: number; delayMs?: number; sleep?(ms: number): Promise<void> };
+}
+
+export type ApplyLoopStep =
+  | { ran: false; reason: "kill-switch" | "cap-reached" | "deferred" | "in-flight" | "empty"; detail: string; availableAt: string | null }
+  | { ran: true; item: StoredApplyQueueItem; attemptId: number; result: ApplyResult; ignored: boolean; deferredUntil: string | null };
+
+const nowIso = (opts: { now?: () => string }): string => opts.now?.() ?? new Date().toISOString();
+
+/** Profile facts the engine may put on a form. Only what the owner configured; nothing derived beyond splitting the name. */
+export function applyKnowledgeFromConfig(config: Config, opts: DbOption = {}): ApplyKnowledge {
+  const profile: Record<string, string> = {};
+  const name = config.profile.name?.trim();
+  if (name) {
+    profile.fullName = name;
+    const parts = name.split(/\s+/);
+    if (parts.length >= 2) {
+      profile.firstName = parts[0]!;
+      profile.lastName = parts.slice(1).join(" ");
+    }
+  }
+  const apply = config.applyProfile;
+  if (apply?.email) profile.email = apply.email;
+  if (apply?.phone) profile.phone = apply.phone;
+  if (apply?.linkedInUrl) profile.linkedin = apply.linkedInUrl;
+  if (config.profile.homeBase?.city) profile.city = config.profile.homeBase.city;
+  return {
+    profile,
+    recall: (question) => recallAnswers(question, opts).map((a: ApplicantAnswer) => ({ topic: a.topic, question: a.question, answer: a.answer })),
+  };
+}
+
+/**
+ * Puts a known gig on the apply queue. The platform comes from the gig's
+ * URL; pay and "has a draft" set its place in the drain order. Enqueueing a
+ * gig that is already queued for that platform changes nothing.
+ */
+export function enqueueGigForApply(
+  gigKey: string,
+  opts: DbOption & { now?: string; platform?: string; url?: string } = {},
+): { item: StoredApplyQueueItem; created: boolean } {
+  const gig = getGig(gigKey, { db: opts.db });
+  if (!gig) throw new Error(`apply queue: no gig with key "${gigKey}"`);
+  const url = opts.url ?? gig.url;
+  return enqueueApplication(
+    {
+      gigKey,
+      platform: opts.platform ?? platformForUrl(url),
+      url,
+      company: gig.company ?? null,
+      role: gig.title,
+      payTop: gig.rate?.max ?? gig.rate?.min ?? null,
+      hasDraft: getDraft(gigKey, { db: opts.db }) !== undefined,
+    },
+    { db: opts.db, now: opts.now },
+  );
+}
+
+/** Runs one queued application for `platform`, or says why nothing ran. */
+export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyLoopStep> {
+  const { config, platform, lane, db } = opts;
+  if (config.autoFire?.killSwitch === true) {
+    return { ran: false, reason: "kill-switch", detail: "kill switch enabled: nothing is claimed, opened or sent", availableAt: null };
+  }
+
+  registerBuiltinAtsDrivers();
+  const next = nextApplyItem({ platform, lane, config, now: nowIso(opts) }, { db });
+  if (!next.item) return { ran: false, reason: next.reason, detail: next.detail, availableAt: next.availableAt };
+  const item = next.item;
+
+  const driver = resolveAtsDriver(item.url);
+  const attemptId = startApplyAttempt(
+    { queueId: item.id, gigKey: item.gigKey, platform, driverId: driver?.id, lane },
+    { db, now: nowIso(opts) },
+  );
+
+  const finish = (result: ApplyResult, duplicateOf?: number | null): ApplyLoopStep => {
+    const recorded = recordApplyResult(
+      item.id,
+      attemptId,
+      {
+        status: result.status,
+        note: result.reasons[0],
+        confirmation: result.confirmation ?? null,
+        reasons: result.reasons,
+        answersUsed: result.answersUsed.map((a) => ({ label: a.label, source: a.source })),
+        resumeUsed: result.resumeUsed ?? null,
+        duplicateOf,
+      },
+      { db, now: nowIso(opts), config },
+    );
+    return { ran: true, item: recorded.item, attemptId, result, ignored: recorded.ignored, deferredUntil: recorded.deferredUntil };
+  };
+  const stopped = (status: ApplyResult["status"], reason: string): ApplyResult => ({
+    status,
+    driverId: driver?.id,
+    reasons: [reason],
+    answersUsed: [],
+    unanswered: [],
+    consents: [],
+    submitAttempted: false,
+  });
+
+  // "manual" means gigradar does not apply for this gig at all: an
+  // unattended fill that nobody is watching helps no one, so nothing opens.
+  const gig = getGig(item.gigKey, { db });
+  if (!gig) return finish(stopped("skipped", `no gig with key "${item.gigKey}"`));
+  const mode = resolveSubmitMode(gig, config);
+  if (mode.mode === "manual") {
+    return finish(stopped("blocked", 'submit policy is "manual" for this gig: gigradar does not apply for it'));
+  }
+
+  // An earlier attempt at this item died mid-run and may already have sent
+  // it. Nothing here can tell from the form alone, so it is not opened
+  // again: the owner checks the site and either records the application or
+  // puts the item back in the queue.
+  if (item.needsCheck) {
+    await raiseIssue(
+      {
+        severity: "warning",
+        source: `apply:${item.gigKey}`,
+        title: "Check whether this application was sent",
+        message: `${item.role}${item.company ? ` at ${item.company}` : ""}: an earlier attempt stopped part-way and may have sent it. Check ${item.url}, then record the application or requeue it.`,
+      },
+      { db, now: nowIso(opts) },
+    ).catch(() => undefined);
+    return finish(stopped("needs-human", "an earlier attempt was interrupted and may have sent this application: check the site before it is retried"));
+  }
+
+  const resume = pickResume(config.applyProfile?.resumes, undefined);
+  let duplicateQueueId: number | null = null;
+  let actuator: FormActuator;
+  try {
+    actuator = await opts.openActuator(item);
+  } catch (e) {
+    return finish(stopped("failed", `could not open a browser for this item: ${e instanceof Error ? e.message : String(e)}`));
+  }
+
+  const result = await runApplyItem(
+    {
+      gigKey: item.gigKey,
+      url: item.url,
+      company: item.company ?? undefined,
+      role: item.role,
+      ...(resume ? { resume: { id: resume.id, fileRef: resume.path } } : {}),
+    },
+    {
+      resolveDriver: resolveAtsDriver,
+      actuator,
+      knowledge: applyKnowledgeFromConfig(config, { db }),
+      settle: opts.settle,
+      findDuplicate: () => {
+        const dup = findDuplicateApplication({ gigKey: item.gigKey, company: item.company, role: item.role, queueId: item.id }, { db });
+        if (!dup) return null;
+        duplicateQueueId = dup.queueId;
+        const when = dup.submittedAt ? ` on ${dup.submittedAt.slice(0, 10)}` : dup.inFlight ? " (in progress)" : "";
+        return { reason: `already applied to "${dup.title}"${dup.company ? ` at ${dup.company}` : ""} through ${dup.channel}${when}` };
+      },
+      decideSubmit: () => {
+        // Still ours? A lane that lost its lease must not send: the item
+        // may already be in another lane's hands.
+        if (!extendApplyLease(item.id, { lane, now: nowIso(opts) }, { db })) {
+          return { allowed: false, reasons: ["this lane no longer holds the item's lease"] };
+        }
+        const decision = evaluateAutoFire(item.gigKey, config, { db, now: nowIso(opts), channel: "agent" });
+        return { allowed: decision.fired, reasons: decision.reasons };
+      },
+      onNeedsAnswer: (question) => {
+        raiseNeedsAnswer(
+          {
+            question: question.label,
+            kind: question.kind,
+            options: question.options ?? null,
+            gigKey: item.gigKey,
+            platform,
+            // A long free-text prompt is about this posting ("why us?"); a
+            // short or multiple-choice one is asked everywhere.
+            scope: question.kind === "textarea" ? "posting" : "global",
+          },
+          { db, now: nowIso(opts) },
+        );
+      },
+      onConsent: (consent) => {
+        logConsent(
+          { gigKey: item.gigKey, platform, consentText: consent.text, decision: consent.decision, source: consent.source },
+          { db, now: nowIso(opts) },
+        );
+      },
+    },
+  );
+
+  if (result.status === "submitted") {
+    try {
+      recordApplication(
+        { gigKey: item.gigKey, channel: platform, resumeUsed: result.resumeUsed ?? null, answersUsed: null, confirmation: result.confirmation ?? null, submittedAt: nowIso(opts) },
+        { db, allowInFlight: true },
+      );
+    } catch (e) {
+      result.reasons.push(`submitted, but the application record could not be written: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  if (result.status === "needs-human") {
+    await raiseIssue(
+      {
+        severity: "warning",
+        source: `apply:${item.gigKey}`,
+        title: "Application needs you",
+        message: `${item.role}${item.company ? ` at ${item.company}` : ""}: ${result.reasons[0] ?? "human verification"}. Open ${item.url} to finish it.`,
+      },
+      { db, now: nowIso(opts) },
+    ).catch(() => undefined);
+  }
+  return finish(result, result.status === "duplicate" ? duplicateQueueId : undefined);
+}
+
+/**
+ * Runs queued applications for one platform until there is nothing more to
+ * do right now: the queue is empty, the daily cap is reached, the platform
+ * said to stop for the day, or `max` items ran.
+ */
+export async function drainApplyQueue(
+  opts: ApplyLoopOptions & { max?: number },
+): Promise<{ steps: Extract<ApplyLoopStep, { ran: true }>[]; stopped: { reason: string; detail: string; availableAt: string | null } }> {
+  const steps: Extract<ApplyLoopStep, { ran: true }>[] = [];
+  const max = opts.max ?? 50;
+  while (steps.length < max) {
+    const step = await runNextApplication(opts);
+    if (!step.ran) return { steps, stopped: { reason: step.reason, detail: step.detail, availableAt: step.availableAt } };
+    steps.push(step);
+    if (step.result.status === "rate-limited") {
+      return { steps, stopped: { reason: "rate-limited", detail: step.result.reasons[0] ?? "the platform said to stop for today", availableAt: step.deferredUntil } };
+    }
+  }
+  return { steps, stopped: { reason: "max", detail: `ran ${max} items`, availableAt: null } };
+}
+
+/**
+ * The owner answers a needs-answer item. The answer is saved to answer
+ * memory first (so it is never asked again), the item is closed, and every
+ * application that was waiting only on it goes back in the queue.
+ */
+export function answerNeeded(
+  id: number,
+  input: { answer: string; topic?: string; category?: string },
+  opts: DbOption & { now?: string } = {},
+): { item: StoredNeedsAnswer; saved: ApplicantAnswer; requeued: StoredApplyQueueItem[] } {
+  const open = listNeedsAnswer({}, { db: opts.db }).find((n) => n.id === id);
+  if (!open) throw new Error(`needs-answer: no item with id ${id}`);
+  const saved = rememberAnswer(
+    { topic: input.topic?.trim() || open.question, question: open.question, answer: input.answer, category: input.category, source: "owner (needs-answer inbox)" },
+    { db: opts.db, now: opts.now },
+  );
+  const resolved = resolveNeedsAnswer(id, { answerTopic: saved.topic }, { db: opts.db, now: opts.now });
+  const requeued = requeueAnswered(id, { db: opts.db, now: opts.now });
+  return { item: resolved.item, saved, requeued };
+}
+
+export interface ApplyPlatformOverview {
+  platform: string;
+  queued: number;
+  running: number;
+  parked: number;
+  deferred: number;
+  done: number;
+  /** Applications allowed per rolling day, or null for no cap. */
+  dailyCap: number | null;
+  /** Left under the cap right now, or null for no cap. */
+  remainingToday: number | null;
+  /** The platform told us to stop until this time, if it did. */
+  holdUntil: string | null;
+}
+
+/** Everything the dashboard and the MCP overview show: the queue by platform, what waits on the owner, and the tally. */
+export function applyOverview(config: Pick<Config, "apply">, opts: DbOption & { now?: string; sinceIso?: string } = {}) {
+  const now = opts.now ?? new Date().toISOString();
+  const queue = listApplyQueue({}, { db: opts.db });
+  const platforms = new Map<string, ApplyPlatformOverview>();
+  for (const item of queue) {
+    let p = platforms.get(item.platform);
+    if (!p) {
+      p = {
+        platform: item.platform,
+        queued: 0,
+        running: 0,
+        parked: 0,
+        deferred: 0,
+        done: 0,
+        dailyCap: platformDailyCap(item.platform, config),
+        remainingToday: remainingToday(item.platform, config, { db: opts.db, now }),
+        holdUntil: getPlatformHold(item.platform, { db: opts.db, now }),
+      };
+      platforms.set(item.platform, p);
+    }
+    p[item.state] += 1;
+  }
+  const parked = queue.filter((i) => i.state === "parked");
+  return {
+    platforms: [...platforms.values()].sort((a, b) => a.platform.localeCompare(b.platform)),
+    needsAnswer: listNeedsAnswer({ status: "open" }, { db: opts.db }),
+    needsHuman: parked.filter((i) => i.lastStatus === "needs-human"),
+    awaitingSend: parked.filter((i) => i.lastStatus === "filled"),
+    blocked: parked.filter((i) => i.lastStatus === "blocked" || i.lastStatus === "failed" || i.lastStatus === "interrupted"),
+    tally: applyTally({ sinceIso: opts.sinceIso }, { db: opts.db }),
+  };
+}
