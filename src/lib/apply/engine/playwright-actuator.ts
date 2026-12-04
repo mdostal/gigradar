@@ -111,7 +111,7 @@ export function createPlaywrightActuator(page: PageLike, options: PlaywrightActu
           // candidates: a legend or heading that happens to read the same is not an option.
           const optionSelector = action.optionSelector ?? OPTION_ELEMENTS;
           const option = target.locator(action.typeaheadInput ? `:is(${optionSelector}):visible` : optionSelector)
-            .filter({ hasText: exactText(action.optionText) }).first();
+            .filter({ hasText: exactText(action.optionText) });
           if (action.typeaheadInput) {
             try {
               await option.waitFor({ state: "visible", timeout: 5000 });
@@ -120,8 +120,10 @@ export function createPlaywrightActuator(page: PageLike, options: PlaywrightActu
               await page.locator(action.typeaheadInput).fill("");
               return false;
             }
+            await option.click();
+            return;
           }
-          await option.click();
+          await option.first().click();
           return;
         }
         case "upload":

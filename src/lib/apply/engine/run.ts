@@ -187,8 +187,9 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
   };
 
   let opened = false;
-  /** Every answer resolved so far (for the read-back check and for redaction). */
+  // Candidate values can appear in browser errors even if a fill fails.
   const answers: ResolvedAnswer[] = [];
+  const appliedAnswers: ResolvedAnswer[] = [];
   const fromPage = (text: string): string => redact(text, answers);
 
   const attempt = async (): Promise<ApplyResult> => {
@@ -250,6 +251,7 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
       const applied = resolution.resolved.filter((a) => !missed.has(a.question.id));
       const unmatched = withoutValues(resolution.resolved.filter((a) => missed.has(a.question.id)).map((a) => a.question));
       result.unanswered.push(...unmatched);
+      appliedAnswers.push(...applied);
       result.answersUsed.push(...applied.map((a) => ({ questionId: a.question.id, label: a.question.label, source: a.source })));
       result.consents.push(...resolution.consents);
       const resume = resolution.resolved.find((a) => a.question.kind === "file" && a.source.startsWith("resume:"));
@@ -265,8 +267,7 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
         for (const question of requiredUnmatched) await deps.onNeedsAnswer?.(question, item);
         return finish("needs-answer", requiredUnmatched.map((q) => `no matching option for required question: "${q.label}"`));
       }
-      const usedIds = new Set(result.answersUsed.map((a) => a.questionId));
-      const errors = [...form.errors.map(fromPage), ...fillErrors(answers.filter((a) => usedIds.has(a.question.id)), form)];
+      const errors = [...form.errors.map(fromPage), ...fillErrors(appliedAnswers, form)];
       if (errors.length > 0) return finish("failed", errors);
     }
 

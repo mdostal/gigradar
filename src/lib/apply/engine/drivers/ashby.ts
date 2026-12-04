@@ -129,14 +129,17 @@ function snapshot(html: string, url: string): FormSnapshot {
   }
   const confirmation = Array.from(document.querySelectorAll("h1, h2, h3, [role=status]")).filter(visible)
     .map((el) => text(el.textContent))
-    .find((heading) => /^(thank you for applying|thanks for applying|application (submitted|received)|your application has been (submitted|received))\b/i.test(heading));
+    .find((heading) => /^(thank you for applying|thanks for applying|thank you for your application|application (submitted|received)|your application has been (submitted|received))\b/i.test(heading));
   if (confirmation && submit.length === 0) return { ...base, state: "confirmation", confirmationText: confirmation };
   throw new Error("ashby: no application form or confirmation found");
 }
 
 function plan(form: FormSnapshot, answers: ResolvedAnswer[]): FillAction[] {
   const actions: FillAction[] = [];
-  for (const { question, value } of answers) {
+  for (const answer of answers) {
+    const question = form.questions.find((field) => field.id === answer.question.id);
+    if (!question) throw new Error("ashby: answer does not belong to this form");
+    const { value } = answer;
     const { id: questionId, selector, kind, control, currentValue } = question;
     const target = { questionId, selector };
     if (control === "yes-no" || control === "typeahead") {
@@ -147,7 +150,7 @@ function plan(form: FormSnapshot, answers: ResolvedAnswer[]): FillAction[] {
         actions.push({ ...target, type: "type", value });
         actions.push({
           questionId, type: "click-option", optionText: value, optionSelector: OPTION, typeaheadInput: selector,
-          selector: `[role="listbox"]`,
+          selector: '[role="listbox"]',
         });
       }
     } else if (kind === "file") actions.push({ ...target, type: "upload", fileRef: value });

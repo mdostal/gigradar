@@ -19,8 +19,10 @@ const numeric = `
   </div>`;
 
 function replay({ country = "Canada", extraField = "", allow = true, optionalLocation = false, itemUrl = url } = {}) {
-  const initial = application.replace("</body>", `${extraField}</body>`)
-    .replace(optionalLocation ? 'for="_systemfield_location" class="_required_fixture"' : 'never match', 'for="_systemfield_location"');
+  const form = optionalLocation
+    ? application.replace('for="_systemfield_location" class="_required_fixture"', 'for="_systemfield_location"')
+    : application;
+  const initial = form.replace("</body>", `${extraField}</body>`);
   const named = initial.replace('required value=""', 'required value="Alex Example"');
   const answered = named.replace('aria-pressed="false" data-option="yes"', 'aria-pressed="true" data-option="yes"');
   const menu = answered.replace('aria-expanded="false"', 'aria-expanded="true" aria-controls="locations"')

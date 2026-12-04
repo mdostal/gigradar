@@ -6,10 +6,10 @@ import { createPlaywrightActuator, type LocatorLike, type PageLike } from "../pl
 export const acceptsRealPage = (page: Page) => createPlaywrightActuator(page);
 
 /** A hand-written fake Page that records every call. No browser is launched. */
-function fakePage() {
+function fakePage(waitForOption = async () => {}) {
   const calls: string[] = [];
   const locator = (path: string): LocatorLike => ({
-    waitFor: async () => {},
+    waitFor: waitForOption,
     click: async () => void calls.push(`${path}.click()`),
     fill: async (value) => void calls.push(`${path}.fill(${JSON.stringify(value)})`),
     selectOption: async (option) => void calls.push(`${path}.selectOption(${JSON.stringify(option)})`),
@@ -75,6 +75,17 @@ describe("createPlaywrightActuator", () => {
     expect(exact.test("  C++  (5+ years) ")).toBe(true);
     expect(exact.test("C++ (5+ years) or more")).toBe(false);
     expect(exact.test("C (5 years)")).toBe(false);
+  });
+
+  it("clears a typeahead query when no exact option becomes visible", async () => {
+    const timeout = Object.assign(new Error("no exact option"), { name: "TimeoutError" });
+    const { page, calls } = fakePage(async () => { throw timeout; });
+    const result = await createPlaywrightActuator(page).perform({
+      type: "click-option", questionId: "location", selector: '[role="listbox"]',
+      optionSelector: '[role="option"]', optionText: "Canada", typeaheadInput: "#location",
+    });
+    expect(result).toBe(false);
+    expect(calls).toEqual(['locator(#location).fill("")']);
   });
 
   it("resolves a fileRef through the caller's resolver", async () => {
