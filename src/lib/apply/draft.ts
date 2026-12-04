@@ -299,12 +299,12 @@ export async function generateDraft(
 
   const model = credential.kind === "claude-code-harness" ? undefined : createAiSdkModel(credential);
   async function request<T extends z.ZodType>(schema: T, blocks: Array<TextPart | FilePart>, name: string): Promise<z.output<T>> {
-    if (!model) return generateHarnessObject(schema, toHarnessContentBlocks(blocks));
+    if (!model) return await generateHarnessObject(schema, toHarnessContentBlocks(blocks)) as z.output<T>;
     return (await generateText({
       model,
       messages: [{ role: "user", content: blocks }],
       output: Output.object({ schema, name }),
-    })).output;
+    })).output as z.output<T>;
   }
 
   let result;
