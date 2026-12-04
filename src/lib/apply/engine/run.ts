@@ -45,7 +45,9 @@ export interface SubmitDecision {
 type MaybePromise<T> = T | Promise<T>;
 
 export interface ApplyDeps {
-  resolveDriver(url: string): AtsDriver | undefined;
+  resolveDriver(url: string, html?: string): AtsDriver | undefined;
+  /** Allow an already-rendered board dialog to identify its ATS from the initial HTML. */
+  discoverDriverOnPage?: boolean;
   actuator: FormActuator;
   knowledge: ApplyKnowledge;
   /** A prior application to the same gig. When it returns one, nothing is opened. */
@@ -171,7 +173,11 @@ function fillErrors(filled: ResolvedAnswer[], after: FormSnapshot): string[] {
       errors.push(`fill did not take: "${label}"`);
     } else if (OPTION_KINDS.has(kind)) {
       if (!sameChoice(shown, answer.value)) errors.push(`"${label}": the selected value is not the saved answer`);
-    } else if (!sameText(shown, answer.value)) {
+    } else if (
+      answer.question.format?.digitsOnly || kind === "date" || kind === "month"
+        ? shown !== answer.value
+        : !sameText(shown, answer.value)
+    ) {
       errors.push(`"${label}": the value held is not the saved answer`);
     }
   }
@@ -196,20 +202,39 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
     const duplicate = await deps.findDuplicate?.(item);
     if (duplicate) return finish("duplicate", [duplicate.reason]);
 
-    const driver = deps.resolveDriver(item.url);
-    if (!driver) return finish("skipped", [`no ATS driver matches ${item.url}`]);
-    result.driverId = driver.id;
-    await deps.onAttemptStart?.(item, driver.id);
-
-    const read = async (): Promise<FormSnapshot> => driver.snapshot(await deps.actuator.html(), await deps.actuator.url(), item.url);
+    let driver = deps.resolveDriver(item.url);
+    const unsupported = () => finish("skipped", [`no ATS driver matches ${item.url}`]);
+    if (!driver && !deps.discoverDriverOnPage) return unsupported();
+    if (driver) {
+      result.driverId = driver.id;
+      await deps.onAttemptStart?.(item, driver.id);
+    }
 
     opened = true;
     await deps.actuator.open(item.url);
-    if (driver.embeddedFormUrl) {
-      const frameUrl = driver.embeddedFormUrl(await deps.actuator.html(), await deps.actuator.url());
-      if (frameUrl) await deps.actuator.open(frameUrl);
+    const initialHtml = await deps.actuator.html();
+    const initialUrl = await deps.actuator.url();
+    if (!driver) {
+      driver = deps.resolveDriver(initialUrl, initialHtml);
+      if (!driver) return unsupported();
+      result.driverId = driver.id;
+      await deps.onAttemptStart?.(item, driver.id);
     }
-    let form = await read();
+
+    const selectedDriver = driver;
+    const read = async (): Promise<FormSnapshot> => selectedDriver.snapshot(await deps.actuator.html(), await deps.actuator.url(), item.url);
+    let form: FormSnapshot;
+    if (selectedDriver.embeddedFormUrl) {
+      const frameUrl = selectedDriver.embeddedFormUrl(initialHtml, initialUrl);
+      if (frameUrl) {
+        await deps.actuator.open(frameUrl);
+        form = await read();
+      } else {
+        form = selectedDriver.snapshot(initialHtml, initialUrl, item.url);
+      }
+    } else {
+      form = selectedDriver.snapshot(initialHtml, initialUrl, item.url);
+    }
     const notAForm = nonFormOutcome(form);
     if (notAForm) return finish(notAForm.status, notAForm.reasons);
     if (form.state === "confirmation") return finish("failed", ["the page showed a confirmation before anything was submitted"]);

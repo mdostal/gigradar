@@ -12,6 +12,7 @@ function fakePage(waitForOption = async () => {}) {
     waitFor: waitForOption,
     click: async () => void calls.push(`${path}.click()`),
     fill: async (value) => void calls.push(`${path}.fill(${JSON.stringify(value)})`),
+    pressSequentially: async (value) => void calls.push(`${path}.pressSequentially(${JSON.stringify(value)})`),
     selectOption: async (option) => void calls.push(`${path}.selectOption(${JSON.stringify(option)})`),
     setInputFiles: async (files) => void calls.push(`${path}.setInputFiles(${JSON.stringify(files)})`),
     setChecked: async (checked) => void calls.push(`${path}.setChecked(${checked})`),
@@ -63,6 +64,13 @@ describe("createPlaywrightActuator", () => {
       'locator(#resume).setInputFiles("/files/resume.pdf")',
       "locator(#agree).setChecked(false)",
     ]);
+  });
+
+  it("clears a digits-only input and sends individual keystrokes", async () => {
+    const { page, calls } = fakePage();
+    await createPlaywrightActuator(page).perform({ type: "type-digits", questionId: "salary", selector: "#salary", value: "185000" });
+
+    expect(calls).toEqual(['locator(#salary).fill("")', 'locator(#salary).pressSequentially("185000")']);
   });
 
   it("clicks an option by its whole text, among option elements only", async () => {
