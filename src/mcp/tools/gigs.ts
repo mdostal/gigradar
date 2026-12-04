@@ -45,6 +45,9 @@ import {
 import { probeDashboard } from "../../lib/status/dashboard-health.js";
 import { computeStatusStrip } from "../../lib/status/status-strip.js";
 import { listDrafts } from "../../lib/store/drafts.js";
+import { chooseResume, type ResumeChoice } from "../../lib/apply/resume-choice.js";
+import { readResumeProfile } from "../../lib/config/resume-rules.js";
+import { getResumeOverride, listResumeOverrides } from "../../lib/store/resume-overrides.js";
 import { getGig, listGigs, setRankBucket, setStatus } from "../../lib/store/gigs.js";
 import { getLastScanCycle } from "../../lib/store/scan-cycles.js";
 import type { GigFilter, GigStatus, StoredGig } from "../../lib/store/types.js";
@@ -93,7 +96,9 @@ export interface ListGigsArgs {
  * ranked by comparePicksRank(), top 4. Any other view returns the plain
  * gig array (the original list_gigs shape).
  */
-export function listGigsView(args: ListGigsArgs, nowMs: number = Date.now()): StoredGig[] | { picks: StoredGig[]; gigs: StoredGig[] } {
+type GigWithResume = StoredGig & { resumeChoice: ResumeChoice };
+
+export function listGigsView(args: ListGigsArgs, nowMs: number = Date.now()): GigWithResume[] | { picks: GigWithResume[]; gigs: GigWithResume[] } {
   const filter: GigFilter = {};
   if (args.status) filter.status = args.status;
   if (args.groupId) filter.groupId = args.groupId;
@@ -126,12 +131,17 @@ export function listGigsView(args: ListGigsArgs, nowMs: number = Date.now()): St
       return Number(b.status === "new") - Number(a.status === "new");
     });
   }
-  const limited = args.limit ? gigs.slice(0, args.limit) : gigs;
+  const profile = readResumeProfile(rawConfig);
+  const overrides = listResumeOverrides();
+  const withResume = (gig: StoredGig): GigWithResume => ({
+    ...gig, resumeChoice: chooseResume(gig, profile, overrides.get(gig.key)),
+  });
+  const limited = (args.limit ? gigs.slice(0, args.limit) : gigs).map(withResume);
   if (!today) return limited;
 
   const picks = gigs
     .filter((g) => resolveDisplayTier(g, args.groupId) === "green" && g.status === "new")
-    .slice(0, TODAY_PICKS_COUNT);
+    .slice(0, TODAY_PICKS_COUNT).map(withResume);
   return { picks, gigs: limited };
 }
 
@@ -159,9 +169,9 @@ function requireGig(tool: string, key: string): StoredGig {
   return gig;
 }
 
-export function getGigView(key: string): StoredGig & { gate: GateView | null } {
+export function getGigView(key: string): GigWithResume & { gate: GateView | null } {
   const gig = requireGig("get_gig", key);
-  return { ...gig, gate: gateViewFor(gig) };
+  return { ...gig, gate: gateViewFor(gig), resumeChoice: chooseResume(gig, readResumeProfile(), getResumeOverride(key)) };
 }
 
 export function explainGateView(key: string, groupId?: string): GateView {

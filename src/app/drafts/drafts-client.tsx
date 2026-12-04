@@ -1,5 +1,7 @@
 "use client";
 
+import { generateDraftAction } from "../actions";
+import { setDraftResumeAction } from "./actions";
 import { useState, useTransition } from "react";
 import type { DraftStatus } from "@/lib/store";
 import type { DraftContent, DraftFormat } from "@/lib/types";
@@ -94,6 +96,7 @@ function formatDate(iso: string | null): string {
 function DraftCard({ item, checked, onToggleChecked }: { item: DraftListItem; checked: boolean; onToggleChecked: () => void }) {
   const [coverText, setCoverText] = useState(item.content.coverText);
   const [answers, setAnswers] = useState(item.content.answers);
+  const [isChangingResume, startResumeTransition] = useTransition();
   const [isSaving, startSaveTransition] = useTransition();
   const [isTransitioning, startStatusTransition] = useTransition();
   const [isSubmitting, startSubmitTransition] = useTransition();
@@ -103,6 +106,22 @@ function DraftCard({ item, checked, onToggleChecked }: { item: DraftListItem; ch
 
   const format = item.content.format ?? "cover-letter";
   const editedContent: DraftContent = { coverText, answers, format };
+
+  function changeResume(resumeId: string) {
+    setError(null);
+    startResumeTransition(async () => {
+      const result = await setDraftResumeAction(item.gigKey, resumeId || null);
+      if (!result.ok) setError(result.error);
+    });
+  }
+
+  function regenerateForResume() {
+    setError(null);
+    startResumeTransition(async () => {
+      const result = await generateDraftAction(item.gigKey);
+      if (!result.ok) setError(result.error);
+    });
+  }
 
   function handleSave() {
     setError(null);
@@ -203,6 +222,38 @@ function DraftCard({ item, checked, onToggleChecked }: { item: DraftListItem; ch
         {item.submittedAt && ` · Submitted ${formatDate(item.submittedAt)}`}
       </p>
 
+      {item.resumeChoice && (
+        <div className="my-3 space-y-1 text-sm text-slate-700">
+          {item.status !== "submitted" && (
+            <>
+              <p>Chosen resume · {item.resumeChoice.label ?? "None"}</p>
+              <p>{item.resumeChoice.reason}</p>
+              {item.resumeChoice.warnings.map((warning) => <p key={warning}>{warning}</p>)}
+            </>
+          )}
+          <p>Draft resume · {item.resumes?.find((resume) => resume.id === item.content.resumeId)?.label ?? item.content.resumeId ?? "None"}</p>
+          {item.status !== "submitted" && item.status !== "submitting" && (
+            <>
+              <label className="flex max-w-sm flex-col">
+                Resume override
+                <select className="rounded border border-slate-300 p-1" value={item.resumeOverrideId ?? ""} disabled={isChangingResume}
+                  onChange={(event) => changeResume(event.target.value)}>
+                  <option value="">Use resume rules</option>
+                  {item.resumeOverrideId && !item.resumes?.some((resume) => resume.id === item.resumeOverrideId) && (
+                    <option value={item.resumeOverrideId}>Missing resume</option>
+                  )}
+                  {item.resumes?.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                </select>
+              </label>
+              {item.resumeChoice.resumeId && item.resumeChoice.resumeId !== item.content.resumeId && (
+                <button type="button" className="underline" disabled={isChangingResume} onClick={regenerateForResume}>
+                  {isChangingResume ? "Saving…" : "Regenerate with chosen resume"}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
       {/* drafts-page-open-posting-link-for-all-statuses story: shown for a
           draft in ANY status, not just approved/submitted -- see this
           component's own doc comment above for why the old status gate
@@ -417,7 +468,7 @@ export function DraftsClient({ items }: { items: DraftListItem[] }) {
 
       <div className="flex flex-col gap-4">
         {filtered.map((item) => (
-          <DraftCard key={item.gigKey} item={item} checked={checkedKeys.has(item.gigKey)} onToggleChecked={() => toggleChecked(item.gigKey)} />
+          <DraftCard key={`${item.gigKey}:${item.generatedAt}:${item.content.resumeId ?? ""}`} item={item} checked={checkedKeys.has(item.gigKey)} onToggleChecked={() => toggleChecked(item.gigKey)} />
         ))}
         {filtered.length === 0 && <p className="text-center text-slate-400">No drafts match the current filter.</p>}
       </div>
