@@ -24,6 +24,7 @@ import { parseHTML } from "linkedom";
 import type { AtsDriver, FillAction, FormQuestion, FormSnapshot, ResolvedAnswer } from "../types.js";
 
 import { byId, clean, detectChallenge, isHidden, quote, readLabel, tagOf, visible } from "./form-dom.js";
+export { byId, detectChallenge, visible } from "./form-dom.js";
 
 const DRIVER_ID = "greenhouse";
 
@@ -91,10 +92,10 @@ function address(form: Element, control: Element): { key: string; selector: stri
   return undefined;
 }
 
-function unaddressable(control: Element, label: string, why: string): Error {
+function unaddressable(control: Element, label: string, why: string, driverId = DRIVER_ID): Error {
   const type = control.getAttribute("type");
   const what = `${tagOf(control)}${type ? `[type=${type}]` : ""}`;
-  return new Error(`greenhouse: cannot address required control (${what}${label ? ` "${label}"` : ""}): ${why}`);
+  return new Error(`${driverId}: cannot address required control (${what}${label ? ` "${label}"` : ""}): ${why}`);
 }
 
 function inputKind(control: Element): FormQuestion["kind"] {
@@ -224,7 +225,7 @@ function loneTickQuestion(document: Document, form: Element, control: Element, c
   };
 }
 
-function readQuestions(document: Document, form: Element): FormQuestion[] {
+export function readQuestions(document: Document, form: Element, driverId = DRIVER_ID): FormQuestion[] {
   const questions: FormQuestion[] = [];
   const handled = new Set<Element>();
 
@@ -271,7 +272,7 @@ function readQuestions(document: Document, form: Element): FormQuestion[] {
     const required = isRequired(control) || label.required;
     const where = address(form, control);
     if (text === "" || !where) {
-      if (required) throw unaddressable(control, text, text === "" ? "it has no label" : "it has neither an id nor a unique name");
+      if (required) throw unaddressable(control, text, text === "" ? "it has no label" : "it has neither an id nor a unique name", driverId);
       continue;
     }
     const base = { id: where.key, label: text, required, control: "native", selector: where.selector };
@@ -300,7 +301,7 @@ function readQuestions(document: Document, form: Element): FormQuestion[] {
 }
 
 /** Errors the page displays, each prefixed with its field's label when the error names its field. */
-function readErrors(document: Document, questions: FormQuestion[]): string[] {
+export function readErrors(document: Document, questions: FormQuestion[]): string[] {
   const errors: string[] = [];
   for (const el of visible(document, '[id$="-error"], .helper-text--error, [role="alert"]')) {
     const text = clean(el.textContent);
@@ -393,7 +394,7 @@ function snapshot(html: string, url: string): FormSnapshot {
   throw new Error("greenhouse: no application form, confirmation or known notice found on the page");
 }
 
-function plan(snap: FormSnapshot, answers: ResolvedAnswer[]): FillAction[] {
+export function planFormControls(snap: FormSnapshot, answers: ResolvedAnswer[]): FillAction[] {
   const actions: FillAction[] = [];
   for (const answer of answers) {
     const question = snap.questions.find((q) => q.id === answer.question.id);
@@ -452,7 +453,7 @@ export const greenhouseDriver: AtsDriver = {
     return parsed.searchParams.has("gh_jid") && !OTHER_ATS_HOSTS.test(parsed.hostname);
   },
   snapshot,
-  plan,
+  plan: planFormControls,
   submitAction(snap) {
     if (snap.state !== "form" || !snap.submit) return null;
     return { type: "click", questionId: "", selector: snap.submit.selector };
