@@ -10,6 +10,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 import { revalidatePath } from "next/cache";
 import { closeDb, getDraft, getGig, recordScan, saveDraft } from "@/lib/store";
 import { listConfirmedDraftAnswers } from "@/lib/content/answer-sources";
+import { rememberAnswer } from "@/lib/apply/answer-memory";
 import { listContent } from "@/lib/store/content";
 import { listAvoidedDraftPhrases } from "@/lib/store/draft-learning";
 import { getDb } from "@/lib/store/db";
@@ -175,8 +176,7 @@ describe("applicant edit learning", () => {
     seedGig({ sourceId: "src-a", externalId: "1" });
     const answers = { "Availability?": "Mondays", "Travel?": "Yes" };
     saveDraft(GIG_KEY, { coverText: "", answers });
-    getDb().prepare("INSERT INTO applicant_answers VALUES (?, ?, ?, ?, ?, ?)")
-      .run("saved", "availability", "Availability", "Mondays", "owner", "2026-01-01");
+    rememberAnswer({ topic: "saved", question: "Availability", answer: "Mondays", source: "owner" });
     const result = await updateDraftContentAction(GIG_KEY, {
       coverText: "", answers: { ...answers, "Availability?": "Tuesdays" },
     });

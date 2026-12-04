@@ -6,6 +6,27 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Submit policy.** You choose when gigradar sends an application:
+  `manual` (never), `on-approval` (when you approve the draft),
+  `graduated` (per source and tier, after enough approvals) or `auto`
+  (every drafted match that passes the checks). Set a default, override it
+  per source, tier or group, cap sends per day, and use `dryRun` to see
+  what would be sent before turning it on. Settable from a T3 thread
+  (`set_submit_policy`); `submit_application` sends one now, and
+  `check_submit` lets an agent that fills the form itself follow the same
+  policy. The kill switch stops everything and can be turned back off from
+  the thread. With no policy saved, behaviour is unchanged. The scheduler
+  re-reads your config every cycle, so the kill switch or a policy change
+  reaches a running scheduler on its next cycle. An `auto` override for one
+  group only fires on that group's fit. `check_submit` is advisory: it does
+  not reserve a slot under the cap.
+- Three MCP Apps for T3 Code threads: **Shortlist** (counts by tier, a
+  Sweep button, a filterable table with a Today view, per-row status, bulk
+  "applied elsewhere", rank buckets), **Gig detail** (the job description,
+  every gate rule with its reason, Generate draft, the prep packet) and
+  **Draft review** (edit, approve or reject, copy-ready text, "I submitted
+  it"). Every change asks you first in T3; whether approving also sends the
+  application follows your submit policy. See `docs/mcp-setup.md`'s "MCP Apps".
 - Apply-quality evals: recorded application forms (LinkedIn Easy Apply,
   SmartRecruiters, Lever, Braintrust, Fillout) are replayed and scored. A run
   passes a form only if every answer traces back to your profile, saved
@@ -21,6 +42,11 @@ All notable changes to this project are documented in this file.
   one: approving and sending stay with you in Drafts. Each shortlisted
   gig carries its rate, hours, freshness and any staged draft. See
   `docs/pantheon-adapter.md`.
+
+### Fixed
+
+- A failed automatic submission no longer marks a draft you never approved
+  as approved; it goes back to `draft`.
 
 ### Changed
 

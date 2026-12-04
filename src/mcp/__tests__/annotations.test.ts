@@ -26,19 +26,28 @@ const EXPECTED = {
   list_role_templates: READ_ONLY,
   list_source_presets: READ_ONLY,
   list_resumes: READ_ONLY,
+  get_submit_policy: READ_ONLY,
+  list_answers: READ_ONLY,
+  open_shortlist: READ_ONLY,
+  open_gig: READ_ONLY,
+  open_draft: READ_ONLY,
   update_gig_status: WRITE_IDEMPOTENT,
   bulk_update_gig_status: WRITE_IDEMPOTENT,
   confirm_rank_bucket: WRITE_IDEMPOTENT,
   resolve_issue: WRITE_IDEMPOTENT,
   engage_kill_switch: WRITE_IDEMPOTENT,
+  set_submit_policy: WRITE_IDEMPOTENT,
+  remember_answer: WRITE_IDEMPOTENT,
   run_scan: WRITE_OPEN_WORLD,
   reconcile_statuses: WRITE_OPEN_WORLD,
   retry_source: WRITE_OPEN_WORLD,
   test_custom_source: WRITE_OPEN_WORLD,
+  submit_application: WRITE_OPEN_WORLD,
   generate_draft: WRITE,
   update_draft_content: WRITE,
-  set_draft_status: WRITE,
+  set_draft_status: WRITE_OPEN_WORLD,
   mark_draft_submitted: WRITE,
+  check_submit: WRITE,
   record_application: WRITE_IDEMPOTENT,
   generate_prep_packet: WRITE,
   save_config_section: WRITE,
@@ -63,7 +72,7 @@ describe("tool annotations", () => {
 
   it("only tools that change nothing are read-only, and none is marked destructive", () => {
     for (const [name, a] of Object.entries(EXPECTED)) {
-      const reads = /^(list_|get_|explain_|search_)/.test(name);
+      const reads = /^(list_|get_|explain_|open_|search_)/.test(name);
       expect({ name, readOnly: a.readOnlyHint }).toEqual({ name, readOnly: reads });
       expect(a.destructiveHint).toBe(false);
     }

@@ -41,14 +41,14 @@ import { refreshContentSources } from "../lib/content/ingest.js";
 import { Cron } from "croner";
 import { startSidecarHealthCheck } from "./sidecar-health.js";
 import { evaluateAutoFire } from "../lib/apply/autofire.js";
+import { attemptSubmit } from "../lib/apply/submit-runner.js";
 import { runRadar, stageApplication } from "../lib/apply/runner.js";
 import { loadConfig } from "../lib/config/load.js";
 import { resolveLlmCredential } from "../lib/config/env-store.js";
 import { sendDesktopNotification } from "../lib/notify/desktop.js";
 import { raiseIssue, resolveIssuesForSource } from "../lib/notify/issues.js";
 import { registerAllSources } from "../lib/sources/register-all.js";
-import { getDraft, getGig, gigKey, markDraftFailed, recordApplication, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
-import { reserveApplicationSubmission } from "../lib/store/applications.js";
+import { getDraft, gigKey, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
 import { KEEPALIVE_TARGETS, keepAliveSession } from "../lib/auth/session-keepalive.js";
 import { getSubmitAdapter } from "../lib/submit/adapter.js";
 import type { ApplyProfileConfig, Config, Gig, MatchResult, SourceConfig } from "../lib/types.js";
@@ -247,61 +247,10 @@ async function attemptAutoFire(
   evaluateAutoFireFn: typeof evaluateAutoFire,
   getSubmitAdapterFn: typeof getSubmitAdapter,
 ): Promise<void> {
-  let decision: ReturnType<typeof evaluateAutoFire>;
-  try {
-    decision = evaluateAutoFireFn(key, config);
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    console.error(`gigradar scheduler: auto-fire evaluation failed for "${key}" — ${message}`);
-    await raiseIssue({
-      severity: "warning",
-      source: `autofire-eval:${key}`,
-      title: "Auto-fire evaluation failed",
-      message,
-      context: { gigKey: key },
-    });
-    return;
-  }
-  if (!decision.fired) return;
-
-  const gig = getGig(key);
-  const draft = getDraft(key);
-  const adapter = gig ? getSubmitAdapterFn(gig.sourceId) : undefined;
-  if (!gig || !draft || !adapter) {
-    // Structurally shouldn't happen -- evaluateAutoFire() only returns
-    // fired:true after confirming a gig, a draft, and a registered adapter
-    // all exist. Defense-in-depth, not the primary mechanism.
-    console.error(`gigradar scheduler: auto-fire decision said fire for "${key}" but the gig/draft/adapter it needs is missing.`);
-    return;
-  }
-
-  if (!decision.ruleSnapshot || !reserveApplicationSubmission(key, decision.ruleSnapshot.dailyCap)) return;
-  let submitted = false;
-  try {
-    const result = await adapter.submit(gig, draft.content, applyProfile);
-    submitted = true;
-    recordApplication({
-      gigKey: key,
-      channel: `adapter:${adapter.id}`,
-      resumeUsed: result.resumeUsed ?? null,
-      answersUsed: result.answersUsed ?? null,
-      confirmation: result.confirmation,
-    }, { requireDraft: true, allowInFlight: true });
-    console.log(`gigradar scheduler: auto-fired application for "${gig.title}" (${key}).`);
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    if (!submitted) markDraftFailed(key, message);
-    // severity "error", not "warning" -- unlike an evaluation bug above,
-    // this is a real submission ATTEMPT that failed; a materially bigger
-    // deal (see design-discussion.md §3.3 in the notifications-epic docs).
-    await raiseIssue({
-      severity: "error",
-      source: `autofire-submit:${key}`,
-      title: submitted ? "Application sent but recording failed" : "Auto-fire submit failed",
-      message,
-      context: { gigKey: key, sourceId: gig.sourceId },
-    });
-  }
+  // The shared implementation lives in src/lib/apply/submit-runner.ts so
+  // every trigger (this one, approving under "on-approval", an explicit
+  // submit) decides and submits the same way.
+  await attemptSubmit(key, config, applyProfile, { evaluateAutoFireFn, getSubmitAdapterFn, logPrefix: "gigradar scheduler" });
 }
 
 /**
@@ -578,6 +527,25 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     exitFn(1);
   }
 
+  /**
+   * Config is re-read at the start of every cycle, so the kill switch, the
+   * submit policy, caps and source changes made from the dashboard or the
+   * MCP server reach a running scheduler without a restart. (The cron
+   * expression and timezone are still fixed at activation.) If the reload
+   * fails, the cycle is skipped: running on the startup snapshot could
+   * submit after the owner engaged the kill switch.
+   */
+  function reloadConfigForCycle(): Config | null {
+    try {
+      return loadConfigFn();
+    } catch (e) {
+      console.warn(
+        `gigradar scheduler: config could not be reloaded, skipping this cycle (nothing scanned or submitted): ${e instanceof Error ? e.message : String(e)}`,
+      );
+      return null;
+    }
+  }
+
   async function runCycle(config: Config): Promise<void> {
     if (!tracker) throw new Error("gigradar scheduler: internal error — runCycle invoked before a BackoffTracker was created");
     try {
@@ -723,7 +691,10 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
         timezone,
         catch: (err: unknown) => fatal(err), // defense-in-depth: runCycle() already catches everything itself, but a croner-internal fault would otherwise become a silent unhandled rejection.
       },
-      () => runCycle(config),
+      () => {
+        const cycleConfig = reloadConfigForCycle();
+        if (cycleConfig) return runCycle(cycleConfig);
+      },
     );
 
     console.log(

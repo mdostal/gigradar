@@ -107,13 +107,20 @@ const RULE_3: Config["autoFire"] = {
 };
 
 describe("approvedCount", () => {
-  it("counts approved AND submitted drafts, never draft/rejected", () => {
+  it("counts approved drafts and submitted drafts that were approved first, never draft/rejected", () => {
     seedDraftWithStatus("src-a", "1", "green", "draft");
     seedDraftWithStatus("src-a", "2", "green", "rejected");
     seedApprovedDraft("src-a", "3", "green");
-    seedDraftWithStatus("src-a", "4", "green", "submitted");
+    seedApprovedDraft("src-a", "4", "green");
+    setDraftStatus("src-a:4", "submitted", { db, now: "2026-01-01T00:00:00.000Z" });
 
     expect(approvedCount("src-a", "green", { db })).toBe(2);
+  });
+
+  it("a draft sent with no approval (auto mode, or recorded by hand) does not count toward graduation", () => {
+    seedDraftWithStatus("src-a", "1", "green", "submitted");
+
+    expect(approvedCount("src-a", "green", { db })).toBe(0);
   });
 
   it("only counts drafts for the matching (sourceId, tier) pair", () => {
@@ -502,7 +509,7 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
 
     const decision = evaluateAutoFire(gigKey, config, { db, now: "2026-01-01T06:00:00.000Z" });
     expect(decision.fired).toBe(false);
-    expect(decision.reasons.some((r) => r.includes("daily fire cap reached"))).toBe(true);
+    expect(decision.reasons.some((r) => r.includes("daily cap reached"))).toBe(true);
   });
 
   it("step 6: every check passes -- decision says fire, rule snapshot attached, persisted", () => {
@@ -519,8 +526,10 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     expect(decision.fired).toBe(true);
     expect(decision.reasons).toEqual(["all checks passed"]);
     expect(decision.ruleSnapshot).toEqual(rule);
+    expect(decision.mode).toBe("graduated");
     const persisted = listAutoFireDecisions(gigKey, { db });
-    expect(persisted[0]).toEqual(decision);
+    // `mode` is returned to the caller but has no column of its own.
+    expect(persisted[0]).toEqual({ ...decision, mode: undefined });
   });
 
   it("every evaluateAutoFire() call persists exactly one autofire_decisions row, whatever the outcome", () => {

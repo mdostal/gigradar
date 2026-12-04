@@ -66,15 +66,6 @@ CREATE INDEX IF NOT EXISTS idx_followups_thread ON inbox_followups(mailbox, thre
 -- a draft long before, or without ever, being marked "applied" -- see
 -- store/drafts.ts's markDraftSubmitted() for the one transition (draft
 -- 'submitted' + gig 'applied') that keeps both in sync, atomically.
-CREATE TABLE IF NOT EXISTS applicant_answers (
-  id TEXT PRIMARY KEY,
-  question_key TEXT NOT NULL UNIQUE,
-  question TEXT NOT NULL,
-  answer TEXT NOT NULL,
-  source TEXT NOT NULL CHECK (source IN ('owner', 'agent')),
-  updated_at TEXT NOT NULL
-) STRICT;
-
 CREATE TABLE IF NOT EXISTS draft_phrase_removals (
   gig_key TEXT NOT NULL REFERENCES gigs(key) ON DELETE CASCADE,
   phrase TEXT NOT NULL,
@@ -217,7 +208,7 @@ CREATE INDEX IF NOT EXISTS idx_chat_preferences_created ON chat_preferences(crea
 -- (agent-chat-loop.ts) -- same pendingApproval propose-then-approve
 -- mechanism propose_config_edit already established; there is no
 -- "proposed but not yet approved" row in this table by design, matching
--- this app's "assists, never auto-submits" posture (see approved_at:
+-- the profile-edit approval flow (see approved_at:
 -- always set, never NULL). resume_id is NOT a foreign key -- resumes live
 -- in config.json (ApplyProfileConfig.resumes), not this database.
 CREATE TABLE IF NOT EXISTS resume_review_suggestions (
@@ -294,6 +285,23 @@ CREATE TABLE IF NOT EXISTS adapter_run_results (
   reasons  TEXT NOT NULL,            -- JSON-stringified string[], exactly as runRadar() returned it
   gig      TEXT NOT NULL,            -- JSON-stringified Gig snapshot without raw
   PRIMARY KEY (run_id, gig_key)
+) STRICT;
+
+-- Answer memory (answer-memory story). The owner's own confirmed answers to
+-- the questions application forms keep asking (work authorization, address,
+-- availability, past-project facts), so nobody has to be asked twice. One
+-- row per topic; saving a topic again REPLACES its answer (a correction),
+-- it never appends a second, conflicting one. source says where the answer
+-- came from ("owner, 2026-12-03", a file, a profile page) so a reader can
+-- tell a confirmed answer from an inferred one. Personal data: lives only
+-- in the owner's own database, never in this repo.
+CREATE TABLE IF NOT EXISTS applicant_answers (
+  topic       TEXT PRIMARY KEY,   -- short stable slug, e.g. "work-authorization"
+  question    TEXT NOT NULL,      -- how forms phrase it, for matching
+  answer      TEXT NOT NULL,
+  category    TEXT,               -- free-form grouping, e.g. "eligibility"
+  source      TEXT,               -- where the answer came from
+  updated_at  TEXT NOT NULL       -- ISO datetime
 ) STRICT;
 
 -- Apply-quality eval runs (PANT-1847, src/lib/evals/apply-quality/).

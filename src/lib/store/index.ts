@@ -41,6 +41,7 @@ export {
   recordChatPreference,
   saveChatSessionHistory,
 } from "./chat.js";
+export { deleteApplicantAnswer, listApplicantAnswers, saveApplicantAnswer } from "./answers.js";
 export type { GetDbOptions } from "./db.js";
 export type {
   AdapterRunStatus,
@@ -53,6 +54,7 @@ export type {
   SourceScanBatch,
   StoredAdapterRun,
   StoredAdapterRunResult,
+  StoredApplicantAnswer,
   StoredAutoFireDecision,
   StoredChatPreference,
   StoredDraft,

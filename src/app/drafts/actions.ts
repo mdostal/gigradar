@@ -1,7 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { markDraftSubmitted, setDraftStatus } from "@/lib/store";
+import { markDraftSubmitted } from "@/lib/store";
+import { reviewDraft } from "@/lib/apply/review";
+import type { SubmitOutcome } from "@/lib/apply/submit-runner";
 import type { DraftStatus } from "@/lib/store";
 import type { DraftContent } from "@/lib/types";
 import { saveApplicantDraftEdit, saveDraftVoiceExemplar } from "@/lib/store/draft-learning";
@@ -54,14 +56,18 @@ export async function saveDraftVoiceExemplarAction(
 export async function setDraftStatusAction(
   gigKey: string,
   status: "approved" | "rejected",
-): Promise<ActionResult<{ gigKey: string; status: DraftStatus }>> {
+): Promise<ActionResult<{ gigKey: string; status: DraftStatus; submit?: SubmitOutcome }>> {
+  let submit: SubmitOutcome | undefined;
   try {
-    setDraftStatus(gigKey, status);
+    // Under the "on-approval" submit mode approving also sends the
+    // application, the same as approving from the MCP server.
+    submit = await reviewDraft(gigKey, status);
   } catch (e) {
     return actionErr(e);
   }
   revalidatePath("/drafts");
-  return actionOk({ gigKey, status });
+  if (submit?.status === "submitted") revalidatePath("/");
+  return actionOk({ gigKey, status: submit?.status === "submitted" ? "submitted" : status, ...(submit ? { submit } : {}) });
 }
 
 /**
