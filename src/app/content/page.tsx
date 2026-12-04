@@ -59,6 +59,10 @@ export default function ContentPage() {
             <h2 className="break-words font-semibold">{item.title}</h2>
             <p className="break-words text-sm text-slate-600">{item.kind} · {item.date} · {item.source}</p>
             <p className="mb-3 text-sm text-slate-600">Drafts using this item · {usage.get(item.id) ?? 0}</p>
+            <details className="mb-3 text-sm">
+              <summary className="cursor-pointer">Preview text</summary>
+              <p className="mt-2 whitespace-pre-wrap break-words text-slate-700">{item.text.slice(0, 1500)}{item.text.length > 1500 ? "…" : ""}</p>
+            </details>
             <ContentForm action="edit" label="Save controls">
               <input type="hidden" name="id" value={item.id} />
               <label className="text-sm">Role tags (comma-separated)

@@ -1,5 +1,6 @@
 import type { ContentConfig, ContentItem } from "./schema.js";
 
+const genericApplicationPhrases = ["results-driven", "proven track record", "uniquely positioned", "hit the ground running"];
 const stopWords = new Set("the a an and or of to in is for on with from that this it be as are by at my i".split(" "));
 export const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 const terms = (text: string) => new Set(words(text).filter((word) => !stopWords.has(word)));
@@ -13,16 +14,31 @@ export function styleProfile(items: Pick<ContentItem, "text">[], vocabularyExemp
   const sentences = items.flatMap(({ text }) => splitSentences(text));
   const vocabulary = sentences.flatMap(words);
   if (!vocabulary.length) return undefined;
+  const exemplarSentences = vocabularyExemplars.flatMap(({ text }) => splitSentences(text)).map(words);
   const counts = new Map<string, number>();
-  for (const word of vocabularyExemplars.flatMap(({ text }) => words(text))) {
-    if (!stopWords.has(word)) counts.set(word, (counts.get(word) ?? 0) + 1);
+  const phraseCounts = new Map<string, number>();
+  for (const sentence of exemplarSentences) {
+    for (const [index, word] of sentence.entries()) {
+      if (!stopWords.has(word)) counts.set(word, (counts.get(word) ?? 0) + 1);
+      const next = sentence[index + 1];
+      if (!next || (stopWords.has(word) && stopWords.has(next))) continue;
+      const phrase = `${word} ${next}`;
+      phraseCounts.set(phrase, (phraseCounts.get(phrase) ?? 0) + 1);
+    }
   }
+  const recurring = (entries: Map<string, number>, limit: number) =>
+    [...entries].filter(([, count]) => count > 1)
+      .sort((a, b) => b[1] - a[1]).slice(0, limit).map(([value]) => value);
+  const normalized = exemplarSentences.map((sentence) => ` ${sentence.join(" ")} `);
   return {
     wordsPerSentence: Math.round(vocabulary.length / sentences.length),
     charactersPerWord: Math.round(10 * vocabulary.reduce((n, word) => n + word.length, 0) / vocabulary.length) / 10,
     questionsPerHundredSentences: Math.round(100 * sentences.filter((sentence) => sentence.endsWith("?")).length / sentences.length),
-    recurringVocabulary: [...counts].filter(([, count]) => count > 1)
-      .sort((a, b) => b[1] - a[1]).slice(0, 12).map(([word]) => word),
+    recurringVocabulary: recurring(counts, 12),
+    preferredPhrases: recurring(phraseCounts, 6),
+    avoidPhrases: genericApplicationPhrases.filter((phrase) => !normalized.some((sentence) =>
+      sentence.includes(` ${words(phrase).join(" ")} `),
+    )),
   };
 }
 
@@ -59,8 +75,10 @@ export function draftContentContext(
     })
   ));
   const voice = eligible.filter(({ useFor }) => useFor !== "evidence");
+  const applicationVoice = voice.filter(({ kind }) => kind === "application");
+  const styleItems = applicationVoice.length ? applicationVoice : voice;
   const topK = retrieval?.topK ?? 6;
-  const exemplars = search(voice, query, "voice", Math.max(1, Math.floor(topK / 2)));
+  const exemplars = search(styleItems, query, "voice", Math.max(1, Math.floor(topK / 2)));
   const evidence = search(eligible, query, "evidence", topK);
   // Interleave the two purposes so voice does not exhaust the evidence budget.
   const ranked = evidence.flatMap((passage, index) => [passage, ...exemplars.slice(index, index + 1)]);
@@ -72,7 +90,7 @@ export function draftContentContext(
     remaining -= text.length;
     return [{ ...passage, text }];
   });
-  return { passages, style: styleProfile(voice, passages.filter(({ purpose }) => purpose === "voice")) };
+  return { passages, style: styleProfile(styleItems, passages.filter(({ purpose }) => purpose === "voice")) };
 }
 
 export function hasVerbatimReuse(text: string, passage: string, threshold: number): boolean {
