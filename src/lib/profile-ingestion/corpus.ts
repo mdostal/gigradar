@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { generateText, Output } from "ai";
 import { createAiSdkModel, generateHarnessObject, toHarnessContentBlocks } from "../config/llm-client.js";
 import { resolveLlmCredential } from "../config/env-store.js";
-import { getDefaultDataDir } from "../store/path.js";
+import { profileDirectory } from "./profile-store.js";
 import { fetchAndExtractLink } from "./extract.js";
 import { ingestProfileDocuments, profileExtractionSchema, writeProfileJson, type ProfileClaim, type ProfileDocument } from "./tree.js";
 
@@ -15,7 +15,6 @@ const run = promisify(execFile);
 const maxBytes = 4 * 1024 * 1024;
 const textExtensions = new Set([".md", ".txt", ".csv"]);
 const officeExtensions = new Set([".doc", ".docx", ".odt", ".rtf"]);
-export const profileDirectory = () => join(getDefaultDataDir(), "profile");
 
 async function readText(path: string) {
   if ((await stat(path)).size > maxBytes) throw new Error("Document exceeds size limit");

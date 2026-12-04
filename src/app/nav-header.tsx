@@ -45,6 +45,7 @@ export const NAV_LINKS = [
   { href: "/today", label: "Today" },
   { href: "/metrics", label: "Metrics" },
   { href: "/drafts", label: "Drafts" },
+  { href: "/profile", label: "Career profile" },
   { href: "/profile-assist", label: "Profile assist" },
   { href: "/chat", label: "Chat" },
   { href: "/issues", label: "Issues" },
