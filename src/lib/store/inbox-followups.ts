@@ -72,8 +72,9 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         const [priorMatch] = thread;
         if (!gig && priorMatch && thread.length === 1) gig = gigsByKey.get(priorMatch.gig_key);
       }
+      const needsSubject = classification.kind === "waiting-on-me" || (outcome !== "other" && !gig);
       const saved = save.run(mailbox, message.id, message.threadId,
-        outcome !== "other" || classification.kind === "waiting-on-me" ? message.subject.slice(0, 250) : null,
+        needsSubject ? message.subject.slice(0, 250) : null,
         message.receivedAt, classification.kind, classification.action, gig?.key ?? null, outcome,
         outcome === "other" ? null : domain ?? null);
       if (!gig || outcome === "other" || !saved.changes) continue;

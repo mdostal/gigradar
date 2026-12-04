@@ -16,8 +16,8 @@ import os from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { closeDb, getDb, listApplications, listGigs } from "../../store/index.js";
-import { listInboxFollowups, listMailOutcomeHistory, listUnmatchedMailOutcomes } from "../../store/inbox-followups.js";
+import { closeDb, getDb, listApplications, listGigs, recordApplication } from "../../store/index.js";
+import { listInboxFollowups, listMailOutcomeHistory, listUnmatchedMailOutcomes, recordInboxMessages } from "../../store/inbox-followups.js";
 import { getGigView, statusSummary } from "../../../mcp/tools/gigs.js";
 import type { Config } from "../../types.js";
 
@@ -210,6 +210,37 @@ describe('runRadar(): kind:"gmail-digest" routing fallback', () => {
       expect(db.prepare("SELECT COUNT(*) AS count FROM inbox_followups").get()?.count).toBe(fixtures.length);
       expect((await statusSummary()).waitingOnMe).toEqual(followups.map(({ gmailUrl: _gmailUrl, ...item }) => item));
     }
+  });
+
+  it("preserves existing submission evidence and the latest decision when old mail arrives", async () => {
+    setUpFakeGmailAndAnthropic([{ title: "Tech Lead", company: "Example Labs", url: "https://example.test/jobs/1" }]);
+    await runRadar(makeConfig(), { db }, { credential: FAKE_CREDENTIAL });
+    const [gig] = listGigs({}, { db });
+    recordApplication({
+      gigKey: gig!.key, channel: "manual", resumeUsed: null, answersUsed: null,
+      confirmation: "Prior evidence", submittedAt: "2023-11-14T00:00:00Z",
+    }, { db });
+
+    const base = { threadId: "application", sender: "jobs@example.test", subject: "Tech Lead at Example Labs" };
+    recordInboxMessages("owner@example.test", [{
+      ...base, id: "newer", receivedAt: 1700000000002, body: "Your application was unsuccessful.",
+    }], { db });
+    recordInboxMessages("owner@example.test", [
+      { ...base, id: "older", receivedAt: 1700000000001, body: "Please book an interview." },
+      { ...base, id: "confirmation", receivedAt: 1700000000000, body: "We received your application." },
+    ], { db });
+    expect(listGigs({}, { db })[0]).toMatchObject({ status: "archived", outcomeReason: "rejected" });
+    expect(listApplications({ db })).toEqual([expect.objectContaining({
+      channel: "manual", confirmation: "Prior evidence", submittedAt: "2023-11-14T00:00:00.000Z",
+    })]);
+    expect(listMailOutcomeHistory(gig!.key, { db }).map((event) => event.messageId)).toEqual(["confirmation", "older", "newer"]);
+  });
+
+  it("does not access a disabled Gmail connection", async () => {
+    const config = makeConfig();
+    await runRadar({ ...config, sources: config.sources.map((source) => ({ ...source, enabled: false })) }, { db });
+    expect(getValidAccessTokenMock).not.toHaveBeenCalled();
+    expect(listUnmatchedMailOutcomes({ db })).toEqual([]);
   });
 
   it("reports a per-source error (never a thrown exception out of runRadar itself) when the token is invalid/missing", async () => {
