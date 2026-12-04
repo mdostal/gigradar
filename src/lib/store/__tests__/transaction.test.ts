@@ -12,9 +12,12 @@ describe("withTransaction nesting", () => {
   it("commits nested work once, with the outermost call", () => {
     withTransaction(t.db(), () => {
       withTransaction(t.db(), () => enqueueApplication(item("1"), { db: t.db() }));
-      expect(t.db().isTransaction).toBe(true);
+      // Still inside the outer transaction: the inner call did not commit it.
+      expect(() => t.db().exec("BEGIN IMMEDIATE")).toThrow();
     });
-    expect(t.db().isTransaction).toBe(false);
+    // Committed and closed: a new transaction can start.
+    t.db().exec("BEGIN IMMEDIATE");
+    t.db().exec("ROLLBACK");
     expect(listApplyQueue({}, { db: t.db() })).toHaveLength(1);
   });
 
