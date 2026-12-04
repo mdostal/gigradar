@@ -1,5 +1,5 @@
 import { sameCompanyRole, type CompanyRole } from "../apply/dedupe.js";
-import { classifyInboxMessage, currentMessageText, type InboxMessage } from "./classify.js";
+import { classifyInboxMessage, currentMessageText, isInboxConfirmation, type InboxMessage } from "./classify.js";
 
 export type MailOutcome = "confirmation" | "rejection" | "interview";
 export type MailOutcomeClassification = MailOutcome | "other";
@@ -15,7 +15,7 @@ export function classifyMailOutcome(message: InboxMessage): MailOutcomeClassific
   if (interviewInvitation.test(text) || interviewAction.test(text)) {
     return "interview";
   }
-  return classification === "confirmation" ? "confirmation" : "other";
+  return isInboxConfirmation(text) ? "confirmation" : "other";
 }
 
 export function senderDomain(sender: string): string | undefined {

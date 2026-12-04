@@ -10,6 +10,8 @@ const message = (fields: Partial<InboxMessage>): InboxMessage => ({
 describe("mail outcomes", () => {
   it.each([
     ["We received your application.", "confirmation"],
+    ["We received your application. Please complete your profile.", "confirmation"],
+    ["> Your application was unsuccessful.", "other"],
     ["We received your application. If selected, we will contact you to schedule an interview.", "confirmation"],
     ["Your application was unsuccessful. Thank you for applying.", "rejection"],
     ["Please book an interview.", "interview"],
