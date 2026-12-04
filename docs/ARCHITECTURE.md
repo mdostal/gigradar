@@ -519,7 +519,7 @@ test exists at all.
 1. **Real URLs only** — a `Gig.url` is the actual listing, never a disguised search page.
 2. **No silent zero** — auth/fetch failures surface as errors, not empty results.
 3. **Explainable rejections** — every dropped gig carries the reason(s) it failed the gate.
-4. **Submitting follows the owner's policy** — every application is staged as a draft first, and nothing is sent except through `evaluateAutoFire()` under `Config.submitPolicy` (which may be `manual`, `on-approval`, `graduated` or `auto`; see "Submit policy" below).
+4. **Submitting follows the owner's policy** — every application is staged as a draft first, and gigradar itself sends nothing except through `evaluateAutoFire()` under `Config.submitPolicy`; an agent applying by its own means asks the same engine through `check_submit`, which is advisory (which may be `manual`, `on-approval`, `graduated` or `auto`; see "Submit policy" below).
 5. **No fabricated data** — a source returns what the site actually shows; unknown fields stay unknown, not guessed.
 
 ### Deliberate exception: `linkedin.ts` and `robots.txt`
@@ -1702,7 +1702,7 @@ Whether and when an application is sent is the owner's setting,
 | `manual` | gigradar never submits. The owner applies and records it. |
 | `on-approval` | A draft is submitted when the owner approves it. No tier/band check: the owner approved that draft. |
 | `graduated` | The `Config.autoFire` rules decide (per source/tier, after `minApprovals` approvals; then green + in-band). An omitted policy means this, so configs from before the policy existed behave the same. |
-| `auto` | Every drafted gig that passes the checks is submitted with no per-draft approval. Fit check: tier in `autoTiers` (default green) and, unless `requireInBand: false`, in-band for the same group. |
+| `auto` | A gig that passes the checks is submitted with no per-draft approval. Fit check: tier in `autoTiers` (default green) and, unless `requireInBand: false`, in-band for the same group (the group an override named, when one did). Today the scheduler only attempts this right after it auto-drafts a green, in-band gig; drafts that already exist, or that a cap, dry run or failure held back, are not retried on a later cycle (tracked in #263). `dailyCap` is optional: omitted means no cap, so set one. |
 
 `submitPolicy.default` is the mode; `overrides` (matched on
 `sourceId`/`tier`/`groupId`, first match wins) change it per gig.
@@ -1710,7 +1710,9 @@ Whether and when an application is sent is the owner's setting,
 across every source and channel, for `on-approval` and `auto`
 (`graduated` uses each rule's own, counted the same way). `dryRun` records passing
 decisions as not fired and sends nothing. `autoFire.killSwitch` stops
-every mode.
+every mode. The scheduler re-reads the config at the start of every cycle,
+so a kill switch or policy change reaches a running scheduler on its next
+cycle; if that reload fails the cycle is skipped.
 
 - **One decision engine.** `evaluateAutoFire(gigKey, config, {channel})`
   resolves the mode, then runs the shared checks: kill switch, a
@@ -1741,7 +1743,7 @@ every mode.
 
 `src/mcp/server.ts` (`npm run mcp`) exposes gigradar over the Model Context
 Protocol via stdio: 43 tools, registered from
-`src/mcp/tools/{gigs,drafts,ops,config}.ts`, that cover the dashboard loop.
+`src/mcp/tools/*.ts` and `src/mcp/apps/register.ts`, that cover the dashboard loop.
 They are thin clients of `src/lib` (shared helpers such as display filters
 and metrics live in `src/lib`, never `src/app`, which `src/mcp` must not
 import). Only the pipeline tools (`run_scan`, `reconcile_statuses`,

@@ -44,9 +44,17 @@ export function resolveSubmitMode(gig: Gig, config: Pick<Config, "submitPolicy">
   return { mode: policy.default, from: "default" };
 }
 
-/** `auto` mode's fit check: some group (the same one) has an allowed tier and, unless turned off, an in-band rate. */
-export function passesAutoFit(gig: Gig, policy: SubmitPolicyConfig | undefined): boolean {
+/**
+ * `auto` mode's fit check: some group (the same one) has an allowed tier
+ * and, unless turned off, an in-band rate. When the mode came from an
+ * override scoped to a group or tier, only the (group, tier) entries that
+ * override matched count: an `auto` override for group A must not fire on
+ * the gig's fit in group B, whose mode is something else.
+ */
+export function passesAutoFit(gig: Gig, policy: SubmitPolicyConfig | undefined, override?: SubmitPolicyOverride): boolean {
   const tiers = policy?.autoTiers ?? DEFAULT_AUTO_TIERS;
   const requireInBand = policy?.requireInBand ?? true;
-  return gigTierEntries(gig).some((e) => e.tier !== undefined && tiers.includes(e.tier) && (!requireInBand || e.band === "in-band"));
+  return gigTierEntries(gig)
+    .filter((e) => (override?.groupId === undefined || e.groupId === override.groupId) && (override?.tier === undefined || e.tier === override.tier))
+    .some((e) => e.tier !== undefined && tiers.includes(e.tier) && (!requireInBand || e.band === "in-band"));
 }

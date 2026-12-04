@@ -509,7 +509,7 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
 
     const decision = evaluateAutoFire(gigKey, config, { db, now: "2026-01-01T06:00:00.000Z" });
     expect(decision.fired).toBe(false);
-    expect(decision.reasons.some((r) => r.includes("daily fire cap reached"))).toBe(true);
+    expect(decision.reasons.some((r) => r.includes("daily cap reached"))).toBe(true);
   });
 
   it("step 6: every check passes -- decision says fire, rule snapshot attached, persisted", () => {

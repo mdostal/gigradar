@@ -44,10 +44,13 @@ not a rule of the core.** `Config.submitPolicy` picks a default mode
 overrides, a daily cap and a dry run; `autoFire.killSwitch` stops every
 mode. Do not add code, tests or docs that forbid a mode or make a mode
 unreachable from a surface (dashboard, MCP, T3). What must hold instead:
-every submission goes through `evaluateAutoFire()`
+every submission gigradar itself sends goes through `evaluateAutoFire()`
 (`src/lib/apply/autofire.ts`) and `attemptSubmit()`
 (`src/lib/apply/submit-runner.ts`), so the policy, kill switch, cap, dry
-run and the `autofire_decisions` audit log apply to all of them. See
+run and the `autofire_decisions` audit log apply to all of them. An agent
+that applies by its own means (a browser) asks the same engine through
+`check_submit`; that check is advisory (it reserves nothing) and recording
+a submission afterwards is never refused. See
 `docs/ARCHITECTURE.md`'s "Submit policy" section.
 
 ## Verification

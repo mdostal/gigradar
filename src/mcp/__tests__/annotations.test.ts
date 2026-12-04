@@ -45,7 +45,7 @@ const EXPECTED = {
   submit_application: WRITE_OPEN_WORLD,
   generate_draft: WRITE,
   update_draft_content: WRITE,
-  set_draft_status: WRITE,
+  set_draft_status: WRITE_OPEN_WORLD,
   mark_draft_submitted: WRITE,
   check_submit: WRITE,
   record_application: WRITE_IDEMPOTENT,

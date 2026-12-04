@@ -16,7 +16,7 @@ import { recordApplication } from "../../store/applications.js";
 import { registerSubmitAdapter } from "../../submit/adapter.js";
 import type { Config, DraftContent, Gig, SubmitPolicyConfig } from "../../types.js";
 import { evaluateAutoFire } from "../autofire.js";
-import { resolveSubmitMode } from "../submit-policy.js";
+import { passesAutoFit, resolveSubmitMode } from "../submit-policy.js";
 import { attemptSubmit } from "../submit-runner.js";
 
 const SOURCE = "policy-test-source";
@@ -89,6 +89,28 @@ describe("resolveSubmitMode", () => {
   });
 });
 
+describe("passesAutoFit", () => {
+  // Yellow and out of band for group A, green and in band for group B.
+  const gig = {
+    sourceId: "a", externalId: "1", title: "t", url: "u", tier: "green",
+    matchedGroupTiers: { A: "yellow", B: "green" },
+    matchedGroupBands: { A: "below-band", B: "in-band" },
+  } as unknown as Gig;
+
+  it("an auto override scoped to one group does not fire on the gig's fit in another group", () => {
+    const policy: SubmitPolicyConfig = { default: "manual", overrides: [{ groupId: "A", mode: "auto" }] };
+    const resolved = resolveSubmitMode(gig, { submitPolicy: policy });
+    expect(resolved.mode).toBe("auto");
+    expect(passesAutoFit(gig, policy, resolved.override)).toBe(false);
+    const forB: SubmitPolicyConfig = { default: "manual", overrides: [{ groupId: "B", mode: "auto" }] };
+    expect(passesAutoFit(gig, forB, resolveSubmitMode(gig, { submitPolicy: forB }).override)).toBe(true);
+  });
+
+  it("with no override scope (default auto), any one group's fit counts", () => {
+    expect(passesAutoFit(gig, { default: "auto" })).toBe(true);
+  });
+});
+
 describe("evaluateAutoFire under each submit mode", () => {
   it("manual: never fires, and says why", () => {
     const key = seed("m1");
@@ -153,7 +175,7 @@ describe("evaluateAutoFire under each submit mode", () => {
     recordApplication({ gigKey: first, channel: "adapter:test", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: NOW }, { db });
     const capped = evaluateAutoFire(second, cfg(policy), { db, now: NOW });
     expect(capped.fired).toBe(false);
-    expect(capped.reasons.join(" ")).toContain("daily fire cap reached (1/day)");
+    expect(capped.reasons.join(" ")).toContain("daily cap reached (1 applications");
   });
 
   it("a rejected or already-submitted draft never fires", () => {

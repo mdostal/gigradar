@@ -349,10 +349,11 @@ export function evaluateAutoFire(
       if (draft && draft.status !== "approved") {
         return stop([`submit policy is "on-approval": the draft is "${draft.status}", not yet approved`]);
       }
-    } else if (!passesAutoFit(gig, config.submitPolicy)) {
+    } else if (!passesAutoFit(gig, config.submitPolicy, resolved.override)) {
       const tiers = (config.submitPolicy?.autoTiers ?? ["green"]).join("/");
       const band = (config.submitPolicy?.requireInBand ?? true) ? " with an in-band rate" : "";
-      failedChecks.push(`auto fit check failed: no group has this gig at tier ${tiers}${band}`);
+      const scope = resolved.override?.groupId !== undefined ? `group "${resolved.override.groupId}" does not have` : "no group has";
+      failedChecks.push(`auto fit check failed: ${scope} this gig at tier ${tiers}${band}`);
     }
   }
 
@@ -378,7 +379,7 @@ export function evaluateAutoFire(
   // The daily cap counts observed submissions from every source and channel
   // in the trailing 24h, in every mode.
   if (cap !== undefined && countRecentApplications(now, { db: opts.db }) >= cap) {
-    failedChecks.push(`daily fire cap reached (${cap}/day) for source "${gig.sourceId}"`);
+    failedChecks.push(`daily cap reached (${cap} applications in the last 24h, all sources and channels)`);
   }
   if (failedChecks.length > 0) {
     return stop(failedChecks, rule);

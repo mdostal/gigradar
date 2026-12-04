@@ -78,7 +78,7 @@ policy** (`get_submit_policy` / `set_submit_policy`):
 | `manual` | Nothing is sent for you. You apply on the job site and the agent records it. |
 | `on-approval` | Approving a draft sends it. |
 | `graduated` | The per source/tier rules decide: after `minApprovals` approvals, new drafts for that pair are sent without asking. This is the mode when no policy is saved. |
-| `auto` | Every drafted gig that passes the checks is sent, no approval. Green and in-band by default; `autoTiers` and `requireInBand` change that. |
+| `auto` | A gig that passes the checks is sent, no approval. Green and in-band by default; `autoTiers` and `requireInBand` change that. The scheduler attempts it once, right after auto-drafting; set `dailyCap`, since an omitted cap means none. |
 
 `overrides` set a different mode per source, tier or group. `dailyCap`
 limits applications per 24 hours, counted across every source and channel. `dryRun: true` logs what would have

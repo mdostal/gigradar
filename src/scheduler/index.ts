@@ -527,6 +527,25 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     exitFn(1);
   }
 
+  /**
+   * Config is re-read at the start of every cycle, so the kill switch, the
+   * submit policy, caps and source changes made from the dashboard or the
+   * MCP server reach a running scheduler without a restart. (The cron
+   * expression and timezone are still fixed at activation.) If the reload
+   * fails, the cycle is skipped: running on the startup snapshot could
+   * submit after the owner engaged the kill switch.
+   */
+  function reloadConfigForCycle(): Config | null {
+    try {
+      return loadConfigFn();
+    } catch (e) {
+      console.warn(
+        `gigradar scheduler: config could not be reloaded, skipping this cycle (nothing scanned or submitted): ${e instanceof Error ? e.message : String(e)}`,
+      );
+      return null;
+    }
+  }
+
   async function runCycle(config: Config): Promise<void> {
     if (!tracker) throw new Error("gigradar scheduler: internal error — runCycle invoked before a BackoffTracker was created");
     try {
@@ -672,7 +691,10 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
         timezone,
         catch: (err: unknown) => fatal(err), // defense-in-depth: runCycle() already catches everything itself, but a croner-internal fault would otherwise become a silent unhandled rejection.
       },
-      () => runCycle(config),
+      () => {
+        const cycleConfig = reloadConfigForCycle();
+        if (cycleConfig) return runCycle(cycleConfig);
+      },
     );
 
     console.log(

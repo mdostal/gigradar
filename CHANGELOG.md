@@ -15,7 +15,11 @@ All notable changes to this project are documented in this file.
   (`set_submit_policy`); `submit_application` sends one now, and
   `check_submit` lets an agent that fills the form itself follow the same
   policy. The kill switch stops everything and can be turned back off from
-  the thread. With no policy saved, behaviour is unchanged.
+  the thread. With no policy saved, behaviour is unchanged. The scheduler
+  re-reads your config every cycle, so the kill switch or a policy change
+  reaches a running scheduler on its next cycle. An `auto` override for one
+  group only fires on that group's fit. `check_submit` is advisory: it does
+  not reserve a slot under the cap.
 - Three MCP Apps for T3 Code threads: **Shortlist** (counts by tier, a
   Sweep button, a filterable table with a Today view, per-row status, bulk
   "applied elsewhere", rank buckets), **Gig detail** (the job description,

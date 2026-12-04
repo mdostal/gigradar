@@ -13,8 +13,13 @@ import { editedGrounding } from "../../lib/content/review.js";
 //   itself (for a source with no SubmitAdapter) may send it;
 // - mark_draft_submitted records a submission that already happened
 //   outside gigradar (by the user, or by an agent after check_submit).
-// Every one of those goes through evaluateAutoFire(), so the kill switch,
-// caps, dry run and the audit log apply to all of them.
+// The first three go through evaluateAutoFire(), so the kill switch, caps,
+// dry run and the audit log apply to them. check_submit is a decision, not
+// a lock: it reserves no slot under the cap, and an agent that applies by
+// its own means is trusted to ask first and to stop on "not allowed".
+// mark_draft_submitted and record_application record what already
+// happened; they are not gated, because refusing to record a real
+// submission would make the audit trail wrong.
 //
 // Config reads use readRawConfig() + ConfigSchema.safeParse(), never
 // loadConfig(): drafting needs the profile and apply profile, not resolved
@@ -297,7 +302,8 @@ export function registerDraftTools(server: McpServer): void {
         key: draftKeySchema,
         status: z.enum(["approved", "rejected"]).describe("approved or rejected."),
       },
-      annotations: WRITE,
+      // Open world: under on-approval, approving sends a real application.
+      annotations: WRITE_OPEN_WORLD,
     },
     (args) => runTool(() => setDraftReview(args.key, args.status)),
   );
