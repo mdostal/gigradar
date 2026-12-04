@@ -59,6 +59,16 @@ export interface ApplyDeps {
   /** Called once per consent put on the form (given or declined). */
   onConsent?(consent: ConsentRecord, item: ApplyItem): MaybePromise<void>;
   onAttemptStart?(item: ApplyItem, driverId: string): MaybePromise<void>;
+  /**
+   * Called when the run stops on a human-verification challenge, with the
+   * actuator still on the page as the engine left it (filled, where the
+   * site kept the answers). Return true to take ownership of the actuator:
+   * the engine then does not close it, and the caller hands the live page
+   * to a person (and closes it when they are done). Return false, or leave
+   * this unset, and the engine closes it as for any other outcome.
+   * Nothing is performed on the page after a challenge is seen.
+   */
+  handOff?(item: ApplyItem, verification: NonNullable<ApplyResult["humanVerification"]>, actuator: FormActuator): MaybePromise<boolean>;
   /** Always called exactly once, whatever the outcome. If it throws, the result is still returned, with a reason saying so. */
   onAttemptEnd?(item: ApplyItem, result: ApplyResult): MaybePromise<void>;
   /**
@@ -133,7 +143,9 @@ function messageOf(err: unknown): string {
 }
 
 /** Maps a page that is not a fillable form to its result status. */
-function nonFormOutcome(snapshot: FormSnapshot): { status: ApplyResultStatus; reasons: string[] } | undefined {
+function nonFormOutcome(
+  snapshot: FormSnapshot,
+): { status: ApplyResultStatus; reasons: string[]; humanVerification?: NonNullable<ApplyResult["humanVerification"]> } | undefined {
   switch (snapshot.state) {
     case "form":
     case "confirmation":
@@ -147,7 +159,11 @@ function nonFormOutcome(snapshot: FormSnapshot): { status: ApplyResultStatus; re
     case "human-verification": {
       const hv = snapshot.humanVerification;
       const what = hv ? `${hv.kind}${hv.detail ? ` (${hv.detail})` : ""}` : "unknown";
-      return { status: "needs-human", reasons: [`human verification required: ${what}`] };
+      return {
+        status: "needs-human",
+        reasons: [`human verification required: ${what}`],
+        humanVerification: hv ? { kind: hv.kind, ...(hv.detail ? { detail: hv.detail } : {}) } : { kind: "other" },
+      };
     }
   }
 }
@@ -193,6 +209,12 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
     return result;
   };
 
+  /** A page that is not a fillable form ends the run here; a challenge is recorded with its kind. */
+  const stopOn = (outcome: NonNullable<ReturnType<typeof nonFormOutcome>>): ApplyResult => {
+    if (outcome.humanVerification) result.humanVerification = outcome.humanVerification;
+    return finish(outcome.status, outcome.reasons);
+  };
+
   let opened = false;
   // Candidate values can appear in browser errors even if a fill fails.
   const answers: ResolvedAnswer[] = [];
@@ -236,7 +258,7 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
       form = selectedDriver.snapshot(initialHtml, initialUrl, item.url);
     }
     const notAForm = nonFormOutcome(form);
-    if (notAForm) return finish(notAForm.status, notAForm.reasons);
+    if (notAForm) return stopOn(notAForm);
     if (form.state === "confirmation") return finish("failed", ["the page showed a confirmation before anything was submitted"]);
 
     const knowledge: ApplyKnowledge = item.resume
@@ -272,7 +294,7 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
           continue;
         }
         const outcome = nonFormOutcome(form);
-        if (outcome) return finish(outcome.status, outcome.reasons);
+        if (outcome) return stopOn(outcome);
         if (form.state !== "form") return finish("failed", ["the page left the form before anything was submitted"]);
         if (form.step !== previous.step || form.errors.length > 0 || clickError) break;
       }
@@ -342,7 +364,7 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
 
         form = await read();
         const afterFill = nonFormOutcome(form);
-        if (afterFill) return finish(afterFill.status, afterFill.reasons);
+        if (afterFill) return stopOn(afterFill);
         if (form.state !== "form") return finish("failed", ["the page left the form before anything was submitted"]);
         const requiredUnmatched = unmatched.filter((q) => q.required);
         if (requiredUnmatched.length > 0) {
@@ -369,7 +391,7 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
     if (selectedDriver.reviewErrors) {
       const rechecked = await read();
       const outcome = nonFormOutcome(rechecked);
-      if (outcome) return finish(outcome.status, outcome.reasons);
+      if (outcome) return stopOn(outcome);
       if (rechecked.state !== "form" || rechecked.step !== form.step) {
         return finish("failed", ["the review step changed before submit"]);
       }
@@ -413,16 +435,24 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
       return finish("submitted", []);
     }
     const afterSubmit = nonFormOutcome(after);
-    if (afterSubmit) return finish(afterSubmit.status, afterSubmit.reasons);
+    if (afterSubmit) return stopOn(afterSubmit);
     return finish("failed", ["no confirmation observed after submit", ...after.errors.map(fromPage)]);
   };
 
+  let handedOff = false;
   try {
     await attempt();
+    if (result.status === "needs-human" && result.humanVerification && deps.handOff) {
+      try {
+        handedOff = (await deps.handOff(item, result.humanVerification, deps.actuator)) === true;
+      } catch (err) {
+        result.reasons = [...result.reasons, `the page could not be handed to a person: ${fromPage(messageOf(err))}`];
+      }
+    }
   } catch (err) {
     finish("failed", [fromPage(messageOf(err))]);
   } finally {
-    if (opened) {
+    if (opened && !handedOff) {
       try {
         await deps.actuator.close();
       } catch {

@@ -171,6 +171,12 @@ export interface ApplyResult {
   /** Id of the resume uploaded, when one was. */
   resumeUsed?: string;
   /**
+   * Set when the run stopped on a challenge only a person may answer
+   * (a CAPTCHA, a Cloudflare check, an emailed security code). The engine
+   * never tries to answer one: it stops, and this says which kind it was.
+   */
+  humanVerification?: { kind: HumanVerificationKind; detail?: string };
+  /**
    * True once the submit control was clicked. A "failed" or "needs-human"
    * result with this set means the outcome is unknown, not that nothing was
    * sent: check before retrying.
