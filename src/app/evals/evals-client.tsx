@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { runApplyEvalsAction } from "./actions";
+import { DRAFT_CHECKS } from "@/lib/evals/draft-quality/checks";
 import type { SuiteView } from "./evals-view";
 
 const buttonClass =
@@ -32,8 +33,7 @@ export function EvalsClient({ suites }: { suites: SuiteView[] }) {
         <div>
           <h1 className="text-xl font-semibold text-theme-text">Apply quality</h1>
           <p className="text-sm text-theme-text-dim">
-            Recorded application forms replayed and scored: no invented answers, right resume, valid fields, no submit
-            with a required question empty, no duplicate application.
+            Form-fill replay and synthetic draft checks.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -54,7 +54,7 @@ export function EvalsClient({ suites }: { suites: SuiteView[] }) {
         </p>
       )}
 
-      {suites.map((s) => (
+      {suites.map(({ draftQuality, ...s }) => (
         <section key={s.suite} className="mt-6 rounded-md border border-theme-surface-border bg-theme-surface p-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-base font-semibold text-theme-text">
@@ -64,12 +64,41 @@ export function EvalsClient({ suites }: { suites: SuiteView[] }) {
               {s.candidate} · {new Date(s.ranAt).toLocaleString()}
             </p>
           </div>
-          <p className={`mt-1 text-2xl font-semibold ${scoreClass(s.scorePercent)}`}>
-            {s.scorePercent}%{" "}
-            <span className="text-sm font-normal text-theme-text-dim">
-              ({s.fixturesPassed}/{s.fixturesTotal} forms pass every check)
-            </span>
-          </p>
+          <div className="mt-2 flex flex-wrap gap-x-8 gap-y-2">
+            <p className={`mt-1 text-2xl font-semibold ${scoreClass(s.scorePercent)}`}>
+              {s.scorePercent}%{" "}
+              <span className="text-sm font-normal text-theme-text-dim">
+                Form-fill · {s.fixturesPassed}/{s.fixturesTotal} forms pass
+              </span>
+            </p>
+            {draftQuality && (
+              <p className={`mt-1 text-2xl font-semibold ${scoreClass(Math.round(100 * draftQuality.passed / draftQuality.results.length))}`}>
+                {Math.round(100 * draftQuality.passed / draftQuality.results.length)}%{" "}
+                <span className="text-sm font-normal text-theme-text-dim">
+                  Draft quality · {draftQuality.passed}/{draftQuality.results.length} prompts pass
+                </span>
+              </p>
+            )}
+          </div>
+          {draftQuality && (
+            <div className="mt-3 text-sm text-theme-text">
+              <h3 className="font-medium">Draft checks · {draftQuality.candidate}</h3>
+              <ul className="mt-1 space-y-1">
+                {(Object.keys(DRAFT_CHECKS) as Array<keyof typeof DRAFT_CHECKS>).map((key) => (
+                  <li key={key}>
+                    {DRAFT_CHECKS[key]} · {draftQuality.results.filter((r) => r.checks[key]).length}/{draftQuality.results.length}
+                  </li>
+                ))}
+              </ul>
+              <ul className="mt-2 space-y-1 text-xs text-theme-text-dim">
+                {draftQuality.results.map((r) => (
+                  <li key={r.id}>
+                    {r.id} · {r.pass ? "Pass" : "Fail"} · Voice distance {r.adaptedDistance ?? "—"} vs {r.baselineDistance ?? "—"} without content
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <table className="mt-3 w-full text-sm">
             <tbody>
               {s.checks.map((c) => (
@@ -96,7 +125,7 @@ export function EvalsClient({ suites }: { suites: SuiteView[] }) {
           )}
           {s.history.length > 0 && (
             <p className="mt-3 text-xs text-theme-text-dim">
-              Earlier: {s.history.map((h) => `${h.scorePercent}% (${new Date(h.ranAt).toLocaleDateString()})`).join(" · ")}
+              Earlier: {s.history.map((h) => `${h.scorePercent}% form-fill${h.draftQuality ? `, ${h.draftQuality.passed}/${h.draftQuality.total} draft prompts` : ""} (${new Date(h.ranAt).toLocaleDateString()})`).join(" · ")}
             </p>
           )}
         </section>
