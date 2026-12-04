@@ -39,7 +39,7 @@ import { loadResume, pickResume } from "../documents/resume-store.js";
 import { buildResumeContentBlock } from "../profile-ingestion/extract.js";
 import { listContent } from "../store/content.js";
 import type { ConfirmedDraftAnswer } from "../content/answer-sources.js";
-import type { ContentConfig } from "../content/schema.js";
+import type { ContentConfig, ContentItem } from "../content/schema.js";
 import { draftContentContext } from "../content/retrieval.js";
 import { GroundingSchema, reviewGrounding, reviewSentences } from "../content/review.js";
 import { extractPdfText } from "../content/ingest.js";
@@ -187,6 +187,11 @@ export function applicationTermsBlock(gig: Gig, terms: ApplicationTerms): string
   ].join("\n");
 }
 
+export interface DraftDependencies {
+  listContent: () => ContentItem[];
+  request: <T>(schema: z.ZodType<T>, blocks: Array<TextPart | FilePart>, name: string) => Promise<T>;
+}
+
 /**
  * Drafts one gig's application via a single LLM call using the Vercel AI
  * SDK's forced structured output (`output: Output.object(...)`, never
@@ -235,6 +240,7 @@ export async function generateDraft(
   terms?: ApplicationTerms,
   contentConfig?: ContentConfig,
   confirmedAnswers: readonly ConfirmedDraftAnswer[] = [],
+  dependencies?: DraftDependencies,
 ): Promise<DraftContent> {
   const termsBlock = terms ? applicationTermsBlock(gig, terms) : undefined;
   const selectedResume = pickResume(applyProfile.resumes, resumeId);
@@ -249,7 +255,7 @@ export async function generateDraft(
 
   const applicant = buildApplicantDataBlock(profile, terms ? { ...applyProfile, rateAnchor: undefined } : applyProfile);
   const context = contentConfig && draftContentContext(
-    listContent(),
+    dependencies ? dependencies.listContent() : listContent(),
     [gig.title, gig.description].filter(Boolean).join(" "),
     [gig.title, ...(gig.matchedProfileIds ?? [])].join(" "),
     contentConfig.retrieval,
@@ -305,8 +311,9 @@ export async function generateDraft(
     { type: "text", text: `Now report the complete drafted application via the ${DRAFT_TOOL_NAME} structured output.` },
   ];
 
-  const model = credential.kind === "claude-code-harness" ? undefined : createAiSdkModel(credential);
+  const model = dependencies || credential.kind === "claude-code-harness" ? undefined : createAiSdkModel(credential);
   async function request<T>(schema: z.ZodType<T>, blocks: Array<TextPart | FilePart>, name: string): Promise<T> {
+    if (dependencies) return dependencies.request(schema, blocks, name);
     if (!model) return generateHarnessObject(schema, toHarnessContentBlocks(blocks));
     return (await generateText({
       model,
