@@ -18,6 +18,22 @@ export function supportsContentFile(name: string): boolean {
   return plain.has(extension) || office.has(extension) || extension === ".pdf";
 }
 
+export async function extractPdfText(bytes: Buffer): Promise<string> {
+  const child = execFile("pdftotext", ["-layout", "-", "-"], options);
+  const output = new Promise<string>((resolve, reject) => {
+    let text = "";
+    child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
+      text += chunk;
+      if (Buffer.byteLength(text) > MAX_CONTENT_BYTES) child.kill();
+    });
+    child.on("error", reject);
+    child.on("close", (code) => code === 0 ? resolve(text) : reject(new Error("Poppler could not extract the PDF")));
+  });
+  child.stdin?.on("error", () => { /* A failed child may close its input early. */ });
+  child.stdin?.end(bytes);
+  return output;
+}
+
 export async function ingestContentFile(name: string, bytes: Buffer, source = basename(name), date?: string) {
   const extension = extname(name).toLowerCase();
   if (!supportsContentFile(name)) throw new Error("Unsupported document format");
@@ -27,23 +43,20 @@ export async function ingestContentFile(name: string, bytes: Buffer, source = ba
   if (plain.has(extension)) {
     text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     if (extension === ".html" || extension === ".htm") text = htmlToText(text);
+  } else if (extension === ".pdf") {
+    text = await extractPdfText(bytes);
   } else {
     const directory = await mkdtemp(join(tmpdir(), "gigradar-content-"));
     try {
       const file = join(directory, "document" + extension);
       await writeFile(file, bytes, { mode: 0o600 });
-      if (extension === ".pdf") {
-        text = (await run("pdftotext", ["-layout", file, "-"], options)
-          .catch(() => { throw new Error("Poppler could not convert this PDF"); })).stdout;
-      } else {
-        await run("soffice", [
-          `-env:UserInstallation=${pathToFileURL(join(directory, "office")).href}`,
-          "--headless", "--convert-to", "txt:Text (encoded):UTF8", "--outdir", directory, file,
-        ], options).catch(() => { throw new Error("LibreOffice could not convert this document"); });
-        const converted = join(directory, "document.txt");
-        if ((await lstat(converted)).size > MAX_CONTENT_BYTES) throw new Error("Converted text exceeds 1 MiB");
-        text = await readFile(converted, "utf8");
-      }
+      await run("soffice", [
+        `-env:UserInstallation=${pathToFileURL(join(directory, "office")).href}`,
+        "--headless", "--convert-to", "txt:Text (encoded):UTF8", "--outdir", directory, file,
+      ], options).catch(() => { throw new Error("LibreOffice could not convert this document"); });
+      const converted = join(directory, "document.txt");
+      if ((await lstat(converted)).size > MAX_CONTENT_BYTES) throw new Error("Converted text exceeds 1 MiB");
+      text = await readFile(converted, "utf8");
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

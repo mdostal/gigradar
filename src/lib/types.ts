@@ -1,3 +1,4 @@
+import type { DraftGrounding } from "./content/review.js";
 import type { ContentConfig } from "./content/schema.js";
 // Core domain types for gigradar. One place; everything imports from here.
 
@@ -695,6 +696,7 @@ export interface Gig {
  * JSON-stringified in `application_drafts.content` (`src/lib/store/`).
  */
 export interface DraftContent {
+  grounding?: DraftGrounding;
   coverText: string;
   answers: Record<string, string>;
   /**

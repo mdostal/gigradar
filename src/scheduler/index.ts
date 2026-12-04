@@ -1,3 +1,4 @@
+import { refreshContentSources } from "../lib/content/ingest.js";
 // gigradar's scheduler (scan-scheduler epic, scan-scheduler story): a
 // standalone, long-running `npm run scheduler` process that fires runRadar()
 // on the user's own `Config.schedule` cron cadence, in their own local
@@ -585,6 +586,10 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
       // claude-code-harness mode for every custom-llm/gmail-digest source's
       // real scheduled scan -- found live while verifying a new source
       // preset's Capture Login end to end).
+      if (cycleConfig.content?.sources?.length) {
+        const imports = await refreshContentSources(cycleConfig.content.sources);
+        if (imports.errors.length) console.warn(`gigradar: ${imports.errors.length} content sources could not be imported`);
+      }
       const result = await runRadarFn(cycleConfig, {}, { credential: resolveLlmCredential() });
 
       const erroredIds = new Set(result.errors.map((e) => e.sourceId));
