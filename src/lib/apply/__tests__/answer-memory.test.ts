@@ -4,7 +4,7 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { closeDb, getDb } from "../../store/db.js";
-import { buildSavedAnswersBlock, forgetAnswer, normalizeTopic, recallAnswers, rememberAnswer } from "../answer-memory.js";
+import { forgetAnswer, normalizeTopic, recallAnswers, rememberAnswer } from "../answer-memory.js";
 
 let tmpDir: string;
 let db: DatabaseSync;
@@ -85,15 +85,5 @@ describe("answer memory", () => {
 
   it("normalizes topics to one slug", () => {
     expect(normalizeTopic("Home_Address / Street")).toBe("home-address-street");
-  });
-
-  it("builds a prompt block listing each question with its answer, and none when nothing is saved", () => {
-    rememberAnswer({ topic: "sponsorship", question: "Will you require visa sponsorship?", answer: "No" }, { db, now: NOW });
-
-    expect(buildSavedAnswersBlock(recallAnswers(undefined, { db }))).toBe(
-      "The applicant's own confirmed answers to common application questions follow. Use them verbatim where a question matches; they are facts, not suggestions:\n" +
-        "- Will you require visa sponsorship? => No",
-    );
-    expect(buildSavedAnswersBlock([])).toBeUndefined();
   });
 });

@@ -86,8 +86,8 @@ export function registerApps(server: McpServer): void {
       _meta: { ui: { resourceUri: APP_URIS.shortlist } },
     },
     (args) =>
-      runAppTool(() => {
-        const view = shortlistView(args);
+      runAppTool(async () => {
+        const view = await shortlistView(args);
         const g = view.glance.tierCounts;
         return appResult(
           `Shortlist (${view.view}): ${view.total} gig(s) shown; ${g.green} green, ${g.yellow} yellow, ${g.red} red overall; ${view.glance.openIssues} open issue(s). ${view.glance.lastScanLabel}. The user sees the table in the app.`,

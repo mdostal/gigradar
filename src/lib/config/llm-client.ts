@@ -54,15 +54,16 @@ import type { LlmCredential } from "./env-store.js";
  * Model IDs are deliberately NOT user-configurable (yet) — every call site
  * already picks a fixed, tested model per provider. Anthropic's stays
  * "claude-opus-5" (unchanged from every pre-existing call site, live-used
- * throughout this codebase). The OpenAI/Google IDs are NOT live-verified —
- * no OpenAI/Google credential was available to test against during this
- * story; update these to whatever's actually current before relying on
- * either provider for real.
+ * throughout this codebase). The OpenAI ID is NOT live-verified — no
+ * OpenAI credential was available to test against during this story; update
+ * it to whatever's actually current before relying on that provider for real.
+ * Google's "gemini-4-neon" answered a live generateContent call on Google's
+ * API on 2026-11-30 (PANT-1567: no Gemini below 4 outside flash roles).
  */
 const PROVIDER_MODEL_IDS = {
   anthropic: "claude-opus-5",
   openai: "gpt-5.1",
-  google: "gemini-3-pro",
+  google: "gemini-4-neon",
 } as const;
 
 /**

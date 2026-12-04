@@ -8,7 +8,8 @@
 // also raise an issue (src/lib/notify/issues.ts). Has no config-resolving
 // read of its own; the caller passes the Config it already has.
 import { raiseIssue } from "../notify/issues.js";
-import { getDraft, getGig, markDraftFailed, markDraftSubmitted, markDraftSubmitting } from "../store/index.js";
+import { getDraft, getGig, markDraftFailed, recordApplication } from "../store/index.js";
+import { reserveApplicationSubmission } from "../store/applications.js";
 import { getSubmitAdapter } from "../submit/adapter.js";
 import type { ApplyProfileConfig, Config, SubmitMode } from "../types.js";
 import { evaluateAutoFire } from "./autofire.js";
@@ -64,22 +65,43 @@ export async function attemptSubmit(key: string, config: Config, applyProfile: A
   // The status to put back if the attempt fails: a never-approved draft
   // must not come out of a failed attempt recorded as approved.
   const restoreTo = draft.status === "approved" ? "approved" : "draft";
-  markDraftSubmitting(key);
+  // Reserve the slot before sending, so overlapping runs cannot both send
+  // this draft or both use the last slot under the cap. No cap => no limit.
+  const cap = decision.mode === "graduated" ? decision.ruleSnapshot?.dailyCap : config.submitPolicy?.dailyCap;
+  if (!reserveApplicationSubmission(key, cap ?? Number.POSITIVE_INFINITY)) {
+    return {
+      status: "not-submitted",
+      mode: decision.mode,
+      dryRun: false,
+      reasons: ["could not reserve a submission slot: the daily cap was reached, or this application is already in flight or recorded"],
+    };
+  }
+  let submitted = false;
   try {
     const result = await adapter.submit(gig, draft.content, applyProfile);
-    markDraftSubmitted(key);
+    submitted = true;
+    recordApplication(
+      {
+        gigKey: key,
+        channel: `adapter:${adapter.id}`,
+        resumeUsed: result?.resumeUsed ?? null,
+        answersUsed: result?.answersUsed ?? null,
+        confirmation: result?.confirmation ?? null,
+      },
+      { requireDraft: true, allowInFlight: true },
+    );
     console.log(`${logPrefix}: auto-fired application for "${gig.title}" (${key}).`);
     return { status: "submitted", mode: decision.mode, confirmation: result?.confirmation ?? "" };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    markDraftFailed(key, message, { restoreTo });
+    if (!submitted) markDraftFailed(key, message, { restoreTo });
     // severity "error", not "warning" -- unlike an evaluation bug above,
     // this is a real submission ATTEMPT that failed; a materially bigger
     // deal (see design-discussion.md §3.3 in the notifications-epic docs).
     await raiseIssue({
       severity: "error",
       source: `autofire-submit:${key}`,
-      title: "Auto-fire submit failed",
+      title: submitted ? "Application sent but recording failed" : "Auto-fire submit failed",
       message,
       context: { gigKey: key, sourceId: gig.sourceId },
     });

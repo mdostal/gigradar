@@ -10,7 +10,7 @@
 // registry, kept fully independent). evaluateAutoFire() only ever calls
 // `adapter.submit(...)` through the registry's opaque interface.
 import type { AutoFireDecision, AutoFireRuleConfig, Config, DraftContent, Gig, MatchBand, SubmitMode, Tier } from "../types.js";
-import { getDb, getDraft, getGig, recordAutoFireDecision } from "../store/index.js";
+import { countRecentApplications, getDb, getDraft, getGig, recordAutoFireDecision } from "../store/index.js";
 import type { DbOption } from "../store/index.js";
 import { getSubmitAdapter } from "../submit/adapter.js";
 import { passesAutoFit, resolveSubmitMode } from "./submit-policy.js";
@@ -140,30 +140,9 @@ export function checkGigIsFresh(status: string, unavailableSince: string | null)
   return status === "new" && unavailableSince === null;
 }
 
-/**
- * Counts `fired: true` autofire_decisions for `sourceId` within the 24h
- * window ending at `now` -- a rolling window, not a calendar-day bucket (a
- * rolling window can't be gamed by firing a batch right at midnight).
- */
-export function dailyFireCount(sourceId: string, now: string, opts: DbOption = {}): number {
-  const db = opts.db ?? getDb();
-  const cutoff = new Date(new Date(now).getTime() - 24 * 60 * 60 * 1000).toISOString();
-  const row = db
-    .prepare(
-      `SELECT COUNT(*) AS n
-       FROM autofire_decisions
-       JOIN gigs ON gigs.key = autofire_decisions.gig_key
-       WHERE gigs.source_id = :source_id
-         AND autofire_decisions.fired = 1
-         AND autofire_decisions.decided_at >= :cutoff`,
-    )
-    .get({ source_id: sourceId, cutoff }) as { n: number };
-  return row.n;
-}
-
-/** Check 4: no more than `rule.dailyCap` auto-fires for this source in the trailing 24h. */
-export function checkDailyCapNotExceeded(sourceId: string, rule: AutoFireRuleConfig, now: string, opts: DbOption = {}): boolean {
-  return dailyFireCount(sourceId, now, opts) < rule.dailyCap;
+/** Apply the selected rule's limit to submissions from all sources and channels. */
+export function checkDailyCapNotExceeded(rule: AutoFireRuleConfig, now: string, opts: DbOption = {}): boolean {
+  return countRecentApplications(now, opts) < rule.dailyCap;
 }
 
 /**
@@ -395,9 +374,9 @@ export function evaluateAutoFire(
   if (!checkGigIsFresh(gig.status, gig.unavailableSince)) {
     failedChecks.push(`freshness check failed: status="${gig.status}", unavailableSince=${gig.unavailableSince ?? "null"}`);
   }
-  // The daily cap is a source-wide rate limit in every mode (a group-scoped
-  // rule's fires count toward the same source's cap).
-  if (cap !== undefined && dailyFireCount(gig.sourceId, now, { db: opts.db }) >= cap) {
+  // The daily cap counts observed submissions from every source and channel
+  // in the trailing 24h, in every mode.
+  if (cap !== undefined && countRecentApplications(now, { db: opts.db }) >= cap) {
     failedChecks.push(`daily fire cap reached (${cap}/day) for source "${gig.sourceId}"`);
   }
   if (failedChecks.length > 0) {

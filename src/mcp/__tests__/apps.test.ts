@@ -129,8 +129,8 @@ describe("open_shortlist", () => {
     expect(rows[0]?.draftStatus).toBe("draft");
   });
 
-  it("works before any setup (empty store, no config)", () => {
-    const view = shortlistView();
+  it("works before any setup (empty store, no config)", async () => {
+    const view = await shortlistView();
     expect(view.rows).toEqual([]);
     expect(view.total).toBe(0);
   });

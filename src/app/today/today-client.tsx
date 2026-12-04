@@ -1,4 +1,5 @@
 "use client";
+import type { listInboxFollowups } from "@/lib/store/inbox-followups";
 
 // gigradar-command-center epic, daily-shortlist-page story. The fast
 // daily check-in counterpart to Dashboard's full working view (Signal
@@ -214,6 +215,7 @@ const shortlistMonoFont = IBM_Plex_Mono({ subsets: ["latin"], weight: ["400", "5
 
 export function TodayClient({
   gigs,
+  inboxFollowups = [],
   draftedGigKeys = new Set(),
   initialPrepByGigKey = {},
   engagementProfiles = [],
@@ -222,6 +224,7 @@ export function TodayClient({
   rankBucketGroupId,
 }: {
   gigs: StoredGig[];
+  inboxFollowups?: ReturnType<typeof listInboxFollowups>;
   draftedGigKeys?: ReadonlySet<string>;
   initialPrepByGigKey?: Readonly<Record<string, PrepPacketContent>>;
   engagementProfiles?: { id: string; label: string }[];
@@ -289,22 +292,6 @@ export function TodayClient({
 
   const visible = useMemo(() => gigs.filter(matches), [gigs, tier, band, hideOutOfBand, rankBucket, status, source, profile, seenWindow, search]);
 
-  // "Today's Picks" -- green + new, ranked by real match quality where one
-  // exists, most-recently-seen first as the tiebreak (and the fallback for
-  // the many gigs with no computed matchScore yet -- see gigs-picks-rank-
-  // by-score story). Deliberately re-filters the FULL gigs array by the
-  // same `matches()` predicate (not `visible` -- picks always apply the
-  // active filters too, per the verified concept's own behavior) rather
-  // than a second data path.
-  //
-  // Live-confirmed real bug this fixes (picks-quality audit, 2026-09-15):
-  // sorting by recency alone let a single un-scored, recently-seen gig
-  // outrank a $200-250/hr fractional CTO contract scoring 0.41 -- the
-  // highest real matchScore in the owner's own database, which recency
-  // sort buried at position 25 of 59 and never surfaced here at all. A
-  // missing matchScore sorts as -Infinity (always below any real score,
-  // never treated as "0 -- bad match"), so unscored gigs fall back to
-  // exactly today's old recency ordering among themselves.
   const picks = useMemo(
     () =>
       gigs
@@ -319,7 +306,7 @@ export function TodayClient({
     const byStatus = new Map<GigStatus, StoredGig[]>();
     for (const s of ALL_STATUSES) byStatus.set(s, []);
     for (const g of visible) byStatus.get(g.status)?.push(g);
-    return ALL_STATUSES.map((s) => ({ status: s, gigs: byStatus.get(s) ?? [] })).filter((group) => group.gigs.length > 0);
+    return ALL_STATUSES.map((s) => ({ status: s, gigs: s === "new" ? (byStatus.get(s) ?? []).sort(comparePicksRank) : byStatus.get(s) ?? [] })).filter((group) => group.gigs.length > 0);
   }, [visible]);
 
   // The flat, in-render-order list of Full Roster rows -- the SAME order
@@ -454,6 +441,25 @@ export function TodayClient({
           </div>
         </div>
       </header>
+
+      {inboxFollowups.length > 0 && (
+        <section aria-labelledby="inbox-followups-heading" className={styles.inboxFollowups}>
+          <h2 id="inbox-followups-heading">Waiting on me</h2>
+          <ul>
+            {inboxFollowups.map((followup) => (
+              <li key={followup.gmailUrl}>
+                <p><strong>{followup.title ?? followup.subject ?? "Application follow-up"}</strong>
+                  {followup.company && ` · ${followup.company}`}
+                </p>
+                <p>{followup.action}</p>
+                <button type="button" className={styles.chip} onClick={() => void openExternalLink(followup.gmailUrl)}>
+                  Open in Gmail
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <div className={styles.toolbar}>
         <div className={styles.chipGroup}>

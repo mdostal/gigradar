@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { getDraft, markDraftSubmitted, saveDraft, setDraftStatus } from "@/lib/store";
 import type { DraftStatus } from "@/lib/store";
 import type { DraftContent } from "@/lib/types";
+import { editedGrounding } from "@/lib/content/review";
 import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
 
 /**
@@ -48,7 +49,14 @@ export async function updateDraftContentAction(
   }
 
   try {
-    saveDraft(gigKey, content);
+    const changed = content.coverText !== existing.content.coverText ||
+      JSON.stringify(content.answers) !== JSON.stringify(existing.content.answers);
+    saveDraft(gigKey, {
+      ...existing.content,
+      coverText: content.coverText,
+      answers: content.answers,
+      ...(changed && existing.content.grounding ? { grounding: editedGrounding() } : {}),
+    });
   } catch (e) {
     return actionErr(e);
   }

@@ -13,6 +13,9 @@
 //   5. runner.ts routes kind:"gmail-digest" to gmailDigestSource.
 // The LLM and Gmail's REST API (global.fetch) are both mocked -- no real
 // network, no real OAuth token.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SourceConfig } from "../../types.js";
 
@@ -44,6 +47,10 @@ vi.mock("../../auth/session-backend.js", () => ({
 
 import { gmailDigestSource } from "../gmail-digest-source.js";
 
+import { listApplications, recordApplication } from "../../store/applications.js";
+import { closeDb } from "../../store/db.js";
+import { recordScan } from "../../store/gigs.js";
+
 const BASE_CFG: SourceConfig = {
   id: "gmail-digest",
   enabled: true,
@@ -54,8 +61,11 @@ const PROFILE = { name: "t", roles: [], skills: [], timezone: "UTC" };
 const FAKE_CREDENTIAL = { kind: "api-key" as const, provider: "anthropic" as const, value: "sk-ant-fake" };
 
 let originalFetch: typeof fetch;
+let dataHome: string;
 
 beforeEach(() => {
+  dataHome = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-confirmation-test-"));
+  vi.stubEnv("XDG_DATA_HOME", dataHome);
   mockGenerateText.mockReset();
   mockCreateAnthropic.mockClear();
   mockAnthropicModel.mockClear();
@@ -66,6 +76,9 @@ beforeEach(() => {
 
 afterEach(() => {
   global.fetch = originalFetch;
+  closeDb();
+  vi.unstubAllEnvs();
+  fs.rmSync(dataHome, { recursive: true, force: true });
 });
 
 function base64url(s: string): string {
@@ -188,4 +201,54 @@ describe("credential/token failures", () => {
     const cfg: SourceConfig = { id: "gmail-digest", enabled: true, kind: "gmail-digest", settings: {} };
     await expect(gmailDigestSource.fetch(cfg, PROFILE, FAKE_CREDENTIAL)).rejects.toThrow(/no Gmail OAuth client id\/secret configured/);
   });
+});
+
+
+it("links a confirmation to a sent application once and ignores unrelated or ambiguous mail", async () => {
+  const jobUrl = "https://www.linkedin.com/jobs/view/123";
+  const otherJobUrl = "https://www.linkedin.com/jobs/view/456";
+  recordScan([{ sourceId: "linkedin", gigs: [
+    { sourceId: "linkedin", externalId: "123", title: "Engineer", url: jobUrl },
+    { sourceId: "linkedin", externalId: "456", title: "Manager", url: otherJobUrl },
+  ] }]);
+  for (const id of ["123", "456"]) {
+    recordApplication({
+      gigKey: `linkedin:${id}`, channel: "browser", resumeUsed: null, answersUsed: null, confirmation: null,
+      submittedAt: new Date(Date.now() - 60_000).toISOString(),
+    });
+  }
+
+  const messages = {
+    confirmed: { subject: "Your application was submitted", body: "https://www.linkedin.com/jobs/view/engineer-123/?trk=email" },
+    rejection: { subject: "An update on your application", body: otherJobUrl },
+    ambiguous: { subject: "Thank you for applying", body: `${jobUrl} ${otherJobUrl}` },
+    unrelated: { subject: "Application received", body: "https://www.linkedin.com/jobs/view/999" },
+  };
+  global.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/messages")) {
+      const query = url.searchParams.get("q") ?? "";
+      return Response.json({ messages: query.startsWith("newer_than:") ? Object.keys(messages).map((id) => ({ id })) : [] });
+    }
+    const id = url.pathname.split("/").at(-1) as keyof typeof messages;
+    const message = messages[id];
+    return Response.json({
+      id,
+      internalDate: String(Date.now()),
+      payload: {
+        mimeType: "text/plain",
+        headers: [{ name: "Subject", value: message.subject }],
+        body: { data: base64url(message.body) },
+      },
+    });
+  });
+
+  await gmailDigestSource.fetch(BASE_CFG, PROFILE, FAKE_CREDENTIAL);
+  await gmailDigestSource.fetch(BASE_CFG, PROFILE, FAKE_CREDENTIAL);
+  const records = listApplications();
+  expect(records.find((record) => record.gigKey === "linkedin:123")?.emails).toEqual([
+    expect.objectContaining({ subject: messages.confirmed.subject }),
+  ]);
+  expect(records.find((record) => record.gigKey === "linkedin:456")?.emails).toEqual([]);
+  expect(mockGenerateText).not.toHaveBeenCalled();
 });

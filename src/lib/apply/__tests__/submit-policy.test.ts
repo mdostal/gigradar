@@ -12,6 +12,7 @@ vi.mock("../../notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async
 import { closeDb, getDb } from "../../store/db.js";
 import { getDraft, listAutoFireDecisions, saveDraft, setDraftStatus } from "../../store/drafts.js";
 import { getGig, recordScan } from "../../store/gigs.js";
+import { recordApplication } from "../../store/applications.js";
 import { registerSubmitAdapter } from "../../submit/adapter.js";
 import type { Config, DraftContent, Gig, SubmitPolicyConfig } from "../../types.js";
 import { evaluateAutoFire } from "../autofire.js";
@@ -144,11 +145,12 @@ describe("evaluateAutoFire under each submit mode", () => {
     expect(evaluateAutoFire(key, cfg({ default: "auto", dailyCap: 1 }), { db, now: NOW }).fired).toBe(true);
   });
 
-  it("dailyCap limits auto and on-approval per source", () => {
+  it("dailyCap limits auto and on-approval by the applications recorded in the last 24h", () => {
     const first = seed("c1");
     const second = seed("c2");
     const policy: SubmitPolicyConfig = { default: "auto", dailyCap: 1 };
     expect(evaluateAutoFire(first, cfg(policy), { db, now: NOW }).fired).toBe(true);
+    recordApplication({ gigKey: first, channel: "adapter:test", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: NOW }, { db });
     const capped = evaluateAutoFire(second, cfg(policy), { db, now: NOW });
     expect(capped.fired).toBe(false);
     expect(capped.reasons.join(" ")).toContain("daily fire cap reached (1/day)");

@@ -62,6 +62,10 @@ npm run typecheck
 Both must pass. `npm test` runs the vitest suite (no live network calls);
 `npm run typecheck` runs `tsc --noEmit`.
 
+If you change the apply engine or answer recall, also run `npm run eval:apply`
+(the apply-quality evals, also run in CI). It must exit 0. See
+`docs/ARCHITECTURE.md`'s "Apply-quality evals" section.
+
 ## Runtime modes: browser, Electron, or a packaged Tauri app
 
 `npm run dev` / `npm run build && npm run start` — the default, unchanged
@@ -80,7 +84,7 @@ release pipeline.
 ## Using gigradar as an MCP tool
 
 gigradar ships an MCP server (`src/mcp/server.ts`, tools in `src/mcp/tools/`,
-run via `npm run mcp`) exposing 39 tools over stdio that cover the whole
+run via `npm run mcp`) exposing 43 tools over stdio that cover the whole
 dashboard loop: sweep, list and filter, explain a rejection, edit criteria
 and schedule, stage/edit/approve drafts, the submit policy, issues. Three of them (`open_shortlist`,
 `open_gig`, `open_draft`) open MCP Apps from `src/mcp/apps/` (view code in

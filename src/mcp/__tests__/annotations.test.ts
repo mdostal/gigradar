@@ -14,6 +14,9 @@ const EXPECTED = {
   get_status_summary: READ_ONLY,
   get_metrics: READ_ONLY,
   list_drafts: READ_ONLY,
+  list_content: READ_ONLY,
+  search_content: READ_ONLY,
+  add_content: WRITE_IDEMPOTENT,
   get_draft: READ_ONLY,
   get_prep_packet: READ_ONLY,
   list_issues: READ_ONLY,
@@ -45,6 +48,7 @@ const EXPECTED = {
   set_draft_status: WRITE,
   mark_draft_submitted: WRITE,
   check_submit: WRITE,
+  record_application: WRITE_IDEMPOTENT,
   generate_prep_packet: WRITE,
   save_config_section: WRITE,
 } as const;
@@ -68,7 +72,7 @@ describe("tool annotations", () => {
 
   it("only tools that change nothing are read-only, and none is marked destructive", () => {
     for (const [name, a] of Object.entries(EXPECTED)) {
-      const reads = /^(list_|get_|explain_|open_)/.test(name);
+      const reads = /^(list_|get_|explain_|open_|search_)/.test(name);
       expect({ name, readOnly: a.readOnlyHint }).toEqual({ name, readOnly: reads });
       expect(a.destructiveHint).toBe(false);
     }

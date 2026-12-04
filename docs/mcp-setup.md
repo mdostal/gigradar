@@ -1,6 +1,6 @@
 # Using gigradar as an MCP tool
 
-gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 39 tools
+gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 43 tools
 over stdio, so any MCP client (T3 Code, Claude Code, Claude Desktop, or
 another agent) can do everything the dashboard does: sweep, list and filter
 gigs, explain a rejection, edit the criteria and schedule, stage, edit and
@@ -34,6 +34,8 @@ sites or an LLM over the network. No tool is marked destructive.
 | `explain_gate` | read-only | Why a gig passed or was rejected by a group, rule by rule, in the gate's own words. |
 | `get_status_summary` | read-only | Sources configured and needing attention, profile completeness, last scan. |
 | `get_metrics` | read-only | The `/metrics` rollups: status and outcome counts, the draft funnel, daily discovered and submitted series. |
+| `list_content`, `search_content` | read-only | List applicant library metadata or search enabled excerpts. |
+| `add_content` | idempotent write | Save applicant-provided writing in the user data directory. |
 | `list_drafts`, `get_draft` | read-only | Drafts (optionally by status), each with a gig summary. |
 | `get_prep_packet` | read-only | The stored interview prep packet for a gig. |
 | `list_issues` | read-only | Open (or all) issues. |
@@ -61,6 +63,7 @@ sites or an LLM over the network. No tool is marked destructive.
 | `set_draft_status` | write | Approve or reject a draft. Under the `on-approval` mode, approving submits it (when the source has a submit adapter). |
 | `submit_application` | write, open-world | Submit one gig's draft now through its source's submit adapter, if the policy allows it. |
 | `check_submit` | write | Ask the policy whether an agent that fills the form itself may send this one. Records the decision. |
+| `record_application` | write, idempotent | Record a sent application for an existing gig with channel, resume, answers and confirmation. View it under Applied. |
 | `mark_draft_submitted` | write | Record a submission made outside gigradar's submit adapters (by you, or by the agent after `check_submit`). Sends nothing itself. |
 | `generate_prep_packet` | write | Generate and store an interview prep packet (LLM). |
 | `save_config_section` | write | Replace whole sections: `profile`, `groups` (needs, role area, rates, rank buckets), `schedule` (cron), and the auto-draft / notify / auto-prep toggles. Validated before anything is written. |
@@ -78,7 +81,7 @@ policy** (`get_submit_policy` / `set_submit_policy`):
 | `auto` | Every drafted gig that passes the checks is sent, no approval. Green and in-band by default; `autoTiers` and `requireInBand` change that. |
 
 `overrides` set a different mode per source, tier or group. `dailyCap`
-limits sends per source per 24 hours. `dryRun: true` logs what would have
+limits applications per 24 hours, counted across every source and channel. `dryRun: true` logs what would have
 been sent and sends nothing, which is how to test a policy before turning
 it on. The kill switch stops every mode.
 

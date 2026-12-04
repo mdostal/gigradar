@@ -104,7 +104,7 @@ function toRow(g: StoredGig, groupId: string | undefined, rankGroupId: string | 
 }
 
 /** The Shortlist app's payload: glance header, rank-bucket labels and the filtered rows (picks first in the today view). */
-export function shortlistView(args: ShortlistArgs = {}, nowMs: number = Date.now()): ShortlistView {
+export async function shortlistView(args: ShortlistArgs = {}, nowMs: number = Date.now()): Promise<ShortlistView> {
   const view = args.view ?? "today";
   const raw = readRawConfig();
   const listArgs: ListGigsArgs = {
@@ -131,7 +131,7 @@ export function shortlistView(args: ShortlistArgs = {}, nowMs: number = Date.now
     tierCounts[resolveDisplayTier(g, args.groupId) ?? "none"]++;
     if (g.status === "new") newCount++;
   }
-  const summary = statusSummary(args.groupId);
+  const summary = await statusSummary(args.groupId);
 
   return {
     view,

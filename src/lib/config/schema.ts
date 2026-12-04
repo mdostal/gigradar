@@ -1,3 +1,4 @@
+import { ContentConfigSchema } from "../content/schema.js";
 // zod schema for `Config` (src/lib/types.ts) — the source of truth this file
 // mirrors field-for-field. Keep the two in sync by hand; there's no
 // codegen step. `roleArea` and `schedule` are `.optional()` — never
@@ -261,6 +262,16 @@ export const ConfigSchema = z.object({
   groups: z.array(GroupConfigSchema).min(1),
   schedule: z.string().optional(),
   applyProfile: ApplyProfileConfigSchema.optional(),
+  content: ContentConfigSchema.optional(),
+  applicationTerms: z.object({
+    hourlyAsk: z.number().positive(),
+    hourlyFloor: z.number().positive(),
+    annualFloor: z.number().positive(),
+    availableWeeklyHours: z.number().positive().max(168),
+  }).refine((terms) => terms.hourlyAsk >= terms.hourlyFloor, {
+    path: ["hourlyAsk"],
+    message: "Hourly ask must meet the hourly floor",
+  }).optional(),
   autoDraftOnScan: z.boolean().optional(),
   notifyOnGreenMatch: z.boolean().optional(),
   // dashboard-redesign story: see types.ts's Config.autoPrepOnApply doc comment.

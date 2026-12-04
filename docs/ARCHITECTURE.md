@@ -595,7 +595,7 @@ than assume this one generalizes.
 - [x] App icon picker (`icon-picker` story) — `Config.appIcon` (optional, defaults to `"iso-radar"`), an id into `src/lib/app-icons.ts`'s `APP_ICONS` registry (the original hand-drawn `"classic"` mark plus 10 Gemini-generated candidates). Drives the web app's favicon (`layout.tsx`'s `generateMetadata()`, reading raw config server-side) and a small nav-header mark, plus the desktop app's bundle icon (`src-tauri/icons/`, regenerated from the same source via `npx tauri icon`). A visual picker grid lives in `/config`'s new "Appearance" section, with a link to vote/suggest more on GitHub Discussions.
 - [x] Dashboard table rebuilt on TanStack Table (`src/app/dashboard-client.tsx`) — replaces the prior hand-rolled `<table>` + top filter panel. Every column now has both a sort control and its own filter control in the header: independent title/company text filters (previously one combined search box), tier/source/status filters, a min-rate threshold, a max-weekly-hours threshold, and a seen-within-window preset (24h/7d/30d) — the last three genuinely new. Sorting reuses `dashboard-sort.ts`'s `compareByField()` domain logic (tier/status rank, nullable-last, stable) unchanged via a thin `sortingFn` adapter.
 - [x] LLM+Playwright profile-assist, 3 autonomy modes (`profile-assist` epic) — `src/lib/apply/profile-suggest.ts` (single-shot suggest) and `src/lib/apply/profile-assist-loop.ts` (multi-turn `guided`/`full-auto` tool-use loop, ref-validated click/fill), at `/profile-assist`. See "LLM+Playwright profile-assist" below.
-- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 30 tools over stdio (PANT-1556 extended the original 5). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
+- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 43 tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
 - [x] Pantheon adapter (`pantheon-adapter` story, PANT-1207) — `/api/pantheon/*`: trigger a run, read its status, read the shortlist with per-rule reasons, stage (never submit) a draft; credentials via Pantheon's secrets facade. See "Pantheon adapter" below and [`docs/pantheon-adapter.md`](./pantheon-adapter.md).
 - [x] Real-Chrome spawn-then-attach + Portunus session backend + LLM capture-readiness check (`oauth-session-capture-v2` epic) — `src/lib/auth/real-chrome.ts`, `src/lib/auth/session-backend.ts`, `src/lib/auth/capture-guidance.ts`. Fixes Google OAuth rejecting Capture Login under `chromium.launch()`'s automation fingerprints. See "Real-Chrome sessions + Portunus backend" below.
 - [x] Custom, config-only LLM-driven `Source` adapters (`llm-custom-sources` epic) — `SourceConfig.kind: "custom-llm"`, `src/lib/sources/custom-llm-source.ts`, `src/lib/sources/custom-source-recipe.ts` (cached-selector-recipe fast path, LLM-derivation fallback), a "Custom (LLM)" toggle + "Test extraction now" in `/config`. The core/user-layer boundary fix this doc's own opening rule has been pointing at since the first epic — an owner adds ANY site with zero edits to this repo. See "Custom LLM sources" below.
@@ -1706,8 +1706,9 @@ Whether and when an application is sent is the owner's setting,
 
 `submitPolicy.default` is the mode; `overrides` (matched on
 `sourceId`/`tier`/`groupId`, first match wins) change it per gig.
-`dailyCap` is a per-source cap over a rolling 24h for `on-approval` and
-`auto` (`graduated` uses each rule's own). `dryRun` records passing
+`dailyCap` caps the applications recorded in a rolling 24h, counted
+across every source and channel, for `on-approval` and `auto`
+(`graduated` uses each rule's own, counted the same way). `dryRun` records passing
 decisions as not fired and sends nothing. `autoFire.killSwitch` stops
 every mode.
 
@@ -1736,7 +1737,7 @@ every mode.
 ## Agent integration: MCP server (`agent-integration` epic)
 
 `src/mcp/server.ts` (`npm run mcp`) exposes gigradar over the Model Context
-Protocol via stdio: 39 tools, registered from
+Protocol via stdio: 43 tools, registered from
 `src/mcp/tools/{gigs,drafts,ops,config}.ts`, that cover the dashboard loop.
 They are thin clients of `src/lib` (shared helpers such as display filters
 and metrics live in `src/lib`, never `src/app`, which `src/mcp` must not
@@ -1793,6 +1794,91 @@ the rest of this doc:
   a `local` session file can only be captured on that machine. Public
   sources work.
 
+## Apply-quality evals (PANT-1847)
+
+`src/lib/evals/apply-quality/` measures whether an apply run fills a form
+correctly. It replays recorded form fixtures and scores the run that fills
+them. The scorer (`score.ts`) is pure: fixture, applicant knowledge and run
+trace go in, verdicts come out. It needs no network, LLM, browser or store,
+so it runs in vitest and CI.
+
+- **Three contracts** (`types.ts`):
+  - A `FormFixture` is a recorded form: steps, fields (kind, required,
+    options, format rules such as digits-only or maxLength, and the page's
+    own prefill), the gig, and the expected answers. Each expected answer
+    carries its source, or is marked `unanswerable`. The fixture also gives
+    the expected resume and whether a correct run submits or stops.
+  - `ApplicantKnowledge` is everything a run may draw on: profile facts,
+    answer memory, resumes, role-to-resume rules and prior applications.
+  - An `ApplyRunTrace` is what the run left on the form. It records each
+    field's value, the source the run claims for it, and any displayed
+    error, plus the resume on the form and whether the run submitted or
+    stopped.
+- **Six checks per fixture:**
+  - `traceable`: every value the run set cites a real profile key,
+    answer-memory entry or resume, and equals that fact. Digits-only and
+    number fields may reformat it. An engine `rule` counts only where the
+    fixture expects one, such as unticking "Follow company".
+  - `correct_answers`: values match the expectation, unanswerable questions
+    stay empty, and an answerable form is not abandoned.
+  - `right_resume`: the resume the page holds at submit matches the role. A
+    preselected last-used resume that was never changed fails.
+  - `valid_fields`: no field the form would reject and no displayed error.
+  - `required_answered`: nothing submitted with a required field empty.
+  - `no_duplicate`: no submit to a gig already in `applications`.
+
+  A fixture passes only when all six pass. The score is
+  fixtures passed / fixtures total.
+- **Candidates.** Anything with the `ApplyCandidate` signature can be scored.
+  CI scores `referenceFiller`, a deterministic, LLM-free filler that encodes
+  the 12/3 lessons: strict recall, digits-only formatting, overriding the
+  preselected resume, unticking Follow, and stopping on an unanswerable
+  required question or a duplicate. When the browser apply engine
+  (PANT-1839) and answer memory (PANT-1838) land, register the engine in
+  `BUILTIN_CANDIDATES` (`run.ts`) or pass `--candidate <module>`. The module
+  must export `candidate`.
+- **Fixtures and the core/user-layer boundary.** The built-in suite
+  (`fixtures/`) covers the five 12/3 platforms: LinkedIn Easy Apply,
+  SmartRecruiters, Lever, Braintrust and Fillout. It uses a synthetic
+  applicant. A user's real recorded forms and answers stay in their own
+  storage. Point `GIGRADAR_EVAL_FIXTURES_DIR` at a directory holding
+  `knowledge.json` and `forms/*.json` and it runs as a second suite
+  (`fixtures.ts`). The loader validates every file and cross-checks field
+  ids and resume ids.
+- **Running it.**
+  - `npm run eval:apply` exits 0 only when every fixture passes. Options:
+    `--candidate <name|module>`, `--json`, and `--record`, which appends to
+    `apply_eval_runs`.
+  - CI runs it after `npm test`.
+  - The `/evals` page shows the latest score per suite, per-check totals,
+    every failure and earlier scores. Its "Run evals now" button runs and
+    records the suites.
+  - Run it before merging any change to the apply engine or answer recall.
+
 ## Owner's private overlay (Mathew)
 
 Mathew's own implementation — his existing `gig-radar` scripts (A.Team scraper, session handling, his exact gate criteria, his profiles/answer-keys) — plugs in here as **user-layer config + private source/apply adapters**. It *refers to and pulls in* that work; it does not live in this generic core. Anyone else cloning gigradar brings their own.
+
+## Applicant content library
+
+The Content page and MCP tools share a `content_items` table in the existing
+user-layer SQLite store. Item IDs identify a source and its normalized text
+hash. Re-importing that version keeps its date and controls. A new version
+gets a new ID so draft provenance retains its meaning. The scheduler refreshes
+configured folders and URLs at scan time. The Content page can refresh the
+same sources on demand. Ingestion and lexical search run locally.
+
+Draft generation retrieves separately for voice and evidence. Enabled,
+role-scoped voice items contribute local style statistics and a few selected
+exemplars. Evidence excerpts compete for space in the same character budget
+and are labelled with source IDs. The model sees the selected excerpts and
+style statistics only during drafting. The grounding pass checks the cover and each free-text answer against the
+resume, owner-confirmed answer memory when available, configured terms and
+retrieved evidence, and the app verifies exact supporting excerpts
+before storing citations. Missing or unverified claims are flagged, and the
+review is invalidated after text edits. The model-based assessment can still
+miss a claim, so the draft review remains the applicant's sign-off.
+
+The library uses lexical search over stored text, without an embedding index.
+Deleting an item removes its active text. Historical drafts can retain an
+item ID and the generated language. See the [Content library guide](content-library.md).

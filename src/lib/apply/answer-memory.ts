@@ -1,6 +1,7 @@
 // Answer memory (answer-memory story): the owner's confirmed answers to the
 // questions application forms keep asking, saved once and reused by every
-// later application: drafts (generateDraft()'s applicant data), the MCP
+// later application: drafts (listConfirmedDraftAnswers() in
+// src/lib/content/answer-sources.ts feeds generateDraft()), the MCP
 // tools (list_answers / remember_answer), and any agent filling a form.
 //
 // The rule this exists to enforce: an answer that is not here (or in the
@@ -76,14 +77,4 @@ export function recallAnswers(query?: string, opts: DbOption = {}): ApplicantAns
     .filter((x) => x.score > 0)
     .sort((x, y) => y.score - x.score || x.a.topic.localeCompare(y.a.topic))
     .map((x) => x.a);
-}
-
-/** The saved answers as a prompt block for draft generation, or undefined when none are saved. */
-export function buildSavedAnswersBlock(answers: ApplicantAnswer[]): string | undefined {
-  if (answers.length === 0) return undefined;
-  const lines = [
-    "The applicant's own confirmed answers to common application questions follow. Use them verbatim where a question matches; they are facts, not suggestions:",
-    ...answers.map((a) => `- ${a.question} => ${a.answer}`),
-  ];
-  return lines.join("\n");
 }

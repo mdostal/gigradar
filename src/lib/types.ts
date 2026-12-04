@@ -1,3 +1,5 @@
+import type { DraftGrounding } from "./content/review.js";
+import type { ContentConfig } from "./content/schema.js";
 // Core domain types for gigradar. One place; everything imports from here.
 
 /** Who you are and what you're looking for — the user's config. */
@@ -374,7 +376,17 @@ export interface RankBucketAssignment {
 }
 
 /** Full user configuration. Lives in the user's own storage, never in the repo. */
+export interface ApplicationTerms {
+  hourlyAsk: number;
+  hourlyFloor: number;
+  annualFloor: number;
+  availableWeeklyHours: number;
+}
+
 export interface Config {
+  content?: ContentConfig;
+  /** Optional application compensation and availability preferences in USD. */
+  applicationTerms?: ApplicationTerms;
   profile: Profile;
   sources: SourceConfig[];
   /**
@@ -518,8 +530,8 @@ export interface Config {
  * One `(sourceId, tier)` pair's auto-fire trust configuration
  * (graduated-auto-fire-trust epic). `minApprovals` is the graduation
  * threshold -- see `approvedCount()`/`isGraduated()` in
- * `src/lib/apply/autofire.ts`. `dailyCap` bounds how many auto-fires this
- * pair can trigger per day even once graduated and enabled.
+ * `src/lib/apply/autofire.ts`. `dailyCap` stops this rule from auto-firing when
+ * recorded applications across all channels reach its rolling 24-hour limit.
  *
  * `groupId` (group-aware-auto-fire-trust story, group-scoped-automation-
  * fixes epic) is OPTIONAL. `undefined` -- the default, and every rule
@@ -579,7 +591,7 @@ export interface SubmitPolicyConfig {
   /** The mode for every gig no override matches. */
   default: SubmitMode;
   overrides?: SubmitPolicyOverride[];
-  /** Per-source cap on submissions in a rolling 24h, for `on-approval` and `auto` (`graduated` uses each rule's own `dailyCap`). Omitted => no cap. */
+  /** Cap on applications recorded in a rolling 24h, counted across every source and channel, for `on-approval` and `auto` (`graduated` uses each rule's own `dailyCap`, counted the same way). Omitted => no cap. */
   dailyCap?: number;
   /** `auto` only: tiers that may be submitted. Omitted => `["green"]`. */
   autoTiers?: Tier[];
@@ -738,6 +750,7 @@ export interface Gig {
  * JSON-stringified in `application_drafts.content` (`src/lib/store/`).
  */
 export interface DraftContent {
+  grounding?: DraftGrounding;
   coverText: string;
   answers: Record<string, string>;
   /**
