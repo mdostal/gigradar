@@ -8,6 +8,7 @@ import { connectedClient, useIsolatedGigradarHome } from "./mcp-test-helpers.js"
 useIsolatedGigradarHome();
 
 const EXPECTED = {
+  list_consent_log: READ_ONLY,
   list_gigs: READ_ONLY,
   get_gig: READ_ONLY,
   explain_gate: READ_ONLY,

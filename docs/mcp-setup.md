@@ -52,6 +52,7 @@ sites or an LLM over the network. No tool is marked destructive.
 | `generate_draft` | write | Stage a draft (LLM) for a gig, optionally with a `resumeId`. |
 | `update_draft_content` | write | Edit a draft's cover text and answers. Only while it is a `draft`. |
 | `set_draft_status` | write | Approve or reject a draft. **Approving never submits.** |
+| `list_consent_log` | read | List recorded application consent decisions, newest first. Available in the dashboard under Applied. |
 | `record_application` | write, idempotent | Record a sent application for an existing gig with channel, resume, answers and confirmation. View it under Applied. |
 | `mark_draft_submitted` | write | Record that **you** submitted it yourself. Sends nothing. |
 | `generate_prep_packet` | write | Generate and store an interview prep packet (LLM). |
