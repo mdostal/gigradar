@@ -34,6 +34,8 @@ sites or an LLM over the network. No tool is marked destructive.
 | `get_metrics` | read-only | The `/metrics` rollups: status and outcome counts, the draft funnel, daily discovered and submitted series. |
 | `list_drafts`, `get_draft` | read-only | Drafts (optionally by status), each with a gig summary. |
 | `get_prep_packet` | read-only | The stored interview prep packet for a gig. |
+| `get_profile_tree` | read-only | The imported career tree, date variants, and source passages. |
+| `search_profile` | read-only | Relevant imported career nodes and their source passages. |
 | `list_issues` | read-only | Open (or all) issues. |
 | `list_sources` | read-only | Configured sources: id, label, enabled, kind. Never settings. |
 | `get_source_health` | read-only | Per source: login session state and open issues; plus the last scan cycle. |

@@ -338,7 +338,7 @@ export async function fetchAndExtractLink(url: string, crawl = false): Promise<L
 
     if (!crawl) return { text: htmlToText(html) };
     const links = Array.from(html.matchAll(/<a\b[^>]*?\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi),
-      (match) => match[1] ?? match[2] ?? match[3]);
+      (match) => match[1] ?? match[2] ?? match[3] ?? "");
     return { text: htmlToText(html), links };
   } finally {
     clearTimeout(timeoutId);

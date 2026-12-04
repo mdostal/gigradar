@@ -43,14 +43,14 @@ function parseLinkedIn(text: string, kind: "role" | "skill"): ProfileClaim[] {
   const records = text.match(/(?:"(?:[^"]|"")*"|[^"\r\n])+/g) ?? [];
   const cells = (record: string) => Array.from(
     (record + ",").matchAll(/(?:"((?:[^"]|"")*)"|([^",]*)),/g),
-    ([, quoted, plain]) => quoted?.replaceAll('""', '"').trim() ?? plain.trim(),
+    ([, quoted, plain]) => quoted?.replaceAll('""', '"').trim() ?? plain?.trim() ?? "",
   );
   const headerIndex = records.findIndex((record) => {
     const header = cells(record);
     return kind === "role" ? header.includes("Company Name") && header.includes("Title") : header.includes("Name");
   });
   if (headerIndex < 0) throw new Error("Unrecognized LinkedIn export columns");
-  const headers = cells(records[headerIndex]);
+  const headers = cells(records[headerIndex] ?? "");
   return records.slice(headerIndex + 1).flatMap((passage) => {
     const row = cells(passage);
     const get = (field: string) => row[headers.indexOf(field)] || null;
