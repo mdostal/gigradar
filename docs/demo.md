@@ -48,7 +48,7 @@ the shipped `.mcp.json` starts the server against your real install.
 | Gate with a reason per rule | A gig's detail panel, or `explain_gate` / `open_gig` | Six rejections: pay below the floor (`demo-005`), over the weekly hours cap (`demo-006`), not remote (`demo-007`), full-time when only contract and fractional are accepted (`demo-008`), no role or skill match (`demo-009`), listing no longer fresh (`demo-010`). |
 | A drafted application | `/drafts`, or `get_draft` / `open_draft` | An approved draft for `demo-001` and an unapproved one for `demo-002`. |
 | Apply queue | `/apply`, or `list_apply_queue` / `list_needs_answer` | Both drafted gigs queued, and one form question waiting for an answer. |
-| Submit policy | `/config`, or `get_submit_policy` / `check_submit` | Mode `on-approval`, red-tier gigs set to `manual`, daily cap 3, dry run on, kill switch off. |
+| Submit policy | `get_submit_policy` / `check_submit` (the kill switch is also on `/config`) | Mode `on-approval`, red-tier gigs set to `manual`, daily cap 3, dry run on, kill switch off. |
 
 Gig keys are `demo-board:demo-001` to `demo-board:demo-010`.
 
