@@ -395,13 +395,13 @@ describe("duplicate checks before handing an item to the caller", () => {
   });
 
   it.each(["same-gig", "other-source"])("withholds a %s match while another platform has the claim", (source) => {
-    const first = enqueue("1", "lever");
     const later = enqueueApplication({
-      gigKey: source === "same-gig" ? first.gigKey : "other:1",
-      platform: "greenhouse", url: "https://example.test/duplicate", company: first.company, role: first.role,
+      gigKey: source === "same-gig" ? "src:1" : "other:1",
+      platform: "greenhouse", url: "https://example.test/duplicate", company: "Example Co 1", role: "Staff Engineer",
     }, { db, now: at(-10) }).item;
+    const first = enqueue("1", "lever");
     expect(nextApplyItem({ platform: "lever", config: cfg(), now: at(0) }, { db }).item?.id).toBe(first.id);
-    expect(nextApplyItem({ platform: "greenhouse", config: cfg(), now: at(1) }, { db }).item).toBeNull();
+    expect(nextApplyItem({ platform: "greenhouse", config: cfg(), now: at(0) }, { db }).item).toBeNull();
     expect(getApplyItem(later.id, { db })).toMatchObject({ state: "done", lastStatus: "duplicate" });
     expect(listApplyAttempts({ platform: "greenhouse" }, { db })).toMatchObject([{
       status: "duplicate", reasons: [expect.stringContaining("in progress")],

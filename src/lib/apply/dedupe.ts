@@ -114,9 +114,9 @@ export interface DuplicateApplication {
  *    imported. The earliest one is returned.
  * 2. Apply-queue items that finished as `submitted`.
  * 3. Apply-queue items another lane is `running` right now. When the
- *    caller's own gig is running too, only an item claimed before it
- *    counts, so of two lanes that started the same role at once exactly
- *    one sees a duplicate.
+ *    caller checks immediately after an atomic claim and passes its queue
+ *    ID, every other running row is already in flight. For callers that
+ *    check outside the claim transaction, compare claim order instead.
  *
  * Returns null when there is none, or when the company is unknown.
  */
@@ -144,9 +144,9 @@ export function findDuplicateApplication(
   }
 
   // The caller's own claim, if its gig is running: (updated_at, id) of a running row is when it was claimed.
-  const own = db
-    .prepare("SELECT updated_at, id FROM apply_queue WHERE gig_key = ? AND state = 'running' AND (? IS NULL OR id = ?) ORDER BY updated_at, id LIMIT 1")
-    .get(input.gigKey, input.queueId ?? null, input.queueId ?? null) as { updated_at: string; id: number } | undefined;
+  const own = input.queueId === undefined ? db
+    .prepare("SELECT updated_at, id FROM apply_queue WHERE gig_key = ? AND state = 'running' ORDER BY updated_at, id LIMIT 1")
+    .get(input.gigKey) as { updated_at: string; id: number } | undefined : undefined;
   const queued = db
     .prepare(
       `SELECT id, gig_key, platform, company, role, state, updated_at FROM apply_queue
