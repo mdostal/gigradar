@@ -27,6 +27,7 @@ import { z } from "zod";
 import type { Source } from "./source.js";
 import type { Gig, Profile, SourceConfig } from "../types.js";
 import { getValidAccessToken } from "../auth/oauth2.js";
+import { withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { GMAIL_PROVIDER } from "../auth/oauth-providers/gmail.js";
 import { createAiSdkModel, generateHarnessObject } from "../config/llm-client.js";
@@ -206,6 +207,64 @@ async function extractListingsFromEmail(sourceId: string, bodyText: string, cred
     });
 }
 
+const GMAIL_WEB_ORIGIN = "https://mail.google.com";
+const GMAIL_WEB_INBOX = `${GMAIL_WEB_ORIGIN}/mail/u/0/`;
+const MAX_BROWSER_THREADS = 5;
+
+function senderMatches(address: string, senders: string[]): boolean {
+  const email = address.toLowerCase();
+  const domain = email.split("@")[1];
+  if (!domain) return false;
+  return senders.some((sender) => {
+    const term = sender.toLowerCase();
+    if (term.includes("@")) return email === term;
+    if (term.includes(".")) return domain === term || domain.endsWith(`.${term}`);
+    return domain.split(".").includes(term);
+  });
+}
+
+async function browserDigestBodies(query: string, senders: string[]): Promise<string[]> {
+  return withBrowserSession(
+    {
+      sourceId: "google",
+      sessionBackend: "portunus",
+      allowedOrigins: ["google.com"],
+      url: `${GMAIL_WEB_INBOX}#search/${encodeURIComponent(query)}`,
+      attended: false,
+      isAuthenticated: async (page) =>
+        new URL(page.url()).origin === GMAIL_WEB_ORIGIN &&
+        await page.getByRole("main").first().waitFor({ timeout: 5000 }).then(() => true, () => false),
+    },
+    async (page) => {
+      const bodies: string[] = [];
+      const searchUrl = page.url();
+      const rows = page.getByRole("main").locator("tr.zA");
+      const messageBody = page.getByRole("main").locator(".a3s");
+      await rows.first().or(page.getByText("No conversations found.", { exact: true })).first().waitFor({ timeout: 5000 });
+      const count = Math.min(await rows.count(), MAX_BROWSER_THREADS);
+      for (let index = 0; index < count; index++) {
+        await rows.nth(index).click({ timeout: 3000 });
+        await messageBody.first().waitFor({ timeout: 3000 });
+        if (new URL(page.url()).origin !== GMAIL_WEB_ORIGIN) {
+          throw new Error(`${MODULE_PREFIX}: Gmail browser session left the inbox`);
+        }
+        const messages = await messageBody.evaluateAll((nodes) => nodes.map((node) => ({
+          sender: node.closest("[data-message-id], .adn")?.querySelector(".gD[email]")?.getAttribute("email"),
+          body: node.innerHTML.slice(0, 50_000),
+        })));
+        for (const message of messages) {
+          if (message.sender && senderMatches(message.sender, senders)) bodies.push(message.body);
+        }
+        if (index + 1 < count) {
+          await page.goto(searchUrl, { waitUntil: "domcontentloaded", timeout: 5000 });
+          await rows.nth(index + 1).waitFor({ timeout: 3000 });
+        }
+      }
+      return bodies;
+    },
+  );
+}
+
 export const gmailDigestSource: Source = {
   id: "gmail-digest",
   label: "Gmail digest",
@@ -216,12 +275,19 @@ export const gmailDigestSource: Source = {
       throw new Error(`${MODULE_PREFIX}: source "${cfg.id}" needs an LLM credential (BYOK API key or Claude Code harness) to extract listings from digest emails.`);
     }
 
+    const senders = digestSendersFrom(cfg);
+    const query = senders.map((s) => `from:${s}`).join(" OR ");
+    if (cfg.settings?.digestAccess === "browser") {
+      const bodies = await browserDigestBodies(query, senders);
+      const gigs: Gig[] = [];
+      for (const body of bodies) gigs.push(...await extractListingsFromEmail(cfg.id, body, credential));
+      return gigs;
+    }
+
     const { clientId, clientSecret } = gmailCredentialsFrom(cfg);
     const backend = sessionBackendFrom(cfg);
     const accessToken = await getValidAccessToken(GMAIL_PROVIDER, cfg.id, backend, clientId, clientSecret);
 
-    const senders = digestSendersFrom(cfg);
-    const query = senders.map((s) => `from:${s}`).join(" OR ");
     const listResponse = (await gmailApiFetch(`/messages?q=${encodeURIComponent(query)}&maxResults=${MAX_MESSAGES_PER_CYCLE}`, accessToken)) as GmailMessagesListResponse;
 
     const gigs: Gig[] = [];

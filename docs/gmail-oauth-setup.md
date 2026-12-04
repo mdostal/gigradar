@@ -100,3 +100,17 @@ In `/config`, click **Connect Gmail** on the source you just added. You'll
 be sent to Google's real consent screen, then redirected back — gigradar
 never sees your Gmail password, only the token Google issues after you
 approve.
+
+## Signed-in browser fallback
+
+Before an OAuth client is available, set `settings.digestAccess` to
+`"browser"` on the enabled `gmail-digest` source. This reads up to five
+recent matching Gmail threads using the `google` Portunus browser session.
+It opens messages to read their bodies, which can mark them as read in
+Gmail. Both access methods use the configured LLM to extract listings.
+Remove `digestAccess` after connecting OAuth to return to the API.
+
+The separately enabled `linkedin-feed` source uses the `linkedin` Portunus
+session to read recommendations, Easy Apply search results and job
+notifications. Set `settings.searchKeywords` on that source to change the
+Easy Apply search.
