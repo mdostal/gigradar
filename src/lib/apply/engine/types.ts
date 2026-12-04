@@ -115,7 +115,7 @@ export interface AtsDriver {
   matches(url: string): boolean;
   /** Return a trusted embedded form URL to open once, before reading the form. */
   embeddedFormUrl?(html: string, url: string): string | undefined;
-  snapshot(html: string, url: string): FormSnapshot;
+  snapshot(html: string, url: string, listingUrl?: string): FormSnapshot;
   plan(snapshot: FormSnapshot, answers: ResolvedAnswer[]): FillAction[];
   /** The action that submits the form, or null when the snapshot shows no submit control. */
   submitAction(snapshot: FormSnapshot): FillAction | null;

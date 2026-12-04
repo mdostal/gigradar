@@ -23,6 +23,11 @@ function isProposalUrl(url: URL): boolean {
     && /\/apply\/?$/.test(url.pathname);
 }
 
+const RATE_UNITS: ReadonlyMap<string, FormQuestion["rateUnit"]> = new Map([
+  ["Hourly rate (USD)", "hourly"],
+  ["Annual rate (USD)", "annual"],
+]);
+
 function shown(element: Element): boolean {
   return !element.closest('[hidden], [aria-hidden="true"], [inert], template, [style*="display: none"], [style*="display:none"]');
 }
@@ -44,9 +49,13 @@ export const ateamDriver: AtsDriver = {
     );
     return urls.length === 1 ? urls[0]?.href : undefined;
   },
-  snapshot(html, value) {
+  snapshot(html, value, listingUrl = value) {
     const url = urlFor(value);
-    if (!url || (!ateamDriver.matches(value) && !isProposalUrl(url))) {
+    const listing = urlFor(listingUrl);
+    if (!url || !listing || !ateamDriver.matches(listingUrl)
+      || (ateamDriver.matches(value)
+        ? missionPath(url) !== missionPath(listing)
+        : !isProposalUrl(url) || missionPath(url) !== `${missionPath(listing)}/apply`)) {
       throw new Error("A.Team: unexpected proposal page");
     }
     const { document } = parseHTML(html);
@@ -80,12 +89,9 @@ export const ateamDriver: AtsDriver = {
         id, label, selector: `[id="${id}"]`, control: "native",
         required: input.hasAttribute("required") || input.getAttribute("aria-required") === "true",
       };
-      const rateUnit = new Map<string, FormQuestion["rateUnit"]>([
-        ["Hourly rate (USD)", "hourly"],
-        ["Annual rate (USD)", "annual"],
-      ]).get(label);
+      const rateUnit = RATE_UNITS.get(label);
       if (rateUnit && input.matches('input[type="number"]')) {
-        snapshot.questions.push({ ...field, kind: "number", rateUnit, currentValue: input.getAttribute("value") ?? "" });
+        snapshot.questions.push({ ...field, kind: "number", required: true, rateUnit, currentValue: input.getAttribute("value") ?? "" });
       } else if (label === "Proposal" && input.matches("textarea")) {
         const limit = input.getAttribute("maxlength");
         snapshot.questions.push({
