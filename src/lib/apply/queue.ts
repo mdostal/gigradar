@@ -1,0 +1,386 @@
+// The apply queue's policy layer (PANT-1863, PANT-1868), on top of the
+// store's apply_queue and apply_attempts (src/lib/store/apply-queue.ts,
+// apply-attempts.ts).
+//
+// Why a queue: a platform stops accepting applications after some number a
+// day, so the work has to persist and be drained a day at a time, the
+// applications most worth sending first (a draft already written, then
+// highest pay). Why a result log: a run that dies mid-way must leave a
+// record of every posting it touched, so a restart repeats nothing.
+//
+// This file decides WHEN an item may be claimed and what a result does to
+// the queue. It does not decide whether an application is sent at all
+// (that is Config.submitPolicy, src/lib/apply/submit-policy.ts) and it
+// drives no browser; whatever applies calls nextApplyItem(), does the
+// work, and reports back through recordApplyResult().
+import {
+  DEFAULT_APPLY_LEASE_MS,
+  claimNextApplyItem,
+  completeApplyItem,
+  deferPlatform,
+  finishApplyAttempt,
+  getApplyAttempt,
+  getApplyItem,
+  getDb,
+  getPlatformHold,
+  listApplyQueue,
+  markInterruptedAttempts,
+  platformSubmissionTimes,
+  recoverStaleApplyItems,
+  startApplyAttempt,
+  withTransaction,
+  type ApplyAnswerUsed,
+  type ApplyAttemptStatus,
+  type DbOption,
+  type StoredApplyAttempt,
+  type StoredApplyQueueItem,
+} from "../store/index.js";
+import type { Config, PlatformRateLimit } from "../types.js";
+import { findDuplicateApplication, type DuplicateApplication } from "./dedupe.js";
+
+const DAY_MS = 86_400_000;
+
+/**
+ * Daily caps that apply when the config sets none for a platform. A
+ * `Config.apply.rateLimits` entry replaces the default for its platform; a
+ * platform with neither is uncapped.
+ */
+export const DEFAULT_PLATFORM_RATE_LIMITS: Readonly<Record<string, PlatformRateLimit>> = {
+  "linkedin-easy-apply": { perDay: 40 },
+};
+
+type ApplyConfigSource = Pick<Config, "apply">;
+
+function iso(value: string | undefined): string {
+  return (value === undefined ? new Date() : new Date(value)).toISOString();
+}
+
+function minus24h(nowIso: string): string {
+  return new Date(Date.parse(nowIso) - DAY_MS).toISOString();
+}
+
+/** The platform's cap per rolling 24 hours: the config's, else the built-in default, else null (uncapped). */
+export function platformDailyCap(platform: string, config: ApplyConfigSource): number | null {
+  const limits = config.apply?.rateLimits;
+  if (limits && Object.hasOwn(limits, platform)) return limits[platform]!.perDay;
+  return Object.hasOwn(DEFAULT_PLATFORM_RATE_LIMITS, platform) ? DEFAULT_PLATFORM_RATE_LIMITS[platform]!.perDay : null;
+}
+
+/**
+ * How many more applications the platform's cap allows right now: the cap
+ * minus the applications sent on the platform in the last 24 hours, read
+ * from the result log and the recorded applications (there is no separate
+ * counter; see platformSubmissionTimes() for exactly what counts). Never
+ * below 0; null for an uncapped platform.
+ */
+export function remainingToday(platform: string, config: ApplyConfigSource, opts: DbOption & { now?: string } = {}): number | null {
+  const cap = platformDailyCap(platform, config);
+  if (cap === null) return null;
+  const used = platformSubmissionTimes(platform, minus24h(iso(opts.now)), opts).length;
+  return Math.max(0, cap - used);
+}
+
+export interface NextApplyItemInput {
+  platform: string;
+  /** Who is asking; becomes the lease owner. */
+  lane?: string;
+  config: ApplyConfigSource;
+  now?: string;
+  /** How long the claim is held before it counts as abandoned. Default 15 minutes; extend it with extendApplyLease(). */
+  leaseMs?: number;
+}
+
+/** A queue item nextApplyItem() claimed, found to be a duplicate, logged as one and did not hand out. */
+export interface SkippedDuplicate {
+  item: StoredApplyQueueItem;
+  duplicateOf: DuplicateApplication;
+}
+
+export type NextApplyItemResult =
+  | {
+      /**
+       * The claimed item, now `running` under the caller's lease. When
+       * `item.needsCheck` is true its previous lane died mid-attempt and
+       * may have submitted: verify no application exists before filling.
+       */
+      item: StoredApplyQueueItem;
+      reason: null;
+      /** Items of any platform whose lane had died, recovered by this call (the claimed item may be one of them). */
+      recovered: StoredApplyQueueItem[];
+      /** Items this call claimed and recorded as duplicates before reaching this one. */
+      duplicates: SkippedDuplicate[];
+    }
+  | {
+      item: null;
+      /**
+       * - `cap-reached`: the platform's daily cap is used up, by submissions or by items other lanes hold.
+       * - `deferred`: the platform is on hold after a rate limit, or everything waiting is held back.
+       * - `in-flight`: the only items waiting are gigs being applied to on another platform right now.
+       * - `empty`: nothing is waiting on this platform.
+       */
+      reason: "cap-reached" | "deferred" | "in-flight" | "empty";
+      /** The reason in words, for a log line or the person. */
+      detail: string;
+      /** When to try again, when that is known. */
+      availableAt: string | null;
+      recovered: StoredApplyQueueItem[];
+      duplicates: SkippedDuplicate[];
+    };
+
+/**
+ * The next item a lane should apply to on a platform, or why there is
+ * none. In one transaction: takes back items whose lease expired (marking
+ * their attempts, and any old attempt no running item stands behind,
+ * `interrupted`), checks the platform's hold and cap, then claims in drain
+ * order. Items other lanes are working on count against the cap, so lanes
+ * running in parallel cannot overshoot it.
+ *
+ * A claimed item is checked with findDuplicateApplication() before it is
+ * handed out. A duplicate is never returned: an attempt is logged for it as
+ * `duplicate` (naming the earlier application), the item is finished, or
+ * parked as `duplicate-pending` when that application is still in flight,
+ * and the next item is claimed instead. That covers what the store knows
+ * (recorded applications, the result log, the queue); an item with
+ * `needsCheck` still needs the site itself checked.
+ *
+ * The claim is a lease of `leaseMs`. A lane whose work may outlast it
+ * calls extendApplyLease() as a heartbeat; when that returns null the lane
+ * has lost the item and must stop.
+ */
+export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): NextApplyItemResult {
+  const db = opts.db ?? getDb();
+  const now = iso(input.now);
+  const { platform, config } = input;
+  return withTransaction(db, () => {
+    const recovered = recoverStaleApplyItems(now, { db, maxAttempts: config.apply?.maxAttempts });
+    markInterruptedAttempts(now, 0, { db, queueIds: recovered.map((i) => i.id) });
+    markInterruptedAttempts(now, input.leaseMs ?? DEFAULT_APPLY_LEASE_MS, { db, detached: true });
+
+    const hold = getPlatformHold(platform, { db, now });
+    if (hold) {
+      return { item: null, reason: "deferred" as const, detail: `${platform}: on hold until ${hold} after a rate limit`, availableAt: hold, recovered, duplicates: [] };
+    }
+
+    const cap = platformDailyCap(platform, config);
+    if (cap !== null) {
+      const times = platformSubmissionTimes(platform, minus24h(now), { db });
+      const inFlight = listApplyQueue({ platform, state: "running" }, { db }).length;
+      if (times.length + inFlight >= cap) {
+        // A slot frees when enough of the oldest submissions have aged out of the window.
+        const freeing = cap > 0 ? times[times.length - cap] : undefined;
+        return {
+          item: null,
+          reason: "cap-reached" as const,
+          detail:
+            `${platform}: ${times.length} of ${cap} applications submitted in the last 24 hours` + (inFlight > 0 ? `, ${inFlight} in progress` : ""),
+          availableAt: freeing ? new Date(Date.parse(freeing) + DAY_MS).toISOString() : null,
+          recovered,
+          duplicates: [],
+        };
+      }
+    }
+
+    const duplicates: SkippedDuplicate[] = [];
+    for (;;) {
+      const item = claimNextApplyItem({ platform, lane: input.lane, leaseMs: input.leaseMs, now }, { db });
+      if (!item) break;
+      const duplicateOf = findDuplicateApplication({ gigKey: item.gigKey, company: item.company, role: item.role, queueId: item.id }, { db });
+      if (!duplicateOf) return { item, reason: null, recovered, duplicates };
+
+      const attemptId = startApplyAttempt({ queueId: item.id, gigKey: item.gigKey, platform, lane: input.lane }, { db, now });
+      const activity = duplicateOf.inFlight ? "An application is in progress" : "An application was already recorded";
+      const company = duplicateOf.company ? ` at ${duplicateOf.company}` : "";
+      const outcome = recordApplyResult(
+        item.id,
+        attemptId,
+        {
+          status: "duplicate",
+          note: `${activity} for ${duplicateOf.title}${company} (${duplicateOf.gigKey}) through ${duplicateOf.channel}.`,
+          duplicateOf: duplicateOf.queueId,
+        },
+        { db, now, config },
+      );
+      duplicates.push({ item: outcome.item, duplicateOf });
+    }
+
+    const waiting = listApplyQueue({ platform, state: ["queued", "deferred"] }, { db });
+    const ready = waiting.filter((i) => i.notBefore === null || i.notBefore <= now);
+    if (ready.length > 0) {
+      // Ready but not claimed: the gig is running on another platform (one running row per gig).
+      return {
+        item: null,
+        reason: "in-flight" as const,
+        detail: `${platform}: ${ready.length} item(s) waiting on the same gig being applied to on another platform`,
+        availableAt: null,
+        recovered,
+        duplicates,
+      };
+    }
+    const held = waiting.map((i) => i.notBefore!).sort();
+    if (held.length > 0) {
+      return {
+        item: null,
+        reason: "deferred" as const,
+        detail: `${platform}: ${held.length} item(s) held back until ${held[0]}`,
+        availableAt: held[0]!,
+        recovered,
+        duplicates,
+      };
+    }
+    return { item: null, reason: "empty" as const, detail: `${platform}: nothing waiting in the apply queue`, availableAt: null, recovered, duplicates };
+  });
+}
+
+export interface ApplyResultInput {
+  status: ApplyAttemptStatus;
+  /** A short note for the queue item. Defaults to the reasons joined. */
+  note?: string;
+  /** What was observed after sending. Required for `submitted`. */
+  confirmation?: string | null;
+  reasons?: string[];
+  /** Question labels and answer sources, never answer values. */
+  answersUsed?: ApplyAnswerUsed[] | null;
+  resumeUsed?: string | null;
+  /**
+   * `duplicate` only: the queue item findDuplicateApplication() matched
+   * (`DuplicateApplication.queueId`). If that item's application is still
+   * in flight, this one is parked as `duplicate-pending` rather than
+   * finished, and released if the other ends without a submission.
+   */
+  duplicateOf?: number | null;
+}
+
+export interface RecordApplyResultOutcome {
+  /** The attempt as logged. Always written, even when the queue ignored the result. */
+  attempt: StoredApplyAttempt;
+  /** The queue item after the call (unchanged when `ignored`). */
+  item: StoredApplyQueueItem;
+  /**
+   * True when the result was logged but NOT applied to the queue item: the
+   * reporting lane had lost its lease, or the item was no longer running.
+   * `submitted` is never ignored.
+   */
+  ignored: boolean;
+  reason: string | null;
+  /** Items parked as duplicates of this one that went back to the queue because it ended without a submission. */
+  released: StoredApplyQueueItem[];
+  /** Set when the result was `rate-limited`: the platform is on hold until then. */
+  deferredUntil: string | null;
+  /** How many items are waiting behind that hold, this one included. */
+  deferredCount: number;
+}
+
+/**
+ * Records how an attempt on a queue item ended: finishes the attempt and
+ * moves the queue item to the matching state in ONE transaction, so the
+ * log and the queue cannot disagree after a crash.
+ *
+ * The lane is taken from the attempt (the `lane` it was started with).
+ * A result other than `submitted` only changes the queue item if that lane
+ * still holds the item's lease and the attempt was not already written
+ * off as `interrupted`; otherwise the attempt is still logged and the
+ * outcome says `ignored`. `submitted` is applied whoever reports it.
+ *
+ * On `rate-limited` the platform is put on hold until the same time next
+ * day (24 hours from now), which stops that platform's drain, including
+ * for items enqueued later. Pass `config` so `Config.apply.maxAttempts` is
+ * honoured.
+ *
+ * This writes the queue and the result log only. Recording the
+ * application itself (`applications`, the gig's status) is
+ * recordApplication()'s job, for the caller that observed the submission.
+ */
+export function recordApplyResult(
+  queueId: number,
+  attemptId: number,
+  result: ApplyResultInput,
+  opts: DbOption & { now?: string; config?: ApplyConfigSource } = {},
+): RecordApplyResultOutcome {
+  const db = opts.db ?? getDb();
+  const now = iso(opts.now);
+  return withTransaction(db, () => {
+    const started = getApplyAttempt(attemptId, { db });
+    if (!started) throw new Error(`apply queue: no apply attempt with id ${attemptId}`);
+    if (started.queueId !== null && started.queueId !== queueId) {
+      throw new Error(`apply queue: attempt ${attemptId} belongs to queue item ${started.queueId}, not ${queueId}`);
+    }
+    const before = getApplyItem(queueId, { db });
+    if (!before) throw new Error(`apply queue: no apply_queue item with id ${queueId}`);
+
+    const rateLimited = result.status === "rate-limited";
+    const deferredUntil = rateLimited ? new Date(Date.parse(now) + DAY_MS).toISOString() : null;
+    // An attempt already marked interrupted means the item was taken back from its lane.
+    const writtenOff = started.status === "interrupted" && result.status !== "submitted";
+    const outcome = writtenOff
+      ? {
+          item: before,
+          ignored: true,
+          reason: `attempt ${attemptId} was marked interrupted: its lane no longer holds item ${queueId}`,
+          released: [] as StoredApplyQueueItem[],
+        }
+      : completeApplyItem(
+          queueId,
+          {
+            status: result.status,
+            note: result.note ?? (result.reasons?.length ? result.reasons.join("; ") : null),
+            lane: started.lane ?? undefined,
+            notBefore: deferredUntil ?? undefined,
+            maxAttempts: opts.config?.apply?.maxAttempts,
+            duplicateOf: result.duplicateOf,
+          },
+          { db, now },
+        );
+    const attempt = finishApplyAttempt(
+      attemptId,
+      {
+        status: result.status,
+        confirmation: result.confirmation,
+        // The note is kept in the log too, so the attempt says why on its own.
+        reasons: result.note ? [...new Set([result.note, ...(result.reasons ?? [])])] : result.reasons,
+        answersUsed: result.answersUsed,
+        resumeUsed: result.resumeUsed,
+      },
+      { db, now },
+    );
+    // A rate limit is a fact about the platform, whoever saw it.
+    const deferredCount = deferredUntil ? deferPlatform(before.platform, deferredUntil, { db, now }) : 0;
+    return { attempt, ...outcome, deferredUntil, deferredCount };
+  });
+}
+
+/** Hosts whose every posting goes through one known application flow. */
+const PLATFORM_HOSTS: [suffix: string, platform: string][] = [
+  ["greenhouse.io", "greenhouse"],
+  ["lever.co", "lever"],
+  ["ashbyhq.com", "ashby"],
+  ["apply.workable.com", "workable"],
+  ["smartrecruiters.com", "smartrecruiters"],
+];
+
+/**
+ * The platform id an application url belongs to, used as the queue's
+ * `platform` and the rate-limit key: the known applicant-tracking hosts
+ * (boards.greenhouse.io and job-boards.greenhouse.io -> "greenhouse",
+ * jobs.lever.co -> "lever", jobs.ashbyhq.com -> "ashby",
+ * apply.workable.com -> "workable", jobs.smartrecruiters.com ->
+ * "smartrecruiters"), linkedin.com/jobs -> "linkedin-easy-apply", and
+ * otherwise the hostname without "www.". "unknown" for something that is
+ * not a url.
+ */
+export function platformForUrl(url: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return "unknown";
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+  if (!host) return "unknown";
+  for (const [suffix, platform] of PLATFORM_HOSTS) {
+    if (host === suffix || host.endsWith(`.${suffix}`)) return platform;
+  }
+  if ((host === "linkedin.com" || host.endsWith(".linkedin.com")) && /^\/jobs(\/|$)/.test(parsed.pathname)) {
+    return "linkedin-easy-apply";
+  }
+  return host;
+}

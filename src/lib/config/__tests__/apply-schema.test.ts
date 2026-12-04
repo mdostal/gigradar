@@ -1,0 +1,44 @@
+// Config.apply (PANT-1863): per-platform daily caps and the attempt maximum.
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { ApplyConfigSchema, ConfigSchema } from "../schema.js";
+
+const EXAMPLE = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "../../../../config.example.json"), "utf8")) as Record<string, unknown>;
+
+describe("Config.apply schema", () => {
+  it("is optional: a config without it still validates", () => {
+    const { apply: _omitted, ...without } = EXAMPLE;
+    expect(ConfigSchema.safeParse(without).success).toBe(true);
+  });
+
+  it("accepts per-platform daily caps and an attempt maximum", () => {
+    const result = ConfigSchema.safeParse({
+      ...EXAMPLE,
+      apply: { rateLimits: { "linkedin-easy-apply": { perDay: 25 }, greenhouse: { perDay: 100 } }, maxAttempts: 5 },
+    });
+    expect(result.success).toBe(true);
+    expect(result.success && result.data.apply).toEqual({
+      rateLimits: { "linkedin-easy-apply": { perDay: 25 }, greenhouse: { perDay: 100 } },
+      maxAttempts: 5,
+    });
+  });
+
+  it("accepts an empty object and a cap of zero (a platform switched off for now)", () => {
+    expect(ApplyConfigSchema.safeParse({}).success).toBe(true);
+    expect(ApplyConfigSchema.safeParse({ rateLimits: { lever: { perDay: 0 } } }).success).toBe(true);
+  });
+
+  it.each([
+    ["a negative cap", { rateLimits: { lever: { perDay: -1 } } }],
+    ["a fractional cap", { rateLimits: { lever: { perDay: 1.5 } } }],
+    ["a cap that is not an object", { rateLimits: { lever: 40 } }],
+    ["an unknown key on a limit", { rateLimits: { lever: { perDay: 5, perHour: 1 } } }],
+    ["an empty platform id", { rateLimits: { "": { perDay: 5 } } }],
+    ["a zero attempt maximum", { maxAttempts: 0 }],
+    ["an unknown key", { rateLimit: {} }],
+  ])("rejects %s", (_label, apply) => {
+    expect(ApplyConfigSchema.safeParse(apply).success).toBe(false);
+    expect(ConfigSchema.safeParse({ ...EXAMPLE, apply }).success).toBe(false);
+  });
+});
