@@ -1,7 +1,12 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { cancelCaptureAction, checkCaptureReadinessAction, finishCaptureAction, startCaptureAction } from "@/app/config/actions";
+import {
+  cancelCaptureAction,
+  checkCaptureReadinessAction,
+  finishCaptureAction,
+  startCaptureAction,
+} from "@/app/config/actions";
 import type { StoredIssue } from "@/lib/notify/issues";
 import {
   checkCopilotReadinessAction,
@@ -24,7 +29,10 @@ const APPLY_VERIFICATION_ISSUE_TITLE = "Application needs human verification";
 
 /** An application parked on a challenge: the co-pilot opens on it by issue id (the server reads the queue item from the issue). */
 function isApplyVerification(issue: StoredIssue): boolean {
-  return issue.title === APPLY_VERIFICATION_ISSUE_TITLE && typeof issue.context?.applyQueueId === "number";
+  return (
+    issue.title === APPLY_VERIFICATION_ISSUE_TITLE &&
+    typeof issue.context?.applyQueueId === "number"
+  );
 }
 
 function formatDate(iso: string): string {
@@ -33,16 +41,22 @@ function formatDate(iso: string): string {
 }
 
 /** `issue.context` is `Record<string, unknown> | null` — narrow the two fields raiseIssue() sets for this issue title (scheduler/index.ts) before trusting them as strings. */
-function verificationContext(issue: StoredIssue): { sourceId: string; blockedUrl: string } | null {
+function verificationContext(
+  issue: StoredIssue,
+): { sourceId: string; blockedUrl: string } | null {
   if (issue.title !== VERIFICATION_ISSUE_TITLE) return null;
   const sourceId = issue.context?.sourceId;
   const blockedUrl = issue.context?.blockedUrl;
-  if (typeof sourceId !== "string" || typeof blockedUrl !== "string") return null;
+  if (typeof sourceId !== "string" || typeof blockedUrl !== "string")
+    return null;
   return { sourceId, blockedUrl };
 }
 
 /** Both titles scheduler/index.ts's runCycle() ever raises for a source erroring outright (as opposed to e.g. "Auto-fire submit failed", which also carries a context.sourceId but names a DRAFT problem, not a SOURCE problem — retrying the source wouldn't act on that). */
-const SOURCE_DOWN_ISSUE_TITLES = new Set([VERIFICATION_ISSUE_TITLE, "Source fetch failed"]);
+const SOURCE_DOWN_ISSUE_TITLES = new Set([
+  VERIFICATION_ISSUE_TITLE,
+  "Source fetch failed",
+]);
 
 /**
  * source-status-features epic, inline-issue-actions story: for the two
@@ -72,24 +86,36 @@ const actionButtonClass =
  */
 function RetryNowButton({ sourceId }: { sourceId: string }) {
   const [isPending, startTransition] = useTransition();
-  const [result, setResult] = useState<{ ok: true; foundCount: number } | { ok: false; error: string } | null>(null);
+  const [result, setResult] = useState<
+    { ok: true; foundCount: number } | { ok: false; error: string } | null
+  >(null);
 
   function handleRetry() {
     setResult(null);
     startTransition(async () => {
       const outcome = await retrySourceAction(sourceId);
-      setResult(outcome.ok ? { ok: true, foundCount: outcome.data.foundCount } : { ok: false, error: outcome.error });
+      setResult(
+        outcome.ok
+          ? { ok: true, foundCount: outcome.data.foundCount }
+          : { ok: false, error: outcome.error },
+      );
     });
   }
 
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
-      <button type="button" onClick={handleRetry} disabled={isPending} className={actionButtonClass}>
+      <button
+        type="button"
+        onClick={handleRetry}
+        disabled={isPending}
+        className={actionButtonClass}
+      >
         {isPending ? "Retrying…" : "Retry now"}
       </button>
       {result?.ok === true && (
         <p role="status" className="text-xs text-green-700">
-          ✓ Succeeded — found {result.foundCount} gig{result.foundCount === 1 ? "" : "s"}. Issue resolved.
+          ✓ Succeeded — found {result.foundCount} gig
+          {result.foundCount === 1 ? "" : "s"}. Issue resolved.
         </p>
       )}
       {result?.ok === false && (
@@ -126,7 +152,11 @@ function CaptureLoginAction({ sourceId }: { sourceId: string }) {
   function handleStart() {
     startTransition(async () => {
       const result = await startCaptureAction(sourceId);
-      setState(result.ok ? { status: "waiting", captureId: result.data.captureId } : { status: "error", message: result.error });
+      setState(
+        result.ok
+          ? { status: "waiting", captureId: result.data.captureId }
+          : { status: "error", message: result.error },
+      );
     });
   }
 
@@ -139,7 +169,11 @@ function CaptureLoginAction({ sourceId }: { sourceId: string }) {
         setState({ status: "error", message: result.error });
         return;
       }
-      setState(result.data.backend === "local" ? { status: "success", path: result.data.path } : { status: "success-portunus" });
+      setState(
+        result.data.backend === "local"
+          ? { status: "success", path: result.data.path }
+          : { status: "success-portunus" },
+      );
       setReadinessNote(null);
     });
   }
@@ -160,22 +194,46 @@ function CaptureLoginAction({ sourceId }: { sourceId: string }) {
     setReadinessNote(null);
     startTransition(async () => {
       const result = await checkCaptureReadinessAction(captureId, sourceId);
-      setReadinessNote(result.ok ? (result.data.ready ? `✓ ${result.data.note}` : `Not yet: ${result.data.note}`) : result.error);
+      setReadinessNote(
+        result.ok
+          ? result.data.ready
+            ? `✓ ${result.data.note}`
+            : `Not yet: ${result.data.note}`
+          : result.error,
+      );
     });
   }
 
   if (state.status === "waiting") {
     return (
       <div className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-        <p>A browser window opened — log in to {sourceId}, then click &ldquo;I&rsquo;m done&rdquo;.</p>
+        <p>
+          A browser window opened — log in to {sourceId}, then click
+          &ldquo;I&rsquo;m done&rdquo;.
+        </p>
         <div className="mt-2 flex flex-wrap gap-2">
-          <button type="button" onClick={handleFinish} disabled={isPending} className={actionButtonClass}>
+          <button
+            type="button"
+            onClick={handleFinish}
+            disabled={isPending}
+            className={actionButtonClass}
+          >
             {isPending ? "Finishing…" : "I'm done"}
           </button>
-          <button type="button" onClick={handleCancel} disabled={isPending} className={actionButtonClass}>
+          <button
+            type="button"
+            onClick={handleCancel}
+            disabled={isPending}
+            className={actionButtonClass}
+          >
             {isPending ? "Cancelling…" : "Cancel"}
           </button>
-          <button type="button" onClick={handleCheckReadiness} disabled={isPending} className={actionButtonClass}>
+          <button
+            type="button"
+            onClick={handleCheckReadiness}
+            disabled={isPending}
+            className={actionButtonClass}
+          >
             {isPending ? "Checking…" : "Check if I'm ready"}
           </button>
         </div>
@@ -186,12 +244,25 @@ function CaptureLoginAction({ sourceId }: { sourceId: string }) {
 
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
-      <button type="button" onClick={handleStart} disabled={isPending} className={actionButtonClass}>
+      <button
+        type="button"
+        onClick={handleStart}
+        disabled={isPending}
+        className={actionButtonClass}
+      >
         {isPending ? "Opening browser…" : "Capture login"}
       </button>
-      {state.status === "success" && <p className="text-xs text-green-700">Captured — saved to {state.path}.</p>}
-      {state.status === "success-portunus" && <p className="text-xs text-green-700">Captured — stored in Portunus.</p>}
-      {state.status === "error" && <p className="text-xs text-red-700">{state.message}</p>}
+      {state.status === "success" && (
+        <p className="text-xs text-green-700">
+          Captured — saved to {state.path}.
+        </p>
+      )}
+      {state.status === "success-portunus" && (
+        <p className="text-xs text-green-700">Captured — stored in Portunus.</p>
+      )}
+      {state.status === "error" && (
+        <p className="text-xs text-red-700">{state.message}</p>
+      )}
     </div>
   );
 }
@@ -207,13 +278,25 @@ function CaptureLoginAction({ sourceId }: { sourceId: string }) {
  * together (finishCopilotSessionAction does both server-side); this
  * component just reflects that back by clearing local session state.
  */
-type CopilotTarget = { kind: "source"; sourceId: string; blockedUrl: string } | { kind: "apply" };
+const COPILOT_BUTTON =
+  "rounded-md border border-theme-surface-border bg-theme-surface px-3 py-1.5 text-xs font-medium text-theme-text transition-colors hover:bg-theme-surface-raised disabled:opacity-50";
 
-function VerificationCopilot({ issueId, target }: { issueId: string; target: CopilotTarget }) {
+type CopilotTarget =
+  { kind: "source"; sourceId: string; blockedUrl: string } | { kind: "apply" };
+
+function VerificationCopilot({
+  issueId,
+  target,
+}: {
+  issueId: string;
+  target: CopilotTarget;
+}) {
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [sourceId, setSourceId] = useState<string>(target.kind === "source" ? target.sourceId : "");
+  const [sourceId, setSourceId] = useState<string>(
+    target.kind === "source" ? target.sourceId : "",
+  );
   const [readinessNote, setReadinessNote] = useState<string | null>(null);
 
   function handleOpen() {
@@ -229,7 +312,10 @@ function VerificationCopilot({ issueId, target }: { issueId: string; target: Cop
         setSessionId(result.data.sessionId);
         return;
       }
-      const result = await openCopilotSessionAction(target.sourceId, target.blockedUrl);
+      const result = await openCopilotSessionAction(
+        target.sourceId,
+        target.blockedUrl,
+      );
       if (!result.ok) {
         setError(result.error);
         return;
@@ -248,16 +334,20 @@ function VerificationCopilot({ issueId, target }: { issueId: string; target: Cop
         setError(result.error);
         return;
       }
-      setReadinessNote(result.data.ready ? `Looks cleared: ${result.data.note}` : `Not yet: ${result.data.note}`);
+      setReadinessNote(
+        result.data.ready
+          ? `Looks cleared: ${result.data.note}`
+          : `Not yet: ${result.data.note}`,
+      );
     });
   }
 
-  function handleFinish() {
+  function handleFinish(how: "requeue" | "sent" = "requeue") {
     if (!sessionId) return;
     setError(null);
     startTransition(async () => {
       if (target.kind === "apply") {
-        const result = await finishApplyCopilotAction(sessionId, issueId);
+        const result = await finishApplyCopilotAction(sessionId, issueId, how);
         if (!result.ok) {
           setError(result.error);
           return;
@@ -288,6 +378,27 @@ function VerificationCopilot({ issueId, target }: { issueId: string; target: Cop
           >
             {isPending ? "Opening…" : "Open browser to help clear it"}
           </button>
+        ) : target.kind === "apply" ? (
+          <>
+            <button
+              type="button"
+              onClick={() => handleFinish("requeue")}
+              disabled={isPending}
+              className={COPILOT_BUTTON}
+            >
+              {isPending
+                ? "Finishing…"
+                : "Cleared it: put it back in the queue"}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleFinish("sent")}
+              disabled={isPending}
+              className={COPILOT_BUTTON}
+            >
+              {isPending ? "Finishing…" : "I sent it myself"}
+            </button>
+          </>
         ) : (
           <>
             <button
@@ -300,7 +411,7 @@ function VerificationCopilot({ issueId, target }: { issueId: string; target: Cop
             </button>
             <button
               type="button"
-              onClick={handleFinish}
+              onClick={() => handleFinish()}
               disabled={isPending}
               className="rounded-md border border-theme-surface-border bg-theme-surface px-3 py-1.5 text-xs font-medium text-theme-text transition-colors hover:bg-theme-surface-raised disabled:opacity-50"
             >
@@ -309,13 +420,23 @@ function VerificationCopilot({ issueId, target }: { issueId: string; target: Cop
           </>
         )}
       </div>
-      {readinessNote && <p className="text-xs text-theme-text-dim">{readinessNote}</p>}
+      {readinessNote && (
+        <p className="text-xs text-theme-text-dim">{readinessNote}</p>
+      )}
       {error && <p className="text-xs text-red-700">{error}</p>}
     </div>
   );
 }
 
-function IssueRow({ issue, resolvable, captureEligibleSourceIds }: { issue: StoredIssue; resolvable: boolean; captureEligibleSourceIds: Set<string> }) {
+function IssueRow({
+  issue,
+  resolvable,
+  captureEligibleSourceIds,
+}: {
+  issue: StoredIssue;
+  resolvable: boolean;
+  captureEligibleSourceIds: Set<string>;
+}) {
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
@@ -335,7 +456,9 @@ function IssueRow({ issue, resolvable, captureEligibleSourceIds }: { issue: Stor
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
-            <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${SEVERITY_BADGE_CLASS[issue.severity]}`}>
+            <span
+              className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${SEVERITY_BADGE_CLASS[issue.severity]}`}
+            >
               {issue.severity}
             </span>
             <span className="font-medium text-theme-text">{issue.title}</span>
@@ -357,9 +480,18 @@ function IssueRow({ issue, resolvable, captureEligibleSourceIds }: { issue: Stor
           </button>
         )}
       </div>
-      {verification && <VerificationCopilot issueId={issue.id} target={{ kind: "source", ...verification }} />}
-      {resolvable && isApplyVerification(issue) && <VerificationCopilot issueId={issue.id} target={{ kind: "apply" }} />}
-      {sourceDownId && captureEligibleSourceIds.has(sourceDownId) && <CaptureLoginAction sourceId={sourceDownId} />}
+      {verification && (
+        <VerificationCopilot
+          issueId={issue.id}
+          target={{ kind: "source", ...verification }}
+        />
+      )}
+      {resolvable && isApplyVerification(issue) && (
+        <VerificationCopilot issueId={issue.id} target={{ kind: "apply" }} />
+      )}
+      {sourceDownId && captureEligibleSourceIds.has(sourceDownId) && (
+        <CaptureLoginAction sourceId={sourceDownId} />
+      )}
       {sourceDownId && <RetryNowButton sourceId={sourceDownId} />}
       {error && <p className="mt-2 text-xs text-red-700">{error}</p>}
     </div>
@@ -382,7 +514,12 @@ export function IssuesClient({
     <div className="mt-4 flex flex-col gap-6">
       <div className="flex flex-col gap-3">
         {open.map((issue) => (
-          <IssueRow key={issue.id} issue={issue} resolvable captureEligibleSourceIds={eligibleIds} />
+          <IssueRow
+            key={issue.id}
+            issue={issue}
+            resolvable
+            captureEligibleSourceIds={eligibleIds}
+          />
         ))}
       </div>
 
@@ -393,12 +530,18 @@ export function IssuesClient({
             onClick={() => setShowResolved((v) => !v)}
             className="text-xs font-medium text-theme-text-dim hover:underline"
           >
-            {showResolved ? "Hide" : "Show"} {resolved.length} resolved issue{resolved.length === 1 ? "" : "s"}
+            {showResolved ? "Hide" : "Show"} {resolved.length} resolved issue
+            {resolved.length === 1 ? "" : "s"}
           </button>
           {showResolved && (
             <div className="mt-3 flex flex-col gap-3">
               {resolved.map((issue) => (
-                <IssueRow key={issue.id} issue={issue} resolvable={false} captureEligibleSourceIds={eligibleIds} />
+                <IssueRow
+                  key={issue.id}
+                  issue={issue}
+                  resolvable={false}
+                  captureEligibleSourceIds={eligibleIds}
+                />
               ))}
             </div>
           )}

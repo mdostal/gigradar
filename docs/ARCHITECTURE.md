@@ -2372,10 +2372,14 @@ What the loop guarantees whatever a driver does:
   page, and on `/issues` the issue renders the same verification co-pilot
   as a scan's, opened by `openApplyCopilotAction(issueId)` on the item's
   form URL read from the stored issue (`openApplyCopilotSession()`, a real
-  Chrome window with no stored cookies, one per item). "I'm done"
-  (`finishApplyCopilotAction`) closes the window, resolves the issue and
-  calls `resumeAfterHumanVerification()`, which puts the item back in the
-  queue. An item whose submit was already clicked (`needsCheck`) is not
+  Chrome window with no stored cookies, one per item). Finishing it
+  (`finishApplyCopilotAction(sessionId, issueId, how)`) closes the window,
+  resolves the issue and does what the owner picked. "Cleared it: put it
+  back in the queue" (`how: "requeue"`) calls
+  `resumeAfterHumanVerification()`, which puts the item back in the queue.
+  "I sent it myself" (`how: "sent"`) calls `markApplicationSent()`, so an
+  application the person sent from that window is never sent a second
+  time. An item whose submit was already clicked (`needsCheck`) is not
   requeued: it may have been sent, so it waits for the owner's answer on
   `/apply`.
 - Any other `needs-human` before a submit (a sign-in wall) raises an issue
