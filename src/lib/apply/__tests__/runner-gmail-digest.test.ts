@@ -16,7 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { closeDb, getDb } from "../../store/index.js";
+import { closeDb, getDb, getGig, gigKey } from "../../store/index.js";
 import type { Config } from "../../types.js";
 
 const { mockGenerateText, mockCreateAnthropic, mockAnthropicModel } = vi.hoisted(() => {
@@ -116,6 +116,26 @@ describe('runRadar(): kind:"gmail-digest" routing fallback', () => {
     expect(result.results).toHaveLength(1);
     expect(result.results[0]?.gig.title).toBe("Fractional CTO");
     expect(result.results[0]?.gig.sourceId).toBe("gmail-digest");
+  });
+
+  it("filters irrelevant titles and preserves gigs absent from a later digest", async () => {
+    const firstUrl = "https://jobs.example.com/cto";
+    setUpFakeGmailAndAnthropic([
+      { title: "Fractional CTO", url: firstUrl },
+      { title: "Radiologist", url: "https://jobs.example.com/radiology" },
+      { title: "Sales Representative", url: "https://jobs.example.com/sales" },
+      { title: "Junior Engineer", url: "https://jobs.example.com/junior" },
+    ]);
+    const firstScan = await runRadar(makeConfig(), { db }, { credential: FAKE_CREDENTIAL });
+    expect(firstScan.results.map((result) => result.gig.title)).toEqual(["Fractional CTO"]);
+
+    setUpFakeGmailAndAnthropic([{ title: "VP Engineering", url: "https://jobs.example.com/vp" }]);
+    const secondScan = await runRadar(makeConfig(), { db }, { credential: FAKE_CREDENTIAL });
+    expect(secondScan.errors).toEqual([]);
+    expect(getGig(gigKey("gmail-digest", firstUrl), { db })).toMatchObject({
+      status: "new",
+      unavailableSince: null,
+    });
   });
 
   it("reports a per-source error (never a thrown exception out of runRadar itself) when the token is invalid/missing", async () => {
