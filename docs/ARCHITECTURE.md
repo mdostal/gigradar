@@ -1833,7 +1833,8 @@ Greenhouse, is PANT-1857).
   is not a success. `ApplyResult.submitAttempted` tells a `failed` or
   `needs-human` after the click (outcome unknown, check before retrying)
   from one before it. An exception from the driver or actuator returns
-  `failed` with its message. The actuator is always closed and
+  `failed` with its message. The actuator is always closed (unless a
+  challenge page was handed to a person through `deps.handOff`, below) and
   `onAttemptEnd` is called exactly once; if it throws, the result is still
   returned with a reason saying it could not be logged.
 - **What a result holds.** An `ApplyResult` has the status, the reasons, the
