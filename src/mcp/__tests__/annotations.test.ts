@@ -39,6 +39,7 @@ const EXPECTED = {
   update_draft_content: WRITE,
   set_draft_status: WRITE,
   mark_draft_submitted: WRITE,
+  record_application: WRITE_IDEMPOTENT,
   generate_prep_packet: WRITE,
   save_config_section: WRITE,
 } as const;

@@ -4,9 +4,9 @@
 // place in the codebase that writes raw SQL against it. Nothing outside
 // src/lib/store should ever need to.
 import type { AutoFireRuleConfig, DraftContent } from "../types.js";
-import { getDb, withTransaction } from "./db.js";
+import { getDb } from "./db.js";
 import type { DbOption } from "./gigs.js";
-import { setStatus } from "./gigs.js";
+import { recordApplication } from "./applications.js";
 import type { DraftFilter, DraftStatus, StoredAutoFireDecision, StoredDraft } from "./types.js";
 
 interface DraftRow {
@@ -100,31 +100,19 @@ export function setDraftStatus(gigKey: string, status: DraftStatus, opts: DbOpti
   }
 }
 
-/**
- * Marks a draft `'submitted'` AND the linked gig `'applied'` — in ONE
- * `withTransaction()` call (the exact pattern `recordScan()` uses), never
- * two separate, non-atomic calls. Reuses `gigs.ts`'s own `setStatus()`
- * (passed the SAME `db` connection the transaction opened) rather than
- * duplicating an UPDATE, so both statements genuinely run inside one
- * `BEGIN IMMEDIATE`/`COMMIT` — a throw from either one (the draft's own
- * missing-row check, or `setStatus()`'s own missing-gig check, or anything
- * else) rolls BOTH updates back via `withTransaction()`'s `catch` ->
- * `ROLLBACK`. See drafts.test.ts's atomic-transaction test, which forces a
- * failure between the two updates and asserts neither commits.
- */
-export function markDraftSubmitted(gigKey: string, opts: DbOption & { now?: string } = {}): void {
-  const db = opts.db ?? getDb();
-  const now = opts.now ?? new Date().toISOString();
-
-  withTransaction(db, () => {
-    const result = db
-      .prepare(`UPDATE application_drafts SET status = 'submitted', submitted_at = :now WHERE gig_key = :gig_key`)
-      .run({ now, gig_key: gigKey });
-    if (Number(result.changes) === 0) {
-      throw new Error(`gigradar store: markDraftSubmitted: no draft with gig_key "${gigKey}"`);
-    }
-    setStatus(gigKey, "applied", { db });
-  });
+/** Record a submission through the same transaction used for browser applications. */
+export function markDraftSubmitted(
+  gigKey: string,
+  opts: DbOption & { now?: string } = {},
+): void {
+  recordApplication({
+    gigKey,
+    channel: "manual",
+    resumeUsed: null,
+    answersUsed: null,
+    confirmation: null,
+    submittedAt: opts.now,
+  }, { db: opts.db, requireDraft: true });
 }
 
 /**

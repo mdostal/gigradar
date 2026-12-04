@@ -1,4 +1,5 @@
 "use client";
+import type { listInboxFollowups } from "@/lib/store/inbox-followups";
 
 // gigradar-command-center epic, daily-shortlist-page story. The fast
 // daily check-in counterpart to Dashboard's full working view (Signal
@@ -214,6 +215,7 @@ const shortlistMonoFont = IBM_Plex_Mono({ subsets: ["latin"], weight: ["400", "5
 
 export function TodayClient({
   gigs,
+  inboxFollowups = [],
   draftedGigKeys = new Set(),
   initialPrepByGigKey = {},
   engagementProfiles = [],
@@ -222,6 +224,7 @@ export function TodayClient({
   rankBucketGroupId,
 }: {
   gigs: StoredGig[];
+  inboxFollowups?: ReturnType<typeof listInboxFollowups>;
   draftedGigKeys?: ReadonlySet<string>;
   initialPrepByGigKey?: Readonly<Record<string, PrepPacketContent>>;
   engagementProfiles?: { id: string; label: string }[];
@@ -438,6 +441,25 @@ export function TodayClient({
           </div>
         </div>
       </header>
+
+      {inboxFollowups.length > 0 && (
+        <section aria-labelledby="inbox-followups-heading" className={styles.inboxFollowups}>
+          <h2 id="inbox-followups-heading">Waiting on me</h2>
+          <ul>
+            {inboxFollowups.map((followup) => (
+              <li key={followup.gmailUrl}>
+                <p><strong>{followup.title ?? followup.subject ?? "Application follow-up"}</strong>
+                  {followup.company && ` · ${followup.company}`}
+                </p>
+                <p>{followup.action}</p>
+                <button type="button" className={styles.chip} onClick={() => void openExternalLink(followup.gmailUrl)}>
+                  Open in Gmail
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <div className={styles.toolbar}>
         <div className={styles.chipGroup}>

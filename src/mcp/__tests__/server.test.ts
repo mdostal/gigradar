@@ -133,6 +133,7 @@ describe("createServer: tool registration", () => {
         "list_sources",
         "mark_draft_submitted",
         "reconcile_statuses",
+        "record_application",
         "resolve_issue",
         "retry_source",
         "run_scan",
@@ -172,6 +173,35 @@ describe("createServer: tool registration", () => {
       const tool = tools.find((t) => t.name === "update_gig_status");
       const statusSchema = (tool?.inputSchema.properties as Record<string, { enum?: string[] }>)?.status;
       expect(statusSchema?.enum?.slice().sort()).toEqual([...GIG_STATUS_VALUES].sort());
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("record_application", () => {
+  it("records a browser submission without a draft and returns the original record on retry", async () => {
+    recordScan([{ sourceId: "test-source", gigs: [
+      makeGig({ sourceId: "test-source", externalId: "sent", title: "Platform engineer" }),
+    ] }]);
+    const { client, close } = await connectedClient();
+    const details = {
+      gigKey: "test-source:sent",
+      channel: "browser",
+      resumeUsed: "platform.pdf",
+      answersUsed: { "Availability?": "Immediate" },
+      confirmation: "Application received",
+      submittedAt: "2026-12-03T22:00:00-02:00",
+    };
+    try {
+      const first = parseJsonResult(await client.callTool({ name: "record_application", arguments: details }));
+      expect(first).toMatchObject({ ...details, submittedAt: "2026-12-04T00:00:00.000Z" });
+      const retry = parseJsonResult(await client.callTool({
+        name: "record_application", arguments: { ...details, confirmation: "retry" },
+      }));
+      expect(retry).toEqual(first);
+      const gig = parseJsonResult(await client.callTool({ name: "get_gig", arguments: { key: details.gigKey } }));
+      expect(gig).toMatchObject({ status: "applied" });
     } finally {
       await close();
     }

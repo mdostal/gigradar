@@ -417,6 +417,7 @@ export async function sweepNowAction(): Promise<ActionResult<SweepResult>> {
     }
     revalidatePath("/");
     revalidatePath("/gigs");
+    revalidatePath("/today");
     return actionOk({
       passedCount: passed.length,
       newCount: newlyInsertedKeys.length,
