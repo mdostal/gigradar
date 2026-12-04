@@ -1,0 +1,57 @@
+// Runs every loaded suite against one candidate (PANT-1847). Shared by the
+// CLI (`npm run eval:apply`, CI) and the dashboard's "Run evals now".
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { loadSuites, type EvalSuite } from "./fixtures.js";
+import { referenceFiller } from "./reference-filler.js";
+import { runEval } from "./score.js";
+import type { ApplyCandidate, EvalReport } from "./types.js";
+
+/** Built-in candidates. The browser apply engine (PANT-1839) registers here once it can replay fixtures. */
+export const BUILTIN_CANDIDATES: Record<string, ApplyCandidate> = {
+  reference: referenceFiller,
+};
+
+/**
+ * Resolves a candidate by built-in name, or by path to a module exporting
+ * `candidate: ApplyCandidate` (a user-layer apply adapter plugs in this way).
+ */
+export async function resolveCandidate(spec: string): Promise<{ name: string; candidate: ApplyCandidate }> {
+  const builtin = BUILTIN_CANDIDATES[spec];
+  if (builtin) return { name: spec, candidate: builtin };
+  if (!spec.includes("/") && !spec.includes(".")) {
+    throw new Error(`apply evals: unknown candidate "${spec}" (built-in: ${Object.keys(BUILTIN_CANDIDATES).join(", ")}; or pass a module path)`);
+  }
+  const mod = (await import(/* webpackIgnore: true */ pathToFileURL(path.resolve(spec)).href)) as { candidate?: unknown };
+  if (typeof mod.candidate !== "function") throw new Error(`apply evals: ${spec} does not export a "candidate" function`);
+  return { name: path.basename(spec).replace(/\.[cm]?[jt]s$/, ""), candidate: mod.candidate as ApplyCandidate };
+}
+
+export async function runApplyEvals(opts: {
+  candidate?: string;
+  suites?: EvalSuite[];
+  now?: string;
+} = {}): Promise<EvalReport[]> {
+  const { name, candidate } = await resolveCandidate(opts.candidate ?? "reference");
+  const suites = opts.suites ?? loadSuites();
+  const reports: EvalReport[] = [];
+  for (const suite of suites) {
+    reports.push(
+      await runEval({ fixtures: suite.fixtures, knowledge: suite.knowledge, candidate, candidateName: name, suite: suite.name, now: opts.now }),
+    );
+  }
+  return reports;
+}
+
+/** Human-readable scorecard, one block per suite, failures spelled out. */
+export function formatReport(report: EvalReport): string {
+  const lines = [
+    `apply-quality evals [${report.suite}] candidate=${report.candidate}: ${report.fixturesPassed}/${report.fixturesTotal} fixtures pass (${Math.round(report.score * 100)}%)`,
+  ];
+  for (const [check, t] of Object.entries(report.checkTotals)) lines.push(`  ${check.padEnd(18)} ${t.passed}/${t.total}`);
+  for (const r of report.results) {
+    lines.push(`  ${r.pass ? "PASS" : "FAIL"} ${r.fixtureId} (${r.platform}) ran=${r.outcome} expected=${r.expectedOutcome}`);
+    for (const c of r.checks) for (const p of c.problems) lines.push(`       ${c.check}: ${p}`);
+  }
+  return lines.join("\n");
+}

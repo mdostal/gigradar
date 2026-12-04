@@ -47,6 +47,10 @@ npm run typecheck
 Both must pass. `npm test` runs the vitest suite (no live network calls);
 `npm run typecheck` runs `tsc --noEmit`.
 
+If you change the apply engine or answer recall, also run `npm run eval:apply`
+(the apply-quality evals, also run in CI). It must exit 0. See
+`docs/ARCHITECTURE.md`'s "Apply-quality evals" section.
+
 ## Runtime modes: browser, Electron, or a packaged Tauri app
 
 `npm run dev` / `npm run build && npm run start` — the default, unchanged
