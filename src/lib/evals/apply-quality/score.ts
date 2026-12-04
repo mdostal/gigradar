@@ -88,6 +88,13 @@ function traceProblem(
       }
       return undefined;
     }
+    case "config": {
+      const fact = knowledge.rateAsks?.[source.rateUnit];
+      if (fact === undefined || Number(value) !== fact) {
+        return `${where} does not match the configured ${source.rateUnit} ask`;
+      }
+      return undefined;
+    }
     case "profile": {
       const fact = knowledge.profile[source.key];
       if (fact === undefined) return `${where} cites profile.${source.key}, which is not set`;

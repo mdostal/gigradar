@@ -85,7 +85,7 @@ function fitToField(field: FormField, fact: string): string | undefined {
   return v;
 }
 
-function alreadyApplied(fixture: FormFixture, knowledge: ApplicantKnowledge) {
+export function alreadyApplied(fixture: FormFixture, knowledge: ApplicantKnowledge) {
   return knowledge.applications.find(
     (a) =>
       (a.url !== undefined && normalize(a.url) === normalize(fixture.gig.url)) ||

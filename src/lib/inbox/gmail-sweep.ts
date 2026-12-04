@@ -7,7 +7,7 @@ import type { DbOption } from "../store/gigs.js";
 import type { SourceConfig } from "../types.js";
 import type { InboxMessage } from "./classify.js";
 
-const FOLLOWUP_QUERY = 'newer_than:120d -in:sent {application interview assessment onboarding availability resume résumé CV project mission opportunity}';
+const FOLLOWUP_QUERY = 'newer_than:120d -in:sent {application interview assessment onboarding availability resume résumé CV project mission opportunity role recruiter "job posting" "please reply"}';
 
 function parseMessage(message: GmailMessage): InboxMessage | undefined {
   const receivedAt = Number(message.internalDate);
@@ -15,6 +15,7 @@ function parseMessage(message: GmailMessage): InboxMessage | undefined {
   const header = (name: string) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
   const body = (extractBodyText(message.payload, true) ?? "").slice(0, 50_000)
     .replace(/<(?:blockquote|style|script)\b[^>]*>[\s\S]*?<\/(?:blockquote|style|script)>/gi, " ")
+    .replace(/<a\b[^>]*\bhref=["'](https:\/\/[^"']+)["'][^>]*>\s*(apply(?: here)?|view (?:job|role)|job (?:posting|link))\s*<\/a>/gi, "$2: $1")
     .replace(/<\/?(?:p|div|br|tr)\b[^>]*>/gi, "\n")
     .replace(/<[a-z][^>]*>|<\/[a-z][^>]*>/gi, " ")
     .replace(/&(?:nbsp|#160);/gi, " ")
@@ -52,9 +53,9 @@ export async function sweepGmailFollowups(
       query.set("pageToken", page.nextPageToken);
     } while (!signal.aborted);
     signal.throwIfAborted();
-    sweptMailboxes.add(mailbox);
   } finally {
     // Preserve completed reads if Gmail times out partway through a page.
-    recordInboxMessages(mailbox, collected, opts);
+    recordInboxMessages(mailbox, collected, opts, source.id);
   }
+  sweptMailboxes.add(mailbox);
 }
