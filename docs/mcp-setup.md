@@ -1,6 +1,6 @@
 # Using gigradar as an MCP tool
 
-gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 50 tools
+gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 54 tools
 over stdio, so any MCP client (T3 Code, Claude Code, Claude Desktop, or
 another agent) can do everything the dashboard does: sweep, list and filter
 gigs, explain a rejection, edit the criteria and schedule, stage, edit and
@@ -54,6 +54,9 @@ sites or an LLM over the network. No tool is marked destructive.
 | `engage_kill_switch` | write, idempotent | Stop every automatic submission at once. Keeps the policy and rules. `set_submit_policy` turns it back off. |
 | `list_answers` | read-only | Your saved answers to recurring application-form questions; pass the form's question to get the matching ones. Check it before answering any form. |
 | `remember_answer` | write, idempotent | Save one confirmed answer (or correct one by saving its topic again) so it is never asked for twice. |
+| `remember_person` | write, idempotent | Save a person you dealt with: role, company or agency, contact handles, the applications they are tied to, facts (each with source and date) and dated interactions (message, board thread, interview round, call note, viewed application). |
+| `get_person` | read-only | One person with their facts, interactions and their company's record (applications sent, viewed, replied, rejected, last outcome). With `gig_key` instead: everything on record about the people and company behind one application, each entry with an id to cite. Load it before drafting a reply, a follow-up or interview prep. |
+| `search_people` | read-only | Find people by name, role, company, handle or what was said. Also searches the configured memory service, if any. |
 | `run_scan` | write, open-world | One sweep across every enabled source. Slow; don't loop it. |
 | `reconcile_statuses` | write, open-world | Pull real application status back from GoFractional or Wellfound. |
 | `retry_source` | write, open-world | Re-fetch one source and resolve its issues if it now works. |

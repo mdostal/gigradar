@@ -41,6 +41,7 @@ import { registerDraftTools } from "./tools/drafts.js";
 import { registerGigTools } from "./tools/gigs.js";
 import { registerMemoryTools } from "./tools/memory.js";
 import { registerOpsTools } from "./tools/ops.js";
+import { registerPeopleTools } from "./tools/people.js";
 
 // Registers every built-in source's side-effecting registerSource() call —
 // runRadar() only ever looks sources up by id (getSource()), so without
@@ -91,6 +92,7 @@ export function createServer(): McpServer {
   registerOpsTools(server);
   registerConfigTools(server);
   registerMemoryTools(server);
+  registerPeopleTools(server);
   registerApps(server);
   return server;
 }

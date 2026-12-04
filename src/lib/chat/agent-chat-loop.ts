@@ -36,6 +36,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { createAnthropicClient } from "../config/llm-client.js";
 import type { LlmCredential } from "../config/env-store.js";
 import { generatePrepPacket } from "../apply/prep.js";
+import { loadRelationshipHistory } from "../people/index.js";
 import { stageApplication, runRadar } from "../apply/runner.js";
 import { cancelCapture, finishCapture, getCapturePage, startCapture } from "../auth/session-capture.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
@@ -659,7 +660,9 @@ async function executeWriteTool(
     const gig = getGig(key);
     if (!gig) throw new Error(`generate_prep_packet: no gig found with key "${key}".`);
     const resumeId = typeof input.resumeId === "string" ? input.resumeId : undefined;
-    const content = await generatePrepPacket(gig, config.profile, config.applyProfile, credential, resumeId);
+    // People and company memory (#301): load who we dealt with before generating.
+    const relationshipHistory = await loadRelationshipHistory(key);
+    const content = await generatePrepPacket(gig, config.profile, config.applyProfile, credential, resumeId, { relationshipHistory });
     saveInterviewPrep(key, content);
     const suggestionNote = content.resumeSuggestion
       ? ` Best-fit resume: "${content.resumeSuggestion.bestResumeId}".`

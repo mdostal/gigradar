@@ -37,6 +37,7 @@
     "electron/**/*.ts",
     "scripts/**/*.ts",
     "tests/**/*.ts",
+    "plugins/**/*.ts",
     "playwright.config.ts",
     ".next/types/**/*.ts"
   ],

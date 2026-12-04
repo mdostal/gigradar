@@ -5,6 +5,7 @@ import {
 import { linkedInboxMessageIds, recordInboxMessages } from "../store/inbox-followups.js";
 import type { DbOption } from "../store/gigs.js";
 import type { SourceConfig } from "../types.js";
+import { recordInboxInteractions } from "../people/inbox.js";
 import type { InboxMessage } from "./classify.js";
 
 const FOLLOWUP_QUERY = 'newer_than:120d -in:sent {application interview assessment onboarding availability resume résumé CV project mission opportunity role recruiter "job posting" "please reply"}';
@@ -56,6 +57,13 @@ export async function sweepGmailFollowups(
   } finally {
     // Preserve completed reads if Gmail times out partway through a page.
     recordInboxMessages(mailbox, collected, opts, source.id);
+    // People memory (#301): attach each message to its sender and company.
+    // A failure here must not lose the sweep that was just recorded.
+    try {
+      recordInboxInteractions(mailbox, collected, opts);
+    } catch (e) {
+      console.warn(`gigradar people memory: could not record inbox interactions: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
   sweptMailboxes.add(mailbox);
 }
