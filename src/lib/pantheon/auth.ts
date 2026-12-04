@@ -1,16 +1,17 @@
 // Inbound auth for the Pantheon adapter (pantheon-adapter story, PANT-1207).
 //
-// Every /api/pantheon/* request must carry Pantheon's operator token in
-// `x-pantheon-operator-token` — the same header core-api itself checks on
-// writes. The expected value is resolved through the secrets facade
-// (secrets.ts), never configured as a literal. Fail closed: if the token
+// Every /api/pantheon/* request must carry gigradar's inbound caller token in
+// `x-pantheon-operator-token` — the header core-api sends it in. It is
+// gigradar's own token (secrets.ts's inboundTokenTags()), not Pantheon's
+// operator token, which core-api never hands to gigradar. The expected value
+// is resolved through the secrets facade, never configured as a literal. Fail closed: if the token
 // can't be resolved at all, every request is refused (503) rather than let
 // through unauthenticated — this surface can trigger scans and stage drafts.
 import { createHash, timingSafeEqual } from "node:crypto";
-import { OPERATOR_TOKEN_TAGS, injectSecret, type PantheonSecretsDeps } from "./secrets.js";
+import { inboundTokenTags, injectSecret, type PantheonSecretsDeps } from "./secrets.js";
 
 export const OPERATOR_TOKEN_HEADER = "x-pantheon-operator-token";
-const TOKEN_KEY = "PANTHEON_OPERATOR_TOKEN";
+const TOKEN_KEY = "GIGRADAR_INBOUND_TOKEN";
 /** Re-resolve at most once a minute, so a rotation lands without an inject per request. */
 const REFRESH_INTERVAL_MS = 60_000;
 
@@ -34,7 +35,7 @@ export function resetOperatorTokenCache(): void {
 }
 
 /**
- * The current operator token, or `undefined` if it has never resolved. A
+ * The current inbound token, or `undefined` if it has never resolved. A
  * refresh that fails keeps the last token that worked, so a brief core-api
  * outage does not lock out a caller that was already authenticated.
  */
@@ -44,7 +45,7 @@ export async function getOperatorToken(deps: AuthDeps = {}): Promise<string | un
   if (cached && now - cached.at < REFRESH_INTERVAL_MS) return cached.token;
   let token: string | undefined;
   try {
-    token = await injectSecret(OPERATOR_TOKEN_TAGS, TOKEN_KEY, deps);
+    token = await injectSecret(inboundTokenTags(deps.env), TOKEN_KEY, deps);
   } catch (e) {
     (deps.logger ?? console).warn(`gigradar pantheon adapter: ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -62,7 +63,7 @@ export type AuthResult = { ok: true } | { ok: false; status: 401 | 503; error: s
 export async function authorize(presented: string | null | undefined, deps: AuthDeps = {}): Promise<AuthResult> {
   const expected = await getOperatorToken(deps);
   if (!expected) {
-    return { ok: false, status: 503, error: "pantheon adapter: operator token unavailable from the secrets facade" };
+    return { ok: false, status: 503, error: "pantheon adapter: inbound token unavailable from the secrets facade" };
   }
   if (!presented || !timingSafeEqual(digest(presented), digest(expected))) {
     return { ok: false, status: 401, error: `pantheon adapter: missing or invalid ${OPERATOR_TOKEN_HEADER}` };
