@@ -1,3 +1,4 @@
+import { listConfirmedDraftAnswers } from "../content/answer-sources.js";
 import { sweepGmailFollowups } from "../inbox/gmail-sweep.js";
 import type { Config, DraftContent, Gig, MatchResult, RankBucketAssignment, SourceConfig } from "../types.js";
 import { resolveLlmCredential, type LlmCredential } from "../config/env-store.js";
@@ -538,7 +539,11 @@ export async function stageApplication(
   // falls back to generateDraft()'s own default (the first stored resume),
   // preserving the old single-resume behavior byte-for-byte. The resume
   // actually used (if any) rides through on `content.resumeId`.
-  const content = await generateDraft(r.gig, config.profile, config.applyProfile, credential, format, resumeId, config.applicationTerms);
+  const confirmedAnswers = listConfirmedDraftAnswers(storeOpts.db);
+  const content = await generateDraft(
+    r.gig, config.profile, config.applyProfile, credential, format, resumeId,
+    config.applicationTerms, config.content ?? {}, confirmedAnswers,
+  );
   saveDraft(gigKey(r.gig.sourceId, r.gig.externalId), content, storeOpts);
 
   return { gig: r.gig, content, status: "draft" };

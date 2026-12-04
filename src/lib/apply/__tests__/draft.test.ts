@@ -369,3 +369,48 @@ describe("applicationTermsBlock", () => {
     expect(applicationTermsBlock({ ...gig, rate: { max: 250_000, unit: "year" } }, terms)).toContain("USD 250000/year");
   });
 });
+
+it("uses retrieved material during generation and validates cover and free-text answer sources", async () => {
+  const { addContent } = await import("../../store/content.js");
+  const { closeDb } = await import("../../store/db.js");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-draft-content-"));
+  vi.stubEnv("XDG_DATA_HOME", directory);
+  try {
+    const item = addContent({
+      title: "Fictional startup log",
+      kind: "writing",
+      source: "synthetic startup log",
+      text: "We mapped startup data flows. We documented startup interfaces.",
+    });
+    addContent({
+      title: "Excluded note",
+      kind: "note",
+      source: "private synthetic note",
+      text: "Startup data includes the fictional blue ledger.",
+      enabled: false,
+    });
+    mockGenerateText.mockResolvedValueOnce({ output: {
+      coverText: "I helped map startup data flows.",
+      answers: { "Project?": "I documented startup interfaces.", "Metric?": "I moved 50 petabytes." },
+    } }).mockResolvedValueOnce({ output: { assessments: [
+      { index: 0, status: "supported", sources: [{ id: item.id, quote: "mapped startup data flows" }] },
+      { index: 1, status: "supported", sources: [{ id: item.id, quote: "documented startup interfaces" }] },
+      { index: 2, status: "unsupported", sources: [] },
+    ] } });
+    const draft = await generateDraft(REAL_GIG, REAL_PROFILE, REAL_APPLY_PROFILE,
+      { kind: "api-key", provider: "anthropic", value: "fake-api-key" }, "cover-letter", undefined, undefined, {});
+    expect(promptSentToLLM()).toContain(item.text);
+    expect(promptSentToLLM()).toContain("wordsPerSentence");
+    expect(promptSentToLLM()).not.toContain("fictional blue ledger");
+    expect(draft.grounding).toMatchObject({
+      voiceIds: [item.id],
+      evidenceIds: [item.id],
+      citations: [{ question: null, ids: [item.id] }, { question: "Project?", ids: [item.id] }],
+      warnings: [{ question: "Metric?", sentence: "I moved 50 petabytes.", reason: "unsourced" }],
+    });
+  } finally {
+    closeDb();
+    vi.unstubAllEnvs();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

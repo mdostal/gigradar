@@ -1813,3 +1813,27 @@ so it runs in vitest and CI.
 ## Owner's private overlay (Mathew)
 
 Mathew's own implementation — his existing `gig-radar` scripts (A.Team scraper, session handling, his exact gate criteria, his profiles/answer-keys) — plugs in here as **user-layer config + private source/apply adapters**. It *refers to and pulls in* that work; it does not live in this generic core. Anyone else cloning gigradar brings their own.
+
+## Applicant content library
+
+The Content page and MCP tools share a `content_items` table in the existing
+user-layer SQLite store. Item IDs identify a source and its normalized text
+hash. Re-importing that version keeps its date and controls. A new version
+gets a new ID so draft provenance retains its meaning. The scheduler refreshes
+configured folders and URLs at scan time. The Content page can refresh the
+same sources on demand. Ingestion and lexical search run locally.
+
+Draft generation retrieves separately for voice and evidence. Enabled,
+role-scoped voice items contribute local style statistics and a few selected
+exemplars. Evidence excerpts compete for space in the same character budget
+and are labelled with source IDs. The model sees the selected excerpts and
+style statistics only during drafting. The grounding pass checks the cover and each free-text answer against the
+resume, owner-confirmed answer memory when available, configured terms and
+retrieved evidence, and the app verifies exact supporting excerpts
+before storing citations. Missing or unverified claims are flagged, and the
+review is invalidated after text edits. The model-based assessment can still
+miss a claim, so the draft review remains the applicant's sign-off.
+
+The library uses lexical search over stored text, without an embedding index.
+Deleting an item removes its active text. Historical drafts can retain an
+item ID and the generated language. See the [Content library guide](content-library.md).

@@ -1,3 +1,4 @@
+import { registerContentTools } from "./tools/content.js";
 // gigradar's MCP server: `npm run mcp` runs this file over stdio, so any
 // MCP client (T3 Code, Claude Code, Claude Desktop, another agent) can do
 // what the dashboard does: sweep, list and filter gigs, explain a gate
@@ -79,6 +80,7 @@ export function createServer(): McpServer {
   const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION });
   registerGigTools(server);
   registerDraftTools(server);
+  registerContentTools(server);
   registerApplicationTools(server);
   registerOpsTools(server);
   registerConfigTools(server);

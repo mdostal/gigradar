@@ -26,6 +26,7 @@ describe("NAV_LINKS", () => {
       { href: "/metrics", label: "Metrics" },
       { href: "/evals", label: "Evals" },
       { href: "/drafts", label: "Drafts" },
+      { href: "/content", label: "Content" },
       { href: "/applied", label: "Applied" },
       { href: "/profile-assist", label: "Profile assist" },
       { href: "/chat", label: "Chat" },

@@ -1,3 +1,4 @@
+import { editedGrounding } from "../../lib/content/review.js";
 // Draft and prep-packet tools (PANT-1556): stage a draft, edit it, approve
 // or reject it, record that the human submitted it themselves, and the
 // interview-prep packet reads/generation. Thin clients of the same src/lib
@@ -127,10 +128,14 @@ export function updateDraftContent(key: string, edits: { coverText?: string; ans
       `update_draft_content: draft "${key}" is "${draft.status}"; only a draft in "draft" status can be edited (set_draft_status can't move it back — generate_draft makes a fresh one)`,
     );
   }
+  const coverText = edits.coverText ?? draft.content.coverText;
+  const answers = { ...draft.content.answers, ...(edits.answers ?? {}) };
+  const changed = coverText !== draft.content.coverText || JSON.stringify(answers) !== JSON.stringify(draft.content.answers);
   saveDraft(key, {
     ...draft.content,
-    coverText: edits.coverText ?? draft.content.coverText,
-    answers: { ...draft.content.answers, ...(edits.answers ?? {}) },
+    coverText,
+    answers,
+    ...(changed && draft.content.grounding ? { grounding: editedGrounding() } : {}),
   });
   return withGig(requireDraft("update_draft_content", key));
 }
