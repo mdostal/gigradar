@@ -212,6 +212,7 @@ CREATE INDEX IF NOT EXISTS idx_resume_review_suggestions_gig_key ON resume_revie
 -- refreshed this cycle, which is exactly what the owner needs to know to
 -- trust or distrust what he's looking at.
 CREATE TABLE IF NOT EXISTS scan_cycles (
+  trigger TEXT,
   id                    INTEGER PRIMARY KEY AUTOINCREMENT,
   completed_at          TEXT NOT NULL,      -- ISO datetime the cycle finished
   sources_total         INTEGER NOT NULL,   -- count of ENABLED sources this cycle was supposed to cover
@@ -258,4 +259,22 @@ CREATE TABLE IF NOT EXISTS adapter_run_results (
   gig      TEXT NOT NULL,            -- JSON-stringified Gig snapshot without raw
   PRIMARY KEY (run_id, gig_key)
 ) STRICT;
+
+-- Apply-quality eval runs (PANT-1847, src/lib/evals/apply-quality/).
+-- Append-only: one row per suite per run, written by npm run eval:apply --
+-- --record or the dashboard's "Run evals now". report is the full
+-- EvalReport JSON (per-fixture checks and problems); the scalar columns are
+-- what the /evals page lists without parsing it.
+CREATE TABLE IF NOT EXISTS apply_eval_runs (
+  id              TEXT PRIMARY KEY,   -- crypto.randomUUID()
+  ran_at          TEXT NOT NULL,      -- ISO datetime
+  suite           TEXT NOT NULL,      -- 'builtin' | 'private'
+  candidate       TEXT NOT NULL,      -- which apply implementation was scored
+  fixtures_total  INTEGER NOT NULL,
+  fixtures_passed INTEGER NOT NULL,
+  score           REAL NOT NULL,      -- fixtures_passed / fixtures_total
+  report          TEXT NOT NULL       -- JSON-stringified EvalReport
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_apply_eval_runs_ran_at ON apply_eval_runs(ran_at);
 `;
