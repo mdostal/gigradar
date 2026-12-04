@@ -51,7 +51,7 @@ export function assertActionResolves(html: string, action: FillAction, previous:
   if (!container) throw new Error(`fixture actuator: selector for ${action.type} matches nothing in state "${stateName}": ${action.selector}`);
   if (action.type !== "click-option") return;
   const text = (el: Element) => (el.textContent ?? "").replace(/\s+/g, " ").trim();
-  const options = Array.from(container.querySelectorAll(OPTION_ELEMENTS)).map(text);
+  const options = Array.from(container.querySelectorAll(action.optionSelector ?? OPTION_ELEMENTS)).map(text);
   if (!options.includes(action.optionText.replace(/\s+/g, " ").trim())) {
     throw new Error(`fixture actuator: no option "${action.optionText}" in ${action.selector} in state "${stateName}" (rendered: ${options.join(" | ") || "none"})`);
   }

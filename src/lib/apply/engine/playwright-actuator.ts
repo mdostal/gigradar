@@ -113,7 +113,7 @@ export function createPlaywrightActuator(page: PageLike, options: PlaywrightActu
         case "click-option":
           // By the option's exact visible text, never by position. Only option elements are
           // candidates: a legend or heading that happens to read the same is not an option.
-          await target.locator(OPTION_ELEMENTS).filter({ hasText: exactText(action.optionText) }).first().click();
+          await target.locator(action.optionSelector ?? OPTION_ELEMENTS).filter({ hasText: exactText(action.optionText) }).first().click();
           return;
         case "upload":
           await target.setInputFiles(options.resolveFile ? await options.resolveFile(action.fileRef) : action.fileRef);

@@ -180,7 +180,7 @@ export const leverDriver: AtsDriver = {
         const current = (question.currentValue ?? "").split("; ").filter(Boolean);
         const changes = wanted.filter((option) => !current.includes(option));
         if (kind === "multiselect") changes.push(...current.filter((option) => !wanted.includes(option)));
-        for (const optionText of changes) actions.push({ type: "click-option", questionId, selector, optionText });
+        for (const optionText of changes) actions.push({ type: "click-option", questionId, selector, optionText, optionSelector: "label" });
       } else if (kind === "file") {
         actions.push({ type: "upload", questionId, selector, fileRef: value });
       } else if (kind === "select" || kind === "multiselect") {
