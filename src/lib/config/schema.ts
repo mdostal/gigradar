@@ -1,3 +1,4 @@
+import { ContentConfigSchema } from "../content/schema.js";
 // zod schema for `Config` (src/lib/types.ts) — the source of truth this file
 // mirrors field-for-field. Keep the two in sync by hand; there's no
 // codegen step. `roleArea` and `schedule` are `.optional()` — never
@@ -236,6 +237,7 @@ export const ConfigSchema = z.object({
   groups: z.array(GroupConfigSchema).min(1),
   schedule: z.string().optional(),
   applyProfile: ApplyProfileConfigSchema.optional(),
+  content: ContentConfigSchema.optional(),
   applicationTerms: z.object({
     hourlyAsk: z.number().positive(),
     hourlyFloor: z.number().positive(),

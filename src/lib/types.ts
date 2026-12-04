@@ -1,3 +1,4 @@
+import type { ContentConfig } from "./content/schema.js";
 // Core domain types for gigradar. One place; everything imports from here.
 
 /** Who you are and what you're looking for — the user's config. */
@@ -382,6 +383,7 @@ export interface ApplicationTerms {
 }
 
 export interface Config {
+  content?: ContentConfig;
   /** Optional application compensation and availability preferences in USD. */
   applicationTerms?: ApplicationTerms;
   profile: Profile;
