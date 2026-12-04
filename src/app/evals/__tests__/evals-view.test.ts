@@ -28,6 +28,7 @@ describe("buildSuiteViews (PANT-1847)", () => {
     const good = await builtinReport("2026-12-03T00:00:00.000Z");
     const failing: EvalReport = {
       ...good,
+      draftQuality: undefined,
       ranAt: "2026-12-02T00:00:00.000Z",
       fixturesPassed: good.fixturesTotal - 1,
       score: (good.fixturesTotal - 1) / good.fixturesTotal,
@@ -40,6 +41,8 @@ describe("buildSuiteViews (PANT-1847)", () => {
     if (!builtin) throw new Error("no builtin view");
     expect(builtin.ranAt).toBe("2026-12-03T00:00:00.000Z");
     expect(builtin.scorePercent).toBe(100);
+    expect(builtin.draftQuality).toMatchObject({ passed: 2, candidate: "synthetic model stub" });
+    expect(builtin.draftQuality?.results).toHaveLength(2);
     expect(builtin.checks).toHaveLength(6);
     expect(builtin.checks.every((c) => c.passed === c.total && c.total === good.fixturesTotal)).toBe(true);
     expect(builtin.failures).toEqual([]);

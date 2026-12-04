@@ -398,7 +398,10 @@ it("uses retrieved material during generation and validates cover and free-text 
       { index: 2, status: "unsupported", sources: [] },
     ] } });
     const draft = await generateDraft(REAL_GIG, REAL_PROFILE, REAL_APPLY_PROFILE,
-      { kind: "api-key", provider: "anthropic", value: "fake-api-key" }, "cover-letter", undefined, undefined, {});
+      { kind: "api-key", provider: "anthropic", value: "fake-api-key" }, "cover-letter", undefined, undefined, {},
+      [{ id: "availability", question: "Availability?", answer: "Tuesdays" }], ["i move mountains"]);
+    expect(promptSentToLLM()).toContain('"answer":"Tuesdays"');
+    expect(promptSentToLLM()).toContain('["i move mountains"]');
     expect(promptSentToLLM()).toContain(item.text);
     expect(promptSentToLLM()).toContain("wordsPerSentence");
     expect(promptSentToLLM()).not.toContain("fictional blue ledger");
