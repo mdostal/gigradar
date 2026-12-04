@@ -44,6 +44,18 @@ CREATE TABLE IF NOT EXISTS gigs (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_gigs_source_external ON gigs(source_id, external_id);
 CREATE INDEX IF NOT EXISTS idx_gigs_status ON gigs(status);
 CREATE INDEX IF NOT EXISTS idx_gigs_unavailable ON gigs(unavailable_since);
+CREATE TABLE IF NOT EXISTS inbox_followups (
+  mailbox TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  received_at INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  action TEXT,
+  gig_key TEXT REFERENCES gigs(key) ON DELETE SET NULL,
+  PRIMARY KEY (mailbox, message_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_followups_gig ON inbox_followups(gig_key, received_at);
+CREATE INDEX IF NOT EXISTS idx_followups_thread ON inbox_followups(mailbox, thread_id, received_at);
 
 -- LLM-drafted applications (assisted-apply-drafting epic,
 -- draft-generation-foundation story). One row per gig, keyed by the SAME
