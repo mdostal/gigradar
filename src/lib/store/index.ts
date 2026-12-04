@@ -47,12 +47,14 @@ export type {
   AdapterRunStatus,
   ApplyAnswerUsed,
   ApplyAttemptStatus,
+  ApplyQueueLastStatus,
   ApplyQueueState,
   ConsentDecision,
   DraftFilter,
   DraftStatus,
   GigFilter,
   GigStatus,
+  NeedsAnswerScope,
   NeedsAnswerStatus,
   OutcomeReason,
   ScanSummary,
@@ -81,17 +83,29 @@ export { APPLY_ATTEMPT_STATUSES, APPLY_QUEUE_STATES } from "./types.js";
 export {
   DEFAULT_APPLY_LEASE_MS,
   DEFAULT_MAX_APPLY_ATTEMPTS,
+  FAILED_RETRY_BACKOFF_MS,
   claimNextApplyItem,
+  clearPlatformHold,
   completeApplyItem,
   deferPlatform,
   enqueueApplication,
+  extendApplyLease,
   getApplyItem,
+  getPlatformHold,
   listApplyQueue,
   queueStateForStatus,
   recoverStaleApplyItems,
+  requeueAnswered,
+  requeueApplyItem,
   requeueParked,
 } from "./apply-queue.js";
-export type { ApplyQueueFilter, ClaimApplyItemInput, CompleteApplyItemInput, EnqueueApplicationInput } from "./apply-queue.js";
+export type {
+  ApplyQueueFilter,
+  ClaimApplyItemInput,
+  CompleteApplyItemInput,
+  CompleteApplyItemOutcome,
+  EnqueueApplicationInput,
+} from "./apply-queue.js";
 export {
   applyTally,
   countAttemptsSince,
@@ -99,10 +113,12 @@ export {
   getApplyAttempt,
   listApplyAttempts,
   markInterruptedAttempts,
+  platformSubmissionTimes,
   startApplyAttempt,
 } from "./apply-attempts.js";
 export type { ApplyAttemptFilter, ApplyTallyRow, FinishApplyAttemptInput, StartApplyAttemptInput } from "./apply-attempts.js";
 export { dismissNeedsAnswer, listNeedsAnswer, needsAnswerKey, raiseNeedsAnswer, resolveNeedsAnswer } from "./needs-answer.js";
-export type { RaiseNeedsAnswerInput } from "./needs-answer.js";
+export type { NeedsAnswerKeyOptions, RaiseNeedsAnswerInput } from "./needs-answer.js";
+export { foldText, keyTokens } from "./text-key.js";
 export { listConsents, logConsent } from "./consent-log.js";
 export type { ConsentFilter, LogConsentInput } from "./consent-log.js";

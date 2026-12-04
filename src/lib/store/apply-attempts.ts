@@ -140,14 +140,19 @@ export function finishApplyAttempt(id: number, result: FinishApplyAttemptInput, 
 
 /**
  * Crash recovery: every attempt still `running` that started more than
- * `olderThanMs` before `now` becomes `interrupted`. Returns them. Pass
- * `queueIds` to limit this to the attempts of those queue items (used with
- * `olderThanMs: 0` right after their leases were found expired).
+ * `olderThanMs` before `now` becomes `interrupted`. Returns them.
+ *
+ * - `queueIds` limits this to the attempts of those queue items (used with
+ *   `olderThanMs: 0` right after their leases were found expired).
+ * - `detached: true` limits it to attempts no running queue item stands
+ *   behind: made outside the queue (`queue_id` NULL), or whose queue item
+ *   is no longer `running`. An attempt whose item is still running under a
+ *   live lease is left alone however old it is.
  */
 export function markInterruptedAttempts(
   now: string | undefined,
   olderThanMs: number,
-  opts: DbOption & { queueIds?: number[] } = {},
+  opts: DbOption & { queueIds?: number[]; detached?: boolean } = {},
 ): StoredApplyAttempt[] {
   const db = opts.db ?? getDb();
   const nowIso = iso(now);
@@ -155,13 +160,16 @@ export function markInterruptedAttempts(
   const cutoff = new Date(Date.parse(nowIso) - olderThanMs).toISOString();
   return withTransaction(db, () => {
     const params: (string | number)[] = [cutoff];
-    let queueClause = "";
+    let extra = "";
     if (opts.queueIds) {
-      queueClause = ` AND queue_id IN (${opts.queueIds.map(() => "?").join(", ")})`;
+      extra += ` AND queue_id IN (${opts.queueIds.map(() => "?").join(", ")})`;
       params.push(...opts.queueIds);
     }
+    if (opts.detached) {
+      extra += " AND (queue_id IS NULL OR NOT EXISTS (SELECT 1 FROM apply_queue q WHERE q.id = apply_attempts.queue_id AND q.state = 'running'))";
+    }
     const stale = db
-      .prepare(`SELECT id FROM apply_attempts WHERE status = 'running' AND started_at <= ?${queueClause} ORDER BY id`)
+      .prepare(`SELECT id FROM apply_attempts WHERE status = 'running' AND started_at <= ?${extra} ORDER BY id`)
       .all(...params) as unknown as { id: number }[];
     const update = db.prepare(
       "UPDATE apply_attempts SET status = 'interrupted', finished_at = ?, reasons = ? WHERE id = ? AND status = 'running'",
@@ -193,6 +201,46 @@ export function countAttemptsSince(
     )
     .get(platform, iso(sinceIso), ...statuses) as { total: number };
   return row.total;
+}
+
+/**
+ * When each application counted against a platform's daily cap was sent,
+ * strictly after `sinceIso`, oldest first; its length is the count. The
+ * platform's own limit does not care how an application was sent, so this
+ * is wider than countAttemptsSince(platform, since, ["submitted"]). One
+ * entry per gig, from any of:
+ *
+ * 1. an attempt on the platform that ended `submitted`;
+ * 2. an attempt on the platform that ended `interrupted` whose queue item
+ *    was later recorded as `submitted` (the lane died after sending; the
+ *    time used is when it was marked interrupted);
+ * 3. a recorded application (`applications`) whose `channel` IS the
+ *    platform id, e.g. one sent by hand and recorded with channel
+ *    "linkedin-easy-apply". The mapping is exact string equality: an
+ *    application recorded under any other channel name ("manual",
+ *    "unknown") cannot be attributed to a platform and is not counted.
+ *
+ * A gig that appears in more than one of these is counted once, at its
+ * earliest time.
+ */
+export function platformSubmissionTimes(platform: string, sinceIso: string, opts: DbOption = {}): string[] {
+  const db = opts.db ?? getDb();
+  const since = iso(sinceIso);
+  const rows = db
+    .prepare(
+      `SELECT gig_key, MIN(t) AS t FROM (
+         SELECT gig_key, finished_at AS t FROM apply_attempts
+           WHERE platform = ? AND status = 'submitted' AND finished_at > ?
+         UNION ALL
+         SELECT a.gig_key, a.finished_at AS t FROM apply_attempts a JOIN apply_queue q ON q.id = a.queue_id
+           WHERE a.platform = ? AND a.status = 'interrupted' AND a.finished_at > ?
+             AND q.state = 'done' AND q.last_status = 'submitted'
+         UNION ALL
+         SELECT gig_key, submitted_at AS t FROM applications WHERE channel = ? AND submitted_at > ?
+       ) GROUP BY gig_key ORDER BY t, gig_key`,
+    )
+    .all(platform, since, platform, since, platform, since) as unknown as { t: string }[];
+  return rows.map((r) => r.t);
 }
 
 export interface ApplyTallyRow {

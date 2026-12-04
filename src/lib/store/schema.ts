@@ -342,10 +342,12 @@ CREATE TABLE IF NOT EXISTS apply_queue (
                      CHECK (state IN ('queued', 'running', 'done', 'parked', 'deferred')),
   attempts         INTEGER NOT NULL DEFAULT 0,
   not_before       TEXT,               -- ISO datetime, NULL = claimable now
-  last_status      TEXT,               -- the last attempt's terminal status
+  last_status      TEXT,               -- the last attempt's terminal status, or 'duplicate-pending'
   last_note        TEXT,
   lease_owner      TEXT,               -- the lane holding a running row
   lease_expires_at TEXT,               -- ISO datetime
+  claimed_at       TEXT,               -- ISO datetime of the last claim
+  duplicate_of     INTEGER REFERENCES apply_queue(id), -- the item this one is held as a duplicate of
   created_at       TEXT NOT NULL,
   updated_at       TEXT NOT NULL,      -- ISO datetime of the last state change
   UNIQUE (gig_key, platform)
@@ -353,6 +355,19 @@ CREATE TABLE IF NOT EXISTS apply_queue (
 
 CREATE INDEX IF NOT EXISTS idx_apply_queue_drain ON apply_queue(platform, state, has_draft, pay_top, created_at);
 CREATE INDEX IF NOT EXISTS idx_apply_queue_state ON apply_queue(state);
+CREATE INDEX IF NOT EXISTS idx_apply_queue_gig_key ON apply_queue(gig_key);
+-- At most one running row per gig, whatever the platform: two lanes can
+-- never be applying to the same gig at once.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_apply_queue_one_running_per_gig ON apply_queue(gig_key) WHERE state = 'running';
+
+-- A platform that said "no more for now". While until is in the future
+-- nothing on the platform is claimable, including items enqueued after the
+-- hold was set. One row per platform; written by deferPlatform().
+CREATE TABLE IF NOT EXISTS apply_platform_holds (
+  platform   TEXT PRIMARY KEY,
+  until      TEXT NOT NULL,      -- ISO datetime
+  updated_at TEXT NOT NULL
+) STRICT;
 
 -- Apply result log (PANT-1868). One row is inserted when an attempt starts
 -- (status 'running') and updated once when it ends, so a process that dies
@@ -387,10 +402,13 @@ CREATE INDEX IF NOT EXISTS idx_apply_attempts_started_at ON apply_attempts(start
 -- Needs-answer inbox (PANT-1838, store half). A required form question
 -- with no confirmed answer, kept verbatim for the person. question_key is
 -- the normalised question, so the same question asked by several postings
--- is ONE row, linked to each posting through needs_answer_gigs.
+-- is ONE row, linked to each posting through needs_answer_gigs. A question
+-- whose answer is specific to the posting (scope 'posting') is keyed on
+-- the gig as well, so it is not shared.
 CREATE TABLE IF NOT EXISTS needs_answer (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
-  question_key TEXT NOT NULL UNIQUE,
+  question_key TEXT NOT NULL UNIQUE,   -- needsAnswerKey(): kind class, question, option set, and the gig for scope 'posting'
+  scope        TEXT NOT NULL DEFAULT 'global' CHECK (scope IN ('global', 'posting')),
   question     TEXT NOT NULL,      -- verbatim, as first seen
   kind         TEXT NOT NULL,      -- the form field kind, e.g. 'text', 'select'
   options      TEXT,               -- JSON-stringified string[]

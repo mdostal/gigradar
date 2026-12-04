@@ -13,9 +13,41 @@ function raise(gigKey: string, question = QUESTION, platform = "greenhouse", min
 
 describe("needsAnswerKey", () => {
   it("ignores case, punctuation, spacing and required markers", () => {
-    expect(needsAnswerKey(QUESTION)).toBe("are you legally authorized to work in the united states");
+    expect(needsAnswerKey(QUESTION)).toBe("text|are you legally authorized to work in the united states");
     expect(needsAnswerKey("  ARE you legally authorized to work in the United States (required)")).toBe(needsAnswerKey(QUESTION));
     expect(needsAnswerKey("Are you legally authorized to work in Canada?")).not.toBe(needsAnswerKey(QUESTION));
+  });
+
+  it("keeps the symbols that tell one question from another", () => {
+    expect(needsAnswerKey("Years of C++ experience?")).not.toBe(needsAnswerKey("Years of C# experience?"));
+    expect(needsAnswerKey("Years of C++ experience?")).toBe("text|years of c++ experience");
+    expect(needsAnswerKey("Experience with Node.js?")).not.toBe(needsAnswerKey("Experience with Node?"));
+  });
+
+  it("keeps words in any script", () => {
+    const adult = needsAnswerKey("Вам уже исполнилось 18 лет?");
+    const experience = needsAnswerKey("У вас есть 18 месяцев опыта?");
+    expect(adult).toBe("text|вам уже исполнилось 18 лет");
+    expect(adult).not.toBe(experience);
+    expect(needsAnswerKey("就労ビザは必要ですか？")).not.toBe(needsAnswerKey("日本語を話せますか？"));
+    expect(needsAnswerKey("Й")).not.toBe(needsAnswerKey("И"));
+    expect(needsAnswerKey("Résumé attached?")).toBe(needsAnswerKey("Resume attached?"));
+  });
+
+  it("separates a choice question from free text, and one option set from another", () => {
+    const yesNo = needsAnswerKey(QUESTION, { kind: "select", options: ["Yes", "No"] });
+    expect(yesNo).not.toBe(needsAnswerKey(QUESTION, { kind: "text" }));
+    expect(yesNo).toBe(needsAnswerKey(QUESTION, { kind: "radio", options: ["no", " YES "] }));
+    expect(yesNo).not.toBe(needsAnswerKey(QUESTION, { kind: "select", options: ["Yes", "No", "Prefer not to say"] }));
+    expect(needsAnswerKey(QUESTION, { kind: "textarea" })).toBe(needsAnswerKey(QUESTION, { kind: "text" }));
+  });
+
+  it("a posting-scoped question is keyed on its gig", () => {
+    const why = "Why do you want to work here?";
+    const one = needsAnswerKey(why, { scope: "posting", gigKey: "src:1" });
+    expect(one).not.toBe(needsAnswerKey(why, { scope: "posting", gigKey: "src:2" }));
+    expect(one).not.toBe(needsAnswerKey(why));
+    expect(() => needsAnswerKey(why, { scope: "posting" })).toThrow(/gig/);
   });
 });
 
@@ -68,6 +100,35 @@ describe("raiseNeedsAnswer", () => {
     expect(raise("src:4", "What is your notice period?").item.status).toBe("dismissed");
   });
 
+  it("a select and a later free-text field with the same wording are two items, each with its own options", () => {
+    const select = raise("src:1").item;
+    const text = raiseNeedsAnswer({ question: QUESTION, kind: "text", gigKey: "src:2", platform: "lever" }, { db: t.db(), now: at(1) });
+    expect(text.created).toBe(true);
+    expect(text.item).toMatchObject({ kind: "text", options: null });
+    expect(select.options).toEqual(["Yes", "No"]);
+  });
+
+  it("accepts a question in a non-Latin script and keeps different ones apart", () => {
+    const a = raise("src:1", "Вам уже исполнилось 18 лет?");
+    const b = raise("src:1", "У вас есть 18 месяцев опыта?");
+    expect(a.created && b.created).toBe(true);
+    expect(a.item.id).not.toBe(b.item.id);
+  });
+
+  it("a posting-scoped question does not collapse across postings", () => {
+    const why = "Why do you want to work here?";
+    const ask = (gigKey: string, platform = "greenhouse") =>
+      raiseNeedsAnswer({ question: why, kind: "textarea", gigKey, platform, scope: "posting" }, { db: t.db(), now: at(0) });
+    const one = ask("src:1");
+    const two = ask("src:2");
+    expect(one.item.scope).toBe("posting");
+    expect(two.created).toBe(true);
+    expect(two.item.id).not.toBe(one.item.id);
+    // The same posting asking it again (or on its other platform) is still one item.
+    expect(ask("src:1", "lever")).toMatchObject({ created: false, item: { id: one.item.id } });
+    expect(raise("src:9").item.scope).toBe("global");
+  });
+
   it("refuses a blank question", () => {
     expect(() => raise("src:1", "  ?  ")).toThrow(/question/);
   });
@@ -81,6 +142,7 @@ describe("listNeedsAnswer / resolveNeedsAnswer / dismissNeedsAnswer", () => {
 
     const resolved = resolveNeedsAnswer(id, { answerTopic: "work-authorization" }, { db: t.db(), now: at(9) });
     expect(resolved.gigKeys).toEqual(["src:1", "src:2"]);
+    expect(resolved.gigs).toEqual(resolved.item.gigs);
     expect(resolved.item).toMatchObject({ status: "answered", answerTopic: "work-authorization", answeredAt: at(9) });
     expect(resolved.item.gigs).toHaveLength(3);
   });

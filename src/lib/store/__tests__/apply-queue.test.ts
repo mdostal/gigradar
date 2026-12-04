@@ -3,15 +3,21 @@
 import { describe, expect, it } from "vitest";
 import {
   claimNextApplyItem,
+  clearPlatformHold,
   completeApplyItem,
   deferPlatform,
   enqueueApplication,
+  extendApplyLease,
   getApplyItem,
+  getPlatformHold,
   listApplyQueue,
   recoverStaleApplyItems,
+  requeueAnswered,
+  requeueApplyItem,
   requeueParked,
 } from "../apply-queue.js";
 import { withTransaction } from "../db.js";
+import { dismissNeedsAnswer, raiseNeedsAnswer, resolveNeedsAnswer } from "../needs-answer.js";
 import { at, useTempDb } from "./apply-store-helpers.js";
 
 const t = useTempDb("apply-queue");
@@ -76,8 +82,9 @@ describe("enqueueApplication", () => {
   it("a repeat enqueue records a draft or pay figure that appeared since, without touching state", () => {
     const first = enqueue("1").item;
     const again = enqueue("1", { hasDraft: true, payTop: 200 }, 5).item;
-    expect(again).toMatchObject({ id: first.id, hasDraft: true, payTop: 200, state: "queued", updatedAt: first.updatedAt });
-    expect(enqueue("1", {}, 6).item).toMatchObject({ hasDraft: true, payTop: 200 });
+    expect(again).toMatchObject({ id: first.id, hasDraft: true, payTop: 200, state: "queued", attempts: 0, updatedAt: at(5) });
+    // Nothing new: nothing touched.
+    expect(enqueue("1", {}, 6).item).toMatchObject({ hasDraft: true, payTop: 200, updatedAt: at(5) });
   });
 });
 
@@ -133,7 +140,7 @@ describe("completeApplyItem", () => {
   function finish(status: Parameters<typeof completeApplyItem>[1]["status"], note?: string) {
     const item = enqueue("1").item;
     claim(1);
-    return completeApplyItem(item.id, { status, note }, { db: t.db(), now: at(2) });
+    return completeApplyItem(item.id, { status, note }, { db: t.db(), now: at(2) }).item;
   }
 
   it.each(["submitted", "duplicate", "closed", "skipped"] as const)("%s finishes the item", (status) => {
@@ -151,24 +158,27 @@ describe("completeApplyItem", () => {
     expect(finish(status)).toMatchObject({ state: "parked", lastStatus: status });
   });
 
-  it("failed goes back to the queue until the attempts run out, then parks", () => {
+  it("failed goes back to the queue with a growing backoff until the attempts run out, then parks", () => {
     const { id } = enqueue("1").item;
-    for (const attempt of [1, 2]) {
-      expect(claim(attempt * 10)?.attempts).toBe(attempt);
-      expect(completeApplyItem(id, { status: "failed", note: "timeout" }, { db: t.db(), now: at(attempt * 10 + 1) })).toMatchObject({
-        state: "queued",
-        lastStatus: "failed",
-      });
-    }
-    expect(claim(30)?.attempts).toBe(3);
-    expect(completeApplyItem(id, { status: "failed" }, { db: t.db(), now: at(31) }).state).toBe("parked");
-    expect(claim(40)).toBeNull();
+    expect(claim(10)?.attempts).toBe(1);
+    expect(completeApplyItem(id, { status: "failed", note: "timeout" }, { db: t.db(), now: at(11) }).item).toMatchObject({
+      state: "queued",
+      lastStatus: "failed",
+      notBefore: at(16), // 5 minutes x 1 attempt
+    });
+    expect(claim(15)).toBeNull();
+    expect(claim(20)?.attempts).toBe(2);
+    expect(completeApplyItem(id, { status: "failed" }, { db: t.db(), now: at(21) }).item.notBefore).toBe(at(31)); // 5 minutes x 2
+    expect(claim(30)).toBeNull();
+    expect(claim(40)?.attempts).toBe(3);
+    expect(completeApplyItem(id, { status: "failed" }, { db: t.db(), now: at(41) }).item).toMatchObject({ state: "parked", notBefore: null });
+    expect(claim(90)).toBeNull();
   });
 
   it("honours a custom attempt maximum", () => {
     const { id } = enqueue("1").item;
     claim(1);
-    expect(completeApplyItem(id, { status: "failed", maxAttempts: 1 }, { db: t.db(), now: at(2) }).state).toBe("parked");
+    expect(completeApplyItem(id, { status: "failed", maxAttempts: 1 }, { db: t.db(), now: at(2) }).item.state).toBe("parked");
   });
 
   it("rate-limited defers the item for a day and does not count the attempt", () => {
@@ -182,11 +192,9 @@ describe("completeApplyItem", () => {
     const { id } = enqueue("1").item;
     claim(1);
     completeApplyItem(id, { status: "submitted", note: "confirmed" }, { db: t.db(), now: at(2) });
-    expect(completeApplyItem(id, { status: "failed" }, { db: t.db(), now: at(3) })).toMatchObject({
-      state: "done",
-      lastStatus: "submitted",
-      lastNote: "confirmed",
-    });
+    const late = completeApplyItem(id, { status: "failed" }, { db: t.db(), now: at(3) });
+    expect(late).toMatchObject({ ignored: true, item: { state: "done", lastStatus: "submitted", lastNote: "confirmed" } });
+    expect(late.reason).toMatch(/done/);
   });
 
   it("throws for an unknown item", () => {
@@ -194,21 +202,179 @@ describe("completeApplyItem", () => {
   });
 });
 
-describe("deferPlatform", () => {
+describe("lease ownership", () => {
+  it("a result from a lane that no longer holds the lease is ignored and changes nothing", () => {
+    const { id } = enqueue("1").item;
+    claim(0); // lane-1, lease to minute 10
+    recoverStaleApplyItems(at(11), { db: t.db() });
+    claimNextApplyItem({ platform: PLATFORM, lane: "lane-2", now: at(12) }, { db: t.db() });
+
+    const late = completeApplyItem(id, { status: "failed", lane: "lane-1" }, { db: t.db(), now: at(13) });
+    expect(late.ignored).toBe(true);
+    expect(late.reason).toMatch(/lane-2/);
+    expect(late.item).toMatchObject({ state: "running", leaseOwner: "lane-2", attempts: 2 });
+  });
+
+  it.each(["closed", "duplicate"] as const)("a stale failed cannot requeue an item already done as %s", (status) => {
+    const { id } = enqueue("1").item;
+    claim(0);
+    completeApplyItem(id, { status, lane: "lane-1" }, { db: t.db(), now: at(1) });
+    const late = completeApplyItem(id, { status: "failed" }, { db: t.db(), now: at(2) });
+    expect(late).toMatchObject({ ignored: true, item: { state: "done", lastStatus: status } });
+  });
+
+  it("a result for an item that was recovered and is waiting again is ignored", () => {
+    const { id } = enqueue("1").item;
+    claim(0);
+    recoverStaleApplyItems(at(11), { db: t.db() });
+    expect(completeApplyItem(id, { status: "closed", lane: "lane-1" }, { db: t.db(), now: at(12) })).toMatchObject({
+      ignored: true,
+      item: { state: "queued", lastStatus: "interrupted" },
+    });
+  });
+
+  it("submitted is accepted from anyone, in any state: a real submission is never lost", () => {
+    const { id } = enqueue("1").item;
+    claim(0);
+    recoverStaleApplyItems(at(11), { db: t.db() });
+    claimNextApplyItem({ platform: PLATFORM, lane: "lane-2", now: at(12) }, { db: t.db() });
+
+    const late = completeApplyItem(id, { status: "submitted", lane: "lane-1", note: "confirmed late" }, { db: t.db(), now: at(13) });
+    expect(late).toMatchObject({ ignored: false, item: { state: "done", lastStatus: "submitted", leaseOwner: null } });
+    // lane-2's heartbeat now fails, and its own result is ignored.
+    expect(extendApplyLease(id, { lane: "lane-2", now: at(14) }, { db: t.db() })).toBeNull();
+    expect(completeApplyItem(id, { status: "failed", lane: "lane-2" }, { db: t.db(), now: at(15) }).ignored).toBe(true);
+  });
+
+  it("extendApplyLease keeps a slow runner's item from being handed to another lane", () => {
+    const { id } = enqueue("1").item;
+    claim(0); // lease to minute 10
+    expect(extendApplyLease(id, { lane: "lane-1", leaseMs: 10 * 60_000, now: at(9) }, { db: t.db() })).toMatchObject({
+      state: "running",
+      leaseExpiresAt: at(19),
+      attempts: 1,
+    });
+    expect(recoverStaleApplyItems(at(16), { db: t.db() })).toEqual([]);
+    expect(claimNextApplyItem({ platform: PLATFORM, lane: "lane-2", now: at(16) }, { db: t.db() })).toBeNull();
+  });
+
+  it("extendApplyLease fails for a lane that lost the lease, and for an item that is not running", () => {
+    const { id } = enqueue("1").item;
+    expect(extendApplyLease(id, { lane: "lane-1", now: at(0) }, { db: t.db() })).toBeNull(); // only queued
+    claim(0);
+    expect(extendApplyLease(id, { lane: "someone-else", now: at(1) }, { db: t.db() })).toBeNull();
+    recoverStaleApplyItems(at(11), { db: t.db() });
+    claimNextApplyItem({ platform: PLATFORM, lane: "lane-2", now: at(12) }, { db: t.db() });
+    expect(extendApplyLease(id, { lane: "lane-1", now: at(13) }, { db: t.db() })).toBeNull();
+    expect(extendApplyLease(999, { lane: "lane-1" }, { db: t.db() })).toBeNull();
+  });
+
+  it("an item re-claimed after its lane died is flagged for a check before it is filled again", () => {
+    enqueue("1");
+    expect(claim(0)?.needsCheck).toBe(false);
+    expect(recoverStaleApplyItems(at(11), { db: t.db() })[0]?.needsCheck).toBe(true);
+    const again = claimNextApplyItem({ platform: PLATFORM, lane: "lane-2", now: at(12) }, { db: t.db() });
+    expect(again).toMatchObject({ needsCheck: true, lastStatus: "interrupted", attempts: 2 });
+    expect(completeApplyItem(again!.id, { status: "failed", lane: "lane-2" }, { db: t.db(), now: at(13) }).item.needsCheck).toBe(false);
+  });
+
+  it("the same gig is never running on two platforms at once", () => {
+    enqueue("1");
+    enqueue("1", { platform: "lever" });
+    expect(claim(0)?.platform).toBe(PLATFORM);
+    expect(claim(0, "lever")).toBeNull();
+    expect(() => t.db().prepare("UPDATE apply_queue SET state = 'running' WHERE platform = 'lever'").run()).toThrow(/UNIQUE/i);
+    completeApplyItem(1, { status: "closed" }, { db: t.db(), now: at(1) });
+    expect(claim(2, "lever")?.platform).toBe("lever");
+  });
+});
+
+describe("a duplicate of an application still in flight", () => {
+  function twoCopies() {
+    const first = enqueue("1").item;
+    const second = enqueue("2", { platform: "lever" }).item;
+    claim(0);
+    claim(1, "lever");
+    const pending = completeApplyItem(second.id, { status: "duplicate", duplicateOf: first.id, note: "same role on greenhouse" }, { db: t.db(), now: at(2) });
+    return { first, second, pending };
+  }
+
+  it("is parked as duplicate-pending, not finished, and the attempt is not counted", () => {
+    const { first, pending } = twoCopies();
+    expect(pending.item).toMatchObject({ state: "parked", lastStatus: "duplicate-pending", duplicateOf: first.id, attempts: 0 });
+    expect(claim(3, "lever")).toBeNull();
+  });
+
+  it.each(["failed", "closed", "needs-human", "blocked", "skipped"] as const)("is released back to the queue when the other copy ends as %s", (status) => {
+    const { first, second } = twoCopies();
+    const outcome = completeApplyItem(first.id, { status, maxAttempts: 1 }, { db: t.db(), now: at(5) });
+    expect(outcome.released.map((i) => i.id)).toEqual([second.id]);
+    expect(getApplyItem(second.id, { db: t.db() })).toMatchObject({ state: "queued", duplicateOf: null, lastStatus: null });
+  });
+
+  it("becomes a finished duplicate when the other copy is submitted", () => {
+    const { first, second } = twoCopies();
+    expect(completeApplyItem(first.id, { status: "submitted" }, { db: t.db(), now: at(5) }).released).toEqual([]);
+    expect(getApplyItem(second.id, { db: t.db() })).toMatchObject({ state: "done", lastStatus: "duplicate", duplicateOf: first.id });
+  });
+
+  it("keeps waiting while the other copy is filled, retried or recovered", () => {
+    const { first, second } = twoCopies();
+    completeApplyItem(first.id, { status: "filled" }, { db: t.db(), now: at(5) });
+    expect(getApplyItem(second.id, { db: t.db() })?.lastStatus).toBe("duplicate-pending");
+    // The owner sends the filled form by hand; that settles the copy.
+    completeApplyItem(first.id, { status: "submitted" }, { db: t.db(), now: at(6) });
+    expect(getApplyItem(second.id, { db: t.db() })).toMatchObject({ state: "done", lastStatus: "duplicate" });
+  });
+
+  it("is released when the other copy's lane keeps dying until it is parked", () => {
+    const { second } = twoCopies();
+    recoverStaleApplyItems(at(30), { db: t.db(), maxAttempts: 1 });
+    expect(getApplyItem(second.id, { db: t.db() })?.state).toBe("queued");
+  });
+
+  it("a duplicate of a finished submission is simply done", () => {
+    const first = enqueue("1").item;
+    const second = enqueue("2", { platform: "lever" }).item;
+    claim(0);
+    completeApplyItem(first.id, { status: "submitted" }, { db: t.db(), now: at(1) });
+    claim(2, "lever");
+    expect(completeApplyItem(second.id, { status: "duplicate", duplicateOf: first.id }, { db: t.db(), now: at(3) }).item).toMatchObject({
+      state: "done",
+      lastStatus: "duplicate",
+    });
+  });
+});
+
+describe("deferPlatform / platform holds", () => {
   it("holds back every waiting item of that platform, and only that platform", () => {
     enqueue("1");
     enqueue("2");
     enqueue("3", { platform: "lever" });
     expect(deferPlatform(PLATFORM, at(600), { db: t.db(), now: at(1) })).toBe(2);
+    expect(getPlatformHold(PLATFORM, { db: t.db(), now: at(1) })).toBe(at(600));
+    expect(getPlatformHold("lever", { db: t.db(), now: at(1) })).toBeNull();
     expect(claim(599)).toBeNull();
     expect(claim(599, "lever")?.gigKey).toBe("src:3");
+    expect(getPlatformHold(PLATFORM, { db: t.db(), now: at(600) })).toBeNull();
     expect(claim(600)?.gigKey).toBe("src:1");
   });
 
-  it("never shortens a longer hold an item already has", () => {
-    enqueue("1", { notBefore: at(900) });
-    deferPlatform(PLATFORM, at(600), { db: t.db() });
-    expect(getApplyItem(1, { db: t.db() })?.notBefore).toBe(at(900));
+  it("also holds items enqueued after the hold was set", () => {
+    deferPlatform(PLATFORM, at(600), { db: t.db(), now: at(1) });
+    enqueue("new", {}, 5);
+    expect(claim(10)).toBeNull();
+    expect(claimNextApplyItem({ now: at(10) }, { db: t.db() })).toBeNull(); // not through an any-platform claim either
+    expect(claim(600)?.gigKey).toBe("src:new");
+  });
+
+  it("never shortens a longer hold, and can be cleared", () => {
+    deferPlatform(PLATFORM, at(900), { db: t.db(), now: at(1) });
+    deferPlatform(PLATFORM, at(600), { db: t.db(), now: at(2) });
+    expect(getPlatformHold(PLATFORM, { db: t.db(), now: at(3) })).toBe(at(900));
+    expect(clearPlatformHold(PLATFORM, { db: t.db() })).toBe(true);
+    expect(clearPlatformHold(PLATFORM, { db: t.db() })).toBe(false);
+    expect(getPlatformHold(PLATFORM, { db: t.db(), now: at(3) })).toBeNull();
   });
 });
 
@@ -221,7 +387,7 @@ describe("recoverStaleApplyItems", () => {
 
     const recovered = recoverStaleApplyItems(at(11), { db: t.db() });
     expect(recovered).toHaveLength(1);
-    expect(recovered[0]).toMatchObject({ gigKey: "src:1", state: "queued", lastStatus: "interrupted", leaseOwner: null, leaseExpiresAt: null });
+    expect(recovered[0]).toMatchObject({ gigKey: "src:1", state: "queued", lastStatus: "interrupted", leaseOwner: null, leaseExpiresAt: null, needsCheck: true });
     expect(claim(12)).toMatchObject({ gigKey: "src:1", attempts: 2 });
   });
 
@@ -235,27 +401,99 @@ describe("recoverStaleApplyItems", () => {
   });
 });
 
-describe("requeueParked", () => {
-  it("returns parked items of the given gigs to the queue with a fresh attempt count", () => {
-    const a = enqueue("1").item;
-    const b = enqueue("2").item;
-    claim(1);
-    completeApplyItem(a.id, { status: "needs-answer" }, { db: t.db(), now: at(2) });
-    claim(3);
-    completeApplyItem(b.id, { status: "needs-answer" }, { db: t.db(), now: at(4) });
+describe("requeueing parked items", () => {
+  const Q1 = "Are you authorized to work in the United States?";
+  const Q2 = "What is your notice period?";
 
-    const requeued = requeueParked(["src:1", "src:missing"], { db: t.db(), now: at(5) });
-    expect(requeued.map((i) => i.gigKey)).toEqual(["src:1"]);
-    expect(requeued[0]).toMatchObject({ state: "queued", attempts: 0, lastStatus: "needs-answer" });
+  /** Enqueues, claims and parks one item with the given status. */
+  function park(id: string, status: Parameters<typeof completeApplyItem>[1]["status"], platform = PLATFORM, minute = 0) {
+    const item = enqueue(id, { platform }).item;
+    claimNextApplyItem({ platform, lane: "lane-1", now: at(minute) }, { db: t.db() });
+    completeApplyItem(item.id, { status }, { db: t.db(), now: at(minute + 1) });
+    return item;
+  }
+
+  function ask(id: string, question: string, platform = PLATFORM) {
+    return raiseNeedsAnswer({ question, kind: "text", gigKey: `src:${id}`, platform }, { db: t.db(), now: at(0) }).item;
+  }
+
+  it("requeueAnswered returns the postings that were waiting on that question, with a fresh attempt count", () => {
+    const a = park("1", "needs-answer");
+    const q = ask("1", Q1);
+    resolveNeedsAnswer(q.id, { answerTopic: "work-authorization" }, { db: t.db(), now: at(5) });
+
+    const requeued = requeueAnswered(q.id, { db: t.db(), now: at(6) });
+    expect(requeued.map((i) => i.id)).toEqual([a.id]);
+    expect(requeued[0]).toMatchObject({ state: "queued", attempts: 0, lastStatus: "needs-answer", updatedAt: at(6) });
+    expect(requeueAnswered(q.id, { db: t.db() })).toEqual([]);
+  });
+
+  it("leaves a posting that still has another open question parked", () => {
+    const a = park("1", "needs-answer");
+    const q1 = ask("1", Q1);
+    const q2 = ask("1", Q2);
+    resolveNeedsAnswer(q1.id, { answerTopic: "work-authorization" }, { db: t.db() });
+    expect(requeueAnswered(q1.id, { db: t.db() })).toEqual([]);
+    expect(getApplyItem(a.id, { db: t.db() })?.state).toBe("parked");
+
+    resolveNeedsAnswer(q2.id, { answerTopic: "notice-period" }, { db: t.db() });
+    expect(requeueAnswered(q2.id, { db: t.db() }).map((i) => i.id)).toEqual([a.id]);
+  });
+
+  it("a dismissed question no longer blocks, but an open one that was never answered does", () => {
+    const a = park("1", "needs-answer");
+    const q1 = ask("1", Q1);
+    const q2 = ask("1", Q2);
+    expect(requeueAnswered(q1.id, { db: t.db() })).toEqual([]); // q1 itself is still open
+    dismissNeedsAnswer(q2.id, { db: t.db() });
+    resolveNeedsAnswer(q1.id, { answerTopic: "work-authorization" }, { db: t.db() });
+    expect(requeueAnswered(q1.id, { db: t.db() }).map((i) => i.id)).toEqual([a.id]);
+  });
+
+  it("only touches the platform the question was asked on, and only items parked for an answer", () => {
+    const asked = park("1", "needs-answer", PLATFORM, 0);
+    const otherPlatform = park("1", "needs-answer", "lever", 10);
+    const filled = park("2", "filled", PLATFORM, 20);
+    const blocked = park("3", "blocked", PLATFORM, 30);
+    const human = park("4", "needs-human", PLATFORM, 40);
+    const q = ask("1", Q1);
+    for (const id of ["2", "3", "4"]) ask(id, Q1);
+    resolveNeedsAnswer(q.id, { answerTopic: "work-authorization" }, { db: t.db() });
+
+    expect(requeueAnswered(q.id, { db: t.db() }).map((i) => i.id)).toEqual([asked.id]);
+    for (const item of [otherPlatform, filled, blocked, human]) {
+      expect(getApplyItem(item.id, { db: t.db() })).toMatchObject({ state: "parked", attempts: 1 });
+    }
+  });
+
+  it("requeueParked applies the same rules to the given gigs", () => {
+    const a = park("1", "needs-answer", PLATFORM, 0);
+    const b = park("2", "needs-answer", PLATFORM, 10);
+    const filled = park("3", "filled", PLATFORM, 20);
+    const stillOpen = park("4", "needs-answer", PLATFORM, 30);
+    ask("4", Q2);
+
+    const requeued = requeueParked(["src:1", "src:3", "src:4", "src:missing"], { db: t.db(), now: at(50) });
+    expect(requeued.map((i) => i.id)).toEqual([a.id]);
     expect(getApplyItem(b.id, { db: t.db() })?.state).toBe("parked");
+    expect(getApplyItem(filled.id, { db: t.db() })?.state).toBe("parked");
+    expect(getApplyItem(stillOpen.id, { db: t.db() })?.state).toBe("parked");
     expect(requeueParked([], { db: t.db() })).toEqual([]);
   });
 
-  it("leaves items that are not parked alone", () => {
-    const a = enqueue("1").item;
-    claim(1);
-    completeApplyItem(a.id, { status: "submitted" }, { db: t.db(), now: at(2) });
-    expect(requeueParked(["src:1"], { db: t.db() })).toEqual([]);
+  it("requeueApplyItem is the deliberate retry: any item that is not running or submitted", () => {
+    const filled = park("1", "filled", PLATFORM, 0);
+    expect(requeueApplyItem(filled.id, { db: t.db(), now: at(5) })).toMatchObject({ state: "queued", attempts: 0, notBefore: null });
+
+    const closed = enqueue("2").item;
+    completeApplyItem(claim(10)!.id, { status: "failed" }, { db: t.db(), now: at(11) });
+    expect(requeueApplyItem(filled.id, { db: t.db(), now: at(12) }).notBefore).toBeNull(); // clears the retry backoff too
+    claim(13);
+    expect(() => requeueApplyItem(filled.id, { db: t.db() })).toThrow(/running/);
+    completeApplyItem(filled.id, { status: "submitted" }, { db: t.db(), now: at(14) });
+    expect(() => requeueApplyItem(filled.id, { db: t.db() })).toThrow(/submitted/);
+    expect(() => requeueApplyItem(999, { db: t.db() })).toThrow(/no apply_queue item/i);
+    expect(closed.id).toBeGreaterThan(0);
   });
 });
 

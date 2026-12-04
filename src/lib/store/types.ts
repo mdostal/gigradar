@@ -280,6 +280,9 @@ export const APPLY_ATTEMPT_STATUSES = [
 ] as const;
 export type ApplyAttemptStatus = (typeof APPLY_ATTEMPT_STATUSES)[number];
 
+/** What `apply_queue.last_status` can hold: an attempt's terminal status, or the queue-only `duplicate-pending`. */
+export type ApplyQueueLastStatus = ApplyAttemptStatus | "duplicate-pending";
+
 /** One `apply_queue` row: one gig on one platform waiting to be applied to. */
 export interface StoredApplyQueueItem {
   id: number;
@@ -297,12 +300,26 @@ export interface StoredApplyQueueItem {
   attempts: number;
   /** ISO datetime the item may next be claimed at; null means now. */
   notBefore: string | null;
-  /** The status of the last attempt, null until one finished. */
-  lastStatus: ApplyAttemptStatus | null;
+  /**
+   * The status of the last attempt, null until one finished.
+   * `duplicate-pending` is queue-only: the item is parked as a duplicate of
+   * another item (`duplicateOf`) whose application is still in flight.
+   */
+  lastStatus: ApplyQueueLastStatus | null;
   lastNote: string | null;
   /** The lane holding the item while it is `running`. */
   leaseOwner: string | null;
   leaseExpiresAt: string | null;
+  /** ISO datetime of the last claim; null if never claimed. */
+  claimedAt: string | null;
+  /** The queue item this one is (or was held as) a duplicate of. */
+  duplicateOf: number | null;
+  /**
+   * True when the item's last attempt was `interrupted`: the lane that held
+   * it died (or was only slow) and may have submitted. Verify no
+   * application exists before filling the form again.
+   */
+  needsCheck: boolean;
   createdAt: string;
   /** ISO datetime of the last state change. */
   updatedAt: string;
@@ -336,11 +353,19 @@ export interface StoredApplyAttempt {
 
 export type NeedsAnswerStatus = "open" | "answered" | "dismissed";
 
+/**
+ * `global`: one answer serves every posting that asks (work authorization).
+ * `posting`: the answer is specific to the posting (why this company), so
+ * the same wording from another posting is a separate item.
+ */
+export type NeedsAnswerScope = "global" | "posting";
+
 /** One `needs_answer` row with the postings waiting on it. */
 export interface StoredNeedsAnswer {
   id: number;
-  /** The normalised question; two postings asking the same thing share one item. */
+  /** The normalised question (see needsAnswerKey()); two postings asking the same thing share one item. */
   questionKey: string;
+  scope: NeedsAnswerScope;
   /** The question verbatim, as first seen. */
   question: string;
   /** The form field kind, e.g. "text", "select", "checkbox". */

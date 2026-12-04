@@ -254,7 +254,12 @@ const inTransaction = new WeakSet<DatabaseSyncType>();
  * A call made while one is already open on the same connection joins it
  * (SQLite has no nested BEGIN), so store functions that each use a
  * transaction can be composed into one: the outermost call commits, and a
- * throw anywhere inside rolls the whole thing back.
+ * throw that reaches it rolls the whole thing back.
+ *
+ * A joined call is NOT a savepoint. If an inner call throws and the outer
+ * `fn` catches the error and carries on, whatever the inner call wrote
+ * before throwing is committed with the rest. An error from a joined call
+ * must be left to propagate out of the outermost one.
  */
 export function withTransaction<T>(db: DatabaseSyncType, fn: () => T): T {
   if (inTransaction.has(db)) return fn();

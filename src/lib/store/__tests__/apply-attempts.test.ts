@@ -7,9 +7,12 @@ import {
   getApplyAttempt,
   listApplyAttempts,
   markInterruptedAttempts,
+  platformSubmissionTimes,
   startApplyAttempt,
 } from "../apply-attempts.js";
-import { enqueueApplication } from "../apply-queue.js";
+import { recordApplication } from "../applications.js";
+import { claimNextApplyItem, completeApplyItem, enqueueApplication } from "../apply-queue.js";
+import { recordScan } from "../gigs.js";
 import type { ApplyAnswerUsed } from "../types.js";
 import { at, useTempDb } from "./apply-store-helpers.js";
 
@@ -119,6 +122,21 @@ describe("markInterruptedAttempts", () => {
     expect(markInterruptedAttempts(at(5), 0, { db: t.db(), queueIds: [] })).toEqual([]);
   });
 
+  it("with detached, covers only attempts no running queue item stands behind", () => {
+    const queued = (id: string) =>
+      enqueueApplication({ gigKey: `src:${id}`, platform: "greenhouse", url: `https://example.test/${id}`, role: "Staff Engineer" }, { db: t.db(), now: at(0) }).item.id;
+    const noQueue = start("free", 0); // an attempt made outside the queue
+    const live = start("1", 0, "greenhouse", { queueId: queued("1") });
+    claimNextApplyItem({ platform: "greenhouse", now: at(0) }, { db: t.db() }); // src:1 is running
+    const finishedRow = queued("2");
+    const leftBehind = start("2", 0, "greenhouse", { queueId: finishedRow });
+    completeApplyItem(finishedRow, { status: "submitted" }, { db: t.db(), now: at(1) });
+
+    const marked = markInterruptedAttempts(at(30), 10 * 60_000, { db: t.db(), detached: true });
+    expect(marked.map((a) => a.id).sort()).toEqual([noQueue, leftBehind].sort());
+    expect(getApplyAttempt(live, { db: t.db() })?.status).toBe("running");
+  });
+
   it("a slow attempt that was reported interrupted can still record what it then observed", () => {
     const id = start("1", 0);
     markInterruptedAttempts(at(30), 60_000, { db: t.db() });
@@ -182,5 +200,52 @@ describe("countAttemptsSince / applyTally / listApplyAttempts", () => {
     expect(listApplyAttempts({ status: "failed" }, { db: t.db() })).toHaveLength(1);
     expect(listApplyAttempts({ status: ["failed", "submitted"], sinceIso: at(5) }, { db: t.db() })).toHaveLength(2);
     expect(listApplyAttempts({ limit: 1 }, { db: t.db() })).toHaveLength(1);
+  });
+});
+
+describe("platformSubmissionTimes", () => {
+  function seedGig(id: string) {
+    recordScan([{ sourceId: "src", gigs: [{ sourceId: "src", externalId: id, title: "Staff Engineer", company: "Example Robotics", url: `https://example.test/${id}` }] }], {
+      db: t.db(),
+      now: at(-60),
+    });
+  }
+
+  it("lists when each submission on the platform happened, oldest first", () => {
+    submitted("1", 60);
+    submitted("2", 0);
+    submitted("3", 30, "lever");
+    finishApplyAttempt(start("4", 40), { status: "failed" }, { db: t.db(), now: at(41) });
+    expect(platformSubmissionTimes("greenhouse", at(-1), { db: t.db() })).toEqual([at(1), at(61)]);
+    expect(platformSubmissionTimes("greenhouse", at(1), { db: t.db() })).toEqual([at(61)]);
+  });
+
+  it("counts an interrupted attempt whose queue item turned out to be submitted", () => {
+    const item = (id: string) =>
+      enqueueApplication({ gigKey: `src:${id}`, platform: "greenhouse", url: `https://example.test/${id}`, role: "Staff Engineer" }, { db: t.db(), now: at(0) }).item.id;
+    const sent = item("1");
+    const notSent = item("2");
+    start("1", 0, "greenhouse", { queueId: sent });
+    start("2", 0, "greenhouse", { queueId: notSent });
+    markInterruptedAttempts(at(20), 0, { db: t.db() });
+    expect(platformSubmissionTimes("greenhouse", at(-1), { db: t.db() })).toEqual([]);
+
+    // The check after the crash finds the application did go through.
+    completeApplyItem(sent, { status: "submitted", note: "found on the site" }, { db: t.db(), now: at(25) });
+    expect(platformSubmissionTimes("greenhouse", at(-1), { db: t.db() })).toEqual([at(20)]);
+  });
+
+  it("counts an application recorded on that platform's channel, once per gig", () => {
+    seedGig("1");
+    seedGig("2");
+    seedGig("3");
+    recordApplication({ gigKey: "src:1", channel: "greenhouse", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: at(10) }, { db: t.db() });
+    recordApplication({ gigKey: "src:2", channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: at(20) }, { db: t.db() });
+    // src:3 has both a submitted attempt and its recorded application: one submission, not two.
+    submitted("3", 30);
+    recordApplication({ gigKey: "src:3", channel: "greenhouse", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: at(31) }, { db: t.db() });
+
+    expect(platformSubmissionTimes("greenhouse", at(-1), { db: t.db() })).toEqual([at(10), at(31)]);
+    expect(platformSubmissionTimes("manual", at(-1), { db: t.db() })).toEqual([at(20)]);
   });
 });
