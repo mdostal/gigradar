@@ -306,6 +306,8 @@ export interface ApplyResultInput {
    * until something verifies the outcome.
    */
   outcomeUnknown?: boolean;
+  /** Retry this policy-blocked item later without holding the whole platform. */
+  policyRetryAt?: string;
 }
 
 export interface RecordApplyResultOutcome {
@@ -390,7 +392,7 @@ export function recordApplyResult(
             claimSeq: started.queueId === null ? undefined : started.claimSeq,
             verifiedNotSent: result.verifiedNotSent,
             outcomeUnknown: unknown,
-            notBefore: deferredUntil ?? undefined,
+            notBefore: deferredUntil ?? result.policyRetryAt,
             maxAttempts: opts.config?.apply?.maxAttempts,
             duplicateOf: result.duplicateOf,
           },
