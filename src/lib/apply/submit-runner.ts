@@ -68,6 +68,13 @@ export async function attemptSubmit(key: string, config: Config, applyProfile: A
   // Reserve the slot before sending, so overlapping runs cannot both send
   // this draft or both use the last slot under the cap. No cap => no limit.
   const cap = decision.mode === "graduated" ? decision.ruleSnapshot?.dailyCap : config.submitPolicy?.dailyCap;
+  if (decision.mode === undefined || (decision.mode === "graduated" && cap === undefined)) {
+    // A fired decision always names its mode, and a graduated one its rule.
+    // Without them the cap is unknown, so nothing is sent.
+    const error = `auto-fire decision for "${key}" fired without a mode or rule; nothing sent.`;
+    console.error(`${logPrefix}: ${error}`);
+    return { status: "failed", mode: decision.mode, error };
+  }
   if (!reserveApplicationSubmission(key, cap ?? Number.POSITIVE_INFINITY)) {
     return {
       status: "not-submitted",
@@ -94,7 +101,11 @@ export async function attemptSubmit(key: string, config: Config, applyProfile: A
     return { status: "submitted", mode: decision.mode, confirmation: result?.confirmation ?? "" };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    if (!submitted) markDraftFailed(key, message, { restoreTo });
+    try {
+      if (!submitted) markDraftFailed(key, message, { restoreTo });
+    } catch (restoreError) {
+      console.error(`${logPrefix}: could not restore draft "${key}" after a failed submit — ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`);
+    }
     // severity "error", not "warning" -- unlike an evaluation bug above,
     // this is a real submission ATTEMPT that failed; a materially bigger
     // deal (see design-discussion.md §3.3 in the notifications-epic docs).
@@ -104,6 +115,8 @@ export async function attemptSubmit(key: string, config: Config, applyProfile: A
       title: submitted ? "Application sent but recording failed" : "Auto-fire submit failed",
       message,
       context: { gigKey: key, sourceId: gig.sourceId },
+    }).catch((issueError: unknown) => {
+      console.error(`${logPrefix}: could not raise an issue for "${key}" — ${issueError instanceof Error ? issueError.message : String(issueError)}`);
     });
     return { status: "failed", mode: decision.mode, error: message };
   }

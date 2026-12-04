@@ -162,6 +162,12 @@ describe("evaluateAutoFire under each submit mode", () => {
     const d = evaluateAutoFire(key, cfg({ default: "auto" }), { db, now: NOW });
     expect(d.fired).toBe(false);
     expect(d.reasons).toContain('draft is "rejected"');
+
+    const sent = seed("r2");
+    setDraftStatus(sent, "submitted", { db });
+    const again = evaluateAutoFire(sent, cfg({ default: "auto" }), { db, now: NOW });
+    expect(again.fired).toBe(false);
+    expect(again.reasons).toContain('draft is "submitted"');
   });
 
   it("needs a SubmitAdapter on the adapter channel; the agent channel only needs the policy's verdict", () => {
@@ -209,7 +215,35 @@ describe("attemptSubmit", () => {
     expect(await attemptSubmit(unapproved, cfg({ default: "auto" }), APPLY_PROFILE)).toMatchObject({ status: "failed", error: "form changed" });
     expect(getDraft(unapproved)).toMatchObject({ status: "draft", approvedAt: null });
 
+    const approvedAt = getDraft(approved)?.approvedAt;
     expect((await attemptSubmit(approved, cfg({ default: "on-approval" }), APPLY_PROFILE)).status).toBe("failed");
-    expect(getDraft(approved)?.status).toBe("approved");
+    expect(getDraft(approved)).toMatchObject({ status: "approved", approvedAt });
+  });
+
+  it("dailyCap: the second submit in 24h is held back and its draft is left as it was", async () => {
+    const first = seed("cap1");
+    const second = seed("cap2");
+    const policy: SubmitPolicyConfig = { default: "auto", dailyCap: 1 };
+    expect((await attemptSubmit(first, cfg(policy), APPLY_PROFILE)).status).toBe("submitted");
+    expect((await attemptSubmit(second, cfg(policy), APPLY_PROFILE)).status).toBe("not-submitted");
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(getDraft(second)?.status).toBe("draft");
+  });
+
+  it("a draft can't be regenerated while its submission is in flight, so it is never sent twice", async () => {
+    const key = seed("flight1");
+    let regenerate: unknown;
+    submit.mockImplementationOnce(async () => {
+      try {
+        saveDraft(key, GOOD);
+      } catch (e) {
+        regenerate = e;
+      }
+      return { ok: true as const, confirmation: "ok" };
+    });
+    expect((await attemptSubmit(key, cfg({ default: "auto" }), APPLY_PROFILE)).status).toBe("submitted");
+    expect(String(regenerate)).toContain("has a submission in flight");
+    expect((await attemptSubmit(key, cfg({ default: "auto" }), APPLY_PROFILE)).status).toBe("not-submitted");
+    expect(submit).toHaveBeenCalledTimes(1);
   });
 });

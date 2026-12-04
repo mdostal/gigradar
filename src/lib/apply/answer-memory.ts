@@ -60,7 +60,9 @@ export function forgetAnswer(topic: string, opts: DbOption = {}): boolean {
 
 /**
  * Saved answers relevant to `query` (a form question or a few keywords),
- * best match first. With no query, every saved answer. A match needs at
+ * best match first. This is a search that returns candidates, not a
+ * verdict that any of them answers the question: the caller decides
+ * whether a candidate's own question is the one being asked. With no query, every saved answer. A match needs at
  * least one shared meaningful word with the answer's topic, question or
  * category; the answer text itself is not searched, so an answer never
  * matches a question merely by containing a common word.

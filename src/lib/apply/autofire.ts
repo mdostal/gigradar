@@ -17,10 +17,10 @@ import { passesAutoFit, resolveSubmitMode } from "./submit-policy.js";
 
 /**
  * Counts every `application_drafts` row for gigs from `sourceId` tiered
- * `tier` whose status is `'approved'` OR `'submitted'` -- `'submitted'`
- * counts too because every submission this codebase can produce today was,
- * at minimum, approved along the way first (there is no other path to
- * `'submitted'` yet). Never counts `'draft'`/`'rejected'`/`'submitting'`.
+ * `tier` that the owner approved: status `'approved'`, or `'submitted'`
+ * with an `approved_at` stamp. A draft sent with no approval (the `auto`
+ * mode, or one recorded as sent by hand) is not an approval and never
+ * counts toward graduation. Never counts `'draft'`/`'rejected'`/`'submitting'`.
  *
  * `opts.groupId` (group-aware-auto-fire-trust story): when set, ALSO
  * requires that gig's OWN `matched_group_tiers[groupId]` equal `tier` --
@@ -49,7 +49,8 @@ export function approvedCount(sourceId: string, tier: Tier, opts: DbOption & { g
        JOIN gigs ON gigs.key = application_drafts.gig_key
        WHERE gigs.source_id = :source_id
          AND ${tierCondition}
-         AND application_drafts.status IN ('approved', 'submitted')`,
+         AND (application_drafts.status = 'approved'
+              OR (application_drafts.status = 'submitted' AND application_drafts.approved_at IS NOT NULL))`,
     )
     .get({ source_id: sourceId, tier, ...(opts.groupId !== undefined ? { group_id: opts.groupId } : {}) }) as { n: number };
   return row.n;

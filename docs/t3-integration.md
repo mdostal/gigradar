@@ -76,7 +76,7 @@ Legend for **Decision**:
 | Gig detail slide-over (`gig-detail-panel.tsx`, `gate-reasons.ts`) | Full JD, per-rule gate reasons, prev/next, draft and prep sections | No | **App: Gig detail** (JD, gate reasons rule by rule, status, draft and prep buttons). **Tools** `get_gig` (exists, add gate reasons), `explain_gate(key)` (why a gig passed or was rejected, verbatim reasons). |
 | `/gigs/[key]/interview` interview workspace | Prep packet for a gig | No | **Tool** `generate_prep_packet`, `get_prep_packet`. Shown as a **tab in the Gig detail App**. |
 | "Generate draft" (`generateDraftAction`) | LLM draft from profile, gig and resume | No | **Tool** `generate_draft(key, resumeId?)`. |
-| `/drafts` review and approve | Edit while `draft`, approve or reject, copy-ready text, link to the real gig, "Mark submitted" | Approvals, yes. Draft editing, no. | **App: Draft review**. **Tools** `list_drafts`, `get_draft`, `update_draft_content` (refuses unless status is `draft`, as today), `set_draft_status(approved \| rejected)`, `mark_draft_submitted`. **Approving never submits.** `mark_draft_submitted` only records that the human sent it themselves. It sends nothing, and the agent calls it only when the user says they submitted. |
+| `/drafts` review and approve | Edit while `draft`, approve or reject, copy-ready text, link to the real gig, "Mark submitted" | Approvals, yes. Draft editing, no. | **App: Draft review**. **Tools** `list_drafts`, `get_draft`, `update_draft_content` (refuses unless status is `draft`, as today), `set_draft_status(approved \| rejected)`, `mark_draft_submitted`. **Approving submits only under the `on-approval` submit mode.** `mark_draft_submitted` only records that the human sent it themselves. It sends nothing, and the agent calls it only when the user says they submitted. |
 | `/metrics` | Weekly throughput charts | **Yes**, as visual replies | **Drop** the page. **Tool** `get_metrics(range)` returns the numbers from `metrics-calc.ts`, and the agent draws them with T3's HTML renders when asked. No MCP App. |
 | `/chat` and `agent-chat-loop.ts` | Our own agent: ~19 tools, propose-then-approve, memory | **Yes**: threads, approvals, permission modes, phone | **Drop** the page and the loop. Its tool set moves to the MCP server (story 3). `note_preference`/memory becomes the skill's job (story 6) or a `note_preference` tool if story 5 finds it needed. |
 | Contextual chat trigger (`contextual-chat/`) | "Ask about this" from a page | **Yes**: prompt links | **Drop**. The fallback page links "Open in T3" with a prompt link (`https://app.t3.codes/new?prompt=...&repo=mdostal/gigradar`). The link only opens a draft. It never sends anything. |
@@ -227,8 +227,9 @@ One page, `npm run start` on `127.0.0.1`, works offline with no T3:
   Google capture, source health.
 - **Needs you**: open issues, with "Open browser to help clear it" for
   verification challenges, plus Retry source.
-- **Automation**: the submit policy, graduated rules and the kill switch
-  (also editable from a thread with `set_submit_policy`).
+- **Automation**: graduated rules and the kill switch. The submit policy
+  is edited from a thread with `set_submit_policy` or in `config.json`
+  today; a dashboard form for it is tracked as an open issue.
 - **Read-only gigs and approved drafts**: a plain list plus the
   copy-ready draft text and "Mark submitted", so applying still works if
   T3 is down.

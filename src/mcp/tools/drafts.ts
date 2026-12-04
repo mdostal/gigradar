@@ -26,7 +26,7 @@ import { z } from "zod";
 import { evaluateAutoFire } from "../../lib/apply/autofire.js";
 import { generatePrepPacket } from "../../lib/apply/prep.js";
 import { stageApplication } from "../../lib/apply/runner.js";
-import { resolveSubmitMode } from "../../lib/apply/submit-policy.js";
+import { reviewDraft } from "../../lib/apply/review.js";
 import { attemptSubmit, type SubmitOutcome } from "../../lib/apply/submit-runner.js";
 import { resolveLlmCredential } from "../../lib/config/env-store.js";
 import { readRawConfig } from "../../lib/config/save.js";
@@ -164,21 +164,12 @@ export type ReviewedDraftView = DraftView & { submit?: SubmitOutcome };
  * sign-off.
  */
 export async function setDraftReview(key: string, status: "approved" | "rejected"): Promise<ReviewedDraftView> {
-  const draft = requireDraft("set_draft_status", key);
-  if (draft.status === "submitted" || draft.status === "submitting") {
-    throw new Error(`set_draft_status: draft "${key}" is already "${draft.status}" and can't be re-reviewed`);
-  }
-  setDraftStatus(key, status);
+  requireDraft("set_draft_status", key);
   let submit: SubmitOutcome | undefined;
-  if (status === "approved") {
-    const parsed = ConfigSchema.safeParse(readRawConfig());
-    const gig = getGig(key);
-    if (parsed.success && gig) {
-      const config = parsed.data as Config;
-      if (resolveSubmitMode(gig, config).mode === "on-approval" && getSubmitAdapter(gig.sourceId) && config.applyProfile) {
-        submit = await attemptSubmit(key, config, config.applyProfile);
-      }
-    }
+  try {
+    submit = await reviewDraft(key, status);
+  } catch (e) {
+    throw new Error(`set_draft_status: ${e instanceof Error ? e.message : String(e)}`);
   }
   const view = withGig(requireDraft("set_draft_status", key));
   return submit ? { ...view, submit } : view;
@@ -196,7 +187,9 @@ export async function submitApplication(key: string): Promise<{ outcome: SubmitO
 /**
  * Asks the submit policy whether an agent that fills the application form
  * itself may send this one now. Records the decision in the audit log like
- * every other evaluation; a "yes" counts toward the daily cap.
+ * every other evaluation. Nothing is reserved: the application counts
+ * toward the daily cap once it is recorded (mark_draft_submitted), so the
+ * agent must record it right after sending and before checking the next.
  */
 export function checkSubmit(key: string): { allowed: boolean; mode: string | null; dryRun: boolean; reasons: string[]; hasSubmitAdapter: boolean } {
   const gig = requireGig("check_submit", key);

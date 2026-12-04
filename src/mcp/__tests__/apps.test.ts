@@ -187,7 +187,7 @@ describe("app view code (ui/app.js)", () => {
     expect(appJs).not.toMatch(/\.innerHTML|\.outerHTML|insertAdjacentHTML|document\.write\(/);
   });
 
-  it("only calls existing gigradar tools, none of which submit", async () => {
+  it("only calls existing gigradar tools, and never arms auto-fire or saves config", async () => {
     const called = new Set([...appJs.matchAll(/callTool\("([a-z_]+)"/g)].map((m) => m[1]));
     const { client, close } = await connectedClient();
     try {

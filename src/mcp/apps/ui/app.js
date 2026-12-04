@@ -538,7 +538,13 @@
       return (dirty ? saveEdits() : Promise.resolve())
         .then(function () { return callTool("set_draft_status", { key: key, status: status }); })
         .then(function (view) {
-          tellModel("the user " + status + " the draft for gig " + key + (status === "approved" ? " (nothing was submitted)." : "."));
+          var sent = view && view.submit ? view.submit.status : null;
+          var note = status !== "approved" ? "."
+            : sent === "submitted" ? " and it was submitted under the on-approval submit policy."
+            : sent === "failed" ? " but submitting it failed: " + view.submit.error
+            : sent === "not-submitted" ? " but it was not submitted: " + (view.submit.reasons || []).join("; ")
+            : " (nothing was submitted).";
+          tellModel("the user " + status + " the draft for gig " + key + note);
           return loadDraft(key);
         });
     });

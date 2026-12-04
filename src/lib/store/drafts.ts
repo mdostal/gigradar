@@ -42,7 +42,7 @@ function toStoredDraft(row: DraftRow): StoredDraft {
 export function saveDraft(gigKey: string, content: DraftContent, opts: DbOption & { now?: string } = {}): void {
   const db = opts.db ?? getDb();
   const now = opts.now ?? new Date().toISOString();
-  db.prepare(
+  const result = db.prepare(
     `INSERT INTO application_drafts (gig_key, content, status, generated_at, approved_at, submitted_at)
      VALUES (:gig_key, :content, 'draft', :now, NULL, NULL)
      ON CONFLICT(gig_key) DO UPDATE SET
@@ -50,8 +50,14 @@ export function saveDraft(gigKey: string, content: DraftContent, opts: DbOption 
        status = 'draft',
        generated_at = excluded.generated_at,
        approved_at = NULL,
-       submitted_at = NULL`,
+       submitted_at = NULL
+     WHERE application_drafts.status <> 'submitting'`,
   ).run({ gig_key: gigKey, content: JSON.stringify(content), now });
+  // A draft with a submission in flight must not be replaced: resetting it
+  // to 'draft' would let a second submit start for the same gig.
+  if (Number(result.changes) === 0) {
+    throw new Error(`gigradar store: saveDraft: draft "${gigKey}" has a submission in flight and can't be replaced`);
+  }
 }
 
 /** Fetch one draft by its linked gig's key. */
@@ -151,13 +157,13 @@ export function markDraftFailed(
   // A draft that was never approved (graduated or auto mode) must go back
   // to 'draft', not be recorded as approved: 'approved' counts toward
   // graduation and stamps approved_at.
+  // The status is put back directly, never through setDraftStatus(): the
+  // original approved_at must survive a failed attempt.
   const restoreTo = opts.restoreTo ?? "approved";
-  if (restoreTo === "approved") {
-    setDraftStatus(gigKey, "approved", opts);
-    return;
-  }
   const db = opts.db ?? getDb();
-  const result = db.prepare(`UPDATE application_drafts SET status = 'draft' WHERE gig_key = :gig_key`).run({ gig_key: gigKey });
+  const result = db
+    .prepare(`UPDATE application_drafts SET status = :status WHERE gig_key = :gig_key`)
+    .run({ status: restoreTo, gig_key: gigKey });
   if (Number(result.changes) === 0) {
     throw new Error(`gigradar store: markDraftFailed: no draft with gig_key "${gigKey}"`);
   }

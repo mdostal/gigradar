@@ -1720,11 +1720,14 @@ every mode.
   sanity check, a fresh gig, the daily cap. Every call writes one
   `autofire_decisions` row with its reasons.
 - **One runner.** `attemptSubmit()` (`submit-runner.ts`) evaluates, then
-  `markDraftSubmitting()` → `adapter.submit()` → `markDraftSubmitted()`. On
+  `reserveApplicationSubmission()` (marks the draft `submitting` and holds
+  a slot under the cap, in one transaction) → `adapter.submit()` →
+  `recordApplication()`. On
   failure the draft goes back to the status it had (a never-approved draft
   returns to `draft`, not `approved`) and an `error` issue is raised.
   Callers: the scheduler after an auto-draft, the MCP server's
-  `submit_application`, and approving a draft under `on-approval`.
+  `submit_application`, and approving a draft under `on-approval` from
+  the dashboard or the MCP server (`reviewDraft()`, `review.ts`).
 - **No real `SubmitAdapter` ships in the core yet** (the GoFractional one
   is paused, see the roadmap). Until one is registered, `auto` and
   `on-approval` reach "no SubmitAdapter registered" on the adapter channel;

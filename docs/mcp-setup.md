@@ -156,9 +156,11 @@ server (`src/mcp/apps/`); the agent opens one by calling its `open_*` tool.
 - **Every write asks first.** App buttons call the tools in the table
   above. The `open_*` tools are read-only (the apps re-call them to refresh);
   everything else isn't, so T3 asks before each one runs.
-- **Nothing submits.** Approving only records your sign-off. You paste the
-  copy-ready text into the job site and send it yourself, then press
-  "I submitted it", which records that and sends nothing.
+- **Sending follows your submit policy.** Under `on-approval`, Approve also
+  sends the application when the gig's source has a submit adapter. In every
+  other mode Approve only records your sign-off: you paste the copy-ready
+  text into the job site and send it yourself, then press "I submitted it",
+  which records that and sends nothing.
 - **Requirements**: T3 Code with Codex or Claude Code 2.1.301+. Apps stay
   visible after a turn but only respond while the thread's agent session is
   running. Job links open through the host (outside the app), because
