@@ -37,7 +37,7 @@ export const engineCandidate: ApplyCandidate = async (fixture, knowledge) => {
     await context.route("**/*", async (route) => {
       const request = route.request();
       if (request.url() !== fixture.gig.url) return route.abort();
-      if (request.method() === "GET") return route.fulfill({ contentType: "text/html", body: html });
+      if (request.method() === "GET") return route.fulfill({ contentType: "text/html; charset=utf-8", body: html });
       if (request.method() !== "POST") return route.abort();
       const body = request.postDataBuffer();
       if (!body) return route.abort();
@@ -46,7 +46,7 @@ export const engineCandidate: ApplyCandidate = async (fixture, knowledge) => {
         headers: { "content-type": request.headers()["content-type"] ?? "" },
         body: new Uint8Array(body),
       }).formData();
-      await route.fulfill({ contentType: "text/html", body: confirmation });
+      await route.fulfill({ contentType: "text/html; charset=utf-8", body: confirmation });
     });
     const actuator = createPlaywrightActuator(page, {
       keepOpen: true,
