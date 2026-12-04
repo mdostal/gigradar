@@ -196,7 +196,7 @@ type EmbeddedManualState =
   | { status: "ending" }
   | { status: "error"; message: string };
 
-function EmbeddedManualAssist({ sourceId, sources, onSourceIdChange }: { sourceId: string; sources: { id: string; label: string }[]; onSourceIdChange: (id: string) => void }) {
+function EmbeddedManualAssist({ sourceId, sources, onSourceIdChange, gigKey }: { gigKey?: string; sourceId: string; sources: { id: string; label: string }[]; onSourceIdChange: (id: string) => void }) {
   const [state, setState] = useState<EmbeddedManualState>({ status: "idle" });
   const [suggest, setSuggest] = useState<SuggestState>({ status: "idle" });
   const paneRef = useRef<HTMLDivElement>(null);
@@ -219,7 +219,7 @@ function EmbeddedManualAssist({ sourceId, sources, onSourceIdChange }: { sourceI
   async function handleStart() {
     setState({ status: "starting" });
     setSuggest({ status: "idle" });
-    const result = await resolveEmbeddedAssistSessionAction(sourceId);
+    const result = await resolveEmbeddedAssistSessionAction(sourceId, gigKey);
     if (!result.ok) {
       setState({ status: "error", message: result.error });
       return;
@@ -340,23 +340,6 @@ function EmbeddedManualAssist({ sourceId, sources, onSourceIdChange }: { sourceI
   );
 }
 
-/**
- * gig-detail-embedded-apply-entry-point story. `initialSourceId`/
- * `gigContext` are this component's gig-scoped entry point from
- * gig-detail-panel.tsx (via page.tsx's `searchParams`) -- both optional so
- * every existing way of reaching /profile-assist (the nav link, a bare
- * URL) is completely unchanged.
- *
- * Real, honestly-documented limitation: `initialSourceId` only pre-selects
- * the picker below -- it does not change what the session itself opens.
- * `handleStart()`/`resolveEmbeddedAssistSessionAction()` still resolve and
- * navigate to the SOURCE's registered profile-edit URL
- * (assist-session.ts's `resolveProfileUrl()`), never `gigContext.url`
- * directly -- that resolution is this app's core assist-session logic,
- * out of scope for this wiring-only story to change. `gigContext` is
- * therefore rendered as an informational banner (with its own link to the
- * real listing) rather than fed into the session's own navigation.
- */
 export function ProfileAssistClient({
   sources,
   initialSourceId,
@@ -364,7 +347,7 @@ export function ProfileAssistClient({
 }: {
   sources: { id: string; label: string }[];
   initialSourceId?: string;
-  gigContext?: { url: string; title?: string };
+  gigContext?: { url: string; title?: string; key?: string };
 }) {
   const [tab, setTab] = useState<Tab>("manual");
   const [sourceId, setSourceId] = useState(
@@ -493,7 +476,7 @@ export function ProfileAssistClient({
       return;
     }
 
-    const result = await startAssistSessionAction(sourceId, mode);
+    const result = await startAssistSessionAction(sourceId, mode, gigContext?.key);
     if (!result.ok) {
       setSession({ status: "error", message: result.error });
       return;
@@ -909,14 +892,15 @@ export function ProfileAssistClient({
             </a>
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            The session below opens this source&apos;s own profile/login page, not this exact listing — keep the
-            listing open in another tab to reference it while you work.
+            {gigContext.key
+              ? "Start opens the tracked listing. Follow its application link and review the form before submitting."
+              : "Start opens the source’s profile page. Keep the listing open in another tab for reference."}
           </p>
         </div>
       )}
 
       <div className="flex gap-2" role="tablist" aria-label="Autonomy mode">
-        {TABS.map((t) => (
+        {TABS.filter((t) => !gigContext?.key || t.id === "manual").map((t) => (
           <button
             key={t.id}
             type="button"
@@ -935,7 +919,7 @@ export function ProfileAssistClient({
 
       {tab === "manual" &&
         (isTauri() ? (
-          <EmbeddedManualAssist sourceId={sourceId} sources={sources} onSourceIdChange={setSourceId} />
+          <EmbeddedManualAssist sourceId={sourceId} sources={sources} onSourceIdChange={setSourceId} gigKey={gigContext?.key} />
         ) : (
           <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
             {session.status === "idle" || session.status === "starting" || session.status === "error" ? (

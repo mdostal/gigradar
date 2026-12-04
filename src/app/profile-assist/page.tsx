@@ -1,3 +1,4 @@
+import { getGig } from "@/lib/store";
 import { KNOWN_SOURCES } from "@/lib/sources/origins";
 import { readRawConfig } from "@/lib/config/save";
 import { ProfileAssistClient } from "./profile-assist-client";
@@ -30,22 +31,14 @@ export const dynamic = "force-dynamic";
  * assist-session.ts's own actionable "set settings.profileUrl" error
  * rather than pretending the option doesn't exist.
  *
- * gig-detail-embedded-apply-entry-point story. `searchParams` is this
- * route's deep-link entry point from gig-detail-panel.tsx's new "Apply
- * with profile assist" action: `sourceId` pre-selects that source in the
- * picker below (falling back to the default first-source behavior when
- * absent/unrecognized, so every other existing entry point to this page is
- * unchanged), and `gigUrl`/`gigTitle` are passed straight through for
- * ProfileAssistClient to display as context -- see that component's own
- * comment for the real limitation this does NOT solve (the session itself
- * still opens the source's registered profile URL, not `gigUrl` directly).
  */
 export default async function ProfileAssistPage({
   searchParams,
 }: {
-  searchParams: Promise<{ sourceId?: string; gigUrl?: string; gigTitle?: string }>;
+  searchParams: Promise<{ sourceId?: string; gigUrl?: string; gigTitle?: string; gigKey?: string }>;
 }) {
-  const { sourceId, gigUrl, gigTitle } = await searchParams;
+  const { sourceId, gigUrl, gigTitle, gigKey } = await searchParams;
+  const gig = gigKey ? getGig(gigKey) : undefined;
   const knownBrowserSessionSources = KNOWN_SOURCES.filter((s) => s.auth === "browser-session").map((s) => ({
     id: s.id,
     label: s.label,
@@ -74,9 +67,9 @@ export default async function ProfileAssistPage({
         desktop, you stay in control the whole time.
       </p>
       <ProfileAssistClient
-        sources={browserSessionSources}
-        initialSourceId={sourceId}
-        gigContext={gigUrl ? { url: gigUrl, title: gigTitle } : undefined}
+        sources={gig ? browserSessionSources.filter((s) => s.id === gig.sourceId) : browserSessionSources}
+        initialSourceId={gig?.sourceId ?? sourceId}
+        gigContext={gig ? { url: gig.url, title: gig.title, key: gig.key } : gigUrl ? { url: gigUrl, title: gigTitle } : undefined}
       />
     </main>
   );

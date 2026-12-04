@@ -30,9 +30,10 @@
 // prompt. See draft.test.ts's prompt-grounding test.
 import { type FilePart, NoOutputGeneratedError, Output, type TextPart, generateText } from "ai";
 import { z } from "zod";
-import type { ApplyProfileConfig, Config, DraftContent, DraftFormat, Gig, Profile } from "../types.js";
+import type { ApplicationTerms, ApplyProfileConfig, Config, DraftContent, DraftFormat, Gig, Profile } from "../types.js";
 import { createAiSdkModel, generateHarnessObject, toHarnessContentBlocks } from "../config/llm-client.js";
 import type { LlmCredential } from "../config/env-store.js";
+import { effectiveEngagementType } from "../matching/gate.js";
 import { getSource } from "../sources/source.js";
 import { loadResume, pickResume } from "../documents/resume-store.js";
 import { buildResumeContentBlock } from "../profile-ingestion/extract.js";
@@ -161,6 +162,25 @@ const FORMAT_INSTRUCTIONS: Record<DraftFormat, string> = {
     "(answers, keyed by question) — e.g. years of experience, availability, or rate expectations, if implied.",
 };
 
+export function applicationTermsBlock(gig: Gig, terms: ApplicationTerms): string {
+  const fullTime = effectiveEngagementType(gig) === "full-time";
+  const rate = gig.rate;
+  const top = rate?.max ?? rate?.min;
+  const floor = fullTime ? terms.annualFloor : terms.hourlyFloor;
+  const unit = fullTime ? "year" : "hour";
+  if (rate?.unit === unit && top !== undefined && top < floor) {
+    throw new Error(`Posted pay tops out at USD ${top}/${unit}, below the USD ${floor}/${unit} application floor.`);
+  }
+
+  const hourlyAsk = rate?.unit === "hour" ? top ?? terms.hourlyAsk : terms.hourlyAsk;
+  return [
+    `Availability: ${terms.availableWeeklyHours} hours per week.`,
+    fullTime
+      ? `Minimum full-time salary: USD ${floor}/year. Use this only if asked for a minimum.`
+      : `If asked for an hourly rate, quote USD ${hourlyAsk}/hour. Minimum acceptable hourly rate: USD ${floor}/hour. Use the minimum only if asked for a minimum.`,
+  ].join("\n");
+}
+
 /**
  * Drafts one gig's application via a single LLM call using the Vercel AI
  * SDK's forced structured output (`output: Output.object(...)`, never
@@ -206,7 +226,9 @@ export async function generateDraft(
   credential: LlmCredential,
   format: DraftFormat = "cover-letter",
   resumeId?: string,
+  terms?: ApplicationTerms,
 ): Promise<DraftContent> {
+  const termsBlock = terms ? applicationTermsBlock(gig, terms) : undefined;
   const selectedResume = pickResume(applyProfile.resumes, resumeId);
   const resumeFile = selectedResume ? loadResume(selectedResume.path) : undefined;
   const resumeBlock = resumeFile
@@ -228,7 +250,11 @@ export async function generateDraft(
         " CRITICAL: never invent, embellish, or assume experience, skills, employers, dates, or figures that are " +
         "not explicitly present in the applicant data/resume below. If something isn't stated, do not claim it.",
     },
-    { type: "text", text: buildApplicantDataBlock(profile, applyProfile) },
+    {
+      type: "text",
+      text: buildApplicantDataBlock(profile, terms ? { ...applyProfile, rateAnchor: undefined } : applyProfile),
+    },
+    ...(termsBlock ? [{ type: "text" as const, text: termsBlock }] : []),
     ...(resumeBlock ? [{ type: "text" as const, text: "The applicant's real, current resume file follows:" }, resumeBlock] : []),
     { type: "text", text: buildGigDataBlock(gig) },
     { type: "text", text: `Now report the complete drafted application via the ${DRAFT_TOOL_NAME} structured output.` },
