@@ -717,7 +717,7 @@ export interface DraftContent {
   resumeId?: string;
   /** Imported career passages provided to the draft model. */
   profileEvidence?: Array<{ source: string; passage: string; offset: number }>;
-  /** Passage used to select a stored resume by its original filename. */
+  /** Passage used to select a stored resume by matching document bytes. */
   resumeChoiceEvidence?: { source: string; passage: string; offset: number };
 }
 

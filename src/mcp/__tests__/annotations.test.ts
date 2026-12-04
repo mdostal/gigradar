@@ -16,6 +16,8 @@ const EXPECTED = {
   list_drafts: READ_ONLY,
   get_draft: READ_ONLY,
   get_prep_packet: READ_ONLY,
+  get_profile_tree: READ_ONLY,
+  search_profile: READ_ONLY,
   list_issues: READ_ONLY,
   list_sources: READ_ONLY,
   get_source_health: READ_ONLY,
@@ -59,7 +61,7 @@ describe("tool annotations", () => {
 
   it("only tools that change nothing are read-only, and none is marked destructive", () => {
     for (const [name, a] of Object.entries(EXPECTED)) {
-      const reads = /^(list_|get_|explain_)/.test(name);
+      const reads = /^(list_|get_|explain_|search_)/.test(name);
       expect({ name, readOnly: a.readOnlyHint }).toEqual({ name, readOnly: reads });
       expect(a.destructiveHint).toBe(false);
     }

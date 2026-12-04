@@ -7,6 +7,7 @@ export function registerProfileTools(server: McpServer) {
   server.registerTool(
     "get_profile_tree",
     {
+      title: "Get career profile tree",
       description: "Read the locally imported career profile tree with supporting passages and date variants.",
       annotations: READ_ONLY,
     },
@@ -15,6 +16,7 @@ export function registerProfileTools(server: McpServer) {
   server.registerTool(
     "search_profile",
     {
+      title: "Search career profile",
       description: "Search the imported career profile for matching career evidence.",
       inputSchema: { query: z.string().trim().min(1), limit: z.number().int().min(1).max(50).optional() },
       annotations: READ_ONLY,

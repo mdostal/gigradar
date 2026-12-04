@@ -30,7 +30,7 @@
 // prompt. See draft.test.ts's prompt-grounding test.
 import { type FilePart, NoOutputGeneratedError, Output, type TextPart, generateText } from "ai";
 import { z } from "zod";
-import { basename } from "node:path";
+import { createHash } from "node:crypto";
 import type { ApplyProfileConfig, Config, DraftContent, DraftFormat, Gig, Profile } from "../types.js";
 import { createAiSdkModel, generateHarnessObject, toHarnessContentBlocks } from "../config/llm-client.js";
 import type { LlmCredential } from "../config/env-store.js";
@@ -211,17 +211,35 @@ export async function generateDraft(
 ): Promise<DraftContent> {
   const matches = searchProfile(await readProfile(), `${gig.title} ${gig.description ?? ""}`, 8);
   const profileEvidence = matches.flatMap(({ node }) => node.evidence.slice(0, 3));
-  const candidate = resumeId === undefined ? profileEvidence.find(({ source }) => {
-    if (URL.canParse(source) || !/\.(pdf|docx?|rtf|odt|txt)$/i.test(source)) return false;
-    return applyProfile.resumes?.filter(({ label }) => label === basename(source)).length === 1;
-  }) : undefined;
-  const matchedResume = candidate && applyProfile.resumes?.find(({ label }) => label === basename(candidate.source));
-  const selectedResume = pickResume(applyProfile.resumes, resumeId ?? matchedResume?.id);
-  const provenance = profileEvidence.length ? {
-    profileEvidence,
-    ...(matchedResume && candidate ? { resumeChoiceEvidence: candidate } : {}),
-  } : {};
-  const resumeFile = selectedResume ? loadResume(selectedResume.path) : undefined;
+  const evidenceByHash = new Map<string, (typeof profileEvidence)[number]>();
+  for (const evidence of profileEvidence) {
+    if (evidence.documentHash && !evidenceByHash.has(evidence.documentHash)) {
+      evidenceByHash.set(evidence.documentHash, evidence);
+    }
+  }
+  let selectedResume = pickResume(applyProfile.resumes, resumeId);
+  let resumeFile = selectedResume ? loadResume(selectedResume.path) : undefined;
+  let resumeChoiceEvidence;
+  if (resumeId === undefined && evidenceByHash.size) {
+    let bestRank = Infinity;
+    const rankedHashes = [...evidenceByHash.keys()];
+    for (const resume of applyProfile.resumes ?? []) {
+      const file = resume.id === selectedResume?.id ? resumeFile : loadResume(resume.path);
+      if (!file) continue;
+      const hash = createHash("sha256").update(file.data).digest("hex");
+      const rank = rankedHashes.indexOf(hash);
+      if (rank < 0 || rank >= bestRank) continue;
+      bestRank = rank;
+      selectedResume = resume;
+      resumeFile = file;
+      resumeChoiceEvidence = evidenceByHash.get(hash);
+      if (rank === 0) break;
+    }
+  }
+  const provenance = {
+    ...(profileEvidence.length ? { profileEvidence } : {}),
+    ...(resumeChoiceEvidence ? { resumeChoiceEvidence } : {}),
+  };
   const resumeBlock = resumeFile
     ? buildResumeContentBlock(
         resumeFile.mediaType === "application/pdf"

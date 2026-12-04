@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { lstat, mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -70,7 +71,16 @@ async function* fileDocuments(path: string): AsyncGenerator<ProfileDocument> {
     }
     const extension = extname(path).toLowerCase();
     if (!metadata.isFile() || !(textExtensions.has(extension) || officeExtensions.has(extension) || extension === ".pdf")) return;
-    yield { source: path, load: () => convertFile(path) };
+    yield {
+      source: path,
+      async load() {
+        if (metadata.size > 32 * 1024 * 1024) throw new Error("Document exceeds size limit");
+        const bytes = await readFile(path);
+        const text = textExtensions.has(extension) ? bytes.toString("utf8") : await convertFile(path);
+        if (Buffer.byteLength(text) > maxBytes) throw new Error("Text exceeds size limit");
+        return { text, documentHash: createHash("sha256").update(bytes).digest("hex") };
+      },
+    };
   } catch {
     yield { source: path, load: async () => { throw new Error("Unable to read corpus path"); } };
   }

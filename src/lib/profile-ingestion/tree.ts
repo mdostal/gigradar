@@ -14,7 +14,7 @@ export const profileClaimSchema = z.object({
 
 export const profileExtractionSchema = z.object({ claims: z.array(profileClaimSchema) });
 export type ProfileClaim = z.infer<typeof profileClaimSchema>;
-export type Evidence = { source: string; passage: string; offset: number };
+export type Evidence = { source: string; passage: string; offset: number; documentHash?: string };
 export type ProfileNode = {
   kind: ProfileClaim["kind"];
   name: string;
@@ -23,7 +23,7 @@ export type ProfileNode = {
   dates: Array<{ start: string | null; end: string | null; evidence: Evidence[] }>;
 };
 export type ProfileTree = { people: ProfileNode[]; employers: ProfileNode[]; other: ProfileNode[] };
-export type ProfileDocument = { source: string; load: () => Promise<string>; extract?: (text: string) => Promise<ProfileClaim[]> };
+export type ProfileDocument = { source: string; load: () => Promise<string | { text: string; documentHash: string }>; extract?: (text: string) => Promise<ProfileClaim[]> };
 
 const normalize = (name: string) => name.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? name;
 
@@ -84,7 +84,9 @@ export async function ingestProfileDocuments(
   for await (const document of documents) {
     let stage: "read" | "extract" = "read";
     try {
-      const text = await document.load();
+      const loaded = await document.load();
+      const text = typeof loaded === "string" ? loaded : loaded.text;
+      const documentHash = typeof loaded === "string" ? undefined : loaded.documentHash;
       if (!text.trim()) throw new Error("Empty document");
       stage = "extract";
       const hash = createHash("sha256").update("profile-v1\0").update(document.extract ? "structured\0" : "model\0").update(text).digest("hex");
@@ -103,7 +105,7 @@ export async function ingestProfileDocuments(
       }
       for (const claim of claims) {
         const offset = text.indexOf(claim.passage);
-        if (offset >= 0) addClaim(tree, claim, { source: document.source, passage: claim.passage, offset }, aliases);
+        if (offset >= 0) addClaim(tree, claim, { source: document.source, passage: claim.passage, offset, documentHash }, aliases);
       }
     } catch {
       failures.push({ source: document.source, stage });
