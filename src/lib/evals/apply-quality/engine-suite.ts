@@ -1,6 +1,6 @@
 import { BUILTIN_ATS_DRIVERS } from "../../apply/engine/register-builtin.js";
 import { BUILTIN_KNOWLEDGE } from "./builtin.js";
-import type { EvalSuite } from "./fixtures.js";
+import { buildSuite, type EvalSuite } from "./fixtures.js";
 import type { FormFixture } from "./types.js";
 
 const gig = {
@@ -67,5 +67,6 @@ export function loadEngineSuite(): EvalSuite {
       throw new Error(`apply evals: no successful saved form for shipped driver "${driver.id}"`);
     }
   }
-  return { name: "engine", dir: "fixtures/engine", knowledge: BUILTIN_KNOWLEDGE, fixtures };
+  const dir = "src/lib/evals/apply-quality/fixtures/engine";
+  return buildSuite("engine", dir, BUILTIN_KNOWLEDGE, fixtures.map((data) => ({ file: `${dir}/${data.id}.html`, data })));
 }
