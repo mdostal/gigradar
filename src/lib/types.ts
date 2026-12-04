@@ -168,6 +168,34 @@ export interface ResumeRecord {
   path: string;
   /** ISO datetime this resume was uploaded/added. */
   uploadedAt: string;
+  /**
+   * PANT-1840: the file name the resume was uploaded under (e.g.
+   * "jane-doe-ai.pdf"). A job site's review page shows the file name, not
+   * gigradar's label, so `apply/resume-choice.ts`'s
+   * `verifyReviewPageResume()` compares the page against this as well as
+   * `label`. Absent on resumes stored before this field existed.
+   */
+  fileName?: string;
+}
+
+/**
+ * PANT-1840: one role-to-resume rule. `applyProfile.resumeRules` is an
+ * ORDERED list and the first rule that matches a gig wins -- the same
+ * "first match, in declared order" precedence tiering and rank buckets use.
+ * A rule matches when `pattern` (a case-insensitive regular expression)
+ * matches the gig title, or when any of `keywords` appears as a whole word
+ * in the title or description. At least one of the two is required (the
+ * config schema enforces it). See `apply/resume-choice.ts`.
+ */
+export interface ResumeRule {
+  /** Case-insensitive regular expression tested against the gig title. */
+  pattern?: string;
+  /** Whole words/phrases, case-insensitive, looked for in the title and the description. */
+  keywords?: string[];
+  /** The `ResumeRecord.id` to use when this rule matches. */
+  resumeId: string;
+  /** Optional note shown in the reason ("AI roles get the agentic resume"). */
+  note?: string;
 }
 
 /**
@@ -201,6 +229,10 @@ export interface ApplyProfileConfig {
    * install that only ever has one.
    */
   resumes?: ResumeRecord[];
+  /** PANT-1840: ordered role-to-resume rules, first match wins. See `ResumeRule`. */
+  resumeRules?: ResumeRule[];
+  /** PANT-1840: the resume used when no rule matches. Omitted with more than one resume stored means "no resume chosen" for an unmatched gig, never a silent pick. */
+  defaultResumeId?: string;
   /** career-documents epic, persisted-links story: portfolio/GitHub/personal-site links -- generalizes linkedInUrl (kept unchanged) into a real list. Read by buildApplicantDataBlock() so every LLM call site (generateDraft, generatePrepPacket) picks it up automatically. */
   links?: string[];
 }
@@ -724,6 +756,8 @@ export interface DraftContent {
    * falling back to the first one.
    */
   resumeId?: string;
+  /** PANT-1840: why `resumeId` was chosen ("rule 2 matched the title: /\\bai\\b/"), stamped when the draft is staged. */
+  resumeReason?: string;
 }
 
 /**
