@@ -7,16 +7,21 @@ import os from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { recordApplication } from "../../store/applications.js";
 import { closeDb, getDb } from "../../store/db.js";
+import { recordScan } from "../../store/gigs.js";
 import {
   enqueueApplication,
+  extendApplyLease,
   getApplyAttempt,
   getApplyItem,
+  getPlatformHold,
   listApplyAttempts,
   listApplyQueue,
   startApplyAttempt,
 } from "../../store/index.js";
 import type { Config } from "../../types.js";
+import { findDuplicateApplication } from "../dedupe.js";
 import {
   DEFAULT_PLATFORM_RATE_LIMITS,
   nextApplyItem,
@@ -104,6 +109,34 @@ describe("platformDailyCap / remainingToday", () => {
     expect(remainingToday("greenhouse", config, { db, now: at(DAY - 1) })).toBe(3);
     expect(remainingToday("greenhouse", config, { db, now: at(DAY) })).toBe(4);
     expect(remainingToday("greenhouse", config, { db, now: at(DAY + 2 * HOUR) })).toBe(5);
+  });
+
+  it("counts a submission whose lane died before reporting it, once the item is known to be submitted", () => {
+    const config = cfg({ rateLimits: { greenhouse: { perDay: 5 } } });
+    enqueue("1");
+    const claimed = nextApplyItem({ platform: "greenhouse", lane: "lane-1", config, now: at(0), leaseMs: 60_000 }, { db });
+    startApplyAttempt({ queueId: claimed.item!.id, gigKey: "src:1", platform: "greenhouse", lane: "lane-1" }, { db, now: at(0) });
+    // lane-1 submits on the site and dies. The next call recovers the item.
+    const again = nextApplyItem({ platform: "greenhouse", lane: "lane-2", config, now: at(5) }, { db });
+    expect(again.item?.needsCheck).toBe(true);
+    expect(remainingToday("greenhouse", config, { db, now: at(6) })).toBe(5);
+
+    // lane-2's check finds the application on the site and records it.
+    const attemptId = startApplyAttempt({ queueId: again.item!.id, gigKey: "src:1", platform: "greenhouse", lane: "lane-2" }, { db, now: at(6) });
+    recordApplyResult(again.item!.id, attemptId, { status: "submitted", confirmation: "Already applied banner" }, { db, now: at(7), config });
+    // One application, counted once (not once per attempt).
+    expect(remainingToday("greenhouse", config, { db, now: at(8) })).toBe(4);
+  });
+
+  it("counts applications recorded on the platform's channel by any other means", () => {
+    const config = cfg({ rateLimits: { greenhouse: { perDay: 5 } } });
+    recordScan([{ sourceId: "src", gigs: [{ sourceId: "src", externalId: "h1", title: "Staff Engineer", company: "Example Robotics", url: "https://example.test/h1" }] }], {
+      db,
+      now: at(-60),
+    });
+    recordApplication({ gigKey: "src:h1", channel: "greenhouse", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: at(0) }, { db });
+    expect(remainingToday("greenhouse", config, { db, now: at(10) })).toBe(4);
+    expect(remainingToday("greenhouse", config, { db, now: at(DAY) })).toBe(5);
   });
 
   it("never goes below zero", () => {
@@ -201,7 +234,7 @@ describe("nextApplyItem", () => {
 
     const next = nextApplyItem({ platform: "greenhouse", lane: "lane-2", config: cfg(), now: at(6) }, { db });
     expect(next.recovered.map((i) => i.gigKey)).toEqual(["src:1"]);
-    expect(next.item).toMatchObject({ gigKey: "src:1", state: "running", attempts: 2, leaseOwner: "lane-2", lastStatus: "interrupted" });
+    expect(next.item).toMatchObject({ gigKey: "src:1", state: "running", attempts: 2, leaseOwner: "lane-2", lastStatus: "interrupted", needsCheck: true });
     expect(getApplyAttempt(attemptId, { db })).toMatchObject({ status: "interrupted", finishedAt: at(6) });
   });
 
@@ -213,6 +246,85 @@ describe("nextApplyItem", () => {
     const third = nextApplyItem({ platform: "greenhouse", lane: "c", config, now: at(10), leaseMs: 60_000 }, { db });
     expect(third).toMatchObject({ item: null, reason: "empty" });
     expect(third.recovered[0]).toMatchObject({ state: "parked", lastStatus: "interrupted" });
+  });
+
+  it("marks interrupted an old attempt that no running item stands behind", () => {
+    const orphan = startApplyAttempt({ gigKey: "src:free", platform: "greenhouse" }, { db, now: at(0) });
+    const fresh = startApplyAttempt({ gigKey: "src:free2", platform: "greenhouse" }, { db, now: at(55) });
+    nextApplyItem({ platform: "greenhouse", lane: "lane-1", config: cfg(), now: at(60) }, { db });
+    expect(getApplyAttempt(orphan, { db })?.status).toBe("interrupted");
+    expect(getApplyAttempt(fresh, { db })?.status).toBe("running");
+  });
+
+  it("says so when the only waiting item's gig is being applied to on another platform", () => {
+    enqueue("1", "greenhouse");
+    enqueue("1", "lever");
+    expect(nextApplyItem({ platform: "greenhouse", lane: "lane-1", config: cfg(), now: at(0) }, { db }).item?.platform).toBe("greenhouse");
+    expect(nextApplyItem({ platform: "lever", lane: "lane-2", config: cfg(), now: at(1) }, { db })).toMatchObject({ item: null, reason: "in-flight" });
+  });
+});
+
+describe("a slow lane and a second lane on the same item", () => {
+  const LEASE = 15 * 60_000;
+
+  function laneA() {
+    enqueue("1");
+    const a = nextApplyItem({ platform: "greenhouse", lane: "lane-a", config: cfg(), now: at(0), leaseMs: LEASE }, { db });
+    const attemptId = startApplyAttempt({ queueId: a.item!.id, gigKey: "src:1", platform: "greenhouse", lane: "lane-a" }, { db, now: at(0) });
+    return { queueId: a.item!.id, attemptId };
+  }
+
+  it("a heartbeat keeps the item with the slow lane: the second lane gets nothing and there is one submission", () => {
+    const a = laneA();
+    expect(extendApplyLease(a.queueId, { lane: "lane-a", leaseMs: LEASE, now: at(10) }, { db })).not.toBeNull();
+    const b = nextApplyItem({ platform: "greenhouse", lane: "lane-b", config: cfg(), now: at(16), leaseMs: LEASE }, { db });
+    expect(b).toMatchObject({ item: null, recovered: [] });
+    recordApplyResult(a.queueId, a.attemptId, { status: "submitted", confirmation: "Application received" }, { db, now: at(20) });
+    expect(listApplyAttempts({ status: "submitted" }, { db })).toHaveLength(1);
+  });
+
+  it("without a heartbeat the second lane gets the item flagged for a check, and the first lane's late failure changes nothing", () => {
+    const a = laneA();
+    const b = nextApplyItem({ platform: "greenhouse", lane: "lane-b", config: cfg(), now: at(16), leaseMs: LEASE }, { db });
+    expect(b.item).toMatchObject({ id: a.queueId, needsCheck: true, leaseOwner: "lane-b" });
+    expect(extendApplyLease(a.queueId, { lane: "lane-a", now: at(17) }, { db })).toBeNull(); // lane-a learns it lost the item
+
+    const late = recordApplyResult(a.queueId, a.attemptId, { status: "failed", reasons: ["timeout"] }, { db, now: at(18) });
+    expect(late.ignored).toBe(true);
+    expect(late.reason).toMatch(/interrupted|lease/);
+    expect(late.item).toMatchObject({ state: "running", leaseOwner: "lane-b", attempts: 2 });
+    // The log still says what lane-a saw.
+    expect(late.attempt).toMatchObject({ status: "failed", reasons: ["timeout"], finishedAt: at(18) });
+  });
+
+  it("the first lane's late submission is kept, and then the second lane cannot submit or requeue", () => {
+    const a = laneA();
+    const b = nextApplyItem({ platform: "greenhouse", lane: "lane-b", config: cfg(), now: at(16), leaseMs: LEASE }, { db });
+    const bAttempt = startApplyAttempt({ queueId: b.item!.id, gigKey: "src:1", platform: "greenhouse", lane: "lane-b" }, { db, now: at(16) });
+
+    const sent = recordApplyResult(a.queueId, a.attemptId, { status: "submitted", confirmation: "Application received" }, { db, now: at(17) });
+    expect(sent).toMatchObject({ ignored: false, item: { state: "done", lastStatus: "submitted" }, attempt: { status: "submitted" } });
+
+    // lane-b checks before filling (it was told to) and finds the submission.
+    expect(findDuplicateApplication({ gigKey: "src:1", company: "Example Co 1", role: "Staff Engineer", queueId: b.item!.id }, { db })).toMatchObject({
+      gigKey: "src:1",
+      inFlight: false,
+    });
+    expect(extendApplyLease(a.queueId, { lane: "lane-b", now: at(18) }, { db })).toBeNull();
+    const dup = recordApplyResult(a.queueId, bAttempt, { status: "failed" }, { db, now: at(19) });
+    expect(dup).toMatchObject({ ignored: true, item: { state: "done", lastStatus: "submitted" } });
+    expect(listApplyAttempts({ status: "submitted" }, { db })).toHaveLength(1);
+  });
+
+  it("a stale lane's late failure cannot requeue an item that is already closed", () => {
+    const a = laneA();
+    const b = nextApplyItem({ platform: "greenhouse", lane: "lane-b", config: cfg(), now: at(16), leaseMs: LEASE }, { db });
+    const bAttempt = startApplyAttempt({ queueId: b.item!.id, gigKey: "src:1", platform: "greenhouse", lane: "lane-b" }, { db, now: at(16) });
+    recordApplyResult(a.queueId, bAttempt, { status: "closed" }, { db, now: at(17) });
+    expect(recordApplyResult(a.queueId, a.attemptId, { status: "failed" }, { db, now: at(18) })).toMatchObject({
+      ignored: true,
+      item: { state: "done", lastStatus: "closed" },
+    });
   });
 });
 
@@ -246,7 +358,7 @@ describe("recordApplyResult", () => {
       answersUsed: [{ label: "Notice period", source: "answer-memory:notice-period" }],
     });
     expect(done.item).toMatchObject({ state: "done", lastStatus: "submitted", lastNote: "confirmation page" });
-    expect(done).toMatchObject({ deferredUntil: null, deferredCount: 0 });
+    expect(done).toMatchObject({ deferredUntil: null, deferredCount: 0, ignored: false, reason: null, released: [] });
   });
 
   it("uses the reasons as the item's note when no note is given", () => {
@@ -282,9 +394,11 @@ describe("recordApplyResult", () => {
     enqueue("1");
     expect(runOne("greenhouse", config, 0, "failed")).toBe("src:1");
     expect(listApplyQueue({ state: "queued" }, { db })).toHaveLength(1);
-    expect(runOne("greenhouse", config, 1, "failed")).toBe("src:1");
+    // Not straight away: a failed item waits out a short backoff first.
+    expect(nextApplyItem({ platform: "greenhouse", lane: "lane-1", config, now: at(1) }, { db })).toMatchObject({ item: null, reason: "deferred", availableAt: at(5) });
+    expect(runOne("greenhouse", config, 5, "failed")).toBe("src:1");
     expect(listApplyQueue({ state: "parked" }, { db })).toHaveLength(1);
-    expect(runOne("greenhouse", config, 2, "failed")).toBe("empty");
+    expect(runOne("greenhouse", config, 60, "failed")).toBe("empty");
     expect(listApplyAttempts({ status: "failed" }, { db })).toHaveLength(2);
   });
 
@@ -295,9 +409,9 @@ describe("recordApplyResult", () => {
     const result = recordApplyResult(queueId, attemptId, { status: "rate-limited", note: "daily limit banner" }, { db, now: at(35) });
 
     expect(result.deferredUntil).toBe(at(35 + DAY));
-    expect(result.deferredCount).toBe(2);
+    expect(result.deferredCount).toBe(3); // the item itself and the two behind it
     expect(result.item).toMatchObject({ state: "deferred", notBefore: at(35 + DAY), attempts: 0, lastStatus: "rate-limited" });
-    expect(listApplyQueue({ platform: "greenhouse" }, { db }).every((i) => i.notBefore === at(35 + DAY))).toBe(true);
+    expect(getPlatformHold("greenhouse", { db, now: at(36) })).toBe(at(35 + DAY));
 
     const waiting = nextApplyItem({ platform: "greenhouse", lane: "lane-1", config: cfg(), now: at(35 + DAY - 1) }, { db });
     expect(waiting).toMatchObject({ item: null, reason: "deferred", availableAt: at(35 + DAY) });
@@ -306,6 +420,51 @@ describe("recordApplyResult", () => {
     expect(runOne("greenhouse", cfg(), 35 + DAY)).toBe("src:1");
     expect(runOne("greenhouse", cfg(), 36 + DAY)).toBe("src:2");
     expect(runOne("greenhouse", cfg(), 37 + DAY)).toBe("src:3");
+  });
+
+  it("a rate-limited platform does not drain items enqueued after the limit was hit", () => {
+    enqueue("1");
+    const { queueId, attemptId } = claimAndStart("greenhouse", 0);
+    recordApplyResult(queueId, attemptId, { status: "rate-limited" }, { db, now: at(5) });
+
+    enqueueApplication(
+      { gigKey: "src:new", platform: "greenhouse", url: "https://example.test/jobs/new", company: "Example Co new", role: "Staff Engineer", hasDraft: true },
+      { db, now: at(10) },
+    );
+    expect(nextApplyItem({ platform: "greenhouse", lane: "lane-1", config: cfg(), now: at(11) }, { db })).toMatchObject({
+      item: null,
+      reason: "deferred",
+      availableAt: at(5 + DAY),
+    });
+    expect(runOne("greenhouse", cfg(), 5 + DAY)).toBe("src:new");
+  });
+
+  it("a rate limit seen by a lane that lost its item still holds the platform", () => {
+    enqueue("1");
+    const first = nextApplyItem({ platform: "greenhouse", lane: "lane-a", config: cfg(), now: at(0), leaseMs: 60_000 }, { db });
+    const attemptId = startApplyAttempt({ queueId: first.item!.id, gigKey: "src:1", platform: "greenhouse", lane: "lane-a" }, { db, now: at(0) });
+    nextApplyItem({ platform: "greenhouse", lane: "lane-b", config: cfg(), now: at(5) }, { db });
+
+    const late = recordApplyResult(first.item!.id, attemptId, { status: "rate-limited" }, { db, now: at(6) });
+    expect(late).toMatchObject({ ignored: true, deferredUntil: at(6 + DAY), item: { state: "running", leaseOwner: "lane-b" } });
+    expect(getPlatformHold("greenhouse", { db, now: at(7) })).toBe(at(6 + DAY));
+  });
+
+  it("a duplicate of an application still in flight is parked, then released when that application fails", () => {
+    const config = cfg({ maxAttempts: 1 });
+    const first = enqueue("1", "greenhouse");
+    const second = enqueue("2", "lever");
+    const a = claimAndStart("greenhouse", 0, config);
+    const b = claimAndStart("lever", 1, config);
+
+    const dup = recordApplyResult(b.queueId, b.attemptId, { status: "duplicate", duplicateOf: first.id, reasons: ["same role via greenhouse"] }, { db, now: at(2), config });
+    expect(dup.item).toMatchObject({ id: second.id, state: "parked", lastStatus: "duplicate-pending", duplicateOf: first.id });
+    expect(dup.attempt.status).toBe("duplicate");
+
+    const failed = recordApplyResult(a.queueId, a.attemptId, { status: "failed" }, { db, now: at(3), config });
+    expect(failed.item.state).toBe("parked");
+    expect(failed.released.map((i) => i.id)).toEqual([second.id]);
+    expect(runOne("lever", config, 4)).toBe("src:2");
   });
 });
 
