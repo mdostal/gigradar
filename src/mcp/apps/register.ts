@@ -13,9 +13,10 @@
 // the host. Those tools are not read-only, so T3 asks the user before each
 // one runs. The open_* tools are read-only and only re-read state.
 //
-// No submit path: nothing here (or in ui/app.js) submits an application.
-// "I submitted it" calls mark_draft_submitted, which records the user's own
-// submission and sends nothing.
+// Submitting follows the owner's submit policy (see tools/drafts.ts): the
+// app's Approve calls set_draft_status, which sends the application only
+// under the "on-approval" mode. "I submitted it" calls mark_draft_submitted,
+// which records a submission made elsewhere and sends nothing itself.
 import { RESOURCE_MIME_TYPE, registerAppResource, registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -123,7 +124,7 @@ export function registerApps(server: McpServer): void {
     {
       title: "Open draft review",
       description:
-        "Show a gig's application draft as an interactive app in the thread: edit the cover text and answers while it is a draft, approve or reject it, copy the ready text, open the real job page, and record \"I submitted it\". Approving never submits anything; the user submits on the job site themselves.",
+        "Show a gig's application draft as an interactive app in the thread: edit the cover text and answers while it is a draft, approve or reject it, copy the ready text, open the real job page, and record \"I submitted it\". Approving sends the application only when the submit policy for the gig is on-approval; otherwise the user submits on the job site themselves.",
       inputSchema: { key: z.string().min(1).describe(DRAFT_KEY_DESCRIPTION) },
       annotations: READ_ONLY,
       _meta: { ui: { resourceUri: APP_URIS["draft-review"] } },

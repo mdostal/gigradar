@@ -587,9 +587,9 @@
         }),
         h("div", { class: "row-actions" },
           h("button", { type: "button", id: "save-edits", class: "btn", disabled: !!state.busy || !draftDirty(), onclick: function () { act("Saving edits", function () { return saveEdits().then(function () { return loadDraft(v.gigKey); }); }); } }, "Save edits"),
-          button("Approve", function () { review("approved"); }, { kind: "primary", title: "Approve (saves your edits first). Approving never submits." }),
+          button("Approve", function () { review("approved"); }, { kind: "primary", title: "Approve (saves your edits first). Sends the application only if your submit policy is on-approval." }),
           button("Reject", function () { review("rejected"); }, { kind: "danger" })),
-        h("p", { class: "muted small" }, "Approving marks the draft ready. It never submits anything: you send it on the job site yourself."));
+        h("p", { class: "muted small" }, "Approving marks the draft ready. If your submit policy for this gig is on-approval, approving also sends it; otherwise you send it on the job site yourself."));
     } else {
       var ta = h("textarea", { rows: "14", readonly: true, value: v.copyText, "aria-label": "Copy-ready application text" });
       body = h("section", { class: "card" },

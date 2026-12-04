@@ -3,13 +3,17 @@
 // interview-prep packet reads/generation. Thin clients of the same src/lib
 // calls the dashboard's Server Actions make (src/app/actions.ts).
 //
-// NO SUBMIT PATH. Approving a draft only changes its status; nothing here
-// imports src/lib/submit/, src/lib/apply/autofire.ts, markDraftSubmitting()
-// or markDraftFailed(), and no tool calls a SubmitAdapter. Submitting an
-// application stays a separate, explicit human step outside MCP.
-// mark_draft_submitted records, after the fact, that the user already
-// submitted it themselves; it sends nothing. src/mcp/__tests__/
-// no-submit-path.test.ts pins all of this.
+// Submitting follows the owner's submit policy (Config.submitPolicy, see
+// src/lib/apply/submit-policy.ts and the get/set_submit_policy tools):
+// - set_draft_status "approved" submits right away when the gig's mode is
+//   "on-approval" and its source has a SubmitAdapter;
+// - submit_application submits one gig now through its SubmitAdapter;
+// - check_submit asks the policy whether an agent that fills the form
+//   itself (for a source with no SubmitAdapter) may send it;
+// - mark_draft_submitted records a submission that already happened
+//   outside gigradar (by the user, or by an agent after check_submit).
+// Every one of those goes through evaluateAutoFire(), so the kill switch,
+// caps, dry run and the audit log apply to all of them.
 //
 // Config reads use readRawConfig() + ConfigSchema.safeParse(), never
 // loadConfig(): drafting needs the profile and apply profile, not resolved
@@ -18,8 +22,11 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import { evaluateAutoFire } from "../../lib/apply/autofire.js";
 import { generatePrepPacket } from "../../lib/apply/prep.js";
 import { stageApplication } from "../../lib/apply/runner.js";
+import { resolveSubmitMode } from "../../lib/apply/submit-policy.js";
+import { attemptSubmit, type SubmitOutcome } from "../../lib/apply/submit-runner.js";
 import { resolveLlmCredential } from "../../lib/config/env-store.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { ConfigSchema } from "../../lib/config/schema.js";
@@ -28,7 +35,8 @@ import { getGig } from "../../lib/store/gigs.js";
 import { getInterviewPrep, saveInterviewPrep } from "../../lib/store/prep.js";
 import type { DraftStatus, StoredDraft, StoredGig } from "../../lib/store/types.js";
 import type { Config, MatchResult } from "../../lib/types.js";
-import { DRAFT_KEY_DESCRIPTION, GIG_KEY_DESCRIPTION, READ_ONLY, WRITE, notFound, runTool } from "../tool-kit.js";
+import { getSubmitAdapter } from "../../lib/submit/adapter.js";
+import { DRAFT_KEY_DESCRIPTION, GIG_KEY_DESCRIPTION, READ_ONLY, WRITE, WRITE_OPEN_WORLD, notFound, runTool } from "../tool-kit.js";
 
 /** Same wording as src/app/actions.ts's MISSING_API_KEY_ERROR, so the agent can relay the fix verbatim. */
 export const MISSING_API_KEY_ERROR =
@@ -135,19 +143,71 @@ export function updateDraftContent(key: string, edits: { coverText?: string; ans
   return withGig(requireDraft("update_draft_content", key));
 }
 
-/** Approve or reject. Approving NEVER submits; it only records the user's sign-off. */
-export function setDraftReview(key: string, status: "approved" | "rejected"): DraftView {
+/** The saved config, parsed. Raw read: the submit path needs the policy and apply profile, not resolved source secrets. */
+function policyConfig(tool: string): Config {
+  const parsed = ConfigSchema.safeParse(readRawConfig());
+  if (!parsed.success) throw new Error(`${tool}: your saved configuration is incomplete or invalid — fix it (get_config) first.`);
+  return parsed.data as Config;
+}
+
+export type ReviewedDraftView = DraftView & { submit?: SubmitOutcome };
+
+/**
+ * Approve or reject. Under the "on-approval" submit mode, approving a draft
+ * whose source has a SubmitAdapter submits it right away and the outcome
+ * comes back in `submit`. In every other case approving only records the
+ * sign-off.
+ */
+export async function setDraftReview(key: string, status: "approved" | "rejected"): Promise<ReviewedDraftView> {
   const draft = requireDraft("set_draft_status", key);
   if (draft.status === "submitted" || draft.status === "submitting") {
     throw new Error(`set_draft_status: draft "${key}" is already "${draft.status}" and can't be re-reviewed`);
   }
   setDraftStatus(key, status);
-  return withGig(requireDraft("set_draft_status", key));
+  let submit: SubmitOutcome | undefined;
+  if (status === "approved") {
+    const parsed = ConfigSchema.safeParse(readRawConfig());
+    const gig = getGig(key);
+    if (parsed.success && gig) {
+      const config = parsed.data as Config;
+      if (resolveSubmitMode(gig, config).mode === "on-approval" && getSubmitAdapter(gig.sourceId) && config.applyProfile) {
+        submit = await attemptSubmit(key, config, config.applyProfile);
+      }
+    }
+  }
+  const view = withGig(requireDraft("set_draft_status", key));
+  return submit ? { ...view, submit } : view;
+}
+
+/** Submits one gig's draft now through its source's SubmitAdapter, if the submit policy allows it. */
+export async function submitApplication(key: string): Promise<{ outcome: SubmitOutcome; draft: DraftView }> {
+  requireDraft("submit_application", key);
+  const config = policyConfig("submit_application");
+  if (!config.applyProfile) throw new Error("submit_application: no apply profile is saved; set one up before submitting.");
+  const outcome = await attemptSubmit(key, config, config.applyProfile);
+  return { outcome, draft: withGig(requireDraft("submit_application", key)) };
 }
 
 /**
- * Records that the user submitted this application themselves (outside
- * gigradar). Marks the draft 'submitted' and the gig 'applied' atomically
+ * Asks the submit policy whether an agent that fills the application form
+ * itself may send this one now. Records the decision in the audit log like
+ * every other evaluation; a "yes" counts toward the daily cap.
+ */
+export function checkSubmit(key: string): { allowed: boolean; mode: string | null; dryRun: boolean; reasons: string[]; hasSubmitAdapter: boolean } {
+  const gig = requireGig("check_submit", key);
+  const decision = evaluateAutoFire(key, policyConfig("check_submit"), { channel: "agent" });
+  return {
+    allowed: decision.fired,
+    mode: decision.mode ?? null,
+    dryRun: decision.dryRun === true,
+    reasons: decision.reasons,
+    hasSubmitAdapter: getSubmitAdapter(gig.sourceId) !== undefined,
+  };
+}
+
+/**
+ * Records a submission made outside gigradar's own submit adapters (by the
+ * user, or by an agent after check_submit). Marks the draft 'submitted' and the gig 'applied' atomically
  * via markDraftSubmitted(). Sends nothing anywhere.
  */
 export function recordDraftSubmitted(key: string): DraftView {
@@ -234,7 +294,7 @@ export function registerDraftTools(server: McpServer): void {
     {
       title: "Approve or reject draft",
       description:
-        "Approve or reject a draft. Approving only records the user's sign-off: it NEVER submits the application. Submitting is always a separate step the user does themselves.",
+        "Approve or reject a draft. If the submit policy for this gig is on-approval and its source has a submit adapter, approving submits the application right away and the result includes the outcome. Otherwise approving only records the sign-off.",
       inputSchema: {
         key: draftKeySchema,
         status: z.enum(["approved", "rejected"]).describe("approved or rejected."),
@@ -245,11 +305,35 @@ export function registerDraftTools(server: McpServer): void {
   );
 
   server.registerTool(
+    "submit_application",
+    {
+      title: "Submit application",
+      description:
+        "Submit one gig's drafted application now through its source's submit adapter, if the submit policy allows it (get_submit_policy). Returns submitted, not-submitted with the reasons, or failed. Sends a real application.",
+      inputSchema: { key: draftKeySchema },
+      annotations: WRITE_OPEN_WORLD,
+    },
+    (args) => runTool(() => submitApplication(args.key)),
+  );
+
+  server.registerTool(
+    "check_submit",
+    {
+      title: "Check submit policy for a gig",
+      description:
+        "Ask whether the submit policy allows sending this gig's application now when you fill the form yourself (a source with no submit adapter). Returns allowed plus the reasons, and records the decision. If allowed, submit the form, then call mark_draft_submitted. If not allowed, fill the form and stop before the final submit.",
+      inputSchema: { key: draftKeySchema },
+      annotations: WRITE,
+    },
+    (args) => runTool(() => checkSubmit(args.key)),
+  );
+
+  server.registerTool(
     "mark_draft_submitted",
     {
-      title: "Record a submission the user made",
+      title: "Record a submission",
       description:
-        "Record that the user already submitted this application themselves, outside gigradar: marks the draft 'submitted' and the gig 'applied'. It sends nothing anywhere. Only call it after the user says they submitted.",
+        "Record that this application was submitted outside gigradar's own submit adapters: by the user, or by you after check_submit allowed it. Marks the draft 'submitted' and the gig 'applied'. It sends nothing itself.",
       inputSchema: { key: draftKeySchema },
       annotations: WRITE,
     },
