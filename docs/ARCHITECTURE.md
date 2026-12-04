@@ -1808,16 +1808,15 @@ state (`queueStateForStatus()`):
   already present changes no state, in whatever state the item is. A repeat
   only carries over a draft that now exists or a pay figure, since those
   change the order.
-- **Crash recovery.** A claim sets `lease_owner` and `lease_expires_at`.
-  `recoverStaleApplyItems()` returns a `running` item whose lease expired to
-  `queued` with `last_status = 'interrupted'` (or parks it once its attempts
-  are used up, so an item that kills its runner is not retried forever);
-  `markInterruptedAttempts()` turns the `running` attempts a dead process
-  left behind into `interrupted`. `nextApplyItem()` does both on every call.
-  A caller handed an item with `lastStatus: "interrupted"` checks for a
-  submission that did go through (`findDuplicateApplication()`, the result
-  log) before filling the form again. An attempt reported `interrupted`
-  that was only slow may still record its real result.
+- **Crash recovery.** On lease expiry, `nextApplyItem()` marks the running
+  attempt interrupted and checks recorded applications and the result log.
+  If it finds a prior submission, it closes the queue item as a duplicate.
+  If an attempt started and its outcome remains unknown, it parks the item
+  for verification. If the lease expired before an attempt started, the
+  item can be claimed again within its retry budget. A late observed
+  confirmation can still be recorded.
+- **Daily tally.** Applied and the read-only MCP tool `apply_tally` show
+  attempt counts by UTC day, platform and status.
 - **A recorded submission is final.** An item `done` as `submitted` ignores
   later results, so a second lane's late `failed` cannot requeue it.
 - **`requeueParked(gigKeys)`** puts parked items back with a fresh attempt

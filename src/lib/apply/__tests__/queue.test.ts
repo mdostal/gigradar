@@ -15,6 +15,8 @@ import {
   getApplyItem,
   listApplyAttempts,
   listApplyQueue,
+  recordApplication,
+  recordScan,
   startApplyAttempt,
 } from "../../store/index.js";
 import type { Config } from "../../types.js";
@@ -200,6 +202,8 @@ describe("nextApplyItem", () => {
     const tooSoon = nextApplyItem({ platform: "greenhouse", lane: "lane-2", config: cfg(), now: at(4) }, { db });
     expect(tooSoon).toMatchObject({ item: null, reason: "empty", recovered: [] });
 
+    closeDb();
+    db = getDb();
     const next = nextApplyItem({ platform: "greenhouse", lane: "lane-2", config: cfg(), now: at(6) }, { db });
     expect(next.recovered.map((i) => i.gigKey)).toEqual(["src:1"]);
     expect(next.item).toBeNull();
@@ -219,6 +223,19 @@ describe("nextApplyItem", () => {
     expect(next.item).toBeNull();
     expect(next.recovered[0]).toMatchObject({ state: "done", lastStatus: "duplicate", lastNote: expect.stringContaining("lever") });
     expect(getApplyAttempt(interrupted, { db })?.status).toBe("interrupted");
+  });
+
+  it("checks hand-recorded applications before reclaiming an expired item", () => {
+    enqueue("1");
+    recordScan([{ sourceId: "src", gigs: [
+      { sourceId: "src", externalId: "1", title: "Staff Engineer", url: "https://example.test/jobs/1" },
+    ] }], { db });
+    nextApplyItem({ platform: "greenhouse", config: cfg(), now: at(0), leaseMs: 60_000 }, { db });
+    recordApplication({ gigKey: "src:1", channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null }, { db });
+
+    const next = nextApplyItem({ platform: "greenhouse", config: cfg(), now: at(2) }, { db });
+    expect(next.item).toBeNull();
+    expect(next.recovered[0]).toMatchObject({ state: "done", lastStatus: "duplicate", lastNote: expect.stringContaining("manual") });
   });
 
   it("parks an item that keeps killing its lane, using the configured attempt maximum", () => {
