@@ -98,6 +98,34 @@ MCP servers from the repo's `.mcp.json` (per T3's own docs; see
    they go on, so every write tool here, including approving a draft and
    stopping auto-fire, is marked as one.
 
+For side-by-side applications, enable **Agent browser access** in T3,
+restart the agent session, and open the **Browser** panel. In a Claude
+Code thread, invoke `$gigradar-apply` from this checkout. In a Codex
+thread, ask the agent to follow
+[the project skill](../.claude/skills/gigradar-apply/SKILL.md).
+Ask for inbox or sourcing lanes if you want them alongside the apply
+queue. For the final click, take control of the visible browser tab
+and confirm the outcome in the thread so GigRadar can record it.
+
+## Scheduled solo sweep
+
+Run `npm run scheduler` with the same GigRadar configuration and store as
+the MCP server. Set `schedule` to `0 8 * * *` in `config.json` for a
+morning run in `profile.timezone`. Enable `autoDraftOnScan` and configure
+the application profile and LLM credentials to stage eligible drafts.
+Capture scheduler stdout and stderr in your service logs. The
+`gigradar scheduler: sweep summary` line reports the completion timestamp,
+scan counts, errored and skipped sources, and draft and auto-fire counts.
+A held application counts a draft that the existing auto-fire evaluator
+declined. See `list_issues` for actionable failures and `list_drafts`
+for draft status.
+
+The scheduler delegates eligible submissions to its existing auto-fire
+gate and needs a registered core submit adapter. Live rollout depends
+on the browser engine (PANT-1839) and answer memory (PANT-1838). Verify
+those integrations in dry run before enabling live submission through
+the local policy controls.
+
 Things to ask for: "sweep and show me today's picks", "why was
 braintrust:123 rejected?", "raise my minimum rate in group 1 to 150",
 "draft an application for the top pick", "I submitted it, mark it".
