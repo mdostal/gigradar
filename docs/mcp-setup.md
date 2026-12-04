@@ -1,10 +1,12 @@
 # Using gigradar as an MCP tool
 
-gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 30 tools
+gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 43 tools
 over stdio, so any MCP client (T3 Code, Claude Code, Claude Desktop, or
 another agent) can do everything the dashboard does: sweep, list and filter
 gigs, explain a rejection, edit the criteria and schedule, stage, edit and
-approve drafts, and work through issues.
+approve drafts, and work through issues. Three of them open **MCP Apps**
+(Shortlist, Gig detail, Draft review) that render inline in the thread; see
+"MCP Apps" below.
 
 Run it directly with:
 
@@ -32,6 +34,8 @@ sites or an LLM over the network. No tool is marked destructive.
 | `explain_gate` | read-only | Why a gig passed or was rejected by a group, rule by rule, in the gate's own words. |
 | `get_status_summary` | read-only | Sources configured and needing attention, profile completeness, last scan. |
 | `get_metrics` | read-only | The `/metrics` rollups: status and outcome counts, the draft funnel, daily discovered and submitted series. |
+| `list_content`, `search_content` | read-only | List applicant library metadata or search enabled excerpts. |
+| `add_content` | idempotent write | Save applicant-provided writing in the user data directory. |
 | `list_drafts`, `get_draft` | read-only | Drafts (optionally by status), each with a gig summary. |
 | `get_prep_packet` | read-only | The stored interview prep packet for a gig. |
 | `list_issues` | read-only | Open (or all) issues. |
@@ -39,30 +43,63 @@ sites or an LLM over the network. No tool is marked destructive.
 | `get_source_health` | read-only | Per source: login session state and open issues; plus the last scan cycle. |
 | `get_config` | read-only | The raw config document. `env:` references come back as literal strings; any other secret-looking value is masked. |
 | `list_role_templates`, `list_source_presets`, `list_resumes` | read-only | The setup catalogs, and the stored resumes (id, label, upload time). |
+| `open_shortlist` | read-only | Opens the **Shortlist** app: glance header, Sweep button, filterable table. Same filters as `list_gigs` (`view`, `groupId`, `tier`, `status`, `search`, `rankBucket`). |
+| `open_gig` | read-only | Opens the **Gig detail** app for one gig: JD, per-rule gate reasons, rank bucket, draft, prep packet. |
+| `open_draft` | read-only | Opens the **Draft review** app for a gig's draft: edit, approve or reject, copy-ready text, "I submitted it". |
 | `update_gig_status`, `bulk_update_gig_status` | write, idempotent | Set one or many gigs' pipeline status. |
 | `confirm_rank_bucket` | write, idempotent | Confirm (or clear) a gig's rank bucket in a group. |
 | `resolve_issue` | write, idempotent | Mark an issue resolved. |
-| `engage_kill_switch` | write, idempotent | Turn auto-fire **off**. Keeps its rules. No tool can turn it back on. |
+| `get_submit_policy` | read-only | The submit policy: default mode, overrides, cap, dry run, graduated rules, kill switch, and which sources gigradar can submit to itself. |
+| `set_submit_policy` | write, idempotent | Set the submit policy: default mode (`manual`, `on-approval`, `graduated`, `auto`), overrides, cap, dry run, graduated rules, kill switch on or off. |
+| `engage_kill_switch` | write, idempotent | Stop every automatic submission at once. Keeps the policy and rules. `set_submit_policy` turns it back off. |
+| `list_answers` | read-only | Your saved answers to recurring application-form questions; pass the form's question to get the matching ones. Check it before answering any form. |
+| `remember_answer` | write, idempotent | Save one confirmed answer (or correct one by saving its topic again) so it is never asked for twice. |
 | `run_scan` | write, open-world | One sweep across every enabled source. Slow; don't loop it. |
 | `reconcile_statuses` | write, open-world | Pull real application status back from GoFractional or Wellfound. |
 | `retry_source` | write, open-world | Re-fetch one source and resolve its issues if it now works. |
 | `test_custom_source` | write, open-world | Try a custom LLM source URL once and show what it would extract. Persists nothing. |
 | `generate_draft` | write | Stage a draft (LLM) for a gig, optionally with a `resumeId`. |
 | `update_draft_content` | write | Edit a draft's cover text and answers. Only while it is a `draft`. |
-| `set_draft_status` | write | Approve or reject a draft. **Approving never submits.** |
-| `mark_draft_submitted` | write | Record that **you** submitted it yourself. Sends nothing. |
+| `set_draft_status` | write | Approve or reject a draft. Under the `on-approval` mode, approving submits it (when the source has a submit adapter). |
+| `submit_application` | write, open-world | Submit one gig's draft now through its source's submit adapter, if the policy allows it. |
+| `check_submit` | write | Ask the policy whether an agent that fills the form itself may send this one. Records the decision. |
+| `record_application` | write, idempotent | Record a sent application for an existing gig with channel, resume, answers and confirmation. View it under Applied. |
+| `mark_draft_submitted` | write | Record a submission made outside gigradar's submit adapters (by you, or by the agent after `check_submit`). Sends nothing itself. |
 | `generate_prep_packet` | write | Generate and store an interview prep packet (LLM). |
 | `save_config_section` | write | Replace whole sections: `profile`, `groups` (needs, role area, rates, rank buckets), `schedule` (cron), and the auto-draft / notify / auto-prep toggles. Validated before anything is written. |
 
+### Submitting
+
+Who decides when an application is sent is your setting, the **submit
+policy** (`get_submit_policy` / `set_submit_policy`):
+
+| Mode | What happens |
+| --- | --- |
+| `manual` | Nothing is sent for you. You apply on the job site and the agent records it. |
+| `on-approval` | Approving a draft sends it. |
+| `graduated` | The per source/tier rules decide: after `minApprovals` approvals, new drafts for that pair are sent without asking. This is the mode when no policy is saved. |
+| `auto` | A gig that passes the checks is sent, no approval. Green and in-band by default; `autoTiers` and `requireInBand` change that. The scheduler attempts it once, right after auto-drafting; set `dailyCap`, since an omitted cap means none. |
+
+`overrides` set a different mode per source, tier or group. `dailyCap`
+limits applications per 24 hours, counted across every source and channel. `dryRun: true` logs what would have
+been sent and sends nothing, which is how to test a policy before turning
+it on. The kill switch stops every mode.
+
+Two ways an application gets sent:
+
+- **A submit adapter** for the source (`sourcesWithSubmitAdapter` in
+  `get_submit_policy`). The scheduler, `submit_application` and approving
+  under `on-approval` all use it.
+- **The agent fills the form** in a browser, for a source with no adapter.
+  It calls `check_submit` first. If the policy allows it, it submits and
+  calls `mark_draft_submitted`; if not, it fills the form and stops before
+  the final submit.
+
+Every decision, sent or not, is written to the `autofire_decisions` log
+with its reasons.
+
 What no tool can do, by design:
 
-- **Submit an application.** Nothing under `src/mcp/` imports
-  `src/lib/submit/` or `src/lib/apply/autofire.ts`
-  (`src/mcp/__tests__/no-submit-path.test.ts` checks this, statically and
-  behaviourally). Submitting is always your own step on the job site; tell
-  the agent afterwards and it calls `mark_draft_submitted`.
-- **Arm auto-fire or edit its rules.** `save_config_section` rejects
-  `autoFire`. The only auto-fire write is `engage_kill_switch`.
 - **Return a resolved secret.** Only the pipeline tools (`run_scan`,
   `reconcile_statuses`, `retry_source`) resolve config; every other tool
   reads the raw document.
@@ -101,6 +138,39 @@ MCP servers from the repo's `.mcp.json` (per T3's own docs; see
 Things to ask for: "sweep and show me today's picks", "why was
 braintrust:123 rejected?", "raise my minimum rate in group 1 to 150",
 "draft an application for the top pick", "I submitted it, mark it".
+
+## MCP Apps
+
+Three apps, built to the [MCP Apps](https://github.com/modelcontextprotocol/ext-apps)
+standard (`@modelcontextprotocol/ext-apps`), render below their tool call in
+a T3 Code thread on desktop, web and phone, in the host's light or dark
+theme. Each is a `ui://gigradar/*.html` resource served by the same MCP
+server (`src/mcp/apps/`); the agent opens one by calling its `open_*` tool.
+
+| App | Opened by | What you can do in it |
+| --- | --- | --- |
+| Shortlist | `open_shortlist` | See counts by tier, new gigs, open issues and the last scan; **Sweep now** (`run_scan`); switch Today/All; filter by group, tier, status, rank bucket and text; change a row's status (`update_gig_status`); tick rows and mark them **Applied elsewhere** (`bulk_update_gig_status`); confirm a rank bucket (`confirm_rank_bucket`); open a gig. |
+| Gig detail | `open_gig`, or a row in Shortlist | Read the JD and every gate rule with its pass/fail reason; set status and rank bucket; **Generate draft** (`generate_draft`); the prep packet tab (`generate_prep_packet`); open the job page outside the app. |
+| Draft review | `open_draft`, or Gig detail | Edit cover text and answers while the draft is `draft` (`update_draft_content`); **Approve** or **Reject** (`set_draft_status`); copy the ready text; open the job page; **I submitted it** (`mark_draft_submitted`). |
+
+- **Every write asks first.** App buttons call the tools in the table
+  above. The `open_*` tools are read-only (the apps re-call them to refresh);
+  everything else isn't, so T3 asks before each one runs.
+- **Sending follows your submit policy.** Under `on-approval`, Approve also
+  sends the application when the gig's source has a submit adapter. In every
+  other mode Approve only records your sign-off: you paste the copy-ready
+  text into the job site and send it yourself, then press "I submitted it",
+  which records that and sends nothing.
+- **Requirements**: T3 Code with Codex or Claude Code 2.1.301+. Apps stay
+  visible after a turn but only respond while the thread's agent session is
+  running. Job links open through the host (outside the app), because
+  navigating the app's own frame would stop it.
+- **No network from the app.** Each resource is one self-contained HTML
+  document (the ext-apps runtime is inlined at serve time, no build step)
+  with an empty CSP allow-list. Gig text is shown as text, never as HTML.
+
+Things to ask for: "open my shortlist", "show me braintrust:123",
+"open the draft for the top pick".
 
 ## Claude Desktop (`claude_desktop_config.json`)
 

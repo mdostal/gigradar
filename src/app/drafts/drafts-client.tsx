@@ -104,6 +104,9 @@ function DraftCard({ item, checked, onToggleChecked }: { item: DraftListItem; ch
   const format = item.content.format ?? "cover-letter";
   const editedContent: DraftContent = { coverText, answers, format };
 
+  const changed = coverText !== item.content.coverText || JSON.stringify(answers) !== JSON.stringify(item.content.answers);
+  const grounding = item.content.grounding;
+
   function handleSave() {
     setError(null);
     startSaveTransition(async () => {
@@ -221,6 +224,36 @@ function DraftCard({ item, checked, onToggleChecked }: { item: DraftListItem; ch
           Open the real job listing ↗
         </a>
       </p>
+
+      {grounding && (
+        <details className="mt-3 rounded border border-slate-200 p-3 text-sm" open={changed || grounding.warnings.length > 0 || undefined}>
+          <summary className="cursor-pointer font-medium">
+            Draft sources and review{grounding.warnings.length > 0 ? ` · ${grounding.warnings.length} flagged` : ""}
+          </summary>
+          {changed ? <p className="mt-2">Review pending for your edits.</p> : (
+            <div className="mt-2 space-y-2">
+              {grounding.voiceIds.length > 0 && <p>Voice examples {grounding.voiceIds.map((id) => (
+                <a className="mr-2 text-blue-700 underline" key={id} href={`/content#${id}`}>{id}</a>
+              ))}</p>}
+              {grounding.citations.map(({ question, sentence, ids }, index) => (
+                <p key={index}>
+                  {question && <strong>{question} </strong>}{sentence}{" "}
+                  {ids.map((id) => grounding.evidenceIds.includes(id) ? (
+                    <a className="mr-2 text-blue-700 underline" key={id} href={`/content#${id}`}>{id}</a>
+                  ) : <span className="mr-2 font-medium" key={id}>{id}</span>)}
+                </p>
+              ))}
+              {grounding.warnings.map(({ question, sentence, reason }, index) => (
+                <p className="text-amber-900" key={index}>
+                  <strong>{reason === "edited" ? "Review pending for saved edits." :
+                    reason === "verbatim" ? "Check verbatim reuse." : "Source unavailable or unverified."}</strong>{" "}
+                  {question && `${question} · `}{sentence}
+                </p>
+              ))}
+            </div>
+          )}
+        </details>
+      )}
 
       {item.status === "draft" ? (
         <div className="mt-3 flex flex-col gap-3">

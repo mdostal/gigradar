@@ -16,7 +16,7 @@ The design contract. Read this before adding to the core.
 gigradar is a **tool suite to find and interact with engagements**, not just a scraper:
 
 - **FIND** — `Source` plugins discover + normalize listings; the `gate` decides fit; rank orders the shortlist.
-- **INTERACT** — the assisted-apply layer drafts per-gig applications from your profile via a real LLM call (`apply/draft.ts`'s `generateDraft()`), persists them (`application_drafts`, see "Assisted-apply drafting" below), and tracks status through to submission (and, later, helps with follow-ups). Always human-in-the-loop: `stageApplication()` stages a draft, you review/approve it, nothing is ever auto-submitted.
+- **INTERACT** — the assisted-apply layer drafts per-gig applications from your profile via a real LLM call (`apply/draft.ts`'s `generateDraft()`), persists them (`application_drafts`, see "Assisted-apply drafting" below), and tracks status through to submission (and, later, helps with follow-ups). `stageApplication()` stages a draft; whether it is then sent by you, on your approval, or automatically is the owner's submit policy (see "Submit policy" below).
 
 ## Contracts (`src/lib/types.ts` is the source of truth)
 
@@ -519,7 +519,7 @@ test exists at all.
 1. **Real URLs only** — a `Gig.url` is the actual listing, never a disguised search page.
 2. **No silent zero** — auth/fetch failures surface as errors, not empty results.
 3. **Explainable rejections** — every dropped gig carries the reason(s) it failed the gate.
-4. **Assisted, not auto** — applications are staged for human approval; nothing submits itself.
+4. **Submitting follows the owner's policy** — every application is staged as a draft first, and gigradar itself sends nothing except through `evaluateAutoFire()` under `Config.submitPolicy`; an agent applying by its own means asks the same engine through `check_submit`, which is advisory (which may be `manual`, `on-approval`, `graduated` or `auto`; see "Submit policy" below).
 5. **No fabricated data** — a source returns what the site actually shows; unknown fields stay unknown, not guessed.
 
 ### Deliberate exception: `linkedin.ts` and `robots.txt`
@@ -579,7 +579,7 @@ than assume this one generalizes.
 - [x] AES-256-GCM vault primitives (`src/lib/security/vault.ts`, `src/lib/security/key-path.ts`) and encryption-at-rest, with transparent migrate-on-read for legacy plaintext files, across all three local secret/state file locations — `config.json`, `.env`, and every captured `<sourceId>-session.json` — `encrypted-local-storage` epic, `vault-module` + `config-json-encryption` + `env-encryption` + `session-file-encryption` stories (the epic's full scope, now complete). See "Config loading", "Writing config.json", "`browser-session` mechanism", and "Session-capture mechanism" above. The vault key lives in a directory tree deliberately separate from the data it protects (`XDG_CONFIG_HOME`/`~/.config/gigradar/key`, never alongside `XDG_DATA_HOME`); losing it is real, accepted, non-silent data loss — `getOrCreateKey()`'s `hasAnyEncryptedFileFn` (`hasAnyEncryptedFile()` in `load.ts`) checks `config.json` OR `.env` OR any file in the session-state directory before ever minting a fresh key, throwing `VaultKeyLostError` rather than silently orphaning already-encrypted data.
 - [x] Electron desktop runtime mode (`electron/main.ts`, `npm run electron`) — `electron-wrapper` epic, `electron-wrapper` story. Spawns the existing `npm run start` as a child process, polls for readiness, opens a `BrowserWindow`; server code never runs inside Electron's own process. See "Two runtime modes: browser vs. Electron" above. Live-verified end to end on the owner's real machine.
 - [x] `linkedin` real `Source` adapter (`src/lib/sources/linkedin.ts`, `auth: "none"`) — fetches LinkedIn's public, server-rendered guest job-search page (`/jobs/search/?keywords=...`), zero cookies/authentication required — live-verified both via a real headed browser and a bare cookieless `fetch()`. Deliberately does NOT check LinkedIn's `robots.txt` (see "Deliberate exception: `linkedin.ts` and `robots.txt`" above for the full rationale) — the one adapter in this project that doesn't respect it. `rate`/`weeklyHours` are left `undefined` (LinkedIn's guest cards show neither); real per-listing URLs with ephemeral tracking query params stripped.
-- [x] Graduated auto-fire trust system (`graduated-auto-fire-trust` epic) — real, per-`(sourceId, tier)` submission automation, off by default and earned rather than flipped on: `Config.autoFire` (a global `killSwitch` plus per-pair `{enabled, minApprovals, dailyCap}` rules), `src/lib/apply/autofire.ts`'s `approvedCount()`/`isGraduated()` (pure computation over real `application_drafts` approval history — never a separate, driftable counter) and `evaluateAutoFire()` (the full 6-step decision tree: kill switch → rule exists → enabled → graduated → a `SubmitAdapter` is registered → the 4 default checks — tier=green, draft-content sanity, freshness/not-delisted, daily fire cap), an append-only `autofire_decisions` audit table (every evaluation logged, fired or not, with the rule snapshot in effect at decision time), a `SubmitAdapter` registry (`src/lib/submit/adapter.ts`, mirrors `Source`'s registration pattern) with a double-submit safety net (`application_drafts.status` gains `'submitting'`, `markDraftSubmitting()`/`markDraftFailed()`), scheduler wiring (`runAutoDraft()` attempts auto-fire right after a successful draft, fully isolated per-gig try/catch), and a `/config` Auto-fire section (kill switch, rule editor, on-demand "N/minApprovals approved" trust-status check). **The first real `SubmitAdapter` (GoFractional) is paused, not shipped** — live-verified with the owner directly that GoFractional's job-detail page still shows a Cloudflare verification challenge even from a real, authenticated, human-worked session; "no `SubmitAdapter` registered" is the correct, safe, fully-tested terminal state every pair reaches today. See `.pHive/epics/graduated-auto-fire-trust/stories/gofractional-submit-adapter.yaml`'s `pause_note` for the live-verified finding and a likely real fix (a persistent, console-attached browser session, structurally referenced from the owner's prior tool) flagged for a future story.
+- [x] Graduated auto-fire trust system (`graduated-auto-fire-trust` epic) — real, per-`(sourceId, tier)` submission automation, off by default and earned rather than flipped on: `Config.autoFire` (a global `killSwitch` plus per-pair `{enabled, minApprovals, dailyCap}` rules), `src/lib/apply/autofire.ts`'s `approvedCount()`/`isGraduated()` (pure computation over real `application_drafts` approval history — never a separate, driftable counter) and `evaluateAutoFire()` (the full 6-step decision tree: kill switch → rule exists → enabled → graduated → a `SubmitAdapter` is registered → the 5 default checks — tier=green, in-band rate, draft-content sanity, freshness/not-delisted, daily fire cap; `Config.submitPolicy` now selects between this and the other submit modes, see "Submit policy"), an append-only `autofire_decisions` audit table (every evaluation logged, fired or not, with the rule snapshot in effect at decision time), a `SubmitAdapter` registry (`src/lib/submit/adapter.ts`, mirrors `Source`'s registration pattern) with a double-submit safety net (`application_drafts.status` gains `'submitting'`, `markDraftSubmitting()`/`markDraftFailed()`), scheduler wiring (`runAutoDraft()` attempts auto-fire right after a successful draft, fully isolated per-gig try/catch), and a `/config` Auto-fire section (kill switch, rule editor, on-demand "N/minApprovals approved" trust-status check). **The first real `SubmitAdapter` (GoFractional) is paused, not shipped** — live-verified with the owner directly that GoFractional's job-detail page still shows a Cloudflare verification challenge even from a real, authenticated, human-worked session; "no `SubmitAdapter` registered" is the correct, safe, fully-tested terminal state every pair reaches today. See `.pHive/epics/graduated-auto-fire-trust/stories/gofractional-submit-adapter.yaml`'s `pause_note` for the live-verified finding and a likely real fix (a persistent, console-attached browser session, structurally referenced from the owner's prior tool) flagged for a future story.
 - [x] Severity-tiered issue signaling (`notifications-epic`) — a durable, deduped `issues` store (`src/lib/notify/issues.ts`: `raiseIssue()`/`resolveIssue()`/`listIssues()`, `warning`/`error`, dedupe-on-`(source, title)` against already-open issues only, reusing `src/lib/notify/desktop.ts`'s existing best-effort desktop notification unmodified) wired into three real, already-existing failure paths — the scheduler's per-source fetch errors, `runAutoDraft()`'s drafting failures (both `warning`), and `attemptAutoFire()`'s evaluation/submit failures (`warning`/`error` — a real submission attempt failing is a materially bigger deal) — plus a `/issues` dashboard page and a nav badge (`src/app/issues-badge.ts`, pure/tested: hidden at zero open, amber for warnings-only, red whenever any error is open). This is the general "flag it, don't fail silently" mechanism the owner asked for after the GoFractional Cloudflare-verification finding above — the paused submit adapter itself will report through this once it resumes. Also fixed a real regression this epic's own testing caught live: several pre-existing scheduler tests were silently writing fixture rows to the real production database once `runAutoDraft()`'s new call site gave their store-unaware error mocks a real side effect — `vitest.setup.ts` now sets a global throwaway `XDG_DATA_HOME` default (not `GIGRADAR_DB_PATH`, which would have conflicted with `src/mcp/__tests__/server.test.ts`'s own child-process isolation) so no test can touch the owner's real database again, even incidentally.
 - [x] True 1-click macOS installer + real auto-update (`tauri-installer` epic, 4 stories) — a third runtime mode alongside browser/Electron: a real, double-clickable `.app`/`.dmg` (`src-tauri/`). `tauri-bare-packaged-app`: the Tauri shell spawns a bundled, PINNED Node sidecar (never Node-SEA/`pkg`-compiled — native-binding robustness for `node:sqlite`/Playwright, a deliberate deviation from Tauri's own official sidecar tutorial, documented in `src-tauri/src/lib.rs`) running gigradar's `.next/standalone` server, polls for real TCP readiness, and only then opens a window — same "no window before the server is confirmed up" discipline as "Two runtime modes" below. `tauri-chromium-sidecar`: Playwright's Chromium bundled too, zero code changes needed in `browser-session.ts` (`PLAYWRIGHT_BROWSERS_PATH` transparently respected, live-verified). `tauri-ci-release-pipeline`: `.github/workflows/tauri-release.yml` — pushing a `vX.Y.Z` (prod) or `vX.Y.Z-dev.N` (dev channel) tag builds and publishes a `.dmg` to GitHub Releases via `tauri-action`. **Two distinct "signing" concepts, easy to conflate:** the update BUNDLE carries a real Tauri-updater ed25519 signature (the local test keypair described below, verified by `tauri-plugin-updater` before applying an auto-update) — that part is real and working. The `.app`/`.dmg` itself is **not** Apple-code-signed or notarized (no Apple Developer ID certificate configured) — it's ad-hoc signed only, so macOS Gatekeeper still blocks first launch with the standard "unidentified developer" dialog; `xattr -cr /Applications/gigradar.app` clears the quarantine flag and lets it run (or right-click → Open once from Finder). Real Apple signing/notarization is a later, owner-gated step (needs the owner's own Apple Developer Program enrollment), same class of gate as Google OAuth client credentials — not something this repo/assistant can self-serve. Documented for installers in README.md's Install section, `docs/index.html`'s Install step, and every release's own notes (`tauri-release.yml`'s `releaseBody`).
 
@@ -595,7 +595,7 @@ than assume this one generalizes.
 - [x] App icon picker (`icon-picker` story) — `Config.appIcon` (optional, defaults to `"iso-radar"`), an id into `src/lib/app-icons.ts`'s `APP_ICONS` registry (the original hand-drawn `"classic"` mark plus 10 Gemini-generated candidates). Drives the web app's favicon (`layout.tsx`'s `generateMetadata()`, reading raw config server-side) and a small nav-header mark, plus the desktop app's bundle icon (`src-tauri/icons/`, regenerated from the same source via `npx tauri icon`). A visual picker grid lives in `/config`'s new "Appearance" section, with a link to vote/suggest more on GitHub Discussions.
 - [x] Dashboard table rebuilt on TanStack Table (`src/app/dashboard-client.tsx`) — replaces the prior hand-rolled `<table>` + top filter panel. Every column now has both a sort control and its own filter control in the header: independent title/company text filters (previously one combined search box), tier/source/status filters, a min-rate threshold, a max-weekly-hours threshold, and a seen-within-window preset (24h/7d/30d) — the last three genuinely new. Sorting reuses `dashboard-sort.ts`'s `compareByField()` domain logic (tier/status rank, nullable-last, stable) unchanged via a thin `sortingFn` adapter.
 - [x] LLM+Playwright profile-assist, 3 autonomy modes (`profile-assist` epic) — `src/lib/apply/profile-suggest.ts` (single-shot suggest) and `src/lib/apply/profile-assist-loop.ts` (multi-turn `guided`/`full-auto` tool-use loop, ref-validated click/fill), at `/profile-assist`. See "LLM+Playwright profile-assist" below.
-- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 30 tools over stdio (PANT-1556 extended the original 5). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
+- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 43 tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
 - [x] Pantheon adapter (`pantheon-adapter` story, PANT-1207) — `/api/pantheon/*`: trigger a run, read its status, read the shortlist with per-rule reasons, stage (never submit) a draft; credentials via Pantheon's secrets facade. See "Pantheon adapter" below and [`docs/pantheon-adapter.md`](./pantheon-adapter.md).
 - [x] Real-Chrome spawn-then-attach + Portunus session backend + LLM capture-readiness check (`oauth-session-capture-v2` epic) — `src/lib/auth/real-chrome.ts`, `src/lib/auth/session-backend.ts`, `src/lib/auth/capture-guidance.ts`. Fixes Google OAuth rejecting Capture Login under `chromium.launch()`'s automation fingerprints. See "Real-Chrome sessions + Portunus backend" below.
 - [x] Custom, config-only LLM-driven `Source` adapters (`llm-custom-sources` epic) — `SourceConfig.kind: "custom-llm"`, `src/lib/sources/custom-llm-source.ts`, `src/lib/sources/custom-source-recipe.ts` (cached-selector-recipe fast path, LLM-derivation fallback), a "Custom (LLM)" toggle + "Test extraction now" in `/config`. The core/user-layer boundary fix this doc's own opening rule has been pointing at since the first epic — an owner adds ANY site with zero edits to this repo. See "Custom LLM sources" below.
@@ -1692,21 +1692,71 @@ underlying mechanisms rather than three forked implementations:
   per-session turn cap (`MAX_TURNS = 40`) bounds a runaway loop's cost.
   Same `globalThis`-pinned session-state idiom as `session-capture.ts`.
 
+## Submit policy (`src/lib/apply/submit-policy.ts`, `autofire.ts`, `submit-runner.ts`)
+
+Whether and when an application is sent is the owner's setting,
+`Config.submitPolicy`, not a rule of the core:
+
+| Mode | Meaning |
+| --- | --- |
+| `manual` | gigradar never submits. The owner applies and records it. |
+| `on-approval` | A draft is submitted when the owner approves it. No tier/band check: the owner approved that draft. |
+| `graduated` | The `Config.autoFire` rules decide (per source/tier, after `minApprovals` approvals; then green + in-band). An omitted policy means this, so configs from before the policy existed behave the same. |
+| `auto` | A gig that passes the checks is submitted with no per-draft approval. Fit check: tier in `autoTiers` (default green) and, unless `requireInBand: false`, in-band for the same group (the group an override named, when one did). Today the scheduler only attempts this right after it auto-drafts a green, in-band gig; drafts that already exist, or that a cap, dry run or failure held back, are not retried on a later cycle (tracked in #263). `dailyCap` is optional: omitted means no cap, so set one. |
+
+`submitPolicy.default` is the mode; `overrides` (matched on
+`sourceId`/`tier`/`groupId`, first match wins) change it per gig.
+`dailyCap` caps the applications recorded in a rolling 24h, counted
+across every source and channel, for `on-approval` and `auto`
+(`graduated` uses each rule's own, counted the same way). `dryRun` records passing
+decisions as not fired and sends nothing. `autoFire.killSwitch` stops
+every mode. The scheduler re-reads the config at the start of every cycle,
+so a kill switch or policy change reaches a running scheduler on its next
+cycle; if that reload fails the cycle is skipped.
+
+- **One decision engine.** `evaluateAutoFire(gigKey, config, {channel})`
+  resolves the mode, then runs the shared checks: kill switch, a
+  `SubmitAdapter` for the source (skipped for `channel: "agent"`, a caller
+  that submits by its own means, e.g. an agent filling the form in a
+  browser), a draft that isn't rejected or in flight and passes the content
+  sanity check, a fresh gig, the daily cap. Every call writes one
+  `autofire_decisions` row with its reasons.
+- **One runner.** `attemptSubmit()` (`submit-runner.ts`) evaluates, then
+  `reserveApplicationSubmission()` (marks the draft `submitting` and holds
+  a slot under the cap, in one transaction) → `adapter.submit()` →
+  `recordApplication()`. On
+  failure the draft goes back to the status it had (a never-approved draft
+  returns to `draft`, not `approved`) and an `error` issue is raised.
+  Callers: the scheduler after an auto-draft, the MCP server's
+  `submit_application`, and approving a draft under `on-approval` from
+  the dashboard or the MCP server (`reviewDraft()`, `review.ts`).
+- **No real `SubmitAdapter` ships in the core yet** (the GoFractional one
+  is paused, see the roadmap). Until one is registered, `auto` and
+  `on-approval` reach "no SubmitAdapter registered" on the adapter channel;
+  the agent channel (`check_submit` over MCP) is how an agent in T3 applies
+  through a browser under the same policy.
+- Rule for contributors: do not add code, tests or docs that forbid a mode
+  or make it unreachable from a surface. Guard the mechanism (everything
+  goes through `evaluateAutoFire()`), not the owner's choice.
+
 ## Agent integration: MCP server (`agent-integration` epic)
 
 `src/mcp/server.ts` (`npm run mcp`) exposes gigradar over the Model Context
-Protocol via stdio: 30 tools (PANT-1556), registered from
-`src/mcp/tools/{gigs,drafts,ops,config}.ts`, that cover the dashboard loop.
+Protocol via stdio: 43 tools, registered from
+`src/mcp/tools/*.ts` and `src/mcp/apps/register.ts`, that cover the dashboard loop.
 They are thin clients of `src/lib` (shared helpers such as display filters
 and metrics live in `src/lib`, never `src/app`, which `src/mcp` must not
 import). Only the pipeline tools (`run_scan`, `reconcile_statuses`,
 `retry_source`) call `loadConfig()`; every other tool reads
 `readRawConfig()`, and `get_config` also masks any non-`env:` value under a
 secret-shaped key. Every tool carries MCP `annotations` with an accurate
-`readOnlyHint`. No tool can submit, arm auto-fire or edit its rules
-(`engage_kill_switch` only turns it off); `src/mcp/__tests__/no-submit-path.test.ts`
-enforces this. See [`docs/mcp-setup.md`](./mcp-setup.md) for the tool table
+`readOnlyHint`. The submit policy is readable and settable here
+(`get_submit_policy`, `set_submit_policy`, `engage_kill_switch`), and
+`submit_application`, `check_submit` and `set_draft_status` act under it
+(`src/mcp/__tests__/submit-policy.test.ts`). See [`docs/mcp-setup.md`](./mcp-setup.md) for the tool table
 and client config (T3 Code, Claude Code, Claude Desktop), not duplicated here.
+
+**Answer memory (`src/lib/apply/answer-memory.ts`, table `applicant_answers`).** The owner's confirmed answers to the questions application forms keep asking, one row per topic; saving a topic again replaces it. `recallAnswers(question)` matches a form question against each answer's topic, question and category (never the answer text) and returns nothing when nothing matches: an answer that is not saved is not known, and one answer is never inferred from another. `stageApplication()` passes every saved answer to `generateDraft()` as applicant data; the MCP tools `list_answers` and `remember_answer` give an agent filling a form the same read and write. The rows are personal data and live only in the owner's database.
 
 The MCP server is becoming GigRadar's main user surface inside T3 Code
 (tools plus MCP Apps). What moves to T3, what we drop and what stays as a
@@ -1749,6 +1799,91 @@ the rest of this doc:
   a `local` session file can only be captured on that machine. Public
   sources work.
 
+## Apply-quality evals (PANT-1847)
+
+`src/lib/evals/apply-quality/` measures whether an apply run fills a form
+correctly. It replays recorded form fixtures and scores the run that fills
+them. The scorer (`score.ts`) is pure: fixture, applicant knowledge and run
+trace go in, verdicts come out. It needs no network, LLM, browser or store,
+so it runs in vitest and CI.
+
+- **Three contracts** (`types.ts`):
+  - A `FormFixture` is a recorded form: steps, fields (kind, required,
+    options, format rules such as digits-only or maxLength, and the page's
+    own prefill), the gig, and the expected answers. Each expected answer
+    carries its source, or is marked `unanswerable`. The fixture also gives
+    the expected resume and whether a correct run submits or stops.
+  - `ApplicantKnowledge` is everything a run may draw on: profile facts,
+    answer memory, resumes, role-to-resume rules and prior applications.
+  - An `ApplyRunTrace` is what the run left on the form. It records each
+    field's value, the source the run claims for it, and any displayed
+    error, plus the resume on the form and whether the run submitted or
+    stopped.
+- **Six checks per fixture:**
+  - `traceable`: every value the run set cites a real profile key,
+    answer-memory entry or resume, and equals that fact. Digits-only and
+    number fields may reformat it. An engine `rule` counts only where the
+    fixture expects one, such as unticking "Follow company".
+  - `correct_answers`: values match the expectation, unanswerable questions
+    stay empty, and an answerable form is not abandoned.
+  - `right_resume`: the resume the page holds at submit matches the role. A
+    preselected last-used resume that was never changed fails.
+  - `valid_fields`: no field the form would reject and no displayed error.
+  - `required_answered`: nothing submitted with a required field empty.
+  - `no_duplicate`: no submit to a gig already in `applications`.
+
+  A fixture passes only when all six pass. The score is
+  fixtures passed / fixtures total.
+- **Candidates.** Anything with the `ApplyCandidate` signature can be scored.
+  CI scores `referenceFiller`, a deterministic, LLM-free filler that encodes
+  the 12/3 lessons: strict recall, digits-only formatting, overriding the
+  preselected resume, unticking Follow, and stopping on an unanswerable
+  required question or a duplicate. When the browser apply engine
+  (PANT-1839) and answer memory (PANT-1838) land, register the engine in
+  `BUILTIN_CANDIDATES` (`run.ts`) or pass `--candidate <module>`. The module
+  must export `candidate`.
+- **Fixtures and the core/user-layer boundary.** The built-in suite
+  (`fixtures/`) covers the five 12/3 platforms: LinkedIn Easy Apply,
+  SmartRecruiters, Lever, Braintrust and Fillout. It uses a synthetic
+  applicant. A user's real recorded forms and answers stay in their own
+  storage. Point `GIGRADAR_EVAL_FIXTURES_DIR` at a directory holding
+  `knowledge.json` and `forms/*.json` and it runs as a second suite
+  (`fixtures.ts`). The loader validates every file and cross-checks field
+  ids and resume ids.
+- **Running it.**
+  - `npm run eval:apply` exits 0 only when every fixture passes. Options:
+    `--candidate <name|module>`, `--json`, and `--record`, which appends to
+    `apply_eval_runs`.
+  - CI runs it after `npm test`.
+  - The `/evals` page shows the latest score per suite, per-check totals,
+    every failure and earlier scores. Its "Run evals now" button runs and
+    records the suites.
+  - Run it before merging any change to the apply engine or answer recall.
+
 ## Owner's private overlay (Mathew)
 
 Mathew's own implementation — his existing `gig-radar` scripts (A.Team scraper, session handling, his exact gate criteria, his profiles/answer-keys) — plugs in here as **user-layer config + private source/apply adapters**. It *refers to and pulls in* that work; it does not live in this generic core. Anyone else cloning gigradar brings their own.
+
+## Applicant content library
+
+The Content page and MCP tools share a `content_items` table in the existing
+user-layer SQLite store. Item IDs identify a source and its normalized text
+hash. Re-importing that version keeps its date and controls. A new version
+gets a new ID so draft provenance retains its meaning. The scheduler refreshes
+configured folders and URLs at scan time. The Content page can refresh the
+same sources on demand. Ingestion and lexical search run locally.
+
+Draft generation retrieves separately for voice and evidence. Enabled,
+role-scoped voice items contribute local style statistics and a few selected
+exemplars. Evidence excerpts compete for space in the same character budget
+and are labelled with source IDs. The model sees the selected excerpts and
+style statistics only during drafting. The grounding pass checks the cover and each free-text answer against the
+resume, owner-confirmed answer memory when available, configured terms and
+retrieved evidence, and the app verifies exact supporting excerpts
+before storing citations. Missing or unverified claims are flagged, and the
+review is invalidated after text edits. The model-based assessment can still
+miss a claim, so the draft review remains the applicant's sign-off.
+
+The library uses lexical search over stored text, without an embedding index.
+Deleting an item removes its active text. Historical drafts can retain an
+item ID and the generated language. See the [Content library guide](content-library.md).

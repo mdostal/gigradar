@@ -30,6 +30,8 @@ export {
 } from "./adapter-runs.js";
 export type { CompleteAdapterRunInput } from "./adapter-runs.js";
 export type { RecordScanCycleInput } from "./scan-cycles.js";
+export { listApplyEvalRuns, recordApplyEvalRun } from "./apply-evals.js";
+export type { StoredApplyEvalRun } from "./apply-evals.js";
 export { listResumeReviewSuggestions, saveResumeReviewSuggestion } from "./resume-reviews.js";
 export type { ResumeReviewSuggestion } from "./resume-reviews.js";
 export {
@@ -39,6 +41,7 @@ export {
   recordChatPreference,
   saveChatSessionHistory,
 } from "./chat.js";
+export { deleteApplicantAnswer, listApplicantAnswers, saveApplicantAnswer } from "./answers.js";
 export type { GetDbOptions } from "./db.js";
 export type {
   AdapterRunStatus,
@@ -51,6 +54,7 @@ export type {
   SourceScanBatch,
   StoredAdapterRun,
   StoredAdapterRunResult,
+  StoredApplicantAnswer,
   StoredAutoFireDecision,
   StoredChatPreference,
   StoredDraft,
@@ -58,3 +62,5 @@ export type {
   StoredInterviewPrep,
   StoredScanCycle,
 } from "./types.js";
+
+export { countRecentApplications, listApplications, recordApplication } from "./applications.js";

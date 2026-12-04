@@ -24,6 +24,7 @@
 // custom-source-recipe.ts's cached-selector fast path.
 import { NoOutputGeneratedError, Output, generateText } from "ai";
 import { z } from "zod";
+import type { DbOption } from "../store/gigs.js";
 import type { Source } from "./source.js";
 import type { Gig, Profile, SourceConfig } from "../types.js";
 import { getValidAccessToken } from "../auth/oauth2.js";
@@ -31,6 +32,12 @@ import { withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { GMAIL_PROVIDER } from "../auth/oauth-providers/gmail.js";
 import { createAiSdkModel, generateHarnessObject } from "../config/llm-client.js";
+import {
+  CONFIRMATION_LOOKBACK_DAYS,
+  hasRecentApplications,
+  isConfirmationSubject,
+  matchApplicationConfirmation,
+} from "../store/applications.js";
 import type { LlmCredential } from "../config/env-store.js";
 
 const MODULE_PREFIX = "gigradar gmail-digest-source";
@@ -54,18 +61,22 @@ const DEFAULT_DIGEST_SENDERS = [
   "hackajob",
 ];
 
-interface GmailMessagesListResponse {
+export interface GmailMessagesListResponse {
   messages?: Array<{ id: string; threadId: string }>;
+  nextPageToken?: string;
 }
 
-interface GmailMessagePart {
+export interface GmailMessagePart {
+  headers?: Array<{ name: string; value: string }>;
   mimeType?: string;
   body?: { data?: string };
   parts?: GmailMessagePart[];
 }
 
-interface GmailMessage {
+export interface GmailMessage {
   id: string;
+  threadId?: string;
+  internalDate?: string;
   payload?: GmailMessagePart;
 }
 
@@ -75,6 +86,23 @@ function digestSendersFrom(cfg: SourceConfig): string[] {
     return value as string[];
   }
   return DEFAULT_DIGEST_SENDERS;
+}
+
+/**
+ * `settings.excludeTitleTerms`: listing titles to drop from a digest before
+ * they reach the gate (whole word or phrase, case-insensitive). Which
+ * titles are noise is the owner's call, so there is no built-in list.
+ */
+function excludedTitleTermsFrom(cfg: SourceConfig): string[] {
+  const value = cfg.settings?.excludeTitleTerms;
+  if (!Array.isArray(value)) return [];
+  return value.filter((v): v is string => typeof v === "string").map((v) => v.trim().toLowerCase()).filter((v) => v.length > 0);
+}
+
+function titleHasExcludedTerm(title: string, terms: string[]): boolean {
+  if (terms.length === 0) return false;
+  const words = ` ${title.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ")} `;
+  return terms.some((term) => words.includes(` ${term.split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ")} `));
 }
 
 function gmailCredentialsFrom(cfg: SourceConfig): { clientId: string; clientSecret: string } {
@@ -88,25 +116,25 @@ function gmailCredentialsFrom(cfg: SourceConfig): { clientId: string; clientSecr
   return { clientId, clientSecret };
 }
 
-async function gmailApiFetch(path: string, accessToken: string): Promise<unknown> {
-  const res = await fetch(`${GMAIL_API_BASE}${path}`, { headers: { Authorization: `Bearer ${accessToken}` } });
+export async function gmailApiFetch(path: string, accessToken: string, signal?: AbortSignal): Promise<unknown> {
+  const res = await fetch(`${GMAIL_API_BASE}${path}`, { headers: { Authorization: `Bearer ${accessToken}` }, signal });
   if (!res.ok) {
-    throw new Error(`${MODULE_PREFIX}: Gmail API request to "${path}" failed (${res.status}).`);
+    throw new Error(`${MODULE_PREFIX}: Gmail API request failed (${res.status}).`);
   }
   return res.json();
 }
 
 /** Depth-first search for the first text/html part, falling back to the first text/plain part -- a digest email's job links live in the HTML, plain text is a fallback for senders that don't send multipart. */
-function extractBodyText(payload: GmailMessagePart | undefined): string | undefined {
+export function extractBodyText(payload: GmailMessagePart | undefined, preferPlain = false): string | undefined {
   if (!payload) return undefined;
 
-  let plainFallback: string | undefined;
+  let fallback: string | undefined;
 
   function walk(part: GmailMessagePart): string | undefined {
     if (part.body?.data) {
       const decoded = Buffer.from(part.body.data, "base64url").toString("utf8");
-      if (part.mimeType === "text/html") return decoded;
-      if (part.mimeType === "text/plain" && plainFallback === undefined) plainFallback = decoded;
+      if (part.mimeType === (preferPlain ? "text/plain" : "text/html")) return decoded;
+      if (part.mimeType === (preferPlain ? "text/html" : "text/plain")) fallback ??= decoded;
     }
     for (const child of part.parts ?? []) {
       const found = walk(child);
@@ -115,7 +143,7 @@ function extractBodyText(payload: GmailMessagePart | undefined): string | undefi
     return undefined;
   }
 
-  return walk(payload) ?? plainFallback;
+  return walk(payload) ?? fallback;
 }
 
 /**
@@ -143,7 +171,7 @@ const DigestListingsSchema = z.object({
     .describe("Every real listing found in the email. Omit a field the email doesn't show -- never guess. A listing with no discoverable real URL must be omitted entirely."),
 });
 
-async function extractListingsFromEmail(sourceId: string, bodyText: string, credential: LlmCredential): Promise<Gig[]> {
+async function extractListingsFromEmail(sourceId: string, bodyText: string, credential: LlmCredential, excludedTitleTerms: string[] = []): Promise<Gig[]> {
   const truncated = bodyText.length > MAX_BODY_CHARS;
   const body = truncated ? bodyText.slice(0, MAX_BODY_CHARS) : bodyText;
 
@@ -191,7 +219,7 @@ async function extractListingsFromEmail(sourceId: string, bodyText: string, cred
       const url = URL.parse(l.url);
       if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) return false;
       const title = l.title.trim();
-      return title.length > 0 && !/\b(radiologist|sales|junior|entry[- ]level|intern|internship)\b/i.test(title);
+      return title.length > 0 && !titleHasExcludedTerm(title, excludedTitleTerms);
     })
     .map((l) => {
       const gig: Gig = { sourceId, externalId: l.url, title: l.title, url: l.url };
@@ -265,28 +293,56 @@ async function browserDigestBodies(query: string, senders: string[]): Promise<st
   );
 }
 
-export const gmailDigestSource: Source = {
+export function getGmailAccessToken(cfg: SourceConfig): Promise<string> {
+  const { clientId, clientSecret } = gmailCredentialsFrom(cfg);
+  return getValidAccessToken(GMAIL_PROVIDER, cfg.id, sessionBackendFrom(cfg), clientId, clientSecret);
+}
+
+async function matchConfirmationEmails(mailbox: string, accessToken: string, opts: DbOption): Promise<void> {
+  if (!hasRecentApplications(Date.now(), opts)) return;
+  const query = `newer_than:${CONFIRMATION_LOOKBACK_DAYS}d {subject:"application submitted" subject:"application received" subject:"application was submitted" subject:"application was received" subject:"your application" subject:"for applying" subject:"applied to"}`;
+  const response = await gmailApiFetch(
+    `/messages?q=${encodeURIComponent(query)}&maxResults=${MAX_MESSAGES_PER_CYCLE}`, accessToken,
+  ) as GmailMessagesListResponse;
+  for (const { id } of response.messages ?? []) {
+    const message = await gmailApiFetch(`/messages/${id}?format=full`, accessToken) as GmailMessage;
+    const subject = message.payload?.headers?.find((header) => header.name.toLowerCase() === "subject")?.value;
+    if (!subject || !isConfirmationSubject(subject) || !message.internalDate) continue;
+    const receivedAt = new Date(Number(message.internalDate));
+    if (!Number.isFinite(receivedAt.getTime())) continue;
+    const body = extractBodyText(message.payload)?.slice(0, MAX_BODY_CHARS) ?? "";
+    const urls = (body.match(/https?:\/\/[^\s<>"']+/gi) ?? []).map((url) =>
+      url.replaceAll("&amp;", "&").replace(/[).,;]+$/, ""),
+    );
+    matchApplicationConfirmation({ mailbox, messageId: id, subject, receivedAt: receivedAt.toISOString(), urls }, opts);
+  }
+}
+
+export const gmailDigestSource = {
   id: "gmail-digest",
   label: "Gmail digest",
   auth: "oauth",
   incremental: true,
-  async fetch(cfg: SourceConfig, _profile: Profile, credential?: LlmCredential): Promise<Gig[]> {
+  async fetch(cfg: SourceConfig, _profile: Profile, credential?: LlmCredential, opts: DbOption = {}): Promise<Gig[]> {
     if (!credential) {
       throw new Error(`${MODULE_PREFIX}: source "${cfg.id}" needs an LLM credential (BYOK API key or Claude Code harness) to extract listings from digest emails.`);
     }
 
     const senders = digestSendersFrom(cfg);
     const query = senders.map((s) => `from:${s}`).join(" OR ");
+    const excludedTitleTerms = excludedTitleTermsFrom(cfg);
     if (cfg.settings?.digestAccess === "browser") {
+      // No OAuth token on this path, so the confirmation-email match below
+      // (a Gmail API read) does not run.
       const bodies = await browserDigestBodies(query, senders);
       const gigs: Gig[] = [];
-      for (const body of bodies) gigs.push(...await extractListingsFromEmail(cfg.id, body, credential));
+      for (const body of bodies) gigs.push(...await extractListingsFromEmail(cfg.id, body, credential, excludedTitleTerms));
       return gigs;
     }
 
-    const { clientId, clientSecret } = gmailCredentialsFrom(cfg);
-    const backend = sessionBackendFrom(cfg);
-    const accessToken = await getValidAccessToken(GMAIL_PROVIDER, cfg.id, backend, clientId, clientSecret);
+    const accessToken = await getGmailAccessToken(cfg);
+
+    await matchConfirmationEmails(cfg.id, accessToken, opts);
 
     const listResponse = (await gmailApiFetch(`/messages?q=${encodeURIComponent(query)}&maxResults=${MAX_MESSAGES_PER_CYCLE}`, accessToken)) as GmailMessagesListResponse;
 
@@ -296,10 +352,10 @@ export const gmailDigestSource: Source = {
       const bodyText = extractBodyText(message.payload);
       if (!bodyText) continue;
 
-      const extracted = await extractListingsFromEmail(cfg.id, bodyText, credential);
+      const extracted = await extractListingsFromEmail(cfg.id, bodyText, credential, excludedTitleTerms);
       gigs.push(...extracted);
     }
 
     return gigs;
   },
-};
+} satisfies Source;

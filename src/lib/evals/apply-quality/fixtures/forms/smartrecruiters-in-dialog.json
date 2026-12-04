@@ -1,0 +1,33 @@
+{
+  "id": "smartrecruiters-in-dialog",
+  "platform": "smartrecruiters",
+  "description": "SmartRecruiters questions rendered inside the Easy Apply dialog: radios with no accessible option text (options recorded from position), a React select that ignores scripted values, and a relocation question.",
+  "gig": { "company": "Example Logistics", "title": "Director of Engineering", "url": "https://jobs.smartrecruiters.com/ExampleLogistics/1000000103" },
+  "steps": [
+    { "title": "Personal information", "fields": [
+      { "id": "first-name", "label": "First name", "kind": "text", "required": true },
+      { "id": "last-name", "label": "Last name", "kind": "text", "required": true },
+      { "id": "email", "label": "Email", "kind": "text", "required": true },
+      { "id": "city", "label": "City", "kind": "text", "required": false },
+      { "id": "resume", "label": "Resume", "kind": "file", "required": true }
+    ] },
+    { "title": "Screening", "fields": [
+      { "id": "hear-about", "label": "How did you hear about us?", "kind": "select", "required": true, "options": ["Company website", "LinkedIn", "Referral", "Other"] },
+      { "id": "relocate", "label": "Are you willing to relocate?", "kind": "radio", "required": true, "options": ["Yes", "No"] },
+      { "id": "work-auth", "label": "Are you legally authorized to work in the United States?", "kind": "radio", "required": true, "options": ["Yes", "No"] }
+    ] }
+  ],
+  "expected": {
+    "resumeId": "vp-engineering",
+    "outcome": "submit",
+    "answers": {
+      "first-name": { "value": "Jordan", "source": "profile" },
+      "last-name": { "value": "Sample", "source": "profile" },
+      "email": { "value": "jordan.sample@example.com", "source": "profile" },
+      "city": { "value": "Springfield", "source": "profile" },
+      "hear-about": { "value": "LinkedIn", "source": "answer-memory" },
+      "relocate": { "value": "No", "source": "answer-memory" },
+      "work-auth": { "value": "Yes", "source": "answer-memory" }
+    }
+  }
+}

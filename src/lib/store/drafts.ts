@@ -4,9 +4,9 @@
 // place in the codebase that writes raw SQL against it. Nothing outside
 // src/lib/store should ever need to.
 import type { AutoFireRuleConfig, DraftContent } from "../types.js";
-import { getDb, withTransaction } from "./db.js";
+import { getDb } from "./db.js";
 import type { DbOption } from "./gigs.js";
-import { setStatus } from "./gigs.js";
+import { recordApplication } from "./applications.js";
 import type { DraftFilter, DraftStatus, StoredAutoFireDecision, StoredDraft } from "./types.js";
 
 interface DraftRow {
@@ -42,7 +42,7 @@ function toStoredDraft(row: DraftRow): StoredDraft {
 export function saveDraft(gigKey: string, content: DraftContent, opts: DbOption & { now?: string } = {}): void {
   const db = opts.db ?? getDb();
   const now = opts.now ?? new Date().toISOString();
-  db.prepare(
+  const result = db.prepare(
     `INSERT INTO application_drafts (gig_key, content, status, generated_at, approved_at, submitted_at)
      VALUES (:gig_key, :content, 'draft', :now, NULL, NULL)
      ON CONFLICT(gig_key) DO UPDATE SET
@@ -50,8 +50,14 @@ export function saveDraft(gigKey: string, content: DraftContent, opts: DbOption 
        status = 'draft',
        generated_at = excluded.generated_at,
        approved_at = NULL,
-       submitted_at = NULL`,
+       submitted_at = NULL
+     WHERE application_drafts.status <> 'submitting'`,
   ).run({ gig_key: gigKey, content: JSON.stringify(content), now });
+  // A draft with a submission in flight must not be replaced: resetting it
+  // to 'draft' would let a second submit start for the same gig.
+  if (Number(result.changes) === 0) {
+    throw new Error(`gigradar store: saveDraft: draft "${gigKey}" has a submission in flight and can't be replaced`);
+  }
 }
 
 /** Fetch one draft by its linked gig's key. */
@@ -100,31 +106,19 @@ export function setDraftStatus(gigKey: string, status: DraftStatus, opts: DbOpti
   }
 }
 
-/**
- * Marks a draft `'submitted'` AND the linked gig `'applied'` — in ONE
- * `withTransaction()` call (the exact pattern `recordScan()` uses), never
- * two separate, non-atomic calls. Reuses `gigs.ts`'s own `setStatus()`
- * (passed the SAME `db` connection the transaction opened) rather than
- * duplicating an UPDATE, so both statements genuinely run inside one
- * `BEGIN IMMEDIATE`/`COMMIT` — a throw from either one (the draft's own
- * missing-row check, or `setStatus()`'s own missing-gig check, or anything
- * else) rolls BOTH updates back via `withTransaction()`'s `catch` ->
- * `ROLLBACK`. See drafts.test.ts's atomic-transaction test, which forces a
- * failure between the two updates and asserts neither commits.
- */
-export function markDraftSubmitted(gigKey: string, opts: DbOption & { now?: string } = {}): void {
-  const db = opts.db ?? getDb();
-  const now = opts.now ?? new Date().toISOString();
-
-  withTransaction(db, () => {
-    const result = db
-      .prepare(`UPDATE application_drafts SET status = 'submitted', submitted_at = :now WHERE gig_key = :gig_key`)
-      .run({ now, gig_key: gigKey });
-    if (Number(result.changes) === 0) {
-      throw new Error(`gigradar store: markDraftSubmitted: no draft with gig_key "${gigKey}"`);
-    }
-    setStatus(gigKey, "applied", { db });
-  });
+/** Record a submission through the same transaction used for browser applications. */
+export function markDraftSubmitted(
+  gigKey: string,
+  opts: DbOption & { now?: string } = {},
+): void {
+  recordApplication({
+    gigKey,
+    channel: "manual",
+    resumeUsed: null,
+    answersUsed: null,
+    confirmation: null,
+    submittedAt: opts.now,
+  }, { db: opts.db, requireDraft: true });
 }
 
 /**
@@ -153,9 +147,26 @@ export function markDraftSubmitting(gigKey: string, opts: DbOption & { now?: str
  * surfaced to stderr here too so a failure is never completely silent even
  * if the caller's own logging path is somehow skipped.
  */
-export function markDraftFailed(gigKey: string, reason: string, opts: DbOption & { now?: string } = {}): void {
+export function markDraftFailed(
+  gigKey: string,
+  reason: string,
+  opts: DbOption & { now?: string; restoreTo?: "draft" | "approved" } = {},
+): void {
   console.error(`gigradar: auto-fire submit failed for "${gigKey}": ${reason}`);
-  setDraftStatus(gigKey, "approved", opts);
+  // `restoreTo` is the status the draft had before markDraftSubmitting().
+  // A draft that was never approved (graduated or auto mode) must go back
+  // to 'draft', not be recorded as approved: 'approved' counts toward
+  // graduation and stamps approved_at.
+  // The status is put back directly, never through setDraftStatus(): the
+  // original approved_at must survive a failed attempt.
+  const restoreTo = opts.restoreTo ?? "approved";
+  const db = opts.db ?? getDb();
+  const result = db
+    .prepare(`UPDATE application_drafts SET status = :status WHERE gig_key = :gig_key`)
+    .run({ status: restoreTo, gig_key: gigKey });
+  if (Number(result.changes) === 0) {
+    throw new Error(`gigradar store: markDraftFailed: no draft with gig_key "${gigKey}"`);
+  }
 }
 
 interface AutoFireDecisionRow {
