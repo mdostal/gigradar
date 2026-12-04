@@ -709,6 +709,7 @@ describe("daily scheduled apply", () => {
     });
     expect(actuator.performed.some((action) => action.type === "click" && action.selector === SUBMIT)).toBe(false);
     expect(listApplications({ db })).toEqual([]);
+    expect(listIssues({}, { db })[0]?.context).toMatchObject({ stopped: "kill-switch", deferred: 1 });
   });
 
   it("honors queue order and the rolling cap across local dates, with one run per local day", async () => {
@@ -737,15 +738,20 @@ describe("daily scheduled apply", () => {
     expect(listApplications({ db }).map(({ gigKey }) => gigKey)).toEqual([second, first]);
   });
 
-  it("registers a daily cron in the profile timezone independently of scans", async () => {
-    const cfg = config({ default: "manual" }, { apply: { dailyDrainTime: "07:15" } });
+  it("runs at the configured local time and catches a time skipped by daylight saving", async () => {
+    const cfg = config({ default: "manual" }, { apply: { dailyDrainTime: "02:15" } });
     cfg.profile.timezone = "America/Los_Angeles";
     const runDailyApplyFn = vi.fn(async () => {});
-    const handle = startScheduler({ loadConfigFn: () => cfg, runDailyApplyFn });
+    let instant = Date.parse("2026-03-08T09:59:00Z"); // 01:59 PST
+    const handle = startScheduler({ loadConfigFn: () => cfg, runDailyApplyFn, now: () => instant });
     try {
       const job = handle.getDailyApplyJob()!;
-      expect(job.nextRun(new Date("2026-03-08T00:00:00Z"))?.toISOString()).toBe("2026-03-08T14:15:00.000Z");
       await job.trigger();
+      expect(runDailyApplyFn).not.toHaveBeenCalled();
+      instant = Date.parse("2026-03-08T10:00:00Z"); // 03:00 PDT
+      await job.trigger();
+      await job.trigger();
+      expect(runDailyApplyFn).toHaveBeenCalledTimes(1);
       expect(runDailyApplyFn).toHaveBeenCalledWith(expect.objectContaining({ timezone: cfg.profile.timezone }));
       expect(handle.getJob()).toBeUndefined();
     } finally {

@@ -17,8 +17,8 @@ export async function runDailyApply(options: DailyApplyOptions): Promise<void> {
   const startedAt = now();
   const day = new Intl.DateTimeFormat("sv-SE", { timeZone: options.timezone, dateStyle: "short" }).format(new Date(startedAt));
   const db = options.db ?? getDb();
-  // Cron can fire twice on a repeated local hour. The claim also protects
-  // against a second scheduler process or a restart on the same date.
+  // The durable claim prevents another scheduler process or a restart
+  // from draining the same local date again.
   const claim = db.prepare("INSERT OR IGNORE INTO scheduled_apply_runs (local_day) VALUES (?)").run(day);
   if (claim.changes === 0) return;
 
@@ -57,7 +57,7 @@ export async function runDailyApply(options: DailyApplyOptions): Promise<void> {
           else if (result.status === "needs-human") summary.needsHuman++;
         },
       });
-      if (outcome.stopped.reason === "kill-switch") stopped = "kill-switch";
+      if (outcome.stopped.reason === "kill-switch" || options.config().autoFire?.killSwitch) stopped = "kill-switch";
     }
   } catch (error) {
     stopped = "error";

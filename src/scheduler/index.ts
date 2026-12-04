@@ -749,13 +749,21 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   function activateDailyApply(config: Config): void {
     const time = config.apply?.dailyDrainTime;
     if (!time || dailyApplyJob) return;
-    const [hour, minute] = time.split(":").map(Number);
     const timezone = config.profile.timezone;
+    const localDate = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short" });
+    const localTime = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    let attemptedDay: string | undefined;
     dailyApplyJob = new Cron(
-      `${minute} ${hour} * * *`,
-      { timezone, protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: daily apply drain failed:", error) },
+      "* * * * *",
+      { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: daily apply drain failed:", error) },
       () => {
-        if (stopped || !reloadConfigForCycle()?.apply?.dailyDrainTime) return;
+        const instant = new Date(nowFn());
+        const day = localDate.format(instant);
+        // Run on the first available tick at or after the configured time.
+        // This also catches a missed startup minute or a clock change.
+        if (stopped || attemptedDay === day || localTime.format(instant) < time) return;
+        if (!reloadConfigForCycle()?.apply?.dailyDrainTime) return;
+        attemptedDay = day;
         return (options.runDailyApplyFn ?? runDailyApply)({ config: loadConfigFn, timezone, now: () => new Date(nowFn()).toISOString() });
       },
     );
