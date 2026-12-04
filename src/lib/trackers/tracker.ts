@@ -26,6 +26,12 @@ export interface TrackerRow {
   signals?: string[];
   /** Which of the board's lists the row came from ("ongoing", "archived"). */
   list?: string;
+  /**
+   * The application's message thread on the board, when it has one: when
+   * the company last wrote (ISO), and whether the applicant has written
+   * back since. Never the messages themselves.
+   */
+  thread?: { lastInboundAt: string; replied: boolean };
 }
 
 /**

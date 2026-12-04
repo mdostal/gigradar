@@ -117,7 +117,13 @@ CREATE TABLE IF NOT EXISTS applications (
   -- 0 when the application was found on a board's tracker that does not
   -- say when it was sent (#289): submitted_at is then when gigradar first
   -- saw it, and it is left out of per-day counts and the daily cap.
-  date_known INTEGER NOT NULL DEFAULT 1
+  date_known INTEGER NOT NULL DEFAULT 1,
+  -- The application's message thread on the board (#290), as a tracker
+  -- read it: when the company last wrote, and whether the applicant has
+  -- written back since (1/0). Both NULL when no thread is known. Times
+  -- only, never a message.
+  last_inbound_message_at TEXT,
+  replied_since_inbound INTEGER
 ) STRICT;
 
 -- Preserve known submission dates from before application recording existed.
