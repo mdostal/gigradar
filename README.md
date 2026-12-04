@@ -24,7 +24,7 @@ your sources ──fetch──▶ normalize to Gig ──gate()──▶ pass? �
 1. **Sources** — each enabled site/board is a `Source` plugin that fetches and normalizes listings (real per-listing URLs only, never a search page).
 2. **Gate** — a pure, deterministic, *explainable* GO/NO-GO: rate floor, hours cap (a higher rate unlocks more hours), fresh-stage, no contract-to-hire, role/skill fit. Every gig gets a pass/fail **with a reason per rule** — nothing is silently dropped.
 3. **Rank** — passers sorted by rate / hours / freshness / fit.
-4. **Assisted apply** — stages a per-gig application draft keyed to your profile for **your review**. Whether gigradar also sends it is your setting: by default it sends nothing. If you turn sending on, it applies only when your submit policy allows it, under your daily cap, with a dry run to preview and a kill switch that stops everything.
+4. **Assisted apply** — stages a per-gig application draft keyed to your profile for **your review**. It does not blast auto-submissions.
 5. **Schedule** — runs on a cron; each run is logged and observable.
 
 ## Install
@@ -58,9 +58,7 @@ Everything is set up through the `/config` page in the running app — no hand-e
 - **Sources** — pick from the built-in adapter presets (LinkedIn, GoFractional, A.Team, Wellfound, Braintrust, Axial Search, plus custom-source presets such as Indeed, Greenhouse and BTG) or add your own via a source URL + an LLM-driven extraction recipe (no code required).
 - **Credentials — BYOK.** gigradar never ships or proxies any API key on your behalf. LLM-driven features (custom-source extraction, assisted-apply drafting, profile-assist) need your own Anthropic API key, entered directly in `/config`; browser-session sources need a one-time guided login (`Capture Login`) so gigradar can replay your own authenticated session. Google-account sources (e.g. Gmail digest ingestion) need your own OAuth client — see [`docs/gmail-oauth-setup.md`](docs/gmail-oauth-setup.md) for the one-time setup.
 
-Want gigradar's data queryable from Claude Desktop/Claude Code instead of (or alongside) the dashboard? It ships an MCP server (`npm run mcp`) exposing 50 tools over stdio, so your own agent can work beside it: sweep (`run_scan`), list and read gigs (`list_gigs`, `get_gig`), explain a rejection (`explain_gate`), stage and edit drafts, and read or set the submit policy (`get_submit_policy`, `check_submit`). See [`docs/mcp-setup.md`](docs/mcp-setup.md) for the tool table and copy-pasteable client config.
-
-**Try it on sample data.** `npm run demo:seed && npm run demo` starts the dashboard on an invented profile and ten invented listings, kept apart from your own data; `npm run demo:mcp` serves the same data to an agent. Dry run is on, so nothing is sent. See [`docs/demo.md`](docs/demo.md).
+Want gigradar's data queryable from Claude Desktop/Claude Code instead of (or alongside) the dashboard? It ships an MCP server (`npm run mcp`) exposing `list_gigs`/`get_gig`/`update_gig_status`/`get_status_summary`/`run_scan` over stdio — see [`docs/mcp-setup.md`](docs/mcp-setup.md) for copy-pasteable client config.
 
 ## Add a source (the whole extension story)
 
@@ -93,12 +91,12 @@ The drain uses the existing submit policy and rolling 24-hour platform limits. P
 
 ## Status
 
-`v0.60.0` is the latest release ([releases](https://github.com/mdostal/gigradar/releases)); [`CHANGELOG.md`](CHANGELOG.md) lists what it adds and what is not in it yet. What ships today:
+`v0.59.0` is the latest release ([releases](https://github.com/mdostal/gigradar/releases)); `dev` carries the unreleased changes listed in [`CHANGELOG.md`](CHANGELOG.md). What ships today:
 
 - **Sources:** LinkedIn, GoFractional, A.Team, Wellfound, Braintrust, Built In, FractionalJobs, Fractionus, FractionalFinders, Axial Search, LLM-driven custom sources (with ready-made presets for Indeed, Greenhouse, Ashby, Catalant, Gun.io, BTG and others), and Gmail digest ingestion. Saved logins for GoFractional, A.Team and Wellfound are kept alive by the scheduler.
 - **Matching:** the explainable gate (every rule's pass/fail reason is shown in the gig detail panel and the All Gigs ⚠ tooltip), per-group tiering and scoring, rate-aware match bands (in/near/out of band), rule-based rank buckets with an opt-in AI overlay, and an opt-in AI-verification pass for keyword false positives.
 - **App:** Dashboard, All Gigs, Today's Picks, Drafts, Issues and a Config dashboard; runs in the browser, in Electron, or as the packaged macOS app with auto-update.
-- **Apply:** assisted-apply drafting with resume management and profile-assist. Whether gigradar submits is your setting (`submitPolicy`: `manual`, `on-approval`, `graduated` or `auto`, with a kill switch, daily cap and dry run). Nothing is submitted automatically until you configure it. The browser apply engine (`npm run apply:drain`, or a daily drain) fills Greenhouse, Lever, Ashby, Workable, SmartRecruiters, LinkedIn Easy Apply and A.Team forms under that policy; it never guesses a required answer, and a captcha or sign-in is handed to you. The drivers are tested against saved pages, so start with `dryRun`.
+- **Apply:** assisted-apply drafting with resume management and profile-assist. Whether gigradar submits is your setting (`submitPolicy`: `manual`, `on-approval`, `graduated` or `auto`, with a kill switch, daily cap and dry run). Nothing is submitted automatically until you configure it.
 - **Integrations:** an MCP server (50 tools covering the dashboard loop, the apply queue and the submit policy, plus Shortlist, Gig detail and Draft review MCP Apps that render in T3 Code threads, [`docs/mcp-setup.md`](docs/mcp-setup.md)), and a Pantheon adapter that can start runs, read the explained shortlist and stage (never submit) drafts ([`docs/pantheon-adapter.md`](docs/pantheon-adapter.md)).
 - **Scheduler:** cron-driven scans with per-source backoff and desktop notifications.
 

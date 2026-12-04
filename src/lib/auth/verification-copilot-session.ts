@@ -110,6 +110,47 @@ export async function openCopilotSession(
   const rawStorageState = readStorageStateFile(resolvedPath);
   const scopedStorageState = filterStorageStateToAllowlist(rawStorageState, [...allowedOrigins]);
 
+  return startSession(sourceId, url, scopedStorageState);
+}
+
+/** Session key for an apply-queue item, so one item has at most one co-pilot window. */
+export function applyCopilotKey(queueId: number): string {
+  return `apply:${queueId}`;
+}
+
+/**
+ * Opens the co-pilot on an application that stopped on a challenge
+ * (PANT-1867): a real Chrome on the posting's own URL, for the person to
+ * clear the CAPTCHA, Cloudflare check or security code and finish the
+ * form. No stored session is loaded: an ATS application form is a public
+ * page, and no source's cookies belong on it. gigradar never touches the
+ * challenge itself; this only opens the window.
+ *
+ * Throws if a co-pilot is already open for this item, or the URL is not
+ * an http(s) URL.
+ */
+export async function openApplyCopilotSession(queueId: number, url: string): Promise<CopilotSessionInfo> {
+  const key = applyCopilotKey(queueId);
+  for (const entry of sessions.values()) {
+    if (entry.sourceId === key) {
+      throw new Error(`${MODULE_PREFIX}: a verification co-pilot session is already open for this application. Finish it before starting another.`);
+    }
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`${MODULE_PREFIX}: the application URL is not a valid URL.`);
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error(`${MODULE_PREFIX}: the application URL must be an http(s) URL.`);
+  }
+  return startSession(key, parsed.toString(), undefined);
+}
+
+type StorageState = ReturnType<typeof filterStorageStateToAllowlist>;
+
+async function startSession(sourceId: string, url: string, scopedStorageState: StorageState | undefined): Promise<CopilotSessionInfo> {
   // real-chrome-session-sharing epic, cross-module-real-chrome-registry
   // story: reuses an already-live shared persistent browser (from THIS or
   // either of the other two real-chrome consumer modules) instead of
@@ -144,9 +185,9 @@ export async function openCopilotSession(
     const existingContext = realChrome.persistent ? browser.contexts()[0] : undefined;
     if (existingContext) {
       context = existingContext;
-      await applyStorageStateToContext(context, scopedStorageState);
+      if (scopedStorageState) await applyStorageStateToContext(context, scopedStorageState);
     } else {
-      context = await browser.newContext({ storageState: scopedStorageState });
+      context = await browser.newContext(scopedStorageState ? { storageState: scopedStorageState } : {});
     }
     page = await context.newPage();
     await page.goto(url);

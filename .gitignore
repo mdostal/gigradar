@@ -65,6 +65,3 @@ src-tauri/test-signing.key
 .pHive/metrics/
 .pHive/session-effort.txt
 .pHive/cycle-state/
-
-# demo mode (scripts/demo.ts): a throwaway sample install, rebuilt by `npm run demo:seed`
-.demo-data/

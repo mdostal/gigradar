@@ -77,6 +77,13 @@ export interface ApplyLoopOptions extends DbOption {
   /** Scheduled runs retry policy-deferred items on a later day. */
   policyRetryAt?: () => string;
   now?: () => string;
+  /**
+   * The run stopped on a CAPTCHA, a Cloudflare check or an emailed security
+   * code, with the page still open and filled. Return true to keep that
+   * page for a person (the caller then closes it); otherwise it is closed.
+   * A headless runner leaves this unset: nobody can take over its page.
+   */
+  handOff?(item: StoredApplyQueueItem, verification: NonNullable<ApplyResult["humanVerification"]>, actuator: FormActuator): boolean | Promise<boolean>;
   /** Passed through to the engine (tests shorten the post-submit wait). */
   settle?: { attempts?: number; delayMs?: number; sleep?(ms: number): Promise<void> };
 }
@@ -279,6 +286,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
       actuator,
       knowledge: applyKnowledgeFromConfig(config, { db, gigKey: item.gigKey }),
       settle: opts.settle,
+      ...(opts.handOff ? { handOff: (_: unknown, verification: NonNullable<ApplyResult["humanVerification"]>, live: FormActuator) => opts.handOff!(item, verification, live) } : {}),
       findDuplicate: () => {
         const dup = findDuplicateApplication({ gigKey: item.gigKey, company: item.company, role: item.role, queueId: item.id }, { db });
         if (!dup) return null;
@@ -340,7 +348,11 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
       result.reasons.push(`submitted, but the application record could not be written: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
-  if (result.status === "needs-human" && !result.submitAttempted) {
+  if (result.status === "needs-human" && result.humanVerification) {
+    // A challenge is the person's to answer, before or after the submit
+    // click: the item stays parked and the issue opens the co-pilot on it.
+    await raiseHumanVerificationIssue(item, result.humanVerification, result.submitAttempted, { db, now: nowIso(opts) });
+  } else if (result.status === "needs-human" && !result.submitAttempted) {
     await raiseIssue(
       {
         severity: "warning",
@@ -352,6 +364,74 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     ).catch(() => undefined);
   }
   return finish(result, result.status === "duplicate" ? duplicateQueueId : undefined);
+}
+
+/** Title of the issue raised when an application stops on a challenge for a person. */
+export const HUMAN_VERIFICATION_ISSUE_TITLE = "Application needs human verification";
+
+const CHALLENGE_NAMES: Record<NonNullable<ApplyResult["humanVerification"]>["kind"], string> = {
+  recaptcha: "a reCAPTCHA",
+  hcaptcha: "an hCaptcha",
+  cloudflare: "a Cloudflare check",
+  "security-code": "an emailed security code",
+  other: "a human verification step",
+};
+
+/** What an apply human-verification issue carries in its context, read by the co-pilot. */
+export interface ApplyVerificationContext {
+  applyQueueId: number;
+  gigKey: string;
+  blockedUrl: string;
+  challengeKind: NonNullable<ApplyResult["humanVerification"]>["kind"];
+}
+
+function raiseHumanVerificationIssue(
+  item: StoredApplyQueueItem,
+  verification: NonNullable<ApplyResult["humanVerification"]>,
+  submitAttempted: boolean,
+  opts: DbOption & { now: string },
+): Promise<unknown> {
+  const context: ApplyVerificationContext = { applyQueueId: item.id, gigKey: item.gigKey, blockedUrl: item.url, challengeKind: verification.kind };
+  const what = CHALLENGE_NAMES[verification.kind];
+  const after = submitAttempted
+    ? " It appeared after the form was submitted, so check on the site whether the application went through before it is retried."
+    : "";
+  return raiseIssue(
+    {
+      severity: "warning",
+      source: `apply:${item.gigKey}`,
+      title: HUMAN_VERIFICATION_ISSUE_TITLE,
+      message: `${item.role}${item.company ? ` at ${item.company}` : ""}: the form stopped on ${what}. gigradar never answers one itself: open the browser to clear it, then finish here and the application goes back in the queue.${after}`,
+      context: { ...context },
+    },
+    opts,
+  ).catch(() => undefined);
+}
+
+/**
+ * The owner cleared the challenge an application stopped on (in the
+ * co-pilot, or by hand). The item goes back in the queue so the loop picks
+ * it up again. Only an item parked as `needs-human` resumes this way; one
+ * whose submit was already clicked (`needsCheck`) is not: it may have been
+ * sent, so it waits for the owner to mark it sent or say it was not.
+ */
+export function resumeAfterHumanVerification(
+  queueId: number,
+  opts: DbOption & { now?: string } = {},
+): { resumed: true; item: StoredApplyQueueItem } | { resumed: false; item: StoredApplyQueueItem; reason: string } {
+  const item = getApplyItem(queueId, { db: opts.db });
+  if (!item) throw new Error(`apply queue: no item with id ${queueId}`);
+  if (item.state !== "parked" || item.lastStatus !== "needs-human") {
+    return { resumed: false, item, reason: `the application is ${item.state}${item.lastStatus ? ` (${item.lastStatus})` : ""}, not waiting on a person` };
+  }
+  if (item.needsCheck) {
+    return {
+      resumed: false,
+      item,
+      reason: "the form may already have been sent: on the Apply page, mark it sent or put it back in the queue after checking the site",
+    };
+  }
+  return { resumed: true, item: requeueApplyItem(queueId, { db: opts.db, now: opts.now }) };
 }
 
 /**
