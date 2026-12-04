@@ -257,7 +257,7 @@ export function recordApplyResult(
       {
         status: result.status,
         confirmation: result.confirmation,
-        reasons: result.reasons,
+        reasons: result.note ? [...new Set([result.note, ...(result.reasons ?? [])])] : result.reasons,
         answersUsed: result.answersUsed,
         resumeUsed: result.resumeUsed,
       },
