@@ -136,9 +136,43 @@ MCP servers from the repo's `.mcp.json` (per T3's own docs; see
    they go on, so every write tool here, including approving a draft and
    stopping auto-fire, is marked as one.
 
+For side-by-side applications, enable **Agent browser access** in T3,
+restart the agent session, and open the **Browser** panel. In a Claude
+Code thread, invoke `/gigradar-apply` from this checkout. In a Codex
+thread, ask the agent to follow
+[the project skill](../.claude/skills/gigradar-apply/SKILL.md).
+Ask for inbox or sourcing lanes if you want them alongside the apply
+queue. Whether the agent sends a filled form follows your submit
+policy (see "Submitting" above): it calls `check_submit` and submits
+when the policy allows it. When it does not, take control of the
+visible browser tab for the final click and confirm the outcome in the
+thread so GigRadar can record it. A captcha, sign-in wall or two-factor
+prompt always stops the agent and hands the tab to you, whatever the
+policy.
+
 Things to ask for: "sweep and show me today's picks", "why was
 braintrust:123 rejected?", "raise my minimum rate in group 1 to 150",
 "draft an application for the top pick", "I submitted it, mark it".
+
+## Scheduled solo sweep
+
+Run `npm run scheduler` with the same GigRadar configuration and store as
+the MCP server. Set `schedule` to `0 8 * * *` in `config.json` for a
+morning run in `profile.timezone`. Enable `autoDraftOnScan` and configure
+the application profile and LLM credentials to stage eligible drafts.
+Capture scheduler stdout and stderr in your service logs. The
+`gigradar scheduler: sweep summary` line reports the completion timestamp,
+scan counts, errored and skipped sources, and draft and submission counts
+(`drafted`, `draftFailures`, `submitted`, `held`, `failed`). A held
+application is a draft the submit policy did not send: the mode, a cap,
+a dry run, the kill switch, or no submit adapter for the source. See
+`list_issues` for actionable failures and `list_drafts` for draft status.
+
+The scheduler submits under your submit policy (see "Submitting" above)
+and re-reads the config at the start of every cycle. It sends through a
+source's submit adapter, so a source without one is always held; apply
+to those from a T3 thread instead. Set `dryRun: true` to see what a
+policy would send before turning it on.
 
 ## MCP Apps
 
