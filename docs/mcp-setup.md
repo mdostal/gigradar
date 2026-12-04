@@ -38,6 +38,9 @@ sites or an LLM over the network. No tool is marked destructive.
 | `list_sources` | read-only | Configured sources: id, label, enabled, kind. Never settings. |
 | `get_source_health` | read-only | Per source: login session state and open issues; plus the last scan cycle. |
 | `get_config` | read-only | The raw config document. `env:` references come back as literal strings; any other secret-looking value is masked. |
+| `list_answers`, `list_answer_requests`, `list_application_answer_uses` | read-only | Read saved answers, waiting fields and answer-use history. |
+| `remember_answer` | write | Save an owner-provided answer or an agent suggestion awaiting confirmation. |
+| `resolve_application_answer`, `record_application_answer_use` | write, idempotent | Pause on an unknown field or return its confirmed answer. After filling, record the value accepted by the form. |
 | `list_role_templates`, `list_source_presets`, `list_resumes` | read-only | The setup catalogs, and the stored resumes (id, label, upload time). |
 | `update_gig_status`, `bulk_update_gig_status` | write, idempotent | Set one or many gigs' pipeline status. |
 | `confirm_rank_bucket` | write, idempotent | Confirm (or clear) a gig's rank bucket in a group. |
@@ -152,3 +155,20 @@ through the MCP client config. Set up `config.json` first (`npm run dev`
 then visit `/config`, or hand-edit per "How to configure gigradar" in
 `docs/ARCHITECTURE.md`) before expecting `run_scan` or `get_status_summary`
 to return anything meaningful.
+
+
+### Answer memory for application adapters
+
+Use stable application and field identifiers. Resolve the form's question before
+filling it, including any context needed to distinguish different meanings of
+the same label. On `needs_answer`, pause and leave the field untouched. The
+owner can answer in Dashboard → Answers or supply the answer via MCP. Retry
+ready requests at their recorded field. Verify the confirmed value fits the
+form's constraints and record the value the form accepted. The history keeps
+that value after later edits or deletions.
+
+The local SQLite store is authoritative. Keep a future Mnemosyne adapter
+behind `src/lib/apply/answer-memory.ts`, opt-in, with an explicit owner namespace.
+Remote suggestions require local confirmation before recall. Pending fields and
+application history stay local so an external outage cannot change a confirmed
+answer or prevent an application from pausing safely.
