@@ -11,6 +11,7 @@ import type { FillAction, FormActuator } from "./types.js";
 export interface LocatorLike {
   click(): Promise<void>;
   fill(value: string): Promise<void>;
+  pressSequentially(value: string): Promise<void>;
   selectOption(option: { label: string }): Promise<unknown>;
   setInputFiles(files: string): Promise<void>;
   setChecked(checked: boolean): Promise<void>;
@@ -98,6 +99,10 @@ export function createPlaywrightActuator(page: PageLike, options: PlaywrightActu
       switch (action.type) {
         case "type":
           await target.fill(action.value);
+          return;
+        case "type-digits":
+          await target.fill("");
+          await target.pressSequentially(action.value);
           return;
         case "select-native":
           await target.selectOption({ label: action.optionText });

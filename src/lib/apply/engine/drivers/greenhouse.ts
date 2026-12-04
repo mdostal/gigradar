@@ -61,7 +61,7 @@ function quote(value: string): string {
 }
 
 /** Attribute selectors, so ids and names with brackets ("question_7[]_1") need no CSS escaping. */
-function byId(id: string): string {
+export function byId(id: string): string {
   return `[id=${quote(id)}]`;
 }
 
@@ -92,7 +92,7 @@ function isHidden(el: Element): boolean {
   return false;
 }
 
-function visible(root: Document | Element, selector: string): Element[] {
+export function visible(root: Document | Element, selector: string): Element[] {
   return Array.from(root.querySelectorAll(selector)).filter((el) => !isHidden(el));
 }
 
@@ -148,7 +148,7 @@ function readLabel(el: Element | null | undefined): { text: string; required: bo
   return { text: label, required };
 }
 
-function detectChallenge(document: Document): FormSnapshot["humanVerification"] | undefined {
+export function detectChallenge(document: Document): FormSnapshot["humanVerification"] | undefined {
   for (const frame of visible(document, "iframe")) {
     const src = (frame.getAttribute("src") ?? "").toLowerCase();
     const title = (frame.getAttribute("title") ?? "").toLowerCase();
@@ -190,10 +190,10 @@ function address(form: Element, control: Element): { key: string; selector: stri
   return undefined;
 }
 
-function unaddressable(control: Element, label: string, why: string): Error {
+function unaddressable(control: Element, label: string, why: string, driverId = DRIVER_ID): Error {
   const type = control.getAttribute("type");
   const what = `${tagOf(control)}${type ? `[type=${type}]` : ""}`;
-  return new Error(`greenhouse: cannot address required control (${what}${label ? ` "${label}"` : ""}): ${why}`);
+  return new Error(`${driverId}: cannot address required control (${what}${label ? ` "${label}"` : ""}): ${why}`);
 }
 
 function inputKind(control: Element): FormQuestion["kind"] {
@@ -323,7 +323,7 @@ function loneTickQuestion(document: Document, form: Element, control: Element, c
   };
 }
 
-function readQuestions(document: Document, form: Element): FormQuestion[] {
+export function readQuestions(document: Document, form: Element, driverId = DRIVER_ID): FormQuestion[] {
   const questions: FormQuestion[] = [];
   const handled = new Set<Element>();
 
@@ -370,7 +370,7 @@ function readQuestions(document: Document, form: Element): FormQuestion[] {
     const required = isRequired(control) || label.required;
     const where = address(form, control);
     if (text === "" || !where) {
-      if (required) throw unaddressable(control, text, text === "" ? "it has no label" : "it has neither an id nor a unique name");
+      if (required) throw unaddressable(control, text, text === "" ? "it has no label" : "it has neither an id nor a unique name", driverId);
       continue;
     }
     const base = { id: where.key, label: text, required, control: "native", selector: where.selector };
@@ -399,7 +399,7 @@ function readQuestions(document: Document, form: Element): FormQuestion[] {
 }
 
 /** Errors the page displays, each prefixed with its field's label when the error names its field. */
-function readErrors(document: Document, questions: FormQuestion[]): string[] {
+export function readErrors(document: Document, questions: FormQuestion[]): string[] {
   const errors: string[] = [];
   for (const el of visible(document, '[id$="-error"], .helper-text--error, [role="alert"]')) {
     const text = clean(el.textContent);
@@ -492,7 +492,7 @@ function snapshot(html: string, url: string): FormSnapshot {
   throw new Error("greenhouse: no application form, confirmation or known notice found on the page");
 }
 
-function plan(snap: FormSnapshot, answers: ResolvedAnswer[]): FillAction[] {
+export function planFormControls(snap: FormSnapshot, answers: ResolvedAnswer[]): FillAction[] {
   const actions: FillAction[] = [];
   for (const answer of answers) {
     const question = snap.questions.find((q) => q.id === answer.question.id);
@@ -551,7 +551,7 @@ export const greenhouseDriver: AtsDriver = {
     return parsed.searchParams.has("gh_jid") && !OTHER_ATS_HOSTS.test(parsed.hostname);
   },
   snapshot,
-  plan,
+  plan: planFormControls,
   submitAction(snap) {
     if (snap.state !== "form" || !snap.submit) return null;
     return { type: "click", questionId: "", selector: snap.submit.selector };

@@ -33,3 +33,4 @@ export {
 export { runApplyItem, type ApplyDeps, type ApplyItem, type SubmitDecision } from "./run.js";
 export { greenhouseDriver } from "./drivers/greenhouse.js";
 export { registerBuiltinAtsDrivers } from "./register-builtin.js";
+export { smartRecruitersDriver } from "./drivers/smartrecruiters.js";

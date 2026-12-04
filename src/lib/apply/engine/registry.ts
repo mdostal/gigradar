@@ -15,10 +15,10 @@ export function getAtsDriver(id: string): AtsDriver | undefined {
 }
 
 /** The first registered driver whose matches() accepts `url`. A driver that throws in matches() does not match. */
-export function resolveAtsDriver(url: string): AtsDriver | undefined {
+export function resolveAtsDriver(url: string, html?: string): AtsDriver | undefined {
   for (const driver of registry.values()) {
     try {
-      if (driver.matches(url)) return driver;
+      if (driver.matches(url, html)) return driver;
     } catch {
       // A malformed URL is simply not this driver's.
     }

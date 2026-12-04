@@ -16,6 +16,8 @@ export type FormQuestionKind =
   | "text"
   | "textarea"
   | "number"
+  | "date"
+  | "month"
   | "email"
   | "tel"
   | "url"
@@ -35,9 +37,11 @@ export interface FormQuestion {
   required: boolean;
   /** Visible option texts. Undefined when the page has not rendered them yet (a closed react-select). */
   options?: string[];
-  format?: { digitsOnly?: boolean; maxLength?: number };
+  format?: { digitsOnly?: boolean; maxLength?: number; numericUnit?: string };
   /** Driver-specific widget type, e.g. "native" | "react-select". The driver's own plan() reads it. */
   control: string;
+  /** Use the exact saved question, including any position context supplied by the driver. */
+  exactAnswerLabel?: string;
   /** A rate field answered exclusively from the corresponding configured ask. */
   rateUnit?: "hourly" | "annual";
   /** Driver-specific selector for the control (or its container, for grouped controls). */
@@ -70,7 +74,7 @@ interface FillActionBase {
 }
 
 export type FillAction =
-  | (FillActionBase & { type: "type"; selector: string; value: string })
+  | (FillActionBase & { type: "type" | "type-digits"; selector: string; value: string })
   | (FillActionBase & { type: "select-native"; selector: string; optionText: string })
   /** A REAL click (pointer events), never a synthetic value set. */
   | (FillActionBase & { type: "click"; selector: string })
@@ -112,7 +116,7 @@ export interface ConsentRecord {
 export interface AtsDriver {
   id: string;
   label: string;
-  matches(url: string): boolean;
+  matches(url: string, html?: string): boolean;
   /** Return a trusted embedded form URL to open once, before reading the form. */
   embeddedFormUrl?(html: string, url: string): string | undefined;
   snapshot(html: string, url: string, listingUrl?: string): FormSnapshot;
