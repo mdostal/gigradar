@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeDb, getDb } from "../../store/db.js";
-import { saveDraft } from "../../store/drafts.js";
+import { saveDraft, setDraftStatus } from "../../store/drafts.js";
 import { recordScan } from "../../store/gigs.js";
 import { listApplicantAnswers, raiseNeedsAnswer, recordApplication, getApplyItem, startApplyAttempt, listApplyQueue, listApplications, listApplyAttempts, listConsents, listNeedsAnswer } from "../../store/index.js";
 import { listIssues } from "../../notify/issues.js";
@@ -17,6 +17,8 @@ import type { Config, Gig } from "../../types.js";
 import { rememberAnswer } from "../answer-memory.js";
 import { listConfirmedDraftAnswers, saveCorrectedDraftAnswer } from "../../content/answer-sources.js";
 import { answerNeeded, applyOverview, isPostingQuestion, drainApplyQueue, enqueueGigForApply, markApplicationSent, requeueApplication, runNextApplication } from "../apply-loop.js";
+import { runDailyApply } from "../../../scheduler/daily-apply.js";
+import { startScheduler } from "../../../scheduler/index.js";
 import { nextApplyItem } from "../queue.js";
 import { createFixtureActuator } from "../engine/testing/fixture-actuator.js";
 import type { FillAction } from "../engine/types.js";
@@ -651,5 +653,104 @@ describe("applyOverview", () => {
     expect(overview.platforms).toMatchObject([{ platform: "greenhouse", parked: 1, queued: 0 }]);
     expect(overview.needsAnswer.map((n) => n.question)).toEqual([VISA]);
     expect(overview.needsHuman).toEqual([]);
+  });
+});
+
+describe("daily scheduled apply", () => {
+  it.each([
+    ["manual", false, false],
+    ["on-approval", false, false],
+    ["on-approval", true, true],
+    ["graduated", false, false],
+    ["graduated", true, true],
+    ["auto", false, true],
+  ] as const)("honors %s with approved=%s", async (mode, approved, sends) => {
+    const key = seedGig("4000001");
+    if (approved) setDraftStatus(key, "approved", { db, now: NOW });
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    remember();
+    const cfg = config({ default: mode }, {
+      autoFire: { killSwitch: false, rules: [{ sourceId: SOURCE, tier: "green", enabled: true, minApprovals: 1, dailyCap: 2 }] },
+    });
+    const { opts, openActuator } = loop(cfg);
+    await runDailyApply({ ...opts, timezone: "UTC", config: () => cfg });
+
+    expect(openActuator).toHaveBeenCalledTimes(sends ? 1 : 0);
+    expect(getApplyItem(item.id, { db })).toMatchObject(sends
+      ? { state: "done", lastStatus: "submitted" }
+      : { state: "deferred", lastStatus: "blocked", notBefore: "2026-03-03T00:00:00.000Z" });
+    expect(listIssues({}, { db })).toMatchObject([{
+      title: "Daily apply queue summary",
+      context: { submitted: Number(sends), needsAnswer: 0, needsHuman: 0, deferred: Number(!sends) },
+    }]);
+  });
+
+  it("stops with the kill switch on at startup or engaged during filling", async () => {
+    const key = seedGig("4000001");
+    enqueueGigForApply(key, { db, now: NOW });
+    remember();
+    const cfg = config({ default: "auto" }, { autoFire: { killSwitch: true, rules: [] } });
+    const { opts, actuator, openActuator } = loop(cfg);
+    await runDailyApply({ ...opts, timezone: "UTC", config: () => cfg });
+    expect(openActuator).not.toHaveBeenCalled();
+    expect(listApplyAttempts({}, { db })).toEqual([]);
+    expect(listIssues({}, { db })[0]?.context).toMatchObject({ stopped: "kill-switch", deferred: 1 });
+
+    cfg.autoFire!.killSwitch = false;
+    await runDailyApply({
+      ...opts,
+      timezone: "UTC",
+      now: () => "2026-03-03T09:00:00.000Z",
+      config: () => cfg,
+      openActuator: () => {
+        cfg.autoFire!.killSwitch = true;
+        return actuator;
+      },
+    });
+    expect(actuator.performed.some((action) => action.type === "click" && action.selector === SUBMIT)).toBe(false);
+    expect(listApplications({ db })).toEqual([]);
+  });
+
+  it("honors queue order and the rolling cap across local dates, with one run per local day", async () => {
+    const first = seedGig("4000001", { company: "First Example" });
+    const second = seedGig("4000002", { company: "Second Example" });
+    enqueueGigForApply(second, { db, now: NOW });
+    enqueueGigForApply(first, { db, now: "2026-03-02T08:00:00.000Z" });
+    remember();
+    const cfg = config({ default: "auto" }, { apply: { rateLimits: { greenhouse: { perDay: 1 } } } });
+    const { opts } = loop(cfg);
+    const openActuator = vi.fn(() => page());
+    const run = (at: string) => runDailyApply({
+      ...opts, timezone: "America/Los_Angeles", config: () => cfg, now: () => at, openActuator,
+    });
+    await run("2026-03-02T23:59:00.000Z");
+    await run("2026-03-03T01:00:00.000Z"); // Same local date after UTC midnight.
+    expect(listIssues({}, { db })).toHaveLength(1);
+    expect(listApplications({ db }).map(({ gigKey }) => gigKey)).toEqual([first]);
+
+    await run("2026-03-03T08:00:00.000Z"); // Next local date, still inside the rolling cap.
+    expect(listIssues({}, { db })).toHaveLength(2);
+    expect(openActuator).toHaveBeenCalledTimes(1);
+
+    await run("2026-03-04T23:59:00.000Z");
+    expect(openActuator).toHaveBeenCalledTimes(2);
+    expect(listApplications({ db }).map(({ gigKey }) => gigKey)).toEqual([second, first]);
+  });
+
+  it("registers a daily cron in the profile timezone independently of scans", async () => {
+    const cfg = config({ default: "manual" }, { apply: { dailyDrainTime: "07:15" } });
+    cfg.profile.timezone = "America/Los_Angeles";
+    const runDailyApplyFn = vi.fn(async () => {});
+    const handle = startScheduler({ loadConfigFn: () => cfg, runDailyApplyFn });
+    try {
+      const job = handle.getDailyApplyJob()!;
+      expect(job.nextRun(new Date("2026-03-08T00:00:00Z"))?.toISOString()).toBe("2026-03-08T14:15:00.000Z");
+      await job.trigger();
+      expect(runDailyApplyFn).toHaveBeenCalledWith(expect.objectContaining({ timezone: cfg.profile.timezone }));
+      expect(handle.getJob()).toBeUndefined();
+    } finally {
+      handle.stop();
+    }
+    expect(handle.getDailyApplyJob()?.isStopped()).toBe(true);
   });
 });

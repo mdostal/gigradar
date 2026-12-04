@@ -71,6 +71,10 @@ export const mySource: Source = {
 registerSource(mySource);
 ```
 
+To enable unattended application queue draining, set `apply.dailyDrainTime` in your config JSON to a local time such as `"07:15"` and restart `npm run scheduler`. The job uses `profile.timezone` and runs independently of the scan schedule. Omit the setting to disable it. Install Chromium with `npx playwright install chromium` on the scheduler host.
+
+The drain uses the existing submit policy and rolling 24-hour platform limits. Policy-blocked items stay queued for a later day. The kill switch takes effect before the next item and is checked again just before submitting. Each run publishes its summary in Issues and attempts a desktop notification.
+
 Set your rules — either through `/config`, or directly in your own config.json (kept outside the repo, gitignored):
 
 ```ts
