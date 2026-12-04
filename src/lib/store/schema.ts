@@ -122,6 +122,28 @@ INSERT INTO applications (gig_key, channel, submitted_at)
 
 CREATE INDEX IF NOT EXISTS idx_applications_submitted_at ON applications(submitted_at);
 
+CREATE TABLE IF NOT EXISTS consent_log (
+  id INTEGER PRIMARY KEY,
+  gig_key TEXT NOT NULL CHECK (length(trim(gig_key)) > 0),
+  channel TEXT NOT NULL CHECK (length(trim(channel)) > 0),
+  consent_text TEXT NOT NULL CHECK (length(trim(consent_text)) > 0),
+  decision TEXT NOT NULL CHECK (decision IN ('given', 'declined')),
+  source TEXT NOT NULL CHECK (source IN ('saved-answer', 'engine-rule')),
+  recorded_at TEXT NOT NULL
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS consent_log_no_update
+BEFORE UPDATE ON consent_log
+BEGIN
+  SELECT RAISE(ABORT, 'consent_log is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS consent_log_no_delete
+BEFORE DELETE ON consent_log
+BEGIN
+  SELECT RAISE(ABORT, 'consent_log is append-only');
+END;
+
 CREATE TABLE IF NOT EXISTS application_confirmation_emails (
   mailbox TEXT NOT NULL,
   message_id TEXT NOT NULL,
