@@ -204,7 +204,7 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
 
     await expect(
       runAutoDraft(config, [matchResultFor(gig)], stageApplicationFn, (k) => getDraft(k, { db })),
-    ).resolves.toBeUndefined(); // never throws/crashes the cycle
+    ).resolves.toEqual({ state: "completed", drafted: 1, draftFailures: 0, submitted: 0, held: 0, failed: 1 });
 
     expect(getDraft(key, { db })?.status).toBe("approved"); // NOT stuck 'submitting', NOT falsely 'submitted'
     const storedGig = db.prepare("SELECT status FROM gigs WHERE key = ?").get(key) as { status: string };
