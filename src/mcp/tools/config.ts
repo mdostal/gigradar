@@ -36,8 +36,20 @@ const NON_SECRET_ENUMS: Record<string, readonly string[]> = {
   customAuth: ["browser-session"],
 };
 
-/** Deep copy of `value` with every non-"env:" string under a secret-shaped key replaced by REDACTED. */
+/**
+ * Settings that are private rather than secret: the pay floors. An agent
+ * that reads the config also writes drafts and fills forms, so a floor it
+ * can see is a floor that can end up in an application.
+ */
+const PRIVATE_KEY_PATTERN = /floor$/i;
+
+/**
+ * Deep copy of `value` with every non-"env:" string under a secret-shaped
+ * key, and every value under a private key (the pay floors), replaced by
+ * REDACTED.
+ */
 export function redactSecrets(value: unknown, keyName = ""): unknown {
+  if (PRIVATE_KEY_PATTERN.test(keyName) && value !== null && value !== undefined) return REDACTED;
   if (Array.isArray(value)) return value.map((v) => redactSecrets(v, keyName));
   if (typeof value === "object" && value !== null) {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactSecrets(v, k)]));

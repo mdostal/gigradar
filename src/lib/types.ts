@@ -376,10 +376,20 @@ export interface RankBucketAssignment {
 }
 
 /** Full user configuration. Lives in the user's own storage, never in the repo. */
+/**
+ * Pay and availability for applications, in USD. The asks are what gets
+ * quoted when a form or posting asks. The floors are private: they only
+ * decide whether a gig is worth drafting for, and are never written into a
+ * prompt, a draft, a form answer or a message.
+ */
 export interface ApplicationTerms {
   hourlyAsk: number;
+  /** Private. A filter only. */
   hourlyFloor: number;
+  /** Private. A filter only. */
   annualFloor: number;
+  /** Salary to quote for a full-time role with no posted range. Omitted: no figure is quoted. */
+  annualAsk?: number;
   availableWeeklyHours: number;
 }
 
