@@ -171,7 +171,11 @@ function fillErrors(filled: ResolvedAnswer[], after: FormSnapshot): string[] {
       errors.push(`fill did not take: "${label}"`);
     } else if (OPTION_KINDS.has(kind)) {
       if (!sameChoice(shown, answer.value)) errors.push(`"${label}": the selected value is not the saved answer`);
-    } else if (!sameText(shown, answer.value)) {
+    } else if (
+      answer.question.format?.digitsOnly || kind === "date" || kind === "month"
+        ? shown !== answer.value
+        : !sameText(shown, answer.value)
+    ) {
       errors.push(`"${label}": the value held is not the saved answer`);
     }
   }

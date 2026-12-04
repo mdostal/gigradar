@@ -16,6 +16,8 @@ export type FormQuestionKind =
   | "text"
   | "textarea"
   | "number"
+  | "date"
+  | "month"
   | "email"
   | "tel"
   | "url"
@@ -38,6 +40,8 @@ export interface FormQuestion {
   format?: { digitsOnly?: boolean; maxLength?: number };
   /** Driver-specific widget type, e.g. "native" | "react-select". The driver's own plan() reads it. */
   control: string;
+  /** Use the exact saved question, including any position context supplied by the driver. */
+  exactAnswerLabel?: string;
   /** Driver-specific selector for the control (or its container, for grouped controls). */
   selector: string;
   /** What the page holds for this question at snapshot time, when the HTML shows it. */
@@ -110,7 +114,7 @@ export interface ConsentRecord {
 export interface AtsDriver {
   id: string;
   label: string;
-  matches(url: string): boolean;
+  matches(url: string, html?: string): boolean;
   snapshot(html: string, url: string): FormSnapshot;
   plan(snapshot: FormSnapshot, answers: ResolvedAnswer[]): FillAction[];
   /** The action that submits the form, or null when the snapshot shows no submit control. */

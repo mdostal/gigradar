@@ -216,6 +216,14 @@ function fitToQuestion(question: FormQuestion, fact: string): { value: string; v
   let v = fact.trim();
   if (v === "") return undefined;
 
+  if (question.kind === "date" || question.kind === "month") {
+    const pattern = question.kind === "date" ? /^\d{4}-\d{2}-\d{2}$/ : /^\d{4}-\d{2}$/;
+    if (!pattern.test(v)) return undefined;
+    const isoDay = question.kind === "month" ? `${v}-01` : v;
+    const date = new Date(`${isoDay}T00:00:00Z`);
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== isoDay || isoDay.startsWith("0000")) return undefined;
+  }
+
   if (question.kind === "checkbox") {
     const state = yesNo(v);
     return state ? { value: state } : undefined;
@@ -295,13 +303,19 @@ export function resolveAnswers(questions: FormQuestion[], knowledge: ApplyKnowle
 
     let fact: string | undefined;
     let source: string | undefined;
-    const profileHit = question.kind === "textarea" ? undefined : profileFact(question.label, knowledge.profile);
+    const exactLabel = question.exactAnswerLabel;
+    if (exactLabel === "") {
+      unanswered.push(question);
+      continue;
+    }
+    const lookupLabel = exactLabel ?? question.label;
+    const profileHit = exactLabel || question.kind === "textarea" ? undefined : profileFact(lookupLabel, knowledge.profile);
     if (profileHit) {
       fact = profileHit.fact;
       source = `profile:${profileHit.key}`;
     } else {
       // Long free text is answered only from an exact saved answer, never from a reworded one.
-      const saved = matchSavedAnswer(question.label, knowledge.recall(question.label), question.kind !== "textarea");
+      const saved = matchSavedAnswer(lookupLabel, knowledge.recall(lookupLabel), !exactLabel && question.kind !== "textarea");
       if (saved) {
         fact = saved.answer;
         source = `answer:${saved.topic}`;
