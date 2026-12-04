@@ -110,7 +110,7 @@ export function chooseResume(gig: GigText, applyProfile: ResumeProfile, override
       const note = override.note?.trim();
       return chosen(record, "override", `Chosen by hand for this gig${note ? `: ${note}` : ""}.`);
     }
-    warnings.push(`The resume picked by hand for this gig (${override.resumeId}) is no longer stored; falling back to the rules.`);
+    return { resumeId: null, label: null, source: "none", reason: `The manually chosen resume (${override.resumeId}) is no longer stored. Choose another resume or clear the override.`, warnings };
   }
 
   const rules = applyProfile?.resumeRules ?? [];

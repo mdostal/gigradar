@@ -251,4 +251,9 @@ CREATE TABLE IF NOT EXISTS apply_eval_runs (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_apply_eval_runs_ran_at ON apply_eval_runs(ran_at);
+
+CREATE TABLE IF NOT EXISTS resume_overrides (
+  gig_key TEXT PRIMARY KEY REFERENCES gigs(key),
+  resume_id TEXT NOT NULL
+) STRICT;
 `;

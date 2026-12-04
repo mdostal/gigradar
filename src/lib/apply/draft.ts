@@ -225,11 +225,11 @@ export async function generateDraft(
   applyProfile: ApplyProfileConfig,
   credential: LlmCredential,
   format: DraftFormat = "cover-letter",
-  resumeId?: string,
+  resumeId?: string | null,
   terms?: ApplicationTerms,
 ): Promise<DraftContent> {
   const termsBlock = terms ? applicationTermsBlock(gig, terms) : undefined;
-  const selectedResume = pickResume(applyProfile.resumes, resumeId);
+  const selectedResume = resumeId === null ? undefined : pickResume(applyProfile.resumes, resumeId);
   const resumeFile = selectedResume ? loadResume(selectedResume.path) : undefined;
   const resumeBlock = resumeFile
     ? buildResumeContentBlock(
@@ -262,7 +262,7 @@ export async function generateDraft(
 
   if (credential.kind === "claude-code-harness") {
     const result = await generateHarnessObject(DraftResultSchema, toHarnessContentBlocks(contentBlocks));
-    return { ...result, format, resumeId: selectedResume?.id };
+    return { ...result, format, resumeId: resumeFile ? selectedResume?.id : undefined };
   }
 
   const model = createAiSdkModel(credential);
@@ -274,7 +274,7 @@ export async function generateDraft(
   });
 
   try {
-    return { ...result.output, format, resumeId: selectedResume?.id };
+    return { ...result.output, format, resumeId: resumeFile ? selectedResume?.id : undefined };
   } catch (e) {
     if (e instanceof NoOutputGeneratedError) {
       throw new Error("gigradar apply: the model's response did not include the expected structured draft result.");
