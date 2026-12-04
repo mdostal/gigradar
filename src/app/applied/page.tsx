@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { listApplications } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -18,6 +19,7 @@ export default function AppliedPage() {
   return (
     <main className="mx-auto max-w-6xl p-6">
       <h1 className="text-2xl font-bold tracking-tight">Applied</h1>
+      <Link className="mt-2 inline-block text-brand-accent hover:underline" href="/applied/consents">Consent log</Link>
       {applications.length === 0 && <p className="mt-3 text-brand-text-dim">No application records yet.</p>}
       <ul className="mt-4 space-y-3">
         {applications.map((application) => (

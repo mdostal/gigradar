@@ -1,9 +1,20 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { recordApplication } from "../../lib/store/applications.js";
-import { runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
+import { listConsentLog } from "../../lib/store/consent-log.js";
+import { READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
 
 export function registerApplicationTools(server: McpServer): void {
+  server.registerTool("list_consent_log", {
+    title: "List application consent decisions",
+    description: "Read the recorded consent text, decision, source, gig, channel and time, newest first.",
+    inputSchema: {
+      beforeId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional().describe("Only return entries older than this entry ID."),
+      limit: z.number().int().min(1).max(100).optional(),
+    },
+    annotations: READ_ONLY,
+  }, (filter) => runTool(() => listConsentLog(filter)));
+
   server.registerTool("record_application", {
     title: "Record a sent application",
     description: "Record an application after it has been sent. Stores the actual channel, resume, answers and observed confirmation. This local write never submits an application.",

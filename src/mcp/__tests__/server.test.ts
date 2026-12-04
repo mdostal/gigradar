@@ -123,6 +123,7 @@ describe("createServer: tool registration", () => {
         "get_prep_packet",
         "get_source_health",
         "get_status_summary",
+        "list_consent_log",
         "list_content",
         "list_drafts",
         "list_gigs",
