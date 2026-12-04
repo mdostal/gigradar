@@ -85,7 +85,7 @@ describe("checkSessionReadiness: local backend", () => {
       origins: [],
     });
 
-    expect(await inspectSession(cfg)).toEqual({ readiness: "connected", cookieExpiry: 2_000_000 });
+    expect(await inspectSession(cfg)).toEqual({ readiness: "connected", cookieExpiry: 2_000_000, vaultExpiry: null });
   });
 
   it('returns "needs-login" when no session file exists yet (e.g. wellfound before Capture Login)', async () => {
@@ -134,10 +134,14 @@ describe("checkSessionReadiness: portunus backend", () => {
       settings: { url: "https://app.gun.io/", customAuth: "browser-session", sessionBackend: "portunus" },
     };
     const tmpFile = path.join(tmpDataDir, "portunus-fake-tempfile.json");
-    fs.writeFileSync(tmpFile, JSON.stringify({ schema: "portunus.session.v1", session: { cookies: [], origins: [] } }));
+    fs.writeFileSync(tmpFile, JSON.stringify({ schema: "portunus.session.v1", ttl: { expires_at: "2027-01-01T00:00:00Z" }, session: { cookies: [], origins: [] } }));
     spawnMock.mockReturnValue(fakeChild(tmpFile, 0));
 
-    expect(await checkSessionReadiness(cfg)).toBe("connected");
+    expect(await inspectSession(cfg)).toEqual({
+      readiness: "connected",
+      cookieExpiry: null,
+      vaultExpiry: Date.parse("2027-01-01T00:00:00Z"),
+    });
   });
 
   it('returns "needs-login" (never throws) when readSessionViaPortunus rejects -- e.g. no session stored yet', async () => {

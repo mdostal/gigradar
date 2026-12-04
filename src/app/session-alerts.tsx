@@ -32,13 +32,15 @@ export async function SessionAlerts() {
     const result = SourceConfigSchema.safeParse(rawSource);
     if (!result.success || !result.data.enabled) continue;
     const source = result.data;
-    const { readiness, cookieExpiry } = await inspectSession(source);
-    const needsLogin = readiness === "needs-login" || (cookieExpiry !== null && cookieExpiry <= now);
-    if (!needsLogin && (cookieExpiry === null || cookieExpiry > now + WARNING_WINDOW_MS)) continue;
+    const { readiness, cookieExpiry, vaultExpiry } = await inspectSession(source);
+    const expiry = Math.min(cookieExpiry ?? Infinity, vaultExpiry ?? Infinity);
+    const needsLogin = readiness === "needs-login" || expiry <= now;
+    if (!needsLogin && expiry > now + WARNING_WINDOW_MS) continue;
+    const status = needsLogin ? "Sign in needed" : "Saved session expires within 7 days";
     const loginUrl = httpsLoginUrl(resolveLoginUrl(source.id, source));
     items.push(
       <li key={source.id} className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <span>{source.id} · {needsLogin ? "Sign in needed" : "Sign-in cookie expires within 7 days"}</span>
+        <span>{source.id} · {status}</span>
         {loginUrl && <a className="underline" href={t3SignInLink(loginUrl)}>Open sign-in draft in T3</a>}
         {loginUrl && SOURCES_OFFERING_GOOGLE_SSO.includes(source.id) && (
           <a className="underline" href={loginUrl} target="_blank" rel="noreferrer">Sign in with Google in your browser</a>

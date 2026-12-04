@@ -287,6 +287,6 @@ reports any post-scan refresh failures in `sessionRefreshFailures`.
 
 Set `settings.sessionExpiryCookieNames` on a source to the names of its
 known auth cookies to show their earliest persistent expiration on the
-dashboard up to seven days in advance. This warning uses the browser
-cookie deadline. The Portunus record’s retention and a server-side
-revocation can follow separate timelines.
+dashboard up to seven days in advance. Portunus retention deadlines
+are shown when present in the vault record. A site can revoke access
+independently of either deadline.
