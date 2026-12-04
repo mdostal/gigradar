@@ -1665,6 +1665,10 @@ established. "I'm done" (`finishCopilotSessionAction`) always closes the
 browser session AND resolves the issue together, in one action — never one
 without the other.
 
+An `"Application needs human verification"` issue from the apply loop gets
+the same co-pilot, keyed on the issue's `applyQueueId` instead of a source:
+see "Challenges go to the person" under the apply loop below.
+
 ## LLM+Playwright profile-assist (`profile-assist` epic)
 
 Populates `Profile.roles`/`Profile.skills`/apply-profile fields with the
@@ -2347,7 +2351,33 @@ What the loop guarantees whatever a driver does:
 - A `submitted` result is also written with `recordApplication()`
   (channel = the platform), which marks the draft submitted and the gig
   applied, so dedupe and the daily cap see it on every channel.
-- `needs-human` before any submit (captcha, sign-in wall) raises an issue
+- **Challenges go to the person, never to the engine** (PANT-1867). A
+  reCAPTCHA, hCaptcha, Cloudflare check or emailed security code is
+  reported by the driver as `human-verification` with its kind
+  (`FormSnapshot.humanVerification`), and the engine stops there wherever it
+  shows (on open, after the fill, after the submit click) with
+  `needs-human` and `ApplyResult.humanVerification`. It performs no further
+  action on the page and never clicks submit past a challenge; nothing in
+  the code fills a response token or calls a solving service
+  (`engine/__tests__/human-verification.test.ts` pins both, over every
+  challenge fixture). The loop keeps the item `parked` (not failed) and
+  raises an `"Application needs human verification"` issue
+  (`HUMAN_VERIFICATION_ISSUE_TITLE`) whose context names the queue item,
+  the gig, the form URL and the challenge kind. The page is left as filled:
+  the optional `handOff` dep (`ApplyDeps.handOff` /
+  `ApplyLoopOptions.handOff`) receives the live actuator, and when it
+  returns true the engine does not close it. `apply:drain --headed` hands
+  every challenge page to the person this way; headless runs close the
+  page, and on `/issues` the issue renders the same verification co-pilot
+  as a scan's, opened by `openApplyCopilotAction(issueId)` on the item's
+  form URL read from the stored issue (`openApplyCopilotSession()`, a real
+  Chrome window with no stored cookies, one per item). "I'm done"
+  (`finishApplyCopilotAction`) closes the window, resolves the issue and
+  calls `resumeAfterHumanVerification()`, which puts the item back in the
+  queue. An item whose submit was already clicked (`needsCheck`) is not
+  requeued: it may have been sent, so it waits for the owner's answer on
+  `/apply`.
+- Any other `needs-human` before a submit (a sign-in wall) raises an issue
   with the posting's URL.
 - The result log stores question labels and where each answer came from,
   never an answer's value.

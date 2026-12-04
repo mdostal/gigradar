@@ -17,6 +17,17 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **A captcha or emailed code on an application goes to you.** When a
+  form stops on a reCAPTCHA, hCaptcha, Cloudflare check or emailed
+  security code, gigradar never tries to answer it: the application is
+  parked (not failed) and an "Application needs human verification" issue
+  opens. On `/issues` it has the same co-pilot as a blocked scan: **Open
+  browser** loads the form in a real Chrome window, and **I'm done** puts
+  the application back in the queue. With `apply:drain --headed` the
+  filled page is simply left open for you. If the challenge appeared after
+  the form was sent, the application is not requeued until you have
+  checked the site on `/apply`.
+
 - **The apply loop, end to end.** Queue a gig (`enqueue_application`, or
   from code), and `npm run apply:drain -- --platform greenhouse` opens the
   form, fills it from your profile and saved answers, and sends it only if
