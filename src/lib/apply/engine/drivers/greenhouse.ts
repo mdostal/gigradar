@@ -23,6 +23,9 @@
 import { parseHTML } from "linkedom";
 import type { AtsDriver, FillAction, FormQuestion, FormSnapshot, ResolvedAnswer } from "../types.js";
 
+import { byId, clean, detectChallenge, isHidden, quote, readLabel, tagOf, visible } from "./form-dom.js";
+export { byId, detectChallenge, visible } from "./form-dom.js";
+
 const DRIVER_ID = "greenhouse";
 
 const HOSTS = /^(job-)?boards(\.eu)?\.greenhouse\.io$/i;
@@ -40,30 +43,7 @@ const CLOSED_TEXT = /\b(no longer (open|available|accepting applications)|job (y
 const ALREADY_APPLIED_TEXT = /\byou('ve| have) already (applied|submitted an application)\b/i;
 const RATE_LIMITED_TEXT = /\b(too many (requests|applications)|rate limit(ed)?|try again later)\b/i;
 const CONSENT_TEXT = /\b(consent|i agree|i acknowledge|i accept|i have read|privacy (policy|notice)|terms (of|and))\b/i;
-const HELP_CLASS = /(help|hint|description|tooltip|sr-only|visually-hidden)/i;
-/** A required marker: an asterisk that ends a word or stands alone, not one inside a word. */
-const REQUIRED_MARKER = /\*(?=\s|$)/;
 const FIRST_SENTENCE = /^.*?[.!?](?=\s|$)/;
-
-const TEXT_NODE = 3;
-const ELEMENT_NODE = 1;
-
-function clean(text: string | null | undefined): string {
-  return (text ?? "").replace(/\s+/g, " ").trim();
-}
-
-function tagOf(el: Element): string {
-  return el.tagName.toLowerCase();
-}
-
-function quote(value: string): string {
-  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-}
-
-/** Attribute selectors, so ids and names with brackets ("question_7[]_1") need no CSS escaping. */
-function byId(id: string): string {
-  return `[id=${quote(id)}]`;
-}
 
 function byName(name: string): string {
   return `[name=${quote(name)}]`;
@@ -80,84 +60,6 @@ function hasClass(el: Element, name: string): boolean {
 
 function isRequired(control: Element): boolean {
   return control.hasAttribute("required") || control.getAttribute("aria-required") === "true";
-}
-
-/** Not shown: the element or an ancestor is `hidden`, `aria-hidden`, styled away, or inside a <template>. */
-function isHidden(el: Element): boolean {
-  for (let cur: Element | null = el; cur; cur = cur.parentElement) {
-    if (cur.hasAttribute("hidden") || cur.getAttribute("aria-hidden") === "true" || tagOf(cur) === "template") return true;
-    const style = (cur.getAttribute("style") ?? "").replace(/\s+/g, "").toLowerCase();
-    if (style.includes("visibility:hidden") || style.includes("display:none")) return true;
-  }
-  return false;
-}
-
-export function visible(root: Document | Element, selector: string): Element[] {
-  return Array.from(root.querySelectorAll(selector)).filter((el) => !isHidden(el));
-}
-
-/**
- * A label as the form shows it, and whether it marks the question required.
- * The text stops at the required marker ("*"), so help text after it is left
- * out; "(required)" is a marker too. Help-text children are skipped.
- */
-function readLabel(el: Element | null | undefined): { text: string; required: boolean } {
-  let text = "";
-  let required = false;
-  let done = false;
-
-  const walk = (node: Node): void => {
-    for (const child of Array.from(node.childNodes)) {
-      if (done) return;
-      if (child.nodeType === TEXT_NODE) {
-        const raw = child.textContent ?? "";
-        const at = raw.search(REQUIRED_MARKER);
-        if (at < 0) {
-          text += raw;
-          continue;
-        }
-        required = true;
-        const before = raw.slice(0, at);
-        if (clean(text + before) === "") {
-          // A leading marker ("* Email"): the label follows it.
-          text += raw.slice(at + 1);
-          continue;
-        }
-        text += before;
-        done = true;
-      } else if (child.nodeType === ELEMENT_NODE) {
-        const element = child as Element;
-        if (["input", "textarea", "select", "button", "svg", "script", "style"].includes(tagOf(element))) continue;
-        if (clean(element.textContent) === "*") {
-          required = true;
-          if (clean(text) !== "") done = true;
-          continue;
-        }
-        if (HELP_CLASS.test(element.getAttribute("class") ?? "") || element.hasAttribute("hidden")) continue;
-        walk(element);
-      }
-    }
-  };
-  if (el) walk(el);
-
-  let label = clean(text);
-  if (/\(\s*required\s*\)/i.test(label)) {
-    required = true;
-    label = clean(label.replace(/\(\s*required\s*\)/gi, " "));
-  }
-  return { text: label, required };
-}
-
-export function detectChallenge(document: Document): FormSnapshot["humanVerification"] | undefined {
-  for (const frame of visible(document, "iframe")) {
-    const src = (frame.getAttribute("src") ?? "").toLowerCase();
-    const title = (frame.getAttribute("title") ?? "").toLowerCase();
-    // The reCAPTCHA badge ("anchor") frame is on every form; only the challenge ("bframe") frame needs a person.
-    if (src.includes("recaptcha") && (src.includes("/bframe") || title.includes("challenge"))) return { kind: "recaptcha" };
-    if (src.includes("hcaptcha.com") && (src.includes("challenge") || title.includes("challenge"))) return { kind: "hcaptcha" };
-    if (src.includes("challenges.cloudflare.com")) return { kind: "cloudflare" };
-  }
-  return undefined;
 }
 
 function labelledBy(document: Document, el: Element): Element | null {
@@ -190,10 +92,10 @@ function address(form: Element, control: Element): { key: string; selector: stri
   return undefined;
 }
 
-function unaddressable(control: Element, label: string, why: string): Error {
+function unaddressable(control: Element, label: string, why: string, driverId = DRIVER_ID): Error {
   const type = control.getAttribute("type");
   const what = `${tagOf(control)}${type ? `[type=${type}]` : ""}`;
-  return new Error(`cannot address required control (${what}${label ? ` "${label}"` : ""}): ${why}`);
+  return new Error(`${driverId}: cannot address required control (${what}${label ? ` "${label}"` : ""}): ${why}`);
 }
 
 function inputKind(control: Element): FormQuestion["kind"] {
@@ -323,7 +225,7 @@ function loneTickQuestion(document: Document, form: Element, control: Element, c
   };
 }
 
-export function readQuestions(document: Document, form: Element): FormQuestion[] {
+export function readQuestions(document: Document, form: Element, driverId = DRIVER_ID): FormQuestion[] {
   const questions: FormQuestion[] = [];
   const handled = new Set<Element>();
 
@@ -370,7 +272,7 @@ export function readQuestions(document: Document, form: Element): FormQuestion[]
     const required = isRequired(control) || label.required;
     const where = address(form, control);
     if (text === "" || !where) {
-      if (required) throw unaddressable(control, text, text === "" ? "it has no label" : "it has neither an id nor a unique name");
+      if (required) throw unaddressable(control, text, text === "" ? "it has no label" : "it has neither an id nor a unique name", driverId);
       continue;
     }
     const base = { id: where.key, label: text, required, control: "native", selector: where.selector };
@@ -399,7 +301,7 @@ export function readQuestions(document: Document, form: Element): FormQuestion[]
 }
 
 /** Errors the page displays, each prefixed with its field's label when the error names its field. */
-function readErrors(document: Document, questions: FormQuestion[]): string[] {
+export function readErrors(document: Document, questions: FormQuestion[]): string[] {
   const errors: string[] = [];
   for (const el of visible(document, '[id$="-error"], .helper-text--error, [role="alert"]')) {
     const text = clean(el.textContent);
@@ -459,15 +361,7 @@ function snapshot(html: string, url: string): FormSnapshot {
 
   const form = visible(document, FORM_SELECTOR)[0];
   if (form) {
-    let questions: FormQuestion[];
-    try {
-      questions = readQuestions(document, form);
-    } catch (err) {
-      if (err instanceof Error && err.message.startsWith("cannot address required control")) {
-        throw new Error(`greenhouse: ${err.message}`, { cause: err });
-      }
-      throw err;
-    }
+    const questions = readQuestions(document, form);
     const submit = visible(form, SUBMIT_SELECTOR)[0];
     const submitId = submit?.getAttribute("id");
     const formId = form.getAttribute("id") ?? "";
@@ -500,11 +394,11 @@ function snapshot(html: string, url: string): FormSnapshot {
   throw new Error("greenhouse: no application form, confirmation or known notice found on the page");
 }
 
-export function plan(snap: FormSnapshot, answers: ResolvedAnswer[]): FillAction[] {
+export function planFormControls(snap: FormSnapshot, answers: ResolvedAnswer[]): FillAction[] {
   const actions: FillAction[] = [];
   for (const answer of answers) {
     const question = snap.questions.find((q) => q.id === answer.question.id);
-    if (!question) throw new Error(`${snap.driverId}: answer for a question that is not on the form: "${answer.question.label}"`);
+    if (!question) throw new Error(`greenhouse: answer for a question that is not on the form: "${answer.question.label}"`);
     const { id: questionId, selector } = question;
     const wanted = answer.values ?? [answer.value];
     const have = (question.currentValue ?? "").split(";").map((v) => v.trim().toLowerCase());
@@ -528,12 +422,12 @@ export function plan(snap: FormSnapshot, answers: ResolvedAnswer[]): FillAction[
         else if (question.kind === "select") actions.push({ type: "select-native", questionId, selector, optionText: answer.value });
         else if (question.kind === "multiselect") {
           // select-native picks one option; a second would replace the first.
-          if (wanted.length !== 1 || wanted[0] === undefined) throw new Error(`${snap.driverId}: cannot choose several options in the native list "${question.label}"`);
+          if (wanted.length !== 1 || wanted[0] === undefined) throw new Error(`greenhouse: cannot choose several options in the native list "${question.label}"`);
           actions.push({ type: "select-native", questionId, selector, optionText: wanted[0] });
         } else actions.push({ type: "type", questionId, selector, value: answer.value });
         break;
       default:
-        throw new Error(`${snap.driverId}: unknown control "${question.control}" for "${question.label}"`);
+        throw new Error(`greenhouse: unknown control "${question.control}" for "${question.label}"`);
     }
   }
   return actions;
@@ -559,7 +453,7 @@ export const greenhouseDriver: AtsDriver = {
     return parsed.searchParams.has("gh_jid") && !OTHER_ATS_HOSTS.test(parsed.hostname);
   },
   snapshot,
-  plan,
+  plan: planFormControls,
   submitAction(snap) {
     if (snap.state !== "form" || !snap.submit) return null;
     return { type: "click", questionId: "", selector: snap.submit.selector };

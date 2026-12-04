@@ -39,6 +39,7 @@ import { refreshContentSources } from "../lib/content/ingest.js";
 // here (matches electron-wrapper's own "terminal-launched, not a packaged
 // installer/service" scope discipline).
 import { Cron } from "croner";
+import { runDailyApply } from "./daily-apply.js";
 import { startSidecarHealthCheck } from "./sidecar-health.js";
 import { evaluateAutoFire } from "../lib/apply/autofire.js";
 import { attemptSubmit } from "../lib/apply/submit-runner.js";
@@ -112,6 +113,7 @@ export interface SchedulerOptions {
   keepaliveIntervalCron?: string;
   /** Test hook: called once the keepalive Cron job has been created, mirroring onScheduled above. No-op by default. */
   onKeepaliveScheduled?: (job: Cron) => void;
+  runDailyApplyFn?: typeof runDailyApply;
 }
 
 export interface SchedulerHandle {
@@ -119,6 +121,7 @@ export interface SchedulerHandle {
   stop: () => void;
   /** The active Cron job, once Config.schedule has been set and activate() has run — undefined while idling. */
   getJob: () => Cron | undefined;
+  getDailyApplyJob: () => Cron | undefined;
   /** The active BackoffTracker, once activate() has run — undefined while idling. */
   getTracker: () => BackoffTracker | undefined;
   /** The active keepalive Cron job, once activate() has run — undefined while idling. */
@@ -475,6 +478,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   let idleTimer: TimeoutHandle | undefined;
   let job: Cron | undefined;
   let keepaliveJob: Cron | undefined;
+  let dailyApplyJob: Cron | undefined;
   let tracker: BackoffTracker | undefined;
   // real-chrome-leak-proof-cleanup story (2026-09-15, owner's own real,
   // live-reproduced incident). REAL ROOT CAUSE, half of it: GoFractional's
@@ -499,6 +503,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     if (idleTimer !== undefined) clearTimeoutFn(idleTimer);
     job?.stop();
     keepaliveJob?.stop();
+    dailyApplyJob?.stop();
   }
 
   /**
@@ -741,10 +746,34 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     options.onKeepaliveScheduled?.(keepaliveJob);
   }
 
+  function activateDailyApply(config: Config): void {
+    const time = config.apply?.dailyDrainTime;
+    if (!time || dailyApplyJob) return;
+    const timezone = config.profile.timezone;
+    const localDate = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short" });
+    const localTime = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    let attemptedDay: string | undefined;
+    dailyApplyJob = new Cron(
+      "* * * * *",
+      { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: daily apply drain failed:", error) },
+      () => {
+        const instant = new Date(nowFn());
+        const day = localDate.format(instant);
+        // Run on the first available tick at or after the configured time.
+        // This also catches a missed startup minute or a clock change.
+        if (stopped || attemptedDay === day || localTime.format(instant) < time) return;
+        if (!reloadConfigForCycle()?.apply?.dailyDrainTime) return;
+        attemptedDay = day;
+        return (options.runDailyApplyFn ?? runDailyApply)({ config: loadConfigFn, timezone, now: () => new Date(nowFn()).toISOString() });
+      },
+    );
+  }
+
   function idleTick(): void {
     if (stopped) return;
     try {
       const config = loadConfigFn();
+      activateDailyApply(config);
       if (!config.schedule) {
         console.log(
           `gigradar scheduler: Config.schedule is unset — idling, rechecking in ${idleRecheckMs}ms. Set a cron expression in /config to start scheduled scans.`,
@@ -764,6 +793,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   return {
     stop,
     getJob: () => job,
+    getDailyApplyJob: () => dailyApplyJob,
     getTracker: () => tracker,
     getKeepaliveJob: () => keepaliveJob,
     getKeepaliveTracker: () => keepaliveTracker,

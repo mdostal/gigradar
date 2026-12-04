@@ -83,6 +83,12 @@ const needs: Needs = {
 };
 ```
 
+## Scheduled application queue
+
+To enable unattended application queue draining, set `apply.dailyDrainTime` in your config JSON to a local time such as `"07:15"` and restart `npm run scheduler`. The job runs once per date in `profile.timezone`, at the first scheduler tick at or after the configured time. It runs independently of the scan schedule. Omit the setting to disable it. Install Chromium with `npx playwright install chromium` on the scheduler host.
+
+The drain uses the existing submit policy and rolling 24-hour platform limits. Policy-blocked items stay queued for a later day. The kill switch takes effect before the next item and is checked again just before submitting. Each run publishes its summary in Issues and attempts a desktop notification.
+
 ## Status
 
 `v0.59.0` is the latest release ([releases](https://github.com/mdostal/gigradar/releases)); `dev` carries the unreleased changes listed in [`CHANGELOG.md`](CHANGELOG.md). What ships today:

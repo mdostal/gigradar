@@ -74,6 +74,8 @@ export interface ApplyLoopOptions extends DbOption {
   openActuator(item: StoredApplyQueueItem): FormActuator | Promise<FormActuator>;
   /** Names this runner in the queue lease and the result log. */
   lane?: string;
+  /** Scheduled runs retry policy-deferred items on a later day. */
+  policyRetryAt?: () => string;
   now?: () => string;
   /** Passed through to the engine (tests shorten the post-submit wait). */
   settle?: { attempts?: number; delayMs?: number; sleep?(ms: number): Promise<void> };
@@ -201,6 +203,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
         resumeUsed: result.resumeUsed ?? null,
         duplicateOf,
         outcomeUnknown,
+        policyRetryAt: result.status === "blocked" ? opts.policyRetryAt?.() : undefined,
       },
       { db, now: nowIso(opts), config },
     );
@@ -239,13 +242,17 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   // unattended fill that nobody is watching helps no one, so nothing opens.
   const gig = getGig(item.gigKey, { db });
   if (!gig) return finish(stopped("skipped", `no gig with key "${item.gigKey}"`));
-  const mode = resolveSubmitMode(gig, config);
-  if (mode.mode === "manual") {
+  if (opts.policyRetryAt) {
+    const decision = evaluateAutoFire(item.gigKey, config, { db, now: nowIso(opts), channel: "agent" });
+    if (!decision.fired) return finish(stopped("blocked", decision.reasons.join("; ")));
+  } else if (resolveSubmitMode(gig, config).mode === "manual") {
     return finish(stopped("blocked", 'submit policy is "manual" for this gig: gigradar does not apply for it'));
   }
 
-  // Nothing can fill a form no driver understands, so no browser is opened for it.
-  if (!driver) return finish(stopped("skipped", "no apply driver recognises this URL"));
+  // LinkedIn Easy Apply can already contain a third-party application dialog
+  // when the actuator opens the job view. Require an ATS match in that view.
+  const discoverDriverOnPage = /^https?:\/\/(?:www\.)?linkedin\.com\/jobs\//i.test(item.url);
+  if (!driver && !discoverDriverOnPage) return finish(stopped("skipped", "no apply driver recognises this URL"));
 
   const resume = pickResume(config.applyProfile?.resumes, undefined);
   let duplicateQueueId: number | null = null;
@@ -268,6 +275,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     },
     {
       resolveDriver: resolveAtsDriver,
+      discoverDriverOnPage,
       actuator,
       knowledge: applyKnowledgeFromConfig(config, { db, gigKey: item.gigKey }),
       settle: opts.settle,
@@ -292,7 +300,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
       onNeedsAnswer: (question) => {
         raiseNeedsAnswer(
           {
-            question: question.label,
+            question: question.exactAnswerLabel || question.label,
             kind: question.kind,
             options: question.options ?? null,
             gigKey: item.gigKey,
@@ -319,6 +327,9 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     return finish({ ...stopped("failed", `the apply run stopped unexpectedly: ${e instanceof Error ? e.message : String(e)}`), submitAttempted: true });
   }
 
+  if (result.status === "filled" && opts.policyRetryAt) {
+    return finish({ ...result, status: "blocked" });
+  }
   if (result.status === "submitted") {
     try {
       recordApplication(

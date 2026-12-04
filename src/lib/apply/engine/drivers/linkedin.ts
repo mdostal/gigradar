@@ -1,6 +1,6 @@
 import { parseHTML } from "linkedom";
 import type { AtsDriver, FormQuestion, FormSnapshot } from "../types.js";
-import { detectChallenge, plan, readQuestions, visible } from "./greenhouse.js";
+import { detectChallenge, planFormControls, readQuestions, visible } from "./greenhouse.js";
 
 const ID = "linkedin-easy-apply";
 const DIALOG = ".jobs-easy-apply-modal, dialog[open], [role=dialog]";
@@ -33,26 +33,36 @@ function isFollow(question: FormQuestion): boolean {
   return question.kind === "consent" && FOLLOW.test(question.label);
 }
 
+function inspectPage(document: Document) {
+  const dialogs = visible(document, DIALOG);
+  const notices = visible(document, `${NOTICE}, dialog[open] h2, [role=dialog] h2`).map((el) => clean(el.textContent));
+  const dialog = dialogs.find((el) => el.matches(".jobs-easy-apply-modal") ||
+    visible(el, "h1, h2, h3").some((heading) => /^(?:easy apply|apply to\b|review your application)/i.test(clean(heading.textContent))));
+  const statuses = visible(document, JOB_STATUS).map((el) => clean(el.textContent));
+  const open = visible(document, "main button, button.jobs-apply-button").find((button) =>
+    /^easy apply(?:\s+(?:to|for)\b.*)?$/i.test(buttonLabel(button)));
+  return {
+    dialog,
+    open,
+    rateLimited: notices.some((notice) => DAILY_LIMIT.test(notice)),
+    confirmation: notices.find((notice) => CONFIRMED.test(notice)),
+    applied: statuses.some((status) => APPLIED.test(status)),
+    closed: statuses.some((status) => CLOSED.test(status)),
+  };
+}
+
 function snapshot(html: string, url: string): LinkedInSnapshot {
   const { document } = parseHTML(html);
   const base = { driverId: ID, url, questions: [], errors: [] };
-  const dialogs = visible(document, DIALOG);
-  const notices = visible(document, `${NOTICE}, dialog[open] h2, [role=dialog] h2`).map((el) => clean(el.textContent));
-  if (notices.some((notice) => DAILY_LIMIT.test(notice))) return { ...base, state: "rate-limited" };
-
+  const { dialog, open, rateLimited, confirmation, applied, closed } = inspectPage(document);
+  if (rateLimited) return { ...base, state: "rate-limited" };
   const humanVerification = detectChallenge(document);
   if (humanVerification) return { ...base, state: "human-verification", humanVerification };
-  const confirmation = notices.find((notice) => CONFIRMED.test(notice));
-  const dialog = dialogs.find((el) => el.matches(".jobs-easy-apply-modal") ||
-    visible(el, "h1, h2, h3").some((heading) => /^(?:easy apply|apply to\b|review your application)/i.test(clean(heading.textContent))));
   if (!dialog) {
     if (confirmation) return { ...base, state: "confirmation", confirmationText: confirmation };
 
-    const statuses = visible(document, JOB_STATUS).map((el) => clean(el.textContent));
-    if (statuses.some((status) => APPLIED.test(status))) return { ...base, state: "already-applied" };
-    if (statuses.some((status) => CLOSED.test(status))) return { ...base, state: "closed" };
-    const open = visible(document, "main button, button.jobs-apply-button").find((button) =>
-      /^easy apply(?:\s+(?:to|for)\b.*)?$/i.test(buttonLabel(button)));
+    if (applied) return { ...base, state: "already-applied" };
+    if (closed) return { ...base, state: "closed" };
     if (open) return { ...base, state: "form", step: "posting", advance: { selector: selectorFor(open) } };
     throw new Error("LinkedIn: no Easy Apply control or recognised posting status");
   }
@@ -63,7 +73,7 @@ function snapshot(html: string, url: string): LinkedInSnapshot {
   if (confirmation && !submit && !next) return { ...base, state: "confirmation", confirmationText: confirmation };
   const headings = visible(dialog, "h2, h3, h4").map((el) => clean(el.textContent));
   const progress = visible(dialog, 'progress, [role=progressbar]')[0];
-  const questions = readQuestions(document, dialog).map((question): FormQuestion => (
+  const questions = readQuestions(document, dialog, ID).map((question): FormQuestion => (
     question.kind === "checkbox" && FOLLOW.test(question.label) ? { ...question, kind: "consent" } : question
   ));
   const errors = [...new Set(visible(dialog, '[role=alert], .artdeco-inline-feedback--error, .fb-dash-form-element__error-field, [id$="-error"]')
@@ -93,17 +103,20 @@ interface LinkedInSnapshot extends FormSnapshot {
 export const linkedInDriver: AtsDriver = {
   id: ID,
   label: "LinkedIn Easy Apply",
-  matches(url) {
+  matches(url, html) {
+    if (html === undefined) return false;
     try {
       const parsed = new URL(url);
-      return parsed.protocol === "https:" && /^(?:[a-z]{2,3}\.)?linkedin\.com$/i.test(parsed.hostname) &&
-        /^\/jobs(?:\/|$)/.test(parsed.pathname);
+      if (parsed.protocol !== "https:" || !/^(?:[a-z]{2,3}\.)?linkedin\.com$/i.test(parsed.hostname) ||
+        !/^\/jobs(?:\/|$)/.test(parsed.pathname)) return false;
+      const page = inspectPage(parseHTML(html).document);
+      return !!(page.open || page.dialog || page.applied || page.closed || page.rateLimited);
     } catch {
       return false;
     }
   },
   snapshot,
-  plan,
+  plan: planFormControls,
   declineConsent: isFollow,
   reviewErrors(form: LinkedInSnapshot, resume) {
     const expectedFile = resume?.fileRef.split(/[/\\]/).at(-1);

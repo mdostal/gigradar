@@ -5,6 +5,10 @@
 // existing data, add PRAGMA user_version-guarded ALTER TABLE steps here
 // rather than editing the CREATE TABLE below out from under existing DBs.
 export const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS scheduled_apply_runs (
+  local_day TEXT PRIMARY KEY
+);
+
 CREATE TABLE IF NOT EXISTS gigs (
   key               TEXT PRIMARY KEY,   -- \`\${sourceId}:\${externalId}\`, see gigKey()
   source_id         TEXT NOT NULL,
@@ -52,6 +56,8 @@ CREATE TABLE IF NOT EXISTS inbox_followups (
   received_at INTEGER NOT NULL,
   kind TEXT NOT NULL,
   action TEXT,
+  mail_outcome TEXT,
+  sender_domain TEXT,
   gig_key TEXT REFERENCES gigs(key) ON DELETE SET NULL,
   PRIMARY KEY (mailbox, message_id)
 ) STRICT;

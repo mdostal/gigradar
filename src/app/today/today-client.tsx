@@ -1,5 +1,5 @@
 "use client";
-import type { listInboxFollowups } from "@/lib/store/inbox-followups";
+import type { listInboxFollowups, listUnmatchedMailOutcomes } from "@/lib/store/inbox-followups";
 
 // gigradar-command-center epic, daily-shortlist-page story. The fast
 // daily check-in counterpart to Dashboard's full working view (Signal
@@ -216,6 +216,7 @@ const shortlistMonoFont = IBM_Plex_Mono({ subsets: ["latin"], weight: ["400", "5
 export function TodayClient({
   gigs,
   inboxFollowups = [],
+  unmatchedMailOutcomes = [],
   draftedGigKeys = new Set(),
   initialPrepByGigKey = {},
   engagementProfiles = [],
@@ -225,6 +226,7 @@ export function TodayClient({
 }: {
   gigs: StoredGig[];
   inboxFollowups?: ReturnType<typeof listInboxFollowups>;
+  unmatchedMailOutcomes?: ReturnType<typeof listUnmatchedMailOutcomes>;
   draftedGigKeys?: ReadonlySet<string>;
   initialPrepByGigKey?: Readonly<Record<string, PrepPacketContent>>;
   engagementProfiles?: { id: string; label: string }[];
@@ -453,6 +455,27 @@ export function TodayClient({
                 </p>
                 <p>{followup.action}</p>
                 <button type="button" className={styles.chip} onClick={() => void openExternalLink(followup.gmailUrl)}>
+                  Open in Gmail
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {unmatchedMailOutcomes.length > 0 && (
+        <section aria-labelledby="unmatched-mail-heading" className={styles.inboxFollowups}>
+          <h2 id="unmatched-mail-heading">Mail outcomes to match</h2>
+          <ul>
+            {unmatchedMailOutcomes.map((item) => (
+              <li key={item.id}>
+                <p><strong>{item.subject || "Application email"}</strong></p>
+                <p>
+                  {item.outcome === "interview" ? "Interview request" : item.outcome === "confirmation" ? "Confirmation" : "Rejection"}
+                  {item.senderDomain && ` · ${item.senderDomain}`}
+                  {" · "}<time dateTime={item.receivedAt}>{item.receivedAt.slice(0, 10)}</time>
+                </p>
+                <button type="button" className={styles.chip} onClick={() => void openExternalLink(item.gmailUrl)}>
                   Open in Gmail
                 </button>
               </li>

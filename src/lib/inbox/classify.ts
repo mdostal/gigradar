@@ -11,6 +11,10 @@ export type InboxClassification =
   | { kind: "waiting-on-me"; action: string }
   | { kind: "decline" | "confirmation" | "pitch-or-scam"; action: null };
 
+export function isInboxConfirmation(text: string): boolean {
+  return /\b(?:thank you|thanks) for (?:applying|submitting your application)\b|\b(?:we (?:have )?received your application|application (?:was |has been )?(?:received|submitted successfully))\b/i.test(text);
+}
+
 const CV_REQUEST = /\b(?:send|share|attach|provide|upload)\b.{0,40}\b(?:resume|résumé|cv)\b/i;
 
 const ACTIONS: ReadonlyArray<[RegExp, string]> = [
@@ -24,7 +28,7 @@ const ACTIONS: ReadonlyArray<[RegExp, string]> = [
 
 export function currentMessageText(message: InboxMessage): string {
   const body = message.body
-    .split(/\n\s*(?:On .{0,250}wrote:|>+\s|[- ]*Original Message[- ]*|[- ]*Forwarded message[- ]*)/i)[0];
+    .split(/(?:^|\n)\s*(?:On .{0,250}wrote:|>+\s|[- ]*Original Message[- ]*|[- ]*Forwarded message[- ]*)/i)[0];
   return `${message.subject}\n${body}`.replace(/\s+/g, " ");
 }
 
@@ -39,7 +43,7 @@ export function classifyInboxMessage(message: InboxMessage): InboxClassification
   for (const [pattern, action] of ACTIONS) {
     if (pattern.test(text)) return { kind: "waiting-on-me", action };
   }
-  if (/\b(?:thank you|thanks) for (?:applying|submitting your application)\b|\b(?:we (?:have )?received your application|application (?:was |has been )?(?:received|submitted successfully))\b/i.test(text)) {
+  if (isInboxConfirmation(text)) {
     return { kind: "confirmation", action: null };
   }
   return { kind: "pitch-or-scam", action: null };

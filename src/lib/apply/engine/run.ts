@@ -45,7 +45,9 @@ export interface SubmitDecision {
 type MaybePromise<T> = T | Promise<T>;
 
 export interface ApplyDeps {
-  resolveDriver(url: string): AtsDriver | undefined;
+  resolveDriver(url: string, html?: string): AtsDriver | undefined;
+  /** Allow an already-rendered board dialog to identify its ATS from the initial HTML. */
+  discoverDriverOnPage?: boolean;
   actuator: FormActuator;
   knowledge: ApplyKnowledge;
   /** A prior application to the same gig. When it returns one, nothing is opened. */
@@ -172,7 +174,11 @@ function fillErrors(filled: ResolvedAnswer[], after: FormSnapshot): string[] {
       errors.push(`fill did not take: "${label}"`);
     } else if (OPTION_KINDS.has(kind)) {
       if (!sameChoice(shown, answer.value)) errors.push(`"${label}": the selected value is not the saved answer`);
-    } else if (!sameText(shown, answer.value)) {
+    } else if (
+      answer.question.format?.digitsOnly || kind === "date" || kind === "month"
+        ? shown !== answer.value
+        : !sameText(shown, answer.value)
+    ) {
       errors.push(`"${label}": the value held is not the saved answer`);
     }
   }
@@ -188,7 +194,7 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
   };
 
   let opened = false;
-  /** Every answer resolved so far (for the read-back check and for redaction). */
+  // Candidate values can appear in browser errors even if a fill fails.
   const answers: ResolvedAnswer[] = [];
   const fromPage = (text: string): string => redact(text, answers);
 
@@ -196,21 +202,39 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
     const duplicate = await deps.findDuplicate?.(item);
     if (duplicate) return finish("duplicate", [duplicate.reason]);
 
-    const driver = deps.resolveDriver(item.url);
-    if (!driver) return finish("skipped", [`no ATS driver matches ${item.url}`]);
-    const activeDriver = driver;
-    result.driverId = driver.id;
-    await deps.onAttemptStart?.(item, driver.id);
-
-    const read = async (): Promise<FormSnapshot> => driver.snapshot(await deps.actuator.html(), await deps.actuator.url(), item.url);
+    let driver = deps.resolveDriver(item.url);
+    const unsupported = () => finish("skipped", [`no ATS driver matches ${item.url}`]);
+    if (!driver && !deps.discoverDriverOnPage) return unsupported();
+    if (driver) {
+      result.driverId = driver.id;
+      await deps.onAttemptStart?.(item, driver.id);
+    }
 
     opened = true;
     await deps.actuator.open(item.url);
-    if (driver.embeddedFormUrl) {
-      const frameUrl = driver.embeddedFormUrl(await deps.actuator.html(), await deps.actuator.url());
-      if (frameUrl) await deps.actuator.open(frameUrl);
+    const initialHtml = await deps.actuator.html();
+    const initialUrl = await deps.actuator.url();
+    if (!driver) {
+      driver = deps.resolveDriver(initialUrl, initialHtml);
+      if (!driver) return unsupported();
+      result.driverId = driver.id;
+      await deps.onAttemptStart?.(item, driver.id);
     }
-    let form = await read();
+
+    const selectedDriver = driver;
+    const read = async (): Promise<FormSnapshot> => selectedDriver.snapshot(await deps.actuator.html(), await deps.actuator.url(), item.url);
+    let form: FormSnapshot;
+    if (selectedDriver.embeddedFormUrl) {
+      const frameUrl = selectedDriver.embeddedFormUrl(initialHtml, initialUrl);
+      if (frameUrl) {
+        await deps.actuator.open(frameUrl);
+        form = await read();
+      } else {
+        form = selectedDriver.snapshot(initialHtml, initialUrl, item.url);
+      }
+    } else {
+      form = selectedDriver.snapshot(initialHtml, initialUrl, item.url);
+    }
     const notAForm = nonFormOutcome(form);
     if (notAForm) return finish(notAForm.status, notAForm.reasons);
     if (form.state === "confirmation") return finish("failed", ["the page showed a confirmation before anything was submitted"]);
@@ -226,8 +250,7 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
     const visitedSteps = new Set<string>();
     for (let advances = 0; ; advances++) {
       if (form.step !== undefined) visitedSteps.add(form.step);
-      const stepAnswersStart = answers.length;
-      const fillFailure = await fillQuestions(stepAnswersStart);
+      const fillFailure = await fillQuestions();
       if (fillFailure) return fillFailure;
       if (!form.advance) break;
       if (advances === MAX_ADVANCES) return finish("failed", ["too many form steps"]);
@@ -263,10 +286,11 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
       }
     }
 
-    const reviewErrors = [...form.errors, ...(driver.reviewErrors?.(form, knowledge.resumes?.resume) ?? [])];
+    const reviewErrors = [...form.errors, ...(selectedDriver.reviewErrors?.(form, knowledge.resumes?.resume) ?? [])];
     if (reviewErrors.length > 0) return finish("failed", reviewErrors.map(fromPage));
 
-    async function fillQuestions(stepAnswersStart: number): Promise<ApplyResult | undefined> {
+    async function fillQuestions(): Promise<ApplyResult | undefined> {
+      const appliedAnswers: ResolvedAnswer[] = [];
       // Fill in rounds: a form can reveal new (conditional) questions once earlier ones are answered.
       const seen = new Set<string>();
       for (let round = 0; ; round++) {
@@ -275,10 +299,10 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
         if (round === MAX_FILL_ROUNDS) return finish("failed", [`the form was still adding questions after ${MAX_FILL_ROUNDS} fill rounds`]);
         for (const q of pending) seen.add(q.id);
 
-        const declines = pending.filter((q) => q.kind === "consent" && !q.required && activeDriver.declineConsent?.(q));
+        const declines = pending.filter((q) => q.kind === "consent" && !q.required && selectedDriver.declineConsent?.(q));
         const resolution = resolveAnswers(pending.filter((q) => !declines.includes(q)), knowledge);
         for (const question of declines) {
-          const source = `rule:${activeDriver.id}:decline-optional-consent`;
+          const source = `rule:${selectedDriver.id}:decline-optional-consent`;
           resolution.resolved.push({ question, value: "unchecked", source });
           resolution.consents.push({ questionId: question.id, text: question.label, decision: "declined", source });
         }
@@ -298,22 +322,34 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
           );
         }
 
+        const missed = new Set<string>();
         try {
-          for (const action of activeDriver.plan(form, resolution.resolved)) await deps.actuator.perform(action);
+          for (const action of selectedDriver.plan(form, resolution.resolved)) {
+            if (await deps.actuator.perform(action) === false) missed.add(action.questionId);
+          }
         } catch (err) {
           const afterError = await read().catch(() => undefined);
           if (afterError?.state === "rate-limited") return finish("rate-limited", ["the site is limiting applications"]);
           throw err;
         }
-        result.answersUsed.push(...resolution.resolved.map((a) => ({ questionId: a.question.id, label: a.question.label, source: a.source })));
-        const resume = resolution.resolved.find((a) => a.question.kind === "file" && a.source.startsWith("resume:"));
+        const applied = resolution.resolved.filter((a) => !missed.has(a.question.id));
+        const unmatched = withoutValues(resolution.resolved.filter((a) => missed.has(a.question.id)).map((a) => a.question));
+        result.unanswered.push(...unmatched);
+        appliedAnswers.push(...applied);
+        result.answersUsed.push(...applied.map((a) => ({ questionId: a.question.id, label: a.question.label, source: a.source })));
+        const resume = applied.find((a) => a.question.kind === "file" && a.source.startsWith("resume:"));
         if (resume) result.resumeUsed = resume.source.slice("resume:".length);
 
         form = await read();
         const afterFill = nonFormOutcome(form);
         if (afterFill) return finish(afterFill.status, afterFill.reasons);
         if (form.state !== "form") return finish("failed", ["the page left the form before anything was submitted"]);
-        const errors = [...form.errors.map(fromPage), ...fillErrors(answers.slice(stepAnswersStart), form)];
+        const requiredUnmatched = unmatched.filter((q) => q.required);
+        if (requiredUnmatched.length > 0) {
+          for (const question of requiredUnmatched) await deps.onNeedsAnswer?.(question, item);
+          return finish("needs-answer", requiredUnmatched.map((q) => `no matching option for required question: "${q.label}"`));
+        }
+        const errors = [...form.errors.map(fromPage), ...fillErrors(appliedAnswers, form)];
         for (const consent of resolution.consents) {
           const current = form.questions.find((question) => question.id === consent.questionId);
           if (!current || (current.currentValue === "checked") !== (consent.decision === "given")) continue;
@@ -330,18 +366,18 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
     const decision = await deps.decideSubmit(item);
     if (!decision.allowed) return finish("filled", decision.reasons);
 
-    if (driver.reviewErrors) {
+    if (selectedDriver.reviewErrors) {
       const rechecked = await read();
       const outcome = nonFormOutcome(rechecked);
       if (outcome) return finish(outcome.status, outcome.reasons);
       if (rechecked.state !== "form" || rechecked.step !== form.step) {
         return finish("failed", ["the review step changed before submit"]);
       }
-      const errors = [...rechecked.errors, ...driver.reviewErrors(rechecked, knowledge.resumes?.resume)];
+      const errors = [...rechecked.errors, ...selectedDriver.reviewErrors(rechecked, knowledge.resumes?.resume)];
       if (errors.length > 0) return finish("failed", errors.map(fromPage));
       form = rechecked;
     }
-    const submit = driver.submitAction(form);
+    const submit = selectedDriver.submitAction(form);
     if (!submit) return finish("failed", ["no submit control found on the form"]);
     // Set before the click: a click that lands and then throws (a navigation
     // timeout, a detached element) may still have sent the form.
