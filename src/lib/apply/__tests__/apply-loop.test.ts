@@ -727,6 +727,13 @@ describe("LinkedIn Easy Apply through the daily queue", () => {
     expect(actuator.performed.filter((action) => action.selector === '[id="next"]')).toHaveLength(1);
   });
 
+  it("does not reopen the form if Next returns to the posting", async () => {
+    enqueue();
+    const { actuator, run } = fixtureRun({ afterNext: "posting" });
+    expect(await run()).toMatchObject({ ran: true, result: { status: "failed", submitAttempted: false } });
+    expect(actuator.performed.filter((action) => action.selector === '[id="easy-apply"]')).toHaveLength(1);
+  });
+
   it("stops on the last-used resume if it differs from the chosen one", async () => {
     enqueue();
     const { run } = fixtureRun({ filename: "last-used-resume.pdf" });

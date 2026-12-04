@@ -66,7 +66,7 @@ function snapshot(html: string, url: string): FormSnapshot {
   const questions = readQuestions(document, dialog).map((question): FormQuestion => (
     question.kind === "checkbox" && FOLLOW.test(question.label) ? { ...question, kind: "consent" } : question
   ));
-  const errors = [...new Set(visible(dialog, `${NOTICE}, .fb-dash-form-element__error-field, [id$="-error"]`)
+  const errors = [...new Set(visible(dialog, '[role=alert], .artdeco-inline-feedback--error, .fb-dash-form-element__error-field, [id$="-error"]')
     .map((el) => clean(el.textContent)).filter(Boolean))];
 
   const review = headings.some((heading) => /^review your application$/i.test(heading));

@@ -219,7 +219,9 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
     const delayMs = deps.settle?.delayMs ?? 1000;
     const sleep = deps.settle?.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
+    const visitedSteps = new Set<string>();
     for (let advances = 0; ; advances++) {
+      if (form.step !== undefined) visitedSteps.add(form.step);
       const stepAnswersStart = answers.length;
       const fillFailure = await fillQuestions(stepAnswersStart);
       if (fillFailure) return fillFailure;
@@ -247,7 +249,7 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
         if (form.state !== "form") return finish("failed", ["the page left the form before anything was submitted"]);
         if (form.step !== previous.step || form.errors.length > 0 || clickError) break;
       }
-      if (form.step === previous.step || form.errors.length > 0 || clickError) {
+      if (form.step === previous.step || (form.step !== undefined && visitedSteps.has(form.step)) || form.errors.length > 0 || clickError) {
         return finish("failed", [
           "the form step did not advance cleanly",
           ...form.errors.map(fromPage),
