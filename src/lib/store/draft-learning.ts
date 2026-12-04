@@ -4,6 +4,7 @@ import type { DraftContent } from "../types.js";
 import { addContent } from "./content.js";
 import { getDb, withTransaction } from "./db.js";
 import { getDraft, saveDraft } from "./drafts.js";
+import type { DbOption } from "./gigs.js";
 
 function phrases(text: string): Set<string> {
   const result = new Set<string>();
@@ -20,8 +21,11 @@ function draftText(draft: Pick<DraftContent, "coverText" | "answers">): string {
   return [draft.coverText, ...Object.values(draft.answers)].map((text) => text.trim()).filter(Boolean).join("\n\n");
 }
 
-export function saveApplicantDraftEdit(gigKey: string, edit: Pick<DraftContent, "coverText" | "answers">): void {
-  const db = getDb();
+export function saveApplicantDraftEdit(
+  gigKey: string,
+  edit: Pick<DraftContent, "coverText" | "answers">,
+  { db = getDb() }: DbOption = {},
+): void {
   withTransaction(db, () => {
     const draft = getDraft(gigKey, { db });
     if (!draft) throw new Error(`gigradar drafts: no draft found for gig "${gigKey}".`);
