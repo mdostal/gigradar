@@ -183,11 +183,11 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   const finish = async (reported: ApplyResult, duplicateOf?: number | null): Promise<ApplyLoopStep> => {
     // The submit control was clicked and no confirmation was seen: the
     // application may or may not have gone through. Retrying could send it
-    // twice, so whatever the engine called it, it goes to the owner to
-    // check and the queue keeps it flagged until someone says which it was.
+    // twice, so the queue keeps it flagged for the owner to check.
+    // A site limit also holds the rest of the platform's queue.
     const outcomeUnknown = reported.submitAttempted && reported.status !== "submitted";
     const result: ApplyResult = outcomeUnknown
-      ? { ...reported, status: "needs-human", reasons: ["submit was clicked but no confirmation was seen: check the site before this is retried", ...reported.reasons] }
+      ? { ...reported, status: reported.status === "rate-limited" ? "rate-limited" : "needs-human", reasons: ["submit was clicked but no confirmation was seen: check the site before this is retried", ...reported.reasons] }
       : reported;
     if (outcomeUnknown) await raiseCheckIssue();
     const recorded = recordApplyResult(

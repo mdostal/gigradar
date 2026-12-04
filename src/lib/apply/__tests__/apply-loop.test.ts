@@ -82,13 +82,13 @@ function config(submitPolicy: Config["submitPolicy"], extra: Partial<Config> = {
 }
 
 const seeded: Gig[] = [];
-function seedGig(id: string, opts: { draft?: boolean; company?: string; title?: string } = {}): string {
+function seedGig(id: string, opts: { draft?: boolean; company?: string; title?: string; url?: string } = {}): string {
   const gig: Gig = {
     sourceId: SOURCE,
     externalId: id,
     title: opts.title ?? "Staff Platform Engineer",
     company: opts.company ?? "Example Robotics",
-    url: `https://job-boards.greenhouse.io/examplerobotics/jobs/${id}`,
+    url: opts.url ?? `https://job-boards.greenhouse.io/examplerobotics/jobs/${id}`,
     tier: "green",
     matchBand: "in-band",
   };
@@ -653,6 +653,138 @@ describe("applyOverview", () => {
     expect(overview.platforms).toMatchObject([{ platform: "greenhouse", parked: 1, queued: 0 }]);
     expect(overview.needsAnswer.map((n) => n.question)).toEqual([VISA]);
     expect(overview.needsHuman).toEqual([]);
+  });
+});
+
+describe("LinkedIn Easy Apply through the daily queue", () => {
+  const platform = "linkedin-easy-apply";
+  const followText = "Follow Example Robotics to stay up to date with their page.";
+  const linkedInFixture = (name: string): string =>
+    fs.readFileSync(path.join(path.dirname(FIXTURES), "linkedin", `${name}.html`), "utf8");
+
+  function enqueue(id = "8000001") {
+    const key = seedGig(id, { url: `https://www.linkedin.com/jobs/view/${id}`, title: `Engineer ${id}` });
+    return enqueueGigForApply(key, { db, now: NOW }).item;
+  }
+
+  function fixtureRun({ initial = "posting", afterNext = "resume", afterSubmit = "confirmation",
+    filename = "alex-rivera-resume.pdf", uncheckWorks = true, allowed = true } = {}) {
+    const contact = linkedInFixture("contact");
+    const review = linkedInFixture("review").replace("alex-rivera-resume.pdf", filename);
+    const actuator = createFixtureActuator({
+      initial,
+      checkSelectors: true,
+      states: {
+        posting: linkedInFixture("posting"),
+        contact,
+        "contact-filled": contact.replace('type="email"', 'type="email" value="alex@example.com"'),
+        "contact-error": linkedInFixture("contact-error"),
+        resume: linkedInFixture("resume"),
+        review,
+        "review-unchecked": review.replace(" checked", ""),
+        confirmation: linkedInFixture("confirmation"),
+        "rate-limit": linkedInFixture("rate-limit"),
+        "already-applied": linkedInFixture("already-applied"),
+        closed: linkedInFixture("closed"),
+      },
+      transition(state, action) {
+        if (state === "posting" && action.selector === '[id="easy-apply"]') return "contact";
+        if (state === "contact" && action.type === "type") return "contact-filled";
+        if (state === "contact-filled" && action.selector === '[id="next"]') return afterNext;
+        if (state === "resume" && action.selector === '[id="review"]') return "review";
+        if (state === "review" && action.type === "check" && !action.checked && uncheckWorks) return "review-unchecked";
+        if (state === "review-unchecked" && action.selector === '[id="submit"]') return afterSubmit;
+        return undefined;
+      },
+    });
+    const opts = {
+      ...loop(config({ default: allowed ? "auto" : "manual" }), actuator).opts,
+      platform,
+    };
+    return { actuator, opts, run: () => runNextApplication(opts) };
+  }
+
+  it("fills each step, checks the chosen resume, logs the opt-out, and submits once", async () => {
+    const item = enqueue();
+    const { actuator, run } = fixtureRun();
+    expect(await run()).toMatchObject({
+      ran: true,
+      result: { status: "submitted", confirmation: "Application submitted", resumeUsed: "resume-platform" },
+    });
+    expect(actuator.performed.map((action) => action.type)).toEqual(["click", "type", "click", "upload", "click", "check", "click"]);
+    expect(listConsents({ gigKey: item.gigKey }, { db })).toEqual([
+      expect.objectContaining({ platform, consentText: followText, decision: "declined", source: "rule:linkedin-easy-apply:decline-optional-consent" }),
+    ]);
+  });
+
+  it.each(["contact-error", "contact-filled"])("stops after one unsuccessful Next click (%s)", async (afterNext) => {
+    enqueue();
+    const { actuator, run } = fixtureRun({ afterNext });
+    const reasons = ['field on step: "Email address"'];
+    if (afterNext === "contact-error") reasons.push("Enter a different email address.");
+    expect(await run()).toMatchObject({
+      ran: true,
+      result: { status: "failed", submitAttempted: false, reasons: expect.arrayContaining(reasons) },
+    });
+    expect(actuator.performed.filter((action) => action.selector === '[id="next"]')).toHaveLength(1);
+  });
+
+  it("does not reopen the form if Next returns to the posting", async () => {
+    enqueue();
+    const { actuator, run } = fixtureRun({ afterNext: "posting" });
+    expect(await run()).toMatchObject({ ran: true, result: { status: "failed", submitAttempted: false } });
+    expect(actuator.performed.filter((action) => action.selector === '[id="easy-apply"]')).toHaveLength(1);
+  });
+
+  it("stops on the last-used resume if it differs from the chosen one", async () => {
+    enqueue();
+    const { run } = fixtureRun({ filename: "last-used-resume.pdf" });
+    expect(await run()).toMatchObject({
+      ran: true,
+      result: { status: "failed", submitAttempted: false, reasons: expect.arrayContaining([expect.stringContaining("chosen resume")]) },
+    });
+  });
+
+  it("stops if Follow company remains checked and records no opt-out", async () => {
+    const item = enqueue();
+    const { run } = fixtureRun({ uncheckWorks: false });
+    expect(await run()).toMatchObject({ ran: true, result: { status: "failed", submitAttempted: false } });
+    expect(listConsents({ gigKey: item.gigKey }, { db })).toEqual([]);
+  });
+
+  it("honors the manual submit policy", async () => {
+    enqueue();
+    const { actuator, run } = fixtureRun({ allowed: false });
+    expect(await run()).toMatchObject({ ran: true, result: { status: "blocked", submitAttempted: false } });
+    expect(actuator.opened).toEqual([]);
+  });
+
+  it.each([["already-applied", "duplicate"], ["closed", "closed"]])("records %s without opening the dialog", async (initial, status) => {
+    enqueue();
+    const { actuator, run } = fixtureRun({ initial });
+    expect(await run()).toMatchObject({ ran: true, result: { status, submitAttempted: false } });
+    expect(actuator.performed).toEqual([]);
+  });
+
+  it.each(["open", "next", "submit"])("stops on a daily-limit notice at %s and holds all LinkedIn items", async (where) => {
+    enqueue();
+    enqueue("8000002");
+    const { actuator, opts, run } = fixtureRun({
+      ...(where === "open" ? { initial: "rate-limit" } : {}),
+      ...(where === "next" ? { afterNext: "rate-limit" } : {}),
+      ...(where === "submit" ? { afterSubmit: "rate-limit" } : {}),
+    });
+    const until = "2026-03-03T09:00:00.000Z";
+    expect(await run()).toMatchObject({
+      ran: true,
+      result: { status: "rate-limited", submitAttempted: where === "submit" },
+      item: { needsCheck: where === "submit" },
+      deferredUntil: until,
+    });
+    const clicks = actuator.performed.length;
+    expect(await run()).toMatchObject({ ran: false, reason: "deferred", availableAt: until });
+    expect(actuator.performed).toHaveLength(clicks);
+    expect(nextApplyItem({ platform, config: opts.config, now: until, lane: "lane-1" }, { db }).item).not.toBeNull();
   });
 });
 
