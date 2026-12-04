@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+import { SessionAlerts } from "./session-alerts";
 import { DashboardOverviewClient } from "./dashboard-overview-client";
 import { loadDashboardData } from "./dashboard-data";
 import { listDrafts } from "@/lib/store";
@@ -26,6 +28,7 @@ export default function HomePage() {
 
   return (
     <main className="mx-auto max-w-[88rem] p-6">
+      <Suspense fallback={null}><SessionAlerts /></Suspense>
       <DashboardOverviewClient gigs={gigs} drafts={drafts} now={now} />
     </main>
   );
