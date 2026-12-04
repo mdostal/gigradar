@@ -186,6 +186,7 @@ CREATE INDEX IF NOT EXISTS idx_resume_review_suggestions_gig_key ON resume_revie
 -- refreshed this cycle, which is exactly what the owner needs to know to
 -- trust or distrust what he's looking at.
 CREATE TABLE IF NOT EXISTS scan_cycles (
+  trigger TEXT,
   id                    INTEGER PRIMARY KEY AUTOINCREMENT,
   completed_at          TEXT NOT NULL,      -- ISO datetime the cycle finished
   sources_total         INTEGER NOT NULL,   -- count of ENABLED sources this cycle was supposed to cover
