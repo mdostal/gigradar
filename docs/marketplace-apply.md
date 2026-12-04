@@ -20,6 +20,12 @@ These marketplace entry points use the browser session to open the
 listing. Whether you send the application yourself or gigradar (or an
 agent working with it) sends it follows your `submitPolicy`.
 
+The browser apply engine includes an A.Team mission proposal driver. It can
+open a recognised proposal iframe directly and requires a submission
+confirmation for the same mission before recording success. The proposal form
+and confirmation markers are covered by invented HTML fixtures. They still
+need verification against a signed-in A.Team page.
+
 ## Pay and availability
 
 Add this top-level setting to your local `config.json` (the numbers below
@@ -41,6 +47,9 @@ are placeholders, use your own):
   when there is one, and otherwise `hourlyAsk` (or `annualAsk` for a
   full-time role). With no posted range and no `annualAsk`, a full-time
   draft states no figure and leaves the pay question to you.
+- **Proposal form rates use the configured ask.** The A.Team driver uses
+  `hourlyAsk` or `annualAsk` for the corresponding USD rate field. A missing
+  ask pauses the application so you can configure it.
 - **Floors are private filters.** A gig whose posted maximum, in the same
   unit (hourly against `hourlyFloor`, yearly against `annualFloor` for a
   full-time role), is below the floor is not drafted. A posting with only a

@@ -6,11 +6,13 @@ import { createPlaywrightActuator, type LocatorLike, type PageLike } from "../pl
 export const acceptsRealPage = (page: Page) => createPlaywrightActuator(page);
 
 /** A hand-written fake Page that records every call. No browser is launched. */
-function fakePage() {
+function fakePage(waitForOption = async () => {}) {
   const calls: string[] = [];
   const locator = (path: string): LocatorLike => ({
+    waitFor: waitForOption,
     click: async () => void calls.push(`${path}.click()`),
     fill: async (value) => void calls.push(`${path}.fill(${JSON.stringify(value)})`),
+    pressSequentially: async (value) => void calls.push(`${path}.pressSequentially(${JSON.stringify(value)})`),
     selectOption: async (option) => void calls.push(`${path}.selectOption(${JSON.stringify(option)})`),
     setInputFiles: async (files) => void calls.push(`${path}.setInputFiles(${JSON.stringify(files)})`),
     setChecked: async (checked) => void calls.push(`${path}.setChecked(${checked})`),
@@ -64,6 +66,13 @@ describe("createPlaywrightActuator", () => {
     ]);
   });
 
+  it("clears a digits-only input and sends individual keystrokes", async () => {
+    const { page, calls } = fakePage();
+    await createPlaywrightActuator(page).perform({ type: "type-digits", questionId: "salary", selector: "#salary", value: "185000" });
+
+    expect(calls).toEqual(['locator(#salary).fill("")', 'locator(#salary).pressSequentially("185000")']);
+  });
+
   it("clicks an option by its whole text, among option elements only", async () => {
     const { page, calls } = fakePage();
     await createPlaywrightActuator(page).perform({ type: "click-option", questionId: "c", selector: "fieldset", optionText: "C++ (5+ years)" });
@@ -74,6 +83,17 @@ describe("createPlaywrightActuator", () => {
     expect(exact.test("  C++  (5+ years) ")).toBe(true);
     expect(exact.test("C++ (5+ years) or more")).toBe(false);
     expect(exact.test("C (5 years)")).toBe(false);
+  });
+
+  it("clears a typeahead query when no exact option becomes visible", async () => {
+    const timeout = Object.assign(new Error("no exact option"), { name: "TimeoutError" });
+    const { page, calls } = fakePage(async () => { throw timeout; });
+    const result = await createPlaywrightActuator(page).perform({
+      type: "click-option", questionId: "location", selector: '[role="listbox"]',
+      optionSelector: '[role="option"]', optionText: "Canada", typeaheadInput: "#location",
+    });
+    expect(result).toBe(false);
+    expect(calls).toEqual(['locator(#location).fill("")']);
   });
 
   it("resolves a fileRef through the caller's resolver", async () => {

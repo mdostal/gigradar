@@ -16,6 +16,8 @@ export type FormQuestionKind =
   | "text"
   | "textarea"
   | "number"
+  | "date"
+  | "month"
   | "email"
   | "tel"
   | "url"
@@ -35,9 +37,15 @@ export interface FormQuestion {
   required: boolean;
   /** Visible option texts. Undefined when the page has not rendered them yet (a closed react-select). */
   options?: string[];
-  format?: { digitsOnly?: boolean; maxLength?: number };
+  /** The option list controlled by a custom select. */
+  optionsSelector?: string;
+  format?: { digitsOnly?: boolean; maxLength?: number; numericUnit?: string };
   /** Driver-specific widget type, e.g. "native" | "react-select". The driver's own plan() reads it. */
   control: string;
+  /** Use the exact saved question, including any position context supplied by the driver. */
+  exactAnswerLabel?: string;
+  /** A rate field answered exclusively from the corresponding configured ask. */
+  rateUnit?: "hourly" | "annual";
   /** Driver-specific selector for the control (or its container, for grouped controls). */
   selector: string;
   /** What the page holds for this question at snapshot time, when the HTML shows it. */
@@ -68,12 +76,12 @@ interface FillActionBase {
 }
 
 export type FillAction =
-  | (FillActionBase & { type: "type"; selector: string; value: string })
+  | (FillActionBase & { type: "type" | "type-digits"; selector: string; value: string })
   | (FillActionBase & { type: "select-native"; selector: string; optionText: string })
   /** A REAL click (pointer events), never a synthetic value set. */
   | (FillActionBase & { type: "click"; selector: string })
   /** Click the option whose visible text is exactly `optionText`, inside the container `selector`. */
-  | (FillActionBase & { type: "click-option"; selector: string; optionText: string })
+  | (FillActionBase & { type: "click-option"; selector: string; optionText: string; optionSelector?: string; typeaheadInput?: string })
   /** `fileRef` is opaque to drivers and the engine; the actuator resolves it (a local path for Playwright). */
   | (FillActionBase & { type: "upload"; selector: string; fileRef: string })
   | (FillActionBase & { type: "check"; selector: string; checked: boolean });
@@ -110,8 +118,10 @@ export interface ConsentRecord {
 export interface AtsDriver {
   id: string;
   label: string;
-  matches(url: string): boolean;
-  snapshot(html: string, url: string): FormSnapshot;
+  matches(url: string, html?: string): boolean;
+  /** Return a trusted embedded form URL to open once, before reading the form. */
+  embeddedFormUrl?(html: string, url: string): string | undefined;
+  snapshot(html: string, url: string, listingUrl?: string): FormSnapshot;
   plan(snapshot: FormSnapshot, answers: ResolvedAnswer[]): FillAction[];
   /** The action that submits the form, or null when the snapshot shows no submit control. */
   submitAction(snapshot: FormSnapshot): FillAction | null;
@@ -123,7 +133,8 @@ export interface FormActuator {
   /** The page as it is now. The engine re-snapshots through this after filling and after submit. */
   html(): Promise<string>;
   url(): Promise<string>;
-  perform(action: FillAction): Promise<void>;
+  /** False means a typeahead rendered no matching option and its query was cleared. */
+  perform(action: FillAction): Promise<void | false>;
   close(): Promise<void>;
 }
 

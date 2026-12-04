@@ -37,6 +37,7 @@ export interface ApplyKnowledge {
    * resolveAnswers() decides whether a candidate really is the question.
    */
   recall(question: string): RecalledAnswer[];
+  rateAsks?: { hourly?: number; annual?: number };
   resumes?: { resume?: KnownFile; coverLetter?: KnownFile };
 }
 
@@ -216,6 +217,14 @@ function fitToQuestion(question: FormQuestion, fact: string): { value: string; v
   let v = fact.trim();
   if (v === "") return undefined;
 
+  if (question.kind === "date" || question.kind === "month") {
+    const pattern = question.kind === "date" ? /^\d{4}-\d{2}-\d{2}$/ : /^\d{4}-\d{2}$/;
+    if (!pattern.test(v)) return undefined;
+    const isoDay = question.kind === "month" ? `${v}-01` : v;
+    const date = new Date(`${isoDay}T00:00:00Z`);
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== isoDay || isoDay.startsWith("0000")) return undefined;
+  }
+
   if (question.kind === "checkbox") {
     const state = yesNo(v);
     return state ? { value: state } : undefined;
@@ -234,6 +243,11 @@ function fitToQuestion(question: FormQuestion, fact: string): { value: string; v
   }
 
   if (question.format?.digitsOnly || question.kind === "number") {
+    const unit = question.format?.numericUnit;
+    if (unit) {
+      // The driver identifies the unit explicitly requested by the question.
+      v = v.replace(new RegExp(`\\s+${unit}s?$`, "i"), "");
+    }
     const number = plainNumber(v, question.format?.digitsOnly === true);
     if (number === undefined) return undefined;
     v = number;
@@ -273,6 +287,16 @@ export function resolveAnswers(questions: FormQuestion[], knowledge: ApplyKnowle
       continue;
     }
 
+    if (question.rateUnit) {
+      const ask = knowledge.rateAsks?.[question.rateUnit];
+      const fitted = ask !== undefined && Number.isFinite(ask) && ask > 0
+        ? fitToQuestion(question, String(ask))
+        : undefined;
+      if (fitted) resolved.push({ question, ...fitted, source: `config:${question.rateUnit}Ask` });
+      else unanswered.push(question);
+      continue;
+    }
+
     if (question.kind === "file") {
       const hit = fileFor(question, knowledge);
       if (hit) resolved.push({ question, value: hit.file.fileRef, source: hit.source });
@@ -295,13 +319,19 @@ export function resolveAnswers(questions: FormQuestion[], knowledge: ApplyKnowle
 
     let fact: string | undefined;
     let source: string | undefined;
-    const profileHit = question.kind === "textarea" ? undefined : profileFact(question.label, knowledge.profile);
+    const exactLabel = question.exactAnswerLabel;
+    if (exactLabel === "") {
+      unanswered.push(question);
+      continue;
+    }
+    const lookupLabel = exactLabel ?? question.label;
+    const profileHit = exactLabel || question.kind === "textarea" ? undefined : profileFact(lookupLabel, knowledge.profile);
     if (profileHit) {
       fact = profileHit.fact;
       source = `profile:${profileHit.key}`;
     } else {
       // Long free text is answered only from an exact saved answer, never from a reworded one.
-      const saved = matchSavedAnswer(question.label, knowledge.recall(question.label), question.kind !== "textarea");
+      const saved = matchSavedAnswer(lookupLabel, knowledge.recall(lookupLabel), !exactLabel && question.kind !== "textarea");
       if (saved) {
         fact = saved.answer;
         source = `answer:${saved.topic}`;

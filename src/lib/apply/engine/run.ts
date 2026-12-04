@@ -45,7 +45,9 @@ export interface SubmitDecision {
 type MaybePromise<T> = T | Promise<T>;
 
 export interface ApplyDeps {
-  resolveDriver(url: string): AtsDriver | undefined;
+  resolveDriver(url: string, html?: string): AtsDriver | undefined;
+  /** Allow an already-rendered board dialog to identify its ATS from the initial HTML. */
+  discoverDriverOnPage?: boolean;
   actuator: FormActuator;
   knowledge: ApplyKnowledge;
   /** A prior application to the same gig. When it returns one, nothing is opened. */
@@ -171,7 +173,11 @@ function fillErrors(filled: ResolvedAnswer[], after: FormSnapshot): string[] {
       errors.push(`fill did not take: "${label}"`);
     } else if (OPTION_KINDS.has(kind)) {
       if (!sameChoice(shown, answer.value)) errors.push(`"${label}": the selected value is not the saved answer`);
-    } else if (!sameText(shown, answer.value)) {
+    } else if (
+      answer.question.format?.digitsOnly || kind === "date" || kind === "month"
+        ? shown !== answer.value
+        : !sameText(shown, answer.value)
+    ) {
       errors.push(`"${label}": the value held is not the saved answer`);
     }
   }
@@ -187,24 +193,48 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
   };
 
   let opened = false;
-  /** Every answer resolved so far (for the read-back check and for redaction). */
+  // Candidate values can appear in browser errors even if a fill fails.
   const answers: ResolvedAnswer[] = [];
+  const appliedAnswers: ResolvedAnswer[] = [];
   const fromPage = (text: string): string => redact(text, answers);
 
   const attempt = async (): Promise<ApplyResult> => {
     const duplicate = await deps.findDuplicate?.(item);
     if (duplicate) return finish("duplicate", [duplicate.reason]);
 
-    const driver = deps.resolveDriver(item.url);
-    if (!driver) return finish("skipped", [`no ATS driver matches ${item.url}`]);
-    result.driverId = driver.id;
-    await deps.onAttemptStart?.(item, driver.id);
-
-    const read = async (): Promise<FormSnapshot> => driver.snapshot(await deps.actuator.html(), await deps.actuator.url());
+    let driver = deps.resolveDriver(item.url);
+    const unsupported = () => finish("skipped", [`no ATS driver matches ${item.url}`]);
+    if (!driver && !deps.discoverDriverOnPage) return unsupported();
+    if (driver) {
+      result.driverId = driver.id;
+      await deps.onAttemptStart?.(item, driver.id);
+    }
 
     opened = true;
     await deps.actuator.open(item.url);
-    let form = await read();
+    const initialHtml = await deps.actuator.html();
+    const initialUrl = await deps.actuator.url();
+    if (!driver) {
+      driver = deps.resolveDriver(initialUrl, initialHtml);
+      if (!driver) return unsupported();
+      result.driverId = driver.id;
+      await deps.onAttemptStart?.(item, driver.id);
+    }
+
+    const selectedDriver = driver;
+    const read = async (): Promise<FormSnapshot> => selectedDriver.snapshot(await deps.actuator.html(), await deps.actuator.url(), item.url);
+    let form: FormSnapshot;
+    if (selectedDriver.embeddedFormUrl) {
+      const frameUrl = selectedDriver.embeddedFormUrl(initialHtml, initialUrl);
+      if (frameUrl) {
+        await deps.actuator.open(frameUrl);
+        form = await read();
+      } else {
+        form = selectedDriver.snapshot(initialHtml, initialUrl, item.url);
+      }
+    } else {
+      form = selectedDriver.snapshot(initialHtml, initialUrl, item.url);
+    }
     const notAForm = nonFormOutcome(form);
     if (notAForm) return finish(notAForm.status, notAForm.reasons);
     if (form.state === "confirmation") return finish("failed", ["the page showed a confirmation before anything was submitted"]);
@@ -222,10 +252,13 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
       for (const q of pending) seen.add(q.id);
 
       const resolution = resolveAnswers(pending, knowledge);
-      answers.push(...resolution.resolved);
       result.unanswered.push(...withoutValues(resolution.unanswered));
 
       const blocking = resolution.unanswered.filter((q) => q.required);
+      const missingAsk = blocking.find((q) => q.rateUnit);
+      if (missingAsk) {
+        return finish("needs-human", [`set applicationTerms.${missingAsk.rateUnit}Ask to answer "${missingAsk.label}"`]);
+      }
       if (blocking.length > 0) {
         for (const question of withoutValues(blocking)) await deps.onNeedsAnswer?.(question, item);
         return finish(
@@ -234,8 +267,17 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
         );
       }
 
-      for (const action of driver.plan(form, resolution.resolved)) await deps.actuator.perform(action);
-      result.answersUsed.push(...resolution.resolved.map((a) => ({ questionId: a.question.id, label: a.question.label, source: a.source })));
+      // Include candidate answers in redaction even when a browser action fails.
+      answers.push(...resolution.resolved);
+      const missed = new Set<string>();
+      for (const action of driver.plan(form, resolution.resolved)) {
+        if (await deps.actuator.perform(action) === false) missed.add(action.questionId);
+      }
+      const applied = resolution.resolved.filter((a) => !missed.has(a.question.id));
+      const unmatched = withoutValues(resolution.resolved.filter((a) => missed.has(a.question.id)).map((a) => a.question));
+      result.unanswered.push(...unmatched);
+      appliedAnswers.push(...applied);
+      result.answersUsed.push(...applied.map((a) => ({ questionId: a.question.id, label: a.question.label, source: a.source })));
       result.consents.push(...resolution.consents);
       const resume = resolution.resolved.find((a) => a.question.kind === "file" && a.source.startsWith("resume:"));
       if (resume) result.resumeUsed = resume.source.slice("resume:".length);
@@ -245,7 +287,12 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
       const afterFill = nonFormOutcome(form);
       if (afterFill) return finish(afterFill.status, afterFill.reasons);
       if (form.state !== "form") return finish("failed", ["the page left the form before anything was submitted"]);
-      const errors = [...form.errors.map(fromPage), ...fillErrors(answers, form)];
+      const requiredUnmatched = unmatched.filter((q) => q.required);
+      if (requiredUnmatched.length > 0) {
+        for (const question of requiredUnmatched) await deps.onNeedsAnswer?.(question, item);
+        return finish("needs-answer", requiredUnmatched.map((q) => `no matching option for required question: "${q.label}"`));
+      }
+      const errors = [...form.errors.map(fromPage), ...fillErrors(appliedAnswers, form)];
       if (errors.length > 0) return finish("failed", errors);
     }
 
