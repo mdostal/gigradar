@@ -4,14 +4,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordApplication } from "../../store/applications.js";
 import { finishApplyAttempt, startApplyAttempt } from "../../store/apply-attempts.js";
-import { claimNextApplyItem, completeApplyItem, enqueueApplication } from "../../store/apply-queue.js";
+import { claimNextApplyItem, completeApplyItem, enqueueApplication, recoverStaleApplyItems, requeueApplyItem } from "../../store/apply-queue.js";
 import { closeDb, getDb } from "../../store/db.js";
 import { recordScan } from "../../store/gigs.js";
 import type { Gig } from "../../types.js";
-import { companyRoleKey, findDuplicateApplication } from "../dedupe.js";
+import { companyRoleKey, DEFAULT_DUPLICATE_WINDOW_DAYS, findDuplicateApplication, sameCompanyRole } from "../dedupe.js";
 
 describe("companyRoleKey", () => {
   const base = companyRoleKey("Example Robotics", "Staff Engineer");
@@ -125,6 +125,84 @@ describe("companyRoleKey", () => {
     expect(companyRoleKey("Example Robotics", undefined)).toBeNull();
   });
 
+  // The key is the coarse half: it drops the work-arrangement trailer, so
+  // two titles that differ ONLY in that trailer share it. sameCompanyRole()
+  // is the full test and keeps them apart when the trailers disagree.
+  it.each([
+    ["Account Executive (Remote - EMEA)", "Account Executive (Remote - APAC)"],
+    ["Customer Success Manager - Remote (US)", "Customer Success Manager - Remote (UK)"],
+    ["Sales Director Remote EMEA", "Sales Director Remote APAC"],
+    ["Analyst - Hybrid, UK", "Analyst - Hybrid, US"],
+    ["Product Designer (Contract)", "Product Designer (Full-time)"],
+    ["Bookkeeper - Part-Time", "Bookkeeper - Full Time"],
+    ["Support Engineer (Onsite)", "Support Engineer (Remote)"],
+    ["Sales Manager, Remote, EMEA", "Sales Manager, Remote, APAC"],
+  ])("%s and %s are not the same role", (a, b) => {
+    expect(sameCompanyRole({ company: "Example Co", role: a }, { company: "Example Co", role: b })).toBe(false);
+    expect(sameCompanyRole({ company: "Example Co", role: b }, { company: "Example Co", role: a })).toBe(false);
+  });
+
+  it.each([
+    ["Staff Engineer", "Staff Engineer (Remote, US)"],
+    ["Staff Engineer - Remote", "Staff Engineer (Remote, US)"],
+    ["Staff Engineer (Remote)", "Staff Engineer"],
+    ["Staff Engineer – Remote (EMEA)", "Staff Engineer, Remote"],
+    ["Staff Engineer (Contract)", "Staff Engineer"],
+    ["Staff Engineer (Full-Time)", "Staff Engineer - Remote"],
+    ["Staff Engineer, Remote, United States", "Staff Engineer Remote US"],
+    ["Staff Engineer - U.S. Remote", "Staff Engineer (Remote, USA)"],
+    ["Staff Engineer (WFH)", "Staff Engineer - Remote"],
+  ])("%s and %s are still the same role: a trailer one side does not state is no disagreement", (a, b) => {
+    expect(sameCompanyRole({ company: "Example Co", role: a }, { company: "Example Co", role: b })).toBe(true);
+    expect(sameCompanyRole({ company: "Example Co", role: b }, { company: "Example Co", role: a })).toBe(true);
+  });
+
+  it.each([
+    ["Example Group (UK)", "Example Group (Canada)"],
+    ["Example Group (Germany)", "Example Group (France)"],
+    ["Atlas Example AG", "Atlas Example LLC"],
+    ["Atlas Example GmbH", "Atlas Example Inc"],
+    ["Atlas Example Ltd", "Atlas Example Corp."],
+    ["Vitamin E Inc", "Vitamin Inc"],
+    ["Glen Example Spa", "Glen Example"],
+    ["Example Y Inc", "Example Inc"],
+  ])("companies %s and %s are kept apart", (a, b) => {
+    expect(sameCompanyRole({ company: a, role: "Staff Engineer" }, { company: b, role: "Staff Engineer" })).toBe(false);
+  });
+
+  it.each([
+    ["Example Group (UK)", "Example Group (Canada)"],
+    ["Atlas Example AG", "Atlas Example LLC"],
+    ["Vitamin E Inc", "Vitamin Inc"],
+    ["Glen Example Spa", "Glen Example"],
+  ])("companies %s and %s do not share a key either", (a, b) => {
+    expect(companyRoleKey(a, "Staff Engineer")).not.toBe(companyRoleKey(b, "Staff Engineer"));
+  });
+
+  it.each([
+    ["Example Robotics Inc", "Example Robotics LLC"],
+    ["Example Robotics, Inc.", "Example Robotics Corporation"],
+    ["Example Robotics Ltd", "Example Robotics PLC"],
+    ["Example Robotics GmbH", "Example Robotics"],
+    ["Example Robotics LLC", "Example Robotics"],
+    ["Example Robotics Co., Ltd.", "Example Robotics Limited"],
+    ["Example Robotics (YC S21)", "Example Robotics"],
+    ["Example Robotics (formerly Example Labs)", "Example Robotics Inc"],
+    ["Eli Lilly and Company", "Eli Lilly"],
+  ])("companies %s and %s are still one company", (a, b) => {
+    expect(sameCompanyRole({ company: a, role: "Staff Engineer" }, { company: b, role: "Staff Engineer" })).toBe(true);
+  });
+
+  it("needs a company and a role on both sides", () => {
+    expect(sameCompanyRole({ company: null, role: "Staff Engineer" }, { company: null, role: "Staff Engineer" })).toBe(false);
+    expect(sameCompanyRole({ company: "Example Co", role: "" }, { company: "Example Co", role: "" })).toBe(false);
+  });
+
+  it("keeps combining vowel marks, so two different Devanagari titles are two roles", () => {
+    expect(companyRoleKey("Example Robotics", "माल प्रबंधक")).toBe("example robotics|माल प्रबंधक");
+    expect(companyRoleKey("Example Robotics", "माल प्रबंधक")).not.toBe(companyRoleKey("Example Robotics", "मेल प्रबंधक"));
+  });
+
   it("a name that is only a legal suffix or a location is kept rather than emptied", () => {
     expect(companyRoleKey("Co", "Remote")).toBe("co|remote");
   });
@@ -136,11 +214,14 @@ describe("findDuplicateApplication", () => {
   const T0 = "2026-03-02T09:00:00.000Z";
 
   beforeEach(() => {
+    // The check counts its window back from the clock; these cases are dated March 2026.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-03-10T09:00:00.000Z") });
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-dedupe-test-"));
     db = getDb({ path: path.join(tmpDir, "gigs.db") });
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     closeDb();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
@@ -229,6 +310,80 @@ describe("findDuplicateApplication", () => {
     applied(later, "lever", "2026-03-05T10:00:00.000Z");
     applied(earlier, "ashby", "2026-03-04T10:00:00.000Z");
     expect(findDuplicateApplication({ gigKey: "board-b:77", company: "Example Robotics", role: "Staff Engineer" }, { db })?.gigKey).toBe(earlier);
+  });
+
+  describe("the time window", () => {
+    const mine = { gigKey: "board-b:77", company: "Example Robotics", role: "Staff Engineer" };
+    const DAY_MS = 86_400_000;
+    const daysAfter = (iso: string, days: number) => new Date(Date.parse(iso) + days * DAY_MS).toISOString();
+    const SENT = "2026-03-03T10:00:00.000Z";
+
+    it("an application to the same company and role under another gig key stops counting after 180 days", () => {
+      applied(seedGig("board-a", "1", "Staff Engineer", "Example Robotics"), "lever", SENT);
+      expect(DEFAULT_DUPLICATE_WINDOW_DAYS).toBe(180);
+      expect(findDuplicateApplication(mine, { db, now: daysAfter(SENT, 179) })).toMatchObject({ gigKey: "board-a:1" });
+      expect(findDuplicateApplication(mine, { db, now: daysAfter(SENT, 181) })).toBeNull();
+      // The default clock is the real one.
+      vi.setSystemTime(new Date(daysAfter(SENT, 181)));
+      expect(findDuplicateApplication(mine, { db })).toBeNull();
+    });
+
+    it("the window can be widened or narrowed per call", () => {
+      applied(seedGig("board-a", "1", "Staff Engineer", "Example Robotics"), "lever", SENT);
+      expect(findDuplicateApplication(mine, { db, now: daysAfter(SENT, 300), windowDays: 365 })).toMatchObject({ gigKey: "board-a:1" });
+      expect(findDuplicateApplication(mine, { db, now: daysAfter(SENT, 31), windowDays: 30 })).toBeNull();
+      expect(findDuplicateApplication(mine, { db, now: daysAfter(SENT, 5000), windowDays: Infinity })).toMatchObject({ gigKey: "board-a:1" });
+    });
+
+    it("an application to this very gig counts however old it is", () => {
+      const key = seedGig("board-b", "77", "Staff Engineer", "Example Robotics");
+      applied(key, "lever", SENT);
+      expect(findDuplicateApplication(mine, { db, now: daysAfter(SENT, 1000) })).toMatchObject({ gigKey: key });
+    });
+
+    it("applies to an item the queue submitted, but never to one still in flight", () => {
+      const sent = queue("board-a:1", "lever", "Example Robotics", "Staff Engineer");
+      claimNextApplyItem({ platform: "lever", now: SENT }, { db });
+      completeApplyItem(sent.id, { status: "submitted" }, { db, now: SENT });
+      expect(findDuplicateApplication(mine, { db, now: daysAfter(SENT, 179) })).toMatchObject({ queueId: sent.id });
+      expect(findDuplicateApplication(mine, { db, now: daysAfter(SENT, 181) })).toBeNull();
+
+      const filled = queue("board-c:5", "ashby", "Example Robotics", "Staff Engineer");
+      claimNextApplyItem({ platform: "ashby", now: SENT }, { db });
+      completeApplyItem(filled.id, { status: "filled" }, { db, now: SENT });
+      expect(findDuplicateApplication(mine, { db, now: daysAfter(SENT, 400) })).toMatchObject({ queueId: filled.id, inFlight: true });
+    });
+  });
+
+  describe("an item whose lane died and was never verified", () => {
+    const mine = { gigKey: "board-b:77", company: "Example Robotics", role: "Staff Engineer" };
+
+    it("counts as in flight in whatever state it is, until verified", () => {
+      const other = queue("board-a:1", "lever", "Example Robotics", "Staff Engineer");
+      claimNextApplyItem({ platform: "lever", lane: "lane-1", leaseMs: 60_000, now: "2026-03-02T10:00:00.000Z" }, { db });
+      recoverStaleApplyItems("2026-03-02T10:05:00.000Z", { db });
+      expect(findDuplicateApplication(mine, { db })).toMatchObject({ queueId: other.id, inFlight: true, submittedAt: null });
+
+      // A lane that could not verify reports failed: still in flight.
+      claimNextApplyItem({ platform: "lever", lane: "lane-2", now: "2026-03-02T10:06:00.000Z" }, { db });
+      completeApplyItem(other.id, { status: "failed", lane: "lane-2", maxAttempts: 2 }, { db, now: "2026-03-02T10:07:00.000Z" });
+      expect(findDuplicateApplication(mine, { db })).toMatchObject({ queueId: other.id, inFlight: true });
+
+      requeueApplyItem(other.id, { db, now: "2026-03-02T10:08:00.000Z", verifiedNotSent: true });
+      expect(findDuplicateApplication(mine, { db })).toBeNull();
+    });
+  });
+
+  describe("postings that only look alike", () => {
+    it.each([
+      ["Example Robotics", "Account Executive (Remote - EMEA)", "Example Robotics", "Account Executive (Remote - APAC)"],
+      ["Example Robotics", "Product Designer (Contract)", "Example Robotics", "Product Designer (Full-time)"],
+      ["Example Group (UK)", "Staff Engineer", "Example Group (Canada)", "Staff Engineer"],
+      ["Atlas Example AG", "Staff Engineer", "Atlas Example LLC", "Staff Engineer"],
+    ])("an application to %s / %s does not block %s / %s", (company, role, otherCompany, otherRole) => {
+      applied(seedGig("board-a", "1", role, company), "lever");
+      expect(findDuplicateApplication({ gigKey: "board-b:77", company: otherCompany, role: otherRole }, { db })).toBeNull();
+    });
   });
 
   describe("queue items", () => {
