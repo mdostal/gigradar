@@ -79,6 +79,27 @@ it("keeps both applications' history and restores an overlapping draft from the 
   expect(listApplicationLedger({ db })).toHaveLength(2);
 });
 
+it.each([false, true])("moves and restores a resume override (kept gig has override: %s)", (hasKeptOverride) => {
+  const db = temp.db();
+  const keep = seed("board", "first", "https://jobs.example.test/one");
+  const duplicate = seed("mirror", "second", "https://mirror.example.test/two");
+  if (hasKeptOverride) setResumeOverride(keep, "fictional-kept-resume", { db });
+  setResumeOverride(duplicate, "fictional-duplicate-resume", { db });
+
+  const { id } = mergeGigs(keep, duplicate, { db });
+  expect(getResumeOverride(keep, { db })).toEqual({
+    resumeId: hasKeptOverride ? "fictional-kept-resume" : "fictional-duplicate-resume",
+  });
+  expect(getResumeOverride(duplicate, { db })).toBeUndefined();
+
+  undoGigMerge(id, { db });
+  expect(getResumeOverride(keep, { db })).toEqual(
+    hasKeptOverride ? { resumeId: "fictional-kept-resume" } : undefined,
+  );
+  expect(getResumeOverride(duplicate, { db })).toEqual({ resumeId: "fictional-duplicate-resume" });
+  expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+});
+
 it("folds overlapping queue items and moves mail records, then restores their links on undo", () => {
   const db = temp.db();
   const keep = seed("board", "first", "https://jobs.example.test/one");
@@ -151,27 +172,4 @@ it("keeps existing tracker history when upgrading to partial outcomes", async ()
     lastOk: { id: 5, outcome: "ok" },
     last: { id: 6, outcome: "partial" },
   }]);
-});
-
-it("moves a hand-picked resume to the kept gig, keeps the kept gig's own pick on a clash, and restores both on undo", () => {
-  const db = temp.db();
-  const keep = seed("board", "first", "https://jobs.example.test/one");
-  const duplicate = seed("mirror", "second", "https://mirror.example.test/two");
-  setResumeOverride(duplicate, "invented-ops-resume", { db });
-
-  const moved = mergeGigs(keep, duplicate, { db });
-  expect(getResumeOverride(keep, { db })).toEqual({ resumeId: "invented-ops-resume" });
-  expect(getResumeOverride(duplicate, { db })).toBeUndefined();
-  expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
-  undoGigMerge(moved.id, { db });
-  expect(getResumeOverride(keep, { db })).toBeUndefined();
-  expect(getResumeOverride(duplicate, { db })).toEqual({ resumeId: "invented-ops-resume" });
-
-  setResumeOverride(keep, "invented-platform-resume", { db });
-  const clashed = mergeGigs(keep, duplicate, { db });
-  expect(getResumeOverride(keep, { db })).toEqual({ resumeId: "invented-platform-resume" });
-  expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
-  undoGigMerge(clashed.id, { db });
-  expect(getResumeOverride(keep, { db })).toEqual({ resumeId: "invented-platform-resume" });
-  expect(getResumeOverride(duplicate, { db })).toEqual({ resumeId: "invented-ops-resume" });
 });

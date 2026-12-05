@@ -24,8 +24,7 @@ Every tool carries MCP `annotations`, and clients use `readOnlyHint` to
 decide whether to ask before a call. **read-only** tools change nothing.
 **write** tools change local state. **write, idempotent** tools end in the
 same state if called twice. **write, open-world** tools also reach job
-sites or an LLM over the network. **, destructive** marks a tool that
-removes records: only `merge_gigs`, whose `undo_gig_merge` restores them.
+sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 `src/mcp/__tests__/annotations.test.ts` checks the registered annotations and verifies this table.
 
 | Tool | Annotations | What it does |
