@@ -1,3 +1,4 @@
+import { BoardSyncStatus } from "./board-sync-status";
 import { ApplicationDueList } from "./application-due-list";
 import { readRawConfig } from "@/lib/config/save";
 import { ApplicationDueConfigSchema, ProfileSchema } from "@/lib/config/schema";
@@ -34,6 +35,7 @@ export default function HomePage() {
   return (
     <main className="mx-auto max-w-[88rem] p-6">
       <DashboardOverviewClient gigs={gigs} drafts={drafts} submissions={listApplicationLedger()} now={now} />
+      <BoardSyncStatus />
       <ApplicationDueList items={listApplicationDue(rules, now)} now={now} timezone={timezone} />
     </main>
   );
