@@ -149,7 +149,8 @@ export function weeklyNetworkingSuggestions(now = new Date(), opts: DbOption = {
       SELECT opportunity_id FROM networking_suggestions WHERE week = ?
     ) AND (kind IN ('intro', 'community-post') OR date >= ?)
     ORDER BY coalesce(follow_up_at, date), id`).all(week, week) as unknown as Omit<NetworkingOpportunity, "people">[];
-    return rows.map((row) => ({ ...withPeople(db, row), action: actions[row.kind] }));
+    return rows.map((row) => ({ ...withPeople(db, row), action: row.kind === "community-post" && /\bnew (?:community )?member\b/i.test(row.title)
+      ? "Welcome the new member" : actions[row.kind] }));
   });
 }
 

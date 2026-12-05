@@ -1,0 +1,57 @@
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import {
+  listNetworkingOpportunities, NETWORKING_KINDS, NETWORKING_OUTCOMES, NETWORKING_STATUSES,
+  recordNetworkingOpportunity, updateNetworkingOpportunity, weeklyNetworkingSuggestions,
+} from "../../lib/store/networking.js";
+import { gigKeySchema, READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
+
+const date = z.union([z.iso.date(), z.iso.datetime({ offset: true })]);
+const text = z.string().trim().min(1);
+
+export function registerNetworkingTools(server: McpServer): void {
+  server.registerTool("list_networking_opportunities", {
+    description: "List local networking opportunities, linked people, follow-up dates and recorded outcomes.",
+    inputSchema: {},
+    annotations: READ_ONLY,
+  }, () => runTool(() => listNetworkingOpportunities()));
+
+  server.registerTool("record_networking_opportunity", {
+    description: "Record a cited intro, event, community post, panel or podcast call locally. Use the same source_ref when retrying the same opportunity. Include a follow-up date for meetings. This tool only records information.",
+    inputSchema: {
+      source_ref: text.describe("Stable source identifier, such as the original platform post URL."),
+      kind: z.enum(NETWORKING_KINDS),
+      platform: text.describe("Platform id from list_accounts, or email for a direct introduction."),
+      title: text,
+      date,
+      url: z.url().optional(),
+      follow_up_at: date.optional(),
+      people: z.array(z.object({
+        id: z.number().int().positive().optional(),
+        name: text.optional(),
+        handles: z.array(z.object({ channel: text, handle: text })).optional(),
+      })).optional(),
+    },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ source_ref, follow_up_at, ...input }) => runTool(() =>
+    recordNetworkingOpportunity({ ...input, sourceRef: source_ref, followUpAt: follow_up_at })));
+
+  server.registerTool("update_networking_opportunity", {
+    description: "Set local status, outcome, or the next follow-up date. Link an existing application by gig_key when the opportunity led to it. Recording an outcome closes the follow-up unless status is explicitly set to open.",
+    inputSchema: {
+      id: z.number().int().positive(),
+      status: z.enum(NETWORKING_STATUSES).optional(),
+      outcome: z.enum(NETWORKING_OUTCOMES).optional(),
+      gig_key: gigKeySchema.nullable().optional(),
+      follow_up_at: date.nullable().optional(),
+    },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ id, gig_key, follow_up_at, ...input }) => runTool(() =>
+    updateNetworkingOpportunity(id, { ...input, gigKey: gig_key, followUpAt: follow_up_at })));
+
+  server.registerTool("get_networking_suggestions", {
+    description: "Reserve and return up to three concrete actions with source links per UTC calendar week. Dismissed and completed items are excluded and still count toward that week's cap. Follow links yourself to take action.",
+    inputSchema: {},
+    annotations: WRITE_IDEMPOTENT,
+  }, () => runTool(() => weeklyNetworkingSuggestions()));
+}
