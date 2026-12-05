@@ -7,6 +7,8 @@ import { ApplicationDueConfigSchema, ProfileSchema, SourceConfigSchema } from "@
 import { listApplicationDue } from "@/lib/store/application-due";
 import { DashboardOverviewClient } from "./dashboard-overview-client";
 import { loadDashboardData } from "./dashboard-data";
+import { MailCoverageNotice } from "./mail-coverage-notice";
+import { mailCoverage } from "@/lib/inbox/mailboxes";
 import { listApplicationLedger, listDrafts } from "@/lib/store";
 
 // Same force-dynamic reasoning as every other data-reading route in this
@@ -38,12 +40,13 @@ export default function HomePage() {
   const appliedSources = new Set(submissions.map(({ sourceId }) => sourceId));
   const trackedSources = new Set(registeredTrackerSourceIds());
   const configuredSources = SourceConfigSchema.array().safeParse(raw.sources).data ?? [];
-  const trackerOffers = configuredSources.filter((source) => source.enabled && source.kind !== "gmail-digest" &&
+  const trackerOffers = configuredSources.filter((source) => source.enabled && source.kind !== "gmail-digest" && source.kind !== "imap-mailbox" &&
     appliedSources.has(source.id) && !trackedSources.has(source.id));
 
   return (
     <main className="mx-auto max-w-[88rem] p-6">
       <DashboardOverviewClient gigs={gigs} drafts={drafts} submissions={submissions} now={now} />
+      <MailCoverageNotice coverage={mailCoverage(configuredSources)} />
       <BoardSyncStatus />
       {trackerOffers.map(({ id }) => <TrackerIntegrationPrompt key={id} sourceId={id} showSource />)}
       <ApplicationDueList items={listApplicationDue(rules, now)} now={now} timezone={timezone} />

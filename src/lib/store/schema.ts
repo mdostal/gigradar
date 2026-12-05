@@ -119,6 +119,9 @@ CREATE TABLE IF NOT EXISTS applications (
   -- say when it was sent (#289): submitted_at is then when gigradar first
   -- saw it, and it is left out of per-day counts and the daily cap.
   date_known INTEGER NOT NULL DEFAULT 1,
+  -- The address the application was sent from (#294), lower-cased; null
+  -- when nobody knows. Also added by db.ts's ensureColumn().
+  sent_from TEXT,
   -- The application's message thread on the board (#290), as a tracker
   -- read it: when the company last wrote, and whether the applicant has
   -- written back since (1/0). Both NULL when no thread is known. Times
@@ -190,6 +193,27 @@ CREATE INDEX IF NOT EXISTS idx_tracker_snapshots_tracker ON tracker_snapshots(tr
 -- The durable once-a-day claim of the scheduler's tracker sync, like
 -- scheduled_apply_runs.
 CREATE TABLE IF NOT EXISTS tracker_sync_days (
+  local_day TEXT PRIMARY KEY
+) STRICT;
+
+-- One row per read of a connected mailbox (#294), ok or not: the daily
+-- mail sweep, a scan's sweep, and the setup wizard's "verify" all write
+-- here, and the config page and dashboard read the latest row per source.
+-- \`mailbox\` is the address the provider reported; \`error\` is a
+-- src/lib-authored message, never mail text or a config value.
+CREATE TABLE IF NOT EXISTS mailbox_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_id TEXT NOT NULL,
+  mailbox TEXT,
+  ran_at TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'needs-sign-in', 'failed')),
+  error TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_mailbox_runs_source ON mailbox_runs(source_id, id);
+
+-- The durable once-a-day claim of the scheduler's mail sweep, like
+-- tracker_sync_days.
+CREATE TABLE IF NOT EXISTS mail_sweep_days (
   local_day TEXT PRIMARY KEY
 ) STRICT;
 

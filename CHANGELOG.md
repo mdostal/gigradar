@@ -17,6 +17,21 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Several mailboxes, with a guided setup.** Config has a new **Mail**
+  page. Connect as many mailboxes as you use; each has its own sign-in and
+  its own health (connected, needs sign-in, failing). Adding Gmail walks
+  you through the OAuth client steps and shows the exact redirect URI for
+  the port gigradar is running on. A new IMAP option (`kind:
+  "imap-mailbox"`, app password stored as an `env:` reference) covers
+  providers and accounts without an OAuth client. Each new mailbox is
+  verified with one read. The scheduler reads every connected mailbox once
+  a day, and a mailbox whose sign-in expired shows up under Today as
+  something to do. The dashboard says so when you have applications and no
+  mailbox is connected. gigradar now records the address each application
+  went out from (set `accountEmail` on a source whose board account uses
+  another address) and tells you when applications went out from an
+  address no connected mailbox receives.
+
 - **Today, per line of work.** Each group has a page at `/<group>/today`
   with the 10 best new opportunities (ranked by posted pay, fit and
   closing date), the actions waiting on you (questions, captchas,

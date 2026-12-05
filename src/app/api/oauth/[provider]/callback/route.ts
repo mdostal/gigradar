@@ -42,7 +42,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 
   const code = request.nextUrl.searchParams.get("code");
   const state = request.nextUrl.searchParams.get("state");
-  const configUrl = new URL("/config", request.nextUrl.origin);
+  const configUrl = new URL("/config/mail", request.nextUrl.origin);
 
   if (!code || !state) {
     configUrl.searchParams.set(`${provider.id}Error`, "missing-params");

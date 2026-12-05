@@ -27,6 +27,14 @@ export interface ApplicationDetails {
    * the application is left out of per-day counts and the daily cap.
    */
   dateKnown?: boolean;
+  /** The address the application was sent from (#294), when the caller knows it. */
+  sentFrom?: string | null;
+}
+
+/** A lower-cased bare address from `value` ("Name <a@b.c>" included), or null when it holds none. */
+export function normalizeAddress(value: string | null | undefined): string | null {
+  const match = /[^\s<>"',;:()]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/i.exec(value ?? "");
+  return match ? match[0].toLowerCase() : null;
 }
 
 interface ApplicationRow {
@@ -39,6 +47,7 @@ interface ApplicationRow {
   stage: string;
   stage_updated_at: string | null;
   date_known: number;
+  sent_from: string | null;
   title: string;
   company: string | null;
   url: string;
@@ -66,6 +75,7 @@ function toApplication(row: ApplicationRow) {
     stage: row.stage as ApplicationStage,
     stageUpdatedAt: row.stage_updated_at,
     dateKnown: row.date_known !== 0,
+    sentFrom: row.sent_from,
     title: row.title,
     company: row.company,
     url: row.url,
@@ -94,7 +104,13 @@ export function recordApplication(
     const existing = db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as
       | ApplicationRow
       | undefined;
-    if (existing && (existing.channel !== "unknown" || details.channel === "unknown")) return toApplication(existing);
+    const sentFrom = normalizeAddress(details.sentFrom);
+    if (existing && (existing.channel !== "unknown" || details.channel === "unknown")) {
+      // A retry never rewrites the evidence, but it may supply the address nobody knew.
+      if (!sentFrom || existing.sent_from) return toApplication(existing);
+      db.prepare("UPDATE applications SET sent_from = ? WHERE gig_key = ?").run(sentFrom, details.gigKey);
+      return toApplication({ ...existing, sent_from: sentFrom });
+    }
 
     const draft = db.prepare("SELECT status, submitted_at FROM application_drafts WHERE gig_key = ?")
       .get(details.gigKey) as { status: string; submitted_at: string | null } | undefined;
@@ -106,10 +122,11 @@ export function recordApplication(
     }
 
     const effectiveDate = existing?.submitted_at ?? draft?.submitted_at ?? submittedAt;
-    db.prepare(`INSERT INTO applications (gig_key, channel, resume_used, answers_used, confirmation, submitted_at, date_known)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+    db.prepare(`INSERT INTO applications (gig_key, channel, resume_used, answers_used, confirmation, submitted_at, date_known, sent_from)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(gig_key) DO UPDATE SET channel = excluded.channel, resume_used = excluded.resume_used,
-        answers_used = excluded.answers_used, confirmation = excluded.confirmation`).run(
+        answers_used = excluded.answers_used, confirmation = excluded.confirmation,
+        sent_from = coalesce(excluded.sent_from, applications.sent_from)`).run(
         details.gigKey,
         details.channel,
         details.resumeUsed,
@@ -117,6 +134,7 @@ export function recordApplication(
         details.confirmation,
         effectiveDate,
         details.dateKnown === false && !existing && !draft?.submitted_at ? 0 : 1,
+        sentFrom,
       );
     if (!existing) {
       writeInitialStage(db, details.gigKey, {

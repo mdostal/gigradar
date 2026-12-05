@@ -3,6 +3,7 @@
 // anywhere (a tracker's own fetch, a pasted snapshot), so nothing here
 // opens a browser.
 import { sameCompanyRole } from "../apply/dedupe.js";
+import { sentFromAddress } from "../apply/sent-from.js";
 import type { ApplicationStage } from "../store/application-stages.js";
 import { listingIdentity, recordApplication, recordApplicationEvent, setApplicationStage, setApplicationThread } from "../store/applications.js";
 import { getDb, withTransaction } from "../store/db.js";
@@ -130,6 +131,8 @@ function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly Stored
 
 export interface ReconcileOptions extends DbOption {
   now?: string;
+  /** The address the board account is registered to (#294), recorded on applications found there. */
+  sentFrom?: string | null;
 }
 
 /**
@@ -231,6 +234,7 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
           confirmation: null,
           submittedAt: row.appliedAt ?? now,
           dateKnown: row.appliedAt !== undefined,
+          sentFrom: opts.sentFrom,
         }, { db, allowInFlight: true, learnedFrom: "tracker", evidence });
         // "Closed before we applied" was wrong: the board says we applied.
         if (outcomeReason === "expired_unapplied") {
@@ -288,7 +292,7 @@ export function applyTrackerRows(tracker: StatusTracker, rows: readonly TrackerR
   return withTransaction(db, () => {
     // The snapshot holds what the page showed; what normalizeRow() derives is worked out again from it and `takenAt`.
     saveTrackerSnapshot({ trackerId: tracker.id, takenAt: readAt, via, rows }, { db });
-    const result = reconcileTrackerRows(tracker, normalized, { db, now: readAt });
+    const result = reconcileTrackerRows(tracker, normalized, { db, now: readAt, sentFrom: opts.sentFrom });
     recordTrackerRun({ trackerId: tracker.id, outcome: "ok", summary: summarizeTrackerSync(result), ranAt: readAt }, { db });
     return result;
   });
@@ -310,5 +314,5 @@ export async function syncTracker(trackerId: string, config: Config, opts: Recon
   const sourceId = trackerSourceId(tracker);
   const source = config.sources.find((s) => s.id === sourceId);
   if (!source) throw new Error(`status tracker "${trackerId}": no "${sourceId}" source configured`);
-  return applyTrackerRows(tracker, await tracker.fetchApplications(source), "fetch", opts);
+  return applyTrackerRows(tracker, await tracker.fetchApplications(source), "fetch", { ...opts, sentFrom: opts.sentFrom ?? sentFromAddress(config, sourceId) });
 }

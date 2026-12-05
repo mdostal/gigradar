@@ -4,7 +4,7 @@ import { enqueueGigForApply } from "./apply-loop.js";
 import { findDuplicateApplication, sameCompanyRole } from "./dedupe.js";
 import { getDb, withTransaction } from "../store/db.js";
 import { finishInboxLead, listInboxLeads } from "../store/inbox-followups.js";
-import { sweepGmailFollowups } from "../inbox/gmail-sweep.js";
+import { isMailboxSource, sweepMailbox } from "../inbox/mailboxes.js";
 import type { Config, DraftContent, Gig, MatchResult, RankBucketAssignment, SourceConfig } from "../types.js";
 import { resolveLlmCredential, type LlmCredential } from "../config/env-store.js";
 import { getSource, type Source } from "../sources/source.js";
@@ -417,7 +417,8 @@ export async function runRadar(
     return { gigs: deduped, matches };
   }
 
-  for (const sc of config.sources.filter((s) => s.enabled)) {
+  // An IMAP mailbox (#294) is mail only: it has no gigs to fetch. The inbox sweep below reads it.
+  for (const sc of config.sources.filter((s) => s.enabled && s.kind !== "imap-mailbox")) {
     // llm-custom-sources epic: a kind:"custom-llm" source is NEVER in the
     // static registerSource() registry (its id is whatever the owner typed
     // in, e.g. "monster") — see design-discussion.md §3 for why this ONE
@@ -472,16 +473,16 @@ export async function runRadar(
     batches.length > 0 ? recordScan(batches, { closeApplications: config.applicationDue?.closeWhenPostingCloses, ...storeOpts }).upserted.filter((u) => u.inserted).map((u) => u.key) : [];
 
   const sweptMailboxes = new Set<string>();
-  const inboxSources = (runOpts.inboxSources ?? config.sources).filter((s) => s.enabled && s.kind === "gmail-digest");
+  // Every connected mailbox (#294), Gmail or IMAP; each read lands in mailbox_runs as that mailbox's health.
+  const inboxSources = (runOpts.inboxSources ?? config.sources).filter((s) => s.enabled && isMailboxSource(s));
   for (const source of inboxSources) {
-    try {
-      await sweepGmailFollowups(source, sweptMailboxes, storeOpts);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      const previous = errors.find((entry) => entry.sourceId === source.id);
-      if (!previous) errors.push({ sourceId: source.id, message: `Gmail follow-ups: ${message}` });
-      else if (previous.message !== message) previous.message += ` Gmail follow-ups: ${message}`;
-    }
+    const swept = await sweepMailbox(source, sweptMailboxes, { db: storeOpts.db });
+    if (swept.outcome === "ok") continue;
+    const message = swept.error ?? "the mailbox could not be read";
+    const label = source.kind === "imap-mailbox" ? "Mail follow-ups" : "Gmail follow-ups";
+    const previous = errors.find((entry) => entry.sourceId === source.id);
+    if (!previous) errors.push({ sourceId: source.id, message: `${label}: ${message}` });
+    else if (previous.message !== message) previous.message += ` ${label}: ${message}`;
   }
 
   if (inboxSources.length > 0) {

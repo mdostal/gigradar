@@ -49,6 +49,7 @@ function baseData(overrides: Partial<ConfigPageData> = {}): ConfigPageData {
     sessionReadiness: {},
     sourcesWithOpenIssues: [],
     trackerSourceIds: [],
+    mail: { mailboxes: [], connected: 0, applications: 0, outcomesUnread: false, unreadAddresses: [] },
     subtitle: "Editing your existing config.json.",
     ...overrides,
   };
@@ -345,5 +346,33 @@ describe("rank-buckets section", () => {
 
     const configured = baseData({ initial: { ...baseData().initial, groups: [group({ id: "g1", rankBuckets: [{ label: "Tier 1" }] })] } });
     expect(section("rank-buckets").status(configured)).toBe("ok");
+  });
+});
+
+describe("mail section (#294)", () => {
+  const mailbox = (state: "connected" | "needs-sign-in") => ({
+    sourceId: "personal", kind: "gmail-digest" as const, enabled: true, state, address: "me@example.com", lastRun: null, lastOkAt: null,
+  });
+
+  it("is neutral with no mailbox and no applications", () => {
+    expect(section("mail").status(baseData())).toBe("neutral");
+    expect(section("mail").details(baseData())).toEqual([{ label: "Mailboxes", value: "None connected" }]);
+  });
+
+  it("warns when applications exist and nothing is read", () => {
+    const data = baseData({ mail: { mailboxes: [], connected: 0, applications: 3, outcomesUnread: true, unreadAddresses: [] } });
+    expect(section("mail").status(data)).toBe("warn");
+  });
+
+  it("counts connected mailboxes and flags one that needs sign-in", () => {
+    const mailboxes = [mailbox("connected"), { ...mailbox("needs-sign-in"), sourceId: "work" }];
+    const data = baseData({ mail: { mailboxes, connected: 1, applications: 1, outcomesUnread: false, unreadAddresses: [] } });
+    expect(section("mail").details(data)).toEqual([
+      { label: "Mailboxes", value: "1 of 2 connected" },
+      { label: "Needs sign-in", value: "1" },
+    ]);
+    expect(section("mail").status(data)).toBe("warn");
+    const ok = baseData({ mail: { mailboxes: [mailbox("connected")], connected: 1, applications: 1, outcomesUnread: false, unreadAddresses: [] } });
+    expect(section("mail").status(ok)).toBe("ok");
   });
 });

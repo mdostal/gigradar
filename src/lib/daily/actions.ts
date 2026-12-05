@@ -9,11 +9,12 @@
 import { interviewNotesHref, mailRoundEvidence, roundActionLink } from "../apply/interview-notes-links.js";
 import { listPipeline } from "../apply/interview-rounds.js";
 import { listIssues } from "../notify/issues.js";
+import { MAILBOX_ISSUE_SOURCE } from "../inbox/mailboxes.js";
 import { listApplicationDue, type ApplicationDueItem, type DueRules } from "../store/application-due.js";
 import { listApplyQueue } from "../store/apply-queue.js";
 import { listDailyActionAcks } from "../store/daily-briefs.js";
 import { listGigs, type DbOption } from "../store/gigs.js";
-import { listInboxFollowups } from "../store/inbox-followups.js";
+import { isMailLink, listInboxFollowups } from "../store/inbox-followups.js";
 import type { StoredInterviewRound } from "../store/interview-rounds.js";
 import { ROUND_TYPE_LABELS } from "../store/round-types.js";
 import { listNeedsAnswer } from "../store/needs-answer.js";
@@ -145,7 +146,8 @@ export function listDailyActions(input: ListDailyActionsInput, opts: DbOption = 
   // A verification stop that is not a parked application (a source asking
   // for a person, say). The parked ones are already listed above.
   for (const issue of listIssues({ open: true }, opts)) {
-    if (!VERIFICATION_TITLE.test(issue.title)) continue;
+    // A mailbox whose grant expired (#294) is the same kind of stop: only the owner can sign in again.
+    if (!VERIFICATION_TITLE.test(issue.title) && issue.source !== MAILBOX_ISSUE_SOURCE) continue;
     const context = issue.context ?? {};
     const queueId = typeof context.applyQueueId === "number" ? context.applyQueueId : undefined;
     if (queueId !== undefined && parkedVerificationIds.has(queueId)) continue;
@@ -180,7 +182,7 @@ export function listDailyActions(input: ListDailyActionsInput, opts: DbOption = 
       ...(mail.company ? { company: mail.company } : {}),
       at: mail.receivedAt,
       overdue: false,
-      url: mail.gmailUrl,
+      ...(isMailLink(mail.gmailUrl) ? { url: mail.gmailUrl } : {}),
       ackable: true,
     });
   }

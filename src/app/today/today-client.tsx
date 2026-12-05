@@ -464,9 +464,13 @@ export function TodayClient({
                   <time dateTime={followup.receivedAt}>{followup.receivedAt.slice(0, 10)}</time>
                 </p>
                 <p>{followup.action}</p>
-                <button type="button" className={styles.chip} onClick={() => void openExternalLink(followup.gmailUrl)}>
-                  Open in Gmail
-                </button>
+                {followup.gmailUrl.startsWith("https://") ? (
+                  <button type="button" className={styles.chip} onClick={() => void openExternalLink(followup.gmailUrl)}>
+                    Open in Gmail
+                  </button>
+                ) : (
+                  <p>In your mailbox {followup.gmailUrl.slice(5, followup.gmailUrl.indexOf("/"))}</p>
+                )}
               </li>
             ))}
           </ul>
@@ -486,9 +490,13 @@ export function TodayClient({
                   {item.senderDomain && ` · ${item.senderDomain}`}
                   {" · "}<time dateTime={item.receivedAt}>{item.receivedAt.slice(0, 10)}</time>
                 </p>
-                <button type="button" className={styles.chip} onClick={() => void openExternalLink(item.gmailUrl)}>
-                  Open in Gmail
-                </button>
+                {item.gmailUrl.startsWith("https://") ? (
+                  <button type="button" className={styles.chip} onClick={() => void openExternalLink(item.gmailUrl)}>
+                    Open in Gmail
+                  </button>
+                ) : (
+                  <p>In your mailbox {item.gmailUrl.slice(5, item.gmailUrl.indexOf("/"))}</p>
+                )}
               </li>
             ))}
           </ul>
@@ -506,9 +514,13 @@ export function TodayClient({
                   {{ pending: "Awaiting matching", queued: "Queued", filtered: "Filtered by matching rules", duplicate: "Already tracked" }[lead.state]}
                   {" · "}<time dateTime={lead.receivedAt}>{lead.receivedAt.slice(0, 10)}</time>
                 </p>
-                <button type="button" className={styles.chip} onClick={() => void openExternalLink(lead.gmailUrl)}>
-                  Open in Gmail
-                </button>
+                {lead.gmailUrl.startsWith("https://") ? (
+                  <button type="button" className={styles.chip} onClick={() => void openExternalLink(lead.gmailUrl)}>
+                    Open in Gmail
+                  </button>
+                ) : (
+                  <p>In your mailbox {lead.gmailUrl.slice(5, lead.gmailUrl.indexOf("/"))}</p>
+                )}
               </li>
             ))}
           </ul>

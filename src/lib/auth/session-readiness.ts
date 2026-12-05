@@ -25,7 +25,7 @@ export type SessionReadiness = "no-login-needed" | "connected" | "needs-login";
 function needsBrowserSessionAuth(cfg: SourceConfig): boolean {
   if (cfg.id in SOURCE_ORIGINS) return true;
   return cfg.settings?.customAuth === "browser-session" ||
-    (cfg.kind !== "gmail-digest" && !!resolveLoginUrl(cfg.id, cfg) && !!resolveAllowedOrigins(cfg.id, cfg));
+    (cfg.kind !== "gmail-digest" && cfg.kind !== "imap-mailbox" && !!resolveLoginUrl(cfg.id, cfg) && !!resolveAllowedOrigins(cfg.id, cfg));
 }
 
 /**

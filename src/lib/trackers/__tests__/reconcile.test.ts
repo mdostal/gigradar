@@ -1,7 +1,7 @@
 // The shared reconciler (#289), driven with a made-up board so nothing here
 // depends on one site's markup. All companies, titles and ids are invented.
 import { describe, expect, it } from "vitest";
-import { countRecentApplications, getGig, listApplicationLedger, listGigs, listStageHistory, recordScan, setApplicationStage } from "../../store/index.js";
+import { countRecentApplications, getGig, listApplicationLedger, listApplications, listGigs, listStageHistory, recordScan, setApplicationStage } from "../../store/index.js";
 import { listApplicationDue } from "../../store/application-due.js";
 import { latestTrackerRuns } from "../../store/tracker-runs.js";
 import { reconcileTrackerRows, shouldMoveStage, syncTracker } from "../reconcile.js";
@@ -184,6 +184,20 @@ describe("labels", () => {
     reconcileTrackerRows(board, [row({ jobId: "8001" }), row({ jobId: "8002", title: "Head of Data", appliedAt: "2026-12-04T08:00:00.000Z" })], { now: NOW });
     expect(listApplicationLedger()).toHaveLength(2);
     expect(countRecentApplications(NOW)).toBe(1);
+  });
+});
+
+describe("the address an application went out from (#294)", () => {
+  it("records the board account's address on an application the tracker finds", async () => {
+    const tracker: StatusTracker = { ...board, id: "addressboard", fetchApplications: async () => [row({ jobId: "7001" })] };
+    registerTracker(tracker);
+    const config = {
+      sources: [{ id: "addressboard", enabled: true, settings: { accountEmail: "Board.Account@Example.com" } }],
+      applyProfile: { email: "main@example.com" },
+    } as never;
+
+    await syncTracker("addressboard", config, { now: NOW });
+    expect(listApplications().map((a) => [a.gigKey, a.sentFrom])).toEqual([["addressboard:7001", "board.account@example.com"]]);
   });
 });
 
