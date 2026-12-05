@@ -19,7 +19,8 @@ export function summarize(result: TrackerSyncResult): string {
   if (result.current.length > 0) parts.push(`${result.current.length} already current`);
   if (result.unmatched.length > 0) parts.push(`${result.unmatched.length} unmatched (skipped)`);
   if (result.unknownLabels.length > 0) parts.push(`${result.unknownLabels.length} with a label gigradar does not know`);
-  return parts.join(", ");
+  if (result.threadsSynced !== undefined) parts.push(`${result.threadsSynced} message threads synced`);
+  return [parts.join(", "), result.threadError].filter(Boolean).join(". ");
 }
 
 export function SyncStatusDropdown({ sources }: { sources: readonly SyncStatusSource[] }) {
