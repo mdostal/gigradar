@@ -18,6 +18,7 @@
 // than a second, parallel one, per this story's own acceptance criteria
 // ("reuses [the approval posture] rather than inventing a second one").
 import Link from "next/link";
+import { PeopleNoteForm } from "./people-note-form";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import type { StoredDraft, StoredGig } from "@/lib/store";
@@ -287,6 +288,7 @@ export function InterviewWorkspaceClient({
       </section>
 
       <ExternalLinkFeedbackToast feedback={externalLinkFeedback} onDismiss={dismissExternalLinkFeedback} />
+      <PeopleNoteForm gigKey={gig.key} company={gig.company ?? undefined} />
     </main>
   );
 }
