@@ -138,7 +138,7 @@ function mergePeople(stored: RoundPerson[], incoming: RoundPerson[]): RoundPerso
 }
 
 export interface InviteMeta {
-  source: "mail" | "calendar";
+  source: "mail" | "calendar" | "manual";
   /** What backs it: `mail:<message id>`. Never the invite's text. */
   evidence?: string | null;
   /** When the invite was received. Defaults to now. */

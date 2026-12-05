@@ -182,7 +182,16 @@ export interface ResumeRecord {
  * `apply/runner.ts`'s `stageApplication()`, which throws a specific error
  * when this is unset rather than attempting a degraded draft.
  */
+export interface SchedulingPolicy {
+  mode?: "manual" | "on-approval" | "auto";
+  autoSenders?: string[];
+  autoStages?: string[];
+}
+
 export interface ApplyProfileConfig {
+  bookingUrl?: string;
+  meetingBookingUrls?: Record<string, string>;
+  proposedMeetingTimes?: string[];
   email: string;
   phone?: string;
   linkedInUrl?: string;
@@ -516,6 +525,7 @@ export interface Config {
    * `autoFire.killSwitch` still stops every mode.
    */
   submitPolicy?: SubmitPolicyConfig;
+  schedulingPolicy?: SchedulingPolicy;
   /**
    * How the apply queue is drained: per-platform daily caps and the retry
    * limit. See `ApplyConfig` below and `src/lib/apply/queue.ts`. Omitted =>

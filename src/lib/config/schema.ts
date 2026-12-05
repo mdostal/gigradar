@@ -1,3 +1,4 @@
+import { APPLICATION_STAGES } from "../store/application-stages.js";
 import { ContentConfigSchema } from "../content/schema.js";
 // zod schema for `Config` (src/lib/types.ts) — the source of truth this file
 // mirrors field-for-field. Keep the two in sync by hand; there's no
@@ -162,7 +163,12 @@ export const ResumeRecordSchema = z.object({
   uploadedAt: z.string(),
 });
 
+const bookingUrl = z.url({ protocol: /^https?$/ }).max(2000);
+
 export const ApplyProfileConfigSchema = z.object({
+  bookingUrl: bookingUrl.optional(),
+  meetingBookingUrls: z.record(z.string(), bookingUrl).optional(),
+  proposedMeetingTimes: z.array(z.iso.datetime({ offset: true })).max(10).optional(),
   email: z.string(),
   phone: z.string().optional(),
   linkedInUrl: z.string().optional(),
@@ -295,6 +301,12 @@ export const DailyBriefConfigSchema = z
   })
   .strict();
 
+export const SchedulingPolicySchema = z.object({
+  mode: z.enum(["manual", "on-approval", "auto"]).optional(),
+  autoSenders: z.array(z.email()).optional(),
+  autoStages: z.array(z.enum(APPLICATION_STAGES)).optional(),
+}).strict();
+
 export const ConfigSchema = z.object({
   applicationAnalytics: z.object({ minimumApplications: z.number().int().positive() }).optional(),
   profile: ProfileSchema,
@@ -328,6 +340,7 @@ export const ConfigSchema = z.object({
   autoPrepOnApply: z.boolean().optional(),
   autoFire: AutoFireConfigSchema.optional(),
   submitPolicy: SubmitPolicySchema.optional(),
+  schedulingPolicy: SchedulingPolicySchema.optional(),
   apply: ApplyConfigSchema.optional(),
   appIcon: z.string().optional(),
   // ui-theme-system epic: see types.ts's Config.uiTheme doc comment.

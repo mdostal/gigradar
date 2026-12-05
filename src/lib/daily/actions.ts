@@ -6,6 +6,7 @@
 // A line of work is a config group. An item belongs to a line when its gig
 // matched that group; an item with no gig, or whose gig matched no
 // configured group, goes to the first group so it is never left unseen.
+import { hasSchedulingReply, listSchedulingRequests } from "../scheduling/requests.js";
 import { interviewNotesHref, mailRoundEvidence, roundActionLink } from "../apply/interview-notes-links.js";
 import { listPipeline } from "../apply/interview-rounds.js";
 import { listIssues } from "../notify/issues.js";
@@ -14,7 +15,7 @@ import { listApplicationDue, type ApplicationDueItem, type DueRules } from "../s
 import { listApplyQueue } from "../store/apply-queue.js";
 import { listDailyActionAcks } from "../store/daily-briefs.js";
 import { listGigs, type DbOption } from "../store/gigs.js";
-import { isMailLink, listInboxFollowups } from "../store/inbox-followups.js";
+import { isMailLink, listInboxFollowups, mailThreadUrl } from "../store/inbox-followups.js";
 import type { StoredInterviewRound } from "../store/interview-rounds.js";
 import { ROUND_TYPE_LABELS } from "../store/round-types.js";
 import { listNeedsAnswer } from "../store/needs-answer.js";
@@ -54,6 +55,7 @@ export interface DailyAction {
   issueId?: string;
   /** True when the action is completed by ticking it off (no store of its own records it done). */
   ackable: boolean;
+  scheduling?: { id: number; draft: string | null; canApprove: boolean; deliveryUncertain: boolean };
 }
 
 /** Which line each gig belongs to; see the header comment. */
@@ -91,6 +93,7 @@ export interface ListDailyActionsInput {
   now: Date;
   /** Reuse an already loaded gig list instead of reading it again. */
   gigs?: StoredGig[];
+  schedulingApproval?: boolean;
 }
 
 /** Every open action for one line, most urgent first. Ticked-off actions are left out. */
@@ -168,10 +171,28 @@ export function listDailyActions(input: ListDailyActionsInput, opts: DbOption = 
     });
   }
 
+  const byGigUrl = (key: string | null) => gigs.find((gig) => gig.key === key)?.url;
+  const schedulingThreads = new Set<string>();
+  for (const item of listSchedulingRequests(opts)) {
+    if (hasSchedulingReply(item, opts) || !inLine(item.gigKey)) continue;
+    const url = item.channel === "mail" ? mailThreadUrl(item.account, item.threadId) : byGigUrl(item.gigKey);
+    if (url) schedulingThreads.add(url);
+    actions.push({
+      key: `scheduling|${item.id}`, kind: "reply", title: "Reply to a scheduling request",
+      detail: item.sender || undefined, gigKey: item.gigKey, at: new Date(item.receivedAt).toISOString(),
+      overdue: nowMs - item.receivedAt >= 86_400_000, ackable: false,
+      url: url && isMailLink(url) ? url : undefined,
+      scheduling: {
+        id: item.id, draft: item.draft, deliveryUncertain: item.state === "sending" || item.state === "check-send",
+        canApprove: Boolean(input.schedulingApproval && item.state === "drafted" && item.channel === "mail" && isMailLink(url ?? "")),
+      },
+    });
+  }
+
   const mailGigKeys = new Set<string>();
   for (const mail of listInboxFollowups(gigs, true, opts)) {
     if (mail.gigKey) mailGigKeys.add(mail.gigKey);
-    if (!inLine(mail.gigKey)) continue;
+    if (!inLine(mail.gigKey) || schedulingThreads.has(mail.gmailUrl)) continue;
     actions.push({
       key: `mail|${mail.gmailUrl}|${mail.receivedAt}`,
       kind: "reply",

@@ -12,6 +12,9 @@
  * scoping did for the whole document.
  */
 .page {
+  --font-shortlist-display: "Fraunces Variable";
+  --font-shortlist-body: "Libre Franklin Variable";
+  --font-shortlist-mono: "IBM Plex Mono";
   --bg: #e4decb;
   --surface: #f8f5ea;
   --surface-2: #eee8d6;

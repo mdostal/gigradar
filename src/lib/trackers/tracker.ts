@@ -33,9 +33,9 @@ export interface TrackerRow {
   /**
    * The application's message thread on the board, when it has one: when
    * the company last wrote (ISO), and whether the applicant has written
-   * back since. Never the messages themselves.
+   * back since. An opt-in snapshot can include the latest inbound text and sender for scheduling.
    */
-  thread?: { lastInboundAt: string; replied: boolean };
+  thread?: { lastInboundAt: string; replied: boolean; inboundText?: string; sender?: string };
 }
 
 /**

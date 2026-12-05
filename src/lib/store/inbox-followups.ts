@@ -1,3 +1,4 @@
+import { finishSchedulingThread, isSchedulingRequest, recordSchedulingRequest } from "../scheduling/requests.js";
 import { extractAssessment } from "../assessments/briefing.js";
 import { hasEarlyStage, saveAssessmentRequest } from "./assessments.js";
 import { extractDeadlines } from "../inbox/deadlines.js";
@@ -103,6 +104,7 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
     for (const message of [...messages].sort((a, b) => a.receivedAt - b.receivedAt)) {
       if (message.sent) {
         saveSent.run(mailbox, message.id, message.threadId, message.receivedAt);
+        finishSchedulingThread(mailbox, message.threadId, message.receivedAt, { db });
         continue;
       }
       const classification = classifyInboxMessage(message);
@@ -129,6 +131,12 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
             gig = prior;
           }
         }
+      }
+      if (sourceId && outcome !== "rejection" && !message.calendar && isSchedulingRequest(text)) {
+        recordSchedulingRequest({
+          channel: "mail", account: mailbox, threadId: message.threadId, messageId: message.id,
+          gigKey: gig?.key, sourceId, sender: message.sender, receivedAt: message.receivedAt, text,
+        }, { db });
       }
       const needsSubject = classification.kind === "waiting-on-me" || (outcome !== "other" && !gig);
       const saved = save.run(mailbox, message.id, message.threadId,
@@ -159,6 +167,9 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
             // An interview mail's stage change is made below, under the mail sweep's own rules.
             followStage: outcome !== "interview",
           }, { db });
+          if (invite?.startsAt && invite.link && !invite.cancelled) {
+            finishSchedulingThread(mailbox, message.threadId, message.receivedAt, { db });
+          }
         }
       }
       if (request) {

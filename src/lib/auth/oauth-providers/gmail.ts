@@ -6,9 +6,8 @@ import type { OAuthProvider } from "../oauth2.js";
 import type { SourceConfig } from "../../types.js";
 
 /**
- * Read-only, least-privilege scope: with this grant gigradar cannot send,
- * delete, or modify anything in a connected Gmail inbox. It is what every
- * mailbox is connected with unless its owner turned receipt filing on
+ * Read-only, least-privilege scope: this is the standard mailbox
+ * connection unless its owner turned receipt filing on
  * (`gmailProviderFor` below is the one place a wider scope is asked for).
  */
 export const GMAIL_PROVIDER: OAuthProvider = {
@@ -20,9 +19,17 @@ export const GMAIL_PROVIDER: OAuthProvider = {
   clientSecretSetting: "gmailClientSecret",
 };
 
+export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+export const GMAIL_SEND_PROVIDER: OAuthProvider = {
+  ...GMAIL_PROVIDER,
+  id: "gmail-send",
+  scope: `${GMAIL_SEND_SCOPE} https://www.googleapis.com/auth/userinfo.email`,
+};
+
 /** Every registered OAuthProvider, keyed by id — the [provider] route param looks itself up here; an unknown id is a 404, not a crash. */
 export const OAUTH_PROVIDERS: Record<string, OAuthProvider> = {
   gmail: GMAIL_PROVIDER,
+  "gmail-send": GMAIL_SEND_PROVIDER,
 };
 
 /** Lets gigradar label and archive mail (it also covers reading). Asked for only by `gmailProviderFor`. */
