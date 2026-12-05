@@ -454,6 +454,11 @@ CREATE TABLE IF NOT EXISTS apply_queue (
   UNIQUE (gig_key, platform)
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS apply_cover_letter_settings (
+  queue_id INTEGER PRIMARY KEY REFERENCES apply_queue(id) ON DELETE CASCADE,
+  settings_json TEXT NOT NULL
+) STRICT;
+
 CREATE INDEX IF NOT EXISTS idx_apply_queue_drain ON apply_queue(platform, state, has_draft, pay_top, created_at);
 CREATE INDEX IF NOT EXISTS idx_apply_queue_state ON apply_queue(state);
 CREATE INDEX IF NOT EXISTS idx_apply_queue_gig_key ON apply_queue(gig_key);
