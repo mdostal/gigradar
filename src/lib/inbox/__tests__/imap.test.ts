@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { recordApplication } from "../../store/applications.js";
 import { recordScan } from "../../store/gigs.js";
+import { listNetworkingOpportunities } from "../../store/networking.js";
 import { latestMailboxRuns } from "../../store/mailbox-runs.js";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import type { SourceConfig } from "../../types.js";
@@ -109,7 +110,7 @@ describe("sweepImapFollowups", () => {
       { message_id: "imap-7-12", mail_outcome: "other" },
     ]);
     expect(db.prepare("SELECT stage FROM applications WHERE gig_key = 'exampleboard:r1'").get()).toEqual({ stage: "rejected" });
-    expect(server.commands.find((c) => c.startsWith("UID SEARCH"))).toMatch(/^UID SEARCH SINCE 4-Nov-2025 OR TEXT "application" OR TEXT "interview" .* TEXT "please reply"$/);
+    expect(server.commands.find((c) => c.startsWith("UID SEARCH"))).toMatch(/^UID SEARCH SINCE 4-Nov-2025 OR TEXT "application" OR TEXT "interview" .* TEXT "please reply" .* TEXT "roundtable" .* TEXT "invited"$/);
 
     // A second source for the same mailbox is skipped in the same pass, and a later pass re-reads neither message.
     const before = server.commands.length;
@@ -118,6 +119,18 @@ describe("sweepImapFollowups", () => {
     await sweepImapFollowups(source(), new Set(), { db, connect: server.connect, now });
     expect(server.commands.filter((c) => c.startsWith("UID SEARCH"))).toHaveLength(2);
     expect(server.commands.filter((c) => c.startsWith("UID FETCH"))).toEqual(["UID FETCH 11,12 (UID INTERNALDATE BODY.PEEK[]<0.500000>)"]);
+  });
+
+  it("records an invented networking roundtable through the connected IMAP sweep", async () => {
+    const db = temp.db();
+    server = await startFakeImap({ user: USER, password: PASSWORD, mails: [
+      mail(18, "Accessibility roundtable", "Join our networking event."),
+    ] });
+    await sweepImapFollowups(source(), new Set(), { db, connect: server.connect, now: Date.parse("2026-03-04T00:00:00Z") });
+    expect(listNetworkingOpportunities({ db })).toMatchObject([
+      { kind: "event", platform: "email", title: "Accessibility roundtable", status: "open" },
+    ]);
+    expect(server.commands.find((command) => command.startsWith("UID SEARCH"))).toContain('TEXT "roundtable"');
   });
 
   it("threads a reply under the message it answers", async () => {
