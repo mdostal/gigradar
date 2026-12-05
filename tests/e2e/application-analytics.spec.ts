@@ -29,7 +29,7 @@ test("metrics shows recorded movement, a small sample, and local feedback reason
 });
 
 test("positioning ranks replies and recurring questions with the applications behind them", async ({ page }) => {
-  const { closeDb, importApplications, raiseNeedsAnswer, resolveNeedsAnswer, setApplicationStage } = await import("../../src/lib/store");
+  const { closeDb, dismissNeedsAnswer, importApplications, raiseNeedsAnswer, resolveNeedsAnswer, setApplicationStage } = await import("../../src/lib/store");
   const submittedAt = new Date(Date.now() - 14 * 86_400_000).toISOString();
   const titles = ["Chief Technology Officer", "Senior Engineer", "Solutions Architect", "Product Manager"];
   const applications = importApplications(titles.map((title, index) => ({
@@ -46,13 +46,16 @@ test("positioning ranks replies and recurring questions with the applications be
 
   // Two distinct postings count even if a second platform records the same prompt.
   const prompt = "Do you hold a professional licence?";
-  const raise = (question: string, index: number, platform = "lever") =>
-    raiseNeedsAnswer({ question, kind: "text", gigKey: applications[index]!.gigKey, platform }).item;
+  const questionIds = new Set<number>();
+  const raise = (question: string, index: number, platform = "lever") => {
+    const { item } = raiseNeedsAnswer({ question, kind: "text", gigKey: applications[index]!.gigKey, platform });
+    questionIds.add(item.id);
+    return item;
+  };
   const licence = raise(prompt, 0);
   raise(prompt, 0, "ashby");
   raise(prompt, 1);
   raise(prompt, 2);
-  resolveNeedsAnswer(licence.id, { answerTopic: "licence" });
   for (const question of [
     "How many years of SQL experience do you have?", "Can you relocate?",
     "Are you authorized to work here?", "Can you travel?", "When can you start?",
@@ -61,6 +64,10 @@ test("positioning ranks replies and recurring questions with the applications be
     raise(question, 1);
   }
   raise("May we contact a reference?", 0);
+  // Closed questions remain in blocker history and stay out of the Apply inbox.
+  resolveNeedsAnswer(licence.id, { answerTopic: "licence" });
+  questionIds.delete(licence.id);
+  for (const id of questionIds) dismissNeedsAnswer(id);
   closeDb();
 
   await page.goto("/metrics");
