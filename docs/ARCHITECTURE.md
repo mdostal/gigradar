@@ -1498,6 +1498,36 @@ uses (`isStorageStateShape()`, exported for exactly this reuse). Never a
 silent fallback: a Portunus failure is a real, surfaced error — a caller
 that wants "try Portunus, fall back to local" must implement that itself.
 
+### Session refresh and sign-in alerts (PANT-1845)
+
+- **Refresh.** `keepAliveSession()` (`session-keepalive.ts`) now writes a
+  Portunus-backed session back to Portunus, and only after the site's own
+  `isAuthenticated` check passes again and the scoped state still has
+  cookies; otherwise it throws "sign in again" and the stored record is
+  left alone. A Portunus-backed keepalive uses the captured account only
+  (`BrowserSessionOptions.snapshotOnly`), with no recovery through another
+  browser profile. The local backend is unchanged. Callers: the
+  scheduler's keepalive job, and the MCP `run_scan` tool, which after a
+  scan refreshes each enabled, Portunus-backed `KEEPALIVE_TARGETS` source
+  whose scan did not error (about 20s of dwell per source). `run_scan`
+  returns the ids of the sources whose refresh failed in
+  `sessionRefreshFailures`, never the error text or any session data.
+- **Readiness and expiry.** `inspectSession(cfg)` (`session-readiness.ts`)
+  returns `readiness` plus two deadlines without opening a browser:
+  `vaultExpiry`, the Portunus record's retention deadline
+  (`readSessionWithExpiryViaPortunus()`), and `cookieExpiry`, the earliest
+  persistent expiry among the cookies named in
+  `settings.sessionExpiryCookieNames`. It reads expiry timestamps, never
+  cookie values. `checkSessionReadiness()` is the same check reduced to
+  the readiness value.
+- **Alerts.** The dashboard's `SessionAlerts` server component
+  (`src/app/session-alerts.tsx`) reads the raw config, and for each enabled
+  source shows "Sign in needed" (no usable session, or a deadline passed)
+  or a warning within seven days of the earlier deadline, with a link to
+  a T3 sign-in draft, the site's own sign-in page for sources that offer
+  Google sign-in, and the Connections page. A site can revoke a session
+  before either deadline, so the alert is a prompt, not a guarantee.
+
 ### `src/lib/auth/capture-guidance.ts`
 
 `checkCaptureReadiness(page, sourceId, apiKey)` — one Anthropic Messages API
