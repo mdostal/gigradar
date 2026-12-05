@@ -180,8 +180,17 @@ export async function readSecretViaPortunus<T>(
   validate: (value: unknown) => value is T,
   shapeLabel: string,
 ): Promise<T> {
+  return (await readPortunusEnvelope(site, account, validate, shapeLabel)).session;
+}
+
+async function readPortunusEnvelope<T>(
+  site: string,
+  account: string,
+  validate: (value: unknown) => value is T,
+  shapeLabel: string,
+): Promise<{ session: T; vaultExpiry: number | null }> {
   const tempFilePath = await new Promise<string>((resolve, reject) => {
-    const child = spawn("portunus", ["session", "load", site, account], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("portunus", ["session", "load", site, account], { stdio: ["ignore", "pipe", "pipe"], timeout: 10_000 });
 
     let stdout = "";
     let stderr = "";
@@ -236,7 +245,10 @@ export async function readSecretViaPortunus<T>(
       );
     }
 
-    return session;
+    const ttl = (envelope as Record<string, unknown>).ttl;
+    const expiresAt = typeof ttl === "object" && ttl !== null ? (ttl as Record<string, unknown>).expires_at : undefined;
+    const vaultExpiry = typeof expiresAt === "string" ? Date.parse(expiresAt) : NaN;
+    return { session, vaultExpiry: Number.isFinite(vaultExpiry) ? vaultExpiry : null };
   } finally {
     try {
       fs.unlinkSync(tempFilePath);
@@ -259,4 +271,10 @@ export async function writeSessionViaPortunus(
 /** Thin wrapper over `readSecretViaPortunus()` for the storageState shape — see that function's doc comment. */
 export async function readSessionViaPortunus(site: string, account: string): Promise<StorageState> {
   return readSecretViaPortunus(site, account, isStorageStateShape, "storageState");
+}
+
+
+/** Read the browser state and the retention deadline from the same Portunus envelope. */
+export function readSessionWithExpiryViaPortunus(site: string, account: string) {
+  return readPortunusEnvelope(site, account, isStorageStateShape, "storageState");
 }
