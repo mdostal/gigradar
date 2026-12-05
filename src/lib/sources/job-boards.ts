@@ -148,9 +148,9 @@ function extractJobCards(doc: Document, spec: CardSpec): JobBoardRawCard[] {
     cards.push({
       href,
       title,
-      company,
+      company: company ?? null,
       pay: payText ?? (payMatch ? payMatch[0] : null),
-      location: [location, workplace].filter((part) => part !== null).join(" · ") || null,
+      location: [location, workplace].filter((part) => part != null).join(" · ") || null,
       atsUrl,
       oneClick: new RegExp(spec.oneClick, "i").test(card.textContent ?? ""),
       closed: /\b(?:no longer accepting applications|not currently accepting applications|this job (?:is|has) (?:closed|expired)|job (?:is )?closed|position (?:has been )?filled|job (?:has )?expired)\b/i.test(card.textContent ?? ""),
