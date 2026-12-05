@@ -1,4 +1,3 @@
-import { BelowPayFloorError } from "../../apply/pay.js";
 import { saveConfig } from "../../config/save.js";
 // pantheon-adapter story (PANT-1207). Drives the adapter against the REAL
 // runRadar() -> gate() -> recordScan() path with a network-free test-double
@@ -267,14 +266,19 @@ describe("stageDraft", () => {
     expect(stageApplicationFn).not.toHaveBeenCalled();
   });
 
-  it("reports a below-floor draft as HTTP 422", async () => {
+  it("reports a below-floor draft as HTTP 422 after the saved floor changes", async () => {
     nextGigs = [makeGig("ok")];
     await runToCompletion();
-    expect(saveConfig({ ...makeConfig(), llmCredentialKind: "claude-code-harness" }).ok).toBe(true);
-    const stageApplicationFn = vi.fn().mockRejectedValue(new BelowPayFloorError());
-    await expect(stageDraft({ key: "pantheon-adapter-test-source:ok" }, { ...deps, stageApplicationFn }))
+    const config = makeConfig();
+    config.groups[0]!.needs.engagementProfiles[0]!.privateFloor = 251;
+    expect(saveConfig({
+      ...config,
+      applyProfile: { email: "test@example.com" },
+      llmCredentialKind: "claude-code-harness",
+    }).ok).toBe(true);
+    await expect(stageDraft({ key: "pantheon-adapter-test-source:ok" }, deps))
       .rejects.toMatchObject({ status: 422, message: "Posted pay is below your configured pay floor." });
-    expect(stageApplicationFn).toHaveBeenCalledOnce();
+    expect(listDrafts({}, { db })).toEqual([]);
   });
 
   it("404s a gig that is not in the run", async () => {

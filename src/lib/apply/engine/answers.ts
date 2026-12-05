@@ -277,13 +277,13 @@ function fileFor(question: FormQuestion, knowledge: ApplyKnowledge): { file: Kno
 }
 
 /** Recognize explicit outbound pay requests on drivers with generic field readers. */
-export function requestedRateUnit(question: FormQuestion): FormQuestion["rateUnit"] {
+function requestedRateUnit(question: FormQuestion): FormQuestion["rateUnit"] {
   if (question.rateUnit) return question.rateUnit;
   if (!["text", "number", "textarea"].includes(question.kind)) return undefined;
   const label = normalizeText(question.label);
-  if (/\b(?:current|previous|past|last|history|earned|minimum|lowest)\b/.test(label)) return undefined;
+  if (/\b(?:current|previous|past|last|history|earned)\b/.test(label)) return undefined;
   if (/\b(?:hourly (?:pay|rate|compensation)|(?:rate|pay) per hour)\b/.test(label)) return "hourly";
-  if (/\bsalary\b/.test(label) && /\b(?:desired|expected|expectations?|target|preferred|annual)\b/.test(label)) return "annual";
+  if (/\bsalary\b/.test(label) && /\b(?:desired|expected|expectations?|target|preferred|annual|minimum|lowest)\b/.test(label)) return "annual";
   return undefined;
 }
 
