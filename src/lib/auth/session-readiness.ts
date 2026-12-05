@@ -1,3 +1,4 @@
+import { openSessionBackend } from "./session-store.js";
 // stale-pages-and-source-status epic, source-login-status-badge story. A
 // cheap, passive check for the /config Sources list badge — deliberately
 // NOT the same thing as capture-guidance.ts's checkCaptureReadiness(),
@@ -10,8 +11,7 @@
 // version deliberately, expiry-awareness is a real, flagged fast-follow).
 import { resolveAllowedOrigins, resolveLoginUrl, SOURCE_ORIGINS } from "../sources/origins.js";
 import type { SourceConfig } from "../types.js";
-import { readStorageStateFile } from "./browser-session.js";
-import { PORTUNUS_SESSION_ACCOUNT, readSessionViaPortunus, sessionBackendFrom } from "./session-backend.js";
+import { sessionBackendFrom } from "./session-backend.js";
 import { sessionStatePathFor } from "./session-capture.js";
 
 export type SessionReadiness = "no-login-needed" | "connected" | "needs-login";
@@ -28,49 +28,15 @@ function needsBrowserSessionAuth(cfg: SourceConfig): boolean {
     (cfg.kind !== "gmail-digest" && cfg.kind !== "imap-mailbox" && !!resolveLoginUrl(cfg.id, cfg) && !!resolveAllowedOrigins(cfg.id, cfg));
 }
 
-/**
- * Checks whether `cfg` already has a usable captured session, WITHOUT
- * spawning a browser or calling an LLM — safe to call on every /config
- * render for every configured source (same cost class as the existing
- * isPortunusAvailable() check page.tsx already pays once per render).
- *
- * Local backend reuses readStorageStateFile() (decrypt + shape-check,
- * migrate-on-read for legacy plaintext files) rather than a parallel
- * raw-JSON-parse implementation — session files are encrypted at rest, so a
- * decrypt-free read would misreport every legitimately-encrypted session as
- * "needs-login". Any thrown error (missing file, bad decrypt, wrong shape)
- * is treated as "needs-login", never surfaced to the caller.
- *
- * Portunus backend calls readSessionViaPortunus() (a real subprocess spawn,
- * same cost as isPortunusAvailable()'s own check) and treats any rejection
- * (not found, portunus unavailable, wrong shape) as "needs-login".
- *
- * The whole body is wrapped in one top-level try/catch (in addition to the
- * per-backend ones below) so a single malformed source config — e.g.
- * sessionBackendFrom() throwing on an unrecognized settings.sessionBackend
- * value — degrades that one source's badge to "needs-login" rather than
- * crashing the entire /config page's render. This is a passive status
- * check; it must never be the reason the whole page fails to load.
- */
+/** Checks the configured store without opening a browser or exposing session values. */
 export async function checkSessionReadiness(cfg: SourceConfig): Promise<SessionReadiness> {
   try {
     if (!needsBrowserSessionAuth(cfg)) return "no-login-needed";
 
-    if (sessionBackendFrom(cfg) === "portunus") {
-      try {
-        await readSessionViaPortunus(cfg.id, PORTUNUS_SESSION_ACCOUNT);
-        return "connected";
-      } catch {
-        return "needs-login";
-      }
-    }
-
-    try {
-      readStorageStateFile(sessionStatePathFor(cfg.id));
-      return "connected";
-    } catch {
-      return "needs-login";
-    }
+    const backend = sessionBackendFrom(cfg);
+    const localPath = backend === "local" ? sessionStatePathFor(cfg.id) : undefined;
+    await openSessionBackend(cfg.id, backend, localPath).read();
+    return "connected";
   } catch {
     return "needs-login";
   }

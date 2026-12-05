@@ -45,7 +45,12 @@ export const PORTUNUS_SESSION_ACCOUNT = "gigradar";
 /** How long Portunus retains a captured session before treating it as expired — independent of the target site's own cookie expiry. Re-captured (overwritten) on every new Capture Login run, same as the local vault's overwrite-on-recapture behavior. */
 export const PORTUNUS_SESSION_TTL_SECONDS = 60 * 60 * 24 * 90; // 90 days
 
-export type SessionBackend = "local" | "portunus";
+export type SessionBackendId = "local" | "portunus" | "pantheon";
+
+export interface SessionBackend {
+  read(): Promise<StorageState>;
+  write(value: StorageState): Promise<void>;
+}
 
 let cachedAvailability: Promise<boolean> | undefined;
 
@@ -95,13 +100,13 @@ export function isPortunusAvailable(): Promise<boolean> {
   return cachedAvailability;
 }
 
-/** Resolves `cfg.settings.sessionBackend` — `"local"` (the default, when absent) or `"portunus"`. Throws for any other value rather than silently treating an unrecognized setting as "local". */
-export function sessionBackendFrom(cfg: SourceConfig): SessionBackend {
+/** Resolves `cfg.settings.sessionBackend` — `"local"` (the default, when absent) or a configured vault. Throws for any other value rather than silently treating an unrecognized setting as "local". */
+export function sessionBackendFrom(cfg: SourceConfig): SessionBackendId {
   const value = cfg.settings?.sessionBackend;
   if (value === undefined) return "local";
-  if (value === "local" || value === "portunus") return value;
+  if (value === "local" || value === "portunus" || value === "pantheon") return value;
   throw new Error(
-    `${MODULE_PREFIX}: source "${cfg.id}" has an unrecognized settings.sessionBackend value ${JSON.stringify(value)} (expected "local" or "portunus").`,
+    `${MODULE_PREFIX}: source "${cfg.id}" has an unrecognized settings.sessionBackend (expected "local", "portunus", or "pantheon").`,
   );
 }
 
