@@ -2,7 +2,7 @@ import { parseHTML } from "linkedom";
 import { TrackerCountGap } from "./count-gap.js";
 import type { Page } from "playwright";
 import type { SourceConfig } from "../types.js";
-import { withBrowserSession } from "../auth/browser-session.js";
+import { SessionAuthError, withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { VerificationChallengeError } from "../sources/verification-challenge.js";
 import { cdpUrlFrom } from "./extract.js";
@@ -303,7 +303,7 @@ export async function readTrackerTab(page: Page, tab: string, url: string, pace:
   await page.waitForSelector('a[href*="/jobs/view/"]', { timeout: 15000 }).catch(() => {});
 
   const inspectTab = async () => {
-    if (!checkAddress(page, url)) throw new Error(`linkedin tracker: session expired/invalid: LinkedIn asked to sign in while reading the ${tab} tab. Nothing was reconciled from it.`);
+    if (!checkAddress(page, url)) throw new SessionAuthError(`linkedin tracker: session expired/invalid: LinkedIn asked to sign in while reading the ${tab} tab. Nothing was reconciled from it.`);
     const at = new URL(page.url());
     const askedRoute = new URL(url).searchParams.get("stage");
     const arrivedRoute = at.searchParams.get("stage");

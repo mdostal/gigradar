@@ -79,6 +79,32 @@ CREATE TABLE IF NOT EXISTS gig_merges (
   undone_at TEXT
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS scheduling_requests (
+  id INTEGER PRIMARY KEY,
+  channel TEXT NOT NULL CHECK (channel IN ('mail', 'board')),
+  account TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  gig_key TEXT REFERENCES gigs(key) ON DELETE SET NULL,
+  source_id TEXT,
+  sender TEXT NOT NULL,
+  received_at INTEGER NOT NULL,
+  meeting_type TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending'
+    CHECK (state IN ('pending', 'drafted', 'answered', 'sending', 'sent', 'check-send')),
+  draft TEXT,
+  delivery_ref TEXT,
+  UNIQUE(channel, account, thread_id, message_id)
+);
+
+CREATE TABLE IF NOT EXISTS scheduling_send_log (
+  id INTEGER PRIMARY KEY,
+  request_id INTEGER NOT NULL REFERENCES scheduling_requests(id),
+  attempted_at TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  result TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS inbox_followups (
   mailbox TEXT NOT NULL,
   message_id TEXT NOT NULL,

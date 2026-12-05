@@ -1,3 +1,4 @@
+import { BoardSyncStatus } from "../board-sync-status";
 import { listInboxFollowups, listInboxLeads, listInboxOutcomes } from "@/lib/store/inbox-followups";
 import Link from "next/link";
 import { readRawConfig } from "@/lib/config/save";
@@ -45,6 +46,9 @@ export default function TodayPage() {
           ))}
         </nav>
       )}
+      <div className="mx-auto max-w-[88rem] px-6">
+        <BoardSyncStatus staleOnly />
+      </div>
     <TodayClient
       interviewActions={<InterviewActions />}
       gigs={gigs}

@@ -1,6 +1,6 @@
 # Using gigradar as an MCP tool
 
-gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 71 tools
+gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 78 tools
 over stdio, so any MCP client (T3 Code, Claude Code, Claude Desktop, or
 another agent) can do everything the dashboard does: sweep, list and filter
 gigs, explain a rejection, edit the criteria and schedule, stage, edit and
@@ -89,6 +89,13 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `mark_draft_submitted` | write | Record a submission made outside gigradar's submit adapters (by you, or by the agent after `check_submit`). Sends nothing itself. |
 | `generate_prep_packet` | write | Generate and store an interview prep packet (LLM). |
 | `list_pipeline` | read-only | Every active conversation with its rounds, next step and date. |
+| `list_scheduling_requests` | read-only | Scheduling requests and their drafts. Pass `includeClosed` to find an answered or sent request. |
+| `list_scheduling_send_log` | read-only | Delivery attempts and their results for the given request ID. |
+| `review_scheduling_requests` | write, external | Check for replies and prepare drafts. Can send if an explicit auto rule and mailbox grant apply. |
+| `approve_scheduling_reply` | write, external | Send the exact approved draft through the separate Gmail send grant and policy. |
+| `mark_scheduling_answered` | write, idempotent | Close a request after answering directly. |
+| `set_scheduling_policy` | write, idempotent | Set manual, on-approval or auto with named senders or stages. |
+| `confirm_scheduling_booking` | write, idempotent | Create or update the interview round using a confirmed time with an offset and the meeting URL. |
 | `list_interview_rounds` | read-only | The interview rounds of one application, or all. |
 | `save_interview_round` | write | Add a round (`gigKey` + `type`) or change one (`roundId`); a time is stored with its IANA zone. |
 | `ingest_interview_invite` | write, idempotent | Create or update a round from a calendar invite's `.ics` text. |

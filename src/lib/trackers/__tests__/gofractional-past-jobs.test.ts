@@ -10,7 +10,8 @@ import type { Page } from "playwright";
 import type { Config } from "../../types.js";
 
 const withBrowserSessionMock = vi.fn();
-vi.mock("../../auth/browser-session.js", () => ({
+vi.mock("../../auth/browser-session.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../auth/browser-session.js")>(),
   withBrowserSession: (...args: unknown[]) => withBrowserSessionMock(...args),
 }));
 
@@ -106,9 +107,9 @@ describe("a human-verification challenge", () => {
     registerAllTrackers();
     withBrowserSessionMock.mockRejectedValueOnce(new VerificationChallengeError("gofractional", "https://app.gofractional.com/work"));
     const first = await runDailyTrackerSync({ config, timezone: "UTC", now: "2026-12-01T09:00:00Z" });
-    expect(first?.needsHuman).toEqual([{ trackerId: "gofractional", url: "https://app.gofractional.com/work" }]);
+    expect(first?.needsHuman).toMatchObject([{ trackerId: "gofractional", pageUrls: ["https://app.gofractional.com/work"] }]);
     expect(first?.synced).toEqual([]);
-    expect(latestTrackerRuns().map((r) => [r.trackerId, r.last.outcome, r.lastOk])).toEqual([["gofractional", "needs-human", null]]);
+    expect(latestTrackerRuns().map((r) => [r.trackerId, r.last.outcome, r.lastOk])).toEqual([["gofractional", "needs-sign-in", null]]);
 
     withBrowserSessionMock.mockResolvedValueOnce([{ company: "Northwind Robotics", title: "Fractional CTO", stageLabel: "Applied" }]);
     const second = await runDailyTrackerSync({ config, timezone: "UTC", now: "2026-12-02T09:00:00Z" });

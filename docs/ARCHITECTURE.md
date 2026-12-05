@@ -599,7 +599,7 @@ than assume this one generalizes.
 - [x] App icon picker (`icon-picker` story) — `Config.appIcon` (optional, defaults to `"iso-radar"`), an id into `src/lib/app-icons.ts`'s `APP_ICONS` registry (the original hand-drawn `"classic"` mark plus 10 Gemini-generated candidates). Drives the web app's favicon (`layout.tsx`'s `generateMetadata()`, reading raw config server-side) and a small nav-header mark, plus the desktop app's bundle icon (`src-tauri/icons/`, regenerated from the same source via `npx tauri icon`). A visual picker grid lives in `/config`'s new "Appearance" section, with a link to vote/suggest more on GitHub Discussions.
 - [x] Dashboard table rebuilt on TanStack Table (`src/app/dashboard-client.tsx`) — replaces the prior hand-rolled `<table>` + top filter panel. Every column now has both a sort control and its own filter control in the header: independent title/company text filters (previously one combined search box), tier/source/status filters, a min-rate threshold, a max-weekly-hours threshold, and a seen-within-window preset (24h/7d/30d) — the last three genuinely new. Sorting reuses `dashboard-sort.ts`'s `compareByField()` domain logic (tier/status rank, nullable-last, stable) unchanged via a thin `sortingFn` adapter.
 - [x] LLM+Playwright profile-assist, 3 autonomy modes (`profile-assist` epic) — `src/lib/apply/profile-suggest.ts` (single-shot suggest) and `src/lib/apply/profile-assist-loop.ts` (multi-turn `guided`/`full-auto` tool-use loop, ref-validated click/fill), at `/profile-assist`. See "LLM+Playwright profile-assist" below.
-- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 71 tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
+- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 78 tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
 - [x] Pantheon adapter (`pantheon-adapter` story, PANT-1207) — `/api/pantheon/*`: trigger a run, read its status, read the shortlist with per-rule reasons, stage (never submit) a draft; credentials via Pantheon's secrets facade. See "Pantheon adapter" below and [`docs/pantheon-adapter.md`](./pantheon-adapter.md).
 - [x] Real-Chrome spawn-then-attach + Portunus session backend + LLM capture-readiness check (`oauth-session-capture-v2` epic) — `src/lib/auth/real-chrome.ts`, `src/lib/auth/session-backend.ts`, `src/lib/auth/capture-guidance.ts`. Fixes Google OAuth rejecting Capture Login under `chromium.launch()`'s automation fingerprints. See "Real-Chrome sessions + Portunus backend" below.
 - [x] Custom, config-only LLM-driven `Source` adapters (`llm-custom-sources` epic) — `SourceConfig.kind: "custom-llm"`, `src/lib/sources/custom-llm-source.ts`, `src/lib/sources/custom-source-recipe.ts` (cached-selector-recipe fast path, LLM-derivation fallback), a "Custom (LLM)" toggle + "Test extraction now" in `/config`. The core/user-layer boundary fix this doc's own opening rule has been pointing at since the first epic — an owner adds ANY site with zero edits to this repo. See "Custom LLM sources" below.
@@ -2552,13 +2552,22 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   read or written, `settings.sessionStatePath` is not needed, there is no
   retry tier behind it, and the endpoint never appears in a log line or an
   error.
-- **Daily sync** (`src/scheduler/daily-trackers.ts`). A dedicated scheduler job syncs enabled trackers with a fetch on the first
-  eligible tick of the local day. `tracker_sync_days` holds the claim across
-  restarts. A tracker with `isConfigured` (LinkedIn's) also needs that to be
-  true: its source is enabled on most installs with no session at all. A tracker that cannot run does not stop the others. One issue,
-  "Application status sync summary", gives moved, new, unmatched, needs
-  sign-in and needs human (with the URL to clear). The next day's run is
-  the retry.
+- **Daily sync** (`src/scheduler/daily-trackers.ts`). A dedicated scheduler
+  job syncs enabled board trackers on the first eligible tick of the local
+  day. `tracker_sync_days` holds the claim across restarts. For browser
+  trackers it tries CDP, then the configured saved session. A tracker
+  that still cannot read its board appears in the daily summary with the
+  page addresses, the reason and a snapshot import command: recorded as
+  needs-sign-in when either way met a sign-in wall or a verification page
+  (`SessionAuthError`, `VerificationChallengeError`), as needs-human when
+  there was no browser to attach to and no saved session. Any other fetch
+  error (the page changed shape) is recorded as failed, since a snapshot
+  would not fix it. A tracker with `isConfigured` (LinkedIn's, whose
+  source is enabled on most installs for search alone) joins the daily
+  run and the tracker panel once that is true or a snapshot has been
+  imported. See
+  [Linux supervision](linux-supervision.md#keep-application-status-current)
+  for browser and service setup.
 - **Shipped trackers**: LinkedIn (below), GoFractional (`gofractional.ts`; rows carry no id
   or link, so they match by company and title) and Wellfound
   (`wellfound.ts`; the number after the dash in an application href is the
@@ -2610,8 +2619,8 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   scanned gig by id (`jobIdFromGoFractionalUrl()`); its company name is
   often anonymised, so a match by name would miss. `Not selected` is
   rejected; `Job closed` is `expired`. A verification challenge on `/work`
-  is a `VerificationChallengeError`: the daily sync lists it as needs-human
-  with the URL and the next day's run tries again.
+  is a `VerificationChallengeError`: if the fallbacks are exhausted, the daily
+  sync records needs-sign-in and includes snapshot instructions.
 - **Lists that are not applications.** A tracker's `lists` names lists by
   `TrackerRow.list`: `unfinished` rows (LinkedIn's in-progress tab) are
   returned in the result's `unfinished` and never recorded as applied;
@@ -2989,7 +2998,7 @@ fixtures, not a live site.
 ## Agent integration: MCP server (`agent-integration` epic)
 
 `src/mcp/server.ts` (`npm run mcp`) exposes gigradar over the Model Context
-Protocol via stdio: 71 tools, registered from
+Protocol via stdio: 78 tools, registered from
 `src/mcp/tools/*.ts` and `src/mcp/apps/register.ts`, that cover the dashboard loop.
 They are thin clients of `src/lib` (shared helpers such as display filters
 and metrics live in `src/lib`, never `src/app`, which `src/mcp` must not
