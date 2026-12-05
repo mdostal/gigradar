@@ -37,6 +37,12 @@ export const SOURCE_ORIGINS: Record<string, readonly string[]> = {
   dice: ["dice.com"],
   glassdoor: ["glassdoor.com"],
   "builtin-signed-in": ["builtin.com"],
+  // PANT-1965: free-tier boards read through the browser (bot walls refuse a
+  // plain fetch). Own domains only; NOT LIVE-VERIFIED.
+  lensa: ["lensa.com"],
+  jooble: ["jooble.org"],
+  simplyhired: ["simplyhired.com"],
+  hiringcafe: ["hiring.cafe"],
 };
 
 /**
@@ -192,6 +198,14 @@ export const KNOWN_SOURCES: readonly { id: string; label: string; auth: "none" |
   { id: "dice", label: "Dice", auth: "browser-session" },
   { id: "glassdoor", label: "Glassdoor", auth: "browser-session" },
   { id: "builtin-signed-in", label: "Built In (signed in)", auth: "browser-session" },
+  // PANT-1965: src/lib/sources/free-board-sources.ts, free tiers only and read-only.
+  { id: "remotive", label: "Remotive", auth: "none" },
+  { id: "himalayas", label: "Himalayas", auth: "none" },
+  { id: "weworkremotely", label: "We Work Remotely", auth: "none" },
+  { id: "lensa", label: "Lensa", auth: "browser-session" },
+  { id: "jooble", label: "Jooble", auth: "browser-session" },
+  { id: "simplyhired", label: "SimplyHired", auth: "browser-session" },
+  { id: "hiringcafe", label: "Hiring Cafe", auth: "browser-session" },
 ];
 
 /**
