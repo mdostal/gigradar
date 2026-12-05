@@ -2,6 +2,8 @@
 // src/lib/store should ever need to write raw SQL against this database —
 // if a caller needs a new query shape, add a function here instead of
 // reaching for getDb() + prepare() elsewhere.
+import { sameCompanyRole } from "../apply/dedupe.js";
+import { boardListingId } from "./listing-identity.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { Gig, RankBucketAssignment } from "../types.js";
 import { getDb, withTransaction } from "./db.js";
@@ -99,6 +101,42 @@ function toStoredGig(row: GigRow): StoredGig {
   };
 }
 
+export function resolveGigKey(key: string, opts: DbOption = {}): string {
+  const alias = (opts.db ?? getDb()).prepare("SELECT gig_key FROM gig_aliases WHERE alias_key = ?").get(key) as { gig_key: string } | undefined;
+  return alias?.gig_key ?? key;
+}
+
+export function listGigAliases(opts: DbOption = {}): { gig_key: string; source_id: string; external_id: string; url: string }[] {
+  return (opts.db ?? getDb()).prepare("SELECT gig_key, source_id, external_id, url FROM gig_aliases").all() as ReturnType<typeof listGigAliases>;
+}
+
+/** Called only for a new source key, inside the ingest transaction. */
+function linkDuplicateGig(db: DatabaseSync, key: string, gig: Gig): string | undefined {
+  const alias = resolveGigKey(key, { db });
+  if (alias !== key) return alias;
+  const boardId = boardListingId(gig.url);
+  const candidates = db.prepare(`
+    SELECT g.key, g.title, g.company, g.url, a.gig_key IS NOT NULL AS applied
+    FROM gigs g LEFT JOIN applications a ON a.gig_key = g.key
+    WHERE g.source_id <> ?
+  `).all(gig.sourceId) as { key: string; title: string; company: string | null; url: string; applied: number }[];
+  const exact = new Set<string>();
+  if (boardId) {
+    for (const other of candidates) if (boardListingId(other.url) === boardId) exact.add(other.key);
+    for (const other of listGigAliases({ db })) if (boardListingId(other.url) === boardId) exact.add(other.gig_key);
+  }
+  const matches = exact.size > 0 ? [...exact] : candidates.filter((other) =>
+    other.applied && other.company && gig.company &&
+    (!boardId || !boardListingId(other.url) || boardListingId(other.url) === boardId) &&
+    sameCompanyRole({ company: other.company, role: other.title }, { company: gig.company, role: gig.title })
+  ).map((other) => other.key);
+  if (matches.length !== 1) return undefined;
+  const canonical = matches[0]!;
+  db.prepare("INSERT INTO gig_aliases (alias_key, gig_key, source_id, external_id, url) VALUES (?, ?, ?, ?, ?)")
+    .run(key, canonical, gig.sourceId, gig.externalId, gig.url);
+  return canonical;
+}
+
 interface UpsertOneResult {
   key: string;
   inserted: boolean;
@@ -127,6 +165,12 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
   const existing = db.prepare("SELECT unavailable_since, matched_rank_buckets FROM gigs WHERE key = ?").get(key) as
     | { unavailable_since: string | null; matched_rank_buckets: string | null }
     | undefined;
+
+  if (!existing) {
+    const canonical = linkDuplicateGig(db, key, gig);
+    // A mirror scan does not overwrite the primary source's metadata or delisting state.
+    if (canonical) return { key: canonical, inserted: false, reappeared: false };
+  }
 
   const existingManualRankBuckets: Record<string, RankBucketAssignment> = {};
   if (existing?.matched_rank_buckets) {
@@ -333,8 +377,8 @@ export function ensureGig(gig: Gig, opts: DbOption & { now?: string } = {}): { k
   const key = gigKey(gig.sourceId, gig.externalId);
   return withTransaction(db, () => {
     if (db.prepare("SELECT 1 FROM gigs WHERE key = ?").get(key)) return { key, inserted: false };
-    upsertOne(db, gig, opts.now ?? new Date().toISOString());
-    return { key, inserted: true };
+    const stored = upsertOne(db, gig, opts.now ?? new Date().toISOString());
+    return { key: stored.key, inserted: stored.inserted };
   });
 }
 

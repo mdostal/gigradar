@@ -128,12 +128,13 @@ describe("matching", () => {
     expect(listApplicationDue()).toMatchObject([{ gigKey: null, title: "Fractional CTO", kind: "assessment", at: "2027-02-11T16:00:00.000Z", source: "tracker" }]);
   });
 
-  it("narrows several fits to the one that has an application", () => {
+  it("reports all equally strong matches even when one has an application", () => {
     seedGig({ sourceId: "exampleboard", externalId: "dup-1", title: "Fractional CTO" });
     const applied = seedGig({ sourceId: "exampleboard", externalId: "dup-2", title: "Fractional CTO" });
     seedApplication(applied);
     const result = reconcileTrackerRows(board, [row({ company: "", stageLabel: "Closed" })], { now: NOW });
-    expect(result.moved.map((m) => m.gigKey)).toEqual([applied]);
+    expect(result.unmatched[0]?.candidateGigKeys).toEqual(["exampleboard:dup-1", applied]);
+    expect(result.moved).toEqual([]);
   });
 });
 

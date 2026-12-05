@@ -8,7 +8,7 @@ import { sentFromAddress } from "../apply/sent-from.js";
 import type { ApplicationStage } from "../store/application-stages.js";
 import { listingIdentity, recordApplication, recordApplicationEvent, setApplicationStage, setApplicationThread } from "../store/applications.js";
 import { getDb, withTransaction } from "../store/db.js";
-import { ensureGig, listGigs, setOutcome, setStatus, type DbOption } from "../store/gigs.js";
+import { ensureGig, listGigAliases, listGigs, setOutcome, setStatus, type DbOption } from "../store/gigs.js";
 import { recordTrackerRun, type TrackerRunSummary } from "../store/tracker-runs.js";
 import { saveTrackerSnapshot, type TrackerSnapshotVia } from "../store/tracker-snapshots.js";
 import type { StoredGig } from "../store/types.js";
@@ -103,15 +103,16 @@ function pick(candidates: StoredGig[]): Match {
  *    either side has no company, by title alone among this board's gigs.
  * Multiple fits at the strongest matching tier are ambiguous.
  */
-function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly StoredGig[], identityOnly = false): Match {
+function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly StoredGig[], aliases: ReturnType<typeof listGigAliases>, identityOnly = false): Match {
   const own = new Set([tracker.id, trackerSourceId(tracker)]);
   const identities = new Set([row.jobUrl, row.applicationUrl].flatMap((u) => (u ? [listingIdentity(u)] : [])).filter(Boolean));
   const externalId = externalIdFor(row);
-  const byIdentity = gigs.filter((g) => {
-    if (own.has(g.sourceId) && (g.externalId === externalId || (row.jobId !== undefined && g.externalId === row.jobId))) return true;
-    if (row.jobId !== undefined && tracker.jobIdFromUrl?.(g.url) === row.jobId) return true;
-    return identities.has(listingIdentity(g.url));
-  });
+  const sameIdentity = (sourceId: string, id: string, url: string) =>
+    (own.has(sourceId) && (id === externalId || id === row.jobId)) ||
+    (row.jobId !== undefined && tracker.jobIdFromUrl?.(url) === row.jobId) ||
+    identities.has(listingIdentity(url));
+  const linked = new Set(aliases.filter((alias) => sameIdentity(alias.source_id, alias.external_id, alias.url)).map((alias) => alias.gig_key));
+  const byIdentity = gigs.filter((g) => linked.has(g.key) || sameIdentity(g.sourceId, g.externalId, g.url));
   const strong = pick(byIdentity);
   if (strong || identityOnly) return strong;
 
@@ -173,7 +174,7 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
     const untitled = row.title.trim().length === 0;
     const hasIdentity = row.jobId !== undefined || row.jobUrl !== undefined || row.applicationUrl !== undefined;
     if (listKind === "unfinished") {
-      const about = hasIdentity ? matchRow(tracker, row, listGigs({}, { db }), true) : undefined;
+      const about = hasIdentity ? matchRow(tracker, row, listGigs({}, { db }), listGigAliases({ db }), true) : undefined;
       if (about && "ambiguous" in about) {
         result.unmatched.push({ ...row, reason: "ambiguous", matchCount: about.ambiguous.length, candidateGigKeys: about.ambiguous });
       }
@@ -202,7 +203,7 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
       continue;
     }
     withTransaction(db, () => {
-      const match = matchRow(tracker, row, listGigs({}, { db }), untitled);
+      const match = matchRow(tracker, row, listGigs({}, { db }), listGigAliases({ db }), untitled);
       if (untitled && !match) {
         result.unmatched.push({ ...row, reason: "no-title" });
         recordTrackerDeadlines(undefined, row, rowEvidence, { db, now });
