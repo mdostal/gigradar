@@ -1,5 +1,6 @@
 import { APPLICATION_STAGES } from "../store/application-stages.js";
 import { ContentConfigSchema } from "../content/schema.js";
+import { ACCOUNT_SIGN_IN_METHODS } from "../accounts/sign-in.js";
 // zod schema for `Config` (src/lib/types.ts) — the source of truth this file
 // mirrors field-for-field. Keep the two in sync by hand; there's no
 // codegen step. `roleArea` and `schedule` are `.optional()` — never
@@ -342,6 +343,47 @@ export const SchedulingPolicySchema = z.object({
   autoStages: z.array(z.enum(APPLICATION_STAGES)).optional(),
 }).strict();
 
+/**
+ * Mirrors `AccountConfig` in src/lib/types.ts (accounts registry, PANT-1941).
+ * `signIn.credentialRef` only ever holds an "env:VAR_NAME" reference; the
+ * method itself is a label, never a password.
+ */
+export const AccountConfigSchema = z
+  .object({
+    id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "Use lowercase letters, digits and dashes"),
+    platform: z.string().min(1),
+    label: z.string().optional(),
+    handle: z.string().optional(),
+    profileUrl: z.url().optional(),
+    editUrl: z.url().optional(),
+    programs: z
+      .array(
+        z
+          .object({
+            name: z.string().min(1),
+            joined: z.string().optional(),
+            notes: z.string().optional(),
+          })
+          .strict(),
+      )
+      .optional(),
+    sourceIds: z.array(z.string().min(1)).optional(),
+    trackerIds: z.array(z.string().min(1)).optional(),
+    signIn: z
+      .object({
+        method: z.enum(ACCOUNT_SIGN_IN_METHODS),
+        note: z.string().optional(),
+        credentialRef: z
+          .string()
+          .regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, 'Store a reference such as "env:BOARD_PASSWORD", never the value')
+          .optional(),
+      })
+      .strict()
+      .optional(),
+    notes: z.string().optional(),
+  })
+  .strict();
+
 export const ConfigSchema = z.object({
   applicationAnalytics: z.object({ minimumApplications: z.number().int().positive() }).optional(),
   profile: ProfileSchema,
@@ -412,6 +454,13 @@ export const ConfigSchema = z.object({
       plugin: z.string().min(1).optional(),
       settings: z.record(z.string(), z.unknown()).optional(),
       timeoutMs: z.number().int().positive().max(60_000).optional(),
+    })
+    .optional(),
+  // Accounts registry (PANT-1941): see types.ts's Config.accounts.
+  accounts: z
+    .array(AccountConfigSchema)
+    .refine((accounts) => new Set(accounts.map((a) => a.id)).size === accounts.length, {
+      message: "Account ids must be unique",
     })
     .optional(),
 });

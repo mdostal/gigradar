@@ -106,6 +106,30 @@ export const CONFIG_SECTIONS: readonly ConfigSectionMeta[] = [
     status: (data) => (computeSourceCounts(data.initial as unknown as Record<string, unknown>).needingAttention > 0 ? "warn" : "ok"),
   },
   {
+    // PANT-1941: every board, network and public profile the owner keeps
+    // an account on. Per-account health needs a session check per source,
+    // so it is shown on the page itself; the card shows what config holds.
+    id: "accounts",
+    label: "Accounts",
+    href: "/config/accounts",
+    details: (data) => {
+      const accounts = data.initial.accounts ?? [];
+      const rows: ConfigDetailRow[] = [
+        { label: "Accounts", value: accounts.length > 0 ? String(accounts.length) : "None recorded yet" },
+      ];
+      const programs = accounts.reduce((n, a) => n + (a.programs?.length ?? 0), 0);
+      if (programs > 0) rows.push({ label: "Programs joined", value: String(programs) });
+      if (data.accountOffers.length > 0) {
+        rows.push({ label: "No account entry", value: data.accountOffers.map((o) => o.label).join(", ") });
+      }
+      return rows;
+    },
+    status: (data) => {
+      if (data.accountOffers.length > 0) return "warn";
+      return (data.initial.accounts ?? []).length > 0 ? "ok" : "neutral";
+    },
+  },
+  {
     id: "mail",
     label: "Mail",
     href: "/config/mail",

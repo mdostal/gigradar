@@ -8,6 +8,9 @@ import { readEnvVar } from "@/lib/config/env-store";
 import { GMAIL_CLIENT_ID_VAR, GMAIL_CLIENT_SECRET_VAR } from "@/lib/inbox/mailbox-setup";
 import { receiptFilingOverview } from "@/lib/inbox/receipt-filing";
 import { MailClient } from "../mail-client";
+import { AccountsClient } from "../accounts-client";
+import { loadAccountsView } from "@/lib/accounts/registry";
+import { readRawConfig } from "@/lib/config/save";
 import { MatchQualityClient } from "../match-quality-client";
 import { RankBucketClient } from "../rank-bucket-client";
 
@@ -53,6 +56,10 @@ export default async function ConfigSectionPage({ params }: { params: Promise<{ 
             filing: receiptFilingOverview(data.initial.sources),
           }}
         />
+      ) : activeSection === "accounts" ? (
+        // PANT-1941: the accounts registry -- the same standalone pattern,
+        // built from the RAW config (no secret is ever resolved for it).
+        <AccountsClient setup={await loadAccountsView(readRawConfig())} />
       ) : activeSection === "rank-buckets" ? (
         // rank-buckets epic: same small-standalone-component pattern --
         // see rank-bucket-client.tsx's own header comment.
@@ -65,6 +72,7 @@ export default async function ConfigSectionPage({ params }: { params: Promise<{ 
           sessionReadiness={data.sessionReadiness}
           sourcesWithOpenIssues={data.sourcesWithOpenIssues}
           trackerSourceIds={data.trackerSourceIds}
+          accountOffers={data.accountOffers}
           activeSection={activeSection}
         />
       )}

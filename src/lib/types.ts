@@ -1,6 +1,7 @@
 import type { ResumeChoice } from "./apply/resume-choice.js";
 import type { DraftGrounding } from "./content/review.js";
 import type { ContentConfig } from "./content/schema.js";
+import type { ACCOUNT_SIGN_IN_METHODS } from "./accounts/sign-in.js";
 // Core domain types for gigradar. One place; everything imports from here.
 
 /** Who you are and what you're looking for — the user's config. */
@@ -617,6 +618,47 @@ export interface Config {
    * `MemoryConfig` below and `src/lib/memory/`.
    */
   memory?: MemoryConfig;
+  /**
+   * Accounts registry (PANT-1941, #349): every board, network and public
+   * profile the applicant keeps an account on. Omitted => no accounts, and
+   * nothing else changes. See `AccountConfig` below and `src/lib/accounts/`.
+   */
+  accounts?: AccountConfig[];
+}
+
+/** How an account signs in. A label only; gigradar never signs in with it. */
+export type AccountSignInMethod = (typeof ACCOUNT_SIGN_IN_METHODS)[number];
+
+/**
+ * One account on one platform (accounts registry, PANT-1941). The
+ * registry is the owner's record of where they are listed; health is
+ * derived from what gigradar already stores (session, tracker sync, source
+ * scan, profile snapshot), never kept here.
+ */
+export interface AccountConfig {
+  /** Stable id, lowercase letters, digits and dashes. */
+  id: string;
+  /** Platform id: a built-in descriptor (src/lib/accounts/platforms.ts), a registered one, or a source id. */
+  platform: string;
+  label?: string;
+  /** Public handle, filled into the platform's `publicProfilePattern`. */
+  handle?: string;
+  /** Public profile address. */
+  profileUrl?: string;
+  /** Where the owner edits the profile. */
+  editUrl?: string;
+  /** Programs joined, free text with dates (e.g. joined "2026-03"). */
+  programs?: { name: string; joined?: string; notes?: string }[];
+  /** Linked source ids. Omitted => the configured sources the platform descriptor lists. */
+  sourceIds?: string[];
+  /** Linked tracker ids. Omitted => the registered trackers the platform descriptor lists. */
+  trackerIds?: string[];
+  /**
+   * Sign-in method, as a reference only. `credentialRef` is an
+   * "env:VAR_NAME" reference and is never resolved by the registry.
+   */
+  signIn?: { method: AccountSignInMethod; note?: string; credentialRef?: string };
+  notes?: string;
 }
 
 /**
