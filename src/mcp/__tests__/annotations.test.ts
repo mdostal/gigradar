@@ -59,6 +59,12 @@ const EXPECTED = {
   record_application: WRITE_IDEMPOTENT,
   import_applications: WRITE_IDEMPOTENT,
   generate_prep_packet: WRITE,
+  list_pipeline: READ_ONLY,
+  list_interview_rounds: READ_ONLY,
+  save_interview_round: WRITE,
+  ingest_interview_invite: WRITE_IDEMPOTENT,
+  record_interview_debrief: WRITE_IDEMPOTENT,
+  generate_round_prep: WRITE,
   save_config_section: WRITE,
 } as const;
 

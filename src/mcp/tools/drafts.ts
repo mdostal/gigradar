@@ -90,7 +90,7 @@ function requireGig(tool: string, key: string): StoredGig {
 }
 
 /** The dashboard's generate-draft/prep preamble: an LLM key, and a config that parses. */
-function draftingInputs(what: string): { credential: NonNullable<ReturnType<typeof resolveLlmCredential>>; config: Config } {
+export function draftingInputs(what: string): { credential: NonNullable<ReturnType<typeof resolveLlmCredential>>; config: Config } {
   const credential = resolveLlmCredential();
   if (!credential) throw new Error(MISSING_API_KEY_ERROR);
   const parsed = ConfigSchema.safeParse(readRawConfig());

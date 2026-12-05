@@ -11,8 +11,10 @@ import { NoOutputGeneratedError, Output, type TextPart, generateText } from "ai"
 import { z } from "zod";
 import { createAiSdkModel, generateHarnessObject, toHarnessContentBlocks } from "../config/llm-client.js";
 import type { LlmCredential } from "../config/env-store.js";
+import { getGig, type DbOption } from "../store/gigs.js";
+import { getInterviewRound, listInterviewRounds, saveRoundPrep } from "../store/interview-rounds.js";
 import type { RoundOutcome, RoundType, StoredInterviewRound } from "../store/interview-rounds.js";
-import type { ApplyProfileConfig, Gig, Profile } from "../types.js";
+import type { ApplyProfileConfig, Config, Gig, Profile } from "../types.js";
 import { buildApplicantDataBlock, buildGigDataBlock } from "./draft.js";
 import { ROUND_TYPE_LABELS } from "./interview-rounds.js";
 import { formatInZone } from "./zoned-time.js";
@@ -160,4 +162,24 @@ export async function generateRoundPrep(
     questionsToAsk: parsed.questionsToAsk,
     carriedForward,
   };
+}
+
+/**
+ * Generates the prep packet for a stored round and saves it on that round,
+ * replacing the one it had. The dashboard action and the MCP tool both call
+ * this.
+ */
+export async function prepareRound(
+  roundId: number,
+  config: Pick<Config, "profile" | "applyProfile">,
+  credential: LlmCredential,
+  opts: DbOption & { now?: string } = {},
+): Promise<StoredInterviewRound<RoundPrepContent>> {
+  const round = getInterviewRound(roundId, opts);
+  if (!round) throw new Error(`No interview round with id ${roundId}`);
+  const gig = getGig(round.gigKey, opts);
+  if (!gig) throw new Error(`No gig found with key "${round.gigKey}"`);
+  const prep = await generateRoundPrep(gig, round, listInterviewRounds({ gigKey: round.gigKey }, opts), config.profile, config.applyProfile, credential);
+  saveRoundPrep(roundId, prep, opts);
+  return getInterviewRound(roundId, opts) as StoredInterviewRound<RoundPrepContent>;
 }
