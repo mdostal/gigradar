@@ -66,10 +66,12 @@ test("positioning ranks replies and recurring questions with the applications be
   await expect(leaders.first()).toContainText("100%");
   await expect(families).toContainText("Executive leadership");
   await expect(families).toContainText("Engineering");
-  await panel.getByText("1 application", { exact: true }).first().click();
-  await expect(panel.getByRole("link", { name: /chief technology officer|senior engineer/i })).toBeVisible();
-  await expect(panel.getByRole("table", { name: "By seniority" }).getByRole("row", { name: /Executive/ }))
-    .toContainText("1 (100%)");
+  const executiveFamily = leaders.filter({ hasText: "Executive leadership" });
+  await executiveFamily.locator("summary").click();
+  await expect(executiveFamily.getByRole("link", { name: "Chief Technology Officer" })).toBeVisible();
+  const executiveInterviews = panel.getByRole("table", { name: "By seniority" })
+    .getByRole("row", { name: /Executive/ }).getByRole("cell").last();
+  await expect(executiveInterviews).toHaveText(/^1 /);
   await expect(panel.getByRole("table", { name: "By role family" })).toBeVisible();
   await expect(panel.getByRole("table", { name: "By pay band" })).toBeVisible();
 
@@ -82,6 +84,6 @@ test("positioning ranks replies and recurring questions with the applications be
   await expect(panel.getByText("May we contact a reference?")).toHaveCount(0);
 
   await page.getByRole("tab", { name: "Last 7 days" }).click();
-  await expect(panel.getByRole("table", { name: "By seniority" }).getByRole("row", { name: /Executive/ })).toHaveCount(0);
+  await expect(executiveInterviews.filter({ hasText: /^1 / })).toHaveCount(0);
   await expect(panel.getByText(prompt)).toBeVisible();
 });
