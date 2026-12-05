@@ -7,19 +7,25 @@ import { getDb } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import type { SourceConfig } from "../types.js";
 import { recordInboxInteractions } from "../people/inbox.js";
+import { NETWORKING_MAIL_KEYWORDS } from "./networking.js";
 import type { InboxMessage } from "./classify.js";
 
-const FOLLOWUP_QUERY = '{application interview schedule scheduling assessment "coding test" "take-home" "one-way" onboarding availability resume résumé CV project mission opportunity role recruiter intro introduction "introducing you" "networking event" "community event" roundtable "event invitation" "event registration" "new community post" "new member" "panel invitation" "panel discussion" "call for panelists" podcast "job posting" "please reply"}';
+const FOLLOWUP_QUERY = `{application interview schedule scheduling assessment "coding test" "take-home" "one-way" onboarding availability resume résumé CV project mission opportunity role recruiter "job posting" "please reply" ${NETWORKING_MAIL_KEYWORDS.map((word) => `"${word}"`).join(" ")}}`;
 
 /**
  * A message body as the classifiers read it: quoted replies, styles and
  * scripts dropped, tags removed, and the hosts its links point at collected.
  * Shared by the Gmail and IMAP sweeps so both mailboxes classify alike.
  */
-export function cleanMailBody(raw: string): { body: string; assessmentDomains: string[] } {
+export function cleanMailBody(raw: string): { body: string; assessmentDomains: string[]; networkingLinks: string[] } {
   const assessmentDomains: string[] = [];
+  const networkingLinks: string[] = [];
   const body = raw.slice(0, 50_000)
     .replace(/<(?:blockquote|style|script)\b[^>]*>[\s\S]*?<\/(?:blockquote|style|script)>/gi, " ")
+    .replace(/<a\b[^>]*\bhref=["'](https:\/\/[^"']+)["'][^>]*>\s*(?:rsvp|register(?: now)?|sign up|view (?:the )?event|reply|view (?:the )?post)\s*<\/a>/gi, (anchor, link: string) => {
+      networkingLinks.push(link.replace(/&amp;/gi, "&"));
+      return anchor;
+    })
     .replace(/<a\b[^>]*\bhref=["']https?:\/\/([a-z0-9.-]+)(?=[/?:#"'])[^"']*["'][^>]*>/gi, (anchor, host: string) => {
       assessmentDomains.push(host.toLowerCase());
       return anchor;
@@ -30,7 +36,7 @@ export function cleanMailBody(raw: string): { body: string; assessmentDomains: s
     .replace(/&(?:nbsp|#160);/gi, " ")
     .replace(/&(?:amp|#38);/gi, "&")
     .replace(/&(?:apos|#39|#x27|rsquo);/gi, "'");
-  return { body, assessmentDomains };
+  return { body, assessmentDomains, networkingLinks };
 }
 
 function parseMessage(message: GmailMessage): InboxMessage | undefined {
@@ -40,8 +46,8 @@ function parseMessage(message: GmailMessage): InboxMessage | undefined {
     return { id: message.id, threadId: message.threadId, receivedAt, sender: "", subject: "", body: "", sent: true };
   }
   const header = (name: string) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
-  const { body, assessmentDomains } = cleanMailBody(extractBodyText(message.payload, true) ?? "");
-  return { id: message.id, threadId: message.threadId, receivedAt, sender: header("from"), subject: header("subject"), body, assessmentDomains };
+  const { body, assessmentDomains, networkingLinks } = cleanMailBody(extractBodyText(message.payload, true) ?? "");
+  return { id: message.id, threadId: message.threadId, receivedAt, sender: header("from"), subject: header("subject"), cc: header("cc"), body, assessmentDomains, networkingLinks };
 }
 
 /** The message's calendar part: `text/calendar`, or an attachment that is an .ics file. */

@@ -7,6 +7,12 @@ import { recordNetworkingOpportunity, type NetworkingInput } from "../store/netw
 import { currentMessageBody, type InboxMessage } from "./classify.js";
 import { parseCalendarInvite } from "./interview-invite.js";
 
+export const NETWORKING_MAIL_KEYWORDS = [
+  "intro", "introduction", "introduce", "introducing you", "networking event", "community event",
+  "roundtable", "event invitation", "event registration", "new community post", "new member",
+  "panel invitation", "panel discussion", "call for panelists", "podcast", "invited",
+];
+
 const kinds: ReadonlyArray<[NetworkingInput["kind"], RegExp]> = [
   ["podcast-call", /\b(?:podcast (?:guest|invitation|call|recording)|invited? (?:you )?to (?:our|the|a) podcast)\b/i],
   ["panel", /\b(?:panel (?:invitation|discussion|call)|call for panelists)\b/i],
@@ -52,14 +58,17 @@ export function recordNetworkingMail(
     const invite = message.calendar ? parseCalendarInvite(message.calendar, { exclude: [mailbox] }) : undefined;
     if (invite?.cancelled) continue;
     const people = new Map<string, { name: string; handles: { channel: string; handle: string }[] }>();
-    for (const contact of [sender, ...(invite?.people ?? [])]) {
+    const recipients = kind === "intro"
+      ? (message.cc?.match(/(?:"[^"]*"|[^,])+|[^,]+/g) ?? []).map(parseSender)
+      : [];
+    for (const contact of [sender, ...recipients, ...(invite?.people ?? [])]) {
       const email = contact.email?.toLowerCase();
       if (!email || email === mailbox.toLowerCase() || isAutomatedSender(email)) continue;
       if (!people.has(email)) people.set(email, { name: contact.name || email, handles: [{ channel: "email", handle: email }] });
     }
     const webMail = threadUrl(message.threadId);
     // Use a source-domain link or the connected mail client's thread. An arbitrary link in a message is untrusted.
-    const url = [invite?.link, ...(match ? body.match(/https:\/\/[^\s<>"')\]]+/g) ?? [] : [])].find((link) => {
+    const url = [invite?.link, ...(message.networkingLinks ?? []), ...(match ? body.match(/https:\/\/[^\s<>"')\]]+/g) ?? [] : [])].find((link) => {
       if (!link || !match || !URL.canParse(link)) return false;
       const parsed = new URL(link);
       return parsed.protocol === "https:" && !parsed.username && !parsed.password && withinDomain(parsed.hostname, hostname(match.url)!);
