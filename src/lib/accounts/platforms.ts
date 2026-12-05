@@ -193,6 +193,34 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     programPages: [],
     notificationPages: [],
   },
+  // ATS candidate accounts (PANT-1962): no source, read from a signed-in browser.
+  {
+    id: "mygreenhouse",
+    label: "MyGreenhouse",
+    // Sends a signed-out visitor to /users/sign_in (checked live 2026-12-05).
+    home: "https://my.greenhouse.io/",
+    sourceIds: [],
+    trackerIds: ["mygreenhouse"],
+    profilePages: [],
+    // The signed-in applications list was not seen live.
+    programPages: [page("Applications", "https://my.greenhouse.io/", false)],
+    notificationPages: [],
+    // Signs in with a one-time code it emails each time; the person types it.
+    signInUrl: "https://my.greenhouse.io/users/sign_in",
+  },
+  {
+    id: "workday",
+    label: "Workday (one account per employer)",
+    home: "https://www.workday.com/",
+    sourceIds: [],
+    trackerIds: ["workday"],
+    profilePages: [],
+    // Each tenant's candidate home, <tenant>.wdN.myworkdayjobs.com/<site>/userHome,
+    // sends a signed-out visitor to /<site>/login (checked live 2026-12-05).
+    // The tenants are on the account (`tenants`), not here.
+    programPages: [],
+    notificationPages: [],
+  },
 ];
 
 const registry = new Map<string, PlatformDescriptor>(BUILTIN_PLATFORMS.map((p) => [p.id, p]));

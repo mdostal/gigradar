@@ -71,7 +71,7 @@ describe("fromDraft / publicProfileUrl", () => {
     expect(fromDraft({
       id: " fj-test ", platform: "fractionaljobs", label: "", handle: "", profileUrl: "", editUrl: "",
       programs: [{ name: "Invented program", joined: "", notes: "" }, { name: " ", joined: "2026-01", notes: "" }],
-      sourceIds: "fractionaljobs, custom-board ", trackerIds: "", signInMethod: "email-link", signInNote: "", credentialRef: "", notes: "",
+      sourceIds: "fractionaljobs, custom-board ", trackerIds: "", tenants: "", signInMethod: "email-link", signInNote: "", credentialRef: "", notes: "",
     })).toEqual({
       id: "fj-test", platform: "fractionaljobs", programs: [{ name: "Invented program" }],
       sourceIds: ["fractionaljobs", "custom-board"], signIn: { method: "email-link" },

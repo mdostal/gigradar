@@ -71,6 +71,12 @@ export interface FormSnapshot {
   /** For multi-step forms, identifies the current step independently of its answers and errors. */
   step?: string;
   advance?: { selector: string };
+  /**
+   * The page offers to sign in to the ATS's candidate account (MyGreenhouse)
+   * so a saved profile fills the form. `portal` is the accounts-list
+   * platform id; `detail` the offer's wording, never page values.
+   */
+  profileReuse?: { portal: string; detail?: string };
 }
 
 interface FillActionBase {
@@ -188,4 +194,6 @@ export interface ApplyResult {
    * sent: check before retrying.
    */
   submitAttempted: boolean;
+  /** The form offered to sign in to the ATS to reuse a saved profile (from `FormSnapshot.profileReuse`). */
+  profileReuse?: { portal: string; detail?: string };
 }

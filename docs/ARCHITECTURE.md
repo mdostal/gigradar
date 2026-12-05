@@ -2868,6 +2868,42 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   `setApplicationThread()`, read back by `listApplicationLedger()`). Times
   only, never a message. No built-in page reader fills it yet.
 
+### ATS candidate portals (`ats-portals.ts`, PANT-1962)
+
+An applicant tracking system's own candidate account lists every
+application sent through it, across employers. Two ship: **MyGreenhouse**
+(`mygreenhouse`, one account for every Greenhouse employer) and **Workday**
+(`workday`, one account per employer tenant, read one tenant's "My
+Applications" page at a time). Lever has no candidate portal, so there is
+nothing to read.
+
+- **Tracker contract.** Both set `kind: "ats-portal"`, `platform` (the
+  accounts platform id; defaults to `id`) and `humanStep` (what the person
+  does). They have `parse(html)`, a standalone `extractorScript`,
+  `normalizeRow()` and `labels`, and **no** `fetchApplications`: rows come
+  in by `import_tracker_rows` / `npm run trackers:import` from a page the
+  person opened signed in. Each row gives employer (Workday: `og:site_name`,
+  else the tenant), role, date applied (`appliedDateFrom()`) and status;
+  `jobId` is the Greenhouse job id or `tenant:requisition` for Workday.
+- **Matching** is the shared reconciler's: job id or job URL, then employer
+  plus title. A row nothing matches becomes a gig under source id
+  `ats-portal` (`ATS_PORTAL_SOURCE_ID`), keyed `ats-portal:<tracker>:<job id>`,
+  and its application has channel `ats-portal:<tracker>`. A portal has no
+  configured source; `syncTracker()` treats it as `{id: "ats-portal",
+  enabled: true}`.
+- **Daily sync.** A portal joins `runDailyTrackerSync()` only when an
+  account on the accounts list has its platform (or lists its tracker id).
+  It is then recorded as needs-human with the page address, `humanStep`
+  and the import command.
+- **Emailed one-time codes.** A page asking for an emailed code (or a
+  plain sign-in page) makes `parse()` throw `PortalSignInRequired`
+  (`portalSignInState()`), which says to type the code into the browser
+  yourself. Nothing asks for, stores or forwards a code; the account's
+  sign-in method `email-code` is a label only.
+- The signed-in layouts were not seen live; the fixtures under
+  `src/lib/trackers/__tests__/fixtures/` (`mygreenhouse-*.html`,
+  `workday-user-home.html`) are hand-written and anonymised.
+
 ### Loading a private tracker
 
 Keep the adapter in user storage. In its module, import `registerTracker`
@@ -3036,6 +3072,19 @@ The section is optional; ids are unique.
   `update_account` (add/replace by id, or `removeId`). Both return the raw
   entries, health, offers and platform descriptors, passed through
   `redactSecrets()` as well.
+
+- **ATS candidate accounts** (`ats.ts`, PANT-1962): platforms
+  `mygreenhouse` and `workday`. A Workday account lists the employer
+  tenants it is registered on in `tenants` (hosts such as
+  `acme.wd5.myworkdayjobs.com`, lowercased; anything else is refused).
+  `atsPortalForUrl()` says which portal (and tenant) an address belongs to
+  and `atsAccountFor()` finds the covering account. Sign-in method
+  `email-code` records that the portal emails a one-time code; the code is
+  never stored. When a Greenhouse form offers a MyGreenhouse sign-in to
+  reuse a saved profile, the driver reports `profileReuse` on its snapshot
+  and the run's `ApplyResult`, and the apply loop adds
+  `profileReuseNotice()` to the result note: the covering account by id,
+  or a hint to add one. The driver never signs in.
 
 Nothing here signs in, edits a profile or sends a message.
 

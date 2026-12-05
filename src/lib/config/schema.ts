@@ -380,6 +380,9 @@ export const AccountConfigSchema = z
       })
       .strict()
       .optional(),
+    tenants: z
+      .array(z.string().trim().toLowerCase().regex(/^[a-z0-9-]+\.wd\d+\.myworkdayjobs\.com$/, 'A Workday tenant host, such as "acme.wd5.myworkdayjobs.com"'))
+      .optional(),
     notes: z.string().optional(),
   })
   .strict();
