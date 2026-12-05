@@ -72,6 +72,37 @@ const config = {
 } as unknown as Config;
 
 describe("runDailyTrackerSync", () => {
+  it.each([
+    ["sign-in", new SessionAuthError("Signed out"), "Sign in or complete verification"],
+    ["checkpoint", new VerificationChallengeError("daily-messages", "https://daily-messages.example.com/messages"), "Sign in or complete verification"],
+    ["unreadable inbox", undefined, "No readable message threads found"],
+  ] as const)("reports %s separately from successful application sync", async (_scenario, error, warning) => {
+    const trackerId = "daily-messages";
+    const pageUrls = ["https://daily-messages.example.com/messages"];
+    registerTracker({
+      ...fake(trackerId),
+      fetchApplications: async () => [{ company: "Juniper Freight", title: "Staff Engineer", stageLabel: "Open" }],
+      threads: {
+        pageUrls,
+        extractorScript: "[]",
+        parse: () => [],
+        fetch: async () => {
+          if (error) throw error;
+          return [];
+        },
+      },
+    });
+    const only = { ...config, sources: [{ ...config.sources[0]!, id: trackerId }] };
+
+    const summary = await runDailyTrackerSync({ config: only, timezone: "UTC", now: "2026-12-04T15:00:00Z" });
+    expect(summary).toMatchObject({ new: 1, synced: [trackerId], failed: [], needsSignIn: error ? [trackerId] : [] });
+    expect(summary?.needsHuman).toEqual(error ? [expect.objectContaining({
+      trackerId, pageUrls, importCommand: expect.stringContaining("--threads --rows rows.json"),
+    })] : []);
+    expect(latestTrackerRuns()).toMatchObject([{ last: { outcome: "ok" } }]);
+    expect(listIssues().find((issue) => issue.title === "Application status sync summary")?.message).toContain(warning);
+  });
+
   it("names the candidate gig keys of an ambiguous row in the summary", async () => {
     const first = seedGig({ sourceId: "daily-a", externalId: "dup-1", title: "Staff Engineer", company: "Juniper Freight" });
     const second = seedGig({ sourceId: "daily-a", externalId: "dup-2", title: "Staff Engineer", company: "Juniper Freight" });
