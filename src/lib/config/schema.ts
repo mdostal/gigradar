@@ -322,6 +322,7 @@ export const ConfigSchema = z.object({
   autoDraftOnScan: z.boolean().optional(),
   notifyOnGreenMatch: z.boolean().optional(),
   applicationDue: ApplicationDueConfigSchema.optional(),
+  trackerStaleAfterHours: z.number().finite().positive().optional(),
   dailyBrief: DailyBriefConfigSchema.optional(),
   // dashboard-redesign story: see types.ts's Config.autoPrepOnApply doc comment.
   autoPrepOnApply: z.boolean().optional(),

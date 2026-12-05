@@ -451,6 +451,7 @@ export interface Config {
    * pattern as autoDraftOnScan above.
    */
   notifyOnGreenMatch?: boolean;
+  trackerStaleAfterHours?: number;
   applicationDue?: {
     /** Days without movement. Zero disables the corresponding rule. */
     nudgeAfterDays?: number;

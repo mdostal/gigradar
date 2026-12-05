@@ -502,7 +502,7 @@ export async function launchScopedChromium(
  * persistent-real-chrome retry, see below) apart from "the scrape logic
  * failed for an unrelated reason" (never retried here).
  */
-class SessionAuthError extends Error {}
+export class SessionAuthError extends Error {}
 
 /**
  * Navigates `page` to `url`, runs the shared verification-challenge check
@@ -555,7 +555,7 @@ async function acquireViaRunningBrowser<T>(options: BrowserSessionOptions, cdpUr
   const { sourceId, url, isAuthenticated, allowedOrigins } = options;
   let browser: Browser;
   try {
-    browser = await chromium.connectOverCDP(cdpUrl);
+    browser = await chromium.connectOverCDP(cdpUrl, { timeout: 10_000 });
   } catch {
     // The cause can quote the endpoint, so it is not passed on.
     throw new Error(`${MODULE_PREFIX}: could not attach to the running browser configured for source "${sourceId}" (settings.cdpUrl). Is it running with remote debugging on?`);
