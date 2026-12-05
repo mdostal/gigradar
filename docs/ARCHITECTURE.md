@@ -2606,15 +2606,17 @@ Replies to applications are read from the owner's mailboxes. A mailbox is a
 `sources` row, so each has its own id, credentials and health.
 
 - **Two kinds.** `kind: "gmail-digest"` reads Gmail with a per-source OAuth
-  token (`gmail.readonly`); every Gmail row shares one OAuth client
+  token (`gmail.readonly`, or `gmail.modify` for a mailbox with receipt
+  filing on); every Gmail row shares one OAuth client
   (`env:GMAIL_OAUTH_CLIENT_ID` / `env:GMAIL_OAUTH_CLIENT_SECRET`).
   `kind: "imap-mailbox"` reads any provider over IMAP with TLS
   (`imapHost`, `imapPort`, `imapUser`, and `imapPassword` as an
   `env:IMAP_PASSWORD_<ID>` reference). The IMAP client
   (`imap-client.ts`, MIME parsing in `mime.ts`) is hand-written over
-  `node:tls`, opens `INBOX` read-only (`EXAMINE`) and never changes a
-  message. An IMAP mailbox is not a gig source: it has no adapter and the
-  scan skips it.
+  `node:tls` and reads `INBOX` read-only (`EXAMINE`); the read never
+  changes a message. Only receipt filing (below), when its owner turned
+  it on, opens a mailbox for changes. An IMAP mailbox is not a gig source:
+  it has no adapter and the scan skips it.
 - **One sweep for both.** `sweepMailbox()` reads one mailbox
   (`gmail-sweep.ts` or `imap-sweep.ts`) and hands the messages to the same
   `recordInboxMessages()`. Callers loop over the enabled mailboxes; one
@@ -2651,6 +2653,64 @@ Replies to applications are read from the owner's mailboxes. A mailbox is a
   (`src/app/mail-coverage-notice.tsx`) and `/config/mail` show them. A
   reply to an address gigradar cannot read is only detectable this way:
   from the address the application went out from.
+
+### Receipt filing (`src/lib/inbox/receipt-filing.ts`, PANT-1891)
+
+Automatic "application received" mail can be moved out of an inbox and
+under a label, so the mail that needs a person is not buried. It is a
+per-mailbox setting and off unless the owner turns it on.
+
+- **Settings**, on the mailbox's source row: `fileReceipts: true` turns it
+  on, `fileReceiptsDryRun: true` makes it list what would move and change
+  nothing, `receiptLabel` names the Gmail label or IMAP folder (default
+  "Application receipts"). `receiptFilingSettings()` reads them; none is a
+  secret.
+- **What counts as a receipt** (`receipts.ts`, `classifyReceipt()`). The
+  bar is high because a mistake costs more one way than the other: a
+  receipt left in the inbox costs a glance, a request filed away can cost
+  the job. A message is a receipt only when both existing mail readers
+  call it a confirmation, the sender or text marks it as automatic, and
+  nothing in it declines, offers, invites, schedules, asks for something,
+  asks a question, sets a date, replies in a thread or carries a calendar
+  invite. Any one doubt keeps it in the inbox. The verdict is stored when
+  the sweep reads the message (`inbox_followups.receipt`), so mail text is
+  never read again to decide a move.
+- **What may move.** `listReceiptCandidates()` offers only messages with
+  that verdict that are matched to a gig with an application on file and
+  were not already moved, put back or given up on. Rejections, interview
+  and assessment requests, unmatched mail and anything below the bar are
+  never candidates.
+- **The move.** `sweepMailbox()` calls `fileReceipts()` after a read that
+  worked. Gmail: find or create the label, then one `messages.modify`
+  (add the label, remove `INBOX`). IMAP: create the folder if missing,
+  check the message is still the one that was read (same `UIDVALIDITY`,
+  and a `Message-ID` to find it by later), then `UID MOVE`, or copy, mark
+  deleted and `UID EXPUNGE` on a server with `UIDPLUS` only. A server with
+  neither moves nothing. Nothing is ever deleted from the mailbox.
+- **Scope only when on.** `gmailProviderFor(source)` asks Google for
+  `gmail.modify` only for a mailbox where `movesMail()` holds (filing on
+  and not a dry run); every other mailbox is connected with
+  `gmail.readonly`. A mailbox switched on after it was connected has a
+  read-only grant: filing checks the stored scope first, moves nothing and
+  says to connect the mailbox to Google again. A dry run contacts no mail
+  server.
+- **The log** (`mail_moves`, `src/lib/store/mail-moves.ts`). One row per
+  message: the mailbox, the message id the mailbox knows it by, the
+  application's gig key, the label, and a state (`moved`, `undone`,
+  `would-move`, `failed`, `kept`). It holds no mail text. A message that
+  failed five times is left alone; a mailbox-wide failure (no permission,
+  unreachable) does not count against a message.
+- **Undo** (`undoMailMove()`; from the raw row, `undoMailboxMove()` in
+  `mailbox-setup.ts`). Gmail: add `INBOX` back and remove the label. IMAP:
+  find the message in the folder by `Message-ID` and move it to `INBOX`.
+  A message that was put back is never filed again, including an IMAP one
+  that returns under a new UID.
+- **Where it shows.** `/config/mail` has the switch, label and dry run on
+  each mailbox and the **Filed receipts** list with an Undo per move
+  (`receipt-filing-client.tsx`, `saveReceiptFilingAction`,
+  `undoMailMoveAction`); the dashboard links to it when receipts are
+  filed. No error shown or stored repeats a mail server's words or a
+  credential.
 
 ## Daily brief per line of work (`src/lib/daily/`, PANT-1910)
 
