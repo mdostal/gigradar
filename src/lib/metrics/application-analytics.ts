@@ -2,10 +2,13 @@ import type { ApplicationLedgerEntry, StageHistoryEntry } from "../store/index.j
 import { filterApplicationsByRange, type MetricsDateRange } from "./metrics-calc.js";
 
 export const DIMENSIONS = {
-  channel: "Channel",
+  platform: "Source / platform",
+  channel: "Recorded channel",
   source: "Source",
   ats: "ATS",
   resume: "Resume",
+  coverLetter: "Cover letter",
+  answerSet: "Answer set",
   roleGroup: "Role group",
   roleFamily: "Role family",
   seniority: "Seniority",
@@ -79,11 +82,11 @@ function signalsFor(row: StageHistoryEntry): Signal[] {
 }
 
 function applicationSignals(app: ApplicationLedgerEntry, rows: StageHistoryEntry[], now: number) {
-  const submitted = Date.parse(app.submittedAt);
+  const submitted = app.dateKnown ? Date.parse(app.submittedAt) : null;
   const first = new Map<Signal, number>();
   for (const row of rows) {
     const at = Date.parse(row.at);
-    if (!(at >= submitted && at <= now)) continue;
+    if (!(at <= now) || (submitted !== null && at < submitted)) continue;
     for (const signal of signalsFor(row)) {
       first.set(signal, Math.min(at, first.get(signal) ?? Infinity));
     }
@@ -99,8 +102,10 @@ function rollup(label: string, facts: ReturnType<typeof applicationSignals>[], m
     counts.applied++;
     for (const [signal, at] of first) {
       counts[signal]++;
-      if (signal === "responded") responses.push(at - submitted);
-      if (signal === "rejected") rejections.push(at - submitted);
+      if (submitted !== null) {
+        if (signal === "responded") responses.push(at - submitted);
+        if (signal === "rejected") rejections.push(at - submitted);
+      }
     }
   }
   return { label, ...counts, applicationKeys: facts.map(({ gigKey }) => gigKey), responseTime: latency(responses), rejectionTime: latency(rejections),
@@ -154,7 +159,7 @@ export function computeApplicationAnalytics(
     const counts = { applied: 0, firstResponses: 0, firstAdvances: 0, firstRejections: 0 };
     for (const { submitted, first } of facts.values()) {
       const within = (at: number | undefined) => at !== undefined && at > start && at <= end;
-      if (within(submitted)) counts.applied++;
+      if (submitted !== null && within(submitted)) counts.applied++;
       if (within(first.get("responded"))) counts.firstResponses++;
       if (within(first.get("advanced"))) counts.firstAdvances++;
       if (within(first.get("rejected"))) counts.firstRejections++;
@@ -170,7 +175,8 @@ export function computeApplicationAnalytics(
     ["first rejections", current.firstRejections, previous.firstRejections],
   ] as const;
   const summary = changes.map(([label, count, prior]) => `${label}: ${count} (previous week: ${prior})`).join(", ") + ".";
-  const recent = group(filterApplicationsByRange(valid, "30d", now));
+  const dated = valid.filter((app) => app.dateKnown);
+  const recent = group(filterApplicationsByRange(dated, "30d", now));
   const progress = dimensionKeys.map((dimension) => {
     const eligible = recent[dimension].filter((bucket) => bucket.rank !== null);
     const [best] = eligible;
@@ -181,7 +187,7 @@ export function computeApplicationAnalytics(
       ? `${worst.label} had ${rate(worst)}.` : null;
     return { dimension, working, struggling };
   });
-  const cohort = filterApplicationsByRange(valid, range, now);
+  const cohort = filterApplicationsByRange(range === "all" ? valid : dated, range, now);
   const dimensions = group(cohort);
   const topRoleFamilies = dimensions.roleFamily
     .filter(({ label }) => label !== UNKNOWN)

@@ -9,6 +9,11 @@ type Analytics = ReturnType<typeof computeApplicationAnalytics>;
 type Dimension = keyof typeof DIMENSIONS;
 type Feedback = { reason: string; count: number }[];
 
+function rate(count: number, total: number) {
+  const percent = new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 1 }).format(count / total);
+  return `${percent} (${count}/${total})`;
+}
+
 function duration({ medianDays, samples }: AnalyticsBucket["responseTime"]) {
   if (medianDays === null) return "—";
   const value = medianDays < 1 ? `${(medianDays * 24).toFixed(1)} h` : `${medianDays.toFixed(1)} d`;
@@ -74,7 +79,7 @@ export function ApplicationAnalyticsPanel({ analytics, range, reasons }: {
   range: MetricsDateRange;
   reasons: Feedback;
 }) {
-  const [dimension, setDimension] = useState<Dimension>("channel");
+  const [dimension, setDimension] = useState<Dimension>("platform");
   const buckets = analytics.dimensions[dimension];
   const progress = analytics.weekly.progress.find((item) => item.dimension === dimension);
   return (
@@ -101,14 +106,15 @@ export function ApplicationAnalyticsPanel({ analytics, range, reasons }: {
       </div>
       <p className="mt-2 text-sm text-theme-text-dim">
         Ranks use the share reaching assessment, screen, interview or offer. Groups need at least {analytics.minimumApplications} applications.
-        Funnel columns count recorded milestones. Response includes rejections. Times are medians.
+        Rates use recorded milestones and show the count over applications sent. Replies include rejections.
+        Median times use applications with a known submission date and show the number timed.
       </p>
       {buckets.length ? (
         <div className="mt-3 overflow-x-auto">
           <table className="w-full whitespace-nowrap text-left text-sm">
             <thead className="bg-theme-surface text-theme-text-dim">
               <tr>
-                {[DIMENSIONS[dimension], "Rank", "Applied", "Viewed", "Any response", "Screen", "Interview", "Offer", "Advanced", "First response", "Rejection"].map((label) =>
+                {[DIMENSIONS[dimension], "Rank", "Applied", "Viewed", "Reply rate", "Screen", "Interview rate", "Offer", "Advanced", "Rejection rate", "First reply", "Time to rejection"].map((label) =>
                   <th key={label} scope="col" className="px-3 py-2 font-medium">{label}</th>)}
               </tr>
             </thead>
@@ -116,8 +122,8 @@ export function ApplicationAnalyticsPanel({ analytics, range, reasons }: {
               {buckets.map((b) => (
                 <tr key={b.label} className="border-b border-theme-surface-border">
                   <th scope="row" className="px-3 py-2 font-medium">{b.label}</th>
-                  {[b.smallSample ? "Small sample" : b.rank ?? "—", b.applied, b.viewed, b.responded, b.screen, b.interview, b.offer,
-                    b.advanced, duration(b.responseTime), duration(b.rejectionTime)].map((value, index) =>
+                  {[b.smallSample ? "Small sample" : b.rank ?? "—", b.applied, b.viewed, rate(b.responded, b.applied), b.screen, rate(b.interview, b.applied), b.offer,
+                    b.advanced, rate(b.rejected, b.applied), duration(b.responseTime), duration(b.rejectionTime)].map((value, index) =>
                     <td className="px-3 py-2 tabular-nums" key={index}>{value}</td>)}
                 </tr>
               ))}
