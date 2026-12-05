@@ -159,6 +159,13 @@ export function computeApplicationAnalytics(
   }
   const current = activity(lastWeek, now);
   const previous = activity(priorWeek, lastWeek);
+  const changes = [
+    ["applications sent", current.applied, previous.applied],
+    ["first responses", current.firstResponses, previous.firstResponses],
+    ["applications first advanced", current.firstAdvances, previous.firstAdvances],
+    ["first rejections", current.firstRejections, previous.firstRejections],
+  ] as const;
+  const summary = changes.map(([label, count, prior]) => `${label}: ${count} (previous week: ${prior})`).join(", ") + ".";
   const recent = group(filterApplicationsByRange(valid, "30d", now));
   const progress = dimensionKeys.map((dimension) => {
     const eligible = recent[dimension].filter((bucket) => bucket.rank !== null);
@@ -171,5 +178,5 @@ export function computeApplicationAnalytics(
     return { dimension, working, struggling };
   });
   return { minimumApplications: minimum, dimensions: group(filterApplicationsByRange(valid, range, now)),
-    weekly: { current, previous, progress } };
+    weekly: { current, previous, summary, progress } };
 }
