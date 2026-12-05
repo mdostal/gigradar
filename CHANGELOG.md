@@ -32,6 +32,19 @@ All notable changes to this project are documented in this file.
   replaced by `prepare()`, which stops on the review screen and returns
   `{ readResumeFileName, submit }`.
 
+- **Your whole career, with a source for every line.** Point
+  `npm run profile:ingest` at a folder of resumes, bios, a LinkedIn export
+  and your site, and gigradar builds a tree of employers, dated roles,
+  clients, projects and skills. Every entry shows the file and passage it
+  came from; an old and a current resume merge into one employer; dates
+  that disagree are shown side by side. A file that cannot be read is
+  listed and skipped, and a second run over unchanged files makes no model
+  calls. Where the documents are wrong, state the fact once (through the
+  `save_profile_rule` MCP tool): your rule always wins, survives
+  re-imports, and is shown beside what it replaced. See it under **Career
+  profile**; drafts read the matching branch and pick the resume it came
+  from.
+
 - **File application receipts under a label.** Each mailbox on the
   **Mail** page has a new switch, off by default: gigradar moves automatic
   "application received" mail for your recorded applications under a

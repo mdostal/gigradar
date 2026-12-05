@@ -916,6 +916,10 @@ export interface DraftContent {
   resumeId?: string;
   /** PANT-1840: why `resumeId` was chosen ("rule 2 matched the title: /\\bai\\b/"), stamped when the draft is staged. */
   resumeReason?: string;
+  /** Imported career passages provided to the draft model. */
+  profileEvidence?: Array<{ source: string; passage: string; offset: number }>;
+  /** Passage used to select a stored resume by matching document bytes. */
+  resumeChoiceEvidence?: { source: string; passage: string; offset: number };
 }
 
 /**

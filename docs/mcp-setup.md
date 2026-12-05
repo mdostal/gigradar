@@ -1,6 +1,6 @@
 # Using gigradar as an MCP tool
 
-gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 66 tools
+gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 70 tools
 over stdio, so any MCP client (T3 Code, Claude Code, Claude Desktop, or
 another agent) can do everything the dashboard does: sweep, list and filter
 gigs, explain a rejection, edit the criteria and schedule, stage, edit and
@@ -38,6 +38,9 @@ sites or an LLM over the network. No tool is marked destructive.
 | `add_content` | idempotent write | Save applicant-provided writing in the user data directory. |
 | `list_drafts`, `get_draft` | read-only | Drafts (optionally by status), each with a gig summary. |
 | `get_prep_packet` | read-only | The stored interview prep packet for a gig. |
+| `get_profile_tree` | read-only | The imported career tree with your rules applied: date variants, source passages, and what each rule changed. |
+| `search_profile` | read-only | Relevant imported career nodes and their source passages. |
+| `save_profile_rule` | write, idempotent | Save one correction you stated about your career tree (same employer, not an employer, dates, rename, remove). It always wins over the documents. |
 | `list_issues` | read-only | Open (or all) issues. |
 | `list_sources` | read-only | Configured sources: id, label, enabled, kind. Never settings. |
 | `get_source_health` | read-only | Per source: login session state and open issues; plus the last scan cycle. |
