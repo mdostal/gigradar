@@ -11,6 +11,7 @@ import { recordTrackerRun, type TrackerRunSummary } from "../store/tracker-runs.
 import { saveTrackerSnapshot, type TrackerSnapshotVia } from "../store/tracker-snapshots.js";
 import type { StoredGig } from "../store/types.js";
 import type { Config } from "../types.js";
+import { recordTrackerDeadlines } from "./deadlines.js";
 import { getTracker, trackerSourceId, type StatusTracker, type TrackerRow } from "./tracker.js";
 
 export interface TrackerSyncResult {
@@ -27,7 +28,7 @@ export interface TrackerSyncResult {
   events: { gigKey: string; event: string }[];
   /** Applications started on the board and not submitted. Listed, never recorded as applied. `gigKey` is the stored gig the row is about, when there is one. */
   unfinished: { gigKey: string | null; title: string; company: string; jobId?: string; jobUrl?: string }[];
-  /** Rows that could not be placed: no title, or more than one stored application fits. Nothing was written for them. */
+  /** Rows that could not be placed: no title, or more than one stored application fits. No application or stage is written for them; an assessment the row asks for still reaches the due list. */
   unmatched: (TrackerRow & { reason: "no-title" | "ambiguous"; matchCount?: number })[];
   /** Labels the tracker has no meaning for, verbatim. The row is still matched; its stage is left alone. */
   unknownLabels: { label: string; gigKey: string | null; title: string; company: string }[];
@@ -113,6 +114,11 @@ function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly Stored
   const strong = pick(byIdentity, hasApplication, own);
   if (strong || identityOnly) return strong;
 
+  if (row.jobId) {
+    const byExternalId = pick(gigs.filter((g) => g.externalId === row.jobId), hasApplication, own);
+    if (byExternalId) return byExternalId;
+  }
+
   const title = normalizeTitle(row.title);
   const byName = gigs.filter((g) =>
     g.company && row.company
@@ -131,7 +137,8 @@ export interface ReconcileOptions extends DbOption {
  * its gig (`matchRow()`); record the application as found on the board
  * when there is none (on the stored gig when one exists under any source,
  * so no duplicate gig is made); then move its stage or record an event as
- * the tracker's label map says. Each row is its own transaction, and
+ * the tracker's label map says, and record what the row says is due
+ * (`recordTrackerDeadlines()`). Each row is its own transaction, and
  * running the same rows twice changes nothing the second time.
  */
 export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly TrackerRow[], opts: ReconcileOptions = {}): TrackerSyncResult {
@@ -140,7 +147,10 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
   const result: TrackerSyncResult = { trackerId: tracker.id, rows: rows.length, moved: [], found: [], current: [], events: [], unfinished: [], unmatched: [], unknownLabels: [] };
   const hasApplicationStmt = db.prepare("SELECT 1 FROM applications WHERE gig_key = ?");
   const hasApplication = (key: string) => Boolean(hasApplicationStmt.get(key));
-  const meaning = (label: string) => tracker.labels[label.trim().toLowerCase()];
+  const meaning = (label: string) => {
+    const key = label.trim().toLowerCase();
+    return Object.hasOwn(tracker.labels, key) ? tracker.labels[key] : undefined;
+  };
 
   for (const raw of rows) {
     const row = tracker.normalizeRow ? tracker.normalizeRow(raw, { readAt: now }) : raw;
@@ -161,21 +171,36 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
       });
       continue;
     }
+    const labels = [row.stageLabel, ...(row.signals ?? [])].filter((label) => label.trim());
+    const unknown = labels.filter((label) => !meaning(label));
+    const reportUnknown = (gigKey: string | null) => {
+      for (const label of unknown) {
+        result.unknownLabels.push({ label, gigKey, title: row.title, company: row.company });
+      }
+    };
+    // A row that cannot be placed still reaches the due list, with no application.
+    const rowEvidence = row.applicationUrl ?? row.jobUrl ?? tracker.listUrl;
     if (untitled && !hasIdentity) {
       result.unmatched.push({ ...row, reason: "no-title" });
+      recordTrackerDeadlines(undefined, row, rowEvidence, { db, now });
+      reportUnknown(null);
       continue;
     }
     withTransaction(db, () => {
       const match = matchRow(tracker, row, listGigs({}, { db }), hasApplication, untitled);
       if (untitled && !match) {
         result.unmatched.push({ ...row, reason: "no-title" });
+        recordTrackerDeadlines(undefined, row, rowEvidence, { db, now });
+        reportUnknown(null);
         return;
       }
       if (match && "ambiguous" in match) {
         result.unmatched.push({ ...row, reason: "ambiguous", matchCount: match.ambiguous });
+        recordTrackerDeadlines(undefined, row, rowEvidence, { db, now });
+        reportUnknown(null);
         return;
       }
-      const evidence = row.applicationUrl ?? row.jobUrl ?? tracker.listUrl;
+      const evidence = rowEvidence;
       const meta = { source: "tracker" as const, evidence, at: now };
 
       let gigKey: string;
@@ -214,20 +239,22 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
         }
       }
 
+      // Before the labels move the stage: an assessment is judged against where the application stood.
+      recordTrackerDeadlines(gigKey, row, evidence, { db, now });
+
       const title = match?.gig.title ?? row.title.trim();
       const company = match?.gig.company ?? (row.company.trim() || null);
       const before = (db.prepare("SELECT stage FROM applications WHERE gig_key = ?").get(gigKey) as { stage: ApplicationStage }).stage;
       let stage = before;
       let movedBy = "";
 
-      for (const label of [row.stageLabel, ...(row.signals ?? [])]) {
-        if (label.trim().length === 0) continue;
+      reportUnknown(gigKey);
+      for (const label of labels) {
         const means = meaning(label);
         const labelEvidence = `${label.trim()} (${evidence})`;
         if (!means) {
           // Kept verbatim on the application, and reported; never guessed at.
-          result.unknownLabels.push({ label, gigKey, title: row.title, company: row.company });
-          recordApplicationEvent(gigKey, `label: ${label.trim()}`, meta, { db });
+          recordApplicationEvent(gigKey, `label: ${label}`, meta, { db, preserveEventText: true });
         } else if ("event" in means) {
           if (recordApplicationEvent(gigKey, means.event, { ...meta, evidence: labelEvidence }, { db })) {
             result.events.push({ gigKey, event: means.event });

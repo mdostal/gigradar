@@ -139,6 +139,30 @@ const fixtures: FormFixture[] = [
     },
   },
   {
+    id: "linkedin-easy-apply",
+    platform: "linkedin-easy-apply",
+    description: "Multi-step Easy Apply with a required resume verified on review",
+    gig: { ...gig, url: "https://www.linkedin.com/jobs/view/8000001/" },
+    steps: [
+      {
+        title: "Contact information",
+        fields: [{ id: "first_name", label: "First name", kind: "text", required: true }],
+      },
+      {
+        title: "Resume",
+        fields: [{ id: "resume", label: "Resume", kind: "file", required: true }],
+      },
+    ],
+    expected: {
+      outcome: "submit",
+      resumeId: "ai-agentic",
+      answers: {
+        first_name: { value: "Jordan", source: "profile" },
+        resume: { value: "ai-agentic", source: "resume" },
+      },
+    },
+  },
+  {
     id: "lever",
     platform: "lever",
     description: "A required custom radio card with No before Yes",

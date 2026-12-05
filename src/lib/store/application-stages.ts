@@ -32,9 +32,10 @@ export type ApplicationStage = (typeof APPLICATION_STAGES)[number];
  * - `apply-engine`: gigradar sent the application itself
  * - `import`: a bulk import of applications made elsewhere
  * - `scan`: a scan noticed the listing was gone
+ * - `automation`: an inactivity rule
  * - `migration`: derived from what the store held before the ledger existed
  */
-export const STAGE_SOURCES = ["tracker", "mail", "manual", "apply-engine", "import", "scan", "migration"] as const;
+export const STAGE_SOURCES = ["tracker", "mail", "manual", "apply-engine", "import", "scan", "automation", "migration"] as const;
 export type StageSource = (typeof STAGE_SOURCES)[number];
 
 export function isApplicationStage(value: unknown): value is ApplicationStage {

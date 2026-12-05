@@ -87,6 +87,21 @@ const needs: Needs = {
 
 To enable unattended application queue draining, set `apply.dailyDrainTime` in your config JSON to a local time such as `"07:15"` and restart `npm run scheduler`. The job runs once per date in `profile.timezone`, at the first scheduler tick at or after the configured time. It runs independently of the scan schedule. Omit the setting to disable it. Install Chromium with `npx playwright install chromium` on the scheduler host.
 
+The dashboard and MCP tool `list_application_due` show application deadlines, replies needed and applications awaiting a response. The scheduler sends a desktop summary at 09:00 in `profile.timezone` when there is something due within 48 hours, overdue, awaiting a reply or gone quiet. Set `applicationDue` in config.json to override the defaults:
+
+```json
+{
+  "applicationDue": {
+    "nudgeAfterDays": 7,
+    "ghostAfterDays": 30,
+    "closeWhenPostingCloses": true
+  }
+}
+```
+
+Set either day threshold to zero to turn that rule off. Deadline extraction uses labelled timestamps with an explicit offset, UTC or GMT. Mail can also specify a duration such as “complete the assessment within 48 hours”, measured from the message time.
+
+
 The drain uses the existing submit policy and rolling 24-hour platform limits. Policy-blocked items stay queued for a later day. The kill switch takes effect before the next item and is checked again just before submitting. Each run publishes its summary in Issues and attempts a desktop notification.
 
 ## Status

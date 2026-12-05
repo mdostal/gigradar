@@ -50,6 +50,7 @@ const EXPECTED = {
   mark_draft_submitted: WRITE,
   check_submit: WRITE,
   get_apply_tally: READ_ONLY,
+  list_application_due: READ_ONLY,
   get_apply_overview: READ_ONLY,
   list_apply_queue: READ_ONLY,
   list_needs_answer: READ_ONLY,

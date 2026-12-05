@@ -1665,6 +1665,10 @@ established. "I'm done" (`finishCopilotSessionAction`) always closes the
 browser session AND resolves the issue together, in one action — never one
 without the other.
 
+An `"Application needs human verification"` issue from the apply loop gets
+the same co-pilot, keyed on the issue's `applyQueueId` instead of a source:
+see "Challenges go to the person" under the apply loop below.
+
 ## LLM+Playwright profile-assist (`profile-assist` epic)
 
 Populates `Profile.roles`/`Profile.skills`/apply-profile fields with the
@@ -1829,7 +1833,8 @@ Greenhouse, is PANT-1857).
   is not a success. `ApplyResult.submitAttempted` tells a `failed` or
   `needs-human` after the click (outcome unknown, check before retrying)
   from one before it. An exception from the driver or actuator returns
-  `failed` with its message. The actuator is always closed and
+  `failed` with its message. The actuator is always closed (unless a
+  challenge page was handed to a person through `deps.handOff`, below) and
   `onAttemptEnd` is called exactly once; if it throws, the result is still
   returned with a reason saying it could not be logged.
 - **What a result holds.** An `ApplyResult` has the status, the reasons, the
@@ -2340,7 +2345,7 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   writes. A `TrackerRow` is what the page shows:
   `company`, `title`, `stageLabel` (verbatim), and when the row has them
   `updatedText`, `applicationUrl`, `jobUrl`, `jobId`, `appliedAt`,
-  `signals`, `list` and `thread`. A tracker throws on a signed-out page (no silent
+  `signals`, `list`, `thread`, `deadlineText` and `assessmentDomains`. A tracker throws on a signed-out page (no silent
   zero) and lets a `VerificationChallengeError` through.
 - **Registration.** `registerTracker()` / `getTracker()` /
   `listTrackers()`, the same shape as `registerSource()`. Built-ins are
@@ -2358,7 +2363,8 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   1. **Match across every source id.** First by identity: the board's job
      id (the `externalId` of one of the board's own gigs, or read out of
      any stored gig's URL by `jobIdFromUrl`), or the row's job or
-     application URL (`listingIdentity()`). Then by company and normalised
+     application URL (`listingIdentity()`). Next, try the external job ID
+     on imported gigs. Then match by company and normalised
      title (`sameCompanyRole()`, the same comparison the apply queue
      dedupes with); when either side has no company, by title alone among
      the board's own gigs. Several fits narrow to the one that has an
@@ -2372,7 +2378,11 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
      path, else company + title). A row with no `appliedAt` is stored with
      `date_known = 0`: it is left out of per-day submission counts and of
      the rolling 24h count the daily cap reads, because nothing says when
-     it was sent.
+     it was sent. What the row says is due (`deadlineText`, plus the
+     hosts in `assessmentDomains`) is recorded here for every tracker by
+     `recordTrackerDeadlines()` (`src/lib/trackers/deadlines.ts`): an
+     assessment request and any labelled deadline. A row that cannot be
+     placed still raises its assessment request, with no application.
   3. **Apply the label.** `shouldMoveStage()` decides whether the board's
      stage replaces the one on record: the board's `applied` never undoes
      anything, a weaker in-progress label never undoes a stronger one
@@ -2436,11 +2446,10 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   read or written, `settings.sessionStatePath` is not needed, there is no
   retry tier behind it, and the endpoint never appears in a log line or an
   error.
-- **Daily sync** (`src/scheduler/daily-trackers.ts`). On the first scan
-  cycle of each local day (`tracker_sync_days` holds the claim, so a
-  restart does not repeat it), every tracker that has a fetch and whose source is enabled runs
-  once (a tracker with `isConfigured`, LinkedIn's, also needs that to be
-  true: its source is enabled on most installs with no session at all). A tracker that cannot run does not stop the others. One issue,
+- **Daily sync** (`src/scheduler/daily-trackers.ts`). A dedicated
+  scheduler job checks for enabled trackers each minute and syncs them on
+  the first eligible tick of the local day. `tracker_sync_days` holds the
+  claim across restarts. A tracker that cannot run does not stop the others. One issue,
   "Application status sync summary", gives moved, new, unmatched, needs
   sign-in and needs human (with the URL to clear). The next day's run is
   the retry.
@@ -2496,6 +2505,22 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   (`last_inbound_message_at`, `replied_since_inbound`;
   `setApplicationThread()`, read back by `listApplicationLedger()`). Times
   only, never a message. No built-in page reader fills it yet.
+
+### Loading a private tracker
+
+Keep the adapter in user storage. In its module, import `registerTracker`
+from `src/lib/trackers/tracker.ts` in the running gigradar checkout and
+call it with the adapter. Add a source config with the tracker's `sourceId`
+(or `id` if omitted) and enable the source for daily sync. From the gigradar
+checkout, preload the private module when starting each process that uses it:
+
+```sh
+node --experimental-sqlite --import tsx --import file:///absolute/path/private-tracker.mts src/scheduler/index.ts
+node --experimental-sqlite --import tsx --import file:///absolute/path/private-tracker.mts src/mcp/server.ts
+```
+
+A custom host can import the adapter before starting the scheduler or serving
+MCP. Registration lives in the process that loads the adapter.
 
 ## Apply loop (`src/lib/apply/apply-loop.ts`)
 
@@ -2570,7 +2595,37 @@ What the loop guarantees whatever a driver does:
 - A `submitted` result is also written with `recordApplication()`
   (channel = the platform), which marks the draft submitted and the gig
   applied, so dedupe and the daily cap see it on every channel.
-- `needs-human` before any submit (captcha, sign-in wall) raises an issue
+- **Challenges go to the person, never to the engine** (PANT-1867). A
+  reCAPTCHA, hCaptcha, Cloudflare check or emailed security code is
+  reported by the driver as `human-verification` with its kind
+  (`FormSnapshot.humanVerification`), and the engine stops there wherever it
+  shows (on open, after the fill, after the submit click) with
+  `needs-human` and `ApplyResult.humanVerification`. It performs no further
+  action on the page and never clicks submit past a challenge; nothing in
+  the code fills a response token or calls a solving service
+  (`engine/__tests__/human-verification.test.ts` pins both, over every
+  challenge fixture). The loop keeps the item `parked` (not failed) and
+  raises an `"Application needs human verification"` issue
+  (`HUMAN_VERIFICATION_ISSUE_TITLE`) whose context names the queue item,
+  the gig, the form URL and the challenge kind. The page is left as filled:
+  the optional `handOff` dep (`ApplyDeps.handOff` /
+  `ApplyLoopOptions.handOff`) receives the live actuator, and when it
+  returns true the engine does not close it. `apply:drain --headed` hands
+  every challenge page to the person this way; headless runs close the
+  page, and on `/issues` the issue renders the same verification co-pilot
+  as a scan's, opened by `openApplyCopilotAction(issueId)` on the item's
+  form URL read from the stored issue (`openApplyCopilotSession()`, a real
+  Chrome window with no stored cookies, one per item). Finishing it
+  (`finishApplyCopilotAction(sessionId, issueId, how)`) closes the window,
+  resolves the issue and does what the owner picked. "Cleared it: put it
+  back in the queue" (`how: "requeue"`) calls
+  `resumeAfterHumanVerification()`, which puts the item back in the queue.
+  "I sent it myself" (`how: "sent"`) calls `markApplicationSent()`, so an
+  application the person sent from that window is never sent a second
+  time. An item whose submit was already clicked (`needsCheck`) is not
+  requeued: it may have been sent, so it waits for the owner's answer on
+  `/apply`.
+- Any other `needs-human` before a submit (a sign-in wall) raises an issue
   with the posting's URL.
 - The result log stores question labels and where each answer came from,
   never an answer's value.
@@ -2633,7 +2688,7 @@ the rest of this doc:
   each route's HTTP methods, the absence of those imports, and that a
   staged draft stays `draft` with a registered `SubmitAdapter` uncalled.
 - **Credentials via Pantheon's secrets facade only** (`POST
-  /api/secrets/inject`, `target: "file"`): the inbound operator token, and
+  /api/secrets/inject`, `target: "file"`): gigradar's inbound caller token, and
   any per-run secrets `GIGRADAR_PANTHEON_SECRETS` maps. Fail closed: no
   resolvable token means every request is refused. Same never-log,
   never-return discipline as "Secrets" above.
