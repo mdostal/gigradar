@@ -19,7 +19,7 @@ import { computeTier } from "../matching/score-tiering.js";
 import { applyAiVerification } from "../matching/ai-verify.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
 import { applyRankBucketAiOverlay, ruleOnlyRankBucketAssignment } from "../matching/rank-bucket-ai-overlay.js";
-import { gigKey, listApplyQueue, listGigs, listGroupScores, recordScan, saveDraft } from "../store/index.js";
+import { gigKey, listApplyQueue, listGigs, listGroupScores, recordScan, resolveGigKey, saveDraft } from "../store/index.js";
 import type { DbOption, RecordScanOptions, SourceScanBatch } from "../store/index.js";
 import { loadConfig } from "../config/load.js";
 import { generateDraft, resolveApplicationFormat } from "./draft.js";
@@ -509,9 +509,13 @@ export async function runRadar(
           finishInboxLead(lead, "duplicate", opts);
           return false;
         }
+        const stored = recordScan([{ sourceId: source.id, gigs: [match.gig], isFullScan: false }], opts).upserted[0]!;
+        if (!stored.inserted) {
+          finishInboxLead(lead, "duplicate", opts);
+          return false;
+        }
         if (!finishInboxLead(lead, "queued", opts)) return false;
-        recordScan([{ sourceId: source.id, gigs: [match.gig], isFullScan: false }], opts);
-        enqueueGigForApply(key, opts);
+        enqueueGigForApply(stored.key, opts);
         return true;
       });
       if (queued) {
@@ -591,7 +595,7 @@ export async function stageApplication(
     r.gig, config.profile, config.applyProfile, credential, format, resumeId,
     config.applicationTerms, config.content ?? {}, confirmedAnswers, listAvoidedDraftPhrases(storeOpts.db),
   );
-  saveDraft(gigKey(r.gig.sourceId, r.gig.externalId), content, storeOpts);
+  saveDraft(resolveGigKey(gigKey(r.gig.sourceId, r.gig.externalId), storeOpts), content, storeOpts);
 
   return { gig: r.gig, content, status: "draft" };
 }

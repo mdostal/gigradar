@@ -1,0 +1,115 @@
+import { expect, it } from "vitest";
+import { mergeGigs, undoGigMerge } from "../gig-merges.js";
+import {
+  ensureGig, getDraft, getPerson, listApplicationLedger, listGigs, listStageHistory,
+  recordApplication, recordScan, saveDraft, setApplicationStage, upsertPerson,
+} from "../index.js";
+import { at, useTempDb } from "./apply-store-helpers.js";
+
+const temp = useTempDb("gig-merges");
+
+function seed(sourceId: string, externalId: string, url: string) {
+  return ensureGig({ sourceId, externalId, url, title: "Platform Engineer", company: "Northwind Robotics" }, { db: temp.db() }).key;
+}
+
+function apply(gigKey: string) {
+  recordApplication({ gigKey, channel: "manual", resumeUsed: "invented-resume", answersUsed: null, confirmation: null, submittedAt: at(5) }, { db: temp.db() });
+}
+
+it("links both board-ID and applied company/title duplicates during ingest", () => {
+  const db = temp.db();
+  const key = seed("digest", "alpha", "https://www.linkedin.com/jobs/view/platform-engineer-12345/");
+  const viaBoard = { sourceId: "linkedin", externalId: "12345", title: "Different board title", url: "https://www.linkedin.com/jobs/view/12345/?trk=fiction" };
+  const batch = [{ sourceId: "linkedin", gigs: [viaBoard] }];
+  expect(recordScan(batch, { db }).upserted).toEqual([{ key, inserted: false }]);
+  apply(key);
+
+  const mirror = { sourceId: "mirror", externalId: "other", title: "Platform Engineer (Remote)", company: "NORTHWIND Robotics Inc.", url: "https://jobs.example.test/one" };
+  expect(ensureGig(mirror, { db })).toEqual({ key, inserted: false });
+  expect(ensureGig(mirror, { db })).toEqual({ key, inserted: false });
+  const distinct = { ...viaBoard, externalId: "6789", title: "Platform Engineer", company: "Northwind Robotics", url: "https://www.linkedin.com/jobs/view/6789/" };
+  expect(ensureGig(distinct, { db }).inserted).toBe(true);
+  expect(listGigs({}, { db })).toHaveLength(2);
+});
+
+it("moves application history, draft and person links, then restores them on undo", () => {
+  const db = temp.db();
+  const keep = seed("board", "first", "https://jobs.example.test/one");
+  const duplicate = seed("mirror", "second", "https://mirror.example.test/two");
+  apply(duplicate);
+  setApplicationStage(duplicate, "interview", { source: "manual", at: at(8) }, { db });
+  saveDraft(duplicate, { coverText: "A fictional application", answers: {} }, { db });
+  const person = upsertPerson({ name: "Ada Example", applications: [{ gigKey: duplicate, relation: "recruiter" }] }, { db });
+
+  const merge = mergeGigs(keep, duplicate, { db });
+  expect(mergeGigs(keep, duplicate, { db })).toEqual(merge);
+  expect(listGigs({}, { db })).toMatchObject([{ key: keep, status: "interview" }]);
+  expect(listApplicationLedger({ db })).toMatchObject([{ gigKey: keep, stage: "interview", resumeUsed: "invented-resume" }]);
+  expect(listStageHistory({ gigKey: keep }, { db })).toHaveLength(2);
+  expect(getDraft(keep, { db })?.content.coverText).toBe("A fictional application");
+  expect(getPerson(person.id, { db })?.applications).toEqual([{ gigKey: keep, relation: "recruiter" }]);
+  expect(seed("mirror", "second", "https://mirror.example.test/two")).toBe(keep);
+  expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+
+  undoGigMerge(merge.id, { db });
+  expect(listGigs({}, { db }).map((gig) => gig.key).sort()).toEqual([keep, duplicate].sort());
+  expect(listApplicationLedger({ db })).toMatchObject([{ gigKey: duplicate, stage: "interview" }]);
+  expect(listStageHistory({ gigKey: duplicate }, { db })).toHaveLength(2);
+  expect(getDraft(duplicate, { db })?.content.coverText).toBe("A fictional application");
+  expect(getPerson(person.id, { db })?.applications).toEqual([{ gigKey: duplicate, relation: "recruiter" }]);
+  expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+});
+
+it("keeps both applications' history and restores an overlapping draft from the snapshot", () => {
+  const db = temp.db();
+  const keep = seed("board", "first", "https://jobs.example.test/one");
+  const duplicate = seed("mirror", "second", "https://mirror.example.test/two");
+  apply(keep);
+  apply(duplicate);
+  setApplicationStage(duplicate, "screen", { source: "manual", at: at(8) }, { db });
+  saveDraft(keep, { coverText: "First draft", answers: {} }, { db });
+  saveDraft(duplicate, { coverText: "Second draft", answers: {} }, { db });
+  const { id } = mergeGigs(keep, duplicate, { db });
+  expect(listApplicationLedger({ db })).toMatchObject([{ gigKey: keep, stage: "screen" }]);
+  expect(listStageHistory({ gigKey: keep }, { db })).toHaveLength(3);
+  expect(getDraft(keep, { db })?.content.coverText).toBe("First draft");
+  undoGigMerge(id, { db });
+  expect(getDraft(duplicate, { db })?.content.coverText).toBe("Second draft");
+  expect(listApplicationLedger({ db })).toHaveLength(2);
+});
+
+it("refuses to undo over a later edit and rolls back attempted reversal", () => {
+  const db = temp.db();
+  const keep = seed("board", "first", "https://jobs.example.test/one");
+  const duplicate = seed("mirror", "second", "https://mirror.example.test/two");
+  saveDraft(duplicate, { coverText: "Before", answers: {} }, { db });
+  const { id } = mergeGigs(keep, duplicate, { db });
+  saveDraft(keep, { coverText: "Later edit", answers: {} }, { db });
+  expect(() => undoGigMerge(id, { db })).toThrow(/changed since/);
+  expect(getDraft(keep, { db })?.content.coverText).toBe("Later edit");
+  expect(listGigs({}, { db })).toHaveLength(1);
+  expect(seed("mirror", "second", "https://mirror.example.test/two")).toBe(keep);
+});
+
+it("keeps existing tracker history when upgrading to partial outcomes", async () => {
+  const { closeDb, getDb } = await import("../db.js");
+  const { latestTrackerRuns, recordTrackerRun } = await import("../tracker-runs.js");
+  const old = temp.db();
+  const path = old.prepare("PRAGMA database_list").all().find((row) => row.name === "main")!.file as string;
+  old.exec(`
+    DROP TABLE tracker_runs;
+    CREATE TABLE tracker_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, tracker_id TEXT NOT NULL, ran_at TEXT NOT NULL,
+      outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'needs-sign-in', 'needs-human', 'failed')),
+      summary TEXT, error TEXT
+    ) STRICT;
+    INSERT INTO tracker_runs (id, tracker_id, ran_at, outcome) VALUES (5, 'fiction', '2026-03-01T00:00:00Z', 'ok');
+  `);
+  closeDb();
+  const db = getDb({ path });
+  recordTrackerRun({ trackerId: "fiction", outcome: "partial", ranAt: at(5) }, { db });
+  expect(latestTrackerRuns({ db })).toMatchObject([{
+    lastOk: { id: 5, outcome: "ok" },
+    last: { id: 6, outcome: "partial" },
+  }]);
+});

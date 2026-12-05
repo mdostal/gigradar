@@ -4,6 +4,18 @@
 // to run on every connection open. If the shape ever needs to change under
 // existing data, add PRAGMA user_version-guarded ALTER TABLE steps here
 // rather than editing the CREATE TABLE below out from under existing DBs.
+export const TRACKER_RUNS_SQL = `
+CREATE TABLE IF NOT EXISTS tracker_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tracker_id TEXT NOT NULL,
+  ran_at TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'partial', 'needs-sign-in', 'needs-human', 'failed')),
+  summary TEXT,
+  error TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_tracker_runs_tracker ON tracker_runs(tracker_id, id);
+`;
+
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS scheduled_apply_runs (
   local_day TEXT PRIMARY KEY
@@ -49,6 +61,24 @@ CREATE TABLE IF NOT EXISTS gigs (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_gigs_source_external ON gigs(source_id, external_id);
 CREATE INDEX IF NOT EXISTS idx_gigs_status ON gigs(status);
 CREATE INDEX IF NOT EXISTS idx_gigs_unavailable ON gigs(unavailable_since);
+CREATE TABLE IF NOT EXISTS gig_aliases (
+  alias_key TEXT PRIMARY KEY,
+  gig_key TEXT NOT NULL REFERENCES gigs(key),
+  source_id TEXT NOT NULL,
+  external_id TEXT NOT NULL,
+  url TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_gig_aliases_gig ON gig_aliases(gig_key);
+
+CREATE TABLE IF NOT EXISTS gig_merges (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  keep_key TEXT NOT NULL,
+  duplicate_key TEXT NOT NULL,
+  merged_at TEXT NOT NULL,
+  snapshot TEXT NOT NULL,
+  undone_at TEXT
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS inbox_followups (
   mailbox TEXT NOT NULL,
   message_id TEXT NOT NULL,
@@ -163,15 +193,7 @@ CREATE INDEX IF NOT EXISTS idx_stage_history_stage ON application_stage_history(
 -- One row per run of a status tracker (#289), ok or not: what it changed,
 -- or why it could not run. The daily sync and the dashboard read the
 -- latest row per tracker. \`summary\` is counts and gig keys only.
-CREATE TABLE IF NOT EXISTS tracker_runs (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  tracker_id TEXT NOT NULL,
-  ran_at TEXT NOT NULL,
-  outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'partial', 'needs-sign-in', 'needs-human', 'failed')),
-  summary TEXT,
-  error TEXT
-) STRICT;
-CREATE INDEX IF NOT EXISTS idx_tracker_runs_tracker ON tracker_runs(tracker_id, id);
+${TRACKER_RUNS_SQL}
 
 -- What a board's applications list said, and when (#302): the rows of one
 -- read, as JSON, whether gigradar fetched the page or the rows were

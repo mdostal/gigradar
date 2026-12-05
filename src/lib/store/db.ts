@@ -17,7 +17,7 @@ import path from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { getDefaultDbPath } from "./path.js";
 import { backfillStageHistory } from "./application-stages.js";
-import { SCHEMA_SQL } from "./schema.js";
+import { SCHEMA_SQL, TRACKER_RUNS_SQL } from "./schema.js";
 
 // `node:sqlite` is loaded via createRequire (not a static `import`) so a
 // missing --experimental-sqlite flag surfaces as our own explainable error
@@ -138,11 +138,31 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   // PANT-1910: the closing date a source stated, for the daily brief's ranking.
   ensureColumn(db, "gigs", "closes_at", "TEXT");
   ensureDraftsSubmittingStatus(db);
-  ensureTrackerRunsPartialOutcome(db);
   ensureApplicantAnswersTopicShape(db);
   ensureApplyQueueColumns(db);
   ensureApplicationLedger(db);
+  ensureTrackerRunOutcomes(db);
   return db;
+}
+
+/** Expand the CHECK constraint on databases that predate partial runs. */
+function ensureTrackerRunOutcomes(db: DatabaseSyncType): void {
+  const hasPartial = () => {
+    const definition = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'tracker_runs'").get();
+    return String(definition?.sql).includes("'partial'");
+  };
+  if (hasPartial()) return;
+  withTransaction(db, () => {
+    if (hasPartial()) return;
+    db.exec(`
+      ALTER TABLE tracker_runs RENAME TO tracker_runs_old;
+      DROP INDEX IF EXISTS idx_tracker_runs_tracker;
+      ${TRACKER_RUNS_SQL}
+      INSERT INTO tracker_runs (id, tracker_id, ran_at, outcome, summary, error)
+        SELECT id, tracker_id, ran_at, outcome, summary, error FROM tracker_runs_old;
+      DROP TABLE tracker_runs_old;
+    `);
+  });
 }
 
 /**
@@ -249,27 +269,6 @@ function ensureDraftsSubmittingStatus(db: DatabaseSyncType): void {
     execWithBusyRetry(db, SCHEMA_SQL, DEFAULT_BUSY_TIMEOUT_MS);
     db.exec(`INSERT INTO application_drafts SELECT * FROM application_drafts_pre_submitting`);
     db.exec(`DROP TABLE application_drafts_pre_submitting`);
-  });
-}
-
-/**
- * `tracker_runs.outcome` gained `'partial'` (#327: a read that holds fewer
- * rows than the board reports). SQLite cannot alter a CHECK constraint, so
- * a table created before that is rebuilt once, keeping its rows.
- */
-function ensureTrackerRunsPartialOutcome(db: DatabaseSyncType): void {
-  const row = db
-    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tracker_runs'`)
-    .get() as { sql: string } | undefined;
-  if (!row || row.sql.includes("'partial'")) return;
-
-  withTransaction(db, () => {
-    db.exec(`DROP INDEX IF EXISTS idx_tracker_runs_tracker`);
-    db.exec(`ALTER TABLE tracker_runs RENAME TO tracker_runs_pre_partial`);
-    execWithBusyRetry(db, SCHEMA_SQL, DEFAULT_BUSY_TIMEOUT_MS);
-    db.exec(`INSERT INTO tracker_runs (id, tracker_id, ran_at, outcome, summary, error)
-      SELECT id, tracker_id, ran_at, outcome, summary, error FROM tracker_runs_pre_partial`);
-    db.exec(`DROP TABLE tracker_runs_pre_partial`);
   });
 }
 

@@ -3,6 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { BoardSyncStatus } from "../board-sync-status";
 
+vi.mock("@/lib/store/gigs", () => ({ getGig: (key: string) => ({ key }) }));
+vi.mock("@/lib/store/gig-merges", () => ({ listActiveGigMerges: () => [] }));
+vi.mock("../gig-merge-controls", () => ({ GigMergeControls: () => null, UndoGigMergeButton: () => null }));
+
 vi.mock("@/lib/config/save", () => ({
   readRawConfig: () => ({
     sources: [
@@ -21,6 +25,14 @@ vi.mock("@/lib/store/tracker-runs", () => ({
       ranAt: "2026-12-04T17:00:00.000Z",
       summary: { moved: 2, found: 1, unmatched: 0, unknownLabels: 0 },
     },
+  }, {
+    trackerId: "wellfound",
+    last: { outcome: "partial", summary: { rows: 3, reportedRows: 5 } },
+    lastOk: null,
+  }, {
+    trackerId: "linkedin",
+    last: { outcome: "ok", summary: { ambiguous: [["digest:invented", "linkedin:invented"]] } },
+    lastOk: null,
   }],
 }));
 
@@ -33,5 +45,6 @@ it("shows the last successful changes alongside a later challenge and identifies
   expect(html).toContain("Status source: application email");
   expect(html).toContain("Wellfound");
   expect(html).toContain("No successful sync yet");
-  expect(html).not.toContain("LinkedIn");
+  expect(html).toContain("Read 3 of 5 reported rows.");
+  expect(html).toContain("Ambiguous row fits digest:invented, linkedin:invented");
 });

@@ -128,6 +128,30 @@ describe("paging through a tab", () => {
     expect((await readTrackerTab(page, "applied", `${TRACKER}?stage=applied`, PACE)).map((r) => r.jobId)).toEqual(Array.from({ length: 14 }, (_, i) => String(1000 + i)));
   });
 
+  it("reports the default tab even when the URL claims the requested tab", async () => {
+    const html = cardsPage(1000, 2, false).replace("<body>", '<body><label><input type="radio" checked>Applied · 2</label>');
+    const url = `${TRACKER}?stage=in_progress`;
+    const { page } = trackerPage([html], { addressAfter: () => url });
+    await expect(readTrackerTab(page, "in_progress", url, PACE)).rejects.toThrow(/requested the in_progress list.*showed the applied list/);
+    expect(() => importTrackerRows("linkedin", { html, list: "archived" })).toThrow(/requested the archived list.*showed the applied list/);
+  });
+
+  it("reports a short tab against its own displayed count", async () => {
+    const html = cardsPage(1000, 2, false).replace("<body>", '<body><label><input type="radio" checked>Applied · 3</label>');
+    const { page } = trackerPage([html]);
+    await expect(readTrackerTab(page, "applied", `${TRACKER}?stage=applied`, PACE)).rejects.toMatchObject({ read: 2, reported: 3 });
+    expect(importTrackerRows("linkedin", { html })).toMatchObject({ outcome: "partial", rows: 2, reportedRows: 3 });
+    expect(listGigs()).toEqual([]);
+  });
+
+  it.each(["in_progress", "archived"] as const)("reads the selected %s fixture", async (tab) => {
+    const html = fixture(`linkedin-${tab.replace("_", "-")}.html`);
+    const url = `${TRACKER}?stage=${tab}`;
+    const { page } = trackerPage([html], { addressAfter: () => url });
+    expect(await readTrackerTab(page, tab, url, PACE)).toMatchObject([{ list: tab }]);
+    expect(linkedinTracker.parse!(html)).toMatchObject([{ list: tab }]);
+  });
+
   it("throws when Next was pressed and the cards never changed, instead of returning part of the tab", async () => {
     const { page } = trackerPage([cardsPage(1000, 10, true), cardsPage(1010, 10, false)], { stuckAt: 0 });
     await expect(readTrackerTab(page, "applied", `${TRACKER}?stage=applied`, PACE)).rejects.toThrow(/did not show its next page after 10 cards/);
@@ -138,7 +162,7 @@ describe("fetchApplications", () => {
   const cfg: SourceConfig = { id: "linkedin", enabled: true, settings: { sessionStatePath: "/fake/linkedin.json" } };
   interface SessionOptions { url: string; allowedOrigins: string[]; attended: boolean; isAuthenticated(page: unknown): Promise<boolean> }
 
-  it("reads the four tabs one after another, on linkedin.com only", async () => {
+  it("reads the five tabs one after another, on linkedin.com only", async () => {
     const order: string[] = [];
     let open = 0;
     withBrowserSessionMock.mockImplementation(async (options: SessionOptions) => {
@@ -151,7 +175,7 @@ describe("fetchApplications", () => {
       return options.url.endsWith("stage=applied") ? [{ company: "Acme Robotics", title: "Fractional CTO", stageLabel: "", jobId: "4100200301", list: "applied" }] : [];
     });
     const rows = await linkedinTracker.fetchApplications!(cfg);
-    expect(order).toEqual(["applied", "interview", "in_progress", "saved"].map((s) => `${TRACKER}?stage=${s}`));
+    expect(order).toEqual(["applied", "interview", "in_progress", "saved", "archived"].map((s) => `${TRACKER}?stage=${s}`));
     expect(rows).toHaveLength(1);
   });
 

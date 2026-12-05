@@ -26,6 +26,7 @@ import { listIssues, resolveIssue, resolveIssuesForSource } from "../../lib/noti
 import { customLlmSource } from "../../lib/sources/custom-llm-source.js";
 import { KNOWN_SOURCES } from "../../lib/sources/origins.js";
 import { registerAllSources } from "../../lib/sources/register-all.js";
+import { mergeGigs, undoGigMerge } from "../../lib/store/gig-merges.js";
 import { getLastScanCycle, recordScanCycle } from "../../lib/store/scan-cycles.js";
 import { latestTrackerRuns } from "../../lib/store/tracker-runs.js";
 import { TrackerRowsSchema } from "../../lib/trackers/extract.js";
@@ -234,6 +235,31 @@ export function registerOpsTools(server: McpServer): void {
       annotations: WRITE_IDEMPOTENT,
     },
     (args) => runTool(() => importTrackerRows(args.trackerId, { rows: args.rows, html: args.html, takenAt: args.takenAt, list: args.list, reportedRows: args.reportedRows })),
+  );
+
+  server.registerTool(
+    "merge_gigs",
+    {
+      title: "Merge duplicate gigs",
+      description: "Fold two records for one posting into the chosen gig. Keeps a local snapshot and returns the merge ID for undo_gig_merge.",
+      inputSchema: {
+        keepKey: z.string().min(1).describe("The opaque gig key to keep."),
+        duplicateKey: z.string().min(1).describe("The opaque gig key for the duplicate posting."),
+      },
+      annotations: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+    },
+    ({ keepKey, duplicateKey }) => runTool(() => mergeGigs(keepKey, duplicateKey)),
+  );
+
+  server.registerTool(
+    "undo_gig_merge",
+    {
+      title: "Undo a gig merge",
+      description: "Restore both gig records from the snapshot for a merge ID. Refuses to overwrite edits made after the merge.",
+      inputSchema: { id: z.number().int().positive() },
+      annotations: WRITE_IDEMPOTENT,
+    },
+    ({ id }) => runTool(() => undoGigMerge(id)),
   );
 
   server.registerTool(

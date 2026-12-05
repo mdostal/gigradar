@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { countRecentApplications, getGig, listApplicationLedger, listApplications, listGigs, listStageHistory, recordScan, setApplicationStage } from "../../store/index.js";
 import { listApplicationDue } from "../../store/application-due.js";
 import { latestTrackerRuns } from "../../store/tracker-runs.js";
-import { reconcileTrackerRows, shouldMoveStage, syncTracker } from "../reconcile.js";
+import { reconcileTrackerRows, shouldMoveStage, summarizeTrackerSync, syncTracker } from "../reconcile.js";
 import { getTracker, listTrackers, registerTracker, type StatusTracker, type TrackerRow } from "../tracker.js";
 import { historyOf, seedApplication, seedGig, stageOf, useTrackerDb } from "./tracker-test-helpers.js";
 
@@ -134,6 +134,19 @@ describe("matching", () => {
     seedApplication(applied);
     const result = reconcileTrackerRows(board, [row({ company: "", stageLabel: "Closed" })], { now: NOW });
     expect(result.moved.map((m) => m.gigKey)).toEqual([applied]);
+    expect(result.unmatched).toEqual([]);
+  });
+
+  it("reports the candidate gig keys when more than one fit has an application", () => {
+    const first = seedGig({ sourceId: "exampleboard", externalId: "dup-1", title: "Fractional CTO" });
+    const second = seedGig({ sourceId: "exampleboard", externalId: "dup-2", title: "Fractional CTO" });
+    seedGig({ sourceId: "exampleboard", externalId: "dup-3", title: "Fractional CTO" });
+    seedApplication(first);
+    seedApplication(second);
+    const result = reconcileTrackerRows(board, [row({ company: "", stageLabel: "Closed" })], { now: NOW });
+    expect(result.unmatched).toMatchObject([{ reason: "ambiguous", matchCount: 2, candidateGigKeys: [first, second] }]);
+    expect(result.moved).toEqual([]);
+    expect(summarizeTrackerSync(result).ambiguous).toEqual([[first, second]]);
   });
 });
 
