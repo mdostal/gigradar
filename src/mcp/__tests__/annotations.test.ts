@@ -86,6 +86,7 @@ const EXPECTED = {
   get_weekly_review: READ_ONLY,
   set_weekly_review_action_status: WRITE_IDEMPOTENT,
   import_source_snapshot: WRITE_IDEMPOTENT,
+  check_board_setup: WRITE_OPEN_WORLD,
   generate_prep_packet: WRITE,
   list_pipeline: READ_ONLY,
   list_interview_rounds: READ_ONLY,

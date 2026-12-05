@@ -390,6 +390,15 @@
     return h("button", { type: "button", class: "seg-btn" + (active ? " active" : ""), "aria-pressed": active ? "true" : "false", onclick: onclick, disabled: !!state.busy }, label);
   }
 
+  // gigradar's score, then the board's own score beside it, labelled with
+  // the board (PANT-1961). Display only; the gate never reads the board's.
+  function scoreParts(r) {
+    return [
+      typeof r.matchScore === "number" ? "score " + r.matchScore.toFixed(2) : null,
+      typeof r.boardMatchScore === "number" ? (r.boardMatchSource || r.sourceId) + " " + Math.round(r.boardMatchScore) + "%" : null,
+    ];
+  }
+
   function shortlistRow(r, v, reload) {
     var groupId = state.filters.groupId || undefined;
     return h("tr", { class: r.pick ? "pick" : null },
@@ -401,7 +410,7 @@
         h("button", { type: "button", class: "link", onclick: function () { openGig(r.key); }, disabled: !!state.busy }, r.title),
         h("div", { class: "muted small" },
           r.pick ? badge("Top pick", "pick") : null,
-          [r.company, r.sourceId, "seen " + fmtDate(r.firstSeen)].filter(Boolean).join(" · "))),
+          [r.company, r.sourceId, "seen " + fmtDate(r.firstSeen)].concat(scoreParts(r)).filter(Boolean).join(" · "))),
       h("td", { "data-label": "Tier" }, r.tier ? badge(r.tier, r.tier) : badge("untiered"), " ", badge(r.band, r.band === "in-band" ? null : "muted")),
       h("td", { "data-label": "Rate" }, fmtRate(r.rate), r.weeklyHours ? h("div", { class: "muted small" }, r.weeklyHours + " h/wk") : null),
       h("td", { "data-label": "Bucket" }, bucketSelect(r.key, r.rankBucket, v.rankBuckets, groupId, reload)),
