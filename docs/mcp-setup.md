@@ -1,6 +1,6 @@
 # Using gigradar as an MCP tool
 
-gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 76 tools
+gigradar ships an MCP server (`src/mcp/server.ts`) that exposes tools
 over stdio, so any MCP client (T3 Code, Claude Code, Claude Desktop, or
 another agent) can do everything the dashboard does: sweep, list and filter
 gigs, explain a rejection, edit the criteria and schedule, stage, edit and
@@ -25,7 +25,7 @@ decide whether to ask before a call. **read-only** tools change nothing.
 **write** tools change local state. **write, idempotent** tools end in the
 same state if called twice. **write, open-world** tools also reach job
 sites or an LLM over the network. No tool is marked destructive.
-`src/mcp/__tests__/annotations.test.ts` pins every tool to its profile.
+`src/mcp/__tests__/annotations.test.ts` checks the registered annotations and verifies this table.
 
 | Tool | Annotations | What it does |
 | --- | --- | --- |
@@ -34,9 +34,11 @@ sites or an LLM over the network. No tool is marked destructive.
 | `explain_gate` | read-only | Why a gig passed or was rejected by a group, rule by rule, in the gate's own words. |
 | `get_status_summary` | read-only | Sources configured and needing attention, profile completeness, last scan. |
 | `get_metrics` | read-only | The `/metrics` rollups: status and outcome counts, the draft funnel, daily discovered and submitted series. |
-| `list_content`, `search_content` | read-only | List applicant library metadata or search enabled excerpts. |
-| `add_content` | idempotent write | Save applicant-provided writing in the user data directory. |
-| `list_drafts`, `get_draft` | read-only | Drafts (optionally by status), each with a gig summary. |
+| `list_content` | read-only | List applicant library metadata. |
+| `search_content` | read-only | Search enabled applicant library excerpts. |
+| `add_content` | write, idempotent | Save applicant-provided writing in the user data directory. |
+| `list_drafts` | read-only | List drafts, optionally by status, each with a gig summary. |
+| `get_draft` | read-only | Read one draft with its gig summary. |
 | `get_prep_packet` | read-only | The stored interview prep packet for a gig. |
 | `get_profile_tree` | read-only | The imported career tree with your rules applied: date variants, source passages, and what each rule changed. |
 | `search_profile` | read-only | Relevant imported career nodes and their source passages. |
@@ -45,11 +47,14 @@ sites or an LLM over the network. No tool is marked destructive.
 | `list_sources` | read-only | Configured sources: id, label, enabled, kind. Never settings. |
 | `get_source_health` | read-only | Per source: login session state and open issues; plus the last scan cycle. |
 | `get_config` | read-only | The raw config document. `env:` references come back as literal strings; any other secret-looking value is masked. |
-| `list_role_templates`, `list_source_presets`, `list_resumes` | read-only | The setup catalogs, and the stored resumes (id, label, upload time). |
+| `list_role_templates` | read-only | List the role templates in the setup catalog. |
+| `list_source_presets` | read-only | List the source presets in the setup catalog. |
+| `list_resumes` | read-only | List stored resumes with their IDs, labels and upload times. |
 | `open_shortlist` | read-only | Opens the **Shortlist** app: glance header, Sweep button, filterable table. Same filters as `list_gigs` (`view`, `groupId`, `tier`, `status`, `search`, `rankBucket`). |
 | `open_gig` | read-only | Opens the **Gig detail** app for one gig: JD, per-rule gate reasons, rank bucket, draft, prep packet. |
 | `open_draft` | read-only | Opens the **Draft review** app for a gig's draft: edit, approve or reject, copy-ready text, "I submitted it". |
-| `update_gig_status`, `bulk_update_gig_status` | write, idempotent | Set one or many gigs' pipeline status. |
+| `update_gig_status` | write, idempotent | Set one gig's pipeline status. |
+| `bulk_update_gig_status` | write, idempotent | Set the pipeline status of multiple gigs. |
 | `confirm_rank_bucket` | write, idempotent | Confirm (or clear) a gig's rank bucket in a group. |
 | `resolve_issue` | write, idempotent | Mark an issue resolved. |
 | `get_submit_policy` | read-only | The submit policy: default mode, overrides, cap, dry run, graduated rules, kill switch, and which sources gigradar can submit to itself. |
@@ -68,7 +73,7 @@ sites or an LLM over the network. No tool is marked destructive.
 | `test_custom_source` | write, open-world | Try a custom LLM source URL once and show what it would extract. Persists nothing. |
 | `generate_draft` | write | Stage a draft (LLM) for a gig, optionally with a `resumeId`. |
 | `update_draft_content` | write | Edit a draft's cover text and answers. Only while it is a `draft`. |
-| `set_draft_status` | write | Approve or reject a draft. Under the `on-approval` mode, approving submits it (when the source has a submit adapter). |
+| `set_draft_status` | write, open-world | Approve or reject a draft. Under the `on-approval` mode, approving submits it (when the source has a submit adapter). |
 | `submit_application` | write, open-world | Submit one gig's draft now through its source's submit adapter, if the policy allows it. |
 | `check_submit` | write | Ask the policy whether an agent that fills the form itself may send this one. Records the decision. |
 | `list_application_due` | read-only | List application deadlines, replies needed and applications awaiting a response, ordered by time. |
@@ -89,8 +94,8 @@ sites or an LLM over the network. No tool is marked destructive.
 | `list_pipeline` | read-only | Every active conversation with its rounds, next step and date. |
 | `list_scheduling_requests` | read-only | Scheduling requests and their drafts. Pass `includeClosed` to find an answered or sent request. |
 | `list_scheduling_send_log` | read-only | Delivery attempts and their results for the given request ID. |
-| `review_scheduling_requests` | write, external | Check for replies and prepare drafts. Can send if an explicit auto rule and mailbox grant apply. |
-| `approve_scheduling_reply` | write, external | Send the exact approved draft through the separate Gmail send grant and policy. |
+| `review_scheduling_requests` | write, open-world | Check for replies and prepare drafts. Can send if an explicit auto rule and mailbox grant apply. |
+| `approve_scheduling_reply` | write, open-world | Send the exact approved draft through the separate Gmail send grant and policy. |
 | `mark_scheduling_answered` | write, idempotent | Close a request after answering directly. |
 | `set_scheduling_policy` | write, idempotent | Set manual, on-approval or auto with named senders or stages. |
 | `confirm_scheduling_booking` | write, idempotent | Create or update the interview round using a confirmed time with an offset and the meeting URL. |
