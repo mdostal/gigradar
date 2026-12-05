@@ -125,7 +125,7 @@ describe("wellfoundTracker", () => {
     const result = await sync();
     expect(result.unknownLabels.map((u) => u.label)).toEqual(["Under Consideration"]);
     expect(result.unmatched.map((u) => u.reason)).toEqual(["no-title"]);
-    expect(historyOf(key).at(-1)).toEqual(["event", "label: under consideration"]);
+    expect(historyOf(key).at(-1)).toEqual(["event", "label: Under Consideration"]);
   });
 
   it("throws a specific error before opening a browser when settings.sessionStatePath is missing", async () => {
