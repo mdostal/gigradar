@@ -100,10 +100,24 @@ export function extractLinkedInRows(doc: Document): TrackerRow[] {
       card = up;
     }
 
+    // The live card (read signed in, 2026-12-04) is one link around the whole
+    // card: <a><div><figure/><div><p>title</p><p>company · place</p>...</div></div></a>.
+    // The title is the link's first paragraph. A verified job repeats it:
+    // <p><span>Title (Verified job)</span><span aria-hidden="true">Title</span></p>.
     let title = "";
     for (const sameJob of card.querySelectorAll('a[href*="/jobs/view/"]')) {
-      const text = (sameJob.textContent ?? "").replace(/\s+/g, " ").trim();
-      if (text.length > title.length) title = text;
+      const heading = sameJob.querySelector("p");
+      if (!heading) continue;
+      const plain = heading.querySelector('span[aria-hidden="true"]') ?? heading;
+      title = (plain.textContent ?? "").replace(/\s+/g, " ").replace(/\s*\(Verified job\)\s*$/i, "").trim();
+      if (title) break;
+    }
+    // An older card: the title is a link of its own, the longest one to the job.
+    if (!title) {
+      for (const sameJob of card.querySelectorAll('a[href*="/jobs/view/"]')) {
+        const text = (sameJob.textContent ?? "").replace(/\s+/g, " ").trim();
+        if (text.length > title.length) title = text;
+      }
     }
     let company = "";
     for (const el of card.querySelectorAll("*")) {
@@ -294,7 +308,9 @@ export const linkedinTracker: StatusTracker = {
   listUrl: tabUrl("applied"),
   pageUrls: (Object.keys(TABS) as Tab[]).map(tabUrl),
   labels: LABELS,
-  lists: { in_progress: "unfinished", saved: "not-applied", unknown: "not-applied" },
+  // "archived" (a fifth tab on the live page, 2026-12-04) holds closed postings; the page does not say
+  // which of them were applied to, so a row from it never records an application.
+  lists: { in_progress: "unfinished", saved: "not-applied", archived: "not-applied", unknown: "not-applied" },
   fetchApplications,
   isConfigured,
   parse: EXTRACTOR.parse,
