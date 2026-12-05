@@ -63,11 +63,15 @@ function employmentFindings(snapshot: ProfileSnapshot, tree: ProfileTree): Profi
     }
     const node = role ?? employer;
     if (!node.dates.length) return [];
-    if (node.dates.some(({ start, end }) =>
+    const matchingDates = node.dates.filter(({ start, end }) =>
       (entry.start === undefined || start === null || dateMatches(entry.start, start)) &&
-      (entry.end === undefined || dateMatches(entry.end, end)))) return [];
+      (entry.end === undefined || dateMatches(entry.end, end)));
+    const unknownDates = matchingDates.length > 0 && matchingDates.every(({ start, end }) =>
+      (entry.start === undefined && start !== null) || (entry.end === undefined && end !== null));
+    if (matchingDates.length && !unknownDates) return [];
+    const stale = entry.end === null && node.dates.every(({ end }) => end !== null);
     return [{
-      kind: entry.end === null && node.dates.every(({ end }) => end !== null) ? "stale" as const : "mismatch" as const,
+      kind: unknownDates ? "missing" : stale ? "stale" : "mismatch",
       field: "employment" as const, observed,
       expected: {
         value: node.dates.map(({ start, end }) => ({ start, end })),

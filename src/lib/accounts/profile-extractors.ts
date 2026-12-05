@@ -22,10 +22,10 @@ function readProfile(document: Document, pageUrl: string, rules: ProfileSelector
       return Array.from(new Set(nodes.map(reader.value).filter((text): text is string => Boolean(text))));
     },
     date(value: string | undefined) {
-        if (!value || !/^\d{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?)?$/.test(value)) return undefined;
-        if (value.length < 10) return value;
-        const parsed = new Date(value);
-        return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().startsWith(value) ? value : undefined;
+      if (!value || !/^\d{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?)?$/.test(value)) return undefined;
+      if (value.length < 10) return value;
+      const parsed = new Date(value);
+      return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().startsWith(value) ? value : undefined;
     },
     employment(root: ParentNode) {
       return Array.from(root.querySelectorAll('[data-profile-employment], [itemprop="hasOccupation"]')).flatMap((row) => {
