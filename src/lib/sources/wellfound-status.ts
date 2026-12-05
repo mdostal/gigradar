@@ -212,11 +212,11 @@ export async function reconcileWellfoundStatuses(cfg: SourceConfig): Promise<Rec
     const normalizedRowTitle = normalizeTitle(row.title);
     const matches = localGigs.filter((g) => normalizeTitle(g.title) === normalizedRowTitle);
     const [match] = matches;
-    if (match && matches.length === 1 && sameCompanyRole(
+    const evidence = new URL(row.href, APPLICATIONS_URL).href;
+    const matchedKey = match && matches.length === 1 && sameCompanyRole(
       { company: row.company, role: row.title }, { company: match.company, role: match.title },
-    )) {
-      recordTrackerDeadlines(match.key, [row.statusLabel, row.updatedText, row.deadlineText].filter(Boolean).join(" "), new URL(row.href, APPLICATIONS_URL).href);
-    }
+    ) ? match.key : undefined;
+    recordTrackerDeadlines(matchedKey, row, evidence);
 
     const newStatus = STATUS_LABEL_MAP[row.statusLabel.toLowerCase()];
     if (!newStatus) {
@@ -234,6 +234,7 @@ export async function reconcileWellfoundStatuses(cfg: SourceConfig): Promise<Rec
       recordScan([{ sourceId: "wellfound", gigs: [{ sourceId: "wellfound", externalId, title: row.title, company: row.company || undefined, url: `https://wellfound.com${row.href}` }], isFullScan: false }]);
       const key = gigKey("wellfound", externalId);
       setStatus(key, newStatus);
+      recordTrackerDeadlines(key, row, evidence);
       if (outcomeReason) setOutcome(key, outcomeReason, row.statusLabel);
       result.backfilled.push({ key, title: row.title, status: newStatus });
       continue;

@@ -76,6 +76,7 @@ export interface ApplicationStatusRow {
   statusLabel: string;
   updatedText: string;
   deadlineText?: string;
+  assessmentDomains?: string[];
 }
 
 /**
@@ -174,7 +175,13 @@ export async function scrapeApplicationStatuses(page: Page): Promise<Application
       const statusLabel = (cells[3]?.textContent ?? "").trim();
       const updatedText = (cells[4]?.textContent ?? "").trim();
       const deadlineText = cells.slice(5).map((cell) => cell.textContent?.trim()).filter(Boolean).join(" ");
-      if (titleLine.length > 0) rows.push({ company, title: titleLine, statusLabel, updatedText, ...(deadlineText && { deadlineText }) });
+      const assessmentDomains = Array.from(tr.querySelectorAll<HTMLAnchorElement>("a[href]"))
+        .filter((anchor) => anchor.protocol === "https:").map((anchor) => anchor.hostname);
+      if (titleLine.length > 0) rows.push({
+        company, title: titleLine, statusLabel, updatedText,
+        ...(deadlineText && { deadlineText }),
+        ...(assessmentDomains.length > 0 && { assessmentDomains }),
+      });
     }
     return rows;
   });
@@ -275,11 +282,11 @@ export async function reconcileGoFractionalStatuses(cfg: SourceConfig): Promise<
     const normalizedRowTitle = normalizeTitle(row.title);
     const matches = localGigs.filter((g) => normalizeTitle(g.title) === normalizedRowTitle);
     const [match] = matches;
-    if (match && matches.length === 1 && sameCompanyRole(
+    const evidence = WORK_URL;
+    const matchedKey = match && matches.length === 1 && sameCompanyRole(
       { company: row.company, role: row.title }, { company: match.company, role: match.title },
-    )) {
-      recordTrackerDeadlines(match.key, [row.statusLabel, row.updatedText, row.deadlineText].filter(Boolean).join(" "), WORK_URL);
-    }
+    ) ? match.key : undefined;
+    recordTrackerDeadlines(matchedKey, row, evidence);
 
     const newStatus = STATUS_LABEL_MAP[row.statusLabel.toLowerCase()];
     if (!newStatus) {
@@ -297,6 +304,7 @@ export async function reconcileGoFractionalStatuses(cfg: SourceConfig): Promise<
       recordScan([{ sourceId: "gofractional", gigs: [{ sourceId: "gofractional", externalId, title: row.title, company: row.company || undefined, url: WORK_URL }], isFullScan: false }]);
       const key = gigKey("gofractional", externalId);
       setStatus(key, newStatus);
+      recordTrackerDeadlines(key, row, evidence);
       if (outcomeReason) setOutcome(key, outcomeReason, row.statusLabel);
       result.backfilled.push({ key, title: row.title, status: newStatus });
       continue;

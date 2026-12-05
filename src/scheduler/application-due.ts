@@ -10,7 +10,7 @@ export async function runDailyApplicationDue(
 ): Promise<void> {
   applyApplicationDueRules(rules, now, opts);
   const items = listApplicationDue(rules, now, opts);
-  const upcoming = items.filter((item) => item.source && Date.parse(item.at) <= now + 48 * 3_600_000);
+  const upcoming = items.filter((item) => item.source && item.at && Date.parse(item.at) <= now + 48 * 3_600_000);
   const quiet = items.filter((item) => item.kind === "waiting" && (item.quiet || item.stage === "ghosted"));
   const replies = items.filter((item) => item.kind === "needs-reply");
   if (upcoming.length + quiet.length + replies.length === 0) return;

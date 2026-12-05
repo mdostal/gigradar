@@ -1,3 +1,4 @@
+import { listAssessmentRequests } from "./assessments.js";
 import type { DeadlineKind } from "../inbox/deadlines.js";
 import type { Config } from "../types.js";
 import { setApplicationStage } from "./applications.js";
@@ -64,15 +65,17 @@ function activeApplications(opts: DbOption) {
 }
 
 export interface ApplicationDueItem {
-  gigKey: string;
+  gigKey: string | null;
   title: string;
   company: string | null;
-  stage: ApplicationStage;
+  stage: ApplicationStage | null;
   kind: DeadlineKind | "needs-reply" | "waiting";
-  at: string;
+  at: string | null;
   quiet: boolean;
   source?: Deadline["source"];
   evidence?: string;
+  requestId?: string;
+  briefing?: ReturnType<typeof listAssessmentRequests>[number]["briefing"];
 }
 
 export function listApplicationDue(rules: DueRules = {}, now = Date.now(), opts: DbOption = {}): ApplicationDueItem[] {
@@ -90,7 +93,22 @@ export function listApplicationDue(rules: DueRules = {}, now = Date.now(), opts:
     ))`).all() as unknown as (Omit<Deadline, "observedAt"> & { gigKey: string })[];
   const items: ApplicationDueItem[] = [];
   const hasAction = new Set<string>();
+  const briefed = new Set<string>();
+  for (const request of listAssessmentRequests({ db })) {
+    const { gigKey, stage, company, source, evidence, briefing } = request;
+    if (request.status === "ignored" || stage === "withdrawn" || stage === "rejected" || stage === "expired") continue;
+    const title = request.title ?? briefing.format ?? "Assessment request";
+    items.push({
+      gigKey, title, company, stage, source, evidence, briefing, kind: "assessment",
+      requestId: JSON.stringify([source, request.key]), at: briefing.deadline, quiet: false,
+    });
+    if (gigKey) {
+      hasAction.add(gigKey);
+      if (briefing.deadline) briefed.add(JSON.stringify([gigKey, source, briefing.deadline]));
+    }
+  }
   for (const deadline of deadlines) {
+    if (deadline.kind === "assessment" && briefed.has(JSON.stringify([deadline.gigKey, deadline.source, deadline.dueAt]))) continue;
     const app = applications.get(deadline.gigKey);
     if (!app || (deadline.kind === "scheduled" && Date.parse(deadline.dueAt) < now)) continue;
     const { gigKey, title, company, stage } = app;
@@ -108,7 +126,7 @@ export function listApplicationDue(rules: DueRules = {}, now = Date.now(), opts:
       quiet: !needsReply && nudgeDays > 0 && nudgeAt <= now,
     });
   }
-  return items.sort((a, b) => a.at.localeCompare(b.at) || a.gigKey.localeCompare(b.gigKey) || a.kind.localeCompare(b.kind));
+  return items.sort((a, b) => (a.at ?? "~").localeCompare(b.at ?? "~") || (a.gigKey ?? "").localeCompare(b.gigKey ?? "") || a.kind.localeCompare(b.kind));
 }
 
 export function applyApplicationDueRules(rules: DueRules, now: number, opts: DbOption = {}): void {

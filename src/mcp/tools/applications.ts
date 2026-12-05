@@ -11,7 +11,7 @@ import { READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
 export function registerApplicationTools(server: McpServer): void {
   server.registerTool("list_application_due", {
     title: "List application deadlines and follow-ups",
-    description: "Read the local time-ordered due list, including deadlines, replies needed and applications waiting for a response.",
+    description: "Read the local time-ordered due list, including pre-start assessment briefings, deadlines, replies needed and applications waiting for a response.",
     inputSchema: {},
     annotations: READ_ONLY,
   }, () => runTool(() => listApplicationDue(ApplicationDueConfigSchema.safeParse(readRawConfig()?.applicationDue).data)));
