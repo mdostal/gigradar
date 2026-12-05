@@ -50,6 +50,7 @@ function baseData(overrides: Partial<ConfigPageData> = {}): ConfigPageData {
     sourcesWithOpenIssues: [],
     trackerSourceIds: [],
     mail: { mailboxes: [], connected: 0, applications: 0, outcomesUnread: false, unreadAddresses: [] },
+    accountOffers: [],
     subtitle: "Editing your existing config.json.",
     ...overrides,
   };

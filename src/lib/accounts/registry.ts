@@ -67,7 +67,7 @@ function rawSources(raw: Record<string, unknown>): SourceConfig[] {
 }
 
 /** Registered trackers whose source is configured: tracker id -> source id. */
-function activeTrackers(sources: readonly SourceConfig[], trackers?: readonly { id: string; sourceId: string }[]): Map<string, string> {
+export function activeTrackers(sources: readonly SourceConfig[], trackers?: readonly { id: string; sourceId: string }[]): Map<string, string> {
   const all = trackers ?? (registerAllTrackers(), listTrackers().map((t) => ({ id: t.id, sourceId: trackerSourceId(t) })));
   const configured = new Set(sources.map((s) => s.id));
   return new Map(all.filter((t) => configured.has(t.sourceId)).map((t) => [t.id, t.sourceId]));

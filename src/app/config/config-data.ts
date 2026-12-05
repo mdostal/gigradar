@@ -1,4 +1,6 @@
 import { registeredTrackerSourceIds } from "@/lib/trackers/register-all";
+import { missingAccountOffers, type AccountOffer } from "@/lib/accounts/offers";
+import { activeTrackers } from "@/lib/accounts/registry";
 // config-dashboard-and-section-pages story: shared data-loading logic for
 // both the new dashboard home (page.tsx) and every /config/[section] page
 // -- extracted from the old single-page config/page.tsx verbatim (same
@@ -54,6 +56,8 @@ export interface ConfigPageData {
   trackerSourceIds: string[];
   /** #294: the connected mailboxes and their health. */
   mail: MailCoverage;
+  /** PANT-1941: platforms a source or tracker reads that have no account entry yet. */
+  accountOffers: AccountOffer[];
   subtitle: string;
 }
 
@@ -121,5 +125,7 @@ export const loadConfigPageData = cache(async function loadConfigPageData(): Pro
       "An existing config.json failed validation, so a blank form is shown below — saving will overwrite the invalid file once the form itself validates.";
   }
 
-  return { mail: mailCoverage(initial.sources), trackerSourceIds: registeredTrackerSourceIds(), initial, configExists, parsedSuccessfully: parsed.success, portunusAvailable, sessionReadiness, sourcesWithOpenIssues, subtitle };
+  const accountOffers = missingAccountOffers(initial.accounts ?? [], initial.sources, activeTrackers(initial.sources));
+
+  return { mail: mailCoverage(initial.sources), accountOffers, trackerSourceIds: registeredTrackerSourceIds(), initial, configExists, parsedSuccessfully: parsed.success, portunusAvailable, sessionReadiness, sourcesWithOpenIssues, subtitle };
 });
