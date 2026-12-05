@@ -224,8 +224,6 @@ export async function scrapeApplicationStatuses(page: Page, url: string = APPLIC
  */
 function parse(html: string, requestedList?: string): TrackerRow[] {
   const rows = EXTRACTOR.parse(html);
-  if (rows.length === 0) return rows;
-
   const list = requestedList === "archived" || (requestedList !== "ongoing" && rows.length > 0 && rows.every((row) => row.applicationUrl?.includes("/jobs/applications/archived/"))) ? "archived" : "ongoing";
   const reported = reportedWellfoundCounts(parseHTML(html).document as unknown as Document)[list];
   if (reported !== null && reported > rows.length) throw countMismatch(list, rows.length, reported);
