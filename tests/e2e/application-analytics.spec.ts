@@ -12,6 +12,7 @@ test("metrics shows recorded movement, a small sample, and local feedback reason
     submittedAt: new Date(Date.now() - 24 * 60 * 60_000).toISOString(),
     stage: "interview",
   }]);
+  if (!application) throw new Error("Failed to seed analytics application");
   setOutcome(application.gigKey, "rejected", "The salary was above our budget.");
   closeDb();
 

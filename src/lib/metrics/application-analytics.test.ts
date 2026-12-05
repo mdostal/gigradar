@@ -60,8 +60,8 @@ describe("application analytics", () => {
     ]));
     expect(analytics.weekly.current).toEqual({ applied: 2, firstResponses: 1, firstAdvances: 1, firstRejections: 1 });
     expect(analytics.weekly.previous).toEqual({ applied: 1, firstResponses: 0, firstAdvances: 0, firstRejections: 0 });
-    expect(analytics.weekly.progress[0].working).toContain("manual");
-    expect(computeApplicationAnalytics(applications, history, "7d", now, 2).dimensions.channel[0].advanced).toBe(0);
+    expect(analytics.weekly.progress.find((item) => item.dimension === "channel")?.working).toContain("manual");
+    expect(computeApplicationAnalytics(applications, history, "7d", now, 2).dimensions.channel.find((bucket) => bucket.label === "manual")?.advanced).toBe(0);
   });
 
   it("counts feedback locally with no model credential", async () => {

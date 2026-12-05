@@ -51,10 +51,12 @@ function emptyFunnel(): Funnel {
 }
 
 function latency(times: number[]): Latency {
+  if (times.length === 0) return { medianDays: null, samples: 0 };
   times.sort((a, b) => a - b);
   const middle = Math.floor(times.length / 2);
-  const median = times.length % 2 ? times[middle] : (times[middle - 1] + times[middle]) / 2;
-  return { medianDays: times.length ? median / DAY : null, samples: times.length };
+  const upper = times[middle]!;
+  const median = times.length % 2 ? upper : (times[middle - 1]! + upper) / 2;
+  return { medianDays: median / DAY, samples: times.length };
 }
 
 const advancedStages = new Set(["assessment", "screen", "interview", "offer"]);
