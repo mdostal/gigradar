@@ -185,7 +185,46 @@ export function extractGoFractionalRows(doc: Document): TrackerRow[] {
       // Rate and hours carry figures; the label is words only.
       if (!/[\d$]/.test(leaves[i]!)) stageLabel = leaves[i]!;
     }
-    const row: TrackerRow = { company: idAt > 1 ? leaves[1]! : "", title: idAt > 0 ? leaves[0]! : "", stageLabel, jobId: id[1]!.toLowerCase(), list: "past" };
+    // The live block (read signed in, 2026-12-04):
+    //   <a href="/work/jobs/..."><span>View </span>TITLE<span> at COMPANY</span></a>
+    //   or, for most jobs, <a href="https://www.gofractional.com/job/slug-xxxxxxxx">TITLE</a>
+    //   <p>COMPANY · Engineering · remote · <span>Job ID #xxxxxxxx</span></p>
+    // The title is the link's own text, outside its spans; the company
+    // opens the line that carries the Job ID.
+    let title = "";
+    let company = "";
+    let applicationUrl = "";
+    let jobUrl = "";
+    const link = card.querySelector('a[href*="/work/jobs/"], a[href*="gofractional.com/job/"]');
+    if (link) {
+      for (const node of link.childNodes) {
+        if (node.nodeType === 3) title += node.textContent ?? "";
+      }
+      title = title.replace(/\s+/g, " ").trim();
+      const line = (el.parentElement?.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (line.includes(" · ")) company = line.split(" · ")[0]!.trim();
+      if (!company) {
+        for (const span of link.querySelectorAll("span")) {
+          const at = (span.textContent ?? "").replace(/\s+/g, " ").trim().match(/^at (.+)$/i);
+          if (at) company = at[1]!;
+        }
+      }
+      try {
+        const target = new URL(link.getAttribute("href") ?? "", "https://app.gofractional.com/work");
+        if (target.protocol === "https:" && target.pathname.indexOf("/job/") === 0) jobUrl = target.origin + target.pathname;
+        else if (target.protocol === "https:") applicationUrl = target.href;
+      } catch {
+        applicationUrl = "";
+      }
+    }
+    // An older block: plain elements in order, title then company.
+    if (!title) {
+      title = idAt > 0 ? leaves[0]! : "";
+      company = idAt > 1 ? leaves[1]! : "";
+    }
+    const row: TrackerRow = { company, title, stageLabel, jobId: id[1]!.toLowerCase(), list: "past" };
+    if (applicationUrl) row.applicationUrl = applicationUrl;
+    if (jobUrl) row.jobUrl = jobUrl;
     if (updatedAt >= 0) row.updatedText = leaves[updatedAt]!;
     rows.push(row);
   }
