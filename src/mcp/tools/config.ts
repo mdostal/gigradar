@@ -57,7 +57,8 @@ export function redactSecrets(value: unknown, keyName = "", parentPath = ""): un
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactSecrets(v, k, [parentPath, keyName].filter(Boolean).join("."))]));
   }
   if (parentPath === "applyProfile.resumeRules" && keyName === "keywords") return value;
-  if (typeof value === "string" && SECRET_KEY_PATTERN.test(keyName) && !value.startsWith("env:") && value.length > 0) {
+  const reviewEndpoint = parentPath === "weeklyReview" && keyName === "cdpUrl";
+  if (typeof value === "string" && (reviewEndpoint || SECRET_KEY_PATTERN.test(keyName)) && !value.startsWith("env:") && value.length > 0) {
     // Known enum-valued settings whose names merely look secret-shaped.
     // An explicit list, not a "looks like an enum" heuristic: a pasted
     // value like "sk-live-..." would pass any such heuristic.
