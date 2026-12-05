@@ -15,8 +15,8 @@ import { getGmailAccessToken, gmailApiFetch, gmailApiPost } from "../sources/gma
 import { getDb } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import {
-  getMailMove, listReceiptCandidates, markMailMoveUndone, noteMailMoveProblem, recordMailMove, wasMovedBefore,
-  type MailMoveRecord, type ReceiptCandidate,
+  getMailMove, listMailMoves, listReceiptCandidates, markMailMoveUndone, noteMailMoveProblem, recordMailMove, wasMovedBefore,
+  type MailMoveRecord, type MailMoveState, type ReceiptCandidate,
 } from "../store/mail-moves.js";
 import type { SourceConfig } from "../types.js";
 import { ImapCannotMoveError, withImap, type ImapConnection } from "./imap-client.js";
@@ -254,4 +254,44 @@ export async function undoMailMove(source: SourceConfig, moveId: number, opts: F
   }
   markMailMoveUndone(moveId, { db, at: new Date(opts.now ?? Date.now()).toISOString() });
   return { ok: true };
+}
+
+/** One line of the move log as the dashboard shows it. It carries ids and names only, never mail text. */
+export interface FiledReceipt {
+  id: number;
+  sourceId: string;
+  mailbox: string;
+  /** The id the mailbox knows the message by. */
+  messageId: string;
+  label: string;
+  state: Exclude<MailMoveState, "kept">;
+  /** The application the receipt is for. */
+  title: string | null;
+  company: string | null;
+  detail: string | null;
+  /** When it was moved, listed, put back or last tried: ISO time. */
+  at: string;
+}
+
+export interface ReceiptFilingOverview {
+  /** Each mailbox's filing choice, by source id. */
+  mailboxes: Record<string, ReceiptFilingSettings>;
+  /** The move log, newest first. */
+  moves: FiledReceipt[];
+  /** Messages now filed under a label and out of an inbox. */
+  moved: number;
+}
+
+/** What the dashboard needs to show receipt filing: every mailbox's setting and the log. `sources` may be the raw rows. */
+export function receiptFilingOverview(sources: readonly SourceConfig[], opts: DbOption = {}): ReceiptFilingOverview {
+  const mailboxes: Record<string, ReceiptFilingSettings> = {};
+  for (const source of sources) {
+    if (source.kind === "gmail-digest" || source.kind === "imap-mailbox") mailboxes[source.id] = receiptFilingSettings(source);
+  }
+  const moves = listMailMoves(opts).map((move): FiledReceipt => ({
+    id: move.id, sourceId: move.sourceId, mailbox: move.mailbox, messageId: move.messageId, label: move.label,
+    state: move.state as FiledReceipt["state"], title: move.title, company: move.company, detail: move.detail,
+    at: move.undoneAt ?? move.movedAt ?? move.recordedAt,
+  }));
+  return { mailboxes, moves, moved: moves.filter((m) => m.state === "moved").length };
 }

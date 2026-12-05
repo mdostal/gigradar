@@ -9,8 +9,9 @@ import type { DbOption } from "./gigs.js";
  * - `undone`: moved, then put back from the dashboard. Never moved again.
  * - `would-move`: a dry run listed it; nothing in the mailbox changed.
  * - `failed`: the move was refused; `detail` says why. Retried a few times.
- * - `kept`: the same message as an earlier move that is back in the inbox
- *   (an IMAP message gets a new id when it returns). Never moved again.
+ * - `kept`: left alone for good: the same message as an earlier move that
+ *   is back in the inbox (an IMAP message gets a new id when it returns),
+ *   or one that is gone, renumbered, or has no Message-ID to find it by.
  */
 export type MailMoveState = "moved" | "undone" | "would-move" | "failed" | "kept";
 

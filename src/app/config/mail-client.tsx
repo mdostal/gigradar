@@ -9,7 +9,9 @@ import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { startGmailOAuthAction } from "./actions";
 import { addMailboxAction, removeMailboxAction, saveGmailClientAction, setMailboxPasswordAction, verifyMailboxAction } from "./mail-actions";
+import { FiledReceiptsList, ReceiptFilingSettingsRow } from "./receipt-filing-client";
 import type { MailCoverage, MailboxStatus } from "@/lib/inbox/mailboxes";
+import type { ReceiptFilingOverview } from "@/lib/inbox/receipt-filing";
 
 export interface MailSetup {
   coverage: MailCoverage;
@@ -18,6 +20,8 @@ export interface MailSetup {
   port: string;
   /** A Google OAuth client id and secret are already saved in `.env`. */
   gmailClientSaved: boolean;
+  /** Each mailbox's receipt-filing choice and the move log (#295). */
+  filing: ReceiptFilingOverview;
 }
 
 const STATE_LABEL: Record<MailboxStatus["state"], string> = {
@@ -145,7 +149,8 @@ export function MailClient({ setup }: { setup: MailSetup }) {
     <div className="mt-4 flex flex-col gap-6">
       <p className="text-sm text-theme-text-dim">
         gigradar reads each connected mailbox once a day, and on every scan, for confirmations, rejections, interview invitations and
-        replies to your applications. It only reads: it never sends, deletes or changes mail. Connect every address you apply from.
+        replies to your applications. It never sends or deletes mail, and it only reads unless you turn on receipt filing for a mailbox
+        below; then it also moves automatic receipts under a label. Connect every address you apply from.
       </p>
 
       {coverage.outcomesUnread && (
@@ -212,9 +217,18 @@ export function MailClient({ setup }: { setup: MailSetup }) {
                 <button type="button" className={PRIMARY} disabled={isPending || !newPassword.value} onClick={savePassword}>Save and verify</button>
               </div>
             )}
+            {setup.filing.mailboxes[m.sourceId] && (
+              <ReceiptFilingSettingsRow
+                key={JSON.stringify(setup.filing.mailboxes[m.sourceId])}
+                sourceId={m.sourceId} kind={m.kind} settings={setup.filing.mailboxes[m.sourceId]!}
+                onReconnect={() => connectGoogle(m.sourceId)}
+              />
+            )}
           </div>
         ))}
       </section>
+
+      <FiledReceiptsList moves={setup.filing.moves} />
 
       <section className="flex flex-col gap-3">
         <h2 className="font-theme-heading text-sm font-semibold text-theme-text">Add a mailbox</h2>
@@ -239,7 +253,9 @@ export function MailClient({ setup }: { setup: MailSetup }) {
                 <li>
                   Under <b>APIs &amp; Services → OAuth consent screen</b>, choose <b>External</b>, add the scope{" "}
                   <span className="font-theme-mono">https://www.googleapis.com/auth/gmail.readonly</span>, leave the app in Testing, and add
-                  each address you will connect as a test user.
+                  each address you will connect as a test user. If you will turn on receipt filing for a Gmail mailbox, also add{" "}
+                  <span className="font-theme-mono">https://www.googleapis.com/auth/gmail.modify</span>; gigradar asks for it only for a
+                  mailbox with filing on.
                 </li>
                 <li>
                   Under <b>APIs &amp; Services → Credentials → Create credentials → OAuth client ID</b>, choose <b>Web application</b> and add
@@ -280,7 +296,7 @@ export function MailClient({ setup }: { setup: MailSetup }) {
             <p className="text-theme-text-dim">
               For providers and accounts without an OAuth client. Create an app password at your mail provider (not your normal password) and
               enter it here: it is stored encrypted in your data directory&apos;s .env, and config.json only names the env var. gigradar opens
-              the inbox read-only.
+              the inbox read-only unless you turn on receipt filing for it.
             </p>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <label className="flex flex-col gap-1">Mailbox name<input className={INPUT} placeholder="for example work-mail" value={imap.name} onChange={(e) => setImap({ ...imap, name: e.target.value })} /></label>

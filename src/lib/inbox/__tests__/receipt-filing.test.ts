@@ -8,7 +8,7 @@ import { recordInboxMessages } from "../../store/inbox-followups.js";
 import { listMailMoves, listReceiptCandidates } from "../../store/mail-moves.js";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import type { SourceConfig } from "../../types.js";
-import { DEFAULT_RECEIPT_LABEL, fileReceipts, receiptFilingSettings, receiptLabelProblem, undoMailMove } from "../receipt-filing.js";
+import { DEFAULT_RECEIPT_LABEL, fileReceipts, receiptFilingOverview, receiptFilingSettings, receiptLabelProblem, undoMailMove } from "../receipt-filing.js";
 import { startFakeImap, type FakeImap } from "./imap-test-server.js";
 
 const temp = useTempDb("receipt-filing");
@@ -77,6 +77,26 @@ describe("settings", () => {
     expect(receiptLabelProblem("imap-mailbox", "Reçus")).toBeDefined();
     expect(receiptLabelProblem("gmail-digest", "inbox")).toBeDefined();
     expect(receiptLabelProblem("gmail-digest", "  ")).toBeDefined();
+  });
+});
+
+describe("receiptFilingOverview", () => {
+  it("gives every mailbox's choice and the log with message ids, and no other source", async () => {
+    seed(); readMail({ receipt: "g-receipt", rejection: "g-rejection", interview: "g-interview", assessment: "g-assessment" });
+    stubGmail();
+    const on = gmailSource({ fileReceipts: true });
+    await fileReceipts(on, MAILBOX, { db: temp.db(), gmailAccess: access(GMAIL_MODIFY_SCOPE), now: Date.parse("2026-11-03T00:00:00Z") });
+    const overview = receiptFilingOverview([on, imapSource(1), { id: "board", enabled: true } as SourceConfig], { db: temp.db() });
+    expect(overview.mailboxes).toEqual({
+      "gmail-a": { enabled: true, dryRun: false, label: DEFAULT_RECEIPT_LABEL },
+      "imap-a": { enabled: false, dryRun: false, label: DEFAULT_RECEIPT_LABEL },
+    });
+    expect(overview.moved).toBe(1);
+    expect(overview.moves).toEqual([expect.objectContaining({
+      sourceId: "gmail-a", mailbox: MAILBOX, messageId: "g-receipt", state: "moved", label: DEFAULT_RECEIPT_LABEL,
+      title: "Widget Engineer a", company: "Example Labs",
+    })]);
+    expect(JSON.stringify(overview)).not.toContain("invented-token");
   });
 });
 
