@@ -238,7 +238,7 @@ describe("importTrackerRows", () => {
 
   it("drops keys a row should not have before anything is stored", () => {
     importTrackerRows("wellfound", { rows: [{ ...row("Pending"), cookie: "x", html: "<b>" }] });
-    expect(Object.keys(listTrackerSnapshots<TrackerRow>({ trackerId: "wellfound" })[0]!.rows[0]!).sort()).toEqual(["applicationUrl", "company", "jobId", "list", "stageLabel", "title"]);
+    expect(listTrackerSnapshots<TrackerRow>({ trackerId: "wellfound" })[0]!.rows).toEqual([row("Pending")]);
   });
 });
 
