@@ -205,8 +205,7 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
       } else if (!newerDecision.get(gig.key, message.receivedAt, Number(outcome === "rejection"), message.id, mailbox)) {
         const learned = { db, learnedFrom: "mail" as const, evidence: `mail:${message.id}`, at };
         if (outcome === "assessment" || outcome === "offer") {
-          if (current?.stage && (outcome === "offer" || hasEarlyStage(gig.key, at, { db }) || current.stage === "ghosted") &&
-            (outcome === "offer" || ["applied", "viewed", "assessment", "ghosted"].includes(String(current.stage)))) {
+          if (current?.stage && (outcome === "offer" || ["applied", "viewed", "assessment", "ghosted"].includes(String(current.stage)))) {
             setApplicationStage(gig.key, outcome, { source: "mail", evidence: learned.evidence, at }, { db });
           }
           continue;

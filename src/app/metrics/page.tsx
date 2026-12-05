@@ -1,5 +1,6 @@
 import { recurringScreeningBlockers } from "@/lib/metrics/screening-blockers";
 import { listNeedsAnswer } from "@/lib/store";
+import { ApplicationDueConfigSchema } from "@/lib/config/schema";
 import { readRawConfig } from "@/lib/config/save";
 import { analyticsMinimum, withApplicationDimensions } from "@/lib/metrics/application-dimensions";
 import { countFeedbackReasons, feedbackTexts } from "@/lib/metrics/feedback";
@@ -28,6 +29,7 @@ export default function MetricsPage() {
     value, countFeedbackReasons(feedbackTexts(gigs, applications, history, value, now)),
   ])) as Record<MetricsDateRange, ReturnType<typeof countFeedbackReasons>>;
   const config = readRawConfig();
+  const dueRules = ApplicationDueConfigSchema.safeParse(config.applicationDue);
   return <MetricsClient
     gigs={gigs}
     drafts={drafts}
@@ -36,7 +38,7 @@ export default function MetricsPage() {
     now={now}
     analyticsMinimum={analyticsMinimum(config)}
     reasonsByRange={reasonsByRange}
-    ghostAfterDays={config?.applicationDue?.ghostAfterDays ?? 30}
+    ghostAfterDays={dueRules.data?.ghostAfterDays ?? 30}
     blockers={recurringScreeningBlockers(listNeedsAnswer())}
   />;
 }

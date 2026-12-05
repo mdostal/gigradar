@@ -16,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { getDefaultDbPath } from "./path.js";
-import { backfillStageHistory } from "./application-stages.js";
+import { backfillStageHistory, repairUndatedMailRejections } from "./application-stages.js";
 import { SCHEMA_SQL } from "./schema.js";
 
 // `node:sqlite` is loaded via createRequire (not a static `import`) so a
@@ -160,7 +160,10 @@ function ensureApplicationLedger(db: DatabaseSyncType): void {
   ensureColumn(db, "applications", "sent_from", "TEXT");
   ensureColumn(db, "applications", "last_inbound_message_at", "TEXT");
   ensureColumn(db, "applications", "replied_since_inbound", "INTEGER");
-  withTransaction(db, () => backfillStageHistory(db));
+  withTransaction(db, () => {
+    backfillStageHistory(db);
+    repairUndatedMailRejections(db);
+  });
 }
 
 /**
