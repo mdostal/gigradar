@@ -53,7 +53,11 @@ export function saveDraft(gigKey: string, content: DraftContent, opts: DbOption 
        submitted_at = NULL
      WHERE application_drafts.status <> 'submitting'`,
   ).run({ gig_key: gigKey, content: JSON.stringify(content), now });
-  if (result.changes === 0) throw new Error(`gigradar drafts: an application is submitting for "${gigKey}".`);
+  // A draft with a submission in flight must not be replaced: resetting it
+  // to 'draft' would let a second submit start for the same gig.
+  if (Number(result.changes) === 0) {
+    throw new Error(`gigradar store: saveDraft: draft "${gigKey}" has a submission in flight and can't be replaced`);
+  }
 }
 
 /** Fetch one draft by its linked gig's key. */
@@ -143,9 +147,26 @@ export function markDraftSubmitting(gigKey: string, opts: DbOption & { now?: str
  * surfaced to stderr here too so a failure is never completely silent even
  * if the caller's own logging path is somehow skipped.
  */
-export function markDraftFailed(gigKey: string, reason: string, opts: DbOption & { now?: string } = {}): void {
+export function markDraftFailed(
+  gigKey: string,
+  reason: string,
+  opts: DbOption & { now?: string; restoreTo?: "draft" | "approved" } = {},
+): void {
   console.error(`gigradar: auto-fire submit failed for "${gigKey}": ${reason}`);
-  setDraftStatus(gigKey, "approved", opts);
+  // `restoreTo` is the status the draft had before markDraftSubmitting().
+  // A draft that was never approved (graduated or auto mode) must go back
+  // to 'draft', not be recorded as approved: 'approved' counts toward
+  // graduation and stamps approved_at.
+  // The status is put back directly, never through setDraftStatus(): the
+  // original approved_at must survive a failed attempt.
+  const restoreTo = opts.restoreTo ?? "approved";
+  const db = opts.db ?? getDb();
+  const result = db
+    .prepare(`UPDATE application_drafts SET status = :status WHERE gig_key = :gig_key`)
+    .run({ status: restoreTo, gig_key: gigKey });
+  if (Number(result.changes) === 0) {
+    throw new Error(`gigradar store: markDraftFailed: no draft with gig_key "${gigKey}"`);
+  }
 }
 
 interface AutoFireDecisionRow {

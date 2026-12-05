@@ -71,12 +71,12 @@ Legend for **Decision**:
 | `/` Dashboard (`dashboard-overview-client.tsx`), `/[group]` | Glance tiles, today's top 5, metrics teaser, links deeper | Partly. A thread can show a summary, but there's no glance page. | **Drop** the page. Glance tiles become the **header of the Shortlist App**. `get_status_summary` stays as a tool. Group pages become a `groupId` argument. |
 | Sonar sweep header, "Sweep now" | Last scan time, `sweepNowAction` | Approvals, yes. The sweep itself, no. | **Tool** `run_scan` (exists; mark it a write tool). The Shortlist App shows last-scan time and a Sweep button that calls `run_scan` through T3's consent prompt. |
 | `/gigs`, `/[group]/gigs` All Gigs table | Per-column filters, status `<select>`, bulk "applied elsewhere" | No | **App: Shortlist** (filters, status change, bulk action). **Tools** `list_gigs` (exists, add filters), `update_gig_status` (exists), `bulk_update_gig_status`. |
-| Sync-status dropdown (`sync-status-registry.ts`) | Pulls real application status back from GoFractional and Wellfound | No | **Tool** `reconcile_statuses(sourceId?)`, driven by the same registry. A menu item in the Shortlist App. |
+| Sync-status dropdown (`sync-status-registry.ts`) | Pulls real application status back from every registered status tracker (`src/lib/trackers/`) | No | **Tool** `reconcile_statuses(sourceId)`, driven by the same tracker registry. A menu item in the Shortlist App. For a board gigradar cannot fetch itself, the agent opens the board's applications page in its own signed-in browser, evaluates the tracker's `extractorScript` (from `list_trackers`) there and passes the rows to `import_tracker_rows`. |
 | `/today` daily shortlist | Daily view: rank buckets, hide out-of-band rates, confirm a rank bucket | No | **App: Shortlist** with a `today` preset (same data, as today). **Tool** `confirm_rank_bucket`. |
 | Gig detail slide-over (`gig-detail-panel.tsx`, `gate-reasons.ts`) | Full JD, per-rule gate reasons, prev/next, draft and prep sections | No | **App: Gig detail** (JD, gate reasons rule by rule, status, draft and prep buttons). **Tools** `get_gig` (exists, add gate reasons), `explain_gate(key)` (why a gig passed or was rejected, verbatim reasons). |
 | `/gigs/[key]/interview` interview workspace | Prep packet for a gig | No | **Tool** `generate_prep_packet`, `get_prep_packet`. Shown as a **tab in the Gig detail App**. |
 | "Generate draft" (`generateDraftAction`) | LLM draft from profile, gig and resume | No | **Tool** `generate_draft(key, resumeId?)`. |
-| `/drafts` review and approve | Edit while `draft`, approve or reject, copy-ready text, link to the real gig, "Mark submitted" | Approvals, yes. Draft editing, no. | **App: Draft review**. **Tools** `list_drafts`, `get_draft`, `update_draft_content` (refuses unless status is `draft`, as today), `set_draft_status(approved \| rejected)`, `mark_draft_submitted`. **Approving never submits.** `mark_draft_submitted` only records that the human sent it themselves. It sends nothing, and the agent calls it only when the user says they submitted. |
+| `/drafts` review and approve | Edit while `draft`, approve or reject, copy-ready text, link to the real gig, "Mark submitted" | Approvals, yes. Draft editing, no. | **App: Draft review**. **Tools** `list_drafts`, `get_draft`, `update_draft_content` (refuses unless status is `draft`, as today), `set_draft_status(approved \| rejected)`, `mark_draft_submitted`. **Approving submits only under the `on-approval` submit mode.** `mark_draft_submitted` only records that the human sent it themselves. It sends nothing, and the agent calls it only when the user says they submitted. |
 | `/metrics` | Weekly throughput charts | **Yes**, as visual replies | **Drop** the page. **Tool** `get_metrics(range)` returns the numbers from `metrics-calc.ts`, and the agent draws them with T3's HTML renders when asked. No MCP App. |
 | `/chat` and `agent-chat-loop.ts` | Our own agent: ~19 tools, propose-then-approve, memory | **Yes**: threads, approvals, permission modes, phone | **Drop** the page and the loop. Its tool set moves to the MCP server (story 3). `note_preference`/memory becomes the skill's job (story 6) or a `note_preference` tool if story 5 finds it needed. |
 | Contextual chat trigger (`contextual-chat/`) | "Ask about this" from a page | **Yes**: prompt links | **Drop**. The fallback page links "Open in T3" with a prompt link (`https://app.t3.codes/new?prompt=...&repo=mdostal/gigradar`). The link only opens a draft. It never sends anything. |
@@ -89,7 +89,7 @@ Legend for **Decision**:
 | `/config` Sources: **Gmail OAuth** | OAuth redirect to `127.0.0.1` callback | No | **Fallback** (Connections). |
 | `/config` Schedule | Cron string plus timezone | **Yes**, through the thread | **Thread** via `save_config_section("schedule")`. |
 | `/config` Automation: apply-profile, auto-draft, notify on green | Toggles | **Yes**, through the thread | **Thread**, except auto-fire (next row). |
-| `/config` Automation: **auto-fire rules and kill switch** | Arms real submission per source and tier | Must not | **Fallback only.** No MCP tool may arm auto-fire or edit its rules. The one write allowed over MCP is `engage_kill_switch` (turns auto-fire **off**), because it only ever makes things safer. Reading the current state is fine (`get_status_summary`). |
+| `/config` Automation: **submit policy, auto-fire rules and kill switch** | Decides when an application is really sent | Yes, through the thread | **Tools** `get_submit_policy`, `set_submit_policy`, `engage_kill_switch`, `submit_application`, `check_submit`. *(Original decision, superseded:)* No MCP tool may arm auto-fire or edit its rules. The one write allowed over MCP is `engage_kill_switch` (turns auto-fire **off**), because it only ever makes things safer. Reading the current state is fine (`get_status_summary`). |
 | `/config` Appearance (themes, app icon) | Theme picker for our UI | MCP Apps follow T3's light and dark | **Drop** with the pages. The fallback page uses one plain theme. |
 | LLM API key (`setLlmApiKeyAction`) | Writes a key | See Secrets | **Fallback** (or `.env` / Portunus directly). Never through an MCP tool argument. |
 | `/issues` | Severity-tiered issues, resolve, retry a source, verification co-pilot | Partly: phone alerts, the thread | **Tools** `list_issues`, `resolve_issue`, `retry_source`. The **verification co-pilot** opens a real Chrome on the host, so it stays on the **Fallback** page. Tools return a fallback-page link for it. |
@@ -134,9 +134,11 @@ Rules that bind every tool:
 - **Never return a resolved secret.** Only `run_scan` (and anything else
   that calls the pipeline) uses `loadConfig()`. Every other tool reads
   `readRawConfig()`, where `env:` refs come back as literal strings.
-- **No submit path.** The MCP server imports nothing from `src/lib/submit/`
-  or `src/lib/apply/autofire.ts`. Copy the import check from
-  `src/lib/pantheon/__tests__/no-submit-path.test.ts` for `src/mcp/`.
+- **Submitting follows the owner's submit policy** (`Config.submitPolicy`,
+  superseding this doc's original "no submit path" rule, which went against
+  the founder's direction). `get_submit_policy` / `set_submit_policy` read
+  and set it; `submit_application`, `check_submit` and `set_draft_status`
+  act under it. Every submission goes through `evaluateAutoFire()`.
 - **Tools are thin clients of `src/lib`**, the same as the Pantheon
   adapter and today's server actions. No gating, tiering or reason
   rewriting in the MCP layer.
@@ -146,6 +148,12 @@ Rules that bind every tool:
   gains a "T3 Code" section.
 
 ## MCP Apps (story 4, PANT-1557)
+
+**Status: built** (`src/mcp/apps/`, tools `open_shortlist`, `open_gig`,
+`open_draft`; user-facing notes in `docs/mcp-setup.md`'s "MCP Apps"). The
+three apps share one inlined HTML document; Shortlist can navigate to Gig
+detail and on to Draft review in place, so the whole loop stays in one
+rendered app. Not verified yet: a recorded run inside T3 Code itself.
 
 Three apps, built to the ext-apps standard and served as `ui://` resources
 from the same MCP server. Each app calls the story 3 tools, so T3's
@@ -219,8 +227,9 @@ One page, `npm run start` on `127.0.0.1`, works offline with no T3:
   Google capture, source health.
 - **Needs you**: open issues, with "Open browser to help clear it" for
   verification challenges, plus Retry source.
-- **Automation**: auto-fire rules and the kill switch. This is the only
-  place auto-fire can be armed.
+- **Automation**: graduated rules and the kill switch. The submit policy
+  is edited from a thread with `set_submit_policy` or in `config.json`
+  today; a dashboard form for it is tracked as an open issue.
 - **Read-only gigs and approved drafts**: a plain list plus the
   copy-ready draft text and "Mark submitted", so applying still works if
   T3 is down.
@@ -229,8 +238,13 @@ One page, `npm run start` on `127.0.0.1`, works offline with no T3:
 
 ## Rules carried across
 
-- **Never auto-submit.** Approving a draft never submits it. No MCP tool,
-  app, skill or T3 workflow can arm auto-fire or call a `SubmitAdapter`.
+- **Submitting is the owner's setting.** `Config.submitPolicy` runs from
+  `manual` to `auto`, with a default and per source/tier/group overrides,
+  and it can be set from a thread. Tools, apps, skills and T3 scheduled
+  tasks submit only through `evaluateAutoFire()`, so the policy, kill
+  switch, daily cap, dry run and audit log apply to every one of them.
+  (This replaces the earlier "never auto-submit" rule, which was not what
+  the founder asked for.)
 - **Never log or return a secret**, in tool results, app payloads, errors
   or the skill.
 - **Core and user layer stay separate.** The tools and apps live in this

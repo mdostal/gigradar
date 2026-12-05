@@ -4,9 +4,12 @@ import { readResumeProfile } from "@/lib/config/resume-rules";
 import { getDb, withTransaction } from "@/lib/store/db";
 import { setResumeOverride } from "@/lib/store/resume-overrides";
 import { revalidatePath } from "next/cache";
-import { getDraft, markDraftSubmitted, saveDraft, setDraftStatus } from "@/lib/store";
+import { getDraft, markDraftSubmitted, setDraftStatus } from "@/lib/store";
+import { reviewDraft } from "@/lib/apply/review";
+import type { SubmitOutcome } from "@/lib/apply/submit-runner";
 import type { DraftStatus } from "@/lib/store";
 import type { DraftContent } from "@/lib/types";
+import { saveApplicantDraftEdit, saveDraftVoiceExemplar } from "@/lib/store/draft-learning";
 import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
 
 /**
@@ -18,45 +21,31 @@ import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
  * src/app/config/actions.ts).
  */
 
-/**
- * Saves an edited draft's content back to `application_drafts.content` via
- * `saveDraft()` — the same insert-or-replace function `stageApplication()`
- * itself uses for a fresh generation (see store/drafts.ts's doc comment).
- *
- * Deliberately restricted to drafts still in `'draft'` status: `saveDraft()`
- * ALWAYS resets `status` back to `'draft'` and clears `approved_at`/
- * `submitted_at` as part of its insert-or-replace contract (correct for a
- * genuine regeneration, but not what an "edit this draft's text" action on
- * an already-approved/submitted draft should silently do — that would
- * un-approve/un-submit it as a side effect of what looks like a text edit).
- * The review UI only ever renders the editable textarea while a draft is in
- * `'draft'` status (see drafts-client.tsx), but this check makes that
- * invariant real at the data layer too, not just a UI convention.
- */
 export async function updateDraftContentAction(
   gigKey: string,
   content: DraftContent,
 ): Promise<ActionResult<{ gigKey: string }>> {
-  const existing = getDraft(gigKey);
-  if (!existing) {
-    return actionErr(new Error(`gigradar drafts: no draft found for gig "${gigKey}".`));
-  }
-  if (existing.status !== "draft") {
-    return actionErr(
-      new Error(
-        `gigradar drafts: cannot edit a draft with status "${existing.status}" — only a draft still in ` +
-          `"draft" status is editable.`,
-      ),
-    );
-  }
-
   try {
-    saveDraft(gigKey, { ...content, resumeId: existing.content.resumeId, resumeReason: existing.content.resumeReason });
+    saveApplicantDraftEdit(gigKey, content);
   } catch (e) {
     return actionErr(e);
   }
   revalidatePath("/drafts");
+  revalidatePath("/content");
   return actionOk({ gigKey });
+}
+
+export async function saveDraftVoiceExemplarAction(
+  gigKey: string,
+  content: DraftContent,
+): Promise<ActionResult<{ id: string }>> {
+  try {
+    const id = saveDraftVoiceExemplar(gigKey, content);
+    revalidatePath("/content");
+    return actionOk({ id });
+  } catch (e) {
+    return actionErr(e);
+  }
 }
 
 /**
@@ -70,14 +59,18 @@ export async function updateDraftContentAction(
 export async function setDraftStatusAction(
   gigKey: string,
   status: "approved" | "rejected",
-): Promise<ActionResult<{ gigKey: string; status: DraftStatus }>> {
+): Promise<ActionResult<{ gigKey: string; status: DraftStatus; submit?: SubmitOutcome }>> {
+  let submit: SubmitOutcome | undefined;
   try {
-    setDraftStatus(gigKey, status);
+    // Under the "on-approval" submit mode approving also sends the
+    // application, the same as approving from the MCP server.
+    submit = await reviewDraft(gigKey, status);
   } catch (e) {
     return actionErr(e);
   }
   revalidatePath("/drafts");
-  return actionOk({ gigKey, status });
+  if (submit?.status === "submitted") revalidatePath("/");
+  return actionOk({ gigKey, status: submit?.status === "submitted" ? "submitted" : status, ...(submit ? { submit } : {}) });
 }
 
 /**

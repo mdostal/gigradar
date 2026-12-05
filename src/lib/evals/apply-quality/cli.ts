@@ -3,7 +3,7 @@
 // and any pre-change check gate on it. --record also appends the reports to
 // the store so the dashboard's /evals page shows them.
 import { closeDb, recordApplyEvalRun } from "../../store/index.js";
-import { formatReport, runApplyEvals } from "./run.js";
+import { evalReportPassed, formatReport, runApplyEvals } from "./run.js";
 
 function argValue(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
@@ -12,7 +12,9 @@ function argValue(args: string[], name: string): string | undefined {
 
 async function main(): Promise<number> {
   const args = process.argv.slice(2);
-  const reports = await runApplyEvals({ candidate: argValue(args, "--candidate") });
+  const candidate = argValue(args, "--candidate");
+  const reports = await runApplyEvals({ candidate });
+  if (candidate === undefined) reports.push(...await runApplyEvals({ candidate: "engine" }));
   if (args.includes("--json")) console.log(JSON.stringify(reports, null, 2));
   else for (const r of reports) console.log(formatReport(r));
   if (args.includes("--record")) {
@@ -20,7 +22,7 @@ async function main(): Promise<number> {
     closeDb();
     console.log(`recorded ${reports.length} eval run(s)`);
   }
-  return reports.every((r) => r.fixturesPassed === r.fixturesTotal) ? 0 : 1;
+  return reports.every(evalReportPassed) ? 0 : 1;
 }
 
 main().then(

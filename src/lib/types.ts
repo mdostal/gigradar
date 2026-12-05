@@ -1,4 +1,6 @@
 import type { ResumeChoice } from "./apply/resume-choice.js";
+import type { DraftGrounding } from "./content/review.js";
+import type { ContentConfig } from "./content/schema.js";
 // Core domain types for gigradar. One place; everything imports from here.
 
 /** Who you are and what you're looking for — the user's config. */
@@ -245,8 +247,15 @@ export interface SourceConfig {
    * `"gmail-digest"` (email-digest-ingestion epic): same fallback-routing
    * mechanism, extended a second time — routes to `gmailDigestSource`
    * (src/lib/sources/gmail-digest-source.ts) instead.
+   *
+   * `"imap-mailbox"` (#294): a mailbox read over IMAP with an app password,
+   * for providers and people without an OAuth client. It is a mailbox only:
+   * the scan never asks it for gigs, the inbox sweep reads it
+   * (src/lib/inbox/imap-sweep.ts). Settings: `imapHost`, `imapPort`
+   * (default 993), `imapUser`, and `imapPassword`, which must be an
+   * `"env:VAR"` reference.
    */
-  kind?: "custom-llm" | "gmail-digest";
+  kind?: "custom-llm" | "gmail-digest" | "imap-mailbox";
   /** Opaque per-source settings (session cookie ref, query, etc.). Never store raw secrets here in OSS — reference an env/keychain entry. */
   settings?: Record<string, unknown>;
   /**
@@ -399,14 +408,26 @@ export interface RankBucketAssignment {
 }
 
 /** Full user configuration. Lives in the user's own storage, never in the repo. */
+/**
+ * Pay and availability for applications, in USD. The asks are what gets
+ * quoted when a form or posting asks. The floors are private: they only
+ * decide whether a gig is worth drafting for, and are never written into a
+ * prompt, a draft, a form answer or a message.
+ */
 export interface ApplicationTerms {
   hourlyAsk: number;
+  /** Private. A filter only. */
   hourlyFloor: number;
+  /** Private. A filter only. */
   annualFloor: number;
+  /** Salary to quote for a full-time role with no posted range. Omitted: no figure is quoted. */
+  annualAsk?: number;
   availableWeeklyHours: number;
 }
 
 export interface Config {
+  applicationAnalytics?: { minimumApplications: number };
+  content?: ContentConfig;
   /** Optional application compensation and availability preferences in USD. */
   applicationTerms?: ApplicationTerms;
   profile: Profile;
@@ -438,7 +459,8 @@ export interface Config {
    * applyProfile isn't configured. Omitted/false => no behavior change from
    * before this flag existed — same "omission is a meaningful, valid
    * do-nothing default" pattern as roleArea/schedule/applyProfile above.
-   * Auto-DRAFTING only, never auto-SUBMITTING — see
+   * This flag only drafts; whether a draft is then submitted is
+   * `submitPolicy` below — see
    * .pHive/epics/auto-draft-on-scan/docs/design-discussion.md.
    */
   autoDraftOnScan?: boolean;
@@ -454,6 +476,29 @@ export interface Config {
    * pattern as autoDraftOnScan above.
    */
   notifyOnGreenMatch?: boolean;
+  applicationDue?: {
+    /** Days without movement. Zero disables the corresponding rule. */
+    nudgeAfterDays?: number;
+    ghostAfterDays?: number;
+    closeWhenPostingCloses?: boolean;
+  };
+  /**
+   * The daily brief (PANT-1910): per line of work (config group), the best
+   * new opportunities of the day. Every field is optional; omitted => the
+   * defaults in src/lib/daily/settings.ts.
+   */
+  dailyBrief?: {
+    /** How many opportunities each line's brief lists. Default 10. */
+    size?: number;
+    /** How many times a day the brief is rebuilt (1 to 4). Default 4: once overnight, then every six hours. */
+    refreshesPerDay?: number;
+    /** How much pay, fit and closing date each count in the ranking. Relative; they need not sum to 1. */
+    weights?: { pay?: number; fit?: number; closing?: number };
+    /** A listing closing within this many days ranks higher the sooner it closes. Default 14. */
+    closingWindowDays?: number;
+    /** When a day has fewer new opportunities than `size`, still-new ones first seen within this many days fill the list. Default 7; 0 turns it off. */
+    carryOverDays?: number;
+  };
   /**
    * Opt-in: when true, marking a gig "applied" (dashboard's status change,
    * updateGigStatusAction) best-effort auto-generates and persists its
@@ -487,6 +532,20 @@ export interface Config {
     killSwitch?: boolean;
     rules: AutoFireRuleConfig[];
   };
+  /**
+   * The owner's submit policy: who decides when an application is actually
+   * sent. See `SubmitPolicyConfig` below and `src/lib/apply/submit-policy.ts`.
+   * Omitted => `"graduated"` everywhere, i.e. exactly the `autoFire` rules
+   * above and nothing else (the behaviour before this field existed).
+   * `autoFire.killSwitch` still stops every mode.
+   */
+  submitPolicy?: SubmitPolicyConfig;
+  /**
+   * How the apply queue is drained: per-platform daily caps and the retry
+   * limit. See `ApplyConfig` below and `src/lib/apply/queue.ts`. Omitted =>
+   * the built-in defaults (`DEFAULT_PLATFORM_RATE_LIMITS`, 3 attempts).
+   */
+  apply?: ApplyConfig;
   /**
    * Which app-icon option (favicon + in-app header mark) to render — an id
    * from `APP_ICONS` in src/lib/app-icons.ts. Omitted (or an id that no
@@ -537,6 +596,29 @@ export interface Config {
    * agent-chat-loop.ts's runTurnLoop() for the exact scope boundary.
    */
   chatAutoApproveConfigEdits?: boolean;
+  /**
+   * Memory adapter (#255). Omitted => the built-in SQLite store only,
+   * byte-identical to every install before this field existed. See
+   * `MemoryConfig` below and `src/lib/memory/`.
+   */
+  memory?: MemoryConfig;
+}
+
+/**
+ * Selects a second memory backend beside the built-in SQLite store
+ * (`src/lib/memory/`). The local store is always written; the backend named
+ * here receives a copy of each record and is asked first on recall. If it
+ * fails, gigradar raises an issue and carries on with the local store.
+ */
+export interface MemoryConfig {
+  /** A registered backend's id. "local" means the built-in store only. */
+  backend: string;
+  /** Path to the module that registers the backend (absolute, or relative to the directory holding config.json). Not needed when the backend is already registered. */
+  plugin?: string;
+  /** Passed to the backend. Top-level "env:VAR_NAME" strings are resolved first; keep secrets as references, never raw values. */
+  settings?: Record<string, unknown>;
+  /** How long one backend call may take before it counts as failed. Default 5000. */
+  timeoutMs?: number;
 }
 
 /**
@@ -574,6 +656,72 @@ export interface AutoFireRuleConfig {
 }
 
 /**
+ * Who decides when an application is sent.
+ *
+ * - `manual`: gigradar never submits. The owner applies by hand and records it.
+ * - `on-approval`: a draft is submitted as soon as the owner approves it.
+ * - `graduated`: the `autoFire` rules decide (per source/tier, after
+ *   `minApprovals` approvals). This is what an omitted policy means.
+ * - `auto`: every drafted gig that passes the checks is submitted with no
+ *   per-draft approval.
+ */
+export type SubmitMode = "manual" | "on-approval" | "graduated" | "auto";
+
+/** Overrides the default mode for the gigs it matches. Every field given must match; first matching override wins. */
+export interface SubmitPolicyOverride {
+  sourceId?: string;
+  /** Matches when the gig has this tier (for `groupId` if given, else for any group). */
+  tier?: Tier;
+  /** Matches when the gig matched this group. */
+  groupId?: string;
+  mode: SubmitMode;
+}
+
+/**
+ * The owner-configurable submit policy (`Config.submitPolicy`). The mode is
+ * a setting, not a rule of the core: every value from `manual` to `auto`
+ * is supported, per source/tier/group through `overrides`.
+ */
+export interface SubmitPolicyConfig {
+  /** The mode for every gig no override matches. */
+  default: SubmitMode;
+  overrides?: SubmitPolicyOverride[];
+  /** Cap on applications recorded in a rolling 24h, counted across every source and channel, for `on-approval` and `auto` (`graduated` uses each rule's own `dailyCap`, counted the same way). Omitted => no cap. */
+  dailyCap?: number;
+  /** `auto` only: tiers that may be submitted. Omitted => `["green"]`. */
+  autoTiers?: Tier[];
+  /** `auto` only: require the rate to be in-band for the same group. Omitted => true. */
+  requireInBand?: boolean;
+  /** Evaluate and log every decision, but send nothing. For testing a policy before turning it on. */
+  dryRun?: boolean;
+}
+
+/** A cap on applications to one platform. */
+export interface PlatformRateLimit {
+  /** Most applications submitted on the platform in any rolling 24 hours. 0 switches the platform off. */
+  perDay: number;
+}
+
+/**
+ * Apply-queue settings (`Config.apply`). Separate from `submitPolicy`:
+ * that decides whether an application is sent at all, this paces the ones
+ * that are.
+ */
+export interface ApplyConfig {
+  /** Local daily drain time (HH:mm in profile.timezone). Omit to disable. */
+  dailyDrainTime?: string;
+  /**
+   * Daily caps keyed by platform id (see `platformForUrl()`), e.g.
+   * `{ "linkedin-easy-apply": { "perDay": 40 } }`. An entry here replaces
+   * the built-in default for that platform; a platform with neither is
+   * uncapped.
+   */
+  rateLimits?: Record<string, PlatformRateLimit>;
+  /** How many times a queue item is tried before a `failed` result parks it. Omitted => 3. */
+  maxAttempts?: number;
+}
+
+/**
  * One row of `evaluateAutoFire()`'s append-only decision log
  * (`autofire_decisions` table, graduated-auto-fire-trust epic) -- written
  * for EVERY evaluation, fired or not, so a config-drift question ("why did
@@ -587,6 +735,10 @@ export interface AutoFireDecision {
   reasons: string[];
   /** The AutoFireRuleConfig in effect at decision time, or undefined when no per-pair rule was ever loaded (e.g. the kill switch stopped evaluation first). */
   ruleSnapshot?: AutoFireRuleConfig;
+  /** The submit mode this decision was made under (not persisted as its own column; named in `reasons`). Undefined when evaluation stopped before the mode was resolved. */
+  mode?: SubmitMode;
+  /** True when every check passed but `submitPolicy.dryRun` held the submission back. */
+  dryRun?: boolean;
 }
 
 /** A normalized gig, whatever source it came from. */
@@ -616,6 +768,14 @@ export interface Gig {
   employmentType?: "contract" | "fractional" | "full-time";
   stage?: "fresh" | "stale" | "proposed" | "unknown";
   postedAt?: string;          // ISO date
+  /**
+   * When the listing stops taking applications (ISO date or datetime), when
+   * the source states one: a JobPosting's `validThrough`, an RFP or grant
+   * deadline. Unset means the source did not say, never a guess. The daily
+   * brief ranks a listing that closes soon ahead of an equal one that does
+   * not (src/lib/daily/brief.ts).
+   */
+  closesAt?: string;
   description?: string;
   raw?: unknown;              // original payload for debugging
   /**
@@ -720,6 +880,9 @@ export interface Gig {
  * JSON-stringified in `application_drafts.content` (`src/lib/store/`).
  */
 export interface DraftContent {
+  /** Original generated wording, captured on the first applicant edit. */
+  originalWording?: Pick<DraftContent, "coverText" | "answers">;
+  grounding?: DraftGrounding;
   coverText: string;
   answers: Record<string, string>;
   /**

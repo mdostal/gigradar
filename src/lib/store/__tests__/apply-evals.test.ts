@@ -45,6 +45,8 @@ describe("apply_eval_runs store (PANT-1847)", () => {
       score: newer.score,
     });
     expect(runs[0]?.report).toEqual(newer);
+    expect(runs[0]?.report.draftQuality?.passed).toBe(2);
+    expect(runs[1]?.report.draftQuality?.results).toHaveLength(2);
   });
 
   it("honours the limit", async () => {

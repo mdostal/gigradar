@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { readRawConfig } from "@/lib/config/save";
-import { listDrafts } from "@/lib/store";
+import { listApplicationLedger, listDrafts } from "@/lib/store";
 import { DashboardOverviewClient } from "../dashboard-overview-client";
 import { loadDashboardData, resolveGroupLabel } from "../dashboard-data";
 
@@ -27,7 +27,7 @@ export default async function GroupHomePage({ params }: { params: Promise<{ grou
   return (
     <main className="mx-auto max-w-[88rem] p-6">
       <h1 className="font-theme-heading text-2xl font-bold tracking-tight text-theme-text">{groupLabel}</h1>
-      <DashboardOverviewClient gigs={gigs} drafts={drafts} now={now} gigsHref={`/${groupId}/gigs`} groupId={groupId} />
+      <DashboardOverviewClient gigs={gigs} drafts={drafts} submissions={listApplicationLedger()} now={now} gigsHref={`/${groupId}/gigs`} groupId={groupId} />
     </main>
   );
 }

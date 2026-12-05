@@ -1,15 +1,19 @@
 // Runs every loaded suite against one candidate (PANT-1847). Shared by the
 // CLI (`npm run eval:apply`, CI) and the dashboard's "Run evals now".
+import { DRAFT_CHECKS } from "../draft-quality/checks.js";
+import { runDraftEvals } from "../draft-quality/run.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { loadEngineSuite } from "./engine-suite.js";
 import { loadSuites, type EvalSuite } from "./fixtures.js";
 import { referenceFiller } from "./reference-filler.js";
 import { runEval } from "./score.js";
 import type { ApplyCandidate, EvalReport } from "./types.js";
 
-/** Built-in candidates. The browser apply engine (PANT-1839) registers here once it can replay fixtures. */
+/** Built-in candidates for the recorded-form and saved-HTML suites. */
 export const BUILTIN_CANDIDATES: Record<string, ApplyCandidate> = {
   reference: referenceFiller,
+  engine: async (fixture, knowledge) => (await import("./engine-candidate.js")).engineCandidate(fixture, knowledge),
 };
 
 /**
@@ -33,14 +37,21 @@ export async function runApplyEvals(opts: {
   now?: string;
 } = {}): Promise<EvalReport[]> {
   const { name, candidate } = await resolveCandidate(opts.candidate ?? "reference");
-  const suites = opts.suites ?? loadSuites();
+  const suites = opts.suites ?? (name === "engine" ? [loadEngineSuite()] : loadSuites());
   const reports: EvalReport[] = [];
   for (const suite of suites) {
-    reports.push(
-      await runEval({ fixtures: suite.fixtures, knowledge: suite.knowledge, candidate, candidateName: name, suite: suite.name, now: opts.now }),
-    );
+    const report = await runEval({
+      fixtures: suite.fixtures, knowledge: suite.knowledge, candidate, candidateName: name, suite: suite.name, now: opts.now,
+    });
+    if (suite.name === "builtin") report.draftQuality = await runDraftEvals();
+    reports.push(report);
   }
   return reports;
+}
+
+export function evalReportPassed(report: EvalReport): boolean {
+  return report.fixturesPassed === report.fixturesTotal
+    && (report.draftQuality?.results.every(({ pass }) => pass) ?? true);
 }
 
 /** Human-readable scorecard, one block per suite, failures spelled out. */
@@ -52,6 +63,16 @@ export function formatReport(report: EvalReport): string {
   for (const r of report.results) {
     lines.push(`  ${r.pass ? "PASS" : "FAIL"} ${r.fixtureId} (${r.platform}) ran=${r.outcome} expected=${r.expectedOutcome}`);
     for (const c of r.checks) for (const p of c.problems) lines.push(`       ${c.check}: ${p}`);
+  }
+  if (report.draftQuality) {
+    const { passed, results, candidate } = report.draftQuality;
+    lines.push(`draft-quality evals [${candidate}]: ${passed}/${results.length} prompts pass`);
+    for (const result of results) {
+      const failed = (Object.keys(DRAFT_CHECKS) as Array<keyof typeof DRAFT_CHECKS>)
+        .filter((key) => !result.checks[key]);
+      lines.push(`  ${result.pass ? "PASS" : "FAIL"} ${result.id}: voice distance ${result.adaptedDistance ?? "—"} vs baseline ${result.baselineDistance ?? "—"}`);
+      for (const key of failed) lines.push(`       ${DRAFT_CHECKS[key]}`);
+    }
   }
   return lines.join("\n");
 }

@@ -1,8 +1,8 @@
 // Public API of the SQLite-backed Gig store. This is the only import path
 // anything outside src/lib/store should use — see docs/ARCHITECTURE.md.
-export { DEFAULT_BUSY_TIMEOUT_MS, closeDb, getDb } from "./db.js";
+export { DEFAULT_BUSY_TIMEOUT_MS, closeDb, getDb, withTransaction } from "./db.js";
 export { getDefaultDataDir, getDefaultDbPath } from "./path.js";
-export { getGig, getLastSeenMax, gigKey, listGigs, listGroupScores, recordScan, setOutcome, setRankBucket, setStatus, setTier } from "./gigs.js";
+export { ensureGig, getGig, getLastSeenMax, gigKey, listGigs, listGroupScores, recordScan, setOutcome, setRankBucket, setStatus, setTier } from "./gigs.js";
 export type { DbOption, RecordScanOptions } from "./gigs.js";
 export { ARCHIVE_AFTER_DAYS, RETIER_AFTER_DAYS, runStaleGigMaintenance } from "./maintenance.js";
 export type { StaleGigMaintenanceResult } from "./maintenance.js";
@@ -41,24 +41,163 @@ export {
   recordChatPreference,
   saveChatSessionHistory,
 } from "./chat.js";
+export { deleteApplicantAnswer, listApplicantAnswers, saveApplicantAnswer } from "./answers.js";
+// People and company memory (#301). Its tables are created by the module itself, on first use.
+export {
+  COMPANY_KINDS,
+  INTERACTION_KINDS,
+  INTERACTION_OUTCOMES,
+  companiesForApplication,
+  companyMemoryKey,
+  companyRollup,
+  deleteInteraction,
+  deletePerson,
+  ensurePeopleSchema,
+  findPersonByHandle,
+  getCompany,
+  getInteraction,
+  getPerson,
+  gigKeysForCompany,
+  linkCompanyToApplication,
+  listCompanies,
+  listCompanyRollups,
+  listInteractions,
+  listPeople,
+  recordInteraction,
+  upsertCompany,
+  upsertPerson,
+} from "./people.js";
+export type {
+  CompanyKind,
+  CompanyOutcome,
+  CompanyRollup,
+  InteractionFilter,
+  InteractionKind,
+  InteractionOutcome,
+  PeopleFilter,
+  PersonApplicationLink,
+  PersonHandle,
+  RecordInteractionInput,
+  StoredCompany,
+  StoredInteraction,
+  StoredPerson,
+  UpsertCompanyInput,
+  UpsertPersonInput,
+} from "./people.js";
 export type { GetDbOptions } from "./db.js";
 export type {
   AdapterRunStatus,
+  ApplyAnswerUsed,
+  ApplyAttemptStatus,
+  ApplyQueueLastStatus,
+  ApplyQueueState,
+  ConsentDecision,
   DraftFilter,
   DraftStatus,
   GigFilter,
   GigStatus,
+  NeedsAnswerScope,
+  NeedsAnswerStatus,
   OutcomeReason,
   ScanSummary,
   SourceScanBatch,
   StoredAdapterRun,
   StoredAdapterRunResult,
+  StoredApplicantAnswer,
+  StoredApplyAttempt,
+  StoredApplyQueueItem,
   StoredAutoFireDecision,
   StoredChatPreference,
+  StoredConsent,
   StoredDraft,
   StoredGig,
   StoredInterviewPrep,
+  StoredNeedsAnswer,
   StoredScanCycle,
 } from "./types.js";
 
-export { countRecentApplications, listApplications, recordApplication } from "./applications.js";
+export {
+  countRecentApplications,
+  importApplications,
+  listApplicationLedger,
+  listApplications,
+  listStageHistory,
+  recordApplication,
+  recordApplicationEvent,
+  setApplicationStage,
+  setApplicationThread,
+} from "./applications.js";
+export type { ApplicationLedgerEntry, ImportedApplication, ImportedApplicationResult, StageHistoryEntry } from "./applications.js";
+export { APPLICATION_STAGES, STAGE_SOURCES, gigStatusForStage, isApplicationStage, outcomeForStage } from "./application-stages.js";
+export type { ApplicationStage, StageChange, StageChangeMeta, StageSource } from "./application-stages.js";
+
+// Interview rounds (#298): rounds, people, questions and per-round prep of
+// one application. Stage and answer-memory rules: src/lib/apply/interview-rounds.ts.
+export {
+  ROUND_OUTCOMES,
+  ROUND_SOURCES,
+  ROUND_TYPES,
+  deleteInterviewRound,
+  findInterviewRoundByUid,
+  getInterviewRound,
+  insertInterviewRound,
+  listInterviewRounds,
+  saveRoundPrep,
+  saveRoundQuestion,
+  updateInterviewRound,
+} from "./interview-rounds.js";
+export type { RoundFields, RoundOutcome, RoundPerson, RoundQuestion, RoundSource, RoundType, StoredInterviewRound } from "./interview-rounds.js";
+
+// Apply queue, result log, needs-answer inbox and consent log (PANT-1863,
+// PANT-1868, PANT-1838, PANT-1865). Policy on top of these (rate limits,
+// the daily cap) is src/lib/apply/queue.ts.
+export { APPLY_ATTEMPT_STATUSES, APPLY_QUEUE_STATES } from "./types.js";
+export {
+  DEFAULT_APPLY_LEASE_MS,
+  DEFAULT_MAX_APPLY_ATTEMPTS,
+  FAILED_RETRY_BACKOFF_MS,
+  claimNextApplyItem,
+  claimApplyItemForReport,
+  clearPlatformHold,
+  DUPLICATE_PENDING_STALE_MS,
+  markApplyItemNeedsCheck,
+  markApplyItemSent,
+  reconcileSubmittedApplyItems,
+  releaseStaleDuplicatePending,
+  completeApplyItem,
+  deferPlatform,
+  enqueueApplication,
+  extendApplyLease,
+  getApplyItem,
+  getPlatformHold,
+  listApplyQueue,
+  listApplyPlatformSignals,
+  queueStateForStatus,
+  recoverStaleApplyItems,
+  requeueAnswered,
+  requeueApplyItem,
+  requeueParked,
+} from "./apply-queue.js";
+export type {
+  ApplyQueueFilter,
+  ClaimApplyItemInput,
+  CompleteApplyItemInput,
+  CompleteApplyItemOutcome,
+  EnqueueApplicationInput,
+} from "./apply-queue.js";
+export {
+  applyTally,
+  countAttemptsSince,
+  finishApplyAttempt,
+  getApplyAttempt,
+  listApplyAttempts,
+  markInterruptedAttempts,
+  platformSubmissionTimes,
+  startApplyAttempt,
+} from "./apply-attempts.js";
+export type { ApplyAttemptFilter, ApplyTallyRow, FinishApplyAttemptInput, StartApplyAttemptInput } from "./apply-attempts.js";
+export { dismissNeedsAnswer, listNeedsAnswer, needsAnswerKey, raiseNeedsAnswer, resolveNeedsAnswer } from "./needs-answer.js";
+export type { NeedsAnswerKeyOptions, RaiseNeedsAnswerInput } from "./needs-answer.js";
+export { foldText, keyTokens } from "./text-key.js";
+export { listConsents, logConsent } from "./consent-log.js";
+export type { ConsentFilter, LogConsentInput } from "./consent-log.js";

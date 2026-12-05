@@ -1,0 +1,446 @@
+// Cross-channel dedupe (PANT-1864). The same role turns up on several
+// boards and channels, and each copy is a different gig key, so "have I
+// applied to this already" cannot be answered by key alone.
+// companyRoleKey() reduces a company and a role title to a key that
+// survives the ways the copies differ (case, punctuation, legal suffixes,
+// "remote" trailers); sameCompanyRole() adds the check that what the key
+// dropped does not disagree; findDuplicateApplication() looks for an
+// earlier application to the same gig, or to the same company and role, in
+// the recorded applications, the result log and the apply queue.
+//
+// The bias is deliberate: when unsure, do NOT merge. A duplicate this key
+// misses is still caught by the same-gig checks and by the site itself; a
+// false duplicate silently drops a real role. So seniority, team, region
+// and technology words are all kept, and the only trailers dropped from a
+// title are ones that say purely how or where the work is done.
+import { foldText, getDb, keyTokens, type DbOption } from "../store/index.js";
+
+/**
+ * Trailing words that say what kind of legal entity a company is, not
+ * which company, mapped to the family of jurisdictions the form belongs
+ * to (null for the generic "Co"/"Company"). Only these are dropped from
+ * the name. Two names that differ only in the suffix are one company when
+ * the suffixes are of one family or one side has none ("Example Inc",
+ * "Example LLC", "Example"); "Example GmbH" and "Example Inc" are
+ * different legal entities in different countries and are kept apart.
+ *
+ * Entity forms that are also ordinary words or names in some language
+ * (AG, SA, AS, AB, SpA, NV, BV, ...) are deliberately NOT here: "Glen
+ * Example Spa" is a spa, and dropping the word would merge it with "Glen
+ * Example". They stay in the name, which at worst misses a duplicate.
+ */
+const LEGAL_SUFFIXES = new Map<string, string | null>([
+  ["inc", "us"], ["incorporated", "us"], ["llc", "us"], ["llp", "us"], ["lp", "us"], ["corp", "us"], ["corporation", "us"],
+  ["ltd", "uk"], ["limited", "uk"], ["plc", "uk"], ["pty", "uk"],
+  ["gmbh", "de"],
+  ["co", null], ["company", null],
+]);
+
+/** Joining words left dangling once "Co"/"Company" is gone ("Eli Lilly and Company" -> "eli lilly and"). */
+const JOINING_WORDS = new Set(["and", "und", "et"]);
+
+/**
+ * Bracketed text on a company name that is commentary, not part of which
+ * company it is: "(YC S21)", "(formerly Example Labs)", "(NASDAQ: EXMP)".
+ * Any other bracketed text is kept as part of the name: "(UK)" and
+ * "(Canada)" are different employers.
+ */
+const COMPANY_NOISE = /^(yc\b|y combinator\b|formerly\b|fka\b|f\.k\.a\b|aka\b|a\.k\.a\b|previously\b|now part of\b|part of\b|acquired\b|nasdaq\b|nyse\b|we are hiring\b|we're hiring\b|hiring\b)/;
+
+/** Where the work is done, in one spelling. */
+const PLACE_OF_WORK: Record<string, string> = { remote: "remote", remotely: "remote", wfh: "remote", hybrid: "hybrid", onsite: "onsite" };
+
+/** The kind of engagement. */
+const ENGAGEMENT_WORDS = new Set(["contract", "fulltime", "parttime"]);
+
+/** Work-arrangement markers: how the work is done, never which job it is. */
+const ARRANGEMENT_WORDS = new Set([...Object.keys(PLACE_OF_WORK), ...ENGAGEMENT_WORDS]);
+
+/** The subset safe to strip from the end of a title with no separator before it ("Staff Engineer Remote"). */
+const BARE_ARRANGEMENT_WORDS = new Set(Object.keys(PLACE_OF_WORK));
+
+/**
+ * Places. Only ever dropped from the key as the "where" of a remote marker
+ * right before them ("Remote, US", "Remote (EMEA)"), and then remembered
+ * as a qualifier; on their own they are a territory and stay ("Account
+ * Executive - EMEA" is not "Account Executive - APAC").
+ */
+const REGION_WORDS = new Set([
+  "us", "usa", "uk", "eu", "emea", "apac", "latam", "amer", "americas", "canada", "europe", "asia", "worldwide", "global",
+  "anywhere", "international",
+]);
+
+/** Two spellings of one place. */
+const REGION_ALIASES: Record<string, string> = { usa: "us", europe: "eu", amer: "americas", global: "worldwide", anywhere: "worldwide", international: "worldwide" };
+
+/** Filler that may sit inside a marker segment ("remote in the US", "100% remote", "remote-first"). */
+const FILLER_WORDS = new Set(["or", "and", "in", "only", "based", "within", "the", "fully", "100", "first", "friendly"]);
+
+/** Letters of the gender-neutrality tags some markets append to a title ("(m/f/d)", "(m/w/x)"). */
+const GENDER_TAG_LETTERS = new Set(["m", "f", "d", "w", "x", "h", "n"]);
+
+/** Abbreviations expanded so both spellings give one key. Seniority is normalised, never dropped. */
+const ABBREVIATIONS: Record<string, string> = { sr: "senior", snr: "senior", jr: "junior", jnr: "junior" };
+
+/** A token as the word lists know it: dots removed ("u.s" -> "us", "l.l.c" -> "llc"). */
+const plain = (token: string): string => token.replace(/\./g, "");
+
+function fold(text: string): string {
+  return foldText(text).replace(/&/g, " and ");
+}
+
+function words(text: string): string[] {
+  return keyTokens(text).map((w) => ABBREVIATIONS[plain(w)] ?? w);
+}
+
+interface ParsedCompany {
+  /** The name with commentary, a leading "the" and legal suffixes dropped. */
+  name: string;
+  /** The families of the legal suffixes that were dropped, sorted. */
+  families: string[];
+}
+
+function parseCompany(company: string): ParsedCompany {
+  const text = fold(company).replace(/\(([^)]*)\)|\[([^\]]*)\]|\{([^}]*)\}/g, (_match, a?: string, b?: string, c?: string) => {
+    const inner = (a ?? b ?? c ?? "").trim();
+    return COMPANY_NOISE.test(inner) ? " " : ` ${inner} `;
+  });
+  let tokens = words(text);
+  if (tokens.length > 1 && tokens[0] === "the") tokens = tokens.slice(1);
+  const families = new Set<string>();
+  let lastStripped: string | null = null;
+  while (tokens.length > 1 && LEGAL_SUFFIXES.has(plain(tokens[tokens.length - 1]!))) {
+    lastStripped = plain(tokens[tokens.length - 1]!);
+    const family = LEGAL_SUFFIXES.get(lastStripped);
+    if (family) families.add(family);
+    tokens = tokens.slice(0, -1);
+  }
+  // "X and Company" -> "X"; never after another suffix ("Vitamin E Inc" keeps its E).
+  if ((lastStripped === "co" || lastStripped === "company") && tokens.length > 1 && JOINING_WORDS.has(tokens[tokens.length - 1]!)) {
+    tokens = tokens.slice(0, -1);
+  }
+  return { name: tokens.join(" "), families: [...families].sort() };
+}
+
+const isArrangement = (segment: string[]): boolean =>
+  segment.some((w) => ARRANGEMENT_WORDS.has(plain(w))) &&
+  segment.every((w) => ARRANGEMENT_WORDS.has(plain(w)) || REGION_WORDS.has(plain(w)) || FILLER_WORDS.has(plain(w)));
+
+const isRegionOnly = (segment: string[]): boolean =>
+  segment.some((w) => REGION_WORDS.has(plain(w))) && segment.every((w) => REGION_WORDS.has(plain(w)) || FILLER_WORDS.has(plain(w)));
+
+const isGenderTag = (segment: string[]): boolean => segment.length >= 2 && segment.every((w) => GENDER_TAG_LETTERS.has(w));
+
+interface ParsedRole {
+  /** The title with its work-arrangement trailer dropped. */
+  title: string;
+  /** What the dropped trailer said, each sorted: where the work is done, the kind of engagement, the place. */
+  placeOfWork: string[];
+  engagement: string[];
+  regions: string[];
+}
+
+function parseRole(role: string): ParsedRole {
+  const text = fold(role)
+    .replace(/\bfull[\s-]?time\b/g, "fulltime")
+    .replace(/\bpart[\s-]?time\b/g, "parttime")
+    .replace(/\bon[\s-]?site\b/g, "onsite")
+    .replace(/\bwork(?:ing)? from home\b/g, "wfh")
+    .replace(/\bunited states(?: of america)?\b/g, "us")
+    .replace(/\bunited kingdom\b/g, "uk");
+  // Segments: brackets and the separators titles put before a trailer (a
+  // spaced hyphen, an en/em dash, a pipe, a comma, " @ ", a spaced slash).
+  // Bracketed text is a segment like any other: it is only dropped if it
+  // is a marker, so "(Backend)" and "(Frontend)" stay different roles.
+  const segments = text
+    .split(/[()[\]{}]|\s+-\s+|\s*[–—|]\s*|\s*,\s*|\s+@\s+|\s+\/\s+/)
+    .map(words)
+    .filter((segment) => segment.length > 0);
+
+  let placeOfWork = new Set<string>();
+  let engagement = new Set<string>();
+  let regions = new Set<string>();
+  const remember = (dropped: string[]) => {
+    for (const w of dropped.map(plain)) {
+      if (PLACE_OF_WORK[w]) placeOfWork.add(PLACE_OF_WORK[w]);
+      else if (ENGAGEMENT_WORDS.has(w)) engagement.add(w);
+      else if (REGION_WORDS.has(w)) regions.add(REGION_ALIASES[w] ?? w);
+    }
+  };
+
+  const kept: string[][] = [];
+  let previousWasArrangement = false;
+  for (const segment of segments) {
+    const arrangement = isArrangement(segment);
+    // A place is dropped only as the "where" of the remote marker right before it.
+    const place: boolean = !arrangement && previousWasArrangement && isRegionOnly(segment);
+    const dropped: boolean = arrangement || place || isGenderTag(segment);
+    if (arrangement || place) remember(segment);
+    if (!dropped) kept.push(segment);
+    previousWasArrangement = arrangement || (previousWasArrangement && dropped);
+  }
+  if (kept.length === 0) {
+    // The whole title is a marker ("Remote"): keep it as the title instead.
+    placeOfWork = new Set();
+    engagement = new Set();
+    regions = new Set();
+  }
+  let tokens = (kept.length > 0 ? kept : segments).flat();
+
+  // "Staff Engineer Remote", "Staff Engineer Remote US": a marker with no
+  // separator, plus the place after it. A place alone ("VP Sales EMEA") stays.
+  let runStart = tokens.length;
+  while (runStart > 1) {
+    const word = plain(tokens[runStart - 1]!);
+    if (!BARE_ARRANGEMENT_WORDS.has(word) && !REGION_WORDS.has(word)) break;
+    runStart -= 1;
+  }
+  // Cut at the first marker in that trailing run; a place before it is a territory and stays ("VP Sales EMEA Remote").
+  const marker = tokens.findIndex((w, i) => i >= runStart && BARE_ARRANGEMENT_WORDS.has(plain(w)));
+  if (marker > 0) {
+    remember(tokens.slice(marker));
+    tokens = tokens.slice(0, marker);
+  }
+  return { title: tokens.join(" "), placeOfWork: [...placeOfWork].sort(), engagement: [...engagement].sort(), regions: [...regions].sort() };
+}
+
+/**
+ * The coarse key two postings of the same role at the same company share,
+ * or null when either part is missing (never dedupe on a role alone).
+ *
+ * Equal keys are necessary for a duplicate, NOT sufficient: the key drops
+ * the role's work-arrangement trailer and the company's legal suffix, and
+ * two postings can share it while those disagree ("Account Executive
+ * (Remote - EMEA)" and "(Remote - APAC)"; "Example GmbH" and "Example
+ * Inc"). Use sameCompanyRole() to decide; use the key to group or index.
+ *
+ * Both parts: lower case, Latin accents folded, punctuation and spacing
+ * collapsed, words in any script kept with their combining marks, symbols
+ * inside a word kept ("C++" and "C#" differ).
+ *
+ * Company: a leading "the", bracketed commentary ("(YC S21)", "(formerly
+ * ...)") and the common trailing legal suffixes (Inc, LLC, Corp, Ltd, PLC,
+ * GmbH, Co) are dropped. Other bracketed text is part of the name ("(UK)"
+ * and "(Canada)" are two employers), and so is any other trailing word.
+ *
+ * Role: only a trailer that is purely a work-arrangement marker is dropped
+ * (remote, hybrid, on-site, contract, full-time, part-time, a gender tag
+ * like "(m/f/d)"), together with a place that directly follows a remote
+ * marker ("Remote, US"). Everything else is kept: seniority ("Senior" vs
+ * "Staff"), team ("(Backend)" vs "(Frontend)"), territory ("- EMEA" vs
+ * "- APAC"), and any other trailer ("- Platform").
+ */
+export function companyRoleKey(company: string | null | undefined, role: string | null | undefined): string | null {
+  const c = parseCompany(company ?? "").name;
+  const r = parseRole(role ?? "").title;
+  return c && r ? `${c}|${r}` : null;
+}
+
+/** Two lists of qualifiers disagree only when both sides state one and they differ. */
+const agree = (a: string[], b: string[]): boolean => a.length === 0 || b.length === 0 || a.join(" ") === b.join(" ");
+
+export interface CompanyRole {
+  company: string | null | undefined;
+  role: string | null | undefined;
+}
+
+/**
+ * Whether two postings are the same role at the same company. False when
+ * either lacks a company or a role.
+ *
+ * They must share companyRoleKey(), and what the key dropped must not
+ * disagree. A qualifier only one side states is no disagreement ("Staff
+ * Engineer (Remote, US)" is "Staff Engineer", and is "Staff Engineer -
+ * Remote"); one both sides state differently is:
+ *
+ * - where the work is done: "(Onsite)" vs "(Remote)";
+ * - the kind of engagement: "(Contract)" vs "(Full-time)", "Part-Time" vs "Full Time";
+ * - the place after a remote or hybrid marker: "(Remote - EMEA)" vs
+ *   "(Remote - APAC)", "Hybrid, UK" vs "Hybrid, US";
+ * - the family of the company's legal suffix: "Example GmbH" vs "Example
+ *   Inc" (Inc, LLC and Corp are one family; Ltd and PLC another).
+ *
+ * The relation is deliberately not transitive ("X" matches both "X
+ * (Remote, EMEA)" and "X (Remote, APAC)", which do not match each other),
+ * which is why it is a comparison and not a key.
+ */
+export function sameCompanyRole(a: CompanyRole, b: CompanyRole): boolean {
+  const companyA = parseCompany(a.company ?? "");
+  const companyB = parseCompany(b.company ?? "");
+  if (!companyA.name || companyA.name !== companyB.name || !agree(companyA.families, companyB.families)) return false;
+  const roleA = parseRole(a.role ?? "");
+  const roleB = parseRole(b.role ?? "");
+  if (!roleA.title || roleA.title !== roleB.title) return false;
+  return agree(roleA.placeOfWork, roleB.placeOfWork) && agree(roleA.engagement, roleB.engagement) && agree(roleA.regions, roleB.regions);
+}
+
+/** How far back a finished application to the same company and role (under another gig key) still counts as a duplicate. */
+export const DEFAULT_DUPLICATE_WINDOW_DAYS = 180;
+
+/** The earlier application a duplicate check found, so the person can be told what it was. */
+export interface DuplicateApplication {
+  gigKey: string;
+  /** The channel of a recorded application, or the platform of an attempt or queue item. */
+  channel: string;
+  title: string;
+  company: string | null;
+  /** When it was submitted; null for one still in flight. */
+  submittedAt: string | null;
+  /**
+   * True when the match is not a known submission: a queue item another
+   * lane is running, one that is filled and waiting to be sent, or one
+   * flagged `needsCheck` (a lane died on it and may have sent it).
+   * Record the attempt as `duplicate` with `duplicateOf: queueId`, and the
+   * queue parks this item until that one is settled.
+   */
+  inFlight: boolean;
+  /** The matching apply-queue item, when the match came from the queue. */
+  queueId: number | null;
+}
+
+export interface FindDuplicateInput {
+  gigKey: string;
+  company: string | null | undefined;
+  role: string;
+  /**
+   * The caller's own apply-queue item. Only this row is left out of the
+   * check; every other row counts, including the same gig queued on
+   * another platform. Omitted: a running row for `gigKey` is taken to be
+   * the caller's.
+   */
+  queueId?: number;
+}
+
+export interface FindDuplicateOptions extends DbOption {
+  /** The moment the check is made at; the window below counts back from it. Default: now. */
+  now?: string;
+  /**
+   * How many days back a FINISHED application to the same company and role
+   * under another gig key still counts. Default 180: a company that posts
+   * the role again half a year later is a new opening. An application to
+   * this very gig key counts however old it is, and so does anything still
+   * in flight.
+   */
+  windowDays?: number;
+}
+
+interface QueueMatchRow {
+  id: number;
+  gig_key: string;
+  platform: string;
+  company: string | null;
+  role: string;
+  state: string;
+  last_status: string | null;
+  claim_seq: number | null;
+  updated_at: string;
+}
+
+/**
+ * Looks for an earlier application to this gig, or to the same company
+ * and role under another gig key. Checked in this order:
+ *
+ * 1. Recorded applications (`applications` joined to `gigs`) on ANY
+ *    channel: sent by gigradar, recorded by hand, or imported. One for
+ *    this very gig key always counts; one for another gig counts when
+ *    sameCompanyRole() says so and it was submitted within the window
+ *    (`windowDays`, default 180). The earliest is returned.
+ * 2. The result log: an attempt on this gig key, on any platform, that
+ *    ended `submitted`.
+ * 3. Apply-queue items other than the caller's own row (`queueId`), for
+ *    this gig key or a matching company and role: finished as `submitted`
+ *    (within the window, for another gig key); then in flight, meaning
+ *    `running` under another lane, `filled` and waiting to be sent, or
+ *    flagged `needsCheck` in any state (a lane died on it and nobody has
+ *    verified whether it was sent). Of two lanes that started the same
+ *    role at once only the one that claimed later sees the other. An item
+ *    that is itself parked as `duplicate-pending` is never the match: the
+ *    item it waits on stands in for it, so two copies cannot park each
+ *    other.
+ *
+ * Matching by company and role needs a company; the same-gig checks do
+ * not. Returns null when nothing matches.
+ */
+export function findDuplicateApplication(input: FindDuplicateInput, opts: FindDuplicateOptions = {}): DuplicateApplication | null {
+  const db = opts.db ?? getDb();
+  const windowDays = opts.windowDays ?? DEFAULT_DUPLICATE_WINDOW_DAYS;
+  const nowMs = opts.now === undefined ? Date.now() : Date.parse(opts.now);
+  const cutoff = Number.isFinite(windowDays) ? new Date(nowMs - windowDays * 86_400_000).toISOString() : "";
+  /** `finishedAt`: when the application was sent; null for one still in flight, which no window applies to. */
+  const sameRole = (gigKey: string, company: string | null, role: string, finishedAt: string | null) =>
+    gigKey === input.gigKey || ((finishedAt === null || finishedAt > cutoff) && sameCompanyRole(input, { company, role }));
+
+  const applications = db
+    .prepare(
+      `SELECT applications.gig_key, applications.channel, applications.submitted_at, gigs.title, gigs.company
+       FROM applications JOIN gigs ON gigs.key = applications.gig_key
+       ORDER BY applications.submitted_at, applications.gig_key`,
+    )
+    .all() as unknown as { gig_key: string; channel: string; submitted_at: string; title: string; company: string | null }[];
+  for (const row of applications) {
+    // A timestamp that cannot be read is treated as recent: the application still counts, and one bad row never stops the queue.
+    const submitted = Number.isNaN(Date.parse(row.submitted_at)) ? new Date(nowMs).toISOString() : new Date(row.submitted_at).toISOString();
+    if (sameRole(row.gig_key, row.company, row.title, submitted)) {
+      return {
+        gigKey: row.gig_key,
+        channel: row.channel,
+        title: row.title,
+        company: row.company,
+        submittedAt: row.submitted_at,
+        inFlight: false,
+        queueId: null,
+      };
+    }
+  }
+
+  const attempt = db
+    .prepare(
+      `SELECT platform, finished_at, queue_id FROM apply_attempts
+       WHERE gig_key = ? AND status = 'submitted' ORDER BY finished_at, id LIMIT 1`,
+    )
+    .get(input.gigKey) as { platform: string; finished_at: string | null; queue_id: number | null } | undefined;
+  if (attempt) {
+    return {
+      gigKey: input.gigKey,
+      channel: attempt.platform,
+      title: input.role,
+      company: input.company ?? null,
+      submittedAt: attempt.finished_at,
+      inFlight: false,
+      queueId: attempt.queue_id,
+    };
+  }
+
+  const rows = db
+    .prepare(
+      `SELECT id, gig_key, platform, company, role, state, last_status, claim_seq, updated_at FROM apply_queue
+       WHERE (state = 'running' OR (state = 'done' AND last_status = 'submitted') OR (state = 'parked' AND last_status = 'filled')
+              OR needs_check = 1)
+         AND NOT (state = 'parked' AND last_status IS 'duplicate-pending')
+       ORDER BY CASE WHEN state = 'done' AND last_status = 'submitted' THEN 0 WHEN state = 'running' THEN 2 ELSE 1 END, updated_at, id`,
+    )
+    .all() as unknown as QueueMatchRow[];
+  // The caller's own row: the one named, or else the running row for its gig.
+  const own = rows.find((r) => (input.queueId !== undefined ? r.id === input.queueId : r.gig_key === input.gigKey && r.state === "running"));
+  for (const row of rows) {
+    if (row.id === own?.id || row.id === input.queueId) continue;
+    const submitted = row.state === "done" && row.last_status === "submitted";
+    if (!sameRole(row.gig_key, row.company, row.role, submitted ? row.updated_at : null)) continue;
+    const running = row.state === "running";
+    if (running && own?.state === "running") {
+      // Both lanes are on the same role: the earlier claim goes ahead, the later one is the duplicate.
+      // claim_seq is strictly increasing across claims, so the order is exact even within one millisecond.
+      if ((row.claim_seq ?? 0) > (own.claim_seq ?? 0)) continue;
+    }
+    return {
+      gigKey: row.gig_key,
+      channel: row.platform,
+      title: row.role,
+      company: row.company,
+      submittedAt: submitted ? row.updated_at : null,
+      inFlight: !submitted,
+      queueId: row.id,
+    };
+  }
+  return null;
+}

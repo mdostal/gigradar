@@ -5,6 +5,11 @@ import {
   computeDraftFunnel,
   computeOutcomeCounts,
   computeRunRate,
+  computeStageCounts,
+  computeStagesReached,
+  computeSubmissionBreakdown,
+  filterApplicationsByRange,
+  filterHistoryByRange,
   computeStatusCounts,
   computeSubmissionsByDay,
   filterDraftsByRange,
@@ -168,5 +173,59 @@ describe("filterDraftsByRange", () => {
   it("filters on generatedAt, not submittedAt -- a never-submitted draft must still be included within range", () => {
     const result = filterDraftsByRange(drafts, "7d", now);
     expect(result.map((d) => d.gigKey)).toEqual(["recent"]);
+  });
+});
+
+// #288: submissions and outcomes are read from the applications ledger and
+// its stage history, not from drafts or gig status alone.
+describe("ledger rollups", () => {
+  const applications = [
+    { gigKey: "a:1", sourceId: "exampleboard", channel: "greenhouse", resumeUsed: "platform.pdf", submittedAt: "2026-09-01T08:00:00.000Z", stage: "rejected" as const },
+    { gigKey: "a:2", sourceId: "exampleboard", channel: "manual", resumeUsed: null, submittedAt: "2026-09-02T08:00:00.000Z", stage: "interview" as const },
+    { gigKey: "import:3", sourceId: "import", channel: "linkedin-easy-apply", resumeUsed: "platform.pdf", submittedAt: "2026-08-01T08:00:00.000Z", stage: "applied" as const },
+  ];
+  const history = [
+    { gigKey: "a:1", kind: "stage" as const, toStage: "applied" as const, at: "2026-09-01T08:00:00.000Z" },
+    { gigKey: "a:1", kind: "stage" as const, toStage: "rejected" as const, at: "2026-09-02T08:00:00.000Z" },
+    { gigKey: "a:2", kind: "stage" as const, toStage: "applied" as const, at: "2026-09-02T08:00:00.000Z" },
+    { gigKey: "a:2", kind: "stage" as const, toStage: "interview" as const, at: "2026-09-02T10:00:00.000Z" },
+    { gigKey: "a:2", kind: "event" as const, toStage: "interview" as const, at: "2026-09-02T11:00:00.000Z" },
+    { gigKey: "import:3", kind: "stage" as const, toStage: "applied" as const, at: "2026-08-01T08:00:00.000Z" },
+  ];
+  const now = Date.parse("2026-09-02T12:00:00.000Z");
+
+  it("counts every recorded application by day, whatever sent it and with no draft at all", () => {
+    const buckets = computeSubmissionsByDay(applications, 3, now);
+    expect(buckets.map((b) => b.count)).toEqual([0, 1, 1]);
+    expect(computeRunRate(applications, 2, now)).toBe(1);
+  });
+
+  it("splits submissions by channel, source and resume", () => {
+    expect(computeSubmissionBreakdown(applications)).toEqual({
+      total: 3,
+      byChannel: { greenhouse: 1, manual: 1, "linkedin-easy-apply": 1 },
+      bySource: { exampleboard: 2, import: 1 },
+      byResume: { "platform.pdf": 2, unrecorded: 1 },
+    });
+    expect(filterApplicationsByRange(applications, "7d", now).map((a) => a.gigKey)).toEqual(["a:1", "a:2"]);
+  });
+
+  it("counts current stages and stages reached", () => {
+    expect(computeStageCounts(applications)).toMatchObject({ applied: 1, interview: 1, rejected: 1, offer: 0 });
+    expect(computeStagesReached(history)).toMatchObject({ applied: 3, interview: 1, rejected: 1, offer: 0 });
+    expect(computeStagesReached(filterHistoryByRange(history, "7d", now)).applied).toBe(2);
+  });
+
+  it("counts a rejection from the history even when the gig's own status never said archived", () => {
+    const gigs = [
+      makeGig({ key: "a:1", status: "applied", outcomeReason: "rejected" }),
+      // A gig marked by hand with no application row still counts from its status.
+      makeGig({ key: "legacy:9", status: "archived", outcomeReason: "rejected" }),
+      makeGig({ key: "x:1", status: "archived", outcomeReason: "expired_unapplied" }),
+    ];
+    expect(computeOutcomeCounts(gigs, applications, history)).toEqual({ rejected: 2, withdrawn: 0, expired_unapplied: 1 });
+    // An application in the ledger is never counted twice (history + gig status).
+    const archived = [makeGig({ key: "a:1", status: "archived", outcomeReason: "rejected" })];
+    expect(computeOutcomeCounts(archived, applications, history).rejected).toBe(1);
   });
 });

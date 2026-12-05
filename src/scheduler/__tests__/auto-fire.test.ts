@@ -138,14 +138,17 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
     registerSubmitAdapter({
       id: sourceId,
       prepare: async (_gig, _draft, _profile, attachment) => ({
-        readResumeFileName: async () => attachment.fileName,
+        readResumeFileName: async () => attachment?.fileName ?? null,
         submit: adapterSubmit,
       }),
     });
 
     const config = makeConfig(); // no autoFire section at all
 
-    await runAutoDraft(config, [matchResultFor(gig)], stageApplicationFn, (k) => getDraft(k, { db }));
+    // PANT-1846: a draft the policy did not send is counted as held, not failed.
+    await expect(
+      runAutoDraft(config, [matchResultFor(gig)], stageApplicationFn, (k) => getDraft(k, { db })),
+    ).resolves.toEqual({ state: "completed", drafted: 1, draftFailures: 0, submitted: 0, held: 1, failed: 0 });
 
     expect(stageApplicationFn).toHaveBeenCalledTimes(1);
     expect(adapterSubmit).not.toHaveBeenCalled();
@@ -185,7 +188,7 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
     registerSubmitAdapter({
       id: sourceId,
       prepare: async (_gig, _draft, _profile, attachment) => ({
-        readResumeFileName: async () => attachment.fileName,
+        readResumeFileName: async () => attachment?.fileName ?? null,
         submit: adapterSubmit,
       }),
     });
@@ -194,7 +197,9 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
       autoFire: { rules: [{ sourceId, tier: "green", enabled: true, minApprovals: 3, dailyCap: 3 }] },
     });
 
-    await runAutoDraft(config, [matchResultFor(gig)], stageApplicationFn, (k) => getDraft(k, { db }));
+    await expect(
+      runAutoDraft(config, [matchResultFor(gig)], stageApplicationFn, (k) => getDraft(k, { db })),
+    ).resolves.toEqual({ state: "completed", drafted: 1, draftFailures: 0, submitted: 1, held: 0, failed: 0 });
 
     expect(adapterSubmit).toHaveBeenCalledTimes(1);
     expect(getDraft(key, { db })?.status).toBe("submitted");
@@ -204,7 +209,7 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
       .toMatchObject({ resume_used: RESUME_ID });
   });
 
-  it("a SubmitAdapter throwing is caught, logged, never crashes the cycle, and leaves the draft safely 'approved' (not stuck 'submitting')", async () => {
+  it("a SubmitAdapter throwing is caught, logged, never crashes the cycle, and puts the never-approved draft back to 'draft' (not stuck 'submitting', not recorded as approved)", async () => {
     const sourceId = "src-adapter-throws";
     seedGraduatingHistory(sourceId, 3);
     recordScan([{ sourceId, gigs: [makeGig(sourceId, "new-1", "green")] }], { db, now: "2026-01-02T00:00:00.000Z" });
@@ -217,7 +222,7 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
     registerSubmitAdapter({
       id: sourceId,
       prepare: async (_gig, _draft, _profile, attachment) => ({
-        readResumeFileName: async () => attachment.fileName,
+        readResumeFileName: async () => attachment?.fileName ?? null,
         submit: adapterSubmit,
       }),
     });
@@ -229,9 +234,9 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
 
     await expect(
       runAutoDraft(config, [matchResultFor(gig)], stageApplicationFn, (k) => getDraft(k, { db })),
-    ).resolves.toBeUndefined(); // never throws/crashes the cycle
+    ).resolves.toEqual({ state: "completed", drafted: 1, draftFailures: 0, submitted: 0, held: 0, failed: 1 });
 
-    expect(getDraft(key, { db })?.status).toBe("approved"); // NOT stuck 'submitting', NOT falsely 'submitted'
+    expect(getDraft(key, { db })?.status).toBe("draft"); // back to what it was: NOT stuck 'submitting', NOT falsely 'submitted', NOT recorded as approved
     const storedGig = db.prepare("SELECT status FROM gigs WHERE key = ?").get(key) as { status: string };
     expect(storedGig.status).toBe("new"); // markDraftSubmitted() never ran
     expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining("Cloudflare interstitial blocked the form"));
@@ -268,7 +273,7 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
     registerSubmitAdapter({
       id: sourceId,
       prepare: async (gig, _draft, _profile, attachment) => ({
-        readResumeFileName: async () => gig.externalId === "fail-1" ? "previous-resume.pdf" : attachment.fileName,
+        readResumeFileName: async () => gig.externalId === "fail-1" ? "previous-resume.pdf" : attachment?.fileName ?? null,
         submit: async () => {
           callCount += 1;
           return { ok: true, confirmation: "ok" };
@@ -283,7 +288,7 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
 
     await runAutoDraft(config, [matchResultFor(failGig), matchResultFor(okGig)], stageApplicationFn, (k) => getDraft(k, { db }));
 
-    expect(getDraft(`${sourceId}:fail-1`, { db })?.status).toBe("approved");
+    expect(getDraft(`${sourceId}:fail-1`, { db })?.status).toBe("draft");
     expect(getDraft(`${sourceId}:ok-1`, { db })?.status).toBe("submitted");
     expect(callCount).toBe(1);
     expect(listIssues({ open: true }, { db })).toEqual(expect.arrayContaining([

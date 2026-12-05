@@ -10,18 +10,35 @@ export interface ResumeAttachment {
 }
 
 export interface ApplicationReview {
-  /** Read the single attached resume from the site's current review screen. */
+  /** Read the single attached resume's file name from the site's current review screen; null when the screen shows none. */
   readResumeFileName(): Promise<string | null>;
-  /** Click submit from that same screen and return the observed confirmation. */
+  /** Click submit from that same screen and return the observed confirmation. Success is only a real, observed post-submit state; throw otherwise. */
   submit(): Promise<SubmitResult>;
   close?(): Promise<void>;
 }
 
+/**
+ * The plugin contract a real, live submission automation implements. It
+ * mirrors the `Source` registry (src/lib/sources/source.ts) and knows
+ * nothing about trust or rules (src/lib/apply/autofire.ts).
+ *
+ * Submitting is two steps so the resume can be checked in between:
+ * `prepare()` fills the application and stops on the site's review screen;
+ * `submitReviewedApplication()` reads the attached file name from that
+ * screen and only then calls `review.submit()`. Both run only through
+ * `attemptSubmit()` (src/lib/apply/submit-runner.ts), after a passing
+ * `evaluateAutoFire()` decision.
+ */
 export interface SubmitAdapter {
   /** Stable id matching the fetch-side source. */
   id: string;
-  /** Select a previously uploaded attachment with this exact name, or upload its bytes, then navigate to review. */
-  prepare(gig: Gig, draft: DraftContent, profile: ApplyProfileConfig, attachment: ResumeAttachment): Promise<ApplicationReview>;
+  /**
+   * Select a previously uploaded attachment with this exact name, or upload
+   * its bytes, then navigate to review. `attachment` is null when no resume
+   * is stored: attach nothing, and remove any file the site preselected.
+   * Throw a specific error on any failure; never return a fake review.
+   */
+  prepare(gig: Gig, draft: DraftContent, profile: ApplyProfileConfig, attachment: ResumeAttachment | null): Promise<ApplicationReview>;
 }
 
 export interface SubmitResult {
@@ -45,13 +62,15 @@ export async function submitReviewedApplication(
   gig: Gig,
   draft: DraftContent,
   profile: ApplyProfileConfig,
-  attachment: ResumeAttachment,
+  attachment: ResumeAttachment | null,
 ): Promise<SubmitResult> {
   const review = await adapter.prepare(gig, draft, profile, attachment);
   try {
     const shown = await review.readResumeFileName();
-    if (shown?.trim() !== attachment.fileName) {
-      throw new ResumeMismatchError(`expected "${attachment.fileName}" on the review page, found ${shown ? `"${shown}"` : "no readable resume"}`);
+    const found = shown?.trim() || null;
+    const expected = attachment?.fileName ?? null;
+    if (found !== expected) {
+      throw new ResumeMismatchError(`expected ${expected ? `"${expected}"` : "no resume"} on the review page, found ${found ? `"${found}"` : "no readable resume"}`);
     }
     return await review.submit();
   } finally {

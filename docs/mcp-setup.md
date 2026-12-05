@@ -1,10 +1,12 @@
 # Using gigradar as an MCP tool
 
-gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 30 tools
+gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 66 tools
 over stdio, so any MCP client (T3 Code, Claude Code, Claude Desktop, or
 another agent) can do everything the dashboard does: sweep, list and filter
 gigs, explain a rejection, edit the criteria and schedule, stage, edit and
-approve drafts, and work through issues.
+approve drafts, and work through issues. Three of them open **MCP Apps**
+(Shortlist, Gig detail, Draft review) that render inline in the thread; see
+"MCP Apps" below.
 
 Run it directly with:
 
@@ -32,6 +34,8 @@ sites or an LLM over the network. No tool is marked destructive.
 | `explain_gate` | read-only | Why a gig passed or was rejected by a group, rule by rule, in the gate's own words. |
 | `get_status_summary` | read-only | Sources configured and needing attention, profile completeness, last scan. |
 | `get_metrics` | read-only | The `/metrics` rollups: status and outcome counts, the draft funnel, daily discovered and submitted series. |
+| `list_content`, `search_content` | read-only | List applicant library metadata or search enabled excerpts. |
+| `add_content` | idempotent write | Save applicant-provided writing in the user data directory. |
 | `list_drafts`, `get_draft` | read-only | Drafts (optionally by status), each with a gig summary. |
 | `get_prep_packet` | read-only | The stored interview prep packet for a gig. |
 | `list_issues` | read-only | Open (or all) issues. |
@@ -39,32 +43,87 @@ sites or an LLM over the network. No tool is marked destructive.
 | `get_source_health` | read-only | Per source: login session state and open issues; plus the last scan cycle. |
 | `get_config` | read-only | The raw config document. `env:` references come back as literal strings; any other secret-looking value is masked. |
 | `list_role_templates`, `list_source_presets`, `list_resumes` | read-only | The setup catalogs, and the stored resumes (id, label, upload time). |
+| `open_shortlist` | read-only | Opens the **Shortlist** app: glance header, Sweep button, filterable table. Same filters as `list_gigs` (`view`, `groupId`, `tier`, `status`, `search`, `rankBucket`). |
+| `open_gig` | read-only | Opens the **Gig detail** app for one gig: JD, per-rule gate reasons, rank bucket, draft, prep packet. |
+| `open_draft` | read-only | Opens the **Draft review** app for a gig's draft: edit, approve or reject, copy-ready text, "I submitted it". |
 | `update_gig_status`, `bulk_update_gig_status` | write, idempotent | Set one or many gigs' pipeline status. |
 | `confirm_rank_bucket` | write, idempotent | Confirm (or clear) a gig's rank bucket in a group. |
 | `resolve_issue` | write, idempotent | Mark an issue resolved. |
-| `engage_kill_switch` | write, idempotent | Turn auto-fire **off**. Keeps its rules. No tool can turn it back on. |
+| `get_submit_policy` | read-only | The submit policy: default mode, overrides, cap, dry run, graduated rules, kill switch, and which sources gigradar can submit to itself. |
+| `set_submit_policy` | write, idempotent | Set the submit policy: default mode (`manual`, `on-approval`, `graduated`, `auto`), overrides, cap, dry run, graduated rules, kill switch on or off. |
+| `engage_kill_switch` | write, idempotent | Stop every automatic submission at once. Keeps the policy and rules. `set_submit_policy` turns it back off. |
+| `list_answers` | read-only | Your saved answers to recurring application-form questions; pass the form's question to get the matching ones. Check it before answering any form. |
+| `remember_answer` | write, idempotent | Save one confirmed answer (or correct one by saving its topic again) so it is never asked for twice. |
+| `remember_person` | write, idempotent | Save a person you dealt with: role, company or agency, contact handles, the applications they are tied to, facts (each with source and date) and dated interactions (message, board thread, interview round, call note, viewed application). |
+| `get_person` | read-only | One person with their facts, interactions and their company's record (applications sent, viewed, replied, rejected, last outcome). With `gig_key` instead: everything on record about the people and company behind one application, each entry with an id to cite. Load it before drafting a reply, a follow-up or interview prep. |
+| `search_people` | read-only | Find people by name, role, company, handle or what was said. Also searches the configured memory service, if any. |
 | `run_scan` | write, open-world | One sweep across every enabled source. Slow; don't loop it. |
-| `reconcile_statuses` | write, open-world | Pull real application status back from GoFractional or Wellfound. |
+| `reconcile_statuses` | write, open-world | Read one board's own applications page (`sourceId`: any registered status tracker, e.g. `gofractional`, `wellfound`) and reconcile it into the applications ledger: what moved, what was newly found, what it could not place, labels it does not know. |
+| `list_trackers` | read-only | Every registered status tracker: id, the page URLs that hold its applications list, whether gigradar can fetch it itself, its last run, and `extractorScript`, a JavaScript expression that returns the page's rows when evaluated in that page in any signed-in browser. |
+| `import_tracker_rows` | write, idempotent | Reconcile rows some signed-in browser already read: `trackerId` plus either `rows` (what `extractorScript` returned) or `html` (a saved copy of one applications page), optional `takenAt` and `list` (which tab a saved page is; LinkedIn: `applied`, `interview`, `in_progress`, `saved`). Same reconciler and result as `reconcile_statuses`; opens no browser or connection and reads no config. The rows are kept as a dated snapshot. |
 | `retry_source` | write, open-world | Re-fetch one source and resolve its issues if it now works. |
 | `test_custom_source` | write, open-world | Try a custom LLM source URL once and show what it would extract. Persists nothing. |
 | `generate_draft` | write | Stage a draft (LLM) for a gig, optionally with a `resumeId`. |
 | `update_draft_content` | write | Edit a draft's cover text and answers. Only while it is a `draft`. |
-| `set_draft_status` | write | Approve or reject a draft. **Approving never submits.** |
-| `record_application` | write, idempotent | Record a sent application for an existing gig with channel, resume, answers and confirmation. View it under Applied. |
-| `mark_draft_submitted` | write | Record that **you** submitted it yourself. Sends nothing. |
+| `set_draft_status` | write | Approve or reject a draft. Under the `on-approval` mode, approving submits it (when the source has a submit adapter). |
+| `submit_application` | write, open-world | Submit one gig's draft now through its source's submit adapter, if the policy allows it. |
+| `check_submit` | write | Ask the policy whether an agent that fills the form itself may send this one. Records the decision. |
+| `list_application_due` | read-only | List application deadlines, replies needed and applications awaiting a response, ordered by time. |
+| `get_daily_brief` | read-only | The daily brief per line of work (config group), or one line with `groupId`: the top new opportunities ranked by pay, fit and closing date, the actions due from the owner, and what happened since yesterday. Stores nothing; the scheduler builds the top list. |
+| `get_apply_tally` | read-only | Count application attempts by UTC day, platform and status, optionally after a timestamp. |
+| `get_apply_overview` | read-only | The apply loop at a glance: per-platform queue counts, daily cap, what is left today, any hold, open questions, items that need you, filled-not-sent forms, and the tally. |
+| `list_apply_queue` | read-only | Queued applications in run order, filterable by state, platform or gig. |
+| `enqueue_application` | write, idempotent | Put a known gig on the apply queue. Sends nothing; the runner fills the form later and the submit policy decides the send. |
+| `report_browser_apply` | write, idempotent | Record a browser-observed saved form, verbatim questions, a platform limit or remaining reserve slots. Use the same report ID for retries. Results appear on Apply. |
+| `list_needs_answer` | read-only | Form questions no saved answer covered, each asked once, with the gigs waiting on it. |
+| `answer_needed` | write, idempotent | Record your answer to one of those: saved to answer memory, the item closed, the waiting applications requeued. |
+| `list_apply_attempts` | read-only | The result log, newest first: status, driver, resume, reasons, and which questions were answered from where (never the values). |
+| `list_consents` | read-only | Every consent a form asked for, verbatim, with the decision and its source. |
+| `record_application` | write, idempotent | Record a sent application for an existing gig with channel, resume, answers, confirmation and optionally the address it went out from (`sentFrom`). View it under Applied. |
+| `import_applications` | write, idempotent | Record up to 500 applications made elsewhere, without a scan: `url`, `title`, `channel`, `submittedAt`, optional `company`, `resumeUsed`, `stage`. Matched to a stored gig by source id + external id, then URL; otherwise stored under the `import` source. |
+| `mark_draft_submitted` | write | Record a submission made outside gigradar's submit adapters (by you, or by the agent after `check_submit`). Sends nothing itself. |
 | `generate_prep_packet` | write | Generate and store an interview prep packet (LLM). |
 | `save_resume_rules` | write | Replace ordered resume rules and the default resume. Use `list_resumes` for IDs and `get_config` for current rules. |
+| `list_pipeline` | read-only | Every active conversation with its rounds, next step and date. |
+| `list_interview_rounds` | read-only | The interview rounds of one application, or all. |
+| `save_interview_round` | write | Add a round (`gigKey` + `type`) or change one (`roundId`); a time is stored with its IANA zone. |
+| `ingest_interview_invite` | write, idempotent | Create or update a round from a calendar invite's `.ics` text. |
+| `record_interview_debrief` | write, idempotent | How a round went and what was asked; answered questions go to answer memory. |
+| `generate_round_prep` | write | Generate and store one round's prep packet, carrying forward earlier rounds (LLM). |
 | `save_config_section` | write | Replace whole sections: `profile`, `groups` (needs, role area, rates, rank buckets), `schedule` (cron), and the auto-draft / notify / auto-prep toggles. Validated before anything is written. |
+
+### Submitting
+
+Who decides when an application is sent is your setting, the **submit
+policy** (`get_submit_policy` / `set_submit_policy`):
+
+| Mode | What happens |
+| --- | --- |
+| `manual` | Nothing is sent for you. You apply on the job site and the agent records it. |
+| `on-approval` | Approving a draft sends it. |
+| `graduated` | The per source/tier rules decide: after `minApprovals` approvals, new drafts for that pair are sent without asking. This is the mode when no policy is saved. |
+| `auto` | A gig that passes the checks is sent, no approval. Green and in-band by default; `autoTiers` and `requireInBand` change that. The scheduler attempts it once, right after auto-drafting; set `dailyCap`, since an omitted cap means none. |
+
+`overrides` set a different mode per source, tier or group. `dailyCap`
+limits applications per 24 hours, counted across every source and channel. `dryRun: true` logs what would have
+been sent and sends nothing, which is how to test a policy before turning
+it on. The kill switch stops every mode.
+
+Two ways an application gets sent:
+
+- **A submit adapter** for the source (`sourcesWithSubmitAdapter` in
+  `get_submit_policy`). The scheduler, `submit_application` and approving
+  under `on-approval` all use it.
+- **The agent fills the form** in a browser, for a source with no adapter.
+  It calls `check_submit` first. If the policy allows it, it submits and
+  calls `mark_draft_submitted`; if not, it fills the form and stops before
+  the final submit.
+
+Every decision, sent or not, is written to the `autofire_decisions` log
+with its reasons.
 
 What no tool can do, by design:
 
-- **Submit an application.** Nothing under `src/mcp/` imports
-  `src/lib/submit/` or `src/lib/apply/autofire.ts`
-  (`src/mcp/__tests__/no-submit-path.test.ts` checks this, statically and
-  behaviourally). Submitting is always your own step on the job site; tell
-  the agent afterwards and it calls `mark_draft_submitted`.
-- **Arm auto-fire or edit its rules.** `save_config_section` rejects
-  `autoFire`. The only auto-fire write is `engage_kill_switch`.
 - **Return a resolved secret.** Only the pipeline tools (`run_scan`,
   `reconcile_statuses`, `retry_source`) resolve config; every other tool
   reads the raw document.
@@ -100,9 +159,76 @@ MCP servers from the repo's `.mcp.json` (per T3's own docs; see
    they go on, so every write tool here, including approving a draft and
    stopping auto-fire, is marked as one.
 
+For side-by-side applications, enable **Agent browser access** in T3,
+restart the agent session, and open the **Browser** panel. In a Claude
+Code thread, invoke `/gigradar-apply` from this checkout. In a Codex
+thread, ask the agent to follow
+[the project skill](../.claude/skills/gigradar-apply/SKILL.md).
+Ask for inbox or sourcing lanes if you want them alongside the apply
+queue. Whether the agent sends a filled form follows your submit
+policy (see "Submitting" above): it calls `check_submit` and submits
+when the policy allows it. When it does not, take control of the
+visible browser tab for the final click and confirm the outcome in the
+thread so GigRadar can record it. A captcha, sign-in wall or two-factor
+prompt always stops the agent and hands the tab to you, whatever the
+policy.
+
 Things to ask for: "sweep and show me today's picks", "why was
 braintrust:123 rejected?", "raise my minimum rate in group 1 to 150",
 "draft an application for the top pick", "I submitted it, mark it".
+
+## Scheduled solo sweep
+
+Run `npm run scheduler` with the same GigRadar configuration and store as
+the MCP server. Set `schedule` to `0 8 * * *` in `config.json` for a
+morning run in `profile.timezone`. Enable `autoDraftOnScan` and configure
+the application profile and LLM credentials to stage eligible drafts.
+Capture scheduler stdout and stderr in your service logs. The
+`gigradar scheduler: sweep summary` line reports the completion timestamp,
+scan counts, errored and skipped sources, and draft and submission counts
+(`drafted`, `draftFailures`, `submitted`, `held`, `failed`). A held
+application is a draft the submit policy did not send: the mode, a cap,
+a dry run, the kill switch, or no submit adapter for the source. See
+`list_issues` for actionable failures and `list_drafts` for draft status.
+
+The scheduler submits under your submit policy (see "Submitting" above)
+and re-reads the config at the start of every cycle. It sends through a
+source's submit adapter, so a source without one is always held; apply
+to those from a T3 thread instead. Set `dryRun: true` to see what a
+policy would send before turning it on.
+
+## MCP Apps
+
+Three apps, built to the [MCP Apps](https://github.com/modelcontextprotocol/ext-apps)
+standard (`@modelcontextprotocol/ext-apps`), render below their tool call in
+a T3 Code thread on desktop, web and phone, in the host's light or dark
+theme. Each is a `ui://gigradar/*.html` resource served by the same MCP
+server (`src/mcp/apps/`); the agent opens one by calling its `open_*` tool.
+
+| App | Opened by | What you can do in it |
+| --- | --- | --- |
+| Shortlist | `open_shortlist` | See counts by tier, new gigs, open issues and the last scan; **Sweep now** (`run_scan`); switch Today/All; filter by group, tier, status, rank bucket and text; change a row's status (`update_gig_status`); tick rows and mark them **Applied elsewhere** (`bulk_update_gig_status`); confirm a rank bucket (`confirm_rank_bucket`); open a gig. |
+| Gig detail | `open_gig`, or a row in Shortlist | Read the JD and every gate rule with its pass/fail reason; set status and rank bucket; **Generate draft** (`generate_draft`); the prep packet tab (`generate_prep_packet`); open the job page outside the app. |
+| Draft review | `open_draft`, or Gig detail | Edit cover text and answers while the draft is `draft` (`update_draft_content`); **Approve** or **Reject** (`set_draft_status`); copy the ready text; open the job page; **I submitted it** (`mark_draft_submitted`). |
+
+- **Every write asks first.** App buttons call the tools in the table
+  above. The `open_*` tools are read-only (the apps re-call them to refresh);
+  everything else isn't, so T3 asks before each one runs.
+- **Sending follows your submit policy.** Under `on-approval`, Approve also
+  sends the application when the gig's source has a submit adapter. In every
+  other mode Approve only records your sign-off: you paste the copy-ready
+  text into the job site and send it yourself, then press "I submitted it",
+  which records that and sends nothing.
+- **Requirements**: T3 Code with Codex or Claude Code 2.1.301+. Apps stay
+  visible after a turn but only respond while the thread's agent session is
+  running. Job links open through the host (outside the app), because
+  navigating the app's own frame would stop it.
+- **No network from the app.** Each resource is one self-contained HTML
+  document (the ext-apps runtime is inlined at serve time, no build step)
+  with an empty CSP allow-list. Gig text is shown as text, never as HTML.
+
+Things to ask for: "open my shortlist", "show me braintrust:123",
+"open the draft for the top pick".
 
 ## Claude Desktop (`claude_desktop_config.json`)
 

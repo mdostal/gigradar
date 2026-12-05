@@ -1,43 +1,97 @@
 import {
   extractBodyText, getGmailAccessToken, gmailApiFetch,
-  type GmailMessage, type GmailMessagesListResponse,
+  type GmailMessage, type GmailMessagePart, type GmailMessagesListResponse,
 } from "../sources/gmail-digest-source.js";
 import { linkedInboxMessageIds, recordInboxMessages } from "../store/inbox-followups.js";
+import { getDb } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import type { SourceConfig } from "../types.js";
+import { recordInboxInteractions } from "../people/inbox.js";
 import type { InboxMessage } from "./classify.js";
 
-const FOLLOWUP_QUERY = 'newer_than:120d -in:sent {application interview assessment onboarding availability resume résumé CV project mission opportunity}';
+const FOLLOWUP_QUERY = '{application interview assessment "coding test" "take-home" "one-way" onboarding availability resume résumé CV project mission opportunity role recruiter "job posting" "please reply"}';
 
-function parseMessage(message: GmailMessage): InboxMessage | undefined {
-  const receivedAt = Number(message.internalDate);
-  if (!Number.isSafeInteger(receivedAt) || receivedAt <= 0 || !message.threadId) return undefined;
-  const header = (name: string) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
-  const body = (extractBodyText(message.payload, true) ?? "").slice(0, 50_000)
+/**
+ * A message body as the classifiers read it: quoted replies, styles and
+ * scripts dropped, tags removed, and the hosts its links point at collected.
+ * Shared by the Gmail and IMAP sweeps so both mailboxes classify alike.
+ */
+export function cleanMailBody(raw: string): { body: string; assessmentDomains: string[] } {
+  const assessmentDomains: string[] = [];
+  const body = raw.slice(0, 50_000)
     .replace(/<(?:blockquote|style|script)\b[^>]*>[\s\S]*?<\/(?:blockquote|style|script)>/gi, " ")
+    .replace(/<a\b[^>]*\bhref=["']https?:\/\/([a-z0-9.-]+)(?=[/?:#"'])[^"']*["'][^>]*>/gi, (anchor, host: string) => {
+      assessmentDomains.push(host.toLowerCase());
+      return anchor;
+    })
+    .replace(/<a\b[^>]*\bhref=["'](https:\/\/[^"']+)["'][^>]*>\s*(apply(?: here)?|view (?:job|role)|job (?:posting|link))\s*<\/a>/gi, "$2: $1")
     .replace(/<\/?(?:p|div|br|tr)\b[^>]*>/gi, "\n")
     .replace(/<[a-z][^>]*>|<\/[a-z][^>]*>/gi, " ")
     .replace(/&(?:nbsp|#160);/gi, " ")
     .replace(/&(?:amp|#38);/gi, "&")
     .replace(/&(?:apos|#39|#x27|rsquo);/gi, "'");
-  return { id: message.id, threadId: message.threadId, receivedAt, sender: header("from"), subject: header("subject"), body };
+  return { body, assessmentDomains };
 }
 
+function parseMessage(message: GmailMessage): InboxMessage | undefined {
+  const receivedAt = Number(message.internalDate);
+  if (!Number.isSafeInteger(receivedAt) || receivedAt <= 0 || !message.threadId) return undefined;
+  if (message.labelIds?.includes("SENT")) {
+    return { id: message.id, threadId: message.threadId, receivedAt, sender: "", subject: "", body: "", sent: true };
+  }
+  const header = (name: string) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
+  const { body, assessmentDomains } = cleanMailBody(extractBodyText(message.payload, true) ?? "");
+  return { id: message.id, threadId: message.threadId, receivedAt, sender: header("from"), subject: header("subject"), body, assessmentDomains };
+}
+
+/** The message's calendar part: `text/calendar`, or an attachment that is an .ics file. */
+function findCalendarPart(part: GmailMessagePart | undefined): GmailMessagePart | undefined {
+  if (!part) return undefined;
+  const isCalendar = /^(?:text\/calendar|application\/ics)\b/i.test(part.mimeType ?? "") || /\.ics$/i.test(part.filename ?? "");
+  if (isCalendar && (part.body?.data || part.body?.attachmentId)) return part;
+  for (const child of part.parts ?? []) {
+    const found = findCalendarPart(child);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/**
+ * The text of a message's calendar invite, if it has one. An invite Gmail
+ * holds as an attachment is fetched with `fetchAttachment`. Invites are
+ * small; one over 280,000 base64 characters (about 200 kB) is not read.
+ */
+export async function readCalendarInvite(
+  message: GmailMessage,
+  fetchAttachment: (attachmentId: string) => Promise<{ data?: string }>,
+): Promise<string | undefined> {
+  const part = findCalendarPart(message.payload);
+  if (!part) return undefined;
+  const data = part.body?.data ?? (await fetchAttachment(part.body!.attachmentId!)).data;
+  if (!data || data.length > 280_000) return undefined;
+  const text = Buffer.from(data, "base64url").toString("utf8");
+  return /BEGIN:VCALENDAR/i.test(text) ? text : undefined;
+}
+
+/** Reads new application mail from one connected Gmail mailbox; resolves to its address. */
 export async function sweepGmailFollowups(
   source: SourceConfig,
   sweptMailboxes: Set<string>,
   opts: DbOption = {},
-): Promise<void> {
+): Promise<string> {
   const accessToken = await getGmailAccessToken(source);
   const signal = AbortSignal.timeout(30_000);
   const profile = await gmailApiFetch("/profile", accessToken, signal) as { emailAddress?: string };
   const mailbox = profile.emailAddress?.toLowerCase();
   if (!mailbox) throw new Error("Gmail follow-ups could not identify the connected mailbox.");
-  if (sweptMailboxes.has(mailbox)) return;
+  if (sweptMailboxes.has(mailbox)) return mailbox;
 
   const seen = linkedInboxMessageIds(mailbox, opts);
   const collected: InboxMessage[] = [];
-  const query = new URLSearchParams({ q: FOLLOWUP_QUERY, maxResults: "100" });
+  const db = opts.db ?? getDb();
+  const { earliest } = db.prepare("SELECT min(submitted_at) AS earliest FROM applications").get() as { earliest: string | null };
+  const days = earliest ? Math.ceil((Date.now() - Date.parse(earliest)) / 86_400_000) + 1 : 120;
+  const query = new URLSearchParams({ q: `newer_than:${Math.max(120, days)}d ${FOLLOWUP_QUERY}`, maxResults: "100" });
   try {
     do {
       const page = await gmailApiFetch(`/messages?${query}`, accessToken, signal) as GmailMessagesListResponse;
@@ -46,15 +100,27 @@ export async function sweepGmailFollowups(
         seen.add(id);
         const raw = await gmailApiFetch(`/messages/${encodeURIComponent(id)}?format=full`, accessToken, signal) as GmailMessage;
         const message = parseMessage(raw);
-        if (message) collected.push(message);
+        if (!message) continue;
+        const calendar = await readCalendarInvite(raw, (attachmentId) => gmailApiFetch(
+          `/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`, accessToken, signal,
+        ) as Promise<{ data?: string }>);
+        collected.push(calendar ? { ...message, calendar } : message);
       }
       if (!page.nextPageToken) break;
       query.set("pageToken", page.nextPageToken);
     } while (!signal.aborted);
     signal.throwIfAborted();
-    sweptMailboxes.add(mailbox);
   } finally {
     // Preserve completed reads if Gmail times out partway through a page.
-    recordInboxMessages(mailbox, collected, opts);
+    recordInboxMessages(mailbox, collected, opts, source.id);
+    // People memory (#301): attach each message to its sender and company.
+    // A failure here must not lose the sweep that was just recorded.
+    try {
+      recordInboxInteractions(mailbox, collected, opts);
+    } catch (e) {
+      console.warn(`gigradar people memory: could not record inbox interactions: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
+  sweptMailboxes.add(mailbox);
+  return mailbox;
 }

@@ -1,6 +1,15 @@
+import { BoardSyncStatus } from "./board-sync-status";
+import { TrackerIntegrationPrompt } from "./tracker-integration-prompt";
+import { registeredTrackerSourceIds } from "@/lib/trackers/register-all";
+import { ApplicationDueList } from "./application-due-list";
+import { readRawConfig } from "@/lib/config/save";
+import { ApplicationDueConfigSchema, ProfileSchema, SourceConfigSchema } from "@/lib/config/schema";
+import { listApplicationDue } from "@/lib/store/application-due";
 import { DashboardOverviewClient } from "./dashboard-overview-client";
 import { loadDashboardData } from "./dashboard-data";
-import { listDrafts } from "@/lib/store";
+import { MailCoverageNotice } from "./mail-coverage-notice";
+import { mailCoverage } from "@/lib/inbox/mailboxes";
+import { listApplicationLedger, listDrafts } from "@/lib/store";
 
 // Same force-dynamic reasoning as every other data-reading route in this
 // app (the standalone scheduler process writes gigs/drafts with no
@@ -23,10 +32,24 @@ export default function HomePage() {
   const { gigs } = loadDashboardData();
   const drafts = listDrafts();
   const now = Date.now();
+  const raw = readRawConfig();
+  const rules = ApplicationDueConfigSchema.safeParse(raw?.applicationDue).data;
+  const timezone = ProfileSchema.safeParse(raw?.profile).data?.timezone;
+
+  const submissions = listApplicationLedger();
+  const appliedSources = new Set(submissions.map(({ sourceId }) => sourceId));
+  const trackedSources = new Set(registeredTrackerSourceIds());
+  const configuredSources = SourceConfigSchema.array().safeParse(raw.sources).data ?? [];
+  const trackerOffers = configuredSources.filter((source) => source.enabled && source.kind !== "gmail-digest" && source.kind !== "imap-mailbox" &&
+    appliedSources.has(source.id) && !trackedSources.has(source.id));
 
   return (
     <main className="mx-auto max-w-[88rem] p-6">
-      <DashboardOverviewClient gigs={gigs} drafts={drafts} now={now} />
+      <DashboardOverviewClient gigs={gigs} drafts={drafts} submissions={submissions} now={now} />
+      <MailCoverageNotice coverage={mailCoverage(configuredSources)} />
+      <BoardSyncStatus />
+      {trackerOffers.map(({ id }) => <TrackerIntegrationPrompt key={id} sourceId={id} showSource />)}
+      <ApplicationDueList items={listApplicationDue(rules, now)} now={now} timezone={timezone} />
     </main>
   );
 }

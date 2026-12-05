@@ -4,8 +4,142 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Your pay floor stays private.** The floor in `applicationTerms` was
+  being sent to the model as a "minimum acceptable rate", so a draft could
+  state it. It is now only a filter: it decides whether a gig is drafted
+  at all, is never sent to the model by draft generation, is not in the
+  error for a skipped gig, and is masked in `get_config`. Only a posted
+  maximum counts as a ceiling. A gig below the floor is skipped quietly by
+  the scheduler instead of raising an "Auto-draft failed" issue. Drafts quote the top of the posted range, else your ask; a new
+  optional `annualAsk` covers full-time roles with no posted range.
+
 ### Added
 
+- **Several mailboxes, with a guided setup.** Config has a new **Mail**
+  page. Connect as many mailboxes as you use; each has its own sign-in and
+  its own health (connected, needs sign-in, failing). Adding Gmail walks
+  you through the OAuth client steps and shows the exact redirect URI for
+  the port gigradar is running on. A new IMAP option (`kind:
+  "imap-mailbox"`, app password stored as an `env:` reference) covers
+  providers and accounts without an OAuth client. Each new mailbox is
+  verified with one read. The scheduler reads every connected mailbox once
+  a day, and a mailbox whose sign-in expired shows up under Today as
+  something to do. The dashboard says so when you have applications and no
+  mailbox is connected. gigradar now records the address each application
+  went out from (set `accountEmail` on a source whose board account uses
+  another address) and tells you when applications went out from an
+  address no connected mailbox receives.
+
+- **Today, per line of work.** Each group has a page at `/<group>/today`
+  with the 10 best new opportunities (ranked by posted pay, fit and
+  closing date), the actions waiting on you (questions, captchas,
+  interviews, follow-ups due, deadlines) and what happened since yesterday
+  (sent, replies, rejections). Each action is answered or completed on the
+  page. The scheduler builds the list overnight and refreshes it up to four
+  times a day; tune it with `dailyBrief` in config.json. The same data is
+  on the new read-only MCP tool `get_daily_brief`. Sources that state a
+  closing date (JSON-LD `validThrough`, a custom recipe, the Pantheon
+  adapter) now keep it on the gig.
+
+- **Application positioning on `/metrics`.** Compare application, reply and
+  interview rates by role family, seniority and pay band. Open the top three
+  role families or top five reusable screening blockers to see the
+  applications behind them.
+
+- **Interview rounds, per application.** An application that reaches a
+  conversation now has rounds: the type (recruiter, hiring manager,
+  technical, panel, AI or recorded), when, with whom, the link and how it
+  ended. Add one on the interview workspace, upload the `.ics` invite, or
+  let the Gmail follow-up sweep do it: a calendar invite creates the round
+  and a re-sent invite updates it. Times keep the zone they were
+  scheduled in. **Generate prep for this round** writes a packet for that
+  round and carries forward your notes and the questions from earlier
+  rounds. After a round, **Record how it went**: questions you record with
+  your answer are saved to answer memory. The new `/pipeline` page lists
+  every active conversation with its next step and date. Six MCP tools
+  cover the same loop (`list_pipeline`, `list_interview_rounds`,
+  `save_interview_round`, `ingest_interview_invite`,
+  `record_interview_debrief`, `generate_round_prep`).
+
+- **A captcha or emailed code on an application goes to you.** When a
+  form stops on a reCAPTCHA, hCaptcha, Cloudflare check or emailed
+  security code, gigradar never tries to answer it: the application is
+  parked (not failed) and an "Application needs human verification" issue
+  opens. On `/issues` it has the same co-pilot as a blocked scan: **Open
+  browser** loads the form in a real Chrome window; then **Cleared it: put
+  it back in the queue** lets gigradar finish it, or **I sent it myself**
+  records it as sent so it is never sent twice. With `apply:drain --headed` the
+  filled page is simply left open for you. If the challenge appeared after
+  the form was sent, the application is not requeued until you have
+  checked the site on `/apply`.
+
+- **The apply loop, end to end.** Queue a gig (`enqueue_application`, or
+  from code), and `npm run apply:drain -- --platform greenhouse` opens the
+  form, fills it from your profile and saved answers, and sends it only if
+  your submit policy allows. A required question with no saved answer is
+  never guessed: it lands under **Questions for you** on the new `/apply`
+  page (and `list_needs_answer`); answer it once and every application
+  waiting on it goes back in the queue. A captcha, sign-in or emailed code
+  parks the application and raises an issue. If a send was started and no
+  confirmation was seen, the application is never retried on its own: you
+  check the site and tell `/apply` whether it went through. Each attempt, each consent
+  given, and each sent application is logged; the log names the questions
+  answered, never the answers. Seven new MCP tools cover the queue, the
+  inbox, the result log and the consent log. Greenhouse is the one driver
+  so far, tested against saved pages; the runner has not been run against
+  a live site yet, and the scheduler does not drain the queue yet.
+- **Submit policy.** You choose when gigradar sends an application:
+  `manual` (never), `on-approval` (when you approve the draft),
+  `graduated` (per source and tier, after enough approvals) or `auto`
+  (every drafted match that passes the checks). Set a default, override it
+  per source, tier or group, cap sends per day, and use `dryRun` to see
+  what would be sent before turning it on. Settable from a T3 thread
+  (`set_submit_policy`); `submit_application` sends one now, and
+  `check_submit` lets an agent that fills the form itself follow the same
+  policy. The kill switch stops everything and can be turned back off from
+  the thread. With no policy saved, behaviour is unchanged. The scheduler
+  re-reads your config every cycle, so the kill switch or a policy change
+  reaches a running scheduler on its next cycle. An `auto` override for one
+  group only fires on that group's fit. `check_submit` is advisory: it does
+  not reserve a slot under the cap.
+- **Apply queue** (the storage under the apply loop; nothing drains it
+  from the dashboard yet). Applications wait in a queue that survives
+  restarts and is drained per platform under a daily cap. It is built so
+  the same application is never sent twice:
+  - An item whose run died mid-way is flagged "needs check" and stays
+    flagged until something confirms whether it was sent: a recorded
+    submission, a check of the site that found nothing, or you saying so.
+    Until then it uses a slot under the platform's daily cap and other
+    copies of the same role wait behind it. The same happens when submit
+    was clicked and no confirmation was seen.
+  - You can settle one yourself: "I sent it" finishes it and its copies;
+    "I checked, it was not sent" puts it back as an ordinary item.
+  - Two runs can no longer finish each other's items, even with no lane
+    name or the same one.
+  - The same role found on several boards is applied to once. Postings
+    that only look alike are kept apart: "Remote - EMEA" and "Remote -
+    APAC", "Contract" and "Full-time", "Onsite" and "Remote", "Example
+    Group (UK)" and "(Canada)", "Example GmbH" and "Example Inc". A role
+    you applied to more than 180 days ago no longer blocks a new posting
+    of it under another listing.
+  - A copy waiting on another copy that sits untouched in the queue for a
+    week is released. One waiting on a filled-but-unsent or unverified
+    copy keeps waiting for you.
+  - An item waiting on a question you dismissed stays parked. A question
+    that comes up again after it was answered is reopened: the saved
+    answer did not fit that form.
+  - Lifting a platform's rate-limit hold also releases the items it held.
+  - Databases created by earlier builds of this branch are upgraded in
+    place.
+- Three MCP Apps for T3 Code threads: **Shortlist** (counts by tier, a
+  Sweep button, a filterable table with a Today view, per-row status, bulk
+  "applied elsewhere", rank buckets), **Gig detail** (the job description,
+  every gate rule with its reason, Generate draft, the prep packet) and
+  **Draft review** (edit, approve or reject, copy-ready text, "I submitted
+  it"). Every change asks you first in T3; whether approving also sends the
+  application follows your submit policy. See `docs/mcp-setup.md`'s "MCP Apps".
 - Apply-quality evals: recorded application forms (LinkedIn Easy Apply,
   SmartRecruiters, Lever, Braintrust, Fillout) are replayed and scored. A run
   passes a form only if every answer traces back to your profile, saved
@@ -21,6 +155,11 @@ All notable changes to this project are documented in this file.
   one: approving and sending stay with you in Drafts. Each shortlisted
   gig carries its rate, hours, freshness and any staged draft. See
   `docs/pantheon-adapter.md`.
+
+### Fixed
+
+- A failed automatic submission no longer marks a draft you never approved
+  as approved; it goes back to `draft`.
 
 ### Changed
 
