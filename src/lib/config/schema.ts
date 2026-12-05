@@ -350,4 +350,14 @@ export const ConfigSchema = z.object({
    */
   llmProvider: z.enum(["anthropic", "openai", "google"]).optional(),
   chatAutoApproveConfigEdits: z.boolean().optional(),
+  // Memory adapter (#255): see types.ts's MemoryConfig. `settings` is opaque
+  // here and "env:VAR_NAME" strings in it are stored verbatim.
+  memory: z
+    .object({
+      backend: z.string().min(1),
+      plugin: z.string().min(1).optional(),
+      settings: z.record(z.string(), z.unknown()).optional(),
+      timeoutMs: z.number().int().positive().max(60_000).optional(),
+    })
+    .optional(),
 });

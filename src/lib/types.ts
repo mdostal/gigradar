@@ -564,6 +564,29 @@ export interface Config {
    * agent-chat-loop.ts's runTurnLoop() for the exact scope boundary.
    */
   chatAutoApproveConfigEdits?: boolean;
+  /**
+   * Memory adapter (#255). Omitted => the built-in SQLite store only,
+   * byte-identical to every install before this field existed. See
+   * `MemoryConfig` below and `src/lib/memory/`.
+   */
+  memory?: MemoryConfig;
+}
+
+/**
+ * Selects a second memory backend beside the built-in SQLite store
+ * (`src/lib/memory/`). The local store is always written; the backend named
+ * here receives a copy of each record and is asked first on recall. If it
+ * fails, gigradar raises an issue and carries on with the local store.
+ */
+export interface MemoryConfig {
+  /** A registered backend's id. "local" means the built-in store only. */
+  backend: string;
+  /** Path to the module that registers the backend (absolute, or relative to the directory holding config.json). Not needed when the backend is already registered. */
+  plugin?: string;
+  /** Passed to the backend. Top-level "env:VAR_NAME" strings are resolved first; keep secrets as references, never raw values. */
+  settings?: Record<string, unknown>;
+  /** How long one backend call may take before it counts as failed. Default 5000. */
+  timeoutMs?: number;
 }
 
 /**
