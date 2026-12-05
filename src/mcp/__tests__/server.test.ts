@@ -125,6 +125,7 @@ describe("createServer: tool registration", () => {
         "get_apply_overview",
         "get_apply_tally",
         "get_config",
+        "get_daily_brief",
         "get_draft",
         "get_gig",
         "get_metrics",

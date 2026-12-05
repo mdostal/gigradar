@@ -11,6 +11,7 @@ const EXPECTED = {
   list_gigs: READ_ONLY,
   get_gig: READ_ONLY,
   explain_gate: READ_ONLY,
+  get_daily_brief: READ_ONLY,
   get_status_summary: READ_ONLY,
   get_metrics: READ_ONLY,
   list_drafts: READ_ONLY,

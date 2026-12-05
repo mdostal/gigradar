@@ -599,7 +599,7 @@ than assume this one generalizes.
 - [x] App icon picker (`icon-picker` story) — `Config.appIcon` (optional, defaults to `"iso-radar"`), an id into `src/lib/app-icons.ts`'s `APP_ICONS` registry (the original hand-drawn `"classic"` mark plus 10 Gemini-generated candidates). Drives the web app's favicon (`layout.tsx`'s `generateMetadata()`, reading raw config server-side) and a small nav-header mark, plus the desktop app's bundle icon (`src-tauri/icons/`, regenerated from the same source via `npx tauri icon`). A visual picker grid lives in `/config`'s new "Appearance" section, with a link to vote/suggest more on GitHub Discussions.
 - [x] Dashboard table rebuilt on TanStack Table (`src/app/dashboard-client.tsx`) — replaces the prior hand-rolled `<table>` + top filter panel. Every column now has both a sort control and its own filter control in the header: independent title/company text filters (previously one combined search box), tier/source/status filters, a min-rate threshold, a max-weekly-hours threshold, and a seen-within-window preset (24h/7d/30d) — the last three genuinely new. Sorting reuses `dashboard-sort.ts`'s `compareByField()` domain logic (tier/status rank, nullable-last, stable) unchanged via a thin `sortingFn` adapter.
 - [x] LLM+Playwright profile-assist, 3 autonomy modes (`profile-assist` epic) — `src/lib/apply/profile-suggest.ts` (single-shot suggest) and `src/lib/apply/profile-assist-loop.ts` (multi-turn `guided`/`full-auto` tool-use loop, ref-validated click/fill), at `/profile-assist`. See "LLM+Playwright profile-assist" below.
-- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 60 tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
+- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 63 tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
 - [x] Pantheon adapter (`pantheon-adapter` story, PANT-1207) — `/api/pantheon/*`: trigger a run, read its status, read the shortlist with per-rule reasons, stage (never submit) a draft; credentials via Pantheon's secrets facade. See "Pantheon adapter" below and [`docs/pantheon-adapter.md`](./pantheon-adapter.md).
 - [x] Real-Chrome spawn-then-attach + Portunus session backend + LLM capture-readiness check (`oauth-session-capture-v2` epic) — `src/lib/auth/real-chrome.ts`, `src/lib/auth/session-backend.ts`, `src/lib/auth/capture-guidance.ts`. Fixes Google OAuth rejecting Capture Login under `chromium.launch()`'s automation fingerprints. See "Real-Chrome sessions + Portunus backend" below.
 - [x] Custom, config-only LLM-driven `Source` adapters (`llm-custom-sources` epic) — `SourceConfig.kind: "custom-llm"`, `src/lib/sources/custom-llm-source.ts`, `src/lib/sources/custom-source-recipe.ts` (cached-selector-recipe fast path, LLM-derivation fallback), a "Custom (LLM)" toggle + "Test extraction now" in `/config`. The core/user-layer boundary fix this doc's own opening rule has been pointing at since the first epic — an owner adds ANY site with zero edits to this repo. See "Custom LLM sources" below.
@@ -2539,6 +2539,55 @@ node --experimental-sqlite --import tsx --import file:///absolute/path/private-t
 A custom host can import the adapter before starting the scheduler or serving
 MCP. Registration lives in the process that loads the adapter.
 
+## Daily brief per line of work (`src/lib/daily/`, PANT-1910)
+
+A line of work is a config group. For each line and local day
+(`profile.timezone`) the daily brief has three parts:
+
+- **Top list** (`brief.ts`): gigs with status `new` whose own group is this
+  line, first seen since yesterday's local midnight, ranked by a weighted sum
+  of posted pay, fit and closing date. Pay uses the posted rate only (never
+  the owner's ask or floor). The closing score counts only where the source
+  stated a date: `Gig.closesAt` (`closes_at` column), filled from JSON-LD
+  `validThrough`, a custom source recipe or the Pantheon adapter
+  (`src/lib/sources/closes-at.ts`). A gig already closed is left out. When
+  fewer than `size` qualify, still-new gigs from the last `carryOverDays`
+  days fill the list, flagged as carried over. The list is a stored snapshot
+  (`daily_briefs`, one row per day and group, `src/lib/store/daily-briefs.ts`)
+  so it does not reshuffle on every page load.
+- **Actions** (`actions.ts`), read live: open questions from the needs-answer
+  store, applications parked on human verification or with an unconfirmed
+  send, open issues tied to an application, interviews, follow-ups and
+  deadlines from the application-due list. An action whose gig matches no
+  configured group is shown on the first line, so nothing is dropped.
+- **Since yesterday** (`activity.ts`), read live: sent, replies, rejections
+  and other ledger events since yesterday's local midnight.
+
+`Config.dailyBrief` (all optional; defaults in `settings.ts`): `size` (10),
+`refreshesPerDay` (4, the maximum), `weights` `{pay, fit, closing}`,
+`closingWindowDays`, `carryOverDays`. The day is cut into `refreshesPerDay`
+equal slots from midnight. The scheduler's own minute job
+(`dailyBriefJob` in `src/scheduler/index.ts`, independent of the scan
+schedule) calls `refreshDueDailyBriefs()`, which rebuilds a line's snapshot
+once per slot and never writes config. Reading (`readDailyBrief()`,
+`readDailyBriefs()`) builds a snapshot in memory when none is stored yet and
+stores nothing.
+
+Completing an action (`complete.ts`, `completeDailyAction()`) calls the
+existing store function for its kind: `answerNeeded` / `dismissNeedsAnswer`,
+`markApplicationSent`, `resumeAfterHumanVerification`, `requeueApplication`,
+`resolveIssue`, a `followed up` application event, or `ackDailyAction` for
+items with nothing else to record (`daily_action_acks`; the key includes the
+deadline or message, so a new one shows again). It sends nothing itself:
+a requeued application is still sent by the apply loop under the submit
+policy.
+
+Surfaces: `/[group]/today` (`src/app/[group]/today/`, server component plus
+Server Actions as plain form targets, one per completion kind) and the
+read-only MCP tool `get_daily_brief`. `/today` remains the unscoped
+shortlist and links to each line's page. An interview action links to
+`/gigs/<key>/interview`.
+
 ## Apply loop (`src/lib/apply/apply-loop.ts`)
 
 The engine, the queue and the stores meet in one file. Nothing in it
@@ -2675,7 +2724,7 @@ fixtures, not a live site.
 ## Agent integration: MCP server (`agent-integration` epic)
 
 `src/mcp/server.ts` (`npm run mcp`) exposes gigradar over the Model Context
-Protocol via stdio: 60 tools, registered from
+Protocol via stdio: 63 tools, registered from
 `src/mcp/tools/*.ts` and `src/mcp/apps/register.ts`, that cover the dashboard loop.
 They are thin clients of `src/lib` (shared helpers such as display filters
 and metrics live in `src/lib`, never `src/app`, which `src/mcp` must not

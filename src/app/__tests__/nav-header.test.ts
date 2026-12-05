@@ -74,8 +74,15 @@ describe("groupPillHref", () => {
     expect(groupPillHref("/", "full-time")).toBe("/full-time");
   });
 
-  it("falls back to Dashboard-family links on a route with no per-group equivalent (e.g. /today)", () => {
-    expect(groupPillHref("/today", null)).toBe("/");
-    expect(groupPillHref("/today", "full-time")).toBe("/full-time");
+  it("stays on Today when switching line: each group has its own Today page (PANT-1910)", () => {
+    expect(groupPillHref("/today", null)).toBe("/today");
+    expect(groupPillHref("/today", "full-time")).toBe("/full-time/today");
+    expect(groupPillHref("/full-time/today", "fractional-hourly")).toBe("/fractional-hourly/today");
+    expect(groupPillHref("/full-time/today", null)).toBe("/today");
+  });
+
+  it("falls back to Dashboard-family links on a route with no per-group equivalent (e.g. /metrics)", () => {
+    expect(groupPillHref("/metrics", null)).toBe("/");
+    expect(groupPillHref("/metrics", "full-time")).toBe("/full-time");
   });
 });

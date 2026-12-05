@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS gigs (
   employment_type   TEXT,               -- 'contract' | 'fractional' | 'full-time', nullable (no explicit source signal); see db.ts's ensureColumn() for the ALTER TABLE path this same column needs on a pre-existing DB
   stage             TEXT,               -- 'fresh' | 'stale' | 'proposed' | 'unknown'
   posted_at         TEXT,               -- ISO date, as reported by the source
+  closes_at         TEXT,               -- ISO date or datetime the listing closes, only when the source states one (PANT-1910); see db.ts's ensureColumn()
   description       TEXT,
   raw               TEXT,               -- JSON-stringified original payload, for debugging
   tier              TEXT                -- 'green' | 'yellow' | 'red', nullable (not yet classified); see matching/tiering.ts
@@ -612,4 +613,24 @@ CREATE TABLE IF NOT EXISTS consent_log (
 
 CREATE INDEX IF NOT EXISTS idx_consent_log_gig_key ON consent_log(gig_key);
 CREATE INDEX IF NOT EXISTS idx_consent_log_created_at ON consent_log(created_at);
+
+-- Daily brief (PANT-1910). One row per local day and line of work (config
+-- group): the ranked opportunities as built at that time, so the dashboard
+-- and the MCP digest read the same list all day. The scheduler rebuilds it
+-- when a new slot of the day starts (daily-briefs.ts).
+CREATE TABLE IF NOT EXISTS daily_briefs (
+  local_day TEXT NOT NULL,      -- YYYY-MM-DD in the profile's timezone
+  group_id  TEXT NOT NULL,
+  slot      INTEGER NOT NULL,   -- which refresh of the day built it (0-based)
+  built_at  TEXT NOT NULL,
+  content   TEXT NOT NULL,      -- JSON: the ranked picks
+  PRIMARY KEY (local_day, group_id)
+) STRICT;
+
+-- Actions the owner ticked off on a Today page. The key carries the action's
+-- own due time, so a new deadline or a new message brings the action back.
+CREATE TABLE IF NOT EXISTS daily_action_acks (
+  action_key TEXT PRIMARY KEY,
+  acked_at   TEXT NOT NULL
+) STRICT;
 `;
