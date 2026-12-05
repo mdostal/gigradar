@@ -475,7 +475,7 @@ export function TodayClient({
               <li key={item.id}>
                 <p><strong>{item.subject ?? gigs.find((gig) => gig.key === item.gigKey)?.title ?? "Application email"}</strong></p>
                 <p>
-                  {item.outcome === "interview" ? "Interview request" : item.outcome === "confirmation" ? "Confirmation" : "Rejection"}
+                  {{ interview: "Interview request", confirmation: "Confirmation", rejection: "Rejection", assessment: "Assessment request", offer: "Offer" }[item.outcome]}
                   {!item.gigKey && " · Needs matching"}
                   {item.senderDomain && ` · ${item.senderDomain}`}
                   {" · "}<time dateTime={item.receivedAt}>{item.receivedAt.slice(0, 10)}</time>

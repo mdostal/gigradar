@@ -106,3 +106,55 @@ test("positioning ranks replies and recurring questions with the applications be
   await expect(executiveInterviews.filter({ hasText: /^1 / })).toHaveCount(0);
   await expect(panel.getByText(prompt)).toBeVisible();
 });
+
+test("every current outcome links to the matching rows in a 30-application audit", async ({ page }) => {
+  const { closeDb, importApplications, recordApplication, ensureGig, setApplicationStage } = await import("../../src/lib/store");
+  const outcomes = [
+    ["applied", "Applied"], ["viewed", "Viewed"], ["assessment", "Assessment"], ["screen", "Recruiter screen"],
+    ["interview", "Interviewing"], ["offer", "Offer"], ["rejected", "Rejected"], ["withdrawn", "Withdrawn"],
+    ["expired", "Posting closed"], ["ghosted", "No recent reply"],
+  ] as const;
+  const submittedAt = "2026-01-15T12:00:00.000Z";
+  const fixtures = importApplications(outcomes.flatMap(([stage]) => [1, 2, 3].map((index) => ({
+    url: `https://example.test/audit/${stage}/${index}`, title: `Funnel audit ${stage} ${index}`,
+    channel: "manual", submittedAt, stage, stageAt: "2026-01-16T12:00:00.000Z",
+  }))));
+  const undated = ensureGig({
+    sourceId: "audit", externalId: "undated", title: "Undated board import", url: "https://example.test/audit/undated",
+  });
+  recordApplication({
+    gigKey: undated.key, channel: "tracker:audit", resumeUsed: null, answersUsed: null,
+    confirmation: null, dateKnown: false,
+  });
+  closeDb();
+
+  try {
+    await page.goto("/metrics");
+    await page.getByRole("tab", { name: "All time" }).click();
+    const list = page.locator("#outcome-applications");
+    const rows = list.locator("ul > li");
+    for (const [stage, label] of outcomes) {
+      const tile = page.getByRole("link", { name: new RegExp(`^\\d+ ${label}( |$)`) });
+      const count = Number((await tile.innerText()).trim().split(/\s+/)[0]);
+      await tile.click();
+      await expect(rows).toHaveCount(count);
+      await expect(rows.filter({ hasText: "Funnel audit" })).toHaveCount(3);
+      for (const index of [1, 2, 3]) {
+        await expect(rows.filter({ hasText: `Funnel audit ${stage} ${index}` })).toHaveCount(1);
+      }
+    }
+    await page.getByRole("link", { name: /with submission date unknown/ }).click();
+    await expect(list.getByText(/Undated board import · Submission date unknown/)).toBeVisible();
+    await page.getByRole("tab", { name: "Last 30 days" }).click();
+    await page.getByRole("link", { name: /^\d+ Applications$/ }).click();
+    await expect(list.getByText(/Undated board import/)).toHaveCount(0);
+  } finally {
+    // The shared suite starts its pipeline scenario with no active conversations.
+    for (const app of fixtures) {
+      if (app.stage === "assessment" || app.stage === "screen" || app.stage === "interview" || app.stage === "offer") {
+        setApplicationStage(app.gigKey, "withdrawn", { source: "import" });
+      }
+    }
+    closeDb();
+  }
+});
