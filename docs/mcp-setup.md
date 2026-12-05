@@ -1,6 +1,6 @@
 # Using gigradar as an MCP tool
 
-gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 54 tools
+gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 56 tools
 over stdio, so any MCP client (T3 Code, Claude Code, Claude Desktop, or
 another agent) can do everything the dashboard does: sweep, list and filter
 gigs, explain a rejection, edit the criteria and schedule, stage, edit and
@@ -66,6 +66,7 @@ sites or an LLM over the network. No tool is marked destructive.
 | `submit_application` | write, open-world | Submit one gig's draft now through its source's submit adapter, if the policy allows it. |
 | `check_submit` | write | Ask the policy whether an agent that fills the form itself may send this one. Records the decision. |
 | `list_application_due` | read-only | List application deadlines, replies needed and applications awaiting a response, ordered by time. |
+| `get_daily_brief` | read-only | The daily brief per line of work (config group), or one line with `groupId`: the top new opportunities ranked by pay, fit and closing date, the actions due from the owner, and what happened since yesterday. Stores nothing; the scheduler builds the top list. |
 | `get_apply_tally` | read-only | Count application attempts by UTC day, platform and status, optionally after a timestamp. |
 | `get_apply_overview` | read-only | The apply loop at a glance: per-platform queue counts, daily cap, what is left today, any hold, open questions, items that need you, filled-not-sent forms, and the tally. |
 | `list_apply_queue` | read-only | Queued applications in run order, filterable by state, platform or gig. |

@@ -17,6 +17,17 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Today, per line of work.** Each group has a page at `/<group>/today`
+  with the 10 best new opportunities (ranked by posted pay, fit and
+  closing date), the actions waiting on you (questions, captchas,
+  interviews, follow-ups due, deadlines) and what happened since yesterday
+  (sent, replies, rejections). Each action is answered or completed on the
+  page. The scheduler builds the list overnight and refreshes it up to four
+  times a day; tune it with `dailyBrief` in config.json. The same data is
+  on the new read-only MCP tool `get_daily_brief`. Sources that state a
+  closing date (JSON-LD `validThrough`, a custom recipe, the Pantheon
+  adapter) now keep it on the gig.
+
 - **A captcha or emailed code on an application goes to you.** When a
   form stops on a reCAPTCHA, hCaptcha, Cloudflare check or emailed
   security code, gigradar never tries to answer it: the application is
