@@ -77,9 +77,9 @@ export function mergeGigs(keepKey: string, duplicateKey: string, opts: DbOption 
     const secondary = applications.find((app) => app.gig_key === duplicateKey);
     if (secondary && (!primary || String(secondary.stage_updated_at ?? "") > String(primary.stage_updated_at ?? ""))) {
       if (primary) db.prepare("UPDATE applications SET stage = ?, stage_updated_at = ? WHERE gig_key = ?")
-        .run(secondary.stage, secondary.stage_updated_at, keepKey);
+        .run(secondary.stage!, secondary.stage_updated_at ?? null, keepKey);
       db.prepare("UPDATE gigs SET status = ?, outcome_reason = ?, outcome_note = ? WHERE key = ?")
-        .run(duplicate.status, duplicate.outcome_reason, duplicate.outcome_note, keepKey);
+        .run(duplicate.status!, duplicate.outcome_reason ?? null, duplicate.outcome_note ?? null, keepKey);
     }
 
     for (const table of TABLES) {
@@ -98,7 +98,7 @@ export function mergeGigs(keepKey: string, duplicateKey: string, opts: DbOption 
     }
 
     db.prepare("INSERT INTO gig_aliases (alias_key, gig_key, source_id, external_id, url) VALUES (?, ?, ?, ?, ?)")
-      .run(duplicateKey, keepKey, duplicate.source_id, duplicate.external_id, duplicate.url);
+      .run(duplicateKey, keepKey, duplicate.source_id!, duplicate.external_id!, duplicate.url!);
     const result = db.prepare("INSERT INTO gig_merges (keep_key, duplicate_key, merged_at, snapshot) VALUES (?, ?, ?, ?)")
       .run(keepKey, duplicateKey, new Date().toISOString(), JSON.stringify(snapshot));
     return { id: Number(result.lastInsertRowid) };
