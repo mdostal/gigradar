@@ -147,18 +147,18 @@ export interface AssessmentHistoryEntry {
 export function listAssessmentHistory(opts: DbOption & AssessmentPolicyContext = {}): AssessmentHistoryEntry[] {
   const db = opts.db ?? getDb();
   const steps = new Map((db.prepare(`
-    SELECT a.source || char(0) || a.request_key AS id, (
+    SELECT a.source, a.request_key AS key, (
       SELECT h.to_stage FROM application_stage_history h
-      WHERE h.gig_key = a.gig_key AND h.kind = 'stage' AND h.at <= a.observed_at
+      WHERE h.gig_key = a.gig_key AND h.kind = 'stage' AND h.at < a.observed_at
       ORDER BY h.at DESC, h.id DESC LIMIT 1
     ) AS step FROM assessment_requests a
-  `).all() as { id: string; step: string | null }[]).map(({ id, step }) => [id, step]));
+  `).all() as { source: string; key: string; step: string | null }[]).map(({ source, key, step }) => [JSON.stringify([source, key]), step]));
   return listAssessmentRequests({ ...opts, db })
     .map((row) => ({
       gigKey: row.gigKey,
       company: row.company,
       kind: row.briefing.kind ?? null,
-      step: (steps.get(`${row.source}\0${row.key}`) ?? null) as AssessmentHistoryEntry["step"],
+      step: (steps.get(JSON.stringify([row.source, row.key])) ?? null) as AssessmentHistoryEntry["step"],
       beforeConversation: row.humanContact === null ? null : !row.humanContact,
       observedAt: row.observedAt,
       verdict: row.verdict.verdict,

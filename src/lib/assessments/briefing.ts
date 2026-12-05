@@ -40,7 +40,8 @@ export function extractAssessment(text: string, context: {
     domains.some((host) => host === domain || host.endsWith(`.${domain}`)));
   const statedPlatform = /\b(?:platform|provider)\s*:\s*([\w.-]+(?: [\w.-]+){0,2})(?=[.;,]|$)/i.exec(visible)?.[1];
   const platform = named.length === 1 ? named[0]?.name ?? null : statedPlatform ?? null;
-  const deadlineText = visible.replace(new RegExp(`(?:${oneWay.source}|${aiInterview.source}|${takeHome.source}|${coding.source}|${quiz.source})`, "gi"), "assessment");
+  const deadlineText = visible.replace(new RegExp(`(?:${oneWay.source}|${aiInterview.source}|${takeHome.source}|${coding.source}|${quiz.source})`, "gi"), "assessment")
+    .replace(/\bassessment(?:\s+assessment)+\b/gi, "assessment");
   const labeledDeadline = deadlineText.replace(/(^|[.!?;]\s*)(?:deadline|due|expires)\s*:\s*/gi, "$1assessment deadline: ");
   const deadline = extractDeadlines(labeledDeadline, context.relativeTo).find(({ kind }) => kind === "assessment")?.dueAt ?? null;
 
