@@ -20,6 +20,8 @@ import { withBrowserSession } from "../../auth/browser-session.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeDb, getDb, gigKey, importApplications, listApplications, listApplyQueue, listGigs, recordApplication, resolveGigKey } from "../../store/index.js";
 import { listInboxFollowups, listInboxLeads, listInboxOutcomes, listMailOutcomeHistory, listUnmatchedMailOutcomes, recordInboxMessages } from "../../store/inbox-followups.js";
+import { sweepGmailFollowups } from "../../inbox/gmail-sweep.js";
+import { listNetworkingOpportunities } from "../../store/networking.js";
 import { getGigView, statusSummary } from "../../../mcp/tools/gigs.js";
 import type { Config } from "../../types.js";
 
@@ -150,6 +152,20 @@ function makeConfig(): Config {
 }
 
 describe('runRadar(): kind:"gmail-digest" routing fallback', () => {
+  it("sweeps invented networking notices from a connected Gmail mailbox", async () => {
+    const fetchMock = setUpFakeGmailAndAnthropic([], [
+      { subject: "Introduction: meet Inez", body: "I'd like to introduce you to Inez.", threadId: "intro-thread", sender: "Ravi Vale <ravi@example.test>" },
+      { subject: "Community event invitation", body: "Join the accessibility roundtable.", threadId: "event-thread" },
+    ]);
+    await expect(sweepGmailFollowups(makeConfig().sources[0]!, new Set(), { db })).resolves.toBe("owner@example.test");
+    expect(listNetworkingOpportunities({ db })).toMatchObject([
+      { kind: "intro", people: [{ name: "Ravi Vale" }], url: expect.stringContaining("#all/intro-thread") },
+      { kind: "event", title: "Community event invitation", url: expect.stringContaining("#all/event-thread") },
+    ]);
+    const queries = fetchMock.mock.calls.map(([url]) => new URL(url).searchParams.get("q"));
+    expect(queries).toContainEqual(expect.stringContaining('"roundtable"'));
+  });
+
   it("lists recruiter requests and outcomes and queues only gated, unique leads across repeated sweeps", async () => {
     const fetchMock = setUpFakeGmailAndAnthropic([], [
       { subject: "Quick question", body: "Could you reply by Thursday?", threadId: "reply-thread", sender: "Sam Recruiter <sam@example.test>" },

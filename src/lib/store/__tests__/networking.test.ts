@@ -28,7 +28,7 @@ describe("networking opportunities", () => {
       kind: "intro", platform: "email", date: at(0), status: "open",
       people: [{ name: "Ada Quill" }, { name: "Noor Venn" }],
     });
-    expect(listPeople(opts)).toHaveLength(2);
+    expect(listPeople({}, opts)).toHaveLength(2);
     expect(listApplicationDue({}, Date.parse(at(1)), opts)).toContainEqual(expect.objectContaining({
       kind: "networking-follow-up", at: at(0), url: intro!.url,
     }));
@@ -75,7 +75,8 @@ describe("networking opportunities", () => {
       platform: "fictional", title: "Architecture roundtable", date: at(10), followUpAt: at(20),
       people: [{ name: "Ada Quill", handles: [{ channel: "email", handle: "ada@example.test" }] }],
     };
-    const meeting = recordNetworkingOpportunity({ ...input, kind: "event", sourceRef: "meeting-1" }, opts);
+    const meeting = recordNetworkingOpportunity({ ...input, followUpAt: undefined, kind: "event", sourceRef: "meeting-1" }, opts);
+    expect(meeting.followUpAt).toBe("2026-03-03T09:10:00.000Z");
     const podcast = recordNetworkingOpportunity({ ...input, kind: "podcast-call", sourceRef: "podcast-1" }, opts);
     expect(podcast.people).toEqual(meeting.people);
     expect(listApplicationDue({}, Date.parse(at(0)), opts)).toHaveLength(2);

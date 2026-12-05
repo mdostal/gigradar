@@ -84,7 +84,7 @@ export function recordNetworkingMail(
       people: [...people.values()],
       followUpAt: invite?.startsAt && people.size > 0
         ? new Date(Date.parse(invite.startsAt) + 86_400_000).toISOString()
-        : undefined,
+        : kind === "intro" ? undefined : null,
     }, opts);
   }
 }

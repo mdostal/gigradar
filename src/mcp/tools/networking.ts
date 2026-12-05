@@ -17,7 +17,7 @@ export function registerNetworkingTools(server: McpServer): void {
   }, () => runTool(() => listNetworkingOpportunities()));
 
   server.registerTool("record_networking_opportunity", {
-    description: "Record a cited intro, event, community post, panel or podcast call locally. Use the same source_ref when retrying the same opportunity. Include a follow-up date for meetings. This tool only records information.",
+    description: "Record a cited intro, event, community post, panel or podcast call locally. Use the same source_ref when retrying the same opportunity. Intros are due on their date by default, and events with named people are due the day after. Use follow_up_at to override or disable that reminder. This tool only records information.",
     inputSchema: {
       source_ref: text.describe("Stable source identifier, such as the original platform post URL."),
       kind: z.enum(NETWORKING_KINDS),
@@ -25,7 +25,7 @@ export function registerNetworkingTools(server: McpServer): void {
       title: text,
       date,
       url: z.url().optional(),
-      follow_up_at: date.optional(),
+      follow_up_at: date.nullable().optional(),
       people: z.array(z.object({
         id: z.number().int().positive().optional(),
         name: text.optional(),

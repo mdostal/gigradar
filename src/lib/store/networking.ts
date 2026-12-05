@@ -18,7 +18,7 @@ export interface NetworkingInput {
   date: string;
   url?: string;
   people?: UpsertPersonInput[];
-  followUpAt?: string;
+  followUpAt?: string | null;
 }
 
 export interface NetworkingOpportunity {
@@ -83,8 +83,10 @@ export function listNetworkingOpportunities(opts: DbOption = {}): NetworkingOppo
 
 export function recordNetworkingOpportunity(input: NetworkingInput, opts: DbOption = {}): NetworkingOpportunity {
   const date = new Date(input.date).toISOString();
-  const followUpAt = input.followUpAt ? new Date(input.followUpAt).toISOString()
-    : input.kind === "intro" ? date : null;
+  const defaultFollowUp = input.kind === "intro" ? date
+    : input.kind === "event" && input.people?.length ? new Date(Date.parse(date) + DAY).toISOString() : null;
+  const followUpAt = input.followUpAt === undefined ? defaultFollowUp
+    : input.followUpAt === null ? null : new Date(input.followUpAt).toISOString();
   const url = input.url ? new URL(input.url) : null;
   if (url && (!["https:", "http:"].includes(url.protocol) || url.username || url.password)) {
     throw new Error("Enter an HTTP or HTTPS link without credentials.");
