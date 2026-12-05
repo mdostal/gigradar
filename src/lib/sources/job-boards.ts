@@ -71,86 +71,85 @@ interface CardSpec {
  * nothing from this module's scope. Each card is read only within itself.
  */
 function extractJobCards(doc: Document, spec: CardSpec): JobBoardRawCard[] {
+  // No helper is bound to a name in here: under tsx (esbuild keepNames) a
+  // named inner function is wrapped in a helper the page does not have.
   const jobPattern = new RegExp(spec.jobPattern, "i");
-  const onHost = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`);
-  const listingOf = (el: Element): string | undefined => {
-    const attrId = spec.idAttr ? el.getAttribute(spec.idAttr) : null;
-    const href = attrId && spec.idHref ? spec.idHref.replace("{id}", encodeURIComponent(attrId)) : el.getAttribute("href");
-    if (!href) return undefined;
-    try {
-      const url = new URL(href, spec.base);
-      if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
-      if (!onHost(url.hostname.toLowerCase(), spec.domain) || url.username || url.password) return undefined;
-      return jobPattern.test(url.pathname + url.search) ? url.href : undefined;
-    } catch {
-      return undefined;
-    }
-  };
-  const keyOf = (href: string): string => {
-    const m = jobPattern.exec(new URL(href).pathname + new URL(href).search);
-    return ((m && (m.slice(1).find((g) => g !== undefined) ?? m[0])) || href).toLowerCase();
-  };
-  const atsOf = (value: string | null): string | null => {
-    if (!value) return null;
-    try {
-      const url = new URL(value, spec.base);
-      if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-      if (spec.atsHosts.some((domain) => onHost(url.hostname.toLowerCase(), domain))) return url.href;
-      // A board's outbound click tracker wraps the ATS URL in a parameter.
-      for (const inner of url.searchParams.values()) {
-        const wrapped = atsOf(inner.startsWith("http") ? inner : null);
-        if (wrapped) return wrapped;
-      }
-    } catch {
-      return null;
-    }
-    return null;
-  };
-  const text = (el: Element | null | undefined): string | null => {
-    const value = (el?.textContent ?? "").replace(/\s+/g, " ").trim();
-    return value.length > 0 ? value : null;
-  };
   const selector = spec.idAttr ? `a[href], [${spec.idAttr}]` : "a[href]";
+  // Every listing element on the page, with its job key, in document order.
+  const listings: { el: Element; href: string; key: string; visible: boolean }[] = [];
+  for (const el of doc.querySelectorAll(selector)) {
+    const attrId = spec.idAttr ? el.getAttribute(spec.idAttr) : null;
+    const raw = attrId && spec.idHref ? spec.idHref.replace("{id}", encodeURIComponent(attrId)) : el.getAttribute("href");
+    if (!raw) continue;
+    let url: URL;
+    try {
+      url = new URL(raw, spec.base);
+    } catch {
+      continue;
+    }
+    const host = url.hostname.toLowerCase();
+    if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) continue;
+    if (host !== spec.domain && !host.endsWith(`.${spec.domain}`)) continue;
+    const m = jobPattern.exec(url.pathname + url.search);
+    if (!m) continue;
+    const key = ((m.slice(1).find((g) => g !== undefined) ?? m[0]) || url.href).toLowerCase();
+    listings.push({ el, href: url.href, key, visible: !el.closest("nav, header, footer, [hidden], [aria-hidden=true]") });
+  }
+
   const seen = new Set<string>();
   const cards: JobBoardRawCard[] = [];
-  for (const anchor of doc.querySelectorAll(selector)) {
-    if (anchor.closest("nav, header, footer, [hidden], [aria-hidden=true]")) continue;
-    const href = listingOf(anchor);
-    if (!href) continue;
-    const key = keyOf(href);
-    if (seen.has(key)) continue;
+  for (const { el: anchor, href, key, visible } of listings) {
+    if (!visible || seen.has(key)) continue;
     let card: Element = anchor;
     for (let i = 0; i < 10 && card.parentElement; i++) {
       const parent: Element = card.parentElement;
-      if ([...parent.querySelectorAll(selector)].some((other) => { const h = listingOf(other); return h !== undefined && keyOf(h) !== key; })) break;
+      if (listings.some((other) => other.key !== key && parent.contains(other.el))) break;
       card = parent;
       if (card.matches("article, li, [data-job-id], [data-jobid], [class*='job-card'], [class*='jobCard'], [data-testid*='job-card']")) break;
     }
     // The title inside the listing link first: a card's first heading may
     // be the employer's name (Wellfound puts it above the role).
     const titleSelector = "h2, h3, h4, h5, [class*='title'], [class*='Title'], [data-testid*='title']";
-    const title = text(anchor.querySelector(titleSelector))
-      ?? text(anchor.matches("a") ? anchor : null)
-      ?? text(card.querySelector(titleSelector));
+    const [title, company, payText, location, workplace] = [
+      [anchor.querySelector(titleSelector), anchor.matches("a") ? anchor : null, card.querySelector(titleSelector)],
+      [card.querySelector("[class*='company'], [class*='Company'], [class*='employer'], [class*='Employer'], [data-testid*='company']"), card.querySelector("a[href^='/company/'], a[href*='/company/']")],
+      [card.querySelector("[class*='salary'], [class*='Salary'], [class*='pay'], [class*='compensation'], [data-testid*='salary']")],
+      [card.querySelector("[class*='location'], [class*='Location'], [data-testid*='location']")],
+      [card.querySelector("[class*='remote'], [class*='workplace'], [data-testid*='remote']")],
+    ].map((nodes) => nodes.map((node) => (node?.textContent ?? "").replace(/\s+/g, " ").trim()).find((value) => value.length > 0) ?? null);
     if (!title) continue;
     seen.add(key);
-    let atsUrl = atsOf(card.getAttribute("data-apply-url")) ?? atsOf(card.querySelector("[data-apply-url]")?.getAttribute("data-apply-url") ?? null);
-    if (!atsUrl) {
-      for (const link of card.querySelectorAll("a[href]")) {
-        atsUrl = atsOf(link.getAttribute("href"));
-        if (atsUrl) break;
+
+    // The employer's ATS link: a data-apply-url, else any link on the card;
+    // a board's outbound click tracker wraps the ATS URL in a parameter.
+    const candidates: string[] = [];
+    for (const value of [card.getAttribute("data-apply-url"), card.querySelector("[data-apply-url]")?.getAttribute("data-apply-url") ?? null]) if (value) candidates.push(value);
+    for (const link of card.querySelectorAll("a[href]")) candidates.push(link.getAttribute("href") ?? "");
+    let atsUrl: string | null = null;
+    for (let i = 0; i < candidates.length && !atsUrl && i < 200; i++) {
+      let url: URL;
+      try {
+        url = new URL(candidates[i]!, spec.base);
+      } catch {
+        continue;
       }
+      if (url.protocol !== "https:" && url.protocol !== "http:") continue;
+      const host = url.hostname.toLowerCase();
+      if (spec.atsHosts.some((domain) => host === domain || host.endsWith(`.${domain}`))) {
+        atsUrl = url.href;
+        break;
+      }
+      // Unwrapped candidates are checked right after the link that carried them.
+      const inner = [...url.searchParams.values()].filter((value) => value.startsWith("http"));
+      candidates.splice(i + 1, 0, ...inner);
     }
-    const payEl = card.querySelector("[class*='salary'], [class*='Salary'], [class*='pay'], [class*='compensation'], [data-testid*='salary']");
+
     const payMatch = /\$\s?\d[\d,.]*\s?[kKmM]?(?:\s?\+)?(?:\s*(?:-|–|to)\s*\$\s?\d[\d,.]*\s?[kKmM]?)?(?:\s*(?:\/|per|an?)\s*(?:hr|hour|yr|year|month))?/.exec(card.textContent ?? "");
-    const location = text(card.querySelector("[class*='location'], [class*='Location'], [data-testid*='location']"));
-    const workplace = text(card.querySelector("[class*='remote'], [class*='workplace'], [data-testid*='remote']"));
     cards.push({
       href,
       title,
-      company: text(card.querySelector("[class*='company'], [class*='Company'], [class*='employer'], [class*='Employer'], [data-testid*='company']"))
-        ?? text(card.querySelector("a[href^='/company/'], a[href*='/company/']")),
-      pay: text(payEl) ?? (payMatch ? payMatch[0] : null),
+      company,
+      pay: payText ?? (payMatch ? payMatch[0] : null),
       location: [location, workplace].filter((part) => part !== null).join(" · ") || null,
       atsUrl,
       oneClick: new RegExp(spec.oneClick, "i").test(card.textContent ?? ""),

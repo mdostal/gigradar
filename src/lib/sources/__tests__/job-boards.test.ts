@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { transformSync } from "esbuild";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SourceConfig } from "../../types.js";
 import { boardListingId } from "../../store/listing-identity.js";
@@ -124,6 +125,16 @@ describe("job board source registration", () => {
     expect(source.pageExtractor?.allowedOrigins).toEqual([domain]);
     expect(source.pageExtractor?.pageUrls.length).toBeGreaterThan(0);
     for (const url of source.pageExtractor!.pageUrls) expect(new URL(url).hostname.endsWith(domain)).toBe(true);
+  });
+
+  it("every board's page script stands alone under the tsx runtime (no keepNames helper inside)", () => {
+    for (const source of [indeedSource, zipRecruiterSource, diceSource, glassdoorSource, builtinSignedInSource, wellfoundSource]) {
+      const script = source.pageExtractor!.script;
+      expect(script, source.id).not.toMatch(/__name|__vite|import\(|require\(/);
+      // The one wrap esbuild always adds is for the outer `const rows`; any more is a named helper inside.
+      const helperCalls = transformSync(`const rows = ${script};`, { keepNames: true }).code.split("__name(").length - 1;
+      expect(helperCalls, `${source.id}: a function declared by name inside the extractor`).toBeLessThanOrEqual(1);
+    }
   });
 
   it("Wellfound reads /jobs through the page extractor and stays a full (non-incremental) scan", () => {
