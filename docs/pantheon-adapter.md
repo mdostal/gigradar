@@ -118,10 +118,10 @@ in the vault. The Pantheon adapter supports replay only.
 
 The container needs a reachable `PANTHEON_CORE_API_URL`, the same private
 `PANTHEON_SECRETS_SHARED_DIR` mounted at the same path as the facade, and
-Playwright Chromium with its runtime libraries. Use a shared memory-backed
-mount for the secrets directory if the session must stay off persistent
-storage. The facade uses a transient file for each request, which GigRadar
-removes after reading. The source needs no `sessionStatePath` or host
+Playwright Chromium with its runtime libraries. To keep session bytes off
+persistent storage, use memory-backed mounts for the caller’s secrets
+directory and the facade’s staging directory. GigRadar removes the
+transient handoff file after reading. The source needs no `sessionStatePath` or host
 Portunus executable.
 
 ## Why HTTP and not the MCP server
