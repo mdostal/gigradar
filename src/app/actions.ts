@@ -303,6 +303,7 @@ export async function reconcileTrackerAction(trackerId: string): Promise<ActionR
   try {
     registerAllTrackers();
     const result = await syncTracker(trackerId, loadConfig());
+    if (result.threadsSynced) revalidatePath("/");
     if (result.moved.length > 0 || result.found.length > 0) {
       revalidatePath("/");
       revalidatePath("/gigs");

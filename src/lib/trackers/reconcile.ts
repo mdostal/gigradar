@@ -20,6 +20,8 @@ export interface TrackerSyncResult {
   trackerId: string;
   /** Rows read from the board. */
   rows: number;
+  threadsSynced?: number;
+  threadError?: string;
   /** Applications whose stage changed. */
   moved: { gigKey: string; title: string; company: string | null; from: ApplicationStage; to: ApplicationStage; label: string }[];
   /** Applications gigradar did not know about, now recorded as found on the board. `gigCreated` is false when the gig was already stored (under any source). */
@@ -331,12 +333,16 @@ export async function syncTracker(trackerId: string, config: Config, opts: Recon
   const source = config.sources.find((s) => s.id === sourceId);
   if (!source) throw new Error(`status tracker "${trackerId}": no "${sourceId}" source configured`);
   const rows = await tracker.fetchApplications(source);
-  const threads = await tracker.threads?.fetch?.(source);
   const db = opts.db ?? getDb();
   const now = opts.now ?? new Date().toISOString();
-  return withTransaction(db, () => {
-    const result = applyTrackerRows(tracker, rows, "fetch", { ...opts, db, now, sentFrom: opts.sentFrom ?? sentFromAddress(config, sourceId) });
-    if (threads) reconcileTrackerThreads(tracker, threads, { db, now });
-    return result;
-  });
+  const result = applyTrackerRows(tracker, rows, "fetch", { ...opts, db, now, sentFrom: opts.sentFrom ?? sentFromAddress(config, sourceId) });
+  if (tracker.threads?.fetch) {
+    try {
+      const threads = await tracker.threads.fetch(source);
+      result.threadsSynced = reconcileTrackerThreads(tracker, threads, { db, now });
+    } catch {
+      result.threadError = "Board messages could not be synced.";
+    }
+  }
+  return result;
 }

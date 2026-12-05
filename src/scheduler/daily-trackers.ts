@@ -53,9 +53,12 @@ export async function runDailyTrackerSync(options: DailyTrackerSyncOptions): Pro
 
   const summary: DailyTrackerSummary = { day, moved: 0, new: 0, unmatched: 0, unknownLabels: 0, needsSignIn: [], needsHuman: [], failed: [], synced: [] };
   const run = options.syncTrackerFn ?? syncTracker;
+  const threadFailures: string[] = [];
   for (const tracker of trackers) {
     try {
-      const counts = summarizeTrackerSync(await run(tracker.id, options.config, { db: options.db, now }));
+      const result = await run(tracker.id, options.config, { db: options.db, now });
+      if (result.threadError) threadFailures.push(tracker.id);
+      const counts = summarizeTrackerSync(result);
       summary.moved += counts.moved;
       summary.new += counts.found;
       summary.unmatched += counts.unmatched;
@@ -81,6 +84,7 @@ export async function runDailyTrackerSync(options: DailyTrackerSyncOptions): Pro
   parts.push(`Needs human: ${summary.needsHuman.map((n) => `${n.trackerId} (${n.url})`).join(", ") || "none"}.`);
   if (summary.unknownLabels > 0) parts.push(`Labels not understood: ${summary.unknownLabels}.`);
   if (summary.failed.length > 0) parts.push(`Failed: ${summary.failed.map((f) => f.trackerId).join(", ")}.`);
+  if (threadFailures.length > 0) parts.push(`Board message sync failed: ${threadFailures.join(", ")}.`);
   await raiseIssue({
     severity: summary.failed.length > 0 ? "error" : "warning",
     source: `tracker-sync:${day}`,
