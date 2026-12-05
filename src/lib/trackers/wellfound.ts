@@ -3,7 +3,7 @@ import { parseHTML } from "linkedom";
 import type { Page } from "playwright";
 import type { SourceConfig } from "../types.js";
 import { withBrowserSession } from "../auth/browser-session.js";
-import { sessionBackendFrom, type SessionBackend } from "../auth/session-backend.js";
+import { sessionBackendFrom, type SessionBackendId } from "../auth/session-backend.js";
 import { SOURCE_ORIGINS } from "../sources/origins.js";
 import { isAuthenticatedWellfound } from "../sources/wellfound.js";
 import { cdpUrlFrom, pageExtractor } from "./extract.js";
@@ -242,7 +242,7 @@ function sessionStatePathFrom(cfg: SourceConfig): string {
   return configured;
 }
 
-async function fetchApplicationsPage(url: string, sessionStatePath: string | undefined, sessionBackend: SessionBackend, cdpUrl: string | undefined): Promise<TrackerRow[]> {
+async function fetchApplicationsPage(url: string, sessionStatePath: string | undefined, sessionBackend: SessionBackendId, cdpUrl: string | undefined): Promise<TrackerRow[]> {
   return withBrowserSession(
     {
       sourceId: "wellfound",

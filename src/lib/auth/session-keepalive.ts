@@ -40,7 +40,7 @@ import type { Page } from "playwright";
 import type { SourceConfig } from "../types.js";
 import { withBrowserSession, filterStorageStateToAllowlist, type StorageState } from "./browser-session.js";
 import { sessionBackendFrom } from "./session-backend.js";
-import { writeStorageStateAtomically } from "./session-capture.js";
+import { persistCapturedSession, writeStorageStateAtomically } from "./session-capture.js";
 import { SOURCE_ORIGINS } from "../sources/origins.js";
 import { isAuthenticatedGoFractional } from "../sources/gofractional.js";
 import { isAuthenticatedATeam } from "../sources/ateam.js";
@@ -111,26 +111,26 @@ export async function keepAliveSession(target: KeepAliveTarget, cfg: SourceConfi
       // failure (real-chrome-unattended-self-heal story) rather than
       // giving up after tier 1 alone.
       attended: false,
+      snapshotOnly: sessionBackend === "portunus",
     },
     async (page) => {
       await page.waitForTimeout(dwellMs);
 
-      // Re-save regardless of which tier answered -- the whole point of
-      // dwelling is to capture whatever the site's own background JS may
-      // have refreshed during that wait, not just what a tier-3 self-heal
-      // already writes back on its own. Local-backend only, same as every
-      // other write-back in this codebase (a portunus-backed session has
-      // its own separate write path this function does not duplicate).
-      if (sessionBackend === "local" && typeof sessionStatePath === "string") {
-        const fresh = (await page.context().storageState()) as StorageState;
-        const scoped = filterStorageStateToAllowlist(fresh, [...allowedOrigins]);
-        // Never overwrite a good, scoped session with an empty one -- a
-        // keepalive that somehow lost its cookies mid-dwell should leave
-        // the last-known-good file alone, matching session-capture.ts's
-        // own "zero cookies -> don't write" sanity check.
-        if (scoped.cookies.length > 0) {
-          writeStorageStateAtomically(sessionStatePath, scoped);
+      if (sessionBackend === "portunus" && !(await target.isAuthenticated(page))) {
+        throw new Error(`${MODULE_PREFIX}: sign in again to "${target.sourceId}" before refreshing its session.`);
+      }
+      const fresh = (await page.context().storageState()) as StorageState;
+      const scoped = filterStorageStateToAllowlist(fresh, [...allowedOrigins]);
+
+      if (sessionBackend === "portunus") {
+        // A login can expire or redirect while the page is dwelling.
+        // Renew the vault entry only after the site's auth check succeeds again.
+        if (scoped.cookies.length === 0) {
+          throw new Error(`${MODULE_PREFIX}: sign in again to "${target.sourceId}" before refreshing its session.`);
         }
+        await persistCapturedSession(target.sourceId, scoped, sessionBackend, [...allowedOrigins]);
+      } else if (scoped.cookies.length > 0 && typeof sessionStatePath === "string") {
+        writeStorageStateAtomically(sessionStatePath, scoped);
       }
     },
   );

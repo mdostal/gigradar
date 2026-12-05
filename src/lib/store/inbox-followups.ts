@@ -7,6 +7,7 @@ import type { Gig as LeadGig } from "../types.js";
 import { classifyMailOutcome, matchMailOutcome, senderDomain, type MailOutcome } from "../inbox/outcomes.js";
 import { recordApplication } from "./applications.js";
 import { classifyInboxMessage, currentMessageText, type InboxMessage } from "../inbox/classify.js";
+import { classifyReceipt } from "../inbox/receipts.js";
 import { inviteFromMail, parseCalendarInvite } from "../inbox/interview-invite.js";
 import { ingestInvite } from "../apply/interview-rounds.js";
 import { getDb, withTransaction } from "./db.js";
@@ -76,6 +77,7 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
       WHERE inbox_followups.mail_outcome IS NULL
         OR (inbox_followups.gig_key IS NULL AND excluded.gig_key IS NOT NULL)
     `);
+    const saveReceipt = db.prepare("UPDATE inbox_followups SET receipt = ? WHERE mailbox = ? AND message_id = ?");
     const markAssessmentChecked = db.prepare("UPDATE inbox_followups SET assessment_checked = 1 WHERE mailbox = ? AND message_id = ? AND assessment_checked = 0");
     const saveSent = db.prepare(`
       INSERT INTO inbox_followups (mailbox, message_id, thread_id, received_at, kind)
@@ -170,6 +172,8 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         saveAssessmentRequest({ source: "mail", key, gigKey: gig?.key, evidence, observedAt: at, details }, { db });
       }
       markAssessmentChecked.run(mailbox, message.id);
+      // Receipt filing (#295): the body is not kept, so whether this is only a receipt is decided now.
+      saveReceipt.run(Number(classifyReceipt(message).receipt), mailbox, message.id);
       if (!gig) continue;
       const current = gigStatus.get(gig.key);
       if (typeof current?.submitted_at === "string" && at >= current.submitted_at && current.status !== "ignored") {

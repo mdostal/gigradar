@@ -29,7 +29,8 @@
     "eval:apply": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/evals/apply-quality/cli.ts",
     "electron": "npm run build && electron electron/main.ts",
     "update": "bash scripts/update.sh",
-    "tracker:scaffold": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/trackers/scaffold-cli.ts"
+    "tracker:scaffold": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/trackers/scaffold-cli.ts",
+    "profile:ingest": "NODE_OPTIONS=--experimental-sqlite tsx scripts/ingest-profile.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.39",

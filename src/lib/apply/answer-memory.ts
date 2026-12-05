@@ -16,6 +16,7 @@
 // each saved answer is also copied to it, and recallAnswersFromMemory()
 // asks it for more candidates. That backend failing never fails a save or
 // a recall here.
+import { PROFILE_RULE_CATEGORY } from "../profile-ingestion/overrides.js";
 import {
   flushMemoryWrites,
   localMemoryBackend,
@@ -74,6 +75,8 @@ function rankAnswers(all: ApplicantAnswer[], query: string | undefined): Array<{
   const wanted = query ? tokens(query) : [];
   if (wanted.length === 0) return all.map((a) => ({ a, score: 1 }));
   return all
+    // A career-tree rule (JSON for the tree) is listed with no query, never offered as the answer to a form question.
+    .filter((a) => a.category !== PROFILE_RULE_CATEGORY)
     .map((a) => {
       const have = new Set(tokens(`${a.topic.replace(/-/g, " ")} ${a.question} ${a.category ?? ""}`));
       return { a, score: wanted.filter((t) => have.has(t)).length };
