@@ -50,6 +50,8 @@ export interface JobBoardRawCard {
   /** The card offers the board's one-click apply (Indeed Apply, ZipRecruiter 1-Click, Easy Apply). */
   oneClick: boolean;
   closed: boolean;
+  /** The card says seeing or applying needs payment (a subscription, trial or upsell; PANT-1965). */
+  paywalled?: boolean;
 }
 
 /** What the in-page reader needs: JSON only, since it is serialized into the extractor script. */
@@ -64,6 +66,8 @@ interface CardSpec {
   idHref?: string;
   atsHosts: readonly string[];
   oneClick: string;
+  /** Text on a card that gates the listing behind payment (PANT-1965). */
+  paywall?: string;
 }
 
 /**
@@ -153,6 +157,7 @@ function extractJobCards(doc: Document, spec: CardSpec): JobBoardRawCard[] {
       location: [location, workplace].filter((part) => part != null).join(" · ") || null,
       atsUrl,
       oneClick: new RegExp(spec.oneClick, "i").test(card.textContent ?? ""),
+      ...(spec.paywall && { paywalled: new RegExp(spec.paywall, "i").test(`${card.textContent ?? ""} ${[...card.querySelectorAll("a[href]")].map((a) => a.getAttribute("href") ?? "").join(" ")}`) }),
       closed: /\b(?:no longer accepting applications|not currently accepting applications|this job (?:is|has) (?:closed|expired)|job (?:is )?closed|position (?:has been )?filled|job (?:has )?expired)\b/i.test(card.textContent ?? ""),
     });
   }
@@ -173,6 +178,8 @@ export interface JobBoardSpec {
   idHref?: string;
   /** Text on a card that offers the board's one-click apply. */
   oneClick: RegExp;
+  /** Text (or a link path) on a card that gates the listing behind payment; such a gig is marked `paywalled` (PANT-1965). */
+  paywall?: RegExp;
   /** Signed-in recommended feed first, then search. NOT LIVE-VERIFIED. */
   pageUrls: readonly string[];
   /** The listing's `externalId`; the board's own id by default. */
@@ -189,6 +196,7 @@ const cardSchema = z.object({
   atsUrl: z.string().max(2000).nullable(),
   oneClick: z.boolean(),
   closed: z.boolean(),
+  paywalled: z.boolean().optional(),
 });
 
 /** The ATS URL itself when it is one of the known ATS hosts, http(s) and credential-free. */
@@ -214,6 +222,7 @@ export function jobBoardReader(spec: JobBoardSpec): JobBoardReader {
     ...(spec.idHref && { idHref: spec.idHref }),
     atsHosts: ATS_HOSTS,
     oneClick: spec.oneClick.source,
+    ...(spec.paywall && { paywall: spec.paywall.source }),
   } satisfies CardSpec);
   const toGig = (card: z.infer<typeof cardSchema>): Gig | null => {
     const listing = jobBoardListing(card.href);
@@ -237,6 +246,7 @@ export function jobBoardReader(spec: JobBoardSpec): JobBoardReader {
       if (ats) (gig.raw as Record<string, unknown>).atsId = ats;
     }
     if (card.closed) gig.closed = true;
+    if (card.paywalled) gig.paywalled = true;
     return gig;
   };
   const normalize = (listings: unknown): Gig[] => {
@@ -248,6 +258,14 @@ export function jobBoardReader(spec: JobBoardSpec): JobBoardReader {
     return [...gigs.values()];
   };
   return { extractor, normalize, parsePage: (html) => normalize(extractor.parse(html)) };
+}
+
+/**
+ * A checkout, pricing, subscription, trial or billing route (PANT-1965).
+ * Free-tier sources never read, click or fill anything on such a page.
+ */
+export function isPaymentPath(url: URL): boolean {
+  return /\/(?:checkout|pricing|plans?|subscribe|subscription|upgrade|premium|billing|payment|pay|trial|find-your-plan|go-pro|pro-plan)(?:[/?#._-]|$)/i.test(url.pathname);
 }
 
 /** Signed in when the page stayed on the board, off its sign-in routes, with no password box. */
@@ -301,6 +319,7 @@ export function jobBoardSource(spec: JobBoardSpec, reader: JobBoardReader = jobB
         throw new Error(`${spec.sourceId}: source "${spec.sourceId}" needs settings.sessionStatePath (a storageState file) or a portunus session backend — see docs/ARCHITECTURE.md "Major job boards".`);
       }
       const urls = [...new Set([...spec.pageUrls, ...boardSearchUrls(cfg, spec.domain)])];
+      const paywalledPages: string[] = [];
       const cards = await withBrowserSession(
         {
           sourceId: spec.sourceId,
@@ -313,15 +332,26 @@ export function jobBoardSource(spec: JobBoardSpec, reader: JobBoardReader = jobB
         },
         async (page) => {
           const all: unknown[] = [];
+          paywalledPages.length = 0;
           for (const [index, url] of urls.entries()) {
             if (index > 0) await page.goto(url, { waitUntil: "domcontentloaded", timeout: 10_000 });
-            const host = new URL(page.url()).hostname.toLowerCase();
+            const landed = new URL(page.url());
+            const host = landed.hostname.toLowerCase();
             if (host !== spec.domain && !host.endsWith(`.${spec.domain}`)) throw new Error(`${spec.sourceId}: unexpected redirect away from ${url}`);
+            // PANT-1965: a list page that sends the session to a checkout or
+            // pricing page is a paywall. Read nothing there and move on.
+            if (isPaymentPath(landed)) {
+              paywalledPages.push(url);
+              continue;
+            }
             all.push(...await page.evaluate<unknown[]>(reader.extractor.script));
           }
           return all;
         },
       );
+      if (cards.length === 0 && paywalledPages.length === urls.length) {
+        throw new Error(`${spec.sourceId}: every page asked for payment (${paywalledPages.join(", ")}); gigradar never pays, so nothing was read`);
+      }
       if (cards.length === 0) {
         throw new Error(`${spec.sourceId}: found 0 job cards at ${urls.join(", ")} — the card markup this adapter expects may have changed`);
       }
