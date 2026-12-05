@@ -6,9 +6,10 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import { loadAccountsView, removeAccount, upsertAccount } from "../../lib/accounts/registry.js";
+import { importPlatformCapture, platformWatchHistory, platformWatchPlan, WatchAccountId, WatchImportInput, WatchPageInput } from "../../lib/accounts/platform-watch.js";
 import { AccountConfigSchema } from "../../lib/config/schema.js";
 import { readRawConfig } from "../../lib/config/save.js";
-import { READ_ONLY, WRITE_IDEMPOTENT, runTool } from "../tool-kit.js";
+import { READ_ONLY, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, runTool } from "../tool-kit.js";
 import { redactSecrets } from "./config.js";
 
 export async function listAccounts(): Promise<unknown> {
@@ -37,10 +38,43 @@ export function registerAccountTools(server: McpServer): void {
     {
       title: "List accounts",
       description:
-        "The accounts registry: every board, network and public profile the owner keeps an account on (platform, profile and edit addresses, programs joined, linked sources and trackers, sign-in method as a reference only), health per account (session, last tracker sync, last source scan, last profile snapshot), offers for platforms a source or tracker reads but no account covers, and the platform descriptors (profile, program and notification pages). Never returns a resolved secret.",
+        "The accounts registry: every board, network and public profile the owner keeps an account on (platform, profile and edit addresses, programs joined, linked sources and trackers, sign-in method as a reference only), observed program states, health per account (session, last tracker sync, last source scan, last profile snapshot), offers for platforms a source or tracker reads but no account covers, and the platform descriptors (profile, program and notification pages). Never returns a resolved secret.",
       annotations: READ_ONLY,
     },
     () => runTool(listAccounts),
+  );
+
+  server.registerTool(
+    "get_platform_watch_plan",
+    {
+      title: "Get platform watch pages and browser extractor",
+      description: "List known pages for an account. Pass a page kind and URL to get a script for that page, including a signed-in or public page you discovered. Evaluate it in your own browser and pass the returned items to import_platform_capture.",
+      inputSchema: { accountId: WatchAccountId, page: WatchPageInput.optional() },
+      annotations: READ_ONLY,
+    },
+    ({ accountId, page }) => runTool(() => platformWatchPlan(accountId, page)),
+  );
+
+  server.registerTool(
+    "import_platform_capture",
+    {
+      title: "Import a dated platform page capture",
+      description: "Record what changed on one navigation, program, notification, or changelog page. Give the extractor's items or saved HTML. Include the original takenAt to safely retry an import. A configured model can add advice. This tool never edits the platform.",
+      inputSchema: WatchImportInput,
+      annotations: WRITE_OPEN_WORLD,
+    },
+    (input) => runTool(() => importPlatformCapture(input)),
+  );
+
+  server.registerTool(
+    "list_platform_captures",
+    {
+      title: "List dated platform changes and program states",
+      description: "Read recent captures for an account, newest first, with changes, sources, and the latest observed program states.",
+      inputSchema: { accountId: WatchAccountId, limit: z.number().int().min(1).max(100).default(20) },
+      annotations: READ_ONLY,
+    },
+    ({ accountId, limit }) => runTool(() => platformWatchHistory(accountId, limit)),
   );
 
   server.registerTool(
