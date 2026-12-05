@@ -25,16 +25,9 @@
   --accent-ink: #071a20;
   --accent-dim: rgba(79, 168, 216, 0.14);
 
-  /*
-   * var(--font-signal-deck-*) come from next/font/google in layout.tsx --
-   * self-hosted, bundled at build time, never a runtime request to
-   * Google's CDN. See layout.tsx's own comment on this font block for why
-   * (a local-first app should never add an external network dependency to
-   * page load).
-   */
-  --font-heading: var(--font-signal-deck-heading), ui-sans-serif, sans-serif;
-  --font-body: var(--font-signal-deck-body), ui-sans-serif, sans-serif;
-  --font-mono: var(--font-signal-deck-mono), ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --font-heading: "Oxanium Variable", ui-sans-serif, sans-serif;
+  --font-body: "IBM Plex Sans Variable", ui-sans-serif, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 }
 
 @media (prefers-color-scheme: light) {
