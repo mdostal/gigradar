@@ -38,6 +38,7 @@ import {
 import { configuredAsk, postedAsk, privatePayPriority } from "./pay.js";
 import { nextApplyItem, platformDailyCap, platformForUrl, recordApplyResult, remainingToday } from "./queue.js";
 import { resolveSubmitMode } from "./submit-policy.js";
+import { profileReuseNotice } from "../accounts/ats.js";
 import { raiseIssue } from "../notify/issues.js";
 import {
   applyTally,
@@ -216,16 +217,23 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     // twice, so the queue keeps it flagged for the owner to check.
     // A site limit also holds the rest of the platform's queue.
     const outcomeUnknown = reported.submitAttempted && reported.status !== "submitted";
-    const result: ApplyResult = outcomeUnknown
+    const flagged: ApplyResult = outcomeUnknown
       ? { ...reported, status: reported.status === "rate-limited" ? "rate-limited" : "needs-human", reasons: ["submit was clicked but no confirmation was seen: check the site before this is retried", ...reported.reasons] }
       : reported;
+    // The form offered to sign in to the ATS to reuse a saved profile: say
+    // so, and whether the accounts list has that account. Appended, so the
+    // note (the first reason) stays the outcome.
+    const note = flagged.reasons[0];
+    const result: ApplyResult = flagged.profileReuse
+      ? { ...flagged, reasons: [...flagged.reasons, profileReuseNotice(flagged.profileReuse, item.url, config.accounts)] }
+      : flagged;
     if (outcomeUnknown) await raiseCheckIssue();
     const recorded = recordApplyResult(
       item.id,
       attemptId,
       {
         status: result.status,
-        note: result.reasons[0],
+        note,
         // The log requires some confirmation for a submitted row; a driver that saw the page change but read no text still counts.
         confirmation: result.confirmation ?? (result.status === "submitted" ? "submitted (the page showed no confirmation text)" : null),
         reasons: result.reasons,

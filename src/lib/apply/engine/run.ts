@@ -257,6 +257,8 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
     } else {
       form = selectedDriver.snapshot(initialHtml, initialUrl, item.url);
     }
+    // An offer to sign in to the ATS (MyGreenhouse) is reported whatever the page turns out to be.
+    if (form.profileReuse) result.profileReuse = form.profileReuse;
     const notAForm = nonFormOutcome(form);
     if (notAForm) return stopOn(notAForm);
     if (form.state === "confirmation") return finish("failed", ["the page showed a confirmation before anything was submitted"]);
