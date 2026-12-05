@@ -2647,11 +2647,25 @@ What the loop guarantees whatever a driver does:
 - The result log stores question labels and where each answer came from,
   never an answer's value.
 
-Surfaces: the `/apply` page (`src/app/apply/`), seven MCP tools
+Surfaces: the `/apply` page (`src/app/apply/`), eight MCP tools
 (`src/mcp/tools/apply.ts`), and the runner `npm run apply:drain --
 --platform <name> [--max n] [--headed]` (`src/lib/apply/drain-cli.ts`),
 which opens pages with Playwright. With `--headed`, pages stay open so a
 filled or stuck form can be finished by hand.
+
+A browser agent using the same gigradar MCP instance can call
+`report_browser_apply` with the observation time, platform ID, and a unique
+`reportId` (reuse that ID on retry). Use `filled` after saving a form on the
+site, or `needs-answer` with the known gig key and each verbatim question, field
+kind, and visible options. The posting link comes from the existing queue
+item or known gig. Supply `postingUrl` when creating the queue row with a
+different posting link. Both runners park these results in the same queue,
+and the owner saves answers from the Apply page.
+
+Report `rate-limited` at the platform level to hold that queue for 24 hours
+from the observation. Include `reserveSlots` with any report or send a
+standalone `budget` report. Apply displays the latest reported reserve
+alongside the local rolling cap for up to 24 hours after it was observed.
 
 Not done yet: the scheduler does not drain the queue (PANT-1877), nothing
 enqueues matches automatically, the browser the runner opens has no saved
