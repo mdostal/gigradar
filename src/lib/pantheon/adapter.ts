@@ -176,6 +176,8 @@ export interface ShortlistGig {
   weeklyHours?: number;
   remote?: boolean;
   postedAt?: string;
+  /** When the listing closes, when the source stated it. */
+  closesAt?: string;
   stage?: Gig["stage"];
   /** When the store first and last saw this gig, across every scan. */
   firstSeen?: string;
@@ -245,6 +247,7 @@ function toShortlistGig(r: StoredAdapterRunResult): ShortlistGig {
     ...(g.weeklyHours !== undefined ? { weeklyHours: g.weeklyHours } : {}),
     ...(g.remote !== undefined ? { remote: g.remote } : {}),
     ...(g.postedAt ? { postedAt: g.postedAt } : {}),
+    ...(g.closesAt ? { closesAt: g.closesAt } : {}),
     ...(g.stage ? { stage: g.stage } : {}),
     ...(current ? { firstSeen: current.firstSeen, lastSeen: current.lastSeen } : {}),
     ...(draft ? { draft: toShortlistDraft(draft) } : {}),
