@@ -52,7 +52,7 @@ export async function SessionAlerts() {
 
   if (!items.length) return null;
   return (
-    <section aria-label="Source sign-ins" className="mb-5 rounded-lg border p-4 text-sm">
+    <section aria-label="Saved source sessions" className="mb-5 rounded-lg border p-4 text-sm">
       <ul className="space-y-2">{items}</ul>
     </section>
   );

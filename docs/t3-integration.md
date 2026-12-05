@@ -282,6 +282,7 @@ One page, `npm run start` on `127.0.0.1`, works offline with no T3:
 | Braintrust | T3 pane for signed-in work, with the existing public scan for discovery. |
 | GoFractional | T3 pane when the replay hits human verification. Complete verification in the browser. |
 | A.Team | Try the existing headless adapter with its scoped saved session. Use the pane when the adapter requires sign-in. |
+| Wellfound | Use the headless adapter for job discovery and a signed-in browser for application status when saved sessions are unreliable. |
 | Google | Use a regular browser for interactive Google sign-in and the Gmail OAuth connection for unattended mail. |
 
 For configured browser-session sources, the dashboard links to a T3 draft.
@@ -291,6 +292,13 @@ dashboard’s regular-browser link, complete the sign-in there, then use
 T3 desktop’s browser-profile import if you need that session in the pane.
 GigRadar’s **Capture login** on the Connections page is the path for
 saving a scoped session for headless use on a supported host.
+
+For LinkedIn, Wellfound and GoFractional application status, the existing
+trackers can read from a running signed-in browser configured with
+`settings.cdpUrl`. From a signed-in browser without that connection, call
+`list_trackers` for the page URLs and extractor, then pass its output to
+`import_tracker_rows`. The dashboard session alerts describe saved state
+for headless use. Check **Board status sync** for the latest tracker result.
 
 The local scheduler’s keepalive, and a T3 daily task that calls
 `run_scan`, refresh Portunus-backed saved sessions for the built-in
