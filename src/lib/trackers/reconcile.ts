@@ -10,6 +10,7 @@ import { ensureGig, listGigs, setOutcome, setStatus, type DbOption } from "../st
 import { recordTrackerRun, type TrackerRunSummary } from "../store/tracker-runs.js";
 import type { StoredGig } from "../store/types.js";
 import type { Config } from "../types.js";
+import { recordTrackerDeadlines } from "./deadlines.js";
 import { getTracker, trackerSourceId, type StatusTracker, type TrackerRow } from "./tracker.js";
 
 export interface TrackerSyncResult {
@@ -24,7 +25,7 @@ export interface TrackerSyncResult {
   current: { gigKey: string; title: string; stage: ApplicationStage }[];
   /** Facts recorded without moving a stage. */
   events: { gigKey: string; event: string }[];
-  /** Rows that could not be placed: no title, or more than one stored application fits. Nothing was written for them. */
+  /** Rows that could not be placed: no title, or more than one stored application fits. No application or stage is written for them; an assessment the row asks for still reaches the due list. */
   unmatched: (TrackerRow & { reason: "no-title" | "ambiguous"; matchCount?: number })[];
   /** Labels the tracker has no meaning for, verbatim. The row is still matched; its stage is left alone. */
   unknownLabels: { label: string; gigKey: string | null; title: string; company: string }[];
@@ -133,7 +134,8 @@ export interface ReconcileOptions extends DbOption {
  * its gig (`matchRow()`); record the application as found on the board
  * when there is none (on the stored gig when one exists under any source,
  * so no duplicate gig is made); then move its stage or record an event as
- * the tracker's label map says. Each row is its own transaction, and
+ * the tracker's label map says, and record what the row says is due
+ * (`recordTrackerDeadlines()`). Each row is its own transaction, and
  * running the same rows twice changes nothing the second time.
  */
 export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly TrackerRow[], opts: ReconcileOptions = {}): TrackerSyncResult {
@@ -155,8 +157,11 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
         result.unknownLabels.push({ label, gigKey, title: row.title, company: row.company });
       }
     };
+    // A row that cannot be placed still reaches the due list, with no application.
+    const rowEvidence = row.applicationUrl ?? row.jobUrl ?? tracker.listUrl;
     if (row.title.trim().length === 0) {
       result.unmatched.push({ ...row, reason: "no-title" });
+      recordTrackerDeadlines(undefined, row, rowEvidence, { db, now });
       reportUnknown(null);
       continue;
     }
@@ -164,10 +169,11 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
       const match = matchRow(tracker, row, listGigs({}, { db }), hasApplication);
       if (match && "ambiguous" in match) {
         result.unmatched.push({ ...row, reason: "ambiguous", matchCount: match.ambiguous });
+        recordTrackerDeadlines(undefined, row, rowEvidence, { db, now });
         reportUnknown(null);
         return;
       }
-      const evidence = row.applicationUrl ?? row.jobUrl ?? tracker.listUrl;
+      const evidence = rowEvidence;
       const meta = { source: "tracker" as const, evidence, at: now };
 
       let gigKey: string;
@@ -205,6 +211,9 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
           setOutcome(gigKey, null, null, { db });
         }
       }
+
+      // Before the labels move the stage: an assessment is judged against where the application stood.
+      recordTrackerDeadlines(gigKey, row, evidence, { db, now });
 
       const title = match?.gig.title ?? row.title.trim();
       const company = match?.gig.company ?? (row.company.trim() || null);

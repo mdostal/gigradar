@@ -279,6 +279,7 @@ function flagUnavailableForSource(
   sourceId: string,
   seenKeys: ReadonlySet<string>,
   now: string,
+  closeApplications: boolean,
 ): string[] {
   const stillAvailable = db
     .prepare("SELECT key, status FROM gigs WHERE source_id = ? AND unavailable_since IS NULL")
@@ -298,7 +299,7 @@ function flagUnavailableForSource(
         outcome_reason: "expired_unapplied" satisfies OutcomeReason,
         outcome_note: `Listing disappeared from ${sourceId} before we ever applied.`,
       });
-    } else if (row.status === "applied" || row.status === "interview") {
+    } else if (closeApplications && (row.status === "applied" || row.status === "interview")) {
       flagAndArchiveStmt.run({
         now,
         key: row.key,
@@ -337,6 +338,7 @@ export interface RecordScanOptions {
   db?: DatabaseSync;
   /** Override the "now" timestamp (tests only). Defaults to `new Date().toISOString()`. */
   now?: string;
+  closeApplications?: boolean;
 }
 
 /**
@@ -388,7 +390,7 @@ export function recordScan(batches: SourceScanBatch[], opts: RecordScanOptions =
       // own doc comment for the real corruption bug this gate fixes.
       if (batch.gigs.length > 0 && batch.isFullScan !== false) {
         sourcesWithResults.push(batch.sourceId);
-        flaggedUnavailable.push(...flagUnavailableForSource(db, batch.sourceId, seenKeys, now));
+        flaggedUnavailable.push(...flagUnavailableForSource(db, batch.sourceId, seenKeys, now, opts.closeApplications ?? true));
       }
     }
 

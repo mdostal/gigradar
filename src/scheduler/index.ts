@@ -39,6 +39,7 @@ import { refreshContentSources } from "../lib/content/ingest.js";
 // here (matches electron-wrapper's own "terminal-launched, not a packaged
 // installer/service" scope discipline).
 import { Cron } from "croner";
+import { runDailyApplicationDue } from "./application-due.js";
 import { runDailyApply } from "./daily-apply.js";
 import { runDailyTrackerSync } from "./daily-trackers.js";
 import { startSidecarHealthCheck } from "./sidecar-health.js";
@@ -485,6 +486,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   let keepaliveJob: Cron | undefined;
   let dailyApplyJob: Cron | undefined;
   let dailyTrackerJob: Cron | undefined;
+  let applicationDueJob: Cron | undefined;
   let tracker: BackoffTracker | undefined;
   // real-chrome-leak-proof-cleanup story (2026-09-15, owner's own real,
   // live-reproduced incident). REAL ROOT CAUSE, half of it: GoFractional's
@@ -511,6 +513,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     keepaliveJob?.stop();
     dailyApplyJob?.stop();
     dailyTrackerJob?.stop();
+    applicationDueJob?.stop();
   }
 
   /**
@@ -806,6 +809,18 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
       const config = loadConfigFn();
       activateDailyApply(config);
       activateDailyTrackers();
+      applicationDueJob ??= new Cron(
+        "0 9 * * *",
+        {
+          timezone: config.profile.timezone,
+          protect: true,
+          catch: (error: unknown) => console.warn("gigradar scheduler: daily application follow-ups failed:", error),
+        },
+        () => {
+          const current = reloadConfigForCycle();
+          if (!stopped && current) return runDailyApplicationDue(current.applicationDue ?? {}, nowFn(), notifyFn);
+        },
+      );
       if (!config.schedule) {
         console.log(
           `gigradar scheduler: Config.schedule is unset — idling, rechecking in ${idleRecheckMs}ms. Set a cron expression in /config to start scheduled scans.`,

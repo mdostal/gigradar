@@ -2,6 +2,7 @@
 // depends on one site's markup. All companies, titles and ids are invented.
 import { describe, expect, it } from "vitest";
 import { countRecentApplications, getGig, listApplicationLedger, listGigs, listStageHistory, recordScan, setApplicationStage } from "../../store/index.js";
+import { listApplicationDue } from "../../store/application-due.js";
 import { latestTrackerRuns } from "../../store/tracker-runs.js";
 import { reconcileTrackerRows, shouldMoveStage, syncTracker } from "../reconcile.js";
 import { getTracker, listTrackers, registerTracker, type StatusTracker, type TrackerRow } from "../tracker.js";
@@ -117,6 +118,14 @@ describe("matching", () => {
     expect(result.unmatched.map((u) => [u.reason, u.matchCount])).toEqual([["ambiguous", 2], ["no-title", undefined]]);
     expect(listApplicationLedger()).toEqual([]);
     expect(listGigs()).toHaveLength(2);
+  });
+
+  it("puts an assessment from a row it cannot place on the due list with no application", () => {
+    seedGig({ sourceId: "exampleboard", externalId: "dup-1", title: "Fractional CTO" });
+    seedGig({ sourceId: "exampleboard", externalId: "dup-2", title: "Fractional CTO" });
+    reconcileTrackerRows(board, [row({ company: "", deadlineText: "Take-home assignment. Deadline: 2027-02-11T11:00-05:00." })], { now: NOW });
+    expect(listApplicationLedger()).toEqual([]);
+    expect(listApplicationDue()).toMatchObject([{ gigKey: null, title: "Fractional CTO", kind: "assessment", at: "2027-02-11T16:00:00.000Z", source: "tracker" }]);
   });
 
   it("narrows several fits to the one that has an application", () => {

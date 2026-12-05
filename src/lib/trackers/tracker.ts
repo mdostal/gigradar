@@ -24,6 +24,10 @@ export interface TrackerRow {
   appliedAt?: string;
   /** Other things the row shows, verbatim ("Application viewed"). Looked up in the tracker's `labels` like the stage label. */
   signals?: string[];
+  /** Whatever else the row says about something due, verbatim ("Assessment deadline: ..."). Read for deadlines and assessment requests; never matched on. */
+  deadlineText?: string;
+  /** Hosts the row links to (https only), which can name an assessment platform. */
+  assessmentDomains?: string[];
   /** Which of the board's lists the row came from ("ongoing", "archived"). */
   list?: string;
 }

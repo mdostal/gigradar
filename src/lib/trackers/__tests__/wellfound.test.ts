@@ -9,6 +9,7 @@ vi.mock("../../auth/browser-session.js", () => ({
   withBrowserSession: (...args: unknown[]) => withBrowserSessionMock(...args),
 }));
 
+import { listApplicationDue } from "../../store/application-due.js";
 import { getGig, listGigs } from "../../store/index.js";
 import { reconcileTrackerRows } from "../reconcile.js";
 import { jobIdFromApplicationHref, jobIdFromListingUrl, wellfoundTracker } from "../wellfound.js";
@@ -16,7 +17,7 @@ import { historyOf, seedApplication, seedGig, stageOf, useTrackerDb } from "./tr
 
 useTrackerDb();
 
-type Scraped = { company: string; title: string; statusLabel: string; updatedText: string; href: string };
+type Scraped = { company: string; title: string; statusLabel: string; updatedText: string; deadlineText?: string; href: string };
 interface SessionOptions { sourceId: string; allowedOrigins: string[]; url: string }
 
 function stubTwoPages(ongoing: Scraped[], archived: Scraped[]) {
@@ -126,6 +127,45 @@ describe("wellfoundTracker", () => {
     expect(result.unknownLabels.map((u) => u.label)).toEqual(["Under Consideration"]);
     expect(result.unmatched.map((u) => u.reason)).toEqual(["no-title"]);
     expect(historyOf(key).at(-1)).toEqual(["event", "label: Under Consideration"]);
+  });
+
+  // Ported from the hand-wired reconciler's suite (PANT-1892, PANT-1895).
+  it("records a labelled deadline on the matched application with tracker evidence", async () => {
+    const key = seedGig({ sourceId: "wellfound", externalId: "1-a", title: "Platform Lead", company: "Example Studio", url: "https://wellfound.com/jobs/1-a" });
+    seedApplication(key, "manual");
+    stubTwoPages([{
+      company: "Example Studio", title: "Platform Lead", statusLabel: "Pending", updatedText: "1 day",
+      deadlineText: "Assessment deadline: 2027-02-11T11:00-05:00", href: "/jobs/applications/1-a",
+    }], []);
+
+    await sync();
+
+    expect(listApplicationDue()).toMatchObject([{
+      gigKey: key, kind: "assessment", at: "2027-02-11T16:00:00.000Z", source: "tracker", evidence: "wellfound.com", briefing: { deadline: "2027-02-11T16:00:00.000Z" },
+    }]);
+    expect(listGigs()).toHaveLength(1);
+  });
+
+  // The old reconciler left a row with an unknown label unplaced; the
+  // shared one records it as an application found on the board, so the
+  // briefing now hangs off that application.
+  it("briefs a recorded interview nothing matched using only the board row, once", async () => {
+    stubTwoPages([{
+      company: "Example Studio", title: "Platform Lead", statusLabel: "One-way video interview", updatedText: "1 hour ago",
+      deadlineText: "HireVue. One attempt. Deadline: 2027-02-11T11:00-05:00.", href: "/jobs/applications/1-a?token=fictional",
+    }], []);
+
+    const first = await sync();
+    await sync();
+
+    expect(first.unknownLabels.map((u) => u.label)).toEqual(["One-way video interview"]);
+    const items = listApplicationDue();
+    expect(items).toMatchObject([{
+      gigKey: first.found[0]!.gigKey, title: "Platform Lead", kind: "assessment", at: "2027-02-11T16:00:00.000Z", source: "tracker",
+      briefing: { platform: "HireVue", format: "One-way recorded interview", attemptLimit: 1, minutes: null },
+    }]);
+    expect(items).toHaveLength(1);
+    expect(JSON.stringify(items)).not.toContain("fictional");
   });
 
   it("throws a specific error before opening a browser when settings.sessionStatePath is missing", async () => {

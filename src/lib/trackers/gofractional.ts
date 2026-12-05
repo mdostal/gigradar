@@ -73,6 +73,10 @@ export interface ApplicationStatusRow {
   title: string;
   statusLabel: string;
   updatedText: string;
+  /** Text of any cell after the updated-time cell. */
+  deadlineText?: string;
+  /** Hosts of the row's https links. */
+  assessmentDomains?: string[];
 }
 
 /**
@@ -95,6 +99,14 @@ const LABELS: Readonly<Record<string, TrackerLabel>> = {
   interview: { stage: "interview" },
   interviewing: { stage: "interview" },
 };
+
+/** A scraped table row as a tracker row. */
+export function toTrackerRow(row: ApplicationStatusRow): TrackerRow {
+  const out: TrackerRow = { company: row.company, title: row.title, stageLabel: row.statusLabel, updatedText: row.updatedText };
+  if (row.deadlineText) out.deadlineText = row.deadlineText;
+  if (row.assessmentDomains?.length) out.assessmentDomains = row.assessmentDomains;
+  return out;
+}
 
 /**
  * Extracts every application-status row from the `/work` page's DOM.
@@ -129,7 +141,7 @@ export async function scrapeApplicationStatuses(page: Page): Promise<Application
   // reason), same as before -- never thrown, never blocks a real empty result.
   await page.waitForSelector("table tbody tr", { timeout: 15000 }).catch(() => {});
   return page.evaluate(() => {
-    const rows: { company: string; title: string; statusLabel: string; updatedText: string }[] = [];
+    const rows: ApplicationStatusRow[] = [];
     for (const tr of document.querySelectorAll("table tbody tr")) {
       const cells = [...tr.querySelectorAll("td")];
       if (cells.length < 5) continue;
@@ -138,7 +150,14 @@ export async function scrapeApplicationStatuses(page: Page): Promise<Application
       const titleLine = (titleCell?.querySelector("div")?.textContent ?? titleCell?.textContent ?? "").trim();
       const statusLabel = (cells[3]?.textContent ?? "").trim();
       const updatedText = (cells[4]?.textContent ?? "").trim();
-      if (titleLine.length > 0) rows.push({ company, title: titleLine, statusLabel, updatedText });
+      const deadlineText = cells.slice(5).map((cell) => cell.textContent?.trim()).filter(Boolean).join(" ");
+      const assessmentDomains = Array.from(tr.querySelectorAll<HTMLAnchorElement>("a[href]"))
+        .filter((anchor) => anchor.protocol === "https:").map((anchor) => anchor.hostname);
+      if (titleLine.length > 0) rows.push({
+        company, title: titleLine, statusLabel, updatedText,
+        ...(deadlineText && { deadlineText }),
+        ...(assessmentDomains.length > 0 && { assessmentDomains }),
+      });
     }
     return rows;
   });
@@ -179,7 +198,7 @@ async function fetchApplications(cfg: SourceConfig): Promise<TrackerRow[]> {
     },
     (page) => scrapeApplicationStatuses(page),
   );
-  return rows.map((row) => ({ company: row.company, title: row.title, stageLabel: row.statusLabel, updatedText: row.updatedText }));
+  return rows.map(toTrackerRow);
 }
 
 export const gofractionalTracker: StatusTracker = {

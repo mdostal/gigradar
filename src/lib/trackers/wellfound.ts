@@ -17,7 +17,8 @@ import type { StatusTracker, TrackerLabel, TrackerRow } from "./tracker.js";
  * `/jobs/applications/archived/<applicationId>-<jobListingId>`). The number
  * after the dash is the job listing's id, the same number that leads the
  * listing's own `/jobs/<jobListingId>-<slug>` URL, so a row is matched to a
- * stored gig by that id before company and title are ever compared.
+ * stored gig by that id before company and title are ever compared. Text
+ * after a row's four known fields is kept as `deadlineText`.
  */
 const APPLICATIONS_URL = "https://wellfound.com/jobs/applications";
 const ARCHIVED_APPLICATIONS_URL = "https://wellfound.com/jobs/applications/archived";
@@ -29,6 +30,8 @@ export interface ApplicationStatusRow {
   title: string;
   statusLabel: string;
   updatedText: string;
+  /** Any text the row shows after its four known fields ("Assessment deadline: ..."). */
+  deadlineText?: string;
   /** The row's real href, e.g. "/jobs/applications/985900737-4618021" or ".../archived/985900737-4618021". */
   href: string;
 }
@@ -69,6 +72,7 @@ export function jobIdFromListingUrl(url: string): string | undefined {
 /** A scraped anchor as a tracker row. */
 export function toTrackerRow(row: ApplicationStatusRow): TrackerRow {
   const out: TrackerRow = { company: row.company, title: row.title, stageLabel: row.statusLabel, updatedText: row.updatedText };
+  if (row.deadlineText) out.deadlineText = row.deadlineText;
   if (row.href.trim().length > 0) {
     out.applicationUrl = `https://wellfound.com${row.href}`;
     out.list = row.href.startsWith("/jobs/applications/archived/") ? "archived" : "ongoing";
@@ -110,7 +114,9 @@ export async function scrapeApplicationStatuses(page: Page): Promise<Application
       const texts = [...anchor.querySelectorAll("*")]
         .filter((el) => el.children.length === 0 && (el.textContent ?? "").trim().length > 0)
         .map((el) => (el.textContent ?? "").trim());
+      const deadlineText = texts.slice(4).join(" ");
       return {
+        ...(deadlineText && { deadlineText }),
         company: texts[0] ?? "",
         title: texts[1] ?? "",
         statusLabel: texts[2] ?? "",
