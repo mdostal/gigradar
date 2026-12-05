@@ -49,6 +49,8 @@ function resolveZone(name: string | undefined): string | undefined {
 
 const ROUND_TYPE_PATTERNS: ReadonlyArray<[RegExp, RoundType]> = [
   [/\b(?:one[- ]way|pre[- ]?recorded|recorded|asynchronous|on[- ]demand)\b.{0,30}\b(?:interview|video|assessment)\b|\bAI[- ](?:led |powered |driven )?(?:interview|interviewer|screen)|\bhirevue\b/i, "ai-recorded"],
+  [/\boffer (?:call|discussion)\b|\bcompensation discussion\b/i, "offer"],
+  [/\bcoderbyte\b|\bhackerrank\b|\b(?:coding|technical|take[- ]home|online) assessment\b/i, "assessment"],
   [/\bpanel\b|\binterview loop\b|\bon-?site\b/i, "panel"],
   [/\btechnical\b|\bcoding\b|\bsystems? design\b|\bpair(?:ing| programming)\b|\bcode review\b/i, "technical"],
   [/\bhiring manager\b/i, "hiring-manager"],
