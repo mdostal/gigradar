@@ -184,7 +184,10 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         const deadlineOnly = details.deadline && !details.format && !details.platform && details.minutes === null
           && details.attemptLimit === null && !details.tests && !details.languages && !details.proctoring && !details.rules;
         const key = deadlineOnly ? JSON.stringify([mailbox, "thread", message.threadId]) : evidence;
-        saveAssessmentRequest({ source: "mail", key, gigKey: gig?.key, evidence, observedAt: at, details }, { db });
+        saveAssessmentRequest({
+          source: "mail", key, gigKey: gig?.key, evidence, observedAt: at, details,
+          mail: { sourceId, threadId: message.threadId, messageId: message.id, sender: message.sender, receivedAt: message.receivedAt },
+        }, { db });
       }
       markAssessmentChecked.run(mailbox, message.id);
       // Receipt filing (#295): the body is not kept, so whether this is only a receipt is decided now.

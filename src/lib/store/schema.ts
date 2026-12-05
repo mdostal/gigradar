@@ -338,6 +338,19 @@ CREATE TABLE IF NOT EXISTS assessment_requests (
   evidence TEXT NOT NULL,
   observed_at TEXT NOT NULL,
   details TEXT NOT NULL,
+  -- PANT-1966: where a mail invite came from, so a reply can go back in its thread; see db.ts's ensureColumn()
+  mail_source_id TEXT,
+  thread_id TEXT,
+  message_id TEXT,
+  sender TEXT,
+  received_at INTEGER,
+  -- PANT-1966: the owner's recorded decision ('declined' | 'taken') and the reply sent for it
+  decision TEXT,
+  decided_at TEXT,
+  reply_state TEXT,                -- 'sending' | 'sent' | 'check-send'
+  reply_draft TEXT,
+  reply_attempted_at TEXT,
+  delivery_ref TEXT,
   PRIMARY KEY (source, request_key)
 ) STRICT;
 
