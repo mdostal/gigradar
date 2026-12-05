@@ -6,6 +6,7 @@ import { localTrackerRecipes } from "./local-recipes.js";
 // picked up by everything that calls listTrackers() (reconcile_statuses,
 // the scheduler's daily sync, the dashboard's sync menu).
 import { ateamTracker, braintrustTracker } from "./applied-list.js";
+import { myGreenhouseTracker, workdayTracker } from "./ats-portals.js";
 import { gofractionalTracker } from "./gofractional.js";
 import { builtinTracker, diceTracker, glassdoorTracker, indeedTracker, zipRecruiterTracker } from "./job-boards.js";
 import { linkedinTracker } from "./linkedin.js";
@@ -31,7 +32,9 @@ export const BUILTIN_TRACKERS: readonly StatusTracker[] = [
   gofractionalTracker,
   indeedTracker,
   linkedinTracker,
+  myGreenhouseTracker,
   wellfoundTracker,
+  workdayTracker,
   zipRecruiterTracker,
   ...communityRecipes.map((recipe) => trackerFromRecipe(trackerRecipe.parse(recipe))),
 ];

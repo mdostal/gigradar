@@ -56,6 +56,7 @@ const SIGN_IN_LABEL: Record<AccountSignInMethod, string> = {
   github: "GitHub",
   linkedin: "LinkedIn",
   "email-link": "Email link",
+  "email-code": "Emailed one-time code",
   sso: "SSO",
   other: "Other",
 };
@@ -71,6 +72,7 @@ interface Draft {
   programs: { name: string; joined: string; notes: string }[];
   sourceIds: string;
   trackerIds: string;
+  tenants: string;
   signInMethod: AccountSignInMethod | "";
   signInNote: string;
   credentialRef: string;
@@ -88,6 +90,7 @@ function toDraft(a: AccountConfig): Draft {
     programs: (a.programs ?? []).map((p) => ({ name: p.name, joined: p.joined ?? "", notes: p.notes ?? "" })),
     sourceIds: a.sourceIds?.join(", ") ?? "",
     trackerIds: a.trackerIds?.join(", ") ?? "",
+    tenants: a.tenants?.join(", ") ?? "",
     signInMethod: a.signIn?.method ?? "",
     signInNote: a.signIn?.note ?? "",
     credentialRef: a.signIn?.credentialRef ?? "",
@@ -117,6 +120,7 @@ export function fromDraft(d: Draft): AccountConfig {
   set("programs", programs.length > 0 ? programs : undefined);
   set("sourceIds", ids(d.sourceIds));
   set("trackerIds", ids(d.trackerIds));
+  set("tenants", ids(d.tenants)?.map((t) => t.toLowerCase()));
   if (d.signInMethod) {
     account.signIn = { method: d.signInMethod, ...(opt(d.signInNote) ? { note: opt(d.signInNote) } : {}), ...(opt(d.credentialRef) ? { credentialRef: opt(d.credentialRef) } : {}) };
   }
@@ -283,6 +287,10 @@ function AccountForm({
         <label className="grid gap-1">
           <span className="text-theme-text-dim">Linked tracker ids (comma separated; empty uses the platform's)</span>
           <input className={INPUT} value={draft.trackerIds} onChange={field("trackerIds")} />
+        </label>
+        <label className="grid gap-1">
+          <span className="text-theme-text-dim">Workday tenants (comma separated hosts, such as acme.wd5.myworkdayjobs.com)</span>
+          <input className={INPUT} value={draft.tenants} onChange={field("tenants")} />
         </label>
       </div>
 
