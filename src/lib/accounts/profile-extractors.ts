@@ -24,9 +24,9 @@ function readProfile(document: Document, pageUrl: string, rules: ProfileSelector
     });
     const testimonials = values("testimonialCount", '[itemprop="reviewCount"]')[0];
     return {
-      headline: values("headline", '[itemprop="headline"], meta[property="og:title"]')[0],
+      headline: values("headline", '[itemprop="headline"]')[0],
       location: values("location", '[itemprop="addressLocality"]')[0],
-      summary: values("summary", '[itemprop="description"], meta[name="description"]')[0],
+      summary: values("summary", '[itemprop="description"]')[0],
       titles: values("titles", '[itemprop="jobTitle"]'),
       skills: values("skills", '[itemprop="knowsAbout"]'),
       rate: values("rate", '[itemprop="priceRange"]')[0],
@@ -81,4 +81,5 @@ export const PROFILE_SELECTORS: Readonly<Record<string, ProfileSelectors>> = {
 
 export const WEBSITE_SELECTORS: ProfileSelectors = {
   headline: '[itemprop="headline"], main h1, meta[property="og:title"], title',
+  summary: '[itemprop="description"], meta[name="description"]',
 };
