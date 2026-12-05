@@ -2342,7 +2342,7 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   `id`) and `jobIdFromUrl(url)`. A `TrackerRow` is what the page shows:
   `company`, `title`, `stageLabel` (verbatim), and when the row has them
   `updatedText`, `applicationUrl`, `jobUrl`, `jobId`, `appliedAt`,
-  `signals` and `list`. A tracker throws on a signed-out page (no silent
+  `signals`, `list`, `deadlineText` and `assessmentDomains`. A tracker throws on a signed-out page (no silent
   zero) and lets a `VerificationChallengeError` through.
 - **Registration.** `registerTracker()` / `getTracker()` /
   `listTrackers()`, the same shape as `registerSource()`. Built-ins are
@@ -2375,7 +2375,11 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
      path, else company + title). A row with no `appliedAt` is stored with
      `date_known = 0`: it is left out of per-day submission counts and of
      the rolling 24h count the daily cap reads, because nothing says when
-     it was sent.
+     it was sent. What the row says is due (`deadlineText`, plus the
+     hosts in `assessmentDomains`) is recorded here for every tracker by
+     `recordTrackerDeadlines()` (`src/lib/trackers/deadlines.ts`): an
+     assessment request and any labelled deadline. A row that cannot be
+     placed still raises its assessment request, with no application.
   3. **Apply the label.** `shouldMoveStage()` decides whether the board's
      stage replaces the one on record: the board's `applied` never undoes
      anything, a weaker in-progress label never undoes a stronger one
