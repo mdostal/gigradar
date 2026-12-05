@@ -6,6 +6,7 @@
 export interface ParsedMail {
   from: string;
   to: string;
+  cc: string;
   subject: string;
   messageId: string | undefined;
   /** Message ids this one answers, oldest first (References, then In-Reply-To). */
@@ -116,6 +117,7 @@ export function parseMail(raw: Buffer): ParsedMail {
   return {
     from: header("from"),
     to: header("to"),
+    cc: header("cc"),
     subject: header("subject"),
     messageId: messageIds(headers.get("message-id"))[0],
     references: [...new Set([...messageIds(headers.get("references")), ...messageIds(headers.get("in-reply-to"))])],

@@ -45,6 +45,7 @@ import { registerSchedulingTools } from "./tools/scheduling.js";
 import { registerMemoryTools } from "./tools/memory.js";
 import { registerOpsTools } from "./tools/ops.js";
 import { registerPeopleTools } from "./tools/people.js";
+import { registerNetworkingTools } from "./tools/networking.js";
 import { registerProfileTools } from "./tools/profile.js";
 
 // Registers every built-in source's side-effecting registerSource() call —
@@ -100,6 +101,7 @@ export function createServer(): McpServer {
   registerAccountTools(server);
   registerMemoryTools(server);
   registerPeopleTools(server);
+  registerNetworkingTools(server);
   registerProfileTools(server);
   registerApps(server);
   return server;
