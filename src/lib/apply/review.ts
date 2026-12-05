@@ -28,10 +28,26 @@ export async function reviewDraft(gigKey: string, status: "approved" | "rejected
   }
   setDraftStatus(gigKey, status);
   if (status !== "approved") return undefined;
-  const parsed = ConfigSchema.safeParse(readRawConfig());
+  const invalidConfig: SubmitOutcome = {
+    status: "not-submitted", mode: undefined, dryRun: false,
+    reasons: ["Draft approved, but the submit configuration could not be read or validated. Check /config."],
+  };
+  let parsed: ReturnType<typeof ConfigSchema.safeParse>;
+  try {
+    parsed = ConfigSchema.safeParse(readRawConfig());
+  } catch {
+    return invalidConfig;
+  }
+  if (!parsed.success) return invalidConfig;
   const gig = getGig(gigKey);
-  if (!parsed.success || !gig) return undefined;
+  if (!gig) return undefined;
   const config = parsed.data as Config;
-  if (resolveSubmitMode(gig, config).mode !== "on-approval" || !getSubmitAdapter(gig.sourceId) || !config.applyProfile) return undefined;
+  if (resolveSubmitMode(gig, config).mode !== "on-approval" || !getSubmitAdapter(gig.sourceId)) return undefined;
+  if (!config.applyProfile) {
+    return {
+      status: "not-submitted", mode: "on-approval", dryRun: false,
+      reasons: ["Draft approved, but on-approval submission requires an application profile."],
+    };
+  }
   return attemptSubmit(gigKey, config, config.applyProfile);
 }
