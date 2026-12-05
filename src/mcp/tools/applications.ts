@@ -9,6 +9,11 @@ import { importApplications, recordApplication } from "../../lib/store/applicati
 import { readDailyBrief, readDailyBriefs } from "../../lib/daily/index.js";
 import { READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
 
+const coverLetterUsed = z.union([z.string().trim().min(1).max(200), z.literal(false)])
+  .nullable().optional().describe("Identifier of the cover letter actually sent. Use false for no letter, or omit if unknown.");
+const answerSetUsed = z.string().trim().min(1).max(200).nullable().optional()
+  .describe("Identifier of the answer set actually used. Supply a label without any answer text.");
+
 export function registerApplicationTools(server: McpServer): void {
   server.registerTool("list_application_due", {
     title: "List application deadlines and follow-ups",
@@ -43,11 +48,13 @@ export function registerApplicationTools(server: McpServer): void {
 
   server.registerTool("record_application", {
     title: "Record a sent application",
-    description: "Record an application after it has been sent. Stores the actual channel, resume, answers and observed confirmation. This local write never submits an application.",
+    description: "Record an application after it has been sent. Stores the actual channel, resume, cover letter, answers and observed confirmation. This local write never submits an application.",
     inputSchema: {
       gigKey: z.string().trim().min(1),
       channel: z.string().trim().min(1).max(100),
       resumeUsed: z.string().trim().min(1).nullable().describe("Resume ID or filename actually used, or null if unknown or none."),
+      coverLetterUsed,
+      answerSetUsed,
       answersUsed: z.record(z.string(), z.string()).nullable().describe("Questions mapped to answers actually sent. Use an empty object for no answers or null if unknown."),
       confirmation: z.string().trim().min(1).nullable().describe("Observed confirmation text, URL or receipt reference, if available."),
       submittedAt: z.iso.datetime({ offset: true }).optional().describe("Submission time with timezone. Defaults to now."),
@@ -69,6 +76,8 @@ export function registerApplicationTools(server: McpServer): void {
         channel: z.string().trim().min(1).max(100).describe("How it was sent: a platform id such as linkedin-easy-apply, or manual."),
         submittedAt: z.iso.datetime({ offset: true }).describe("Submission time with timezone."),
         resumeUsed: z.string().trim().min(1).nullable().optional(),
+        coverLetterUsed,
+        answerSetUsed,
         confirmation: z.string().trim().min(1).nullable().optional(),
         stage: z.enum(APPLICATION_STAGES).optional().describe("Where it stands now, when known. Defaults to applied."),
         stageAt: z.iso.datetime({ offset: true }).optional().describe("When it reached that stage, when known."),
