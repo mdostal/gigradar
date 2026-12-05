@@ -48,6 +48,9 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_source_health` | read-only | Per source: login session state and open issues; plus the last scan cycle. |
 | `get_config` | read-only | The raw config document. `env:` references come back as literal strings; any other secret-looking value is masked. |
 | `list_accounts` | read-only | The accounts registry: each board, network and public profile with its addresses, programs, linked sources and trackers, sign-in method (a reference only), health (session, tracker sync, source scan, profile snapshot), offers for platforms with no account, and the platform descriptors. Never a resolved secret. |
+| `get_platform_watch_plan` | read-only | Lists known account pages and returns a browser extractor for a supplied page. |
+| `import_platform_capture` | write, open-world | Saves a dated browser or HTML observation and returns changes. A configured model can add advice. |
+| `list_platform_captures` | read-only | Lists an account's dated captures and observed program states. |
 | `list_role_templates` | read-only | List the role templates in the setup catalog. |
 | `list_source_presets` | read-only | List the source presets in the setup catalog. |
 | `list_resumes` | read-only | List stored resumes with their IDs, labels and upload times. |
@@ -317,3 +320,42 @@ on the listing page and save the resulting JSON. Import that file with
 `npm run sources:import -- --source gofractional --listings listings.json`, or
 pass the array as `listings` to `import_source_snapshot`. Import each page
 individually if you have several saved pages.
+
+
+## Platform watch
+
+Create an account in Config → Accounts or with `update_account`. Use
+`get_platform_watch_plan({accountId})` to find known pages. You can also
+capture any program, notification page, or public blog you discover, including
+a page on a custom platform. For the navigation capture, use the home or
+dashboard page where the signed-in account sees its menu.
+
+Pass `{accountId, page: {kind, url}}` to the plan tool and evaluate
+`extractorScript` on that page in your own browser. Send the returned array
+as `items` to `import_platform_capture({accountId, kind, url, takenAt, items})`,
+or send saved page markup as `html` instead. Use one of `navigation`,
+`program`, `notifications`, and `changelog` for the page kind. On pages with
+custom markup, normalized items can be supplied directly with `kind`,
+`title`, and optional `url`, `dates`, `terms`, and `state`. The item kinds are
+`section`, `program`, `notification`, and `announcement`.
+
+The first capture of each page is its baseline. Import subsequent readings
+in chronological order. Reuse the original `takenAt` (ISO 8601 date and time)
+when retrying. Captures compare pages by account, kind, and URL path. Query
+parameters and fragments are dropped from stored addresses. History and
+program states are saved locally. With a model configured, imports also send
+change descriptions, program or announcement dates and terms, and the
+applicant's roles and skills to the configured model for advice. Imports
+continue to produce plain descriptions when the model is unavailable.
+
+The CLI uses the same input and store:
+
+```sh
+npm run platform-watch -- plan --account example-board
+npm run platform-watch -- extractor --account example-board --kind program --url https://board.example/programs
+npm run platform-watch -- import --account example-board --kind program --url https://board.example/programs --html saved.html
+npm run platform-watch -- history --account example-board
+```
+
+Use `--items items.json` for the browser output, `-` for stdin, and
+`--taken-at` to supply the original observation time.
