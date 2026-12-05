@@ -101,6 +101,24 @@ The dashboard and MCP tool `list_application_due` show application deadlines, re
 
 Set either day threshold to zero to turn that rule off. Deadline extraction uses labelled timestamps with an explicit offset, UTC or GMT. Mail can also specify a duration such as “complete the assessment within 48 hours”, measured from the message time.
 
+### Today, per line of work
+
+Each config group is a line of work with its own page at `/<group id>/today`: the 10 best new opportunities (ranked by posted pay, fit and closing date), the actions waiting on you (questions to answer, captchas, interviews, follow-ups due, deadlines) and what happened since yesterday (sent, replies, rejections). Each action is answered or completed on that page. `npm run scheduler` builds the top list overnight and refreshes it at 06:00, 12:00 and 18:00 in `profile.timezone`; actions and activity are always read live. The same data is on the MCP tool `get_daily_brief`. Defaults, all optional in config.json:
+
+```json
+{
+  "dailyBrief": {
+    "size": 10,
+    "refreshesPerDay": 4,
+    "weights": { "pay": 0.4, "fit": 0.4, "closing": 0.2 },
+    "closingWindowDays": 14,
+    "carryOverDays": 7
+  }
+}
+```
+
+`refreshesPerDay` is 1 to 4. A closing date is used only where the source states one. When a line has fewer than `size` new gigs since yesterday, still-new gigs from the last `carryOverDays` days fill the list, marked with the day they were first seen.
+
 
 The drain uses the existing submit policy and rolling 24-hour platform limits. Policy-blocked items stay queued for a later day. The kill switch takes effect before the next item and is checked again just before submitting. Each run publishes its summary in Issues and attempts a desktop notification.
 
@@ -112,7 +130,7 @@ The drain uses the existing submit policy and rolling 24-hour platform limits. P
 - **Matching:** the explainable gate (every rule's pass/fail reason is shown in the gig detail panel and the All Gigs ⚠ tooltip), per-group tiering and scoring, rate-aware match bands (in/near/out of band), rule-based rank buckets with an opt-in AI overlay, and an opt-in AI-verification pass for keyword false positives.
 - **App:** Dashboard, All Gigs, Today's Picks, Drafts, Issues and a Config dashboard; runs in the browser, in Electron, or as the packaged macOS app with auto-update.
 - **Apply:** assisted-apply drafting with resume management and profile-assist. Whether gigradar submits is your setting (`submitPolicy`: `manual`, `on-approval`, `graduated` or `auto`, with a kill switch, daily cap and dry run). Nothing is submitted automatically until you configure it.
-- **Integrations:** an MCP server (60 tools covering the dashboard loop, the apply queue and the submit policy, plus Shortlist, Gig detail and Draft review MCP Apps that render in T3 Code threads, [`docs/mcp-setup.md`](docs/mcp-setup.md)), and a Pantheon adapter that can start runs, read the explained shortlist and stage (never submit) drafts ([`docs/pantheon-adapter.md`](docs/pantheon-adapter.md)).
+- **Integrations:** an MCP server (63 tools covering the dashboard loop, the apply queue and the submit policy, plus Shortlist, Gig detail and Draft review MCP Apps that render in T3 Code threads, [`docs/mcp-setup.md`](docs/mcp-setup.md)), and a Pantheon adapter that can start runs, read the explained shortlist and stage (never submit) drafts ([`docs/pantheon-adapter.md`](docs/pantheon-adapter.md)).
 - **Scheduler:** cron-driven scans with per-source backoff and desktop notifications.
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design and build-out roadmap. Project site: [mdostal.github.io/gigradar](https://mdostal.github.io/gigradar/).
