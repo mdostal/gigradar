@@ -14,7 +14,7 @@ export default async function globalSetup(): Promise<void> {
   process.env.GIGRADAR_DB_PATH = E2E_DB_PATH;
 
   const { saveConfig } = await import("../../src/lib/config/save");
-  const { recordScan, closeDb } = await import("../../src/lib/store");
+  const { recordScan, closeDb, enqueueApplication } = await import("../../src/lib/store");
 
   const saveResult = saveConfig({
     profile: { name: "E2E Test User", roles: ["Fractional CTO"], skills: ["TypeScript"], timezone: "America/Chicago" },
@@ -52,5 +52,15 @@ export default async function globalSetup(): Promise<void> {
     },
   ]);
 
+  const { item: acme } = enqueueApplication({
+    gigKey: "braintrust:e2e-1", platform: "linkedin-easy-apply", url: "https://example.test/e2e-1",
+    company: "Acme Robotics", role: "Fractional CTO at Acme",
+  });
+  enqueueApplication({
+    gigKey: "braintrust:e2e-2", platform: "direct", url: "https://example.test/e2e-2",
+    company: "Northwind Labs", role: "Fractional CTO at Northwind",
+  });
+  const { saveCoverLetterSettings } = await import("../../src/lib/store/cover-letters");
+  saveCoverLetterSettings(acme.id, { override: null, form: "optional upload", recipient: "", interested: false });
   closeDb();
 }
