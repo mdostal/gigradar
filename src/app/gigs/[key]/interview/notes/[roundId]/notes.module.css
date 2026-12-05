@@ -1,0 +1,41 @@
+.sheet {
+  max-width: 64rem;
+  margin: auto;
+  padding: 1.5rem;
+  overflow-wrap: anywhere;
+}
+.grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+}
+.grid section {
+  border-top: 1px solid currentColor;
+  padding-top: 0.5rem;
+}
+.sheet h1 { font-size: 1.55em; font-weight: 700; }
+.sheet h2 { font-size: 1em; font-weight: 700; margin-bottom: 0.25rem; }
+.sheet mark { color: #241700; background: #ffe49a; }
+.blank { font-style: italic; }
+
+@page {
+  size: A5 portrait;
+  margin: 9mm;
+}
+@media print {
+  :global(body):has(.sheet) * { visibility: hidden; }
+  :global(body):has(.sheet) .sheet {
+    position: absolute;
+    inset: 0 0 auto;
+    max-width: none;
+    padding: 0;
+    color: black;
+    background: white;
+    font: 10pt/1.3 system-ui, sans-serif;
+  }
+  :global(body):has(.sheet) .sheet,
+  :global(body):has(.sheet) .sheet * { visibility: visible; }
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3mm; }
+  .grid section { break-inside: avoid; }
+  :global(body):has(.sheet) .sheet .screenOnly { display: none; }
+}
