@@ -1,3 +1,7 @@
+import { ApplicationDueList } from "./application-due-list";
+import { readRawConfig } from "@/lib/config/save";
+import { ApplicationDueConfigSchema, ProfileSchema } from "@/lib/config/schema";
+import { listApplicationDue } from "@/lib/store/application-due";
 import { DashboardOverviewClient } from "./dashboard-overview-client";
 import { loadDashboardData } from "./dashboard-data";
 import { listApplicationLedger, listDrafts } from "@/lib/store";
@@ -23,10 +27,14 @@ export default function HomePage() {
   const { gigs } = loadDashboardData();
   const drafts = listDrafts();
   const now = Date.now();
+  const raw = readRawConfig();
+  const rules = ApplicationDueConfigSchema.safeParse(raw?.applicationDue).data;
+  const timezone = ProfileSchema.safeParse(raw?.profile).data?.timezone;
 
   return (
     <main className="mx-auto max-w-[88rem] p-6">
       <DashboardOverviewClient gigs={gigs} drafts={drafts} submissions={listApplicationLedger()} now={now} />
+      <ApplicationDueList items={listApplicationDue(rules, now)} now={now} timezone={timezone} />
     </main>
   );
 }
