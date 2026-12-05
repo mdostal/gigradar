@@ -123,6 +123,11 @@ describe("paging through a tab", () => {
     await expect(readTrackerTab(page, "applied", `${TRACKER}?stage=applied`, PACE)).rejects.toThrow(/session expired\/invalid.*sign in/);
   });
 
+  it("ends the tab when Next leads to the empty \"No matches\" page, as the live site does after its last page", async () => {
+    const { page } = trackerPage([cardsPage(1000, 10, true), cardsPage(1010, 4, true), "<html><body><main><p>Job tracker</p><p>No matches</p><button>Previous</button><button>Next</button></main></body></html>"]);
+    expect((await readTrackerTab(page, "applied", `${TRACKER}?stage=applied`, PACE)).map((r) => r.jobId)).toEqual(Array.from({ length: 14 }, (_, i) => String(1000 + i)));
+  });
+
   it("throws when Next was pressed and the cards never changed, instead of returning part of the tab", async () => {
     const { page } = trackerPage([cardsPage(1000, 10, true), cardsPage(1010, 10, false)], { stuckAt: 0 });
     await expect(readTrackerTab(page, "applied", `${TRACKER}?stage=applied`, PACE)).rejects.toThrow(/did not show its next page after 10 cards/);
