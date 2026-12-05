@@ -148,7 +148,8 @@ describe("reconcile_statuses", () => {
   it("errors for a tracker whose source is not configured, and for an id that is no tracker", async () => {
     saveConfig(validConfigDoc({ sources: SOURCES }));
     expect(expectToolError(await callTool("reconcile_statuses", { sourceId: "wellfound" }))).toContain('no "wellfound" source configured');
-    expect(expectToolError(await callTool("reconcile_statuses", { sourceId: "braintrust" }))).toContain('no status tracker "braintrust"');
+    expect(expectToolError(await callTool("reconcile_statuses", { sourceId: "braintrust" }))).toContain("import_tracker_rows");
+    expect(expectToolError(await callTool("reconcile_statuses", { sourceId: "unknown-board" }))).toContain('no status tracker "unknown-board"');
     expect(mocks.fetchWellfound).not.toHaveBeenCalled();
   });
 });
@@ -168,6 +169,25 @@ describe("import_tracker_rows and list_trackers", () => {
 
     const again = parseJsonResult(await callTool("import_tracker_rows", { trackerId: "wellfound", rows: [ROW] })) as { found: unknown[]; current: unknown[] };
     expect([again.found.length, again.current.length]).toEqual([0, 1]);
+  });
+
+  it.each([
+    { id: "ateam", url: "https://platform.a.team/mission/0123456789abcdef01234567", key: "0123456789abcdef01234567", label: "Not selected", stage: "rejected" },
+    { id: "braintrust", url: "https://app.usebraintrust.com/jobs/1000000207/", key: "1000000207", label: "Interview", stage: "interview" },
+  ])("imports $id rows using the board's job ID and stage map", async ({ id, url, key, label, stage }) => {
+    const rows = [
+      { company: "Alder Test Labs", title: "Platform Lead", stageLabel: label, jobUrl: url },
+      { company: "Birch Test Labs", title: "Systems Lead", stageLabel: "Client queue" },
+    ];
+    const result = parseJsonResult(await callTool("import_tracker_rows", { trackerId: id, rows }));
+    expect(result).toMatchObject({
+      trackerId: id,
+      found: expect.arrayContaining([expect.objectContaining({ gigKey: `${id}:${key}`, stage, gigCreated: true })]),
+      unknownLabels: [{ label: "Client queue", title: "Systems Lead" }],
+    });
+    expect(parseJsonResult(await callTool("list_trackers"))).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id, canFetch: false, extractorScript: expect.any(String), lastRun: expect.objectContaining({ outcome: "ok" }) }),
+    ]));
   });
 
   it("takes a saved page instead of rows", async () => {

@@ -348,8 +348,10 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   }
   if (result.status === "submitted") {
     try {
+      const coverLetter = result.answersUsed?.find(({ source }) => source.startsWith("cover-letter:"));
       recordApplication(
-        { gigKey: item.gigKey, channel: platform, resumeUsed: result.resumeUsed ?? null, answersUsed: null, confirmation: result.confirmation ?? null, submittedAt: nowIso(opts), sentFrom: sentFromAddress(config, gig.sourceId) },
+        { gigKey: item.gigKey, channel: platform, resumeUsed: result.resumeUsed ?? null,
+          coverLetterUsed: coverLetter?.source.slice("cover-letter:".length), answersUsed: null, confirmation: result.confirmation ?? null, submittedAt: nowIso(opts), sentFrom: sentFromAddress(config, gig.sourceId) },
         { db, allowInFlight: true, learnedFrom: "apply-engine" },
       );
     } catch (e) {

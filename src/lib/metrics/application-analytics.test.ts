@@ -65,6 +65,37 @@ describe("application analytics", () => {
     expect(computeApplicationAnalytics(applications, history, "7d", now, 2).dimensions.channel.find((bucket) => bucket.label === "manual")?.advanced).toBe(0);
   });
 
+  it("counts undated outcomes in all time without using first seen as the clock", () => {
+    const app = { ...applications[0]!, submittedAt: ago(2), dateKnown: false };
+    const history = [stage(1, "interview", 3)];
+    const all = computeApplicationAnalytics([app], history, "all", now, 10);
+    expect(all.dimensions.platform).toMatchObject([{
+      label: "Lever", applied: 1, responded: 1, interview: 1, responseTime: { samples: 0, medianDays: null },
+    }]);
+    expect(all.weekly.current).toMatchObject({ applied: 0, firstResponses: 1 });
+    expect(computeApplicationAnalytics([app], history, "7d", now, 10).cohortSize).toBe(0);
+  });
+
+  it("keeps known platforms and skipped letters distinct from unknown attribution", () => {
+    const base = applications[0]!;
+    const cohort = withApplicationDimensions([
+      { ...base, channel: "linkedin-easy-apply", coverLetterUsed: false },
+      { ...base, channel: "manual", sourceId: "gmail-digest", answerSetUsed: "staff-v2", coverLetterUsed: "staff-letter" },
+      { ...base, channel: "manual", sourceId: "import" },
+      { ...base, channel: "direct" },
+      { ...base, channel: "indeed" },
+      { ...base, channel: "ashby" },
+      { ...base, channel: "greenhouse" },
+    ], []);
+    expect(cohort.map(({ dimensions }) => dimensions.platform[0])).toEqual([
+      "LinkedIn Easy Apply", "Mail leads", "Unknown", "Direct", "Indeed", "Ashby", "Greenhouse",
+    ]);
+    expect(cohort.slice(0, 3).map(({ dimensions }) => dimensions.coverLetter[0])).toEqual([
+      "Without cover letter", "With cover letter", "Unknown",
+    ]);
+    expect(cohort[1]?.dimensions.answerSet).toEqual(["staff-v2"]);
+  });
+
   it("counts feedback locally with no model credential", async () => {
     credential.mockReturnValue(undefined);
     expect(await analyzeFeedback([gig.outcomeNote!, "Not selected"], "We required more hands-on experience."))
@@ -93,7 +124,7 @@ describe("positioning", () => {
     const cohort = withApplicationDimensions(applications, [
       { ...gig, title: "CTO" },
       { ...gig, key: "board:two", title: "Solutions Architect" },
-      { ...gig, key: "mail:one", title: "Unclassified fixture" },
+      { ...gig, key: "mail:one", title: "Unclassified fixture", employmentType: "full-time" },
     ]);
     const history = [
       stage(1, "rejected", 1),

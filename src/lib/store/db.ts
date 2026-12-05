@@ -156,6 +156,8 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
 function ensureApplicationLedger(db: DatabaseSyncType): void {
   ensureColumn(db, "applications", "stage", "TEXT NOT NULL DEFAULT 'applied'");
   ensureColumn(db, "applications", "stage_updated_at", "TEXT");
+  ensureColumn(db, "applications", "cover_letter_used", "TEXT");
+  ensureColumn(db, "applications", "answer_set_used", "TEXT");
   ensureColumn(db, "applications", "date_known", "INTEGER NOT NULL DEFAULT 1");
   ensureColumn(db, "applications", "sent_from", "TEXT");
   ensureColumn(db, "applications", "last_inbound_message_at", "TEXT");

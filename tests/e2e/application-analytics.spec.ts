@@ -9,6 +9,9 @@ test("metrics shows recorded movement, a small sample, and local feedback reason
     title: "Senior Analytics Engineer",
     channel: "manual",
     resumeUsed: "analytics.pdf",
+    coverLetterUsed: "analytics-letter-v1",
+    answerSetUsed: "engineering-v2",
+    stageAt: new Date(Date.now() - 12 * 60 * 60_000).toISOString(),
     submittedAt: new Date(Date.now() - 24 * 60 * 60_000).toISOString(),
     stage: "interview",
   }]);
@@ -20,12 +23,16 @@ test("metrics shows recorded movement, a small sample, and local feedback reason
   await expect(page.getByRole("heading", { name: "Weekly summary" })).toBeVisible();
   await expect(page.getByText("Compensation (1)", { exact: true })).toBeVisible();
   const analytics = page.getByRole("region", { name: "Application performance" });
-  await analytics.getByLabel("Group applications by").selectOption("ats");
-  const row = analytics.getByRole("row", { name: /lever/ });
+  const row = analytics.getByRole("row", { name: /Lever/ });
   await expect(row.getByText("Small sample")).toBeVisible();
-  await expect(row.getByRole("cell").nth(5)).toHaveText("1");
+  await expect(row.getByText("100% (1/1)", { exact: true })).toHaveCount(3);
+  await expect(row.getByText("12.0 h (n=1)", { exact: true })).toBeVisible();
   await analytics.getByLabel("Group applications by").selectOption("resume");
   await expect(analytics.getByRole("rowheader", { name: "analytics.pdf" })).toBeVisible();
+  await analytics.getByLabel("Group applications by").selectOption("coverLetter");
+  await expect(analytics.getByRole("rowheader", { name: "With cover letter" })).toBeVisible();
+  await analytics.getByLabel("Group applications by").selectOption("answerSet");
+  await expect(analytics.getByRole("rowheader", { name: "engineering-v2" })).toBeVisible();
 });
 
 test("positioning ranks replies and recurring questions with the applications behind them", async ({ page }) => {

@@ -1,0 +1,31 @@
+<!doctype html>
+<main>
+  <div role="tablist">
+    <button role="tab" aria-selected="true" aria-controls="open">Open Applications</button>
+    <button role="tab" aria-selected="false" aria-controls="saved">Saved Jobs</button>
+  </div>
+  <div role="tabpanel" id="open">
+    <table>
+      <thead><tr><th>Job</th><th>Client</th><th>Status</th><th>Updated</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><a href="/jobs/1000000207/">Data Platform Lead</a></td>
+          <td data-role="company">Hawthorn Test Works</td>
+          <td data-role="status">Interview</td>
+          <td><time>Yesterday</time><a href="/my-work/applications/test-41">View application</a></td>
+        </tr>
+        <tr>
+          <td><a href="/jobs/1000000208/">Infrastructure Lead</a></td>
+          <td data-role="company">Cedar Test Works</td>
+          <td data-role="status">Client queue</td>
+        </tr>
+        <tr>
+          <td><a href="https://unrelated.example/jobs/99/">External link</a></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <div role="tabpanel" id="saved" hidden>
+    <article><h3><a href="/jobs/1000000209/">Saved Role</a></h3></article>
+  </div>
+</main>

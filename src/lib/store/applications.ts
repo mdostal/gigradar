@@ -18,6 +18,10 @@ export interface ApplicationDetails {
   gigKey: string;
   channel: string;
   resumeUsed: string | null;
+  /** Identifier of the letter actually sent, false if explicitly skipped, or null if unknown. */
+  coverLetterUsed?: string | false | null;
+  /** Identifier of the answer set actually sent, when known. */
+  answerSetUsed?: string | null;
   answersUsed: Record<string, string> | null;
   confirmation: string | null;
   submittedAt?: string;
@@ -41,6 +45,8 @@ interface ApplicationRow {
   gig_key: string;
   channel: string;
   resume_used: string | null;
+  cover_letter_used: string | null;
+  answer_set_used: string | null;
   answers_used: string | null;
   confirmation: string | null;
   submitted_at: string;
@@ -64,11 +70,17 @@ interface ConfirmationEmailRow {
 const APPLICATION_QUERY = `SELECT applications.*, gigs.title, gigs.company, gigs.url
   FROM applications JOIN gigs ON gigs.key = applications.gig_key`;
 
+function readCoverLetter(value: string | null): string | false | null {
+  return value === "" ? false : value;
+}
+
 function toApplication(row: ApplicationRow) {
   return {
     gigKey: row.gig_key,
     channel: row.channel,
     resumeUsed: row.resume_used,
+    coverLetterUsed: readCoverLetter(row.cover_letter_used),
+    answerSetUsed: row.answer_set_used,
     answersUsed: row.answers_used === null ? null : JSON.parse(row.answers_used) as Record<string, string>,
     confirmation: row.confirmation,
     submittedAt: row.submitted_at,
@@ -135,10 +147,12 @@ export function recordApplication(
     }
 
     const effectiveDate = existing?.submitted_at ?? draft?.submitted_at ?? submittedAt;
-    db.prepare(`INSERT INTO applications (gig_key, channel, resume_used, answers_used, confirmation, submitted_at, date_known, sent_from)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    db.prepare(`INSERT INTO applications (gig_key, channel, resume_used, answers_used, confirmation, submitted_at, date_known, sent_from, cover_letter_used, answer_set_used)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(gig_key) DO UPDATE SET channel = excluded.channel, resume_used = excluded.resume_used,
         answers_used = excluded.answers_used, confirmation = excluded.confirmation,
+        cover_letter_used = coalesce(excluded.cover_letter_used, applications.cover_letter_used),
+        answer_set_used = coalesce(excluded.answer_set_used, applications.answer_set_used),
         sent_from = coalesce(excluded.sent_from, applications.sent_from)`).run(
         details.gigKey,
         details.channel,
@@ -148,6 +162,8 @@ export function recordApplication(
         effectiveDate,
         details.dateKnown === false && !existing && !draft?.submitted_at ? 0 : 1,
         sentFrom,
+        details.coverLetterUsed === false ? "" : details.coverLetterUsed?.trim() || null,
+        details.answerSetUsed?.trim() || null,
       );
     if (!existing) {
       writeInitialStage(db, details.gigKey, {
@@ -232,6 +248,8 @@ export interface ApplicationLedgerEntry {
   sourceId: string;
   channel: string;
   resumeUsed: string | null;
+  coverLetterUsed?: string | false | null;
+  answerSetUsed?: string | null;
   submittedAt: string;
   stage: ApplicationStage;
   stageUpdatedAt: string | null;
@@ -244,9 +262,10 @@ export interface ApplicationLedgerEntry {
 }
 
 export function listApplicationLedger(opts: DbOption = {}): ApplicationLedgerEntry[] {
-  const rows = (opts.db ?? getDb()).prepare(`SELECT a.gig_key, g.source_id, a.channel, a.resume_used, a.submitted_at, a.stage, a.stage_updated_at, a.date_known, a.last_inbound_message_at, a.replied_since_inbound
+  const rows = (opts.db ?? getDb()).prepare(`SELECT a.gig_key, g.source_id, a.channel, a.resume_used, a.cover_letter_used, a.answer_set_used, a.submitted_at, a.stage, a.stage_updated_at, a.date_known, a.last_inbound_message_at, a.replied_since_inbound
     FROM applications a JOIN gigs g ON g.key = a.gig_key ORDER BY a.submitted_at DESC, a.gig_key`).all() as unknown as {
     gig_key: string; source_id: string; channel: string; resume_used: string | null; submitted_at: string; stage: string; stage_updated_at: string | null; date_known: number;
+    cover_letter_used: string | null; answer_set_used: string | null;
     last_inbound_message_at: string | null; replied_since_inbound: number | null;
   }[];
   return rows.map((r) => ({
@@ -254,6 +273,8 @@ export function listApplicationLedger(opts: DbOption = {}): ApplicationLedgerEnt
     sourceId: r.source_id,
     channel: r.channel,
     resumeUsed: r.resume_used,
+    coverLetterUsed: readCoverLetter(r.cover_letter_used),
+    answerSetUsed: r.answer_set_used,
     submittedAt: r.submitted_at,
     stage: r.stage as ApplicationStage,
     stageUpdatedAt: r.stage_updated_at,
@@ -310,6 +331,8 @@ export interface ImportedApplication {
   /** Omit when the source does not supply a submission date. */
   submittedAt?: string;
   resumeUsed?: string | null;
+  coverLetterUsed?: string | false | null;
+  answerSetUsed?: string | null;
   confirmation?: string | null;
   /** Where it stands now, when known. Defaults to `applied`. */
   stage?: ApplicationStage;
@@ -370,6 +393,8 @@ export function importApplications(rows: readonly ImportedApplication[], opts: D
         gigKey: key,
         channel: row.channel.trim(),
         resumeUsed: row.resumeUsed ?? null,
+        coverLetterUsed: row.coverLetterUsed,
+        answerSetUsed: row.answerSetUsed,
         answersUsed: null,
         confirmation: row.confirmation ?? null,
         submittedAt: row.submittedAt,
