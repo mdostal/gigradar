@@ -144,12 +144,34 @@ describe("paging through a tab", () => {
     expect(listGigs()).toEqual([]);
   });
 
-  it.each(["in_progress", "archived"] as const)("reads the selected %s fixture", async (tab) => {
+  it.each([["in_progress", "draft"], ["archived", "archived"]] as const)("reads the selected %s fixture at ?stage=%s", async (tab, stage) => {
     const html = fixture(`linkedin-${tab.replace("_", "-")}.html`);
-    const url = `${TRACKER}?stage=${tab}`;
+    const url = `${TRACKER}?stage=${stage}`;
+    expect(linkedinTracker.pageUrls).toContain(url);
     const { page } = trackerPage([html], { addressAfter: () => url });
     expect(await readTrackerTab(page, tab, url, PACE)).toMatchObject([{ list: tab }]);
     expect(linkedinTracker.parse!(html)).toMatchObject([{ list: tab }]);
+  });
+
+  it("names a page read at ?stage=draft the in_progress list when no tab is selected", () => {
+    const window = parseHTML(fixture("linkedin-in-progress.html").replace(" checked", ""));
+    Object.defineProperty(window.document, "location", { value: { search: "?stage=draft" } });
+    expect(new Function("document", `return ${linkedinTracker.extractorScript!};`)(window.document)).toMatchObject([{ jobId: "4100200306", list: "in_progress" }]);
+  });
+
+  it("reports the tabs over an empty body as a wrong list address, never as an empty list", async () => {
+    const html = fixture("linkedin-wrong-address.html");
+    const url = `${TRACKER}?stage=in_progress`;
+    const { page } = trackerPage([html], { addressAfter: () => url });
+    await expect(readTrackerTab(page, "in_progress", url, PACE)).rejects.toThrow(/in_progress list's page shows the tabs and nothing under them.*wrong list address/);
+    expect(() => importTrackerRows("linkedin", { html, list: "in_progress" })).toThrow(/wrong list address/);
+    expect(linkedinTracker.pageUrls).not.toContain(url);
+  });
+
+  it("takes a list that says \"No matches\" as empty", async () => {
+    const html = fixture("linkedin-wrong-address.html").replace("<main></main>", "<main><p>No matches</p></main>");
+    const { page } = trackerPage([html], { addressAfter: () => `${TRACKER}?stage=archived` });
+    expect(await readTrackerTab(page, "archived", `${TRACKER}?stage=archived`, PACE)).toEqual([]);
   });
 
   it("throws when Next was pressed and the cards never changed, instead of returning part of the tab", async () => {
@@ -175,7 +197,7 @@ describe("fetchApplications", () => {
       return options.url.endsWith("stage=applied") ? [{ company: "Acme Robotics", title: "Fractional CTO", stageLabel: "", jobId: "4100200301", list: "applied" }] : [];
     });
     const rows = await linkedinTracker.fetchApplications!(cfg);
-    expect(order).toEqual(["applied", "interview", "in_progress", "saved", "archived"].map((s) => `${TRACKER}?stage=${s}`));
+    expect(order).toEqual(["applied", "interview", "draft", "saved", "archived"].map((s) => `${TRACKER}?stage=${s}`));
     expect(rows).toHaveLength(1);
   });
 

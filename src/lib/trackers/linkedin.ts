@@ -19,8 +19,15 @@ import type { StatusTracker, TrackerLabel, TrackerRow } from "./tracker.js";
  * downloaded`, and a "Did you hear back? Yes/No" control.
  *
  * Applied, interview, saved and archived addresses were observed signed in
- * (PR #309). The in-progress address is provisional. Check the selected
- * tab as well as the URL so a fallback page is never attributed to it.
+ * (PR #309). The unfinished list's address is `?stage=draft` (read signed
+ * in by the owner, 2026-12-05, #327): its tab reads "Draft" on its own page
+ * and "In Progress" on the others, and it stays the `in_progress` list
+ * here. `?stage=in_progress` (and `in-progress`, `inprogress`) answers with
+ * the tabs over an empty body: no card, no "No matches", no error. That
+ * shape is a wrong address, never an empty list (`EMPTY_SHELL`). The tabs
+ * are checkbox labels that ignore a scripted click, so each list is opened
+ * by its address. The selected tab is checked as well as the URL so a
+ * fallback page is never attributed to the list that was asked for.
  *
  * LinkedIn is an `auth: "none"` source in this repo (its public job
  * search needs no sign-in); the tracker needs a signed-in browser. Give
@@ -32,8 +39,8 @@ import type { StatusTracker, TrackerLabel, TrackerRow } from "./tracker.js";
 const TRACKER_URL = "https://www.linkedin.com/jobs-tracker/";
 const ALLOWED_ORIGINS = ["linkedin.com"];
 
-/** Tab -> its `stage` query value. */
-const TABS = { applied: "applied", interview: "interview", in_progress: "in_progress", saved: "saved", archived: "archived" } as const;
+/** List -> its `stage` query value. The unfinished list (`in_progress`) lives at `draft`. */
+const TABS = { applied: "applied", interview: "interview", in_progress: "draft", saved: "saved", archived: "archived" } as const;
 type Tab = keyof typeof TABS;
 const tabUrl = (tab: Tab) => `${TRACKER_URL}?stage=${TABS[tab]}`;
 
@@ -82,6 +89,7 @@ export function extractLinkedInRows(doc: Document, selected?: string): TrackerRo
   const address = (doc as unknown as { location?: { search?: string } }).location?.search ?? "";
   const stage = address.match(/[?&]stage=([a-z_-]+)/i);
   if (!list && stage) list = stage[1]!.toLowerCase().replace(/-/g, "_");
+  if (list === "draft") list = "in_progress";
 
   const rows: TrackerRow[] = [];
   const seen: Record<string, boolean> = {};
@@ -142,14 +150,17 @@ export function extractLinkedInRows(doc: Document, selected?: string): TrackerRo
 }
 
 /** Reads the count from the tab label, and the selected tab from its control. */
-export function readLinkedInTabs(doc: Document): { selected?: string; counts: Record<string, number> } {
+export function readLinkedInTabs(doc: Document): { selected?: string; counts: Record<string, number>; tabs: string[] } {
   const counts: Record<string, number> = {};
+  const tabs: string[] = [];
   let selected: string | undefined;
   for (const element of doc.querySelectorAll('label, [role="radio"], [role="tab"], a[aria-current]')) {
     const text = (element.textContent ?? "").replace(/\s+/g, " ").trim();
-    const match = /^(saved|in progress|applied|interview|archived)(?: *[·(] *([\d,]+)\)?)?$/i.exec(text);
+    const match = /^(saved|in progress|draft|applied|interview|archived)(?: *[·(] *([\d,]+)\)?)?$/i.exec(text);
     if (!match) continue;
-    const tab = match[1]!.toLowerCase().replace(" ", "_");
+    // The unfinished list's tab reads "Draft" on its own page and "In Progress" on the others.
+    const tab = match[1]!.toLowerCase().replace(" ", "_").replace("draft", "in_progress");
+    if (tabs.indexOf(tab) < 0) tabs.push(tab);
     if (match[2]) counts[tab] = Number(match[2].replace(/,/g, ""));
     const id = element.getAttribute("for");
     const control = id ? doc.getElementById(id) : element.querySelector("input");
@@ -158,7 +169,7 @@ export function readLinkedInTabs(doc: Document): { selected?: string; counts: Re
         ["true", "page"].includes(element.getAttribute("aria-current") ?? "") ||
         control?.hasAttribute("checked") || (control as HTMLInputElement | null)?.checked) selected = tab;
   }
-  return { selected, counts };
+  return { selected, counts, tabs };
 }
 
 // The composed extractor ships two expressions. An anonymous browser-side
@@ -177,11 +188,20 @@ function verifyCount(tab: string, read: number, reported: number | undefined): v
   }
 }
 
+/** The tabs over an empty body: what LinkedIn answers a list address it does not know with. */
+function emptyShell(list: string | undefined): Error {
+  return new Error(
+    `linkedin tracker: the ${list ?? "requested"} list's page shows the tabs and nothing under them (no card and no "No matches"). ` +
+      "LinkedIn answers an address it does not know that way, so this is a wrong list address, not an empty list. Nothing was reconciled from it.",
+  );
+}
+
 function parseSavedPage(html: string, list?: string): TrackerRow[] {
   const doc = parseHTML(html).document as unknown as Document;
-  const { selected, counts } = readLinkedInTabs(doc);
+  const { selected, counts, tabs } = readLinkedInTabs(doc);
   if (list) assertTab(list, selected);
   const rows = extractLinkedInRows(doc, selected);
+  if (rows.length === 0 && tabs.length > 0 && !isPastTheEnd(doc)) throw emptyShell(selected ?? list);
   const actual = selected ?? list;
   if (actual) verifyCount(actual, rows.length, counts[actual]);
   return rows;
@@ -297,7 +317,7 @@ export async function readTrackerTab(page: Page, tab: string, url: string, pace:
   const inspectTab = async () => {
     if (!checkAddress(page, url)) throw new Error(`linkedin tracker: session expired/invalid: LinkedIn asked to sign in while reading the ${tab} tab. Nothing was reconciled from it.`);
     const at = new URL(page.url());
-    const route = at.searchParams.get("stage")?.toLowerCase().replace(/-/g, "_");
+    const route = at.searchParams.get("stage")?.toLowerCase().replace(/-/g, "_").replace(/^draft$/, "in_progress");
     const { selected, counts } = await page.evaluate<ReturnType<typeof readLinkedInTabs>>(TAB_DETAILS_SCRIPT);
     assertTab(tab, route ?? selected ?? "default");
     assertTab(tab, selected);
@@ -306,6 +326,11 @@ export async function readTrackerTab(page: Page, tab: string, url: string, pace:
   let reported = await inspectTab();
   const rows = new Map<string, TrackerRow>();
   let pageRows = await page.evaluate<TrackerRow[]>(EXTRACTOR_SCRIPT);
+  // A list with nothing in it says "No matches". Tabs over an empty body is an address LinkedIn does not know.
+  if (pageRows.length === 0 && !(await page.evaluate<boolean>(PAST_END_SCRIPT))) {
+    const { tabs } = await page.evaluate<ReturnType<typeof readLinkedInTabs>>(TAB_DETAILS_SCRIPT);
+    if (tabs.length > 0) throw emptyShell(tab);
+  }
   for (let turn = 0; ; turn += 1) {
     for (const row of pageRows) if (row.jobId && !rows.has(row.jobId)) rows.set(row.jobId, { ...row, list: tab });
     if (turn >= MAX_PAGES || !(await page.evaluate<boolean>(NEXT_SCRIPT))) break;
