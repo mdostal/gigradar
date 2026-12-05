@@ -108,9 +108,10 @@ export interface StatusTracker {
   /**
    * Whether the source is set up for this tracker's own fetch. For a board
    * whose source works without signing in (so being enabled says nothing
-   * about a session): the daily sync leaves the tracker out until this is
-   * true, instead of reporting a missing sign-in every day. Absent means
-   * an enabled source is enough.
+   * about a session): the daily sync and the tracker panel leave the
+   * tracker out until this is true or a snapshot has been imported,
+   * instead of asking for one every day. Absent means an enabled source
+   * is enough.
    */
   isConfigured?(cfg: SourceConfig): boolean;
   /**

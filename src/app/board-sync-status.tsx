@@ -10,9 +10,13 @@ const utcDate = new Intl.DateTimeFormat("en", {
   timeZone: "UTC",
 });
 
-export function BoardSyncStatus() {
+export const DEFAULT_TRACKER_STALE_AFTER_HOURS = 36;
+
+export function BoardSyncStatus({ staleOnly = false, now = Date.now() }: { staleOnly?: boolean; now?: number }) {
   registerAllTrackers();
-  const { sources } = readRawConfig();
+  const { sources, trackerStaleAfterHours } = readRawConfig();
+  const maxAge = typeof trackerStaleAfterHours === "number" && Number.isFinite(trackerStaleAfterHours) && trackerStaleAfterHours > 0
+    ? trackerStaleAfterHours : DEFAULT_TRACKER_STALE_AFTER_HOURS;
   const configured = new Map(
     (Array.isArray(sources) ? sources : [])
       .flatMap((source: unknown) => {
@@ -21,19 +25,25 @@ export function BoardSyncStatus() {
       })
       .map((source) => [source.id, source]),
   );
-  const boards = listTrackers().flatMap((tracker) => {
+  const runs = new Map(latestTrackerRuns().map((run) => [run.trackerId, run]));
+  // Same rule as the daily sync: a source enabled only for search is not a
+  // tracker until it has a way to sign in or a snapshot was imported.
+  const boards = listTrackers().filter((tracker) => {
     const source = configured.get(trackerSourceId(tracker));
-    return source && (tracker.isConfigured?.(source) ?? true) ? [tracker] : [];
-  });
+    return source !== undefined && ((tracker.isConfigured?.(source) ?? true) || runs.get(tracker.id)?.lastOk);
+  }).map((board) => {
+    const run = runs.get(board.id);
+    const stale = board.statusSource !== "mail-only"
+      && (!run?.lastOk || now - Date.parse(run.lastOk.ranAt) > maxAge * 3_600_000);
+    return { board, run, stale };
+  }).filter(({ stale }) => !staleOnly || stale);
   if (!boards.length) return null;
 
-  const runs = new Map(latestTrackerRuns().map((run) => [run.trackerId, run]));
   return (
     <section className="mt-6 rounded-lg border p-4" aria-labelledby="board-sync-heading">
-      <h2 id="board-sync-heading" className="text-lg font-semibold">Board status sync</h2>
+      <h2 id="board-sync-heading" className="text-lg font-semibold">{staleOnly ? "Stale board trackers" : "Board status sync"}</h2>
       <ul className="mt-3 divide-y">
-        {boards.map((board) => {
-          const run = runs.get(board.id);
+        {boards.map(({ board, run, stale }) => {
           const lastOk = run?.lastOk;
           const changes = lastOk?.summary;
           return (
@@ -44,6 +54,7 @@ export function BoardSyncStatus() {
                   <span>Status source: application email</span>
                 ) : (
                   <>
+                    {stale && <p className="font-medium">Stale</p>}
                     {lastOk ? (
                       <p>Last successful sync <time dateTime={lastOk.ranAt}>{utcDate.format(new Date(lastOk.ranAt))} UTC</time></p>
                     ) : <p>No successful sync yet</p>}
@@ -52,9 +63,10 @@ export function BoardSyncStatus() {
                         {changes.moved} moved · {changes.found} newly found · {changes.unmatched} unmatched · {changes.unknownLabels} unknown labels
                       </p>
                     )}
-                    {run?.last.outcome === "needs-human" && <p>Latest attempt needs verification</p>}
+                    {run?.last.outcome === "needs-human" && <p>Latest attempt needs a snapshot</p>}
                     {run?.last.outcome === "needs-sign-in" && <p>Latest attempt needs sign-in</p>}
                     {run?.last.outcome === "failed" && <p>Latest attempt failed</p>}
+                    {run?.last.error && <p>{run.last.error}</p>}
                   </>
                 )}
               </div>

@@ -304,15 +304,21 @@ export function applyTrackerRows(tracker: StatusTracker, rows: readonly TrackerR
  * resolved one (the caller's `loadConfig()`): a tracker needs its source's
  * real session settings. Nothing from it is returned or logged.
  */
-export async function syncTracker(trackerId: string, config: Config, opts: ReconcileOptions = {}): Promise<TrackerSyncResult> {
+export async function syncTracker(
+  trackerId: string,
+  config: Config,
+  opts: ReconcileOptions = {},
+  fetchRows?: (tracker: StatusTracker, source: Config["sources"][number]) => Promise<TrackerRow[]>,
+): Promise<TrackerSyncResult> {
   const tracker = getTracker(trackerId);
   if (!tracker) throw new Error(`no status tracker registered with id "${trackerId}"`);
   if (tracker.statusSource === "mail-only") throw new Error(`status tracker "${trackerId}" uses application email for status updates`);
-  if (!tracker.fetchApplications) {
+  if (!tracker.fetchApplications && !fetchRows) {
     throw new Error(`status tracker "${trackerId}" has no fetch of its own: read its applications page in a signed-in browser and import the rows (import_tracker_rows).`);
   }
   const sourceId = trackerSourceId(tracker);
   const source = config.sources.find((s) => s.id === sourceId);
   if (!source) throw new Error(`status tracker "${trackerId}": no "${sourceId}" source configured`);
-  return applyTrackerRows(tracker, await tracker.fetchApplications(source), "fetch", { ...opts, sentFrom: opts.sentFrom ?? sentFromAddress(config, sourceId) });
+  const rows = await (fetchRows ? fetchRows(tracker, source) : tracker.fetchApplications!(source));
+  return applyTrackerRows(tracker, rows, "fetch", { ...opts, sentFrom: opts.sentFrom ?? sentFromAddress(config, sourceId) });
 }
