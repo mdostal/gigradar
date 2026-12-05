@@ -231,6 +231,53 @@ CREATE TABLE IF NOT EXISTS interview_prep (
   generated_at TEXT NOT NULL       -- ISO datetime, set on every saveInterviewPrep() (including regeneration)
 ) STRICT;
 
+-- Interview rounds (#298): what happens to an application once the company
+-- responds. One row per round; the people on it are kept on the row as
+-- JSON ({name?, email?, title?}[]). \`starts_at\`/\`ends_at\` are UTC
+-- instants and \`time_zone\` is the IANA zone the round was scheduled in;
+-- a time is never stored without its zone (the CHECK below). \`outcome\`
+-- is NULL until it is known. \`external_uid\` is the calendar event's UID
+-- or \`mail-thread:<id>\`, so the same invite arriving again updates the
+-- round. \`prep\` is that round's own prep packet (JSON RoundPrepContent).
+-- \`evidence\` is a reference (a mail id), never an answer or a secret.
+CREATE TABLE IF NOT EXISTS interview_rounds (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  gig_key TEXT NOT NULL REFERENCES applications(gig_key),
+  type TEXT NOT NULL,
+  starts_at TEXT,
+  ends_at TEXT,
+  time_zone TEXT,
+  people TEXT NOT NULL DEFAULT '[]',
+  link TEXT,
+  outcome TEXT,
+  notes TEXT,
+  debriefed_at TEXT,
+  external_uid TEXT,
+  source TEXT NOT NULL,
+  evidence TEXT,
+  prep TEXT,
+  prep_generated_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  CHECK (starts_at IS NULL OR time_zone IS NOT NULL)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_interview_rounds_gig ON interview_rounds(gig_key, starts_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_interview_rounds_uid ON interview_rounds(gig_key, external_uid)
+  WHERE external_uid IS NOT NULL;
+
+-- What was asked in a round, and what the applicant answered. A question
+-- with an answer is also saved to answer memory (applicant_answers) under
+-- \`answer_topic\`; one without stays here until it is answered.
+CREATE TABLE IF NOT EXISTS interview_round_questions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  round_id INTEGER NOT NULL REFERENCES interview_rounds(id) ON DELETE CASCADE,
+  question TEXT NOT NULL,
+  answer TEXT,
+  answer_topic TEXT,
+  created_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_interview_round_questions_round ON interview_round_questions(round_id, id);
+
 -- Append-only audit trail of every evaluateAutoFire() decision, fire or not
 -- (graduated-auto-fire-trust epic). One gig can accumulate many rows over
 -- time (re-evaluated each cycle until it fires or leaves rotation) -- no
