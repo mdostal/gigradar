@@ -73,6 +73,7 @@ export function trackersView() {
       id: t.id,
       label: t.label,
       pageUrls: [...(t.pageUrls ?? [t.listUrl])],
+      lists: t.lists ?? {},
       canFetch: t.fetchApplications !== undefined,
       canParseHtml: t.parse !== undefined,
       extractorScript: t.extractorScript ?? null,
@@ -227,10 +228,11 @@ export function registerOpsTools(server: McpServer): void {
         rows: TrackerRowsSchema.optional().describe("Rows as the tracker's extractorScript returned them. An empty array says the list is empty."),
         html: z.string().min(1).max(20_000_000).optional().describe("A saved copy of one applications page, instead of rows."),
         takenAt: z.string().optional().describe("When the page was read (ISO 8601). Defaults to now."),
+        list: z.string().max(100).optional().describe("Which of the board's lists the page is, for rows that do not say (LinkedIn: applied, interview, in_progress, saved)."),
       },
       annotations: WRITE_IDEMPOTENT,
     },
-    (args) => runTool(() => importTrackerRows(args.trackerId, { rows: args.rows, html: args.html, takenAt: args.takenAt })),
+    (args) => runTool(() => importTrackerRows(args.trackerId, { rows: args.rows, html: args.html, takenAt: args.takenAt, list: args.list })),
   );
 
   server.registerTool(

@@ -26,6 +26,8 @@ export interface TrackerSyncResult {
   current: { gigKey: string; title: string; stage: ApplicationStage }[];
   /** Facts recorded without moving a stage. */
   events: { gigKey: string; event: string }[];
+  /** Applications started on the board and not submitted. Listed, never recorded as applied. `gigKey` is the stored gig the row is about, when there is one. */
+  unfinished: { gigKey: string | null; title: string; company: string; jobId?: string; jobUrl?: string }[];
   /** Rows that could not be placed: no title, or more than one stored application fits. No application or stage is written for them; an assessment the row asks for still reaches the due list. */
   unmatched: (TrackerRow & { reason: "no-title" | "ambiguous"; matchCount?: number })[];
   /** Labels the tracker has no meaning for, verbatim. The row is still matched; its stage is left alone. */
@@ -100,7 +102,7 @@ function pick(candidates: StoredGig[], hasApplication: (key: string) => boolean,
  * Several fits are narrowed to the one that has an application, then to
  * the one from this board; anything still plural is ambiguous.
  */
-function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly StoredGig[], hasApplication: (key: string) => boolean): Match {
+function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly StoredGig[], hasApplication: (key: string) => boolean, identityOnly = false): Match {
   const own = new Set([tracker.id, trackerSourceId(tracker)]);
   const identities = new Set([row.jobUrl, row.applicationUrl].flatMap((u) => (u ? [listingIdentity(u)] : [])).filter(Boolean));
   const externalId = externalIdFor(row);
@@ -110,7 +112,7 @@ function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly Stored
     return identities.has(listingIdentity(g.url));
   });
   const strong = pick(byIdentity, hasApplication, own);
-  if (strong) return strong;
+  if (strong || identityOnly) return strong;
 
   if (row.jobId) {
     const byExternalId = pick(gigs.filter((g) => g.externalId === row.jobId), hasApplication, own);
@@ -142,7 +144,7 @@ export interface ReconcileOptions extends DbOption {
 export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly TrackerRow[], opts: ReconcileOptions = {}): TrackerSyncResult {
   const db = opts.db ?? getDb();
   const now = new Date(opts.now ?? Date.now()).toISOString();
-  const result: TrackerSyncResult = { trackerId: tracker.id, rows: rows.length, moved: [], found: [], current: [], events: [], unmatched: [], unknownLabels: [] };
+  const result: TrackerSyncResult = { trackerId: tracker.id, rows: rows.length, moved: [], found: [], current: [], events: [], unfinished: [], unmatched: [], unknownLabels: [] };
   const hasApplicationStmt = db.prepare("SELECT 1 FROM applications WHERE gig_key = ?");
   const hasApplication = (key: string) => Boolean(hasApplicationStmt.get(key));
   const meaning = (label: string) => {
@@ -151,7 +153,24 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
   };
 
   for (const raw of rows) {
-    const row = tracker.normalizeRow ? tracker.normalizeRow(raw) : raw;
+    const row = tracker.normalizeRow ? tracker.normalizeRow(raw, { readAt: now }) : raw;
+    const listKind = row.list === undefined ? undefined : tracker.lists?.[row.list];
+    if (listKind === "not-applied") continue;
+    // A row with no title can still be placed by the board's own id or
+    // link; it can never be matched by name or given a gig of its own.
+    const untitled = row.title.trim().length === 0;
+    const hasIdentity = row.jobId !== undefined || row.jobUrl !== undefined || row.applicationUrl !== undefined;
+    if (listKind === "unfinished") {
+      const about = hasIdentity ? matchRow(tracker, row, listGigs({}, { db }), hasApplication, true) : undefined;
+      result.unfinished.push({
+        gigKey: about && "gig" in about ? about.gig.key : null,
+        title: row.title,
+        company: row.company,
+        ...(row.jobId !== undefined ? { jobId: row.jobId } : {}),
+        ...(row.jobUrl !== undefined ? { jobUrl: row.jobUrl } : {}),
+      });
+      continue;
+    }
     const labels = [row.stageLabel, ...(row.signals ?? [])].filter((label) => label.trim());
     const unknown = labels.filter((label) => !meaning(label));
     const reportUnknown = (gigKey: string | null) => {
@@ -161,14 +180,20 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
     };
     // A row that cannot be placed still reaches the due list, with no application.
     const rowEvidence = row.applicationUrl ?? row.jobUrl ?? tracker.listUrl;
-    if (row.title.trim().length === 0) {
+    if (untitled && !hasIdentity) {
       result.unmatched.push({ ...row, reason: "no-title" });
       recordTrackerDeadlines(undefined, row, rowEvidence, { db, now });
       reportUnknown(null);
       continue;
     }
     withTransaction(db, () => {
-      const match = matchRow(tracker, row, listGigs({}, { db }), hasApplication);
+      const match = matchRow(tracker, row, listGigs({}, { db }), hasApplication, untitled);
+      if (untitled && !match) {
+        result.unmatched.push({ ...row, reason: "no-title" });
+        recordTrackerDeadlines(undefined, row, rowEvidence, { db, now });
+        reportUnknown(null);
+        return;
+      }
       if (match && "ambiguous" in match) {
         result.unmatched.push({ ...row, reason: "ambiguous", matchCount: match.ambiguous });
         recordTrackerDeadlines(undefined, row, rowEvidence, { db, now });
@@ -258,11 +283,13 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
  */
 export function applyTrackerRows(tracker: StatusTracker, rows: readonly TrackerRow[], via: TrackerSnapshotVia, opts: ReconcileOptions = {}): TrackerSyncResult {
   const db = opts.db ?? getDb();
-  const now = opts.now ?? new Date().toISOString();
+  const readAt = new Date(opts.now ?? Date.now()).toISOString();
+  const normalized = tracker.normalizeRow ? rows.map((row) => tracker.normalizeRow!(row, { readAt })) : [...rows];
   return withTransaction(db, () => {
-    saveTrackerSnapshot({ trackerId: tracker.id, takenAt: now, via, rows }, { db });
-    const result = reconcileTrackerRows(tracker, rows, { db, now });
-    recordTrackerRun({ trackerId: tracker.id, outcome: "ok", summary: summarizeTrackerSync(result), ranAt: now }, { db });
+    // The snapshot holds what the page showed; what normalizeRow() derives is worked out again from it and `takenAt`.
+    saveTrackerSnapshot({ trackerId: tracker.id, takenAt: readAt, via, rows }, { db });
+    const result = reconcileTrackerRows(tracker, normalized, { db, now: readAt });
+    recordTrackerRun({ trackerId: tracker.id, outcome: "ok", summary: summarizeTrackerSync(result), ranAt: readAt }, { db });
     return result;
   });
 }

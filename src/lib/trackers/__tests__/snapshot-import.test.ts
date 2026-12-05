@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { transformSync } from "esbuild";
 import { parseHTML } from "linkedom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config, SourceConfig } from "../../types.js";
@@ -109,12 +110,22 @@ describe("page extractors", () => {
   });
 
   it("ship a script for every built-in tracker that stands alone and returns what parse() returns", () => {
-    const pages: Record<string, string[]> = { wellfound: ["wellfound-ongoing.html", "wellfound-archived.html"], gofractional: ["gofractional-work.html"] };
+    const pages: Record<string, string[]> = {
+      wellfound: ["wellfound-ongoing.html", "wellfound-archived.html"],
+      gofractional: ["gofractional-work.html"],
+      linkedin: ["linkedin-applied-1.html", "linkedin-applied-2.html", "linkedin-interview.html", "linkedin-in-progress.html", "linkedin-saved.html"],
+    };
     for (const tracker of BUILTIN_TRACKERS) {
       expect(tracker.extractorScript, tracker.id).toBeTypeOf("string");
       expect(tracker.parse, tracker.id).toBeTypeOf("function");
       // A build helper or an import in the text would be undefined in a page.
       expect(tracker.extractorScript).not.toMatch(/__name|__vite|import\(|require\(/);
+      // The runtime (tsx) builds with esbuild's keepNames, which wraps any
+      // function declared by name inside the extractor in a helper the
+      // page does not have. Build the text the same way and look for it.
+      // (The one wrap it always adds is for the extractor function itself, which is not part of the shipped text.)
+      const helperCalls = transformSync(`const rows = ${tracker.extractorScript};`, { keepNames: true }).code.split("__name(").length - 1;
+      expect(helperCalls, `${tracker.id}: a function declared by name inside the extractor`).toBeLessThanOrEqual(1);
       const builtInPages = pages[tracker.id];
       const htmlPages: string[] = builtInPages ? builtInPages.map(fixture) : [
         JSON.parse(fs.readFileSync(path.join(FIXTURES, "..", `${tracker.id}.generated.fixture.json`), "utf8")).html,
