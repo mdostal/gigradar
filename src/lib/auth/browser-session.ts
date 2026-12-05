@@ -171,6 +171,8 @@ export interface BrowserSessionOptions {
    * touch) for exactly the class of bug this guards against recurring.
    */
   attended: boolean;
+  /** Use the captured account only, with no recovery through a different browser profile. */
+  snapshotOnly?: boolean;
 }
 
 /**
@@ -814,7 +816,7 @@ export async function withBrowserSession<T>(options: BrowserSessionOptions, run:
   try {
     return await acquireViaStorageStateSnapshot(options, scopedStorageState, run, /* headless */ true, /* minimizeAfterAuth */ false);
   } catch (e) {
-    if (backend === "pantheon" || !isSessionOrChallengeError(e)) throw e; // an unrelated failure (e.g. from run() itself) -- never retried
+    if (backend === "pantheon" || options.snapshotOnly || !isSessionOrChallengeError(e)) throw e; // an unrelated failure (e.g. from run() itself) -- never retried
 
     if (!attended) {
       // real-chrome-unattended-self-heal story. Previously re-thrown `e`
@@ -853,7 +855,7 @@ export async function withBrowserSession<T>(options: BrowserSessionOptions, run:
   try {
     return await acquireViaStorageStateSnapshot(options, scopedStorageState, run, /* headless */ false, /* minimizeAfterAuth */ true);
   } catch (e) {
-    if (!isSessionOrChallengeError(e)) throw e; // an unrelated failure (e.g. from run() itself) -- never retried
+    if (options.snapshotOnly || !isSessionOrChallengeError(e)) throw e; // an unrelated failure (e.g. from run() itself) -- never retried
     fastPathError = e;
   }
 
