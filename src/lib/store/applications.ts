@@ -419,7 +419,9 @@ export function importApplications(rows: readonly ImportedApplication[], opts: D
         throw new Error(`${where}: "sourceId" and "externalId" go together`);
       }
 
-      const urls = applicationUrls(row.atsUrl, row.boardUrl);
+      // A row with one URL: an out-link or ATS link in it supplies the ATS URL, and a board listing the board URL.
+      const fromUrl = resolveJobUrl(row.url);
+      const urls = applicationUrls(row.atsUrl ?? fromUrl?.ats?.url, row.boardUrl ?? fromUrl?.boardUrl);
       const { key, created: gigCreated } = gigForListing(row, byUrl, [urls.boardUrl, urls.atsUrl], { db });
 
       const recorded = !db.prepare("SELECT 1 FROM applications WHERE gig_key = ?").get(key);
