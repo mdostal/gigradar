@@ -160,6 +160,7 @@ describe("createServer: tool registration", () => {
         "record_application",
         "record_interview_debrief",
         "remember_answer",
+        "report_browser_apply",
         "resolve_issue",
         "retry_source",
         "run_scan",

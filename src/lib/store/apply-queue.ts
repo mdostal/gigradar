@@ -288,9 +288,11 @@ export function claimApplyItemForReport(id: number, lane: string, opts: NowOptio
     const eligible = db.prepare(
       `SELECT 1 FROM apply_queue
        WHERE id = ? AND state IN ('queued', 'parked', 'deferred') AND duplicate_of IS NULL
-         AND NOT EXISTS (SELECT 1 FROM apply_queue WHERE gig_key = ? AND state = 'running')`,
-    ).get(id, item.gigKey);
-    if (!eligible || hasSubmittedAttempt(db, id)) return null;
+         AND NOT EXISTS (SELECT 1 FROM apply_queue WHERE gig_key = ? AND state = 'running')
+         AND NOT EXISTS (SELECT 1 FROM applications WHERE gig_key = ?)
+         AND NOT EXISTS (SELECT 1 FROM apply_attempts WHERE gig_key = ? AND status = 'submitted')`,
+    ).get(id, item.gigKey, item.gigKey, item.gigKey);
+    if (!eligible) return null;
     return claimApplyItem(db, id, lane, now, now);
   });
 }
