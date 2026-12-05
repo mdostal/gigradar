@@ -11,12 +11,14 @@ const text = z.string().trim().min(1);
 
 export function registerNetworkingTools(server: McpServer): void {
   server.registerTool("list_networking_opportunities", {
+    title: "List networking opportunities",
     description: "List local networking opportunities, linked people, follow-up dates and recorded outcomes.",
     inputSchema: {},
     annotations: READ_ONLY,
   }, () => runTool(() => listNetworkingOpportunities()));
 
   server.registerTool("record_networking_opportunity", {
+    title: "Record a networking opportunity",
     description: "Record a cited intro, event, community post, panel or podcast call locally. Use the same source_ref when retrying the same opportunity. Intros are due on their date by default, and events with named people are due the day after. Use follow_up_at to override or disable that reminder. This tool only records information.",
     inputSchema: {
       source_ref: text.describe("Stable source identifier, such as the original platform post URL."),
@@ -37,6 +39,7 @@ export function registerNetworkingTools(server: McpServer): void {
     recordNetworkingOpportunity({ ...input, sourceRef: source_ref, followUpAt: follow_up_at })));
 
   server.registerTool("update_networking_opportunity", {
+    title: "Update a networking opportunity",
     description: "Set local status, outcome, or the next follow-up date. Link an existing application by gig_key when the opportunity led to it. Recording an outcome closes the follow-up unless status is explicitly set to open.",
     inputSchema: {
       id: z.number().int().positive(),
@@ -49,7 +52,8 @@ export function registerNetworkingTools(server: McpServer): void {
   }, ({ id, gig_key, follow_up_at, ...input }) => runTool(() =>
     updateNetworkingOpportunity(id, { ...input, gigKey: gig_key, followUpAt: follow_up_at })));
 
-  server.registerTool("get_networking_suggestions", {
+  server.registerTool("reserve_networking_suggestions", {
+    title: "Reserve weekly networking suggestions",
     description: "Reserve and return up to three concrete actions with source links per UTC calendar week. Dismissed and completed items are excluded and still count toward that week's cap. Follow links yourself to take action.",
     inputSchema: {},
     annotations: WRITE_IDEMPOTENT,
