@@ -8,6 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { runProfileImportCli } from "../../lib/accounts/profile-import-cli.js";
 import { loadAccountsView, removeAccount, upsertAccount } from "../../lib/accounts/registry.js";
 import { readRawConfig, saveConfig } from "../../lib/config/save.js";
 import { closeDb, getDb, recordScan } from "../../lib/store/index.js";
@@ -189,6 +190,78 @@ describe("MCP list_accounts / update_account", () => {
       const empty = await client.callTool({ name: "update_account", arguments: {} });
       expect(empty.isError).toBe(true);
       expect(readRawConfig().accounts).toBeUndefined();
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("profile imports", () => {
+  it("imports saved HTML over MCP and a later capture through the CLI", async () => {
+    expect(saveConfig(configDoc({ accounts: [testAccount] })).ok).toBe(true);
+    const { client, close } = await connectedClient();
+    try {
+      const result = await client.callTool({
+        name: "import_profile_snapshot",
+        arguments: {
+          accountId: testAccount.id,
+          takenAt: "2026-06-09T17:00:00-04:00",
+          html: `<section data-profile-view="public">
+            <h1 data-test="ProfileHeadline">Fractional CTO</h1>
+            <p itemprop="addressLocality">Sample City</p>
+            <p data-test="ProfileBio">I help fictional studios ship.</p>
+            <span itemprop="jobTitle">Technical Director</span>
+            <span itemprop="knowsAbout">TypeScript</span>
+            <span itemprop="priceRange">$125/hour</span>
+            <span itemprop="availability">July</span>
+            <a itemprop="sameAs" href="/portfolio">Portfolio</a>
+            <meta itemprop="reviewCount" content="0">
+            <span data-profile-field="completenessHints">Add an example project</span>
+          </section><section data-profile-view="preview">
+            <h1 data-test="ProfileHeadline">Engineering Lead</h1>
+          </section><section data-profile-view="client">
+            <h1 data-test="ProfileHeadline">Technology Advisor</h1>
+          </section>`,
+        },
+      });
+      expect(result.isError, text(result)).toBeFalsy();
+      expect(JSON.parse(text(result))).toMatchObject({
+        imported: [{
+          snapshot: {
+            view: "public",
+            takenAt: "2026-06-09T21:00:00.000Z",
+            fields: {
+              headline: "Fractional CTO", location: "Sample City", summary: "I help fictional studios ship.",
+              titles: ["Technical Director"], skills: ["TypeScript"], rate: "$125/hour",
+              availability: "July", links: ["https://wellfound.com/portfolio"], testimonialCount: 0,
+              completenessHints: ["Add an example project"],
+            },
+          },
+        }, { snapshot: { view: "preview" } }, { snapshot: { view: "client" } }],
+      });
+
+      const capture = path.join(tmpDataDir, "capture.json");
+      fs.writeFileSync(capture, JSON.stringify({ views: [{ headline: "Technology Lead" }] }));
+      const later = await runProfileImportCli([
+        "--account", testAccount.id, "--snapshot", capture, "--view", "preview", "--taken-at", "2026-06-10T11:00:00Z",
+      ]);
+      expect(later.imported[0]).toMatchObject({
+        previousTakenAt: "2026-06-09T21:00:00.000Z",
+        changes: [{ field: "headline", before: "Engineering Lead", after: "Technology Lead" }],
+      });
+      expect(later.viewDifferences).toContainEqual({
+        fromView: "client", toView: "preview",
+        changes: [{ field: "headline", before: "Technology Advisor", after: "Technology Lead" }],
+      });
+
+      const view = await loadAccountsView(readRawConfig(), {
+        now: new Date("2026-06-10T12:00:00Z"),
+        trackers: [],
+        inspect: async () => ({ readiness: "connected", cookieExpiry: null, vaultExpiry: null }),
+      });
+      expect(view.health[0]?.signals).toContainEqual(expect.objectContaining({
+        kind: "profile-snapshot", status: "ok", at: "2026-06-10T11:00:00.000Z",
+      }));
     } finally {
       await close();
     }

@@ -48,6 +48,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_source_health` | read-only | Per source: login session state and open issues; plus the last scan cycle. |
 | `get_config` | read-only | The raw config document. `env:` references come back as literal strings; any other secret-looking value is masked. |
 | `list_accounts` | read-only | The accounts registry: each board, network and public profile with its addresses, programs, linked sources and trackers, sign-in method (a reference only), health (session, tracker sync, source scan, profile snapshot), offers for platforms with no account, and the platform descriptors. Never a resolved secret. |
+| `import_profile_snapshot` | write | Import a dated JSON capture, saved profile HTML, or an unauthenticated website fetch. Returns changes from the previous capture of each view and differences between the latest views. |
 | `list_role_templates` | read-only | List the role templates in the setup catalog. |
 | `list_source_presets` | read-only | List the source presets in the setup catalog. |
 | `list_resumes` | read-only | List stored resumes with their IDs, labels and upload times. |
@@ -317,3 +318,30 @@ on the listing page and save the resulting JSON. Import that file with
 `npm run sources:import -- --source gofractional --listings listings.json`, or
 pass the array as `listings` to `import_source_snapshot`. Import each page
 individually if you have several saved pages.
+
+### Profile snapshots
+
+Call `list_accounts` and find the account's platform in `platforms`. Open the
+profile in the browser where you normally use that account. Evaluate the
+descriptor's `profileExtractorScript` in that tab's developer console, then
+send its JSON as `snapshot` with the configured `accountId`. If the platform
+uses separate pages for its public profile, preview card, or client view,
+capture each separately and pass `view: "public"`, `"preview"`, or `"client"`.
+The default is `"public"`. A structured capture can also name each view in
+its `views` array. Use `takenAt` to preserve the date of an older capture.
+
+The same import accepts saved `html`. Include the page's `url` when it
+differs from the configured profile address, so relative links resolve
+correctly. Captures stay in the local database and contain the normalized
+fields. For a public personal site, configure an account with
+`platform: "website"` and its final public `profileUrl`, then pass
+`fetchWebsite: true` in place of `snapshot` or `html`. The website fetch
+uses plain HTTP and reads the server-rendered page.
+
+```sh
+npm run profiles:import -- --account sample-board --snapshot profile.json --view preview
+npm run profiles:import -- --account sample-board --html profile.html --taken-at 2026-12-01T12:00:00Z
+npm run profiles:import -- --account sample-website --fetch-website
+```
+
+Use `-` in place of a filename to read from standard input.
