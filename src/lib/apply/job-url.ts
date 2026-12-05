@@ -210,3 +210,21 @@ export function jobIdentities(...urls: (string | null | undefined)[]): Set<strin
   }
   return all;
 }
+
+/**
+ * Which of the URLs a job was reached and applied through is the ATS job
+ * and which is the board listing, for recording with the application: the
+ * first URL that is (or wraps) an ATS job gives `atsUrl`; the first that is
+ * not itself an ATS link gives `boardUrl`. Nulls and non-URLs are skipped.
+ */
+export function splitJobUrls(...urls: (string | null | undefined)[]): { atsUrl: string | null; boardUrl: string | null } {
+  let atsUrl: string | null = null;
+  let boardUrl: string | null = null;
+  for (const u of urls) {
+    const resolved = u ? resolveJobUrl(u) : undefined;
+    if (!resolved) continue;
+    atsUrl ??= resolved.ats?.url ?? null;
+    boardUrl ??= resolved.boardUrl;
+  }
+  return { atsUrl, boardUrl };
+}

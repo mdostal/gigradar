@@ -171,6 +171,12 @@ export interface ApplyResult {
   /** Id of the resume uploaded, when one was. */
   resumeUsed?: string;
   /**
+   * The URL the browser landed on after opening the item's URL (after any
+   * redirect from a board out-link to the employer's ATS). Recorded with the
+   * application so a later check finds it from either URL (#367).
+   */
+  landedUrl?: string;
+  /**
    * Set when the run stopped on a challenge only a person may answer
    * (a CAPTCHA, a Cloudflare check, an emailed security code). The engine
    * never tries to answer one: it stops, and this says which kind it was.
