@@ -37,7 +37,11 @@ it("publishes the last successful pair and preserves it if either import fails",
     writeFileSync(queue, "#!/bin/bash\nexit 42\n");
     expect(run().status).toBe(1);
     expect(await (await GET()).json()).toEqual({ lastSyncedAt: previous });
-    expect(readFileSync(log, "utf8")).toBe("queue\napplications\napplications\n");
+    writeFileSync(queue, '#!/bin/bash\necho queue >> "$IMPORT_TEST_LOG"\n');
+    writeFileSync(applications, "#!/bin/bash\nexit 42\n");
+    expect(run().status).toBe(1);
+    expect(await (await GET()).json()).toEqual({ lastSyncedAt: previous });
+    expect(readFileSync(log, "utf8")).toBe("queue\napplications\napplications\nqueue\n");
   } finally {
     vi.unstubAllEnvs();
     rmSync(root, { recursive: true, force: true });
