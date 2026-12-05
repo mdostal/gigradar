@@ -53,7 +53,7 @@ export function interviewNotes(input: {
   function hasPrivateRate(text: string): boolean {
     for (const [, amount, suffix] of text.matchAll(/(\d+(?:,\d{3})*(?:\.\d+)?)(?:\s*([km])\b)?/giu)) {
       const scale = suffix?.toLowerCase() === "k" ? 1_000 : suffix ? 1_000_000 : 1;
-      if (privateRates.has(Number(amount.replaceAll(",", "")) * scale)) return true;
+      if (amount && privateRates.has(Number(amount.replaceAll(",", "")) * scale)) return true;
     }
     return false;
   }
