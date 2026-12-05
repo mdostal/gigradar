@@ -266,7 +266,32 @@ export const ApplyConfigSchema = z
   })
   .strict();
 
+export const ApplicationDueConfigSchema = z.object({
+  nudgeAfterDays: z.number().int().min(0).max(3650).optional(),
+  ghostAfterDays: z.number().int().min(0).max(3650).optional(),
+  closeWhenPostingCloses: z.boolean().optional(),
+});
+
+/** Mirrors `Config.dailyBrief` in src/lib/types.ts (PANT-1910). */
+export const DailyBriefConfigSchema = z
+  .object({
+    size: z.number().int().min(1).max(50).optional(),
+    refreshesPerDay: z.number().int().min(1).max(4).optional(),
+    weights: z
+      .object({
+        pay: z.number().min(0).optional(),
+        fit: z.number().min(0).optional(),
+        closing: z.number().min(0).optional(),
+      })
+      .strict()
+      .optional(),
+    closingWindowDays: z.number().int().min(1).max(365).optional(),
+    carryOverDays: z.number().int().min(0).max(365).optional(),
+  })
+  .strict();
+
 export const ConfigSchema = z.object({
+  applicationAnalytics: z.object({ minimumApplications: z.number().int().positive() }).optional(),
   profile: ProfileSchema,
   sources: z.array(SourceConfigSchema),
   // multi-group-architecture epic: replaces the old flat needs/roleArea
@@ -291,6 +316,8 @@ export const ConfigSchema = z.object({
   }).optional(),
   autoDraftOnScan: z.boolean().optional(),
   notifyOnGreenMatch: z.boolean().optional(),
+  applicationDue: ApplicationDueConfigSchema.optional(),
+  dailyBrief: DailyBriefConfigSchema.optional(),
   // dashboard-redesign story: see types.ts's Config.autoPrepOnApply doc comment.
   autoPrepOnApply: z.boolean().optional(),
   autoFire: AutoFireConfigSchema.optional(),

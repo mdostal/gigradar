@@ -45,6 +45,8 @@ import { resolveOAuthClientCredentials } from "../auth/oauth-credentials.js";
 import { GMAIL_PROVIDER } from "../auth/oauth-providers/gmail.js";
 import { resolveAllowedOrigins, resolveLoginUrl } from "../sources/origins.js";
 import { SOURCE_PRESETS, sourceConfigFromPreset } from "../sources/source-presets.js";
+import { registeredTrackerSourceIds } from "../trackers/register-all.js";
+import { trackerIdPattern } from "../trackers/id.js";
 import { computeStatusStrip } from "../status/status-strip.js";
 import { getGig, listGigs, setStatus } from "../store/gigs.js";
 import { saveInterviewPrep } from "../store/prep.js";
@@ -798,6 +800,9 @@ async function executeWriteTool(
     // model to act on if it chooses to.
     if (suggestsGmailDigest) {
       outcome += ` Heads up: this platform typically also emails application updates -- want me to connect Gmail for it too (start_gmail_connect)?`;
+    }
+    if (trackerIdPattern.test(newSource.id) && !registeredTrackerSourceIds().includes(newSource.id)) {
+      outcome += ` Integrate tracking for this board? After capturing a board login, run npm run tracker:scaffold -- ${newSource.id} --url <applications-page-url> from the gigradar checkout.`;
     }
     return outcome;
   }

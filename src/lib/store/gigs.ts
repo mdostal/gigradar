@@ -43,6 +43,7 @@ interface GigRow {
   matched_group_profile_ids: string | null;
   matched_rank_buckets: string | null;
   rank_bucket: string | null;
+  closes_at: string | null;
   status: string;
   outcome_reason: string | null;
   outcome_note: string | null;
@@ -87,6 +88,7 @@ function toStoredGig(row: GigRow): StoredGig {
     matchedGroupProfileIds: row.matched_group_profile_ids !== null ? JSON.parse(row.matched_group_profile_ids) : undefined,
     matchedRankBuckets: row.matched_rank_buckets !== null ? JSON.parse(row.matched_rank_buckets) : undefined,
     rankBucket: row.rank_bucket !== null ? JSON.parse(row.rank_bucket) : undefined,
+    closesAt: row.closes_at ?? undefined,
     status: row.status as GigStatus,
     outcomeReason: (row.outcome_reason as OutcomeReason | null) ?? null,
     outcomeNote: row.outcome_note ?? null,
@@ -168,6 +170,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     matched_group_profile_ids: gig.matchedGroupProfileIds === undefined ? null : JSON.stringify(gig.matchedGroupProfileIds),
     matched_rank_buckets: mergedRankBuckets === undefined ? null : JSON.stringify(mergedRankBuckets),
     rank_bucket: gig.rankBucket === undefined ? null : JSON.stringify(gig.rankBucket),
+    closes_at: gig.closesAt ?? null,
     now,
   };
 
@@ -177,12 +180,12 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
          key, source_id, external_id, title, company, url, rate_min, rate_max, rate_unit,
          weekly_hours, remote, contract_to_hire, employment_type, stage, posted_at, description, raw, tier,
          matched_profile_ids, matched_group_ids, matched_group_tiers, ai_flags, match_score, matched_group_scores,
-         matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, status, first_seen, last_seen, unavailable_since, reappeared_at
+         matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, closes_at, status, first_seen, last_seen, unavailable_since, reappeared_at
        ) VALUES (
          :key, :source_id, :external_id, :title, :company, :url, :rate_min, :rate_max, :rate_unit,
          :weekly_hours, :remote, :contract_to_hire, :employment_type, :stage, :posted_at, :description, :raw, :tier,
          :matched_profile_ids, :matched_group_ids, :matched_group_tiers, :ai_flags, :match_score, :matched_group_scores,
-         :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, 'new', :now, :now, NULL, NULL
+         :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, :closes_at, 'new', :now, :now, NULL, NULL
        )`,
     ).run(params);
     return { key, inserted: true, reappeared: false };
@@ -210,6 +213,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
        matched_group_profile_ids = :matched_group_profile_ids,
        matched_rank_buckets = :matched_rank_buckets,
        rank_bucket = :rank_bucket,
+       closes_at = :closes_at,
        last_seen = :now,
        unavailable_since = NULL,
        reappeared_at = CASE WHEN :was_unavailable THEN :now ELSE reappeared_at END
@@ -241,6 +245,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     matched_group_profile_ids: params.matched_group_profile_ids,
     matched_rank_buckets: params.matched_rank_buckets,
     rank_bucket: params.rank_bucket,
+    closes_at: params.closes_at,
     now: params.now,
     key: params.key,
     was_unavailable: wasUnavailable ? 1 : 0,
@@ -265,7 +270,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
  *   gone — auto-archived with `outcomeReason: "expired_unapplied"`.
  * - An `"applied"`/`"interview"` gig disappearing with no explicit rejection
  *   (that would already have come through a status-reconciliation pass —
- *   see gofractional-status.ts/wellfound-status.ts) means the company most
+ *   see src/lib/trackers/) means the company most
  *   likely pulled or filled the role without telling us — auto-archived
  *   with `outcomeReason: "withdrawn"`.
  * - An already-`"archived"`/`"ignored"` gig going unavailable gets ONLY
@@ -279,6 +284,7 @@ function flagUnavailableForSource(
   sourceId: string,
   seenKeys: ReadonlySet<string>,
   now: string,
+  closeApplications: boolean,
 ): string[] {
   const stillAvailable = db
     .prepare("SELECT key, status FROM gigs WHERE source_id = ? AND unavailable_since IS NULL")
@@ -298,7 +304,7 @@ function flagUnavailableForSource(
         outcome_reason: "expired_unapplied" satisfies OutcomeReason,
         outcome_note: `Listing disappeared from ${sourceId} before we ever applied.`,
       });
-    } else if (row.status === "applied" || row.status === "interview") {
+    } else if (closeApplications && (row.status === "applied" || row.status === "interview")) {
       flagAndArchiveStmt.run({
         now,
         key: row.key,
@@ -337,6 +343,7 @@ export interface RecordScanOptions {
   db?: DatabaseSync;
   /** Override the "now" timestamp (tests only). Defaults to `new Date().toISOString()`. */
   now?: string;
+  closeApplications?: boolean;
 }
 
 /**
@@ -388,7 +395,7 @@ export function recordScan(batches: SourceScanBatch[], opts: RecordScanOptions =
       // own doc comment for the real corruption bug this gate fixes.
       if (batch.gigs.length > 0 && batch.isFullScan !== false) {
         sourcesWithResults.push(batch.sourceId);
-        flaggedUnavailable.push(...flagUnavailableForSource(db, batch.sourceId, seenKeys, now));
+        flaggedUnavailable.push(...flagUnavailableForSource(db, batch.sourceId, seenKeys, now, opts.closeApplications ?? true));
       }
     }
 
@@ -506,8 +513,7 @@ function stageMeta(opts: StageLearned, fallbackEvidence: string | null = null): 
  * Explicitly set (or clear, passing `null`) a gig's `outcomeReason` +
  * `outcomeNote` — see `OutcomeReason`'s own doc comment (types.ts) for what
  * each value means and who sets it. Independent of `setStatus()` on
- * purpose: a status-reconciliation pass (gofractional-status.ts,
- * wellfound-status.ts) determines status and outcome from the SAME scraped
+ * purpose: a status-reconciliation pass (src/lib/trackers/) determines status and outcome from the SAME scraped
  * row but the two are conceptually separate axes, and `recordScan()`'s own
  * auto-archival path (see flagUnavailableForSource()) sets both together
  * via raw SQL rather than this function, so this stays a single-purpose

@@ -16,6 +16,8 @@ import {
   requeueApplyItem,
   requeueParked,
 } from "../apply-queue.js";
+import { defaultCoverLetterSettings } from "../../apply/cover-letter.js";
+import { listCoverLetterSettings, saveCoverLetterSettings } from "../cover-letters.js";
 import { withTransaction } from "../db.js";
 import { dismissNeedsAnswer, raiseNeedsAnswer, resolveNeedsAnswer } from "../needs-answer.js";
 import { at, useTempDb } from "./apply-store-helpers.js";
@@ -524,4 +526,14 @@ describe("listApplyQueue", () => {
     expect(listApplyQueue({ gigKey: "src:2" }, { db: t.db() })).toHaveLength(1);
     expect(listApplyQueue({ limit: 1 }, { db: t.db() })).toHaveLength(1);
   });
+});
+
+it("persists a cover letter override only for its own queue entry", () => {
+  const first = enqueue("first").item;
+  const second = enqueue("second").item;
+  const settings = { ...defaultCoverLetterSettings, override: "short note" as const, recipient: "Dana" };
+  expect(saveCoverLetterSettings(first.id, settings, { db: t.db() })).toBe(true);
+  expect(listCoverLetterSettings({ db: t.db() }).get(first.id)).toEqual(settings);
+  expect(listCoverLetterSettings({ db: t.db() }).has(second.id)).toBe(false);
+  expect(saveCoverLetterSettings(9999, settings, { db: t.db() })).toBe(false);
 });

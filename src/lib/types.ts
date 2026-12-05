@@ -394,6 +394,7 @@ export interface ApplicationTerms {
 }
 
 export interface Config {
+  applicationAnalytics?: { minimumApplications: number };
   content?: ContentConfig;
   /** Optional application compensation and availability preferences in USD. */
   applicationTerms?: ApplicationTerms;
@@ -443,6 +444,29 @@ export interface Config {
    * pattern as autoDraftOnScan above.
    */
   notifyOnGreenMatch?: boolean;
+  applicationDue?: {
+    /** Days without movement. Zero disables the corresponding rule. */
+    nudgeAfterDays?: number;
+    ghostAfterDays?: number;
+    closeWhenPostingCloses?: boolean;
+  };
+  /**
+   * The daily brief (PANT-1910): per line of work (config group), the best
+   * new opportunities of the day. Every field is optional; omitted => the
+   * defaults in src/lib/daily/settings.ts.
+   */
+  dailyBrief?: {
+    /** How many opportunities each line's brief lists. Default 10. */
+    size?: number;
+    /** How many times a day the brief is rebuilt (1 to 4). Default 4: once overnight, then every six hours. */
+    refreshesPerDay?: number;
+    /** How much pay, fit and closing date each count in the ranking. Relative; they need not sum to 1. */
+    weights?: { pay?: number; fit?: number; closing?: number };
+    /** A listing closing within this many days ranks higher the sooner it closes. Default 14. */
+    closingWindowDays?: number;
+    /** When a day has fewer new opportunities than `size`, still-new ones first seen within this many days fill the list. Default 7; 0 turns it off. */
+    carryOverDays?: number;
+  };
   /**
    * Opt-in: when true, marking a gig "applied" (dashboard's status change,
    * updateGigStatusAction) best-effort auto-generates and persists its
@@ -710,6 +734,14 @@ export interface Gig {
   employmentType?: "contract" | "fractional" | "full-time";
   stage?: "fresh" | "stale" | "proposed" | "unknown";
   postedAt?: string;          // ISO date
+  /**
+   * When the listing stops taking applications (ISO date or datetime), when
+   * the source states one: a JobPosting's `validThrough`, an RFP or grant
+   * deadline. Unset means the source did not say, never a guess. The daily
+   * brief ranks a listing that closes soon ahead of an equal one that does
+   * not (src/lib/daily/brief.ts).
+   */
+  closesAt?: string;
   description?: string;
   raw?: unknown;              // original payload for debugging
   /**

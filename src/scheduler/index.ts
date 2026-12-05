@@ -39,7 +39,10 @@ import { refreshContentSources } from "../lib/content/ingest.js";
 // here (matches electron-wrapper's own "terminal-launched, not a packaged
 // installer/service" scope discipline).
 import { Cron } from "croner";
+import { runDailyApplicationDue } from "./application-due.js";
+import { refreshDueDailyBriefs } from "../lib/daily/index.js";
 import { runDailyApply } from "./daily-apply.js";
+import { runDailyTrackerSync } from "./daily-trackers.js";
 import { startSidecarHealthCheck } from "./sidecar-health.js";
 import { evaluateAutoFire } from "../lib/apply/autofire.js";
 import { attemptSubmit } from "../lib/apply/submit-runner.js";
@@ -49,6 +52,7 @@ import { resolveLlmCredential } from "../lib/config/env-store.js";
 import { sendDesktopNotification } from "../lib/notify/desktop.js";
 import { raiseIssue, resolveIssuesForSource } from "../lib/notify/issues.js";
 import { registerAllSources } from "../lib/sources/register-all.js";
+import { registerAllTrackers } from "../lib/trackers/register-all.js";
 import { getDraft, gigKey, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
 import { KEEPALIVE_TARGETS, keepAliveSession } from "../lib/auth/session-keepalive.js";
 import { getSubmitAdapter } from "../lib/submit/adapter.js";
@@ -114,6 +118,10 @@ export interface SchedulerOptions {
   /** Test hook: called once the keepalive Cron job has been created, mirroring onScheduled above. No-op by default. */
   onKeepaliveScheduled?: (job: Cron) => void;
   runDailyApplyFn?: typeof runDailyApply;
+  /** Test seam for the once-a-day application-status sync (#289). */
+  runDailyTrackerSyncFn?: typeof runDailyTrackerSync;
+  /** PANT-1910: rebuilds the daily brief of each line that is due; returns the rebuilt group ids. Injectable for tests. */
+  refreshDailyBriefsFn?: typeof refreshDueDailyBriefs;
 }
 
 export interface SchedulerHandle {
@@ -122,6 +130,8 @@ export interface SchedulerHandle {
   /** The active Cron job, once Config.schedule has been set and activate() has run — undefined while idling. */
   getJob: () => Cron | undefined;
   getDailyApplyJob: () => Cron | undefined;
+  getDailyTrackerJob: () => Cron | undefined;
+  getDailyBriefJob: () => Cron | undefined;
   /** The active BackoffTracker, once activate() has run — undefined while idling. */
   getTracker: () => BackoffTracker | undefined;
   /** The active keepalive Cron job, once activate() has run — undefined while idling. */
@@ -479,6 +489,11 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   let job: Cron | undefined;
   let keepaliveJob: Cron | undefined;
   let dailyApplyJob: Cron | undefined;
+  let dailyTrackerJob: Cron | undefined;
+  let applicationDueJob: Cron | undefined;
+  // PANT-1910: rebuilds each line's daily top list when a new part of the
+  // owner's day starts (Config.dailyBrief.refreshesPerDay, four at most).
+  let dailyBriefJob: Cron | undefined;
   let tracker: BackoffTracker | undefined;
   // real-chrome-leak-proof-cleanup story (2026-09-15, owner's own real,
   // live-reproduced incident). REAL ROOT CAUSE, half of it: GoFractional's
@@ -504,6 +519,9 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     job?.stop();
     keepaliveJob?.stop();
     dailyApplyJob?.stop();
+    dailyTrackerJob?.stop();
+    applicationDueJob?.stop();
+    dailyBriefJob?.stop();
   }
 
   /**
@@ -769,11 +787,61 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     );
   }
 
+  function activateDailyTrackers(): void {
+    if (dailyTrackerJob) return;
+    let completedDay: string | undefined;
+    dailyTrackerJob = new Cron(
+      "* * * * *",
+      { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: application status sync failed:", error) },
+      async () => {
+        if (stopped) return;
+        const config = reloadConfigForCycle();
+        if (!config) return;
+        const instant = new Date(nowFn());
+        const timezone = config.profile.timezone;
+        const day = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short" }).format(instant);
+        if (day === completedDay) return;
+        const summary = await (options.runDailyTrackerSyncFn ?? runDailyTrackerSync)({
+          config,
+          timezone,
+          now: instant.toISOString(),
+        });
+        if (summary) completedDay = day;
+      },
+    );
+  }
+
   function idleTick(): void {
     if (stopped) return;
     try {
       const config = loadConfigFn();
       activateDailyApply(config);
+      activateDailyTrackers();
+      applicationDueJob ??= new Cron(
+        "0 9 * * *",
+        {
+          timezone: config.profile.timezone,
+          protect: true,
+          catch: (error: unknown) => console.warn("gigradar scheduler: daily application follow-ups failed:", error),
+        },
+        () => {
+          const current = reloadConfigForCycle();
+          if (!stopped && current) return runDailyApplicationDue(current.applicationDue ?? {}, nowFn(), notifyFn);
+        },
+      );
+      dailyBriefJob ??= new Cron(
+        "* * * * *",
+        {
+          protect: true,
+          catch: (error: unknown) => console.warn("gigradar scheduler: daily brief refresh failed:", error),
+        },
+        () => {
+          const current = reloadConfigForCycle();
+          if (stopped || !current) return;
+          const rebuilt = (options.refreshDailyBriefsFn ?? refreshDueDailyBriefs)(current, { now: new Date(nowFn()) });
+          if (rebuilt.length) console.log(`gigradar scheduler: daily brief rebuilt for ${rebuilt.join(", ")}`);
+        },
+      );
       if (!config.schedule) {
         console.log(
           `gigradar scheduler: Config.schedule is unset — idling, rechecking in ${idleRecheckMs}ms. Set a cron expression in /config to start scheduled scans.`,
@@ -794,6 +862,8 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     stop,
     getJob: () => job,
     getDailyApplyJob: () => dailyApplyJob,
+    getDailyTrackerJob: () => dailyTrackerJob,
+    getDailyBriefJob: () => dailyBriefJob,
     getTracker: () => tracker,
     getKeepaliveJob: () => keepaliveJob,
     getKeepaliveTracker: () => keepaliveTracker,
@@ -811,6 +881,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
 // in that same test process).
 async function main(): Promise<void> {
   await registerAllSources();
+  registerAllTrackers();
 
   startScheduler();
   startSidecarHealthCheck();

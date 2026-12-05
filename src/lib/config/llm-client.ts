@@ -45,7 +45,7 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createGoogle } from "@ai-sdk/google";
 import type { FilePart, LanguageModel, TextPart } from "ai";
-import { query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { query, type Options, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { MessageParam } from "@anthropic-ai/sdk/resources";
 import { z } from "zod";
 import type { LlmCredential } from "./env-store.js";
@@ -219,7 +219,11 @@ export async function raceWithTimeout<T>(task: Promise<T>, timeoutMs: number, bu
   }
 }
 
-export async function generateHarnessObject<T>(schema: z.ZodType<T>, content: string | MessageParam["content"]): Promise<T> {
+export async function generateHarnessObject<T>(
+  schema: z.ZodType<T>,
+  content: string | MessageParam["content"],
+  options?: Pick<Options, "abortController" | "tools" | "strictMcpConfig" | "settingSources">,
+): Promise<T> {
   // z.toJSONSchema() always includes a top-level "$schema" meta key — the
   // claude CLI's own --json-schema validator rejects it outright ("not a
   // valid JSON Schema: no schema with key or ref ..."), live-verified this
@@ -242,7 +246,7 @@ export async function generateHarnessObject<T>(schema: z.ZodType<T>, content: st
   let result: { type: "result"; subtype: string; is_error: boolean; result: string; structured_output?: unknown } | undefined;
 
   try {
-    for await (const message of query({ prompt, options: { outputFormat: { type: "json_schema", schema: jsonSchema } } })) {
+    for await (const message of query({ prompt, options: { ...options, outputFormat: { type: "json_schema", schema: jsonSchema } } })) {
       if (message.type === "result") {
         result = message as typeof result;
       }

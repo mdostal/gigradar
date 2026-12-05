@@ -1,3 +1,9 @@
+import { TrackerIntegrationPrompt } from "./tracker-integration-prompt";
+import { registeredTrackerSourceIds } from "@/lib/trackers/register-all";
+import { ApplicationDueList } from "./application-due-list";
+import { readRawConfig } from "@/lib/config/save";
+import { ApplicationDueConfigSchema, ProfileSchema, SourceConfigSchema } from "@/lib/config/schema";
+import { listApplicationDue } from "@/lib/store/application-due";
 import { DashboardOverviewClient } from "./dashboard-overview-client";
 import { loadDashboardData } from "./dashboard-data";
 import { listApplicationLedger, listDrafts } from "@/lib/store";
@@ -23,10 +29,22 @@ export default function HomePage() {
   const { gigs } = loadDashboardData();
   const drafts = listDrafts();
   const now = Date.now();
+  const raw = readRawConfig();
+  const rules = ApplicationDueConfigSchema.safeParse(raw?.applicationDue).data;
+  const timezone = ProfileSchema.safeParse(raw?.profile).data?.timezone;
+
+  const submissions = listApplicationLedger();
+  const appliedSources = new Set(submissions.map(({ sourceId }) => sourceId));
+  const trackedSources = new Set(registeredTrackerSourceIds());
+  const configuredSources = SourceConfigSchema.array().safeParse(raw.sources).data ?? [];
+  const trackerOffers = configuredSources.filter((source) => source.enabled && source.kind !== "gmail-digest" &&
+    appliedSources.has(source.id) && !trackedSources.has(source.id));
 
   return (
     <main className="mx-auto max-w-[88rem] p-6">
-      <DashboardOverviewClient gigs={gigs} drafts={drafts} submissions={listApplicationLedger()} now={now} />
+      <DashboardOverviewClient gigs={gigs} drafts={drafts} submissions={submissions} now={now} />
+      {trackerOffers.map(({ id }) => <TrackerIntegrationPrompt key={id} sourceId={id} showSource />)}
+      <ApplicationDueList items={listApplicationDue(rules, now)} now={now} timezone={timezone} />
     </main>
   );
 }

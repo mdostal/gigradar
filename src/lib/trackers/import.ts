@@ -1,0 +1,51 @@
+// Rows read by any signed-in browser, run through the same reconciler as
+// a tracker's own fetch (#302). A board that blocks an automated browser
+// still has an owner who can open its applications page: an agent's
+// browser (or the owner's) evaluates the tracker's `extractorScript`
+// there, or saves the page, and hands the result here.
+//
+// Needs no config and no session, so nothing here can touch a secret, and
+// it opens no network connection.
+import { registerAllTrackers } from "./register-all.js";
+import { MAX_IMPORT_ROWS, parseTrackerRows } from "./extract.js";
+import { applyTrackerRows, type ReconcileOptions, type TrackerSyncResult } from "./reconcile.js";
+import { getTracker, listTrackers, type TrackerRow } from "./tracker.js";
+
+export interface TrackerImportInput {
+  /** Rows as the tracker's page-side extractor returned them. */
+  rows?: unknown;
+  /** Or a saved copy of one applications page, parsed by the tracker. */
+  html?: string;
+  /** When the page was read (ISO). Defaults to now. Dates the snapshot and the stage changes learned from it. */
+  takenAt?: string;
+}
+
+export function importTrackerRows(trackerId: string, input: TrackerImportInput, opts: Omit<ReconcileOptions, "now"> = {}): TrackerSyncResult {
+  registerAllTrackers();
+  const tracker = getTracker(trackerId);
+  if (!tracker) throw new Error(`no status tracker "${trackerId}". Registered: ${listTrackers().map((t) => t.id).join(", ") || "none"}.`);
+  if ((input.rows === undefined) === (input.html === undefined)) throw new Error("give either rows or html, not both and not neither");
+
+  let takenAt: string | undefined;
+  if (input.takenAt !== undefined) {
+    const at = new Date(input.takenAt);
+    if (Number.isNaN(at.getTime())) throw new Error("takenAt is not a date");
+    if (at.getTime() > Date.now() + 60_000) throw new Error("takenAt is in the future");
+    takenAt = at.toISOString();
+  }
+
+  let rows: TrackerRow[];
+  if (input.html !== undefined) {
+    if (!tracker.parse) throw new Error(`status tracker "${trackerId}" cannot parse a saved page; pass rows instead`);
+    rows = parseTrackerRows(tracker.parse(input.html));
+    // A sign-in page, a challenge page or the wrong page all parse to
+    // nothing. Never a silent zero: an empty list is said with rows: [].
+    if (rows.length === 0) {
+      throw new Error(`no application rows found in that page for "${trackerId}". If it is the signed-in applications page and the list is empty, pass rows: [] instead.`);
+    }
+  } else {
+    if (Array.isArray(input.rows) && input.rows.length > MAX_IMPORT_ROWS) throw new Error(`too many rows (${input.rows.length}); at most ${MAX_IMPORT_ROWS} per import`);
+    rows = parseTrackerRows(input.rows);
+  }
+  return applyTrackerRows(tracker, rows, "import", { ...opts, now: takenAt });
+}

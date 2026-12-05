@@ -1,5 +1,7 @@
 import { listInboxFollowups, listInboxLeads, listInboxOutcomes } from "@/lib/store/inbox-followups";
+import Link from "next/link";
 import { readRawConfig } from "@/lib/config/save";
+import { readDailyConfig } from "@/lib/daily/settings";
 import { TodayClient } from "./today-client";
 import { extractRankBucketLabels, loadDashboardData, resolveHideOutOfBandDefault, resolvePrimaryGroupId } from "../dashboard-data";
 
@@ -23,7 +25,25 @@ export default function TodayPage() {
   // rank-buckets epic, grill-pass fix: the real, config-order primary group's id, resolved server-side -- see resolvePrimaryGroupId()'s own header comment.
   const rankBucketGroupId = resolvePrimaryGroupId(rawConfig);
 
+  // PANT-1910: each line of work has its own Today page (top 10, actions, done since yesterday).
+  const lines = readDailyConfig(rawConfig).lines;
+
   return (
+    <>
+      {lines.length > 0 && (
+        <nav aria-label="Today, per line of work" className="mx-auto flex max-w-[88rem] flex-wrap items-center gap-2 px-6 pt-6 text-sm">
+          <span className="text-brand-text-dim">Top 10 and your actions:</span>
+          {lines.map((line) => (
+            <Link
+              key={line.id}
+              href={`/${encodeURIComponent(line.id)}/today`}
+              className="rounded border border-brand-border px-3 py-1 hover:bg-brand-surface"
+            >
+              {line.label}
+            </Link>
+          ))}
+        </nav>
+      )}
     <TodayClient
       gigs={gigs}
       inboxFollowups={listInboxFollowups(gigs)}
@@ -36,5 +56,6 @@ export default function TodayPage() {
       rankBucketLabels={rankBucketLabels}
       rankBucketGroupId={rankBucketGroupId}
     />
+    </>
   );
 }
