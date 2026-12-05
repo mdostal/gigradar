@@ -78,8 +78,25 @@ describe("reconcileWellfoundStatuses", () => {
     await reconcileWellfoundStatuses(cfg);
 
     expect(listApplicationDue()).toMatchObject([{
-      gigKey, kind: "assessment", at: "2027-02-11T16:00:00.000Z", source: "tracker", evidence: "https://wellfound.com/jobs/applications/1-a",
+      gigKey, kind: "assessment", at: "2027-02-11T16:00:00.000Z", source: "tracker", evidence: "wellfound.com", briefing: { deadline: "2027-02-11T16:00:00.000Z" },
     }]);
+  });
+
+  it("briefs an unmatched recorded interview using only the board row", async () => {
+    stubTwoPages([{
+      company: "Example Studio", title: "Platform Lead", statusLabel: "One-way video interview", updatedText: "1 hour ago",
+      deadlineText: "HireVue. One attempt. Deadline: 2027-02-11T11:00-05:00.", href: "/jobs/applications/1-a?token=fictional",
+    }], []);
+
+    await reconcileWellfoundStatuses(cfg);
+    await reconcileWellfoundStatuses(cfg);
+
+    const items = listApplicationDue();
+    expect(items).toMatchObject([{
+      gigKey: null, title: "Platform Lead", kind: "assessment", at: "2027-02-11T16:00:00.000Z", source: "tracker",
+      briefing: { platform: "HireVue", format: "One-way recorded interview", attemptLimit: 1, minutes: null },
+    }]);
+    expect(JSON.stringify(items)).not.toContain("fictional");
   });
 
   it("updates a locally-tracked gig's status when an ONGOING row maps 'Pending' -> applied", async () => {

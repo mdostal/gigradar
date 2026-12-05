@@ -120,3 +120,48 @@ it("sends one daily summary with upcoming deadlines and quiet applications", asy
     body: expect.stringMatching(/1 due within 48 hours or overdue · 1 gone quiet\. Engineer assessment, Engineer quiet/),
   });
 });
+
+it("briefs separate mail requests, flags early-stage effort, and keeps invite URLs offline", () => {
+  const gigKey = seed("a");
+  const opts = { db: temp.db() };
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Network should be unused"));
+  try {
+    const requests = [
+      mail("coding", "2026-02-03T00:00Z", "Please complete the coding assessment within 48 hours. "
+        + "This 90-minute coding test covers algorithms in Python. Only one attempt. Webcam required. "
+        + "No AI assistance. Start at https://app.codesignal.com/attempt?token=private"),
+      mail("take-home", "2026-02-03T00:00Z", "Please submit the unpaid take-home assignment. Build and deploy a full app."),
+      mail("recording", "2026-02-03T00:00Z", "Please complete our one-way recorded interview."),
+      { ...mail("unlinked", "2026-02-04T00:00Z", "Please complete an AI interview."), subject: "Interview request", threadId: "other" },
+    ];
+    recordInboxMessages("owner@example.test", requests, opts);
+    recordInboxMessages("owner@example.test", requests, opts);
+    const items = listApplicationDue({}, Date.parse("2026-02-04"), opts);
+    expect(items).toHaveLength(4);
+    expect(items).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        gigKey, at: "2026-02-05T00:00:00.000Z", briefing: expect.objectContaining({
+          platform: "CodeSignal", attemptLimit: 1, minutes: 90, format: "Coding assessment",
+          tests: expect.stringContaining("algorithms"), languages: expect.stringContaining("Python"),
+          proctoring: expect.stringContaining("Webcam"), rules: expect.stringContaining("No AI assistance"),
+          provider: expect.objectContaining({ practice: "https://app.codesignal.com/assessments/practice" }),
+          flags: ["At least one hour at an early application stage."],
+        }),
+      }),
+      expect.objectContaining({ gigKey, briefing: expect.objectContaining({
+        format: "Take-home assignment", flags: ["Unpaid take-home with substantial time or deliverables."],
+      }) }),
+      expect.objectContaining({ gigKey, briefing: expect.objectContaining({
+        format: "One-way recorded interview", flags: ["One-way recording before any known human interview."],
+      }) }),
+      expect.objectContaining({ gigKey: null, at: null, briefing: expect.objectContaining({
+        format: "AI interview", unknown: expect.arrayContaining(["platform", "stated length", "deadline with time zone"]),
+      }) }),
+    ]));
+    expect(JSON.stringify(items)).not.toContain("token=private");
+    expect(JSON.stringify(opts.db.prepare("SELECT * FROM assessment_requests").all())).not.toContain("token=private");
+    expect(fetchSpy).not.toHaveBeenCalled();
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
