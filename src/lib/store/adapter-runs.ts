@@ -6,7 +6,7 @@
 // gone the moment the run returned. Like every other module here, this is
 // the only place that writes raw SQL against these two tables.
 import { getDb, withTransaction } from "./db.js";
-import { gigKey } from "./gigs.js";
+import { resolveGigKey, gigKey } from "./gigs.js";
 import type { DbOption } from "./gigs.js";
 import type { AdapterRunStatus, StoredAdapterRun, StoredAdapterRunResult } from "./types.js";
 import type { MatchResult } from "../types.js";
@@ -96,7 +96,7 @@ export function completeAdapterRun(id: string, input: CompleteAdapterRunInput, o
       const { raw: _raw, ...gig } = r.gig;
       insert.run({
         run_id: id,
-        gig_key: gigKey(r.gig.sourceId, r.gig.externalId),
+        gig_key: resolveGigKey(gigKey(r.gig.sourceId, r.gig.externalId), { db }),
         pass: r.pass ? 1 : 0,
         score: r.score,
         tier: r.tier ?? null,

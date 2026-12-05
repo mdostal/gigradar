@@ -13,7 +13,9 @@
 // false duplicate silently drops a real role. So seniority, team, region
 // and technology words are all kept, and the only trailers dropped from a
 // title are ones that say purely how or where the work is done.
-import { foldText, getDb, keyTokens, type DbOption } from "../store/index.js";
+import { getDb } from "../store/db.js";
+import type { DbOption } from "../store/gigs.js";
+import { foldText, keyTokens } from "../store/text-key.js";
 
 /**
  * Trailing words that say what kind of legal entity a company is, not

@@ -89,7 +89,7 @@ export interface StatusTracker {
    * The rows in a saved copy of one of the board's applications pages.
    * No browser, no network. A page with no rows gives [].
    */
-  parse?(html: string): TrackerRow[];
+  parse?(html: string, list?: string): TrackerRow[];
   /**
    * The page-side extractor: a JavaScript expression that, evaluated in
    * one of the board's applications pages in any signed-in browser,

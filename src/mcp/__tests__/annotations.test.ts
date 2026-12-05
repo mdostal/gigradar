@@ -49,6 +49,8 @@ const EXPECTED = {
   search_people: READ_ONLY,
   run_scan: WRITE_OPEN_WORLD,
   reconcile_statuses: WRITE_OPEN_WORLD,
+  merge_gigs: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  undo_gig_merge: WRITE_IDEMPOTENT,
   retry_source: WRITE_OPEN_WORLD,
   test_custom_source: WRITE_OPEN_WORLD,
   submit_application: WRITE_OPEN_WORLD,
@@ -113,8 +115,8 @@ describe("tool annotations", () => {
     const rows = body.trimEnd().split(/\r?\n/).map((line) => {
       const [, name = "", label = ""] = line.split("|").map((cell) => cell.trim());
       expect(name, line).toMatch(/^`[a-z_][a-z_0-9]*`$/);
-      expect(label, name).toMatch(/^(read-only|write(?:, (?:idempotent|open-world))?)$/);
-      return { name: name.slice(1, -1), readOnly: label === "read-only" };
+      expect(label, name).toMatch(/^(read-only|write(?:, (?:idempotent|open-world))?(?:, destructive)?)$/);
+      return { name: name.slice(1, -1), readOnly: label === "read-only", destructive: label.endsWith(", destructive") };
     });
 
     const { client, close } = await connectedClient();
@@ -122,19 +124,21 @@ describe("tool annotations", () => {
       const { tools } = await client.listTools();
       expect(rows.map((row) => row.name).sort()).toEqual(tools.map((tool) => tool.name).sort());
       const readOnlyByName = new Map(rows.map((row) => [row.name, row.readOnly]));
+      const destructiveByName = new Map(rows.map((row) => [row.name, row.destructive]));
       for (const tool of tools) {
         expect(readOnlyByName.get(tool.name), tool.name).toBe(tool.annotations?.readOnlyHint);
+        expect(destructiveByName.get(tool.name), tool.name).toBe(tool.annotations?.destructiveHint === true);
       }
     } finally {
       await close();
     }
   });
 
-  it("only tools that change nothing are read-only, and none is marked destructive", () => {
+  it("marks only reads as read-only and identifies the gig merge as destructive", () => {
     for (const [name, a] of Object.entries(EXPECTED)) {
       const reads = /^(list_|get_|explain_|open_|search_)/.test(name);
       expect({ name, readOnly: a.readOnlyHint }).toEqual({ name, readOnly: reads });
-      expect(a.destructiveHint).toBe(false);
+      expect(a.destructiveHint).toBe(name === "merge_gigs");
     }
   });
 });

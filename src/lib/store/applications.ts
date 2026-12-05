@@ -1,3 +1,5 @@
+import { listingIdentity } from "./listing-identity.js";
+export { listingIdentity } from "./listing-identity.js";
 import { createHash } from "node:crypto";
 import { getDb, withTransaction } from "./db.js";
 import { ensureGig, getGig, gigKey, setOutcome, setStatus, type DbOption } from "./gigs.js";
@@ -447,30 +449,6 @@ export const CONFIRMATION_LOOKBACK_DAYS = 30;
 export function hasRecentApplications(now: number, opts: DbOption = {}): boolean {
   const cutoff = new Date(now - CONFIRMATION_LOOKBACK_DAYS * 86_400_000).toISOString();
   return Boolean((opts.db ?? getDb()).prepare("SELECT 1 FROM applications WHERE submitted_at >= ? LIMIT 1").get(cutoff));
-}
-
-/**
- * What makes two URLs the same listing: a LinkedIn job id, otherwise the
- * URL without its fragment and `utm_*` parameters. Undefined for anything
- * that is not an http(s) URL.
- */
-export function listingIdentity(value: string): string | undefined {
-  try {
-    const url = new URL(value);
-    if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
-    const linkedinJob = /^(?:www\.)?linkedin\.com$/.test(url.hostname)
-      ? url.pathname.match(/^\/jobs\/view\/(?:[^/]*-)?(\d+)\/?$/)?.[1]
-      : undefined;
-    if (linkedinJob) return `linkedin:${linkedinJob}`;
-    url.hash = "";
-    for (const key of [...url.searchParams.keys()]) {
-      if (key.toLowerCase().startsWith("utm_")) url.searchParams.delete(key);
-    }
-    url.searchParams.sort();
-    return url.href;
-  } catch {
-    return undefined;
-  }
 }
 
 interface ConfirmationEmail {

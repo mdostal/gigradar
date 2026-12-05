@@ -4,15 +4,17 @@
 import { getDb } from "./db.js";
 import type { DbOption } from "./gigs.js";
 
-export type TrackerRunOutcome = "ok" | "needs-sign-in" | "needs-human" | "failed";
+export type TrackerRunOutcome = "ok" | "partial" | "needs-sign-in" | "needs-human" | "failed";
 
 export interface TrackerRunSummary {
   rows: number;
+  reportedRows?: number;
   moved: number;
   found: number;
   current: number;
   unmatched: number;
   unknownLabels: number;
+  ambiguous?: string[][];
 }
 
 export interface StoredTrackerRun {

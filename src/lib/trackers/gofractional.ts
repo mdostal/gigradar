@@ -1,3 +1,4 @@
+import { TrackerCountGap } from "./count-gap.js";
 import type { Page } from "playwright";
 import type { SourceConfig } from "../types.js";
 import { withBrowserSession } from "../auth/browser-session.js";
@@ -285,19 +286,18 @@ export async function scrapeApplicationStatuses(page: Page): Promise<TrackerRow[
   // for a real row too; a timeout here just means there are none.
   await page.waitForSelector("table tbody tr", { timeout: 15000 }).catch(() => {});
 
-  // "Past jobs (N)" is collapsed behind a button. Open it and wait for the
-  // page to hold at least the N jobs it reports on top of what it showed
-  // before; a read that stays short of that is not the list.
-  const before = (await page.evaluate<TrackerRow[]>(EXTRACTOR.script)).length;
+  // "Past jobs (N)" counts only the rows in that section.
   const reported = await page.evaluate<number | null>(OPEN_PAST_JOBS_SCRIPT);
   let rows = await page.evaluate<TrackerRow[]>(EXTRACTOR.script);
   if (reported === null || reported === 0) return rows;
-  for (let poll = 0; poll < PAST_JOBS_POLLS && rows.length < Math.max(reported, before + 1); poll += 1) {
+  const pastCount = () => rows.filter((row) => row.list === "past").length;
+  for (let poll = 0; poll < PAST_JOBS_POLLS && pastCount() < reported; poll += 1) {
     await page.waitForTimeout(PAST_JOBS_SETTLE_MS);
     rows = await page.evaluate<TrackerRow[]>(EXTRACTOR.script);
   }
-  if (rows.length < reported) {
-    throw new Error(`gofractional tracker: read ${rows.length} applications but the page reports ${reported} past jobs. Nothing was reconciled; the past jobs section may not have opened.`);
+  const read = pastCount();
+  if (read < reported) {
+    throw new TrackerCountGap(read, reported, `gofractional tracker: read ${read} of ${reported} reported past jobs.`);
   }
   return rows;
 }

@@ -37,7 +37,7 @@ vi.mock("../../lib/trackers/wellfound.js", async (importOriginal) => {
 import { saveConfig } from "../../lib/config/save.js";
 import { listIssues, raiseIssue } from "../../lib/notify/issues.js";
 import { customLlmSource } from "../../lib/sources/custom-llm-source.js";
-import { getLastScanCycle, listApplicationLedger } from "../../lib/store/index.js";
+import { ensureGig, getLastScanCycle, listApplicationLedger, listGigs } from "../../lib/store/index.js";
 import { registerTracker } from "../../lib/trackers/tracker.js";
 import { MISSING_API_KEY_ERROR } from "../tools/drafts.js";
 import { callTool, expectToolError, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
@@ -203,6 +203,35 @@ describe("import_tracker_rows and list_trackers", () => {
     expect(expectToolError(await callTool("import_tracker_rows", { trackerId: "wellfound", html: "<p>Log in</p>" }))).toContain("no application rows found");
     expectToolError(await callTool("import_tracker_rows", { trackerId: "wellfound", rows: [{ ...ROW, applicationUrl: "nope" }] }));
     expect(listApplicationLedger()).toEqual([]);
+  });
+
+  it("exposes ambiguity, merge and reversal through the tools", async () => {
+    const keys = ["first", "mirror"].map((sourceId) => ensureGig({
+      sourceId, externalId: "invented", title: ROW.title, company: ROW.company, url: `https://${sourceId}.example.test/job`,
+    }).key);
+    const imported = parseJsonResult(await callTool("import_tracker_rows", { trackerId: "wellfound", rows: [ROW] }));
+    expect(imported).toMatchObject({ unmatched: [{ reason: "ambiguous", candidateGigKeys: keys }] });
+    const trackers = parseJsonResult(await callTool("list_trackers"));
+    expect(trackers).toContainEqual(expect.objectContaining({
+      id: "wellfound",
+      lastRun: expect.objectContaining({ summary: expect.objectContaining({ ambiguous: [keys] }) }),
+    }));
+    const merged = parseJsonResult(await callTool("merge_gigs", { keepKey: keys[0], duplicateKey: keys[1] })) as { id: number };
+    expect(listGigs()).toMatchObject([{ key: keys[0] }]);
+    expect(parseJsonResult(await callTool("undo_gig_merge", merged))).toEqual(merged);
+    expect(listGigs()).toHaveLength(2);
+  });
+
+  it("reports a partial import and preserves the previous last successful run", async () => {
+    await callTool("import_tracker_rows", { trackerId: "wellfound", rows: [], takenAt: "2026-11-14T10:00:00Z" });
+    const result = parseJsonResult(await callTool("import_tracker_rows", { trackerId: "wellfound", rows: [ROW], reportedRows: 2 }));
+    expect(result).toMatchObject({ outcome: "partial", rows: 1, reportedRows: 2 });
+    expect(listApplicationLedger()).toEqual([]);
+    expect(parseJsonResult(await callTool("list_trackers"))).toContainEqual(expect.objectContaining({
+      id: "wellfound",
+      lastOkAt: "2026-11-14T10:00:00.000Z",
+      lastRun: expect.objectContaining({ outcome: "partial", summary: expect.objectContaining({ rows: 1, reportedRows: 2 }) }),
+    }));
   });
 
   it("lists each tracker with its pages, its page-side extractor and its last run", async () => {

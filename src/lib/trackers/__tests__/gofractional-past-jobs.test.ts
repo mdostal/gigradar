@@ -74,7 +74,7 @@ describe("past jobs", () => {
   });
 
   it("throw when the page reports more past jobs than could be read", async () => {
-    await expect(scrapeApplicationStatuses(workPage({ opens: false, reported: 6 }).page)).rejects.toThrow(/read 1 applications but the page reports 6 past jobs/);
+    await expect(scrapeApplicationStatuses(workPage({ opens: false, reported: 6 }).page)).rejects.toThrow(/read 0 of 6 reported past jobs/);
   });
 
   it("match the scanned gig by Job ID, whatever name the board gives the company", () => {

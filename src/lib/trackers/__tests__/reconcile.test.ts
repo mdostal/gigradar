@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { countRecentApplications, getGig, listApplicationLedger, listApplications, listGigs, listStageHistory, recordScan, setApplicationStage } from "../../store/index.js";
 import { listApplicationDue } from "../../store/application-due.js";
 import { latestTrackerRuns } from "../../store/tracker-runs.js";
-import { reconcileTrackerRows, shouldMoveStage, syncTracker } from "../reconcile.js";
+import { reconcileTrackerRows, shouldMoveStage, summarizeTrackerSync, syncTracker } from "../reconcile.js";
 import { getTracker, listTrackers, registerTracker, type StatusTracker, type TrackerRow } from "../tracker.js";
 import { historyOf, seedApplication, seedGig, stageOf, useTrackerDb } from "./tracker-test-helpers.js";
 
@@ -142,12 +142,25 @@ describe("matching", () => {
     expect(listApplicationDue()).toMatchObject([{ gigKey: null, title: "Fractional CTO", kind: "assessment", at: "2027-02-11T16:00:00.000Z", source: "tracker" }]);
   });
 
-  it("narrows several fits to the one that has an application", () => {
-    seedGig({ sourceId: "exampleboard", externalId: "dup-1", title: "Fractional CTO" });
+  it("reports every fit even when only one gig has an application", () => {
+    const first = seedGig({ sourceId: "exampleboard", externalId: "dup-1", title: "Fractional CTO" });
     const applied = seedGig({ sourceId: "exampleboard", externalId: "dup-2", title: "Fractional CTO" });
     seedApplication(applied);
     const result = reconcileTrackerRows(board, [row({ company: "", stageLabel: "Closed" })], { now: NOW });
-    expect(result.moved.map((m) => m.gigKey)).toEqual([applied]);
+    expect(result.moved).toEqual([]);
+    expect(result.unmatched).toMatchObject([{ reason: "ambiguous", candidateGigKeys: [first, applied] }]);
+  });
+
+  it("reports candidates with and without applications in the run summary", () => {
+    const first = seedGig({ sourceId: "exampleboard", externalId: "dup-1", title: "Fractional CTO" });
+    const second = seedGig({ sourceId: "exampleboard", externalId: "dup-2", title: "Fractional CTO" });
+    const third = seedGig({ sourceId: "exampleboard", externalId: "dup-3", title: "Fractional CTO" });
+    seedApplication(first);
+    seedApplication(second);
+    const result = reconcileTrackerRows(board, [row({ company: "", stageLabel: "Closed" })], { now: NOW });
+    expect(result.unmatched).toMatchObject([{ reason: "ambiguous", matchCount: 3, candidateGigKeys: [first, second, third] }]);
+    expect(result.moved).toEqual([]);
+    expect(summarizeTrackerSync(result).ambiguous).toEqual([[first, second, third]]);
   });
 });
 

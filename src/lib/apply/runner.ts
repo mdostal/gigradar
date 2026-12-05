@@ -5,7 +5,7 @@ import { listConfirmedDraftAnswers } from "../content/answer-sources.js";
 import { enqueueGigForApply } from "./apply-loop.js";
 import { findDuplicateApplication, sameCompanyRole } from "./dedupe.js";
 import { getDb, withTransaction } from "../store/db.js";
-import { finishInboxLead, listInboxLeads } from "../store/inbox-followups.js";
+import { finishInboxLead, isInboxLeadPending, listInboxLeads } from "../store/inbox-followups.js";
 import { isMailboxSource, sweepMailbox } from "../inbox/mailboxes.js";
 import type { Config, DraftContent, Gig, MatchResult, RankBucketAssignment, SourceConfig } from "../types.js";
 import { resolveLlmCredential, type LlmCredential } from "../config/env-store.js";
@@ -21,7 +21,7 @@ import { computeTier } from "../matching/score-tiering.js";
 import { applyAiVerification } from "../matching/ai-verify.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
 import { applyRankBucketAiOverlay, ruleOnlyRankBucketAssignment } from "../matching/rank-bucket-ai-overlay.js";
-import { gigKey, listApplyQueue, listGigs, listGroupScores, recordScan, saveDraft } from "../store/index.js";
+import { gigKey, listApplyQueue, listGigs, listGroupScores, recordScan, resolveGigKey, saveDraft } from "../store/index.js";
 import type { DbOption, RecordScanOptions, SourceScanBatch } from "../store/index.js";
 import { loadConfig } from "../config/load.js";
 import { assertDraftPayEligible, draftPayTerms } from "./pay.js";
@@ -504,6 +504,7 @@ export async function runRadar(
       const match = matches[0]!;
       const key = gigKey(match.gig.sourceId, match.gig.externalId);
       const queued = withTransaction(db, () => {
+        if (!isInboxLeadPending(lead, opts)) return false;
         if (!match.pass || match.tier === "red") {
           finishInboxLead(lead, "filtered", opts);
           return false;
@@ -517,9 +518,13 @@ export async function runRadar(
           finishInboxLead(lead, "duplicate", opts);
           return false;
         }
+        const stored = recordScan([{ sourceId: source.id, gigs: [match.gig], isFullScan: false }], opts).upserted[0]!;
+        if (!stored.inserted) {
+          finishInboxLead(lead, "duplicate", opts);
+          return false;
+        }
         if (!finishInboxLead(lead, "queued", opts)) return false;
-        recordScan([{ sourceId: source.id, gigs: [match.gig], isFullScan: false }], opts);
-        enqueueGigForApply(key, opts);
+        enqueueGigForApply(stored.key, opts);
         return true;
       });
       if (queued) {
@@ -597,7 +602,9 @@ export async function stageApplication(
 
   assertDraftPayEligible(r.gig, config);
   const format = resolveApplicationFormat(r.gig, config);
-  const key = gigKey(r.gig.sourceId, r.gig.externalId);
+  // A gig folded into another by a merge drafts under the kept record, where
+  // its resume override also moved.
+  const key = resolveGigKey(gigKey(r.gig.sourceId, r.gig.externalId), storeOpts);
   const override = getResumeOverride(key, storeOpts);
   if (resumeId !== undefined && !config.applyProfile.resumes?.some((record) => record.id === resumeId)) {
     throw new Error(`Unknown stored resume "${resumeId}".`);

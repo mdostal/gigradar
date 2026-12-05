@@ -161,6 +161,7 @@ describe("createServer: tool registration", () => {
         "list_trackers",
         "mark_draft_submitted",
         "mark_scheduling_answered",
+        "merge_gigs",
         "open_draft",
         "open_gig",
         "open_shortlist",
@@ -186,6 +187,7 @@ describe("createServer: tool registration", () => {
         "set_submit_policy",
         "submit_application",
         "test_custom_source",
+        "undo_gig_merge",
         "update_draft_content",
         "update_gig_status",
       ]);

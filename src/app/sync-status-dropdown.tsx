@@ -12,6 +12,7 @@ import type { SyncStatusSource } from "./sync-status-registry";
 type SourceSyncState = { status: "idle" } | { status: "syncing" } | { status: "done"; result: TrackerSyncResult } | { status: "error"; message: string };
 
 export function summarize(result: TrackerSyncResult): string {
+  if (result.outcome === "partial") return `Partial sync: read ${result.rows} of ${result.reportedRows} reported rows.`;
   const parts = [`${result.moved.length} moved`];
   if (result.found.length > 0) parts.push(`${result.found.length} newly tracked`);
   if (result.current.length > 0) parts.push(`${result.current.length} already current`);

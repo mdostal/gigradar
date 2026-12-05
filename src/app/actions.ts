@@ -1,5 +1,6 @@
 "use server";
 
+import { mergeGigs, undoGigMerge } from "@/lib/store/gig-merges";
 import { revalidatePath } from "next/cache";
 import { getGig, getInterviewPrep, recordScanCycle, saveInterviewPrep, setRankBucket, setStatus } from "@/lib/store";
 import type { GigStatus } from "@/lib/store";
@@ -294,15 +295,37 @@ export async function generatePrepPacketAction(key: string, resumeId?: string): 
 // id listTrackers() knows, so a tracker added later needs no new action.
 // ---------------------------------------------------------------------------
 
+function refreshGigViews(): void {
+  revalidatePath("/");
+  revalidatePath("/gigs");
+  revalidatePath("/metrics");
+}
+
+export async function mergeGigsAction(keepKey: string, duplicateKey: string): Promise<ActionResult<{ id: number }>> {
+  try {
+    const result = mergeGigs(keepKey, duplicateKey);
+    refreshGigViews();
+    return actionOk(result);
+  } catch (error) {
+    return actionErr(error);
+  }
+}
+
+export async function undoGigMergeAction(id: number): Promise<ActionResult<{ id: number }>> {
+  try {
+    const result = undoGigMerge(id);
+    refreshGigViews();
+    return actionOk(result);
+  } catch (error) {
+    return actionErr(error);
+  }
+}
+
 export async function reconcileTrackerAction(trackerId: string): Promise<ActionResult<TrackerSyncResult>> {
   try {
     registerAllTrackers();
     const result = await syncTracker(trackerId, loadConfig());
-    if (result.moved.length > 0 || result.found.length > 0) {
-      revalidatePath("/");
-      revalidatePath("/gigs");
-      revalidatePath("/metrics");
-    }
+    refreshGigViews();
     return actionOk(result);
   } catch (e) {
     return actionErr(e);

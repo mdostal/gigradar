@@ -3,6 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { BoardSyncStatus } from "../board-sync-status";
 
+vi.mock("@/lib/store/gigs", () => ({ getGig: (key: string) => ({ key }) }));
+vi.mock("@/lib/store/gig-merges", () => ({ listActiveGigMerges: () => [] }));
+vi.mock("../gig-merge-controls", () => ({ GigMergeControls: () => null, UndoGigMergeButton: () => null }));
+
 vi.mock("@/lib/config/save", () => ({
   readRawConfig: () => ({
     trackerStaleAfterHours: 12,
@@ -18,11 +22,7 @@ vi.mock("@/lib/config/save", () => ({
 }));
 const linkedin = vi.hoisted(() => ({ enabled: false, settings: {} as Record<string, unknown>, imported: false }));
 vi.mock("@/lib/store/tracker-runs", () => ({
-  latestTrackerRuns: () => [...(linkedin.imported ? [{
-    trackerId: "linkedin",
-    last: { outcome: "needs-human", error: "No attached browser or saved session is configured." },
-    lastOk: { ranAt: "2026-12-01T17:00:00.000Z", summary: { moved: 0, found: 3, unmatched: 0, unknownLabels: 0 } },
-  }] : []), {
+  latestTrackerRuns: () => [{
     trackerId: "gofractional",
     last: { outcome: "needs-sign-in", error: "Saved session expired." },
     lastOk: {
@@ -30,6 +30,18 @@ vi.mock("@/lib/store/tracker-runs", () => ({
       summary: { moved: 2, found: 1, unmatched: 0, unknownLabels: 0 },
     },
   }, {
+    trackerId: "wellfound",
+    last: { outcome: "partial", summary: { rows: 3, reportedRows: 5 } },
+    lastOk: null,
+  }, ...(linkedin.imported ? [{
+    trackerId: "linkedin",
+    last: { outcome: "needs-human", error: "No attached browser or saved session is configured." },
+    lastOk: { ranAt: "2026-12-01T17:00:00.000Z", summary: { moved: 0, found: 3, unmatched: 0, unknownLabels: 0 } },
+  }] : [{
+    trackerId: "linkedin",
+    last: { outcome: "ok", summary: { ambiguous: [["digest:invented", "linkedin:invented"]] } },
+    lastOk: null,
+  }]), {
     trackerId: "ateam",
     last: { outcome: "ok" },
     lastOk: {
@@ -48,7 +60,8 @@ it("shows the last successful changes alongside a later challenge and identifies
   expect(html).toContain("Status source: application email");
   expect(html).toContain("Wellfound");
   expect(html).toContain("No successful sync yet");
-  expect(html).not.toContain("LinkedIn");
+  expect(html).toContain("Read 3 of 5 reported rows.");
+  expect(html).toContain("Ambiguous row fits digest:invented, linkedin:invented");
 });
 
 it("shows stale boards on Today using the configured threshold and latest attempt", () => {
