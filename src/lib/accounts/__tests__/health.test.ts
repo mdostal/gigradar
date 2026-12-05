@@ -93,6 +93,18 @@ describe("accountHealth", () => {
     expect(stale.overall).toBe("attention");
   });
 
+  it("flags a sync whose page could not be read, even right after an ok run", () => {
+    const h = accountHealth(wellfound, inputs({
+      trackerRuns: new Map([["wellfound", { last: { ranAt: hoursAgo(1), outcome: "parse-failed" }, lastOk: { ranAt: hoursAgo(2) } }]]),
+    }));
+    expect(h.signals.find((s) => s.kind === "tracker-sync")).toMatchObject({
+      status: "attention",
+      at: hoursAgo(1),
+      detail: "Last sync could not read the page (the board may have changed its layout).",
+    });
+    expect(h.overall).toBe("attention");
+  });
+
   it("honours the configured tracker stale threshold", () => {
     const h = accountHealth(wellfound, inputs({
       trackerStaleAfterHours: 48,

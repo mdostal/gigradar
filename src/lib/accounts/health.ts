@@ -7,6 +7,7 @@
 
 import type { AccountConfig } from "../types.js";
 import { getPlatform } from "./platforms.js";
+import type { TrackerRunOutcome } from "../store/tracker-runs.js";
 
 export type SignalStatus = "ok" | "attention" | "stale" | "never" | "not-applicable";
 
@@ -37,7 +38,7 @@ export interface SessionSignalInput {
 }
 
 export interface TrackerSignalInput {
-  last: { ranAt: string; outcome: "ok" | "partial" | "needs-sign-in" | "needs-human" | "failed"; error?: string | null };
+  last: { ranAt: string; outcome: TrackerRunOutcome; error?: string | null };
   lastOk: { ranAt: string } | null;
 }
 
@@ -122,6 +123,7 @@ function trackerSignal(trackerId: string, inputs: HealthInputs): HealthSignal {
   const { last, lastOk } = run;
   if (last.outcome === "needs-sign-in") return { kind: "tracker-sync", subject: trackerId, status: "attention", at: last.ranAt, detail: "Last sync needs sign-in." };
   if (last.outcome === "needs-human") return { kind: "tracker-sync", subject: trackerId, status: "attention", at: last.ranAt, detail: "Last sync needs a person (a check page or prompt)." };
+  if (last.outcome === "parse-failed") return { kind: "tracker-sync", subject: trackerId, status: "attention", at: last.ranAt, detail: "Last sync could not read the page (the board may have changed its layout)." };
   if (last.outcome === "failed") return { kind: "tracker-sync", subject: trackerId, status: "attention", at: last.ranAt, detail: "Last sync failed." };
   const okAt = lastOk?.ranAt ?? last.ranAt;
   if (ageHours(okAt, inputs.now) > inputs.trackerStaleAfterHours) {
