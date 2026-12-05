@@ -39,11 +39,12 @@ export function importTrackerRows(trackerId: string, input: TrackerImportInput, 
     takenAt = at.toISOString();
   }
 
+  const list = input.list?.trim();
   let rows: TrackerRow[];
   if (input.html !== undefined) {
     if (!tracker.parse) throw new Error(`status tracker "${trackerId}" cannot parse a saved page; pass rows instead`);
     try {
-      rows = parseTrackerRows(tracker.parse(input.html));
+      rows = parseTrackerRows(tracker.parse(input.html, list));
     } catch (error) {
       if (error instanceof TrackerCountGap) return recordPartialTrackerRun(tracker.id, error, { ...opts, now: takenAt });
       throw error;
@@ -64,7 +65,6 @@ export function importTrackerRows(trackerId: string, input: TrackerImportInput, 
       return recordPartialTrackerRun(tracker.id, gap, { ...opts, now: takenAt });
     }
   }
-  const list = input.list?.trim();
   if (list) rows = rows.map((row) => (row.list === undefined ? { ...row, list } : row));
   return applyTrackerRows(tracker, rows, "import", { ...opts, now: takenAt });
 }
