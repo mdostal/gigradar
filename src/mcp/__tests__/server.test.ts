@@ -140,6 +140,7 @@ describe("createServer: tool registration", () => {
         "get_submit_policy",
         "import_applications",
         "import_platform_capture",
+        "import_profile_snapshot",
         "import_source_snapshot",
         "import_tracker_rows",
         "ingest_interview_invite",

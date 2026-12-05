@@ -5,6 +5,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import { importProfileSnapshot, ImportProfileInputSchema } from "../../lib/accounts/import-profile.js";
 import { loadAccountsView, removeAccount, upsertAccount } from "../../lib/accounts/registry.js";
 import { importPlatformCapture, platformWatchHistory, platformWatchPlan, WatchAccountId, WatchImportInput, WatchPageInput } from "../../lib/accounts/platform-watch.js";
 import { AccountConfigSchema } from "../../lib/config/schema.js";
@@ -42,6 +43,17 @@ export function registerAccountTools(server: McpServer): void {
       annotations: READ_ONLY,
     },
     () => runTool(listAccounts),
+  );
+
+  server.registerTool(
+    "import_profile_snapshot",
+    {
+      title: "Import a profile snapshot",
+      description: "Store a dated capture of a configured account profile. Accepts the JSON returned by the platform extractor, saved HTML, or fetchWebsite for a configured website account. Returns changes from each view's previous snapshot and differences between the latest views.",
+      inputSchema: ImportProfileInputSchema,
+      annotations: WRITE_OPEN_WORLD,
+    },
+    (input) => runTool(() => importProfileSnapshot(input)),
   );
 
   server.registerTool(

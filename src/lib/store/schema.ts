@@ -229,6 +229,17 @@ ${TRACKER_RUNS_SQL}
 -- in date order. A read identical to the tracker's previous one only moves
 -- \`last_seen_at\`. This is the owner's own application list in the
 -- owner's own database; it is never logged or returned in a run summary.
+CREATE TABLE IF NOT EXISTS profile_snapshots (
+  id INTEGER PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  view TEXT NOT NULL CHECK (view IN ('public', 'preview', 'client')),
+  taken_at TEXT NOT NULL,
+  snapshot TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_profile_snapshots_account
+  ON profile_snapshots(account_id, platform, view, taken_at, id);
+
 CREATE TABLE IF NOT EXISTS tracker_snapshots (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tracker_id TEXT NOT NULL,
