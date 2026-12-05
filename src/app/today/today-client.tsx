@@ -1,11 +1,12 @@
 "use client";
+import type { listInboxFollowups, listInboxLeads, listInboxOutcomes } from "@/lib/store/inbox-followups";
 
 // gigradar-command-center epic, daily-shortlist-page story. The fast
 // daily check-in counterpart to Dashboard's full working view (Signal
 // Deck) -- ships the verified, bug-free Daily Shortlist concept's IA
 // "as is" per the owner's own words, reusing the SAME real data/actions
 // dashboard-client.tsx already uses (never a second, parallel data model).
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fraunces, IBM_Plex_Mono, Libre_Franklin } from "next/font/google";
@@ -214,6 +215,10 @@ const shortlistMonoFont = IBM_Plex_Mono({ subsets: ["latin"], weight: ["400", "5
 
 export function TodayClient({
   gigs,
+  interviewActions,
+  inboxFollowups = [],
+  inboxMailOutcomes = [],
+  inboxLeads = [],
   draftedGigKeys = new Set(),
   initialPrepByGigKey = {},
   engagementProfiles = [],
@@ -222,6 +227,10 @@ export function TodayClient({
   rankBucketGroupId,
 }: {
   gigs: StoredGig[];
+  interviewActions?: ReactNode;
+  inboxFollowups?: ReturnType<typeof listInboxFollowups>;
+  inboxMailOutcomes?: ReturnType<typeof listInboxOutcomes>;
+  inboxLeads?: ReturnType<typeof listInboxLeads>;
   draftedGigKeys?: ReadonlySet<string>;
   initialPrepByGigKey?: Readonly<Record<string, PrepPacketContent>>;
   engagementProfiles?: { id: string; label: string }[];
@@ -289,22 +298,6 @@ export function TodayClient({
 
   const visible = useMemo(() => gigs.filter(matches), [gigs, tier, band, hideOutOfBand, rankBucket, status, source, profile, seenWindow, search]);
 
-  // "Today's Picks" -- green + new, ranked by real match quality where one
-  // exists, most-recently-seen first as the tiebreak (and the fallback for
-  // the many gigs with no computed matchScore yet -- see gigs-picks-rank-
-  // by-score story). Deliberately re-filters the FULL gigs array by the
-  // same `matches()` predicate (not `visible` -- picks always apply the
-  // active filters too, per the verified concept's own behavior) rather
-  // than a second data path.
-  //
-  // Live-confirmed real bug this fixes (picks-quality audit, 2026-09-15):
-  // sorting by recency alone let a single un-scored, recently-seen gig
-  // outrank a $200-250/hr fractional CTO contract scoring 0.41 -- the
-  // highest real matchScore in the owner's own database, which recency
-  // sort buried at position 25 of 59 and never surfaced here at all. A
-  // missing matchScore sorts as -Infinity (always below any real score,
-  // never treated as "0 -- bad match"), so unscored gigs fall back to
-  // exactly today's old recency ordering among themselves.
   const picks = useMemo(
     () =>
       gigs
@@ -319,7 +312,7 @@ export function TodayClient({
     const byStatus = new Map<GigStatus, StoredGig[]>();
     for (const s of ALL_STATUSES) byStatus.set(s, []);
     for (const g of visible) byStatus.get(g.status)?.push(g);
-    return ALL_STATUSES.map((s) => ({ status: s, gigs: byStatus.get(s) ?? [] })).filter((group) => group.gigs.length > 0);
+    return ALL_STATUSES.map((s) => ({ status: s, gigs: s === "new" ? (byStatus.get(s) ?? []).sort(comparePicksRank) : byStatus.get(s) ?? [] })).filter((group) => group.gigs.length > 0);
   }, [visible]);
 
   // The flat, in-render-order list of Full Roster rows -- the SAME order
@@ -454,6 +447,85 @@ export function TodayClient({
           </div>
         </div>
       </header>
+
+      {interviewActions}
+
+      {inboxFollowups.length > 0 && (
+        <section aria-labelledby="inbox-followups-heading" className={styles.inboxFollowups}>
+          <h2 id="inbox-followups-heading">Waiting on me</h2>
+          <ul>
+            {inboxFollowups.map((followup) => (
+              <li key={followup.gmailUrl}>
+                <p><strong>{followup.title ?? followup.subject ?? "Application follow-up"}</strong>
+                  {followup.company && ` · ${followup.company}`}
+                </p>
+                <p>
+                  {followup.sender ?? "Sender unavailable"}{" · Since "}
+                  <time dateTime={followup.receivedAt}>{followup.receivedAt.slice(0, 10)}</time>
+                </p>
+                <p>{followup.action}</p>
+                {followup.gmailUrl.startsWith("https://") ? (
+                  <button type="button" className={styles.chip} onClick={() => void openExternalLink(followup.gmailUrl)}>
+                    Open in Gmail
+                  </button>
+                ) : (
+                  <p>In your mailbox {followup.gmailUrl.slice(5, followup.gmailUrl.indexOf("/"))}</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {inboxMailOutcomes.length > 0 && (
+        <section aria-labelledby="unmatched-mail-heading" className={styles.inboxFollowups}>
+          <h2 id="unmatched-mail-heading">Mail outcomes</h2>
+          <ul>
+            {inboxMailOutcomes.map((item) => (
+              <li key={item.id}>
+                <p><strong>{item.subject ?? gigs.find((gig) => gig.key === item.gigKey)?.title ?? "Application email"}</strong></p>
+                <p>
+                  {item.outcome === "interview" ? "Interview request" : item.outcome === "confirmation" ? "Confirmation" : "Rejection"}
+                  {!item.gigKey && " · Needs matching"}
+                  {item.senderDomain && ` · ${item.senderDomain}`}
+                  {" · "}<time dateTime={item.receivedAt}>{item.receivedAt.slice(0, 10)}</time>
+                </p>
+                {item.gmailUrl.startsWith("https://") ? (
+                  <button type="button" className={styles.chip} onClick={() => void openExternalLink(item.gmailUrl)}>
+                    Open in Gmail
+                  </button>
+                ) : (
+                  <p>In your mailbox {item.gmailUrl.slice(5, item.gmailUrl.indexOf("/"))}</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {inboxLeads.length > 0 && (
+        <section aria-labelledby="inbox-leads-heading" className={styles.inboxFollowups}>
+          <h2 id="inbox-leads-heading">Inbox leads</h2>
+          <ul>
+            {inboxLeads.map((lead) => (
+              <li key={JSON.stringify([lead.mailbox, lead.messageId])}>
+                <p><strong>{lead.gig.title}</strong>{" · "}{lead.gig.company}</p>
+                <p>
+                  {{ pending: "Awaiting matching", queued: "Queued", filtered: "Filtered by matching rules", duplicate: "Already tracked" }[lead.state]}
+                  {" · "}<time dateTime={lead.receivedAt}>{lead.receivedAt.slice(0, 10)}</time>
+                </p>
+                {lead.gmailUrl.startsWith("https://") ? (
+                  <button type="button" className={styles.chip} onClick={() => void openExternalLink(lead.gmailUrl)}>
+                    Open in Gmail
+                  </button>
+                ) : (
+                  <p>In your mailbox {lead.gmailUrl.slice(5, lead.gmailUrl.indexOf("/"))}</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <div className={styles.toolbar}>
         <div className={styles.chipGroup}>

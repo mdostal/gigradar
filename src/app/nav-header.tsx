@@ -35,8 +35,10 @@ import type { IssuesBadgeInfo } from "./issues-badge";
  */
 export function groupPillHref(pathname: string, groupId: string | null): string {
   const onGigsRoute = pathname === "/gigs" || /^\/[^/]+\/gigs$/.test(pathname);
-  if (groupId === null) return onGigsRoute ? "/gigs" : "/";
-  return onGigsRoute ? `/${groupId}/gigs` : `/${groupId}`;
+  // PANT-1910: on Today, a pill switches to that line's own Today page.
+  const onTodayRoute = pathname === "/today" || /^\/[^/]+\/today$/.test(pathname);
+  if (groupId === null) return onGigsRoute ? "/gigs" : onTodayRoute ? "/today" : "/";
+  return onGigsRoute ? `/${groupId}/gigs` : onTodayRoute ? `/${groupId}/today` : `/${groupId}`;
 }
 
 export const NAV_LINKS = [
@@ -44,8 +46,13 @@ export const NAV_LINKS = [
   { href: "/gigs", label: "All Gigs" },
   { href: "/today", label: "Today" },
   { href: "/metrics", label: "Metrics" },
+  { href: "/evals", label: "Evals" },
   { href: "/drafts", label: "Drafts" },
   { href: "/profile", label: "Career profile" },
+  { href: "/content", label: "Content" },
+  { href: "/apply", label: "Apply" },
+  { href: "/applied", label: "Applied" },
+  { href: "/pipeline", label: "Pipeline" },
   { href: "/profile-assist", label: "Profile assist" },
   { href: "/chat", label: "Chat" },
   { href: "/issues", label: "Issues" },
@@ -93,9 +100,9 @@ export function NavHeader({
           already resolves to the Dashboard nav link below, so no separate
           home link is needed either. */}
       <nav className="mx-auto flex max-w-6xl items-center gap-6 px-6 py-3">
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {NAV_LINKS.map((link) => {
-            const active = pathname === link.href;
+            const active = pathname === link.href || (link.href === "/today" && /^\/[^/]+\/today$/.test(pathname));
             return (
               <Link
                 key={link.href}

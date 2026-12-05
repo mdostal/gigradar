@@ -3,12 +3,29 @@
 import { revalidatePath } from "next/cache";
 import { actionErr, actionOk } from "@/lib/actions/result";
 import { runRadar } from "@/lib/apply/runner";
-import { checkCaptureReadiness, type CaptureReadiness } from "@/lib/auth/capture-guidance";
-import { closeCopilotSession, getCopilotPage, openCopilotSession } from "@/lib/auth/verification-copilot-session";
+import {
+  checkCaptureReadiness,
+  type CaptureReadiness,
+} from "@/lib/auth/capture-guidance";
+import {
+  HUMAN_VERIFICATION_ISSUE_TITLE,
+  markApplicationSent,
+  resumeAfterHumanVerification,
+} from "@/lib/apply/apply-loop";
+import {
+  closeCopilotSession,
+  getCopilotPage,
+  openApplyCopilotSession,
+  openCopilotSession,
+} from "@/lib/auth/verification-copilot-session";
 import { loadConfig } from "@/lib/config/load";
 import { resolveLlmCredential } from "@/lib/config/env-store";
 import { readRawConfig } from "@/lib/config/save";
-import { resolveIssue, resolveIssuesForSource } from "@/lib/notify/issues";
+import {
+  listIssues,
+  resolveIssue,
+  resolveIssuesForSource,
+} from "@/lib/notify/issues";
 import { registerAllSources } from "@/lib/sources/register-all";
 import type { ActionResult } from "@/lib/actions/result";
 
@@ -20,7 +37,9 @@ import type { ActionResult } from "@/lib/actions/result";
  * established for `/config`). Every route shares the same root layout, so
  * `/` is enough to cover the badge everywhere, not just the dashboard.
  */
-export async function resolveIssueAction(id: string): Promise<ActionResult<null>> {
+export async function resolveIssueAction(
+  id: string,
+): Promise<ActionResult<null>> {
   try {
     resolveIssue(id);
   } catch (e) {
@@ -53,9 +72,15 @@ function rawSessionStatePathFor(sourceId: string): string | undefined {
   const raw = readRawConfig();
   const sources = Array.isArray(raw.sources) ? raw.sources : [];
   const entry = sources.find(
-    (s): s is Record<string, unknown> => typeof s === "object" && s !== null && (s as Record<string, unknown>).id === sourceId,
+    (s): s is Record<string, unknown> =>
+      typeof s === "object" &&
+      s !== null &&
+      (s as Record<string, unknown>).id === sourceId,
   );
-  const settings = entry && typeof entry.settings === "object" && entry.settings !== null ? (entry.settings as Record<string, unknown>) : undefined;
+  const settings =
+    entry && typeof entry.settings === "object" && entry.settings !== null
+      ? (entry.settings as Record<string, unknown>)
+      : undefined;
   const value = settings?.sessionStatePath;
   return typeof value === "string" ? value : undefined;
 }
@@ -72,16 +97,25 @@ function rawSessionStatePathFor(sourceId: string): string | undefined {
  * reasoning `startCaptureAction()` (config/actions.ts) already documents
  * for its own identical case.
  */
-export async function openCopilotSessionAction(sourceId: string, blockedUrl: string): Promise<ActionResult<{ sessionId: string }>> {
+export async function openCopilotSessionAction(
+  sourceId: string,
+  blockedUrl: string,
+): Promise<ActionResult<{ sessionId: string }>> {
   const sessionStatePathSetting = rawSessionStatePathFor(sourceId);
   if (!sessionStatePathSetting) {
     return actionErr(
-      new Error(`gigradar issues: source "${sourceId}" has no captured session yet — capture a login for it in /config first.`),
+      new Error(
+        `gigradar issues: source "${sourceId}" has no captured session yet — capture a login for it in /config first.`,
+      ),
     );
   }
 
   try {
-    const { sessionId } = await openCopilotSession(sourceId, blockedUrl, sessionStatePathSetting);
+    const { sessionId } = await openCopilotSession(
+      sourceId,
+      blockedUrl,
+      sessionStatePathSetting,
+    );
     return actionOk({ sessionId });
   } catch (e) {
     return actionErr(e);
@@ -97,10 +131,17 @@ export async function openCopilotSessionAction(sourceId: string, blockedUrl: str
  * (config/actions.ts) already established for the identical UI pattern on
  * Capture Login.
  */
-export async function checkCopilotReadinessAction(sessionId: string, sourceId: string): Promise<ActionResult<CaptureReadiness>> {
+export async function checkCopilotReadinessAction(
+  sessionId: string,
+  sourceId: string,
+): Promise<ActionResult<CaptureReadiness>> {
   const credential = resolveLlmCredential();
   if (!credential) {
-    return actionErr(new Error("No Anthropic API key configured — set one in Config before checking readiness."));
+    return actionErr(
+      new Error(
+        "No Anthropic API key configured — set one in Config before checking readiness.",
+      ),
+    );
   }
 
   try {
@@ -121,7 +162,10 @@ export async function checkCopilotReadinessAction(sessionId: string, sourceId: s
  * must never depend on the issue-store write succeeding) but the specific
  * error is surfaced rather than silently swallowed.
  */
-export async function finishCopilotSessionAction(sessionId: string, issueId: string): Promise<ActionResult<null>> {
+export async function finishCopilotSessionAction(
+  sessionId: string,
+  issueId: string,
+): Promise<ActionResult<null>> {
   await closeCopilotSession(sessionId);
 
   try {
@@ -132,6 +176,98 @@ export async function finishCopilotSessionAction(sessionId: string, issueId: str
   revalidatePath("/issues");
   revalidatePath("/");
   return actionOk(null);
+}
+
+// ---------------------------------------------------------------------------
+// Apply co-pilot (PANT-1867): the same co-pilot, opened on an application
+// that stopped on a CAPTCHA, a Cloudflare check or an emailed security
+// code. The queue item and URL come from the issue as stored, never from
+// the client. "I'm done" closes the window, resolves the issue and puts
+// the parked application back in the queue (resumeAfterHumanVerification(),
+// which leaves an item that may already have been sent for the owner to
+// check instead).
+// ---------------------------------------------------------------------------
+
+/** The parked application an open apply-verification issue points at. */
+function applyVerificationTarget(issueId: string): {
+  queueId: number;
+  blockedUrl: string;
+} {
+  const issue = listIssues({ open: true }).find((i) => i.id === issueId);
+  if (!issue) throw new Error("gigradar issues: this issue is no longer open.");
+  const queueId = issue.context?.applyQueueId;
+  const blockedUrl = issue.context?.blockedUrl;
+  if (
+    issue.title !== HUMAN_VERIFICATION_ISSUE_TITLE ||
+    typeof queueId !== "number" ||
+    typeof blockedUrl !== "string"
+  ) {
+    throw new Error(
+      "gigradar issues: this issue is not an application waiting on human verification.",
+    );
+  }
+  return { queueId, blockedUrl };
+}
+
+/** Opens the co-pilot browser on the application form the issue's queue item stopped on. */
+export async function openApplyCopilotAction(
+  issueId: string,
+): Promise<ActionResult<{ sessionId: string; sessionKey: string }>> {
+  try {
+    const { queueId, blockedUrl } = applyVerificationTarget(issueId);
+    const { sessionId, sourceId } = await openApplyCopilotSession(
+      queueId,
+      blockedUrl,
+    );
+    return actionOk({ sessionId, sessionKey: sourceId });
+  } catch (e) {
+    return actionErr(e);
+  }
+}
+
+/**
+ * Finishing the co-pilot for an application closes the window (whatever
+ * else fails) and resolves the issue. The owner says how it ended:
+ * - `"requeue"`: the challenge is cleared and the application was not sent;
+ *   the parked item goes back in the queue (resumeAfterHumanVerification()).
+ * - `"sent"`: the owner finished and sent the form in that window; it is
+ *   recorded as sent (markApplicationSent()) so it is never sent again.
+ */
+export async function finishApplyCopilotAction(
+  sessionId: string,
+  issueId: string,
+  how: "requeue" | "sent" = "requeue",
+): Promise<ActionResult<{ resumed: boolean; note: string }>> {
+  await closeCopilotSession(sessionId);
+  let outcome: { resumed: boolean; note: string };
+  try {
+    const { queueId } = applyVerificationTarget(issueId);
+    if (how === "sent") {
+      markApplicationSent(queueId);
+      resolveIssue(issueId);
+      revalidatePath("/issues");
+      revalidatePath("/apply");
+      revalidatePath("/");
+      return actionOk({
+        resumed: false,
+        note: "Recorded as sent. It will not be sent again.",
+      });
+    }
+    const resumed = resumeAfterHumanVerification(queueId);
+    outcome = resumed.resumed
+      ? { resumed: true, note: "The application is back in the queue." }
+      : {
+          resumed: false,
+          note: `The application was not requeued: ${resumed.reason}.`,
+        };
+    resolveIssue(issueId);
+  } catch (e) {
+    return actionErr(e);
+  }
+  revalidatePath("/issues");
+  revalidatePath("/apply");
+  revalidatePath("/");
+  return actionOk(outcome);
 }
 
 // ---------------------------------------------------------------------------
@@ -174,18 +310,29 @@ export interface RetrySourceResult {
  * genuinely valid, already-configured source (live-verified this session
  * against "fractionus" before this fix).
  */
-export async function retrySourceAction(sourceId: string): Promise<ActionResult<RetrySourceResult>> {
+export async function retrySourceAction(
+  sourceId: string,
+): Promise<ActionResult<RetrySourceResult>> {
   await registerAllSources();
   const config = loadConfig();
   const source = config.sources.find((s) => s.id === sourceId);
   if (!source) {
-    return actionErr(new Error(`gigradar issues: no source configured with id "${sourceId}".`));
+    return actionErr(
+      new Error(`gigradar issues: no source configured with id "${sourceId}".`),
+    );
   }
 
-  const singleSourceConfig = { ...config, sources: [{ ...source, enabled: true }] };
+  const singleSourceConfig = {
+    ...config,
+    sources: [{ ...source, enabled: true }],
+  };
 
   try {
-    const result = await runRadar(singleSourceConfig, {}, { credential: resolveLlmCredential() });
+    const result = await runRadar(
+      singleSourceConfig,
+      {},
+      { credential: resolveLlmCredential() },
+    );
     const failure = result.errors.find((e) => e.sourceId === sourceId);
     if (failure) {
       return actionErr(new Error(failure.message));

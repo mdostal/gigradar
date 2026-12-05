@@ -9,17 +9,18 @@
 // isolation is deliberate (src/lib/submit/adapter.ts's SubmitAdapter
 // registry, kept fully independent). evaluateAutoFire() only ever calls
 // `adapter.submit(...)` through the registry's opaque interface.
-import type { AutoFireDecision, AutoFireRuleConfig, Config, DraftContent, Gig, MatchBand, Tier } from "../types.js";
-import { getDb, getDraft, getGig, recordAutoFireDecision } from "../store/index.js";
+import type { AutoFireDecision, AutoFireRuleConfig, Config, DraftContent, Gig, MatchBand, SubmitMode, Tier } from "../types.js";
+import { countRecentApplications, getDb, getDraft, getGig, recordAutoFireDecision } from "../store/index.js";
 import type { DbOption } from "../store/index.js";
 import { getSubmitAdapter } from "../submit/adapter.js";
+import { passesAutoFit, resolveSubmitMode } from "./submit-policy.js";
 
 /**
  * Counts every `application_drafts` row for gigs from `sourceId` tiered
- * `tier` whose status is `'approved'` OR `'submitted'` -- `'submitted'`
- * counts too because every submission this codebase can produce today was,
- * at minimum, approved along the way first (there is no other path to
- * `'submitted'` yet). Never counts `'draft'`/`'rejected'`/`'submitting'`.
+ * `tier` that the owner approved: status `'approved'`, or `'submitted'`
+ * with an `approved_at` stamp. A draft sent with no approval (the `auto`
+ * mode, or one recorded as sent by hand) is not an approval and never
+ * counts toward graduation. Never counts `'draft'`/`'rejected'`/`'submitting'`.
  *
  * `opts.groupId` (group-aware-auto-fire-trust story): when set, ALSO
  * requires that gig's OWN `matched_group_tiers[groupId]` equal `tier` --
@@ -48,7 +49,8 @@ export function approvedCount(sourceId: string, tier: Tier, opts: DbOption & { g
        JOIN gigs ON gigs.key = application_drafts.gig_key
        WHERE gigs.source_id = :source_id
          AND ${tierCondition}
-         AND application_drafts.status IN ('approved', 'submitted')`,
+         AND (application_drafts.status = 'approved'
+              OR (application_drafts.status = 'submitted' AND application_drafts.approved_at IS NOT NULL))`,
     )
     .get({ source_id: sourceId, tier, ...(opts.groupId !== undefined ? { group_id: opts.groupId } : {}) }) as { n: number };
   return row.n;
@@ -139,30 +141,9 @@ export function checkGigIsFresh(status: string, unavailableSince: string | null)
   return status === "new" && unavailableSince === null;
 }
 
-/**
- * Counts `fired: true` autofire_decisions for `sourceId` within the 24h
- * window ending at `now` -- a rolling window, not a calendar-day bucket (a
- * rolling window can't be gamed by firing a batch right at midnight).
- */
-export function dailyFireCount(sourceId: string, now: string, opts: DbOption = {}): number {
-  const db = opts.db ?? getDb();
-  const cutoff = new Date(new Date(now).getTime() - 24 * 60 * 60 * 1000).toISOString();
-  const row = db
-    .prepare(
-      `SELECT COUNT(*) AS n
-       FROM autofire_decisions
-       JOIN gigs ON gigs.key = autofire_decisions.gig_key
-       WHERE gigs.source_id = :source_id
-         AND autofire_decisions.fired = 1
-         AND autofire_decisions.decided_at >= :cutoff`,
-    )
-    .get({ source_id: sourceId, cutoff }) as { n: number };
-  return row.n;
-}
-
-/** Check 4: no more than `rule.dailyCap` auto-fires for this source in the trailing 24h. */
-export function checkDailyCapNotExceeded(sourceId: string, rule: AutoFireRuleConfig, now: string, opts: DbOption = {}): boolean {
-  return dailyFireCount(sourceId, now, opts) < rule.dailyCap;
+/** Apply the selected rule's limit to submissions from all sources and channels. */
+export function checkDailyCapNotExceeded(rule: AutoFireRuleConfig, now: string, opts: DbOption = {}): boolean {
+  return countRecentApplications(now, opts) < rule.dailyCap;
 }
 
 /**
@@ -264,109 +245,157 @@ function resolveAutoFireCandidate(
 // ---------------------------------------------------------------------------
 
 /**
- * Decides whether `gigKey` should auto-fire right now, and WHY either way.
- * Every call persists exactly one `autofire_decisions` row via
- * recordAutoFireDecision(), fired or not -- the audit trail is unconditional.
+ * How the submission would be carried out. `adapter` (the default) needs a
+ * registered SubmitAdapter for the gig's source. `agent` is for a caller
+ * that submits by other means (an agent filling the form in a browser) and
+ * only needs the policy's verdict, so the adapter check is skipped.
  */
-export function evaluateAutoFire(gigKey: string, config: Config, opts: DbOption & { now?: string } = {}): AutoFireDecision {
+export type SubmitChannel = "adapter" | "agent";
+
+/**
+ * Decides whether `gigKey` should be submitted right now, and WHY either
+ * way, under the owner's submit policy (`Config.submitPolicy`, see
+ * submit-policy.ts). Every call persists exactly one `autofire_decisions`
+ * row via recordAutoFireDecision(), fired or not -- the audit trail is
+ * unconditional.
+ *
+ * Per mode:
+ * - `manual`: never fires.
+ * - `on-approval`: fires once the draft is `approved`. No tier/band check:
+ *   the owner approved this exact draft.
+ * - `graduated`: the `autoFire` rule for the pair must exist, be enabled
+ *   and have graduated; then green + in-band. Unchanged from before the
+ *   policy existed, and what an omitted policy means.
+ * - `auto`: fires with no per-draft approval when the gig passes
+ *   `passesAutoFit()` (tiers in `autoTiers`, in-band unless turned off).
+ *
+ * Every mode also needs: the kill switch off, a registered SubmitAdapter
+ * (unless `channel: "agent"`), a draft that isn't rejected or already in
+ * flight and whose text passes the sanity check, a fresh gig, and the
+ * daily cap not reached. With `submitPolicy.dryRun` a passing decision is
+ * recorded as not fired, with `dryRun: true`.
+ */
+export function evaluateAutoFire(
+  gigKey: string,
+  config: Config,
+  opts: DbOption & { now?: string; channel?: SubmitChannel } = {},
+): AutoFireDecision {
   const now = opts.now ?? new Date().toISOString();
+  const channel = opts.channel ?? "adapter";
+  let mode: SubmitMode | undefined;
 
   const stop = (reasons: string[], ruleSnapshot?: AutoFireRuleConfig): AutoFireDecision => {
-    const decision: AutoFireDecision = { gigKey, decidedAt: now, fired: false, reasons, ruleSnapshot };
+    const decision: AutoFireDecision = { gigKey, decidedAt: now, fired: false, reasons, ruleSnapshot, mode };
     recordAutoFireDecision(decision, { db: opts.db, now });
     return decision;
   };
 
   // Input validation FIRST, before any policy decision -- autofire_decisions.gig_key
   // has a real FK to gigs(key) (schema.ts), so there is nothing valid to persist a
-  // decision against for a gigKey that doesn't exist. Not a real production path
-  // (the orchestration layer only ever calls this right after staging a real
-  // draft for a real gig) -- this guards against a bad gigKey outright, never
-  // silently, but without violating the FK by trying to log against nothing.
+  // decision against for a gigKey that doesn't exist.
   const gig = getGig(gigKey, { db: opts.db });
   if (!gig) {
     return { gigKey, decidedAt: now, fired: false, reasons: [`no such gig: ${gigKey}`] };
   }
 
-  // Step 0: global kill switch -- checked before any per-pair rule is even loaded.
+  // Step 0: global kill switch -- stops every mode, checked before anything else.
   if (config.autoFire?.killSwitch === true) {
     return stop(["kill switch enabled"]);
   }
 
-  // Step 1: is there a configured rule applicable to this gig at all? --
-  // resolveAutoFireCandidate() (see its own doc comment above) walks every
-  // group this gig matched (falling back to the flat, primary-group
-  // `Gig.tier` for a gig with no `matchedGroupTiers` at all, byte-identical
-  // to this step's pre-existing single-candidate behavior) and picks the
-  // first one with an applicable rule, preferring an enabled one.
-  const { tier, groupId, rule } = resolveAutoFireCandidate(gig, config);
-  if (!rule) {
-    return stop([`no auto-fire rule configured for (${gig.sourceId}, ${tier ?? "unset"}${groupId !== undefined ? `, group "${groupId}"` : ""})`]);
+  // Step 1: which mode does the owner's policy give this gig?
+  const resolved = resolveSubmitMode(gig, config);
+  mode = resolved.mode;
+  if (mode === "manual") {
+    return stop([`submit policy is "manual" for this gig (${resolved.from === "override" ? "override" : "policy default"}): nothing is sent automatically`]);
   }
 
-  // Step 2: is this pair's rule enabled?
-  if (!rule.enabled) {
-    return stop([`auto-fire rule disabled for this (source, tier) pair${rule.groupId !== undefined ? ` (group "${rule.groupId}")` : ""}`], rule);
+  const draft = getDraft(gigKey, { db: opts.db });
+  const failedChecks: string[] = [];
+  let rule: AutoFireRuleConfig | undefined;
+  let cap: number | undefined;
+
+  if (mode === "graduated") {
+    // Steps 2-4 of the graduated-auto-fire-trust tree: a rule exists, is
+    // enabled, and the pair has graduated. resolveAutoFireCandidate() (see
+    // its own doc comment above) walks every group this gig matched and
+    // picks the first one with an applicable rule, preferring an enabled one.
+    const candidate = resolveAutoFireCandidate(gig, config);
+    const { tier, groupId } = candidate;
+    rule = candidate.rule;
+    if (!rule) {
+      return stop([`no auto-fire rule configured for (${gig.sourceId}, ${tier ?? "unset"}${groupId !== undefined ? `, group "${groupId}"` : ""})`]);
+    }
+    if (!rule.enabled) {
+      return stop([`auto-fire rule disabled for this (source, tier) pair${rule.groupId !== undefined ? ` (group "${rule.groupId}")` : ""}`], rule);
+    }
+    // Scoped to `rule.groupId` -- the WINNING RULE's own configured group
+    // (see findAutoFireRule()'s doc comment): a group-scoped rule's count
+    // stays isolated to that group's own approvals.
+    if (!isGraduated(gig.sourceId, rule.tier, config, { db: opts.db, groupId: rule.groupId })) {
+      const count = approvedCount(gig.sourceId, rule.tier, { db: opts.db, groupId: rule.groupId });
+      return stop([`not yet graduated: ${count}/${rule.minApprovals} approvals${rule.groupId !== undefined ? ` for group "${rule.groupId}"` : ""}`], rule);
+    }
+    cap = rule.dailyCap;
+    // `matchBand` is read from the SAME winning group's own
+    // `matchedGroupBands` when this decision resolved to a specific group,
+    // falling back to the flat `Gig.matchBand` when groupId is undefined.
+    const matchBand = groupId !== undefined ? gig.matchedGroupBands?.[groupId] : gig.matchBand;
+    if (!checkTierIsGreen(tier)) failedChecks.push(`tier check failed: tier is "${tier ?? "unset"}", not "green"`);
+    if (!checkMatchBandInBand(matchBand)) failedChecks.push(`match-band check failed: matchBand is "${matchBand ?? "unset"}", not "in-band"`);
+  } else {
+    cap = config.submitPolicy?.dailyCap;
+    if (mode === "on-approval") {
+      if (draft && draft.status !== "approved") {
+        return stop([`submit policy is "on-approval": the draft is "${draft.status}", not yet approved`]);
+      }
+    } else if (!passesAutoFit(gig, config.submitPolicy, resolved.override)) {
+      const tiers = (config.submitPolicy?.autoTiers ?? ["green"]).join("/");
+      const band = (config.submitPolicy?.requireInBand ?? true) ? " with an in-band rate" : "";
+      const scope = resolved.override?.groupId !== undefined ? `group "${resolved.override.groupId}" does not have` : "no group has";
+      failedChecks.push(`auto fit check failed: ${scope} this gig at tier ${tiers}${band}`);
+    }
   }
 
-  // Step 3: has this pair graduated (enough real approval history)? Scoped
-  // to `rule.groupId` -- the WINNING RULE's own configured group, not
-  // necessarily the candidate group that surfaced it (an unscoped rule
-  // matched via a specific group's candidacy still counts approvals across
-  // every group, exactly as it always has -- see findAutoFireRule()'s own
-  // doc comment). This is what keeps a group-scoped rule's graduation count
-  // isolated to that group's own approvals, never mixed with an unscoped or
-  // different-group rule's count.
-  if (!isGraduated(gig.sourceId, rule.tier, config, { db: opts.db, groupId: rule.groupId })) {
-    const count = approvedCount(gig.sourceId, rule.tier, { db: opts.db, groupId: rule.groupId });
-    return stop([`not yet graduated: ${count}/${rule.minApprovals} approvals${rule.groupId !== undefined ? ` for group "${rule.groupId}"` : ""}`], rule);
-  }
-
-  // Step 4: is there anything registered to actually fire with?
-  const adapter = getSubmitAdapter(gig.sourceId);
-  if (!adapter) {
+  // Is there anything registered to actually send with? Skipped for a
+  // caller that submits by its own means (channel "agent").
+  if (channel === "adapter" && !getSubmitAdapter(gig.sourceId)) {
     return stop([`no SubmitAdapter registered for source "${gig.sourceId}"`], rule);
   }
 
-  // Step 5: run the 4 default checks against THIS draft/gig. `matchBand`
-  // is read from the SAME winning group's own `matchedGroupBands` when this
-  // decision resolved to a specific group (mirrors runAutoDraft()'s own
-  // isGreenInBandForAnyGroup() principle: "the SAME group must satisfy
-  // BOTH checks") -- falling back to the flat `Gig.matchBand` exactly as
-  // before when groupId is undefined (the no-matchedGroupTiers/unscoped-
-  // candidate case), so this is byte-identical for every existing gig/rule.
-  const draft = getDraft(gigKey, { db: opts.db });
-  const matchBand = groupId !== undefined ? gig.matchedGroupBands?.[groupId] : gig.matchBand;
-  const failedChecks: string[] = [];
-  if (!checkTierIsGreen(tier)) failedChecks.push(`tier check failed: tier is "${tier ?? "unset"}", not "green"`);
-  if (!checkMatchBandInBand(matchBand)) failedChecks.push(`match-band check failed: matchBand is "${matchBand ?? "unset"}", not "in-band"`);
   if (!draft) {
     failedChecks.push("no draft exists for this gig");
-  } else if (!checkDraftContentSanity(draft.content)) {
-    failedChecks.push("draft content sanity check failed (empty, too short, or looks like a refusal)");
+  } else {
+    if (draft.status === "rejected" || draft.status === "submitting" || draft.status === "submitted") {
+      failedChecks.push(`draft is "${draft.status}"`);
+    }
+    if (!checkDraftContentSanity(draft.content)) {
+      failedChecks.push("draft content sanity check failed (empty, too short, or looks like a refusal)");
+    }
   }
   if (!checkGigIsFresh(gig.status, gig.unavailableSince)) {
     failedChecks.push(`freshness check failed: status="${gig.status}", unavailableSince=${gig.unavailableSince ?? "null"}`);
   }
-  // group-aware-auto-fire-trust story: deliberately NOT group-scoped, unlike
-  // approvedCount()/isGraduated() above -- the daily cap is a source-wide
-  // rate limit (design-discussion.md §3 explicitly keeps the graduated-trust
-  // MECHANISM, only WHICH gigs a rule considers, in scope for this story). A
-  // group-scoped rule's fires still count toward the SAME source's global
-  // cap, which is the conservative direction: it prevents an owner from
-  // effectively multiplying a source's daily fire budget by adding several
-  // per-group rules on it, rather than loosening anything.
-  if (!checkDailyCapNotExceeded(gig.sourceId, rule, now, { db: opts.db })) {
-    failedChecks.push(`daily fire cap reached (${rule.dailyCap}/day) for source "${gig.sourceId}"`);
+  // The daily cap counts observed submissions from every source and channel
+  // in the trailing 24h, in every mode.
+  if (cap !== undefined && countRecentApplications(now, { db: opts.db }) >= cap) {
+    failedChecks.push(`daily cap reached (${cap} applications in the last 24h, all sources and channels)`);
   }
   if (failedChecks.length > 0) {
     return stop(failedChecks, rule);
   }
 
-  // Step 6: every check passed -- this decision says FIRE. The caller
-  // (orchestration layer) is responsible for actually invoking
-  // adapter.submit() and the markDraftSubmitting/Submitted/Failed sequence.
-  const decision: AutoFireDecision = { gigKey, decidedAt: now, fired: true, reasons: ["all checks passed"], ruleSnapshot: rule };
+  if (config.submitPolicy?.dryRun === true) {
+    const decision = stop([`dry run: all checks passed under "${mode}", nothing sent`], rule);
+    return { ...decision, dryRun: true };
+  }
+
+  // Every check passed -- this decision says FIRE. The caller
+  // (submit-runner.ts's attemptSubmit(), or an agent on channel "agent")
+  // carries out the submission and the markDraftSubmitting/Submitted/Failed
+  // sequence.
+  const reasons = mode === "graduated" ? ["all checks passed"] : [`all checks passed (submit policy: ${mode})`];
+  const decision: AutoFireDecision = { gigKey, decidedAt: now, fired: true, reasons, ruleSnapshot: rule, mode };
   recordAutoFireDecision(decision, { db: opts.db, now });
   return decision;
 }

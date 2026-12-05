@@ -18,13 +18,18 @@ import { groupPillHref, NAV_LINKS } from "../nav-header";
 // `/metrics` by the `metrics-page` story (same epic) -- the founding
 // "weekly throughput overview" success criterion, sits right after Today.
 describe("NAV_LINKS", () => {
-  it("has working links to /, /gigs, /today, /metrics, /drafts, /profile-assist, /chat, /issues, /setup, and /config, in that order", () => {
+  it("has working links to /, /gigs, /today, /metrics, /evals, /drafts, /applied, /pipeline, /profile-assist, /chat, /issues, /setup, and /config, in that order", () => {
     expect(NAV_LINKS).toEqual([
       { href: "/", label: "Dashboard" },
       { href: "/gigs", label: "All Gigs" },
       { href: "/today", label: "Today" },
       { href: "/metrics", label: "Metrics" },
+      { href: "/evals", label: "Evals" },
       { href: "/drafts", label: "Drafts" },
+      { href: "/content", label: "Content" },
+      { href: "/apply", label: "Apply" },
+      { href: "/applied", label: "Applied" },
+      { href: "/pipeline", label: "Pipeline" },
       { href: "/profile-assist", label: "Profile assist" },
       { href: "/chat", label: "Chat" },
       { href: "/issues", label: "Issues" },
@@ -69,8 +74,15 @@ describe("groupPillHref", () => {
     expect(groupPillHref("/", "full-time")).toBe("/full-time");
   });
 
-  it("falls back to Dashboard-family links on a route with no per-group equivalent (e.g. /today)", () => {
-    expect(groupPillHref("/today", null)).toBe("/");
-    expect(groupPillHref("/today", "full-time")).toBe("/full-time");
+  it("stays on Today when switching line: each group has its own Today page (PANT-1910)", () => {
+    expect(groupPillHref("/today", null)).toBe("/today");
+    expect(groupPillHref("/today", "full-time")).toBe("/full-time/today");
+    expect(groupPillHref("/full-time/today", "fractional-hourly")).toBe("/fractional-hourly/today");
+    expect(groupPillHref("/full-time/today", null)).toBe("/today");
+  });
+
+  it("falls back to Dashboard-family links on a route with no per-group equivalent (e.g. /metrics)", () => {
+    expect(groupPillHref("/metrics", null)).toBe("/");
+    expect(groupPillHref("/metrics", "full-time")).toBe("/full-time");
   });
 });

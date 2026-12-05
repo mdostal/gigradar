@@ -10,6 +10,12 @@ its own Google Cloud OAuth client.
 **Scope**: gigradar requests `gmail.readonly` only. It can never send,
 delete, or modify anything in your inbox.
 
+**The short way**: open **Config → Mail** and choose **Add a mailbox**. The
+page walks through the steps below, shows the redirect URI for the port
+gigradar is running on, saves the client id and secret for you, and checks
+the connection with one read. The rest of this page is the same thing by
+hand.
+
 ## 1. Create a Google Cloud project (skip if you already have one)
 
 Go to [console.cloud.google.com](https://console.cloud.google.com/), create
@@ -96,3 +102,59 @@ In `/config`, click **Connect Gmail** on the source you just added. You'll
 be sent to Google's real consent screen, then redirected back — gigradar
 never sees your Gmail password, only the token Google issues after you
 approve.
+
+## Inbox sweep
+
+Each scheduled radar scan checks enabled Gmail digest connections for application-related messages, including messages from outside the configured digest sender list. It searches the last 120 days and skips messages already linked or dismissed as pitches. It uses the existing Gmail read-only permission and works locally without sending follow-up email text to an LLM.
+
+Open **Today → Waiting on me** or call MCP `get_status_summary` for the requested actions. Matches use the gig's company and role title, or a previously linked Gmail thread. Ambiguous or unmatched messages can still appear with an action, but they leave gig status alone. A matching confirmation can mark a gig applied, and a matching decline can archive it as rejected. Personal Gmail messages asking for a CV are filtered out.
+
+
+**Today** also shows **Mail outcomes** and **Inbox leads**. The sweep recognizes a direct recruiter lead when the subject names the role and company (for example, `New role: Staff Engineer at Example Labs`) and the current message includes a labeled HTTPS posting link such as `Job posting: https://example.com/jobs/staff`. Leads that clear the configured matching rules and duplicate checks enter the ordinary application queue. Digest-sender extraction remains available through the Gmail digest source. Follow-up replies are handled in Gmail using the thread link.
+
+## Several mailboxes
+
+Add one source row per mailbox under **Config → Mail**. Each Gmail mailbox
+signs in separately and keeps its own token; they all use the one OAuth
+client above. The page shows each mailbox's state (connected, needs
+sign-in, failing) and when it was last read. gigradar reads every connected
+mailbox once a day; when a sign-in expires, **Today** lists it as something
+to do.
+
+## IMAP, for mail without an OAuth client
+
+For a provider other than Gmail, or a Google account where you cannot
+create an OAuth client, choose **IMAP** under **Add a mailbox** and give
+the host, port (993), user name and an app password. The password is saved
+in your data directory's `.env`; `config.json` holds only the reference:
+
+```json
+{
+  "id": "work-mail",
+  "enabled": true,
+  "kind": "imap-mailbox",
+  "settings": {
+    "imapHost": "imap.example.com",
+    "imapPort": 993,
+    "imapUser": "you@example.com",
+    "imapPassword": "env:IMAP_PASSWORD_WORK_MAIL"
+  }
+}
+```
+
+gigradar opens `INBOX` read-only over TLS and changes nothing. It reads
+`INBOX` only, so mail filed into another folder by a rule is not seen.
+
+## Applications sent from another address
+
+gigradar records the address each application went out from: your apply
+profile's email, or a source's `accountEmail` setting when a board account
+is registered to another address:
+
+```json
+{ "id": "exampleboard", "enabled": true, "settings": { "accountEmail": "other@example.com" } }
+```
+
+When applications went out from an address that no connected mailbox
+receives, the dashboard and **Config → Mail** say so, since replies to that
+address are not being read.

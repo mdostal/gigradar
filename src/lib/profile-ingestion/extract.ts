@@ -293,7 +293,7 @@ export async function fetchAndExtractLink(url: string, crawl = false): Promise<L
   try {
     let response: Response;
     try {
-      response = await fetch(url, { signal: controller.signal, ...(crawl ? { redirect: "error" } : {}) });
+      response = await fetch(url, { signal: controller.signal, ...(crawl ? { redirect: "manual" } : {}) });
     } catch (e) {
       console.error(`fetchAndExtractLink: fetch failed for "${url}":`, e);
       return { warning: `Couldn't fetch "${url}": couldn't fetch this link.` };
@@ -316,7 +316,7 @@ export async function fetchAndExtractLink(url: string, crawl = false): Promise<L
     }
 
     const contentType = response.headers.get("content-type") ?? "";
-    if (!contentType.includes("html") && !contentType.includes("text")) {
+    if (!contentType.includes("html") && !contentType.includes("text") && !(crawl && contentType.includes("xml"))) {
       return { warning: `Couldn't use "${url}": unsupported content type "${contentType || "unknown"}".` };
     }
 
@@ -336,10 +336,14 @@ export async function fetchAndExtractLink(url: string, crawl = false): Promise<L
       return { warning: `Couldn't fetch "${url}": couldn't fetch this link.` };
     }
 
-    if (!crawl) return { text: htmlToText(html) };
-    const links = Array.from(html.matchAll(/<a\b[^>]*?\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi),
-      (match) => match[1] ?? match[2] ?? match[3] ?? "");
-    return { text: htmlToText(html), links };
+    if (crawl) {
+      const sitemap = /<(?:urlset|sitemapindex)\b/i.test(html);
+      const links = sitemap
+        ? Array.from(html.matchAll(/<loc>([^<]+)<\/loc>/gi), ([, link]) => link!)
+        : Array.from(html.matchAll(/<a\b[^>]*?\bhref\s*=\s*["']([^"']+)["']/gi), ([, link]) => link!);
+      return { text: sitemap ? "" : htmlToText(html), links: links.map((link) => link.trim().replaceAll("&amp;", "&")) };
+    }
+    return { text: htmlToText(html) };
   } finally {
     clearTimeout(timeoutId);
   }

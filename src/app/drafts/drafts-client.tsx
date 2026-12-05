@@ -1,9 +1,10 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { editedApplicationWording } from "@/lib/content/review";
 import type { DraftStatus } from "@/lib/store";
 import type { DraftContent, DraftFormat } from "@/lib/types";
-import { markSubmittedAction, setDraftStatusAction, updateDraftContentAction } from "./actions";
+import { markSubmittedAction, saveDraftVoiceExemplarAction, setDraftStatusAction, updateDraftContentAction } from "./actions";
 import { bulkMarkAppliedElsewhereAction } from "../actions";
 import { DRAFT_STATUS_TABS, filterDrafts, formatCopyReadyDraft, type DraftListItem, type DraftStatusFilter } from "./drafts-filter";
 import { ContextualChatTrigger } from "../contextual-chat/contextual-chat-trigger";
@@ -94,6 +95,8 @@ function formatDate(iso: string | null): string {
 function DraftCard({ item, checked, onToggleChecked }: { item: DraftListItem; checked: boolean; onToggleChecked: () => void }) {
   const [coverText, setCoverText] = useState(item.content.coverText);
   const [answers, setAnswers] = useState(item.content.answers);
+  const [exemplarId, setExemplarId] = useState<string | null>(null);
+  const [isSavingExemplar, startExemplarTransition] = useTransition();
   const [isSaving, startSaveTransition] = useTransition();
   const [isTransitioning, startStatusTransition] = useTransition();
   const [isSubmitting, startSubmitTransition] = useTransition();
@@ -103,6 +106,9 @@ function DraftCard({ item, checked, onToggleChecked }: { item: DraftListItem; ch
 
   const format = item.content.format ?? "cover-letter";
   const editedContent: DraftContent = { coverText, answers, format };
+
+  const changed = coverText !== item.content.coverText || JSON.stringify(answers) !== JSON.stringify(item.content.answers);
+  const grounding = item.content.grounding;
 
   function handleSave() {
     setError(null);
@@ -117,6 +123,15 @@ function DraftCard({ item, checked, onToggleChecked }: { item: DraftListItem; ch
     startStatusTransition(async () => {
       const result = await setDraftStatusAction(item.gigKey, status);
       if (!result.ok) setError(result.error);
+    });
+  }
+
+  function handleSaveExemplar() {
+    setError(null);
+    startExemplarTransition(async () => {
+      const result = await saveDraftVoiceExemplarAction(item.gigKey, item.content);
+      if (result.ok) setExemplarId(result.data.id);
+      else setError(result.error);
     });
   }
 
@@ -222,6 +237,36 @@ function DraftCard({ item, checked, onToggleChecked }: { item: DraftListItem; ch
         </a>
       </p>
 
+      {grounding && (
+        <details className="mt-3 rounded border border-slate-200 p-3 text-sm" open={changed || grounding.warnings.length > 0 || undefined}>
+          <summary className="cursor-pointer font-medium">
+            Draft sources and review{grounding.warnings.length > 0 ? ` · ${grounding.warnings.length} flagged` : ""}
+          </summary>
+          {changed ? <p className="mt-2">Review pending for your edits.</p> : (
+            <div className="mt-2 space-y-2">
+              {grounding.voiceIds.length > 0 && <p>Voice examples {grounding.voiceIds.map((id) => (
+                <a className="mr-2 text-blue-700 underline" key={id} href={`/content#${id}`}>{id}</a>
+              ))}</p>}
+              {grounding.citations.map(({ question, sentence, ids }, index) => (
+                <p key={index}>
+                  {question && <strong>{question} </strong>}{sentence}{" "}
+                  {ids.map((id) => grounding.evidenceIds.includes(id) ? (
+                    <a className="mr-2 text-blue-700 underline" key={id} href={`/content#${id}`}>{id}</a>
+                  ) : <span className="mr-2 font-medium" key={id}>{id}</span>)}
+                </p>
+              ))}
+              {grounding.warnings.map(({ question, sentence, reason }, index) => (
+                <p className="text-amber-900" key={index}>
+                  <strong>{reason === "edited" ? "Review pending for saved edits." :
+                    reason === "verbatim" ? "Check verbatim reuse." : "Source unavailable or unverified."}</strong>{" "}
+                  {question && `${question} · `}{sentence}
+                </p>
+              ))}
+            </div>
+          )}
+        </details>
+      )}
+
       {item.status === "draft" ? (
         <div className="mt-3 flex flex-col gap-3">
           <label className="flex flex-col gap-1 text-sm text-slate-700">
@@ -251,7 +296,7 @@ function DraftCard({ item, checked, onToggleChecked }: { item: DraftListItem; ch
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              disabled={isSaving}
+              disabled={isSaving || isTransitioning}
               onClick={handleSave}
               className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
             >
@@ -259,7 +304,7 @@ function DraftCard({ item, checked, onToggleChecked }: { item: DraftListItem; ch
             </button>
             <button
               type="button"
-              disabled={isTransitioning}
+              disabled={isTransitioning || isSaving || changed}
               onClick={() => handleSetStatus("approved")}
               className="rounded-md border border-blue-300 bg-blue-50 px-3 py-1.5 text-sm font-medium text-blue-800 hover:bg-blue-100 disabled:opacity-50"
             >
@@ -267,7 +312,7 @@ function DraftCard({ item, checked, onToggleChecked }: { item: DraftListItem; ch
             </button>
             <button
               type="button"
-              disabled={isTransitioning}
+              disabled={isTransitioning || isSaving}
               onClick={() => handleSetStatus("rejected")}
               className="rounded-md border border-red-300 bg-red-50 px-3 py-1.5 text-sm font-medium text-red-800 hover:bg-red-100 disabled:opacity-50"
             >
@@ -296,6 +341,21 @@ function DraftCard({ item, checked, onToggleChecked }: { item: DraftListItem; ch
                 Approve anyway
               </button>
             </div>
+          )}
+
+          {showApprovedView && Boolean(editedApplicationWording(item.content)) && (
+            exemplarId ? (
+              <a href={`/content#${exemplarId}`} className="text-sm text-blue-800 underline">View saved voice exemplar</a>
+            ) : (
+              <button
+                type="button"
+                onClick={handleSaveExemplar}
+                disabled={isSavingExemplar}
+                className="self-start rounded-md border border-slate-300 px-3 py-1.5 text-sm disabled:opacity-50"
+              >
+                {isSavingExemplar ? "Saving…" : "Add to content library as a voice exemplar"}
+              </button>
+            )
           )}
 
           {showApprovedView && (

@@ -1,7 +1,7 @@
 import { readRawConfig } from "@/lib/config/save";
 import { DashboardClient } from "../dashboard-client";
 import { SyncStatusDropdown } from "../sync-status-dropdown";
-import { SYNC_STATUS_SOURCES } from "../sync-status-registry";
+import { syncStatusSources } from "../sync-status-registry";
 import { extractRankBucketLabels, loadDashboardData, resolveHideOutOfBandDefault, resolvePrimaryGroupId } from "../dashboard-data";
 
 // gigradar is a single-user, 127.0.0.1-bound local app with no CDN/edge cache
@@ -51,7 +51,7 @@ export default function AllGigsPage() {
         </p>
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2 font-theme-mono text-xs uppercase tracking-wide text-theme-text-dim">
-        <SyncStatusDropdown sources={SYNC_STATUS_SOURCES} />
+        <SyncStatusDropdown sources={syncStatusSources()} />
       </div>
       <DashboardClient
         gigs={gigs}

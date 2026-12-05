@@ -1,3 +1,4 @@
+import { saveApplicantDraftEdit } from "../../store/draft-learning.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -19,7 +20,7 @@ vi.mock("../draft.js", async (importOriginal) => {
   return { ...actual, generateDraft: mockGenerateDraft };
 });
 
-import { closeDb, getDb, getDraft } from "../../store/index.js";
+import { closeDb, getDb, getDraft, saveDraft } from "../../store/index.js";
 import { stageApplication } from "../runner.js";
 
 let tmpDir: string;
@@ -149,16 +150,38 @@ describe("stageApplication: successful draft generation and persistence (AC7)", 
     const gig = makeGig({ sourceId: "braintrust", externalId: "1", company: "Acme" });
     seedGig(gig);
     const config = makeConfig(REAL_APPLY_PROFILE);
+    config.applicationTerms = { hourlyAsk: 140, hourlyFloor: 87, annualFloor: 163_000, availableWeeklyHours: 30 };
     const content: DraftContent = { coverText: "Dear Acme team...", answers: { "Why?": "Great fit." } };
     mockGenerateDraft.mockResolvedValueOnce(content);
 
     const result = await stageApplication(makeMatchResult(gig, "green"), config, { kind: "api-key", provider: "anthropic", value: "fake-api-key" }, { db });
 
-    expect(mockGenerateDraft).toHaveBeenCalledWith(gig, config.profile, config.applyProfile, { kind: "api-key", provider: "anthropic", value: "fake-api-key" }, "cover-letter", undefined);
+    expect(mockGenerateDraft).toHaveBeenCalledWith(gig, config.profile, config.applyProfile, { kind: "api-key", provider: "anthropic", value: "fake-api-key" }, "cover-letter", undefined, config.applicationTerms, {}, [], []);
     expect(result).toEqual({ gig, content, status: "draft" });
 
     const stored = getDraft(`${gig.sourceId}:${gig.externalId}`, { db });
     expect(stored?.status).toBe("draft");
     expect(stored?.content).toEqual(content);
   });
+
+  it("feeds the corrected answer and repeated removals into the next application", async () => {
+    const nextGig = makeGig({ sourceId: "braintrust", externalId: "next" });
+    seedGig(nextGig);
+    for (const externalId of ["first", "second"]) {
+      const gig = makeGig({ sourceId: "braintrust", externalId });
+      seedGig(gig);
+      const key = `braintrust:${gig.externalId}`;
+      saveDraft(key, { coverText: "I move mountains.", answers: { "Availability?": "Mondays" } }, { db });
+      saveApplicantDraftEdit(key, { coverText: "I led the migration.", answers: { "Availability?": "Tuesdays" } }, { db });
+    }
+    const config = makeConfig(REAL_APPLY_PROFILE);
+    const credential = { kind: "api-key", provider: "anthropic", value: "fake-api-key" } as const;
+    mockGenerateDraft.mockResolvedValueOnce({ coverText: "Next draft", answers: {} });
+    await stageApplication(makeMatchResult(nextGig, "green"), config, credential, { db });
+    expect(mockGenerateDraft).toHaveBeenCalledWith(
+      nextGig, config.profile, config.applyProfile, credential, "cover-letter", undefined, undefined, {},
+      [{ id: expect.any(String), question: "Availability?", answer: "Tuesdays" }], ["i move mountains"],
+    );
+  });
+
 });
