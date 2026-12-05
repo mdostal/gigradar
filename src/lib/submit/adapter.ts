@@ -45,6 +45,8 @@ export interface SubmitResult {
   ok: true;
   confirmation: string;
   resumeUsed?: string;
+  coverLetterUsed?: string | false;
+  answerSetUsed?: string;
   answersUsed?: Record<string, string>;
 }
 

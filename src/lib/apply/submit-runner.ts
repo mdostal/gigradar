@@ -105,6 +105,8 @@ export async function attemptSubmit(key: string, config: Config, applyProfile: A
         gigKey: key,
         channel: `adapter:${adapter.id}`,
         resumeUsed: resume?.id ?? null,
+        coverLetterUsed: result?.coverLetterUsed,
+        answerSetUsed: result?.answerSetUsed,
         answersUsed: result?.answersUsed ?? null,
         confirmation: result?.confirmation ?? null,
         sentFrom: sentFromAddress({ sources: config.sources, applyProfile }, gig.sourceId),
