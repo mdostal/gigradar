@@ -18,6 +18,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import { runRadar } from "../../lib/apply/runner.js";
+import { KEEPALIVE_TARGETS, keepAliveSession } from "../../lib/auth/session-keepalive.js";
 import { checkSessionReadiness, type SessionReadiness } from "../../lib/auth/session-readiness.js";
 import { resolveLlmCredential } from "../../lib/config/env-store.js";
 import { loadConfig } from "../../lib/config/load.js";
@@ -38,7 +39,7 @@ import { READ_ONLY, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, runTool } from "../tool-
 import { MISSING_API_KEY_ERROR } from "./drafts.js";
 
 /** The dashboard's "Sweep now": one radar pass over every enabled source, recorded as a scan cycle. */
-export async function runScan(trigger?: "t3-scheduled"): Promise<{ passedCount: number; newCount: number; errors: { sourceId: string; message: string }[] }> {
+export async function runScan(trigger?: "t3-scheduled"): Promise<{ passedCount: number; newCount: number; errors: { sourceId: string; message: string }[]; sessionRefreshFailures?: string[] }> {
   await registerAllSources();
   const config = loadConfig();
   const { passed, errors, newlyInsertedKeys } = await runRadar(config, {}, { credential: resolveLlmCredential() });
@@ -47,7 +48,18 @@ export async function runScan(trigger?: "t3-scheduled"): Promise<{ passedCount: 
     sourcesTotal: config.sources.filter((s) => s.enabled).length,
     incompleteSourceIds: errors.map((e) => e.sourceId),
   });
-  return { passedCount: passed.length, newCount: newlyInsertedKeys.length, errors };
+  const sessionRefreshFailures: string[] = [];
+  for (const target of KEEPALIVE_TARGETS) {
+    const source = config.sources.find((candidate) =>
+      candidate.id === target.sourceId && candidate.enabled && candidate.settings?.sessionBackend === "portunus");
+    if (!source || errors.some((error) => error.sourceId === target.sourceId)) continue;
+    try {
+      await keepAliveSession(target, source);
+    } catch {
+      sessionRefreshFailures.push(target.sourceId);
+    }
+  }
+  return { passedCount: passed.length, newCount: newlyInsertedKeys.length, errors, ...(sessionRefreshFailures.length ? { sessionRefreshFailures } : {}) };
 }
 
 /** The dashboard's "Sync statuses" for one registered status tracker: read the board's applications page, reconcile it into the ledger. */

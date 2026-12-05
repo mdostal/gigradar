@@ -28,6 +28,8 @@ import type { DbOption } from "../store/gigs.js";
 import type { Source } from "./source.js";
 import type { Gig, Profile, SourceConfig } from "../types.js";
 import { getValidAccessToken } from "../auth/oauth2.js";
+import { readImapDigestBodies } from "../inbox/imap-sweep.js";
+import { withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { GMAIL_PROVIDER } from "../auth/oauth-providers/gmail.js";
 import { createAiSdkModel, generateHarnessObject } from "../config/llm-client.js";
@@ -51,6 +53,13 @@ const DEFAULT_DIGEST_SENDERS = [
   "jobalerts-noreply@linkedin.com",
   "alert@indeed.com",
   "noreply@ziprecruiter.com",
+  "talenthop.com",
+  "lensa.com",
+  "builtin.com",
+  "gofractional",
+  "fractionus",
+  "fractionaljobs.io",
+  "hackajob",
 ];
 
 export interface GmailMessagesListResponse {
@@ -81,6 +90,23 @@ function digestSendersFrom(cfg: SourceConfig): string[] {
     return value as string[];
   }
   return DEFAULT_DIGEST_SENDERS;
+}
+
+/**
+ * `settings.excludeTitleTerms`: listing titles to drop from a digest before
+ * they reach the gate (whole word or phrase, case-insensitive). An explicit
+ * list overrides the defaults.
+ */
+function excludedTitleTermsFrom(cfg: SourceConfig): string[] {
+  const value = cfg.settings?.excludeTitleTerms;
+  if (!Array.isArray(value)) return ["radiologist", "sales", "junior"];
+  return value.filter((v): v is string => typeof v === "string").map((v) => v.trim().toLowerCase()).filter((v) => /[\p{L}\p{N}]/u.test(v));
+}
+
+function titleHasExcludedTerm(title: string, terms: string[]): boolean {
+  if (terms.length === 0) return false;
+  const words = ` ${title.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ")} `;
+  return terms.some((term) => words.includes(` ${term.split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ")} `));
 }
 
 function gmailCredentialsFrom(cfg: SourceConfig): { clientId: string; clientSecret: string } {
@@ -168,7 +194,7 @@ const DigestListingsSchema = z.object({
     .describe("Every real listing found in the email. Omit a field the email doesn't show -- never guess. A listing with no discoverable real URL must be omitted entirely."),
 });
 
-async function extractListingsFromEmail(sourceId: string, bodyText: string, credential: LlmCredential): Promise<Gig[]> {
+async function extractListingsFromEmail(sourceId: string, bodyText: string, credential: LlmCredential, excludedTitleTerms: string[] = []): Promise<Gig[]> {
   const truncated = bodyText.length > MAX_BODY_CHARS;
   const body = truncated ? bodyText.slice(0, MAX_BODY_CHARS) : bodyText;
 
@@ -212,7 +238,12 @@ async function extractListingsFromEmail(sourceId: string, bodyText: string, cred
   }
 
   return parsed.listings
-    .filter((l) => typeof l.url === "string" && l.url.length > 0)
+    .filter((l) => {
+      const url = URL.parse(l.url);
+      if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) return false;
+      const title = l.title.trim();
+      return title.length > 0 && !titleHasExcludedTerm(title, excludedTitleTerms);
+    })
     .map((l) => {
       const gig: Gig = { sourceId, externalId: l.url, title: l.title, url: l.url };
       if (l.company) gig.company = l.company;
@@ -226,6 +257,64 @@ async function extractListingsFromEmail(sourceId: string, bodyText: string, cred
       if (l.postedAt) gig.postedAt = l.postedAt;
       return gig;
     });
+}
+
+const GMAIL_WEB_ORIGIN = "https://mail.google.com";
+const GMAIL_WEB_INBOX = `${GMAIL_WEB_ORIGIN}/mail/u/0/`;
+const MAX_BROWSER_THREADS = 5;
+
+function senderMatches(address: string, senders: string[]): boolean {
+  const email = address.toLowerCase();
+  const domain = email.split("@")[1];
+  if (!domain) return false;
+  return senders.some((sender) => {
+    const term = sender.toLowerCase();
+    if (term.includes("@")) return email === term;
+    if (term.includes(".")) return domain === term || domain.endsWith(`.${term}`);
+    return domain.split(".").includes(term);
+  });
+}
+
+async function browserDigestBodies(query: string, senders: string[]): Promise<string[]> {
+  return withBrowserSession(
+    {
+      sourceId: "google",
+      sessionBackend: "portunus",
+      allowedOrigins: ["google.com"],
+      url: `${GMAIL_WEB_INBOX}#search/${encodeURIComponent(query)}`,
+      attended: false,
+      isAuthenticated: async (page) =>
+        new URL(page.url()).origin === GMAIL_WEB_ORIGIN &&
+        await page.getByRole("main").first().waitFor({ timeout: 5000 }).then(() => true, () => false),
+    },
+    async (page) => {
+      const bodies: string[] = [];
+      const searchUrl = page.url();
+      const rows = page.getByRole("main").locator("tr.zA");
+      const messageBody = page.getByRole("main").locator(".a3s");
+      await rows.first().or(page.getByText("No conversations found.", { exact: true })).first().waitFor({ timeout: 5000 });
+      const count = Math.min(await rows.count(), MAX_BROWSER_THREADS);
+      for (let index = 0; index < count; index++) {
+        await rows.nth(index).click({ timeout: 3000 });
+        await messageBody.first().waitFor({ timeout: 3000 });
+        if (new URL(page.url()).origin !== GMAIL_WEB_ORIGIN) {
+          throw new Error(`${MODULE_PREFIX}: Gmail browser session left the inbox`);
+        }
+        const messages = await messageBody.evaluateAll((nodes) => nodes.map((node) => ({
+          sender: node.closest("[data-message-id], .adn")?.querySelector(".gD[email]")?.getAttribute("email"),
+          body: node.innerHTML.slice(0, 50_000),
+        })));
+        for (const message of messages) {
+          if (message.sender && senderMatches(message.sender, senders)) bodies.push(message.body);
+        }
+        if (index + 1 < count) {
+          await page.goto(searchUrl, { waitUntil: "domcontentloaded", timeout: 5000 });
+          await rows.nth(index + 1).waitFor({ timeout: 3000 });
+        }
+      }
+      return bodies;
+    },
+  );
 }
 
 export function getGmailAccessToken(cfg: SourceConfig): Promise<string> {
@@ -257,17 +346,33 @@ export const gmailDigestSource = {
   id: "gmail-digest",
   label: "Gmail digest",
   auth: "oauth",
-  async fetch(cfg: SourceConfig, _profile: Profile, credential?: LlmCredential, opts: DbOption = {}): Promise<Gig[]> {
+  incremental: true,
+  async fetch(cfg: SourceConfig, _profile: Profile, credential?: LlmCredential, opts: DbOption & { digestMailbox?: SourceConfig } = {}): Promise<Gig[]> {
     if (!credential) {
       throw new Error(`${MODULE_PREFIX}: source "${cfg.id}" needs an LLM credential (BYOK API key or Claude Code harness) to extract listings from digest emails.`);
+    }
+
+    const senders = digestSendersFrom(cfg);
+    const query = senders.map((s) => `from:${s}`).join(" OR ");
+    const excludedTitleTerms = excludedTitleTermsFrom(cfg);
+    if (cfg.settings?.digestMailboxId !== undefined || cfg.settings?.digestAccess === "browser") {
+      if (cfg.settings?.digestMailboxId !== undefined && !opts.digestMailbox) {
+        throw new Error(`${MODULE_PREFIX}: digestMailboxId must name an enabled IMAP mailbox.`);
+      }
+      // No OAuth token on this path, so the confirmation-email match below
+      // (a Gmail API read) does not run.
+      const bodies = opts.digestMailbox
+        ? await readImapDigestBodies(opts.digestMailbox, senders, (from) => senderMatches(from, senders))
+        : await browserDigestBodies(query, senders);
+      const gigs: Gig[] = [];
+      for (const body of bodies) gigs.push(...await extractListingsFromEmail(cfg.id, body, credential, excludedTitleTerms));
+      return gigs;
     }
 
     const accessToken = await getGmailAccessToken(cfg);
 
     await matchConfirmationEmails(cfg.id, accessToken, opts);
 
-    const senders = digestSendersFrom(cfg);
-    const query = senders.map((s) => `from:${s}`).join(" OR ");
     const listResponse = (await gmailApiFetch(`/messages?q=${encodeURIComponent(query)}&maxResults=${MAX_MESSAGES_PER_CYCLE}`, accessToken)) as GmailMessagesListResponse;
 
     const gigs: Gig[] = [];
@@ -276,7 +381,7 @@ export const gmailDigestSource = {
       const bodyText = extractBodyText(message.payload);
       if (!bodyText) continue;
 
-      const extracted = await extractListingsFromEmail(cfg.id, bodyText, credential);
+      const extracted = await extractListingsFromEmail(cfg.id, bodyText, credential, excludedTitleTerms);
       gigs.push(...extracted);
     }
 

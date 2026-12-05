@@ -433,8 +433,13 @@ export async function runRadar(
       sc.kind === "custom-llm" ? customLlmSource :
       sc.kind === "gmail-digest" ? {
         id: gmailDigestSource.id,
+        incremental: gmailDigestSource.incremental,
         fetch: (sourceConfig: SourceConfig, profile: Config["profile"], credential?: LlmCredential) =>
-          gmailDigestSource.fetch(sourceConfig, profile, credential, storeOpts),
+          gmailDigestSource.fetch(sourceConfig, profile, credential, {
+            ...storeOpts,
+            digestMailbox: (runOpts.inboxSources ?? config.sources).find((mailbox) =>
+              mailbox.enabled && mailbox.kind === "imap-mailbox" && mailbox.id === sourceConfig.settings?.digestMailboxId),
+          }),
       } : undefined
     );
     if (!src) { errors.push({ sourceId: sc.id, message: "no such registered source" }); continue; }
@@ -466,7 +471,7 @@ export async function runRadar(
     const evaluated = await evaluateBatch(sc, gigs);
     results.push(...evaluated.matches);
     // Mail digests are incremental and cannot tell us that a posting disappeared.
-    batches.push({ sourceId: sc.id, gigs: evaluated.gigs, isFullScan: sc.kind !== "gmail-digest" });
+    batches.push({ sourceId: sc.id, gigs: evaluated.gigs, isFullScan: !src.incremental });
   }
 
   // Persist the scan + run delisting detection. Skipped when every enabled

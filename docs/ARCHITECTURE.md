@@ -1477,16 +1477,12 @@ not a public tool you can install. This section documents an
 owner-selectable alternative to the local AES-256-GCM vault for storing a
 captured browser session — never a forced migration, gracefully absent
 (not broken, and never shown in the UI at all) for OSS users without
-Portunus installed. If you'd rather store sessions in your own secrets
-backend (1Password CLI, Vault, etc.), `session-backend.ts`'s
-`SessionBackend` union is the extension point to fork/add a case to today;
-a real registered-plugin interface for this is a reasonable follow-up, not
-yet built.
-`isPortunusAvailable()` runs a real, live `portunus --version` check
-(cached per-process, never assumed) before anything tries to use it.
-`sessionBackendFrom(cfg)` resolves `SourceConfig.settings.sessionBackend`
-(`"local"`, the default when absent, or `"portunus"`; throws on any other
-value). `writeSessionViaPortunus()`/`readSessionViaPortunus()` shell out to
+Portunus installed. The `SessionBackend` interface in `session-backend.ts`
+defines session reads and writes. The factories in `session-store.ts`
+implement the contract for local encrypted files, the Portunus CLI and
+the Pantheon secrets facade. `sessionBackendFrom(cfg)` resolves
+`SourceConfig.settings.sessionBackend` (`"local"` by default, `"portunus"`,
+or `"pantheon"`; throws on an invalid value). `writeSessionViaPortunus()`/`readSessionViaPortunus()` shell out to
 `portunus session store/load <site> <account> --stdin` — the session JSON
 is piped via stdin on write and read back from Portunus's own 0600 tempfile
 on load (deleted immediately after reading), **never** as a command-line
@@ -1497,6 +1493,36 @@ storageState shape check `browser-session.ts`'s `readStorageStateFile()`
 uses (`isStorageStateShape()`, exported for exactly this reuse). Never a
 silent fallback: a Portunus failure is a real, surfaced error — a caller
 that wants "try Portunus, fall back to local" must implement that itself.
+
+### Session refresh and sign-in alerts (PANT-1845)
+
+- **Refresh.** `keepAliveSession()` (`session-keepalive.ts`) now writes a
+  Portunus-backed session back to Portunus, and only after the site's own
+  `isAuthenticated` check passes again and the scoped state still has
+  cookies; otherwise it throws "sign in again" and the stored record is
+  left alone. A Portunus-backed keepalive uses the captured account only
+  (`BrowserSessionOptions.snapshotOnly`), with no recovery through another
+  browser profile. The local backend is unchanged. Callers: the
+  scheduler's keepalive job, and the MCP `run_scan` tool, which after a
+  scan refreshes each enabled, Portunus-backed `KEEPALIVE_TARGETS` source
+  whose scan did not error (about 20s of dwell per source). `run_scan`
+  returns the ids of the sources whose refresh failed in
+  `sessionRefreshFailures`, never the error text or any session data.
+- **Readiness and expiry.** `inspectSession(cfg)` (`session-readiness.ts`)
+  returns `readiness` plus two deadlines without opening a browser:
+  `vaultExpiry`, the Portunus record's retention deadline
+  (`readSessionWithExpiryViaPortunus()`), and `cookieExpiry`, the earliest
+  persistent expiry among the cookies named in
+  `settings.sessionExpiryCookieNames`. It reads expiry timestamps, never
+  cookie values. `checkSessionReadiness()` is the same check reduced to
+  the readiness value.
+- **Alerts.** The dashboard's `SessionAlerts` server component
+  (`src/app/session-alerts.tsx`) reads the raw config, and for each enabled
+  source shows "Sign in needed" (no usable session, or a deadline passed)
+  or a warning within seven days of the earlier deadline, with a link to
+  a T3 sign-in draft, the site's own sign-in page for sources that offer
+  Google sign-in, and the Connections page. A site can revoke a session
+  before either deadline, so the alert is a prompt, not a guarantee.
 
 ### `src/lib/auth/capture-guidance.ts`
 
@@ -3006,12 +3032,11 @@ the rest of this doc:
   never-return discipline as "Secrets" above.
 - The `127.0.0.1` binding of `dev`/`start` is unchanged; how Pantheon
   reaches the port is its compose service's concern, not this repo's.
-- **Known gap ([#210](https://github.com/mdostal/gigradar/issues/210)):**
-  inside Pantheon's hermetic container the browser-session sources
-  (GoFractional, A.Team, Wellfound, browser-session custom sources) have no
-  working credential path: the `portunus` backend needs a host binary, and
-  a `local` session file can only be captured on that machine. Public
-  sources work.
+- Browser-session sources can select the Pantheon vault with
+  `settings.sessionBackend: "pantheon"`. The facade delivers the session
+  to the browser without a host Portunus CLI. See the
+  [browser session setup](./pantheon-adapter.md#browser-sessions).
+
 
 ## Apply-quality evals (PANT-1847)
 
