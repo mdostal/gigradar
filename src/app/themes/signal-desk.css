@@ -32,16 +32,9 @@
   --accent-ink: #ffffff;
   --accent-dim: #e6edf1;
 
-  /*
-   * var(--font-signal-desk-*) come from next/font/google in layout.tsx --
-   * self-hosted, bundled at build time, never a runtime request to
-   * Google's CDN. The concept uses ONE family (Public Sans) for both
-   * headings and body -- no separate display face -- so both tokens point
-   * at the same variable.
-   */
-  --font-heading: var(--font-signal-desk-body), ui-sans-serif, sans-serif;
-  --font-body: var(--font-signal-desk-body), ui-sans-serif, sans-serif;
-  --font-mono: var(--font-signal-desk-mono), ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --font-heading: "Public Sans Variable", ui-sans-serif, sans-serif;
+  --font-body: "Public Sans Variable", ui-sans-serif, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 }
 
 @media (prefers-color-scheme: dark) {

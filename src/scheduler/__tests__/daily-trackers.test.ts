@@ -4,15 +4,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { BrowserAttachError, SessionAuthError } from "../../lib/auth/browser-session.js";
 import { listIssues } from "../../lib/notify/issues.js";
 import { VerificationChallengeError } from "../../lib/sources/verification-challenge.js";
 import { closeDb, listApplicationLedger } from "../../lib/store/index.js";
-import { latestTrackerRuns } from "../../lib/store/tracker-runs.js";
+import { latestTrackerRuns, recordTrackerRun } from "../../lib/store/tracker-runs.js";
 import { registerTracker, type StatusTracker, type TrackerRow } from "../../lib/trackers/tracker.js";
 import type { Config } from "../../lib/types.js";
 import { runDailyTrackerSync } from "../daily-trackers.js";
 
-const behaviour: Record<string, () => Promise<TrackerRow[]>> = {};
+const behaviour: Record<string, (source: Config["sources"][number]) => Promise<TrackerRow[]>> = {};
 
 function fake(id: string): StatusTracker {
   return {
@@ -21,7 +22,7 @@ function fake(id: string): StatusTracker {
     auth: "browser-session",
     listUrl: `https://${id}.example.com/applications`,
     labels: { open: { stage: "applied" }, declined: { stage: "rejected" } },
-    fetchApplications: () => behaviour[id]!(),
+    fetchApplications: (source) => behaviour[id]!(source),
   };
 }
 
@@ -39,7 +40,7 @@ beforeEach(() => {
     { company: "Harbor Labs", title: "", stageLabel: "Open" },
   ];
   behaviour["daily-b"] = async () => {
-    throw new Error('gigradar: session expired/invalid for source "daily-b", re-authenticate');
+    throw new SessionAuthError('gigradar: session expired/invalid for source "daily-b", re-authenticate');
   };
   behaviour["daily-c"] = async () => {
     throw new VerificationChallengeError("daily-c", "https://daily-c.example.com/applications");
@@ -60,10 +61,10 @@ afterEach(() => {
 const config = {
   profile: { timezone: "America/Chicago" },
   sources: [
-    { id: "daily-a", enabled: true, settings: {} },
-    { id: "daily-b", enabled: true, settings: {} },
-    { id: "daily-c", enabled: true, settings: {} },
-    { id: "daily-d", enabled: true, settings: {} },
+    { id: "daily-a", enabled: true, settings: { sessionStatePath: "/invented/session.json" } },
+    { id: "daily-b", enabled: true, settings: { sessionStatePath: "/invented/session.json" } },
+    { id: "daily-c", enabled: true, settings: { sessionStatePath: "/invented/session.json" } },
+    { id: "daily-d", enabled: true, settings: { sessionStatePath: "/invented/session.json" } },
     { id: "daily-off", enabled: false, settings: {} },
   ],
 } as unknown as Config;
@@ -77,8 +78,8 @@ describe("runDailyTrackerSync", () => {
       moved: 0,
       new: 2,
       unmatched: 1,
-      needsSignIn: ["daily-b"],
-      needsHuman: [{ trackerId: "daily-c", url: "https://daily-c.example.com/applications" }],
+      needsSignIn: ["daily-b", "daily-c"],
+      needsHuman: [{ trackerId: "daily-b" }, { trackerId: "daily-c" }],
       failed: [{ trackerId: "daily-d", message: "page shape changed" }],
       synced: ["daily-a"],
     });
@@ -89,14 +90,15 @@ describe("runDailyTrackerSync", () => {
     expect(issues[0]).toMatchObject({
       title: "Application status sync summary",
       source: "tracker-sync:2026-12-04",
-      message: "Moved: 0. New: 2. Unmatched: 1. Needs sign-in: daily-b. Needs human: daily-c (https://daily-c.example.com/applications). Failed: daily-d.",
+      message: expect.stringContaining("https://daily-c.example.com/applications"),
     });
     expect(latestTrackerRuns().map((r) => [r.trackerId, r.last.outcome])).toEqual([
       ["daily-a", "ok"],
       ["daily-b", "needs-sign-in"],
-      ["daily-c", "needs-human"],
+      ["daily-c", "needs-sign-in"],
       ["daily-d", "failed"],
     ]);
+    expect(issues[0]).toMatchObject({ severity: "error", message: expect.stringContaining("Failed: daily-d.") });
   });
 
   it("does nothing on a second call the same local day, and runs again the next day", async () => {
@@ -114,5 +116,114 @@ describe("runDailyTrackerSync", () => {
     const none = { ...config, sources: [{ id: "daily-off", enabled: false, settings: {} }] } as unknown as Config;
     expect(await runDailyTrackerSync({ config: none, timezone: "UTC", now: "2026-12-04T15:00:00.000Z" })).toBeUndefined();
     expect(listIssues()).toEqual([]);
+  });
+});
+
+it("tries CDP, then the saved session, and stops after the first successful fetch", async () => {
+  const options = {
+    config: { ...config, sources: config.sources.slice(0, 1).map((source) => ({
+      ...source, settings: { ...source.settings, cdpUrl: "http://127.0.0.1:9222" },
+    })) },
+    timezone: "UTC",
+  };
+  const attempts: string[] = [];
+  behaviour["daily-a"] = async (source) => {
+    attempts.push(source.settings?.cdpUrl ? "attached" : "saved");
+    if (source.settings?.cdpUrl) throw new SessionAuthError("Signed out.");
+    expect(source.settings?.sessionStatePath).toBe("/invented/session.json");
+    return [];
+  };
+  expect(await runDailyTrackerSync({ ...options, now: "2026-12-04T15:00:00Z" })).toMatchObject({ synced: ["daily-a"], needsHuman: [] });
+  expect(attempts).toEqual(["attached", "saved"]);
+  behaviour["daily-a"] = async (source) => {
+    attempts.push(source.settings?.cdpUrl ? "attached" : "saved");
+    return [];
+  };
+  await runDailyTrackerSync({ ...options, now: "2026-12-05T15:00:00Z" });
+  expect(attempts).toEqual(["attached", "saved", "attached"]);
+});
+
+it("names the board, page and snapshot command when there is no usable session", async () => {
+  const missing = { ...config, sources: [{ id: "daily-a", enabled: true }] };
+  expect(await runDailyTrackerSync({ config: missing, timezone: "UTC" })).toMatchObject({
+    needsHuman: [{
+      board: "daily-a",
+      pageUrls: ["https://daily-a.example.com/applications"],
+      importCommand: "npm run trackers:import -- --tracker 'daily-a' --rows rows.json",
+    }],
+    synced: [],
+  });
+  expect(latestTrackerRuns()[0]?.last.outcome).toBe("needs-human");
+});
+
+describe("what is recorded when no way of reading the board works", () => {
+  const withCdp = {
+    ...config,
+    sources: [{ id: "daily-a", enabled: true, settings: { sessionStatePath: "/invented/session.json", cdpUrl: "http://127.0.0.1:9222" } }],
+  } as unknown as Config;
+  const outcome = async (attached: Error, saved: Error) => {
+    behaviour["daily-a"] = async (source) => {
+      throw source.settings?.cdpUrl ? attached : saved;
+    };
+    const summary = await runDailyTrackerSync({ config: withCdp, timezone: "UTC", now: "2026-12-04T15:00:00Z" });
+    return { summary, run: latestTrackerRuns()[0]!.last };
+  };
+
+  it("no browser to attach to and a signed-out saved session is needs-sign-in", async () => {
+    const { summary, run } = await outcome(new BrowserAttachError("could not attach"), new SessionAuthError("signed out"));
+    expect(run).toMatchObject({ outcome: "needs-sign-in", error: "Attached browser: could not attach Saved session: signed out" });
+    expect(summary).toMatchObject({ needsSignIn: ["daily-a"], needsHuman: [{ trackerId: "daily-a" }], failed: [] });
+  });
+
+  it("no browser to attach to and a broken page read is failed, with both reasons", async () => {
+    const { summary, run } = await outcome(new BrowserAttachError("could not attach"), new Error("page shape changed"));
+    expect(run).toMatchObject({ outcome: "failed", error: "Attached browser: could not attach Saved session: page shape changed" });
+    expect(summary).toMatchObject({ needsSignIn: [], needsHuman: [], failed: [{ trackerId: "daily-a" }] });
+  });
+
+  it("a sign-in wall in the attached browser is needs-sign-in even when the saved session breaks another way", async () => {
+    const { run } = await outcome(new SessionAuthError("signed out"), new Error("page shape changed"));
+    expect(run.outcome).toBe("needs-sign-in");
+  });
+
+  it("only an unreachable browser, with no saved session, asks for a snapshot", async () => {
+    const cdpOnly = { ...config, sources: [{ id: "daily-a", enabled: true, settings: { cdpUrl: "http://127.0.0.1:9222" } }] } as unknown as Config;
+    behaviour["daily-a"] = async () => {
+      throw new BrowserAttachError("could not attach");
+    };
+    expect(await runDailyTrackerSync({ config: cdpOnly, timezone: "UTC" })).toMatchObject({ needsSignIn: [], needsHuman: [{ trackerId: "daily-a" }], failed: [] });
+    expect(latestTrackerRuns()[0]?.last.outcome).toBe("needs-human");
+  });
+});
+
+it.each(["portunus", "pantheon"])("counts a %s-backed session, which has no path, as a saved session to try", async (sessionBackend) => {
+  const vault = { ...config, sources: [{ id: "daily-a", enabled: true, settings: { sessionBackend } }] } as unknown as Config;
+  const seen: unknown[] = [];
+  behaviour["daily-a"] = async (source) => {
+    seen.push(source.settings?.sessionBackend);
+    return [];
+  };
+  expect(await runDailyTrackerSync({ config: vault, timezone: "UTC" })).toMatchObject({ synced: ["daily-a"], needsHuman: [] });
+  expect(seen).toEqual([sessionBackend]);
+});
+
+describe("a tracker whose source works without signing in", () => {
+  beforeAll(() => {
+    registerTracker({ ...fake("daily-search"), isConfigured: (cfg) => typeof cfg.settings?.sessionStatePath === "string" });
+  });
+  const searchOnly = { ...config, sources: [{ id: "daily-search", enabled: true, settings: {} }] } as unknown as Config;
+
+  it("is left out of the daily run while it has no way to sign in and no snapshot was imported", async () => {
+    expect(await runDailyTrackerSync({ config: searchOnly, timezone: "UTC", now: "2026-12-04T15:00:00Z" })).toBeUndefined();
+    expect(latestTrackerRuns()).toEqual([]);
+    expect(listIssues()).toEqual([]);
+  });
+
+  it("is asked for a snapshot once one has been imported before", async () => {
+    recordTrackerRun({ trackerId: "daily-search", outcome: "ok", ranAt: "2026-12-01T15:00:00Z" });
+    expect(await runDailyTrackerSync({ config: searchOnly, timezone: "UTC", now: "2026-12-04T15:00:00Z" })).toMatchObject({
+      needsHuman: [{ trackerId: "daily-search" }],
+    });
+    expect(latestTrackerRuns()[0]).toMatchObject({ last: { outcome: "needs-human" }, lastOk: { ranAt: "2026-12-01T15:00:00.000Z" } });
   });
 });

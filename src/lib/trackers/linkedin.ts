@@ -1,6 +1,6 @@
 import type { Page } from "playwright";
 import type { SourceConfig } from "../types.js";
-import { withBrowserSession } from "../auth/browser-session.js";
+import { SessionAuthError, withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { VerificationChallengeError } from "../sources/verification-challenge.js";
 import { cdpUrlFrom, pageExtractor } from "./extract.js";
@@ -258,7 +258,7 @@ export async function readTrackerTab(page: Page, tab: string, url: string, pace:
     const before = pageRows.map((r) => r.jobId).join(",");
     let turned = false;
     for (let poll = 0; poll < PAGE_TURN_POLLS && !turned; poll += 1) {
-      if (!checkAddress(page, url)) throw new Error(`linkedin tracker: session expired/invalid: LinkedIn asked to sign in while reading the ${tab} tab. Nothing was reconciled from it.`);
+      if (!checkAddress(page, url)) throw new SessionAuthError(`linkedin tracker: session expired/invalid: LinkedIn asked to sign in while reading the ${tab} tab. Nothing was reconciled from it.`);
       pageRows = await page.evaluate<TrackerRow[]>(EXTRACTOR.script);
       turned = pageRows.length > 0 && pageRows.map((r) => r.jobId).join(",") !== before;
       // The page after the last one: the tab was read whole.

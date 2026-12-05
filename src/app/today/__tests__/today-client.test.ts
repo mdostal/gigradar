@@ -1,20 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { PrepPacketContent } from "@/lib/apply/prep";
 import type { StoredGig } from "@/lib/store";
-
-// today-client.tsx calls next/font/google at module scope (see
-// layout.test.ts's own identical precedent/comment) -- a real SWC
-// build-time transform in Next's own pipeline, not a real runtime function
-// outside it, so it throws under plain vitest unless mocked. Returns the
-// same shape real next/font does (an object with a `.variable` class name)
-// since today-client.tsx reads `.variable` off each font.
-vi.mock("next/font/google", () => ({
-  Fraunces: () => ({ variable: "mock-fraunces" }),
-  IBM_Plex_Mono: () => ({ variable: "mock-ibm-plex-mono" }),
-  Libre_Franklin: () => ({ variable: "mock-libre-franklin" }),
-}));
 
 const { PrepSummary, resolveGigDetailSelection } = await import("../today-client");
 
