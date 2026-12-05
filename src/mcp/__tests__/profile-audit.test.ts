@@ -113,7 +113,8 @@ it("offers model wording only from screened choices and keeps rule findings if t
     { proposedText: "Available for 20 hours per week", origin: "model" },
   ]);
   expect(model).toHaveBeenCalledTimes(1);
-  const prompt = model.mock.calls[0][1];
+  const prompt = model.mock.calls[0]?.[1];
+  expect(prompt).toEqual(expect.any(String));
   expect(prompt).not.toMatch(/137|Blue Quarry|Old Creek|Internal context/);
   const failed = await runAudit();
   expect(failed.wordingStatus).toBe("unavailable");

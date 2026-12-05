@@ -111,7 +111,9 @@ export function checkProfile(snapshot: ProfileSnapshot, config: AuditConfig, tre
     }
   }
 
-  const linkedGroups = new Set(config.sources?.filter(({ id }) => sourceIds.includes(id)).flatMap(({ groupIds }) => groupIds ?? []));
+  const linkedSources = config.sources?.filter(({ id }) => sourceIds.includes(id)) ?? [];
+  const linkedGroups = new Set(linkedSources.some(({ groupIds }) => groupIds === undefined)
+    ? [] : linkedSources.flatMap(({ groupIds }) => groupIds ?? []));
   const rateBands = (config.groups ?? []).flatMap((group, groupIndex) =>
     linkedGroups.size > 0 && !linkedGroups.has(group.id) ? [] : group.needs.engagementProfiles.map((profile, index) => ({
       min: profile.minRate, max: profile.highRate, unit: profile.rateUnit,
@@ -120,7 +122,8 @@ export function checkProfile(snapshot: ProfileSnapshot, config: AuditConfig, tre
   const terms = config.applicationTerms;
   const rate = fields.rate;
   if (!rate && (rateBands.length || terms?.hourlyAsk || terms?.annualAsk)) add("missing", "rate");
-  if (rate && !/\b(?:CAD|AUD|NZD|EUR|GBP|CHF|JPY|INR|CNY)\b|[€£¥]|(?:CA|AU|NZ|C|A)\$/i.test(rate)) {
+  const unsupportedUnit = /\b(?:daily|weekly|monthly|per (?:day|week|month|project))\b|\/(?:day|week|month|project|mo|wk)\b/i;
+  if (rate && !unsupportedUnit.test(rate) && !/\b(?:CAD|AUD|NZD|EUR|GBP|CHF|JPY|INR|CNY)\b|[€£¥]|(?:CA|AU|NZ|C|A)\$/i.test(rate)) {
     const amounts = numbers(rate);
     const units = new Set(rateBands.map((band) => band.unit));
     if (!units.size && terms?.hourlyAsk) units.add("hour");

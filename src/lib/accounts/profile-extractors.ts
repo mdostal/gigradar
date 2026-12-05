@@ -21,6 +21,12 @@ function readProfile(document: Document, pageUrl: string, rules: ProfileSelector
       );
       return Array.from(new Set(nodes.map(reader.value).filter((text): text is string => Boolean(text))));
     },
+    date(value: string | undefined) {
+        if (!value || !/^\d{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?)?$/.test(value)) return undefined;
+        if (value.length < 10) return value;
+        const parsed = new Date(value);
+        return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().startsWith(value) ? value : undefined;
+    },
     employment(root: ParentNode) {
       return Array.from(root.querySelectorAll('[data-profile-employment], [itemprop="hasOccupation"]')).flatMap((row) => {
         const employer = reader.values(row, "employer", '[itemprop="hiringOrganization"] [itemprop="name"]')[0];
@@ -28,16 +34,10 @@ function readProfile(document: Document, pageUrl: string, rules: ProfileSelector
         const title = reader.values(row, "title", '[itemprop="jobTitle"], :scope > [itemprop="name"]')[0];
         const start = reader.values(row, "start", '[itemprop="startDate"]')[0];
         const end = reader.values(row, "end", '[itemprop="endDate"]')[0];
-        const date = (value: string | undefined) => {
-          if (!value || !/^\d{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?)?$/.test(value)) return undefined;
-          if (value.length < 10) return value;
-          const parsed = new Date(value);
-          return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().startsWith(value) ? value : undefined;
-        };
         return [{
           employer, title,
-          start: date(start),
-          end: end && /^(present|current)$/i.test(end) ? null : date(end),
+          start: reader.date(start),
+          end: end && /^(present|current)$/i.test(end) ? null : reader.date(end),
         }];
       });
     },

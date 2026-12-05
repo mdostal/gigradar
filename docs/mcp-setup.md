@@ -49,7 +49,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_config` | read-only | The raw config document. `env:` references come back as literal strings; any other secret-looking value is masked. |
 | `list_accounts` | read-only | The accounts registry: each board, network and public profile with its addresses, programs, linked sources and trackers, sign-in method (a reference only), health (session, tracker sync, source scan, profile snapshot), offers for platforms with no account, and the platform descriptors. Never a resolved secret. |
 | `import_profile_snapshot` | write | Import a dated JSON capture, saved profile HTML, or an unauthenticated website fetch. Returns changes from the previous capture of each view and differences between the latest views. |
-| `audit_profiles` | read | Check the latest captures against configuration, cited career history, and other profiles. Returns findings and text for manual edits. |
+| `audit_profiles` | read-only | Check the latest captures against configuration, cited career history, and other profiles. Returns findings and text for manual edits. |
 | `get_platform_watch_plan` | read-only | Lists known account pages and returns a browser extractor for a supplied page. |
 | `import_platform_capture` | write, open-world | Saves a dated browser or HTML observation and returns changes. A configured model can add advice. |
 | `list_platform_captures` | read-only | Lists an account's dated captures and observed program states. |

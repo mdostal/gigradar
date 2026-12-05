@@ -148,7 +148,7 @@ describe("tool annotations", () => {
 
   it("marks only reads as read-only and identifies the gig merge as destructive", () => {
     for (const [name, a] of Object.entries(EXPECTED)) {
-      const reads = /^(list_|get_|explain_|open_|search_)/.test(name);
+      const reads = /^(list_|get_|explain_|open_|search_|audit_)/.test(name);
       expect({ name, readOnly: a.readOnlyHint }).toEqual({ name, readOnly: reads });
       expect(a.destructiveHint).toBe(name === "merge_gigs");
     }
