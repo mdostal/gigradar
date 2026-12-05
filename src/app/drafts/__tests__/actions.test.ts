@@ -83,13 +83,16 @@ describe("updateDraftContentAction (AC1, AC2)", () => {
 });
 
 describe("setDraftStatusAction (AC1, AC3)", () => {
-  it("approves a draft, revalidates /drafts", async () => {
+  it("approves a draft, explains invalid config, and revalidates /drafts", async () => {
     seedGig({ sourceId: "src-a", externalId: "1" });
     saveDraft(GIG_KEY, { coverText: "x", answers: {} });
 
     const result = await setDraftStatusAction(GIG_KEY, "approved");
 
-    expect(result).toEqual({ ok: true, data: { gigKey: GIG_KEY, status: "approved" } });
+    expect(result).toMatchObject({
+      ok: true,
+      data: { gigKey: GIG_KEY, status: "approved", submit: { status: "not-submitted", reasons: [expect.stringContaining("configuration")] } },
+    });
     expect(getDraft(GIG_KEY)?.status).toBe("approved");
     expect(getDraft(GIG_KEY)?.approvedAt).not.toBeNull();
     expect(revalidatePath).toHaveBeenCalledWith("/drafts");

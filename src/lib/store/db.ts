@@ -273,8 +273,9 @@ function ensureApplicantAnswersTopicShape(db: DatabaseSyncType): void {
   withTransaction(db, () => {
     db.exec(`ALTER TABLE applicant_answers RENAME TO applicant_answers_pre_topic`);
     execWithBusyRetry(db, SCHEMA_SQL, DEFAULT_BUSY_TIMEOUT_MS);
-    db.exec(`INSERT OR IGNORE INTO applicant_answers (topic, question, answer, category, source, updated_at)
-      SELECT question_key, question, answer, NULL, source, updated_at FROM applicant_answers_pre_topic`);
+    db.exec(`INSERT OR IGNORE INTO applicant_answers (topic, question, answer, category, source, saved_by, updated_at)
+      SELECT question_key, question, answer, NULL, source,
+        CASE WHEN source IN ('owner', 'agent') THEN source END, updated_at FROM applicant_answers_pre_topic`);
     db.exec(`DROP TABLE applicant_answers_pre_topic`);
   });
 }
