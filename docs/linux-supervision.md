@@ -147,5 +147,5 @@ npm run trackers:import -- --tracker wellfound --rows rows.json
 Use the same tracker ID for both commands. Repeat per visible page with rows.
 For LinkedIn, append `--page-list <stage>` to the import command for each tab.
 You can also send the JSON array as `rows` to MCP `import_tracker_rows` with
-`trackerId` and, for those LinkedIn tabs, `pageList`. Both routes use the
+`trackerId` and, for those LinkedIn tabs, `list`. Both routes use the
 scheduled sync's reconciler.

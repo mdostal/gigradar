@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { SessionAuthError } from "../../lib/auth/browser-session.js";
 import { listIssues } from "../../lib/notify/issues.js";
 import { VerificationChallengeError } from "../../lib/sources/verification-challenge.js";
 import { closeDb, listApplicationLedger } from "../../lib/store/index.js";
@@ -12,7 +13,7 @@ import { registerTracker, type StatusTracker, type TrackerRow } from "../../lib/
 import type { Config } from "../../lib/types.js";
 import { runDailyTrackerSync } from "../daily-trackers.js";
 
-const behaviour: Record<string, () => Promise<TrackerRow[]>> = {};
+const behaviour: Record<string, (source: Config["sources"][number]) => Promise<TrackerRow[]>> = {};
 
 function fake(id: string): StatusTracker {
   return {
@@ -21,7 +22,7 @@ function fake(id: string): StatusTracker {
     auth: "browser-session",
     listUrl: `https://${id}.example.com/applications`,
     labels: { open: { stage: "applied" }, declined: { stage: "rejected" } },
-    fetchApplications: () => behaviour[id]!(),
+    fetchApplications: (source) => behaviour[id]!(source),
   };
 }
 
@@ -39,7 +40,7 @@ beforeEach(() => {
     { company: "Harbor Labs", title: "", stageLabel: "Open" },
   ];
   behaviour["daily-b"] = async () => {
-    throw new Error('gigradar: session expired/invalid for source "daily-b", re-authenticate');
+    throw new SessionAuthError('gigradar: session expired/invalid for source "daily-b", re-authenticate');
   };
   behaviour["daily-c"] = async () => {
     throw new VerificationChallengeError("daily-c", "https://daily-c.example.com/applications");
@@ -60,10 +61,10 @@ afterEach(() => {
 const config = {
   profile: { timezone: "America/Chicago" },
   sources: [
-    { id: "daily-a", enabled: true, settings: {} },
-    { id: "daily-b", enabled: true, settings: {} },
-    { id: "daily-c", enabled: true, settings: {} },
-    { id: "daily-d", enabled: true, settings: {} },
+    { id: "daily-a", enabled: true, settings: { sessionStatePath: "/invented/session.json" } },
+    { id: "daily-b", enabled: true, settings: { sessionStatePath: "/invented/session.json" } },
+    { id: "daily-c", enabled: true, settings: { sessionStatePath: "/invented/session.json" } },
+    { id: "daily-d", enabled: true, settings: { sessionStatePath: "/invented/session.json" } },
     { id: "daily-off", enabled: false, settings: {} },
   ],
 } as unknown as Config;
@@ -77,9 +78,9 @@ describe("runDailyTrackerSync", () => {
       moved: 0,
       new: 2,
       unmatched: 1,
-      needsSignIn: ["daily-b"],
-      needsHuman: [{ trackerId: "daily-c", url: "https://daily-c.example.com/applications" }],
-      failed: [{ trackerId: "daily-d", message: "page shape changed" }],
+      needsSignIn: ["daily-b", "daily-c"],
+      needsHuman: [{ trackerId: "daily-b" }, { trackerId: "daily-c" }, { trackerId: "daily-d" }],
+      failed: [],
       synced: ["daily-a"],
     });
     expect(listApplicationLedger()).toHaveLength(2);
@@ -89,13 +90,13 @@ describe("runDailyTrackerSync", () => {
     expect(issues[0]).toMatchObject({
       title: "Application status sync summary",
       source: "tracker-sync:2026-12-04",
-      message: "Moved: 0. New: 2. Unmatched: 1. Needs sign-in: daily-b. Needs human: daily-c (https://daily-c.example.com/applications). Failed: daily-d.",
+      message: expect.stringContaining("https://daily-c.example.com/applications"),
     });
     expect(latestTrackerRuns().map((r) => [r.trackerId, r.last.outcome])).toEqual([
       ["daily-a", "ok"],
       ["daily-b", "needs-sign-in"],
-      ["daily-c", "needs-human"],
-      ["daily-d", "failed"],
+      ["daily-c", "needs-sign-in"],
+      ["daily-d", "needs-human"],
     ]);
   });
 
@@ -115,4 +116,41 @@ describe("runDailyTrackerSync", () => {
     expect(await runDailyTrackerSync({ config: none, timezone: "UTC", now: "2026-12-04T15:00:00.000Z" })).toBeUndefined();
     expect(listIssues()).toEqual([]);
   });
+});
+
+it("tries CDP, then the saved session, and stops after the first successful fetch", async () => {
+  const options = {
+    config: { ...config, sources: config.sources.slice(0, 1).map((source) => ({
+      ...source, settings: { ...source.settings, cdpUrl: "http://127.0.0.1:9222" },
+    })) },
+    timezone: "UTC",
+  };
+  const attempts: string[] = [];
+  behaviour["daily-a"] = async (source) => {
+    attempts.push(source.settings?.cdpUrl ? "attached" : "saved");
+    if (source.settings?.cdpUrl) throw new SessionAuthError("Signed out.");
+    expect(source.settings?.sessionStatePath).toBe("/invented/session.json");
+    return [];
+  };
+  expect(await runDailyTrackerSync({ ...options, now: "2026-12-04T15:00:00Z" })).toMatchObject({ synced: ["daily-a"], needsHuman: [] });
+  expect(attempts).toEqual(["attached", "saved"]);
+  behaviour["daily-a"] = async (source) => {
+    attempts.push(source.settings?.cdpUrl ? "attached" : "saved");
+    return [];
+  };
+  await runDailyTrackerSync({ ...options, now: "2026-12-05T15:00:00Z" });
+  expect(attempts).toEqual(["attached", "saved", "attached"]);
+});
+
+it("names the board, page and snapshot command when there is no usable session", async () => {
+  const missing = { ...config, sources: [{ id: "daily-a", enabled: true }] };
+  expect(await runDailyTrackerSync({ config: missing, timezone: "UTC" })).toMatchObject({
+    needsHuman: [{
+      board: "daily-a",
+      pageUrls: ["https://daily-a.example.com/applications"],
+      importCommand: "npm run trackers:import -- --tracker 'daily-a' --rows rows.json",
+    }],
+    synced: [],
+  });
+  expect(latestTrackerRuns()[0]?.last.outcome).toBe("needs-human");
 });

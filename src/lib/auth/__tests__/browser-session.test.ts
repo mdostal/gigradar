@@ -1460,7 +1460,7 @@ describe("withBrowserSession attached to a running browser (cdpUrl)", () => {
     });
 
     expect(result).toBe("rows");
-    expect(connectOverCDPMock).toHaveBeenCalledWith(ENDPOINT);
+    expect(connectOverCDPMock).toHaveBeenCalledWith(ENDPOINT, { timeout: 10_000 });
     expect(page.goto).toHaveBeenCalledWith("https://app.targetsource.example/applications");
     expect(page.close).toHaveBeenCalledTimes(1);
     expect(browser.close).toHaveBeenCalledTimes(1);
@@ -1477,7 +1477,7 @@ describe("withBrowserSession attached to a running browser (cdpUrl)", () => {
     try {
       runningBrowser(createFakePage({ url: vi.fn().mockReturnValue("https://app.targetsource.example/applications") }));
       await withBrowserSession(options({ cdpUrl: "env:GIGRADAR_TEST_CDP_URL" }), async () => undefined);
-      expect(connectOverCDPMock).toHaveBeenCalledWith(ENDPOINT);
+      expect(connectOverCDPMock).toHaveBeenCalledWith(ENDPOINT, { timeout: 10_000 });
     } finally {
       delete process.env.GIGRADAR_TEST_CDP_URL;
     }

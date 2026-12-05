@@ -177,14 +177,13 @@ describe("fetchApplications", () => {
 describe("the daily sync", () => {
   const configWith = (settings: Record<string, unknown>) => ({ sources: [{ id: "linkedin", enabled: true, settings }] }) as unknown as Config;
 
-  it("leaves LinkedIn out until its source has a way to sign in, and runs it once it has", async () => {
+  it("requests a LinkedIn snapshot until its source has a way to sign in", async () => {
     registerAllTrackers();
     const syncTrackerFn = vi.fn(async (trackerId: string) => ({ trackerId, rows: 0, moved: [], found: [], current: [], events: [], unfinished: [], unmatched: [], unknownLabels: [] }));
-    // The public job search is on, nothing else: not a tracker the owner set up.
-    expect(await runDailyTrackerSync({ config: configWith({ searchKeywords: "fractional" }), timezone: "UTC", now: AT, syncTrackerFn })).toBeUndefined();
-    expect(syncTrackerFn).not.toHaveBeenCalled();
+    const missing = await runDailyTrackerSync({ config: configWith({ searchKeywords: "fractional" }), timezone: "UTC", now: AT });
+    expect(missing?.needsHuman).toMatchObject([{ trackerId: "linkedin", board: "LinkedIn" }]);
 
-    const summary = await runDailyTrackerSync({ config: configWith({ cdpUrl: "http://127.0.0.1:9222" }), timezone: "UTC", now: AT, syncTrackerFn });
+    const summary = await runDailyTrackerSync({ config: configWith({ cdpUrl: "http://127.0.0.1:9222" }), timezone: "UTC", now: "2026-12-02T12:00:00Z", syncTrackerFn });
     expect(summary?.synced).toEqual(["linkedin"]);
   });
 });
