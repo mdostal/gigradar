@@ -518,3 +518,38 @@ describe("runApplyItem over Greenhouse fixtures", () => {
     expect(actuator.performed).toEqual([]);
   });
 });
+
+describe("greenhouseDriver.snapshot: a MyGreenhouse profile offer (PANT-1962)", () => {
+  const withOffer = (html: string) => html.replace(
+    '<form id="application-form"',
+    '<div class="mygreenhouse-autofill"><a href="https://my.greenhouse.io/users/sign_in?job=4000001">Autofill with MyGreenhouse</a></div><form id="application-form"',
+  );
+
+  it("reports the offer on a form, without signing in or changing the form", () => {
+    const plain = greenhouseDriver.snapshot(fixture("application-form"), URL_FORM);
+    const offered = greenhouseDriver.snapshot(withOffer(fixture("application-form")), URL_FORM);
+    expect(plain.profileReuse).toBeUndefined();
+    expect(offered.profileReuse).toEqual({ portal: "mygreenhouse", detail: '"Autofill with MyGreenhouse"' });
+    expect({ ...offered, profileReuse: undefined }).toEqual({ ...plain, profileReuse: undefined });
+  });
+
+  it("does not take an ordinary Greenhouse board link for an offer", () => {
+    for (const name of ["confirmation", "closed", "security-code"]) {
+      const url = name === "confirmation" ? `${URL_FORM}/confirmation` : URL_FORM;
+      expect(greenhouseDriver.snapshot(fixture(name), url).profileReuse, name).toBeUndefined();
+    }
+  });
+
+  it("carries the offer onto the run's result, even when the run stops on the page", async () => {
+    const deps: ApplyDeps = {
+      resolveDriver: (url) => (greenhouseDriver.matches(url) ? greenhouseDriver : undefined),
+      actuator: createFixtureActuator({ states: { code: withOffer(fixture("security-code")) }, initial: "code" }),
+      knowledge: knowledge(),
+      decideSubmit: () => ({ allowed: false, reasons: ["test"] }),
+      settle: { attempts: 1, delayMs: 0, sleep: async () => {} },
+    };
+    const result = await runApplyItem(ITEM, deps);
+    expect(result.status).toBe("needs-human");
+    expect(result.profileReuse).toEqual({ portal: "mygreenhouse", detail: '"Autofill with MyGreenhouse"' });
+  });
+});
