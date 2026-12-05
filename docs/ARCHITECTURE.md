@@ -1666,6 +1666,80 @@ tracker and the dedupe all read the same id.
 
   Confirm them against live pages before relying on them.
 
+## Free-tier long-tail boards (`src/lib/sources/free-boards.ts`, PANT-1965)
+
+Remotive, Himalayas, We Work Remotely, Lensa, Jooble, SimplyHired and
+Hiring Cafe are sources only. They are read on free tiers, and they are
+read-only.
+
+- **Feeds** (`auth: "none"`, `incremental`).
+  - Remotive reads its public JSON API, Himalayas its JSON API, and We
+    Work Remotely its RSS feed.
+  - The owner can point a source at other feeds on the same board with
+    `settings.feedUrls`. URLs off the board's own https host, and payment
+    routes, are dropped.
+  - Each gig links back to the board's own listing, as Remotive's terms
+    ask.
+  - The default feeds are one programming category each. Remotive asks
+    for at most about four reads a day, so schedule accordingly.
+- **Browser boards** (`jobBoardSource`, the same reader as "Major job
+  boards").
+  - Lensa, Jooble, SimplyHired and Hiring Cafe answer a plain fetch with a
+    bot wall. They are read from public pages or the owner's free signed-in
+    session, through `settings.sessionStatePath` or Portunus. The browser
+    extension's page extractor reads them too.
+  - Owner searches go in `settings.searchUrls`.
+- **Employer ATS link.** The employer's ATS link becomes `Gig.applyUrl`
+  wherever the board shows one: a card link, Himalayas'
+  `applicationLink`, or a link in a feed description.
+- **Free-only.**
+  - No source subscribes, starts a trial, enters payment details or clicks
+    an upsell. The sources only GET pages and read them, and
+    `free-boards.test.ts` checks the source text for click, fill and POST
+    calls.
+  - A card or feed item gated behind payment (`PAYWALL_PATTERN`: "upgrade
+    to apply", "premium members only", a `/pricing` link on the card...)
+    is stored with `Gig.paywalled` (the `gigs.paywalled` column). A free
+    account wall and an upsell button next to a free listing are not
+    paywalls.
+  - A list page that lands on a payment route (`isPaymentPath`) is
+    skipped. A scan whose every page did so throws instead of reporting
+    an empty result. A feed answering 402, or redirecting to a payment
+    page, throws.
+  - `evaluateAutoFire()` refuses a paywalled gig unless the employer's ATS
+    link is known. Agents get the same answer through `check_submit`.
+- **Read-only, and the off switch.**
+  - No SubmitAdapter or engine driver is registered for these boards, so
+    there is no board-side apply. A gig is applied through its employer
+    ATS link and that ATS's own driver.
+  - Each board is its own `sources[]` entry, so `enabled: false` turns it
+    off.
+- **Dedupe.**
+  - Every board is in `JOB_BOARDS`, and listings are keyed by
+    `jobBoardListing()`:
+    - Remotive: the numeric job id, with remotive.io folded into
+      remotive.com;
+    - Himalayas: `company/slug`;
+    - We Work Remotely: the listing slug;
+    - Jooble: `/desc/<id>`;
+    - SimplyHired: `/job/<id>`;
+    - Lensa: the trailing job id;
+    - Hiring Cafe: `/viewjob/<id>`.
+  - So a repost merges with any other board's copy, on the same ATS
+    posting or the same employer and normalised title. A merged copy is
+    refused a second application.
+- **Verified live, 2026-12-05.** The Remotive and Himalayas JSON feeds and
+  the We Work Remotely RSS feed answered a plain GET, and their field names
+  and listing URL shapes come from those responses.
+- **Not live-verified.**
+  - Lensa, Jooble, SimplyHired and Hiring Cafe (403 to a plain GET):
+    their page URLs, card markup, listing URL shapes (Jooble's comes from
+    its robots.txt), and the sign-in and profile addresses in `origins.ts`.
+  - The paywall wording on every board.
+
+  All of these were written against invented fixtures. Confirm them
+  against live pages before relying on them.
+
 ## Custom LLM sources (`llm-custom-sources` epic)
 
 The biggest fix to this repo's core/user-layer boundary rule since it was

@@ -160,6 +160,14 @@ const BOARD_CHANNELS: [RegExp, string][] = [
   [/(^|\.)wellfound\.com$/, "wellfound"],
   [/(^|\.)glassdoor\.[a-z.]+$/, "glassdoor"],
   [/(^|\.)ziprecruiter\.com$/, "ziprecruiter"],
+  // PANT-1965: free-tier boards, named as their source ids.
+  [/(^|\.)remotive\.(?:com|io)$/, "remotive"],
+  [/(^|\.)himalayas\.app$/, "himalayas"],
+  [/(^|\.)weworkremotely\.com$/, "weworkremotely"],
+  [/(^|\.)lensa\.com$/, "lensa"],
+  [/(^|\.)jooble\.org$/, "jooble"],
+  [/(^|\.)simplyhired\.com$/, "simplyhired"],
+  [/(^|\.)hiring\.cafe$/, "hiringcafe"],
 ];
 
 /** The channel name for a board URL: a known board's name, or its host without `www.`. */
