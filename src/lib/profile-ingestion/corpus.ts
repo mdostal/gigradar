@@ -130,7 +130,17 @@ async function modelExtract(text: string) {
   return result.output.claims;
 }
 
-export async function ingestProfileCorpus(paths: string[], sites: string[], linkedInDirectories: string[]) {
+/**
+ * Imports files, folders, LinkedIn export directories and sites into the
+ * career tree and writes tree.json. `extract` turns one document's text
+ * into claims; the default asks the model, tests pass their own.
+ */
+export async function ingestProfileCorpus(
+  paths: string[],
+  sites: string[],
+  linkedInDirectories: string[],
+  extract: Parameters<typeof ingestProfileDocuments>[2] = modelExtract,
+) {
   async function* documents() {
     for (const path of paths) yield* fileDocuments(resolve(path));
     for (const directory of linkedInDirectories) {
@@ -145,7 +155,7 @@ export async function ingestProfileCorpus(paths: string[], sites: string[], link
     }
   }
   const directory = profileDirectory();
-  const result = await ingestProfileDocuments(documents(), join(directory, "extractions"), modelExtract);
+  const result = await ingestProfileDocuments(documents(), join(directory, "extractions"), extract);
   if (result.tree.people.length || result.tree.employers.length || result.tree.other.length) {
     await writeProfileJson(join(directory, "tree.json"), result);
   }
