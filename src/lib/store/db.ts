@@ -16,6 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { getDefaultDbPath } from "./path.js";
+import { backfillStageHistory } from "./application-stages.js";
 import { SCHEMA_SQL } from "./schema.js";
 
 // `node:sqlite` is loaded via createRequire (not a static `import`) so a
@@ -136,7 +137,21 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureDraftsSubmittingStatus(db);
   ensureApplicantAnswersTopicShape(db);
   ensureApplyQueueColumns(db);
+  ensureApplicationLedger(db);
   return db;
+}
+
+/**
+ * The applications ledger (#288): `applications` gained `stage` and
+ * `stage_updated_at`, and every application gets its stage history. On a
+ * database from before the ledger this adds the columns and backfills the
+ * history once (see `backfillStageHistory()`); afterwards it is one cheap
+ * query that finds nothing to do.
+ */
+function ensureApplicationLedger(db: DatabaseSyncType): void {
+  ensureColumn(db, "applications", "stage", "TEXT NOT NULL DEFAULT 'applied'");
+  ensureColumn(db, "applications", "stage_updated_at", "TEXT");
+  withTransaction(db, () => backfillStageHistory(db));
 }
 
 /**

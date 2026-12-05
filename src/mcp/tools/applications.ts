@@ -1,7 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { applyTally } from "../../lib/store/apply-attempts.js";
-import { recordApplication } from "../../lib/store/applications.js";
+import { APPLICATION_STAGES } from "../../lib/store/application-stages.js";
+import { importApplications, recordApplication } from "../../lib/store/applications.js";
 import { READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
 
 export function registerApplicationTools(server: McpServer): void {
@@ -27,4 +28,25 @@ export function registerApplicationTools(server: McpServer): void {
     },
     annotations: WRITE_IDEMPOTENT,
   }, (details) => runTool(() => recordApplication(details)));
+
+  server.registerTool("import_applications", {
+    title: "Import applications made elsewhere",
+    description: "Record applications that were made outside gigradar (by hand, by another tool, on a board gigradar does not scan), up to 500 at a time, without running a scan. Each row is matched to a stored gig by sourceId + externalId, then by URL, and otherwise gets its own gig under the \"import\" source. All or nothing; importing the same rows again changes nothing. This local write never submits an application.",
+    inputSchema: {
+      applications: z.array(z.object({
+        url: z.string().url().describe("The real listing or application URL, never a search page."),
+        title: z.string().trim().min(1),
+        company: z.string().trim().min(1).optional(),
+        sourceId: z.string().trim().min(1).optional().describe("With externalId, names the stored gig directly."),
+        externalId: z.string().trim().min(1).optional(),
+        channel: z.string().trim().min(1).max(100).describe("How it was sent: a platform id such as linkedin-easy-apply, or manual."),
+        submittedAt: z.iso.datetime({ offset: true }).describe("Submission time with timezone."),
+        resumeUsed: z.string().trim().min(1).nullable().optional(),
+        confirmation: z.string().trim().min(1).nullable().optional(),
+        stage: z.enum(APPLICATION_STAGES).optional().describe("Where it stands now, when known. Defaults to applied."),
+        stageAt: z.iso.datetime({ offset: true }).optional().describe("When it reached that stage, when known."),
+      })).min(1).max(500),
+    },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ applications }) => runTool(() => importApplications(applications)));
 }

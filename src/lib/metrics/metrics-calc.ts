@@ -8,6 +8,25 @@
 // discipline dashboard-filter.ts's isWithinSeenWindow() already
 // established.
 import type { GigStatus, OutcomeReason, StoredDraft, StoredGig } from "../store/index.js";
+import { APPLICATION_STAGES, type ApplicationStage } from "../store/application-stages.js";
+
+/** What the submission rollups need from one application (`listApplicationLedger()`'s rows fit). */
+export interface MetricsApplication {
+  gigKey: string;
+  sourceId: string;
+  channel: string;
+  resumeUsed: string | null;
+  submittedAt: string;
+  stage: ApplicationStage;
+}
+
+/** What the outcome rollups need from one history row (`listStageHistory()`'s rows fit). */
+export interface MetricsStageChange {
+  gigKey: string;
+  kind: "stage" | "event";
+  toStage: ApplicationStage;
+  at: string;
+}
 
 export type MetricsDateRange = "7d" | "30d" | "90d" | "all";
 
@@ -35,16 +54,90 @@ export function computeStatusCounts(gigs: readonly StoredGig[]): Record<GigStatu
 /**
  * "Failed" (the owner's own word) broken down by its real, specific
  * reason -- rejected / withdrawn / missed-before-applying -- never
- * collapsed into one generic bucket. Only counts archived gigs that
- * actually carry an outcomeReason (an archived gig with none is a
- * deliberate "ignored"/manually-archived case, not a tracked outcome).
+ * collapsed into one generic bucket.
+ *
+ * For a recorded application the count comes from its stage history
+ * (#288): an application counts as rejected once a history row says it
+ * was, whatever its gig's status reads today, and `withdrawn` covers both
+ * the `withdrawn` and `expired` stages. Pass the history already narrowed
+ * to the range you are reporting. A gig with no application row (marked by
+ * hand before applications were recorded) still counts from its own
+ * archived status and outcomeReason, as before. `expired_unapplied` is
+ * never an application outcome and always comes from the gigs.
  */
-export function computeOutcomeCounts(gigs: readonly StoredGig[]): Record<OutcomeReason, number> {
+export function computeOutcomeCounts(
+  gigs: readonly StoredGig[],
+  applications: readonly Pick<MetricsApplication, "gigKey">[] = [],
+  history: readonly MetricsStageChange[] = [],
+): Record<OutcomeReason, number> {
   const counts: Record<OutcomeReason, number> = { rejected: 0, withdrawn: 0, expired_unapplied: 0 };
+  const inLedger = new Set(applications.map((a) => a.gigKey));
   for (const g of gigs) {
-    if (g.status === "archived" && g.outcomeReason) counts[g.outcomeReason]++;
+    if (g.status !== "archived" || !g.outcomeReason) continue;
+    if (g.outcomeReason !== "expired_unapplied" && inLedger.has(g.key)) continue;
+    counts[g.outcomeReason]++;
+  }
+  const reached = computeStagesReached(history);
+  counts.rejected += reached.rejected;
+  counts.withdrawn += new Set(
+    history.filter((h) => h.kind === "stage" && (h.toStage === "withdrawn" || h.toStage === "expired")).map((h) => h.gigKey),
+  ).size;
+  return counts;
+}
+
+function emptyStageCounts(): Record<ApplicationStage, number> {
+  return Object.fromEntries(APPLICATION_STAGES.map((s) => [s, 0])) as Record<ApplicationStage, number>;
+}
+
+/** How many applications sit at each stage right now. */
+export function computeStageCounts(applications: readonly Pick<MetricsApplication, "stage">[]): Record<ApplicationStage, number> {
+  const counts = emptyStageCounts();
+  for (const a of applications) counts[a.stage]++;
+  return counts;
+}
+
+/**
+ * How many applications reached each stage, from the history rows given
+ * (narrow them to a range first to get "moved to interview this month").
+ * An application is counted once per stage however often it re-entered it.
+ */
+export function computeStagesReached(history: readonly MetricsStageChange[]): Record<ApplicationStage, number> {
+  const seen = new Set<string>();
+  const counts = emptyStageCounts();
+  for (const h of history) {
+    if (h.kind !== "stage") continue;
+    const id = `${h.toStage}\u0000${h.gigKey}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    counts[h.toStage]++;
   }
   return counts;
+}
+
+export interface SubmissionBreakdown {
+  total: number;
+  /** How it was sent: a platform id, `manual`, `mail`, `adapter:<id>`. */
+  byChannel: Record<string, number>;
+  /** The gig's source id. */
+  bySource: Record<string, number>;
+  /** The resume recorded with the application; `unrecorded` when none was. */
+  byResume: Record<string, number>;
+}
+
+export const UNRECORDED_RESUME = "unrecorded";
+
+/** Submissions split by channel, source and resume used, over whatever applications the caller passes in. */
+export function computeSubmissionBreakdown(applications: readonly MetricsApplication[]): SubmissionBreakdown {
+  const out: SubmissionBreakdown = { total: applications.length, byChannel: {}, bySource: {}, byResume: {} };
+  const bump = (into: Record<string, number>, key: string) => {
+    into[key] = (into[key] ?? 0) + 1;
+  };
+  for (const a of applications) {
+    bump(out.byChannel, a.channel);
+    bump(out.bySource, a.sourceId);
+    bump(out.byResume, a.resumeUsed ?? UNRECORDED_RESUME);
+  }
+  return out;
 }
 
 /** The real application-draft pipeline funnel -- draft/approved/rejected/submitted/submitting counts, over whatever draft set the caller passes in. */
@@ -78,7 +171,10 @@ function denseDayBuckets(days: number, nowMs: number): DayBucket[] {
 }
 
 /**
- * Real submissions per day, from application_drafts.submitted_at -- the
+ * Real submissions per day, from the applications table's submitted_at
+ * (pass `listApplicationLedger()`'s rows: every recorded application
+ * counts, whether the engine sent it, the owner did, or it was imported;
+ * counting drafts alone misses all but the ones sent from a draft) -- the
  * actual "daily run rate" the owner asked for (project-profile.yaml's own
  * founding north_star.success criterion: "a weekly metrics overview...
  * so any user can see their throughput"). `days` is always a real,
@@ -87,7 +183,7 @@ function denseDayBuckets(days: number, nowMs: number): DayBucket[] {
  * window regardless of the page's own selected date-range filter (the
  * COUNT tiles respect the full range; this graph's own x-axis does not).
  */
-export function computeSubmissionsByDay(drafts: readonly StoredDraft[], days: number, nowMs: number): DayBucket[] {
+export function computeSubmissionsByDay(drafts: readonly { submittedAt: string | null }[], days: number, nowMs: number): DayBucket[] {
   const buckets = denseDayBuckets(days, nowMs);
   const byDate = new Map(buckets.map((b) => [b.date, b]));
   for (const d of drafts) {
@@ -112,7 +208,7 @@ export function computeDiscoveredByDay(gigs: readonly StoredGig[], days: number,
 }
 
 /** Average real submissions/day over the trailing `days` days -- the single headline "run rate" number, derived from the SAME dense buckets computeSubmissionsByDay() builds (never a second, potentially-inconsistent computation). */
-export function computeRunRate(drafts: readonly StoredDraft[], days: number, nowMs: number): number {
+export function computeRunRate(drafts: readonly { submittedAt: string | null }[], days: number, nowMs: number): number {
   const buckets = computeSubmissionsByDay(drafts, days, nowMs);
   const total = buckets.reduce((sum, b) => sum + b.count, 0);
   return days > 0 ? total / days : 0;
@@ -130,4 +226,18 @@ export function filterDraftsByRange(drafts: readonly StoredDraft[], range: Metri
   if (range === "all") return [...drafts];
   const start = rangeStartMs(range, nowMs);
   return drafts.filter((d) => new Date(d.generatedAt).getTime() >= start);
+}
+
+/** Applications submitted within `range` of `nowMs`. */
+export function filterApplicationsByRange<T extends { submittedAt: string }>(applications: readonly T[], range: MetricsDateRange, nowMs: number): T[] {
+  if (range === "all") return [...applications];
+  const start = rangeStartMs(range, nowMs);
+  return applications.filter((a) => new Date(a.submittedAt).getTime() >= start);
+}
+
+/** History rows dated within `range` of `nowMs`. */
+export function filterHistoryByRange<T extends { at: string }>(history: readonly T[], range: MetricsDateRange, nowMs: number): T[] {
+  if (range === "all") return [...history];
+  const start = rangeStartMs(range, nowMs);
+  return history.filter((h) => new Date(h.at).getTime() >= start);
 }

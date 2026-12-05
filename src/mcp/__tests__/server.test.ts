@@ -129,6 +129,7 @@ describe("createServer: tool registration", () => {
         "get_source_health",
         "get_status_summary",
         "get_submit_policy",
+        "import_applications",
         "list_answers",
         "list_apply_attempts",
         "list_apply_queue",

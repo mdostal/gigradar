@@ -60,12 +60,15 @@ const RUN_RATE_WINDOW_DAYS = 30;
 export function DashboardOverviewClient({
   gigs,
   drafts,
+  submissions,
   now,
   gigsHref = "/gigs",
   groupId,
 }: {
   gigs: StoredGig[];
   drafts: StoredDraft[];
+  /** Every recorded application (`listApplicationLedger()`): the run rate counts these, not only drafts marked submitted. */
+  submissions: { submittedAt: string | null }[];
   now: number;
   /** multi-group-architecture epic: the per-group Dashboard ([group]/page.tsx) passes `/${groupId}/gigs` — /today and /metrics have no group-scoped equivalent yet, so those two links always point at the unscoped route regardless of `gigsHref`. */
   gigsHref?: string;
@@ -114,7 +117,7 @@ export function DashboardOverviewClient({
   const topToday = todaysSignals.slice(0, 5);
 
   const discoveredByDay = useMemo(() => computeDiscoveredByDay(gigs, METRICS_TEASER_WINDOW_DAYS, now), [gigs, now]);
-  const runRate = useMemo(() => computeRunRate(drafts, RUN_RATE_WINDOW_DAYS, now), [drafts, now]);
+  const runRate = useMemo(() => computeRunRate(submissions, RUN_RATE_WINDOW_DAYS, now), [submissions, now]);
 
   return (
     <div className="mt-6 flex flex-col gap-6">

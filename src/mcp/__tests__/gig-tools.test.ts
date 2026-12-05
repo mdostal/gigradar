@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { saveConfig } from "../../lib/config/save.js";
-import { getGig, listGigs, recordScan, saveDraft, setDraftStatus } from "../../lib/store/index.js";
+import { getGig, importApplications, listGigs, recordApplication, recordScan, saveDraft, setDraftStatus, setOutcome } from "../../lib/store/index.js";
 import { callTool, expectToolError, makeGig, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
 
 useIsolatedGigradarHome();
@@ -152,5 +152,36 @@ describe("get_metrics", () => {
     expect(metrics.draftFunnel.approved).toBe(1);
     expect(metrics.graphWindowDays).toBe(30);
     expect(metrics.discoveredByDay.length).toBeGreaterThan(0);
+  });
+
+  // #288: an install with recorded applications and no submitted drafts
+  // used to report zero submissions, and `rejected` stayed 0 after an
+  // outcome was set on an applied gig.
+  it("counts submissions and outcomes from the applications ledger", async () => {
+    seedGigs();
+    const now = new Date().toISOString();
+    recordApplication({ gigKey: "braintrust:1", channel: "greenhouse", resumeUsed: "platform.pdf", answersUsed: null, confirmation: null, submittedAt: now }, { learnedFrom: "apply-engine" });
+    recordApplication({ gigKey: "braintrust:2", channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: now });
+    importApplications([{ url: "https://careers.example.org/openings/4411", title: "VP Engineering", company: "Lakeshore Analytics", channel: "linkedin-easy-apply", submittedAt: now, stage: "interview" }]);
+    setOutcome("braintrust:2", "rejected", "Not selected");
+
+    const metrics = parseJsonResult(await callTool("get_metrics", { range: "all" })) as {
+      applicationsInRange: number;
+      submissionsByDay: { count: number }[];
+      runRatePerDay: number;
+      outcomeCounts: Record<string, number>;
+      stageCounts: Record<string, number>;
+      stagesReached: Record<string, number>;
+      submissions: { byChannel: Record<string, number>; bySource: Record<string, number>; byResume: Record<string, number> };
+    };
+    expect(metrics.applicationsInRange).toBe(3);
+    expect(metrics.submissionsByDay.reduce((sum, b) => sum + b.count, 0)).toBe(3);
+    expect(metrics.runRatePerDay).toBeCloseTo(0.1);
+    expect(metrics.outcomeCounts.rejected).toBe(1);
+    expect(metrics.stageCounts).toMatchObject({ applied: 1, interview: 1, rejected: 1 });
+    expect(metrics.stagesReached).toMatchObject({ applied: 3, interview: 1, rejected: 1, offer: 0 });
+    expect(metrics.submissions.byChannel).toEqual({ greenhouse: 1, manual: 1, "linkedin-easy-apply": 1 });
+    expect(metrics.submissions.bySource).toEqual({ braintrust: 2, import: 1 });
+    expect(metrics.submissions.byResume).toEqual({ "platform.pdf": 1, unrecorded: 2 });
   });
 });

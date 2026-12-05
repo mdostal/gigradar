@@ -2,7 +2,7 @@
 // anything outside src/lib/store should use — see docs/ARCHITECTURE.md.
 export { DEFAULT_BUSY_TIMEOUT_MS, closeDb, getDb, withTransaction } from "./db.js";
 export { getDefaultDataDir, getDefaultDbPath } from "./path.js";
-export { getGig, getLastSeenMax, gigKey, listGigs, listGroupScores, recordScan, setOutcome, setRankBucket, setStatus, setTier } from "./gigs.js";
+export { ensureGig, getGig, getLastSeenMax, gigKey, listGigs, listGroupScores, recordScan, setOutcome, setRankBucket, setStatus, setTier } from "./gigs.js";
 export type { DbOption, RecordScanOptions } from "./gigs.js";
 export { ARCHIVE_AFTER_DAYS, RETIER_AFTER_DAYS, runStaleGigMaintenance } from "./maintenance.js";
 export type { StaleGigMaintenanceResult } from "./maintenance.js";
@@ -74,7 +74,19 @@ export type {
   StoredScanCycle,
 } from "./types.js";
 
-export { countRecentApplications, listApplications, recordApplication } from "./applications.js";
+export {
+  countRecentApplications,
+  importApplications,
+  listApplicationLedger,
+  listApplications,
+  listStageHistory,
+  recordApplication,
+  recordApplicationEvent,
+  setApplicationStage,
+} from "./applications.js";
+export type { ApplicationLedgerEntry, ImportedApplication, ImportedApplicationResult, StageHistoryEntry } from "./applications.js";
+export { APPLICATION_STAGES, STAGE_SOURCES, gigStatusForStage, isApplicationStage, outcomeForStage } from "./application-stages.js";
+export type { ApplicationStage, StageChange, StageChangeMeta, StageSource } from "./application-stages.js";
 
 // Apply queue, result log, needs-answer inbox and consent log (PANT-1863,
 // PANT-1868, PANT-1838, PANT-1865). Policy on top of these (rate limits,
