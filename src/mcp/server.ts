@@ -39,6 +39,7 @@ import { registerApplyTools } from "./tools/apply.js";
 import { registerConfigTools } from "./tools/config.js";
 import { registerDraftTools } from "./tools/drafts.js";
 import { registerGigTools } from "./tools/gigs.js";
+import { registerInterviewTools } from "./tools/interviews.js";
 import { registerMemoryTools } from "./tools/memory.js";
 import { registerOpsTools } from "./tools/ops.js";
 
@@ -88,6 +89,7 @@ export function createServer(): McpServer {
   registerContentTools(server);
   registerApplicationTools(server);
   registerApplyTools(server);
+  registerInterviewTools(server);
   registerOpsTools(server);
   registerConfigTools(server);
   registerMemoryTools(server);

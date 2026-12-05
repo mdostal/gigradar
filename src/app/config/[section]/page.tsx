@@ -44,6 +44,7 @@ export default async function ConfigSectionPage({ params }: { params: Promise<{ 
           portunusAvailable={data.portunusAvailable}
           sessionReadiness={data.sessionReadiness}
           sourcesWithOpenIssues={data.sourcesWithOpenIssues}
+          trackerSourceIds={data.trackerSourceIds}
           activeSection={activeSection}
         />
       )}

@@ -19,8 +19,7 @@ import type { StatusTracker, TrackerLabel, TrackerRow } from "./tracker.js";
  * `/jobs/applications/archived/<applicationId>-<jobListingId>`). The number
  * after the dash is the job listing's id, the same number that leads the
  * listing's own `/jobs/<jobListingId>-<slug>` URL, so a row is matched to a
- * stored gig by that id before company and title are ever compared. Text
- * after a row's four known fields is kept as `deadlineText`.
+ * stored gig by that id before company and title are ever compared.
  */
 const APPLICATIONS_URL = "https://wellfound.com/jobs/applications";
 const ARCHIVED_APPLICATIONS_URL = "https://wellfound.com/jobs/applications/archived";
@@ -130,6 +129,7 @@ export function extractWellfoundRows(doc: Document): TrackerRow[] {
     }
     const deadlineText = texts.slice(4).join(" ");
     rows.push({
+      ...(deadlineText && { deadlineText }),
       company: texts[0] ?? "",
       title: texts[1] ?? "",
       stageLabel: texts[2] ?? "",

@@ -89,6 +89,23 @@ export type { ApplicationLedgerEntry, ImportedApplication, ImportedApplicationRe
 export { APPLICATION_STAGES, STAGE_SOURCES, gigStatusForStage, isApplicationStage, outcomeForStage } from "./application-stages.js";
 export type { ApplicationStage, StageChange, StageChangeMeta, StageSource } from "./application-stages.js";
 
+// Interview rounds (#298): rounds, people, questions and per-round prep of
+// one application. Stage and answer-memory rules: src/lib/apply/interview-rounds.ts.
+export {
+  ROUND_OUTCOMES,
+  ROUND_SOURCES,
+  ROUND_TYPES,
+  deleteInterviewRound,
+  findInterviewRoundByUid,
+  getInterviewRound,
+  insertInterviewRound,
+  listInterviewRounds,
+  saveRoundPrep,
+  saveRoundQuestion,
+  updateInterviewRound,
+} from "./interview-rounds.js";
+export type { RoundFields, RoundOutcome, RoundPerson, RoundQuestion, RoundSource, RoundType, StoredInterviewRound } from "./interview-rounds.js";
+
 // Apply queue, result log, needs-answer inbox and consent log (PANT-1863,
 // PANT-1868, PANT-1838, PANT-1865). Policy on top of these (rate limits,
 // the daily cap) is src/lib/apply/queue.ts.
@@ -98,6 +115,7 @@ export {
   DEFAULT_MAX_APPLY_ATTEMPTS,
   FAILED_RETRY_BACKOFF_MS,
   claimNextApplyItem,
+  claimApplyItemForReport,
   clearPlatformHold,
   DUPLICATE_PENDING_STALE_MS,
   markApplyItemNeedsCheck,
@@ -111,6 +129,7 @@ export {
   getApplyItem,
   getPlatformHold,
   listApplyQueue,
+  listApplyPlatformSignals,
   queueStateForStatus,
   recoverStaleApplyItems,
   requeueAnswered,

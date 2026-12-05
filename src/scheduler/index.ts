@@ -40,6 +40,7 @@ import { refreshContentSources } from "../lib/content/ingest.js";
 // installer/service" scope discipline).
 import { Cron } from "croner";
 import { runDailyApplicationDue } from "./application-due.js";
+import { refreshDueDailyBriefs } from "../lib/daily/index.js";
 import { runDailyApply } from "./daily-apply.js";
 import { runDailyTrackerSync } from "./daily-trackers.js";
 import { startSidecarHealthCheck } from "./sidecar-health.js";
@@ -119,6 +120,8 @@ export interface SchedulerOptions {
   runDailyApplyFn?: typeof runDailyApply;
   /** Test seam for the once-a-day application-status sync (#289). */
   runDailyTrackerSyncFn?: typeof runDailyTrackerSync;
+  /** PANT-1910: rebuilds the daily brief of each line that is due; returns the rebuilt group ids. Injectable for tests. */
+  refreshDailyBriefsFn?: typeof refreshDueDailyBriefs;
 }
 
 export interface SchedulerHandle {
@@ -128,6 +131,7 @@ export interface SchedulerHandle {
   getJob: () => Cron | undefined;
   getDailyApplyJob: () => Cron | undefined;
   getDailyTrackerJob: () => Cron | undefined;
+  getDailyBriefJob: () => Cron | undefined;
   /** The active BackoffTracker, once activate() has run — undefined while idling. */
   getTracker: () => BackoffTracker | undefined;
   /** The active keepalive Cron job, once activate() has run — undefined while idling. */
@@ -487,6 +491,9 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   let dailyApplyJob: Cron | undefined;
   let dailyTrackerJob: Cron | undefined;
   let applicationDueJob: Cron | undefined;
+  // PANT-1910: rebuilds each line's daily top list when a new part of the
+  // owner's day starts (Config.dailyBrief.refreshesPerDay, four at most).
+  let dailyBriefJob: Cron | undefined;
   let tracker: BackoffTracker | undefined;
   // real-chrome-leak-proof-cleanup story (2026-09-15, owner's own real,
   // live-reproduced incident). REAL ROOT CAUSE, half of it: GoFractional's
@@ -514,6 +521,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     dailyApplyJob?.stop();
     dailyTrackerJob?.stop();
     applicationDueJob?.stop();
+    dailyBriefJob?.stop();
   }
 
   /**
@@ -821,6 +829,19 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
           if (!stopped && current) return runDailyApplicationDue(current.applicationDue ?? {}, nowFn(), notifyFn);
         },
       );
+      dailyBriefJob ??= new Cron(
+        "* * * * *",
+        {
+          protect: true,
+          catch: (error: unknown) => console.warn("gigradar scheduler: daily brief refresh failed:", error),
+        },
+        () => {
+          const current = reloadConfigForCycle();
+          if (stopped || !current) return;
+          const rebuilt = (options.refreshDailyBriefsFn ?? refreshDueDailyBriefs)(current, { now: new Date(nowFn()) });
+          if (rebuilt.length) console.log(`gigradar scheduler: daily brief rebuilt for ${rebuilt.join(", ")}`);
+        },
+      );
       if (!config.schedule) {
         console.log(
           `gigradar scheduler: Config.schedule is unset — idling, rechecking in ${idleRecheckMs}ms. Set a cron expression in /config to start scheduled scans.`,
@@ -842,6 +863,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     getJob: () => job,
     getDailyApplyJob: () => dailyApplyJob,
     getDailyTrackerJob: () => dailyTrackerJob,
+    getDailyBriefJob: () => dailyBriefJob,
     getTracker: () => tracker,
     getKeepaliveJob: () => keepaliveJob,
     getKeepaliveTracker: () => keepaliveTracker,

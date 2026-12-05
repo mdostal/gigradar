@@ -123,14 +123,14 @@ export function extractGoFractionalRows(doc: Document): TrackerRow[] {
     const stageLabel = (cells[3]?.textContent ?? "").trim();
     const updatedText = (cells[4]?.textContent ?? "").trim();
     const deadlineText = cells.slice(5).map((cell) => cell.textContent?.trim()).filter(Boolean).join(" ");
-    const assessmentDomains = Array.from(tr.querySelectorAll("a[href]"), (anchor) => anchor.getAttribute("href") ?? "")
-      .filter((href) => href.startsWith("https://")).map((href) => {
-        try {
-          return new URL(href).hostname;
-        } catch {
-          return "";
-        }
-      }).filter(Boolean);
+    const assessmentDomains = [...tr.querySelectorAll('a[href]')].flatMap((anchor) => {
+      try {
+        const url = new URL(anchor.getAttribute("href") ?? "", "https://app.gofractional.com/work");
+        return url.protocol === "https:" ? [url.hostname] : [];
+      } catch {
+        return [];
+      }
+    });
     if (title.length > 0) rows.push({
       company, title, stageLabel, updatedText,
       ...(deadlineText && { deadlineText }),

@@ -135,6 +135,8 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   // (a non-primary group's giglist page had no per-group source for
   // "which profile did this gig clear," only the primary group's own).
   ensureColumn(db, "gigs", "matched_group_profile_ids", "TEXT");
+  // PANT-1910: the closing date a source stated, for the daily brief's ranking.
+  ensureColumn(db, "gigs", "closes_at", "TEXT");
   ensureDraftsSubmittingStatus(db);
   ensureApplicantAnswersTopicShape(db);
   ensureApplyQueueColumns(db);
