@@ -14,9 +14,10 @@ const GAP_HINTS: [RegExp, string][] = [
 
 export function recurringScreeningBlockers(questions: readonly StoredNeedsAnswer[]) {
   const grouped = new Map<string, { question: string; gigKeys: Set<string> }>();
-  for (const { question, gigs } of questions) {
+  for (const { question, scope, gigs } of questions) {
+    if (scope === "posting") continue;
     // Report recurrence of a prompt across postings, even when their answer
-    // options or posting-specific answers differ. Leave answer memory intact.
+    // options differ. Leave answer memory intact.
     const key = needsAnswerKey(question);
     if (!key) continue;
     const group = grouped.get(key) ?? { question, gigKeys: new Set<string>() };

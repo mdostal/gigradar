@@ -88,7 +88,7 @@ export function PositioningPanel({ analytics, gigs, blockers }: {
       </div>}
       <h3 className="mt-5 font-semibold">Top five recurring screening blockers</h3>
       <p className="mt-1 text-sm text-theme-text-dim">
-        All time. Counts cover required questions recorded as blocking on at least two distinct postings, including attempts that stopped before submission.
+        All time. Counts cover reusable required questions recorded as blocking on at least two distinct postings, including attempts that stopped before submission.
       </p>
       {blockers.length ? (
         <ol className="mt-2 list-decimal space-y-2 pl-5 text-sm">
