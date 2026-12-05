@@ -185,7 +185,12 @@ CREATE TABLE IF NOT EXISTS applications (
   -- written back since (1/0). Both NULL when no thread is known. Times
   -- only, never a message.
   last_inbound_message_at TEXT,
-  replied_since_inbound INTEGER
+  replied_since_inbound INTEGER,
+  -- Where it was sent (#367): the employer ATS job URL and the board
+  -- listing it was found on, when known, so a later check from any
+  -- channel matches on either. Also added by db.ts's ensureColumn().
+  ats_url TEXT,
+  board_url TEXT
 ) STRICT;
 
 -- Preserve known submission dates from before application recording existed.

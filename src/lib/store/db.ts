@@ -183,6 +183,8 @@ function ensureApplicationLedger(db: DatabaseSyncType): void {
   ensureColumn(db, "applications", "sent_from", "TEXT");
   ensureColumn(db, "applications", "last_inbound_message_at", "TEXT");
   ensureColumn(db, "applications", "replied_since_inbound", "INTEGER");
+  ensureColumn(db, "applications", "ats_url", "TEXT");
+  ensureColumn(db, "applications", "board_url", "TEXT");
   withTransaction(db, () => {
     backfillStageHistory(db);
     repairUndatedMailRejections(db);
