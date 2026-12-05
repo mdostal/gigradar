@@ -67,7 +67,9 @@ vi.mock("playwright", () => ({
 }));
 
 const readSessionViaPortunusMock = vi.fn();
-vi.mock("../session-backend.js", () => ({
+vi.mock("../session-backend.js", async (importOriginal) => ({
+  // The daily tracker sync reads the source's backend with the real function.
+  sessionBackendFrom: (await importOriginal<typeof import("../session-backend.js")>()).sessionBackendFrom,
   PORTUNUS_SESSION_ACCOUNT: "gigradar",
   readSessionViaPortunus: (...args: unknown[]) => readSessionViaPortunusMock(...args),
 }));

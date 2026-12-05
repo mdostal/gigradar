@@ -2,6 +2,7 @@
 // tracker whose source is enabled reads its board and reconciles it into
 // the applications ledger, and one summary issue says what happened.
 import { BrowserAttachError, SessionAuthError } from "../lib/auth/browser-session.js";
+import { sessionBackendFrom } from "../lib/auth/session-backend.js";
 import { cdpUrlFrom } from "../lib/trackers/extract.js";
 import { raiseIssue } from "../lib/notify/issues.js";
 import { VerificationChallengeError } from "../lib/sources/verification-challenge.js";
@@ -65,7 +66,8 @@ async function fetchScheduledRows(tracker: StatusTracker, source: SourceConfig) 
   const savedSource = { ...source, settings: savedSettings };
   const attempts = [];
   if (cdpUrlFrom(source)) attempts.push({ name: "Attached browser", source });
-  if (savedSettings.sessionBackend === "portunus" || (typeof savedSettings.sessionStatePath === "string" && savedSettings.sessionStatePath.trim())) {
+  // A vault-backed session (Portunus, Pantheon) has no path of its own.
+  if (sessionBackendFrom(savedSource) !== "local" || (typeof savedSettings.sessionStatePath === "string" && savedSettings.sessionStatePath.trim())) {
     attempts.push({ name: "Saved session", source: savedSource });
   }
 

@@ -94,7 +94,7 @@ to confirm systemd launched the services.
 The boot-enabled scheduler runs tracker sync independently of any agent or
 MCP connection. On each board's first scheduled run of the local day, GigRadar
 tries its attached browser, then its configured saved session (local storage
-state or Portunus). If neither can read the board, the daily summary gives its
+state or a session vault). If neither can read the board, the daily summary gives its
 page URLs and a snapshot import command. Sign-in walls and verification
 challenges appear as needs-sign-in. A read that breaks for another reason
 (the page changed shape) appears as failed: a snapshot would not fix it.

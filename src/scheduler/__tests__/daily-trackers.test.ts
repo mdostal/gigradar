@@ -196,6 +196,17 @@ describe("what is recorded when no way of reading the board works", () => {
   });
 });
 
+it.each(["portunus", "pantheon"])("counts a %s-backed session, which has no path, as a saved session to try", async (sessionBackend) => {
+  const vault = { ...config, sources: [{ id: "daily-a", enabled: true, settings: { sessionBackend } }] } as unknown as Config;
+  const seen: unknown[] = [];
+  behaviour["daily-a"] = async (source) => {
+    seen.push(source.settings?.sessionBackend);
+    return [];
+  };
+  expect(await runDailyTrackerSync({ config: vault, timezone: "UTC" })).toMatchObject({ synced: ["daily-a"], needsHuman: [] });
+  expect(seen).toEqual([sessionBackend]);
+});
+
 describe("a tracker whose source works without signing in", () => {
   beforeAll(() => {
     registerTracker({ ...fake("daily-search"), isConfigured: (cfg) => typeof cfg.settings?.sessionStatePath === "string" });
