@@ -128,25 +128,25 @@ describe("matching", () => {
     expect(listApplicationDue()).toMatchObject([{ gigKey: null, title: "Fractional CTO", kind: "assessment", at: "2027-02-11T16:00:00.000Z", source: "tracker" }]);
   });
 
-  it("narrows several fits to the one that has an application", () => {
-    seedGig({ sourceId: "exampleboard", externalId: "dup-1", title: "Fractional CTO" });
+  it("reports every fit even when only one gig has an application", () => {
+    const first = seedGig({ sourceId: "exampleboard", externalId: "dup-1", title: "Fractional CTO" });
     const applied = seedGig({ sourceId: "exampleboard", externalId: "dup-2", title: "Fractional CTO" });
     seedApplication(applied);
     const result = reconcileTrackerRows(board, [row({ company: "", stageLabel: "Closed" })], { now: NOW });
-    expect(result.moved.map((m) => m.gigKey)).toEqual([applied]);
-    expect(result.unmatched).toEqual([]);
+    expect(result.moved).toEqual([]);
+    expect(result.unmatched).toMatchObject([{ reason: "ambiguous", candidateGigKeys: [first, applied] }]);
   });
 
-  it("reports the candidate gig keys when more than one fit has an application", () => {
+  it("reports candidates with and without applications in the run summary", () => {
     const first = seedGig({ sourceId: "exampleboard", externalId: "dup-1", title: "Fractional CTO" });
     const second = seedGig({ sourceId: "exampleboard", externalId: "dup-2", title: "Fractional CTO" });
-    seedGig({ sourceId: "exampleboard", externalId: "dup-3", title: "Fractional CTO" });
+    const third = seedGig({ sourceId: "exampleboard", externalId: "dup-3", title: "Fractional CTO" });
     seedApplication(first);
     seedApplication(second);
     const result = reconcileTrackerRows(board, [row({ company: "", stageLabel: "Closed" })], { now: NOW });
-    expect(result.unmatched).toMatchObject([{ reason: "ambiguous", matchCount: 2, candidateGigKeys: [first, second] }]);
+    expect(result.unmatched).toMatchObject([{ reason: "ambiguous", matchCount: 3, candidateGigKeys: [first, second, third] }]);
     expect(result.moved).toEqual([]);
-    expect(summarizeTrackerSync(result).ambiguous).toEqual([[first, second]]);
+    expect(summarizeTrackerSync(result).ambiguous).toEqual([[first, second, third]]);
   });
 });
 

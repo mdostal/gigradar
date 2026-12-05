@@ -2471,11 +2471,9 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
      on imported gigs. Then match by company and normalised
      title (`sameCompanyRole()`, the same comparison the apply queue
      dedupes with); when either side has no company, by title alone among
-     the board's own gigs. Several fits narrow to the one that has an
-     application, then to the board's own gig. Anything still plural is
-     reported as `unmatched` (`ambiguous`) with `candidateGigKeys`, the
-     keys of the gigs it fits (those with an application when more than
-     one has one), and nothing is written. A source key that was merged or
+     the board's own gigs. Multiple fits at the same matching step are
+     reported as `unmatched` (`ambiguous`) with all `candidateGigKeys`
+     and the application waits for disambiguation. A source key that was merged or
      linked away (`gig_aliases`, see "Duplicate gigs" below) matches as
      the gig it now belongs to.
   2. **Record the application if there is none**, marked as found on the
