@@ -165,7 +165,9 @@ function evaluateGate(
         id,
         p.label,
         "pass",
-        `${money(o.rate, p)} clears your ${atHigh || p.privateFloor === undefined ? money(atHigh ? p.highRate : p.minRate, p) : "[masked]"} ${atHigh ? "high-rate tier" : "floor"}` +
+        (p.privateFloor !== undefined && !atHigh
+          ? "posting passes the private floor check"
+          : `${money(o.rate, p)} clears your ${money(atHigh ? p.highRate : p.minRate, p)} ${atHigh ? "high-rate tier" : "floor"}`) +
           (o.cap !== undefined && gig.weeklyHours != null ? `; ${gig.weeklyHours} hrs/wk within your ${o.cap} hrs/wk cap` : ""),
         false,
       );
@@ -334,7 +336,9 @@ export function matchProfiles(
 
     matched.push({ profile: p, rate });
     const tierLabel = rate >= p.highRate ? "high-rate" : "floor";
-    profileReasons.push(`✓ [${p.label}] $${rate.toLocaleString()}${unitLabel} ≥ ${tierLabel} ${rate >= p.highRate || p.privateFloor === undefined ? `$${(rate >= p.highRate ? p.highRate : p.minRate).toLocaleString()}${unitLabel}` : "[masked]"}`);
+    profileReasons.push(p.privateFloor !== undefined && rate < p.highRate
+      ? `✓ [${p.label}] posting passes the private floor check`
+      : `✓ [${p.label}] $${rate.toLocaleString()}${unitLabel} ≥ ${tierLabel} $${(rate >= p.highRate ? p.highRate : p.minRate).toLocaleString()}${unitLabel}`);
     profileOutcomes.push({ profile: p, kind: "cleared", rate, cap });
   }
 

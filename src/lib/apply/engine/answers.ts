@@ -276,6 +276,17 @@ function fileFor(question: FormQuestion, knowledge: ApplyKnowledge): { file: Kno
   return undefined;
 }
 
+/** Recognize explicit outbound pay requests on drivers with generic field readers. */
+export function requestedRateUnit(question: FormQuestion): FormQuestion["rateUnit"] {
+  if (question.rateUnit) return question.rateUnit;
+  if (!["text", "number", "textarea"].includes(question.kind)) return undefined;
+  const label = normalizeText(question.label);
+  if (/\b(?:current|previous|past|last|history|earned|minimum|lowest)\b/.test(label)) return undefined;
+  if (/\b(?:hourly (?:pay|rate|compensation)|(?:rate|pay) per hour)\b/.test(label)) return "hourly";
+  if (/\bsalary\b/.test(label) && /\b(?:desired|expected|expectations?|target|preferred|annual)\b/.test(label)) return "annual";
+  return undefined;
+}
+
 export function resolveAnswers(questions: FormQuestion[], knowledge: ApplyKnowledge): AnswerResolution {
   const resolved: ResolvedAnswer[] = [];
   const unanswered: FormQuestion[] = [];
@@ -287,13 +298,14 @@ export function resolveAnswers(questions: FormQuestion[], knowledge: ApplyKnowle
       continue;
     }
 
-    if (question.rateUnit) {
-      const ask = knowledge.rateAsks?.[question.rateUnit];
+    const rateUnit = question.rateUnit ?? (knowledge.rateAsks && requestedRateUnit(question));
+    if (rateUnit) {
+      const ask = knowledge.rateAsks?.[rateUnit];
       const fitted = ask !== undefined && Number.isFinite(ask) && ask > 0
         ? fitToQuestion(question, String(ask))
         : undefined;
-      if (fitted) resolved.push({ question, ...fitted, source: `config:${question.rateUnit}Ask` });
-      else unanswered.push(question);
+      if (fitted) resolved.push({ question, ...fitted, source: `config:${rateUnit}Ask` });
+      else unanswered.push({ ...question, rateUnit });
       continue;
     }
 
