@@ -84,6 +84,7 @@ const EXPECTED = {
   import_profile_snapshot: WRITE_OPEN_WORLD,
   audit_profiles: READ_ONLY,
   import_source_snapshot: WRITE_IDEMPOTENT,
+  check_board_setup: WRITE_OPEN_WORLD,
   generate_prep_packet: WRITE,
   list_pipeline: READ_ONLY,
   list_interview_rounds: READ_ONLY,

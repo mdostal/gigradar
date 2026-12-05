@@ -172,6 +172,31 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     notificationPages: [],
     signInUrl: "https://www.theladders.com/login",
   },
+  // PANT-1961: aggregator boards with their own resume matching. Every
+  // address is unconfirmed (no account was available); they repeat
+  // origins.ts and the matches pages in sources/talenthop.ts, jobgether.ts.
+  {
+    id: "talenthop",
+    label: "TalentHop",
+    home: "https://talenthop.com/",
+    sourceIds: ["talenthop"],
+    trackerIds: [],
+    profilePages: [page("Resume and preferences", "https://talenthop.com/profile/preferences", false)],
+    programPages: [page("Matches", "https://talenthop.com/matches", false)],
+    notificationPages: [],
+    signInUrl: "https://talenthop.com/login",
+  },
+  {
+    id: "jobgether",
+    label: "Jobgether",
+    home: "https://jobgether.com/",
+    sourceIds: ["jobgether"],
+    trackerIds: [],
+    profilePages: [page("Resume and preferences", "https://jobgether.com/dashboard/preferences", false)],
+    programPages: [page("Matches", "https://jobgether.com/dashboard/matches", false)],
+    notificationPages: [],
+    signInUrl: "https://jobgether.com/login",
+  },
   {
     id: "axialsearch",
     label: "Axial Search",

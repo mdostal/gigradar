@@ -165,6 +165,27 @@ export function GigDetailPanel({
               <dt className="text-xs font-medium text-theme-text-dim">First seen</dt>
               <dd className="text-theme-text">{formatDate(gig.firstSeen)}</dd>
             </div>
+            {(gig.matchScore !== undefined || gig.boardMatchScore !== undefined) && (
+              <div>
+                <dt className="text-xs font-medium text-theme-text-dim">Match score</dt>
+                <dd className="font-theme-mono text-theme-text">{gig.matchScore !== undefined ? gig.matchScore.toFixed(2) : "—"}</dd>
+              </div>
+            )}
+            {gig.boardMatchScore !== undefined && (
+              // PANT-1961: the board's own score, shown beside gigradar's; it never feeds the gate.
+              <div title={`From the resume and preferences stored on ${gig.boardMatchSource ?? gig.sourceId}. It does not affect gigradar's gate or tier.`}>
+                <dt className="text-xs font-medium text-theme-text-dim">{gig.boardMatchSource ?? gig.sourceId} match score</dt>
+                <dd className="font-theme-mono text-theme-text">{Math.round(gig.boardMatchScore)}%</dd>
+              </div>
+            )}
+            {gig.applyUrl && gig.applyUrl !== gig.url && /^https?:\/\//i.test(gig.applyUrl) && (
+              <div className="col-span-2">
+                <dt className="text-xs font-medium text-theme-text-dim">Employer application</dt>
+                <dd className="truncate text-theme-text">
+                  <a href={gig.applyUrl} target="_blank" rel="noopener noreferrer" className="underline">{gig.applyUrl}</a>
+                </dd>
+              </div>
+            )}
           </dl>
 
           {gateCheck && <GateCheckSection groupLabel={gateCheck.groupLabel} explanation={gateCheck.explanation} />}

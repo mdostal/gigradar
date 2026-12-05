@@ -1591,6 +1591,87 @@ three paths make one gig, not three.
   written against invented fixtures. Confirm them against live pages before
   relying on them.
 
+## Aggregator boards with their own matching (`src/lib/sources/match-board.ts`, `match-board-setup.ts`, `match-board-check.ts`, PANT-1961)
+
+TalentHop (`talenthop.ts`) and Jobgether (`jobgether.ts`) rank every job
+against a resume and preferences stored on the board itself. Such a board
+is only as good as its own setup. With no resume, or preferences that say
+"junior, hybrid, internship", its matches page fills with unrelated roles
+and the roles that fit get a low score. Their listings mostly link out to
+the employer's own ATS, which is where the application happens.
+
+- **The source.** Each board is a `MatchBoardSpec` (id, origin, matches
+  and preferences pages, listing path) passed to `defineMatchBoard()`.
+  Adding a board means writing a spec and calling `registerSource()`; the
+  extractor and the check stay as they are. The source is
+  `auth: "browser-session"`, `browserPreferred` and `incremental` (a matches
+  page is a ranked slice, so a listing missing from it proves nothing). It
+  reads the signed-in matches page through `settings.cdpUrl` (an attached
+  browser) or a stored session (`settings.sessionStatePath` or the session
+  backend). It throws when none of them is set. `settings.pageUrls` and
+  `settings.preferencesUrls` override the page URLs per install.
+- **The card reader** (`extractMatchCards`, a `pageExtractor`) runs in the
+  live page and on saved HTML.
+  - A card is the smallest element around a listing link that holds no
+    other listing link.
+  - From each card it reads the title, employer, pay, location / remote
+    flag, the board's match score ("92% match", `data-match-score`,
+    "4.5/5", "0.92"), the closed notice and the out-link.
+  - A listing id must contain a digit, so menu routes such as `/jobs/saved`
+    are never read as listings.
+  - Zero cards throws, so a markup change shows up as a scan error.
+- **The board's score** is stored as `Gig.boardMatchScore` (0-100, column
+  `board_match_score`), with the board that gave it in
+  `Gig.boardMatchSource` (column `board_match_source`). When the board's
+  listing merges into a gig another source stored first, the score is
+  written onto that gig (and the primary source's later scans keep it);
+  nothing else of the gig is overwritten. The dashboard's score column,
+  the gig panel and the shortlist app's row line show it beside
+  gigradar's own score, labelled with the board. It is never read by the
+  gate, the tiering or the sort.
+- **The employer ATS link.** The out-link is unwrapped from the board's
+  redirect (`redirect=`, `dest=`, `url=`) by `resolveJobUrl()` and stored
+  as `Gig.applyUrl`. A redirect to an unknown host is kept as it is.
+  `listingIdsOf` adds the ATS job identity (e.g. `greenhouse:4012345`), so
+  the board gig merges with the same job from any other source.
+  `enqueueGigForApply` queues it at `applyTargetUrl(gig)`, which is the ATS
+  URL whenever `applyUrl` names an ATS job. The apply loop therefore uses
+  that ATS's driver and never the board.
+- **The setup check** (`checkMatchBoardSetup`, pure) reads the board's
+  preferences page with `extractBoardPreferences`. That covers checked
+  boxes and radios, selected options, filled inputs and pressed or
+  selected chips, each under its group's label, plus the resume area. The
+  check compares them with `expectedBoardPreferences(config)`:
+  - roles come from `profile.roles`;
+  - the pay floor comes from `applicationTerms`, else the lowest
+    engagement-profile `minRate` (annual first);
+  - work mode is "remote" when every group is `remoteOnly`;
+  - seniority comes from the role titles;
+  - schedule comes from the engagement types;
+  - location is `homeBase.city` when not remote-only.
+
+  The source's `settings.expect` overrides any of them. The check also
+  flags match scores that look unconfigured: none shown, all equal, a
+  median below 50, or 30% or more entry-level titles. Each finding names
+  the board's own setting label and the exact change to make.
+- **Running it.** `npm run sources:board-check -- --source jobgether`
+  checks the live board. Pass `--preferences <file>` / `--matches <file>`
+  for saved pages, `--scores-only` to skip preferences, `--json` for JSON.
+  Without a matches page it scores the board's stored gigs
+  (`listBoardGigs`), including its listings merged into another source's
+  gig. The command exits 2 when there are findings. The MCP tool is
+  `check_board_setup`. Both raise one warning issue (source
+  `board-setup:<id>`, so a successful scan does not resolve it) listing
+  the settings to change, and resolve it once the board is set up right.
+  Config is resolved (`loadConfig()`) only for a live page read; otherwise
+  the raw document is used.
+- **Not live-verified.** No TalentHop or Jobgether account was available
+  while this was built. The page URLs, the TalentHop job path and all the
+  card and preferences markup are written against invented fixtures
+  (`src/lib/sources/__tests__/fixtures/talenthop-*.html`,
+  `jobgether-*.html`). Confirm them against live pages before relying on
+  them.
+
 ## Major job boards (`src/lib/sources/job-boards.ts`, `trackers/job-boards.ts`, `apply/engine/drivers/job-board-apply.ts`, PANT-1963)
 
 Indeed, ZipRecruiter, Dice, Glassdoor, Built In and Wellfound are both

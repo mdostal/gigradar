@@ -886,6 +886,19 @@ export interface Gig {
    */
   applyUrl?: string;
   /**
+   * The board's own match score for this listing (0-100), for boards that
+   * rank every job against a resume and preferences stored on the board
+   * (TalentHop, Jobgether; PANT-1961). Shown beside gigradar's own
+   * `matchScore`; it never feeds the gate, tiering or ranking.
+   */
+  boardMatchScore?: number;
+  /**
+   * The source id of the board that gave `boardMatchScore`. It differs from
+   * `sourceId` when the board's listing merged into the same job stored
+   * from another source. Set by the store; a source need not fill it.
+   */
+  boardMatchSource?: string;
+  /**
    * True when the source itself shows this posting as closed ("No longer
    * accepting applications", a board's closed state). A closed gig is never
    * matched or inserted; recordScan marks a stored one unavailable, even for

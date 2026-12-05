@@ -1021,7 +1021,22 @@ export function DashboardClient({
       // sorts last regardless of direction, same convention as Rate/
       // Weekly hrs above.
       accessorFn: (g) => g.matchScore ?? null,
-      cell: ({ row }) => <span className="font-theme-mono">{row.original.matchScore !== undefined ? row.original.matchScore.toFixed(2) : "—"}</span>,
+      // PANT-1961: a board that scores jobs itself (TalentHop, Jobgether)
+      // shows its own score next to gigradar's, labelled with the board.
+      // Display only: sorting, the gate and tiering use gigradar's score.
+      cell: ({ row }) => (
+        <span className="inline-flex items-baseline gap-1.5 font-theme-mono">
+          <span>{row.original.matchScore !== undefined ? row.original.matchScore.toFixed(2) : "—"}</span>
+          {row.original.boardMatchScore !== undefined && (
+            <span
+              className="text-xs text-theme-text-dim"
+              title={`${row.original.boardMatchSource ?? row.original.sourceId}'s own match score (from the resume and preferences stored on ${row.original.boardMatchSource ?? row.original.sourceId}); it does not affect gigradar's gate or tier`}
+            >
+              {row.original.boardMatchSource ?? row.original.sourceId} {Math.round(row.original.boardMatchScore)}%
+            </span>
+          )}
+        </span>
+      ),
       sortingFn: sortingFnFor("score"),
       meta: { filterKind: "none" },
     },
