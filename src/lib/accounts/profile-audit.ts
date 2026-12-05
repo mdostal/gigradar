@@ -65,6 +65,8 @@ function wordingOptions(field: ProfileFinding["field"], config: AuditConfig) {
   return [];
 }
 
+const normalize = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
 function privateValues(config: AuditConfig) {
   return [
     config.applicationTerms?.hourlyFloor,
@@ -104,6 +106,11 @@ export async function auditProfiles(opts: DbOption & { now?: Date; raw?: Record<
   const seen = new Set<string>();
   const floors = privateValues(config);
   const protectedText = findings.length ? listContent(opts).filter(({ neverQuote }) => neverQuote).map(({ text }) => text) : [];
+  const publicFacts = [config.profile?.homeBase?.city, config.profile?.roles.find((entry) => entry.trim())];
+  const protectedFacts = publicFacts.flatMap((fact) => {
+    const term = fact && normalize(fact);
+    return term && protectedText.some((passage) => ` ${normalize(passage)} `.includes(` ${term} `)) ? [term] : [];
+  });
   for (const { field, observed: { source } } of findings) {
     if (!("accountId" in source)) continue;
     const { accountId, view } = source;
@@ -117,16 +124,19 @@ export async function auditProfiles(opts: DbOption & { now?: Date; raw?: Record<
     // Candidates use configured public facts only. Neither captured text nor career passages are prompt inputs.
     const options = wordingOptions(field, config).filter((text) => {
       const values = [...text.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map(([part]) => Number(part.replace(/,/g, "")));
-      return !values.some((value) => floors.includes(value)) && !protectedText.some((passage) => {
-        const normalize = (value: string) => value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
-        return normalize(text).includes(normalize(passage)) || hasVerbatimReuse(text, passage, 4);
-      });
+      const normalized = ` ${normalize(text)} `;
+      return !values.some((value) => floors.includes(value)) &&
+        !protectedFacts.some((fact) => normalized.includes(` ${fact} `)) &&
+        !protectedText.some((passage) => {
+          const protectedPhrase = normalize(passage);
+          return (protectedPhrase && normalized.includes(` ${protectedPhrase} `)) || hasVerbatimReuse(text, passage, 4);
+        });
     });
     const first = options[0];
     if (!first) continue;
     const target = { accountId, view, field, editUrl, application: "manual" as const };
     suggestions.push({ ...target, proposedText: first, origin: "rule" });
-    if (options.length > 1) candidates.push({ ...target, options });
+    if (options.length > 1) candidates.push({ ...target, options: options.slice(1) });
   }
 
   let wordingStatus: "skipped" | "available" | "unavailable" = "skipped";
@@ -139,8 +149,7 @@ export async function auditProfiles(opts: DbOption & { now?: Date; raw?: Record<
           throw new Error("Invalid profile wording choice.");
         }
         candidates.forEach(({ options, ...target }, index) => {
-          const proposedText = options[choices[index]];
-          if (proposedText !== options[0]) suggestions.push({ ...target, proposedText, origin: "model" });
+          suggestions.push({ ...target, proposedText: options[choices[index]], origin: "model" });
         });
         wordingStatus = "available";
       }

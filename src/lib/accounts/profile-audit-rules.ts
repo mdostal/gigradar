@@ -26,8 +26,8 @@ const careerRef = (node: ProfileNode, value: Value): Reference => ({
 const snapshotRef = ({ fields: _, ...source }: ProfileSnapshot, value: Value): Reference => ({ value, source });
 
 function rateUnit(text: string) {
-  if (/\b(hour(?:ly)?|hr)\b/i.test(text)) return "hour";
-  if (/\b(year(?:ly)?|annual(?:ly)?|yr|annum)\b/i.test(text)) return "year";
+  if (/\b(hour(?:ly)?|hrs?)\b|\/h\b/i.test(text)) return "hour";
+  if (/\b(year(?:ly)?|annual(?:ly)?|yrs?|annum)\b|\/y\b/i.test(text)) return "year";
 }
 function numbers(text: string) {
   return Array.from(text.matchAll(/\d[\d,]*(?:\.\d+)?\s*k?/gi), ([part]) =>
@@ -102,7 +102,9 @@ export function checkProfile(snapshot: ProfileSnapshot, config: AuditConfig, tre
   if (!fields.availability && availabilityRef) add("missing", "availability", availabilityRef);
   if (fields.availability) {
     const weekly = fields.availability.match(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\s*(?:\/|per\s+|a\s+)?(?:week|wk)\b/i);
-    if (weekly && hours !== undefined && Number(weekly[1]) !== hours) add("mismatch", "availability", availabilityRef);
+    if (hours !== undefined && ((weekly && Number(weekly[1]) !== hours) || /^(?:unavailable|not available)[.!]?$/i.test(fields.availability))) {
+      add("mismatch", "availability", availabilityRef);
+    }
     const until = fields.availability.match(/\b(?:until|through|ends?|expires?)\s+(\d{4}-\d{2}-\d{2})\b/i)?.[1];
     if (until && Number.isFinite(Date.parse(until)) && until < checkedAt.slice(0, 10)) {
       add("stale", "availability", { value: checkedAt.slice(0, 10), source: { checkedAt } });
@@ -120,7 +122,10 @@ export function checkProfile(snapshot: ProfileSnapshot, config: AuditConfig, tre
   if (!rate && (rateBands.length || terms?.hourlyAsk || terms?.annualAsk)) add("missing", "rate");
   if (rate && !/\b(?:CAD|AUD|NZD|EUR|GBP|CHF|JPY|INR|CNY)\b|[€£¥]|(?:CA|AU|NZ|C|A)\$/i.test(rate)) {
     const amounts = numbers(rate);
-    const unit = rateUnit(rate) ?? (new Set(rateBands.map((band) => band.unit)).size === 1 ? rateBands[0].unit : undefined);
+    const units = new Set(rateBands.map((band) => band.unit));
+    if (!units.size && terms?.hourlyAsk) units.add("hour");
+    if (!rateBands.length && terms?.annualAsk) units.add("year");
+    const unit = rateUnit(rate) ?? (units.size === 1 ? [...units][0] : undefined);
     const bands = rateBands.filter((band) => band.unit === unit);
     const ask = unit === "hour" ? terms?.hourlyAsk : unit === "year" ? terms?.annualAsk : undefined;
     if (amounts.length > 0 && amounts.length <= 2) {
