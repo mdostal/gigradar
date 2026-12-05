@@ -77,7 +77,13 @@ test("rounds are added, written up and listed on the pipeline", async ({ page })
   const printedPages = pdf.match(/\/Type\s*\/Page\b/g) ?? [];
   expect(printedPages.length).toBeGreaterThanOrEqual(1);
   expect(printedPages.length).toBeLessThanOrEqual(2);
-  expect(pdf).toMatch(/\/MediaBox\s*\[0 0 41\d(?:\.\d+)? 59\d(?:\.\d+)?\]/);
+  const boxes = [...pdf.matchAll(/\/MediaBox\s*\[0 0 ([\d.]+) ([\d.]+)\]/g)];
+  expect(boxes).toHaveLength(printedPages.length);
+  for (const [, width, height] of boxes) {
+    // Chromium rounds CSS paper dimensions to its print resolution.
+    expect(Math.abs(Number(width) - 419.53)).toBeLessThan(1);
+    expect(Math.abs(Number(height) - 595.28)).toBeLessThan(1);
+  }
   await page.emulateMedia({ media: "screen" });
 
   await page.goto("/today");
