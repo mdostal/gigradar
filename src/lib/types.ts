@@ -222,8 +222,15 @@ export interface SourceConfig {
    * `"gmail-digest"` (email-digest-ingestion epic): same fallback-routing
    * mechanism, extended a second time — routes to `gmailDigestSource`
    * (src/lib/sources/gmail-digest-source.ts) instead.
+   *
+   * `"imap-mailbox"` (#294): a mailbox read over IMAP with an app password,
+   * for providers and people without an OAuth client. It is a mailbox only:
+   * the scan never asks it for gigs, the inbox sweep reads it
+   * (src/lib/inbox/imap-sweep.ts). Settings: `imapHost`, `imapPort`
+   * (default 993), `imapUser`, and `imapPassword`, which must be an
+   * `"env:VAR"` reference.
    */
-  kind?: "custom-llm" | "gmail-digest";
+  kind?: "custom-llm" | "gmail-digest" | "imap-mailbox";
   /** Opaque per-source settings (session cookie ref, query, etc.). Never store raw secrets here in OSS — reference an env/keychain entry. */
   settings?: Record<string, unknown>;
   /**

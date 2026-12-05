@@ -179,11 +179,16 @@ export const ApplyProfileConfigSchema = z.object({
 export const SourceConfigSchema = z.object({
   id: z.string(),
   enabled: z.boolean(),
-  kind: z.enum(["custom-llm", "gmail-digest"]).optional(),
+  kind: z.enum(["custom-llm", "gmail-digest", "imap-mailbox"]).optional(),
   settings: z.record(z.string(), z.unknown()).optional(),
   /** multi-group-architecture epic — see SourceConfig.groupIds's own doc comment in types.ts. Omitted = every group. */
   groupIds: z.array(z.string()).optional(),
-});
+}).refine(
+  // An IMAP mailbox's app password is a secret: config.json may only name the env var that holds it (#294).
+  (source) => source.kind !== "imap-mailbox" || source.settings?.imapPassword === undefined ||
+    (typeof source.settings.imapPassword === "string" && /^env:[A-Za-z_][A-Za-z0-9_]*$/.test(source.settings.imapPassword)),
+  { message: 'An IMAP mailbox\'s imapPassword must be an "env:VAR_NAME" reference, never the password itself.', path: ["settings", "imapPassword"] },
+);
 
 /**
  * Mirrors `Config` in src/lib/types.ts exactly. `roleArea`, `schedule`,

@@ -10,15 +10,14 @@ import type { InboxMessage } from "./classify.js";
 
 const FOLLOWUP_QUERY = '{application interview assessment "coding test" "take-home" "one-way" onboarding availability resume résumé CV project mission opportunity role recruiter "job posting" "please reply"}';
 
-function parseMessage(message: GmailMessage): InboxMessage | undefined {
-  const receivedAt = Number(message.internalDate);
-  if (!Number.isSafeInteger(receivedAt) || receivedAt <= 0 || !message.threadId) return undefined;
-  if (message.labelIds?.includes("SENT")) {
-    return { id: message.id, threadId: message.threadId, receivedAt, sender: "", subject: "", body: "", sent: true };
-  }
-  const header = (name: string) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
+/**
+ * A message body as the classifiers read it: quoted replies, styles and
+ * scripts dropped, tags removed, and the hosts its links point at collected.
+ * Shared by the Gmail and IMAP sweeps so both mailboxes classify alike.
+ */
+export function cleanMailBody(raw: string): { body: string; assessmentDomains: string[] } {
   const assessmentDomains: string[] = [];
-  const body = (extractBodyText(message.payload, true) ?? "").slice(0, 50_000)
+  const body = raw.slice(0, 50_000)
     .replace(/<(?:blockquote|style|script)\b[^>]*>[\s\S]*?<\/(?:blockquote|style|script)>/gi, " ")
     .replace(/<a\b[^>]*\bhref=["']https?:\/\/([a-z0-9.-]+)(?=[/?:#"'])[^"']*["'][^>]*>/gi, (anchor, host: string) => {
       assessmentDomains.push(host.toLowerCase());
@@ -30,6 +29,17 @@ function parseMessage(message: GmailMessage): InboxMessage | undefined {
     .replace(/&(?:nbsp|#160);/gi, " ")
     .replace(/&(?:amp|#38);/gi, "&")
     .replace(/&(?:apos|#39|#x27|rsquo);/gi, "'");
+  return { body, assessmentDomains };
+}
+
+function parseMessage(message: GmailMessage): InboxMessage | undefined {
+  const receivedAt = Number(message.internalDate);
+  if (!Number.isSafeInteger(receivedAt) || receivedAt <= 0 || !message.threadId) return undefined;
+  if (message.labelIds?.includes("SENT")) {
+    return { id: message.id, threadId: message.threadId, receivedAt, sender: "", subject: "", body: "", sent: true };
+  }
+  const header = (name: string) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
+  const { body, assessmentDomains } = cleanMailBody(extractBodyText(message.payload, true) ?? "");
   return { id: message.id, threadId: message.threadId, receivedAt, sender: header("from"), subject: header("subject"), body, assessmentDomains };
 }
 
@@ -62,17 +72,18 @@ export async function readCalendarInvite(
   return /BEGIN:VCALENDAR/i.test(text) ? text : undefined;
 }
 
+/** Reads new application mail from one connected Gmail mailbox; resolves to its address. */
 export async function sweepGmailFollowups(
   source: SourceConfig,
   sweptMailboxes: Set<string>,
   opts: DbOption = {},
-): Promise<void> {
+): Promise<string> {
   const accessToken = await getGmailAccessToken(source);
   const signal = AbortSignal.timeout(30_000);
   const profile = await gmailApiFetch("/profile", accessToken, signal) as { emailAddress?: string };
   const mailbox = profile.emailAddress?.toLowerCase();
   if (!mailbox) throw new Error("Gmail follow-ups could not identify the connected mailbox.");
-  if (sweptMailboxes.has(mailbox)) return;
+  if (sweptMailboxes.has(mailbox)) return mailbox;
 
   const seen = linkedInboxMessageIds(mailbox, opts);
   const collected: InboxMessage[] = [];
@@ -103,4 +114,5 @@ export async function sweepGmailFollowups(
     recordInboxMessages(mailbox, collected, opts, source.id);
   }
   sweptMailboxes.add(mailbox);
+  return mailbox;
 }
