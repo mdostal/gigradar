@@ -2967,12 +2967,11 @@ the rest of this doc:
   never-return discipline as "Secrets" above.
 - The `127.0.0.1` binding of `dev`/`start` is unchanged; how Pantheon
   reaches the port is its compose service's concern, not this repo's.
-- **Known gap ([#210](https://github.com/mdostal/gigradar/issues/210)):**
-  inside Pantheon's hermetic container the browser-session sources
-  (GoFractional, A.Team, Wellfound, browser-session custom sources) have no
-  working credential path: the `portunus` backend needs a host binary, and
-  a `local` session file can only be captured on that machine. Public
-  sources work.
+- Browser-session sources can select the Pantheon vault with
+  `settings.sessionBackend: "pantheon"`. The facade delivers the session
+  to the browser without a host Portunus CLI. See the
+  [browser session setup](./pantheon-adapter.md#browser-sessions).
+
 
 ## Apply-quality evals (PANT-1847)
 

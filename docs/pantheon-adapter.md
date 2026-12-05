@@ -102,6 +102,27 @@ effect on the next run. For that run it overrides `.env`:
 If any mapped secret fails to resolve, the run fails. It never runs with a
 partial set of credentials.
 
+## Browser sessions
+
+For a browser-session source, set `sources[].settings.sessionBackend` to
+`"pantheon"`. The default is `"local"`, which stores sessions in the
+encrypted local vault.
+
+Import the site's Playwright storageState as compact JSON with `cookies`
+and `origins` into your vault. Tag it with
+`provider=<source-id>,kind=browser-session,project=gigradar`.
+The app reads the latest value through the secrets facade on each use and
+filters it to the source's allowed origins. Update or rotate the session
+in the vault. The Pantheon adapter supports replay only.
+
+The container needs a reachable `PANTHEON_CORE_API_URL`, the same private
+`PANTHEON_SECRETS_SHARED_DIR` mounted at the same path as the facade, and
+Playwright Chromium with its runtime libraries. Use a shared memory-backed
+mount for the secrets directory if the session must stay off persistent
+storage. The facade uses a transient file for each request, which GigRadar
+removes after reading. The source needs no `sessionStatePath` or host
+Portunus executable.
+
 ## Why HTTP and not the MCP server
 
 `src/mcp/server.ts` speaks MCP over **stdio**. A client has to spawn it as
