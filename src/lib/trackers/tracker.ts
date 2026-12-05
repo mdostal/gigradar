@@ -38,6 +38,29 @@ export interface TrackerRow {
   thread?: { lastInboundAt: string; replied: boolean };
 }
 
+/** The newest message visible in one conversation, as of the page read. */
+export interface TrackerThread {
+  id: string;
+  counterpart: string;
+  counterpartHandle?: string;
+  company?: string;
+  lastMessageAt: string;
+  direction: "inbound" | "outbound";
+  excerpt?: string;
+  url: string;
+  title?: string;
+  applicationUrl?: string;
+  jobUrl?: string;
+  jobId?: string;
+}
+
+export interface TrackerThreadsPage {
+  pageUrls: readonly string[];
+  extractorScript: string;
+  parse(html: string): TrackerThread[];
+  fetch?(cfg: SourceConfig): Promise<TrackerThread[]>;
+}
+
 /**
  * What one of the board's labels means. `stage` moves the application;
  * `event` records the fact and leaves the stage alone ("Status Updates
@@ -77,6 +100,8 @@ export interface StatusTracker {
   labels: Readonly<Record<string, TrackerLabel>>;
   /** The pages that hold the list, when it is more than `listUrl` (an "archived" page). Each one is read, or saved, on its own. */
   pageUrls?: readonly string[];
+  /** The board’s messaging pages, when this tracker can read them. */
+  threads?: TrackerThreadsPage;
   /**
    * Read the board's applications with gigradar's own browser session.
    * Optional (#302): a tracker without it is fed through

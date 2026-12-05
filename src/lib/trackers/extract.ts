@@ -20,15 +20,15 @@ import type { TrackerRow } from "./tracker.js";
 
 export type RowExtractor = (doc: Document) => TrackerRow[];
 
-export interface PageExtractor {
+export interface PageExtractor<Row = TrackerRow> {
   script: string;
-  parse(html: string): TrackerRow[];
+  parse(html: string): Row[];
 }
 
-export function pageExtractor<Args extends unknown[]>(
-  extract: (doc: Document, ...args: Args) => TrackerRow[],
+export function pageExtractor<Args extends unknown[], Row = TrackerRow>(
+  extract: (doc: Document, ...args: Args) => Row[],
   ...args: Args
-): PageExtractor {
+): PageExtractor<Row> {
   const serializedArgs = args.map((value) => `, ${JSON.stringify(value)}`).join("");
   return {
     script: `(${extract.toString()})(document${serializedArgs})`,
