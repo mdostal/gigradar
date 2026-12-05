@@ -21,7 +21,7 @@ export const jobgether = defineMatchBoard({
   allowedOrigins: SOURCE_ORIGINS["jobgether"]!,
   matchesUrls: ["https://jobgether.com/dashboard/matches"],
   preferencesUrls: ["https://jobgether.com/dashboard/preferences"],
-  listingPath: "^/offer/([a-z0-9]{6,})(?:-[^/]*)?/?$",
+  listingPath: "^/offer/((?=[a-z0-9]*\\d)[a-z0-9]{6,})(?:-[^/]*)?/?$",
 });
 
 export const jobgetherSource = jobgether.source;

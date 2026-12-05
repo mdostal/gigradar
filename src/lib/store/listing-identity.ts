@@ -42,13 +42,14 @@ export function boardListingId(value: string): string | undefined {
   }
   // Aggregator match boards, PANT-1961 (sources/talenthop.ts, jobgether.ts;
   // not live-verified). An `/apply` or redirect route after the id is the
-  // same listing's out-link.
+  // same listing's out-link. A listing id holds a digit, so menu
+  // routes like /jobs/saved or /offer/remote are never read as listings.
   if (/^(?:www\.)?jobgether\.com$/.test(url.hostname)) {
-    const id = url.pathname.match(/^\/offer\/([a-z0-9]{6,})(?:-[^/]*)?(?:\/|$)/i)?.[1];
+    const id = url.pathname.match(/^\/offer\/((?=[a-z0-9]*\d)[a-z0-9]{6,})(?:-[^/]*)?(?:\/|$)/i)?.[1];
     if (id) return `jobgether:${id.toLowerCase()}`;
   }
   if (/^(?:www\.)?talenthop\.com$/.test(url.hostname)) {
-    const id = url.pathname.match(/^\/jobs?\/([a-z0-9][a-z0-9-]{3,})(?:\/|$)/i)?.[1];
+    const id = url.pathname.match(/^\/jobs?\/((?=[a-z0-9-]*\d)[a-z0-9][a-z0-9-]{3,})(?:\/|$)/i)?.[1];
     if (id) return `talenthop:${id.toLowerCase()}`;
   }
   return undefined;

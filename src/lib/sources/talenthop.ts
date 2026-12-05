@@ -22,7 +22,7 @@ export const talenthop = defineMatchBoard({
   allowedOrigins: SOURCE_ORIGINS["talenthop"]!,
   matchesUrls: ["https://talenthop.com/matches"],
   preferencesUrls: ["https://talenthop.com/profile/preferences"],
-  listingPath: "^/jobs?/([a-z0-9][a-z0-9-]{3,})/?$",
+  listingPath: "^/jobs?/((?=[a-z0-9-]*\\d)[a-z0-9][a-z0-9-]{3,})/?$",
 });
 
 export const talenthopSource = talenthop.source;
