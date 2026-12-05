@@ -1,15 +1,4 @@
-// pantheon-adapter story (PANT-1207): no path through the Pantheon adapter
-// can submit an application. Assisted, not auto (ARCHITECTURE.md's
-// data-integrity rule 4) has to hold across the API boundary too — the
-// adapter may STAGE a draft, never approve, fire, or submit one.
-//
-// Three independent checks, so no single refactor can quietly open a path:
-// 1. the route tree is exactly the expected set, each exporting only the
-//    expected HTTP methods, with no submit/approve/fire-shaped segment;
-// 2. no adapter source file references the submit adapter registry, the
-//    auto-fire evaluator, or a draft-status transition past `draft`;
-// 3. behaviorally, the one write the adapter allows — staging a draft —
-//    leaves it at `draft` with a registered SubmitAdapter never called.
+// Staging stays side-effect-free, and explicit draft actions use the shared submit policy.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -19,14 +8,14 @@ import type { Config, Gig } from "../../types.js";
 
 vi.mock("../../apply/draft.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../apply/draft.js")>()),
-  generateDraft: vi.fn(async () => ({ coverText: "Staged cover letter.", answers: [] })),
+  generateDraft: vi.fn(async () => ({ coverText: "Staged cover letter explaining relevant fractional leadership experience and availability for this role.", answers: [] })),
 }));
 
 import { saveConfig } from "../../config/save.js";
 import { registerSource } from "../../sources/source.js";
 import { registerSubmitAdapter } from "../../submit/adapter.js";
 import { closeDb, getDb, getDraft, getGig } from "../../store/index.js";
-import { inFlightRun, stageDraft, startRun, type AdapterDeps } from "../adapter.js";
+import { actOnDraft, inFlightRun, stageDraft, startRun, type AdapterDeps } from "../adapter.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const libDir = path.resolve(here, "..");
@@ -37,7 +26,7 @@ const EXPECTED_ROUTES: Record<string, string[]> = {
   "runs/route.ts": ["GET", "POST"],
   "runs/[id]/route.ts": ["GET"],
   "shortlist/route.ts": ["GET"],
-  "drafts/route.ts": ["POST"],
+  "drafts/route.ts": ["POST", "PATCH"],
 };
 const HTTP_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
@@ -48,8 +37,8 @@ function walk(dir: string): string[] {
   });
 }
 
-describe("the Pantheon adapter exposes no submit path", () => {
-  it("serves exactly the expected routes, none shaped like submit/approve/fire", () => {
+describe("the Pantheon adapter uses the shared submit path", () => {
+  it("serves exactly the expected routes", () => {
     const routes = walk(routesDir)
       .filter((f) => path.basename(f) === "route.ts")
       .map((f) => path.relative(routesDir, f).split(path.sep).join("/"))
@@ -66,7 +55,7 @@ describe("the Pantheon adapter exposes no submit path", () => {
     }
   });
 
-  it("no adapter source file references a submit, approve, or auto-fire capability", () => {
+  it("adapter routes do not bypass the shared review and submit path", () => {
     const forbidden = [
       "submit/adapter",
       "getSubmitAdapter",
@@ -119,6 +108,7 @@ describe("staging a draft through the adapter stops at `draft`", () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-pantheon-no-submit-test-"));
     process.env.GIGRADAR_DB_PATH = path.join(tmpDir, "gigs.db");
     getDb();
+    submit.mockReset().mockResolvedValue({ confirmation: "Application received" });
     const saved = saveConfig(config as unknown as Record<string, unknown>);
     expect(saved.ok).toBe(true);
     nextGigs = [{ sourceId: "pantheon-no-submit-source", externalId: "1", title: "Fractional CTO", url: "https://example.com/jobs/1" }];
@@ -130,7 +120,7 @@ describe("staging a draft through the adapter stops at `draft`", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("persists the draft as `draft`, leaves the gig `new`, and never calls a registered SubmitAdapter", async () => {
+  async function stage() {
     const deps: AdapterDeps = {
       loadConfigFn: () => config,
       registerSourcesFn: async () => {},
@@ -139,10 +129,28 @@ describe("staging a draft through the adapter stops at `draft`", () => {
     startRun(deps);
     await inFlightRun();
 
-    const staged = await stageDraft({ key: "pantheon-no-submit-source:1" }, deps);
+    return stageDraft({ key: "pantheon-no-submit-source:1" }, deps);
+  }
+
+  it("persists the draft and leaves the gig new without invoking the submit adapter", async () => {
+    const staged = await stage();
     expect(staged.status).toBe("draft");
     expect(getDraft("pantheon-no-submit-source:1")?.status).toBe("draft");
     expect(getGig("pantheon-no-submit-source:1")?.status).toBe("new");
     expect(submit).not.toHaveBeenCalled();
+  });
+  it("applies manual and dry-run gates to explicit submission, then allows on-approval", async () => {
+    await stage();
+    const key = "pantheon-no-submit-source:1";
+
+    expect(saveConfig({ submitPolicy: { default: "manual" } }).ok).toBe(true);
+    expect((await actOnDraft(key, "submit")).submit).toMatchObject({ status: "not-submitted", mode: "manual" });
+    expect(saveConfig({ submitPolicy: { default: "on-approval", dryRun: true } }).ok).toBe(true);
+    expect((await actOnDraft(key, "approve")).submit).toMatchObject({ status: "not-submitted", dryRun: true });
+    expect(submit).not.toHaveBeenCalled();
+
+    expect(saveConfig({ submitPolicy: { default: "on-approval" } }).ok).toBe(true);
+    expect((await actOnDraft(key, "approve")).submit).toMatchObject({ status: "submitted", mode: "on-approval" });
+    expect(submit).toHaveBeenCalledTimes(1);
   });
 });

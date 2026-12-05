@@ -1,7 +1,7 @@
 // gigradar's Pantheon adapter (pantheon-adapter story, PANT-1207): what
 // src/app/api/pantheon/* serves. Trigger a radar run, read its status back,
 // read the shortlist it produced — with the gate's reasons for every gig,
-// passed and rejected — and stage (never submit) a draft.
+// passed and rejected — stage a draft, and request policy-controlled submission.
 //
 // Like src/mcp/server.ts, this is a thin client of the exact src/lib
 // functions the CLI and dashboard already use: runRadar() for the run (the
@@ -9,12 +9,11 @@
 // Nothing here gates, tiers, scores, or rewrites a reason; a reason string
 // reaches the caller byte-for-byte as runRadar() produced it.
 //
-// Assisted, not auto: this module deliberately imports nothing from
-// src/lib/submit/ or src/lib/apply/autofire.ts, and never calls
-// setDraftStatus()/markDraftSubmitting()/markDraftSubmitted(). A staged
-// draft stays `draft` until a human approves it in /drafts. The
-// no-submit-path test (__tests__/no-submit-path.test.ts) enforces this.
+// Staging is separate from requesting submission. Review and submission
+// use the shared policy paths also used by the dashboard and MCP.
 import { randomUUID } from "node:crypto";
+import { reviewDraft } from "../apply/review.js";
+import { attemptSubmit } from "../apply/submit-runner.js";
 import { runRadar, stageApplication } from "../apply/runner.js";
 import { resolveLlmCredential } from "../config/env-store.js";
 import { loadConfig } from "../config/load.js";
@@ -185,7 +184,7 @@ export interface ShortlistGig {
   /**
    * The gig's application draft, when one has been staged — read-only. Its
    * status says where it stands (`draft`/`approved` have not been sent);
-   * nothing in this adapter moves it on.
+   * explicit review and submit requests can change the stored draft.
    */
   draft?: ShortlistDraft;
 }
@@ -320,4 +319,24 @@ export async function stageDraft(input: StageDraftInput, deps: AdapterDeps = {})
     // else is the LLM call itself failing upstream.
     throw new AdapterError(message(e), message(e).startsWith("gigradar apply:") ? 422 : 502);
   }
+}
+
+/** Review or submit an existing draft under the same policy as the other surfaces. */
+export async function actOnDraft(key: string, action: "approve" | "reject" | "submit") {
+  const draft = getDraft(key);
+  if (!draft) throw new AdapterError("pantheon adapter: draft not found", 404);
+
+  if (action !== "submit") {
+    if (draft.status === "submitted" || draft.status === "submitting") {
+      throw new AdapterError(`pantheon adapter: draft is already ${draft.status}`, 409);
+    }
+    const submit = await reviewDraft(key, action === "approve" ? "approved" : "rejected");
+    return { draft: getDraft(key), submit };
+  }
+
+  const parsed = ConfigSchema.safeParse(readRawConfig());
+  if (!parsed.success) throw new AdapterError("pantheon adapter: submit configuration is invalid", 409);
+  if (!parsed.data.applyProfile) throw new AdapterError("pantheon adapter: an application profile is required", 409);
+  const submit = await attemptSubmit(key, parsed.data, parsed.data.applyProfile);
+  return { draft: getDraft(key), submit };
 }
