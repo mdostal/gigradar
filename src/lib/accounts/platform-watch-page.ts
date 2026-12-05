@@ -22,27 +22,37 @@ export type WatchItem = z.infer<typeof WatchItem>;
 
 /** Standalone DOM reader. The same function runs in a browser and on saved HTML. */
 function readWatchPage(doc: Document, kind: WatchPageKind, url: string): WatchItem[] {
-  const text = (element: Element | null | undefined, limit: number) =>
-    element?.textContent?.replace(/\s+/g, " ").trim().slice(0, limit) || undefined;
-
-  const address = (value: string | null | undefined) => {
-    if (!value || value.startsWith("#")) return undefined;
-    try {
-      const resolved = new URL(value, url);
-      if (!["http:", "https:"].includes(resolved.protocol) || resolved.username || resolved.password) return undefined;
-      // Page captures never need tracking or sign-in parameters.
-      resolved.search = "";
-      resolved.hash = "";
-      return resolved.href;
-    } catch {
-      return undefined;
-    }
+  // Keep helpers as methods. tsx's keepNames transform wraps assigned
+  // functions in a module-level helper unavailable in the browser.
+  const read = {
+    text(element: Element | null | undefined, limit: number) {
+      return element?.textContent?.replace(/\s+/g, " ").trim().slice(0, limit) || undefined;
+    },
+    address(value: string | null | undefined) {
+      if (!value || value.startsWith("#")) return undefined;
+      try {
+        const resolved = new URL(value, url);
+        if (!["http:", "https:"].includes(resolved.protocol) || resolved.username || resolved.password) return undefined;
+        // Page captures never need tracking or sign-in parameters.
+        resolved.search = "";
+        resolved.hash = "";
+        return resolved.href;
+      } catch {
+        return undefined;
+      }
+    },
+    details(element: Element, label: RegExp, limit: number) {
+      return [...element.querySelectorAll("dt")]
+        .filter((term) => label.test(read.text(term, 300) ?? "") && term.nextElementSibling?.matches("dd"))
+        .map((term) => read.text(term.nextElementSibling, limit))
+        .filter(Boolean).join(" · ").slice(0, limit) || undefined;
+    },
   };
 
   const rows: WatchItem[] = [];
   for (const link of doc.querySelectorAll('nav a[href], [role="navigation"] a[href]')) {
-    const title = text(link, 300) ?? link.getAttribute("aria-label")?.trim().slice(0, 300);
-    const href = address(link.getAttribute("href"));
+    const title = read.text(link, 300) ?? link.getAttribute("aria-label")?.trim().slice(0, 300);
+    const href = read.address(link.getAttribute("href"));
     if (title && href) rows.push({ kind: "section", title, url: href });
   }
 
@@ -55,24 +65,21 @@ function readWatchPage(doc: Document, kind: WatchPageKind, url: string): WatchIt
   for (const element of elements.length ? elements : kind === "program" ? [main] : []) {
     const heading = element.querySelector("h1, h2, h3, h4, [role=heading]");
     const link = heading?.querySelector("a[href]") ?? element.querySelector("a[href]");
-    const title = text(heading ?? link ?? element, 300);
+    const title = read.text(heading ?? link ?? element, 300);
     if (!title) continue;
-    const details = (label: RegExp, limit: number) => [...element.querySelectorAll("dt")]
-      .filter((term) => label.test(text(term, 300) ?? "") && term.nextElementSibling?.matches("dd"))
-      .map((term) => text(term.nextElementSibling, limit)).filter(Boolean).join(" · ").slice(0, limit) || undefined;
     const times = [...element.querySelectorAll("time")]
-      .map((time) => time.getAttribute("datetime") || text(time, 300)).filter(Boolean).join(" · ").slice(0, 2000);
+      .map((time) => time.getAttribute("datetime") || read.text(time, 300)).filter(Boolean).join(" · ").slice(0, 2000);
     rows.push({
       kind: kind === "program" ? "program" : kind === "notifications" ? "notification" : "announcement",
       title,
-      url: address(link?.getAttribute("href")),
-      dates: text(element.querySelector("[data-watch-dates]"), 2000)
-        ?? details(/date|deadline|opens|closes|schedule/i, 2000) ?? (times || undefined),
-      terms: text(element.querySelector("[data-watch-terms]"), 4000)
-        ?? details(/terms|eligibility|price|cost|benefits/i, 4000)
-        ?? text(element.querySelector("p"), 4000),
-      state: kind === "program" ? text(element.querySelector("[data-watch-state]"), 2000)
-        ?? details(/status|membership|waitlist|intro|points|badges/i, 2000) : undefined,
+      url: read.address(link?.getAttribute("href")),
+      dates: read.text(element.querySelector("[data-watch-dates]"), 2000)
+        ?? read.details(element, /date|deadline|opens|closes|schedule/i, 2000) ?? (times || undefined),
+      terms: read.text(element.querySelector("[data-watch-terms]"), 4000)
+        ?? read.details(element, /terms|eligibility|price|cost|benefits/i, 4000)
+        ?? read.text(element.querySelector("p"), 4000),
+      state: kind === "program" ? read.text(element.querySelector("[data-watch-state]"), 2000)
+        ?? read.details(element, /status|membership|waitlist|intro|points|badges/i, 2000) : undefined,
     });
   }
   return rows;

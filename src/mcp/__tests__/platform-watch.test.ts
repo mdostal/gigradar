@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { transformSync } from "esbuild";
 import { parseHTML } from "linkedom";
 import { beforeEach, expect, it, vi } from "vitest";
 import { resolveLlmCredential } from "../../lib/config/env-store.js";
@@ -34,7 +35,8 @@ it("imports saved HTML and browser items, then reports dated program, navigation
   const baseline = { accountId, kind: "program", url, takenAt: first, html: fixture("week-one") };
   expect(parseJsonResult(await callTool("import_platform_capture", baseline))).toMatchObject({ changes: [] });
   const plan = parseJsonResult(await callTool("get_platform_watch_plan", { accountId, page: { kind: "program", url } })) as { extractorScript: string };
-  const items: unknown = runInNewContext(plan.extractorScript, { document: parseHTML(fixture("week-two")).document, URL });
+  const script = transformSync(`const items = ${plan.extractorScript}; items;`, { keepNames: true }).code;
+  const items: unknown = runInNewContext(script, { document: parseHTML(fixture("week-two")).document, URL });
   const input = { accountId, kind: "program", url, takenAt: second, items };
   const result = parseJsonResult(await callTool("import_platform_capture", input));
   expect(result).toMatchObject({
