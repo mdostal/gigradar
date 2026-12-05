@@ -13,28 +13,13 @@
 // function or class declared by name inside it (callbacks passed inline
 // are fine). extract.test.ts runs every built-in tracker's script as text
 // to hold that.
-import { parseHTML } from "linkedom";
 import { z } from "zod";
 import type { SourceConfig } from "../types.js";
 import type { TrackerRow } from "./tracker.js";
 
+export { pageExtractor } from "../sources/page-extractor.js";
+export type PageExtractor = import("../sources/page-extractor.js").PageExtractor<TrackerRow>;
 export type RowExtractor = (doc: Document) => TrackerRow[];
-
-export interface PageExtractor {
-  script: string;
-  parse(html: string): TrackerRow[];
-}
-
-export function pageExtractor<Args extends unknown[]>(
-  extract: (doc: Document, ...args: Args) => TrackerRow[],
-  ...args: Args
-): PageExtractor {
-  const serializedArgs = args.map((value) => `, ${JSON.stringify(value)}`).join("");
-  return {
-    script: `(${extract.toString()})(document${serializedArgs})`,
-    parse: (html) => extract(parseHTML(html).document as unknown as Document, ...args),
-  };
-}
 
 const text = (max: number) => z.string().max(max);
 

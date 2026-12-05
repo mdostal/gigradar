@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { pageExtractor } from "./page-extractor.js";
 import type { Page } from "playwright";
 import type { Source } from "./source.js";
 import type { Gig, SourceConfig } from "../types.js";
@@ -230,44 +232,60 @@ export async function isAuthenticatedGoFractional(page: Page): Promise<boolean> 
 }
 
 /**
- * Extracts raw card data from the `/jobs` page's DOM via `page.$$eval` — the
+ * Extracts raw card data from the main jobs list and category pages — the
  * data-extraction step runs INSIDE the real browser page in production, and
  * this function returns only flat strings (no live `Page`/DOM handles), so
  * `toGig()` above (and the tests exercising it) never need a real or
  * simulated DOM, only this plain-data shape.
  */
-async function scrapeCards(page: Page): Promise<GoFractionalRawCard[]> {
-  return page.evaluate(() => {
-    const anchors = [...document.querySelectorAll<HTMLAnchorElement>('a[href^="/job/"]')].filter(
-      (a) => !a.getAttribute("href")!.startsWith("/jobs"),
-    );
+const extractor = pageExtractor((doc): GoFractionalRawCard[] => {
+  const anchors = [...doc.querySelectorAll<HTMLAnchorElement>('a[href^="/job/"]')].filter(
+    (a) => !a.getAttribute("href")!.startsWith("/jobs"),
+  );
 
-    return anchors.map((anchor) => {
-      // Climb from the title anchor to the smallest ancestor whose text
-      // includes both "Posted" and "hrs/week" — the real card container
-      // (confirmed live; GoFractional's markup has no single stable
-      // data-testid/class marking the card itself).
-      let card: Element = anchor;
-      for (let i = 0; i < 12 && card.parentElement; i++) {
-        card = card.parentElement;
-        const t = card.textContent ?? "";
-        if (t.includes("Posted") && t.includes("hrs/week")) break;
+  return anchors.map((anchor) => {
+    // Climb from the title anchor to the smallest ancestor whose text
+    // includes both "Posted" and "hrs/week" — the real card container
+    // (confirmed live; GoFractional's markup has no single stable
+    // data-testid/class marking the card itself).
+    let card: Element = anchor;
+    for (let i = 0; i < 12 && card.parentElement; i++) {
+      card = card.parentElement;
+      const t = card.textContent ?? "";
+      if (t.includes("Posted")) break;
+      if (card.querySelectorAll('a[href^="/job/"]').length > 1) {
+        card = anchor.parentElement ?? anchor;
+        break;
       }
+    }
 
-      const href = anchor.getAttribute("href")!;
-      const title = (anchor.textContent ?? "").trim();
-      const companyEl = card.querySelector(".text-blue-400");
-      const company = companyEl ? (companyEl.textContent ?? "").trim() : null;
-      const postedEl = [...card.querySelectorAll("span")].find((s) => /^Posted /.test(s.textContent ?? ""));
-      const posted = postedEl ? (postedEl.textContent ?? "").trim() : null;
-      const badge = card.querySelector("span.rounded-full");
-      const workType = badge ? (badge.textContent ?? "").trim() : null;
-      const hoursMatch = /(\d+(?:-\d+)?\s*hrs\/week)/.exec(card.textContent ?? "");
-      const hours = hoursMatch ? hoursMatch[1]! : null;
+    const href = anchor.getAttribute("href")!;
+    const title = (anchor.textContent ?? "").trim();
+    const companyEl = card.querySelector(".text-blue-400");
+    const company = companyEl ? (companyEl.textContent ?? "").trim() : null;
+    const postedEl = [...card.querySelectorAll("span")].find((s) => /^Posted /.test(s.textContent ?? ""));
+    const posted = postedEl ? (postedEl.textContent ?? "").trim() : null;
+    const badge = card.querySelector("span.rounded-full");
+    const workType = badge ? (badge.textContent ?? "").trim() : null;
+    const hoursMatch = /(\d+(?:-\d+)?\s*hrs\/week)/.exec(card.textContent ?? "");
+    const hours = hoursMatch ? hoursMatch[1]! : null;
 
-      return { href, title, company, posted, workType, hours };
-    });
+    return { href, title, company, posted, workType, hours };
   });
+});
+
+const cardSchema = z.object({
+  href: z.string().regex(/^\/job\/[a-z0-9-]+$/i),
+  title: z.string().trim().min(1),
+  company: z.string().nullable(),
+  posted: z.string().nullable(),
+  workType: z.string().nullable(),
+  hours: z.string().nullable(),
+});
+
+function normalizeCards(cards: GoFractionalRawCard[]): Gig[] {
+  const now = new Date();
+  return cards.map((card) => toGig(card, now)).filter((gig): gig is Gig => gig !== null);
 }
 
 /** Required only for the "local" (default) session backend -- see sessionBackendFrom(). A "portunus"-backed source needs no local path at all. */
@@ -290,6 +308,15 @@ export const gofractionalSource: Source = {
   // why you're a fit on go-fractional" -- a single, punchy "why are you a
   // fit" statement, not a traditional cover letter.
   applicationFormat: "why-fit",
+  // Every list is paged. Absence from these pages cannot establish delisting.
+  incremental: true,
+  browserPreferred: true,
+  pageExtractor: {
+    ...extractor,
+    pageUrls: [JOBS_URL, `${JOBS_URL}/fractional-cto`, `${JOBS_URL}/engineering`],
+    allowedOrigins: ALLOWED_ORIGINS,
+    normalize: (listings) => normalizeCards(cardSchema.array().max(5000).parse(listings)),
+  },
   async fetch(cfg: SourceConfig): Promise<Gig[]> {
     const sessionBackend = sessionBackendFrom(cfg);
     const sessionStatePath = sessionBackend === "local" ? sessionStatePathFrom(cfg) : undefined;
@@ -316,7 +343,7 @@ export const gofractionalSource: Source = {
         if (!(await isRealJobsPage(page))) {
           throw new Error(`gofractional: unexpected page shape at ${JOBS_URL} (page title did not match)`);
         }
-        return scrapeCards(page);
+        return page.evaluate<GoFractionalRawCard[]>(extractor.script);
       },
     );
 
@@ -332,8 +359,7 @@ export const gofractionalSource: Source = {
       throw new Error(`gofractional: found 0 job cards at ${JOBS_URL} — the card markup this adapter expects may have changed`);
     }
 
-    const now = new Date();
-    const gigs = cards.map((c) => toGig(c, now)).filter((g): g is Gig => g !== null);
+    const gigs = normalizeCards(cards);
 
     // Cards were found but every single one failed to parse into a valid
     // Gig — a real parsing break, same convention as builtin.ts.
