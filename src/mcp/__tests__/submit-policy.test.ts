@@ -54,7 +54,7 @@ describe("get_submit_policy / set_submit_policy", () => {
   });
 
   it("sets full auto as the default, with overrides, cap and dry run, and reads it back", async () => {
-    saveConfig(validConfigDoc());
+    saveConfig(validConfigDoc({ sources: [{ id: "linkedin", enabled: true }] }));
     const policy = { default: "auto", overrides: [{ sourceId: "linkedin", mode: "manual" }], dailyCap: 10, dryRun: true };
     const view = parseJsonResult(await callTool("set_submit_policy", { policy })) as { policy: unknown; defaultMode: string };
     expect(view.policy).toEqual(policy);
@@ -68,6 +68,9 @@ describe("get_submit_policy / set_submit_policy", () => {
     await callTool("set_submit_policy", { graduatedRules: rules });
     parseJsonResult(await callTool("engage_kill_switch"));
     expect(readRawConfig().autoFire).toEqual({ killSwitch: true, rules });
+    parseJsonResult(await callTool("set_submit_policy", { graduatedRules: [] }));
+    expect(readRawConfig().autoFire).toEqual({ killSwitch: true, rules: [] });
+    parseJsonResult(await callTool("set_submit_policy", { graduatedRules: rules }));
     parseJsonResult(await callTool("set_submit_policy", { killSwitch: false }));
     expect(readRawConfig().autoFire).toEqual({ killSwitch: false, rules });
   });

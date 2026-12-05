@@ -229,7 +229,7 @@ export async function recordDraftSubmitted(key: string): Promise<DraftView> {
   const allowed = listAutoFireDecisions(key).find((decision) => decision.allowed && decision.decidedAt <= now);
   const cap = allowed?.dailyCap;
   if (cap != null) {
-    const count = countRecentApplications(now);
+    const count = countRecentApplications(new Date().toISOString());
     if (count > cap) {
       await raiseIssue({
         severity: "warning",

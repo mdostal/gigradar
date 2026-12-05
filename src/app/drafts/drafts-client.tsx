@@ -101,6 +101,7 @@ function DraftCard({ item, checked, onToggleChecked }: { item: DraftListItem; ch
   const [isTransitioning, startStatusTransition] = useTransition();
   const [isSubmitting, startSubmitTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [reviewNotice, setReviewNotice] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const { openExternalLink, feedback: externalLinkFeedback, dismissFeedback: dismissExternalLinkFeedback } = useOpenExternalLink();
 
@@ -120,9 +121,16 @@ function DraftCard({ item, checked, onToggleChecked }: { item: DraftListItem; ch
 
   function handleSetStatus(status: "approved" | "rejected") {
     setError(null);
+    setReviewNotice(null);
     startStatusTransition(async () => {
       const result = await setDraftStatusAction(item.gigKey, status);
-      if (!result.ok) setError(result.error);
+      if (!result.ok) {
+        setError(result.error);
+      } else if (result.data.submit?.status === "not-submitted") {
+        setReviewNotice(result.data.submit.reasons.join(" "));
+      } else if (result.data.submit?.status === "failed") {
+        setError(result.data.submit.error);
+      }
     });
   }
 
@@ -392,6 +400,7 @@ function DraftCard({ item, checked, onToggleChecked }: { item: DraftListItem; ch
         </div>
       )}
 
+      {reviewNotice && <p role="status" className="mt-2 text-sm text-theme-text">{reviewNotice}</p>}
       {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
       <ExternalLinkFeedbackToast feedback={externalLinkFeedback} onDismiss={dismissExternalLinkFeedback} />
     </div>
