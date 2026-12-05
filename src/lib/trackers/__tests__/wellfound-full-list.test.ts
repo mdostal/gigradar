@@ -192,6 +192,17 @@ describe("an application's message thread", () => {
     expect(thread()).toEqual([["2026-11-30T16:20:00.000Z", true]]);
   });
 
+  it("keeps the latest inbound and reply when an older snapshot arrives", () => {
+    const lastInboundAt = "2026-11-30T16:20:00Z";
+    importTrackerRows("wellfound", { rows: [{ ...row, thread: { lastInboundAt, replied: true } }] });
+    importTrackerRows("wellfound", { rows: [{ ...row, thread: { lastInboundAt, replied: false } }] });
+    importTrackerRows("wellfound", { rows: [{ ...row, thread: { lastInboundAt: "2026-11-29T16:20:00Z", replied: false } }] });
+    expect(thread()).toEqual([["2026-11-30T16:20:00.000Z", true]]);
+
+    importTrackerRows("wellfound", { rows: [{ ...row, thread: { lastInboundAt: "2026-12-01T16:20:00Z", replied: false } }] });
+    expect(thread()).toEqual([["2026-12-01T16:20:00.000Z", false]]);
+  });
+
   it("refuses a thread whose time is not a date", () => {
     expect(() => importTrackerRows("wellfound", { rows: [{ ...row, thread: { lastInboundAt: "yesterday", replied: false } }] })).toThrow();
   });
