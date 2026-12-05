@@ -43,6 +43,11 @@ All notable changes to this project are documented in this file.
   closing date (JSON-LD `validThrough`, a custom recipe, the Pantheon
   adapter) now keep it on the gig.
 
+- **Application positioning on `/metrics`.** Compare application, reply and
+  interview rates by role family, seniority and pay band. Open the top three
+  role families or top five reusable screening blockers to see the
+  applications behind them.
+
 - **Interview rounds, per application.** An application that reaches a
   conversation now has rounds: the type (recruiter, hiring manager,
   technical, panel, AI or recorded), when, with whom, the link and how it
