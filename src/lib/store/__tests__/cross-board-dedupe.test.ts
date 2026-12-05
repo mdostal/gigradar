@@ -109,3 +109,50 @@ describe("apply refusal across boards", () => {
     expect(findDuplicateApplication({ gigKey: odd.key, company: "NWR Holdings", role: "Platform role" }, { db })).toMatchObject({ gigKey: key });
   });
 });
+
+describe("free-tier boards (PANT-1965)", () => {
+  it("reads each free board's listing id from its listing routes only", () => {
+    expect(boardListingId("https://remotive.com/remote-jobs/software-dev/fractional-cto-2050001")).toBe("remotive:2050001");
+    expect(jobBoardListing("https://remotive.io/remote-jobs/software-dev/fractional-cto-2050001")?.url).toBe("https://remotive.com/remote-jobs/software-dev/fractional-cto-2050001");
+    expect(boardListingId("https://remotive.com/remote-jobs/software-dev")).toBeUndefined();
+    expect(boardListingId("https://himalayas.app/companies/northwind-labs/jobs/interim-vp-engineering")).toBe("himalayas:northwind-labs/interim-vp-engineering");
+    expect(boardListingId("https://weworkremotely.com/remote-jobs/initech-systems-senior-platform-engineer")).toBe("weworkremotely:initech-systems-senior-platform-engineer");
+    expect(boardListingId("https://weworkremotely.com/remote-jobs/find-your-plan")).toBeUndefined();
+    expect(boardListingId("https://weworkremotely.com/remote-jobs/new")).toBeUndefined();
+    expect(boardListingId("https://jooble.org/desc/-1234567890123456789?ckey=x")).toBe("jooble:-1234567890123456789");
+    expect(boardListingId("https://www.simplyhired.com/job/AbCdEf123456?isp=0")).toBe("simplyhired:AbCdEf123456");
+    expect(boardListingId("https://lensa.com/job-v1/acme/remote/cto/a1b2c3d4e5f6a7b8")).toBe("lensa:a1b2c3d4e5f6a7b8");
+    expect(boardListingId("https://hiring.cafe/viewjob/hc7x2k9q4m")).toBe("hiringcafe:hc7x2k9q4m");
+    expect(boardListingId("https://lensa.com/pricing")).toBeUndefined();
+  });
+
+  it("a Remotive repost of an Indeed listing merges into one gig and is refused a second application", () => {
+    const db = temp.db();
+    const key = recordScan([{ sourceId: "indeed", gigs: [indeed], isFullScan: false }], { db }).upserted[0]!.key;
+    recordApplication({ gigKey: key, channel: "indeed", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: at(5) }, { db });
+    const repost = {
+      sourceId: "remotive", externalId: "2050001", title: "Senior Platform Engineer", company: "Northwind Robotics",
+      url: "https://remotive.com/remote-jobs/software-dev/senior-platform-engineer-2050001",
+    };
+    expect(recordScan([{ sourceId: "remotive", gigs: [repost], isFullScan: false }], { db }).upserted).toEqual([{ key, inserted: false }]);
+    expect(findDuplicateApplication({ gigKey: resolveGigKey("remotive:2050001", { db }), company: repost.company, role: repost.title }, { db })).toMatchObject({ gigKey: key });
+  });
+
+  it("two free boards linking to the same ATS posting are one gig, and a paywalled copy keeps the merged row's ATS link", () => {
+    const db = temp.db();
+    const ats = "https://jobs.ashbyhq.com/initech/11112222-3333-4444-5555-666677778888";
+    const wwr = { sourceId: "weworkremotely", externalId: "initech-systems-senior-platform-engineer", title: "Senior Platform Engineer", company: "Initech Systems", url: "https://weworkremotely.com/remote-jobs/initech-systems-senior-platform-engineer", applyUrl: ats };
+    const sh = { sourceId: "simplyhired", externalId: "AbCdEf123456", title: "Platform Engineer, Senior", company: "Initech", url: "https://www.simplyhired.com/job/AbCdEf123456", applyUrl: ats, paywalled: true };
+    const key = recordScan([{ sourceId: "weworkremotely", gigs: [wwr], isFullScan: false }], { db }).upserted[0]!.key;
+    expect(recordScan([{ sourceId: "simplyhired", gigs: [sh], isFullScan: false }], { db }).upserted).toEqual([{ key, inserted: false }]);
+    expect(listGigs({}, { db })).toEqual([expect.objectContaining({ key, applyUrl: ats })]);
+  });
+
+  it("stores and reads back the paywalled mark", () => {
+    const db = temp.db();
+    const key = ensureGig({ sourceId: "lensa", externalId: "z9y8x7w6v5u4t3s2", title: "VP of Engineering", company: "Northwind Labs", url: "https://lensa.com/job-v1/n/remote/vp/z9y8x7w6v5u4t3s2", paywalled: true }, { db }).key;
+    expect(listGigs({}, { db }).find((g) => g.key === key)?.paywalled).toBe(true);
+    const free = ensureGig({ sourceId: "jooble", externalId: "9876543210", title: "Fractional CFO", company: "Umbrella Health", url: "https://jooble.org/desc/9876543210" }, { db }).key;
+    expect(listGigs({}, { db }).find((g) => g.key === free)?.paywalled).toBeUndefined();
+  });
+});
