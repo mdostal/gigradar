@@ -76,8 +76,8 @@ describe("runDailyTrackerSync", () => {
     ["sign-in", new SessionAuthError("Signed out"), "Sign in or complete verification"],
     ["checkpoint", new VerificationChallengeError("daily-messages", "https://daily-messages.example.com/messages"), "Sign in or complete verification"],
     ["unreadable inbox", undefined, "No readable message threads found"],
-  ] as const)("reports %s separately from successful application sync", async (_scenario, error, warning) => {
-    const trackerId = "daily-messages";
+  ] as const)("reports %s separately from successful application sync", async (scenario, error, warning) => {
+    const trackerId = `daily-messages-${scenario.replaceAll(" ", "-")}`;
     const pageUrls = ["https://daily-messages.example.com/messages"];
     registerTracker({
       ...fake(trackerId),
