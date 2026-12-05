@@ -8,7 +8,8 @@
 // it opens no network connection.
 import { registerAllTrackers } from "./register-all.js";
 import { MAX_IMPORT_ROWS, parseTrackerRows } from "./extract.js";
-import { applyTrackerRows, type ReconcileOptions, type TrackerSyncResult } from "./reconcile.js";
+import { applyTrackerRows, reconcileTrackerThreads, type ReconcileOptions, type TrackerSyncResult } from "./reconcile.js";
+import { parseTrackerThreads } from "./threads.js";
 import { getTracker, listTrackers, type TrackerRow } from "./tracker.js";
 
 export interface TrackerImportInput {
@@ -29,13 +30,7 @@ export function importTrackerRows(trackerId: string, input: TrackerImportInput, 
   if (tracker.statusSource === "mail-only") throw new Error(`status tracker "${trackerId}" uses application email for status updates`);
   if ((input.rows === undefined) === (input.html === undefined)) throw new Error("give either rows or html, not both and not neither");
 
-  let takenAt: string | undefined;
-  if (input.takenAt !== undefined) {
-    const at = new Date(input.takenAt);
-    if (Number.isNaN(at.getTime())) throw new Error("takenAt is not a date");
-    if (at.getTime() > Date.now() + 60_000) throw new Error("takenAt is in the future");
-    takenAt = at.toISOString();
-  }
+  const takenAt = parseTakenAt(input.takenAt);
 
   let rows: TrackerRow[];
   if (input.html !== undefined) {
@@ -53,4 +48,30 @@ export function importTrackerRows(trackerId: string, input: TrackerImportInput, 
   const list = input.list?.trim();
   if (list) rows = rows.map((row) => (row.list === undefined ? { ...row, list } : row));
   return applyTrackerRows(tracker, rows, "import", { ...opts, now: takenAt });
+}
+
+function parseTakenAt(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const at = new Date(value);
+  if (Number.isNaN(at.getTime())) throw new Error("takenAt is not a date");
+  if (at.getTime() > Date.now() + 60_000) throw new Error("takenAt is in the future");
+  return at.toISOString();
+}
+
+/** Import message previews directly into local thread storage, without an application snapshot. */
+export function importTrackerThreads(
+  trackerId: string,
+  input: Omit<TrackerImportInput, "list">,
+  opts: Omit<ReconcileOptions, "now"> = {},
+): { trackerId: string; threadsSynced: number } {
+  registerAllTrackers();
+  const tracker = getTracker(trackerId);
+  if (!tracker?.threads) throw new Error(`status tracker "${trackerId}" has no board messages page`);
+  if ((input.rows === undefined) === (input.html === undefined)) throw new Error("give either thread rows or thread HTML");
+  const now = parseTakenAt(input.takenAt);
+  const threads = parseTrackerThreads(input.html === undefined ? input.rows : tracker.threads.parse(input.html));
+  if (input.html !== undefined && threads.length === 0) {
+    throw new Error("No message threads found in that page. If the signed-in inbox is empty, pass an empty thread rows array.");
+  }
+  return { trackerId, threadsSynced: reconcileTrackerThreads(tracker, threads, { ...opts, now }) };
 }

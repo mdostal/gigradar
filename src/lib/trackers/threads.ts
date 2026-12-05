@@ -22,8 +22,10 @@ const threadSchema = z.object({
   jobId: z.string().trim().min(1).max(200).optional(),
 });
 
+export const TrackerThreadsSchema = z.array(threadSchema).max(5000);
+
 export function parseTrackerThreads(input: unknown): TrackerThread[] {
-  const parsed = z.array(threadSchema).max(5000).safeParse(input);
+  const parsed = TrackerThreadsSchema.safeParse(input);
   if (!parsed.success) throw new Error("Invalid board thread data");
   return parsed.data;
 }

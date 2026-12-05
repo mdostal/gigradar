@@ -30,7 +30,8 @@ import { registerAllSources } from "../../lib/sources/register-all.js";
 import { getLastScanCycle, recordScanCycle } from "../../lib/store/scan-cycles.js";
 import { latestTrackerRuns } from "../../lib/store/tracker-runs.js";
 import { TrackerRowsSchema } from "../../lib/trackers/extract.js";
-import { importTrackerRows } from "../../lib/trackers/import.js";
+import { importTrackerRows, importTrackerThreads } from "../../lib/trackers/import.js";
+import { TrackerThreadsSchema } from "../../lib/trackers/threads.js";
 import { syncTracker } from "../../lib/trackers/reconcile.js";
 import { registerAllTrackers } from "../../lib/trackers/register-all.js";
 import { listTrackers } from "../../lib/trackers/tracker.js";
@@ -89,6 +90,7 @@ export function trackersView() {
       canFetch: t.fetchApplications !== undefined,
       canParseHtml: t.parse !== undefined,
       extractorScript: t.extractorScript ?? null,
+      ...(t.threads ? { threads: { pageUrls: [...t.threads.pageUrls], extractorScript: t.threads.extractorScript } } : {}),
       lastRun: run ? { ranAt: run.last.ranAt, outcome: run.last.outcome, summary: run.last.summary } : null,
       lastOkAt: run?.lastOk?.ranAt ?? null,
     };
@@ -208,7 +210,7 @@ export function registerOpsTools(server: McpServer): void {
     {
       title: "Reconcile application statuses",
       description:
-        "Pull your application statuses from one board's own applications page (any registered status tracker, e.g. gofractional or wellfound; needs a captured login for that site) and reconcile them into the applications ledger. Returns what moved, what was newly found on the board, what was already current, rows it could not place and labels it does not know.",
+        "Pull your application statuses from one board's own applications page (any registered status tracker, e.g. gofractional or wellfound; needs a captured login for that site) and reconcile them into the applications ledger. Returns what moved, what was newly found on the board, what was already current, rows it could not place and labels it does not know. To import messaging instead, give threadRows (from the messaging extractor) or threadHtml. Message previews are kept in local thread storage.",
       inputSchema: {
         sourceId: z.string().min(1).describe("The status tracker's id (usually the source id): gofractional, wellfound, or any other registered tracker."),
       },
@@ -222,7 +224,7 @@ export function registerOpsTools(server: McpServer): void {
     {
       title: "List status trackers",
       description:
-        "Every registered status tracker (a board's own applications page): its id, the page URLs that hold the list, whether gigradar can fetch it itself, its last run, and extractorScript, a JavaScript expression that returns the page's rows as JSON when evaluated in that page in any signed-in browser. Pass those rows to import_tracker_rows.",
+        "Every registered status tracker (a board's own applications page): its id, the page URLs that hold the list, whether gigradar can fetch it itself, its last run, and extractorScript, a JavaScript expression that returns the page's rows as JSON when evaluated in that page in any signed-in browser. Pass those rows to import_tracker_rows. When present, threads lists the messaging page URLs and extractor for threadRows imports.",
       inputSchema: {},
       annotations: READ_ONLY,
     },
@@ -234,17 +236,27 @@ export function registerOpsTools(server: McpServer): void {
     {
       title: "Import a board's application rows",
       description:
-        "Reconcile rows from a board's applications page that some signed-in browser already read, through the same reconciler reconcile_statuses uses. Give rows (what the tracker's extractorScript from list_trackers returned in that page) or html (a saved copy of one applications page), never both. For a board with more than one list page, import each page. Opens no browser and no network connection, reads no config, and importing the same rows twice changes nothing the second time. The rows are kept as a dated snapshot. Returns what moved, what was newly found, what was already current, rows it could not place and labels it does not know.",
+        "Reconcile rows from a board's applications page that some signed-in browser already read, through the same reconciler reconcile_statuses uses. Give rows (what the tracker's extractorScript from list_trackers returned in that page) or html (a saved copy of one applications page), never both. For a board with more than one list page, import each page. Opens no browser and no network connection, reads no config, and importing the same rows twice changes nothing the second time. The rows are kept as a dated snapshot. Returns what moved, what was newly found, what was already current, rows it could not place and labels it does not know. To import messaging instead, give threadRows (from the messaging extractor) or threadHtml. Message previews are kept in local thread storage.",
       inputSchema: {
         trackerId: z.string().min(1).describe("The status tracker's id (from list_trackers)."),
         rows: TrackerRowsSchema.optional().describe("Rows as the tracker's extractorScript returned them. An empty array says the list is empty."),
         html: z.string().min(1).max(20_000_000).optional().describe("A saved copy of one applications page, instead of rows."),
+        threadRows: TrackerThreadsSchema.optional().describe("Rows from the messaging extractor in list_trackers."),
+        threadHtml: z.string().min(1).max(20_000_000).optional().describe("Saved messaging page HTML, instead of threadRows."),
         takenAt: z.string().optional().describe("When the page was read (ISO 8601). Defaults to now."),
         list: z.string().max(100).optional().describe("Which of the board's lists the page is, for rows that do not say (LinkedIn: applied, interview, in_progress, saved)."),
       },
       annotations: WRITE_IDEMPOTENT,
     },
-    (args) => runTool(() => importTrackerRows(args.trackerId, { rows: args.rows, html: args.html, takenAt: args.takenAt, list: args.list })),
+    (args) => runTool(() => {
+      if (args.threadRows !== undefined || args.threadHtml !== undefined) {
+        if (args.rows !== undefined || args.html !== undefined || args.list !== undefined) {
+          throw new Error("Import messaging and application pages in separate calls.");
+        }
+        return importTrackerThreads(args.trackerId, { rows: args.threadRows, html: args.threadHtml, takenAt: args.takenAt });
+      }
+      return importTrackerRows(args.trackerId, { rows: args.rows, html: args.html, takenAt: args.takenAt, list: args.list });
+    }),
   );
 
   server.registerTool(
