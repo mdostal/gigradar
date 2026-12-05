@@ -1,6 +1,6 @@
 # Using gigradar as an MCP tool
 
-gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 54 tools
+gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 60 tools
 over stdio, so any MCP client (T3 Code, Claude Code, Claude Desktop, or
 another agent) can do everything the dashboard does: sweep, list and filter
 gigs, explain a rejection, edit the criteria and schedule, stage, edit and
@@ -78,6 +78,12 @@ sites or an LLM over the network. No tool is marked destructive.
 | `import_applications` | write, idempotent | Record up to 500 applications made elsewhere, without a scan: `url`, `title`, `channel`, `submittedAt`, optional `company`, `resumeUsed`, `stage`. Matched to a stored gig by source id + external id, then URL; otherwise stored under the `import` source. |
 | `mark_draft_submitted` | write | Record a submission made outside gigradar's submit adapters (by you, or by the agent after `check_submit`). Sends nothing itself. |
 | `generate_prep_packet` | write | Generate and store an interview prep packet (LLM). |
+| `list_pipeline` | read-only | Every active conversation with its rounds, next step and date. |
+| `list_interview_rounds` | read-only | The interview rounds of one application, or all. |
+| `save_interview_round` | write | Add a round (`gigKey` + `type`) or change one (`roundId`); a time is stored with its IANA zone. |
+| `ingest_interview_invite` | write, idempotent | Create or update a round from a calendar invite's `.ics` text. |
+| `record_interview_debrief` | write, idempotent | How a round went and what was asked; answered questions go to answer memory. |
+| `generate_round_prep` | write | Generate and store one round's prep packet, carrying forward earlier rounds (LLM). |
 | `save_config_section` | write | Replace whole sections: `profile`, `groups` (needs, role area, rates, rank buckets), `schedule` (cron), and the auto-draft / notify / auto-prep toggles. Validated before anything is written. |
 
 ### Submitting

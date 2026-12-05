@@ -14,7 +14,7 @@ export default async function globalSetup(): Promise<void> {
   process.env.GIGRADAR_DB_PATH = E2E_DB_PATH;
 
   const { saveConfig } = await import("../../src/lib/config/save");
-  const { recordScan, closeDb } = await import("../../src/lib/store");
+  const { recordApplication, recordScan, closeDb } = await import("../../src/lib/store");
 
   const saveResult = saveConfig({
     profile: { name: "E2E Test User", roles: ["Fractional CTO"], skills: ["TypeScript"], timezone: "America/Chicago" },
@@ -48,9 +48,12 @@ export default async function globalSetup(): Promise<void> {
         // -- see gate-reasons.spec.ts.
         { sourceId: "braintrust", externalId: "e2e-3", title: "Fractional CTO at Initech", company: "Initech", url: "https://example.test/e2e-3", tier: "yellow", rate: { min: 26, unit: "hour" }, remote: false },
         { sourceId: "braintrust", externalId: "e2e-4", title: "Fractional CTO at Globex", company: "Globex", url: "https://example.test/e2e-4", tier: "yellow", rate: { min: 200, unit: "hour" }, contractToHire: true },
+        // Interview pipeline (#298): a gig with a recorded application, so rounds can be added to it -- see pipeline.spec.ts.
+        { sourceId: "braintrust", externalId: "e2e-5", title: "Fractional CTO at Umbrella", company: "Umbrella Health", url: "https://example.test/e2e-5", tier: "green" },
       ],
     },
   ]);
+  recordApplication({ gigKey: "braintrust:e2e-5", channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: "2026-12-01T15:00:00.000Z" });
 
   closeDb();
 }
