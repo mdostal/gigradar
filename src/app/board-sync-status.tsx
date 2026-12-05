@@ -52,6 +52,13 @@ export function BoardSyncStatus() {
                         {changes.moved} moved · {changes.found} newly found · {changes.unmatched} unmatched · {changes.unknownLabels} unknown labels
                       </p>
                     )}
+                    {!!run?.last.summary?.ambiguous?.length && (
+                      <ul aria-label="Ambiguous tracker rows" className="mt-1 list-disc pl-5">
+                        {run.last.summary.ambiguous.map((keys, index) => (
+                          <li key={index}>Ambiguous row fits {keys.join(", ")}</li>
+                        ))}
+                      </ul>
+                    )}
                     {run?.last.outcome === "needs-human" && <p>Latest attempt needs verification</p>}
                     {run?.last.outcome === "needs-sign-in" && <p>Latest attempt needs sign-in</p>}
                     {run?.last.outcome === "failed" && <p>Latest attempt failed</p>}

@@ -30,7 +30,7 @@ export interface TrackerSyncResult {
   /** Applications started on the board and not submitted. Listed, never recorded as applied. `gigKey` is the stored gig the row is about, when there is one. */
   unfinished: { gigKey: string | null; title: string; company: string; jobId?: string; jobUrl?: string }[];
   /** Rows that could not be placed: no title, or more than one stored application fits. No application or stage is written for them; an assessment the row asks for still reaches the due list. */
-  unmatched: (TrackerRow & { reason: "no-title" | "ambiguous"; matchCount?: number })[];
+  unmatched: (TrackerRow & { reason: "no-title" | "ambiguous"; matchCount?: number; candidateGigKeys?: string[] })[];
   /** Labels the tracker has no meaning for, verbatim. The row is still matched; its stage is left alone. */
   unknownLabels: { label: string; gigKey: string | null; title: string; company: string }[];
 }
@@ -43,6 +43,7 @@ export function summarizeTrackerSync(result: TrackerSyncResult): TrackerRunSumma
     current: result.current.length,
     unmatched: result.unmatched.length,
     unknownLabels: result.unknownLabels.length,
+    ambiguous: result.unmatched.flatMap((row) => row.candidateGigKeys ? [row.candidateGigKeys] : []),
   };
 }
 
@@ -81,16 +82,12 @@ function externalIdFor(row: TrackerRow): string {
   return `applied-${normalizeTitle(`${row.company} ${row.title}`).replace(/\s+/g, "-")}`;
 }
 
-type Match = { gig: StoredGig } | { ambiguous: number } | undefined;
+type Match = { gig: StoredGig } | { ambiguous: string[] } | undefined;
 
-function pick(candidates: StoredGig[], hasApplication: (key: string) => boolean, ownSourceIds: ReadonlySet<string>): Match {
+function pick(candidates: StoredGig[]): Match {
   if (candidates.length === 0) return undefined;
   if (candidates.length === 1) return { gig: candidates[0]! };
-  const applied = candidates.filter((g) => hasApplication(g.key));
-  if (applied.length === 1) return { gig: applied[0]! };
-  if (applied.length > 1) return { ambiguous: applied.length };
-  const own = candidates.filter((g) => ownSourceIds.has(g.sourceId));
-  return own.length === 1 ? { gig: own[0]! } : { ambiguous: candidates.length };
+  return { ambiguous: candidates.map((gig) => gig.key).sort() };
 }
 
 /**
@@ -100,10 +97,9 @@ function pick(candidates: StoredGig[], hasApplication: (key: string) => boolean,
  *    application URL, or the id a gig created for this row would have.
  * 2. Otherwise by company and normalised title (`sameCompanyRole()`); when
  *    either side has no company, by title alone among this board's gigs.
- * Several fits are narrowed to the one that has an application, then to
- * the one from this board; anything still plural is ambiguous.
+ * Multiple fits at the strongest matching tier are ambiguous.
  */
-function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly StoredGig[], hasApplication: (key: string) => boolean, identityOnly = false): Match {
+function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly StoredGig[], identityOnly = false): Match {
   const own = new Set([tracker.id, trackerSourceId(tracker)]);
   const identities = new Set([row.jobUrl, row.applicationUrl].flatMap((u) => (u ? [listingIdentity(u)] : [])).filter(Boolean));
   const externalId = externalIdFor(row);
@@ -112,11 +108,11 @@ function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly Stored
     if (row.jobId !== undefined && tracker.jobIdFromUrl?.(g.url) === row.jobId) return true;
     return identities.has(listingIdentity(g.url));
   });
-  const strong = pick(byIdentity, hasApplication, own);
+  const strong = pick(byIdentity);
   if (strong || identityOnly) return strong;
 
   if (row.jobId) {
-    const byExternalId = pick(gigs.filter((g) => g.externalId === row.jobId), hasApplication, own);
+    const byExternalId = pick(gigs.filter((g) => g.externalId === row.jobId));
     if (byExternalId) return byExternalId;
   }
 
@@ -126,7 +122,7 @@ function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly Stored
       ? sameCompanyRole({ company: g.company, role: g.title }, { company: row.company, role: row.title })
       : own.has(g.sourceId) && normalizeTitle(g.title) === title,
   );
-  return pick(byName, hasApplication, own);
+  return pick(byName);
 }
 
 export interface ReconcileOptions extends DbOption {
@@ -164,7 +160,10 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
     const untitled = row.title.trim().length === 0;
     const hasIdentity = row.jobId !== undefined || row.jobUrl !== undefined || row.applicationUrl !== undefined;
     if (listKind === "unfinished") {
-      const about = hasIdentity ? matchRow(tracker, row, listGigs({}, { db }), hasApplication, true) : undefined;
+      const about = hasIdentity ? matchRow(tracker, row, listGigs({}, { db }), true) : undefined;
+      if (about && "ambiguous" in about) {
+        result.unmatched.push({ ...row, reason: "ambiguous", matchCount: about.ambiguous.length, candidateGigKeys: about.ambiguous });
+      }
       result.unfinished.push({
         gigKey: about && "gig" in about ? about.gig.key : null,
         title: row.title,
@@ -190,7 +189,7 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
       continue;
     }
     withTransaction(db, () => {
-      const match = matchRow(tracker, row, listGigs({}, { db }), hasApplication, untitled);
+      const match = matchRow(tracker, row, listGigs({}, { db }), untitled);
       if (untitled && !match) {
         result.unmatched.push({ ...row, reason: "no-title" });
         recordTrackerDeadlines(undefined, row, rowEvidence, { db, now });
@@ -198,7 +197,7 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
         return;
       }
       if (match && "ambiguous" in match) {
-        result.unmatched.push({ ...row, reason: "ambiguous", matchCount: match.ambiguous });
+        result.unmatched.push({ ...row, reason: "ambiguous", matchCount: match.ambiguous.length, candidateGigKeys: match.ambiguous });
         recordTrackerDeadlines(undefined, row, rowEvidence, { db, now });
         reportUnknown(null);
         return;

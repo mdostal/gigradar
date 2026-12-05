@@ -13,6 +13,7 @@ export interface TrackerRunSummary {
   current: number;
   unmatched: number;
   unknownLabels: number;
+  ambiguous?: string[][];
 }
 
 export interface StoredTrackerRun {
