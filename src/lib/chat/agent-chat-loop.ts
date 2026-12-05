@@ -42,7 +42,7 @@ import { cancelCapture, finishCapture, getCapturePage, startCapture } from "../a
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { buildAuthorizationUrl, deleteTokenSet } from "../auth/oauth2.js";
 import { resolveOAuthClientCredentials } from "../auth/oauth-credentials.js";
-import { GMAIL_PROVIDER } from "../auth/oauth-providers/gmail.js";
+import { GMAIL_PROVIDER, gmailProviderFor } from "../auth/oauth-providers/gmail.js";
 import { resolveAllowedOrigins, resolveLoginUrl } from "../sources/origins.js";
 import { SOURCE_PRESETS, sourceConfigFromPreset } from "../sources/source-presets.js";
 import { registeredTrackerSourceIds } from "../trackers/register-all.js";
@@ -738,7 +738,8 @@ async function executeWriteTool(
   if (tool === START_GMAIL_CONNECT_TOOL) {
     const sourceId = String(input.sourceId ?? "");
     const { clientId } = resolveOAuthClientCredentials(sourceId, GMAIL_PROVIDER);
-    const { url } = buildAuthorizationUrl(GMAIL_PROVIDER, sourceId, clientId);
+    // Read-only, unless this mailbox's owner turned receipt filing on (#295).
+    const { url } = buildAuthorizationUrl(gmailProviderFor(sourceConfigFor(config, sourceId)), sourceId, clientId);
     return `Open this link to connect "${sourceId}"'s Gmail account: ${url}`;
   }
 
