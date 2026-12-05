@@ -2395,6 +2395,18 @@ asked (`interview_round_questions`) and its own prep packet.
   and the applicant's own steps sort first. `/pipeline` and the
   `list_pipeline` tool show the same list.
 
+- **Application positioning** (`/metrics`) uses the submission cohort for
+  role family, seniority and advertised pay breakdowns. Title patterns
+  estimate role family and seniority. Reply rates include recorded
+  rejections, and interview counts use stage history. The top three
+  recognized role families are sorted by reply rate with their sample
+  sizes and underlying applications.
+- **Recurring screening blockers** use the all-time needs-answer history.
+  Only reusable questions are ranked, including previously answered
+  questions and applications stopped before submission. Each normalized
+  question needs two or more distinct postings. The top five show linked
+  postings and a possible gap to investigate.
+
 ## Status trackers (`src/lib/trackers/`)
 
 A board's own "my applications" page is where a rejection or an invitation
