@@ -43,15 +43,27 @@ export async function prepareGmailDelivery(source: SourceConfig, request: Schedu
   const header = (name: string) => original.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
   const to = mailboxAddress(header("from"));
   const messageId = header("message-id").trim();
-  const subject = header("subject").replace(/[\r\n]/g, " ").slice(0, 200);
+  const subject = header("subject").replace(/[\r\n]/g, " ");
   if (!to || to !== mailboxAddress(request.sender) || !addressPattern.test(request.account) ||
       !/^<[^<>\s]+>$/.test(messageId) || !request.draft) {
     throw new Error("Gmail did not provide the headers required to reply in this thread.");
   }
-  const encodedSubject = `=?UTF-8?B?${Buffer.from(subject).toString("base64")}?=`;
+  // Fold encoded words without splitting multibyte characters.
+  const words: string[] = [];
+  let chunk = "";
+  for (const character of subject) {
+    if (Buffer.byteLength(chunk + character) > 42) {
+      words.push(chunk);
+      chunk = "";
+    }
+    chunk += character;
+  }
+  if (chunk) words.push(chunk);
+  const encodedSubject = words.map((word) => `=?UTF-8?B?${Buffer.from(word).toString("base64")}?=`).join("\r\n ");
+  const references = header("references").match(/<[^<>\s]+>/g)?.slice(-10) ?? [];
   const raw = Buffer.from([
     `From: ${request.account}`, `To: ${to}`, `Subject: ${encodedSubject}`,
-    `In-Reply-To: ${messageId}`, `References: ${messageId}`,
+    `In-Reply-To: ${messageId}`, `References: ${[...references, messageId].join("\r\n ")}`,
     "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8",
     "Content-Transfer-Encoding: base64", "",
     Buffer.from(request.draft).toString("base64").match(/.{1,76}/g)?.join("\r\n") ?? "",

@@ -63,6 +63,11 @@ export function listSchedulingRequests({ db = getDb() }: DbOption = {}, includeC
     .all(Number(includeClosed)) as unknown as SchedulingRequest[];
 }
 
+export function listSchedulingSendLog(requestId: number, { db = getDb() }: DbOption = {}) {
+  return db.prepare(`SELECT attempted_at AS attemptedAt, mode, result
+    FROM scheduling_send_log WHERE request_id = ? ORDER BY id DESC`).all(requestId);
+}
+
 export function getSchedulingRequest(id: number, { db = getDb() }: DbOption = {}): SchedulingRequest | undefined {
   return db.prepare(`${SELECT} WHERE id = ?`).get(id) as unknown as SchedulingRequest | undefined;
 }

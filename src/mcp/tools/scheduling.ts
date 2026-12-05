@@ -4,7 +4,7 @@ import { loadConfig } from "../../lib/config/load.js";
 import { saveConfig } from "../../lib/config/save.js";
 import { SchedulingPolicySchema } from "../../lib/config/schema.js";
 import { recordConfirmedBooking } from "../../lib/scheduling/booking.js";
-import { listSchedulingRequests, markSchedulingAnswered } from "../../lib/scheduling/requests.js";
+import { listSchedulingRequests, listSchedulingSendLog, markSchedulingAnswered } from "../../lib/scheduling/requests.js";
 import { runSchedulingReview, sendSchedulingReply } from "../../lib/scheduling/send.js";
 import { READ_ONLY, WRITE, WRITE_IDEMPOTENT, runTool } from "../tool-kit.js";
 
@@ -16,6 +16,12 @@ export function registerSchedulingTools(server: McpServer): void {
     inputSchema: { includeClosed: z.boolean().optional() },
     annotations: READ_ONLY,
   }, ({ includeClosed }) => runTool(() => listSchedulingRequests({}, includeClosed)));
+
+  server.registerTool("list_scheduling_send_log", {
+    description: "Read the delivery-attempt log for a scheduling request.",
+    inputSchema: { id },
+    annotations: READ_ONLY,
+  }, ({ id }) => runTool(() => listSchedulingSendLog(id)));
 
   server.registerTool("review_scheduling_requests", {
     description: "Check reply evidence and prepare scheduling drafts. Explicit auto-send rules can deliver matching drafts.",

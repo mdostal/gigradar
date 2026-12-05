@@ -72,6 +72,18 @@ export async function sendSchedulingReply(id: number, intent: SendIntent, opts: 
 }
 
 export async function runSchedulingReview(config: Config, opts: Options = {}, now = Date.now()) {
+  const db = opts.db ?? getDb();
+  // A process can exit after claiming a send. Keep that attempt visible and
+  // never resend it automatically, even when the provider response was lost.
+  const staleBefore = new Date(now - 120_000).toISOString();
+  withTransaction(db, () => {
+    db.prepare(`UPDATE scheduling_requests SET state = 'check-send'
+      WHERE state = 'sending' AND id IN (
+        SELECT request_id FROM scheduling_send_log WHERE result = 'sending' AND attempted_at < ?
+      )`).run(staleBefore);
+    db.prepare("UPDATE scheduling_send_log SET result = 'check-send' WHERE result = 'sending' AND attempted_at < ?")
+      .run(staleBefore);
+  });
   const checkedMail = new Set<number>();
   for (const request of listSchedulingRequests(opts)) {
     if (request.channel !== "mail" || request.state === "sending") continue;
