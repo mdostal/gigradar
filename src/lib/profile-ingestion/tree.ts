@@ -15,17 +15,32 @@ export const profileClaimSchema = z.object({
 export const profileExtractionSchema = z.object({ claims: z.array(profileClaimSchema) });
 export type ProfileClaim = z.infer<typeof profileClaimSchema>;
 export type Evidence = { source: string; passage: string; offset: number; documentHash?: string };
+/** An owner rule (overrides.ts) that changed a node. */
+export type ProfileOverride = { topic: string; statement: string };
+export type ProfileDates = { start: string | null; end: string | null; evidence: Evidence[]; override?: string };
 export type ProfileNode = {
   kind: ProfileClaim["kind"];
   name: string;
   evidence: Evidence[];
   children: ProfileNode[];
-  dates: Array<{ start: string | null; end: string | null; evidence: Evidence[] }>;
+  /** More than one entry means the sources disagree. An entry with `override` is the owner's and is the only one. */
+  dates: ProfileDates[];
+  /** What the sources said before an owner rule set the dates. */
+  supersededDates?: ProfileDates[];
+  overrides?: ProfileOverride[];
 };
 export type ProfileTree = { people: ProfileNode[]; employers: ProfileNode[]; other: ProfileNode[] };
-export type ProfileDocument = { source: string; load: () => Promise<string | { text: string; documentHash: string }>; extract?: (text: string) => Promise<ProfileClaim[]> };
+/** `load` returns null for a source that holds nothing to extract (a sitemap). */
+export type ProfileDocument = { source: string; load: () => Promise<string | { text: string; documentHash: string } | null>; extract?: (text: string) => Promise<ProfileClaim[]> };
 
 const normalize = (name: string) => name.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? name;
+const LEGAL_SUFFIX = /(?: (?:inc|incorporated|llc|llp|ltd|limited|corp|corporation|co|company|plc|gmbh|ag|sa|bv|pty))+$/;
+
+/** The key two spellings of one name share. An employer also loses its legal suffix, so "Northwind Ltd." is "Northwind". */
+export function profileNameKey(kind: ProfileNode["kind"], name: string): string {
+  const key = normalize(name);
+  return kind === "employer" ? key.replace(LEGAL_SUFFIX, "") || key : key;
+}
 
 export async function writeProfileJson(path: string, value: unknown) {
   const temp = `${path}.${randomUUID()}.tmp`;
@@ -33,14 +48,15 @@ export async function writeProfileJson(path: string, value: unknown) {
   await rename(temp, path);
 }
 
-function addEvidence(list: Evidence[], evidence: Evidence) {
+export function addEvidence(list: Evidence[], evidence: Evidence) {
   if (!list.some((item) => item.source === evidence.source && item.offset === evidence.offset && item.passage === evidence.passage)) {
     list.push(evidence);
   }
 }
 
 function addNode(nodes: ProfileNode[], kind: ProfileNode["kind"], name: string, evidence: Evidence) {
-  let node = nodes.find((item) => item.kind === kind && normalize(item.name) === normalize(name));
+  const key = profileNameKey(kind, name);
+  let node = nodes.find((item) => item.kind === kind && profileNameKey(kind, item.name) === key);
   if (!node) {
     node = { kind, name, evidence: [], children: [], dates: [] };
     nodes.push(node);
@@ -55,9 +71,9 @@ function addClaim(tree: ProfileTree, claim: ProfileClaim, evidence: Evidence, al
   if (claim.kind === "person") nodes = tree.people;
   if (claim.kind === "employer") {
     nodes = tree.employers;
-    name = aliases.get(normalize(name)) ?? name;
+    name = aliases.get(profileNameKey("employer", name)) ?? name;
   } else if (claim.employer) {
-    const employer = aliases.get(normalize(claim.employer)) ?? claim.employer;
+    const employer = aliases.get(profileNameKey("employer", claim.employer)) ?? claim.employer;
     nodes = addNode(tree.employers, "employer", employer, evidence).children;
   }
   const node = addNode(nodes, claim.kind, name, evidence);
@@ -78,13 +94,14 @@ export async function ingestProfileDocuments(
 ) {
   await mkdir(cacheDir, { recursive: true, mode: 0o700 });
   const tree: ProfileTree = { people: [], employers: [], other: [] };
-  const aliases = new Map(Object.entries(employerAliases).map(([key, value]) => [normalize(key), value]));
+  const aliases = new Map(Object.entries(employerAliases).map(([key, value]) => [profileNameKey("employer", key), value]));
   const failures: Array<{ source: string; stage: "read" | "extract" }> = [];
   let cacheHits = 0;
   for await (const document of documents) {
     let stage: "read" | "extract" = "read";
     try {
       const loaded = await document.load();
+      if (loaded === null) continue;
       const text = typeof loaded === "string" ? loaded : loaded.text;
       const documentHash = typeof loaded === "string" ? undefined : loaded.documentHash;
       if (!text.trim()) throw new Error("Empty document");

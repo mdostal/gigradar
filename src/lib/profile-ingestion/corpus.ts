@@ -71,8 +71,11 @@ async function* fileDocuments(path: string): AsyncGenerator<ProfileDocument> {
     }
     const extension = extname(path).toLowerCase();
     if (!metadata.isFile() || !(textExtensions.has(extension) || officeExtensions.has(extension) || extension === ".pdf")) return;
+    const linkedIn = ({ "positions.csv": "role", "skills.csv": "skill" } as const)[basename(path).toLowerCase()];
     yield {
       source: path,
+      // A LinkedIn export dropped into the folder is read column by column, never by the model.
+      ...(linkedIn ? { extract: async (text: string) => parseLinkedIn(text, linkedIn) } : {}),
       async load() {
         if (metadata.size > 32 * 1024 * 1024) throw new Error("Document exceeds size limit");
         const bytes = await readFile(path);
@@ -106,7 +109,7 @@ async function* siteDocuments(seed: string): AsyncGenerator<ProfileDocument> {
           seen.add(url.href);
           queue.push(url.href);
         }
-        return page.text;
+        return page.text || null;
       },
     };
   }

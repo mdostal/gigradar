@@ -11,9 +11,19 @@ function ProfileBranch({ node }: { node: ProfileNode }) {
           {node.name} <span className="text-sm opacity-75">({node.kind})</span>
         </summary>
         <div className="border-l pl-4">
+          {node.overrides?.map(({ topic, statement }) => (
+            <p key={topic} className="text-sm font-medium">Your rule: {statement}</p>
+          ))}
           {node.dates.length > 1 && <p>Multiple reported date ranges</p>}
-          {node.dates.map(({ start, end, evidence }, index) => (
-            <p key={index}>{start ?? "Unknown start"} – {end ?? "Unknown end"} ({evidence.length} sources)</p>
+          {node.dates.map(({ start, end, evidence, override }, index) => (
+            <p key={index}>
+              {start ?? "Unknown start"} – {end ?? "Unknown end"} ({override ? "your rule" : `${evidence.length} sources`})
+            </p>
+          ))}
+          {node.supersededDates?.map(({ start, end, evidence }, index) => (
+            <p key={index} className="text-sm line-through opacity-75">
+              {start ?? "Unknown start"} – {end ?? "Unknown end"} ({evidence.length} sources, replaced by your rule)
+            </p>
           ))}
           <ul>
             {node.evidence.map(({ source, offset, passage }, index) => (
@@ -41,6 +51,21 @@ export default async function ProfilePage() {
         <details className="my-4">
           <summary>{snapshot.failures.length} documents could not be imported</summary>
           <ul>{snapshot.failures.map(({ source, stage }, index) => <li key={index}>{source} ({stage})</li>)}</ul>
+        </details>
+      )}
+      {!!snapshot?.rules.length && (
+        <details className="my-4">
+          <summary>{snapshot.rules.length} of your rules applied on top of the documents</summary>
+          <ul>
+            {snapshot.rules.map(({ topic, statement, matched, problem }) => (
+              <li key={topic} className="my-1">
+                {statement}{" "}
+                <span className="text-sm opacity-75">
+                  ({problem ? `not applied: ${problem}` : matched ? `changed ${matched}` : "matched nothing in the tree"})
+                </span>
+              </li>
+            ))}
+          </ul>
         </details>
       )}
       <ul>{branches.map((node) => <ProfileBranch key={`${node.kind}:${node.name}`} node={node} />)}</ul>
