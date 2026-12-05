@@ -145,4 +145,32 @@ describe("sweepMailbox", () => {
     expect(latestMailboxRuns({ db })).toMatchObject([{ sourceId: "work-mail", last: { outcome: "ok", ranAt: "2026-03-05T08:00:00.000Z" }, lastOk: { mailbox: USER } }]);
     expect(db.prepare("SELECT outcome FROM mailbox_runs ORDER BY id").all()).toEqual([{ outcome: "needs-sign-in" }, { outcome: "ok" }]);
   });
+  // #295: filing runs after a read that worked, and only where it was turned on.
+  it("files a receipt it just read when the mailbox has filing on, and nothing otherwise", async () => {
+    const db = temp.db();
+    recordScan([{ sourceId: "exampleboard", isFullScan: false, gigs: [{ sourceId: "exampleboard", externalId: "r1", title: "Fractional CTO", company: "Northwind Robotics", url: "https://northwind.example.test/roles/r1" }] }], { db });
+    recordApplication({ gigKey: "exampleboard:r1", channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: "2026-03-01T09:00:00.000Z" }, { db });
+    const receipt: FakeMail = { ...mail(31, "Your application for Fractional CTO at Northwind Robotics", "Thank you for applying. We have received your application for Fractional CTO at Northwind Robotics. This is an automated message.") };
+    receipt.raw = receipt.raw.replace("Hiring <jobs@", "Northwind Careers <no-reply@");
+    server = await startFakeImap({ user: USER, password: PASSWORD, mails: [
+      receipt,
+      mail(32, "Your application for Fractional CTO at Northwind Robotics", "Thank you for applying. We would like to invite you to interview for Fractional CTO at Northwind Robotics."),
+    ] });
+    const now = Date.parse("2026-03-04T00:00:00Z");
+
+    const off = await sweepMailbox(source(), new Set(), { db, connect: server.connect, now });
+    expect(off).toEqual({ sourceId: "work-mail", mailbox: USER, outcome: "ok" });
+    expect(server.folders.INBOX!.map((m) => m.uid)).toEqual([31, 32]);
+    expect(server.commands.some((c) => c.startsWith("SELECT") || c.startsWith("UID MOVE"))).toBe(false);
+
+    const dry = await sweepMailbox(source({ fileReceipts: true, fileReceiptsDryRun: true }), new Set(), { db, connect: server.connect, now });
+    expect(dry.filing).toEqual({ moved: 0, wouldMove: 1, failed: 0 });
+    expect(server.folders.INBOX!.map((m) => m.uid)).toEqual([31, 32]);
+
+    const on = await sweepMailbox(source({ fileReceipts: true }), new Set(), { db, connect: server.connect, now });
+    expect(on).toMatchObject({ outcome: "ok", filing: { moved: 1, wouldMove: 0, failed: 0 } });
+    expect(server.folders.INBOX!.map((m) => m.uid)).toEqual([32]);
+    expect(server.folders["Application receipts"]).toHaveLength(1);
+    expect(db.prepare("SELECT message_id, state FROM mail_moves").all()).toEqual([{ message_id: "imap-7-31", state: "moved" }]);
+  });
 });

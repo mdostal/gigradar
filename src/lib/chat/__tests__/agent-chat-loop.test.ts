@@ -69,6 +69,9 @@ vi.mock("../../auth/oauth-credentials.js", () => ({
 
 vi.mock("../../auth/oauth-providers/gmail.js", () => ({
   GMAIL_PROVIDER: { id: "gmail" },
+  // Stands in for the real rule (#295): the wider scope only for a mailbox that files receipts for real.
+  gmailProviderFor: (source?: { settings?: Record<string, unknown> }) =>
+    source?.settings?.fileReceipts === true && source.settings.fileReceiptsDryRun !== true ? { id: "gmail", scope: "modify" } : { id: "gmail" },
 }));
 
 import { closeDb, getDb } from "../../store/db.js";
@@ -780,6 +783,22 @@ describe("source-connection tools: propose then approve, no exceptions", () => {
     expect(result).toEqual({ type: "message", text: "Open the link I gave you to connect Gmail." });
     expect(buildAuthorizationUrlMock).toHaveBeenCalledWith({ id: "gmail" }, "gmail-alerts", "client-123");
     endChatSession("c6");
+  });
+
+  it("start_gmail_connect: asks for the wider scope only for a mailbox that files receipts (#295)", async () => {
+    resolveOAuthClientCredentialsMock.mockReturnValue({ clientId: "client-123" });
+    buildAuthorizationUrlMock.mockReturnValue({ url: "https://accounts.google.com/o/oauth2/v2/auth?client_id=client-123" });
+    mockCreate
+      .mockResolvedValueOnce(fakeToolUseResponse("start_gmail_connect", { sourceId: "gmail-filing" }))
+      .mockResolvedValueOnce(fakeTextResponse("Open the link."));
+    const config: Config = { ...FAKE_CONFIG, sources: [...FAKE_CONFIG.sources, { id: "gmail-filing", kind: "gmail-digest", enabled: true, settings: { fileReceipts: true } }] };
+
+    startChatSession("c6b");
+    await sendMessage("c6b", { kind: "api-key", provider: "anthropic", value: "fake-api-key" }, "connect my filing mailbox", config);
+    await resolveApproval("c6b", { kind: "api-key", provider: "anthropic", value: "fake-api-key" }, true, config);
+
+    expect(buildAuthorizationUrlMock).toHaveBeenCalledWith({ id: "gmail", scope: "modify" }, "gmail-filing", "client-123");
+    endChatSession("c6b");
   });
 
   it("disconnect_gmail: approval calls the REAL deleteTokenSet() for the source", async () => {
