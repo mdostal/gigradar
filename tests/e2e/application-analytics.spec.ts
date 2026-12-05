@@ -27,3 +27,75 @@ test("metrics shows recorded movement, a small sample, and local feedback reason
   await analytics.getByLabel("Group applications by").selectOption("resume");
   await expect(analytics.getByRole("rowheader", { name: "analytics.pdf" })).toBeVisible();
 });
+
+test("positioning ranks replies and recurring questions with the applications behind them", async ({ page }) => {
+  const { closeDb, dismissNeedsAnswer, importApplications, raiseNeedsAnswer, resolveNeedsAnswer, setApplicationStage } = await import("../../src/lib/store");
+  const submittedAt = new Date(Date.now() - 14 * 86_400_000).toISOString();
+  const titles = ["Chief Technology Officer", "Senior Engineer", "Solutions Architect", "Product Manager"];
+  const applications = importApplications(titles.map((title, index) => ({
+    url: `https://example.com/positioning/${index}`,
+    title,
+    channel: "manual",
+    submittedAt,
+    stage: index === 0 ? "interview" : index === 1 ? "rejected" : "applied",
+    stageAt: new Date(Date.parse(submittedAt) + 86_400_000).toISOString(),
+  })));
+  // Preserve the interview milestone without leaving an active conversation
+  // in the database shared with pipeline.spec.ts.
+  setApplicationStage(applications[0]!.gigKey, "withdrawn", { source: "import" });
+
+  // Two distinct postings count even if a second platform records the same prompt.
+  const prompt = "Do you hold a professional licence?";
+  const questionIds = new Set<number>();
+  const raise = (question: string, index: number, platform = "lever") => {
+    const { item } = raiseNeedsAnswer({ question, kind: "text", gigKey: applications[index]!.gigKey, platform });
+    questionIds.add(item.id);
+    return item;
+  };
+  const licence = raise(prompt, 0);
+  raise(prompt, 0, "ashby");
+  raise(prompt, 1);
+  raise(prompt, 2);
+  for (const question of [
+    "How many years of SQL experience do you have?", "Can you relocate?",
+    "Are you authorized to work here?", "Can you travel?", "When can you start?",
+  ]) {
+    raise(question, 0);
+    raise(question, 1);
+  }
+  raise("May we contact a reference?", 0);
+  // Closed questions remain in blocker history and stay out of the Apply inbox.
+  resolveNeedsAnswer(licence.id, { answerTopic: "licence" });
+  questionIds.delete(licence.id);
+  for (const id of questionIds) dismissNeedsAnswer(id);
+  closeDb();
+
+  await page.goto("/metrics");
+  const panel = page.getByRole("region", { name: "Application positioning" });
+  const [families, blockers] = [panel.locator(":scope > ol").first(), panel.locator(":scope > ol").last()];
+  const leaders = families.locator(":scope > li");
+  await expect(leaders).toHaveCount(3);
+  await expect(leaders.first()).toContainText("100%");
+  await expect(families).toContainText("Executive leadership");
+  await expect(families).toContainText("Engineering");
+  const executiveFamily = leaders.filter({ hasText: "Executive leadership" });
+  await executiveFamily.locator("summary").click();
+  await expect(executiveFamily.getByRole("link", { name: "Chief Technology Officer" })).toBeVisible();
+  const executiveInterviews = panel.getByRole("table", { name: "By seniority" })
+    .getByRole("row", { name: /Executive/ }).getByRole("cell").last();
+  await expect(executiveInterviews).toHaveText(/^1 /);
+  await expect(panel.getByRole("table", { name: "By role family" })).toBeVisible();
+  await expect(panel.getByRole("table", { name: "By pay band" })).toBeVisible();
+
+  const blockerRows = blockers.locator(":scope > li");
+  await expect(blockerRows).toHaveCount(5);
+  await expect(blockerRows.first()).toContainText(prompt);
+  await expect(blockerRows.first()).toContainText("Check which credential");
+  await blockerRows.first().getByText("3 applications", { exact: true }).click();
+  await expect(blockerRows.first().getByRole("link")).toHaveCount(3);
+  await expect(panel.getByText("May we contact a reference?")).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "Last 7 days" }).click();
+  await expect(executiveInterviews.filter({ hasText: /^1 / })).toHaveCount(0);
+  await expect(panel.getByText(prompt)).toBeVisible();
+});

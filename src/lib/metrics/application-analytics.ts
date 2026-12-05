@@ -7,6 +7,7 @@ export const DIMENSIONS = {
   ats: "ATS",
   resume: "Resume",
   roleGroup: "Role group",
+  roleFamily: "Role family",
   seniority: "Seniority",
   payBand: "Pay band",
   engagement: "Engagement type",
@@ -35,6 +36,7 @@ export interface Funnel {
 
 export interface AnalyticsBucket extends Funnel {
   label: string;
+  applicationKeys: string[];
   responseTime: Latency;
   rejectionTime: Latency;
   smallSample: boolean;
@@ -86,7 +88,7 @@ function applicationSignals(app: ApplicationLedgerEntry, rows: StageHistoryEntry
       first.set(signal, Math.min(at, first.get(signal) ?? Infinity));
     }
   }
-  return { submitted, first };
+  return { gigKey: app.gigKey, submitted, first };
 }
 
 function rollup(label: string, facts: ReturnType<typeof applicationSignals>[], minimum: number): AnalyticsBucket {
@@ -101,7 +103,7 @@ function rollup(label: string, facts: ReturnType<typeof applicationSignals>[], m
       if (signal === "rejected") rejections.push(at - submitted);
     }
   }
-  return { label, ...counts, responseTime: latency(responses), rejectionTime: latency(rejections),
+  return { label, ...counts, applicationKeys: facts.map(({ gigKey }) => gigKey), responseTime: latency(responses), rejectionTime: latency(rejections),
     smallSample: counts.applied < minimum, rank: null };
 }
 
@@ -179,6 +181,12 @@ export function computeApplicationAnalytics(
       ? `${worst.label} had ${rate(worst)}.` : null;
     return { dimension, working, struggling };
   });
-  return { minimumApplications: minimum, dimensions: group(filterApplicationsByRange(valid, range, now)),
+  const cohort = filterApplicationsByRange(valid, range, now);
+  const dimensions = group(cohort);
+  const topRoleFamilies = dimensions.roleFamily
+    .filter(({ label }) => label !== UNKNOWN)
+    .sort((a, b) => b.responded / b.applied - a.responded / a.applied || b.applied - a.applied || a.label.localeCompare(b.label))
+    .slice(0, 3);
+  return { minimumApplications: minimum, dimensions, cohortSize: cohort.length, topRoleFamilies,
     weekly: { current, previous, summary, progress } };
 }
