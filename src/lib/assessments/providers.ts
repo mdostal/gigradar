@@ -16,4 +16,12 @@ export const assessmentProviders = [
     reference: "https://support.codesignal.com/hc/en-us/articles/360039872174-What-is-proctoring-and-how-does-it-work",
     practice: "https://app.codesignal.com/assessments/practice",
   },
+  {
+    name: "HireVue",
+    domain: "hirevue.com",
+    typicalFormat: "On-demand video interviews can ask candidates to record timed answers to employer-set questions.",
+    terms: "Check the invitation for recording, retake and assistance rules.",
+    reference: "https://www.hirevue.com/blog/candidates/candidate-tips-for-video-interviews",
+    practice: "https://www.hirevue.com/wp-content/uploads/2020/10/interview-tips-neurodiverse-candidates.pdf",
+  },
 ] as const;

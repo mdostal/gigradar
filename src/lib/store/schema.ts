@@ -160,6 +160,8 @@ CREATE TABLE IF NOT EXISTS assessment_requests (
   source TEXT NOT NULL CHECK (source IN ('mail', 'tracker')),
   request_key TEXT NOT NULL,
   gig_key TEXT REFERENCES gigs(key),
+  title TEXT,
+  company TEXT,
   evidence TEXT NOT NULL,
   observed_at TEXT NOT NULL,
   details TEXT NOT NULL,

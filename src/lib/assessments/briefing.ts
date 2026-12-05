@@ -5,7 +5,7 @@ const oneWay = /\b(?:one[- ]way|pre[- ]recorded|recorded|asynchronous|on[- ]dema
 const aiInterview = /\bAI[- ](?:powered |conducted |led |video )?interview\b/i;
 const takeHome = /\btake[- ]home(?: (?:assignment|exercise|project|test))?\b/i;
 const coding = /\b(?:coding|technical|programming) (?:test|exercise|challenge|assessment)\b/i;
-const request = /\b(?:assessment (?:invitation|requested|required|pending|deadline|due|expires|is due)|(?:complete|take|start|submit|invited to) (?:\w+ ){0,4}assessment|assessment:|test (?:deadline|is due))\b/i;
+const request = /\b(?:assessment (?:invitation|requested|required|pending|deadline|due|expires|is due)|(?:complete|take|start|submit|invited to) (?:[\w-]+ ){0,4}assessment|assessment(?=:)|test (?:deadline|is due))\b/i;
 const completed = /\b(?:assessment|interview|test|assignment) (?:was |has been )?(?:complete[d]?|passed|failed|submitted|cancelled|canceled)\b|\bthank you for (?:completing|submitting|taking)\b/i;
 const urlPattern = /https?:\/\/[^\s<>"']+/gi;
 const countWords: Record<string, number> = { one: 1, two: 2, three: 3 };
@@ -35,13 +35,14 @@ export function extractAssessment(text: string, context: {
   const statedPlatform = /\b(?:platform|provider)\s*:\s*([\w.-]+(?: [\w.-]+){0,2})(?=[.;,]|$)/i.exec(visible)?.[1];
   const platform = named.length === 1 ? named[0]?.name ?? null : statedPlatform ?? null;
   const deadlineText = visible.replace(new RegExp(`(?:${oneWay.source}|${aiInterview.source}|${takeHome.source}|${coding.source})`, "gi"), "assessment");
-  const deadline = extractDeadlines(deadlineText, context.relativeTo).find(({ kind }) => kind === "assessment")?.dueAt ?? null;
+  const labeledDeadline = deadlineText.replace(/\b(?:deadline|due|expires)\s*:\s*/gi, "assessment deadline: ");
+  const deadline = extractDeadlines(labeledDeadline, context.relativeTo).find(({ kind }) => kind === "assessment")?.dueAt ?? null;
 
   // Remove due windows before looking for a stated work duration.
   const durationText = visible.replace(/\b(?:by|due(?: in)?|within|expires? in|in)\s+\d+(?:\.\d+)?\s*(?:minutes?|mins?|hours?|hrs?|days?)\b/gi, "");
-  const length = /\b(\d+(?:\.\d+)?)\s*[- ]?\s*(minutes?|mins?|hours?|hrs?)\b/i.exec(durationText);
+  const length = /\b(\d+(?:\.\d+)?)\s*[- ]?\s*(minutes?|mins?|hours?|hrs?)\b(?!\s+(?:ago|left|remaining|before|after))/i.exec(durationText);
   const minutes = length ? Number(length[1]) * (/^h/i.test(length[2] ?? "") ? 60 : 1) : null;
-  const limit = /\b(\d+|one|two|three)\s+(?:attempts?|tries)\b|\b(single) attempt\b/i.exec(visible);
+  const limit = /\b(\d+|one|two|three)\s+(?:attempts?|tries)\b(?!\s+(?:remaining|left|used))|\b(single) attempt\b/i.exec(visible);
   const attempt = limit?.[1]?.toLowerCase() ?? "";
   const attemptLimit = limit ? (limit[2] ? 1 : countWords[attempt] ?? Number(attempt)) : null;
 
