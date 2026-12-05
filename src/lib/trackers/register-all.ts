@@ -6,7 +6,7 @@ import { localTrackerRecipes } from "./local-recipes.js";
 // picked up by everything that calls listTrackers() (reconcile_statuses,
 // the scheduler's daily sync, the dashboard's sync menu).
 import { gofractionalTracker } from "./gofractional.js";
-import { getTracker, registerTracker, type StatusTracker } from "./tracker.js";
+import { getTracker, registerTracker, listTrackers, trackerSourceId, type StatusTracker } from "./tracker.js";
 import { wellfoundTracker } from "./wellfound.js";
 
 export const BUILTIN_TRACKERS: readonly StatusTracker[] = [gofractionalTracker, wellfoundTracker, ...communityRecipes.map((recipe) => trackerFromRecipe(trackerRecipe.parse(recipe)))];
@@ -18,4 +18,9 @@ export function registerAllTrackers(): void {
   for (const recipe of localTrackerRecipes()) {
     if (!getTracker(recipe.id)) registerTracker(trackerFromRecipe(recipe));
   }
+}
+
+export function registeredTrackerSourceIds(): string[] {
+  registerAllTrackers();
+  return listTrackers().map(trackerSourceId);
 }

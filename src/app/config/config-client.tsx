@@ -1,5 +1,6 @@
 "use client";
 
+import { TrackerIntegrationPrompt } from "../tracker-integration-prompt";
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { APP_ICONS, DEFAULT_APP_ICON_ID } from "@/lib/app-icons";
 import type { SessionReadiness } from "@/lib/auth/session-readiness";
@@ -1718,12 +1719,14 @@ export function ConfigClient({
   portunusAvailable,
   sessionReadiness,
   sourcesWithOpenIssues: sourcesWithOpenIssuesList,
+  trackerSourceIds = [],
   activeSection,
 }: {
   initial: Config;
   portunusAvailable: boolean;
   sessionReadiness: Record<string, SessionReadiness>;
   sourcesWithOpenIssues: string[];
+  trackerSourceIds?: string[];
   activeSection: ConfigSection;
 }) {
   const sourcesWithOpenIssues = new Set(sourcesWithOpenIssuesList);
@@ -2808,6 +2811,9 @@ export function ConfigClient({
                   Remove source
                 </button>
               </div>
+              {source.enabled && !source.isGmailDigest && !trackerSourceIds.includes(source.id) && (
+                <TrackerIntegrationPrompt sourceId={source.id} />
+              )}
               <div className="mt-2">
                 <SettingsEditor
                   pairs={source.settings}

@@ -7,7 +7,7 @@ import { APPLICATION_STAGES } from "../store/application-stages.js";
 import type { SourceConfig } from "../types.js";
 import type { StatusTracker, TrackerRow } from "./tracker.js";
 
-export const trackerIdPattern = /^[a-z0-9][a-z0-9-]{0,63}$/;
+import { trackerIdPattern } from "./id.js";
 const tags = "body|main|section|article|aside|div|ul|ol|li|table|thead|tbody|tr|td|th|a|span|p|h[1-6]|strong|small|time|label|button|header|footer|nav|dl|dt|dd";
 const selectorPart = `(?:${tags})(?::nth-of-type\\([1-9][0-9]{0,3}\\))?`;
 const selector = z.string().max(240).regex(new RegExp(`^${selectorPart}(?:(?: > | )${selectorPart})*$`));

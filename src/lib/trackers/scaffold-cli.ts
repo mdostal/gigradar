@@ -9,7 +9,8 @@ import { resolveLlmCredential } from "../config/env-store.js";
 import { createAiSdkModel } from "../config/llm-client.js";
 import { loadConfig } from "../config/load.js";
 import { trackerRecipeDirectory } from "./local-recipes.js";
-import { captureAppliedPage, pageShape, readRecipeRows, trackerDesign, trackerIdPattern, trackerRecipe, type TrackerRecipe } from "./recipe.js";
+import { trackerIdPattern } from "./id.js";
+import { captureAppliedPage, pageShape, readRecipeRows, trackerDesign, trackerRecipe, type TrackerRecipe } from "./recipe.js";
 import { BUILTIN_TRACKERS } from "./register-all.js";
 import { assertSyntheticFixture, makeTrackerFixture } from "./scaffold-fixture.js";
 

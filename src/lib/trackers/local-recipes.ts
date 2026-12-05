@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getDefaultDataDir } from "../store/path.js";
-import { trackerIdPattern, trackerRecipe, type TrackerRecipe } from "./recipe.js";
+import { trackerIdPattern } from "./id.js";
+import { trackerRecipe, type TrackerRecipe } from "./recipe.js";
 
 export function trackerRecipeDirectory(): string {
   return path.join(getDefaultDataDir(), "trackers");
