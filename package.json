@@ -25,6 +25,8 @@
     "mcp": "NODE_OPTIONS=--experimental-sqlite tsx src/mcp/server.ts",
     "scheduler": "NODE_OPTIONS=--experimental-sqlite tsx src/scheduler/index.ts",
     "apply:drain": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/drain-cli.ts",
+    "apply:check": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/check-cli.ts",
+    "apply:import-log": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/import-log-cli.ts",
     "sources:import": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/sources/import-cli.ts",
     "platform-watch": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/accounts/platform-watch-cli.ts",
     "trackers:import": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/trackers/import-cli.ts",

@@ -8,6 +8,9 @@ export const ACCOUNT_SIGN_IN_METHODS = [
   "github",
   "linkedin",
   "email-link",
+  // A one-time code emailed at each sign-in (MyGreenhouse). The person
+  // types it into the browser; gigradar never asks for it or keeps it.
+  "email-code",
   "sso",
   "other",
 ] as const;

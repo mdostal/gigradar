@@ -698,6 +698,11 @@ export interface AccountConfig {
    * "env:VAR_NAME" reference and is never resolved by the registry.
    */
   signIn?: { method: AccountSignInMethod; note?: string; credentialRef?: string };
+  /**
+   * For an ATS whose candidate accounts are per employer (Workday): the
+   * tenant hosts this account is on ("acme.wd5.myworkdayjobs.com").
+   */
+  tenants?: string[];
   notes?: string;
 }
 

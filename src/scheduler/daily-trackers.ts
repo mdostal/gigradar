@@ -57,7 +57,7 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 
 async function fetchScheduledRows(tracker: StatusTracker, source: SourceConfig) {
   const fetch = tracker.fetchApplications?.bind(tracker);
-  if (!fetch) throw new TrackerFetchUnavailable("This tracker imports snapshots only.", false);
+  if (!fetch) throw new TrackerFetchUnavailable(tracker.humanStep ? `This tracker imports snapshots only. ${tracker.humanStep}` : "This tracker imports snapshots only.", false);
   if (tracker.auth !== "browser-session") {
     try {
       return await fetch(source);
@@ -117,9 +117,16 @@ export async function runDailyTrackerSync(options: DailyTrackerSyncOptions): Pro
   // with no thought of tracking applications there. Its tracker joins the
   // daily run once it has a way to sign in or a snapshot was ever imported.
   const imported = new Set(latestTrackerRuns({ db: options.db }).filter((r) => r.lastOk).map((r) => r.trackerId));
+  // An ATS candidate portal has no source: it joins once the accounts list
+  // names its platform (or links the tracker), as a human step.
+  const hasPortalAccount = (t: StatusTracker) => (options.config.accounts ?? []).some(
+    (a) => a.platform === (t.platform ?? t.id) || (a.trackerIds ?? []).includes(t.id),
+  );
   const trackers = listTrackers().filter(
     (t) => t.statusSource !== "mail-only"
-      && options.config.sources.some((s) => s.id === trackerSourceId(t) && s.enabled && ((t.isConfigured?.(s) ?? true) || imported.has(t.id))),
+      && (t.kind === "ats-portal"
+        ? hasPortalAccount(t)
+        : options.config.sources.some((s) => s.id === trackerSourceId(t) && s.enabled && ((t.isConfigured?.(s) ?? true) || imported.has(t.id)))),
   );
   if (trackers.length === 0) return undefined;
   const day = new Intl.DateTimeFormat("sv-SE", { timeZone: options.timezone, dateStyle: "short" }).format(new Date(now));

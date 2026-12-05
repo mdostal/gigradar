@@ -140,6 +140,8 @@ describe("page extractors", () => {
       braintrust: ["braintrust-open-applications.html"],
       wellfound: ["wellfound-ongoing.html", "wellfound-archived.html"],
       gofractional: ["gofractional-work.html", "gofractional-past-jobs.html", "gofractional-list.html"],
+      mygreenhouse: ["mygreenhouse-applications.html"],
+      workday: ["workday-user-home.html"],
       linkedin: ["linkedin-applied-1.html", "linkedin-applied-2.html", "linkedin-interview.html", "linkedin-in-progress.html", "linkedin-saved.html", "linkedin-archived.html"],
     };
     for (const tracker of BUILTIN_TRACKERS) {
