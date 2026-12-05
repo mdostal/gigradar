@@ -165,3 +165,30 @@ it("briefs separate mail requests, flags early-stage effort, and keeps invite UR
     fetchSpy.mockRestore();
   }
 });
+
+it("counts matched rejection mail even when an undated board import was observed later", () => {
+  const gigKey = seed("a");
+  const opts = { db: temp.db() };
+  opts.db.prepare("UPDATE applications SET date_known = 0 WHERE gig_key = ?").run(gigKey);
+  recordInboxMessages("owner@example.test", [
+    mail("rejection", "2026-01-30T00:00Z", "Your application was unsuccessful."),
+  ], opts);
+  expect(getGig(gigKey, opts)?.outcomeReason).toBe("rejected");
+  expect(listStageHistory({ gigKey }, opts).at(-1)).toMatchObject({
+    toStage: "rejected", at: "2026-01-30T00:00:00.000Z", learnedFrom: "mail",
+  });
+});
+
+it("records an assessment and an offer as dated stages", () => {
+  const gigKey = seed("a");
+  const opts = { db: temp.db() };
+  recordInboxMessages("owner@example.test", [
+    mail("assessment", "2026-02-02T00:00Z", "Please complete the assessment within 48 hours."),
+    mail("offer", "2026-02-03T00:00Z", "We are pleased to offer you the position."),
+  ], opts);
+  expect(listStageHistory({ gigKey }, opts).slice(1).map(({ toStage, at, learnedFrom }) => [toStage, at, learnedFrom]))
+    .toEqual([
+      ["assessment", "2026-02-02T00:00:00.000Z", "mail"],
+      ["offer", "2026-02-03T00:00:00.000Z", "mail"],
+    ]);
+});
