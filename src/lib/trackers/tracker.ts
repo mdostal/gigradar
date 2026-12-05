@@ -77,6 +77,18 @@ export interface StatusTracker {
    */
   kind?: "board" | "ats-portal";
   /**
+   * For an `ats-portal` tracker: the accounts-list platform id
+   * (`AccountConfig.platform`) whose account makes it join the daily sync.
+   * Defaults to `id`.
+   */
+  platform?: string;
+  /**
+   * What a person does to read the list when gigradar cannot (how to sign
+   * in, which page to open). Shown with the import command when the daily
+   * sync records the tracker as needing a human.
+   */
+  humanStep?: string;
+  /**
    * The configured source whose settings (session file) this tracker reads
    * and whose gigs carry this board's job ids as `externalId`. Defaults to
    * `id`.

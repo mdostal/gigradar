@@ -372,7 +372,10 @@ export async function syncTracker(
     throw new Error(`status tracker "${trackerId}" has no fetch of its own: read its applications page in a signed-in browser and import the rows (import_tracker_rows).`);
   }
   const sourceId = trackerSourceId(tracker);
-  const source = config.sources.find((s) => s.id === sourceId);
+  // An ATS portal has no configured source of its own (it is read from a
+  // signed-in browser); a source with its id, if any, still lends settings.
+  const source = config.sources.find((s) => s.id === sourceId)
+    ?? (tracker.kind === "ats-portal" ? { id: sourceId, enabled: true } : undefined);
   if (!source) throw new Error(`status tracker "${trackerId}": no "${sourceId}" source configured`);
   try {
     const rows = await (fetchRows ? fetchRows(tracker, source) : tracker.fetchApplications!(source));
