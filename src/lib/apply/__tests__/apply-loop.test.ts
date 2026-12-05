@@ -512,7 +512,7 @@ describe("answerNeeded", () => {
   it("refuses an unknown id and an item that is already answered", () => {
     expect(() => answerNeeded(999, { answer: "x" }, { db })).toThrow(/no item with id/);
     const item = raise("Do you have a driving licence?");
-    answerNeeded(item.id, { answer: "Yes", savedBy: "owner" }, { db, now: NOW });
+    answerNeeded(item.id, { answer: "Yes" }, { db, now: NOW });
     expect(() => answerNeeded(item.id, { answer: "No" }, { db, now: NOW })).toThrow(/already answered/);
     expect(listApplicantAnswers({ db }).map((a) => a.answer)).toEqual(["Yes"]);
   });
@@ -526,7 +526,7 @@ describe("answerNeeded", () => {
   it("two questions whose default topics collide are both kept", () => {
     const a = raise("Do you have C++ experience?");
     const b = raise("Do you have C# experience?");
-    const first = answerNeeded(a.id, { answer: "Yes", savedBy: "owner" }, { db, now: NOW });
+    const first = answerNeeded(a.id, { answer: "Yes" }, { db, now: NOW });
     const second = answerNeeded(b.id, { answer: "No" }, { db, now: NOW });
 
     expect(second.saved.topic).not.toBe(first.saved.topic);

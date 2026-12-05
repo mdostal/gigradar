@@ -108,7 +108,7 @@ describe("staging a draft through the adapter stops at `draft`", () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-pantheon-no-submit-test-"));
     process.env.GIGRADAR_DB_PATH = path.join(tmpDir, "gigs.db");
     getDb();
-    submit.mockReset().mockResolvedValue({ confirmation: "Application received" });
+    submit.mockReset().mockResolvedValue({ ok: true, confirmation: "Application received" });
     const saved = saveConfig(config as unknown as Record<string, unknown>);
     expect(saved.ok).toBe(true);
     nextGigs = [{ sourceId: "pantheon-no-submit-source", externalId: "1", title: "Fractional CTO", url: "https://example.com/jobs/1" }];

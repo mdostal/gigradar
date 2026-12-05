@@ -7,6 +7,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../lib/notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async () => undefined) }));
 
+import { listIssues } from "../../lib/notify/issues.js";
+import { listConfirmedDraftAnswers } from "../../lib/content/answer-sources.js";
 import { readRawConfig, saveConfig } from "../../lib/config/save.js";
 import { getDraft, getGig, listAutoFireDecisions, recordScan, saveDraft } from "../../lib/store/index.js";
 import { registerSubmitAdapter } from "../../lib/submit/adapter.js";
@@ -132,4 +134,31 @@ describe("submitting under the policy", () => {
     const manual = seed("8", BROWSER_SOURCE, { submitPolicy: { default: "manual" } });
     expect(parseJsonResult(await callTool("check_submit", { key: manual }))).toMatchObject({ allowed: false, mode: "manual" });
   });
+});
+
+it("raises an issue if two advisory checks pass before either send is recorded", async () => {
+  const config = { submitPolicy: { default: "auto", dailyCap: 1 } };
+  const first = seed("cap-1", BROWSER_SOURCE, config);
+  const second = seed("cap-2", BROWSER_SOURCE, config);
+  for (const key of [first, second]) {
+    expect(parseJsonResult(await callTool("check_submit", { key }))).toMatchObject({ allowed: true });
+  }
+  parseJsonResult(await callTool("mark_draft_submitted", { key: first }));
+  expect(listIssues({ open: true })).toHaveLength(0);
+  parseJsonResult(await callTool("mark_draft_submitted", { key: second }));
+  expect(listIssues({ open: true })).toMatchObject([{ title: "Application daily cap exceeded", context: { cap: 1, count: 2 } }]);
+});
+
+it("returns a reason when on-approval cannot send without an apply profile", async () => {
+  const key = seed("no-profile", SOURCE, { submitPolicy: { default: "on-approval" }, applyProfile: undefined });
+  expect(parseJsonResult(await callTool("set_draft_status", { key, status: "approved" }))).toMatchObject({
+    status: "approved", submit: { status: "not-submitted", reasons: [expect.stringContaining("application profile")] },
+  });
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it("does not treat the free-form source of an agent-saved answer as owner confirmation", async () => {
+  const answer = { topic: "availability", question: "When can you start?", answer: "Monday", source: "owner" };
+  expect(parseJsonResult(await callTool("remember_answer", answer))).toMatchObject({ savedBy: "agent" });
+  expect(listConfirmedDraftAnswers()).toEqual([]);
 });

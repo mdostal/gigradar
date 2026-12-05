@@ -221,6 +221,8 @@ describe("recordAutoFireDecision / listAutoFireDecisions", () => {
       gigKey,
       decidedAt: "2026-01-01T00:00:00.000Z",
       fired: true,
+      allowed: false,
+      dailyCap: null,
       reasons: ["graduated", "all checks passed"],
       ruleSnapshot: RULE,
     });

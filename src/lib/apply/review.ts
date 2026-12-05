@@ -8,6 +8,7 @@
 // apply profile hold no secrets, so nothing here resolves one.
 import { readRawConfig } from "../config/save.js";
 import { ConfigSchema } from "../config/schema.js";
+import { getDb, withTransaction } from "../store/db.js";
 import { getDraft, setDraftStatus } from "../store/drafts.js";
 import { getGig } from "../store/gigs.js";
 import { getSubmitAdapter } from "../submit/adapter.js";
@@ -22,11 +23,14 @@ import { attemptSubmit, type SubmitOutcome } from "./submit-runner.js";
  * missing draft or one that is already submitted or in flight.
  */
 export async function reviewDraft(gigKey: string, status: "approved" | "rejected"): Promise<SubmitOutcome | undefined> {
-  const draft = getDraft(gigKey);
-  if (draft && (draft.status === "submitted" || draft.status === "submitting")) {
-    throw new Error(`draft "${gigKey}" is already "${draft.status}" and can't be re-reviewed`);
-  }
-  setDraftStatus(gigKey, status);
+  const db = getDb();
+  withTransaction(db, () => {
+    const draft = getDraft(gigKey, { db });
+    if (draft && (draft.status === "submitted" || draft.status === "submitting")) {
+      throw new Error(`draft "${gigKey}" is already "${draft.status}" and can't be re-reviewed`);
+    }
+    setDraftStatus(gigKey, status, { db });
+  });
   if (status !== "approved") return undefined;
   const invalidConfig: SubmitOutcome = {
     status: "not-submitted", mode: undefined, dryRun: false,

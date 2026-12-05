@@ -223,7 +223,7 @@ export function recordAutoFireDecision(
 export function listAutoFireDecisions(gigKey: string, opts: DbOption = {}): StoredAutoFireDecision[] {
   const db = opts.db ?? getDb();
   const rows = db
-    .prepare(`SELECT * FROM autofire_decisions WHERE gig_key = ? ORDER BY decided_at DESC`)
+    .prepare(`SELECT * FROM autofire_decisions WHERE gig_key = ? ORDER BY decided_at DESC, rowid DESC`)
     .all(gigKey) as unknown as AutoFireDecisionRow[];
   return rows.map(toStoredAutoFireDecision);
 }
