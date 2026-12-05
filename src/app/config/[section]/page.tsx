@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { loadConfigPageData } from "../config-data";
 import { CONFIG_SECTIONS } from "../config-sections";
 import { ConfigClient, type ConfigSection } from "../config-client";
-import { GMAIL_PROVIDER } from "@/lib/auth/oauth-providers/gmail";
+import { GMAIL_PROVIDER, GMAIL_SEND_PROVIDER } from "@/lib/auth/oauth-providers/gmail";
 import { redirectUriFor } from "@/lib/auth/oauth2";
 import { readEnvVar } from "@/lib/config/env-store";
 import { GMAIL_CLIENT_ID_VAR, GMAIL_CLIENT_SECRET_VAR } from "@/lib/inbox/mailbox-setup";
@@ -45,6 +45,8 @@ export default async function ConfigSectionPage({ params }: { params: Promise<{ 
           setup={{
             coverage: data.mail,
             redirectUri: redirectUriFor(GMAIL_PROVIDER),
+            sendRedirectUri: redirectUriFor(GMAIL_SEND_PROVIDER),
+            schedulingPolicy: data.initial.schedulingPolicy,
             port: process.env.PORT ?? "3000",
             gmailClientSaved: !!readEnvVar(GMAIL_CLIENT_ID_VAR) && !!readEnvVar(GMAIL_CLIENT_SECRET_VAR),
           }}

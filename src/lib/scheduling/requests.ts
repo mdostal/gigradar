@@ -110,7 +110,11 @@ export function prepareSchedulingRequests(config: Config, opts: DbOption = {}, n
       markSchedulingAnswered(request.id, { db });
       continue;
     }
-    if (request.state === "check-send" || (request.channel === "mail" && !checkedMail.has(request.id))) continue;
+    if (request.state === "check-send") continue;
+    if (request.channel === "mail" && !checkedMail.has(request.id)) {
+      db.prepare("UPDATE scheduling_requests SET state = 'pending', draft = NULL WHERE id = ? AND state = 'drafted'").run(request.id);
+      continue;
+    }
     const draft = buildSchedulingDraft(config.applyProfile, request.meetingType, now);
     db.prepare("UPDATE scheduling_requests SET state = ?, draft = ? WHERE id = ? AND state IN ('pending', 'drafted')")
       .run(draft ? "drafted" : "pending", draft, request.id);

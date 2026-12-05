@@ -767,8 +767,10 @@ export async function startGmailOAuthAction(sourceId: string): Promise<ActionRes
 
 export async function startGmailSendOAuthAction(sourceId: string): Promise<ActionResult<{ authorizationUrl: string }>> {
   try {
-    const source = rawSourceConfigFor(readRawConfig().sources, sourceId);
-    if (source?.kind !== "gmail-digest") throw new Error("Select a Gmail mailbox.");
+    const { sources } = readRawConfig();
+    if (!Array.isArray(sources) || !sources.some((source) => source?.id === sourceId && source?.kind === "gmail-digest")) {
+      throw new Error("Select a Gmail mailbox.");
+    }
     const { clientId } = resolveOAuthClientCredentials(sourceId, GMAIL_SEND_PROVIDER);
     const { url } = buildAuthorizationUrl(GMAIL_SEND_PROVIDER, sourceId, clientId);
     return actionOk({ authorizationUrl: url });

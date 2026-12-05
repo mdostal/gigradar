@@ -163,7 +163,7 @@ export const ResumeRecordSchema = z.object({
   uploadedAt: z.string(),
 });
 
-const bookingUrl = z.url({ protocol: /^https?$/ });
+const bookingUrl = z.url({ protocol: /^https?$/ }).max(2000);
 
 export const ApplyProfileConfigSchema = z.object({
   bookingUrl: bookingUrl.optional(),

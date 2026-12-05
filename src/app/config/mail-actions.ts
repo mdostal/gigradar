@@ -7,6 +7,7 @@ import { revalidatePath } from "next/cache";
 import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
 import { GMAIL_PROVIDER, GMAIL_SEND_PROVIDER } from "@/lib/auth/oauth-providers/gmail";
 import { deleteTokenSet } from "@/lib/auth/oauth2";
+import { SchedulingPolicySchema } from "@/lib/config/schema";
 import { sessionBackendFrom } from "@/lib/auth/session-backend";
 import { readEnvVar, setEnvVar } from "@/lib/config/env-store";
 import { readRawConfig, saveConfig } from "@/lib/config/save";
@@ -120,6 +121,18 @@ export async function removeMailboxAction(sourceId: string): Promise<ActionResul
     const saved = saveConfig({ sources: readRawSourcesVerbatim().filter((s) => (s as SourceConfig | null)?.id !== sourceId) });
     if (!saved.ok) throw new Error(saved.error);
     refresh();
+    return actionOk(null);
+  } catch (e) {
+    return actionErr(e);
+  }
+}
+
+export async function saveSchedulingPolicyAction(policy: unknown): Promise<ActionResult<null>> {
+  try {
+    const result = saveConfig({ schedulingPolicy: SchedulingPolicySchema.parse(policy) });
+    if (!result.ok) return actionErr(result.error);
+    revalidatePath("/config/mail");
+    revalidatePath("/[group]/today", "page");
     return actionOk(null);
   } catch (e) {
     return actionErr(e);

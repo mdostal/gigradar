@@ -8,8 +8,10 @@
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { disconnectGmailSendAction, startGmailOAuthAction, startGmailSendOAuthAction } from "./actions";
-import { addMailboxAction, removeMailboxAction, saveGmailClientAction, setMailboxPasswordAction, verifyMailboxAction } from "./mail-actions";
+import { addMailboxAction, removeMailboxAction, saveGmailClientAction, saveSchedulingPolicyAction, setMailboxPasswordAction, verifyMailboxAction } from "./mail-actions";
 import type { MailCoverage, MailboxStatus } from "@/lib/inbox/mailboxes";
+
+import type { SchedulingPolicy } from "@/lib/types";
 
 export interface MailSetup {
   coverage: MailCoverage;
@@ -18,6 +20,8 @@ export interface MailSetup {
   port: string;
   /** A Google OAuth client id and secret are already saved in `.env`. */
   gmailClientSaved: boolean;
+  schedulingPolicy?: SchedulingPolicy;
+  sendRedirectUri?: string;
 }
 
 const STATE_LABEL: Record<MailboxStatus["state"], string> = {
@@ -48,6 +52,10 @@ export function MailClient({ setup }: { setup: MailSetup }) {
   const [isPending, startTransition] = useTransition();
   const [note, setNote] = useState<Note | null>(null);
   const [adding, setAdding] = useState<"gmail" | "imap" | null>(null);
+  const [mode, setMode] = useState(setup.schedulingPolicy?.mode ?? "on-approval");
+  const [autoSenders, setAutoSenders] = useState(setup.schedulingPolicy?.autoSenders?.join(", ") ?? "");
+  const [autoStages, setAutoStages] = useState(setup.schedulingPolicy?.autoStages?.join(", ") ?? "");
+  const [policyResult, setPolicyResult] = useState("");
   const [clientSaved, setClientSaved] = useState(setup.gmailClientSaved);
   const [gmail, setGmail] = useState({ clientId: "", clientSecret: "", name: "" });
   const [imap, setImap] = useState({ name: "", host: "", port: "993", user: "", password: "" });
@@ -102,6 +110,14 @@ export function MailClient({ setup }: { setup: MailSetup }) {
       setNote(result.ok
         ? { sourceId, tone: "ok", text: "Gmail send access removed from gigradar." }
         : { sourceId, tone: "error", text: result.error });
+    });
+  }
+
+  function savePolicy() {
+    const entries = (text: string) => text.split(",").map((value) => value.trim()).filter(Boolean);
+    startTransition(async () => {
+      const result = await saveSchedulingPolicyAction({ mode, autoSenders: entries(autoSenders), autoStages: entries(autoStages) });
+      setPolicyResult(result.ok ? "Scheduling policy saved." : result.error);
     });
   }
 
@@ -191,6 +207,27 @@ export function MailClient({ setup }: { setup: MailSetup }) {
         <p role="status" className={`text-sm ${note.tone === "ok" ? "text-theme-tier-green" : "text-theme-tier-red"}`}>{note.text}</p>
       )}
 
+      <section className="space-y-3 rounded-lg border border-theme-border p-4">
+        <h2 className="font-semibold">Scheduling replies</h2>
+        <label className="block">
+          <span className="mr-2">Sending policy</span>
+          <select className={INPUT} value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
+            <option value="manual">Manual</option>
+            <option value="on-approval">On approval</option>
+            <option value="auto">Automatic for matching senders or stages</option>
+          </select>
+        </label>
+        {mode === "auto" && (
+          <div className="flex flex-wrap gap-3">
+            <label>Sender email addresses <input className={INPUT} value={autoSenders} placeholder="Comma-separated"
+              onChange={(e) => setAutoSenders(e.target.value)} /></label>
+            <label>Application stages <input className={INPUT} value={autoStages} placeholder="screen, interview"
+              onChange={(e) => setAutoStages(e.target.value)} /></label>
+          </div>
+        )}
+        <button type="button" className={BUTTON} disabled={isPending} onClick={savePolicy}>Save scheduling policy</button>
+        {policyResult && <p role="status">{policyResult}</p>}
+      </section>
       <section className="flex flex-col gap-3">
         <h2 className="font-theme-heading text-sm font-semibold text-theme-text">Connected mailboxes</h2>
         {coverage.mailboxes.length === 0 && <p className="text-sm text-theme-text-dim">No mailbox yet. Add one below.</p>}
@@ -234,7 +271,7 @@ export function MailClient({ setup }: { setup: MailSetup }) {
             </div>
             {m.kind === "gmail-digest" && (
               <p className="text-xs text-theme-text-dim">
-                For optional send access, add <code>{setup.redirectUri.replace("/gmail/", "/gmail-send/")}</code> to your Google OAuth client.
+                For optional send access, add <code>{setup.sendRedirectUri}</code> to your Google OAuth client.
               </p>
             )}
             {newPassword?.sourceId === m.sourceId && (
