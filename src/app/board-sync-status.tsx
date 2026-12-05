@@ -1,3 +1,6 @@
+import { getGig } from "@/lib/store/gigs";
+import { listActiveGigMerges } from "@/lib/store/gig-merges";
+import { GigMergeControls, UndoGigMergeButton } from "./gig-merge-controls";
 import { readRawConfig } from "@/lib/config/save";
 import { SourceConfigSchema } from "@/lib/config/schema";
 import { latestTrackerRuns } from "@/lib/store/tracker-runs";
@@ -21,13 +24,13 @@ export function BoardSyncStatus() {
       })
       .map((source) => [source.id, source]),
   );
+  const runs = new Map(latestTrackerRuns().map((run) => [run.trackerId, run]));
+  const merges = listActiveGigMerges();
   const boards = listTrackers().flatMap((tracker) => {
     const source = configured.get(trackerSourceId(tracker));
-    return source && (tracker.isConfigured?.(source) ?? true) ? [tracker] : [];
+    return runs.has(tracker.id) || (source && (tracker.isConfigured?.(source) ?? true)) ? [tracker] : [];
   });
-  if (!boards.length) return null;
-
-  const runs = new Map(latestTrackerRuns().map((run) => [run.trackerId, run]));
+  if (!boards.length && !merges.length) return null;
   return (
     <section className="mt-6 rounded-lg border p-4" aria-labelledby="board-sync-heading">
       <h2 id="board-sync-heading" className="text-lg font-semibold">Board status sync</h2>
@@ -57,9 +60,15 @@ export function BoardSyncStatus() {
                     )}
                     {!!run?.last.summary?.ambiguous?.length && (
                       <ul aria-label="Ambiguous tracker rows" className="mt-1 list-disc pl-5">
-                        {run.last.summary.ambiguous.map((keys, index) => (
-                          <li key={index}>Ambiguous row fits {keys.join(", ")}</li>
-                        ))}
+                        {run.last.summary.ambiguous.map((keys, index) => {
+                          const available = keys.filter((key) => getGig(key));
+                          return (
+                            <li key={index}>
+                              Ambiguous row fits {keys.join(", ")}
+                              {available.length > 1 && <GigMergeControls key={available.join("|")} candidateKeys={available} />}
+                            </li>
+                          );
+                        })}
                       </ul>
                     )}
                     {run?.last.outcome === "needs-human" && <p>Latest attempt needs verification</p>}
@@ -72,6 +81,19 @@ export function BoardSyncStatus() {
           );
         })}
       </ul>
+      {merges.length > 0 && (
+        <>
+          <h3 className="mt-3 font-medium">Gig merges</h3>
+          <ul className="mt-1 space-y-2 text-sm">
+            {merges.map((merge) => (
+              <li key={merge.id}>
+                {merge.duplicateKey} merged into {merge.keepKey}
+                <UndoGigMergeButton id={merge.id} />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </section>
   );
 }

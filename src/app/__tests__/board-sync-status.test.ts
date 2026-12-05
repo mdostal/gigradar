@@ -3,6 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { BoardSyncStatus } from "../board-sync-status";
 
+vi.mock("@/lib/store/gig-merges", () => ({ listActiveGigMerges: () => [] }));
+vi.mock("../gig-merge-controls", () => ({ GigMergeControls: () => null, UndoGigMergeButton: () => null }));
+
 vi.mock("@/lib/config/save", () => ({
   readRawConfig: () => ({
     sources: [

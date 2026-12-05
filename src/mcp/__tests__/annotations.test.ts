@@ -45,6 +45,8 @@ const EXPECTED = {
   search_people: READ_ONLY,
   run_scan: WRITE_OPEN_WORLD,
   reconcile_statuses: WRITE_OPEN_WORLD,
+  merge_gigs: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  undo_gig_merge: WRITE_IDEMPOTENT,
   retry_source: WRITE_OPEN_WORLD,
   test_custom_source: WRITE_OPEN_WORLD,
   submit_application: WRITE_OPEN_WORLD,
