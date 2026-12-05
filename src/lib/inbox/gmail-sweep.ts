@@ -9,7 +9,7 @@ import type { SourceConfig } from "../types.js";
 import { recordInboxInteractions } from "../people/inbox.js";
 import type { InboxMessage } from "./classify.js";
 
-const FOLLOWUP_QUERY = '{application interview schedule scheduling assessment "coding test" "take-home" "one-way" onboarding availability resume résumé CV project mission opportunity role recruiter "job posting" "please reply"}';
+const FOLLOWUP_QUERY = '{application interview schedule scheduling assessment "coding test" "take-home" "one-way" onboarding availability resume résumé CV project mission opportunity role recruiter intro introduction "introducing you" "networking event" "community event" roundtable "event invitation" "event registration" "new community post" "new member" "panel invitation" "panel discussion" "call for panelists" podcast "job posting" "please reply"}';
 
 /**
  * A message body as the classifiers read it: quoted replies, styles and

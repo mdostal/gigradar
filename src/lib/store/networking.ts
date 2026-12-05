@@ -144,11 +144,11 @@ export function weeklyNetworkingSuggestions(now = new Date(), opts: DbOption = {
       AND (kind IN ('intro', 'community-post') OR date >= ?)
       AND NOT EXISTS (SELECT 1 FROM networking_suggestions s WHERE s.week = ? AND s.opportunity_id = o.id)
       ORDER BY coalesce(follow_up_at, date), id LIMIT ?`)
-      .run(week, now.toISOString(), week, NETWORKING_WEEKLY_LIMIT - used);
+      .run(week, week, week, NETWORKING_WEEKLY_LIMIT - used);
     const rows = db.prepare(`${select} WHERE status = 'open' AND id IN (
       SELECT opportunity_id FROM networking_suggestions WHERE week = ?
     ) AND (kind IN ('intro', 'community-post') OR date >= ?)
-    ORDER BY coalesce(follow_up_at, date), id`).all(week, now.toISOString()) as unknown as Omit<NetworkingOpportunity, "people">[];
+    ORDER BY coalesce(follow_up_at, date), id`).all(week, week) as unknown as Omit<NetworkingOpportunity, "people">[];
     return rows.map((row) => ({ ...withPeople(db, row), action: actions[row.kind] }));
   });
 }
