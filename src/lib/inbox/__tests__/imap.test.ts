@@ -7,7 +7,7 @@ import { latestMailboxRuns } from "../../store/mailbox-runs.js";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import type { SourceConfig } from "../../types.js";
 import { ImapSignInError, imapDate, withImap } from "../imap-client.js";
-import { imapConnectionFrom, imapMailboxAddress, sweepImapFollowups, verifyImapMailbox } from "../imap-sweep.js";
+import { imapConnectionFrom, imapMailboxAddress, readImapDigestBodies, sweepImapFollowups, verifyImapMailbox } from "../imap-sweep.js";
 import { sweepMailbox } from "../mailboxes.js";
 import { startFakeImap, type FakeImap, type FakeMail } from "./imap-test-server.js";
 
@@ -145,4 +145,18 @@ describe("sweepMailbox", () => {
     expect(latestMailboxRuns({ db })).toMatchObject([{ sourceId: "work-mail", last: { outcome: "ok", ranAt: "2026-03-05T08:00:00.000Z" }, lastOk: { mailbox: USER } }]);
     expect(db.prepare("SELECT outcome FROM mailbox_runs ORDER BY id").all()).toEqual([{ outcome: "needs-sign-in" }, { outcome: "ok" }]);
   });
+});
+
+it("reads digest bodies through the connected IMAP mailbox and checks actual sender addresses", async () => {
+  server = await startFakeImap({ user: USER, password: PASSWORD, mails: [
+    mail(15, "Weekly job alerts", "Fractional CTO at Example Labs"),
+    { ...mail(16, "Spoofed job alerts", "Ignore this body"),
+      raw: mail(16, "Spoofed job alerts", "Ignore this body").raw.replace("jobs@northwind.example.test", "jobs@other.example.test") },
+  ] });
+  const bodies = await readImapDigestBodies(source(), ["northwind.example.test", "alerts.example.test"],
+    (address) => address === "jobs@northwind.example.test",
+    { connect: server.connect, now: Date.parse("2026-03-04T00:00:00Z") });
+  expect(bodies).toEqual(["Fractional CTO at Example Labs"]);
+  expect(server.commands).toContain('UID SEARCH SINCE 2-Feb-2026 OR FROM "northwind.example.test" FROM "alerts.example.test"');
+  expect(server.commands).toContain("UID FETCH 15,16 (UID INTERNALDATE BODY.PEEK[]<0.500000>)");
 });
