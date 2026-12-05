@@ -52,14 +52,15 @@ function verificationContext(
   return { sourceId, blockedUrl };
 }
 
-/** Both titles scheduler/index.ts's runCycle() ever raises for a source erroring outright (as opposed to e.g. "Auto-fire submit failed", which also carries a context.sourceId but names a DRAFT problem, not a SOURCE problem — retrying the source wouldn't act on that). */
+/** Titles scheduler/index.ts's runCycle() ever raises for a source erroring outright (as opposed to e.g. "Auto-fire submit failed", which also carries a context.sourceId but names a DRAFT problem, not a SOURCE problem — retrying the source wouldn't act on that). */
 const SOURCE_DOWN_ISSUE_TITLES = new Set([
   VERIFICATION_ISSUE_TITLE,
+  "Needs sign-in",
   "Source fetch failed",
 ]);
 
 /**
- * source-status-features epic, inline-issue-actions story: for the two
+ * source-status-features epic, inline-issue-actions story: for the
  * "this source is down" issue titles, every scheduler-raised instance
  * carries `context.sourceId` (see scheduler/index.ts's `raiseIssue()` call
  * sites) — the same structured, non-fragile signal `resolveIssuesForSource()`

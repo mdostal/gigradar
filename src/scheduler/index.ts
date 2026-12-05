@@ -672,7 +672,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
           await raiseIssue({
             severity: "warning",
             source: `runRadar:${e.sourceId}`,
-            title: "Needs human verification",
+            title: e.outcome === "needs-sign-in" ? "Needs sign-in" : "Needs human verification",
             message: e.message,
             context: {
               sourceId: e.sourceId,
