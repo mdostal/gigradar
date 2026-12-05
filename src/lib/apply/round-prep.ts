@@ -126,9 +126,9 @@ export async function generateRoundPrep(
         "and questions the applicant should ask the people in this round. Build on the earlier rounds: do not " +
         "repeat what they already covered well, and pick up what they left open. Never invent experience, skills, " +
         "requirements, people or facts about the company that are not stated below; when the round's type or " +
-        "people are not recorded, say so instead of assuming.",
+        "people are not recorded, say so instead of assuming. Omit any private compensation figures.",
     },
-    { type: "text", text: buildApplicantDataBlock(profile, applyProfile ?? { email: "" }) },
+    { type: "text", text: buildApplicantDataBlock(profile, { ...applyProfile, email: "", rateAnchor: undefined }) },
     { type: "text", text: buildGigDataBlock(gig) },
     { type: "text", text: roundBlock(round) },
     { type: "text", text: carriedBlock(carriedForward) },

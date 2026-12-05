@@ -31,11 +31,12 @@ import { isValidTimeZone, toInstant } from "./zoned-time.js";
 export { ROUND_TYPE_LABELS };
 
 /** How far along an application is, for "did this round get it further". Ghosted counts as applied. */
-const PROGRESS: Partial<Record<ApplicationStage, number>> = { applied: 0, ghosted: 0, viewed: 1, assessment: 2, screen: 3, interview: 4 };
+const PROGRESS: Partial<Record<ApplicationStage, number>> = { applied: 0, ghosted: 0, viewed: 1, assessment: 2, screen: 3, interview: 4, offer: 5 };
 const CLOSED: readonly ApplicationStage[] = ["rejected", "withdrawn", "expired"];
 
 /** The stage a round of this type shows the application has reached. */
-export function stageForRoundType(type: RoundType): "screen" | "interview" {
+export function stageForRoundType(type: RoundType): "assessment" | "screen" | "interview" | "offer" {
+  if (type === "assessment" || type === "offer") return type;
   return type === "hiring-manager" || type === "technical" || type === "panel" ? "interview" : "screen";
 }
 
@@ -270,7 +271,7 @@ export function listPipeline(opts: DbOption & { now?: string } = {}): PipelineEn
   const entries: PipelineEntry[] = [];
   for (const application of listApplicationLedger({ db })) {
     const rounds = roundsByGig.get(application.gigKey) ?? [];
-    const conversing = application.stage === "screen" || application.stage === "interview" || application.stage === "offer";
+    const conversing = application.stage === "assessment" || application.stage === "screen" || application.stage === "interview" || application.stage === "offer";
     if (!conversing && (CLOSED.includes(application.stage) || !rounds.some((r) => !r.outcome))) continue;
     const gig = getGig(application.gigKey, { db });
     if (!gig) continue;
