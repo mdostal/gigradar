@@ -53,42 +53,6 @@ its process lifecycle.
    sweep completion time and source IDs that failed or were skipped. It also
    reports the last sweep marked as a scheduled T3 run.
 
-## Rebuild after a code update
-
-Disconnect MCP and stop the dashboard and scheduler before updating the checkout
-or rebuilding its dependencies. Run `bash deploy/systemd/run.sh build` as the
-service account and start both units after it succeeds. If unit definitions
-changed, refresh the admin-managed copies and run `systemctl daemon-reload`
-before starting them. Reconnect MCP to start a fresh stdio process against the
-updated checkout. Verify the health response and call `get_status_summary`
-through the reconnected client.
-
-## Monitor the 08:00 sweep
-
-Check the existing T3 task's enabled state, timezone and next run in T3. Set
-the daily task to call `run_scan` with `{"trigger":"t3-scheduled"}` and report its
-source errors. Use that argument only in the scheduled task. If both the T3
-task and the core scheduler run scans, schedule them at different times.
-
-After 08:00 in the configured timezone, compare the T3 task's execution record
-with the new `operations.lastT3ScheduledSweepAt` in `get_status_summary`.
-Compare again the next day to establish recurrence. Check
-`lastT3ScheduledSweepIncompleteSourceIds` for partial runs. A task entry alone
-doesn't prove a sweep finished.
-
-The watchdog checks independently of the dashboard and scheduler every five
-minutes. With `GIGRADAR_EXPECT_T3_SWEEP=1`, it checks the last tagged T3
-completion. Otherwise it checks the latest recorded sweep. It opens an issue
-when the dashboard is unavailable or a sweep is missing or older than
-`GIGRADAR_SWEEP_MAX_AGE_HOURS` (26 hours by default), and resolves its issue
-after recovery. Read alerts through MCP `list_issues` or the unit journal
-(`journalctl -u "gigradar-watchdog@${account}.service"`). Desktop notifications
-use the existing best-effort notifier and require a working desktop session.
-
-After a host reboot, verify the enabled dashboard, scheduler and timer are
-active and repeat the health and MCP calls. Use the current boot's unit journal
-to confirm systemd launched the services.
-
 ## Import the LinkedIn queue and applications log
 
 Install `gigradar-import@.service` and `gigradar-import@.timer` using the
@@ -129,3 +93,39 @@ After a normal reboot, verify the dashboard and timer are enabled and active,
 then check that the current boot's import service ran and that
 `/api/import-status` reports a successful run from this boot. Compare at least
 one LinkedIn queue entry and one logged submission with the source records.
+
+## Rebuild after a code update
+
+Disconnect MCP and stop the dashboard and scheduler before updating the checkout
+or rebuilding its dependencies. Run `bash deploy/systemd/run.sh build` as the
+service account and start both units after it succeeds. If unit definitions
+changed, refresh the admin-managed copies and run `systemctl daemon-reload`
+before starting them. Reconnect MCP to start a fresh stdio process against the
+updated checkout. Verify the health response and call `get_status_summary`
+through the reconnected client.
+
+## Monitor the 08:00 sweep
+
+Check the existing T3 task's enabled state, timezone and next run in T3. Set
+the daily task to call `run_scan` with `{"trigger":"t3-scheduled"}` and report its
+source errors. Use that argument only in the scheduled task. If both the T3
+task and the core scheduler run scans, schedule them at different times.
+
+After 08:00 in the configured timezone, compare the T3 task's execution record
+with the new `operations.lastT3ScheduledSweepAt` in `get_status_summary`.
+Compare again the next day to establish recurrence. Check
+`lastT3ScheduledSweepIncompleteSourceIds` for partial runs. A task entry alone
+doesn't prove a sweep finished.
+
+The watchdog checks independently of the dashboard and scheduler every five
+minutes. With `GIGRADAR_EXPECT_T3_SWEEP=1`, it checks the last tagged T3
+completion. Otherwise it checks the latest recorded sweep. It opens an issue
+when the dashboard is unavailable or a sweep is missing or older than
+`GIGRADAR_SWEEP_MAX_AGE_HOURS` (26 hours by default), and resolves its issue
+after recovery. Read alerts through MCP `list_issues` or the unit journal
+(`journalctl -u "gigradar-watchdog@${account}.service"`). Desktop notifications
+use the existing best-effort notifier and require a working desktop session.
+
+After a host reboot, verify the enabled dashboard, scheduler and timer are
+active and repeat the health and MCP calls. Use the current boot's unit journal
+to confirm systemd launched the services.
