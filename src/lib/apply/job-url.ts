@@ -228,3 +228,15 @@ export function splitJobUrls(...urls: (string | null | undefined)[]): { atsUrl: 
   }
   return { atsUrl, boardUrl };
 }
+
+/**
+ * The URL to apply to a gig at: the employer ATS job its off-site apply
+ * URL names (unwrapped from a board out-link), otherwise the gig's own URL.
+ * A listing found on an aggregator board (TalentHop, Jobgether) is applied
+ * to through the ATS driver for the employer's page, never on the board
+ * (PANT-1961).
+ */
+export function applyTargetUrl(gig: { url: string; applyUrl?: string | null }): string {
+  const ats = gig.applyUrl ? resolveJobUrl(gig.applyUrl)?.ats : undefined;
+  return ats?.url ?? gig.url;
+}

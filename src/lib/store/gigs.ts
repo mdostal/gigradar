@@ -4,6 +4,7 @@
 // reaching for getDb() + prepare() elsewhere.
 import { sameCompanyRole } from "../apply/dedupe.js";
 import { boardListingId } from "./listing-identity.js";
+import { resolveJobUrl } from "../apply/job-url.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { Gig, RankBucketAssignment } from "../types.js";
 import { getDb, withTransaction } from "./db.js";
@@ -47,6 +48,7 @@ interface GigRow {
   rank_bucket: string | null;
   closes_at: string | null;
   apply_url: string | null;
+  board_match_score: number | null;
   status: string;
   outcome_reason: string | null;
   outcome_note: string | null;
@@ -93,6 +95,7 @@ function toStoredGig(row: GigRow): StoredGig {
     rankBucket: row.rank_bucket !== null ? JSON.parse(row.rank_bucket) : undefined,
     closesAt: row.closes_at ?? undefined,
     applyUrl: row.apply_url ?? undefined,
+    boardMatchScore: row.board_match_score ?? undefined,
     status: row.status as GigStatus,
     outcomeReason: (row.outcome_reason as OutcomeReason | null) ?? null,
     outcomeNote: row.outcome_note ?? null,
@@ -112,9 +115,17 @@ export function listGigAliases(opts: DbOption = {}): { gig_key: string; source_i
   return (opts.db ?? getDb()).prepare("SELECT gig_key, source_id, external_id, url FROM gig_aliases").all() as ReturnType<typeof listGigAliases>;
 }
 
-/** Every board listing id a gig carries: its own URL's and its off-site apply URL's. */
+/**
+ * Every listing id a gig carries: its own URL's and its off-site apply
+ * URL's board listing ids, plus the employer ATS job either URL names
+ * (directly or wrapped in a board out-link). The ATS job is what lets a
+ * TalentHop or Jobgether listing merge with the same job from any other
+ * source (PANT-1961).
+ */
 function listingIdsOf(url: string, applyUrl?: string | null): string[] {
-  return [...new Set([boardListingId(url), applyUrl ? boardListingId(applyUrl) : undefined].filter((id): id is string => id !== undefined))];
+  const urls = [url, applyUrl].filter((value): value is string => typeof value === "string" && value.length > 0);
+  return [...new Set(urls.flatMap((value) => [boardListingId(value), resolveJobUrl(value)?.ats?.identity])
+    .filter((id): id is string => id !== undefined))];
 }
 
 /** Called only for a new source key, inside the ingest transaction. */
@@ -229,6 +240,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     rank_bucket: gig.rankBucket === undefined ? null : JSON.stringify(gig.rankBucket),
     closes_at: gig.closesAt ?? null,
     apply_url: gig.applyUrl ?? null,
+    board_match_score: gig.boardMatchScore ?? null,
     now,
   };
 
@@ -238,12 +250,12 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
          key, source_id, external_id, title, company, url, rate_min, rate_max, rate_unit,
          weekly_hours, remote, contract_to_hire, employment_type, stage, posted_at, description, raw, tier,
          matched_profile_ids, matched_group_ids, matched_group_tiers, ai_flags, match_score, matched_group_scores,
-         matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, closes_at, apply_url, status, first_seen, last_seen, unavailable_since, reappeared_at
+         matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, closes_at, apply_url, board_match_score, status, first_seen, last_seen, unavailable_since, reappeared_at
        ) VALUES (
          :key, :source_id, :external_id, :title, :company, :url, :rate_min, :rate_max, :rate_unit,
          :weekly_hours, :remote, :contract_to_hire, :employment_type, :stage, :posted_at, :description, :raw, :tier,
          :matched_profile_ids, :matched_group_ids, :matched_group_tiers, :ai_flags, :match_score, :matched_group_scores,
-         :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, :closes_at, :apply_url, 'new', :now, :now, NULL, NULL
+         :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, :closes_at, :apply_url, :board_match_score, 'new', :now, :now, NULL, NULL
        )`,
     ).run(params);
     return { key, inserted: true, reappeared: false };
@@ -273,6 +285,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
        rank_bucket = :rank_bucket,
        closes_at = :closes_at,
        apply_url = :apply_url,
+       board_match_score = :board_match_score,
        last_seen = :now,
        unavailable_since = NULL,
        reappeared_at = CASE WHEN :was_unavailable THEN :now ELSE reappeared_at END
@@ -306,6 +319,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     rank_bucket: params.rank_bucket,
     closes_at: params.closes_at,
     apply_url: params.apply_url,
+    board_match_score: params.board_match_score,
     now: params.now,
     key: params.key,
     was_unavailable: wasUnavailable ? 1 : 0,

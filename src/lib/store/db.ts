@@ -141,6 +141,8 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "gigs", "closes_at", "TEXT");
   // PANT-1960: a posting's off-site apply URL, matched against other boards' listing ids.
   ensureColumn(db, "gigs", "apply_url", "TEXT");
+  // PANT-1961: the match score an aggregator board showed for this gig (0-100), shown beside gigradar's own score; never gates.
+  ensureColumn(db, "gigs", "board_match_score", "REAL");
   ensureDraftsSubmittingStatus(db);
   ensureApplicantAnswersTopicShape(db);
   ensureApplyQueueColumns(db);
