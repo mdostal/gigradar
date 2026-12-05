@@ -599,7 +599,7 @@ than assume this one generalizes.
 - [x] App icon picker (`icon-picker` story) — `Config.appIcon` (optional, defaults to `"iso-radar"`), an id into `src/lib/app-icons.ts`'s `APP_ICONS` registry (the original hand-drawn `"classic"` mark plus 10 Gemini-generated candidates). Drives the web app's favicon (`layout.tsx`'s `generateMetadata()`, reading raw config server-side) and a small nav-header mark, plus the desktop app's bundle icon (`src-tauri/icons/`, regenerated from the same source via `npx tauri icon`). A visual picker grid lives in `/config`'s new "Appearance" section, with a link to vote/suggest more on GitHub Discussions.
 - [x] Dashboard table rebuilt on TanStack Table (`src/app/dashboard-client.tsx`) — replaces the prior hand-rolled `<table>` + top filter panel. Every column now has both a sort control and its own filter control in the header: independent title/company text filters (previously one combined search box), tier/source/status filters, a min-rate threshold, a max-weekly-hours threshold, and a seen-within-window preset (24h/7d/30d) — the last three genuinely new. Sorting reuses `dashboard-sort.ts`'s `compareByField()` domain logic (tier/status rank, nullable-last, stable) unchanged via a thin `sortingFn` adapter.
 - [x] LLM+Playwright profile-assist, 3 autonomy modes (`profile-assist` epic) — `src/lib/apply/profile-suggest.ts` (single-shot suggest) and `src/lib/apply/profile-assist-loop.ts` (multi-turn `guided`/`full-auto` tool-use loop, ref-validated click/fill), at `/profile-assist`. See "LLM+Playwright profile-assist" below.
-- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 58 tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
+- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 60 tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
 - [x] Pantheon adapter (`pantheon-adapter` story, PANT-1207) — `/api/pantheon/*`: trigger a run, read its status, read the shortlist with per-rule reasons, stage (never submit) a draft; credentials via Pantheon's secrets facade. See "Pantheon adapter" below and [`docs/pantheon-adapter.md`](./pantheon-adapter.md).
 - [x] Real-Chrome spawn-then-attach + Portunus session backend + LLM capture-readiness check (`oauth-session-capture-v2` epic) — `src/lib/auth/real-chrome.ts`, `src/lib/auth/session-backend.ts`, `src/lib/auth/capture-guidance.ts`. Fixes Google OAuth rejecting Capture Login under `chromium.launch()`'s automation fingerprints. See "Real-Chrome sessions + Portunus backend" below.
 - [x] Custom, config-only LLM-driven `Source` adapters (`llm-custom-sources` epic) — `SourceConfig.kind: "custom-llm"`, `src/lib/sources/custom-llm-source.ts`, `src/lib/sources/custom-source-recipe.ts` (cached-selector-recipe fast path, LLM-derivation fallback), a "Custom (LLM)" toggle + "Test extraction now" in `/config`. The core/user-layer boundary fix this doc's own opening rule has been pointing at since the first epic — an owner adds ANY site with zero edits to this repo. See "Custom LLM sources" below.
@@ -2403,9 +2403,12 @@ reconciler turns its rows into stage history. Adding a board is a tracker
 plugin, never an edit to the reconciler, the MCP tool or the UI.
 
 - **The contract** (`tracker.ts`), next to `Source`: `id`, `label`, `auth`,
-  `listUrl`, `labels`, `fetchApplications(cfg)` and optionally `sourceId`
-  (the configured source whose session settings it reads; defaults to
-  `id`) and `jobIdFromUrl(url)`. A `TrackerRow` is what the page shows:
+  `listUrl`, `labels`, and optionally `fetchApplications(cfg)`,
+  `parse(html)`, `extractorScript`, `normalizeRow(row)`, `pageUrls`,
+  `sourceId` (the configured source whose session settings it reads;
+  defaults to `id`) and `jobIdFromUrl(url)`. Reading is split from
+  reconciling: a tracker reads (any of three ways, below) and never
+  writes. A `TrackerRow` is what the page shows:
   `company`, `title`, `stageLabel` (verbatim), and when the row has them
   `updatedText`, `applicationUrl`, `jobUrl`, `jobId`, `appliedAt`,
   `signals`, `list`, `deadlineText` and `assessmentDomains`. A tracker throws on a signed-out page (no silent
@@ -2454,15 +2457,64 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   The result lists `moved`, `found`, `current`, `events`, `unmatched` and
   `unknownLabels`. Running the same rows twice changes nothing the second
   time.
-- **Running one.** `syncTracker(trackerId, config)` fetches with the
-  tracker's configured source, reconciles and logs the run in
-  `tracker_runs` (counts only). Callers: `reconcile_statuses` over MCP (any
-  registered tracker id), `reconcileTrackerAction()` behind the sync menu,
-  and the scheduler.
-- **Daily sync** (`src/scheduler/daily-trackers.ts`). A dedicated
-  scheduler job checks for enabled trackers each minute and syncs them on
-  the first eligible tick of the local day. `tracker_sync_days` holds the
-  claim across restarts. A tracker that cannot run does not stop the others. One issue,
+- **Three ways in, one way through** (#302). A board that blocks an
+  automated browser still has an owner who can open its applications page,
+  so rows do not have to come from gigradar's own fetch:
+  1. **Fetch.** `syncTracker(trackerId, config)` calls the tracker's
+     `fetchApplications(cfg)` with its configured source. Callers:
+     `reconcile_statuses` over MCP, `reconcileTrackerAction()` behind the
+     sync menu, and the scheduler. A tracker with no `fetchApplications`
+     is refused here with a pointer to the import, and the daily sync
+     skips it.
+  2. **Rows from another browser.** `extractorScript` is a JavaScript
+     expression that returns the page's rows when evaluated in the board's
+     applications page in any signed-in browser (an agent's, the
+     owner's). `list_trackers` and `npm run trackers:import -- --tracker
+     <id> --print-extractor` hand it out.
+  3. **A saved page.** `parse(html)` reads the rows from a copy of the
+     page.
+
+  2 and 3 arrive through `importTrackerRows(trackerId, {rows | html,
+  takenAt?})` (`import.ts`): the MCP tool `import_tracker_rows` and `npm
+  run trackers:import -- --tracker <id> (--rows <file> | --html <file>)
+  [--taken-at <ISO>]` (`-` reads standard input). It reads no config and
+  opens no connection. Rows from outside are validated
+  (`TrackerRowSchema`; unknown keys are dropped) and a saved page that
+  yields no rows is refused, because a sign-in page looks the same; an
+  empty list is said with `rows: []`. A board with several list pages is
+  imported a page at a time.
+
+  All three end in `applyTrackerRows()` (`reconcile.ts`): store the rows as
+  a snapshot, reconcile, log the run in `tracker_runs` (counts only).
+  `tracker.normalizeRow` (the job id an application URL implies) is applied
+  by the reconciler, so it holds for every way in.
+- **One page reader** (`extract.ts`). A tracker writes one function from a
+  `Document` to rows; `pageExtractor()` makes `extractorScript` from its
+  source text and `parse()` from running it over the saved page
+  (linkedom), and the tracker's own fetch evaluates that same script in
+  its page. The function is shipped as text, so it must stand alone: no
+  imports, no module-level names. `snapshot-import.test.ts` runs every
+  built-in tracker's script as text against a saved page and requires the
+  same ledger from fetch, saved page and extractor rows.
+- **Snapshots** (`tracker_snapshots`, `src/lib/store/tracker-snapshots.ts`).
+  Every read is kept with the time the page was read (`takenAt`, which
+  also dates the stage changes learned from it) and how it arrived
+  (`fetch` / `import`), so stage history can be rebuilt by replaying
+  `listTrackerSnapshots()` in order. A read identical to the tracker's
+  previous one only moves that snapshot's `lastSeenAt`.
+- **Attaching to a running browser.** With `settings.cdpUrl` on a
+  tracker's source (the endpoint of a browser started with remote
+  debugging, e.g. `http://127.0.0.1:9222`, or an `env:` reference),
+  `withBrowserSession()` attaches over CDP instead of starting a browser:
+  one tab in that browser's own signed-in profile, the same
+  navigate-and-check (sign-in, verification challenge, allowed origin),
+  then the tab is closed and gigradar disconnects. No stored session is
+  read or written, `settings.sessionStatePath` is not needed, there is no
+  retry tier behind it, and the endpoint never appears in a log line or an
+  error.
+- **Daily sync** (`src/scheduler/daily-trackers.ts`). A dedicated scheduler job syncs enabled trackers with a fetch on the first
+  eligible tick of the local day. `tracker_sync_days` holds the claim across
+  restarts. A tracker that cannot run does not stop the others. One issue,
   "Application status sync summary", gives moved, new, unmatched, needs
   sign-in and needs human (with the URL to clear). The next day's run is
   the retry.
@@ -2609,7 +2661,7 @@ fixtures, not a live site.
 ## Agent integration: MCP server (`agent-integration` epic)
 
 `src/mcp/server.ts` (`npm run mcp`) exposes gigradar over the Model Context
-Protocol via stdio: 58 tools, registered from
+Protocol via stdio: 60 tools, registered from
 `src/mcp/tools/*.ts` and `src/mcp/apps/register.ts`, that cover the dashboard loop.
 They are thin clients of `src/lib` (shared helpers such as display filters
 and metrics live in `src/lib`, never `src/app`, which `src/mcp` must not

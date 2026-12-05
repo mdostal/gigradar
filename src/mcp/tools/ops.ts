@@ -27,6 +27,9 @@ import { customLlmSource } from "../../lib/sources/custom-llm-source.js";
 import { KNOWN_SOURCES } from "../../lib/sources/origins.js";
 import { registerAllSources } from "../../lib/sources/register-all.js";
 import { getLastScanCycle, recordScanCycle } from "../../lib/store/scan-cycles.js";
+import { latestTrackerRuns } from "../../lib/store/tracker-runs.js";
+import { TrackerRowsSchema } from "../../lib/trackers/extract.js";
+import { importTrackerRows } from "../../lib/trackers/import.js";
 import { syncTracker } from "../../lib/trackers/reconcile.js";
 import { registerAllTrackers } from "../../lib/trackers/register-all.js";
 import { listTrackers } from "../../lib/trackers/tracker.js";
@@ -54,6 +57,29 @@ export async function reconcileStatuses(trackerId: string) {
     throw new Error(`reconcile_statuses: no status tracker "${trackerId}". Registered: ${listTrackers().map((t) => t.id).join(", ") || "none"}.`);
   }
   return syncTracker(trackerId, loadConfig());
+}
+
+/**
+ * Every registered status tracker: where its applications list lives, the
+ * page-side extractor to evaluate there, whether gigradar can fetch it
+ * itself, and how its last run went. Reads no config.
+ */
+export function trackersView() {
+  registerAllTrackers();
+  const runs = new Map(latestTrackerRuns().map((r) => [r.trackerId, r]));
+  return listTrackers().map((t) => {
+    const run = runs.get(t.id);
+    return {
+      id: t.id,
+      label: t.label,
+      pageUrls: [...(t.pageUrls ?? [t.listUrl])],
+      canFetch: t.fetchApplications !== undefined,
+      canParseHtml: t.parse !== undefined,
+      extractorScript: t.extractorScript ?? null,
+      lastRun: run ? { ranAt: run.last.ranAt, outcome: run.last.outcome, summary: run.last.summary } : null,
+      lastOkAt: run?.lastOk?.ranAt ?? null,
+    };
+  });
 }
 
 /** /issues' "Retry now": re-fetch one source (even if disabled); on success resolve its open issues. */
@@ -176,6 +202,35 @@ export function registerOpsTools(server: McpServer): void {
       annotations: WRITE_OPEN_WORLD,
     },
     (args) => runTool(() => reconcileStatuses(args.sourceId)),
+  );
+
+  server.registerTool(
+    "list_trackers",
+    {
+      title: "List status trackers",
+      description:
+        "Every registered status tracker (a board's own applications page): its id, the page URLs that hold the list, whether gigradar can fetch it itself, its last run, and extractorScript, a JavaScript expression that returns the page's rows as JSON when evaluated in that page in any signed-in browser. Pass those rows to import_tracker_rows.",
+      inputSchema: {},
+      annotations: READ_ONLY,
+    },
+    () => runTool(() => trackersView()),
+  );
+
+  server.registerTool(
+    "import_tracker_rows",
+    {
+      title: "Import a board's application rows",
+      description:
+        "Reconcile rows from a board's applications page that some signed-in browser already read, through the same reconciler reconcile_statuses uses. Give rows (what the tracker's extractorScript from list_trackers returned in that page) or html (a saved copy of one applications page), never both. For a board with more than one list page, import each page. Opens no browser and no network connection, reads no config, and importing the same rows twice changes nothing the second time. The rows are kept as a dated snapshot. Returns what moved, what was newly found, what was already current, rows it could not place and labels it does not know.",
+      inputSchema: {
+        trackerId: z.string().min(1).describe("The status tracker's id (from list_trackers)."),
+        rows: TrackerRowsSchema.optional().describe("Rows as the tracker's extractorScript returned them. An empty array says the list is empty."),
+        html: z.string().min(1).max(20_000_000).optional().describe("A saved copy of one applications page, instead of rows."),
+        takenAt: z.string().optional().describe("When the page was read (ISO 8601). Defaults to now."),
+      },
+      annotations: WRITE_IDEMPOTENT,
+    },
+    (args) => runTool(() => importTrackerRows(args.trackerId, { rows: args.rows, html: args.html, takenAt: args.takenAt })),
   );
 
   server.registerTool(

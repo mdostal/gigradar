@@ -105,6 +105,56 @@ describe("reconcile_statuses", () => {
   });
 });
 
+describe("import_tracker_rows and list_trackers", () => {
+  const ROW = { company: "Acme Robotics", title: "Founding CTO", stageLabel: "Expired", applicationUrl: "https://wellfound.com/jobs/applications/archived/700100200-4100200" };
+
+  it("reconciles rows another browser read, with no config and no fetch", async () => {
+    const result = parseJsonResult(await callTool("import_tracker_rows", { trackerId: "wellfound", rows: [ROW], takenAt: "2026-11-15T10:00:00Z" })) as {
+      trackerId: string;
+      rows: number;
+      found: { gigKey: string; stage: string }[];
+    };
+    expect(result).toMatchObject({ trackerId: "wellfound", rows: 1, found: [{ gigKey: "wellfound:4100200", stage: "expired" }] });
+    expect(listApplicationLedger()).toMatchObject([{ stage: "expired", channel: "tracker:wellfound", stageUpdatedAt: "2026-11-15T10:00:00.000Z" }]);
+    expect(mocks.fetchWellfound).not.toHaveBeenCalled();
+
+    const again = parseJsonResult(await callTool("import_tracker_rows", { trackerId: "wellfound", rows: [ROW] })) as { found: unknown[]; current: unknown[] };
+    expect([again.found.length, again.current.length]).toEqual([0, 1]);
+  });
+
+  it("takes a saved page instead of rows", async () => {
+    const html = '<table><tbody><tr><td><span class="line-clamp-1">Northwind Robotics</span></td><td><div>Fractional CTO</div></td><td></td><td>Passed</td><td>1 month ago</td></tr></tbody></table>';
+    const result = parseJsonResult(await callTool("import_tracker_rows", { trackerId: "gofractional", html })) as { found: { stage: string }[] };
+    expect(result.found).toMatchObject([{ stage: "rejected" }]);
+  });
+
+  it("errors on both or neither input, an unknown tracker, a page with no rows and a malformed row", async () => {
+    expect(expectToolError(await callTool("import_tracker_rows", { trackerId: "wellfound" }))).toContain("either rows or html");
+    expect(expectToolError(await callTool("import_tracker_rows", { trackerId: "wellfound", rows: [], html: "<p>x</p>" }))).toContain("either rows or html");
+    expect(expectToolError(await callTool("import_tracker_rows", { trackerId: "nope", rows: [] }))).toContain('no status tracker "nope"');
+    expect(expectToolError(await callTool("import_tracker_rows", { trackerId: "wellfound", html: "<p>Log in</p>" }))).toContain("no application rows found");
+    expectToolError(await callTool("import_tracker_rows", { trackerId: "wellfound", rows: [{ ...ROW, applicationUrl: "nope" }] }));
+    expect(listApplicationLedger()).toEqual([]);
+  });
+
+  it("lists each tracker with its pages, its page-side extractor and its last run", async () => {
+    await callTool("import_tracker_rows", { trackerId: "wellfound", rows: [ROW], takenAt: "2026-11-15T10:00:00Z" });
+    const trackers = parseJsonResult(await callTool("list_trackers")) as {
+      id: string;
+      pageUrls: string[];
+      canFetch: boolean;
+      extractorScript: string | null;
+      lastRun: { ranAt: string; outcome: string; summary: { rows: number } } | null;
+    }[];
+    const wellfound = trackers.find((t) => t.id === "wellfound")!;
+    expect(wellfound.pageUrls).toEqual(["https://wellfound.com/jobs/applications", "https://wellfound.com/jobs/applications/archived"]);
+    expect(wellfound.canFetch).toBe(true);
+    expect(wellfound.extractorScript).toMatch(/\(document\)$/);
+    expect(wellfound.lastRun).toMatchObject({ ranAt: "2026-11-15T10:00:00.000Z", outcome: "ok", summary: { rows: 1 } });
+    expect(trackers.find((t) => t.id === "gofractional")).toMatchObject({ pageUrls: ["https://app.gofractional.com/work"], lastRun: null });
+  });
+});
+
 describe("retry_source", () => {
   it("re-fetches only that source (enabled even if off) and resolves its issues on success", async () => {
     saveConfig(validConfigDoc({ sources: SOURCES }));

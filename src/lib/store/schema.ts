@@ -163,6 +163,23 @@ CREATE TABLE IF NOT EXISTS tracker_runs (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_tracker_runs_tracker ON tracker_runs(tracker_id, id);
 
+-- What a board's applications list said, and when (#302): the rows of one
+-- read, as JSON, whether gigradar fetched the page or the rows were
+-- imported from another browser. Stage history can be rebuilt from these
+-- in date order. A read identical to the tracker's previous one only moves
+-- \`last_seen_at\`. This is the owner's own application list in the
+-- owner's own database; it is never logged or returned in a run summary.
+CREATE TABLE IF NOT EXISTS tracker_snapshots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tracker_id TEXT NOT NULL,
+  taken_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  via TEXT NOT NULL CHECK (via IN ('fetch', 'import')),
+  row_count INTEGER NOT NULL,
+  rows TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_tracker_snapshots_tracker ON tracker_snapshots(tracker_id, id);
+
 -- The durable once-a-day claim of the scheduler's tracker sync, like
 -- scheduled_apply_runs.
 CREATE TABLE IF NOT EXISTS tracker_sync_days (
