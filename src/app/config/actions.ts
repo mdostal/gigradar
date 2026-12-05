@@ -57,8 +57,8 @@ function rawSourceConfigFor(rawSources: unknown, sourceId: string): SourceConfig
  * otherwise touched here; this file never imports `process.env` or
  * load.ts's resolving reader.
  */
-export async function saveConfigAction(edits: ConfigEdits): Promise<ActionResult<Config>> {
-  const result = saveConfig(edits);
+export async function saveConfigAction(edits: ConfigEdits, autoFirePatch?: Record<string, unknown>): Promise<ActionResult<Config>> {
+  const result = saveConfig(edits, { autoFirePatch });
   if (!result.ok) return result;
   revalidatePath("/config");
   return result;

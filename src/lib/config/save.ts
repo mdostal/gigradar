@@ -271,7 +271,7 @@ function formatValidationError(configPath: string, error: import("zod").ZodError
  */
 export function saveConfig(
   edits: ConfigEdits,
-  options: { autoFirePatch?: Partial<NonNullable<Config["autoFire"]>> } = {},
+  options: { autoFirePatch?: Record<string, unknown> } = {},
 ): ActionResult<Config> {
   if (typeof edits !== "object" || edits === null || Array.isArray(edits)) {
     return actionErr(new Error("gigradar config: edits must be a JSON object."));
@@ -289,7 +289,7 @@ export function saveConfig(
 function saveLockedConfig(
   configPath: string,
   edits: ConfigEdits,
-  autoFirePatch?: Partial<NonNullable<Config["autoFire"]>>,
+  autoFirePatch?: Record<string, unknown>,
 ): ActionResult<Config> {
   let currentRaw: Record<string, unknown>;
   try {
