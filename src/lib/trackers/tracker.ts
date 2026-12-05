@@ -1,0 +1,101 @@
+import type { ApplicationStage } from "../store/application-stages.js";
+import type { SourceConfig } from "../types.js";
+import type { Source } from "../sources/source.js";
+
+/**
+ * One application as a board's own tracker page shows it. A tracker returns
+ * what the page says and nothing else: an unknown field stays unset, and
+ * `stageLabel` is the board's wording, verbatim.
+ */
+export interface TrackerRow {
+  company: string;
+  title: string;
+  /** The board's own status label, verbatim ("Pending", "Not selected"). Empty when the row shows none. */
+  stageLabel: string;
+  /** The board's "updated" text, verbatim ("2 months ago"). */
+  updatedText?: string;
+  /** The row's own page on the board (absolute). */
+  applicationUrl?: string;
+  /** The job listing's page, when the row links to it (absolute). */
+  jobUrl?: string;
+  /** The board's id for the job listing, when the row carries it. The strongest thing to match on. */
+  jobId?: string;
+  /** When the application was sent (ISO), when the row says. May be approximate ("3 months ago"). */
+  appliedAt?: string;
+  /** Other things the row shows, verbatim ("Application viewed"). Looked up in the tracker's `labels` like the stage label. */
+  signals?: string[];
+  /** Whatever else the row says about something due, verbatim ("Assessment deadline: ..."). Read for deadlines and assessment requests; never matched on. */
+  deadlineText?: string;
+  /** Hosts the row links to (https only), which can name an assessment platform. */
+  assessmentDomains?: string[];
+  /** Which of the board's lists the row came from ("ongoing", "archived"). */
+  list?: string;
+}
+
+/**
+ * What one of the board's labels means. `stage` moves the application;
+ * `event` records the fact and leaves the stage alone ("Status Updates
+ * Offsite": the company tracks status in its own system).
+ */
+export type TrackerLabel = { stage: ApplicationStage } | { event: string };
+
+/**
+ * The plugin contract for a board's application-status page, next to
+ * `Source`. A tracker knows one board: how to read its applications list
+ * and what its labels mean. Matching rows to stored applications and
+ * writing stage history is the shared reconciler's job
+ * (`reconcileTrackerRows()`), never the tracker's.
+ *
+ * Register with `registerTracker()`. A private tracker registers from the
+ * user layer the same way and needs no edit here.
+ */
+export interface StatusTracker {
+  /** Stable id. For a board that is also a source, the same id as its `Source`. */
+  id: string;
+  label: string;
+  auth: Source["auth"];
+  /**
+   * The configured source whose settings (session file) this tracker reads
+   * and whose gigs carry this board's job ids as `externalId`. Defaults to
+   * `id`.
+   */
+  sourceId?: string;
+  /** The board's applications page: the URL given to a gig created for a row that links nowhere. */
+  listUrl: string;
+  /**
+   * Label -> meaning, keyed by the label in lower case. A label that is not
+   * here is reported and kept verbatim; the reconciler never guesses.
+   */
+  labels: Readonly<Record<string, TrackerLabel>>;
+  /**
+   * Read the board's applications. Throw on a sign-in page or any page
+   * that is not the list (no silent zero); let a
+   * `VerificationChallengeError` through.
+   */
+  fetchApplications(cfg: SourceConfig): Promise<TrackerRow[]>;
+  /**
+   * This board's job id from a listing URL on it, so a gig stored under any
+   * source (a digest mail, an import) matches a row by id.
+   */
+  jobIdFromUrl?(url: string): string | undefined;
+}
+
+const registry = new Map<string, StatusTracker>();
+
+export function registerTracker(t: StatusTracker): void {
+  if (registry.has(t.id)) throw new Error(`duplicate tracker id: ${t.id}`);
+  registry.set(t.id, t);
+}
+
+export function getTracker(id: string): StatusTracker | undefined {
+  return registry.get(id);
+}
+
+export function listTrackers(): StatusTracker[] {
+  return [...registry.values()];
+}
+
+/** The configured source a tracker reads its settings from. */
+export function trackerSourceId(t: StatusTracker): string {
+  return t.sourceId ?? t.id;
+}

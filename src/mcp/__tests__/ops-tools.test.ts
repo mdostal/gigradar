@@ -6,8 +6,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   credential: { value: undefined as undefined | { kind: "api-key"; provider: "anthropic"; value: string } },
   runRadar: vi.fn(),
-  reconcileGoFractional: vi.fn(),
-  reconcileWellfound: vi.fn(),
+  fetchGoFractional: vi.fn(),
+  fetchWellfound: vi.fn(),
 }));
 
 vi.mock("../../lib/config/env-store.js", async (importOriginal) => ({
@@ -18,19 +18,22 @@ vi.mock("../../lib/apply/runner.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/apply/runner.js")>()),
   runRadar: mocks.runRadar,
 }));
-vi.mock("../../lib/sources/gofractional-status.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../lib/sources/gofractional-status.js")>()),
-  reconcileGoFractionalStatuses: mocks.reconcileGoFractional,
-}));
-vi.mock("../../lib/sources/wellfound-status.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../lib/sources/wellfound-status.js")>()),
-  reconcileWellfoundStatuses: mocks.reconcileWellfound,
-}));
+// The trackers' own fetch is the only thing replaced: the registry, the
+// shared reconciler and the store are real.
+vi.mock("../../lib/trackers/gofractional.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../lib/trackers/gofractional.js")>();
+  return { ...actual, gofractionalTracker: { ...actual.gofractionalTracker, fetchApplications: mocks.fetchGoFractional } };
+});
+vi.mock("../../lib/trackers/wellfound.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../lib/trackers/wellfound.js")>();
+  return { ...actual, wellfoundTracker: { ...actual.wellfoundTracker, fetchApplications: mocks.fetchWellfound } };
+});
 
 import { saveConfig } from "../../lib/config/save.js";
 import { listIssues, raiseIssue } from "../../lib/notify/issues.js";
 import { customLlmSource } from "../../lib/sources/custom-llm-source.js";
-import { getLastScanCycle } from "../../lib/store/index.js";
+import { getLastScanCycle, listApplicationLedger } from "../../lib/store/index.js";
+import { registerTracker } from "../../lib/trackers/tracker.js";
 import { MISSING_API_KEY_ERROR } from "../tools/drafts.js";
 import { callTool, expectToolError, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
 
@@ -45,8 +48,8 @@ const SOURCES = [
 beforeEach(() => {
   mocks.credential.value = undefined;
   mocks.runRadar.mockReset();
-  mocks.reconcileGoFractional.mockReset();
-  mocks.reconcileWellfound.mockReset();
+  mocks.fetchGoFractional.mockReset();
+  mocks.fetchWellfound.mockReset();
 });
 
 describe("run_scan", () => {
@@ -66,19 +69,39 @@ describe("run_scan", () => {
 });
 
 describe("reconcile_statuses", () => {
-  it("calls the source's reconciler with its configured source", async () => {
+  it("runs any registered tracker with its configured source and returns what the shared reconciler did", async () => {
     saveConfig(validConfigDoc({ sources: SOURCES }));
-    mocks.reconcileGoFractional.mockResolvedValue({ updated: [{ key: "gofractional:1" }], alreadyCurrent: [], backfilled: [], noMatch: [], ambiguous: [], unknownStatusLabel: [] });
-    const result = parseJsonResult(await callTool("reconcile_statuses", { sourceId: "gofractional" })) as { updated: unknown[] };
-    expect(result.updated).toHaveLength(1);
-    expect(mocks.reconcileGoFractional).toHaveBeenCalledWith(expect.objectContaining({ id: "gofractional" }));
+    mocks.fetchGoFractional.mockResolvedValue([{ company: "Northwind Robotics", title: "Fractional CTO", stageLabel: "Passed" }]);
+    const result = parseJsonResult(await callTool("reconcile_statuses", { sourceId: "gofractional" })) as {
+      trackerId: string;
+      found: { gigKey: string; stage: string }[];
+    };
+    expect(result.trackerId).toBe("gofractional");
+    expect(result.found).toMatchObject([{ gigKey: "gofractional:applied-northwind-robotics-fractional-cto", stage: "rejected" }]);
+    expect(mocks.fetchGoFractional).toHaveBeenCalledWith(expect.objectContaining({ id: "gofractional" }));
+    expect(listApplicationLedger()).toMatchObject([{ stage: "rejected", channel: "tracker:gofractional" }]);
   });
 
-  it("errors when the source isn't configured, and rejects other source ids", async () => {
+  it("takes a tracker registered from outside the core", async () => {
+    saveConfig(validConfigDoc({ sources: SOURCES }));
+    registerTracker({
+      id: "my-board-tracker",
+      sourceId: "my-board",
+      label: "My Board",
+      auth: "none",
+      listUrl: "https://board.example.com/applications",
+      labels: { open: { stage: "applied" } },
+      fetchApplications: async () => [{ company: "Lakeshore Analytics", title: "VP Engineering", stageLabel: "Open", jobId: "77" }],
+    });
+    const result = parseJsonResult(await callTool("reconcile_statuses", { sourceId: "my-board-tracker" })) as { found: { gigKey: string }[] };
+    expect(result.found.map((f) => f.gigKey)).toEqual(["my-board-tracker:77"]);
+  });
+
+  it("errors for a tracker whose source is not configured, and for an id that is no tracker", async () => {
     saveConfig(validConfigDoc({ sources: SOURCES }));
     expect(expectToolError(await callTool("reconcile_statuses", { sourceId: "wellfound" }))).toContain('no "wellfound" source configured');
-    expectToolError(await callTool("reconcile_statuses", { sourceId: "braintrust" }));
-    expect(mocks.reconcileWellfound).not.toHaveBeenCalled();
+    expect(expectToolError(await callTool("reconcile_statuses", { sourceId: "braintrust" }))).toContain('no status tracker "braintrust"');
+    expect(mocks.fetchWellfound).not.toHaveBeenCalled();
   });
 });
 

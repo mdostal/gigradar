@@ -21,6 +21,12 @@ export interface ApplicationDetails {
   answersUsed: Record<string, string> | null;
   confirmation: string | null;
   submittedAt?: string;
+  /**
+   * False when nobody knows when it was sent (found on a board's tracker
+   * that shows no date): `submittedAt` is then when it was first seen, and
+   * the application is left out of per-day counts and the daily cap.
+   */
+  dateKnown?: boolean;
 }
 
 interface ApplicationRow {
@@ -32,6 +38,7 @@ interface ApplicationRow {
   submitted_at: string;
   stage: string;
   stage_updated_at: string | null;
+  date_known: number;
   title: string;
   company: string | null;
   url: string;
@@ -58,6 +65,7 @@ function toApplication(row: ApplicationRow) {
     submittedAt: row.submitted_at,
     stage: row.stage as ApplicationStage,
     stageUpdatedAt: row.stage_updated_at,
+    dateKnown: row.date_known !== 0,
     title: row.title,
     company: row.company,
     url: row.url,
@@ -98,8 +106,8 @@ export function recordApplication(
     }
 
     const effectiveDate = existing?.submitted_at ?? draft?.submitted_at ?? submittedAt;
-    db.prepare(`INSERT INTO applications (gig_key, channel, resume_used, answers_used, confirmation, submitted_at)
-      VALUES (?, ?, ?, ?, ?, ?)
+    db.prepare(`INSERT INTO applications (gig_key, channel, resume_used, answers_used, confirmation, submitted_at, date_known)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(gig_key) DO UPDATE SET channel = excluded.channel, resume_used = excluded.resume_used,
         answers_used = excluded.answers_used, confirmation = excluded.confirmation`).run(
         details.gigKey,
@@ -108,6 +116,7 @@ export function recordApplication(
         details.answersUsed === null ? null : JSON.stringify(details.answersUsed),
         details.confirmation,
         effectiveDate,
+        details.dateKnown === false && !existing && !draft?.submitted_at ? 0 : 1,
       );
     if (!existing) {
       writeInitialStage(db, details.gigKey, {
@@ -154,13 +163,13 @@ export function setApplicationStage(
 }
 
 /** Records an event that does not move the stage. See `writeEvent()`; false when it was already on record. */
-export function recordApplicationEvent(gigKey: string, event: string, meta: StageChangeMeta, opts: DbOption = {}): boolean {
+export function recordApplicationEvent(gigKey: string, event: string, meta: StageChangeMeta, opts: DbOption & { preserveEventText?: boolean } = {}): boolean {
   const db = opts.db ?? getDb();
   return withTransaction(db, () => {
     if (!db.prepare("SELECT 1 FROM applications WHERE gig_key = ?").get(gigKey)) {
       throw new Error(`No application recorded for gig "${gigKey}"`);
     }
-    return writeEvent(db, gigKey, event.trim().toLowerCase(), meta);
+    return writeEvent(db, gigKey, opts.preserveEventText ? event : event.trim().toLowerCase(), meta);
   });
 }
 
@@ -173,12 +182,14 @@ export interface ApplicationLedgerEntry {
   submittedAt: string;
   stage: ApplicationStage;
   stageUpdatedAt: string | null;
+  /** False when `submittedAt` is only when the application was first seen on a board. */
+  dateKnown: boolean;
 }
 
 export function listApplicationLedger(opts: DbOption = {}): ApplicationLedgerEntry[] {
-  const rows = (opts.db ?? getDb()).prepare(`SELECT a.gig_key, g.source_id, a.channel, a.resume_used, a.submitted_at, a.stage, a.stage_updated_at
+  const rows = (opts.db ?? getDb()).prepare(`SELECT a.gig_key, g.source_id, a.channel, a.resume_used, a.submitted_at, a.stage, a.stage_updated_at, a.date_known
     FROM applications a JOIN gigs g ON g.key = a.gig_key ORDER BY a.submitted_at DESC, a.gig_key`).all() as unknown as {
-    gig_key: string; source_id: string; channel: string; resume_used: string | null; submitted_at: string; stage: string; stage_updated_at: string | null;
+    gig_key: string; source_id: string; channel: string; resume_used: string | null; submitted_at: string; stage: string; stage_updated_at: string | null; date_known: number;
   }[];
   return rows.map((r) => ({
     gigKey: r.gig_key,
@@ -188,6 +199,7 @@ export function listApplicationLedger(opts: DbOption = {}): ApplicationLedgerEnt
     submittedAt: r.submitted_at,
     stage: r.stage as ApplicationStage,
     stageUpdatedAt: r.stage_updated_at,
+    dateKnown: r.date_known !== 0,
   }));
 }
 
@@ -315,8 +327,10 @@ export function countRecentApplications(now: string, opts: DbOption = {}): numbe
   const db = opts.db ?? getDb();
   const end = new Date(now);
   const cutoff = new Date(end.getTime() - 86_400_000).toISOString();
+  // An application whose date is unknown (date_known = 0) was only seen on
+  // a board today; nothing says it was sent in these 24 hours.
   const row = db.prepare(`SELECT COUNT(*) AS total FROM applications
-    WHERE submitted_at > ? AND submitted_at <= ?`).get(cutoff, end.toISOString()) as { total: number };
+    WHERE submitted_at > ? AND submitted_at <= ? AND date_known = 1`).get(cutoff, end.toISOString()) as { total: number };
   return row.total;
 }
 
@@ -348,7 +362,12 @@ export function hasRecentApplications(now: number, opts: DbOption = {}): boolean
   return Boolean((opts.db ?? getDb()).prepare("SELECT 1 FROM applications WHERE submitted_at >= ? LIMIT 1").get(cutoff));
 }
 
-function listingIdentity(value: string): string | undefined {
+/**
+ * What makes two URLs the same listing: a LinkedIn job id, otherwise the
+ * URL without its fragment and `utm_*` parameters. Undefined for anything
+ * that is not an http(s) URL.
+ */
+export function listingIdentity(value: string): string | undefined {
   try {
     const url = new URL(value);
     if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;

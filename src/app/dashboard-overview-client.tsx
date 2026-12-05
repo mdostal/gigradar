@@ -68,7 +68,7 @@ export function DashboardOverviewClient({
   gigs: StoredGig[];
   drafts: StoredDraft[];
   /** Every recorded application (`listApplicationLedger()`): the run rate counts these, not only drafts marked submitted. */
-  submissions: { submittedAt: string | null }[];
+  submissions: { submittedAt: string | null; dateKnown?: boolean }[];
   now: number;
   /** multi-group-architecture epic: the per-group Dashboard ([group]/page.tsx) passes `/${groupId}/gigs` — /today and /metrics have no group-scoped equivalent yet, so those two links always point at the unscoped route regardless of `gigsHref`. */
   gigsHref?: string;

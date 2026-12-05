@@ -55,7 +55,7 @@ sites or an LLM over the network. No tool is marked destructive.
 | `list_answers` | read-only | Your saved answers to recurring application-form questions; pass the form's question to get the matching ones. Check it before answering any form. |
 | `remember_answer` | write, idempotent | Save one confirmed answer (or correct one by saving its topic again) so it is never asked for twice. |
 | `run_scan` | write, open-world | One sweep across every enabled source. Slow; don't loop it. |
-| `reconcile_statuses` | write, open-world | Pull real application status back from GoFractional or Wellfound. |
+| `reconcile_statuses` | write, open-world | Read one board's own applications page (`sourceId`: any registered status tracker, e.g. `gofractional`, `wellfound`) and reconcile it into the applications ledger: what moved, what was newly found, what it could not place, labels it does not know. |
 | `retry_source` | write, open-world | Re-fetch one source and resolve its issues if it now works. |
 | `test_custom_source` | write, open-world | Try a custom LLM source URL once and show what it would extract. Persists nothing. |
 | `generate_draft` | write | Stage a draft (LLM) for a gig, optionally with a `resumeId`. |
