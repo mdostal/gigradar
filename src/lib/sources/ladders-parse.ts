@@ -53,8 +53,10 @@ export function canonicalLaddersUrl(value: string): string | undefined {
   return path ? `${LADDERS_ORIGIN}${path}` : `${LADDERS_ORIGIN}/job/${laddersJobId(url.href)}`;
 }
 
-const MONEY = String.raw`\$\s?(\d[\d,]*(?:\.\d+)?)\s?([kKmM])?`;
-const PAY_RE = new RegExp(`${MONEY}(?:\\s?\\+)?(?:\\s*(?:-|–|—|to)\\s*${MONEY})?(?:\\s*(?:/|per|an?)\\s*(hr|hour|yr|year|annum|month|mo))?`, "i");
+const MONEY = String.raw`\$\s?(\d[\d,]*(?:\.\d+)?)\s?([kKmM](?![a-zA-Z]))?`;
+const UNIT = String.raw`(?:\s*(?:/|per|an?)\s*(hr|hour|yr|year|annum|month|mo)\b)?`;
+// Each figure may carry its own unit ("$220,000.00/yr - $260,000.00/yr").
+const PAY_RE = new RegExp(`${MONEY}(?:\\s?\\+)?${UNIT}(?:\\s*(?:-|–|—|to)\\s*${MONEY}${UNIT})?`, "i");
 
 /**
  * A pay range as Ladders prints it: "$150K - $200K", "$180K+", "$95/hr",
@@ -74,8 +76,8 @@ export function parseLaddersPay(text: string | null | undefined): Gig["rate"] | 
     return Math.round(n * mult);
   };
   const min = amount(m[1], m[2]);
-  const max = amount(m[3], m[4] ?? (m[3] !== undefined ? m[2] : undefined));
-  const unitText = m[5]?.toLowerCase();
+  const max = amount(m[4], m[5] ?? (m[4] !== undefined ? m[2] : undefined));
+  const unitText = (m[6] ?? m[3])?.toLowerCase();
   const unit: NonNullable<Gig["rate"]>["unit"] | undefined =
     unitText === "hr" || unitText === "hour" ? "hour" :
     unitText === "month" || unitText === "mo" ? "month" :
