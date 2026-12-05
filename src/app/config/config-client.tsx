@@ -1,5 +1,6 @@
 "use client";
 
+import { ROUND_TYPES, ROUND_TYPE_LABELS } from "@/lib/store/round-types";
 import { TrackerIntegrationPrompt } from "../tracker-integration-prompt";
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { APP_ICONS, DEFAULT_APP_ICON_ID } from "@/lib/app-icons";
@@ -12,7 +13,8 @@ import { mergeDedupe } from "@/lib/profile-ingestion/merge";
 import { findRoleSkillOverlap } from "./profile-data-quality";
 import { KNOWN_SOURCES, SOURCES_OFFERING_GOOGLE_SSO, SOURCE_ORIGINS } from "@/lib/sources/origins";
 import { SOURCE_PRESETS, sourceConfigFromPreset } from "@/lib/sources/source-presets";
-import type { Config, EngagementType, ResumeRecord, RoleAreaConfig, SourceConfig, Tier } from "@/lib/types";
+import { ResumeRulesEditor } from "./resume-rules-editor";
+import type { Config, EngagementType, ResumeRecord, ResumeRule, RoleAreaConfig, SourceConfig, Tier } from "@/lib/types";
 import { ContextualChatTrigger } from "../contextual-chat/contextual-chat-trigger";
 import { isTauri } from "@/lib/is-tauri";
 import { closeEmbeddedWebview, readEmbeddedWebviewSession, showEmbeddedWebview } from "@/lib/tauri/embedded-webview";
@@ -95,6 +97,8 @@ interface DraftEngagementProfile {
   label: string;
   types: EngagementType[];
   minRate: string;
+  privateFloor: string;
+  askRate: string;
   highRate: string;
   maxHours: string;
   maxHoursAtHighRate: string;
@@ -128,6 +132,8 @@ function defaultEngagementProfile(): DraftEngagementProfile {
     label: "",
     types: ["contract", "fractional"],
     minRate: "",
+    privateFloor: "",
+    askRate: "",
     highRate: "",
     maxHours: "",
     maxHoursAtHighRate: "",
@@ -195,6 +201,8 @@ function draftGroupFrom(group: { id: string; label: string; needs: Config["group
         label: p.label,
         types: p.types,
         minRate: String(p.minRate),
+        privateFloor: p.privateFloor?.toString() ?? "",
+        askRate: p.askRate?.toString() ?? "",
         highRate: String(p.highRate),
         maxHours: String(p.maxHours),
         maxHoursAtHighRate: String(p.maxHoursAtHighRate),
@@ -242,6 +250,9 @@ interface DraftApplyProfile {
   email: string;
   phone: string;
   linkedInUrl: string;
+  bookingUrl: string;
+  meetingBookingUrls: Record<string, string>;
+  proposedMeetingTimes: string;
   headline: string;
   bio: string;
   rateAnchor: string;
@@ -260,6 +271,8 @@ interface DraftApplyProfile {
    * single resumePath string.
    */
   resumes: ResumeRecord[];
+  resumeRules: ResumeRule[];
+  defaultResumeId: string;
   /** career-documents epic, persisted-links story: portfolio/GitHub/personal-site links, editable via StringListEditor below. Generalizes linkedInUrl (kept as its own field, unchanged) into a real list. */
   links: string[];
 }
@@ -477,10 +490,15 @@ function configToDraft(config: Config): DraftConfig {
       email: config.applyProfile?.email ?? "",
       phone: config.applyProfile?.phone ?? "",
       linkedInUrl: config.applyProfile?.linkedInUrl ?? "",
+      bookingUrl: config.applyProfile?.bookingUrl ?? "",
+      meetingBookingUrls: config.applyProfile?.meetingBookingUrls ?? {},
+      proposedMeetingTimes: config.applyProfile?.proposedMeetingTimes?.join("\n") ?? "",
       headline: config.applyProfile?.headline ?? "",
       bio: config.applyProfile?.bio ?? "",
       rateAnchor: config.applyProfile?.rateAnchor !== undefined ? String(config.applyProfile.rateAnchor) : "",
       resumes: config.applyProfile?.resumes ?? [],
+      resumeRules: config.applyProfile?.resumeRules ?? [],
+      defaultResumeId: config.applyProfile?.defaultResumeId ?? "",
       links: config.applyProfile?.links ?? [],
     },
   };
@@ -593,6 +611,8 @@ function buildGroupEdits(g: DraftGroup): Record<string, unknown> {
       label: p.label,
       types: p.types,
       minRate: draftNumber(p.minRate),
+      privateFloor: p.privateFloor.trim() ? draftNumber(p.privateFloor) : undefined,
+      askRate: p.askRate.trim() ? draftNumber(p.askRate) : undefined,
       highRate: draftNumber(p.highRate),
       rateUnit: p.rateUnit,
       // maxHours/maxHoursAtHighRate are omitted entirely for a "year"
@@ -690,6 +710,12 @@ function draftToEdits(draft: DraftConfig): ConfigEdits {
   // masked by a `number`-only type at compile time.
   if (draft.applyProfile.enabled) {
     const applyProfile: Record<string, unknown> = { email: draft.applyProfile.email };
+    if (draft.applyProfile.bookingUrl.trim()) applyProfile.bookingUrl = draft.applyProfile.bookingUrl.trim();
+    const bookingLinks = Object.entries(draft.applyProfile.meetingBookingUrls)
+      .filter(([, url]) => url.trim()).map(([type, url]) => [type, url.trim()]);
+    if (bookingLinks.length) applyProfile.meetingBookingUrls = Object.fromEntries(bookingLinks);
+    const times = nonBlank(draft.applyProfile.proposedMeetingTimes.split("\n"));
+    if (times.length) applyProfile.proposedMeetingTimes = times;
     if (draft.applyProfile.phone.trim() !== "") applyProfile.phone = draft.applyProfile.phone;
     if (draft.applyProfile.linkedInUrl.trim() !== "") applyProfile.linkedInUrl = draft.applyProfile.linkedInUrl;
     if (draft.applyProfile.headline.trim() !== "") applyProfile.headline = draft.applyProfile.headline;
@@ -698,6 +724,8 @@ function draftToEdits(draft: DraftConfig): ConfigEdits {
       applyProfile.rateAnchor = draftNumber(draft.applyProfile.rateAnchor);
     }
     if (draft.applyProfile.resumes.length > 0) applyProfile.resumes = draft.applyProfile.resumes;
+    if (draft.applyProfile.resumeRules.length) applyProfile.resumeRules = draft.applyProfile.resumeRules;
+    if (draft.applyProfile.defaultResumeId) applyProfile.defaultResumeId = draft.applyProfile.defaultResumeId;
     const links = nonBlank(draft.applyProfile.links);
     if (links.length > 0) applyProfile.links = links;
     edits.applyProfile = applyProfile;
@@ -1470,6 +1498,29 @@ function EngagementProfilesEditor({
                 value={p.highRate}
                 onChange={(e) =>
                   onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, highRate: e.target.value } : pp)))
+                }
+                className={inputClass}
+              />
+            </label>
+            <label>
+              <span className={labelClass}>Private pay floor (optional)</span>
+              <input
+                type="password"
+                inputMode="decimal"
+                value={p.privateFloor}
+                onChange={(e) =>
+                  onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, privateFloor: e.target.value } : pp)))
+                }
+                className={inputClass}
+              />
+            </label>
+            <label>
+              <span className={labelClass}>Application ask (optional)</span>
+              <input
+                type="number"
+                value={p.askRate}
+                onChange={(e) =>
+                  onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, askRate: e.target.value } : pp)))
                 }
                 className={inputClass}
               />
@@ -2522,6 +2573,17 @@ export function ConfigClient({
                 })}
               </ul>
             )}
+            {draft.applyProfile.enabled && (
+              <ResumeRulesEditor
+                resumes={draft.applyProfile.resumes}
+                rules={draft.applyProfile.resumeRules}
+                defaultId={draft.applyProfile.defaultResumeId}
+                onChange={(resumeRules, defaultResumeId) => setDraft((previous) => ({
+                  ...previous,
+                  applyProfile: { ...previous.applyProfile, resumeRules, defaultResumeId },
+                }))}
+              />
+            )}
             <div className="mt-2 flex flex-col gap-2">
               <label>
                 <span className={labelClass}>Resume (PDF or plain text)</span>
@@ -3304,6 +3366,30 @@ export function ConfigClient({
                 placeholder="https://linkedin.com/in/..."
                 className={inputClass}
               />
+            </label>
+            <label>
+              <span className={labelClass}>Booking URL</span>
+              <input type="url" className={inputClass} value={draft.applyProfile.bookingUrl}
+                onChange={(e) => setDraft({ ...draft, applyProfile: { ...draft.applyProfile, bookingUrl: e.target.value } })} />
+            </label>
+            <details>
+              <summary>Meeting-specific booking URLs</summary>
+              {ROUND_TYPES.map((type) => (
+                <label key={type} className="block">
+                  <span className={labelClass}>Booking URL for {ROUND_TYPE_LABELS[type]}</span>
+                  <input type="url" className={inputClass} value={draft.applyProfile.meetingBookingUrls[type] ?? ""}
+                    onChange={(e) => setDraft({
+                      ...draft,
+                      applyProfile: { ...draft.applyProfile, meetingBookingUrls: { ...draft.applyProfile.meetingBookingUrls, [type]: e.target.value } },
+                    })} />
+                </label>
+              ))}
+            </details>
+            <label>
+              <span className={labelClass}>Proposed times if no booking URL applies</span>
+              <textarea className={inputClass} placeholder="2026-12-10T15:30:00Z (one ISO timestamp per line)"
+                value={draft.applyProfile.proposedMeetingTimes}
+                onChange={(e) => setDraft({ ...draft, applyProfile: { ...draft.applyProfile, proposedMeetingTimes: e.target.value } })} />
             </label>
             <label>
               <span className={labelClass}>Rate anchor ($/hr)</span>

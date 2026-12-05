@@ -86,7 +86,7 @@ function applicationSignals(app: ApplicationLedgerEntry, rows: StageHistoryEntry
   const first = new Map<Signal, number>();
   for (const row of rows) {
     const at = Date.parse(row.at);
-    if (!(at <= now) || (submitted !== null && at < submitted)) continue;
+    if (!(at <= now && (submitted === null || at >= submitted))) continue;
     for (const signal of signalsFor(row)) {
       first.set(signal, Math.min(at, first.get(signal) ?? Infinity));
     }

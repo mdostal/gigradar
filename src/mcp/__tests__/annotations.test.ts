@@ -1,6 +1,7 @@
 // T3 Code (and other MCP clients) decide whether to prompt before a tool
 // call from its annotations. Every tool is pinned to its profile here, so a
 // write tool can't ship marked read-only by accident (docs/t3-integration.md).
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { READ_ONLY, WRITE, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD } from "../tool-kit.js";
 import { connectedClient, useIsolatedGigradarHome } from "./mcp-test-helpers.js";
@@ -48,6 +49,8 @@ const EXPECTED = {
   search_people: READ_ONLY,
   run_scan: WRITE_OPEN_WORLD,
   reconcile_statuses: WRITE_OPEN_WORLD,
+  merge_gigs: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  undo_gig_merge: WRITE_IDEMPOTENT,
   retry_source: WRITE_OPEN_WORLD,
   test_custom_source: WRITE_OPEN_WORLD,
   submit_application: WRITE_OPEN_WORLD,
@@ -77,6 +80,14 @@ const EXPECTED = {
   record_interview_debrief: WRITE_IDEMPOTENT,
   generate_round_prep: WRITE,
   save_config_section: WRITE,
+  save_resume_rules: WRITE_IDEMPOTENT,
+  list_scheduling_requests: READ_ONLY,
+  list_scheduling_send_log: READ_ONLY,
+  review_scheduling_requests: WRITE_OPEN_WORLD,
+  approve_scheduling_reply: WRITE_OPEN_WORLD,
+  mark_scheduling_answered: WRITE_IDEMPOTENT,
+  set_scheduling_policy: WRITE_IDEMPOTENT,
+  confirm_scheduling_booking: WRITE_IDEMPOTENT,
 } as const;
 
 describe("tool annotations", () => {
@@ -96,11 +107,38 @@ describe("tool annotations", () => {
     }
   });
 
-  it("only tools that change nothing are read-only, and none is marked destructive", () => {
+  it("documents each registered tool once with the matching read-only label", async () => {
+    const doc = readFileSync(new URL("../../../docs/mcp-setup.md", import.meta.url), "utf8");
+    const table = doc.match(/^\| Tool \| Annotations \| What it does \|\r?\n[^\r\n]+\r?\n((?:^\|[^\r\n]+\r?\n?)+)/m);
+    const body = table?.[1];
+    if (!body) throw new Error("Missing MCP tools table in docs/mcp-setup.md");
+    const rows = body.trimEnd().split(/\r?\n/).map((line) => {
+      const [, name = "", label = ""] = line.split("|").map((cell) => cell.trim());
+      expect(name, line).toMatch(/^`[a-z_][a-z_0-9]*`$/);
+      expect(label, name).toMatch(/^(read-only|write(?:, (?:idempotent|open-world))?(?:, destructive)?)$/);
+      return { name: name.slice(1, -1), readOnly: label === "read-only", destructive: label.endsWith(", destructive") };
+    });
+
+    const { client, close } = await connectedClient();
+    try {
+      const { tools } = await client.listTools();
+      expect(rows.map((row) => row.name).sort()).toEqual(tools.map((tool) => tool.name).sort());
+      const readOnlyByName = new Map(rows.map((row) => [row.name, row.readOnly]));
+      const destructiveByName = new Map(rows.map((row) => [row.name, row.destructive]));
+      for (const tool of tools) {
+        expect(readOnlyByName.get(tool.name), tool.name).toBe(tool.annotations?.readOnlyHint);
+        expect(destructiveByName.get(tool.name), tool.name).toBe(tool.annotations?.destructiveHint === true);
+      }
+    } finally {
+      await close();
+    }
+  });
+
+  it("marks only reads as read-only and identifies the gig merge as destructive", () => {
     for (const [name, a] of Object.entries(EXPECTED)) {
       const reads = /^(list_|get_|explain_|open_|search_)/.test(name);
       expect({ name, readOnly: a.readOnlyHint }).toEqual({ name, readOnly: reads });
-      expect(a.destructiveHint).toBe(false);
+      expect(a.destructiveHint).toBe(name === "merge_gigs");
     }
   });
 });

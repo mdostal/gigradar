@@ -64,7 +64,7 @@ describe("A.Team mission proposals", () => {
   it("stops for configuration when only a floor and a saved rate exist", async () => {
     const { actuator, result } = await apply({ ask: false });
     expect(result).toMatchObject({ status: "needs-human", submitAttempted: false });
-    expect(result.reasons[0]).toContain("applicationTerms.hourlyAsk");
+    expect(result.reasons[0]).toContain("hourly application ask");
     expect(actuator.performed).toEqual([]);
   });
 

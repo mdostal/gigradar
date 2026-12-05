@@ -4,6 +4,8 @@
 // <form action> target, like /apply's: a failed action throws and the
 // route's error boundary says what usually causes it. What each one does
 // lives in src/lib/daily/complete.ts.
+import { markSchedulingAnswered } from "@/lib/scheduling/requests";
+import { sendSchedulingReply } from "@/lib/scheduling/send";
 import { revalidatePath } from "next/cache";
 import { completeDailyAction, type DailyActionCompletion } from "@/lib/daily/complete";
 
@@ -57,4 +59,20 @@ export async function followedUpAction(formData: FormData): Promise<void> {
 
 export async function doneAction(formData: FormData): Promise<void> {
   complete({ do: "done", actionKey: text(formData.get("key"), "action") });
+}
+
+export async function approveSchedulingAction(formData: FormData): Promise<void> {
+  const result = await sendSchedulingReply(
+    positiveInt(formData.get("id"), "scheduling request"),
+    { mode: "on-approval", approvedDraft: String(formData.get("draft") ?? "") },
+  );
+  revalidatePath("/[group]/today", "page");
+  if (result !== "sent" && result !== "answered" && result !== "check-send") {
+    throw new Error(`Scheduling reply could not be sent (${result}). Check Mail settings and refresh the draft.`);
+  }
+}
+
+export async function markSchedulingAnsweredAction(formData: FormData): Promise<void> {
+  markSchedulingAnswered(positiveInt(formData.get("id"), "scheduling request"));
+  revalidatePath("/[group]/today", "page");
 }

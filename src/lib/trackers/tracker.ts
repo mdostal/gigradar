@@ -33,9 +33,9 @@ export interface TrackerRow {
   /**
    * The application's message thread on the board, when it has one: when
    * the company last wrote (ISO), and whether the applicant has written
-   * back since. Never the messages themselves.
+   * back since. An opt-in snapshot can include the latest inbound text and sender for scheduling.
    */
-  thread?: { lastInboundAt: string; replied: boolean };
+  thread?: { lastInboundAt: string; replied: boolean; inboundText?: string; sender?: string };
 }
 
 /** The newest message visible in one conversation, as of the page read. */
@@ -114,7 +114,7 @@ export interface StatusTracker {
    * The rows in a saved copy of one of the board's applications pages.
    * No browser, no network. A page with no rows gives [].
    */
-  parse?(html: string): TrackerRow[];
+  parse?(html: string, list?: string): TrackerRow[];
   /**
    * The page-side extractor: a JavaScript expression that, evaluated in
    * one of the board's applications pages in any signed-in browser,
@@ -133,9 +133,10 @@ export interface StatusTracker {
   /**
    * Whether the source is set up for this tracker's own fetch. For a board
    * whose source works without signing in (so being enabled says nothing
-   * about a session): the daily sync leaves the tracker out until this is
-   * true, instead of reporting a missing sign-in every day. Absent means
-   * an enabled source is enough.
+   * about a session): the daily sync and the tracker panel leave the
+   * tracker out until this is true or a snapshot has been imported,
+   * instead of asking for one every day. Absent means an enabled source
+   * is enough.
    */
   isConfigured?(cfg: SourceConfig): boolean;
   /**

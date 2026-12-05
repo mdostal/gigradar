@@ -9,7 +9,9 @@ import type { listInboxFollowups, listInboxLeads, listInboxOutcomes } from "@/li
 import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Fraunces, IBM_Plex_Mono, Libre_Franklin } from "next/font/google";
+import "@fontsource-variable/fraunces";
+import "@fontsource-variable/fraunces/wght-italic.css";
+import "@fontsource-variable/libre-franklin";
 import type { GigStatus, OutcomeReason, StoredGig } from "@/lib/store";
 import type { MatchBand, RankBucketAssignment } from "@/lib/types";
 import type { PrepPacketContent } from "@/lib/apply/prep";
@@ -200,18 +202,6 @@ export function PrepSummary({ prep }: { prep: PrepPacketContent }) {
     </p>
   );
 }
-
-/**
- * Self-hosted at build time via next/font/google, never a runtime request
- * to Google's CDN -- same reasoning as Signal Deck's own font loading
- * (see layout.tsx's header comment on that). Scoped to just this page's
- * component tree (unlike Signal Deck's, which are loaded app-wide in
- * layout.tsx since they back the default theme) -- these three typefaces
- * only ever render on /today.
- */
-const shortlistDisplayFont = Fraunces({ subsets: ["latin"], weight: ["600", "700"], style: ["normal", "italic"], variable: "--font-shortlist-display" });
-const shortlistBodyFont = Libre_Franklin({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-shortlist-body" });
-const shortlistMonoFont = IBM_Plex_Mono({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-shortlist-mono" });
 
 export function TodayClient({
   gigs,
@@ -434,7 +424,7 @@ export function TodayClient({
   }
 
   return (
-    <div className={`${styles.page} ${shortlistDisplayFont.variable} ${shortlistBodyFont.variable} ${shortlistMonoFont.variable}`}>
+    <div className={styles.page}>
       <header className={styles.masthead}>
         <div>
           <div className={styles.wordmark}>The Daily Shortlist</div>
@@ -485,7 +475,7 @@ export function TodayClient({
               <li key={item.id}>
                 <p><strong>{item.subject ?? gigs.find((gig) => gig.key === item.gigKey)?.title ?? "Application email"}</strong></p>
                 <p>
-                  {item.outcome === "interview" ? "Interview request" : item.outcome === "confirmation" ? "Confirmation" : "Rejection"}
+                  {{ interview: "Interview request", confirmation: "Confirmation", rejection: "Rejection", assessment: "Assessment request", offer: "Offer" }[item.outcome]}
                   {!item.gigKey && " · Needs matching"}
                   {item.senderDomain && ` · ${item.senderDomain}`}
                   {" · "}<time dateTime={item.receivedAt}>{item.receivedAt.slice(0, 10)}</time>

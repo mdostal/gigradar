@@ -99,7 +99,7 @@ describe("a lazily loaded list", () => {
   it("refuses a saved page that holds fewer rows than it reports", () => {
     const partial = fixture("wellfound-labels.html").replace("<span>3</span>", "<span>9</span>");
     expect(() => wellfoundTracker.parse!(partial)).toThrow(/read 3 of the 9 applications the ongoing list reports/);
-    expect(() => importTrackerRows("wellfound", { html: partial })).toThrow(/read 3 of the 9/);
+    expect(importTrackerRows("wellfound", { html: partial })).toMatchObject({ outcome: "partial", rows: 3, reportedRows: 9 });
     expect(listApplicationLedger()).toEqual([]);
   });
 });

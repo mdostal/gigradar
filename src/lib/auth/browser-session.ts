@@ -505,7 +505,16 @@ export async function launchScopedChromium(
  * persistent-real-chrome retry, see below) apart from "the scrape logic
  * failed for an unrelated reason" (never retried here).
  */
-class SessionAuthError extends Error {}
+export class SessionAuthError extends Error {}
+
+/**
+ * The browser named by `settings.cdpUrl` could not be used at all: nothing
+ * answered on the endpoint, or it has no profile open. Says nothing about
+ * whether anyone is signed in, so a caller with another way to read the
+ * page (a saved session, a pasted snapshot) can tell this apart from a
+ * sign-in wall and from a scrape that broke.
+ */
+export class BrowserAttachError extends Error {}
 
 /**
  * Navigates `page` to `url`, runs the shared verification-challenge check
@@ -558,14 +567,14 @@ async function acquireViaRunningBrowser<T>(options: BrowserSessionOptions, cdpUr
   const { sourceId, url, isAuthenticated, allowedOrigins } = options;
   let browser: Browser;
   try {
-    browser = await chromium.connectOverCDP(cdpUrl);
+    browser = await chromium.connectOverCDP(cdpUrl, { timeout: 10_000 });
   } catch {
     // The cause can quote the endpoint, so it is not passed on.
-    throw new Error(`${MODULE_PREFIX}: could not attach to the running browser configured for source "${sourceId}" (settings.cdpUrl). Is it running with remote debugging on?`);
+    throw new BrowserAttachError(`${MODULE_PREFIX}: could not attach to the running browser configured for source "${sourceId}" (settings.cdpUrl). Is it running with remote debugging on?`);
   }
   try {
     const context = browser.contexts()[0];
-    if (!context) throw new Error(`${MODULE_PREFIX}: the running browser configured for source "${sourceId}" has no open profile to use.`);
+    if (!context) throw new BrowserAttachError(`${MODULE_PREFIX}: the running browser configured for source "${sourceId}" has no open profile to use.`);
     const page = await context.newPage();
     try {
       await navigateAndCheckAuth(page, url, sourceId, isAuthenticated);
@@ -839,7 +848,10 @@ export async function withBrowserSession<T>(options: BrowserSessionOptions, run:
         // verification" issue regardless of why the headless retry ALSO
         // failed.
         if (e instanceof VerificationChallengeError) throw e;
-        throw new Error(
+        // Still a SessionAuthError: the saved session was signed out, and
+        // the retry not rescuing it does not change that diagnosis. Callers
+        // (the daily tracker sync) classify by the class, not the wording.
+        throw new SessionAuthError(
           `${MODULE_PREFIX}: session for source "${sourceId}" (checked against "${url}") is invalid, and the ` +
             `headless persistent-real-chrome retry ALSO failed: ${fallbackError instanceof Error ? fallbackError.message : String(fallbackError)}. ` +
             "Run Capture Login for this source to establish a fresh, real, logged-in session.",
@@ -871,7 +883,7 @@ export async function withBrowserSession<T>(options: BrowserSessionOptions, run:
     // ORIGINAL error rather than tier 3's own (possibly unrelated, e.g.
     // "real Chrome not installed") failure.
     if (fastPathError instanceof VerificationChallengeError) throw fastPathError;
-    throw new Error(
+    throw new SessionAuthError(
       `${MODULE_PREFIX}: session for source "${sourceId}" (checked against "${url}") is invalid, and the ` +
         `persistent-real-chrome retry ALSO failed: ${fallbackError instanceof Error ? fallbackError.message : String(fallbackError)}. ` +
         "Run Capture Login for this source to establish a fresh, real, logged-in session.",

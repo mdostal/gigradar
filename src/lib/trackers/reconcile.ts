@@ -1,3 +1,4 @@
+import { TrackerCountGap } from "./count-gap.js";
 // The one reconciler every status tracker shares (#289): rows from a
 // board's applications page in, stage history out. It takes rows from
 // anywhere (a tracker's own fetch, a pasted snapshot), so nothing here
@@ -7,12 +8,13 @@ import { sentFromAddress } from "../apply/sent-from.js";
 import type { ApplicationStage } from "../store/application-stages.js";
 import { listingIdentity, recordApplication, recordApplicationEvent, setApplicationStage, setApplicationThread } from "../store/applications.js";
 import { getDb, withTransaction } from "../store/db.js";
-import { ensureGig, listGigs, setOutcome, setStatus, type DbOption } from "../store/gigs.js";
+import { ensureGig, listGigAliases, listGigs, setOutcome, setStatus, type DbOption } from "../store/gigs.js";
 import { recordTrackerRun, type TrackerRunSummary } from "../store/tracker-runs.js";
 import { saveTrackerSnapshot, type TrackerSnapshotVia } from "../store/tracker-snapshots.js";
 import type { StoredGig } from "../store/types.js";
 import type { Config } from "../types.js";
 import { recordBoardThreads } from "./threads.js";
+import { recordSchedulingRequest } from "../scheduling/requests.js";
 import { recordTrackerDeadlines } from "./deadlines.js";
 import { getTracker, trackerSourceId, type StatusTracker, type TrackerRow, type TrackerThread } from "./tracker.js";
 
@@ -22,6 +24,8 @@ export interface TrackerSyncResult {
   rows: number;
   threadsSynced?: number;
   threadError?: string;
+  outcome?: "ok" | "partial";
+  reportedRows?: number;
   /** Applications whose stage changed. */
   moved: { gigKey: string; title: string; company: string | null; from: ApplicationStage; to: ApplicationStage; label: string }[];
   /** Applications gigradar did not know about, now recorded as found on the board. `gigCreated` is false when the gig was already stored (under any source). */
@@ -33,7 +37,7 @@ export interface TrackerSyncResult {
   /** Applications started on the board and not submitted. Listed, never recorded as applied. `gigKey` is the stored gig the row is about, when there is one. */
   unfinished: { gigKey: string | null; title: string; company: string; jobId?: string; jobUrl?: string }[];
   /** Rows that could not be placed: no title, or more than one stored application fits. No application or stage is written for them; an assessment the row asks for still reaches the due list. */
-  unmatched: (TrackerRow & { reason: "no-title" | "ambiguous"; matchCount?: number })[];
+  unmatched: (TrackerRow & { reason: "no-title" | "ambiguous"; matchCount?: number; candidateGigKeys?: string[] })[];
   /** Labels the tracker has no meaning for, verbatim. The row is still matched; its stage is left alone. */
   unknownLabels: { label: string; gigKey: string | null; title: string; company: string }[];
 }
@@ -41,11 +45,13 @@ export interface TrackerSyncResult {
 export function summarizeTrackerSync(result: TrackerSyncResult): TrackerRunSummary {
   return {
     rows: result.rows,
+    ...(result.reportedRows === undefined ? {} : { reportedRows: result.reportedRows }),
     moved: result.moved.length,
     found: result.found.length,
     current: result.current.length,
     unmatched: result.unmatched.length,
     unknownLabels: result.unknownLabels.length,
+    ambiguous: result.unmatched.flatMap((row) => row.candidateGigKeys ? [row.candidateGigKeys] : []),
   };
 }
 
@@ -84,16 +90,12 @@ function externalIdFor(row: TrackerRow): string {
   return `applied-${normalizeTitle(`${row.company} ${row.title}`).replace(/\s+/g, "-")}`;
 }
 
-type Match = { gig: StoredGig } | { ambiguous: number } | undefined;
+type Match = { gig: StoredGig } | { ambiguous: string[] } | undefined;
 
-function pick(candidates: StoredGig[], hasApplication: (key: string) => boolean, ownSourceIds: ReadonlySet<string>): Match {
+function pick(candidates: StoredGig[]): Match {
   if (candidates.length === 0) return undefined;
   if (candidates.length === 1) return { gig: candidates[0]! };
-  const applied = candidates.filter((g) => hasApplication(g.key));
-  if (applied.length === 1) return { gig: applied[0]! };
-  if (applied.length > 1) return { ambiguous: applied.length };
-  const own = candidates.filter((g) => ownSourceIds.has(g.sourceId));
-  return own.length === 1 ? { gig: own[0]! } : { ambiguous: candidates.length };
+  return { ambiguous: candidates.map((gig) => gig.key).sort() };
 }
 
 /**
@@ -103,23 +105,24 @@ function pick(candidates: StoredGig[], hasApplication: (key: string) => boolean,
  *    application URL, or the id a gig created for this row would have.
  * 2. Otherwise by company and normalised title (`sameCompanyRole()`); when
  *    either side has no company, by title alone among this board's gigs.
- * Several fits are narrowed to the one that has an application, then to
- * the one from this board; anything still plural is ambiguous.
+ * Multiple fits at the same matching step are reported with every candidate
+ * key so the user can review and merge duplicate gigs.
  */
-function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly StoredGig[], hasApplication: (key: string) => boolean, identityOnly = false): Match {
+function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly StoredGig[], aliases: ReturnType<typeof listGigAliases>, identityOnly = false): Match {
   const own = new Set([tracker.id, trackerSourceId(tracker)]);
   const identities = new Set([row.jobUrl, row.applicationUrl].flatMap((u) => (u ? [listingIdentity(u)] : [])).filter(Boolean));
   const externalId = externalIdFor(row);
-  const byIdentity = gigs.filter((g) => {
-    if (own.has(g.sourceId) && (g.externalId === externalId || (row.jobId !== undefined && g.externalId === row.jobId))) return true;
-    if (row.jobId !== undefined && tracker.jobIdFromUrl?.(g.url) === row.jobId) return true;
-    return identities.has(listingIdentity(g.url));
-  });
-  const strong = pick(byIdentity, hasApplication, own);
+  const sameIdentity = (sourceId: string, id: string, url: string) =>
+    (own.has(sourceId) && (id === externalId || id === row.jobId)) ||
+    (row.jobId !== undefined && tracker.jobIdFromUrl?.(url) === row.jobId) ||
+    identities.has(listingIdentity(url));
+  const linked = new Set(aliases.filter((alias) => sameIdentity(alias.source_id, alias.external_id, alias.url)).map((alias) => alias.gig_key));
+  const byIdentity = gigs.filter((g) => linked.has(g.key) || sameIdentity(g.sourceId, g.externalId, g.url));
+  const strong = pick(byIdentity);
   if (strong || identityOnly) return strong;
 
   if (row.jobId) {
-    const byExternalId = pick(gigs.filter((g) => g.externalId === row.jobId), hasApplication, own);
+    const byExternalId = pick(gigs.filter((g) => g.externalId === row.jobId));
     if (byExternalId) return byExternalId;
   }
 
@@ -129,7 +132,16 @@ function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly Stored
       ? sameCompanyRole({ company: g.company, role: g.title }, { company: row.company, role: row.title })
       : own.has(g.sourceId) && normalizeTitle(g.title) === title,
   );
-  return pick(byName, hasApplication, own);
+  return pick(byName);
+}
+
+export function recordPartialTrackerRun(trackerId: string, gap: TrackerCountGap, opts: ReconcileOptions): TrackerSyncResult {
+  const result: TrackerSyncResult = {
+    trackerId, rows: gap.read, reportedRows: gap.reported, outcome: "partial",
+    moved: [], found: [], current: [], events: [], unfinished: [], unmatched: [], unknownLabels: [],
+  };
+  recordTrackerRun({ trackerId, outcome: "partial", summary: summarizeTrackerSync(result), error: gap.message, ranAt: opts.now }, opts);
+  return result;
 }
 
 export function reconcileTrackerThreads(tracker: StatusTracker, threads: readonly TrackerThread[], opts: ReconcileOptions = {}): number {
@@ -137,11 +149,12 @@ export function reconcileTrackerThreads(tracker: StatusTracker, threads: readonl
   return withTransaction(db, () => {
     const applied = new Set(db.prepare("SELECT gig_key FROM applications").all().map((row) => String(row.gig_key)));
     const gigs = listGigs({}, { db }).filter((gig) => applied.has(gig.key));
+    const aliases = listGigAliases({ db });
     return recordBoardThreads(tracker, threads, (thread) => {
       const title = thread.title ?? "";
       const row = { ...thread, company: thread.company ?? "", title, stageLabel: "" };
       const normalized = tracker.normalizeRow?.(row, { readAt: opts.now ?? new Date().toISOString() }) ?? row;
-      const match = matchRow(tracker, normalized, gigs, (key) => applied.has(key), !title);
+      const match = matchRow(tracker, normalized, gigs, aliases, !title);
       return match && "gig" in match ? match.gig : undefined;
     }, { db, now: opts.now });
   });
@@ -182,7 +195,10 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
     const untitled = row.title.trim().length === 0;
     const hasIdentity = row.jobId !== undefined || row.jobUrl !== undefined || row.applicationUrl !== undefined;
     if (listKind === "unfinished") {
-      const about = hasIdentity ? matchRow(tracker, row, listGigs({}, { db }), hasApplication, true) : undefined;
+      const about = hasIdentity ? matchRow(tracker, row, listGigs({}, { db }), listGigAliases({ db }), true) : undefined;
+      if (about && "ambiguous" in about) {
+        result.unmatched.push({ ...row, reason: "ambiguous", matchCount: about.ambiguous.length, candidateGigKeys: about.ambiguous });
+      }
       result.unfinished.push({
         gigKey: about && "gig" in about ? about.gig.key : null,
         title: row.title,
@@ -208,7 +224,7 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
       continue;
     }
     withTransaction(db, () => {
-      const match = matchRow(tracker, row, listGigs({}, { db }), hasApplication, untitled);
+      const match = matchRow(tracker, row, listGigs({}, { db }), listGigAliases({ db }), untitled);
       if (untitled && !match) {
         result.unmatched.push({ ...row, reason: "no-title" });
         recordTrackerDeadlines(undefined, row, rowEvidence, { db, now });
@@ -216,7 +232,7 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
         return;
       }
       if (match && "ambiguous" in match) {
-        result.unmatched.push({ ...row, reason: "ambiguous", matchCount: match.ambiguous });
+        result.unmatched.push({ ...row, reason: "ambiguous", matchCount: match.ambiguous.length, candidateGigKeys: match.ambiguous });
         recordTrackerDeadlines(undefined, row, rowEvidence, { db, now });
         reportUnknown(null);
         return;
@@ -243,7 +259,7 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
       }
 
       const found = !hasApplication(gigKey);
-      if (found) {
+      if (found || row.appliedAt !== undefined) {
         recordApplication({
           gigKey,
           channel: `tracker:${tracker.id}`,
@@ -255,7 +271,7 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
           sentFrom: opts.sentFrom,
         }, { db, allowInFlight: true, learnedFrom: "tracker", evidence });
         // "Closed before we applied" was wrong: the board says we applied.
-        if (outcomeReason === "expired_unapplied") {
+        if (found && outcomeReason === "expired_unapplied") {
           setStatus(gigKey, "applied", { db });
           setOutcome(gigKey, null, null, { db });
         }
@@ -288,7 +304,16 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
         }
       }
 
-      if (row.thread) setApplicationThread(gigKey, row.thread, { db });
+      if (row.thread) {
+        setApplicationThread(gigKey, row.thread, { db });
+        if (row.thread.inboundText) {
+          const receivedAt = Date.parse(row.thread.lastInboundAt);
+          recordSchedulingRequest({
+            channel: "board", account: tracker.id, threadId: gigKey, messageId: String(receivedAt),
+            gigKey, sender: row.thread.sender ?? "", receivedAt, text: row.thread.inboundText,
+          }, { db });
+        }
+      }
 
       if (found) result.found.push({ gigKey, title, company, stage, gigCreated });
       else if (stage !== before) result.moved.push({ gigKey, title, company, from: before, to: stage, label: movedBy });
@@ -311,6 +336,7 @@ export function applyTrackerRows(tracker: StatusTracker, rows: readonly TrackerR
     // The snapshot holds what the page showed; what normalizeRow() derives is worked out again from it and `takenAt`.
     saveTrackerSnapshot({ trackerId: tracker.id, takenAt: readAt, via, rows }, { db });
     const result = reconcileTrackerRows(tracker, normalized, { db, now: readAt, sentFrom: opts.sentFrom });
+    result.outcome = "ok";
     recordTrackerRun({ trackerId: tracker.id, outcome: "ok", summary: summarizeTrackerSync(result), ranAt: readAt }, { db });
     return result;
   });
@@ -322,17 +348,28 @@ export function applyTrackerRows(tracker: StatusTracker, rows: readonly TrackerR
  * resolved one (the caller's `loadConfig()`): a tracker needs its source's
  * real session settings. Nothing from it is returned or logged.
  */
-export async function syncTracker(trackerId: string, config: Config, opts: ReconcileOptions = {}): Promise<TrackerSyncResult> {
+export async function syncTracker(
+  trackerId: string,
+  config: Config,
+  opts: ReconcileOptions = {},
+  fetchRows?: (tracker: StatusTracker, source: Config["sources"][number]) => Promise<TrackerRow[]>,
+): Promise<TrackerSyncResult> {
   const tracker = getTracker(trackerId);
   if (!tracker) throw new Error(`no status tracker registered with id "${trackerId}"`);
   if (tracker.statusSource === "mail-only") throw new Error(`status tracker "${trackerId}" uses application email for status updates`);
-  if (!tracker.fetchApplications) {
+  if (!tracker.fetchApplications && !fetchRows) {
     throw new Error(`status tracker "${trackerId}" has no fetch of its own: read its applications page in a signed-in browser and import the rows (import_tracker_rows).`);
   }
   const sourceId = trackerSourceId(tracker);
   const source = config.sources.find((s) => s.id === sourceId);
   if (!source) throw new Error(`status tracker "${trackerId}": no "${sourceId}" source configured`);
-  const rows = await tracker.fetchApplications(source);
+  let rows: TrackerRow[];
+  try {
+    rows = await (fetchRows ? fetchRows(tracker, source) : tracker.fetchApplications!(source));
+  } catch (error) {
+    if (error instanceof TrackerCountGap) return recordPartialTrackerRun(tracker.id, error, opts);
+    throw error;
+  }
   const db = opts.db ?? getDb();
   const now = opts.now ?? new Date().toISOString();
   const result = applyTrackerRows(tracker, rows, "fetch", { ...opts, db, now, sentFrom: opts.sentFrom ?? sentFromAddress(config, sourceId) });

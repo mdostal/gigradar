@@ -42,6 +42,7 @@ import { Cron } from "croner";
 import { runDailyApplicationDue } from "./application-due.js";
 import { refreshDueDailyBriefs } from "../lib/daily/index.js";
 import { runDailyApply } from "./daily-apply.js";
+import { runSchedulingReview } from "../lib/scheduling/send.js";
 import { runDailyMailSweep } from "./daily-mail.js";
 import { runDailyTrackerSync } from "./daily-trackers.js";
 import { startSidecarHealthCheck } from "./sidecar-health.js";
@@ -498,6 +499,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   let applicationDueJob: Cron | undefined;
   // PANT-1910: rebuilds each line's daily top list when a new part of the
   // owner's day starts (Config.dailyBrief.refreshesPerDay, four at most).
+  let schedulingJob: Cron | undefined;
   let dailyBriefJob: Cron | undefined;
   let tracker: BackoffTracker | undefined;
   // real-chrome-leak-proof-cleanup story (2026-09-15, owner's own real,
@@ -528,6 +530,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     dailyMailJob?.stop();
     applicationDueJob?.stop();
     dailyBriefJob?.stop();
+    schedulingJob?.stop();
   }
 
   /**
@@ -859,6 +862,14 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
         () => {
           const current = reloadConfigForCycle();
           if (!stopped && current) return runDailyApplicationDue(current.applicationDue ?? {}, nowFn(), notifyFn);
+        },
+      );
+      schedulingJob ??= new Cron(
+        "*/15 * * * *",
+        { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: scheduling review failed:", error) },
+        async () => {
+          const current = reloadConfigForCycle();
+          if (!stopped && current) await runSchedulingReview(current, { getConfig: loadConfigFn }, new Date(nowFn()).getTime());
         },
       );
       dailyBriefJob ??= new Cron(

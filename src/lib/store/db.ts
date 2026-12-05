@@ -16,8 +16,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { getDefaultDbPath } from "./path.js";
-import { backfillStageHistory } from "./application-stages.js";
-import { SCHEMA_SQL } from "./schema.js";
+import { backfillStageHistory, repairUndatedMailRejections } from "./application-stages.js";
+import { SCHEMA_SQL, TRACKER_RUNS_SQL } from "./schema.js";
 
 // `node:sqlite` is loaded via createRequire (not a static `import`) so a
 // missing --experimental-sqlite flag surfaces as our own explainable error
@@ -143,7 +143,28 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureApplicantAnswersTopicShape(db);
   ensureApplyQueueColumns(db);
   ensureApplicationLedger(db);
+  ensureTrackerRunOutcomes(db);
   return db;
+}
+
+/** Expand the CHECK constraint on databases that predate partial runs. */
+function ensureTrackerRunOutcomes(db: DatabaseSyncType): void {
+  const hasPartial = () => {
+    const definition = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'tracker_runs'").get();
+    return String(definition?.sql).includes("'partial'");
+  };
+  if (hasPartial()) return;
+  withTransaction(db, () => {
+    if (hasPartial()) return;
+    db.exec(`
+      ALTER TABLE tracker_runs RENAME TO tracker_runs_old;
+      DROP INDEX IF EXISTS idx_tracker_runs_tracker;
+      ${TRACKER_RUNS_SQL}
+      INSERT INTO tracker_runs (id, tracker_id, ran_at, outcome, summary, error)
+        SELECT id, tracker_id, ran_at, outcome, summary, error FROM tracker_runs_old;
+      DROP TABLE tracker_runs_old;
+    `);
+  });
 }
 
 /**
@@ -162,7 +183,10 @@ function ensureApplicationLedger(db: DatabaseSyncType): void {
   ensureColumn(db, "applications", "sent_from", "TEXT");
   ensureColumn(db, "applications", "last_inbound_message_at", "TEXT");
   ensureColumn(db, "applications", "replied_since_inbound", "INTEGER");
-  withTransaction(db, () => backfillStageHistory(db));
+  withTransaction(db, () => {
+    backfillStageHistory(db);
+    repairUndatedMailRejections(db);
+  });
 }
 
 /**

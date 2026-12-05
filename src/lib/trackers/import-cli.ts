@@ -1,4 +1,4 @@
-// `npm run trackers:import -- --tracker <id> (--rows <file> | --html <file>) [--taken-at <ISO>] [--page-list <name>]`
+// `npm run trackers:import -- --tracker <id> (--rows <file> | --html <file>) [--taken-at <ISO>] [--page-list <name>] [--reported-rows <count>]`
 // `npm run trackers:import -- --tracker <id> --print-extractor`
 // `npm run trackers:import -- --list`
 //
@@ -21,9 +21,9 @@ import { getTracker, listTrackers } from "./tracker.js";
 export type TrackerImportArgs =
   | { mode: "list" }
   | { mode: "print-extractor"; tracker: string; threads?: true }
-  | { mode: "import"; tracker: string; rows?: string; html?: string; takenAt?: string; pageList?: string; threads?: true };
+  | { mode: "import"; tracker: string; rows?: string; html?: string; takenAt?: string; pageList?: string; reportedRows?: number; threads?: true };
 
-const USAGE = "Usage: trackers:import --tracker <id> [--threads] (--rows <file|-> | --html <file|->) [--taken-at <ISO>] [--page-list <name>] | --tracker <id> [--threads] --print-extractor | --list";
+const USAGE = "Usage: trackers:import --tracker <id> [--threads] (--rows <file|-> | --html <file|->) [--taken-at <ISO>] [--page-list <name>] [--reported-rows <count>] | --tracker <id> [--threads] --print-extractor | --list";
 
 export function parseTrackerImportArgs(argv: string[]): TrackerImportArgs {
   let tracker = "";
@@ -31,6 +31,7 @@ export function parseTrackerImportArgs(argv: string[]): TrackerImportArgs {
   let html: string | undefined;
   let takenAt: string | undefined;
   let pageList: string | undefined;
+  let reportedRows: number | undefined;
   let printExtractor = false;
   let list = false;
   let threads = false;
@@ -48,16 +49,18 @@ export function parseTrackerImportArgs(argv: string[]): TrackerImportArgs {
     else if (arg === "--rows") rows = value(arg, ++i);
     else if (arg === "--html") html = value(arg, ++i);
     else if (arg === "--taken-at") takenAt = value(arg, ++i);
+    else if (arg === "--reported-rows") reportedRows = Number(value(arg, ++i));
     else if (arg === "--page-list") pageList = value(arg, ++i);
     else throw new Error(`unknown argument "${arg}". ${USAGE}`);
   }
   if (list) return { mode: "list" };
   if (!tracker) throw new Error(`--tracker is required. ${USAGE}`);
   if (threads && pageList !== undefined) throw new Error("--page-list applies to application pages only.");
+  if (threads && reportedRows !== undefined) throw new Error("--reported-rows applies to application pages only.");
   const threadMode = threads ? { threads: true as const } : {};
   if (printExtractor) return { mode: "print-extractor", tracker, ...threadMode };
   if ((rows === undefined) === (html === undefined)) throw new Error(`give one of --rows or --html. ${USAGE}`);
-  return { mode: "import", tracker, ...threadMode, ...(rows !== undefined ? { rows } : {}), ...(html !== undefined ? { html } : {}), ...(takenAt !== undefined ? { takenAt } : {}), ...(pageList !== undefined ? { pageList } : {}) };
+  return { mode: "import", tracker, ...threadMode, ...(rows !== undefined ? { rows } : {}), ...(html !== undefined ? { html } : {}), ...(takenAt !== undefined ? { takenAt } : {}), ...(pageList !== undefined ? { pageList } : {}), ...(reportedRows !== undefined ? { reportedRows } : {}) };
 }
 
 export interface TrackerImportIo {
@@ -72,11 +75,15 @@ const defaultIo: TrackerImportIo = {
 };
 
 function printResult(result: TrackerSyncResult, io: TrackerImportIo): void {
+  if (result.outcome === "partial") {
+    io.print(`${result.trackerId}: partial, read ${result.rows} of ${result.reportedRows} reported rows.`);
+    return;
+  }
   io.print(`${result.trackerId}: ${result.rows} rows. Moved ${result.moved.length}, found ${result.found.length}, current ${result.current.length}, unmatched ${result.unmatched.length}, labels not understood ${result.unknownLabels.length}.`);
   for (const m of result.moved) io.print(`  moved   ${m.gigKey}: ${m.from} -> ${m.to} (${m.label})`);
   for (const f of result.found) io.print(`  found   ${f.gigKey}: ${f.stage}${f.gigCreated ? " (new gig)" : ""}`);
   for (const u of result.unfinished) io.print(`  unfinished: ${u.title || "(no title)"}${u.gigKey ? ` (${u.gigKey})` : ""}`);
-  for (const u of result.unmatched) io.print(`  unmatched (${u.reason}): ${u.title || "(no title)"}`);
+  for (const u of result.unmatched) io.print(`  unmatched (${u.reason}): ${u.title || "(no title)"}${u.candidateGigKeys ? ` (${u.candidateGigKeys.join(", ")})` : ""}`);
   for (const l of result.unknownLabels) io.print(`  label not understood: "${l.label}"`);
 }
 
@@ -112,7 +119,7 @@ export function runTrackerImport(args: TrackerImportArgs, io: TrackerImportIo = 
     io.print(`${result.trackerId}: ${result.threadsSynced} message threads synced.`);
     return result;
   }
-  const result = importTrackerRows(args.tracker, { ...input, list: args.pageList });
+  const result = importTrackerRows(args.tracker, { ...input, list: args.pageList, reportedRows: args.reportedRows });
   printResult(result, io);
   return result;
 }

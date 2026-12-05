@@ -11,7 +11,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { exchangeCodeForTokens, storeTokenSet } from "@/lib/auth/oauth2";
 import { resolveOAuthClientCredentials } from "@/lib/auth/oauth-credentials";
 import { sessionBackendFrom } from "@/lib/auth/session-backend";
-import { OAUTH_PROVIDERS } from "@/lib/auth/oauth-providers/gmail";
+import { GMAIL_SEND_SCOPE, OAUTH_PROVIDERS } from "@/lib/auth/oauth-providers/gmail";
 import { readRawConfig } from "@/lib/config/save";
 import type { SourceConfig } from "@/lib/types";
 
@@ -55,6 +55,10 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     );
 
     const sc = rawSourceConfig(sourceId);
+    if (provider.id === "gmail-send" &&
+        (sc?.kind !== "gmail-digest" || !tokenSet.scope.split(/\s+/).includes(GMAIL_SEND_SCOPE))) {
+      throw new Error("Gmail send consent was not granted for a configured Gmail mailbox.");
+    }
     const backend = sc ? sessionBackendFrom(sc) : "local";
     await storeTokenSet(provider, sourceId, tokenSet, backend);
 

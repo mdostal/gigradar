@@ -27,6 +27,7 @@ import { listIssues, resolveIssue, resolveIssuesForSource } from "../../lib/noti
 import { customLlmSource } from "../../lib/sources/custom-llm-source.js";
 import { KNOWN_SOURCES } from "../../lib/sources/origins.js";
 import { registerAllSources } from "../../lib/sources/register-all.js";
+import { mergeGigs, undoGigMerge } from "../../lib/store/gig-merges.js";
 import { getLastScanCycle, recordScanCycle } from "../../lib/store/scan-cycles.js";
 import { latestTrackerRuns } from "../../lib/store/tracker-runs.js";
 import { TrackerRowsSchema } from "../../lib/trackers/extract.js";
@@ -241,22 +242,48 @@ export function registerOpsTools(server: McpServer): void {
         trackerId: z.string().min(1).describe("The status tracker's id (from list_trackers)."),
         rows: TrackerRowsSchema.optional().describe("Rows as the tracker's extractorScript returned them. An empty array says the list is empty."),
         html: z.string().min(1).max(20_000_000).optional().describe("A saved copy of one applications page, instead of rows."),
+        reportedRows: z.number().int().nonnegative().optional().describe("The total reported by the board for these rows."),
         threadRows: TrackerThreadsSchema.optional().describe("Rows from the messaging extractor in list_trackers."),
         threadHtml: z.string().min(1).max(20_000_000).optional().describe("Saved messaging page HTML, instead of threadRows."),
         takenAt: z.string().optional().describe("When the page was read (ISO 8601). Defaults to now."),
-        list: z.string().max(100).optional().describe("Which of the board's lists the page is, for rows that do not say (LinkedIn: applied, interview, in_progress, saved)."),
+        list: z.string().max(100).optional().describe("Which of the board's lists the page is, for rows that do not say (LinkedIn: applied, interview, in_progress for the page at ?stage=draft, saved, archived)."),
       },
       annotations: WRITE_IDEMPOTENT,
     },
     (args) => runTool(() => {
       if (args.threadRows !== undefined || args.threadHtml !== undefined) {
-        if (args.rows !== undefined || args.html !== undefined || args.list !== undefined) {
+        if (args.rows !== undefined || args.html !== undefined || args.list !== undefined || args.reportedRows !== undefined) {
           throw new Error("Import messaging and application pages in separate calls.");
         }
         return importTrackerThreads(args.trackerId, { rows: args.threadRows, html: args.threadHtml, takenAt: args.takenAt });
       }
-      return importTrackerRows(args.trackerId, { rows: args.rows, html: args.html, takenAt: args.takenAt, list: args.list });
+      return importTrackerRows(args.trackerId, { rows: args.rows, html: args.html, takenAt: args.takenAt, list: args.list, reportedRows: args.reportedRows });
     }),
+  );
+
+  server.registerTool(
+    "merge_gigs",
+    {
+      title: "Merge duplicate gigs",
+      description: "Fold two records for one posting into the chosen gig. Keeps a local snapshot and returns the merge ID for undo_gig_merge.",
+      inputSchema: {
+        keepKey: z.string().min(1).describe("The opaque gig key to keep."),
+        duplicateKey: z.string().min(1).describe("The opaque gig key for the duplicate posting."),
+      },
+      annotations: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+    },
+    ({ keepKey, duplicateKey }) => runTool(() => mergeGigs(keepKey, duplicateKey)),
+  );
+
+  server.registerTool(
+    "undo_gig_merge",
+    {
+      title: "Undo a gig merge",
+      description: "Restore both gig records from the snapshot for a merge ID. Refuses to overwrite edits made after the merge.",
+      inputSchema: { id: z.number().int().positive() },
+      annotations: WRITE_IDEMPOTENT,
+    },
+    ({ id }) => runTool(() => undoGigMerge(id)),
   );
 
   server.registerTool(

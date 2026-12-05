@@ -1,3 +1,5 @@
+import { listingIdentity } from "./listing-identity.js";
+export { listingIdentity } from "./listing-identity.js";
 import { createHash } from "node:crypto";
 import { getDb, withTransaction } from "./db.js";
 import { ensureGig, getGig, gigKey, setOutcome, setStatus, type DbOption } from "./gigs.js";
@@ -113,9 +115,22 @@ export function recordApplication(
     const gig = getGig(details.gigKey, { db });
     if (!gig) throw new Error(`No gig with key "${details.gigKey}"`);
 
-    const existing = db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as
+    let existing = db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as
       | ApplicationRow
       | undefined;
+    // A source can supply the actual date on a later import. Replace the
+    // observation timestamp while retaining every subsequent stage change.
+    if (existing?.date_known === 0 && details.submittedAt && details.dateKnown !== false) {
+      db.prepare(`UPDATE applications SET submitted_at = ?, date_known = 1,
+        stage_updated_at = CASE WHEN stage = 'applied' AND stage_updated_at = ?
+          THEN ? ELSE stage_updated_at END WHERE gig_key = ?`)
+        .run(submittedAt, existing.submitted_at, submittedAt, details.gigKey);
+      db.prepare(`UPDATE application_stage_history SET at = ?
+        WHERE gig_key = ? AND kind = 'stage' AND from_stage IS NULL`).run(submittedAt, details.gigKey);
+      db.prepare("UPDATE application_drafts SET submitted_at = ? WHERE gig_key = ? AND status = 'submitted'")
+        .run(submittedAt, details.gigKey);
+      existing = db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as unknown as ApplicationRow;
+    }
     const sentFrom = normalizeAddress(details.sentFrom);
     if (existing && (existing.channel !== "unknown" || details.channel === "unknown")) {
       // A retry never rewrites the evidence, but it may supply the address nobody knew.
@@ -315,7 +330,8 @@ export interface ImportedApplication {
   externalId?: string;
   /** How it was sent: a platform id (`linkedin-easy-apply`, `greenhouse`), `manual`, `mail`. */
   channel: string;
-  submittedAt: string;
+  /** Omit when the source does not supply a submission date. */
+  submittedAt?: string;
   resumeUsed?: string | null;
   coverLetterUsed?: string | false | null;
   answerSetUsed?: string | null;
@@ -330,7 +346,7 @@ export interface ImportedApplicationResult {
   gigKey: string;
   /** A gig row was created for it (no stored gig matched). */
   gigCreated: boolean;
-  /** False when an application for that gig was already on record (nothing was overwritten). */
+  /** False when an application for that gig was already on record. */
   recorded: boolean;
   stage: ApplicationStage;
 }
@@ -357,7 +373,7 @@ export function importApplications(rows: readonly ImportedApplication[], opts: D
       if (!identity) throw new Error(`${where}: "url" must be the real http(s) listing or application URL`);
       if (!row.title?.trim()) throw new Error(`${where}: "title" is required`);
       if (!row.channel?.trim()) throw new Error(`${where}: "channel" is required`);
-      if (Number.isNaN(Date.parse(row.submittedAt))) throw new Error(`${where}: "submittedAt" is not a date`);
+      if (row.submittedAt !== undefined && Number.isNaN(Date.parse(row.submittedAt))) throw new Error(`${where}: "submittedAt" is not a date`);
       if (row.stage !== undefined && !isApplicationStage(row.stage)) throw new Error(`${where}: unknown stage "${String(row.stage)}"`);
       if ((row.sourceId === undefined) !== (row.externalId === undefined)) {
         throw new Error(`${where}: "sourceId" and "externalId" go together`);
@@ -384,6 +400,7 @@ export function importApplications(rows: readonly ImportedApplication[], opts: D
         answersUsed: null,
         confirmation: row.confirmation ?? null,
         submittedAt: row.submittedAt,
+        dateKnown: row.submittedAt !== undefined,
       }, { db, learnedFrom: "import", evidence: row.url });
       let stage = application.stage;
       if (recorded && row.stage && row.stage !== "applied") {
@@ -432,30 +449,6 @@ export const CONFIRMATION_LOOKBACK_DAYS = 30;
 export function hasRecentApplications(now: number, opts: DbOption = {}): boolean {
   const cutoff = new Date(now - CONFIRMATION_LOOKBACK_DAYS * 86_400_000).toISOString();
   return Boolean((opts.db ?? getDb()).prepare("SELECT 1 FROM applications WHERE submitted_at >= ? LIMIT 1").get(cutoff));
-}
-
-/**
- * What makes two URLs the same listing: a LinkedIn job id, otherwise the
- * URL without its fragment and `utm_*` parameters. Undefined for anything
- * that is not an http(s) URL.
- */
-export function listingIdentity(value: string): string | undefined {
-  try {
-    const url = new URL(value);
-    if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
-    const linkedinJob = /^(?:www\.)?linkedin\.com$/.test(url.hostname)
-      ? url.pathname.match(/^\/jobs\/view\/(?:[^/]*-)?(\d+)\/?$/)?.[1]
-      : undefined;
-    if (linkedinJob) return `linkedin:${linkedinJob}`;
-    url.hash = "";
-    for (const key of [...url.searchParams.keys()]) {
-      if (key.toLowerCase().startsWith("utm_")) url.searchParams.delete(key);
-    }
-    url.searchParams.sort();
-    return url.href;
-  } catch {
-    return undefined;
-  }
 }
 
 interface ConfirmationEmail {
