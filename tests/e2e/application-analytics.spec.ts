@@ -29,7 +29,7 @@ test("metrics shows recorded movement, a small sample, and local feedback reason
 });
 
 test("positioning ranks replies and recurring questions with the applications behind them", async ({ page }) => {
-  const { closeDb, importApplications, raiseNeedsAnswer, resolveNeedsAnswer } = await import("../../src/lib/store");
+  const { closeDb, importApplications, raiseNeedsAnswer, resolveNeedsAnswer, setApplicationStage } = await import("../../src/lib/store");
   const submittedAt = new Date(Date.now() - 14 * 86_400_000).toISOString();
   const titles = ["Chief Technology Officer", "Senior Engineer", "Solutions Architect", "Product Manager"];
   const applications = importApplications(titles.map((title, index) => ({
@@ -38,7 +38,12 @@ test("positioning ranks replies and recurring questions with the applications be
     channel: "manual",
     submittedAt,
     stage: index === 0 ? "interview" : index === 1 ? "rejected" : "applied",
+    stageAt: new Date(Date.parse(submittedAt) + 86_400_000).toISOString(),
   })));
+  // Preserve the interview milestone without leaving an active conversation
+  // in the database shared with pipeline.spec.ts.
+  setApplicationStage(applications[0]!.gigKey, "withdrawn", { source: "import" });
+
   // Two distinct postings count even if a second platform records the same prompt.
   const prompt = "Do you hold a professional licence?";
   const raise = (question: string, index: number, platform = "lever") =>
