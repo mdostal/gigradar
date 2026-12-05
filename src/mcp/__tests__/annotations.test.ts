@@ -79,6 +79,7 @@ const EXPECTED = {
   answer_needed: WRITE_IDEMPOTENT,
   record_application: WRITE_IDEMPOTENT,
   import_applications: WRITE_IDEMPOTENT,
+  set_application_stage: WRITE_IDEMPOTENT,
   import_tracker_rows: WRITE_IDEMPOTENT,
   import_profile_snapshot: WRITE_OPEN_WORLD,
   audit_profiles: READ_ONLY,

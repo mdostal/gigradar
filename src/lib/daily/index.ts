@@ -51,12 +51,12 @@ export interface DailyBriefView {
 }
 
 function clock(config: unknown, now: Date) {
-  const { lines, timezone, settings, dueRules } = readDailyConfig(config);
+  const { lines, timezone, settings, dueRules, assessmentPolicy } = readDailyConfig(config);
   const day = localDay(now, timezone);
   // "New" means first seen since the start of yesterday: the overnight
   // build then still holds what arrived the day before.
   const newSinceMs = localDayStartMs(previousDay(day), timezone);
-  return { lines, timezone, settings, dueRules, day, newSinceMs, slot: refreshSlot(now, timezone, settings.refreshesPerDay) };
+  return { lines, timezone, settings, dueRules, assessmentPolicy, day, newSinceMs, slot: refreshSlot(now, timezone, settings.refreshesPerDay) };
 }
 
 function buildPicks(gigs: StoredGig[], groupId: string, c: ReturnType<typeof clock>, now: Date): DailyPick[] {
@@ -93,7 +93,7 @@ export function readDailyBrief(config: unknown, groupId: string, opts: DailyBrie
       const gig = byKey.get(p.gigKey);
       return { ...p, currentStatus: gig?.status ?? null, unavailable: Boolean(gig?.unavailableSince) };
     }),
-    actions: listDailyActions({ groupId, lines: c.lines, dueRules: c.dueRules, now, gigs, schedulingApproval: raw?.schedulingPolicy?.mode !== "manual" && !raw?.autoFire?.killSwitch }, db),
+    actions: listDailyActions({ groupId, lines: c.lines, dueRules: c.dueRules, assessmentPolicy: c.assessmentPolicy, timezone: c.timezone, now, gigs, schedulingApproval: raw?.schedulingPolicy?.mode !== "manual" && !raw?.autoFire?.killSwitch }, db),
     activity: listDailyActivity({ sinceMs: c.newSinceMs, gigs, inLine: (key) => linesOf(key).includes(groupId) }, db),
   };
 }

@@ -1,4 +1,5 @@
 import type { ApplicationDueItem } from "@/lib/store/application-due";
+import { ASSESSMENT_KIND_LABELS } from "@/lib/assessments/kinds";
 
 const labels: Record<ApplicationDueItem["kind"], string> = {
   assessment: "Assessment due",
@@ -31,6 +32,7 @@ export function ApplicationDueList({ items, now, timezone }: {
                 {(item.source || item.kind === "networking-follow-up") && item.kind !== "scheduled" && item.at && Date.parse(item.at) < now && <> · Overdue</>}
               </span>
               {item.at && <time dateTime={item.at} title={timezone ?? "UTC"}>{format.format(new Date(item.at))}</time>}
+              {item.verdict && <AssessmentVerdictNote verdict={item.verdict} reply={item.assessmentReply} />}
               {item.briefing && <AssessmentBriefing briefing={item.briefing} />}
             </li>
           ))}
@@ -40,10 +42,36 @@ export function ApplicationDueList({ items, now, timezone }: {
   );
 }
 
+const VERDICT_LABELS = { take: "Take it", decline: "Decline", ask: "Your call" } as const;
+
+/** The verdict under the owner's assessment policy (PANT-1966), its reasons, and the drafted reply. */
+function AssessmentVerdictNote({ verdict, reply }: {
+  verdict: NonNullable<ApplicationDueItem["verdict"]>;
+  reply: ApplicationDueItem["assessmentReply"];
+}) {
+  return (
+    <div className="w-full pt-1">
+      <p><strong>Policy verdict: {VERDICT_LABELS[verdict.verdict]}</strong>{" · "}{verdict.reasons.join(" ")}</p>
+      {reply && (
+        <details className="pt-1">
+          <summary className="cursor-pointer">Drafted reply{reply.state === "check-send" ? " (check Sent before replying again)" : ""}</summary>
+          <pre className="mt-1 whitespace-pre-wrap font-sans">{reply.draft}</pre>
+          <p className="mt-1">Sent only under the reply approval policy; approve it on Today.</p>
+        </details>
+      )}
+    </div>
+  );
+}
+
 function AssessmentBriefing({ briefing }: { briefing: NonNullable<ApplicationDueItem["briefing"]> }) {
   const { platform, attemptLimit, minutes, tests, languages, proctoring, rules, provider, unknown, flags } = briefing;
+  const { kind, timeCapMinutes, typicalMinutes, sections, oneSitting, skipRules, antiCheat, humanContact } = briefing;
+  const yesNo = (value: boolean | null | undefined) => value == null ? null : value ? "Yes" : "No";
   const facts = [
-    ["Platform", platform], ["Attempts", attemptLimit], ["Stated length", minutes === null ? null : `${minutes} min`],
+    ["Platform", platform], ["Kind", kind ? ASSESSMENT_KIND_LABELS[kind] : null], ["Attempts", attemptLimit], ["Stated length", minutes === null ? null : `${minutes} min`],
+    ["Time cap", timeCapMinutes == null ? null : `${timeCapMinutes} min`], ["Stated typical time", typicalMinutes == null ? null : `${typicalMinutes} min`],
+    ["Sections", sections ?? null], ["One sitting", yesNo(oneSitting)], ["Skip rules", skipRules ?? null],
+    ["Anti-cheat", yesNo(antiCheat)], ["Spoken with a person yet", yesNo(humanContact)],
     ["Topics stated in the invite", tests], ["Languages stated in the invite", languages],
     ["Proctoring stated in the invite", proctoring], ["Rules stated in the invite", rules],
   ] as const;

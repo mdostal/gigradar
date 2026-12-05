@@ -5,6 +5,9 @@ import { readRawConfig } from "@/lib/config/save";
 import { analyticsMinimum, withApplicationDimensions } from "@/lib/metrics/application-dimensions";
 import { countFeedbackReasons, feedbackTexts } from "@/lib/metrics/feedback";
 import { METRICS_DATE_RANGE_OPTIONS, type MetricsDateRange } from "@/lib/metrics/metrics-calc";
+import { computeAssessmentAnalytics } from "@/lib/metrics/assessment-analytics";
+import { listAssessmentHistory } from "@/lib/store/assessments";
+import { readDailyConfig } from "@/lib/daily/settings";
 import { MetricsClient } from "./metrics-client";
 import { loadMetricsData } from "../metrics-data";
 
@@ -30,6 +33,11 @@ export default function MetricsPage() {
   ])) as Record<MetricsDateRange, ReturnType<typeof countFeedbackReasons>>;
   const config = readRawConfig();
   const dueRules = ApplicationDueConfigSchema.safeParse(config.applicationDue);
+  const { assessmentPolicy, timezone } = readDailyConfig(config);
+  const assessments = listAssessmentHistory({ policy: assessmentPolicy, timezone });
+  const assessmentsByRange = Object.fromEntries(METRICS_DATE_RANGE_OPTIONS.map(({ value }) => [
+    value, computeAssessmentAnalytics(assessments, value, now),
+  ])) as Record<MetricsDateRange, ReturnType<typeof computeAssessmentAnalytics>>;
   return <MetricsClient
     gigs={gigs}
     drafts={drafts}
@@ -38,6 +46,7 @@ export default function MetricsPage() {
     now={now}
     analyticsMinimum={analyticsMinimum(config)}
     reasonsByRange={reasonsByRange}
+    assessmentsByRange={assessmentsByRange}
     ghostAfterDays={dueRules.data?.ghostAfterDays ?? 30}
     blockers={recurringScreeningBlockers(listNeedsAnswer())}
   />;

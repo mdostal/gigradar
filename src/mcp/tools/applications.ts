@@ -1,5 +1,7 @@
 import { listApplicationDue } from "../../lib/store/application-due.js";
 import { ApplicationDueConfigSchema } from "../../lib/config/schema.js";
+import { readDailyConfig } from "../../lib/daily/settings.js";
+import { RECORDABLE_STAGES, recordApplicationStage } from "../../lib/store/application-stage-record.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -17,10 +19,14 @@ const answerSetUsed = z.string().trim().min(1).max(200).nullable().optional()
 export function registerApplicationTools(server: McpServer): void {
   server.registerTool("list_application_due", {
     title: "List application deadlines and follow-ups",
-    description: "Read the local time-ordered due list, including pre-start assessment briefings, deadlines, replies needed and applications waiting for a response.",
+    description: "Read the local time-ordered due list, including pre-start assessment briefings with the take/decline/ask verdict under the owner's assessment policy (and the drafted reply to a declined invite), deadlines, replies needed and applications waiting for a response.",
     inputSchema: {},
     annotations: READ_ONLY,
-  }, () => runTool(() => listApplicationDue(ApplicationDueConfigSchema.safeParse(readRawConfig()?.applicationDue).data)));
+  }, () => runTool(() => {
+    const raw = readRawConfig();
+    const { timezone, assessmentPolicy } = readDailyConfig(raw);
+    return listApplicationDue(ApplicationDueConfigSchema.safeParse(raw?.applicationDue).data, Date.now(), { policy: assessmentPolicy, timezone });
+  }));
 
   server.registerTool("get_daily_brief", {
     title: "Read the daily brief per line of work",
@@ -94,4 +100,16 @@ export function registerApplicationTools(server: McpServer): void {
     },
     annotations: WRITE_IDEMPOTENT,
   }, ({ applications }) => runTool(() => importApplications(applications)));
+
+  server.registerTool("set_application_stage", {
+    title: "Record an application stage after the fact",
+    description: "Move an already recorded application to a stage that happened elsewhere, such as withdrawn, or record that its assessment was declined (\"assessment-declined\": an event that settles its assessment invites; the stage itself is unchanged). import_applications leaves a recorded application unchanged; use this instead. Setting the same stage again changes nothing. This local write sends nothing.",
+    inputSchema: {
+      gigKey: z.string().trim().min(1),
+      stage: z.enum(RECORDABLE_STAGES),
+      at: z.iso.datetime({ offset: true }).optional().describe("When it happened, with timezone. Defaults to now."),
+      note: z.string().trim().min(1).max(500).optional().describe("What backs it, such as where you withdrew. Never an answer or a secret."),
+    },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ gigKey, stage, at, note }) => runTool(() => recordApplicationStage(gigKey, stage, at, note)));
 }
