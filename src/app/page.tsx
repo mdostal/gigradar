@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+import { SessionAlerts } from "./session-alerts";
 import { BoardSyncStatus } from "./board-sync-status";
 import { TrackerIntegrationPrompt } from "./tracker-integration-prompt";
 import { registeredTrackerSourceIds } from "@/lib/trackers/register-all";
@@ -46,6 +48,7 @@ export default function HomePage() {
 
   return (
     <main className="mx-auto max-w-[88rem] p-6">
+      <Suspense fallback={null}><SessionAlerts /></Suspense>
       <DashboardOverviewClient gigs={gigs} drafts={drafts} submissions={submissions} now={now} />
       <MailCoverageNotice coverage={mailCoverage(configuredSources)} />
       <FiledReceiptsNotice moved={listMailMoves({ states: ["moved"] }).length} />

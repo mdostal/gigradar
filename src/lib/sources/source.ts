@@ -49,6 +49,8 @@ export interface Source {
    * overrides this default.
    */
   applicationFormat?: DraftFormat;
+  /** A rolling feed where absence from a scan does not imply delisting. */
+  incremental?: boolean;
 }
 
 const registry = new Map<string, Source>();
