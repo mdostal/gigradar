@@ -1,9 +1,46 @@
+import { listApplicationDue } from "../../lib/store/application-due.js";
+import { ApplicationDueConfigSchema } from "../../lib/config/schema.js";
+import { readRawConfig } from "../../lib/config/save.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { recordApplication } from "../../lib/store/applications.js";
-import { runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
+import { applyTally } from "../../lib/store/apply-attempts.js";
+import { APPLICATION_STAGES } from "../../lib/store/application-stages.js";
+import { importApplications, recordApplication } from "../../lib/store/applications.js";
+import { readDailyBrief, readDailyBriefs } from "../../lib/daily/index.js";
+import { READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
 
 export function registerApplicationTools(server: McpServer): void {
+  server.registerTool("list_application_due", {
+    title: "List application deadlines and follow-ups",
+    description: "Read the local time-ordered due list, including pre-start assessment briefings, deadlines, replies needed and applications waiting for a response.",
+    inputSchema: {},
+    annotations: READ_ONLY,
+  }, () => runTool(() => listApplicationDue(ApplicationDueConfigSchema.safeParse(readRawConfig()?.applicationDue).data)));
+
+  server.registerTool("get_daily_brief", {
+    title: "Read the daily brief per line of work",
+    description: "Read today's brief for each line of work (config group): the top new opportunities ranked by posted pay, fit and closing date, the actions due from the owner (questions, captchas, unsent forms, interviews, deadlines, replies, follow-ups) and what was sent, answered and rejected since yesterday. The top list is the stored one the scheduler rebuilds up to four times a day; this read never rebuilds or changes it.",
+    inputSchema: {
+      groupId: z.string().trim().min(1).optional().describe("One line of work (a config group id). Omit for every line."),
+    },
+    annotations: READ_ONLY,
+  }, ({ groupId }) => runTool(() => {
+    const config = readRawConfig();
+    if (groupId === undefined) return { lines: readDailyBriefs(config) };
+    const brief = readDailyBrief(config, groupId);
+    if (!brief) throw new Error(`No group "${groupId}" in config. Use get_config to list the groups.`);
+    return { lines: [brief] };
+  }));
+
+  server.registerTool("get_apply_tally", {
+    title: "Read application attempt counts",
+    description: "Count local application attempts by UTC day, platform and status.",
+    inputSchema: {
+      sinceIso: z.iso.datetime({ offset: true }).optional().describe("Only count attempts after this timestamp."),
+    },
+    annotations: READ_ONLY,
+  }, ({ sinceIso }) => runTool(() => applyTally({ sinceIso, byDay: true })));
+
   server.registerTool("record_application", {
     title: "Record a sent application",
     description: "Record an application after it has been sent. Stores the actual channel, resume, answers and observed confirmation. This local write never submits an application.",
@@ -14,7 +51,29 @@ export function registerApplicationTools(server: McpServer): void {
       answersUsed: z.record(z.string(), z.string()).nullable().describe("Questions mapped to answers actually sent. Use an empty object for no answers or null if unknown."),
       confirmation: z.string().trim().min(1).nullable().describe("Observed confirmation text, URL or receipt reference, if available."),
       submittedAt: z.iso.datetime({ offset: true }).optional().describe("Submission time with timezone. Defaults to now."),
+      sentFrom: z.string().trim().max(254).optional().describe("The email address the application was sent from, when known. Replies go there, so gigradar can say when no connected mailbox reads it."),
     },
     annotations: WRITE_IDEMPOTENT,
   }, (details) => runTool(() => recordApplication(details)));
+
+  server.registerTool("import_applications", {
+    title: "Import applications made elsewhere",
+    description: "Record applications that were made outside gigradar (by hand, by another tool, on a board gigradar does not scan), up to 500 at a time, without running a scan. Each row is matched to a stored gig by sourceId + externalId, then by URL, and otherwise gets its own gig under the \"import\" source. All or nothing; importing the same rows again changes nothing. This local write never submits an application.",
+    inputSchema: {
+      applications: z.array(z.object({
+        url: z.string().url().describe("The real listing or application URL, never a search page."),
+        title: z.string().trim().min(1),
+        company: z.string().trim().min(1).optional(),
+        sourceId: z.string().trim().min(1).optional().describe("With externalId, names the stored gig directly."),
+        externalId: z.string().trim().min(1).optional(),
+        channel: z.string().trim().min(1).max(100).describe("How it was sent: a platform id such as linkedin-easy-apply, or manual."),
+        submittedAt: z.iso.datetime({ offset: true }).describe("Submission time with timezone."),
+        resumeUsed: z.string().trim().min(1).nullable().optional(),
+        confirmation: z.string().trim().min(1).nullable().optional(),
+        stage: z.enum(APPLICATION_STAGES).optional().describe("Where it stands now, when known. Defaults to applied."),
+        stageAt: z.iso.datetime({ offset: true }).optional().describe("When it reached that stage, when known."),
+      })).min(1).max(500),
+    },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ applications }) => runTool(() => importApplications(applications)));
 }

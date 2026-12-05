@@ -115,6 +115,62 @@ function start(options: Parameters<typeof startScheduler>[0]): SchedulerHandle {
   return handle;
 }
 
+it("rebuilds the daily brief on its own minute job, without a scan schedule, and stops it", async () => {
+  const now = Date.parse("2026-12-04T08:00:00Z");
+  const config = makeConfig();
+  const refreshDailyBriefsFn = vi.fn(() => ["g1"]);
+  const handle = start({ loadConfigFn: () => config, now: () => now, refreshDailyBriefsFn });
+  expect(handle.getJob()).toBeUndefined();
+  const job = handle.getDailyBriefJob()!;
+  await job.trigger();
+  expect(refreshDailyBriefsFn).toHaveBeenCalledWith(config, { now: new Date(now) });
+  handle.stop();
+  expect(job.isStopped()).toBe(true);
+  await job.trigger();
+  expect(refreshDailyBriefsFn).toHaveBeenCalledTimes(1);
+});
+
+it("runs tracker sync independently of scans and stops its cron job", async () => {
+  let now = Date.parse("2026-12-04T08:00:00Z");
+  const config = makeConfig({ profile: { ...makeConfig().profile, timezone: "America/Los_Angeles" } });
+  const runDailyTrackerSyncFn = vi.fn(async () => ({
+    day: "2026-12-04", moved: 0, new: 0, unmatched: 0, unknownLabels: 0,
+    needsSignIn: [], needsHuman: [], failed: [], synced: ["example"],
+  }));
+  const handle = start({ loadConfigFn: () => config, now: () => now, runDailyTrackerSyncFn });
+  expect(handle.getJob()).toBeUndefined();
+  const job = handle.getDailyTrackerJob()!;
+  await job.trigger();
+  await job.trigger();
+  expect(runDailyTrackerSyncFn).toHaveBeenCalledTimes(1);
+  expect(runDailyTrackerSyncFn).toHaveBeenCalledWith({
+    config, timezone: "America/Los_Angeles", now: "2026-12-04T08:00:00.000Z",
+  });
+  now += 86_400_000;
+  await job.trigger();
+  expect(runDailyTrackerSyncFn).toHaveBeenCalledTimes(2);
+  handle.stop();
+  expect(job.isStopped()).toBe(true);
+});
+
+it("reads every connected mailbox once a day, independently of scans, and stops its cron job", async () => {
+  let now = Date.parse("2026-12-04T08:00:00Z");
+  const config = makeConfig({ profile: { ...makeConfig().profile, timezone: "America/Los_Angeles" } });
+  const runDailyMailSweepFn = vi.fn(async () => ({ day: "2026-12-04", read: ["example-mail"], needsSignIn: [], failed: [] }));
+  const handle = start({ loadConfigFn: () => config, now: () => now, runDailyMailSweepFn, runDailyTrackerSyncFn: vi.fn(async () => undefined) });
+  expect(handle.getJob()).toBeUndefined();
+  const job = handle.getDailyMailJob()!;
+  await job.trigger();
+  await job.trigger();
+  expect(runDailyMailSweepFn).toHaveBeenCalledTimes(1);
+  expect(runDailyMailSweepFn).toHaveBeenCalledWith({ config, timezone: "America/Los_Angeles", now: "2026-12-04T08:00:00.000Z" });
+  now += 86_400_000;
+  await job.trigger();
+  expect(runDailyMailSweepFn).toHaveBeenCalledTimes(2);
+  handle.stop();
+  expect(job.isStopped()).toBe(true);
+});
+
 describe("deriveBaseIntervalMs", () => {
   it("derives the gap between a pattern's next two runs", () => {
     // Every second, 6-field (seconds-precision) pattern.
@@ -304,6 +360,45 @@ describe("startScheduler: per-source backoff filtering across cycles", () => {
     clock += 501; // now past the backoff window (500 + 501 > 1000)
     await job.trigger(); // cycle 3: flaky is retried
     expect(runRadarFn.mock.calls[2]?.[0]?.sources.map((s) => s.id)).toEqual(["flaky", "healthy"]);
+  });
+
+  it("PANT-1846: every cycle logs one sweep summary line with the finish time, scan counts, errored and backed-off sources and the application counts", async () => {
+    const config = makeConfig({
+      schedule: "*/1 * * * * *",
+      sources: [{ id: "flaky", enabled: true }, { id: "healthy", enabled: true }],
+    });
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const summaries = () => logSpy.mock.calls
+      .map((call) => String(call[0]))
+      .filter((line) => line.startsWith("gigradar scheduler: sweep summary "))
+      .map((line) => JSON.parse(line.slice("gigradar scheduler: sweep summary ".length)) as Record<string, unknown>);
+
+    let clock = Date.UTC(2026, 0, 2, 8, 0, 0);
+    let call = 0;
+    const found = [makeMatchResult("1", "green"), makeMatchResult("2", "yellow"), makeMatchResult("3", "red")];
+    const runRadarFn = vi.fn(async (): Promise<RunRadarResult> => {
+      call += 1;
+      if (call === 1) return { results: found, passed: found.slice(0, 2), errors: [{ sourceId: "flaky", message: "boom" }], newlyInsertedKeys: [] };
+      return emptyResult();
+    });
+
+    const handle = start({ loadConfigFn: () => config, runRadarFn, now: () => clock, exitFn: vi.fn() });
+    const job = handle.getJob() as Cron;
+    const noApplications = { drafted: 0, draftFailures: 0, submitted: 0, held: 0, failed: 0, state: "disabled" };
+
+    await job.trigger(); // cycle 1: flaky errors
+    expect(summaries()).toEqual([
+      { finishedAt: "2026-01-02T08:00:00.000Z", found: 3, passed: 2, failedSources: ["flaky"], skippedSources: [], applications: noApplications },
+    ]);
+
+    clock += 500; // inside flaky's backoff window, so it is skipped
+    await job.trigger();
+    expect(summaries()).toHaveLength(2);
+    expect(summaries()[1]).toEqual(
+      { finishedAt: "2026-01-02T08:00:00.500Z", found: 0, passed: 0, failedSources: [], skippedSources: ["flaky"], applications: noApplications },
+    );
+    // Source ids and counts only: the source's error text is not in the summary.
+    expect(JSON.stringify(summaries())).not.toContain("boom");
   });
 
   it("resets a source's backoff to the base interval once it succeeds again", async () => {
@@ -608,6 +703,7 @@ describe("startScheduler: auto-draft-on-scan (Config.autoDraftOnScan)", () => {
   it("one eligible gig's stageApplication() call fails (mocked): the OTHER eligible gigs in that same cycle still get drafted", async () => {
     setEnvVar("ANTHROPIC_API_KEY", "fake-api-key");
     vi.spyOn(console, "error").mockImplementation(() => {});
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     const passed = [makeMatchResult("fails", "green"), makeMatchResult("ok-1", "green"), makeMatchResult("ok-2", "green")];
     const runRadarFn = vi.fn(async (): Promise<RunRadarResult> => ({ results: passed, passed, errors: [], newlyInsertedKeys: [] }));
     const stageApplicationFn = vi.fn(async (r: MatchResult): Promise<ApplicationDraft> => {
@@ -623,6 +719,11 @@ describe("startScheduler: auto-draft-on-scan (Config.autoDraftOnScan)", () => {
     expect(stageApplicationFn).toHaveBeenCalledTimes(3);
     const attemptedIds = stageApplicationFn.mock.calls.map((call) => (call[0] as MatchResult).gig.externalId);
     expect(attemptedIds).toEqual(["fails", "ok-1", "ok-2"]);
+    // PANT-1846: the sweep summary counts the failed draft apart from the two that were staged.
+    const summaryLine = logSpy.mock.calls.map((call) => String(call[0])).find((line) => line.startsWith("gigradar scheduler: sweep summary "));
+    expect(JSON.parse(summaryLine!.slice("gigradar scheduler: sweep summary ".length)).applications).toMatchObject({
+      state: "completed", drafted: 2, draftFailures: 1, submitted: 0,
+    });
   });
 
   it("a successful auto-draft cycle's log output includes a one-line summary of how many gigs were auto-drafted", async () => {

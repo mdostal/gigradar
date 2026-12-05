@@ -222,8 +222,15 @@ export interface SourceConfig {
    * `"gmail-digest"` (email-digest-ingestion epic): same fallback-routing
    * mechanism, extended a second time — routes to `gmailDigestSource`
    * (src/lib/sources/gmail-digest-source.ts) instead.
+   *
+   * `"imap-mailbox"` (#294): a mailbox read over IMAP with an app password,
+   * for providers and people without an OAuth client. It is a mailbox only:
+   * the scan never asks it for gigs, the inbox sweep reads it
+   * (src/lib/inbox/imap-sweep.ts). Settings: `imapHost`, `imapPort`
+   * (default 993), `imapUser`, and `imapPassword`, which must be an
+   * `"env:VAR"` reference.
    */
-  kind?: "custom-llm" | "gmail-digest";
+  kind?: "custom-llm" | "gmail-digest" | "imap-mailbox";
   /** Opaque per-source settings (session cookie ref, query, etc.). Never store raw secrets here in OSS — reference an env/keychain entry. */
   settings?: Record<string, unknown>;
   /**
@@ -376,14 +383,25 @@ export interface RankBucketAssignment {
 }
 
 /** Full user configuration. Lives in the user's own storage, never in the repo. */
+/**
+ * Pay and availability for applications, in USD. The asks are what gets
+ * quoted when a form or posting asks. The floors are private: they only
+ * decide whether a gig is worth drafting for, and are never written into a
+ * prompt, a draft, a form answer or a message.
+ */
 export interface ApplicationTerms {
   hourlyAsk: number;
+  /** Private. A filter only. */
   hourlyFloor: number;
+  /** Private. A filter only. */
   annualFloor: number;
+  /** Salary to quote for a full-time role with no posted range. Omitted: no figure is quoted. */
+  annualAsk?: number;
   availableWeeklyHours: number;
 }
 
 export interface Config {
+  applicationAnalytics?: { minimumApplications: number };
   content?: ContentConfig;
   /** Optional application compensation and availability preferences in USD. */
   applicationTerms?: ApplicationTerms;
@@ -433,6 +451,29 @@ export interface Config {
    * pattern as autoDraftOnScan above.
    */
   notifyOnGreenMatch?: boolean;
+  applicationDue?: {
+    /** Days without movement. Zero disables the corresponding rule. */
+    nudgeAfterDays?: number;
+    ghostAfterDays?: number;
+    closeWhenPostingCloses?: boolean;
+  };
+  /**
+   * The daily brief (PANT-1910): per line of work (config group), the best
+   * new opportunities of the day. Every field is optional; omitted => the
+   * defaults in src/lib/daily/settings.ts.
+   */
+  dailyBrief?: {
+    /** How many opportunities each line's brief lists. Default 10. */
+    size?: number;
+    /** How many times a day the brief is rebuilt (1 to 4). Default 4: once overnight, then every six hours. */
+    refreshesPerDay?: number;
+    /** How much pay, fit and closing date each count in the ranking. Relative; they need not sum to 1. */
+    weights?: { pay?: number; fit?: number; closing?: number };
+    /** A listing closing within this many days ranks higher the sooner it closes. Default 14. */
+    closingWindowDays?: number;
+    /** When a day has fewer new opportunities than `size`, still-new ones first seen within this many days fill the list. Default 7; 0 turns it off. */
+    carryOverDays?: number;
+  };
   /**
    * Opt-in: when true, marking a gig "applied" (dashboard's status change,
    * updateGigStatusAction) best-effort auto-generates and persists its
@@ -474,6 +515,12 @@ export interface Config {
    * `autoFire.killSwitch` still stops every mode.
    */
   submitPolicy?: SubmitPolicyConfig;
+  /**
+   * How the apply queue is drained: per-platform daily caps and the retry
+   * limit. See `ApplyConfig` below and `src/lib/apply/queue.ts`. Omitted =>
+   * the built-in defaults (`DEFAULT_PLATFORM_RATE_LIMITS`, 3 attempts).
+   */
+  apply?: ApplyConfig;
   /**
    * Which app-icon option (favicon + in-app header mark) to render — an id
    * from `APP_ICONS` in src/lib/app-icons.ts. Omitted (or an id that no
@@ -524,6 +571,29 @@ export interface Config {
    * agent-chat-loop.ts's runTurnLoop() for the exact scope boundary.
    */
   chatAutoApproveConfigEdits?: boolean;
+  /**
+   * Memory adapter (#255). Omitted => the built-in SQLite store only,
+   * byte-identical to every install before this field existed. See
+   * `MemoryConfig` below and `src/lib/memory/`.
+   */
+  memory?: MemoryConfig;
+}
+
+/**
+ * Selects a second memory backend beside the built-in SQLite store
+ * (`src/lib/memory/`). The local store is always written; the backend named
+ * here receives a copy of each record and is asked first on recall. If it
+ * fails, gigradar raises an issue and carries on with the local store.
+ */
+export interface MemoryConfig {
+  /** A registered backend's id. "local" means the built-in store only. */
+  backend: string;
+  /** Path to the module that registers the backend (absolute, or relative to the directory holding config.json). Not needed when the backend is already registered. */
+  plugin?: string;
+  /** Passed to the backend. Top-level "env:VAR_NAME" strings are resolved first; keep secrets as references, never raw values. */
+  settings?: Record<string, unknown>;
+  /** How long one backend call may take before it counts as failed. Default 5000. */
+  timeoutMs?: number;
 }
 
 /**
@@ -601,6 +671,31 @@ export interface SubmitPolicyConfig {
   dryRun?: boolean;
 }
 
+/** A cap on applications to one platform. */
+export interface PlatformRateLimit {
+  /** Most applications submitted on the platform in any rolling 24 hours. 0 switches the platform off. */
+  perDay: number;
+}
+
+/**
+ * Apply-queue settings (`Config.apply`). Separate from `submitPolicy`:
+ * that decides whether an application is sent at all, this paces the ones
+ * that are.
+ */
+export interface ApplyConfig {
+  /** Local daily drain time (HH:mm in profile.timezone). Omit to disable. */
+  dailyDrainTime?: string;
+  /**
+   * Daily caps keyed by platform id (see `platformForUrl()`), e.g.
+   * `{ "linkedin-easy-apply": { "perDay": 40 } }`. An entry here replaces
+   * the built-in default for that platform; a platform with neither is
+   * uncapped.
+   */
+  rateLimits?: Record<string, PlatformRateLimit>;
+  /** How many times a queue item is tried before a `failed` result parks it. Omitted => 3. */
+  maxAttempts?: number;
+}
+
 /**
  * One row of `evaluateAutoFire()`'s append-only decision log
  * (`autofire_decisions` table, graduated-auto-fire-trust epic) -- written
@@ -646,6 +741,14 @@ export interface Gig {
   employmentType?: "contract" | "fractional" | "full-time";
   stage?: "fresh" | "stale" | "proposed" | "unknown";
   postedAt?: string;          // ISO date
+  /**
+   * When the listing stops taking applications (ISO date or datetime), when
+   * the source states one: a JobPosting's `validThrough`, an RFP or grant
+   * deadline. Unset means the source did not say, never a guess. The daily
+   * brief ranks a listing that closes soon ahead of an equal one that does
+   * not (src/lib/daily/brief.ts).
+   */
+  closesAt?: string;
   description?: string;
   raw?: unknown;              // original payload for debugging
   /**

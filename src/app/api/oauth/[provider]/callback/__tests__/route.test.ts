@@ -64,7 +64,7 @@ describe("GET /api/oauth/[provider]/callback", () => {
 
     expect(res.status).toBe(307);
     const location = res.headers.get("location")!;
-    expect(location).toContain("/config");
+    expect(location).toContain("/config/mail");
     expect(location).toContain("gmailError=missing-params");
     expect(exchangeCodeForTokensMock).not.toHaveBeenCalled();
   });

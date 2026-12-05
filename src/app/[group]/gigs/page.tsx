@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { readRawConfig } from "@/lib/config/save";
 import { DashboardClient } from "../../dashboard-client";
 import { SyncStatusDropdown } from "../../sync-status-dropdown";
-import { SYNC_STATUS_SOURCES } from "../../sync-status-registry";
+import { syncStatusSources } from "../../sync-status-registry";
 import { extractRankBucketLabels, loadDashboardData, resolveGroupLabel, resolveHideOutOfBandDefault } from "../../dashboard-data";
 
 // dashboard-drafts-data-integrity epic, relocate-giglist-to-all-gigs story.
@@ -37,7 +37,7 @@ export default async function GroupAllGigsPage({ params }: { params: Promise<{ g
         </p>
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2 font-theme-mono text-xs uppercase tracking-wide text-theme-text-dim">
-        <SyncStatusDropdown sources={SYNC_STATUS_SOURCES} />
+        <SyncStatusDropdown sources={syncStatusSources()} />
       </div>
       <DashboardClient
         gigs={gigs}

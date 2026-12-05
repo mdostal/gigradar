@@ -16,6 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { getDefaultDbPath } from "./path.js";
+import { backfillStageHistory } from "./application-stages.js";
 import { SCHEMA_SQL } from "./schema.js";
 
 // `node:sqlite` is loaded via createRequire (not a static `import`) so a
@@ -101,6 +102,13 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   execWithBusyRetry(db, "PRAGMA journal_mode = WAL", busyTimeoutMs);
   db.exec("PRAGMA foreign_keys = ON");
   execWithBusyRetry(db, SCHEMA_SQL, busyTimeoutMs);
+  ensureColumn(db, "inbox_followups", "mail_outcome", "TEXT");
+  ensureColumn(db, "inbox_followups", "sender_domain", "TEXT");
+  ensureColumn(db, "inbox_followups", "sender", "TEXT");
+  ensureColumn(db, "inbox_followups", "sweep_checked", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "inbox_followups", "assessment_checked", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "inbox_followups", "lead", "TEXT");
+  ensureColumn(db, "inbox_followups", "lead_state", "TEXT");
   ensureColumn(db, "scan_cycles", "trigger", "TEXT");
   ensureColumn(db, "gigs", "employment_type", "TEXT");
   ensureColumn(db, "gigs", "matched_profile_ids", "TEXT");
@@ -127,9 +135,73 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   // (a non-primary group's giglist page had no per-group source for
   // "which profile did this gig clear," only the primary group's own).
   ensureColumn(db, "gigs", "matched_group_profile_ids", "TEXT");
+  // PANT-1910: the closing date a source stated, for the daily brief's ranking.
+  ensureColumn(db, "gigs", "closes_at", "TEXT");
   ensureDraftsSubmittingStatus(db);
   ensureApplicantAnswersTopicShape(db);
+  ensureApplyQueueColumns(db);
+  ensureApplicationLedger(db);
   return db;
+}
+
+/**
+ * The applications ledger (#288): `applications` gained `stage` and
+ * `stage_updated_at`, and every application gets its stage history. On a
+ * database from before the ledger this adds the columns and backfills the
+ * history once (see `backfillStageHistory()`); afterwards it is one cheap
+ * query that finds nothing to do.
+ */
+function ensureApplicationLedger(db: DatabaseSyncType): void {
+  ensureColumn(db, "applications", "stage", "TEXT NOT NULL DEFAULT 'applied'");
+  ensureColumn(db, "applications", "stage_updated_at", "TEXT");
+  ensureColumn(db, "applications", "date_known", "INTEGER NOT NULL DEFAULT 1");
+  ensureColumn(db, "applications", "sent_from", "TEXT");
+  ensureColumn(db, "applications", "last_inbound_message_at", "TEXT");
+  ensureColumn(db, "applications", "replied_since_inbound", "INTEGER");
+  withTransaction(db, () => backfillStageHistory(db));
+}
+
+/**
+ * The apply tables changed shape after they were first created
+ * (PANT-1863): a database made by the first version has `apply_queue`
+ * without `claimed_at`, `claim_seq`, `duplicate_of` and `needs_check`,
+ * `apply_attempts` without `claim_seq` and `outcome_unknown`, and `needs_answer` without `scope`.
+ * `CREATE TABLE IF NOT EXISTS` never adds them, and every claim would then
+ * fail on a missing column. Every column added to these tables after their
+ * first CREATE is listed here.
+ *
+ * `needs_check` replaces reading `last_status = 'interrupted'`: an item an
+ * older version left interrupted is flagged when the column is added, so
+ * it is still verified before it is filled again.
+ */
+function ensureApplyQueueColumns(db: DatabaseSyncType): void {
+  ensureColumn(db, "apply_queue", "claimed_at", "TEXT");
+  ensureColumn(db, "apply_queue", "claim_seq", "INTEGER");
+  ensureColumn(db, "apply_queue", "duplicate_of", "INTEGER REFERENCES apply_queue(id)");
+  ensureColumn(db, "apply_attempts", "claim_seq", "INTEGER");
+  const cols = db.prepare("PRAGMA table_info(apply_queue)").all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === "needs_check")) {
+    // The column and its backfill land together or not at all: a crash
+    // between them would leave interrupted items unflagged for good.
+    // Flagged: every unfinished item that was ever interrupted, whatever
+    // was recorded for it afterwards (the old shape lost that knowledge
+    // on the next result).
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec("ALTER TABLE apply_queue ADD COLUMN needs_check INTEGER NOT NULL DEFAULT 0");
+      db.exec(
+        `UPDATE apply_queue SET needs_check = 1
+         WHERE state <> 'done' AND (last_status = 'interrupted'
+           OR EXISTS (SELECT 1 FROM apply_attempts a WHERE a.queue_id = apply_queue.id AND a.status = 'interrupted'))`,
+      );
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  ensureColumn(db, "apply_attempts", "outcome_unknown", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "needs_answer", "scope", "TEXT NOT NULL DEFAULT 'global' CHECK (scope IN ('global', 'posting'))");
 }
 
 /**
@@ -141,11 +213,13 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
  * doesn't support `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` syntax
  * (confirmed: throws a syntax error), so the existence check is done in JS
  * via `PRAGMA table_info` instead of relying on SQL-level idempotency.
+ * Returns whether the column was added by this call.
  */
-function ensureColumn(db: DatabaseSyncType, table: string, column: string, sqlType: string): void {
+function ensureColumn(db: DatabaseSyncType, table: string, column: string, sqlType: string): boolean {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
-  if (cols.some((c) => c.name === column)) return;
+  if (cols.some((c) => c.name === column)) return false;
   db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${sqlType}`);
+  return true;
 }
 
 /**
@@ -247,9 +321,24 @@ export function closeDb(): void {
   sharedPath = undefined;
 }
 
-/** Runs `fn` inside BEGIN IMMEDIATE / COMMIT, rolling back if `fn` throws. */
+const inTransaction = new WeakSet<DatabaseSyncType>();
+
+/**
+ * Runs `fn` inside BEGIN IMMEDIATE / COMMIT, rolling back if `fn` throws.
+ * A call made while one is already open on the same connection joins it
+ * (SQLite has no nested BEGIN), so store functions that each use a
+ * transaction can be composed into one: the outermost call commits, and a
+ * throw that reaches it rolls the whole thing back.
+ *
+ * A joined call is NOT a savepoint. If an inner call throws and the outer
+ * `fn` catches the error and carries on, whatever the inner call wrote
+ * before throwing is committed with the rest. An error from a joined call
+ * must be left to propagate out of the outermost one.
+ */
 export function withTransaction<T>(db: DatabaseSyncType, fn: () => T): T {
+  if (inTransaction.has(db)) return fn();
   db.exec("BEGIN IMMEDIATE");
+  inTransaction.add(db);
   try {
     const result = fn();
     db.exec("COMMIT");
@@ -257,5 +346,7 @@ export function withTransaction<T>(db: DatabaseSyncType, fn: () => T): T {
   } catch (e) {
     db.exec("ROLLBACK");
     throw e;
+  } finally {
+    inTransaction.delete(db);
   }
 }

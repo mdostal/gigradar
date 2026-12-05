@@ -13,6 +13,7 @@ import { reserveApplicationSubmission } from "../store/applications.js";
 import { getSubmitAdapter } from "../submit/adapter.js";
 import type { ApplyProfileConfig, Config, SubmitMode } from "../types.js";
 import { evaluateAutoFire } from "./autofire.js";
+import { sentFromAddress } from "./sent-from.js";
 
 export type SubmitOutcome =
   | { status: "submitted"; mode: SubmitMode | undefined; confirmation: string }
@@ -94,8 +95,9 @@ export async function attemptSubmit(key: string, config: Config, applyProfile: A
         resumeUsed: result?.resumeUsed ?? null,
         answersUsed: result?.answersUsed ?? null,
         confirmation: result?.confirmation ?? null,
+        sentFrom: sentFromAddress({ sources: config.sources, applyProfile }, gig.sourceId),
       },
-      { requireDraft: true, allowInFlight: true },
+      { requireDraft: true, allowInFlight: true, learnedFrom: "apply-engine" },
     );
     console.log(`${logPrefix}: auto-fired application for "${gig.title}" (${key}).`);
     return { status: "submitted", mode: decision.mode, confirmation: result?.confirmation ?? "" };

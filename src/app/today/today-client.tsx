@@ -1,12 +1,12 @@
 "use client";
-import type { listInboxFollowups } from "@/lib/store/inbox-followups";
+import type { listInboxFollowups, listInboxLeads, listInboxOutcomes } from "@/lib/store/inbox-followups";
 
 // gigradar-command-center epic, daily-shortlist-page story. The fast
 // daily check-in counterpart to Dashboard's full working view (Signal
 // Deck) -- ships the verified, bug-free Daily Shortlist concept's IA
 // "as is" per the owner's own words, reusing the SAME real data/actions
 // dashboard-client.tsx already uses (never a second, parallel data model).
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fraunces, IBM_Plex_Mono, Libre_Franklin } from "next/font/google";
@@ -215,7 +215,10 @@ const shortlistMonoFont = IBM_Plex_Mono({ subsets: ["latin"], weight: ["400", "5
 
 export function TodayClient({
   gigs,
+  interviewActions,
   inboxFollowups = [],
+  inboxMailOutcomes = [],
+  inboxLeads = [],
   draftedGigKeys = new Set(),
   initialPrepByGigKey = {},
   engagementProfiles = [],
@@ -224,7 +227,10 @@ export function TodayClient({
   rankBucketGroupId,
 }: {
   gigs: StoredGig[];
+  interviewActions?: ReactNode;
   inboxFollowups?: ReturnType<typeof listInboxFollowups>;
+  inboxMailOutcomes?: ReturnType<typeof listInboxOutcomes>;
+  inboxLeads?: ReturnType<typeof listInboxLeads>;
   draftedGigKeys?: ReadonlySet<string>;
   initialPrepByGigKey?: Readonly<Record<string, PrepPacketContent>>;
   engagementProfiles?: { id: string; label: string }[];
@@ -442,6 +448,8 @@ export function TodayClient({
         </div>
       </header>
 
+      {interviewActions}
+
       {inboxFollowups.length > 0 && (
         <section aria-labelledby="inbox-followups-heading" className={styles.inboxFollowups}>
           <h2 id="inbox-followups-heading">Waiting on me</h2>
@@ -451,10 +459,68 @@ export function TodayClient({
                 <p><strong>{followup.title ?? followup.subject ?? "Application follow-up"}</strong>
                   {followup.company && ` · ${followup.company}`}
                 </p>
+                <p>
+                  {followup.sender ?? "Sender unavailable"}{" · Since "}
+                  <time dateTime={followup.receivedAt}>{followup.receivedAt.slice(0, 10)}</time>
+                </p>
                 <p>{followup.action}</p>
-                <button type="button" className={styles.chip} onClick={() => void openExternalLink(followup.gmailUrl)}>
-                  Open in Gmail
-                </button>
+                {followup.gmailUrl.startsWith("https://") ? (
+                  <button type="button" className={styles.chip} onClick={() => void openExternalLink(followup.gmailUrl)}>
+                    Open in Gmail
+                  </button>
+                ) : (
+                  <p>In your mailbox {followup.gmailUrl.slice(5, followup.gmailUrl.indexOf("/"))}</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {inboxMailOutcomes.length > 0 && (
+        <section aria-labelledby="unmatched-mail-heading" className={styles.inboxFollowups}>
+          <h2 id="unmatched-mail-heading">Mail outcomes</h2>
+          <ul>
+            {inboxMailOutcomes.map((item) => (
+              <li key={item.id}>
+                <p><strong>{item.subject ?? gigs.find((gig) => gig.key === item.gigKey)?.title ?? "Application email"}</strong></p>
+                <p>
+                  {item.outcome === "interview" ? "Interview request" : item.outcome === "confirmation" ? "Confirmation" : "Rejection"}
+                  {!item.gigKey && " · Needs matching"}
+                  {item.senderDomain && ` · ${item.senderDomain}`}
+                  {" · "}<time dateTime={item.receivedAt}>{item.receivedAt.slice(0, 10)}</time>
+                </p>
+                {item.gmailUrl.startsWith("https://") ? (
+                  <button type="button" className={styles.chip} onClick={() => void openExternalLink(item.gmailUrl)}>
+                    Open in Gmail
+                  </button>
+                ) : (
+                  <p>In your mailbox {item.gmailUrl.slice(5, item.gmailUrl.indexOf("/"))}</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {inboxLeads.length > 0 && (
+        <section aria-labelledby="inbox-leads-heading" className={styles.inboxFollowups}>
+          <h2 id="inbox-leads-heading">Inbox leads</h2>
+          <ul>
+            {inboxLeads.map((lead) => (
+              <li key={JSON.stringify([lead.mailbox, lead.messageId])}>
+                <p><strong>{lead.gig.title}</strong>{" · "}{lead.gig.company}</p>
+                <p>
+                  {{ pending: "Awaiting matching", queued: "Queued", filtered: "Filtered by matching rules", duplicate: "Already tracked" }[lead.state]}
+                  {" · "}<time dateTime={lead.receivedAt}>{lead.receivedAt.slice(0, 10)}</time>
+                </p>
+                {lead.gmailUrl.startsWith("https://") ? (
+                  <button type="button" className={styles.chip} onClick={() => void openExternalLink(lead.gmailUrl)}>
+                    Open in Gmail
+                  </button>
+                ) : (
+                  <p>In your mailbox {lead.gmailUrl.slice(5, lead.gmailUrl.indexOf("/"))}</p>
+                )}
               </li>
             ))}
           </ul>

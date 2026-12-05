@@ -35,11 +35,14 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 
 import { registerApps } from "./apps/register.js";
 import { registerApplicationTools } from "./tools/applications.js";
+import { registerApplyTools } from "./tools/apply.js";
 import { registerConfigTools } from "./tools/config.js";
 import { registerDraftTools } from "./tools/drafts.js";
 import { registerGigTools } from "./tools/gigs.js";
+import { registerInterviewTools } from "./tools/interviews.js";
 import { registerMemoryTools } from "./tools/memory.js";
 import { registerOpsTools } from "./tools/ops.js";
+import { registerPeopleTools } from "./tools/people.js";
 
 // Registers every built-in source's side-effecting registerSource() call —
 // runRadar() only ever looks sources up by id (getSource()), so without
@@ -86,9 +89,12 @@ export function createServer(): McpServer {
   registerDraftTools(server);
   registerContentTools(server);
   registerApplicationTools(server);
+  registerApplyTools(server);
+  registerInterviewTools(server);
   registerOpsTools(server);
   registerConfigTools(server);
   registerMemoryTools(server);
+  registerPeopleTools(server);
   registerApps(server);
   return server;
 }

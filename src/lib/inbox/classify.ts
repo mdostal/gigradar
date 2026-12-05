@@ -5,11 +5,19 @@ export interface InboxMessage {
   sender: string;
   subject: string;
   body: string;
+  /** The text of the message's calendar invite (an iCalendar part or .ics attachment), when it has one. */
+  calendar?: string;
+  sent?: boolean;
+  assessmentDomains?: string[];
 }
 
 export type InboxClassification =
   | { kind: "waiting-on-me"; action: string }
   | { kind: "decline" | "confirmation" | "pitch-or-scam"; action: null };
+
+export function isInboxConfirmation(text: string): boolean {
+  return /\b(?:thank you|thanks) for (?:applying|submitting your application)\b|\b(?:we (?:have )?received your application|application (?:was |has been )?(?:received|submitted successfully))\b/i.test(text);
+}
 
 const CV_REQUEST = /\b(?:send|share|attach|provide|upload)\b.{0,40}\b(?:resume|résumé|cv)\b/i;
 
@@ -19,13 +27,17 @@ const ACTIONS: ReadonlyArray<[RegExp, string]> = [
   [/\b(?:complete|take|finish)\b.{0,50}\b(?:assessment|screening|onboarding|profile)\b/i, "Complete the requested assessment, screening, or profile steps in Gmail."],
   [/\b(?:reply|respond)\b.{0,50}\bavailability\b|\b(?:confirm|share|provide)\b.{0,30}\b(?:your )?availability\b/i, "Reply with your availability in Gmail."],
   [/\b(?:reply|respond)\b.{0,50}\b(?:interest|questions)\b|\b(?:invited|invitation)\b.{0,60}\b(?:project|mission|opportunity)\b/i, "Review the opportunity and reply in Gmail."],
+  [/\b(?:please|could you|can you|would you)\s+(?:reply|respond|get back to (?:me|us))\b/i, "Review the recruiter’s request and reply in Gmail."],
   [CV_REQUEST, "Provide the requested résumé through the instructions in Gmail."],
 ];
 
+export function currentMessageBody(message: InboxMessage): string {
+  return message.body
+    .split(/(?:^|\n)\s*(?:On .{0,250}wrote:|>+\s|[- ]*Original Message[- ]*|[- ]*Forwarded message[- ]*)/i)[0] ?? "";
+}
+
 export function currentMessageText(message: InboxMessage): string {
-  const body = message.body
-    .split(/\n\s*(?:On .{0,250}wrote:|>+\s|[- ]*Original Message[- ]*|[- ]*Forwarded message[- ]*)/i)[0];
-  return `${message.subject}\n${body}`.replace(/\s+/g, " ");
+  return `${message.subject}\n${currentMessageBody(message)}`.replace(/\s+/g, " ");
 }
 
 export function classifyInboxMessage(message: InboxMessage): InboxClassification {
@@ -39,7 +51,7 @@ export function classifyInboxMessage(message: InboxMessage): InboxClassification
   for (const [pattern, action] of ACTIONS) {
     if (pattern.test(text)) return { kind: "waiting-on-me", action };
   }
-  if (/\b(?:thank you|thanks) for (?:applying|submitting your application)\b|\b(?:we (?:have )?received your application|application (?:was |has been )?(?:received|submitted successfully))\b/i.test(text)) {
+  if (isInboxConfirmation(text)) {
     return { kind: "confirmation", action: null };
   }
   return { kind: "pitch-or-scam", action: null };

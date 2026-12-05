@@ -244,3 +244,171 @@ export interface StoredApplicantAnswer {
   source: string | null;
   updatedAt: string;
 }
+
+/** Lifecycle of one `apply_queue` row (apply-queue.ts). */
+export const APPLY_QUEUE_STATES = ["queued", "running", "done", "parked", "deferred"] as const;
+export type ApplyQueueState = (typeof APPLY_QUEUE_STATES)[number];
+
+/**
+ * Every terminal status an apply attempt can end in (`apply_attempts.status`;
+ * an attempt still in flight is `running`).
+ *
+ * - `submitted`: sent, and a confirmation was observed.
+ * - `filled`: the form is filled but was not sent (waiting on the owner or the submit policy).
+ * - `needs-answer`: a required question has no confirmed answer.
+ * - `needs-human`: something only a person can do (a captcha, a login, a signature).
+ * - `duplicate`: the same company and role was already applied to through another channel.
+ * - `closed`: the posting no longer accepts applications.
+ * - `rate-limited`: the platform refused further applications for now.
+ * - `blocked`: the platform blocked the session.
+ * - `failed`: an error; retried up to the configured maximum.
+ * - `skipped`: deliberately not attempted.
+ * - `interrupted`: the process died before the attempt reported a result.
+ */
+export const APPLY_ATTEMPT_STATUSES = [
+  "submitted",
+  "filled",
+  "needs-answer",
+  "needs-human",
+  "duplicate",
+  "closed",
+  "rate-limited",
+  "blocked",
+  "failed",
+  "skipped",
+  "interrupted",
+] as const;
+export type ApplyAttemptStatus = (typeof APPLY_ATTEMPT_STATUSES)[number];
+
+/** What `apply_queue.last_status` can hold: an attempt's terminal status, or the queue-only `duplicate-pending`. */
+export type ApplyQueueLastStatus = ApplyAttemptStatus | "duplicate-pending";
+
+/** One `apply_queue` row: one gig on one platform waiting to be applied to. */
+export interface StoredApplyQueueItem {
+  id: number;
+  gigKey: string;
+  /** The channel the application goes through, e.g. "greenhouse" (see platformForUrl()). */
+  platform: string;
+  url: string;
+  company: string | null;
+  role: string;
+  /** Top of the pay range in whatever unit the caller ranks by; null when unknown. */
+  payTop: number | null;
+  hasDraft: boolean;
+  state: ApplyQueueState;
+  /** How many times the item has been claimed. */
+  attempts: number;
+  /** ISO datetime the item may next be claimed at; null means now. */
+  notBefore: string | null;
+  /**
+   * The status of the last attempt, null until one finished.
+   * `duplicate-pending` is queue-only: the item is parked as a duplicate of
+   * another item (`duplicateOf`) whose application is still in flight.
+   */
+  lastStatus: ApplyQueueLastStatus | null;
+  lastNote: string | null;
+  /** The lane holding the item while it is `running`. */
+  leaseOwner: string | null;
+  leaseExpiresAt: string | null;
+  /** ISO datetime of the last claim; null if never claimed. */
+  claimedAt: string | null;
+  /**
+   * The token of the item's last claim: strictly increasing across every
+   * claim in the queue, so each claim has its own. A lane passes the value
+   * from the item it was handed to startApplyAttempt() and
+   * extendApplyLease(); a result or heartbeat carrying an older claim's
+   * token is ignored. Null if never claimed.
+   */
+  claimSeq: number | null;
+  /** The queue item this one is (or was held as) a duplicate of. */
+  duplicateOf: number | null;
+  /**
+   * True from the moment a lane holding the item died (or was only slow):
+   * it may have submitted. The flag is sticky. It outlives any later
+   * result that did not settle the question (`failed`, `rate-limited`,
+   * `needs-answer`, `blocked`, `needs-human`, `filled`, `closed`,
+   * `skipped`) and a requeue, and is cleared only by `submitted`, by a
+   * `duplicate` that finishes the item, by a result reported with
+   * `verifiedNotSent: true`, or by requeueApplyItem(id, { verifiedNotSent:
+   * true }). While it is set: verify no application exists before filling
+   * the form again, the item counts against its platform's daily cap, and
+   * other copies of the same role are held back as `duplicate-pending`.
+   */
+  needsCheck: boolean;
+  createdAt: string;
+  /** ISO datetime of the last state change. */
+  updatedAt: string;
+}
+
+/** Which question an attempt answered and where the answer came from. Never the answer itself. */
+export interface ApplyAnswerUsed {
+  /** The question as the form labels it. */
+  label: string;
+  /** Where the answer came from, e.g. "profile", "answer-memory:work-authorization". */
+  source: string;
+}
+
+/** One `apply_attempts` row: one try at one posting, written when it starts and updated once when it ends. */
+export interface StoredApplyAttempt {
+  id: number;
+  queueId: number | null;
+  gigKey: string;
+  platform: string;
+  driverId: string | null;
+  lane: string | null;
+  status: ApplyAttemptStatus | "running";
+  startedAt: string;
+  finishedAt: string | null;
+  resumeUsed: string | null;
+  answersUsed: ApplyAnswerUsed[] | null;
+  /** The confirmation text or reference observed after sending. */
+  confirmation: string | null;
+  reasons: string[];
+  /** The claim of the queue item this attempt was made under (StoredApplyQueueItem.claimSeq); null outside the queue. */
+  claimSeq: number | null;
+  /** True when the attempt used the submit control and saw no confirmation: an application may exist. */
+  outcomeUnknown: boolean;
+}
+
+export type NeedsAnswerStatus = "open" | "answered" | "dismissed";
+
+/**
+ * `global`: one answer serves every posting that asks (work authorization).
+ * `posting`: the answer is specific to the posting (why this company), so
+ * the same wording from another posting is a separate item.
+ */
+export type NeedsAnswerScope = "global" | "posting";
+
+/** One `needs_answer` row with the postings waiting on it. */
+export interface StoredNeedsAnswer {
+  id: number;
+  /** The normalised question (see needsAnswerKey()); two postings asking the same thing share one item. */
+  questionKey: string;
+  scope: NeedsAnswerScope;
+  /** The question verbatim, as first seen. */
+  question: string;
+  /** The form field kind, e.g. "text", "select", "checkbox". */
+  kind: string;
+  options: string[] | null;
+  status: NeedsAnswerStatus;
+  /** The answer-memory topic that resolved it. */
+  answerTopic: string | null;
+  createdAt: string;
+  answeredAt: string | null;
+  gigs: { gigKey: string; platform: string }[];
+}
+
+export type ConsentDecision = "given" | "declined";
+
+/** One `consent_log` row: a consent given or declined on the applicant's behalf. */
+export interface StoredConsent {
+  id: number;
+  gigKey: string;
+  platform: string;
+  /** The consent wording verbatim. */
+  consentText: string;
+  decision: ConsentDecision;
+  /** What decided it, e.g. "answer-memory:privacy-notice" or "config-rule:follow-company". */
+  source: string;
+  createdAt: string;
+}

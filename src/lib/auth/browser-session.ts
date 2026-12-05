@@ -125,6 +125,16 @@ export interface BrowserSessionOptions {
    */
   sessionBackend?: SessionBackend;
   /**
+   * Attach to a browser that is already running and signed in, over the
+   * Chrome DevTools Protocol, instead of starting one (#302): the
+   * endpoint of its remote-debugging port ("http://127.0.0.1:9222"), or an
+   * "env:VAR_NAME" reference to it. When set, no stored session is read
+   * or written and no browser is started or stopped: a tab is opened in
+   * that browser's own profile, used, and closed. The endpoint is never
+   * put in a log line or an error message.
+   */
+  cdpUrl?: string;
+  /**
    * REQUIRED per-source origin allowlist (bare domains, e.g.
    * ["app.example.com", "www.example.com"]) — see filterStorageStateToAllowlist().
    * There is deliberately no default/optional form: every caller must
@@ -534,6 +544,49 @@ async function navigateAndCheckAuth(
 }
 
 /**
+ * The attach path (`options.cdpUrl`): one new tab in a browser somebody
+ * else started and signed in. The same navigate-and-check as every other
+ * path, so a signed-out profile or a challenge page fails the same way;
+ * there is no retry tier behind it, because there is no session of ours
+ * to repair. The tab must still be on an allowed origin after navigating
+ * (a redirect elsewhere reads nothing). Only the tab is closed:
+ * `browser.close()` on a CDP attachment disconnects and leaves the
+ * browser running.
+ */
+async function acquireViaRunningBrowser<T>(options: BrowserSessionOptions, cdpUrl: string, run: (page: Page) => Promise<T>): Promise<T> {
+  const { sourceId, url, isAuthenticated, allowedOrigins } = options;
+  let browser: Browser;
+  try {
+    browser = await chromium.connectOverCDP(cdpUrl);
+  } catch {
+    // The cause can quote the endpoint, so it is not passed on.
+    throw new Error(`${MODULE_PREFIX}: could not attach to the running browser configured for source "${sourceId}" (settings.cdpUrl). Is it running with remote debugging on?`);
+  }
+  try {
+    const context = browser.contexts()[0];
+    if (!context) throw new Error(`${MODULE_PREFIX}: the running browser configured for source "${sourceId}" has no open profile to use.`);
+    const page = await context.newPage();
+    try {
+      await navigateAndCheckAuth(page, url, sourceId, isAuthenticated);
+      let host = "";
+      try {
+        host = new URL(page.url()).hostname;
+      } catch {
+        // not a URL: fails the check below
+      }
+      if (!domainMatchesAllowlist(host, allowedOrigins)) {
+        throw new SessionAuthError(`${MODULE_PREFIX}: session expired/invalid for source "${sourceId}" (checked against "${url}"): the running browser was sent to another site.`);
+      }
+      return await run(page);
+    } finally {
+      await page.close().catch(() => {});
+    }
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
+/**
  * THE FAST, DEFAULT acquisition path — a fresh, origin-scoped Playwright
  * Chromium context seeded from the source's own captured storageState
  * snapshot. Cheap and, when the snapshot is still valid, indistinguishable
@@ -738,6 +791,10 @@ export async function withBrowserSession<T>(options: BrowserSessionOptions, run:
       `${MODULE_PREFIX}: source "${sourceId}" supplied an empty origin allowlist. ` +
         "A non-empty allowedOrigins list is required — see this module's origin-scoping contract.",
     );
+  }
+
+  if (options.cdpUrl) {
+    return acquireViaRunningBrowser(options, resolveEnvString(options.cdpUrl, `source "${sourceId}" settings cdpUrl`), run);
   }
 
   const backend = sessionBackend ?? "local";

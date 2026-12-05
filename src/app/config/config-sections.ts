@@ -106,6 +106,27 @@ export const CONFIG_SECTIONS: readonly ConfigSectionMeta[] = [
     status: (data) => (computeSourceCounts(data.initial as unknown as Record<string, unknown>).needingAttention > 0 ? "warn" : "ok"),
   },
   {
+    id: "mail",
+    label: "Mail",
+    href: "/config/mail",
+    details: (data) => {
+      const { mailboxes, connected, unreadAddresses } = data.mail;
+      if (mailboxes.length === 0) return [{ label: "Mailboxes", value: "None connected" }];
+      const needsSignIn = mailboxes.filter((m) => m.enabled && m.state === "needs-sign-in").length;
+      const rows: ConfigDetailRow[] = [{ label: "Mailboxes", value: `${connected} of ${mailboxes.length} connected` }];
+      if (needsSignIn > 0) rows.push({ label: "Needs sign-in", value: String(needsSignIn) });
+      if (unreadAddresses.length > 0) rows.push({ label: "Addresses not read", value: String(unreadAddresses.length) });
+      return rows;
+    },
+    // Nothing to flag while there are no applications to hear back about.
+    status: (data) => {
+      const { mailboxes, outcomesUnread, unreadAddresses } = data.mail;
+      if (outcomesUnread || unreadAddresses.length > 0) return "warn";
+      if (mailboxes.some((m) => m.enabled && m.state !== "connected")) return "warn";
+      return mailboxes.length > 0 ? "ok" : "neutral";
+    },
+  },
+  {
     id: "groups",
     label: "Groups & Needs",
     href: "/config/groups",

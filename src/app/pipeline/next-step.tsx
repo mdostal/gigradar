@@ -1,0 +1,25 @@
+import Link from "next/link";
+import type { PipelineEntry } from "@/lib/apply/interview-rounds";
+import { interviewNotesHref, roundActionLink } from "@/lib/apply/interview-notes-links";
+
+export const STAGE_LABEL: Partial<Record<PipelineEntry["stage"], string>> = {
+  applied: "Applied", viewed: "Viewed", assessment: "Assessment", screen: "Screen", interview: "Interview", offer: "Offer", ghosted: "No reply",
+};
+
+export function NextStep({ entry }: { entry: PipelineEntry }) {
+  const round = entry.rounds.find(({ id }) => id === entry.nextStep.roundId);
+  const link = roundActionLink(round?.link ?? null);
+  const workspace = `/gigs/${encodeURIComponent(entry.gigKey)}/interview`;
+  return (
+    <>
+      <p>{entry.nextStep.label}</p>
+      <div className="flex flex-wrap items-baseline gap-x-3">
+        {link && <a href={link} target="_blank" rel="noreferrer" className="underline">Open scheduled step</a>}
+        {round
+          ? <Link href={interviewNotesHref(entry.gigKey, round.id)} className="underline">Notes sheet</Link>
+          : <Link href={workspace} className="underline">Open workspace</Link>}
+        {!round?.prep && <span>Prep missing</span>}
+      </div>
+    </>
+  );
+}

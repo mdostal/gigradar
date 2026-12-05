@@ -66,7 +66,7 @@ vi.mock("../browser-session.js", () => ({
 const FAKE_REAL_CHROME_HANDLE = { process: { kill: vi.fn() }, cdpPort: 54733, userDataDir: "/fake/tmp/gigradar-real-chrome" };
 const FAKE_STORAGE_STATE = { cookies: [], origins: [] };
 
-import { closeCopilotSession, getCopilotPage, IDLE_TIMEOUT_MS, openCopilotSession } from "../verification-copilot-session.js";
+import { applyCopilotKey, closeCopilotSession, getCopilotPage, IDLE_TIMEOUT_MS, openApplyCopilotSession, openCopilotSession } from "../verification-copilot-session.js";
 
 // A real registered source with a SOURCE_ORIGINS entry -- see src/lib/sources/origins.ts.
 const SOURCE_ID = "gofractional";
@@ -261,5 +261,39 @@ describe("idle timeout", () => {
 
     await vi.advanceTimersByTimeAsync(3000);
     expect(browser.close).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("openApplyCopilotSession (PANT-1867)", () => {
+  const APPLY_URL = "https://job-boards.greenhouse.io/examplerobotics/jobs/4000001";
+
+  it("opens real Chrome on the application form with no stored session, keyed by the queue item", async () => {
+    const { browser, page } = setUpFakeBrowserChain();
+
+    const info = await openApplyCopilotSession(42, APPLY_URL);
+
+    expect(info.sourceId).toBe(applyCopilotKey(42));
+    expect(info.sourceId).toBe("apply:42");
+    expect(page.goto).toHaveBeenCalledWith(APPLY_URL);
+    // ATS forms are public: no source's cookies are loaded into the window.
+    expect(readStorageStateFileMock).not.toHaveBeenCalled();
+    expect(browser.newContext).toHaveBeenCalledWith({});
+    expect(getCopilotPage(info.sessionId)).toBe(page);
+    await closeCopilotSession(info.sessionId);
+  });
+
+  it("allows one window per application", async () => {
+    setUpFakeBrowserChain();
+    await openApplyCopilotSession(42, APPLY_URL);
+    spawnRealChromeMock.mockClear();
+
+    await expect(openApplyCopilotSession(42, APPLY_URL)).rejects.toThrow(/already open for this application/);
+    expect(spawnRealChromeMock).not.toHaveBeenCalled();
+  });
+
+  it.each(["javascript:alert(1)", "file:///etc/passwd", "not a url"])("refuses %s without opening a browser", async (url) => {
+    setUpFakeBrowserChain();
+    await expect(openApplyCopilotSession(7, url)).rejects.toThrow(/application URL/);
+    expect(spawnRealChromeMock).not.toHaveBeenCalled();
   });
 });

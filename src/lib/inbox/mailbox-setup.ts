@@ -1,0 +1,95 @@
+// Guided mailbox setup (#294): builds a mailbox's source row and verifies a
+// connection with one read. Everything here works on the raw config
+// (`readRawConfig()`): a credential is resolved from `.env` only for the one
+// read that needs it, and is never returned, logged or written to config.
+import { resolveOAuthClientCredentials } from "../auth/oauth-credentials.js";
+import { GMAIL_PROVIDER } from "../auth/oauth-providers/gmail.js";
+import { getValidAccessToken } from "../auth/oauth2.js";
+import { sessionBackendFrom } from "../auth/session-backend.js";
+import { readEnvVar } from "../config/env-store.js";
+import { gmailApiFetch } from "../sources/gmail-digest-source.js";
+import type { DbOption } from "../store/gigs.js";
+import type { SourceConfig } from "../types.js";
+import { imapMailboxAddress, verifyImapMailbox, type ImapOptions } from "./imap-sweep.js";
+import { recordMailboxRead, type MailboxSweepResult } from "./mailboxes.js";
+
+/** The env vars one Google OAuth client is kept under; every Gmail mailbox can share it. */
+export const GMAIL_CLIENT_ID_VAR = "GMAIL_OAUTH_CLIENT_ID";
+export const GMAIL_CLIENT_SECRET_VAR = "GMAIL_OAUTH_CLIENT_SECRET";
+
+const SOURCE_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const ENV_REF = /^env:([A-Za-z_][A-Za-z0-9_]*)$/;
+
+/** The env var an IMAP mailbox's app password is kept under. */
+export function imapPasswordVar(sourceId: string): string {
+  return `IMAP_PASSWORD_${sourceId.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
+}
+
+/** A source id for a mailbox: lower-case letters, digits and dashes. */
+export function mailboxIdFrom(label: string): string {
+  return label.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 63);
+}
+
+export type NewMailbox =
+  | { kind: "gmail"; id: string }
+  | { kind: "imap"; id: string; host: string; port?: number; user: string };
+
+/** The source row for a new mailbox. Secrets are `env:` references only. Throws a message fit to show the owner. */
+export function mailboxSourceFrom(input: NewMailbox): SourceConfig {
+  if (!SOURCE_ID.test(input.id)) {
+    throw new Error("gigradar mail: a mailbox needs a short name made of lower-case letters, digits and dashes.");
+  }
+  if (input.kind === "gmail") {
+    return {
+      id: input.id,
+      enabled: true,
+      kind: "gmail-digest",
+      settings: { gmailClientId: `env:${GMAIL_CLIENT_ID_VAR}`, gmailClientSecret: `env:${GMAIL_CLIENT_SECRET_VAR}` },
+    };
+  }
+  const host = input.host.trim();
+  const user = input.user.trim();
+  const port = input.port ?? 993;
+  if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(host)) throw new Error("gigradar mail: enter the IMAP server's host name, for example imap.example.com.");
+  if (!user) throw new Error("gigradar mail: enter the username you sign in to the mailbox with (usually the address).");
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("gigradar mail: the IMAP port must be a number between 1 and 65535.");
+  return {
+    id: input.id,
+    enabled: true,
+    kind: "imap-mailbox",
+    settings: { imapHost: host, imapPort: port, imapUser: user, imapPassword: `env:${imapPasswordVar(input.id)}` },
+  };
+}
+
+export type VerifyOptions = DbOption & {
+  now?: number;
+  connect?: ImapOptions["connect"];
+  /** Test seam: the one Gmail read. Returns the mailbox's address. */
+  readGmailAddress?: (source: SourceConfig) => Promise<string>;
+  readEnv?: (name: string) => string | undefined;
+};
+
+async function gmailAddress(source: SourceConfig): Promise<string> {
+  const { clientId, clientSecret } = resolveOAuthClientCredentials(source.id, GMAIL_PROVIDER);
+  const token = await getValidAccessToken(GMAIL_PROVIDER, source.id, sessionBackendFrom(source), clientId, clientSecret);
+  const profile = await gmailApiFetch("/profile", token) as { emailAddress?: string };
+  if (!profile.emailAddress) throw new Error("gigradar mail: Gmail did not report this mailbox's address.");
+  return profile.emailAddress.toLowerCase();
+}
+
+/**
+ * Verifies a mailbox with one read (Gmail: the account's profile; IMAP:
+ * sign in and open the inbox read-only) and records the result as the
+ * mailbox's health. `source` is the RAW row. Never throws.
+ */
+export function verifyMailbox(source: SourceConfig, opts: VerifyOptions = {}): Promise<MailboxSweepResult> {
+  return recordMailboxRead(source, async () => {
+    if (source.kind !== "imap-mailbox") return (opts.readGmailAddress ?? gmailAddress)(source);
+    const reference = typeof source.settings?.imapPassword === "string" ? ENV_REF.exec(source.settings.imapPassword)?.[1] : undefined;
+    const password = reference ? (opts.readEnv ?? readEnvVar)(reference) : undefined;
+    if (!password) throw new Error(`gigradar mail: mailbox "${source.id}" has no app password set yet. Enter one and verify again.`);
+    const resolved: SourceConfig = { ...source, settings: { ...source.settings, imapPassword: password } };
+    await verifyImapMailbox(resolved, { connect: opts.connect });
+    return imapMailboxAddress(source) ?? source.id;
+  }, opts);
+}

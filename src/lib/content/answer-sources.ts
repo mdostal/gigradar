@@ -16,8 +16,13 @@ export interface ConfirmedDraftAnswer {
  * confirmed answer: nothing inferred is ever saved there. `id` is the
  * answer's topic slug.
  */
+const isPostingAnswer = (a: { category?: string | null }): boolean => a.category?.startsWith("posting:") === true;
+
 export function listConfirmedDraftAnswers(db: DatabaseSync = getDb()): ConfirmedDraftAnswer[] {
-  return listApplicantAnswers({ db }).map((a) => ({ id: a.topic, question: a.question, answer: a.answer }));
+  // An answer written for one posting (category "posting:<gigKey>") is not a standing fact: it never feeds another gig's draft.
+  return listApplicantAnswers({ db })
+    .filter((a) => !isPostingAnswer(a))
+    .map((a) => ({ id: a.topic, question: a.question, answer: a.answer }));
 }
 
 /**
@@ -29,7 +34,7 @@ export function listConfirmedDraftAnswers(db: DatabaseSync = getDb()): Confirmed
 export function saveCorrectedDraftAnswer(db: DatabaseSync, question: string, answer: string): void {
   const key = answerQuestionKey(question);
   if (!key || !answer.trim()) return;
-  const existing = listApplicantAnswers({ db }).find((a) => answerQuestionKey(a.question) === key);
+  const existing = listApplicantAnswers({ db }).find((a) => !isPostingAnswer(a) && answerQuestionKey(a.question) === key);
   rememberAnswer(
     {
       topic: existing?.topic ?? question,

@@ -6,13 +6,14 @@ import type { GigStatus } from "@/lib/store";
 import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
 import { runRadar, stageApplication } from "@/lib/apply/runner";
 import { generatePrepPacket, type PrepPacketContent } from "@/lib/apply/prep";
+import { loadRelationshipHistory } from "@/lib/people";
 import { loadConfig } from "@/lib/config/load";
 import { resolveLlmCredential } from "@/lib/config/env-store";
 import { readRawConfig } from "@/lib/config/save";
 import { ConfigSchema } from "@/lib/config/schema";
-import { reconcileGoFractionalStatuses, type ReconciliationResult } from "@/lib/sources/gofractional-status";
 import { registerAllSources } from "@/lib/sources/register-all";
-import { reconcileWellfoundStatuses } from "@/lib/sources/wellfound-status";
+import { syncTracker, type TrackerSyncResult } from "@/lib/trackers/reconcile";
+import { registerAllTrackers } from "@/lib/trackers/register-all";
 import type { MatchResult, RankBucketAssignment } from "@/lib/types";
 
 /**
@@ -272,7 +273,9 @@ async function runPrepPacketGeneration(key: string, resumeId?: string): Promise<
     // resumes are on file, the SAME call also scores every one of them
     // against this gig (see PrepPacketContent.resumeSuggestion), regardless
     // of `resumeId`.
-    content = await generatePrepPacket(gig, parsedConfig.data.profile, parsedConfig.data.applyProfile, credential, resumeId);
+    // People and company memory (#301): load who we dealt with before generating.
+    const relationshipHistory = await loadRelationshipHistory(gig.key);
+    content = await generatePrepPacket(gig, parsedConfig.data.profile, parsedConfig.data.applyProfile, credential, resumeId, { relationshipHistory });
   } catch (e) {
     return actionErr(e);
   }
@@ -288,66 +291,22 @@ export async function generatePrepPacketAction(key: string, resumeId?: string): 
 }
 
 // ---------------------------------------------------------------------------
-// GoFractional status reconciliation (product-review-followups epic,
-// status-reconciliation-from-platforms story, first source). Dashboard
-// button action -- resolves the FULL config via loadConfig() (this action
-// genuinely needs the real, working session-state settings, same
-// "resolve here, never echo back" discipline runPrepPacketGeneration()'s
-// own credential resolution above already follows) and hands the resolved
-// "gofractional" source entry to reconcileGoFractionalStatuses(), which
-// scrapes the owner's own real application-status dashboard and updates
-// any locally-tracked gig whose status has genuinely changed.
+// Application-status sync for one registered status tracker (#289). The
+// sync menu's action: resolves the FULL config via loadConfig() (a tracker
+// needs its source's real session settings; "resolve here, never echo
+// back") and runs syncTracker(), which reads the board's own applications
+// page and reconciles it into the applications ledger. Takes any tracker
+// id listTrackers() knows, so a tracker added later needs no new action.
 // ---------------------------------------------------------------------------
 
-export async function reconcileGoFractionalStatusesAction(): Promise<ActionResult<ReconciliationResult>> {
-  let config;
+export async function reconcileTrackerAction(trackerId: string): Promise<ActionResult<TrackerSyncResult>> {
   try {
-    config = loadConfig();
-  } catch (e) {
-    return actionErr(e);
-  }
-
-  const source = config.sources.find((s) => s.id === "gofractional");
-  if (!source) {
-    return actionErr(new Error('gigradar status-reconciliation: no "gofractional" source configured.'));
-  }
-
-  try {
-    const result = await reconcileGoFractionalStatuses(source);
-    if (result.updated.length > 0) {
+    registerAllTrackers();
+    const result = await syncTracker(trackerId, loadConfig());
+    if (result.moved.length > 0 || result.found.length > 0) {
       revalidatePath("/");
       revalidatePath("/gigs");
-    }
-    return actionOk(result);
-  } catch (e) {
-    return actionErr(e);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Wellfound status reconciliation (product-review-followups epic,
-// status-reconciliation-from-platforms story, second source). Same shape
-// as reconcileGoFractionalStatusesAction() above.
-// ---------------------------------------------------------------------------
-
-export async function reconcileWellfoundStatusesAction(): Promise<ActionResult<ReconciliationResult>> {
-  let config;
-  try {
-    config = loadConfig();
-  } catch (e) {
-    return actionErr(e);
-  }
-
-  const source = config.sources.find((s) => s.id === "wellfound");
-  if (!source) {
-    return actionErr(new Error('gigradar status-reconciliation: no "wellfound" source configured.'));
-  }
-
-  try {
-    const result = await reconcileWellfoundStatuses(source);
-    if (result.updated.length > 0) {
-      revalidatePath("/");
-      revalidatePath("/gigs");
+      revalidatePath("/metrics");
     }
     return actionOk(result);
   } catch (e) {
@@ -364,7 +323,7 @@ export async function reconcileWellfoundStatusesAction(): Promise<ActionResult<R
 // handleRunScan(), "the ONE [MCP] tool allowed to call loadConfig()" per
 // that file's own comment -- scoped to MCP's 5 tools, not a repo-wide
 // restriction; this app's Server Actions already call loadConfig()
-// elsewhere, e.g. reconcileGoFractionalStatusesAction() above). Returns
+// elsewhere, e.g. reconcileTrackerAction() above). Returns
 // counts/error strings ONLY, matching run_scan's own safe return contract
 // -- never a resolved secret, per CLAUDE.md's Secret handling section.
 // ---------------------------------------------------------------------------

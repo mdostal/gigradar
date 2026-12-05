@@ -157,7 +157,10 @@ describe("generatePrepPacketAction: works without an applyProfile configured (un
     const result = await generatePrepPacketAction("src-a:1");
 
     expect(result).toEqual({ ok: true, data: PACKET });
-    expect(mockGeneratePrepPacket).toHaveBeenCalledWith(expect.anything(), expect.anything(), undefined, { kind: "api-key", provider: "anthropic", value: "fake-key" }, undefined);
+    expect(mockGeneratePrepPacket).toHaveBeenCalledWith(expect.anything(), expect.anything(), undefined, { kind: "api-key", provider: "anthropic", value: "fake-key" }, undefined, {
+      // People and company memory (#301): the history is loaded first and passed along.
+      relationshipHistory: expect.objectContaining({ gigKey: "src-a:1", citations: [] }),
+    });
   });
 });
 

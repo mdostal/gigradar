@@ -12,7 +12,9 @@ function argValue(args: string[], name: string): string | undefined {
 
 async function main(): Promise<number> {
   const args = process.argv.slice(2);
-  const reports = await runApplyEvals({ candidate: argValue(args, "--candidate") });
+  const candidate = argValue(args, "--candidate");
+  const reports = await runApplyEvals({ candidate });
+  if (candidate === undefined) reports.push(...await runApplyEvals({ candidate: "engine" }));
   if (args.includes("--json")) console.log(JSON.stringify(reports, null, 2));
   else for (const r of reports) console.log(formatReport(r));
   if (args.includes("--record")) {

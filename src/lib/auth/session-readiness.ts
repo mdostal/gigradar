@@ -14,7 +14,7 @@
 // `settings.sessionExpiryCookieNames` (other cookies are ignored, since
 // tracking and preference cookies expire on unrelated schedules). Neither
 // proves the session still works: a site can revoke it at any time.
-import { resolveAllowedOrigins, SOURCE_ORIGINS } from "../sources/origins.js";
+import { resolveAllowedOrigins, resolveLoginUrl, SOURCE_ORIGINS } from "../sources/origins.js";
 import { resolveEnvString } from "../config/load.js";
 import type { SourceConfig } from "../types.js";
 import { filterStorageStateToAllowlist, readStorageStateFile } from "./browser-session.js";
@@ -31,7 +31,8 @@ export type SessionReadiness = "no-login-needed" | "connected" | "needs-login";
  */
 function needsBrowserSessionAuth(cfg: SourceConfig): boolean {
   if (cfg.id in SOURCE_ORIGINS) return true;
-  return cfg.settings?.customAuth === "browser-session";
+  return cfg.settings?.customAuth === "browser-session" ||
+    (cfg.kind !== "gmail-digest" && cfg.kind !== "imap-mailbox" && !!resolveLoginUrl(cfg.id, cfg) && !!resolveAllowedOrigins(cfg.id, cfg));
 }
 
 /**
