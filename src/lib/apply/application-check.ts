@@ -1,0 +1,201 @@
+// One application per job, whatever channel it came through (#367).
+//
+// checkPriorApplication() answers "have I applied to this already?" for a
+// job URL from any channel (a LinkedIn post or repost, a Ladders,
+// TalentHop or Jobgether listing, a board out-link, the employer's ATS
+// page), a stored gig, or both. It reads every recorded application,
+// whoever recorded it: gigradar's own submits, record_application from a
+// browser agent, tracker imports and imported legacy logs. Two kinds of
+// match count:
+//
+// - same job: the application's gig URL, ATS URL or board URL names the
+//   same job as the URL checked (the same ATS job id, the same listing),
+//   or it is for the very gig checked. At any age.
+// - same employer and title: another listing of the same employer and
+//   normalised title (sameCompanyRole(), so "Acme Inc" and "Acme", and
+//   "Staff Engineer (Remote)" and "Staff Engineer" are one), submitted
+//   within the window (90 days by default; a re-post after that is taken
+//   as a new opening).
+//
+// The check is advisory: it reserves nothing, and recording an
+// application afterwards is never refused.
+import { getDb } from "../store/db.js";
+import type { DbOption } from "../store/gigs.js";
+import { findDuplicateApplication, sameCompanyRole } from "./dedupe.js";
+import { jobIdentities, resolveJobUrl, type ResolvedJobUrl } from "./job-url.js";
+
+/** How many days an application to the same employer and title under another listing still counts. */
+export const PRIOR_APPLICATION_WINDOW_DAYS = 90;
+
+export interface PriorApplication {
+  gigKey: string;
+  /** `same-job`: the same ATS job or listing (any age). `same-employer-title`: another listing of the same employer and title within the window. */
+  match: "same-job" | "same-employer-title";
+  /** What matched: an identity such as `greenhouse:4012345` or `linkedin:3900000001`, `gig` for the gig checked, or `company+title`. */
+  matchedOn: string;
+  channel: string;
+  title: string;
+  company: string | null;
+  /** When it was sent; null for one still in flight in the apply queue. */
+  submittedAt: string | null;
+  stage: string | null;
+  atsUrl: string | null;
+  boardUrl: string | null;
+  /** The listing URL of the gig it was recorded against. */
+  gigUrl: string | null;
+  /** True for an apply-queue item another lane is running or has filled, not a known submission. */
+  inFlight: boolean;
+}
+
+export interface ApplicationCheckInput {
+  /** A job URL from any channel. */
+  url?: string | null;
+  /** A stored gig. */
+  gigKey?: string | null;
+  /** The employer, when the caller knows it (else the stored gig's). */
+  company?: string | null;
+  /** The job title, when the caller knows it (else the stored gig's). */
+  title?: string | null;
+}
+
+export interface ApplicationCheck {
+  /** True when any earlier application matched. */
+  alreadyApplied: boolean;
+  /** Same-job matches first, then same employer and title; earliest first within each. */
+  priorApplications: PriorApplication[];
+  /** What the URL resolved to; null when no URL was given. */
+  resolved: ResolvedJobUrl | null;
+  /** The stored gig checked: the one given, or the one the URL names. Null when gigradar has none. */
+  gigKey: string | null;
+  company: string | null;
+  title: string | null;
+}
+
+export interface ApplicationCheckOptions extends DbOption {
+  /** The moment the check is made at. Default: now. */
+  now?: string;
+  /** Days an application to the same employer and title still counts. Default 90. */
+  windowDays?: number;
+}
+
+interface Row {
+  gig_key: string;
+  channel: string;
+  submitted_at: string;
+  stage: string | null;
+  ats_url: string | null;
+  board_url: string | null;
+  title: string;
+  company: string | null;
+  url: string;
+}
+
+const blank = (value: string | null | undefined): string | null => (value?.trim() ? value.trim() : null);
+
+/**
+ * Looks for an earlier application to the job a URL or gig names. Throws
+ * when `url` is given and is not an http(s) URL, or when neither a URL, a
+ * gig key nor a company and title is given.
+ */
+export function checkPriorApplication(input: ApplicationCheckInput, opts: ApplicationCheckOptions = {}): ApplicationCheck {
+  const db = opts.db ?? getDb();
+  const windowDays = opts.windowDays ?? PRIOR_APPLICATION_WINDOW_DAYS;
+  const nowMs = opts.now === undefined ? Date.now() : Date.parse(opts.now);
+  const cutoff = new Date(nowMs - windowDays * 86_400_000).toISOString();
+
+  const url = blank(input.url);
+  const resolved = url ? resolveJobUrl(url) ?? null : null;
+  if (url && !resolved) throw new Error(`"url" must be an http(s) URL`);
+  let gigKey = blank(input.gigKey);
+  if (!url && !gigKey && !(blank(input.company) && blank(input.title))) {
+    throw new Error("give a job url, a gig key, or a company and title to check");
+  }
+
+  const gigs = db.prepare("SELECT key, url, title, company FROM gigs ORDER BY key").all() as unknown as {
+    key: string; url: string; title: string; company: string | null;
+  }[];
+  const wanted = new Set(resolved?.identities ?? []);
+  let gig = gigKey ? gigs.find((g) => g.key === gigKey) : undefined;
+  if (gigKey && !gig) throw new Error(`no gig with key "${gigKey}"`);
+  if (!gig && wanted.size > 0) {
+    // The stored gig the URL names (by the same ATS job or listing), so a repost found by URL alone still gets its employer and title.
+    gig = gigs.find((g) => [...jobIdentities(g.url)].some((id) => wanted.has(id)));
+    gigKey = gig?.key ?? null;
+  }
+  if (gig) for (const id of jobIdentities(gig.url)) wanted.add(id);
+  const company = blank(input.company) ?? gig?.company ?? null;
+  const title = blank(input.title) ?? gig?.title ?? null;
+
+  const rows = db
+    .prepare(
+      `SELECT applications.gig_key, applications.channel, applications.submitted_at, applications.stage,
+              applications.ats_url, applications.board_url, gigs.title, gigs.company, gigs.url
+       FROM applications JOIN gigs ON gigs.key = applications.gig_key
+       ORDER BY applications.submitted_at, applications.gig_key`,
+    )
+    .all() as unknown as Row[];
+
+  const sameJob: PriorApplication[] = [];
+  const sameTitle: PriorApplication[] = [];
+  const found = (row: Row, match: PriorApplication["match"], matchedOn: string): PriorApplication => ({
+    gigKey: row.gig_key,
+    match,
+    matchedOn,
+    channel: row.channel,
+    title: row.title,
+    company: row.company,
+    submittedAt: row.submitted_at,
+    stage: row.stage,
+    atsUrl: row.ats_url,
+    boardUrl: row.board_url,
+    gigUrl: row.url,
+    inFlight: false,
+  });
+  for (const row of rows) {
+    if (gigKey && row.gig_key === gigKey) {
+      sameJob.push(found(row, "same-job", "gig"));
+      continue;
+    }
+    const shared = [...jobIdentities(row.url, row.ats_url, row.board_url)].find((id) => wanted.has(id));
+    if (shared) {
+      sameJob.push(found(row, "same-job", shared));
+      continue;
+    }
+    // An unreadable date is treated as recent: the application still counts.
+    const submitted = Number.isNaN(Date.parse(row.submitted_at)) ? new Date(nowMs).toISOString() : new Date(row.submitted_at).toISOString();
+    if (title && submitted > cutoff && sameCompanyRole({ company, role: title }, { company: row.company, role: row.title })) {
+      sameTitle.push(found(row, "same-employer-title", "company+title"));
+    }
+  }
+
+  const prior = [...sameJob, ...sameTitle];
+  // The result log and the apply queue: a submitted attempt on this gig, or a copy another lane is sending right now.
+  if (gigKey && title) {
+    const dup = findDuplicateApplication({ gigKey, company, role: title }, { db, now: opts.now, windowDays });
+    if (dup && !prior.some((p) => p.gigKey === dup.gigKey)) {
+      prior.push({
+        gigKey: dup.gigKey,
+        match: dup.gigKey === gigKey ? "same-job" : "same-employer-title",
+        matchedOn: dup.gigKey === gigKey ? "gig" : "company+title",
+        channel: dup.channel,
+        title: dup.title,
+        company: dup.company,
+        submittedAt: dup.submittedAt,
+        stage: null,
+        atsUrl: null,
+        boardUrl: null,
+        gigUrl: gigs.find((g) => g.key === dup.gigKey)?.url ?? null,
+        inFlight: dup.inFlight,
+      });
+    }
+  }
+  return { alreadyApplied: prior.length > 0, priorApplications: prior, resolved, gigKey, company, title };
+}
+
+/** One line per earlier application, for a CLI or a tool reason. */
+export function describePriorApplication(p: PriorApplication): string {
+  const what = `${p.title}${p.company ? ` at ${p.company}` : ""}`;
+  const when = p.inFlight ? "in flight" : p.submittedAt ? `on ${p.submittedAt.slice(0, 10)}` : "earlier";
+  const why = p.match === "same-job" ? `same job (${p.matchedOn})` : "same employer and title";
+  return `already applied: ${what} via ${p.channel} ${when} [${why}, gig ${p.gigKey}]`;
+}
