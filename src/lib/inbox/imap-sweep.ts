@@ -3,9 +3,7 @@
 // (`recordInboxMessages`), so outcomes, deadlines, assessments and leads
 // work the same whichever way the mailbox is connected.
 //
-// It reads INBOX only, read-only, and never marks a message read. Mail the
-// owner sent is not read (the Sent folder's name differs per provider), so
-// "I already answered this" is not known for an IMAP mailbox.
+// Inbox reads and scheduling checks of the Sent folder are read-only.
 import { getDb } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import { linkedInboxMessageIds, recordInboxMessages } from "../store/inbox-followups.js";
@@ -13,6 +11,7 @@ import type { SourceConfig } from "../types.js";
 import type { InboxMessage } from "./classify.js";
 import { cleanMailBody } from "./gmail-sweep.js";
 import { imapDate, withImap, type ImapConnection, type ImapSession } from "./imap-client.js";
+import type { SchedulingRequest } from "../scheduling/requests.js";
 import { parseMail } from "./mime.js";
 
 // The Gmail sweep's FOLLOWUP_QUERY, as ASCII words an IMAP server can search for.
@@ -89,6 +88,26 @@ async function readNew(session: ImapSession, seen: Set<string>, sinceMs: number)
     }
   }
   return messages;
+}
+
+/** Check the Sent folder by the Message-ID at the root of the conversation. */
+export async function readImapSchedulingReply(source: SourceConfig, request: SchedulingRequest): Promise<boolean> {
+  if (imapMailboxAddress(source) !== request.account || !/^<[^<>"\\\s]+>$/.test(request.threadId)) {
+    throw new Error("The IMAP thread has no usable Message-ID.");
+  }
+  const folder = typeof source.settings?.imapSentFolder === "string" ? source.settings.imapSentFolder : "Sent";
+  return withImap(imapConnectionFrom(source), async (session) => {
+    await session.examine(folder);
+    const ids = await session.search(`OR HEADER References "${request.threadId}" HEADER In-Reply-To "${request.threadId}"`);
+    for (let i = 0; i < ids.length; i += FETCH_BATCH) {
+      const messages = await session.fetch(ids.slice(i, i + FETCH_BATCH), MAX_MESSAGE_BYTES);
+      if (messages.some((message) => {
+        const mail = parseMail(message.raw);
+        return mail.references.includes(request.threadId) && (message.internalDate ?? mail.date ?? 0) >= request.receivedAt;
+      })) return true;
+    }
+    return false;
+  });
 }
 
 /** Reads new application mail from one IMAP mailbox; resolves to its address. */

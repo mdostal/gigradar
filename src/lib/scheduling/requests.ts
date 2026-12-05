@@ -38,6 +38,12 @@ export function isSchedulingRequest(text: string): boolean {
 
 export function recordSchedulingRequest(input: RequestInput, { db = getDb() }: DbOption = {}): void {
   if (!isSchedulingRequest(input.text)) return;
+  db.prepare(`UPDATE scheduling_requests SET state = 'answered', draft = NULL
+    WHERE channel = ? AND account = ? AND thread_id = ? AND received_at < ? AND state IN ('pending', 'drafted')`)
+    .run(input.channel, input.account, input.threadId, input.receivedAt);
+  if (db.prepare(`SELECT 1 FROM scheduling_requests
+    WHERE channel = ? AND account = ? AND thread_id = ? AND received_at > ?`)
+    .get(input.channel, input.account, input.threadId, input.receivedAt)) return;
   db.prepare(`
     INSERT INTO scheduling_requests
       (channel, account, thread_id, message_id, gig_key, source_id, sender, received_at, meeting_type)
@@ -90,7 +96,7 @@ export function buildSchedulingDraft(profile: ApplyProfileConfig | undefined, ty
   return offer ? `Hi,\n\nThanks for reaching out. I'd be happy to meet. ${offer}\n\nBest` : null;
 }
 
-export function prepareSchedulingRequests(config: Config, opts: DbOption = {}, now = Date.now()): void {
+export function prepareSchedulingRequests(config: Config, opts: DbOption = {}, now = Date.now(), checkedMail: ReadonlySet<number> = new Set()): void {
   const db = opts.db ?? getDb();
   for (const request of listSchedulingRequests({ db })) {
     if (request.state === "sending") continue;
@@ -98,7 +104,7 @@ export function prepareSchedulingRequests(config: Config, opts: DbOption = {}, n
       markSchedulingAnswered(request.id, { db });
       continue;
     }
-    if (request.state === "check-send") continue;
+    if (request.state === "check-send" || (request.channel === "mail" && !checkedMail.has(request.id))) continue;
     const draft = buildSchedulingDraft(config.applyProfile, request.meetingType, now);
     db.prepare("UPDATE scheduling_requests SET state = ?, draft = ? WHERE id = ? AND state IN ('pending', 'drafted')")
       .run(draft ? "drafted" : "pending", draft, request.id);

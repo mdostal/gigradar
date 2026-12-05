@@ -9,7 +9,7 @@ import { finishEmbeddedCapture, type RawEmbeddedStorageState } from "@/lib/auth/
 import { sessionBackendFrom } from "@/lib/auth/session-backend";
 import { buildAuthorizationUrl, deleteTokenSet, loadTokenSet, storeTokenSet } from "@/lib/auth/oauth2";
 import { resolveOAuthClientCredentials } from "@/lib/auth/oauth-credentials";
-import { GMAIL_PROVIDER } from "@/lib/auth/oauth-providers/gmail";
+import { GMAIL_PROVIDER, GMAIL_SEND_PROVIDER } from "@/lib/auth/oauth-providers/gmail";
 import { resolveLlmCredential, setEnvVar } from "@/lib/config/env-store";
 import { type ConfigEdits, readRawConfig, saveConfig } from "@/lib/config/save";
 import { deleteResume, getResumePath, newResumeId, saveResume } from "@/lib/documents/resume-store";
@@ -765,6 +765,29 @@ export async function startGmailOAuthAction(sourceId: string): Promise<ActionRes
   }
 }
 
+export async function startGmailSendOAuthAction(sourceId: string): Promise<ActionResult<{ authorizationUrl: string }>> {
+  try {
+    const source = rawSourceConfigFor(readRawConfig().sources, sourceId);
+    if (source?.kind !== "gmail-digest") throw new Error("Select a Gmail mailbox.");
+    const { clientId } = resolveOAuthClientCredentials(sourceId, GMAIL_SEND_PROVIDER);
+    const { url } = buildAuthorizationUrl(GMAIL_SEND_PROVIDER, sourceId, clientId);
+    return actionOk({ authorizationUrl: url });
+  } catch (e) {
+    return actionErr(e);
+  }
+}
+
+export async function disconnectGmailSendAction(sourceId: string): Promise<ActionResult<null>> {
+  try {
+    const source = rawSourceConfigFor(readRawConfig().sources, sourceId);
+    await deleteTokenSet(GMAIL_SEND_PROVIDER, sourceId, sessionBackendFrom(source));
+    revalidatePath("/config/mail");
+    return actionOk(null);
+  } catch (e) {
+    return actionErr(e);
+  }
+}
+
 /**
  * Deletes the source's stored Gmail token set via whichever backend its
  * `settings.sessionBackend` configures (`rawSourceConfigFor()` above,
@@ -778,6 +801,7 @@ export async function disconnectGmailAction(sourceId: string): Promise<ActionRes
     const raw = readRawConfig();
     const sc = rawSourceConfigFor(raw.sources, sourceId);
     const backend = sessionBackendFrom(sc);
+    await deleteTokenSet(GMAIL_SEND_PROVIDER, sourceId, backend);
     await deleteTokenSet(GMAIL_PROVIDER, sourceId, backend);
   } catch (e) {
     return actionErr(e);
