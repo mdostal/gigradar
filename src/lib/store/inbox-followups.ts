@@ -91,7 +91,8 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         const [priorMatch] = thread;
         if (priorMatch && thread.length === 1) {
           const prior = gigsByKey.get(priorMatch.gig_key);
-          if (prior && (outcome === "other" && deadlines.length === 0 || trustedThreadSender.get(mailbox, message.threadId, prior.key, domain ?? null)) {
+          const senderMatches = prior && trustedThreadSender.get(mailbox, message.threadId, prior.key, domain ?? null);
+          if (prior && ((outcome === "other" && deadlines.length === 0) || senderMatches)) {
             gig = prior;
           }
         }

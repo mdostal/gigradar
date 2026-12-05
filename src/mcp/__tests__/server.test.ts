@@ -121,6 +121,7 @@ describe("createServer: tool registration", () => {
         "generate_prep_packet",
         "get_apply_overview",
         "get_apply_tally",
+        "list_application_due",
         "get_config",
         "get_draft",
         "get_gig",
