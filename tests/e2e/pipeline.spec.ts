@@ -86,5 +86,17 @@ test("rounds are added, written up and listed on the pipeline", async ({ page })
 
   await page.goto("/pipeline");
   await row.getByRole("link", { name: "Fractional CTO at Umbrella" }).click();
-  await expect(page.getByRole("region", { name: "Interview rounds" }).getByText("Round 2: Panel")).toBeVisible();
+  await expect(rounds.getByText("Round 2: Panel")).toBeVisible();
+
+  await rounds.getByRole("button", { name: "Add a round" }).click();
+  await rounds.getByLabel("Type").selectOption("assessment");
+  await rounds.getByLabel("When (leave empty if not set yet)").fill("2030-03-15T09:30");
+  await rounds.getByRole("button", { name: "Add round" }).click();
+  const assessment = rounds.getByRole("listitem").filter({ hasText: "Round 3: Assessment" });
+  await assessment.getByRole("link", { name: "Open notes sheet" }).click();
+  await page.getByRole("button", { name: "Start 10-minute practice" }).click();
+  await page.getByRole("textbox", { name: "Your solution" }).fill("Scan from left to right; track IDs in a set.");
+  await page.getByRole("button", { name: "Submit practice" }).click();
+  await expect(page.getByText("Practice submitted")).toBeVisible();
+  await expect(page.getByText(/Check empty input/)).toBeVisible();
 });
