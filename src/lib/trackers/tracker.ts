@@ -35,7 +35,7 @@ export interface TrackerRow {
    * the company last wrote (ISO), and whether the applicant has written
    * back since. Never the messages themselves.
    */
-  thread?: { lastInboundAt: string; replied: boolean };
+  thread?: { lastInboundAt: string; replied: boolean; inboundText?: string; sender?: string };
 }
 
 /**

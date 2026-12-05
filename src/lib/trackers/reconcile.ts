@@ -12,6 +12,7 @@ import { recordTrackerRun, type TrackerRunSummary } from "../store/tracker-runs.
 import { saveTrackerSnapshot, type TrackerSnapshotVia } from "../store/tracker-snapshots.js";
 import type { StoredGig } from "../store/types.js";
 import type { Config } from "../types.js";
+import { recordSchedulingRequest } from "../scheduling/requests.js";
 import { recordTrackerDeadlines } from "./deadlines.js";
 import { getTracker, trackerSourceId, type StatusTracker, type TrackerRow } from "./tracker.js";
 
@@ -270,7 +271,16 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
         }
       }
 
-      if (row.thread) setApplicationThread(gigKey, row.thread, { db });
+      if (row.thread) {
+        setApplicationThread(gigKey, row.thread, { db });
+        if (row.thread.inboundText) {
+          const receivedAt = Date.parse(row.thread.lastInboundAt);
+          recordSchedulingRequest({
+            channel: "board", account: tracker.id, threadId: gigKey, messageId: String(receivedAt),
+            gigKey, sender: row.thread.sender ?? "", receivedAt, text: row.thread.inboundText,
+          }, { db });
+        }
+      }
 
       if (found) result.found.push({ gigKey, title, company, stage, gigCreated });
       else if (stage !== before) result.moved.push({ gigKey, title, company, from: before, to: stage, label: movedBy });
