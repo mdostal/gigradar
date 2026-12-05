@@ -46,6 +46,7 @@ interface GigRow {
   matched_rank_buckets: string | null;
   rank_bucket: string | null;
   closes_at: string | null;
+  apply_url: string | null;
   status: string;
   outcome_reason: string | null;
   outcome_note: string | null;
@@ -91,6 +92,7 @@ function toStoredGig(row: GigRow): StoredGig {
     matchedRankBuckets: row.matched_rank_buckets !== null ? JSON.parse(row.matched_rank_buckets) : undefined,
     rankBucket: row.rank_bucket !== null ? JSON.parse(row.rank_bucket) : undefined,
     closesAt: row.closes_at ?? undefined,
+    applyUrl: row.apply_url ?? undefined,
     status: row.status as GigStatus,
     outcomeReason: (row.outcome_reason as OutcomeReason | null) ?? null,
     outcomeNote: row.outcome_note ?? null,
@@ -110,28 +112,31 @@ export function listGigAliases(opts: DbOption = {}): { gig_key: string; source_i
   return (opts.db ?? getDb()).prepare("SELECT gig_key, source_id, external_id, url FROM gig_aliases").all() as ReturnType<typeof listGigAliases>;
 }
 
+/** Every board listing id a gig carries: its own URL's and its off-site apply URL's. */
+function listingIdsOf(url: string, applyUrl?: string | null): string[] {
+  return [...new Set([boardListingId(url), applyUrl ? boardListingId(applyUrl) : undefined].filter((id): id is string => id !== undefined))];
+}
+
 /** Called only for a new source key, inside the ingest transaction. */
 function linkDuplicateGig(db: DatabaseSync, key: string, gig: Gig): string | undefined {
   const alias = resolveGigKey(key, { db });
   if (alias !== key) return alias;
-  const boardId = boardListingId(gig.url);
+  const ownIds = listingIdsOf(gig.url, gig.applyUrl);
   const candidates = db.prepare(`
-    SELECT g.key, g.title, g.company, g.url, a.gig_key IS NOT NULL AS applied
+    SELECT g.key, g.title, g.company, g.url, g.apply_url, a.gig_key IS NOT NULL AS applied
     FROM gigs g LEFT JOIN applications a ON a.gig_key = g.key
     WHERE g.source_id <> ?
-  `).all(gig.sourceId) as { key: string; title: string; company: string | null; url: string; applied: number }[];
+  `).all(gig.sourceId) as { key: string; title: string; company: string | null; url: string; apply_url: string | null; applied: number }[];
   const exact = new Set<string>();
   const excluded = new Set<string>();
-  if (boardId) {
-    const board = boardId.split(":")[0];
+  if (ownIds.length > 0) {
     const identities = [
-      ...candidates.map((other) => ({ key: other.key, url: other.url })),
-      ...listGigAliases({ db }).map((other) => ({ key: other.gig_key, url: other.url })),
+      ...candidates.map((other) => ({ key: other.key, ids: listingIdsOf(other.url, other.apply_url) })),
+      ...listGigAliases({ db }).map((other) => ({ key: other.gig_key, ids: listingIdsOf(other.url) })),
     ];
     for (const other of identities) {
-      const otherId = boardListingId(other.url);
-      if (otherId === boardId) exact.add(other.key);
-      else if (otherId?.startsWith(`${board}:`)) excluded.add(other.key);
+      if (other.ids.some((id) => ownIds.includes(id))) exact.add(other.key);
+      else if (other.ids.some((id) => ownIds.some((own) => own.split(":")[0] === id.split(":")[0]))) excluded.add(other.key);
     }
   }
   const matches = exact.size > 0 ? [...exact] : candidates.filter((other) =>
@@ -223,6 +228,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     matched_rank_buckets: mergedRankBuckets === undefined ? null : JSON.stringify(mergedRankBuckets),
     rank_bucket: gig.rankBucket === undefined ? null : JSON.stringify(gig.rankBucket),
     closes_at: gig.closesAt ?? null,
+    apply_url: gig.applyUrl ?? null,
     now,
   };
 
@@ -232,12 +238,12 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
          key, source_id, external_id, title, company, url, rate_min, rate_max, rate_unit,
          weekly_hours, remote, contract_to_hire, employment_type, stage, posted_at, description, raw, tier,
          matched_profile_ids, matched_group_ids, matched_group_tiers, ai_flags, match_score, matched_group_scores,
-         matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, closes_at, status, first_seen, last_seen, unavailable_since, reappeared_at
+         matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, closes_at, apply_url, status, first_seen, last_seen, unavailable_since, reappeared_at
        ) VALUES (
          :key, :source_id, :external_id, :title, :company, :url, :rate_min, :rate_max, :rate_unit,
          :weekly_hours, :remote, :contract_to_hire, :employment_type, :stage, :posted_at, :description, :raw, :tier,
          :matched_profile_ids, :matched_group_ids, :matched_group_tiers, :ai_flags, :match_score, :matched_group_scores,
-         :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, :closes_at, 'new', :now, :now, NULL, NULL
+         :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, :closes_at, :apply_url, 'new', :now, :now, NULL, NULL
        )`,
     ).run(params);
     return { key, inserted: true, reappeared: false };
@@ -266,6 +272,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
        matched_rank_buckets = :matched_rank_buckets,
        rank_bucket = :rank_bucket,
        closes_at = :closes_at,
+       apply_url = :apply_url,
        last_seen = :now,
        unavailable_since = NULL,
        reappeared_at = CASE WHEN :was_unavailable THEN :now ELSE reappeared_at END
@@ -298,6 +305,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     matched_rank_buckets: params.matched_rank_buckets,
     rank_bucket: params.rank_bucket,
     closes_at: params.closes_at,
+    apply_url: params.apply_url,
     now: params.now,
     key: params.key,
     was_unavailable: wasUnavailable ? 1 : 0,
@@ -349,28 +357,74 @@ function flagUnavailableForSource(
   );
   for (const row of stillAvailable) {
     if (seenKeys.has(row.key)) continue;
-    if (row.status === "new") {
-      flagAndArchiveStmt.run({
-        now,
-        key: row.key,
-        outcome_reason: "expired_unapplied" satisfies OutcomeReason,
-        outcome_note: `Listing disappeared from ${sourceId} before we ever applied.`,
-      });
-    } else if (closeApplications && (row.status === "applied" || row.status === "interview")) {
-      flagAndArchiveStmt.run({
-        now,
-        key: row.key,
-        outcome_reason: "withdrawn" satisfies OutcomeReason,
-        outcome_note: `Listing disappeared from ${sourceId} while our application was in progress — likely withdrawn, filled, or cancelled by the company.`,
-      });
-      // The ledger's word for "the listing went away with no decision".
-      writeStage(db, row.key, "expired", { source: "scan", at: now, evidence: `Listing disappeared from ${sourceId}` });
-    } else {
-      flagOnlyStmt.run({ now, key: row.key });
-    }
+    flagOneUnavailable(db, row, now, closeApplications, `disappeared from ${sourceId}`, { flagOnlyStmt, flagAndArchiveStmt });
     flagged.push(row.key);
   }
   return flagged;
+}
+
+type Statement = ReturnType<DatabaseSync["prepare"]>;
+
+/** Flags one available gig unavailable and classifies why; `what` reads "Listing <what>". */
+function flagOneUnavailable(
+  db: DatabaseSync,
+  row: { key: string; status: string },
+  now: string,
+  closeApplications: boolean,
+  what: string,
+  stmts: { flagOnlyStmt: Statement; flagAndArchiveStmt: Statement },
+): void {
+  if (row.status === "new") {
+    stmts.flagAndArchiveStmt.run({
+      now,
+      key: row.key,
+      outcome_reason: "expired_unapplied" satisfies OutcomeReason,
+      outcome_note: `Listing ${what} before we ever applied.`,
+    });
+  } else if (closeApplications && (row.status === "applied" || row.status === "interview")) {
+    stmts.flagAndArchiveStmt.run({
+      now,
+      key: row.key,
+      outcome_reason: "withdrawn" satisfies OutcomeReason,
+      outcome_note: `Listing ${what} while our application was in progress — likely withdrawn, filled, or cancelled by the company.`,
+    });
+    // The ledger's word for "the listing went away with no decision".
+    writeStage(db, row.key, "expired", { source: "scan", at: now, evidence: `Listing ${what}` });
+  } else {
+    stmts.flagOnlyStmt.run({ now, key: row.key });
+  }
+}
+
+/**
+ * A gig its source shows as closed (Gig.closed): flag the stored row, or
+ * the row it is an alias of, unavailable. Never inserts a closed gig.
+ * Returns the flagged key, if one was flagged.
+ */
+function flagClosedGig(db: DatabaseSync, gig: Gig, now: string, closeApplications: boolean): string | undefined {
+  let key = resolveGigKey(gigKey(gig.sourceId, gig.externalId), { db });
+  let row = db.prepare("SELECT key, status, unavailable_since FROM gigs WHERE key = ?").get(key) as
+    | { key: string; status: string; unavailable_since: string | null }
+    | undefined;
+  if (!row) {
+    // Not stored under this source: the same listing seen on another board
+    // (a Ladders repost on LinkedIn) is still the same closed posting.
+    const ids = listingIdsOf(gig.url, gig.applyUrl);
+    if (ids.length === 0) return undefined;
+    const others = db.prepare("SELECT key, url, apply_url FROM gigs WHERE unavailable_since IS NULL").all() as
+      { key: string; url: string; apply_url: string | null }[];
+    const same = others.filter((other) => listingIdsOf(other.url, other.apply_url).some((id) => ids.includes(id)));
+    if (same.length !== 1) return undefined;
+    key = same[0]!.key;
+    row = db.prepare("SELECT key, status, unavailable_since FROM gigs WHERE key = ?").get(key) as typeof row;
+  }
+  if (!row || row.unavailable_since !== null) return undefined;
+  flagOneUnavailable(db, row, now, closeApplications, `was marked closed on ${gig.sourceId}`, {
+    flagOnlyStmt: db.prepare("UPDATE gigs SET unavailable_since = :now WHERE key = :key"),
+    flagAndArchiveStmt: db.prepare(
+      `UPDATE gigs SET unavailable_since = :now, status = 'archived', outcome_reason = :outcome_reason, outcome_note = :outcome_note WHERE key = :key`,
+    ),
+  });
+  return row.key;
 }
 
 /**
@@ -426,6 +480,7 @@ export function recordScan(batches: SourceScanBatch[], opts: RecordScanOptions =
 
     for (const batch of batches) {
       const seenKeys = new Set<string>();
+      let openGigs = 0;
       for (const gig of batch.gigs) {
         if (gig.sourceId !== batch.sourceId) {
           throw new Error(
@@ -433,6 +488,14 @@ export function recordScan(batches: SourceScanBatch[], opts: RecordScanOptions =
               `does not match its batch's sourceId "${batch.sourceId}"`,
           );
         }
+        if (gig.closed) {
+          // The source itself says closed: a positive signal, so it holds
+          // even for an incremental batch (isFullScan: false).
+          const flagged = flagClosedGig(db, gig, now, opts.closeApplications ?? true);
+          if (flagged) flaggedUnavailable.push(flagged);
+          continue;
+        }
+        openGigs++;
         const result = upsertOne(db, gig, now);
         seenKeys.add(result.key);
         upserted.push({ key: result.key, inserted: result.inserted });
@@ -445,7 +508,7 @@ export function recordScan(batches: SourceScanBatch[], opts: RecordScanOptions =
       // backfill inserting one gig, never "here is everything this source
       // has") also never triggers delisting — see SourceScanBatch.isFullScan's
       // own doc comment for the real corruption bug this gate fixes.
-      if (batch.gigs.length > 0 && batch.isFullScan !== false) {
+      if (openGigs > 0 && batch.isFullScan !== false) {
         sourcesWithResults.push(batch.sourceId);
         flaggedUnavailable.push(...flagUnavailableForSource(db, batch.sourceId, seenKeys, now, opts.closeApplications ?? true));
       }

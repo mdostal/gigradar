@@ -139,6 +139,8 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "gigs", "matched_group_profile_ids", "TEXT");
   // PANT-1910: the closing date a source stated, for the daily brief's ranking.
   ensureColumn(db, "gigs", "closes_at", "TEXT");
+  // PANT-1960: a posting's off-site apply URL, matched against other boards' listing ids.
+  ensureColumn(db, "gigs", "apply_url", "TEXT");
   ensureDraftsSubmittingStatus(db);
   ensureApplicantAnswersTopicShape(db);
   ensureApplyQueueColumns(db);
