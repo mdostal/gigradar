@@ -42,6 +42,7 @@ import { Cron } from "croner";
 import { runDailyApplicationDue } from "./application-due.js";
 import { refreshDueDailyBriefs } from "../lib/daily/index.js";
 import { runDailyApply } from "./daily-apply.js";
+import { runDailyMailSweep } from "./daily-mail.js";
 import { runDailyTrackerSync } from "./daily-trackers.js";
 import { startSidecarHealthCheck } from "./sidecar-health.js";
 import { evaluateAutoFire } from "../lib/apply/autofire.js";
@@ -120,6 +121,8 @@ export interface SchedulerOptions {
   runDailyApplyFn?: typeof runDailyApply;
   /** Test seam for the once-a-day application-status sync (#289). */
   runDailyTrackerSyncFn?: typeof runDailyTrackerSync;
+  /** Test seam for the once-a-day read of every connected mailbox (#294). */
+  runDailyMailSweepFn?: typeof runDailyMailSweep;
   /** PANT-1910: rebuilds the daily brief of each line that is due; returns the rebuilt group ids. Injectable for tests. */
   refreshDailyBriefsFn?: typeof refreshDueDailyBriefs;
 }
@@ -131,6 +134,7 @@ export interface SchedulerHandle {
   getJob: () => Cron | undefined;
   getDailyApplyJob: () => Cron | undefined;
   getDailyTrackerJob: () => Cron | undefined;
+  getDailyMailJob: () => Cron | undefined;
   getDailyBriefJob: () => Cron | undefined;
   /** The active BackoffTracker, once activate() has run — undefined while idling. */
   getTracker: () => BackoffTracker | undefined;
@@ -490,6 +494,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   let keepaliveJob: Cron | undefined;
   let dailyApplyJob: Cron | undefined;
   let dailyTrackerJob: Cron | undefined;
+  let dailyMailJob: Cron | undefined;
   let applicationDueJob: Cron | undefined;
   // PANT-1910: rebuilds each line's daily top list when a new part of the
   // owner's day starts (Config.dailyBrief.refreshesPerDay, four at most).
@@ -520,6 +525,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     keepaliveJob?.stop();
     dailyApplyJob?.stop();
     dailyTrackerJob?.stop();
+    dailyMailJob?.stop();
     applicationDueJob?.stop();
     dailyBriefJob?.stop();
   }
@@ -811,12 +817,38 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     );
   }
 
+  // #294: every connected mailbox is read once a day, with or without a scan schedule.
+  function activateDailyMail(): void {
+    if (dailyMailJob) return;
+    let completedDay: string | undefined;
+    dailyMailJob = new Cron(
+      "* * * * *",
+      { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: daily mail sweep failed:", error) },
+      async () => {
+        if (stopped) return;
+        const config = reloadConfigForCycle();
+        if (!config) return;
+        const instant = new Date(nowFn());
+        const timezone = config.profile.timezone;
+        const day = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short" }).format(instant);
+        if (day === completedDay) return;
+        const summary = await (options.runDailyMailSweepFn ?? runDailyMailSweep)({
+          config,
+          timezone,
+          now: instant.toISOString(),
+        });
+        if (summary) completedDay = day;
+      },
+    );
+  }
+
   function idleTick(): void {
     if (stopped) return;
     try {
       const config = loadConfigFn();
       activateDailyApply(config);
       activateDailyTrackers();
+      activateDailyMail();
       applicationDueJob ??= new Cron(
         "0 9 * * *",
         {
@@ -863,6 +895,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     getJob: () => job,
     getDailyApplyJob: () => dailyApplyJob,
     getDailyTrackerJob: () => dailyTrackerJob,
+    getDailyMailJob: () => dailyMailJob,
     getDailyBriefJob: () => dailyBriefJob,
     getTracker: () => tracker,
     getKeepaliveJob: () => keepaliveJob,

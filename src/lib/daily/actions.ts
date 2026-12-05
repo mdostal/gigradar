@@ -7,6 +7,7 @@
 // matched that group; an item with no gig, or whose gig matched no
 // configured group, goes to the first group so it is never left unseen.
 import { listIssues } from "../notify/issues.js";
+import { MAILBOX_ISSUE_SOURCE } from "../inbox/mailboxes.js";
 import { listApplicationDue, type DueRules } from "../store/application-due.js";
 import { listApplyQueue } from "../store/apply-queue.js";
 import { listDailyActionAcks } from "../store/daily-briefs.js";
@@ -124,7 +125,8 @@ export function listDailyActions(input: ListDailyActionsInput, opts: DbOption = 
   // A verification stop that is not a parked application (a source asking
   // for a person, say). The parked ones are already listed above.
   for (const issue of listIssues({ open: true }, opts)) {
-    if (!VERIFICATION_TITLE.test(issue.title)) continue;
+    // A mailbox whose grant expired (#294) is the same kind of stop: only the owner can sign in again.
+    if (!VERIFICATION_TITLE.test(issue.title) && issue.source !== MAILBOX_ISSUE_SOURCE) continue;
     const context = issue.context ?? {};
     const queueId = typeof context.applyQueueId === "number" ? context.applyQueueId : undefined;
     if (queueId !== undefined && parkedVerificationIds.has(queueId)) continue;

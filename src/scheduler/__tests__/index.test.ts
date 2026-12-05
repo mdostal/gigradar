@@ -153,6 +153,24 @@ it("runs tracker sync independently of scans and stops its cron job", async () =
   expect(job.isStopped()).toBe(true);
 });
 
+it("reads every connected mailbox once a day, independently of scans, and stops its cron job", async () => {
+  let now = Date.parse("2026-12-04T08:00:00Z");
+  const config = makeConfig({ profile: { ...makeConfig().profile, timezone: "America/Los_Angeles" } });
+  const runDailyMailSweepFn = vi.fn(async () => ({ day: "2026-12-04", read: ["example-mail"], needsSignIn: [], failed: [] }));
+  const handle = start({ loadConfigFn: () => config, now: () => now, runDailyMailSweepFn, runDailyTrackerSyncFn: vi.fn(async () => undefined) });
+  expect(handle.getJob()).toBeUndefined();
+  const job = handle.getDailyMailJob()!;
+  await job.trigger();
+  await job.trigger();
+  expect(runDailyMailSweepFn).toHaveBeenCalledTimes(1);
+  expect(runDailyMailSweepFn).toHaveBeenCalledWith({ config, timezone: "America/Los_Angeles", now: "2026-12-04T08:00:00.000Z" });
+  now += 86_400_000;
+  await job.trigger();
+  expect(runDailyMailSweepFn).toHaveBeenCalledTimes(2);
+  handle.stop();
+  expect(job.isStopped()).toBe(true);
+});
+
 describe("deriveBaseIntervalMs", () => {
   it("derives the gap between a pattern's next two runs", () => {
     // Every second, 6-field (seconds-precision) pattern.
