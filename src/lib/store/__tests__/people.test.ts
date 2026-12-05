@@ -15,6 +15,7 @@ import {
   listInteractions,
   listPeople,
   recordApplication,
+  recordApplicationEvent,
   recordInteraction,
   recordScan,
   setOutcome,
@@ -191,6 +192,20 @@ describe("interactions", () => {
 });
 
 describe("company rollups", () => {
+  it("counts a tracker view without requiring a manually recorded interaction", () => {
+    const db = temp.db();
+    const company = upsertCompany({ name: "Northwind Robotics" }, { db });
+    const key = seedApplication("viewed", company.name, 0);
+    recordApplicationEvent(key, "viewed", { source: "tracker", at: at(10) }, { db });
+
+    expect(companyRollup(company.id, { db })).toMatchObject({
+      sent: 1,
+      viewed: 1,
+      replied: 0,
+      lastOutcome: { outcome: "viewed", at: at(10), gigKey: key },
+    });
+  });
+
   it("counts sent, viewed, replied and rejected applications with the last outcome and its date", () => {
     const db = temp.db();
     const one = seedApplication("1", "Northwind Robotics, Inc.", 0);
@@ -218,9 +233,9 @@ describe("company rollups", () => {
   it("counts a rejection the gig records even with no interaction for it", () => {
     const db = temp.db();
     const key = seedApplication("1", "Northwind Robotics", 0);
-    setOutcome(key, "rejected", "Decline received", { db });
+    setOutcome(key, "rejected", "Decline received", { db, at: at(20) });
     const company = upsertCompany({ name: "Northwind Robotics" }, { db });
-    expect(companyRollup(company.id, { db })).toMatchObject({ sent: 1, rejected: 1, replied: 0, lastOutcome: { outcome: "sent", at: at(0) } });
+    expect(companyRollup(company.id, { db })).toMatchObject({ sent: 1, rejected: 1, replied: 0, lastOutcome: { outcome: "rejected", at: at(20) } });
   });
 
   it("counts an agency's applications at other employers through its links and its people", () => {

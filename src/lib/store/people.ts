@@ -13,7 +13,7 @@
 // src/lib/people/.
 import type { DatabaseSync } from "node:sqlite";
 
-import { listApplications } from "./applications.js";
+import { listApplications, listStageHistory } from "./applications.js";
 import { getDb, withTransaction } from "./db.js";
 import { getGig, listGigs, type DbOption } from "./gigs.js";
 import { foldText, keyTokens } from "./text-key.js";
@@ -648,6 +648,27 @@ export function companyRollup(companyId: number, opts: DbOption = {}): CompanyRo
   const replied = new Set<string>();
   const rejected = new Set<string>();
   const events: Array<{ outcome: CompanyOutcome; at: string; gigKey: string }> = [];
+  const applicationKeys = new Set(applications.map((application) => application.gigKey));
+  for (const entry of listStageHistory({}, { db })) {
+    if (!applicationKeys.has(entry.gigKey)) continue;
+    const outcome = entry.kind === "event" ? entry.event : entry.toStage;
+    switch (outcome) {
+      case "viewed":
+        viewed.add(entry.gigKey);
+        break;
+      case "rejected":
+        rejected.add(entry.gigKey);
+        break;
+      case "screen":
+      case "interview":
+      case "offer":
+        replied.add(entry.gigKey);
+        break;
+      default:
+        continue;
+    }
+    events.push({ outcome: outcome === "screen" ? "interview" : outcome, at: entry.at, gigKey: entry.gigKey });
+  }
   for (const application of applications) {
     const gigKey = application.gigKey;
     events.push({ outcome: "sent", at: application.submittedAt, gigKey });
