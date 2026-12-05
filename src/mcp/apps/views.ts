@@ -36,6 +36,8 @@ export interface ShortlistRow {
   rankBucket: RankBucketAssignment | null;
   status: GigStatus;
   matchScore: number | null;
+  /** The board's own match score (0-100) for boards that rank jobs themselves (PANT-1961); display only. */
+  boardMatchScore: number | null;
   rate: StoredGig["rate"] | null;
   weeklyHours: number | null;
   remote: boolean | null;
@@ -94,6 +96,7 @@ function toRow(g: StoredGig, groupId: string | undefined, rankGroupId: string | 
     rankBucket: resolveDisplayRankBucket(g, rankGroupId) ?? null,
     status: g.status,
     matchScore: (groupId ? g.matchedGroupScores?.[groupId] : undefined) ?? g.matchScore ?? null,
+    boardMatchScore: g.boardMatchScore ?? null,
     rate: g.rate ?? null,
     weeklyHours: g.weeklyHours ?? null,
     remote: g.remote ?? null,
