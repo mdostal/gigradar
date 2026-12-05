@@ -179,7 +179,7 @@ describe("stageApplication: successful draft generation and persistence (AC7)", 
     mockGenerateDraft.mockResolvedValueOnce({ coverText: "Next draft", answers: {} });
     await stageApplication(makeMatchResult(nextGig, "green"), config, credential, { db });
     expect(mockGenerateDraft).toHaveBeenCalledWith(
-      nextGig, config.profile, config.applyProfile, credential, "cover-letter", undefined, undefined, {},
+      nextGig, config.profile, config.applyProfile, credential, "cover-letter", null, undefined, {},
       [{ id: expect.any(String), question: "Availability?", answer: "Tuesdays" }], ["i move mountains"],
     );
   });
