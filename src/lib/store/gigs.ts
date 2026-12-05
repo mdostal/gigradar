@@ -49,6 +49,7 @@ interface GigRow {
   closes_at: string | null;
   apply_url: string | null;
   board_match_score: number | null;
+  board_match_source: string | null;
   status: string;
   outcome_reason: string | null;
   outcome_note: string | null;
@@ -96,6 +97,7 @@ function toStoredGig(row: GigRow): StoredGig {
     closesAt: row.closes_at ?? undefined,
     applyUrl: row.apply_url ?? undefined,
     boardMatchScore: row.board_match_score ?? undefined,
+    ...(row.board_match_score !== null && { boardMatchSource: row.board_match_source ?? row.source_id }),
     status: row.status as GigStatus,
     outcomeReason: (row.outcome_reason as OutcomeReason | null) ?? null,
     outcomeNote: row.outcome_note ?? null,
@@ -204,7 +206,14 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
   if (!existing) {
     const canonical = linkDuplicateGig(db, key, gig);
     // A mirror scan does not overwrite the primary source's metadata or delisting state.
-    if (canonical) return { key: canonical, inserted: false, reappeared: false };
+    if (canonical) {
+      // ...but a board's own match score is the board's to give: keep it on
+      // the canonical gig, labelled with the board (PANT-1961).
+      if (gig.boardMatchScore !== undefined) {
+        db.prepare("UPDATE gigs SET board_match_score = ?, board_match_source = ? WHERE key = ?").run(gig.boardMatchScore, gig.sourceId, canonical);
+      }
+      return { key: canonical, inserted: false, reappeared: false };
+    }
   }
 
   const existingManualRankBuckets: Record<string, RankBucketAssignment> = {};
@@ -252,6 +261,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     closes_at: gig.closesAt ?? null,
     apply_url: gig.applyUrl ?? null,
     board_match_score: gig.boardMatchScore ?? null,
+    board_match_source: gig.boardMatchScore !== undefined ? gig.sourceId : null,
     now,
   };
 
@@ -261,12 +271,12 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
          key, source_id, external_id, title, company, url, rate_min, rate_max, rate_unit,
          weekly_hours, remote, contract_to_hire, employment_type, stage, posted_at, description, raw, tier,
          matched_profile_ids, matched_group_ids, matched_group_tiers, ai_flags, match_score, matched_group_scores,
-         matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, closes_at, apply_url, board_match_score, status, first_seen, last_seen, unavailable_since, reappeared_at
+         matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, closes_at, apply_url, board_match_score, board_match_source, status, first_seen, last_seen, unavailable_since, reappeared_at
        ) VALUES (
          :key, :source_id, :external_id, :title, :company, :url, :rate_min, :rate_max, :rate_unit,
          :weekly_hours, :remote, :contract_to_hire, :employment_type, :stage, :posted_at, :description, :raw, :tier,
          :matched_profile_ids, :matched_group_ids, :matched_group_tiers, :ai_flags, :match_score, :matched_group_scores,
-         :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, :closes_at, :apply_url, :board_match_score, 'new', :now, :now, NULL, NULL
+         :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, :closes_at, :apply_url, :board_match_score, :board_match_source, 'new', :now, :now, NULL, NULL
        )`,
     ).run(params);
     return { key, inserted: true, reappeared: false };
@@ -296,7 +306,12 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
        rank_bucket = :rank_bucket,
        closes_at = :closes_at,
        apply_url = :apply_url,
-       board_match_score = :board_match_score,
+       -- A score another board gave this gig (its listing merged here) stays
+       -- when this source's own scan carries none (PANT-1961).
+       board_match_score = CASE WHEN :board_match_score IS NULL AND board_match_source IS NOT NULL AND board_match_source <> source_id
+         THEN board_match_score ELSE :board_match_score END,
+       board_match_source = CASE WHEN :board_match_score IS NULL AND board_match_source IS NOT NULL AND board_match_source <> source_id
+         THEN board_match_source ELSE :board_match_source END,
        last_seen = :now,
        unavailable_since = NULL,
        reappeared_at = CASE WHEN :was_unavailable THEN :now ELSE reappeared_at END
@@ -331,6 +346,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     closes_at: params.closes_at,
     apply_url: params.apply_url,
     board_match_score: params.board_match_score,
+    board_match_source: params.board_match_source,
     now: params.now,
     key: params.key,
     was_unavailable: wasUnavailable ? 1 : 0,
@@ -585,6 +601,22 @@ export function listGigs(filter: GigFilter = {}, opts: DbOption = {}): StoredGig
   const rows = db
     .prepare(`SELECT * FROM gigs ${where} ORDER BY first_seen DESC`)
     .all(params) as unknown as GigRow[];
+  return rows.map(toStoredGig);
+}
+
+/**
+ * The available gigs a board listed (PANT-1961): its own, plus those its
+ * listings merged into under another source, found by the score it gave or
+ * by its alias rows. What the board setup check scores.
+ */
+export function listBoardGigs(sourceId: string, opts: DbOption = {}): StoredGig[] {
+  const rows = (opts.db ?? getDb()).prepare(`
+    SELECT * FROM gigs
+    WHERE unavailable_since IS NULL
+      AND (source_id = :source_id OR board_match_source = :source_id
+        OR key IN (SELECT gig_key FROM gig_aliases WHERE source_id = :source_id))
+    ORDER BY first_seen DESC
+  `).all({ source_id: sourceId }) as unknown as GigRow[];
   return rows.map(toStoredGig);
 }
 

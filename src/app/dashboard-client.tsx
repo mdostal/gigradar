@@ -1030,9 +1030,9 @@ export function DashboardClient({
           {row.original.boardMatchScore !== undefined && (
             <span
               className="text-xs text-theme-text-dim"
-              title={`${row.original.sourceId}'s own match score (from the resume and preferences stored on ${row.original.sourceId}); it does not affect gigradar's gate or tier`}
+              title={`${row.original.boardMatchSource ?? row.original.sourceId}'s own match score (from the resume and preferences stored on ${row.original.boardMatchSource ?? row.original.sourceId}); it does not affect gigradar's gate or tier`}
             >
-              {row.original.sourceId} {Math.round(row.original.boardMatchScore)}%
+              {row.original.boardMatchSource ?? row.original.sourceId} {Math.round(row.original.boardMatchScore)}%
             </span>
           )}
         </span>

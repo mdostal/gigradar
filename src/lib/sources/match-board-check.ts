@@ -1,5 +1,5 @@
 import { listIssues, raiseIssue, resolveIssue } from "../notify/issues.js";
-import { listGigs } from "../store/gigs.js";
+import { listBoardGigs } from "../store/gigs.js";
 import type { DbOption } from "../store/index.js";
 import type { Config, Gig, SourceConfig } from "../types.js";
 import { jobgether } from "./jobgether.js";
@@ -24,7 +24,7 @@ export function getMatchBoard(sourceId: string): MatchBoard | undefined {
 export interface BoardSetupCheckInput {
   /** A saved preferences page. Omitted: the page is read live through the source's browser session. */
   preferencesHtml?: string;
-  /** A saved matches page. Omitted: the board's gigs already in the store are scored. */
+  /** A saved matches page. Omitted: the board's gigs already in the store are scored, merged ones included. */
   matchesHtml?: string;
   /** Skip reading the preferences page (score check only). */
   skipPreferences?: boolean;
@@ -70,7 +70,12 @@ export async function runBoardSetupCheck(
 
   const matches: Pick<Gig, "title" | "boardMatchScore">[] = input.matchesHtml !== undefined
     ? board.parseMatchesPage(input.matchesHtml)
-    : listGigs({ sourceId, unavailable: false }, opts);
+    // Includes its listings merged into another source's gig, which carry
+    // this board's score under that source's id.
+    : listBoardGigs(sourceId, opts).map((gig) => ({
+      title: gig.title,
+      ...(gig.boardMatchSource === sourceId && gig.boardMatchScore !== undefined && { boardMatchScore: gig.boardMatchScore }),
+    }));
 
   const report = checkMatchBoardSetup({
     sourceId,

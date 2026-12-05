@@ -893,6 +893,12 @@ export interface Gig {
    */
   boardMatchScore?: number;
   /**
+   * The source id of the board that gave `boardMatchScore`. It differs from
+   * `sourceId` when the board's listing merged into the same job stored
+   * from another source. Set by the store; a source need not fill it.
+   */
+  boardMatchSource?: string;
+  /**
    * True when the source itself shows this posting as closed ("No longer
    * accepting applications", a board's closed state). A closed gig is never
    * matched or inserted; recordScan marks a stored one unavailable, even for
