@@ -5,6 +5,8 @@ export interface InboxMessage {
   sender: string;
   subject: string;
   body: string;
+  /** The text of the message's calendar invite (an iCalendar part or .ics attachment), when it has one. */
+  calendar?: string;
   sent?: boolean;
   assessmentDomains?: string[];
 }
