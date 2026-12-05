@@ -1,3 +1,4 @@
+import { registeredTrackerSourceIds } from "@/lib/trackers/register-all";
 // config-dashboard-and-section-pages story: shared data-loading logic for
 // both the new dashboard home (page.tsx) and every /config/[section] page
 // -- extracted from the old single-page config/page.tsx verbatim (same
@@ -49,6 +50,7 @@ export interface ConfigPageData {
   portunusAvailable: boolean;
   sessionReadiness: Record<string, SessionReadiness>;
   sourcesWithOpenIssues: string[];
+  trackerSourceIds: string[];
   subtitle: string;
 }
 
@@ -116,5 +118,5 @@ export const loadConfigPageData = cache(async function loadConfigPageData(): Pro
       "An existing config.json failed validation, so a blank form is shown below — saving will overwrite the invalid file once the form itself validates.";
   }
 
-  return { initial, configExists, parsedSuccessfully: parsed.success, portunusAvailable, sessionReadiness, sourcesWithOpenIssues, subtitle };
+  return { trackerSourceIds: registeredTrackerSourceIds(), initial, configExists, parsedSuccessfully: parsed.success, portunusAvailable, sessionReadiness, sourcesWithOpenIssues, subtitle };
 });
