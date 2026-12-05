@@ -29,6 +29,11 @@ export const SOURCE_ORIGINS: Record<string, readonly string[]> = {
   wellfound: ["wellfound.com"],
   // PANT-1960: theladders.com only (www. matches as a subdomain).
   ladders: ["theladders.com"],
+  // PANT-1961: aggregator boards with their own resume matching
+  // (match-board.ts). Their own domains only; the employer ATS a listing
+  // links to is opened by the apply engine, never by the scan session.
+  talenthop: ["talenthop.com"],
+  jobgether: ["jobgether.com"],
 };
 
 /**
@@ -75,6 +80,9 @@ export const SOURCE_LOGIN_URLS: Record<string, string> = {
   // PANT-1960: Ladders' sign-in route, a guess NOT live-verified (no Ladders
   // account was available while ladders.ts was built).
   ladders: "https://www.theladders.com/login",
+  // PANT-1961: guesses, NOT live-verified (no accounts were available).
+  talenthop: "https://talenthop.com/login",
+  jobgether: "https://jobgether.com/login",
 };
 
 /**
@@ -115,6 +123,10 @@ export const SOURCE_PROFILE_URLS: Record<string, string> = {
   wellfound: "https://wellfound.com/profile/edit",
   // PANT-1960: a guess, NOT live-verified (no Ladders account was available).
   ladders: "https://www.theladders.com/member/profile",
+  // PANT-1961: the resume and preferences pages the setup check reads;
+  // guesses, NOT live-verified.
+  talenthop: "https://talenthop.com/profile/preferences",
+  jobgether: "https://jobgether.com/dashboard/preferences",
 };
 
 /**
@@ -166,6 +178,9 @@ export const KNOWN_SOURCES: readonly { id: string; label: string; auth: "none" |
   { id: "axialsearch", label: "Axial Search", auth: "none" },
   // PANT-1960: src/lib/sources/ladders.ts, signed-in matches and search.
   { id: "ladders", label: "Ladders", auth: "browser-session" },
+  // PANT-1961: src/lib/sources/talenthop.ts / jobgether.ts, signed-in matches pages.
+  { id: "talenthop", label: "TalentHop", auth: "browser-session" },
+  { id: "jobgether", label: "Jobgether", auth: "browser-session" },
 ];
 
 /**
