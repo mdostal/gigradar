@@ -27,10 +27,10 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(corpus, { recursive: true, force: true }));
 
 const extract = vi.fn(async (text: string): Promise<ProfileClaim[]> =>
-  text.split("\n").flatMap((line) => {
+  text.split("\n").flatMap((line): ProfileClaim[] => {
     const role = /^(Dispatch Engineer), (Kestrel Haulage(?: Ltd)?), (\d{4}) to (\d{4})$/.exec(line);
-    if (role) return [{ kind: "role" as const, name: role[1]!, employer: role[2]!, start: role[3]!, end: role[4]!, passage: line }];
-    return line.endsWith("Rowan Achterberg") ? [{ kind: "person" as const, name: "Rowan Achterberg", employer: null, start: null, end: null, passage: "Rowan Achterberg" }] : [];
+    if (role) return [{ kind: "role", name: role[1]!, employer: role[2]!, start: role[3]!, end: role[4]!, passage: line }];
+    return line.endsWith("Rowan Achterberg") ? [{ kind: "person", name: "Rowan Achterberg", employer: null, start: null, end: null, passage: "Rowan Achterberg" }] : [];
   }));
 
 it("imports a folder past a bad file, serves the tree, and applies a saved rule without a second import", async () => {
