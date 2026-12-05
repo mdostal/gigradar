@@ -1,3 +1,5 @@
+import { PROFILE_SELECTORS, profileExtractorScript } from "./profile-extractors.js";
+
 // Accounts registry (PANT-1941, #349): what gigradar knows about each
 // platform an applicant keeps an account on -- where the profile lives,
 // where programs and notifications live, and which sources and trackers
@@ -41,6 +43,8 @@ export interface PlatformDescriptor {
   programPages: readonly PlatformPage[];
   /** Where the platform shows notifications and messages. */
   notificationPages: readonly PlatformPage[];
+  /** Read-only expression to evaluate on a rendered profile page. Returns JSON. */
+  profileExtractorScript?: string;
   /** Sign-in page, when one is known. */
   signInUrl?: string;
 }
@@ -51,6 +55,7 @@ const page = (label: string, url: string, confirmed: boolean): PlatformPage => (
 export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   {
     id: "linkedin",
+    profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.linkedin),
     label: "LinkedIn",
     home: "https://www.linkedin.com/",
     sourceIds: ["linkedin", "linkedin-feed"],
@@ -68,6 +73,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "wellfound",
+    profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.wellfound),
     label: "Wellfound",
     home: "https://wellfound.com/",
     sourceIds: ["wellfound"],
@@ -82,6 +88,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "gofractional",
+    profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.gofractional),
     label: "GoFractional",
     home: "https://www.gofractional.com/",
     sourceIds: ["gofractional"],
@@ -93,6 +100,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "ateam",
+    profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.ateam),
     label: "A.Team",
     home: "https://platform.a.team/",
     sourceIds: ["ateam"],
@@ -107,6 +115,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "braintrust",
+    profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.braintrust),
     label: "Braintrust",
     home: "https://app.usebraintrust.com/",
     sourceIds: ["braintrust"],
