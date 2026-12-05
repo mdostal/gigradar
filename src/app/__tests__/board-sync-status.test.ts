@@ -7,6 +7,8 @@ vi.mock("@/lib/config/save", () => ({
   readRawConfig: () => ({
     trackerStaleAfterHours: 12,
     sources: [
+      { id: "ateam", enabled: true },
+      { id: "braintrust", enabled: true },
       { id: "fractionaljobs", enabled: true },
       { id: "gofractional", enabled: true },
       { id: "wellfound", enabled: true },
@@ -26,6 +28,13 @@ vi.mock("@/lib/store/tracker-runs", () => ({
     lastOk: {
       ranAt: "2026-12-04T17:00:00.000Z",
       summary: { moved: 2, found: 1, unmatched: 0, unknownLabels: 0 },
+    },
+  }, {
+    trackerId: "ateam",
+    last: { outcome: "ok" },
+    lastOk: {
+      ranAt: "2026-12-05T04:00:00.000Z",
+      summary: { moved: 0, found: 2, unmatched: 0, unknownLabels: 1 },
     },
   }],
 }));
@@ -73,4 +82,14 @@ it("leaves out a search-only LinkedIn source until it can sign in or a snapshot 
   } finally {
     Object.assign(linkedin, { enabled: false, settings: {}, imported: false });
   }
+});
+
+it("includes the connected snapshot trackers and shows their last import when present", () => {
+  const html = renderToStaticMarkup(createElement(BoardSyncStatus));
+  const rows = html.split("</li>");
+  const ateam = rows.find((row) => row.includes(">A.Team</span>"));
+  const braintrust = rows.find((row) => row.includes(">Braintrust</span>"));
+  expect(ateam).toMatch(/datetime="2026-12-05T04:00:00\.000Z"/i);
+  expect(ateam).toContain("0 moved · 2 newly found");
+  expect(braintrust).toContain("No successful sync yet");
 });
