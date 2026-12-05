@@ -4,9 +4,17 @@ import { computeApplicationAnalytics } from "./application-analytics.js";
 import { analyticsMinimum, withApplicationDimensions } from "./application-dimensions.js";
 import { analyzeFeedback } from "./feedback-analysis.js";
 
+const { credential, generate } = vi.hoisted(() => ({
+  credential: vi.fn(),
+  generate: vi.fn(),
+}));
+vi.mock("ai", async (importOriginal) => ({
+  ...await importOriginal<typeof import("ai")>(),
+  generateText: generate,
+}));
 vi.mock("../config/env-store.js", async (importOriginal) => ({
   ...await importOriginal<typeof import("../config/env-store.js")>(),
-  resolveLlmCredential: () => undefined,
+  resolveLlmCredential: credential,
 }));
 
 const now = Date.parse("2026-12-01T12:00:00Z");
@@ -57,10 +65,24 @@ describe("application analytics", () => {
   });
 
   it("counts feedback locally with no model credential", async () => {
+    credential.mockReturnValue(undefined);
     expect(await analyzeFeedback([gig.outcomeNote!, "Not selected"], "We required more hands-on experience."))
       .toEqual({ status: "no-credential", themes: [], counts: [
         { reason: "Compensation", count: 1 }, { reason: "Experience or qualifications", count: 1 },
         { reason: "No recognized reason", count: 1 },
       ] });
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it("adds model themes without replacing local counts", async () => {
+    credential.mockReturnValue({ kind: "api-key", provider: "openai", value: "fixture-key" });
+    generate.mockResolvedValueOnce({ output: { themes: ["Compensation exceeded the budget"] } });
+    const result = await analyzeFeedback([gig.outcomeNote!]);
+    expect(result).toEqual({
+      status: "analyzed",
+      counts: [{ reason: "Compensation", count: 1 }],
+      themes: ["Compensation exceeded the budget"],
+    });
+    expect(generate).toHaveBeenCalledWith(expect.objectContaining({ prompt: expect.stringContaining(gig.outcomeNote!) }));
   });
 });
