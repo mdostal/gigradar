@@ -3,7 +3,7 @@ import { listConfirmedDraftAnswers } from "../content/answer-sources.js";
 import { enqueueGigForApply } from "./apply-loop.js";
 import { findDuplicateApplication, sameCompanyRole } from "./dedupe.js";
 import { getDb, withTransaction } from "../store/db.js";
-import { finishInboxLead, listInboxLeads } from "../store/inbox-followups.js";
+import { finishInboxLead, isInboxLeadPending, listInboxLeads } from "../store/inbox-followups.js";
 import { isMailboxSource, sweepMailbox } from "../inbox/mailboxes.js";
 import type { Config, DraftContent, Gig, MatchResult, RankBucketAssignment, SourceConfig } from "../types.js";
 import { resolveLlmCredential, type LlmCredential } from "../config/env-store.js";
@@ -496,6 +496,7 @@ export async function runRadar(
       const match = matches[0]!;
       const key = gigKey(match.gig.sourceId, match.gig.externalId);
       const queued = withTransaction(db, () => {
+        if (!isInboxLeadPending(lead, opts)) return false;
         if (!match.pass || match.tier === "red") {
           finishInboxLead(lead, "filtered", opts);
           return false;
