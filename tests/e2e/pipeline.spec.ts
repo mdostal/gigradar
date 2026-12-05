@@ -100,6 +100,7 @@ test("rounds are added, written up and listed on the pipeline", async ({ page })
 
   await rounds.getByRole("button", { name: "Add a round" }).click();
   await rounds.getByLabel("Type").selectOption("assessment");
+  await rounds.getByLabel("Meeting link").fill("https://coderbyte.com/example-assessment");
   await rounds.getByLabel("When (leave empty if not set yet)").fill("2030-03-15T09:30");
   await rounds.getByRole("button", { name: "Add round" }).click();
   const assessment = rounds.getByRole("listitem").filter({ hasText: "Round 3: Assessment" });
@@ -108,6 +109,7 @@ test("rounds are added, written up and listed on the pipeline", async ({ page })
   const assessmentAction = dailyActions.getByRole("listitem").filter({ hasText: "Assessment scheduled" });
   await expect(assessmentAction.getByRole("link", { name: "Notes sheet" })).toHaveAttribute("href", assessmentHref!);
   await assessmentAction.getByRole("link", { name: "Notes sheet" }).click();
+  await expect(page.getByRole("link", { name: "Coderbyte candidate guide" })).toHaveAttribute("href", "https://coderbyte.com/candidate-guide");
   await page.getByRole("button", { name: "Start 10-minute practice" }).click();
   await page.getByRole("textbox", { name: "Your solution" }).fill("Scan from left to right; track IDs in a set.");
   await page.getByRole("button", { name: "Submit practice" }).click();
