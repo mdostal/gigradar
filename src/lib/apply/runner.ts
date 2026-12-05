@@ -1,3 +1,6 @@
+import { parseHTML } from "linkedom";
+import { fetchSourceListings } from "../sources/browser-snapshot.js";
+import { isVerificationChallengeContent } from "../sources/verification-challenge.js";
 import { getResumeOverride, listResumeOverrides } from "../store/resume-overrides.js";
 import { chooseResume } from "./resume-choice.js";
 import { listAvoidedDraftPhrases } from "../store/draft-learning.js";
@@ -157,6 +160,51 @@ export async function fetchWithTimeout(
   }
 }
 
+interface SourceScanError {
+  sourceId: string;
+  message: string;
+  needsVerification?: boolean;
+  blockedUrl?: string;
+  outcome?: "needs-sign-in";
+  pageUrls?: readonly string[];
+  importCall?: string;
+}
+
+export async function importSourceSnapshot(
+  config: Config,
+  sourceId: string,
+  input: { listings?: unknown; html?: string },
+  storeOpts: RecordScanOptions = {},
+  credential?: LlmCredential,
+) {
+  if ((input.listings === undefined) === (input.html === undefined)) {
+    throw new Error("Give either listings or html.");
+  }
+  const source = config.sources.find((entry) => entry.id === sourceId);
+  if (!source) throw new Error(`No configured source "${sourceId}".`);
+  const extractor = getSource(sourceId)?.pageExtractor;
+  if (!extractor) throw new Error(`Source "${sourceId}" has no page extractor.`);
+
+  let listings = input.listings;
+  if (input.html !== undefined) {
+    const { document } = parseHTML(input.html);
+    if (isVerificationChallengeContent(`${document.title}\n${document.body.textContent?.slice(0, 2000) ?? ""}`)) {
+      throw new Error("The saved page contains a verification challenge. Save a page showing the actual listings.");
+    }
+    listings = extractor.parse(input.html);
+  }
+  const snapshot = extractor.normalize(listings);
+  if (input.html !== undefined && snapshot.length === 0) {
+    throw new Error(`No listings found in the saved page for "${sourceId}".`);
+  }
+  const { results, passed, newlyInsertedKeys } = await runRadar(
+    { ...config, sources: [{ ...source, enabled: true }] },
+    storeOpts,
+    { snapshot, inboxSources: [], credential },
+  );
+  return { found: results.length, passed: passed.length, newlyInsertedKeys };
+}
+
 /**
  * One radar run: for every enabled source, fetch -> gate -> tier -> collect,
  * then persist the scan (and run delisting detection) via the store's
@@ -199,7 +247,7 @@ export async function fetchWithTimeout(
 export async function runRadar(
   config: Config,
   storeOpts: RecordScanOptions = {},
-  runOpts: { credential?: LlmCredential; inboxSources?: readonly SourceConfig[] } = {},
+  runOpts: { credential?: LlmCredential; inboxSources?: readonly SourceConfig[]; snapshot?: Gig[] } = {},
 ): Promise<{
   results: MatchResult[];
   passed: MatchResult[];
@@ -211,7 +259,7 @@ export async function runRadar(
    * scheduler's raiseIssue() loop) reads these to route this failure to a
    * distinctly-titled issue instead of the generic "Source fetch failed."
    */
-  errors: { sourceId: string; message: string; needsVerification?: boolean; blockedUrl?: string }[];
+  errors: SourceScanError[];
   /**
    * Store keys (gigKey(sourceId, externalId)) that were BRAND NEW this run
    * — recordScan()'s own `upserted[].inserted` signal, surfaced here so a
@@ -222,7 +270,7 @@ export async function runRadar(
   newlyInsertedKeys: string[];
 }> {
   const results: MatchResult[] = [];
-  const errors: { sourceId: string; message: string; needsVerification?: boolean; blockedUrl?: string }[] = [];
+  const errors: SourceScanError[] = [];
   const batches: SourceScanBatch[] = [];
   // rank-bucket-ai-overlay-timeout-and-cap story: counts only calls that
   // actually invoke the AI (see the call site below) — local to one
@@ -451,7 +499,10 @@ export async function runRadar(
       // source whose fetch() never settles can't block every source after
       // it in this loop forever — see this story's progress_note for the
       // live-confirmed hang this fixes.
-      gigs = await fetchWithTimeout(src, sc, config.profile, runOpts.credential);
+      gigs = runOpts.snapshot ?? await fetchWithTimeout(
+        { id: src.id, fetch: (cfg, profile, credential) => fetchSourceListings(src, cfg, profile, credential) },
+        sc, config.profile, runOpts.credential,
+      );
     } catch (e) {
       // A source that needs login throws — report it, don't fake zero results.
       // Crucially: do NOT push a batch for it either, so recordScan can tell
@@ -462,7 +513,14 @@ export async function runRadar(
       // the next source" behavior, same downstream backoff.ts treatment —
       // just with its own distinguishable "timed out after Nms" message.
       if (e instanceof VerificationChallengeError) {
-        errors.push({ sourceId: sc.id, message: e.message, needsVerification: true, blockedUrl: e.url });
+        const pageUrls = src.pageExtractor?.pageUrls;
+        const importCall = pageUrls ? `import_source_snapshot({ sourceId: ${JSON.stringify(sc.id)}, listings })` : undefined;
+        const message = importCall
+          ? `The scan hit a verification page. Your signed-in browser is likely fine. Open ${pageUrls!.join(", ")} in that browser, then pass the listings to ${importCall}.`
+          : e.message;
+        errors.push({ sourceId: sc.id, message, needsVerification: true, blockedUrl: e.url,
+          ...(pageUrls && { outcome: "needs-sign-in", pageUrls, importCall }),
+        });
       } else {
         errors.push({ sourceId: sc.id, message: e instanceof Error ? e.message : String(e) });
       }
@@ -472,7 +530,7 @@ export async function runRadar(
     const evaluated = await evaluateBatch(sc, gigs);
     results.push(...evaluated.matches);
     // Mail digests are incremental and cannot tell us that a posting disappeared.
-    batches.push({ sourceId: sc.id, gigs: evaluated.gigs, isFullScan: !src.incremental });
+    batches.push({ sourceId: sc.id, gigs: evaluated.gigs, isFullScan: runOpts.snapshot === undefined && !src.incremental });
   }
 
   // Persist the scan + run delisting detection. Skipped when every enabled

@@ -674,7 +674,11 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
             source: `runRadar:${e.sourceId}`,
             title: "Needs human verification",
             message: e.message,
-            context: { sourceId: e.sourceId, blockedUrl: e.blockedUrl },
+            context: {
+              sourceId: e.sourceId,
+              blockedUrl: e.blockedUrl,
+              ...(e.outcome && { outcome: e.outcome, pageUrls: e.pageUrls, importCall: e.importCall }),
+            },
           });
         } else {
           await raiseIssue({
