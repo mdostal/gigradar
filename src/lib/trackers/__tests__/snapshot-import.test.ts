@@ -116,6 +116,7 @@ describe("page extractors", () => {
       linkedin: ["linkedin-applied-1.html", "linkedin-applied-2.html", "linkedin-interview.html", "linkedin-in-progress.html", "linkedin-saved.html"],
     };
     for (const tracker of BUILTIN_TRACKERS) {
+      if (tracker.statusSource === "mail-only") continue;
       expect(tracker.extractorScript, tracker.id).toBeTypeOf("string");
       expect(tracker.parse, tracker.id).toBeTypeOf("function");
       // A build helper or an import in the text would be undefined in a page.

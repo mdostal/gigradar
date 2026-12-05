@@ -139,8 +139,14 @@ export function extractGoFractionalRows(doc: Document): TrackerRow[] {
     const row: TrackerRow = { company, title, stageLabel, updatedText };
     const deadlineText = cells.slice(5).map((cell) => cell.textContent?.trim()).filter(Boolean).join(" ");
     if (deadlineText) row.deadlineText = deadlineText;
-    const assessmentDomains = Array.from(tr.querySelectorAll<HTMLAnchorElement>("a[href]"))
-      .filter((anchor) => anchor.protocol === "https:").map((anchor) => anchor.hostname);
+    const assessmentDomains = Array.from(tr.querySelectorAll("a[href]")).flatMap((anchor) => {
+      try {
+        const url = new URL(anchor.getAttribute("href") ?? "", "https://app.gofractional.com/work");
+        return url.protocol === "https:" ? [url.hostname] : [];
+      } catch {
+        return [];
+      }
+    });
     if (assessmentDomains.length) row.assessmentDomains = assessmentDomains;
     const id = (tr.textContent ?? "").match(jobIdIn);
     if (id) row.jobId = id[1]!.toLowerCase();
