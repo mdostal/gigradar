@@ -5,6 +5,7 @@ export interface InboxMessage {
   sender: string;
   subject: string;
   body: string;
+  sent?: boolean;
 }
 
 export type InboxClassification =

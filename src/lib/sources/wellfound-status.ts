@@ -1,3 +1,5 @@
+import { sameCompanyRole } from "../apply/dedupe.js";
+import { recordTrackerDeadlines } from "./tracker-deadlines.js";
 import type { Page } from "playwright";
 import type { SourceConfig } from "../types.js";
 import { gigKey, listGigs, recordScan, setOutcome, setStatus } from "../store/index.js";
@@ -36,6 +38,7 @@ export interface ApplicationStatusRow {
   title: string;
   statusLabel: string;
   updatedText: string;
+  deadlineText?: string;
   /** e.g. "/jobs/applications/985900737-4618021" or ".../archived/{id}" — the real, live-verified per-application href (see this file's own header comment: unlike gofractional.ts's rows, these ARE real anchors). Used only for backfilling an unmatched row's Gig.url; still not usable to match back to the underlying job LISTING's own externalId. */
   href: string;
 }
@@ -116,7 +119,9 @@ export async function scrapeApplicationStatuses(page: Page): Promise<Application
       const texts = [...anchor.querySelectorAll("*")]
         .filter((el) => el.children.length === 0 && (el.textContent ?? "").trim().length > 0)
         .map((el) => (el.textContent ?? "").trim());
+      const deadlineText = texts.slice(4).join(" ");
       return {
+        ...(deadlineText && { deadlineText }),
         company: texts[0] ?? "",
         title: texts[1] ?? "",
         statusLabel: texts[2] ?? "",
@@ -204,15 +209,21 @@ export async function reconcileWellfoundStatuses(cfg: SourceConfig): Promise<Rec
   const result: ReconciliationResult = { updated: [], alreadyCurrent: [], backfilled: [], noMatch: [], ambiguous: [], unknownStatusLabel: [] };
 
   for (const row of rows) {
+    const normalizedRowTitle = normalizeTitle(row.title);
+    const matches = localGigs.filter((g) => normalizeTitle(g.title) === normalizedRowTitle);
+    const [match] = matches;
+    if (match && matches.length === 1 && sameCompanyRole(
+      { company: row.company, role: row.title }, { company: match.company, role: match.title },
+    )) {
+      recordTrackerDeadlines(match.key, [row.statusLabel, row.updatedText, row.deadlineText].filter(Boolean).join(" "), new URL(row.href, APPLICATIONS_URL).href);
+    }
+
     const newStatus = STATUS_LABEL_MAP[row.statusLabel.toLowerCase()];
     if (!newStatus) {
       result.unknownStatusLabel.push(row);
       continue;
     }
     const outcomeReason = OUTCOME_REASON_MAP[row.statusLabel.toLowerCase()];
-
-    const normalizedRowTitle = normalizeTitle(row.title);
-    const matches = localGigs.filter((g) => normalizeTitle(g.title) === normalizedRowTitle);
 
     if (matches.length === 0) {
       if (row.title.trim().length === 0 || row.href.trim().length === 0) {

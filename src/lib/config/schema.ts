@@ -266,6 +266,12 @@ export const ApplyConfigSchema = z
   })
   .strict();
 
+export const ApplicationDueConfigSchema = z.object({
+  nudgeAfterDays: z.number().int().min(0).max(3650).optional(),
+  ghostAfterDays: z.number().int().min(0).max(3650).optional(),
+  closeWhenPostingCloses: z.boolean().optional(),
+});
+
 export const ConfigSchema = z.object({
   profile: ProfileSchema,
   sources: z.array(SourceConfigSchema),
@@ -291,6 +297,7 @@ export const ConfigSchema = z.object({
   }).optional(),
   autoDraftOnScan: z.boolean().optional(),
   notifyOnGreenMatch: z.boolean().optional(),
+  applicationDue: ApplicationDueConfigSchema.optional(),
   // dashboard-redesign story: see types.ts's Config.autoPrepOnApply doc comment.
   autoPrepOnApply: z.boolean().optional(),
   autoFire: AutoFireConfigSchema.optional(),

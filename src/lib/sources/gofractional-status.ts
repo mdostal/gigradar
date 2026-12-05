@@ -1,3 +1,5 @@
+import { sameCompanyRole } from "../apply/dedupe.js";
+import { recordTrackerDeadlines } from "./tracker-deadlines.js";
 import type { Page } from "playwright";
 import type { SourceConfig } from "../types.js";
 import { gigKey, listGigs, recordScan, setOutcome, setStatus } from "../store/index.js";
@@ -73,6 +75,7 @@ export interface ApplicationStatusRow {
   title: string;
   statusLabel: string;
   updatedText: string;
+  deadlineText?: string;
 }
 
 /**
@@ -161,7 +164,7 @@ export async function scrapeApplicationStatuses(page: Page): Promise<Application
   // reason), same as before -- never thrown, never blocks a real empty result.
   await page.waitForSelector("table tbody tr", { timeout: 15000 }).catch(() => {});
   return page.evaluate(() => {
-    const rows: { company: string; title: string; statusLabel: string; updatedText: string }[] = [];
+    const rows: ApplicationStatusRow[] = [];
     for (const tr of document.querySelectorAll("table tbody tr")) {
       const cells = [...tr.querySelectorAll("td")];
       if (cells.length < 5) continue;
@@ -170,7 +173,8 @@ export async function scrapeApplicationStatuses(page: Page): Promise<Application
       const titleLine = (titleCell?.querySelector("div")?.textContent ?? titleCell?.textContent ?? "").trim();
       const statusLabel = (cells[3]?.textContent ?? "").trim();
       const updatedText = (cells[4]?.textContent ?? "").trim();
-      if (titleLine.length > 0) rows.push({ company, title: titleLine, statusLabel, updatedText });
+      const deadlineText = cells.slice(5).map((cell) => cell.textContent?.trim()).filter(Boolean).join(" ");
+      if (titleLine.length > 0) rows.push({ company, title: titleLine, statusLabel, updatedText, ...(deadlineText && { deadlineText }) });
     }
     return rows;
   });
@@ -268,15 +272,21 @@ export async function reconcileGoFractionalStatuses(cfg: SourceConfig): Promise<
   const result: ReconciliationResult = { updated: [], alreadyCurrent: [], backfilled: [], noMatch: [], ambiguous: [], unknownStatusLabel: [] };
 
   for (const row of rows) {
+    const normalizedRowTitle = normalizeTitle(row.title);
+    const matches = localGigs.filter((g) => normalizeTitle(g.title) === normalizedRowTitle);
+    const [match] = matches;
+    if (match && matches.length === 1 && sameCompanyRole(
+      { company: row.company, role: row.title }, { company: match.company, role: match.title },
+    )) {
+      recordTrackerDeadlines(match.key, [row.statusLabel, row.updatedText, row.deadlineText].filter(Boolean).join(" "), WORK_URL);
+    }
+
     const newStatus = STATUS_LABEL_MAP[row.statusLabel.toLowerCase()];
     if (!newStatus) {
       result.unknownStatusLabel.push(row);
       continue;
     }
     const outcomeReason = OUTCOME_REASON_MAP[row.statusLabel.toLowerCase()];
-
-    const normalizedRowTitle = normalizeTitle(row.title);
-    const matches = localGigs.filter((g) => normalizeTitle(g.title) === normalizedRowTitle);
 
     if (matches.length === 0) {
       if (row.title.trim().length === 0) {
