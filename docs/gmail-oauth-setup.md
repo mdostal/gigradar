@@ -196,6 +196,35 @@ When applications went out from an address that no connected mailbox
 receives, the dashboard and **Config → Mail** say so, since replies to that
 address are not being read.
 
+## Job-alert digests from connected IMAP or a browser session
+
+For a mailbox already connected in Config → Mail, add a digest source and set
+`settings.digestMailboxId` to the id of the enabled IMAP mailbox. This uses its
+existing connection for alert emails. The IMAP mailbox still handles its own
+application outcomes. The digest reads up to 20 recent matching messages per
+scan in read-only mode.
+
+```json
+{
+  "id": "work-job-alerts",
+  "kind": "gmail-digest",
+  "enabled": true,
+  "settings": { "digestMailboxId": "work-mail" }
+}
+```
+
+For Gmail without a connected mailbox, use `settings.digestAccess: "browser"`
+instead. The fallback uses the signed-in `google` session from Portunus and opens
+up to five matching Gmail threads per scan. Opening threads can mark them read.
+Both options need the same LLM credential as the Gmail API digest. The
+`settings.excludeTitleTerms` list overrides the defaults of `radiologist`,
+`sales` and `junior`.
+
+For prior applications, use the MCP tool `import_applications` with inbox
+evidence you have reviewed. Provide the real listing or application URL, title,
+company, channel and submission timestamp. The application engine uses the
+imported records when checking for duplicate applications across sources.
+
 ## Scheduling replies
 
 In the apply profile, add an HTTP(S) booking URL, optional meeting-type

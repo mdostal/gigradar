@@ -15,8 +15,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { parseHTML } from "linkedom";
+import { withBrowserSession } from "../../auth/browser-session.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { closeDb, getDb, listApplications, listApplyQueue, listGigs, recordApplication } from "../../store/index.js";
+import { closeDb, getDb, importApplications, listApplications, listApplyQueue, listGigs, recordApplication } from "../../store/index.js";
 import { listInboxFollowups, listInboxLeads, listInboxOutcomes, listMailOutcomeHistory, listUnmatchedMailOutcomes, recordInboxMessages } from "../../store/inbox-followups.js";
 import { getGigView, statusSummary } from "../../../mcp/tools/gigs.js";
 import type { Config } from "../../types.js";
@@ -40,6 +42,11 @@ vi.mock("@ai-sdk/anthropic", () => ({ createAnthropic: mockCreateAnthropic }));
 const getValidAccessTokenMock = vi.fn();
 vi.mock("../../auth/oauth2.js", () => ({
   getValidAccessToken: (...args: unknown[]) => getValidAccessTokenMock(...args),
+}));
+
+vi.mock("../../auth/browser-session.js", async (load) => ({
+  ...await load<typeof import("../../auth/browser-session.js")>(),
+  withBrowserSession: vi.fn(),
 }));
 
 import { findDuplicateApplication } from "../dedupe.js";
@@ -194,6 +201,70 @@ describe('runRadar(): kind:"gmail-digest" routing fallback', () => {
     expect(result.results).toHaveLength(1);
     expect(result.results[0]?.gig.title).toBe("Fractional CTO");
     expect(result.results[0]?.gig.sourceId).toBe("gmail-digest");
+  });
+
+  it("filters digest noise, preserves prior listings, and recognizes imported applications across sources", async () => {
+    const url = "https://jobs.example.test/openings/new";
+    const history = [{
+      url: "https://old.example.test/openings/42", title: "Fractional CTO", company: "Example Labs",
+      channel: "mail", submittedAt: "2026-07-20T09:00:00Z",
+    }];
+    expect(importApplications(history, { db })[0]?.recorded).toBe(true);
+    expect(importApplications(history, { db })[0]?.recorded).toBe(false);
+
+    const fetchMock = setUpFakeGmailAndAnthropic([
+      { title: "Fractional CTO", company: "Example Labs Inc", url },
+      ...["Radiologist", "Sales Director", "Junior Developer"].map((title, i) =>
+        ({ title, url: `https://jobs.example.test/noise/${i}` })),
+    ]);
+    const config = makeConfig();
+    const first = await runRadar(config, { db }, { credential: FAKE_CREDENTIAL });
+    expect(first.errors).toEqual([]);
+    expect(first.results.map(({ gig }) => gig.title)).toEqual(["Fractional CTO"]);
+    const digests = fetchMock.mock.calls.map(([input]) => new URL(input).searchParams.get("q") ?? "");
+    for (const sender of ["jobalerts-noreply@linkedin.com", "talenthop.com", "lensa.com", "builtin.com",
+      "gofractional", "fractionus", "fractionaljobs.io", "hackajob"]) {
+      expect(digests.some((query) => query.includes(`from:${sender}`))).toBe(true);
+    }
+    expect(findDuplicateApplication({ gigKey: first.newlyInsertedKeys[0]!, company: "Example Labs Inc", role: "Fractional CTO" },
+      { db, now: "2026-12-05T00:00:00Z" })?.channel).toBe("mail");
+
+    setUpFakeGmailAndAnthropic([]);
+    const second = await runRadar(config, { db }, { credential: FAKE_CREDENTIAL });
+    expect(second.errors).toEqual([]);
+    expect(listGigs({}, { db }).find((gig) => gig.url === url)?.status).toBe("new");
+  });
+
+  it("reads only matching Gmail threads on the browser fallback without requesting OAuth", async () => {
+    const fetchMock = setUpFakeGmailAndAnthropic([{ title: "Fractional CTO", url: "https://jobs.example.test/cto" }]);
+    const config = makeConfig();
+    config.sources[0]!.settings = { digestAccess: "browser" };
+    const { document } = parseHTML(`<main>
+      <div class="adn"><span class="gD" email="alerts@talenthop.com"></span><div class="a3s">Fixture opening</div></div>
+      <div class="adn"><span class="gD" email="alerts@talenthop.com.example.test"></span><div class="a3s">Ignored mail</div></div>
+    </main>`);
+    vi.mocked(withBrowserSession).mockImplementationOnce(async (options, callback) => {
+      expect(options).toMatchObject({ sourceId: "google", sessionBackend: "portunus" });
+      const row = { waitFor: async () => {}, click: async () => {}, or: () => ({ first: () => row }) };
+      const page = {
+        url: () => options.url,
+        getByText: () => ({}),
+        getByRole: () => ({
+          locator: (selector: string) => ({
+            first: () => row, nth: () => row, count: async () => 1,
+            evaluateAll: (read: (nodes: Element[]) => unknown) => read([...document.querySelectorAll(selector)]),
+          }),
+        }),
+      };
+      return callback(page as unknown as Parameters<typeof callback>[0]);
+    });
+
+    const result = await runRadar(config, { db }, { credential: FAKE_CREDENTIAL });
+    expect(result.errors).toEqual([]);
+    expect(result.results.map(({ gig }) => gig.title)).toEqual(["Fractional CTO"]);
+    expect(mockGenerateText).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getValidAccessTokenMock).not.toHaveBeenCalled();
   });
 
   it("paginates follow-ups, links a new gig and reconciles mail outcomes and lists unmatched messages", async () => {
