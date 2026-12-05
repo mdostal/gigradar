@@ -63,7 +63,7 @@ export function guessRoundType(text: string): RoundType {
   return "other";
 }
 
-const MEETING_URL = /https?:\/\/[^\s<>"')]*(?:zoom\.us|meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|webex\.com|whereby\.com|meet\.jit\.si|gotomeeting\.com|chime\.aws|bluejeans\.com|hirevue\.com)[^\s<>"')]*/i;
+const MEETING_URL = /https?:\/\/[^\s<>"')]*(?:zoom\.us|meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|webex\.com|whereby\.com|meet\.jit\.si|gotomeeting\.com|chime\.aws|bluejeans\.com|hirevue\.com|coderbyte\.com|hackerrank\.com)[^\s<>"')]*/i;
 const ANY_URL = /https?:\/\/[^\s<>"')]+/i;
 
 /** The first video-meeting link in the text, if any. */

@@ -4,6 +4,8 @@ import { expect, test } from "@playwright/test";
 // braintrust:e2e-5) goes through the whole loop in the real app: a round is
 // added by hand, a second arrives as a calendar invite, the first is written
 // up, and the pipeline page lists the conversation with its next step.
+test.use({ launchOptions: { args: ["--disable-gpu"] } });
+
 const WORKSPACE = `/gigs/${encodeURIComponent("braintrust:e2e-5")}/interview`;
 
 const INVITE = [
@@ -61,6 +63,28 @@ test("rounds are added, written up and listed on the pipeline", async ({ page })
   await expect(row.getByText("Attend the panel round with Sam Ortiz")).toBeVisible();
   await expect(row.getByText("Tue, Mar 12, 2030, 2:00 PM EDT")).toBeVisible();
   await expect(row.getByText("recruiter, panel")).toBeVisible();
+  await expect(row.getByText("Prep missing")).toBeVisible();
+  await expect(row.getByRole("link", { name: "Open scheduled step" })).toHaveAttribute("href", "https://meet.google.com/abc-defg-hij");
+  await row.getByRole("link", { name: "Notes sheet" }).click();
+  await expect(page.getByRole("heading", { name: /Interview notes/ })).toBeVisible();
+  await expect(page.getByText("Sam Ortiz")).toBeVisible();
+  await expect(page.getByText("Round prep missing.")).toBeVisible();
+  const notesUrl = page.url();
+  await page.emulateMedia({ media: "print" });
+  await expect(page.getByRole("button", { name: "Print notes" })).toBeHidden();
+  await expect(page.getByRole("link", { name: "Pipeline", exact: true })).toBeHidden();
+  const pdf = (await page.pdf({ preferCSSPageSize: true })).toString("latin1");
+  const printedPages = pdf.match(/\/Type\s*\/Page\b/g) ?? [];
+  expect(printedPages.length).toBeGreaterThanOrEqual(1);
+  expect(printedPages.length).toBeLessThanOrEqual(2);
+  expect(pdf).toMatch(/\/MediaBox\s*\[0 0 41\d(?:\.\d+)? 59\d(?:\.\d+)?\]/);
+  await page.emulateMedia({ media: "screen" });
+
+  await page.goto("/today");
+  const todayActions = page.getByRole("region", { name: "Interview actions" });
+  await expect(todayActions.getByRole("link", { name: "Notes sheet" })).toHaveAttribute("href", new URL(notesUrl).pathname);
+
+  await page.goto("/pipeline");
   await row.getByRole("link", { name: "Fractional CTO at Umbrella" }).click();
   await expect(page.getByRole("region", { name: "Interview rounds" }).getByText("Round 2: Panel")).toBeVisible();
 });

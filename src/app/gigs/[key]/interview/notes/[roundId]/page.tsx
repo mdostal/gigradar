@@ -25,10 +25,12 @@ export default async function InterviewNotesPage({ params }: { params: Promise<{
   if (!round || round.gigKey !== gigKey || !gig) notFound();
 
   const config = ConfigSchema.safeParse(readRawConfig());
+  const saved = config.success ? config.data : undefined;
   const notes = interviewNotes({
     gig, type: round.type, prep: round.prep ?? getInterviewPrep(gigKey)?.content,
     content: listContent(), answers: listConfirmedDraftAnswers(),
-    profile: config.success ? config.data.profile : undefined,
+    profile: saved?.profile, terms: saved?.applicationTerms,
+    privateRates: saved?.groups.flatMap((group) => group.needs.engagementProfiles.map(({ minRate }) => minRate)),
   });
   const href = `/gigs/${encodeURIComponent(gigKey)}/interview#round-${id}`;
   const link = roundActionLink(round.link);
@@ -69,6 +71,7 @@ export default async function InterviewNotesPage({ params }: { params: Promise<{
         <section>
           <h2>Pay position</h2>
           <p>Posted range · {notes.postedPay ?? blank}</p>
+          <p>Target to quote · {notes.quote ?? blank}</p>
           <p><mark>{notes.payLine}</mark></p>
         </section>
         <section>

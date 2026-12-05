@@ -2,7 +2,7 @@ import { answerQuestionKey } from "./answer-question.js";
 import { splitSentences, words } from "../content/retrieval.js";
 import type { ConfirmedDraftAnswer } from "../content/answer-sources.js";
 import type { ContentItem } from "../content/schema.js";
-import type { Gig, Profile } from "../types.js";
+import type { ApplicationTerms, Gig, Profile } from "../types.js";
 import type { RoundType } from "../store/round-types.js";
 
 const TIPS: Record<RoundType, string> = {
@@ -32,27 +32,33 @@ function compact(text: string, limit = 180): string {
   return clean.length <= limit ? clean : `${clean.slice(0, limit - 1).replace(/\s+\S*$/u, "")}…`;
 }
 
-function safeLines(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((line): line is string =>
-    typeof line === "string" && !!line.trim() && !COMPENSATION.test(line));
-}
-
 export function interviewNotes(input: {
-  gig: Pick<Gig, "title" | "description" | "rate">;
+  gig: Pick<Gig, "title" | "description" | "rate" | "employmentType">;
   type: RoundType;
   prep: unknown;
   content: ContentItem[];
   answers: ConfirmedDraftAnswer[];
   profile?: Pick<Profile, "roles" | "skills">;
+  terms?: ApplicationTerms;
+  privateRates?: number[];
 }) {
   const { gig, type, content, answers, profile } = input;
-  const prep = input.prep as { likelyQuestions?: unknown; questionsToAsk?: unknown } | null;
+  const prep = input.prep as { likelyQuestions?: unknown; predictedQuestions?: unknown; questionsToAsk?: unknown } | null;
+  const { terms } = input;
+  const privateRates = new Set([terms?.hourlyFloor, terms?.annualFloor, ...(input.privateRates ?? [])]);
+  function safe(text: string): boolean {
+    return !COMPENSATION.test(text) && !(text.match(/\d[\d,]*(?:\.\d+)?/gu) ?? [])
+      .some((number) => privateRates.has(Number(number.replaceAll(",", ""))));
+  }
+  function safeLines(value: unknown): string[] {
+    if (!Array.isArray(value)) return [];
+    return value.filter((line): line is string => typeof line === "string" && !!line.trim() && safe(line));
+  }
   const roleWords = new Set(words(`${gig.title} ${gig.description ?? ""}`).filter((word) => word.length > 3));
   const stories = content.filter((item) => item.enabled && item.useFor !== "voice" && !item.neverQuote)
     .flatMap((item) => {
       const evidence = splitSentences(item.text).find((line) =>
-        line.length <= 220 && /\d/u.test(line) && !COMPENSATION.test(line));
+        line.length <= 220 && /\d/u.test(line) && safe(line));
       if (!evidence) return [];
       const score = new Set(words(`${item.title} ${evidence}`).filter((word) => roleWords.has(word))).size;
       return [{ evidence, score }];
@@ -61,14 +67,22 @@ export function interviewNotes(input: {
     .map(({ evidence }) => evidence);
   const fallback = QUESTIONS[type] ?? ["Which project best shows your fit?", "What did you contribute personally?", "What would you do differently?"];
   const questions = new Map<string, string>();
-  for (const question of [...safeLines(prep?.likelyQuestions), ...fallback]) {
+  for (const question of [...safeLines(prep?.likelyQuestions ?? prep?.predictedQuestions), ...fallback]) {
     const key = answerQuestionKey(question);
     if (!questions.has(key)) questions.set(key, question);
   }
   const memory = new Map(answers.map(({ question, answer }) => [answerQuestionKey(question), answer]));
   const rate = gig.rate;
   const format = (value: number) => new Intl.NumberFormat("en", { maximumFractionDigits: 2 }).format(value);
-  const band = [rate?.min, rate?.max].filter((value): value is number => value !== undefined);
+  const min = rate?.min;
+  const max = rate?.max;
+  const postedPay = !rate ? null : min !== undefined && max !== undefined
+    ? `$${format(min)}–$${format(max)} per ${rate.unit}`
+    : min !== undefined ? `From $${format(min)} per ${rate.unit}`
+    : max !== undefined ? `Up to $${format(max)} per ${rate.unit}` : null;
+  const unit = rate?.unit ?? (gig.employmentType === "full-time" ? "year" : undefined);
+  const ask = unit === "year" ? terms?.annualAsk : unit === "hour" ? terms?.hourlyAsk : undefined;
+  const quote = ask !== undefined && !privateRates.has(ask) ? `USD ${format(ask)} per ${unit}` : null;
   return {
     stories: [...new Set(stories)].slice(0, 3),
     questions: [...questions].slice(0, 3).map(([key, question]) => {
@@ -76,14 +90,17 @@ export function interviewNotes(input: {
         ? [...profile.roles.slice(0, 2), ...profile.skills.slice(0, 3)].join(" · ")
         : "";
       const answer = memory.get(key) ?? background;
-      return { question: compact(question, 120), answer: answer && !COMPENSATION.test(answer) ? compact(answer, 110) : null };
+      return { question: compact(question, 120), answer: answer && safe(answer) ? compact(answer, 110) : null };
     }),
     questionsToAsk: safeLines(prep?.questionsToAsk).concat([
       "What would success look like in the first 90 days?",
       "What are the next steps and expected timing?",
     ]).slice(0, 2).map((line) => compact(line, 120)),
-    postedPay: band.length ? `${[...new Set(band)].map(format).join("–")} per ${rate!.unit}` : null,
-    payLine: band.length
+    postedPay,
+    quote,
+    payLine: quote
+      ? `For this scope, I’m targeting ${quote}. How does that fit the total package?`
+      : postedPay
       ? "Could we discuss where this role sits in the posted range and what the full package includes?"
       : "What range has been budgeted for this role?",
     tip: TIPS[type],
