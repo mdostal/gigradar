@@ -86,7 +86,7 @@ export function listResumes(): { id: string; label: string; uploadedAt: string |
  * the handler runs.
  */
 const McpEngagementProfileSchema = EngagementProfileSchema.safeExtend({
-  privateFloor: z.union([z.number().nonnegative(), z.literal(REDACTED)]).optional(),
+  privateFloor: z.union([z.number().nonnegative(), z.literal(REDACTED).transform(() => undefined)]).optional(),
 });
 const McpGroupConfigSchema = GroupConfigSchema.extend({
   needs: NeedsSchema.extend({ engagementProfiles: z.array(McpEngagementProfileSchema).min(1) }),
