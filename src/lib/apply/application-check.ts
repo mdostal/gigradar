@@ -168,6 +168,8 @@ export function checkPriorApplication(input: ApplicationCheckInput, opts: Applic
     }
   }
 
+  // No gig named by URL, but an application recorded with this ATS or board URL: that application's gig is this job.
+  if (!gigKey && sameJob.length > 0) gigKey = sameJob[0]!.gigKey;
   const prior = [...sameJob, ...sameTitle];
   // The result log and the apply queue: a submitted attempt on this gig, or a copy another lane is sending right now.
   if (gigKey && title) {

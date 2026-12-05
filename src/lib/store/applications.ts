@@ -1,7 +1,7 @@
 import { listingIdentity } from "./listing-identity.js";
 export { listingIdentity } from "./listing-identity.js";
 import { createHash } from "node:crypto";
-import { resolveJobUrl } from "../apply/job-url.js";
+import { jobIdentities, resolveJobUrl } from "../apply/job-url.js";
 import { getDb, withTransaction } from "./db.js";
 import { ensureGig, getGig, gigKey, setOutcome, setStatus, type DbOption } from "./gigs.js";
 import {
@@ -498,9 +498,16 @@ export function gigForApplicationUrls(
   const url = urls.boardUrl ?? urls.atsUrl;
   if (!url) throw new Error("give a gigKey, or the boardUrl or atsUrl the application was made on");
   return withTransaction(db, () => {
-    const byUrl = gigsByListing(db);
-    const found = [urls.boardUrl, urls.atsUrl].map((u) => (u ? byUrl.get(listingIdentity(u) ?? "") : undefined)).find(Boolean);
+    // The same job, however the URL is spelt: a gig whose URL names it, or an application recorded with it as the ATS or board URL.
+    const wanted = jobIdentities(urls.boardUrl, urls.atsUrl);
+    const names = (...candidates: (string | null)[]) => [...jobIdentities(...candidates)].some((id) => wanted.has(id));
+    const gigs = db.prepare("SELECT key, url FROM gigs ORDER BY key").all() as unknown as { key: string; url: string }[];
+    const recorded = db.prepare("SELECT gig_key, ats_url, board_url FROM applications ORDER BY submitted_at, gig_key").all() as unknown as {
+      gig_key: string; ats_url: string | null; board_url: string | null;
+    }[];
+    const found = gigs.find((g) => names(g.url))?.key ?? recorded.find((a) => names(a.ats_url, a.board_url))?.gig_key;
     if (found) return { key: found, created: false };
+    const byUrl = gigsByListing(db);
     if (!input.title?.trim()) throw new Error("no stored gig matches that URL; give the job \"title\" (and \"company\") so one can be recorded");
     return gigForListing({ url, title: input.title, company: input.company }, byUrl, [], { db });
   });
