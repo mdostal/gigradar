@@ -65,7 +65,7 @@ export function answerToMemoryRecord(a: ApplicantAnswer): MemoryRecord {
     key: a.topic,
     text: `Application form answer (${a.topic})${a.category ? ` [${a.category}]` : ""}\nQuestion: ${a.question}\nAnswer: ${a.answer}`,
     match: `${a.topic.replace(/-/g, " ")} ${a.question} ${a.category ?? ""}`,
-    fields: { topic: a.topic, question: a.question, answer: a.answer, category: a.category },
+    fields: { topic: a.topic, question: a.question, answer: a.answer, category: a.category, savedBy: a.savedBy },
     source: a.source,
     updatedAt: a.updatedAt,
   };
@@ -89,10 +89,10 @@ function rankAnswers(all: ApplicantAnswer[], query: string | undefined): Array<{
 registerLocalMemoryKind({
   kind: ANSWER_MEMORY_KIND,
   save(record, opts) {
-    const { question, answer, category } = record.fields;
+    const { question, answer, category, savedBy } = record.fields;
     if (!record.key || !question || !answer) throw new Error("answer memory: topic, question and answer are all required");
     saveApplicantAnswer(
-      { topic: record.key, question, answer, category: category ?? undefined, source: record.source ?? undefined },
+      { topic: record.key, question, answer, category: category ?? undefined, source: record.source ?? undefined, savedBy: savedBy === "owner" || savedBy === "agent" ? savedBy : null },
       { db: opts.db, now: record.updatedAt },
     );
   },
@@ -111,7 +111,7 @@ registerLocalMemoryKind({
  * the configured memory backend, if any, is sent without waiting for it.
  */
 export function rememberAnswer(
-  input: { topic: string; question: string; answer: string; category?: string; source?: string },
+  input: { topic: string; question: string; answer: string; category?: string; source?: string; savedBy?: ApplicantAnswer["savedBy"] },
   opts: DbOption & { now?: string } & Pick<MemoryOptions, "config" | "raise"> = {},
 ): ApplicantAnswer {
   const topic = normalizeTopic(input.topic);
@@ -124,6 +124,7 @@ export function rememberAnswer(
     answer,
     category: input.category?.trim() || null,
     source: input.source?.trim() || null,
+    savedBy: input.savedBy ?? null,
     updatedAt: opts.now ?? new Date().toISOString(),
   };
   const record = answerToMemoryRecord(saved);

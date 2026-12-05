@@ -102,7 +102,7 @@ function seedGig(id: string, opts: { draft?: boolean; company?: string; title?: 
 }
 
 function remember(answers = SAVED): void {
-  for (const a of answers) rememberAnswer(a, { db, now: NOW });
+  for (const a of answers) rememberAnswer({ ...a, savedBy: "owner" }, { db, now: NOW });
 }
 
 /** A page that opens the dropdown when clicked, shows the filled form after the consent is ticked, and `afterSubmit` on submit. */
@@ -512,7 +512,7 @@ describe("answerNeeded", () => {
   it("refuses an unknown id and an item that is already answered", () => {
     expect(() => answerNeeded(999, { answer: "x" }, { db })).toThrow(/no item with id/);
     const item = raise("Do you have a driving licence?");
-    answerNeeded(item.id, { answer: "Yes" }, { db, now: NOW });
+    answerNeeded(item.id, { answer: "Yes", savedBy: "owner" }, { db, now: NOW });
     expect(() => answerNeeded(item.id, { answer: "No" }, { db, now: NOW })).toThrow(/already answered/);
     expect(listApplicantAnswers({ db }).map((a) => a.answer)).toEqual(["Yes"]);
   });
@@ -526,7 +526,7 @@ describe("answerNeeded", () => {
   it("two questions whose default topics collide are both kept", () => {
     const a = raise("Do you have C++ experience?");
     const b = raise("Do you have C# experience?");
-    const first = answerNeeded(a.id, { answer: "Yes" }, { db, now: NOW });
+    const first = answerNeeded(a.id, { answer: "Yes", savedBy: "owner" }, { db, now: NOW });
     const second = answerNeeded(b.id, { answer: "No" }, { db, now: NOW });
 
     expect(second.saved.topic).not.toBe(first.saved.topic);
@@ -537,7 +537,7 @@ describe("answerNeeded", () => {
   });
 
   it("refuses an explicit topic that already holds another question's answer", () => {
-    rememberAnswer({ topic: "work-authorization", question: AUTH, answer: "Yes" }, { db, now: NOW });
+    rememberAnswer({ topic: "work-authorization", question: AUTH, answer: "Yes", savedBy: "owner" }, { db, now: NOW });
     const item = raise("Do you need relocation support?");
     expect(() => answerNeeded(item.id, { answer: "No", topic: "work-authorization" }, { db })).toThrow(/different question/);
     expect(listApplicantAnswers({ db })).toMatchObject([{ topic: "work-authorization", answer: "Yes" }]);
@@ -615,7 +615,7 @@ describe("second review", () => {
     const a = seedGig("4000001");
     const q = raiseNeedsAnswer({ question: WHY, kind: "textarea", options: null, gigKey: a, platform: "greenhouse", scope: "posting" }, { db, now: NOW }).item;
     answerNeeded(q.id, { answer: "For the robots." }, { db, now: NOW });
-    rememberAnswer({ topic: "work-authorization", question: AUTH, answer: "Yes" }, { db, now: NOW });
+    rememberAnswer({ topic: "work-authorization", question: AUTH, answer: "Yes", savedBy: "owner" }, { db, now: NOW });
 
     expect(listConfirmedDraftAnswers(db).map((x) => x.question)).toEqual([AUTH]);
     saveCorrectedDraftAnswer(db, WHY, "A different company entirely.");

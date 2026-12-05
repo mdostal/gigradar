@@ -502,6 +502,7 @@ CREATE TABLE IF NOT EXISTS applicant_answers (
   answer      TEXT NOT NULL,
   category    TEXT,               -- free-form grouping, e.g. "eligibility"
   source      TEXT,               -- where the answer came from
+  saved_by    TEXT CHECK (saved_by IN ('owner', 'agent')),
   updated_at  TEXT NOT NULL       -- ISO datetime
 ) STRICT;
 
