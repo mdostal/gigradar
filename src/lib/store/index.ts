@@ -114,6 +114,7 @@ export {
   DEFAULT_MAX_APPLY_ATTEMPTS,
   FAILED_RETRY_BACKOFF_MS,
   claimNextApplyItem,
+  claimApplyItemForReport,
   clearPlatformHold,
   DUPLICATE_PENDING_STALE_MS,
   markApplyItemNeedsCheck,

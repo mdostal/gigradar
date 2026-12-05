@@ -517,6 +517,19 @@ CREATE TABLE IF NOT EXISTS apply_platform_holds (
   updated_at TEXT NOT NULL
 ) STRICT;
 
+-- Browser observations are retried by report ID. Budget readings expire and
+-- stay separate from the submission-based local rolling cap.
+CREATE TABLE IF NOT EXISTS apply_browser_reports (
+  report_id        TEXT PRIMARY KEY,
+  platform         TEXT NOT NULL,
+  observed_at      TEXT NOT NULL,
+  reserve_slots    INTEGER CHECK (reserve_slots >= 0),
+  queue_id         INTEGER REFERENCES apply_queue(id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_apply_browser_budget
+  ON apply_browser_reports(platform, observed_at DESC) WHERE reserve_slots IS NOT NULL;
+
 -- Apply result log (PANT-1868). One row is inserted when an attempt starts
 -- (status 'running') and updated once when it ends, so a process that dies
 -- mid-run leaves a record of what it touched. Rows are never deleted. The

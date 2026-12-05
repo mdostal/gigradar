@@ -266,12 +266,32 @@ export function claimNextApplyItem(input: ClaimApplyItemInput = {}, opts: DbOpti
       )
       .get(...params) as { id: number } | undefined;
     if (!next) return null;
-    db.prepare(
-      `UPDATE apply_queue SET state = 'running', attempts = attempts + 1, not_before = NULL,
-         lease_owner = ?, lease_expires_at = ?, claimed_at = ?, updated_at = ?,
-         claim_seq = (SELECT COALESCE(MAX(claim_seq), 0) + 1 FROM apply_queue) WHERE id = ?`,
-    ).run(input.lane ?? null, leaseExpiresAt, now, now, next.id);
-    return requireItem(next.id, { db });
+    return claimApplyItem(db, next.id, input.lane, now, leaseExpiresAt);
+  });
+}
+
+function claimApplyItem(db: DatabaseSync, id: number, lane: string | undefined, now: string, leaseExpiresAt: string): StoredApplyQueueItem {
+  db.prepare(
+    `UPDATE apply_queue SET state = 'running', attempts = attempts + 1, not_before = NULL,
+       lease_owner = ?, lease_expires_at = ?, claimed_at = ?, updated_at = ?,
+       claim_seq = (SELECT COALESCE(MAX(claim_seq), 0) + 1 FROM apply_queue) WHERE id = ?`,
+  ).run(lane ?? null, leaseExpiresAt, now, now, id);
+  return requireItem(id, { db });
+}
+
+/** Claims an idle row only to record work that already happened outside the queue. */
+export function claimApplyItemForReport(id: number, lane: string, opts: NowOption = {}): StoredApplyQueueItem | null {
+  const db = opts.db ?? getDb();
+  const now = iso(opts.now);
+  return withTransaction(db, () => {
+    const item = requireItem(id, { db });
+    const eligible = db.prepare(
+      `SELECT 1 FROM apply_queue
+       WHERE id = ? AND state IN ('queued', 'parked', 'deferred') AND duplicate_of IS NULL
+         AND NOT EXISTS (SELECT 1 FROM apply_queue WHERE gig_key = ? AND state = 'running')`,
+    ).get(id, item.gigKey);
+    if (!eligible || hasSubmittedAttempt(db, id)) return null;
+    return claimApplyItem(db, id, lane, now, now);
   });
 }
 
