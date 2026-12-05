@@ -5,3 +5,16 @@ export class TrackerCountGap extends Error {
     this.name = "TrackerCountGap";
   }
 }
+
+/**
+ * The page visibly holds job rows and none of them could be read: the
+ * board's layout changed under the extractor. Recorded as a `parse-failed`
+ * run with the page address, never as an empty list (an empty list would
+ * look like "no applications").
+ */
+export class TrackerParseFailed extends Error {
+  constructor(readonly pageUrl: string, readonly jobRows: number, message: string) {
+    super(message);
+    this.name = "TrackerParseFailed";
+  }
+}

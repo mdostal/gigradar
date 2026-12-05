@@ -1,3 +1,4 @@
+import type { PageExtractor } from "./page-extractor.js";
 import type { DraftFormat, Gig, SourceConfig, Profile } from "../types.js";
 import type { LlmCredential } from "../config/env-store.js";
 
@@ -49,6 +50,14 @@ export interface Source {
    * overrides this default.
    */
   applicationFormat?: DraftFormat;
+  /** Prefer the configured browser for scans when available. */
+  browserPreferred?: boolean;
+  /** Read JSON listings from a rendered page and normalize untrusted snapshot input. */
+  pageExtractor?: PageExtractor<unknown> & {
+    pageUrls: readonly string[];
+    allowedOrigins: readonly string[];
+    normalize(listings: unknown): Gig[];
+  };
   /** A rolling feed where absence from a scan does not imply delisting. */
   incremental?: boolean;
 }

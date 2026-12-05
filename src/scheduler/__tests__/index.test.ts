@@ -953,6 +953,33 @@ describe("startScheduler: runCycle raises an issue per source error (notificatio
     });
   });
 
+  it("records source snapshot recovery as a needs-sign-in issue", async () => {
+    const pageUrls = ["https://www.gofractional.com/jobs/engineering"];
+    const importCall = 'import_source_snapshot({ sourceId: "gofractional", listings })';
+    const blocked = {
+      sourceId: "gofractional",
+      message: `Your signed-in browser is likely fine. Open ${pageUrls[0]} and call ${importCall}.`,
+      needsVerification: true,
+      blockedUrl: pageUrls[0],
+      outcome: "needs-sign-in" as const,
+      pageUrls,
+      importCall,
+    };
+    const runRadarFn = vi.fn(async (): Promise<RunRadarResult> => ({
+      results: [], passed: [], errors: [blocked], newlyInsertedKeys: [],
+    }));
+    const config = makeConfig({ schedule: "*/1 * * * * *" });
+    const handle = start({ loadConfigFn: () => config, runRadarFn, exitFn: vi.fn() });
+    await (handle.getJob() as Cron).trigger();
+
+    const { listIssues } = await import("../../lib/notify/issues.js");
+    expect(listIssues({ open: true })).toEqual([expect.objectContaining({
+      title: "Needs sign-in",
+      message: blocked.message,
+      context: expect.objectContaining({ outcome: blocked.outcome, pageUrls, importCall }),
+    })]);
+  });
+
   it("a verification-challenge issue and a generic fetch-failure issue for the SAME source never collide -- both can be open at once (distinct dedupe keys)", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     let call = 0;

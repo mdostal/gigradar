@@ -69,6 +69,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `run_scan` | write, open-world | One sweep across every enabled source. Slow; don't loop it. |
 | `reconcile_statuses` | write, open-world | Read one board's own applications page (`sourceId`: any registered status tracker, e.g. `gofractional`, `wellfound`) and reconcile it into the applications ledger: what moved, what was newly found, what it could not place, labels it does not know. |
 | `list_trackers` | read-only | Every registered status tracker: id, the page URLs that hold its applications list, whether gigradar can fetch it itself, its last run, and `extractorScript`, a JavaScript expression that returns the page's rows when evaluated in that page in any signed-in browser. |
+| `import_source_snapshot` | write, idempotent | Match, tier and store job listings for a configured source. Supply `sourceId` and one of `listings` (JSON from the source extractor) or `html` (one saved listing page). Unseen gigs are left untouched. |
 | `import_tracker_rows` | write, idempotent | Reconcile rows some signed-in browser already read: `trackerId` plus either `rows` (what `extractorScript` returned) or `html` (a saved copy of one applications page), optional `reportedRows`, `takenAt` and `list` (which tab a saved page is; LinkedIn: `applied`, `interview`, `in_progress` for the page at `?stage=draft`, `saved`, `archived`). Same reconciler and result as `reconcile_statuses`; opens no browser or connection and reads no config. The rows are kept as a dated snapshot. |
 | `merge_gigs` | write, idempotent, destructive | Merge `duplicateKey` into `keepKey`. Returns the local snapshot ID. If both gigs have a draft, the kept gig's active draft takes precedence and undo restores the other draft. |
 | `undo_gig_merge` | write, idempotent | Undo a merge by ID. Refuses to overwrite subsequent edits to records touched by the merge. |
@@ -299,3 +300,20 @@ through the MCP client config. Set up `config.json` first (`npm run dev`
 then visit `/config`, or hand-edit per "How to configure gigradar" in
 `docs/ARCHITECTURE.md`) before expecting `run_scan` or `get_status_summary`
 to return anything meaningful.
+
+### Import job listings from a browser
+
+GoFractional prefers an attached browser when the source has a `settings.cdpUrl`.
+Use the localhost-only profile described in the [Linux supervision guide](linux-supervision.md) if
+you want scheduled scans to read from a browser you already use. Set
+`settings.browserPreferred` to override the adapter's default preference.
+
+If the scan reports a verification page, open the actual listing page in your
+browser. Save its rendered HTML, then import it with
+`npm run sources:import -- --source gofractional --html listings.html`.
+Alternatively, print the browser expression with
+`npm run sources:import -- --source gofractional --print-extractor`, evaluate it
+on the listing page and save the resulting JSON. Import that file with
+`npm run sources:import -- --source gofractional --listings listings.json`, or
+pass the array as `listings` to `import_source_snapshot`. Import each page
+individually if you have several saved pages.
