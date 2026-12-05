@@ -1,6 +1,7 @@
 // The interview pipeline (#298): every active conversation with its next
 // step and date. A round's time is shown in the zone it was scheduled in.
 import Link from "next/link";
+import { NextStep, STAGE_LABEL } from "./next-step";
 import { listPipeline, type PipelineEntry } from "@/lib/apply/interview-rounds";
 import { formatInZone } from "@/lib/apply/zoned-time";
 import { ROUND_TYPE_LABELS } from "@/lib/store/round-types";
@@ -8,10 +9,6 @@ import { ROUND_TYPE_LABELS } from "@/lib/store/round-types";
 // Same reasoning as every other data-reading route: the scheduler and the
 // MCP server write rounds with no Next.js request context.
 export const dynamic = "force-dynamic";
-
-const STAGE_LABEL: Partial<Record<PipelineEntry["stage"], string>> = {
-  applied: "Applied", viewed: "Viewed", assessment: "Assessment", screen: "Screen", interview: "Interview", offer: "Offer", ghosted: "No reply",
-};
 
 const day = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" });
 
@@ -55,7 +52,7 @@ export default function PipelinePage() {
                     {entry.company && <p className="text-brand-text-dim">{entry.company}</p>}
                   </th>
                   <td className="p-2">{STAGE_LABEL[entry.stage] ?? entry.stage}</td>
-                  <td className="p-2">{entry.nextStep.label}</td>
+                  <td className="p-2"><NextStep entry={entry} /></td>
                   <td className="p-2 whitespace-nowrap"><StepDate step={entry.nextStep} /></td>
                   <td className="p-2">
                     {entry.rounds.length === 0 ? "None on file" : entry.rounds.map((r) => ROUND_TYPE_LABELS[r.type]).join(", ")}

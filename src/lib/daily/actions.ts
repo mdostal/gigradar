@@ -6,12 +6,16 @@
 // A line of work is a config group. An item belongs to a line when its gig
 // matched that group; an item with no gig, or whose gig matched no
 // configured group, goes to the first group so it is never left unseen.
+import { interviewNotesHref, mailRoundEvidence, roundActionLink } from "../apply/interview-notes-links.js";
+import { listPipeline } from "../apply/interview-rounds.js";
 import { listIssues } from "../notify/issues.js";
-import { listApplicationDue, type DueRules } from "../store/application-due.js";
+import { listApplicationDue, type ApplicationDueItem, type DueRules } from "../store/application-due.js";
 import { listApplyQueue } from "../store/apply-queue.js";
 import { listDailyActionAcks } from "../store/daily-briefs.js";
 import { listGigs, type DbOption } from "../store/gigs.js";
 import { listInboxFollowups } from "../store/inbox-followups.js";
+import type { StoredInterviewRound } from "../store/interview-rounds.js";
+import { ROUND_TYPE_LABELS } from "../store/round-types.js";
 import { listNeedsAnswer } from "../store/needs-answer.js";
 import type { StoredGig } from "../store/types.js";
 import type { WorkLine } from "./settings.js";
@@ -37,6 +41,8 @@ export interface DailyAction {
   overdue: boolean;
   /** Where the owner does it, when that is outside gigradar (the form, the mail thread). */
   url?: string;
+  /** Prep for an interview, call or assessment. */
+  prep?: { href?: string; missing: boolean; stage?: string };
   /** A needs-answer item: answered or dismissed in place. */
   question?: { id: number; fieldKind: string; options: string[] | null; reused: boolean; waiting: number };
   /** A parked application: marked sent or put back in the queue in place. */
@@ -61,6 +67,21 @@ export function lineResolver(gigs: StoredGig[], lines: WorkLine[]): (gigKey: str
 }
 
 const VERIFICATION_TITLE = /human verification/i;
+
+function roundForDue(due: ApplicationDueItem, rounds: StoredInterviewRound[]): StoredInterviewRound | undefined {
+  const candidates = rounds.filter((round) => due.kind !== "assessment" || round.type === "assessment");
+  const mailEvidence = due.source === "mail" ? mailRoundEvidence(due.evidence) : undefined;
+  const sameMail = candidates.filter((round) => mailEvidence && round.evidence === mailEvidence);
+  if (sameMail.length === 1) return sameMail[0];
+  const sameTime = candidates.filter((round) => due.at && Date.parse(round.startsAt ?? "") === Date.parse(due.at));
+  if (sameTime.length === 1) return sameTime[0];
+  if (due.kind === "assessment" && candidates.length === 1 && !candidates[0]?.startsAt) return candidates[0];
+}
+
+function prepFor(gigKey: string, round?: StoredInterviewRound): DailyAction["prep"] {
+  if (!round) return { href: `/gigs/${encodeURIComponent(gigKey)}/interview`, missing: true };
+  return { href: interviewNotesHref(gigKey, round.id), missing: !round.prep, stage: ROUND_TYPE_LABELS[round.type] };
+}
 
 export interface ListDailyActionsInput {
   groupId: string;
@@ -164,6 +185,11 @@ export function listDailyActions(input: ListDailyActionsInput, opts: DbOption = 
     });
   }
 
+  const pipeline = listPipeline({ ...opts, now: now.toISOString() }).filter((entry) => inLine(entry.gigKey));
+  const openRounds = new Map(pipeline.map((entry) => [
+    entry.gigKey, entry.rounds.filter((round) => !round.outcome && !round.debriefedAt),
+  ]));
+  const listedRounds = new Set<number>();
   for (const due of listApplicationDue(input.dueRules ?? {}, nowMs, opts)) {
     if (!inLine(due.gigKey)) continue;
     const subject = due.requestId ?? due.gigKey ?? due.title;
@@ -174,14 +200,20 @@ export function listDailyActions(input: ListDailyActionsInput, opts: DbOption = 
       at: due.at,
     };
     const past = due.at !== null && Date.parse(due.at) < nowMs;
+    const needsPrep = due.kind === "scheduled" || due.kind === "assessment";
+    const round = needsPrep && due.gigKey ? roundForDue(due, openRounds.get(due.gigKey) ?? []) : undefined;
+    if (round) listedRounds.add(round.id);
+    const prep = needsPrep ? due.gigKey ? prepFor(due.gigKey, round) : { missing: true } : undefined;
+    const url = roundActionLink(round?.link ?? null);
     if (due.kind === "scheduled") {
-      actions.push({ ...base, key: `due|scheduled|${subject}|${due.at}`, kind: "interview", title: "Interview or call scheduled", overdue: false, ackable: true });
+      actions.push({ ...base, key: `due|scheduled|${subject}|${due.at}`, kind: "interview", title: "Interview or call scheduled", prep, url, overdue: false, ackable: true });
     } else if (due.kind === "assessment") {
       actions.push({
         ...base,
         key: `due|assessment|${subject}|${due.at ?? ""}`,
         kind: "deadline",
         title: due.at ? "Assessment due" : "Assessment requested",
+        prep, url,
         ...(due.briefing?.format ? { detail: due.briefing.format } : {}),
         overdue: past,
         ackable: true,
@@ -194,6 +226,26 @@ export function listDailyActions(input: ListDailyActionsInput, opts: DbOption = 
       actions.push({ ...base, key: `due|needs-reply|${subject}|${due.at}`, kind: "reply", title: "They are waiting on your reply", overdue: false, ackable: true });
     } else if (due.kind === "waiting" && due.quiet) {
       actions.push({ ...base, key: `due|follow-up|${subject}|${due.at}`, kind: "follow-up", title: "No word since you applied: follow up", overdue: true, ackable: false });
+    }
+  }
+
+  // Rounds recorded in the workspace and calendar can exist without a mail/tracker deadline.
+  for (const entry of pipeline) {
+    for (const round of openRounds.get(entry.gigKey) ?? []) {
+      if (!round.startsAt || Date.parse(round.startsAt) < nowMs || listedRounds.has(round.id)) continue;
+      actions.push({
+        key: `round|${round.id}|${round.startsAt}`,
+        kind: round.type === "assessment" ? "deadline" : "interview",
+        title: round.type === "assessment" ? "Assessment scheduled" : "Interview or call scheduled",
+        gigKey: entry.gigKey,
+        role: entry.title,
+        company: entry.company ?? undefined,
+        at: round.startsAt,
+        overdue: false,
+        url: roundActionLink(round.link),
+        prep: prepFor(entry.gigKey, round),
+        ackable: true,
+      });
     }
   }
 

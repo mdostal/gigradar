@@ -4,6 +4,8 @@
 // from a calendar invite, write up how it went and what was asked, and
 // generate the prep packet for that round. Times are entered and shown in
 // the round's own zone.
+import Link from "next/link";
+import { interviewNotesHref, roundActionLink } from "@/lib/apply/interview-notes-links";
 import { useEffect, useState, useTransition } from "react";
 import type { ActionResult } from "@/lib/actions/result";
 import { ROUND_OUTCOMES, ROUND_TYPE_LABELS, ROUND_TYPES } from "@/lib/store/round-types";
@@ -239,63 +241,70 @@ export function RoundsPanel({ gigKey, rounds: initialRounds, defaultZone }: {
       )}
       {rounds.length === 0 && <p className="mt-3 text-sm text-theme-text-dim">No rounds on file for this application yet.</p>}
       <ol className="mt-3 flex flex-col gap-3">
-        {rounds.map((round, i) => (
-          <li key={round.id} className="rounded-md border border-theme-surface-border p-3">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-semibold text-theme-text">
-                  Round {i + 1}: {typeLabel(round.type)}
-                  {round.outcome && <span className="ml-2 font-normal text-theme-text-dim">{OUTCOME_LABELS[round.outcome]}</span>}
-                </h3>
-                <p className="text-sm text-theme-text">
-                  {round.startsAt && round.timeZone
-                    ? <time dateTime={round.startsAt}>{formatInZone(round.startsAt, round.timeZone)} ({round.timeZone})</time>
-                    : "No time set yet"}
-                </p>
-                {round.people.length > 0 && <p className="whitespace-pre-wrap text-sm text-theme-text-dim">With {formatPeople(round.people).split("\n").join("; ")}</p>}
-                {round.link && <a className="text-sm text-theme-text underline" href={round.link} target="_blank" rel="noreferrer">{round.link}</a>}
+        {rounds.map((round, i) => {
+          const link = roundActionLink(round.link);
+          return (
+            <li key={round.id} id={`round-${round.id}`} className="rounded-md border border-theme-surface-border p-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-theme-text">
+                    Round {i + 1}: {typeLabel(round.type)}
+                    {round.outcome && <span className="ml-2 font-normal text-theme-text-dim">{OUTCOME_LABELS[round.outcome]}</span>}
+                  </h3>
+                  <p className="text-sm text-theme-text">
+                    {round.startsAt && round.timeZone
+                      ? <time dateTime={round.startsAt}>{formatInZone(round.startsAt, round.timeZone)} ({round.timeZone})</time>
+                      : "No time set yet"}
+                  </p>
+                  {round.people.length > 0 && <p className="whitespace-pre-wrap text-sm text-theme-text-dim">With {formatPeople(round.people).split("\n").join("; ")}</p>}
+                  {link && <a className="text-sm text-theme-text underline" href={link} target="_blank" rel="noreferrer">Open scheduled step</a>}
+                  <div className="flex flex-wrap gap-3 text-sm">
+                    <Link className="underline" href={interviewNotesHref(gigKey, round.id)}>Open notes sheet</Link>
+                    {!isPrep(round.prep) && <span>Prep missing</span>}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className={BUTTON} disabled={busy} onClick={() => setOpen({ form: "round", roundId: round.id })}>Edit</button>
+                  <button type="button" className={BUTTON} disabled={busy} onClick={() => setOpen({ form: "debrief", roundId: round.id })}>{round.debriefedAt ? "Edit write-up" : "Record how it went"}</button>
+                  <button type="button" className={BUTTON} disabled={busy} onClick={() => run(() => generateRoundPrepAction(round.id))}>
+                    {busy ? "Working…" : isPrep(round.prep) ? "Regenerate prep" : "Generate prep for this round"}
+                  </button>
+                  <button
+                    type="button"
+                    className={BUTTON}
+                    disabled={busy}
+                    onClick={() => {
+                      if (window.confirm("Delete this round, its write-up and its prep packet?")) run(() => deleteRoundAction(round.id));
+                    }}
+                  >
+                    Delete
+                  </button>
+                </div>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" className={BUTTON} disabled={busy} onClick={() => setOpen({ form: "round", roundId: round.id })}>Edit</button>
-                <button type="button" className={BUTTON} disabled={busy} onClick={() => setOpen({ form: "debrief", roundId: round.id })}>{round.debriefedAt ? "Edit write-up" : "Record how it went"}</button>
-                <button type="button" className={BUTTON} disabled={busy} onClick={() => run(() => generateRoundPrepAction(round.id))}>
-                  {busy ? "Working…" : isPrep(round.prep) ? "Regenerate prep" : "Generate prep for this round"}
-                </button>
-                <button
-                  type="button"
-                  className={BUTTON}
-                  disabled={busy}
-                  onClick={() => {
-                    if (window.confirm("Delete this round, its write-up and its prep packet?")) run(() => deleteRoundAction(round.id));
-                  }}
-                >
-                  Delete
-                </button>
-              </div>
-            </div>
-            {open?.roundId === round.id && open.form === "round" && (
-              <RoundForm round={round} defaultZone={defaultZone} busy={busy} onCancel={() => setOpen(undefined)} onSave={(form) => run(() => saveRoundAction(gigKey, round.id, form))} />
-            )}
-            {open?.roundId === round.id && open.form === "debrief" && (
-              <DebriefForm round={round} busy={busy} onCancel={() => setOpen(undefined)} onSave={(debrief) => run(() => recordDebriefAction(round.id, debrief))} />
-            )}
-            {round.notes && <p className="mt-2 whitespace-pre-wrap text-sm text-theme-text">{round.notes}</p>}
-            {round.questions.length > 0 && (
-              <div className="mt-2">
-                <h4 className="text-sm font-semibold text-theme-text">What was asked</h4>
-                <dl className="mt-1 text-sm text-theme-text">
-                  {round.questions.map((q) => (
-                    <div key={q.id} className="mt-1">
-                      <dt className="font-medium">{q.question}</dt>
-                      <dd className="whitespace-pre-wrap text-theme-text-dim">{q.answer ?? "No answer recorded"}{q.answerTopic && ` (in answer memory as ${q.answerTopic})`}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-            )}
-            {isPrep(round.prep) && <RoundPrep prep={round.prep} />}
-          </li>
-        ))}
+              {open?.roundId === round.id && open.form === "round" && (
+                <RoundForm round={round} defaultZone={defaultZone} busy={busy} onCancel={() => setOpen(undefined)} onSave={(form) => run(() => saveRoundAction(gigKey, round.id, form))} />
+              )}
+              {open?.roundId === round.id && open.form === "debrief" && (
+                <DebriefForm round={round} busy={busy} onCancel={() => setOpen(undefined)} onSave={(debrief) => run(() => recordDebriefAction(round.id, debrief))} />
+              )}
+              {round.notes && <p className="mt-2 whitespace-pre-wrap text-sm text-theme-text">{round.notes}</p>}
+              {round.questions.length > 0 && (
+                <div className="mt-2">
+                  <h4 className="text-sm font-semibold text-theme-text">What was asked</h4>
+                  <dl className="mt-1 text-sm text-theme-text">
+                    {round.questions.map((q) => (
+                      <div key={q.id} className="mt-1">
+                        <dt className="font-medium">{q.question}</dt>
+                        <dd className="whitespace-pre-wrap text-theme-text-dim">{q.answer ?? "No answer recorded"}{q.answerTopic && ` (in answer memory as ${q.answerTopic})`}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              )}
+              {isPrep(round.prep) && <RoundPrep prep={round.prep} />}
+            </li>
+          );
+        })}
       </ol>
     </section>
   );
