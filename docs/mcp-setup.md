@@ -76,7 +76,7 @@ sites or an LLM over the network. No tool is marked destructive.
 | `answer_needed` | write, idempotent | Record your answer to one of those: saved to answer memory, the item closed, the waiting applications requeued. |
 | `list_apply_attempts` | read-only | The result log, newest first: status, driver, resume, reasons, and which questions were answered from where (never the values). |
 | `list_consents` | read-only | Every consent a form asked for, verbatim, with the decision and its source. |
-| `record_application` | write, idempotent | Record a sent application for an existing gig with channel, resume, answers and confirmation. View it under Applied. |
+| `record_application` | write, idempotent | Record a sent application for an existing gig with channel, resume, answers, confirmation and optionally the address it went out from (`sentFrom`). View it under Applied. |
 | `import_applications` | write, idempotent | Record up to 500 applications made elsewhere, without a scan: `url`, `title`, `channel`, `submittedAt`, optional `company`, `resumeUsed`, `stage`. Matched to a stored gig by source id + external id, then URL; otherwise stored under the `import` source. |
 | `mark_draft_submitted` | write | Record a submission made outside gigradar's submit adapters (by you, or by the agent after `check_submit`). Sends nothing itself. |
 | `generate_prep_packet` | write | Generate and store an interview prep packet (LLM). |

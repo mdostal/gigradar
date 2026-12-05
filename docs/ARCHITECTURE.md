@@ -2539,6 +2539,58 @@ node --experimental-sqlite --import tsx --import file:///absolute/path/private-t
 A custom host can import the adapter before starting the scheduler or serving
 MCP. Registration lives in the process that loads the adapter.
 
+## Mail connections (`src/lib/inbox/mailboxes.ts`, PANT-1890)
+
+Replies to applications are read from the owner's mailboxes. A mailbox is a
+`sources` row, so each has its own id, credentials and health.
+
+- **Two kinds.** `kind: "gmail-digest"` reads Gmail with a per-source OAuth
+  token (`gmail.readonly`); every Gmail row shares one OAuth client
+  (`env:GMAIL_OAUTH_CLIENT_ID` / `env:GMAIL_OAUTH_CLIENT_SECRET`).
+  `kind: "imap-mailbox"` reads any provider over IMAP with TLS
+  (`imapHost`, `imapPort`, `imapUser`, and `imapPassword` as an
+  `env:IMAP_PASSWORD_<ID>` reference). The IMAP client
+  (`imap-client.ts`, MIME parsing in `mime.ts`) is hand-written over
+  `node:tls`, opens `INBOX` read-only (`EXAMINE`) and never changes a
+  message. An IMAP mailbox is not a gig source: it has no adapter and the
+  scan skips it.
+- **One sweep for both.** `sweepMailbox()` reads one mailbox
+  (`gmail-sweep.ts` or `imap-sweep.ts`) and hands the messages to the same
+  `recordInboxMessages()`. Callers loop over the enabled mailboxes; one
+  failing does not stop the others.
+- **Health.** Each read writes a `mailbox_runs` row (outcome, the
+  mailbox's address, message count, error text with no secret in it).
+  `mailCoverage(sources)` turns the latest runs into a `MailboxStatus` per
+  mailbox: `connected`, `needs-sign-in`, `failing` or `not-checked`.
+- **Daily job** (`src/scheduler/daily-mail.ts`). The scheduler sweeps every
+  connected mailbox once a day, claimed in `mail_sweep_days` so two
+  processes do not both run it. An expired or revoked grant (`isSignInError()`:
+  a missing Gmail token, a 400/401 from Google, an IMAP login refusal) raises an issue with source
+  `mailbox`, which the daily brief lists as a sign-in to do; the next
+  successful read resolves it. The job reads config and never saves it.
+- **Setup** (`/config/mail`, `src/app/config/mail-client.tsx`,
+  `mail-actions.ts`, `mailbox-setup.ts`). The page lists the mailboxes
+  with their state and walks through adding one: the OAuth client steps
+  with the exact redirect URI for the port the server is running on
+  (`redirectUriFor()`), or the IMAP fields. Secrets typed there go to
+  `.env` through `setEnvVar()`; `config.json` gets the `env:` reference
+  and no action returns a secret. `verifyMailbox()` proves the connection
+  with one read and records it as a `mailbox_runs` row.
+- **Which address an application went out from.** `applications.sent_from`
+  is filled by `sentFromAddress()` (`src/lib/apply/sent-from.ts`): the
+  source's `settings.accountEmail` (the address a board account is
+  registered to) when set, else `applyProfile.email`. The engine's submit
+  paths, a tracker-found application and a mail confirmation (the mailbox
+  it arrived in) record it; MCP `record_application` takes an optional
+  `sentFrom`. An application marked sent by hand has none.
+- **What is not being read.** `mailCoverage()` reports `outcomesUnread`
+  (applications exist and no mailbox is connected) and `unreadAddresses`
+  (applications sent from an address no connected mailbox receives mail
+  for). `mailCoverageNotices()` words both; the dashboard
+  (`src/app/mail-coverage-notice.tsx`) and `/config/mail` show them. A
+  reply to an address gigradar cannot read is only detectable this way:
+  from the address the application went out from.
+
 ## Daily brief per line of work (`src/lib/daily/`, PANT-1910)
 
 A line of work is a config group. For each line and local day

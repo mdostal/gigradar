@@ -143,7 +143,7 @@ async function main() {
 
   const config = loadConfig();
   const source = config.sources.find((entry) => entry.id === id);
-  if (!source || source.kind === "gmail-digest") throw new Error("Choose a configured board source.");
+  if (!source || source.kind === "gmail-digest" || source.kind === "imap-mailbox") throw new Error("Choose a configured board source.");
   if (BUILTIN_TRACKERS.some((tracker) => (tracker.sourceId ?? tracker.id) === id)) {
     throw new Error("This board already has a shipped tracker.");
   }
