@@ -2360,7 +2360,8 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   1. **Match across every source id.** First by identity: the board's job
      id (the `externalId` of one of the board's own gigs, or read out of
      any stored gig's URL by `jobIdFromUrl`), or the row's job or
-     application URL (`listingIdentity()`). Then by company and normalised
+     application URL (`listingIdentity()`). Next, try the external job ID
+     on imported gigs. Then match by company and normalised
      title (`sameCompanyRole()`, the same comparison the apply queue
      dedupes with); when either side has no company, by title alone among
      the board's own gigs. Several fits narrow to the one that has an
@@ -2388,10 +2389,10 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   `tracker_runs` (counts only). Callers: `reconcile_statuses` over MCP (any
   registered tracker id), `reconcileTrackerAction()` behind the sync menu,
   and the scheduler.
-- **Daily sync** (`src/scheduler/daily-trackers.ts`). On the first scan
-  cycle of each local day (`tracker_sync_days` holds the claim, so a
-  restart does not repeat it), every tracker whose source is enabled runs
-  once. A tracker that cannot run does not stop the others. One issue,
+- **Daily sync** (`src/scheduler/daily-trackers.ts`). A dedicated
+  scheduler job checks for enabled trackers each minute and syncs them on
+  the first eligible tick of the local day. `tracker_sync_days` holds the
+  claim across restarts. A tracker that cannot run does not stop the others. One issue,
   "Application status sync summary", gives moved, new, unmatched, needs
   sign-in and needs human (with the URL to clear). The next day's run is
   the retry.
