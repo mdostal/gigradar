@@ -38,11 +38,11 @@ export default async function InterviewNotesPage({ params }: { params: Promise<{
   const href = `/gigs/${encodeURIComponent(gigKey)}/interview#round-${id}`;
   const link = roundActionLink(round.link);
   const assessment = round.type === "assessment" && round.evidence
-    ? listAssessmentRequests().find((request) => request.gigKey === gigKey && request.source === "mail"
+    ? listAssessmentRequests({}).find((request) => request.gigKey === gigKey && request.source === "mail"
       && mailRoundEvidence(request.evidence) === round.evidence)?.briefing
     : undefined;
   const format = assessment?.format ?? (round.type === "assessment" ? extractAssessment(round.notes ?? "")?.format : undefined);
-  const host = link ? URL.canParse(link) ? new URL(link).hostname : "" : "";
+  const host = link && URL.canParse(link) ? new URL(link).hostname : "";
   const provider = assessmentProviders.find(({ name, domain }) =>
     name === assessment?.platform || host === domain || host.endsWith(`.${domain}`));
   const blank = <span className={styles.blank}>[Blank]</span>;
