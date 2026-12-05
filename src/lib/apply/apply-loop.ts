@@ -42,6 +42,7 @@ import {
   enqueueApplication,
   extendApplyLease,
   getDraft,
+  getDb,
   getGig,
   getApplyItem,
   getPlatformHold,
@@ -56,6 +57,7 @@ import {
   requeueAnswered,
   resolveNeedsAnswer,
   startApplyAttempt,
+  withTransaction,
   type DbOption,
   type StoredApplyQueueItem,
   type StoredNeedsAnswer,
@@ -166,6 +168,22 @@ export function enqueueGigForApply(
     },
     { db: opts.db, now: opts.now },
   );
+}
+
+/** Records a question from either runner in the owner's shared inbox. */
+export function recordApplyQuestion(
+  item: Pick<StoredApplyQueueItem, "gigKey" | "platform">,
+  question: { label: string; kind: string; options?: string[]; exactAnswerLabel?: string },
+  opts: DbOption & { now?: string } = {},
+): void {
+  raiseNeedsAnswer({
+    question: question.exactAnswerLabel || question.label,
+    kind: question.kind,
+    options: question.options ?? null,
+    gigKey: item.gigKey,
+    platform: item.platform,
+    scope: isPostingQuestion(question.kind, question.label) ? "posting" : "global",
+  }, opts);
 }
 
 /** Runs one queued application for `platform`, or says why nothing ran. */
@@ -305,19 +323,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
         const decision = evaluateAutoFire(item.gigKey, current, { db, now: nowIso(opts), channel: "agent" });
         return { allowed: decision.fired, reasons: decision.reasons };
       },
-      onNeedsAnswer: (question) => {
-        raiseNeedsAnswer(
-          {
-            question: question.exactAnswerLabel || question.label,
-            kind: question.kind,
-            options: question.options ?? null,
-            gigKey: item.gigKey,
-            platform,
-            scope: isPostingQuestion(question.kind, question.label) ? "posting" : "global",
-          },
-          { db, now: nowIso(opts) },
-        );
-      },
+      onNeedsAnswer: (question) => recordApplyQuestion(item, question, { db, now: nowIso(opts) }),
       onConsent: (consent) => {
         logConsent(
           { gigKey: item.gigKey, platform, consentText: consent.text, decision: consent.decision, source: consent.source },
@@ -466,53 +472,56 @@ export function answerNeeded(
   input: { answer: string; topic?: string; category?: string },
   opts: DbOption & { now?: string } = {},
 ): { item: StoredNeedsAnswer; saved: ApplicantAnswer; requeued: StoredApplyQueueItem[] } {
-  const open = listNeedsAnswer({}, { db: opts.db }).find((n) => n.id === id);
-  if (!open) throw new Error(`needs-answer: no item with id ${id}`);
-  if (open.status !== "open") throw new Error(`needs-answer: item ${id} is already ${open.status}`);
-  let answer = input.answer.trim();
-  if (!answer) throw new Error("needs-answer: the answer is empty");
-  if (open.options && open.options.length > 0) {
-    // A choice question takes one of its choices, spelled as the form spells it.
-    const match = open.options.find((o) => o.trim().toLowerCase() === answer.toLowerCase());
-    if (!match) throw new Error(`needs-answer: that answer is not one of the choices (${open.options.join(", ")})`);
-    answer = match;
-  }
-
-  // An answer written for one posting stays with that posting: it is saved
-  // under a topic and category of its own and never recalled for another.
-  const postingGig = open.scope === "posting" ? open.gigs[0]?.gigKey : undefined;
-  const category = postingGig !== undefined ? postingCategory(postingGig) : input.category;
-  const existing = listApplicantAnswers({ db: opts.db });
-  // A topic may be reused only for the same question in the same scope: a
-  // posting's answer never replaces another posting's or a standing one.
-  const sameQuestion = (topic: string) => {
-    const held = existing.find((a) => a.topic === topic);
-    if (!held) return true;
-    const sameScope = postingGig !== undefined ? held.category === category : !isPostingCategory(held.category);
-    return sameScope && answerQuestionKey(held.question) === answerQuestionKey(open.question);
-  };
-  let topic: string;
-  if (input.topic?.trim() && postingGig === undefined) {
-    topic = normalizeTopic(input.topic);
-    if (!sameQuestion(topic)) {
-      throw new Error(`needs-answer: the topic "${topic}" already holds the answer to a different question; choose another topic`);
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    const open = listNeedsAnswer({}, { db }).find((n) => n.id === id);
+    if (!open) throw new Error(`needs-answer: no item with id ${id}`);
+    if (open.status !== "open") throw new Error(`needs-answer: item ${id} is already ${open.status}`);
+    let answer = input.answer.trim();
+    if (!answer) throw new Error("needs-answer: the answer is empty");
+    if (open.options && open.options.length > 0) {
+      // A choice question takes one of its choices, spelled as the form spells it.
+      const match = open.options.find((o) => o.trim().toLowerCase() === answer.toLowerCase());
+      if (!match) throw new Error(`needs-answer: that answer is not one of the choices (${open.options.join(", ")})`);
+      answer = match;
     }
-  } else {
-    // A saved answer is replaced only by a new answer to the same question:
-    // two questions whose default topics collide get distinct topics.
-    const base = normalizeTopic(postingGig !== undefined ? `${open.question} ${postingGig}` : open.question).slice(0, 120);
-    topic = base;
-    // ("v2", not "2": normalizeTopic() drops one-character tokens.)
-    for (let n = 2; !sameQuestion(topic); n += 1) topic = `${base}-v${n}`;
-  }
 
-  const saved = rememberAnswer(
-    { topic, question: open.question, answer, category, source: "owner (needs-answer inbox)" },
-    { db: opts.db, now: opts.now },
-  );
-  const resolved = resolveNeedsAnswer(id, { answerTopic: saved.topic }, { db: opts.db, now: opts.now });
-  const requeued = requeueAnswered(id, { db: opts.db, now: opts.now });
-  return { item: resolved.item, saved, requeued };
+    // An answer written for one posting stays with that posting: it is saved
+    // under a topic and category of its own and never recalled for another.
+    const postingGig = open.scope === "posting" ? open.gigs[0]?.gigKey : undefined;
+    const category = postingGig !== undefined ? postingCategory(postingGig) : input.category;
+    const existing = listApplicantAnswers({ db });
+    // A topic may be reused only for the same question in the same scope: a
+    // posting's answer never replaces another posting's or a standing one.
+    const sameQuestion = (topic: string) => {
+      const held = existing.find((a) => a.topic === topic);
+      if (!held) return true;
+      const sameScope = postingGig !== undefined ? held.category === category : !isPostingCategory(held.category);
+      return sameScope && answerQuestionKey(held.question) === answerQuestionKey(open.question);
+    };
+    let topic: string;
+    if (input.topic?.trim() && postingGig === undefined) {
+      topic = normalizeTopic(input.topic);
+      if (!sameQuestion(topic)) {
+        throw new Error(`needs-answer: the topic "${topic}" already holds the answer to a different question; choose another topic`);
+      }
+    } else {
+      // A saved answer is replaced only by a new answer to the same question:
+      // two questions whose default topics collide get distinct topics.
+      const base = normalizeTopic(postingGig !== undefined ? `${open.question} ${postingGig}` : open.question).slice(0, 120);
+      topic = base;
+      // ("v2", not "2": normalizeTopic() drops one-character tokens.)
+      for (let n = 2; !sameQuestion(topic); n += 1) topic = `${base}-v${n}`;
+    }
+
+    const saved = rememberAnswer(
+      { topic, question: open.question, answer, category, source: "owner (needs-answer inbox)" },
+      { db, now: opts.now },
+    );
+    const resolved = resolveNeedsAnswer(id, { answerTopic: saved.topic }, { db, now: opts.now });
+    const requeued = requeueAnswered(id, { db, now: opts.now });
+    return { item: resolved.item, saved, requeued };
+  });
 }
 
 /**
