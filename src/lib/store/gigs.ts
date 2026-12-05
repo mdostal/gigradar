@@ -518,6 +518,19 @@ export function getLastSeenMax(opts: DbOption = {}): string | null {
 }
 
 /**
+ * Accounts registry (PANT-1941): `MAX(last_seen)` per source id -- the last
+ * scan that returned a gig from each source. A source that never returned a
+ * gig is absent from the map.
+ */
+export function lastSeenBySource(opts: DbOption = {}): Map<string, string> {
+  const db = opts.db ?? getDb();
+  const rows = db
+    .prepare("SELECT source_id, MAX(last_seen) AS max_last_seen FROM gigs GROUP BY source_id")
+    .all() as { source_id: string; max_last_seen: string | null }[];
+  return new Map(rows.flatMap((r) => (r.max_last_seen ? [[r.source_id, r.max_last_seen] as const] : [])));
+}
+
+/**
  * customizable-tier-scoring epic. Every currently-stored `matchScore` for
  * `status: "new"` gigs matching `groupId` — "how does this gig compare to
  * everything you still need to decide on," not every gig ever seen. This

@@ -79,6 +79,10 @@ function printResult(result: TrackerSyncResult, io: TrackerImportIo): void {
     io.print(`${result.trackerId}: partial, read ${result.rows} of ${result.reportedRows} reported rows.`);
     return;
   }
+  if (result.outcome === "parse-failed") {
+    io.print(`${result.trackerId}: parse failed. ${result.pageUrl} shows ${result.jobRows} job rows and none could be read; nothing was imported.`);
+    return;
+  }
   io.print(`${result.trackerId}: ${result.rows} rows. Moved ${result.moved.length}, found ${result.found.length}, current ${result.current.length}, unmatched ${result.unmatched.length}, labels not understood ${result.unknownLabels.length}.`);
   for (const m of result.moved) io.print(`  moved   ${m.gigKey}: ${m.from} -> ${m.to} (${m.label})`);
   for (const f of result.found) io.print(`  found   ${f.gigKey}: ${f.stage}${f.gigCreated ? " (new gig)" : ""}`);

@@ -228,7 +228,12 @@ export function listDailyActions(input: ListDailyActionsInput, opts: DbOption = 
     if (round) listedRounds.add(round.id);
     const prep = needsPrep ? due.gigKey ? prepFor(due.gigKey, round) : { missing: true } : undefined;
     const url = roundActionLink(round?.link ?? null);
-    if (due.kind === "scheduled") {
+    if (due.kind === "networking-follow-up") {
+      actions.push({
+        ...base, key: due.requestId!, kind: "follow-up", title: "Networking follow-up",
+        detail: due.platform, url: due.url, overdue: past, ackable: false,
+      });
+    } else if (due.kind === "scheduled") {
       actions.push({ ...base, key: `due|scheduled|${subject}|${due.at}`, kind: "interview", title: "Interview or call scheduled", prep, url, overdue: false, ackable: true });
     } else if (due.kind === "assessment") {
       actions.push({

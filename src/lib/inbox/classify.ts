@@ -3,6 +3,8 @@ export interface InboxMessage {
   threadId: string;
   receivedAt: number;
   sender: string;
+  cc?: string;
+  networkingLinks?: string[];
   subject: string;
   body: string;
   /** The text of the message's calendar invite (an iCalendar part or .ics attachment), when it has one. */

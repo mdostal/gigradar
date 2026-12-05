@@ -147,11 +147,11 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   return db;
 }
 
-/** Expand the CHECK constraint on databases that predate partial runs. */
+/** Expand the CHECK constraint on databases that predate partial or parse-failed runs (the newest outcome). */
 function ensureTrackerRunOutcomes(db: DatabaseSyncType): void {
   const hasPartial = () => {
     const definition = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'tracker_runs'").get();
-    return String(definition?.sql).includes("'partial'");
+    return String(definition?.sql).includes("'parse-failed'");
   };
   if (hasPartial()) return;
   withTransaction(db, () => {

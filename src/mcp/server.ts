@@ -34,6 +34,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
 import { registerApps } from "./apps/register.js";
+import { registerAccountTools } from "./tools/accounts.js";
 import { registerApplicationTools } from "./tools/applications.js";
 import { registerApplyTools } from "./tools/apply.js";
 import { registerConfigTools } from "./tools/config.js";
@@ -44,6 +45,7 @@ import { registerSchedulingTools } from "./tools/scheduling.js";
 import { registerMemoryTools } from "./tools/memory.js";
 import { registerOpsTools } from "./tools/ops.js";
 import { registerPeopleTools } from "./tools/people.js";
+import { registerNetworkingTools } from "./tools/networking.js";
 import { registerProfileTools } from "./tools/profile.js";
 
 // Registers every built-in source's side-effecting registerSource() call —
@@ -96,8 +98,10 @@ export function createServer(): McpServer {
   registerSchedulingTools(server);
   registerOpsTools(server);
   registerConfigTools(server);
+  registerAccountTools(server);
   registerMemoryTools(server);
   registerPeopleTools(server);
+  registerNetworkingTools(server);
   registerProfileTools(server);
   registerApps(server);
   return server;

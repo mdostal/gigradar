@@ -1,5 +1,5 @@
 import type { Page } from "playwright";
-import { pageExtractor, type PageExtractor } from "./extract.js";
+import { pageExtractor, type PageExtractor } from "../sources/page-extractor.js";
 import type { TrackerThread } from "./tracker.js";
 
 interface ThreadSelectors {

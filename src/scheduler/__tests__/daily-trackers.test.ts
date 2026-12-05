@@ -9,7 +9,7 @@ import { listIssues } from "../../lib/notify/issues.js";
 import { VerificationChallengeError } from "../../lib/sources/verification-challenge.js";
 import { closeDb, listApplicationLedger } from "../../lib/store/index.js";
 import { latestTrackerRuns, recordTrackerRun } from "../../lib/store/tracker-runs.js";
-import { TrackerCountGap } from "../../lib/trackers/count-gap.js";
+import { TrackerCountGap, TrackerParseFailed } from "../../lib/trackers/count-gap.js";
 import { registerTracker, type StatusTracker, type TrackerRow } from "../../lib/trackers/tracker.js";
 import type { Config } from "../../lib/types.js";
 import { seedGig } from "../../lib/trackers/__tests__/tracker-test-helpers.js";
@@ -128,6 +128,22 @@ describe("runDailyTrackerSync", () => {
     expect(summary).toMatchObject({ partial: [{ trackerId: "daily-a", read: 2, reported: 3 }], synced: [] });
     expect(latestTrackerRuns()).toMatchObject([{ last: { outcome: "partial", summary: { rows: 2, reportedRows: 3 } } }]);
     expect(listApplicationLedger()).toEqual([]);
+  });
+
+  it("reports a page whose job rows could not be read as parse-failed with its address, never as an empty sync (PANT-1939)", async () => {
+    const source = config.sources[0]!;
+    const only = { ...config, sources: [{ ...source, settings: { ...source.settings, cdpUrl: "http://127.0.0.1:9222" } }] };
+    behaviour["daily-a"] = async (attempt) => {
+      if (attempt.settings?.cdpUrl) throw new TrackerParseFailed("https://daily-a.example.com/applications", 4, "daily-a: 4 job rows, none read");
+      throw new BrowserAttachError("no saved session window");
+    };
+    const summary = await runDailyTrackerSync({ config: only, timezone: "UTC", now: "2026-12-05T15:00:00Z" });
+    expect(summary).toMatchObject({ parseFailed: [{ trackerId: "daily-a", pageUrl: "https://daily-a.example.com/applications", jobRows: 4 }], synced: [], failed: [] });
+    expect(latestTrackerRuns()).toMatchObject([{ last: { outcome: "parse-failed", error: "daily-a: 4 job rows, none read", summary: { rows: 0 } } }]);
+    expect(listApplicationLedger()).toEqual([]);
+    const issue = listIssues().find((i) => i.title === "Application status sync summary");
+    expect(issue).toMatchObject({ severity: "error" });
+    expect(issue?.message).toContain("Parse failed daily-a: https://daily-a.example.com/applications shows 4 job rows and none could be read.");
   });
 
   it("runs every enabled tracker once and raises one summary", async () => {

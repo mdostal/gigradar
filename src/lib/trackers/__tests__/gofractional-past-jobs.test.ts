@@ -61,8 +61,8 @@ describe("past jobs", () => {
   it("are read with their Job ID, label and updated text, next to the table rows", () => {
     expect(gofractionalTracker.parse!(OPEN)).toEqual([
       { company: "Northwind Robotics", title: "Fractional CTO", stageLabel: "Applied", updatedText: "3 days ago" },
-      { company: "Confidential Healthcare Company", title: "Head of Data", stageLabel: "Not selected", jobId: "1a2b3c4d", list: "past", updatedText: "Updated 2 months ago" },
-      { company: "Stealth Startup", title: "Fractional VP Engineering", stageLabel: "Job closed", jobId: "9z8y7x6w", list: "past", updatedText: "Updated 5 months ago" },
+      { company: "Confidential Healthcare Company", title: "Head of Data", stageLabel: "Not selected", jobId: "1a2b3c4d", list: "past", updatedText: "Updated 2 months ago", rate: "$150/hr", hours: "20 hrs/week" },
+      { company: "Stealth Startup", title: "Fractional VP Engineering", stageLabel: "Job closed", jobId: "9z8y7x6w", list: "past", updatedText: "Updated 5 months ago", rate: "$200/hr", hours: "10 hrs/week" },
     ]);
   });
 
@@ -74,7 +74,7 @@ describe("past jobs", () => {
   });
 
   it("throw when the page reports more past jobs than could be read", async () => {
-    await expect(scrapeApplicationStatuses(workPage({ opens: false, reported: 6 }).page)).rejects.toThrow(/read 0 of 6 reported past jobs/);
+    await expect(scrapeApplicationStatuses(workPage({ opens: false, reported: 6 }).page)).rejects.toThrow(/read 0 of 6 reported past jobs: "Past jobs \(6\)" is collapsed/);
   });
 
   it("match the scanned gig by Job ID, whatever name the board gives the company", () => {

@@ -6,6 +6,8 @@ import type { ApplicationStage } from "./application-stages.js";
 import { getDb, withTransaction } from "./db.js";
 import type { DbOption } from "./gigs.js";
 
+import { listNetworkingFollowUps } from "./networking.js";
+
 const DAY = 86_400_000;
 const defaults = { nudgeAfterDays: 7, ghostAfterDays: 30, closeWhenPostingCloses: true };
 export type DueRules = NonNullable<Config["applicationDue"]>;
@@ -71,12 +73,14 @@ export interface ApplicationDueItem {
   title: string;
   company: string | null;
   stage: ApplicationStage | null;
-  kind: DeadlineKind | "needs-reply" | "waiting";
+  kind: DeadlineKind | "needs-reply" | "waiting" | "networking-follow-up";
   at: string | null;
   quiet: boolean;
   source?: Deadline["source"];
   evidence?: string;
   requestId?: string;
+  url?: string;
+  platform?: string;
   briefing?: ReturnType<typeof listAssessmentRequests>[number]["briefing"];
 }
 
@@ -143,6 +147,13 @@ export function listApplicationDue(rules: DueRules = {}, now = Date.now(), opts:
       gigKey, title, company, stage, kind: needsReply ? "needs-reply" : "waiting",
       at: needsReply || !nudgeDays ? lastMovementAt : new Date(nudgeAt).toISOString(),
       quiet: !needsReply && nudgeDays > 0 && nudgeAt <= now,
+    });
+  }
+  for (const item of listNetworkingFollowUps({ db })) {
+    items.push({
+      gigKey: item.gigKey, title: item.title, company: null, stage: null,
+      kind: "networking-follow-up", at: item.followUpAt, quiet: false,
+      requestId: `networking:${item.id}`, url: item.url ?? undefined, platform: item.platform,
     });
   }
   return items.sort((a, b) => (a.at ?? "~").localeCompare(b.at ?? "~") || (a.gigKey ?? "").localeCompare(b.gigKey ?? "") || a.kind.localeCompare(b.kind));

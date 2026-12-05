@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS tracker_runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tracker_id TEXT NOT NULL,
   ran_at TEXT NOT NULL,
-  outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'partial', 'needs-sign-in', 'needs-human', 'failed')),
+  outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'partial', 'parse-failed', 'needs-sign-in', 'needs-human', 'failed')),
   summary TEXT,
   error TEXT
 ) STRICT;
@@ -229,6 +229,17 @@ ${TRACKER_RUNS_SQL}
 -- in date order. A read identical to the tracker's previous one only moves
 -- \`last_seen_at\`. This is the owner's own application list in the
 -- owner's own database; it is never logged or returned in a run summary.
+CREATE TABLE IF NOT EXISTS profile_snapshots (
+  id INTEGER PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  view TEXT NOT NULL CHECK (view IN ('public', 'preview', 'client')),
+  taken_at TEXT NOT NULL,
+  snapshot TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_profile_snapshots_account
+  ON profile_snapshots(account_id, platform, view, taken_at, id);
+
 CREATE TABLE IF NOT EXISTS tracker_snapshots (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tracker_id TEXT NOT NULL,
@@ -239,6 +250,20 @@ CREATE TABLE IF NOT EXISTS tracker_snapshots (
   rows TEXT NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_tracker_snapshots_tracker ON tracker_snapshots(tracker_id, id);
+
+-- Read-only observations from the account owner's browser.
+CREATE TABLE IF NOT EXISTS platform_watch_captures (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('navigation', 'program', 'notifications', 'changelog')),
+  url TEXT NOT NULL,
+  taken_at TEXT NOT NULL,
+  items TEXT NOT NULL,
+  changes TEXT NOT NULL,
+  UNIQUE (account_id, platform, kind, url, taken_at)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_platform_watch_account ON platform_watch_captures(account_id, platform, taken_at DESC, id DESC);
 
 -- The durable once-a-day claim of the scheduler's tracker sync, like
 -- scheduled_apply_runs.

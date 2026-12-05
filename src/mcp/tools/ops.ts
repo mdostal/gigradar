@@ -2,8 +2,8 @@
 // source's application statuses, retry one source, try a custom source
 // without saving it, the issues list, and source health.
 //
-// Secret boundary: run_scan, reconcile_statuses and retry_source run the
-// real pipeline, so they (and only they) call loadConfig(), the resolving
+// Secret boundary: run_scan, reconcile_statuses, retry_source and import_source_snapshot run the
+// real pipeline, so they call loadConfig(), the resolving
 // reader, exactly like the dashboard's Sweep / Reconcile / Retry actions.
 // Their results are counts, gig keys and src/lib-authored error messages,
 // never a config value. test_custom_source builds its own throwaway
@@ -17,7 +17,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
-import { runRadar } from "../../lib/apply/runner.js";
+import { importSourceSnapshot, runRadar } from "../../lib/apply/runner.js";
 import { KEEPALIVE_TARGETS, keepAliveSession } from "../../lib/auth/session-keepalive.js";
 import { checkSessionReadiness, type SessionReadiness } from "../../lib/auth/session-readiness.js";
 import { resolveLlmCredential } from "../../lib/config/env-store.js";
@@ -258,6 +258,24 @@ export function registerOpsTools(server: McpServer): void {
         return importTrackerThreads(args.trackerId, { rows: args.threadRows, html: args.threadHtml, takenAt: args.takenAt });
       }
       return importTrackerRows(args.trackerId, { rows: args.rows, html: args.html, takenAt: args.takenAt, list: args.list, reportedRows: args.reportedRows });
+    }),
+  );
+
+  server.registerTool(
+    "import_source_snapshot",
+    {
+      title: "Import a board's job listings",
+      description: "Run the configured source's normal match, tier and store steps on a saved HTML listing page or the JSON listings from its browser extractor. Get the extractor with npm run sources:import -- --source <id> --print-extractor. Importing a page leaves unseen gigs untouched.",
+      inputSchema: {
+        sourceId: z.string().min(1),
+        listings: z.array(z.unknown()).max(5000).optional(),
+        html: z.string().min(1).max(20_000_000).optional(),
+      },
+      annotations: WRITE_IDEMPOTENT,
+    },
+    ({ sourceId, listings, html }) => runTool(async () => {
+      await registerAllSources();
+      return importSourceSnapshot(loadConfig(), sourceId, { listings, html }, {}, resolveLlmCredential());
     }),
   );
 

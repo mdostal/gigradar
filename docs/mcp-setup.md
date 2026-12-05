@@ -47,6 +47,11 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `list_sources` | read-only | Configured sources: id, label, enabled, kind. Never settings. |
 | `get_source_health` | read-only | Per source: login session state and open issues; plus the last scan cycle. |
 | `get_config` | read-only | The raw config document. `env:` references come back as literal strings; any other secret-looking value is masked. |
+| `list_accounts` | read-only | The accounts registry: each board, network and public profile with its addresses, programs, linked sources and trackers, sign-in method (a reference only), health (session, tracker sync, source scan, profile snapshot), offers for platforms with no account, and the platform descriptors. Never a resolved secret. |
+| `import_profile_snapshot` | write | Import a dated JSON capture, saved profile HTML, or an unauthenticated website fetch. Returns changes from the previous capture of each view and differences between the latest views. |
+| `get_platform_watch_plan` | read-only | Lists known account pages and returns a browser extractor for a supplied page. |
+| `import_platform_capture` | write, open-world | Saves a dated browser or HTML observation and returns changes. A configured model can add advice. |
+| `list_platform_captures` | read-only | Lists an account's dated captures and observed program states. |
 | `list_role_templates` | read-only | List the role templates in the setup catalog. |
 | `list_source_presets` | read-only | List the source presets in the setup catalog. |
 | `list_resumes` | read-only | List stored resumes with their IDs, labels and upload times. |
@@ -65,9 +70,14 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `remember_person` | write, idempotent | Save a person you dealt with: role, company or agency, contact handles, the applications they are tied to, facts (each with source and date) and dated interactions (message, board thread, interview round, call note, viewed application). |
 | `get_person` | read-only | One person with their facts, interactions and their company's record (applications sent, viewed, replied, rejected, last outcome). With `gig_key` instead: everything on record about the people and company behind one application, each entry with an id to cite. Load it before drafting a reply, a follow-up or interview prep. |
 | `search_people` | read-only | Find people by name, role, company, handle or what was said. Also searches the configured memory service, if any. |
+| `list_networking_opportunities` | read-only | List local intros, events, community posts, panels and podcast calls with contacts, dates and outcomes. Gmail and IMAP inbox sweeps also record matching notices. |
+| `record_networking_opportunity` | write, idempotent | Record a sourced opportunity and connect people. Use a stable `source_ref` across retries. Intros default to a same-day follow-up, and events with named people default to the day after. |
+| `update_networking_opportunity` | write, idempotent | Change the status or follow-up date, or record the outcome (met, no reply, lead, application). Pass `gig_key` to link an existing application. |
+| `reserve_networking_suggestions` | write, idempotent | Reserve and list up to three linked suggestions per UTC Monday-to-Sunday week. The owner follows the links to take action. |
 | `run_scan` | write, open-world | One sweep across every enabled source. Slow; don't loop it. |
 | `reconcile_statuses` | write, open-world | Read one board's own applications page (`sourceId`: any registered status tracker, e.g. `gofractional`, `wellfound`) and reconcile it into the applications ledger: what moved, what was newly found, what it could not place, labels it does not know. |
 | `list_trackers` | read-only | Every registered status tracker: id, the page URLs that hold its applications list, whether gigradar can fetch it itself, its last run, and `extractorScript`, a JavaScript expression that returns the page's rows when evaluated in that page in any signed-in browser. |
+| `import_source_snapshot` | write, idempotent | Match, tier and store job listings for a configured source. Supply `sourceId` and one of `listings` (JSON from the source extractor) or `html` (one saved listing page). Unseen gigs are left untouched. |
 | `import_tracker_rows` | write, idempotent | Reconcile rows some signed-in browser already read: `trackerId` plus either `rows` (what `extractorScript` returned) or `html` (a saved copy of one applications page), optional `reportedRows`, `takenAt` and `list` (which tab a saved page is; LinkedIn: `applied`, `interview`, `in_progress` for the page at `?stage=draft`, `saved`, `archived`). Same reconciler and result as `reconcile_statuses`; opens no browser or connection and reads no config. Application rows are kept as a dated snapshot. For messages, use `threadRows` from `list_trackers` → `threads.extractorScript`, or `threadHtml` from a saved inbox. Message previews go directly into local thread storage. |
 | `merge_gigs` | write, idempotent, destructive | Merge `duplicateKey` into `keepKey`. Returns the local snapshot ID. If both gigs have a draft, the kept gig's active draft takes precedence and undo restores the other draft. |
 | `undo_gig_merge` | write, idempotent | Undo a merge by ID. Refuses to overwrite subsequent edits to records touched by the merge. |
@@ -78,7 +88,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `set_draft_status` | write, open-world | Approve or reject a draft. Under the `on-approval` mode, approving submits it (when the source has a submit adapter). |
 | `submit_application` | write, open-world | Submit one gig's draft now through its source's submit adapter, if the policy allows it. |
 | `check_submit` | write | Ask the policy whether an agent that fills the form itself may send this one. Records the decision. |
-| `list_application_due` | read-only | List application deadlines, replies needed and applications awaiting a response, ordered by time. |
+| `list_application_due` | read-only | List application deadlines, replies needed, applications awaiting a response and networking follow-ups, ordered by time. |
 | `get_daily_brief` | read-only | The daily brief per line of work (config group), or one line with `groupId`: the top new opportunities ranked by pay, fit and closing date, the actions due from the owner, and what happened since yesterday. Stores nothing; the scheduler builds the top list. |
 | `get_apply_tally` | read-only | Count application attempts by UTC day, platform and status, optionally after a timestamp. |
 | `get_apply_overview` | read-only | The apply loop at a glance: per-platform queue counts, daily cap, what is left today, any hold, open questions, items that need you, filled-not-sent forms, and the tally. |
@@ -108,6 +118,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `record_interview_debrief` | write, idempotent | How a round went and what was asked; answered questions go to answer memory. |
 | `generate_round_prep` | write | Generate and store one round's prep packet, carrying forward earlier rounds (LLM). |
 | `save_config_section` | write | Replace whole sections: `profile`, `groups` (needs, role area, rates, rank buckets), `schedule` (cron), and the auto-draft / notify / auto-prep toggles. Validated before anything is written. |
+| `update_account` | write, idempotent | Add an account, replace the one with the same id, or remove one (`removeId`). `signIn.credentialRef` takes only an `env:` reference. Never edits a profile on the platform. |
 
 ### Submitting
 
@@ -297,3 +308,85 @@ through the MCP client config. Set up `config.json` first (`npm run dev`
 then visit `/config`, or hand-edit per "How to configure gigradar" in
 `docs/ARCHITECTURE.md`) before expecting `run_scan` or `get_status_summary`
 to return anything meaningful.
+
+### Import job listings from a browser
+
+GoFractional prefers an attached browser when the source has a `settings.cdpUrl`.
+Use the localhost-only profile described in the [Linux supervision guide](linux-supervision.md) if
+you want scheduled scans to read from a browser you already use. Set
+`settings.browserPreferred` to override the adapter's default preference.
+
+If the scan reports a verification page, open the actual listing page in your
+browser. Save its rendered HTML, then import it with
+`npm run sources:import -- --source gofractional --html listings.html`.
+Alternatively, print the browser expression with
+`npm run sources:import -- --source gofractional --print-extractor`, evaluate it
+on the listing page and save the resulting JSON. Import that file with
+`npm run sources:import -- --source gofractional --listings listings.json`, or
+pass the array as `listings` to `import_source_snapshot`. Import each page
+individually if you have several saved pages.
+
+### Profile snapshots
+
+Call `list_accounts` and find the account's platform in `platforms`. Open the
+profile in the browser where you normally use that account. Evaluate the
+descriptor's `profileExtractorScript` in that tab's developer console, then
+send its JSON as `snapshot` with the configured `accountId`. If the platform
+uses separate pages for its public profile, preview card, or client view,
+capture each separately and pass `view: "public"`, `"preview"`, or `"client"`.
+The default is `"public"`. A structured capture can also name each view in
+its `views` array. Use `takenAt` to preserve the date of an older capture.
+
+The same import accepts saved `html`. Include the page's `url` when it
+differs from the configured profile address, so relative links resolve
+correctly. Captures stay in the local database and contain the normalized
+fields. For a public personal site, configure an account with
+`platform: "website"` and its final public `profileUrl`, then pass
+`fetchWebsite: true` in place of `snapshot` or `html`. The website fetch
+uses plain HTTP and reads the server-rendered page.
+
+```sh
+npm run profiles:import -- --account sample-board --snapshot profile.json --view preview
+npm run profiles:import -- --account sample-board --html profile.html --taken-at 2026-12-01T12:00:00Z
+npm run profiles:import -- --account sample-website --fetch-website
+```
+
+Use `-` in place of a filename to read from standard input.
+
+## Platform watch
+
+Create an account in Config → Accounts or with `update_account`. Use
+`get_platform_watch_plan({accountId})` to find known pages. You can also
+capture any program, notification page, or public blog you discover, including
+a page on a custom platform. For the navigation capture, use the home or
+dashboard page where the signed-in account sees its menu.
+
+Pass `{accountId, page: {kind, url}}` to the plan tool and evaluate
+`extractorScript` on that page in your own browser. Send the returned array
+as `items` to `import_platform_capture({accountId, kind, url, takenAt, items})`,
+or send saved page markup as `html` instead. Use one of `navigation`,
+`program`, `notifications`, and `changelog` for the page kind. On pages with
+custom markup, normalized items can be supplied directly with `kind`,
+`title`, and optional `url`, `dates`, `terms`, and `state`. The item kinds are
+`section`, `program`, `notification`, and `announcement`.
+
+The first capture of each page is its baseline. Import subsequent readings
+in chronological order. Reuse the original `takenAt` (ISO 8601 date and time)
+when retrying. Captures compare pages by account, kind, and URL path. Query
+parameters and fragments are dropped from stored addresses. History and
+program states are saved locally. With a model configured, imports also send
+change descriptions, program or announcement dates and terms, and the
+applicant's roles and skills to the configured model for advice. Imports
+continue to produce plain descriptions when the model is unavailable.
+
+The CLI uses the same input and store:
+
+```sh
+npm run platform-watch -- plan --account example-board
+npm run platform-watch -- extractor --account example-board --kind program --url https://board.example/programs
+npm run platform-watch -- import --account example-board --kind program --url https://board.example/programs --html saved.html
+npm run platform-watch -- history --account example-board
+```
+
+Use `--items items.json` for the browser output, `-` for stdin, and
+`--taken-at` to supply the original observation time.

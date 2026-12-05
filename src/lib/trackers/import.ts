@@ -1,4 +1,4 @@
-import { TrackerCountGap } from "./count-gap.js";
+import { TrackerCountGap, TrackerParseFailed } from "./count-gap.js";
 // Rows read by any signed-in browser, run through the same reconciler as
 // a tracker's own fetch (#302). A board that blocks an automated browser
 // still has an owner who can open its applications page: an agent's
@@ -9,7 +9,7 @@ import { TrackerCountGap } from "./count-gap.js";
 // it opens no network connection.
 import { registerAllTrackers } from "./register-all.js";
 import { MAX_IMPORT_ROWS, parseTrackerRows } from "./extract.js";
-import { applyTrackerRows, recordPartialTrackerRun, reconcileTrackerThreads, type ReconcileOptions, type TrackerSyncResult } from "./reconcile.js";
+import { applyTrackerRows, recordParseFailedTrackerRun, recordPartialTrackerRun, reconcileTrackerThreads, type ReconcileOptions, type TrackerSyncResult } from "./reconcile.js";
 import { parseTrackerThreads } from "./threads.js";
 import { getTracker, listTrackers, type TrackerRow } from "./tracker.js";
 
@@ -42,6 +42,7 @@ export function importTrackerRows(trackerId: string, input: TrackerImportInput, 
       rows = parseTrackerRows(tracker.parse(input.html, list));
     } catch (error) {
       if (error instanceof TrackerCountGap) return recordPartialTrackerRun(tracker.id, error, { ...opts, now: takenAt });
+      if (error instanceof TrackerParseFailed) return recordParseFailedTrackerRun(tracker.id, error, { ...opts, now: takenAt });
       throw error;
     }
     // A sign-in page, a challenge page or the wrong page all parse to

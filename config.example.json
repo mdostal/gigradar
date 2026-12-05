@@ -54,5 +54,16 @@
       "enabled": true
     }
   ],
+  "accounts": [
+    {
+      "id": "braintrust",
+      "platform": "braintrust",
+      "label": "Braintrust",
+      "profileUrl": "https://app.usebraintrust.com/talent/example-person/",
+      "programs": [{ "name": "Example talent network", "joined": "2026-01", "notes": "invented example" }],
+      "signIn": { "method": "google", "note": "which Google account, never the password" }
+    },
+    { "id": "linkedin", "platform": "linkedin", "handle": "example-person" }
+  ],
   "schedule": "0 9 * * *"
 }

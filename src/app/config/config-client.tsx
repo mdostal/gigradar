@@ -16,6 +16,8 @@ import { SOURCE_PRESETS, sourceConfigFromPreset } from "@/lib/sources/source-pre
 import { ResumeRulesEditor } from "./resume-rules-editor";
 import type { Config, EngagementType, ResumeRecord, ResumeRule, RoleAreaConfig, SourceConfig, Tier } from "@/lib/types";
 import { ContextualChatTrigger } from "../contextual-chat/contextual-chat-trigger";
+import { AccountOffersBanner } from "./accounts-client";
+import type { AccountOffer } from "@/lib/accounts/offers";
 import { isTauri } from "@/lib/is-tauri";
 import { closeEmbeddedWebview, readEmbeddedWebviewSession, showEmbeddedWebview } from "@/lib/tauri/embedded-webview";
 import {
@@ -1745,7 +1747,7 @@ function AutoFireRulesEditor({
  */
 /** config-dashboard-and-section-pages story: each real /config/<section> route mounts this SAME component with a different activeSection, so only that one section's <section> block (already individually wrapped below) renders — the field logic/validation/draft state itself is unchanged, this only changes what's visible per route. */
 /** "match-quality" and "rank-buckets" are real CONFIG_SECTIONS entries but are NEVER routed through THIS component — see [section]/page.tsx's own branch and match-quality-client.tsx/rank-bucket-client.tsx's own header comments for why: the owner's explicit direction was small, standalone settings surfaces, not more additions to this file. */
-export type ConfigSection = "profile" | "sources" | "groups" | "schedule" | "automation" | "appearance" | "match-quality" | "rank-buckets" | "mail";
+export type ConfigSection = "profile" | "sources" | "accounts" | "groups" | "schedule" | "automation" | "appearance" | "match-quality" | "rank-buckets" | "mail";
 
 /**
  * Real bug, live-reproduced 2026-09-10 (owner's own BTG dogfood session):
@@ -1776,6 +1778,7 @@ export function ConfigClient({
   sessionReadiness,
   sourcesWithOpenIssues: sourcesWithOpenIssuesList,
   trackerSourceIds = [],
+  accountOffers = [],
   activeSection,
 }: {
   initial: Config;
@@ -1783,6 +1786,8 @@ export function ConfigClient({
   sessionReadiness: Record<string, SessionReadiness>;
   sourcesWithOpenIssues: string[];
   trackerSourceIds?: string[];
+  /** PANT-1941: saved sources whose platform has no account entry yet. */
+  accountOffers?: AccountOffer[];
   activeSection: ConfigSection;
 }) {
   const sourcesWithOpenIssues = new Set(sourcesWithOpenIssuesList);
@@ -3105,6 +3110,8 @@ export function ConfigClient({
               + Add email digest source
             </button>
           </div>
+          {/* PANT-1941: a saved source or tracker on a platform with no account entry offers to create one. */}
+          <AccountOffersBanner offers={accountOffers} />
         </div>
       </section>
       )}

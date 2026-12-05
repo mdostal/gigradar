@@ -3,6 +3,7 @@ import { extractAssessment } from "../assessments/briefing.js";
 import { hasEarlyStage, saveAssessmentRequest } from "./assessments.js";
 import { extractDeadlines } from "../inbox/deadlines.js";
 import { saveApplicationDeadline } from "./application-due.js";
+import { recordNetworkingMail } from "../inbox/networking.js";
 import { extractInboxLead } from "../inbox/leads.js";
 import type { Gig as LeadGig } from "../types.js";
 import { classifyMailOutcome, matchMailOutcome, senderDomain, type MailOutcome } from "../inbox/outcomes.js";
@@ -59,6 +60,7 @@ export function linkedInboxMessageIds(mailbox: string, opts: DbOption = {}): Set
 export function recordInboxMessages(mailbox: string, messages: InboxMessage[], opts: DbOption = {}, sourceId?: string): void {
   if (messages.length === 0) return;
   const db = opts.db ?? getDb();
+  recordNetworkingMail(mailbox, messages, (threadId) => mailThreadUrl(mailbox, threadId), { db });
   withTransaction(db, () => {
     const gigs = listGigs({}, { db });
     const gigsByKey = new Map(gigs.map((gig) => [gig.key, gig]));

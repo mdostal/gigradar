@@ -13,6 +13,7 @@ type SourceSyncState = { status: "idle" } | { status: "syncing" } | { status: "d
 
 export function summarize(result: TrackerSyncResult): string {
   if (result.outcome === "partial") return `Partial sync: read ${result.rows} of ${result.reportedRows} reported rows.`;
+  if (result.outcome === "parse-failed") return `Could not read the page: ${result.pageUrl} shows ${result.jobRows} job rows and none could be read. Nothing was changed.`;
   const parts = [`${result.moved.length} moved`];
   if (result.found.length > 0) parts.push(`${result.found.length} newly tracked`);
   if (result.current.length > 0) parts.push(`${result.current.length} already current`);
