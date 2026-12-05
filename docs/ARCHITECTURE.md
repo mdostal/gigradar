@@ -1731,13 +1731,52 @@ cycle; if that reload fails the cycle is skipped.
   `autofire_decisions` row with its reasons.
 - **One runner.** `attemptSubmit()` (`submit-runner.ts`) evaluates, then
   `reserveApplicationSubmission()` (marks the draft `submitting` and holds
-  a slot under the cap, in one transaction) → `adapter.submit()` →
-  `recordApplication()`. On
+  a slot under the cap, in one transaction) → the resume check (see
+  "Resume choice per role") → `adapter.prepare()` → the review screen's
+  attached file is compared → `review.submit()` → `recordApplication()`. On
   failure the draft goes back to the status it had (a never-approved draft
   returns to `draft`, not `approved`) and an `error` issue is raised.
   Callers: the scheduler after an auto-draft, the MCP server's
   `submit_application`, and approving a draft under `on-approval` from
   the dashboard or the MCP server (`reviewDraft()`, `review.ts`).
+- **Resume choice per role** (`resume-choice.ts`, PANT-1840).
+  `chooseResume(gig, applyProfile, override)` is pure and returns the
+  resume and a one-sentence reason. Order: the owner's pick for this gig
+  (`resume_overrides` table), else the first `applyProfile.resumeRules`
+  entry whose title `pattern` or `keywords` match, else
+  `defaultResumeId`, else the only stored resume. With several resumes and
+  nothing that chooses one, the result is `none`: no fallback to the first
+  stored resume. Rules are edited in Config (Resumes) and through the MCP
+  tool `save_resume_rules`; a rule naming a resume that is not stored is
+  rejected on save. `runRadar()` puts the choice on every gig it returns,
+  inbox leads included; `stageApplication()` writes the draft against it
+  and saves `resumeId` and `resumeReason` in the draft, where the review
+  page shows them with a control to pick another resume.
+  Both submit paths enforce it:
+  - *Adapter path.* `attemptSubmit()` chooses again at send time and
+    stops if no resume is chosen or the draft was written against another
+    one. `SubmitAdapter.prepare()` receives the file (named
+    `gigradar-<content hash>.pdf`) and returns the site's review screen;
+    `submitReviewedApplication()` calls `review.submit()` only when that
+    screen shows exactly that file name (or no file when no resume is
+    stored). An adapter cannot submit without going through this.
+  - *Browser path.* `runNextApplication()` (`apply-loop.ts`) passes the
+    chosen resume to the engine as `item.resume`; with resumes stored and
+    none chosen it parks the item `needs-human` before a browser opens.
+    The LinkedIn driver's `reviewErrors()` fails the run when the review
+    step lists any file other than the chosen one, both before the policy
+    check and again right before the click. Other drivers upload the file
+    themselves and have no preselected resume to check.
+  Example with invented data (`resumeId` values come from `list_resumes`):
+  ```json
+  "applyProfile": {
+    "resumeRules": [
+      { "pattern": "\\b(ai|ml|agentic)\\b", "keywords": ["LLM", "agents"], "resumeId": "resume-ai", "note": "AI roles" },
+      { "pattern": "vp|head of|director", "resumeId": "resume-leadership" }
+    ],
+    "defaultResumeId": "resume-general"
+  }
+  ```
 - **No real `SubmitAdapter` ships in the core yet** (the GoFractional one
   is paused, see the roadmap). Until one is registered, `auto` and
   `on-approval` reach "no SubmitAdapter registered" on the adapter channel;

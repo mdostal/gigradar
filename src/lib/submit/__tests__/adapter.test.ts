@@ -47,6 +47,15 @@ describe("SubmitAdapter registry", () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
+  it("with no resume stored, refuses a review screen that shows a preselected file and submits when it shows none", async () => {
+    const submit = vi.fn(async () => ({ ok: true as const, confirmation: "confirmed" }));
+    const showing = (shown: string | null) => ({ id: "review-no-resume", prepare: async () => ({ readResumeFileName: async () => shown, submit }) });
+    await expect(submitReviewedApplication(showing("last-used-resume.pdf"), GIG, DRAFT, APPLY_PROFILE, null)).rejects.toThrow(/expected no resume on the review page, found "last-used-resume.pdf"/);
+    expect(submit).not.toHaveBeenCalled();
+    await expect(submitReviewedApplication(showing(null), GIG, DRAFT, APPLY_PROFILE, null)).resolves.toMatchObject({ confirmation: "confirmed" });
+    expect(submit).toHaveBeenCalledOnce();
+  });
+
   it("submits after reading the expected attachment", async () => {
     const attachment = { fileName: "ai-agentic.pdf", data: Buffer.from("fixture"), mediaType: "application/pdf" };
     const submit = vi.fn(async () => ({ ok: true as const, confirmation: "confirmed" }));
