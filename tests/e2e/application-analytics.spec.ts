@@ -60,7 +60,7 @@ test("positioning ranks replies and recurring questions with the applications be
 
   await page.goto("/metrics");
   const panel = page.getByRole("region", { name: "Application positioning" });
-  const [families, blockers] = [panel.getByRole("list").nth(0), panel.getByRole("list").last()];
+  const [families, blockers] = [panel.locator(":scope > ol").first(), panel.locator(":scope > ol").last()];
   const leaders = families.locator(":scope > li");
   await expect(leaders).toHaveCount(3);
   await expect(leaders.first()).toContainText("100% (1 of 1 replied)");
