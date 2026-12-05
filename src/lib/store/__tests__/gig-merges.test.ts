@@ -44,7 +44,7 @@ it("moves application history, draft and person links, then restores them on und
   const merge = mergeGigs(keep, duplicate, { db });
   expect(mergeGigs(keep, duplicate, { db })).toEqual(merge);
   expect(listGigs({}, { db })).toMatchObject([{ key: keep, status: "interview" }]);
-  expect(listApplicationLedger({}, { db })).toMatchObject([{ gigKey: keep, stage: "interview", resumeUsed: "invented-resume" }]);
+  expect(listApplicationLedger({ db })).toMatchObject([{ gigKey: keep, stage: "interview", resumeUsed: "invented-resume" }]);
   expect(listStageHistory({ gigKey: keep }, { db })).toHaveLength(2);
   expect(getDraft(keep, { db })?.content.coverText).toBe("A fictional application");
   expect(getPerson(person.id, { db })?.applications).toEqual([{ gigKey: keep, relation: "recruiter" }]);
@@ -53,7 +53,7 @@ it("moves application history, draft and person links, then restores them on und
 
   undoGigMerge(merge.id, { db });
   expect(listGigs({}, { db }).map((gig) => gig.key).sort()).toEqual([keep, duplicate].sort());
-  expect(listApplicationLedger({}, { db })).toMatchObject([{ gigKey: duplicate, stage: "interview" }]);
+  expect(listApplicationLedger({ db })).toMatchObject([{ gigKey: duplicate, stage: "interview" }]);
   expect(listStageHistory({ gigKey: duplicate }, { db })).toHaveLength(2);
   expect(getDraft(duplicate, { db })?.content.coverText).toBe("A fictional application");
   expect(getPerson(person.id, { db })?.applications).toEqual([{ gigKey: duplicate, relation: "recruiter" }]);
@@ -70,12 +70,12 @@ it("keeps both applications' history and restores an overlapping draft from the 
   saveDraft(keep, { coverText: "First draft", answers: {} }, { db });
   saveDraft(duplicate, { coverText: "Second draft", answers: {} }, { db });
   const { id } = mergeGigs(keep, duplicate, { db });
-  expect(listApplicationLedger({}, { db })).toMatchObject([{ gigKey: keep, stage: "screen" }]);
+  expect(listApplicationLedger({ db })).toMatchObject([{ gigKey: keep, stage: "screen" }]);
   expect(listStageHistory({ gigKey: keep }, { db })).toHaveLength(3);
   expect(getDraft(keep, { db })?.content.coverText).toBe("First draft");
   undoGigMerge(id, { db });
   expect(getDraft(duplicate, { db })?.content.coverText).toBe("Second draft");
-  expect(listApplicationLedger({}, { db })).toHaveLength(2);
+  expect(listApplicationLedger({ db })).toHaveLength(2);
 });
 
 it("refuses to undo over a later edit and rolls back attempted reversal", () => {

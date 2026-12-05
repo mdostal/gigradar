@@ -121,13 +121,21 @@ function linkDuplicateGig(db: DatabaseSync, key: string, gig: Gig): string | und
     WHERE g.source_id <> ?
   `).all(gig.sourceId) as { key: string; title: string; company: string | null; url: string; applied: number }[];
   const exact = new Set<string>();
+  const excluded = new Set<string>();
   if (boardId) {
-    for (const other of candidates) if (boardListingId(other.url) === boardId) exact.add(other.key);
-    for (const other of listGigAliases({ db })) if (boardListingId(other.url) === boardId) exact.add(other.gig_key);
+    const board = boardId.split(":")[0];
+    const identities = [
+      ...candidates.map((other) => ({ key: other.key, url: other.url })),
+      ...listGigAliases({ db }).map((other) => ({ key: other.gig_key, url: other.url })),
+    ];
+    for (const other of identities) {
+      const otherId = boardListingId(other.url);
+      if (otherId === boardId) exact.add(other.key);
+      else if (otherId?.startsWith(`${board}:`)) excluded.add(other.key);
+    }
   }
   const matches = exact.size > 0 ? [...exact] : candidates.filter((other) =>
-    other.applied && other.company && gig.company &&
-    (!boardId || !boardListingId(other.url) || boardListingId(other.url) === boardId) &&
+    other.applied && other.company && gig.company && !excluded.has(other.key) &&
     sameCompanyRole({ company: other.company, role: other.title }, { company: gig.company, role: gig.title })
   ).map((other) => other.key);
   if (matches.length !== 1) return undefined;
