@@ -81,6 +81,7 @@ export function readDailyBrief(config: unknown, groupId: string, opts: DailyBrie
   const picks = stored?.content ?? buildPicks(gigs, groupId, c, now);
   const linesOf = lineResolver(gigs, c.lines);
 
+  const raw = config as Pick<import("../types.js").Config, "schedulingPolicy" | "autoFire"> | null | undefined;
   return {
     line,
     localDay: c.day,
@@ -92,7 +93,7 @@ export function readDailyBrief(config: unknown, groupId: string, opts: DailyBrie
       const gig = byKey.get(p.gigKey);
       return { ...p, currentStatus: gig?.status ?? null, unavailable: Boolean(gig?.unavailableSince) };
     }),
-    actions: listDailyActions({ groupId, lines: c.lines, dueRules: c.dueRules, now, gigs }, db),
+    actions: listDailyActions({ groupId, lines: c.lines, dueRules: c.dueRules, now, gigs, schedulingApproval: raw?.schedulingPolicy?.mode !== "manual" && !raw?.autoFire?.killSwitch }, db),
     activity: listDailyActivity({ sinceMs: c.newSinceMs, gigs, inLine: (key) => linesOf(key).includes(groupId) }, db),
   };
 }

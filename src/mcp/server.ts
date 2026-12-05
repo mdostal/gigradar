@@ -40,6 +40,7 @@ import { registerConfigTools } from "./tools/config.js";
 import { registerDraftTools } from "./tools/drafts.js";
 import { registerGigTools } from "./tools/gigs.js";
 import { registerInterviewTools } from "./tools/interviews.js";
+import { registerSchedulingTools } from "./tools/scheduling.js";
 import { registerMemoryTools } from "./tools/memory.js";
 import { registerOpsTools } from "./tools/ops.js";
 import { registerPeopleTools } from "./tools/people.js";
@@ -91,6 +92,7 @@ export function createServer(): McpServer {
   registerApplicationTools(server);
   registerApplyTools(server);
   registerInterviewTools(server);
+  registerSchedulingTools(server);
   registerOpsTools(server);
   registerConfigTools(server);
   registerMemoryTools(server);

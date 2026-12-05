@@ -1,5 +1,6 @@
 "use client";
 
+import { ROUND_TYPES, ROUND_TYPE_LABELS } from "@/lib/store/round-types";
 import { TrackerIntegrationPrompt } from "../tracker-integration-prompt";
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { APP_ICONS, DEFAULT_APP_ICON_ID } from "@/lib/app-icons";
@@ -242,6 +243,9 @@ interface DraftApplyProfile {
   email: string;
   phone: string;
   linkedInUrl: string;
+  bookingUrl: string;
+  meetingBookingUrls: Record<string, string>;
+  proposedMeetingTimes: string;
   headline: string;
   bio: string;
   rateAnchor: string;
@@ -477,6 +481,9 @@ function configToDraft(config: Config): DraftConfig {
       email: config.applyProfile?.email ?? "",
       phone: config.applyProfile?.phone ?? "",
       linkedInUrl: config.applyProfile?.linkedInUrl ?? "",
+      bookingUrl: config.applyProfile?.bookingUrl ?? "",
+      meetingBookingUrls: config.applyProfile?.meetingBookingUrls ?? {},
+      proposedMeetingTimes: config.applyProfile?.proposedMeetingTimes?.join("\n") ?? "",
       headline: config.applyProfile?.headline ?? "",
       bio: config.applyProfile?.bio ?? "",
       rateAnchor: config.applyProfile?.rateAnchor !== undefined ? String(config.applyProfile.rateAnchor) : "",
@@ -690,6 +697,12 @@ function draftToEdits(draft: DraftConfig): ConfigEdits {
   // masked by a `number`-only type at compile time.
   if (draft.applyProfile.enabled) {
     const applyProfile: Record<string, unknown> = { email: draft.applyProfile.email };
+    if (draft.applyProfile.bookingUrl.trim()) applyProfile.bookingUrl = draft.applyProfile.bookingUrl.trim();
+    const bookingLinks = Object.entries(draft.applyProfile.meetingBookingUrls)
+      .filter(([, url]) => url.trim()).map(([type, url]) => [type, url.trim()]);
+    if (bookingLinks.length) applyProfile.meetingBookingUrls = Object.fromEntries(bookingLinks);
+    const times = nonBlank(draft.applyProfile.proposedMeetingTimes.split("\n"));
+    if (times.length) applyProfile.proposedMeetingTimes = times;
     if (draft.applyProfile.phone.trim() !== "") applyProfile.phone = draft.applyProfile.phone;
     if (draft.applyProfile.linkedInUrl.trim() !== "") applyProfile.linkedInUrl = draft.applyProfile.linkedInUrl;
     if (draft.applyProfile.headline.trim() !== "") applyProfile.headline = draft.applyProfile.headline;
@@ -3304,6 +3317,30 @@ export function ConfigClient({
                 placeholder="https://linkedin.com/in/..."
                 className={inputClass}
               />
+            </label>
+            <label>
+              <span className={labelClass}>Booking URL</span>
+              <input type="url" className={inputClass} value={draft.applyProfile.bookingUrl}
+                onChange={(e) => setDraft({ ...draft, applyProfile: { ...draft.applyProfile, bookingUrl: e.target.value } })} />
+            </label>
+            <details>
+              <summary>Meeting-specific booking URLs</summary>
+              {ROUND_TYPES.map((type) => (
+                <label key={type} className="block">
+                  <span className={labelClass}>Booking URL for {ROUND_TYPE_LABELS[type]}</span>
+                  <input type="url" className={inputClass} value={draft.applyProfile.meetingBookingUrls[type] ?? ""}
+                    onChange={(e) => setDraft({
+                      ...draft,
+                      applyProfile: { ...draft.applyProfile, meetingBookingUrls: { ...draft.applyProfile.meetingBookingUrls, [type]: e.target.value } },
+                    })} />
+                </label>
+              ))}
+            </details>
+            <label>
+              <span className={labelClass}>Proposed times if no booking URL applies</span>
+              <textarea className={inputClass} placeholder="2026-12-10T15:30:00Z (one ISO timestamp per line)"
+                value={draft.applyProfile.proposedMeetingTimes}
+                onChange={(e) => setDraft({ ...draft, applyProfile: { ...draft.applyProfile, proposedMeetingTimes: e.target.value } })} />
             </label>
             <label>
               <span className={labelClass}>Rate anchor ($/hr)</span>

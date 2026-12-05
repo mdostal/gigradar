@@ -301,6 +301,12 @@ export const DailyBriefConfigSchema = z
   })
   .strict();
 
+export const SchedulingPolicySchema = z.object({
+  mode: z.enum(["manual", "on-approval", "auto"]).optional(),
+  autoSenders: z.array(z.email()).optional(),
+  autoStages: z.array(z.enum(APPLICATION_STAGES)).optional(),
+}).strict();
+
 export const ConfigSchema = z.object({
   applicationAnalytics: z.object({ minimumApplications: z.number().int().positive() }).optional(),
   profile: ProfileSchema,
@@ -333,11 +339,7 @@ export const ConfigSchema = z.object({
   autoPrepOnApply: z.boolean().optional(),
   autoFire: AutoFireConfigSchema.optional(),
   submitPolicy: SubmitPolicySchema.optional(),
-  schedulingPolicy: z.object({
-    mode: z.enum(["manual", "on-approval", "auto"]).optional(),
-    autoSenders: z.array(z.email()).optional(),
-    autoStages: z.array(z.enum(APPLICATION_STAGES)).optional(),
-  }).optional(),
+  schedulingPolicy: SchedulingPolicySchema.optional(),
   apply: ApplyConfigSchema.optional(),
   appIcon: z.string().optional(),
   // ui-theme-system epic: see types.ts's Config.uiTheme doc comment.

@@ -1,4 +1,4 @@
-import { isSchedulingRequest, recordSchedulingRequest } from "../scheduling/requests.js";
+import { finishSchedulingThread, isSchedulingRequest, recordSchedulingRequest } from "../scheduling/requests.js";
 import { extractAssessment } from "../assessments/briefing.js";
 import { hasEarlyStage, saveAssessmentRequest } from "./assessments.js";
 import { extractDeadlines } from "../inbox/deadlines.js";
@@ -102,6 +102,7 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
     for (const message of [...messages].sort((a, b) => a.receivedAt - b.receivedAt)) {
       if (message.sent) {
         saveSent.run(mailbox, message.id, message.threadId, message.receivedAt);
+        finishSchedulingThread(mailbox, message.threadId, message.receivedAt, { db });
         continue;
       }
       const classification = classifyInboxMessage(message);
@@ -164,6 +165,9 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
             // An interview mail's stage change is made below, under the mail sweep's own rules.
             followStage: outcome !== "interview",
           }, { db });
+          if (invite?.startsAt && invite.link && !invite.cancelled) {
+            finishSchedulingThread(mailbox, message.threadId, message.receivedAt, { db });
+          }
         }
       }
       if (request) {

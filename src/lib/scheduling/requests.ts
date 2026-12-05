@@ -58,9 +58,9 @@ const SELECT = `SELECT id, channel, account, thread_id AS threadId, message_id A
   gig_key AS gigKey, source_id AS sourceId, sender, received_at AS receivedAt,
   meeting_type AS meetingType, state, draft FROM scheduling_requests`;
 
-export function listSchedulingRequests({ db = getDb() }: DbOption = {}): SchedulingRequest[] {
-  return db.prepare(`${SELECT} WHERE state IN ('pending', 'drafted', 'sending', 'check-send') ORDER BY received_at DESC, id DESC`)
-    .all() as unknown as SchedulingRequest[];
+export function listSchedulingRequests({ db = getDb() }: DbOption = {}, includeClosed = false): SchedulingRequest[] {
+  return db.prepare(`${SELECT} WHERE (? OR state IN ('pending', 'drafted', 'sending', 'check-send')) ORDER BY received_at DESC, id DESC`)
+    .all(Number(includeClosed)) as unknown as SchedulingRequest[];
 }
 
 export function getSchedulingRequest(id: number, { db = getDb() }: DbOption = {}): SchedulingRequest | undefined {
@@ -69,6 +69,12 @@ export function getSchedulingRequest(id: number, { db = getDb() }: DbOption = {}
 
 export function markSchedulingAnswered(id: number, { db = getDb() }: DbOption = {}): void {
   db.prepare("UPDATE scheduling_requests SET state = 'answered', draft = NULL WHERE id = ? AND state IN ('pending', 'drafted', 'check-send')").run(id);
+}
+
+export function finishSchedulingThread(account: string, threadId: string, receivedAt: number, { db = getDb() }: DbOption = {}): void {
+  db.prepare(`UPDATE scheduling_requests SET state = 'answered', draft = NULL
+    WHERE channel = 'mail' AND account = ? AND thread_id = ? AND received_at <= ?
+      AND state IN ('pending', 'drafted', 'check-send')`).run(account, threadId, receivedAt);
 }
 
 export function hasSchedulingReply(request: SchedulingRequest, { db = getDb() }: DbOption = {}): boolean {
