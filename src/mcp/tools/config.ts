@@ -113,18 +113,17 @@ export function saveConfigSection(edits: ConfigSectionEdits): { saved: string[];
   return { saved: Object.keys(parsed.data), schedule, scheduleDescription: schedule ? describeCron(schedule) : null };
 }
 
-function rawAutoFire(): { killSwitch: boolean; rules: unknown[]; rest: Record<string, unknown> } {
+function rawAutoFire(): { killSwitch: boolean; rules: unknown[] } {
   const raw = readRawConfig();
   const rest = typeof raw.autoFire === "object" && raw.autoFire !== null ? (raw.autoFire as Record<string, unknown>) : {};
-  return { killSwitch: rest.killSwitch === true, rules: Array.isArray(rest.rules) ? rest.rules : [], rest };
+  return { killSwitch: rest.killSwitch === true, rules: Array.isArray(rest.rules) ? rest.rules : [] };
 }
 
 /** Stops every automatic submission (killSwitch = true), keeping the policy and rules. set_submit_policy turns it back off. */
 export function engageKillSwitch(): { killSwitch: true; rulesKept: number } {
-  const { rules, rest } = rawAutoFire();
-  const result = saveConfig({ autoFire: { ...rest, rules, killSwitch: true } });
+  const result = saveConfig({}, { autoFirePatch: { killSwitch: true } });
   if (!result.ok) throw new Error(result.error);
-  return { killSwitch: true, rulesKept: rules.length };
+  return { killSwitch: true, rulesKept: result.data.autoFire?.rules.length ?? 0 };
 }
 
 export interface SubmitPolicyView {
@@ -173,11 +172,13 @@ export function setSubmitPolicy(edits: SubmitPolicyEdits): SubmitPolicyView {
   const { policy, graduatedRules, killSwitch } = parsed.data;
   const update: Record<string, unknown> = {};
   if (policy !== undefined) update.submitPolicy = policy;
-  if (graduatedRules !== undefined || killSwitch !== undefined) {
-    const current = rawAutoFire();
-    update.autoFire = { ...current.rest, rules: graduatedRules ?? current.rules, killSwitch: killSwitch ?? current.killSwitch };
-  }
-  const result = saveConfig(update);
+  const autoFirePatch = {
+    ...(graduatedRules !== undefined && { rules: graduatedRules }),
+    ...(killSwitch !== undefined && { killSwitch }),
+  };
+  const result = saveConfig(update, {
+    autoFirePatch: Object.keys(autoFirePatch).length > 0 ? autoFirePatch : undefined,
+  });
   if (!result.ok) throw new Error(result.error);
   return getSubmitPolicy();
 }
