@@ -27,7 +27,8 @@ export function ApplicationDueList({ items, now, timezone }: {
                 <strong>{item.title}</strong>{item.company && <> · {item.company}</>}
                 {" · "}{item.kind === "waiting" && item.stage === "ghosted" ? "Gone quiet" : item.quiet ? "Follow up" : item.briefing?.format ?? (item.briefing ? "Assessment request" : labels[item.kind])}
                 {item.source && <> · {item.source === "mail" ? "Mail" : "Board"}</>}
-                {item.source && item.kind !== "scheduled" && item.at && Date.parse(item.at) < now && <> · Overdue</>}
+                {item.source === "tracker" && item.kind === "needs-reply" && item.evidence && <> · <a className="underline" href={item.evidence}>Open thread</a></>}
+                {item.source && item.kind !== "needs-reply" && item.kind !== "scheduled" && item.at && Date.parse(item.at) < now && <> · Overdue</>}
               </span>
               {item.at && <time dateTime={item.at} title={timezone ?? "UTC"}>{format.format(new Date(item.at))}</time>}
               {item.briefing && <AssessmentBriefing briefing={item.briefing} />}

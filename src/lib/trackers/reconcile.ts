@@ -12,8 +12,9 @@ import { recordTrackerRun, type TrackerRunSummary } from "../store/tracker-runs.
 import { saveTrackerSnapshot, type TrackerSnapshotVia } from "../store/tracker-snapshots.js";
 import type { StoredGig } from "../store/types.js";
 import type { Config } from "../types.js";
+import { recordBoardThreads } from "./threads.js";
 import { recordTrackerDeadlines } from "./deadlines.js";
-import { getTracker, trackerSourceId, type StatusTracker, type TrackerRow } from "./tracker.js";
+import { getTracker, trackerSourceId, type StatusTracker, type TrackerRow, type TrackerThread } from "./tracker.js";
 
 export interface TrackerSyncResult {
   trackerId: string;
@@ -127,6 +128,20 @@ function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly Stored
       : own.has(g.sourceId) && normalizeTitle(g.title) === title,
   );
   return pick(byName, hasApplication, own);
+}
+
+export function reconcileTrackerThreads(tracker: StatusTracker, threads: readonly TrackerThread[], opts: ReconcileOptions = {}): number {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    const applied = new Set(db.prepare("SELECT gig_key FROM applications").all().map((row) => String(row.gig_key)));
+    const gigs = listGigs({}, { db }).filter((gig) => applied.has(gig.key));
+    return recordBoardThreads(tracker, threads, (thread) => {
+      const title = thread.title ?? "";
+      const row = { ...thread, company: thread.company ?? "", title, stageLabel: "" };
+      const match = matchRow(tracker, row, gigs, (key) => applied.has(key), !title);
+      return match && "gig" in match ? match.gig : undefined;
+    }, { db, now: opts.now });
+  });
 }
 
 export interface ReconcileOptions extends DbOption {
@@ -314,5 +329,13 @@ export async function syncTracker(trackerId: string, config: Config, opts: Recon
   const sourceId = trackerSourceId(tracker);
   const source = config.sources.find((s) => s.id === sourceId);
   if (!source) throw new Error(`status tracker "${trackerId}": no "${sourceId}" source configured`);
-  return applyTrackerRows(tracker, await tracker.fetchApplications(source), "fetch", { ...opts, sentFrom: opts.sentFrom ?? sentFromAddress(config, sourceId) });
+  const rows = await tracker.fetchApplications(source);
+  const threads = await tracker.threads?.fetch?.(source);
+  const db = opts.db ?? getDb();
+  const now = opts.now ?? new Date().toISOString();
+  return withTransaction(db, () => {
+    const result = applyTrackerRows(tracker, rows, "fetch", { ...opts, db, now, sentFrom: opts.sentFrom ?? sentFromAddress(config, sourceId) });
+    if (threads) reconcileTrackerThreads(tracker, threads, { db, now });
+    return result;
+  });
 }
