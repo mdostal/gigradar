@@ -95,7 +95,7 @@ export async function attemptSubmit(key: string, config: Config, applyProfile: A
         answersUsed: result?.answersUsed ?? null,
         confirmation: result?.confirmation ?? null,
       },
-      { requireDraft: true, allowInFlight: true },
+      { requireDraft: true, allowInFlight: true, learnedFrom: "apply-engine" },
     );
     console.log(`${logPrefix}: auto-fired application for "${gig.title}" (${key}).`);
     return { status: "submitted", mode: decision.mode, confirmation: result?.confirmation ?? "" };

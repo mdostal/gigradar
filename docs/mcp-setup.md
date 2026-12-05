@@ -1,6 +1,6 @@
 # Using gigradar as an MCP tool
 
-gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 54 tools
+gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 55 tools
 over stdio, so any MCP client (T3 Code, Claude Code, Claude Desktop, or
 another agent) can do everything the dashboard does: sweep, list and filter
 gigs, explain a rejection, edit the criteria and schedule, stage, edit and
@@ -75,6 +75,7 @@ sites or an LLM over the network. No tool is marked destructive.
 | `list_apply_attempts` | read-only | The result log, newest first: status, driver, resume, reasons, and which questions were answered from where (never the values). |
 | `list_consents` | read-only | Every consent a form asked for, verbatim, with the decision and its source. |
 | `record_application` | write, idempotent | Record a sent application for an existing gig with channel, resume, answers and confirmation. View it under Applied. |
+| `import_applications` | write, idempotent | Record up to 500 applications made elsewhere, without a scan: `url`, `title`, `channel`, `submittedAt`, optional `company`, `resumeUsed`, `stage`. Matched to a stored gig by source id + external id, then URL; otherwise stored under the `import` source. |
 | `mark_draft_submitted` | write | Record a submission made outside gigradar's submit adapters (by you, or by the agent after `check_submit`). Sends nothing itself. |
 | `generate_prep_packet` | write | Generate and store an interview prep packet (LLM). |
 | `save_config_section` | write | Replace whole sections: `profile`, `groups` (needs, role area, rates, rank buckets), `schedule` (cron), and the auto-draft / notify / auto-prep toggles. Validated before anything is written. |

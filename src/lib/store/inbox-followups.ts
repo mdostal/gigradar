@@ -95,7 +95,7 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         recordApplication({
           gigKey: gig.key, channel: "mail", resumeUsed: null, answersUsed: null, confirmation: null,
           submittedAt: new Date(message.receivedAt).toISOString(),
-        }, { db, allowInFlight: true, preserveGigStatus: true });
+        }, { db, allowInFlight: true, preserveGigStatus: true, learnedFrom: "mail", evidence: `mail:${message.id}` });
       }
       if (current?.status === "ignored" || current?.outcome_reason === "withdrawn") continue;
 
@@ -105,9 +105,10 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
           setOutcome(gig.key, null, null, { db });
         }
       } else if (!newerDecision.get(gig.key, message.receivedAt, Number(outcome === "rejection"), message.id, mailbox)) {
-        setStatus(gig.key, outcome === "rejection" ? "archived" : "interview", { db });
+        const learned = { db, learnedFrom: "mail" as const, evidence: `mail:${message.id}`, at: new Date(message.receivedAt).toISOString() };
+        setStatus(gig.key, outcome === "rejection" ? "archived" : "interview", learned);
         setOutcome(gig.key, outcome === "rejection" ? "rejected" : null,
-          outcome === "rejection" ? "Decline received in Gmail" : null, { db });
+          outcome === "rejection" ? "Decline received in Gmail" : null, learned);
       }
     }
   });

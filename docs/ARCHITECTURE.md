@@ -599,7 +599,7 @@ than assume this one generalizes.
 - [x] App icon picker (`icon-picker` story) — `Config.appIcon` (optional, defaults to `"iso-radar"`), an id into `src/lib/app-icons.ts`'s `APP_ICONS` registry (the original hand-drawn `"classic"` mark plus 10 Gemini-generated candidates). Drives the web app's favicon (`layout.tsx`'s `generateMetadata()`, reading raw config server-side) and a small nav-header mark, plus the desktop app's bundle icon (`src-tauri/icons/`, regenerated from the same source via `npx tauri icon`). A visual picker grid lives in `/config`'s new "Appearance" section, with a link to vote/suggest more on GitHub Discussions.
 - [x] Dashboard table rebuilt on TanStack Table (`src/app/dashboard-client.tsx`) — replaces the prior hand-rolled `<table>` + top filter panel. Every column now has both a sort control and its own filter control in the header: independent title/company text filters (previously one combined search box), tier/source/status filters, a min-rate threshold, a max-weekly-hours threshold, and a seen-within-window preset (24h/7d/30d) — the last three genuinely new. Sorting reuses `dashboard-sort.ts`'s `compareByField()` domain logic (tier/status rank, nullable-last, stable) unchanged via a thin `sortingFn` adapter.
 - [x] LLM+Playwright profile-assist, 3 autonomy modes (`profile-assist` epic) — `src/lib/apply/profile-suggest.ts` (single-shot suggest) and `src/lib/apply/profile-assist-loop.ts` (multi-turn `guided`/`full-auto` tool-use loop, ref-validated click/fill), at `/profile-assist`. See "LLM+Playwright profile-assist" below.
-- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 54 tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
+- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 55 tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
 - [x] Pantheon adapter (`pantheon-adapter` story, PANT-1207) — `/api/pantheon/*`: trigger a run, read its status, read the shortlist with per-rule reasons, stage (never submit) a draft; credentials via Pantheon's secrets facade. See "Pantheon adapter" below and [`docs/pantheon-adapter.md`](./pantheon-adapter.md).
 - [x] Real-Chrome spawn-then-attach + Portunus session backend + LLM capture-readiness check (`oauth-session-capture-v2` epic) — `src/lib/auth/real-chrome.ts`, `src/lib/auth/session-backend.ts`, `src/lib/auth/capture-guidance.ts`. Fixes Google OAuth rejecting Capture Login under `chromium.launch()`'s automation fingerprints. See "Real-Chrome sessions + Portunus backend" below.
 - [x] Custom, config-only LLM-driven `Source` adapters (`llm-custom-sources` epic) — `SourceConfig.kind: "custom-llm"`, `src/lib/sources/custom-llm-source.ts`, `src/lib/sources/custom-source-recipe.ts` (cached-selector-recipe fast path, LLM-derivation fallback), a "Custom (LLM)" toggle + "Test extraction now" in `/config`. The core/user-layer boundary fix this doc's own opening rule has been pointing at since the first epic — an owner adds ANY site with zero edits to this repo. See "Custom LLM sources" below.
@@ -1665,6 +1665,10 @@ established. "I'm done" (`finishCopilotSessionAction`) always closes the
 browser session AND resolves the issue together, in one action — never one
 without the other.
 
+An `"Application needs human verification"` issue from the apply loop gets
+the same co-pilot, keyed on the issue's `applyQueueId` instead of a source:
+see "Challenges go to the person" under the apply loop below.
+
 ## LLM+Playwright profile-assist (`profile-assist` epic)
 
 Populates `Profile.roles`/`Profile.skills`/apply-profile fields with the
@@ -1829,7 +1833,8 @@ Greenhouse, is PANT-1857).
   is not a success. `ApplyResult.submitAttempted` tells a `failed` or
   `needs-human` after the click (outcome unknown, check before retrying)
   from one before it. An exception from the driver or actuator returns
-  `failed` with its message. The actuator is always closed and
+  `failed` with its message. The actuator is always closed (unless a
+  challenge page was handed to a person through `deps.handOff`, below) and
   `onAttemptEnd` is called exactly once; if it throws, the result is still
   returned with a reason saying it could not be logged.
 - **What a result holds.** An `ApplyResult` has the status, the reasons, the
@@ -2274,6 +2279,56 @@ or config rule that decided it. `listConsents()` reads it back.
 These stores are driven by the apply loop (next section), read by the
 `/apply` and Applied pages, and exposed over MCP.
 
+## Applications ledger (`src/lib/store/applications.ts`, `application-stages.ts`)
+
+`applications` holds one row per application that was sent, whoever sent
+it. It is the only thing submission metrics count, and each row carries
+the application's stage.
+
+- **One stage enum** (`APPLICATION_STAGES`): `applied`, `viewed`,
+  `assessment`, `screen`, `interview`, `offer`, `rejected`, `withdrawn`,
+  `expired`, `ghosted`. `gigStatusForStage()` and `outcomeForStage()` map a
+  stage onto the older `GigStatus` / `OutcomeReason` pair, which stay as
+  the gig list's own columns.
+- **Every change is a history row.** `application_stage_history` is append
+  only: application, from, to, `at`, `learned_from` (`tracker`, `mail`,
+  `manual`, `apply-engine`, `import`, `scan`, `migration`) and an
+  `evidence` reference (a tracker row URL, a mail id, the board's own
+  label; never an answer or a secret). A row with `kind = 'event'` records
+  something that did not move the stage ("resume downloaded"), once per
+  application and event.
+- **Writers.** `recordApplication()` writes the first row (nothing ->
+  `applied`). `setApplicationStage()` moves a stage and sets the gig's
+  status and outcome to match, in one transaction; an `ignored` gig keeps
+  its status. `setStatus()` and `setOutcome()` move the stage of a gig that
+  has an application when what they set implies a different one (pass
+  `learnedFrom`/`evidence`; the default is `manual`), so a rejection set by
+  the mail sweep, the dashboard or MCP is in the history too. A scan that
+  stops finding an applied listing writes `expired`.
+- **Import.** `importApplications(rows)` (MCP: `import_applications`)
+  records applications made outside gigradar with no scan: a row needs
+  `url`, `title`, `channel` and `submittedAt`, and may give `company`,
+  `sourceId` + `externalId`, `resumeUsed`, `confirmation`, `stage` and
+  `stageAt`. It is matched to a stored gig by `sourceId` + `externalId`,
+  then by URL (`utm_*` parameters and fragments ignored), and otherwise
+  stored through `ensureGig()` under the `import` source. One bad row
+  rejects the batch; importing the same rows again changes nothing.
+- **Migration.** `ensureApplicationLedger()` (`db.ts`) adds the two columns
+  to an older database and `backfillStageHistory()` writes the history of
+  every application that has none: `applied` at its submission time, then
+  the stage its gig's status and outcome imply. A mail decision on file
+  dates that change; otherwise it is dated at the migration, because the
+  store never held when it happened, and marked `migration`.
+- **Metrics** (`src/lib/metrics/metrics-calc.ts`, `/metrics`,
+  `get_metrics`). Submissions per day and the run rate count
+  `applications.submitted_at`. `computeSubmissionBreakdown()` splits them
+  by channel, source and resume used; `computeStageCounts()` gives current
+  stages and `computeStagesReached()` how many applications reached each
+  stage in the range, from the history. `computeOutcomeCounts()` reads
+  rejections and withdrawals from the history for recorded applications. A
+  gig with an outcome and no application row (marked by hand before
+  applications were recorded) still counts from its own status.
+
 ## Apply loop (`src/lib/apply/apply-loop.ts`)
 
 The engine, the queue and the stores meet in one file. Nothing in it
@@ -2347,7 +2402,37 @@ What the loop guarantees whatever a driver does:
 - A `submitted` result is also written with `recordApplication()`
   (channel = the platform), which marks the draft submitted and the gig
   applied, so dedupe and the daily cap see it on every channel.
-- `needs-human` before any submit (captcha, sign-in wall) raises an issue
+- **Challenges go to the person, never to the engine** (PANT-1867). A
+  reCAPTCHA, hCaptcha, Cloudflare check or emailed security code is
+  reported by the driver as `human-verification` with its kind
+  (`FormSnapshot.humanVerification`), and the engine stops there wherever it
+  shows (on open, after the fill, after the submit click) with
+  `needs-human` and `ApplyResult.humanVerification`. It performs no further
+  action on the page and never clicks submit past a challenge; nothing in
+  the code fills a response token or calls a solving service
+  (`engine/__tests__/human-verification.test.ts` pins both, over every
+  challenge fixture). The loop keeps the item `parked` (not failed) and
+  raises an `"Application needs human verification"` issue
+  (`HUMAN_VERIFICATION_ISSUE_TITLE`) whose context names the queue item,
+  the gig, the form URL and the challenge kind. The page is left as filled:
+  the optional `handOff` dep (`ApplyDeps.handOff` /
+  `ApplyLoopOptions.handOff`) receives the live actuator, and when it
+  returns true the engine does not close it. `apply:drain --headed` hands
+  every challenge page to the person this way; headless runs close the
+  page, and on `/issues` the issue renders the same verification co-pilot
+  as a scan's, opened by `openApplyCopilotAction(issueId)` on the item's
+  form URL read from the stored issue (`openApplyCopilotSession()`, a real
+  Chrome window with no stored cookies, one per item). Finishing it
+  (`finishApplyCopilotAction(sessionId, issueId, how)`) closes the window,
+  resolves the issue and does what the owner picked. "Cleared it: put it
+  back in the queue" (`how: "requeue"`) calls
+  `resumeAfterHumanVerification()`, which puts the item back in the queue.
+  "I sent it myself" (`how: "sent"`) calls `markApplicationSent()`, so an
+  application the person sent from that window is never sent a second
+  time. An item whose submit was already clicked (`needsCheck`) is not
+  requeued: it may have been sent, so it waits for the owner's answer on
+  `/apply`.
+- Any other `needs-human` before a submit (a sign-in wall) raises an issue
   with the posting's URL.
 - The result log stores question labels and where each answer came from,
   never an answer's value.
@@ -2366,7 +2451,7 @@ fixtures, not a live site.
 ## Agent integration: MCP server (`agent-integration` epic)
 
 `src/mcp/server.ts` (`npm run mcp`) exposes gigradar over the Model Context
-Protocol via stdio: 54 tools, registered from
+Protocol via stdio: 55 tools, registered from
 `src/mcp/tools/*.ts` and `src/mcp/apps/register.ts`, that cover the dashboard loop.
 They are thin clients of `src/lib` (shared helpers such as display filters
 and metrics live in `src/lib`, never `src/app`, which `src/mcp` must not
@@ -2430,7 +2515,7 @@ the rest of this doc:
   each route's HTTP methods, the absence of those imports, and that a
   staged draft stays `draft` with a registered `SubmitAdapter` uncalled.
 - **Credentials via Pantheon's secrets facade only** (`POST
-  /api/secrets/inject`, `target: "file"`): the inbound operator token, and
+  /api/secrets/inject`, `target: "file"`): gigradar's inbound caller token, and
   any per-run secrets `GIGRADAR_PANTHEON_SECRETS` maps. Fail closed: no
   resolvable token means every request is refused. Same never-log,
   never-return discipline as "Secrets" above.

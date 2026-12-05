@@ -5,6 +5,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Gig, RankBucketAssignment } from "../types.js";
 import { getDb, withTransaction } from "./db.js";
+import { syncStageFromGigStatus, syncStageFromOutcome, writeStage, type StageChangeMeta, type StageSource } from "./application-stages.js";
 import type { GigFilter, GigStatus, OutcomeReason, ScanSummary, SourceScanBatch, StoredGig } from "./types.js";
 
 /** The store's primary key for a gig: stable across re-scans and sources. */
@@ -304,12 +305,31 @@ function flagUnavailableForSource(
         outcome_reason: "withdrawn" satisfies OutcomeReason,
         outcome_note: `Listing disappeared from ${sourceId} while our application was in progress — likely withdrawn, filled, or cancelled by the company.`,
       });
+      // The ledger's word for "the listing went away with no decision".
+      writeStage(db, row.key, "expired", { source: "scan", at: now, evidence: `Listing disappeared from ${sourceId}` });
     } else {
       flagOnlyStmt.run({ now, key: row.key });
     }
     flagged.push(row.key);
   }
   return flagged;
+}
+
+/**
+ * Stores a gig that did not come from a scan (an application made
+ * elsewhere, a row found on a board's tracker) if it is not stored yet.
+ * Unlike `recordScan()` this never updates an existing row, never runs
+ * delisting detection and records no scan: the gig is only there so an
+ * application can refer to it.
+ */
+export function ensureGig(gig: Gig, opts: DbOption & { now?: string } = {}): { key: string; inserted: boolean } {
+  const db = opts.db ?? getDb();
+  const key = gigKey(gig.sourceId, gig.externalId);
+  return withTransaction(db, () => {
+    if (db.prepare("SELECT 1 FROM gigs WHERE key = ?").get(key)) return { key, inserted: false };
+    upsertOne(db, gig, opts.now ?? new Date().toISOString());
+    return { key, inserted: true };
+  });
 }
 
 export interface RecordScanOptions {
@@ -456,12 +476,30 @@ export function listGroupScores(groupId: string, opts: DbOption = {}): number[] 
 }
 
 /** Explicitly set a gig's status (e.g. the user marks it "applied"). Throws if the key doesn't exist. */
-export function setStatus(key: string, status: GigStatus, opts: DbOption = {}): void {
+export function setStatus(key: string, status: GigStatus, opts: DbOption & StageLearned = {}): void {
   const db = opts.db ?? getDb();
-  const result = db.prepare("UPDATE gigs SET status = :status WHERE key = :key").run({ status, key });
-  if (Number(result.changes) === 0) {
-    throw new Error(`gigradar store: setStatus: no gig with key "${key}"`);
-  }
+  withTransaction(db, () => {
+    const result = db.prepare("UPDATE gigs SET status = :status WHERE key = :key").run({ status, key });
+    if (Number(result.changes) === 0) {
+      throw new Error(`gigradar store: setStatus: no gig with key "${key}"`);
+    }
+    syncStageFromGigStatus(db, key, status, stageMeta(opts));
+  });
+}
+
+/**
+ * How a status or outcome write was learned, for the applications ledger
+ * (#288): when the gig has an application, `setStatus()`/`setOutcome()`
+ * also move its stage and write the history row. Defaults to `manual`.
+ */
+export interface StageLearned {
+  learnedFrom?: StageSource;
+  evidence?: string | null;
+  at?: string;
+}
+
+function stageMeta(opts: StageLearned, fallbackEvidence: string | null = null): StageChangeMeta {
+  return { source: opts.learnedFrom ?? "manual", evidence: opts.evidence ?? fallbackEvidence, at: opts.at };
 }
 
 /**
@@ -476,14 +514,17 @@ export function setStatus(key: string, status: GigStatus, opts: DbOption = {}): 
  * primitive rather than growing setStatus()'s own signature. Throws if the
  * key doesn't exist, same convention as setStatus().
  */
-export function setOutcome(key: string, reason: OutcomeReason | null, note: string | null, opts: DbOption = {}): void {
+export function setOutcome(key: string, reason: OutcomeReason | null, note: string | null, opts: DbOption & StageLearned = {}): void {
   const db = opts.db ?? getDb();
-  const result = db
-    .prepare("UPDATE gigs SET outcome_reason = :outcome_reason, outcome_note = :outcome_note WHERE key = :key")
-    .run({ outcome_reason: reason, outcome_note: note, key });
-  if (Number(result.changes) === 0) {
-    throw new Error(`gigradar store: setOutcome: no gig with key "${key}"`);
-  }
+  withTransaction(db, () => {
+    const result = db
+      .prepare("UPDATE gigs SET outcome_reason = :outcome_reason, outcome_note = :outcome_note WHERE key = :key")
+      .run({ outcome_reason: reason, outcome_note: note, key });
+    if (Number(result.changes) === 0) {
+      throw new Error(`gigradar store: setOutcome: no gig with key "${key}"`);
+    }
+    syncStageFromOutcome(db, key, reason, stageMeta(opts, note));
+  });
 }
 
 /**

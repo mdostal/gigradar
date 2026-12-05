@@ -108,7 +108,12 @@ CREATE TABLE IF NOT EXISTS applications (
   resume_used TEXT,
   answers_used TEXT,
   confirmation TEXT,
-  submitted_at TEXT NOT NULL
+  submitted_at TEXT NOT NULL,
+  -- The applications ledger (#288): the application's current stage (see
+  -- application-stages.ts's APPLICATION_STAGES) and when it last moved.
+  -- Both are also added by db.ts's ensureColumn() for a pre-existing DB.
+  stage TEXT NOT NULL DEFAULT 'applied',
+  stage_updated_at TEXT
 ) STRICT;
 
 -- Preserve known submission dates from before application recording existed.
@@ -118,6 +123,28 @@ INSERT INTO applications (gig_key, channel, submitted_at)
   ON CONFLICT(gig_key) DO NOTHING;
 
 CREATE INDEX IF NOT EXISTS idx_applications_submitted_at ON applications(submitted_at);
+
+-- One row per change of an application's stage, or per event that did not
+-- move it (kind = 'event': "resume downloaded", "posting closed"). Append
+-- only: application-stages.ts exports no update or delete. \`at\` is when it
+-- happened or was observed; \`learned_from\` is where gigradar learned it
+-- (tracker, mail, manual, apply-engine, import, scan, migration);
+-- \`evidence\` is a reference (a tracker row URL, a mail id, the board's own
+-- label), never an answer or a secret.
+CREATE TABLE IF NOT EXISTS application_stage_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  gig_key TEXT NOT NULL REFERENCES applications(gig_key),
+  kind TEXT NOT NULL DEFAULT 'stage' CHECK (kind IN ('stage', 'event')),
+  from_stage TEXT,
+  to_stage TEXT NOT NULL,
+  event TEXT,
+  at TEXT NOT NULL,
+  learned_from TEXT NOT NULL,
+  evidence TEXT,
+  recorded_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_stage_history_gig ON application_stage_history(gig_key, id);
+CREATE INDEX IF NOT EXISTS idx_stage_history_stage ON application_stage_history(to_stage, at);
 
 CREATE TABLE IF NOT EXISTS application_confirmation_emails (
   mailbox TEXT NOT NULL,

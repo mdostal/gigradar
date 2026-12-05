@@ -16,7 +16,7 @@ import { listIssues } from "../../notify/issues.js";
 import type { Config, Gig } from "../../types.js";
 import { rememberAnswer } from "../answer-memory.js";
 import { listConfirmedDraftAnswers, saveCorrectedDraftAnswer } from "../../content/answer-sources.js";
-import { answerNeeded, applyOverview, isPostingQuestion, drainApplyQueue, enqueueGigForApply, markApplicationSent, requeueApplication, runNextApplication } from "../apply-loop.js";
+import { HUMAN_VERIFICATION_ISSUE_TITLE, answerNeeded, applyOverview, isPostingQuestion, drainApplyQueue, enqueueGigForApply, markApplicationSent, requeueApplication, resumeAfterHumanVerification, runNextApplication } from "../apply-loop.js";
 import { runDailyApply } from "../../../scheduler/daily-apply.js";
 import { startScheduler } from "../../../scheduler/index.js";
 import { nextApplyItem } from "../queue.js";
@@ -919,5 +919,106 @@ describe("daily scheduled apply", () => {
       handle.stop();
     }
     expect(handle.getDailyApplyJob()?.isStopped()).toBe(true);
+  });
+});
+
+describe("an application that stops on a challenge (PANT-1867)", () => {
+  const RECAPTCHA = '<div style="visibility: visible"><iframe title="recaptcha challenge expires in two minutes" src="https://www.google.com/recaptcha/enterprise/bframe?k=fixture"></iframe></div>';
+
+  /** The Greenhouse form with a reCAPTCHA challenge over it from the moment it opens. */
+  function challengedPage() {
+    return createFixtureActuator({
+      states: { challenge: fixture("application-form").replace("</body>", `${RECAPTCHA}</body>`) },
+      initial: "challenge",
+      transition: (_state, action) => {
+        throw new Error(`the engine acted on a challenge page: ${action.type} ${action.selector}`);
+      },
+    });
+  }
+
+  async function stopOnChallenge(extra: { handOff?: (...args: unknown[]) => boolean } = {}) {
+    const key = seedGig("4000001");
+    remember();
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    const actuator = challengedPage();
+    const { opts } = loop(config({ default: "auto" }), actuator);
+    const step = await runNextApplication({ ...opts, ...extra });
+    return { key, item, actuator, step };
+  }
+
+  it("parks the item (not failed) and raises an issue that points the co-pilot at it", async () => {
+    const { key, item, actuator, step } = await stopOnChallenge();
+
+    expect(step.ran && step.result).toMatchObject({ status: "needs-human", submitAttempted: false, humanVerification: { kind: "recaptcha" } });
+    expect(actuator.performed).toEqual([]);
+    expect(getApplyItem(item.id, { db })).toMatchObject({ state: "parked", lastStatus: "needs-human", needsCheck: false });
+    expect(listApplications({ db })).toEqual([]);
+
+    const issues = listIssues({ open: true }, { db }).filter((i) => i.title === HUMAN_VERIFICATION_ISSUE_TITLE);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({
+      severity: "warning",
+      source: `apply:${key}`,
+      context: { applyQueueId: item.id, gigKey: key, blockedUrl: item.url, challengeKind: "recaptcha" },
+    });
+    expect(issues[0]?.message).toMatch(/reCAPTCHA/);
+    expect(issues[0]?.message).toMatch(/never answers one itself/);
+    // The generic "needs you" issue is not raised as well.
+    expect(listIssues({ open: true }, { db }).map((i) => i.title)).not.toContain("Application needs you");
+  });
+
+  it("is not opened again while it is parked", async () => {
+    await stopOnChallenge();
+    const again = loop(config({ default: "auto" }));
+    const step = await runNextApplication(again.opts);
+    expect(step.ran).toBe(false);
+    expect(again.openActuator).not.toHaveBeenCalled();
+  });
+
+  it("passes the live page to the hand-off and leaves it open when the hand-off takes it", async () => {
+    const handOff = vi.fn((..._args: unknown[]) => true);
+    const { item, actuator } = await stopOnChallenge({ handOff });
+
+    expect(handOff).toHaveBeenCalledTimes(1);
+    expect(handOff.mock.calls[0]?.[0]).toMatchObject({ id: item.id, gigKey: item.gigKey });
+    expect(handOff.mock.calls[0]?.[1]).toEqual({ kind: "recaptcha" });
+    expect(handOff.mock.calls[0]?.[2]).toBe(actuator);
+    expect(actuator.closed).toBe(0);
+  });
+
+  it("resumes when the person is done: the item goes back in the queue and runs again", async () => {
+    const { item } = await stopOnChallenge();
+
+    const resumed = resumeAfterHumanVerification(item.id, { db, now: NOW });
+
+    expect(resumed.resumed).toBe(true);
+    expect(getApplyItem(item.id, { db })).toMatchObject({ state: "queued" });
+    // The challenge is gone now: the next run fills and submits it.
+    const next = loop(config({ default: "auto" }), page());
+    const step = await runNextApplication(next.opts);
+    expect(step.ran && step.result.status).toBe("submitted");
+    expect(getApplyItem(item.id, { db })).toMatchObject({ state: "done", lastStatus: "submitted" });
+  });
+
+  it("does not resume an item whose submit was already clicked: it may have been sent", async () => {
+    const key = seedGig("4000001");
+    remember();
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    const step = await runNextApplication(loop(config({ default: "auto" }), page("code")).opts);
+    expect(step.ran && step.result).toMatchObject({ status: "needs-human", submitAttempted: true, humanVerification: { kind: "security-code" } });
+    const issue = listIssues({ open: true }, { db }).find((i) => i.title === HUMAN_VERIFICATION_ISSUE_TITLE);
+    expect(issue?.message).toMatch(/after the form was submitted/);
+
+    const resumed = resumeAfterHumanVerification(item.id, { db, now: NOW });
+
+    expect(resumed).toMatchObject({ resumed: false, reason: expect.stringMatching(/may already have been sent/) });
+    expect(getApplyItem(item.id, { db })).toMatchObject({ state: "parked", needsCheck: true });
+  });
+
+  it("does not resume an item that is not waiting on a person", async () => {
+    const key = seedGig("4000001");
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    expect(resumeAfterHumanVerification(item.id, { db, now: NOW })).toMatchObject({ resumed: false, reason: expect.stringMatching(/not waiting on a person/) });
+    expect(() => resumeAfterHumanVerification(999_999, { db })).toThrow(/no item with id 999999/);
   });
 });

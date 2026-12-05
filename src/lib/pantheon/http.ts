@@ -10,7 +10,7 @@ function json(body: unknown, status = 200): Response {
 }
 
 /**
- * Runs `handler` only for a request carrying a valid operator token. An
+ * Runs `handler` only for a request carrying a valid inbound caller token. An
  * AdapterError becomes its own status with its message; anything else is a
  * 500 whose body says only that the adapter failed — the detail goes to the
  * server log, never the response, matching this repo's "never leak error
