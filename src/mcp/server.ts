@@ -71,6 +71,7 @@ import "../lib/sources/braintrust.js";
 import "../lib/sources/builtin.js";
 import "../lib/sources/gofractional.js";
 import "../lib/sources/ladders.js";
+import "../lib/sources/job-board-sources.js";
 import "../lib/sources/fractionaljobs.js";
 import "../lib/sources/fractionus.js";
 import "../lib/sources/fractionalfinders.js";

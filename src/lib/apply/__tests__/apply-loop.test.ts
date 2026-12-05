@@ -431,8 +431,11 @@ describe("runNextApplication", () => {
     const { actuator, opts } = loop(cfg);
     const step = await runNextApplication(opts);
 
-    expect(step.ran && step.result.status).toBe("duplicate");
-    expect(step.ran && step.result.reasons[0]).toMatch(/already applied to "Staff Platform Engineer" at Example Robotics/);
+    // The queue closes the second listing as a duplicate when it is claimed
+    // (the gigs share the Greenhouse posting, PANT-1963), so it never
+    // reaches a browser.
+    expect(step).toMatchObject({ ran: false, reason: "empty" });
+    expect(listApplyQueue({}, { db }).map((q) => q.lastStatus)).toEqual(["submitted", "duplicate"]);
     expect(actuator.performed).toEqual([]);
     expect(listApplications({ db }).map((a) => a.gigKey)).toEqual([first]);
   });

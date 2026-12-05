@@ -3,7 +3,7 @@
 // if a caller needs a new query shape, add a function here instead of
 // reaching for getDb() + prepare() elsewhere.
 import { sameCompanyRole } from "../apply/dedupe.js";
-import { boardListingId } from "./listing-identity.js";
+import { JOB_BOARD_SOURCE_IDS, listingIdsOf } from "./listing-identity.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { Gig, RankBucketAssignment } from "../types.js";
 import { getDb, withTransaction } from "./db.js";
@@ -112,9 +112,9 @@ export function listGigAliases(opts: DbOption = {}): { gig_key: string; source_i
   return (opts.db ?? getDb()).prepare("SELECT gig_key, source_id, external_id, url FROM gig_aliases").all() as ReturnType<typeof listGigAliases>;
 }
 
-/** Every board listing id a gig carries: its own URL's and its off-site apply URL's. */
-function listingIdsOf(url: string, applyUrl?: string | null): string[] {
-  return [...new Set([boardListingId(url), applyUrl ? boardListingId(applyUrl) : undefined].filter((id): id is string => id !== undefined))];
+/** True for a source that is one of the major job boards (store/listing-identity.ts JOB_BOARDS). */
+function isCrossPostingBoard(sourceId: string): boolean {
+  return JOB_BOARD_SOURCE_IDS.includes(sourceId);
 }
 
 /** Called only for a new source key, inside the ingest transaction. */
@@ -123,10 +123,10 @@ function linkDuplicateGig(db: DatabaseSync, key: string, gig: Gig): string | und
   if (alias !== key) return alias;
   const ownIds = listingIdsOf(gig.url, gig.applyUrl);
   const candidates = db.prepare(`
-    SELECT g.key, g.title, g.company, g.url, g.apply_url, a.gig_key IS NOT NULL AS applied
+    SELECT g.key, g.source_id, g.title, g.company, g.url, g.apply_url, a.gig_key IS NOT NULL AS applied
     FROM gigs g LEFT JOIN applications a ON a.gig_key = g.key
     WHERE g.source_id <> ?
-  `).all(gig.sourceId) as { key: string; title: string; company: string | null; url: string; apply_url: string | null; applied: number }[];
+  `).all(gig.sourceId) as { key: string; source_id: string; title: string; company: string | null; url: string; apply_url: string | null; applied: number }[];
   const exact = new Set<string>();
   const excluded = new Set<string>();
   if (ownIds.length > 0) {
@@ -139,8 +139,12 @@ function linkDuplicateGig(db: DatabaseSync, key: string, gig: Gig): string | und
       else if (other.ids.some((id) => ownIds.some((own) => own.split(":")[0] === id.split(":")[0]))) excluded.add(other.key);
     }
   }
+  // A cross-posting job board (PANT-1963) carries other employers' roles,
+  // so the same employer and title on another source is the same job even
+  // before anyone applied. Elsewhere only an applied gig is matched this way.
+  const crossPosted = (otherSource: string) => isCrossPostingBoard(gig.sourceId) || isCrossPostingBoard(otherSource);
   const matches = exact.size > 0 ? [...exact] : candidates.filter((other) =>
-    other.applied && other.company && gig.company && !excluded.has(other.key) &&
+    (other.applied || crossPosted(other.source_id)) && other.company && gig.company && !excluded.has(other.key) &&
     sameCompanyRole({ company: other.company, role: other.title }, { company: gig.company, role: gig.title })
   ).map((other) => other.key);
   if (matches.length !== 1) return undefined;

@@ -15,6 +15,7 @@
 // title are ones that say purely how or where the work is done.
 import { getDb } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
+import { listingIdsOf } from "../store/listing-identity.js";
 import { foldText, keyTokens } from "../store/text-key.js";
 import { jobIdentities } from "./job-url.js";
 
@@ -355,8 +356,10 @@ interface QueueMatchRow {
  *    this very gig key always counts; one for another gig counts when
  *    sameCompanyRole() says so and it was submitted within the window
  *    (`windowDays`, default 180). One whose gig, ATS or board URL names
- *    the same job as any of `urls` counts at any age (#367). The earliest
- *    is returned.
+ *    the same job as any of `urls` counts at any age (#367), and so does
+ *    one that shares a board job id or an employer ATS posting with this
+ *    gig's own URL or apply URL (store/listing-identity.ts listingIdsOf(),
+ *    PANT-1963). The earliest is returned.
  * 2. The result log: an attempt on this gig key, on any platform, that
  *    ended `submitted`.
  * 3. Apply-queue items other than the caller's own row (`queueId`), for
@@ -383,22 +386,28 @@ export function findDuplicateApplication(input: FindDuplicateInput, opts: FindDu
     gigKey === input.gigKey || ((finishedAt === null || finishedAt > cutoff) && sameCompanyRole(input, { company, role }));
   const wanted = jobIdentities(...(input.urls ?? []));
   const sameJob = (...urls: (string | null)[]) => wanted.size > 0 && [...jobIdentities(...urls)].some((id) => wanted.has(id));
+  // The same listing under another gig key (PANT-1963): a shared board job
+  // id or employer ATS posting, from the gig's own URL or its apply URL.
+  const ownGig = db.prepare("SELECT url, apply_url FROM gigs WHERE key = ?").get(input.gigKey) as { url: string; apply_url: string | null } | undefined;
+  const ownListingIds = ownGig ? listingIdsOf(ownGig.url, ownGig.apply_url) : [];
+  const sameListing = (url: string, applyUrl: string | null) =>
+    ownListingIds.length > 0 && listingIdsOf(url, applyUrl).some((id) => ownListingIds.includes(id));
 
   const applications = db
     .prepare(
       `SELECT applications.gig_key, applications.channel, applications.submitted_at, applications.ats_url, applications.board_url,
-              gigs.title, gigs.company, gigs.url
+              gigs.title, gigs.company, gigs.url, gigs.apply_url
        FROM applications JOIN gigs ON gigs.key = applications.gig_key
        ORDER BY applications.submitted_at, applications.gig_key`,
     )
     .all() as unknown as {
       gig_key: string; channel: string; submitted_at: string; ats_url: string | null; board_url: string | null;
-      title: string; company: string | null; url: string;
+      title: string; company: string | null; url: string; apply_url: string | null;
     }[];
   for (const row of applications) {
     // A timestamp that cannot be read is treated as recent: the application still counts, and one bad row never stops the queue.
     const submitted = Number.isNaN(Date.parse(row.submitted_at)) ? new Date(nowMs).toISOString() : new Date(row.submitted_at).toISOString();
-    if (sameRole(row.gig_key, row.company, row.title, submitted) || sameJob(row.url, row.ats_url, row.board_url)) {
+    if (sameRole(row.gig_key, row.company, row.title, submitted) || sameJob(row.url, row.ats_url, row.board_url) || sameListing(row.url, row.apply_url)) {
       return {
         gigKey: row.gig_key,
         channel: row.channel,
