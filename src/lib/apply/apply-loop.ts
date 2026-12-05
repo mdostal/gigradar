@@ -34,6 +34,7 @@ import {
   type ApplyResult,
   type FormActuator,
 } from "./engine/index.js";
+import { configuredAsk, postedAsk, privatePayPriority } from "./pay.js";
 import { nextApplyItem, platformDailyCap, platformForUrl, recordApplyResult, remainingToday } from "./queue.js";
 import { resolveSubmitMode } from "./submit-policy.js";
 import { pickResume } from "../documents/resume-store.js";
@@ -132,12 +133,13 @@ export function applyKnowledgeFromConfig(config: Config, opts: DbOption & { gigK
   if (apply?.email) profile.email = apply.email;
   if (apply?.phone) profile.phone = apply.phone;
   if (apply?.linkedInUrl) profile.linkedin = apply.linkedInUrl;
+  const gig = opts.gigKey === undefined ? undefined : getGig(opts.gigKey, { db: opts.db });
   const own = opts.gigKey === undefined ? undefined : postingCategory(opts.gigKey);
   return {
     profile,
     rateAsks: {
-      hourly: config.applicationTerms?.hourlyAsk,
-      annual: config.applicationTerms?.annualAsk,
+      hourly: gig ? postedAsk(gig, "hour") ?? configuredAsk(gig, config, "hour") : config.applicationTerms?.hourlyAsk,
+      annual: gig ? postedAsk(gig, "year") ?? configuredAsk(gig, config, "year") : config.applicationTerms?.annualAsk,
     },
     recall: (question) =>
       recallAnswers(question, { db: opts.db })
@@ -269,6 +271,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   // unattended fill that nobody is watching helps no one, so nothing opens.
   const gig = getGig(item.gigKey, { db });
   if (!gig) return finish(stopped("skipped", `no gig with key "${item.gigKey}"`));
+  if (privatePayPriority(gig, config) < 0) return finish(stopped("skipped", "posted pay is below your configured pay floor"));
   if (opts.policyRetryAt) {
     const decision = evaluateAutoFire(item.gigKey, config, { db, now: nowIso(opts), channel: "agent" });
     if (!decision.fired) return finish(stopped("blocked", decision.reasons.join("; ")));

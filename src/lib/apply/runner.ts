@@ -22,6 +22,7 @@ import { applyRankBucketAiOverlay, ruleOnlyRankBucketAssignment } from "../match
 import { gigKey, listApplyQueue, listGigs, listGroupScores, recordScan, saveDraft } from "../store/index.js";
 import type { DbOption, RecordScanOptions, SourceScanBatch } from "../store/index.js";
 import { loadConfig } from "../config/load.js";
+import { assertDraftPayEligible, draftPayTerms } from "./pay.js";
 import { generateDraft, resolveApplicationFormat } from "./draft.js";
 
 /**
@@ -585,6 +586,7 @@ export async function stageApplication(
     );
   }
 
+  assertDraftPayEligible(r.gig, config);
   const format = resolveApplicationFormat(r.gig, config);
   // resume-store-multi-resume-and-tailoring story: `resumeId` selects which
   // of `config.applyProfile.resumes` this draft is grounded in -- omitted
@@ -594,7 +596,7 @@ export async function stageApplication(
   const confirmedAnswers = listConfirmedDraftAnswers(storeOpts.db);
   const content = await generateDraft(
     r.gig, config.profile, config.applyProfile, credential, format, resumeId,
-    config.applicationTerms, config.content ?? {}, confirmedAnswers, listAvoidedDraftPhrases(storeOpts.db),
+    draftPayTerms(r.gig, config), config.content ?? {}, confirmedAnswers, listAvoidedDraftPhrases(storeOpts.db),
   );
   saveDraft(gigKey(r.gig.sourceId, r.gig.externalId), content, storeOpts);
 
