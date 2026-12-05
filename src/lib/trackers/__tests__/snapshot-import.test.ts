@@ -114,8 +114,35 @@ describe("page extractors", () => {
     ]);
   });
 
+  it("reads only the applied list and keeps the board's exact status text", () => {
+    const ateam = getTracker("ateam")!;
+    expect(ateam.parse!(fixture("ateam-applied.html"))).toEqual([
+      {
+        company: "Juniper Test Labs", title: "Platform Architect", stageLabel: "Not selected",
+        updatedText: "Updated two days ago",
+        jobUrl: "https://platform.a.team/mission/0123456789abcdef01234567",
+        applicationUrl: "https://platform.a.team/mission/0123456789abcdef01234567/application",
+      },
+    ]);
+    const braintrust = getTracker("braintrust")!;
+    expect(braintrust.parse!(fixture("braintrust-open-applications.html"))).toEqual([
+      {
+        company: "Hawthorn Test Works", title: "Data Platform Lead", stageLabel: "Interview",
+        updatedText: "Yesterday", jobUrl: "https://app.usebraintrust.com/jobs/1000000207/",
+        applicationUrl: "https://app.usebraintrust.com/my-work/applications/test-41",
+      },
+      {
+        company: "Cedar Test Works", title: "Infrastructure Lead", stageLabel: "Client queue",
+        jobUrl: "https://app.usebraintrust.com/jobs/1000000208/",
+      },
+    ]);
+    expect(braintrust.parse!('<main><h1>Sign in</h1><a href="/jobs/123/">Browse jobs</a></main>')).toEqual([]);
+  });
+
   it("ship a script for every built-in tracker that stands alone and returns what parse() returns", () => {
     const pages: Record<string, string[]> = {
+      ateam: ["ateam-applied.html"],
+      braintrust: ["braintrust-open-applications.html"],
       wellfound: ["wellfound-ongoing.html", "wellfound-archived.html"],
       gofractional: ["gofractional-work.html", "gofractional-past-jobs.html"],
       linkedin: ["linkedin-applied-1.html", "linkedin-applied-2.html", "linkedin-interview.html", "linkedin-in-progress.html", "linkedin-saved.html"],

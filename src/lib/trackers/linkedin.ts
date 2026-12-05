@@ -289,7 +289,7 @@ function sessionStatePathFrom(cfg: SourceConfig): string {
  */
 function isConfigured(cfg: SourceConfig): boolean {
   const path = cfg.settings?.sessionStatePath;
-  return cdpUrlFrom(cfg) !== undefined || (typeof path === "string" && path.length > 0) || sessionBackendFrom(cfg) === "portunus";
+  return cdpUrlFrom(cfg) !== undefined || (typeof path === "string" && path.length > 0) || sessionBackendFrom(cfg) !== "local";
 }
 
 /** Reads the four tabs one after another, never side by side. */

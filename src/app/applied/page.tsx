@@ -58,6 +58,8 @@ export default function AppliedPage() {
               <dt>Sent</dt><dd>{timestamp(application.submittedAt)}</dd>
               <dt>Channel</dt><dd>{application.channel}</dd>
               <dt>Resume used</dt><dd>{application.resumeUsed ?? "Not recorded"}</dd>
+              <dt>Cover letter used</dt><dd>{application.coverLetterUsed === false ? "None" : application.coverLetterUsed ?? "Not recorded"}</dd>
+              <dt>Answer set used</dt><dd>{application.answerSetUsed ?? "Not recorded"}</dd>
               <dt>Answers used</dt>
               <dd>
                 {application.answersUsed === null ? "Not recorded" : Object.keys(application.answersUsed).length === 0 ? "None" : (

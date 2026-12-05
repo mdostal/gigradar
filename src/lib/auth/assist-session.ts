@@ -32,9 +32,10 @@
 // safety-critical and must never fork.
 import crypto from "node:crypto";
 import type { Browser, BrowserContext, Page } from "playwright";
-import { applyStorageStateToContext, domainMatchesAllowlist, filterStorageStateToAllowlist, readStorageStateFile, type StorageState } from "./browser-session.js";
+import { applyStorageStateToContext, domainMatchesAllowlist, filterStorageStateToAllowlist, type StorageState } from "./browser-session.js";
 import { acquireRealChrome, closeRealChrome, positionChromeWindowSideBySide, releaseRealChrome, type RealChromeHandle } from "./real-chrome.js";
-import { PORTUNUS_SESSION_ACCOUNT, readSessionViaPortunus, type SessionBackend } from "./session-backend.js";
+import type { SessionBackendId } from "./session-backend.js";
+import { openSessionBackend } from "./session-store.js";
 import { resolveEnvString } from "../config/load.js";
 import { sendDesktopNotification } from "../notify/desktop.js";
 import { resolveAllowedOrigins, resolveProfileUrl } from "../sources/origins.js";
@@ -145,7 +146,7 @@ export interface AssistSessionInfo {
 export async function resolveAssistSessionContext(
   sourceId: string,
   storageStatePathSetting?: string,
-  sessionBackend: SessionBackend = "local",
+  sessionBackend: SessionBackendId = "local",
   cfg: SourceConfig = { id: sourceId, enabled: true },
   listingUrl?: string,
 ): Promise<{ profileUrl: string; scopedStorageState: StorageState }> {
@@ -169,18 +170,10 @@ export async function resolveAssistSessionContext(
     );
   }
 
-  let rawStorageState: StorageState;
-  if (sessionBackend === "portunus") {
-    rawStorageState = await readSessionViaPortunus(sourceId, PORTUNUS_SESSION_ACCOUNT);
-  } else {
-    if (!storageStatePathSetting) {
-      throw new Error(
-        `${MODULE_PREFIX}: source "${sourceId}" is using the local session backend but no storageState path was supplied.`,
-      );
-    }
-    const resolvedPath = resolveEnvString(storageStatePathSetting, `source "${sourceId}" settings storageState path`);
-    rawStorageState = readStorageStateFile(resolvedPath);
-  }
+  const localPath = sessionBackend === "local" && storageStatePathSetting
+    ? resolveEnvString(storageStatePathSetting, `source "${sourceId}" settings storageState path`)
+    : undefined;
+  const rawStorageState = await openSessionBackend(sourceId, sessionBackend, localPath).read();
   const scopedStorageState = filterStorageStateToAllowlist(rawStorageState, [...allowedOrigins]);
 
   return { profileUrl, scopedStorageState };
@@ -190,7 +183,7 @@ export async function startAssistSession(
   sourceId: string,
   mode: AssistMode,
   storageStatePathSetting?: string,
-  sessionBackend: SessionBackend = "local",
+  sessionBackend: SessionBackendId = "local",
   cfg: SourceConfig = { id: sourceId, enabled: true },
   listingUrl?: string,
 ): Promise<AssistSessionInfo> {
@@ -228,13 +221,19 @@ export async function startAssistSession(
     // `browser.newContext({storageState})` always discards the persistent
     // profile's own real Google/SSO session; reuse `browser.contexts()[0]`
     // when persistent and seed it via applyStorageStateToContext() instead.
-    const existingContext = realChrome.persistent ? browser.contexts()[0] : undefined;
+    const existingContext = realChrome.persistent && sessionBackend !== "pantheon" ? browser.contexts()[0] : undefined;
     if (existingContext) {
       context = existingContext;
       await applyStorageStateToContext(context, scopedStorageState);
     } else {
       context = await browser.newContext({ storageState: scopedStorageState });
     }
+  } catch {
+    await safeCloseBrowser(browser, realChrome);
+    throw new Error(`${MODULE_PREFIX}: could not initialize the browser session for "${sourceId}".`);
+  }
+
+  try {
     page = await context.newPage();
     await page.goto(profileUrl);
   } catch (e) {

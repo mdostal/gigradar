@@ -471,3 +471,65 @@ it("uses retrieved material during generation and validates cover and free-text 
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+it("drafts from the matching career branch: cites its passages, gives the owner's dates, and picks the resume that branch came from", async () => {
+  const { createHash } = await import("node:crypto");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-draft-career-"));
+  vi.stubEnv("XDG_DATA_HOME", directory);
+  vi.stubEnv("XDG_CONFIG_HOME", directory);
+  try {
+    const generic = Buffer.from("Invented person. Generalist resume.");
+    const logistics = Buffer.from("Invented person. Dispatch Engineer, Kestrel Haulage, 2013 to 2017.");
+    const record = (data: Buffer, label: string) => ({ ...saveResume(data, "text/plain"), label, uploadedAt: "2026-01-01T00:00:00.000Z" });
+    const resumes = [record(generic, "Generic"), record(logistics, "Logistics")];
+    const evidence = {
+      source: "/corpus/resume-logistics.txt",
+      passage: "Dispatch Engineer, Kestrel Haulage, 2013 to 2017.",
+      offset: 17,
+      documentHash: createHash("sha256").update(logistics).digest("hex"),
+    };
+    const statement = "I was Dispatch Engineer at Kestrel Haulage from 2013 to 2016.";
+    const snapshot = {
+      failures: [], cacheHits: 0, rules: [],
+      tree: {
+        people: [], other: [],
+        employers: [{
+          kind: "employer" as const, name: "Kestrel Haulage", evidence: [evidence], dates: [],
+          children: [{
+            kind: "role" as const, name: "Dispatch Engineer", evidence: [evidence], children: [],
+            dates: [{ start: "2013", end: "2016", evidence: [], override: "kestrel-dispatch-dates" }],
+            supersededDates: [{ start: "2013", end: "2017", evidence: [evidence] }],
+            overrides: [{ topic: "kestrel-dispatch-dates", statement }],
+          }],
+        }],
+      },
+    };
+    const seen: Array<{ type: string; text?: string }> = [];
+    const request = async <T,>(_schema: unknown, blocks: Array<{ type: string; text?: string }>): Promise<T> => {
+      seen.push(...blocks);
+      return { coverText: "A plain cover note that is long enough to pass the sanity check.", answers: {} } as T;
+    };
+    const gig: Gig = { sourceId: "synthetic", externalId: "dispatch", title: "Dispatch Engineer", url: "https://example.com/dispatch" };
+    const draft = await generateDraft(
+      gig, REAL_PROFILE, { ...REAL_APPLY_PROFILE, resumes }, { kind: "claude-code-harness" }, "cover-letter", undefined,
+      undefined, undefined, [], [], { listContent: () => [], readProfile: async () => snapshot, request: request as never },
+    );
+
+    // The first resume is the default; the career branch that matches the gig came from the second.
+    expect(draft.resumeId).toBe(resumes[1]!.id);
+    expect(draft.resumeChoiceEvidence).toEqual(evidence);
+    expect(draft.profileEvidence).toContainEqual(evidence);
+
+    const career = seen.find((block) => block.text?.startsWith("Relevant imported career passages follow."))!.text!;
+    const entries = JSON.parse(career.slice(career.indexOf("\n") + 1)) as Array<Record<string, unknown>>;
+    expect(entries).toContainEqual({
+      employer: "Kestrel Haulage", kind: "role", name: "Dispatch Engineer",
+      dates: { start: "2013", end: "2016" }, ownerConfirmed: [statement], passages: [evidence.passage],
+    });
+    // The date the owner replaced is not sent as a date.
+    expect(entries.map((entry) => JSON.stringify(entry.dates ?? null)).join()).not.toContain("2017");
+  } finally {
+    vi.unstubAllEnvs();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

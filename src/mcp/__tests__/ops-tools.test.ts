@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   credential: { value: undefined as undefined | { kind: "api-key"; provider: "anthropic"; value: string } },
   runRadar: vi.fn(),
+  keepAliveSession: vi.fn(),
   fetchGoFractional: vi.fn(),
   fetchWellfound: vi.fn(),
 }));
@@ -17,6 +18,10 @@ vi.mock("../../lib/config/env-store.js", async (importOriginal) => ({
 vi.mock("../../lib/apply/runner.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/apply/runner.js")>()),
   runRadar: mocks.runRadar,
+}));
+vi.mock("../../lib/auth/session-keepalive.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/auth/session-keepalive.js")>()),
+  keepAliveSession: mocks.keepAliveSession,
 }));
 // The trackers' own fetch is the only thing replaced: the registry, the
 // shared reconciler and the store are real.
@@ -48,6 +53,7 @@ const SOURCES = [
 beforeEach(() => {
   mocks.credential.value = undefined;
   mocks.runRadar.mockReset();
+  mocks.keepAliveSession.mockReset();
   mocks.fetchGoFractional.mockReset();
   mocks.fetchWellfound.mockReset();
 });
@@ -60,6 +66,48 @@ describe("run_scan", () => {
     expect(result).toEqual({ passedCount: 2, newCount: 1, errors: [{ sourceId: "braintrust", message: "boom" }] });
     expect(mocks.runRadar.mock.calls[0]?.[0].sources.map((s: { id: string }) => s.id)).toEqual(["braintrust", "gofractional", "my-board"]);
     expect(getLastScanCycle()).toMatchObject({ sourcesTotal: 2, incompleteSourceIds: ["braintrust"] });
+  });
+
+  it("refreshes Portunus-backed saved sessions after the scan and reports the ones that failed (PANT-1845)", async () => {
+    saveConfig(validConfigDoc({
+      sources: [
+        { id: "gofractional", enabled: true, settings: { sessionBackend: "portunus" } },
+        { id: "ateam", enabled: true, settings: { sessionBackend: "portunus" } },
+        // Its scan failed, so its session is not refreshed.
+        { id: "wellfound", enabled: true, settings: { sessionBackend: "portunus" } },
+      ],
+    }));
+    mocks.runRadar.mockResolvedValue({ results: [], passed: [], errors: [{ sourceId: "wellfound", message: "needs login" }], newlyInsertedKeys: [] });
+    mocks.keepAliveSession.mockImplementation(async (target: { sourceId: string }) => {
+      if (target.sourceId === "ateam") throw new Error("sign in again");
+    });
+
+    const result = parseJsonResult(await callTool("run_scan")) as { sessionRefreshFailures?: string[] };
+
+    expect(mocks.keepAliveSession.mock.calls.map(([target, source]) => [target.sourceId, source.id])).toEqual([
+      ["gofractional", "gofractional"],
+      ["ateam", "ateam"],
+    ]);
+    // Source ids only: the refresh error text is not returned.
+    expect(result.sessionRefreshFailures).toEqual(["ateam"]);
+    expect(JSON.stringify(result)).not.toContain("sign in again");
+  });
+
+  it("does not refresh a session that is disabled or not Portunus-backed, and omits sessionRefreshFailures when none failed", async () => {
+    saveConfig(validConfigDoc({
+      sources: [
+        { id: "gofractional", enabled: false, settings: { sessionBackend: "portunus" } },
+        { id: "ateam", enabled: true, settings: {} },
+        { id: "wellfound", enabled: true, settings: { sessionBackend: "portunus" } },
+      ],
+    }));
+    mocks.runRadar.mockResolvedValue({ results: [], passed: [], errors: [], newlyInsertedKeys: [] });
+    mocks.keepAliveSession.mockResolvedValue(undefined);
+
+    const result = parseJsonResult(await callTool("run_scan")) as Record<string, unknown>;
+
+    expect(mocks.keepAliveSession.mock.calls.map(([target]) => target.sourceId)).toEqual(["wellfound"]);
+    expect(result).not.toHaveProperty("sessionRefreshFailures");
   });
 
   it("is a clean tool error with no config", async () => {
@@ -100,7 +148,8 @@ describe("reconcile_statuses", () => {
   it("errors for a tracker whose source is not configured, and for an id that is no tracker", async () => {
     saveConfig(validConfigDoc({ sources: SOURCES }));
     expect(expectToolError(await callTool("reconcile_statuses", { sourceId: "wellfound" }))).toContain('no "wellfound" source configured');
-    expect(expectToolError(await callTool("reconcile_statuses", { sourceId: "braintrust" }))).toContain('no status tracker "braintrust"');
+    expect(expectToolError(await callTool("reconcile_statuses", { sourceId: "braintrust" }))).toContain("import_tracker_rows");
+    expect(expectToolError(await callTool("reconcile_statuses", { sourceId: "unknown-board" }))).toContain('no status tracker "unknown-board"');
     expect(mocks.fetchWellfound).not.toHaveBeenCalled();
   });
 });
@@ -120,6 +169,25 @@ describe("import_tracker_rows and list_trackers", () => {
 
     const again = parseJsonResult(await callTool("import_tracker_rows", { trackerId: "wellfound", rows: [ROW] })) as { found: unknown[]; current: unknown[] };
     expect([again.found.length, again.current.length]).toEqual([0, 1]);
+  });
+
+  it.each([
+    { id: "ateam", url: "https://platform.a.team/mission/0123456789abcdef01234567", key: "0123456789abcdef01234567", label: "Not selected", stage: "rejected" },
+    { id: "braintrust", url: "https://app.usebraintrust.com/jobs/1000000207/", key: "1000000207", label: "Interview", stage: "interview" },
+  ])("imports $id rows using the board's job ID and stage map", async ({ id, url, key, label, stage }) => {
+    const rows = [
+      { company: "Alder Test Labs", title: "Platform Lead", stageLabel: label, jobUrl: url },
+      { company: "Birch Test Labs", title: "Systems Lead", stageLabel: "Client queue" },
+    ];
+    const result = parseJsonResult(await callTool("import_tracker_rows", { trackerId: id, rows }));
+    expect(result).toMatchObject({
+      trackerId: id,
+      found: expect.arrayContaining([expect.objectContaining({ gigKey: `${id}:${key}`, stage, gigCreated: true })]),
+      unknownLabels: [{ label: "Client queue", title: "Systems Lead" }],
+    });
+    expect(parseJsonResult(await callTool("list_trackers"))).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id, canFetch: false, extractorScript: expect.any(String), lastRun: expect.objectContaining({ outcome: "ok" }) }),
+    ]));
   });
 
   it("takes a saved page instead of rows", async () => {

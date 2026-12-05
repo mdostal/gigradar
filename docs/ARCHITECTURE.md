@@ -599,7 +599,7 @@ than assume this one generalizes.
 - [x] App icon picker (`icon-picker` story) — `Config.appIcon` (optional, defaults to `"iso-radar"`), an id into `src/lib/app-icons.ts`'s `APP_ICONS` registry (the original hand-drawn `"classic"` mark plus 10 Gemini-generated candidates). Drives the web app's favicon (`layout.tsx`'s `generateMetadata()`, reading raw config server-side) and a small nav-header mark, plus the desktop app's bundle icon (`src-tauri/icons/`, regenerated from the same source via `npx tauri icon`). A visual picker grid lives in `/config`'s new "Appearance" section, with a link to vote/suggest more on GitHub Discussions.
 - [x] Dashboard table rebuilt on TanStack Table (`src/app/dashboard-client.tsx`) — replaces the prior hand-rolled `<table>` + top filter panel. Every column now has both a sort control and its own filter control in the header: independent title/company text filters (previously one combined search box), tier/source/status filters, a min-rate threshold, a max-weekly-hours threshold, and a seen-within-window preset (24h/7d/30d) — the last three genuinely new. Sorting reuses `dashboard-sort.ts`'s `compareByField()` domain logic (tier/status rank, nullable-last, stable) unchanged via a thin `sortingFn` adapter.
 - [x] LLM+Playwright profile-assist, 3 autonomy modes (`profile-assist` epic) — `src/lib/apply/profile-suggest.ts` (single-shot suggest) and `src/lib/apply/profile-assist-loop.ts` (multi-turn `guided`/`full-auto` tool-use loop, ref-validated click/fill), at `/profile-assist`. See "LLM+Playwright profile-assist" below.
-- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 66 tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
+- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 69 tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
 - [x] Pantheon adapter (`pantheon-adapter` story, PANT-1207) — `/api/pantheon/*`: trigger a run, read its status, read the shortlist with per-rule reasons, stage (never submit) a draft; credentials via Pantheon's secrets facade. See "Pantheon adapter" below and [`docs/pantheon-adapter.md`](./pantheon-adapter.md).
 - [x] Real-Chrome spawn-then-attach + Portunus session backend + LLM capture-readiness check (`oauth-session-capture-v2` epic) — `src/lib/auth/real-chrome.ts`, `src/lib/auth/session-backend.ts`, `src/lib/auth/capture-guidance.ts`. Fixes Google OAuth rejecting Capture Login under `chromium.launch()`'s automation fingerprints. See "Real-Chrome sessions + Portunus backend" below.
 - [x] Custom, config-only LLM-driven `Source` adapters (`llm-custom-sources` epic) — `SourceConfig.kind: "custom-llm"`, `src/lib/sources/custom-llm-source.ts`, `src/lib/sources/custom-source-recipe.ts` (cached-selector-recipe fast path, LLM-derivation fallback), a "Custom (LLM)" toggle + "Test extraction now" in `/config`. The core/user-layer boundary fix this doc's own opening rule has been pointing at since the first epic — an owner adds ANY site with zero edits to this repo. See "Custom LLM sources" below.
@@ -1477,16 +1477,12 @@ not a public tool you can install. This section documents an
 owner-selectable alternative to the local AES-256-GCM vault for storing a
 captured browser session — never a forced migration, gracefully absent
 (not broken, and never shown in the UI at all) for OSS users without
-Portunus installed. If you'd rather store sessions in your own secrets
-backend (1Password CLI, Vault, etc.), `session-backend.ts`'s
-`SessionBackend` union is the extension point to fork/add a case to today;
-a real registered-plugin interface for this is a reasonable follow-up, not
-yet built.
-`isPortunusAvailable()` runs a real, live `portunus --version` check
-(cached per-process, never assumed) before anything tries to use it.
-`sessionBackendFrom(cfg)` resolves `SourceConfig.settings.sessionBackend`
-(`"local"`, the default when absent, or `"portunus"`; throws on any other
-value). `writeSessionViaPortunus()`/`readSessionViaPortunus()` shell out to
+Portunus installed. The `SessionBackend` interface in `session-backend.ts`
+defines session reads and writes. The factories in `session-store.ts`
+implement the contract for local encrypted files, the Portunus CLI and
+the Pantheon secrets facade. `sessionBackendFrom(cfg)` resolves
+`SourceConfig.settings.sessionBackend` (`"local"` by default, `"portunus"`,
+or `"pantheon"`; throws on an invalid value). `writeSessionViaPortunus()`/`readSessionViaPortunus()` shell out to
 `portunus session store/load <site> <account> --stdin` — the session JSON
 is piped via stdin on write and read back from Portunus's own 0600 tempfile
 on load (deleted immediately after reading), **never** as a command-line
@@ -1497,6 +1493,36 @@ storageState shape check `browser-session.ts`'s `readStorageStateFile()`
 uses (`isStorageStateShape()`, exported for exactly this reuse). Never a
 silent fallback: a Portunus failure is a real, surfaced error — a caller
 that wants "try Portunus, fall back to local" must implement that itself.
+
+### Session refresh and sign-in alerts (PANT-1845)
+
+- **Refresh.** `keepAliveSession()` (`session-keepalive.ts`) now writes a
+  Portunus-backed session back to Portunus, and only after the site's own
+  `isAuthenticated` check passes again and the scoped state still has
+  cookies; otherwise it throws "sign in again" and the stored record is
+  left alone. A Portunus-backed keepalive uses the captured account only
+  (`BrowserSessionOptions.snapshotOnly`), with no recovery through another
+  browser profile. The local backend is unchanged. Callers: the
+  scheduler's keepalive job, and the MCP `run_scan` tool, which after a
+  scan refreshes each enabled, Portunus-backed `KEEPALIVE_TARGETS` source
+  whose scan did not error (about 20s of dwell per source). `run_scan`
+  returns the ids of the sources whose refresh failed in
+  `sessionRefreshFailures`, never the error text or any session data.
+- **Readiness and expiry.** `inspectSession(cfg)` (`session-readiness.ts`)
+  returns `readiness` plus two deadlines without opening a browser:
+  `vaultExpiry`, the Portunus record's retention deadline
+  (`readSessionWithExpiryViaPortunus()`), and `cookieExpiry`, the earliest
+  persistent expiry among the cookies named in
+  `settings.sessionExpiryCookieNames`. It reads expiry timestamps, never
+  cookie values. `checkSessionReadiness()` is the same check reduced to
+  the readiness value.
+- **Alerts.** The dashboard's `SessionAlerts` server component
+  (`src/app/session-alerts.tsx`) reads the raw config, and for each enabled
+  source shows "Sign in needed" (no usable session, or a deadline passed)
+  or a warning within seven days of the earlier deadline, with a link to
+  a T3 sign-in draft, the site's own sign-in page for sources that offer
+  Google sign-in, and the Connections page. A site can revoke a session
+  before either deadline, so the alert is a prompt, not a guarantee.
 
 ### `src/lib/auth/capture-guidance.ts`
 
@@ -2897,7 +2923,7 @@ fixtures, not a live site.
 ## Agent integration: MCP server (`agent-integration` epic)
 
 `src/mcp/server.ts` (`npm run mcp`) exposes gigradar over the Model Context
-Protocol via stdio: 66 tools, registered from
+Protocol via stdio: 69 tools, registered from
 `src/mcp/tools/*.ts` and `src/mcp/apps/register.ts`, that cover the dashboard loop.
 They are thin clients of `src/lib` (shared helpers such as display filters
 and metrics live in `src/lib`, never `src/app`, which `src/mcp` must not
@@ -2937,6 +2963,66 @@ The MCP server is becoming GigRadar's main user surface inside T3 Code
 (tools plus MCP Apps). What moves to T3, what we drop and what stays as a
 local fallback page is decided in [`docs/t3-integration.md`](./t3-integration.md).
 
+## Career tree (`src/lib/profile-ingestion/tree.ts`, `corpus.ts`, `overrides.ts`, PANT-1849)
+
+The config `Profile` is a short summary. The career tree is the long
+record behind it: every employer, dated role, client, project and skill
+found in the owner's career documents, each with the file and passage it
+came from. It lives only in the owner's data directory
+(`<dataDir>/profile/`), never in config and never in this repo.
+
+- **Import** (`npm run profile:ingest -- <files or folders> [--site <url>]
+  [--linkedin <export dir>]`, `ingestProfileCorpus()` in `corpus.ts`).
+  Folders are walked recursively. `.md`, `.txt` and `.csv` are read as
+  text, `.pdf` through `pdftotext`, `.docx` `.doc` `.odt` `.rtf` through
+  `soffice`. A LinkedIn export's `Positions.csv` and `Skills.csv` are
+  parsed directly, with no model call, wherever they sit in a folder. A
+  site is crawled from the URL given (a page or a sitemap): same origin only, at most 20
+  pages, through the same SSRF-checked `fetchAndExtractLink()` the profile
+  form uses. A file that cannot be read or extracted is listed in
+  `failures` with its stage and the run continues.
+- **Extraction** (`ingestProfileDocuments()` in `tree.ts`). Each document
+  goes to the model once and comes back as claims
+  (`{kind, name, employer, start, end, passage}`). A claim is kept only
+  if its `passage` occurs verbatim in the document; an extraction that
+  cites text the document does not contain fails that document. Claims
+  are cached in `profile/extractions/<sha256 of the text>.json`, so a
+  second run over an unchanged corpus makes no model call.
+- **Tree.** `{people, employers, other}` of `ProfileNode`. Every node
+  carries `evidence` (source, passage, offset, hash of the file). Nodes of
+  one kind and name merge; an employer's name is compared without its
+  legal suffix (`Inc`, `LLC`, `Ltd`, ...), so an old and a current resume
+  land on one employer node. Where documents give different dates, the
+  node keeps each range with its own evidence (`dates` has more than one
+  entry): a conflict is shown, never silently resolved.
+- **Owner rules** (`overrides.ts`). What the documents get wrong, the
+  owner corrects with a rule, and a rule always wins. A rule is an answer
+  memory row with category `profile-rule`: `question` is the owner's
+  statement in plain words, `answer` is the rule as JSON
+  (`same-employer`, `not-employer`, `set-dates`, `rename`, `remove`). So
+  rules are listed, corrected, deleted and copied to a memory backend like
+  any saved answer. They are applied in `readProfile()` on every read and
+  never written into `tree.json`, so a rule takes effect at once and a
+  re-import cannot undo it. A node a rule changed carries `overrides`
+  (topic and statement); dates a rule replaced move to `supersededDates`
+  with their evidence. The snapshot's `rules` lists every saved rule with
+  the number of nodes it changed; a rule that matched nothing or is not
+  valid JSON is listed with that, never dropped. Because a rule is not
+  an answer to a form question, `profile-rule` rows are left out of
+  `listConfirmedDraftAnswers()` and of `recallAnswers(query)`.
+- **Readers.** All go through `readProfile()` (`profile-store.ts`): the
+  `/profile` page, the MCP tools `get_profile_tree`, `search_profile` and
+  `save_profile_rule`, and `generateDraft()`, which searches the tree for
+  the gig's title and description, sends the matching branch (passages,
+  a date range only when there is exactly one, and the owner's statements
+  as `ownerConfirmed`), picks the stored resume whose file that branch was
+  read from when no resume was chosen, and stamps the passages on the
+  draft as `profileEvidence` / `resumeChoiceEvidence`.
+
+A free-text statement is not turned into a rule automatically: whoever
+saves it (the owner's agent through `save_profile_rule`) picks the rule
+shape, and the statement is kept beside it.
+
 ## Pantheon adapter (`pantheon-adapter` story, PANT-1207)
 
 `src/lib/pantheon/` + `src/app/api/pantheon/*` let Pantheon trigger a run,
@@ -2967,12 +3053,11 @@ the rest of this doc:
   never-return discipline as "Secrets" above.
 - The `127.0.0.1` binding of `dev`/`start` is unchanged; how Pantheon
   reaches the port is its compose service's concern, not this repo's.
-- **Known gap ([#210](https://github.com/mdostal/gigradar/issues/210)):**
-  inside Pantheon's hermetic container the browser-session sources
-  (GoFractional, A.Team, Wellfound, browser-session custom sources) have no
-  working credential path: the `portunus` backend needs a host binary, and
-  a `local` session file can only be captured on that machine. Public
-  sources work.
+- Browser-session sources can select the Pantheon vault with
+  `settings.sessionBackend: "pantheon"`. The facade delivers the session
+  to the browser without a host Portunus CLI. See the
+  [browser session setup](./pantheon-adapter.md#browser-sessions).
+
 
 ## Apply-quality evals (PANT-1847)
 
