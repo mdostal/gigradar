@@ -359,7 +359,9 @@ function settingsToPairs(settings: Record<string, unknown> | undefined): Setting
  */
 function showsCaptureLogin(source: DraftSource): boolean {
   if (source.id in SOURCE_ORIGINS) return true;
-  return source.isCustom && source.settings.some((p) => p.key === "customAuth" && p.value === "browser-session");
+  const hasSetting = (key: string) => source.settings.some((pair) => pair.key === key && pair.value.trim());
+  return (source.isCustom && source.settings.some((p) => p.key === "customAuth" && p.value === "browser-session")) ||
+    (!source.isGmailDigest && hasSetting("loginUrl") && hasSetting("allowedOrigins"));
 }
 
 /**

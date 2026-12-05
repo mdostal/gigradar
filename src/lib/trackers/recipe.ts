@@ -43,9 +43,10 @@ export type TrackerSelectors = z.infer<typeof trackerSelectors>;
 
 // Rebuild a small, inert DOM shape out of fixed HTML tags. No attribute,
 // text, custom element name, comment, URL or script goes to the model.
-export function pageShape(html: string): string {
+export function pageShape(html: string, markStatusCandidates = false): string {
   const { document } = parseHTML(html);
   const known = new RegExp(`^(?:${tags})$`);
+  const labels = new Set<string>(observedLabels);
   let remaining = 90_000;
   function shape(element: Element, depth: number): string {
     const tag = element.localName;
@@ -56,7 +57,9 @@ export function pageShape(html: string): string {
       if (remaining < 12) break;
       children.push(shape(child, depth + 1));
     }
-    return `<${tag}>${children.join("")}</${tag}>`;
+    const statusHint = markStatusCandidates && element.children.length === 0 &&
+      labels.has(element.textContent?.trim().toLowerCase() ?? "") ? " data-status-candidate" : "";
+    return `<${tag}${statusHint}>${children.join("")}</${tag}>`;
   }
   return shape(document.body, 0);
 }
@@ -109,21 +112,22 @@ export async function captureAppliedPage(cfg: SourceConfig, listUrl: string, row
   const allowedOrigins = resolveAllowedOrigins(cfg.id, cfg);
   if (!allowedOrigins) throw new Error("Configure settings.allowedOrigins for this source first.");
   const url = appliedPageUrl(listUrl, allowedOrigins);
+  const onList = (currentUrl: string) => {
+    const current = new URL(currentUrl);
+    return current.origin === url.origin && current.pathname.replace(/\/$/, "") === url.pathname.replace(/\/$/, "");
+  };
   return withBrowserSession({
     sourceId: cfg.id,
     storageStatePathSetting: typeof cfg.settings?.sessionStatePath === "string" ? cfg.settings.sessionStatePath : undefined,
     sessionBackend: sessionBackendFrom(cfg),
     allowedOrigins,
     url: url.href,
-    isAuthenticated: async (page) => {
-      const current = new URL(page.url());
-      return current.origin === url.origin && current.pathname.replace(/\/$/, "") === url.pathname.replace(/\/$/, "") &&
-        !(await page.locator('input[type="password"]:visible').count());
-    },
+    isAuthenticated: async (page) => onList(page.url()) && !(await page.locator('input[type="password"]:visible').count()),
     attended: false,
   }, async (page) => {
     if (rowSelector) await page.locator(rowSelector).first().waitFor({ timeout: 15_000 });
     else await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
+    if (!onList(page.url())) throw new Error("The board navigated away from its applications list.");
     return page.content();
   });
 }

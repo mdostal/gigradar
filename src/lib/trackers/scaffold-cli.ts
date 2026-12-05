@@ -151,13 +151,17 @@ async function main() {
       output: Output.object({ schema: trackerDesign }),
       abortSignal: AbortSignal.timeout(60_000),
       maxRetries: 0,
-      system: "Design a CSS extractor for an application list. The supplied HTML is structural only. Use common HTML tags, descendants, direct children and :nth-of-type(N) only. Select repeated application rows, then company, title and status relative to the row. Set uncertain optional fields to null. Empty must be null unless a dedicated empty state is structurally identifiable. Map only unambiguous labels, leaving ambiguous labels such as accepted, declined and closed unmapped.",
-      prompt: pageShape(html),
+      system: "Design a CSS extractor for an application list. The supplied HTML is structural only. Use common HTML tags, descendants, direct children and :nth-of-type(N) only. A fixed data-status-candidate marker indicates a possible status field. Select repeated application rows, then company, title and status relative to the row. Set uncertain optional fields to null. Empty must be null unless a dedicated empty state is structurally identifiable. Map only unambiguous labels, leaving ambiguous labels such as accepted, declined and closed unmapped.",
+      prompt: pageShape(html, true),
     }));
   } catch {
     throw new Error("The configured LLM could not generate a valid tracker design.");
   }
-  const recipe = trackerRecipe.parse({ ...design, id, listUrl });
+  const recipe = trackerRecipe.parse({
+    ...design, id, listUrl,
+    // A capture with applications cannot verify a board's empty state.
+    selectors: { ...design.selectors, empty: null },
+  });
   const liveRows = readRecipeRows(html, recipe);
   if (!liveRows.length) throw new Error("Capture an applications page with at least one application to verify the tracker.");
   const liveLabels = new Set(liveRows.map(({ stageLabel }) => stageLabel.toLowerCase()));
