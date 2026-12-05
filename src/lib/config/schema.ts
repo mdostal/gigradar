@@ -267,6 +267,7 @@ export const ApplyConfigSchema = z
   .strict();
 
 export const ConfigSchema = z.object({
+  applicationAnalytics: z.object({ minimumApplications: z.number().int().positive() }).optional(),
   profile: ProfileSchema,
   sources: z.array(SourceConfigSchema),
   // multi-group-architecture epic: replaces the old flat needs/roleArea
