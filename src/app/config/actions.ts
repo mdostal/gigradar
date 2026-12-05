@@ -190,12 +190,12 @@ function withSessionStatePath(
  * Finds `sourceId`'s raw entry in `rawSources` and resolves which session
  * backend it's configured for via session-backend.ts's sessionBackendFrom()
  * — "local" (the default, when the source has no entry yet or no
- * settings.sessionBackend) or "portunus". This is deliberately a READ of
+ * settings.sessionBackend) or a configured vault. This is deliberately a READ of
  * whatever's already configured (set via the /config Settings editor, same
  * convention as every other per-source setting) — Capture Login itself
  * never lets the user pick a backend ad hoc.
  */
-function rawSessionBackendFor(rawSources: unknown, sourceId: string): "local" | "portunus" {
+function rawSessionBackendFor(rawSources: unknown, sourceId: string) {
   return sessionBackendFrom(rawSourceConfigFor(rawSources, sourceId));
 }
 

@@ -73,10 +73,9 @@ import { applyStorageStateToContext, filterStorageStateToAllowlist, type Storage
 import { acquireRealChrome, closeRealChrome, releaseRealChrome, type RealChromeHandle } from "./real-chrome.js";
 import {
   PORTUNUS_SESSION_ACCOUNT,
-  PORTUNUS_SESSION_TTL_SECONDS,
-  writeSessionViaPortunus,
-  type SessionBackend,
+  type SessionBackendId,
 } from "./session-backend.js";
+import { openSessionBackend } from "./session-store.js";
 
 const MODULE_PREFIX = "gigradar session-capture";
 
@@ -408,7 +407,7 @@ export type FinishCaptureResult =
  * failure alike — once `finishCapture()` has been called for an id, that
  * capture is over either way.
  */
-export async function finishCapture(captureId: string, sessionBackend: SessionBackend = "local"): Promise<FinishCaptureResult> {
+export async function finishCapture(captureId: string, sessionBackend: SessionBackendId = "local"): Promise<FinishCaptureResult> {
   const entry = captures.get(captureId);
   if (!entry) {
     throw new Error(`${MODULE_PREFIX}: capture not found or already expired (id "${captureId}").`);
@@ -444,7 +443,7 @@ export async function finishCapture(captureId: string, sessionBackend: SessionBa
 export async function persistCapturedSession(
   sourceId: string,
   rawStorageState: StorageState,
-  sessionBackend: SessionBackend,
+  sessionBackend: SessionBackendId,
   allowedOrigins?: string[],
 ): Promise<FinishCaptureResult> {
   const resolvedOrigins = allowedOrigins ?? SOURCE_ORIGINS[sourceId];
@@ -462,12 +461,12 @@ export async function persistCapturedSession(
   }
 
   if (sessionBackend === "portunus") {
-    await writeSessionViaPortunus(sourceId, PORTUNUS_SESSION_ACCOUNT, filtered, PORTUNUS_SESSION_TTL_SECONDS);
+    await openSessionBackend(sourceId, sessionBackend).write(filtered);
     return { backend: "portunus", site: sourceId, account: PORTUNUS_SESSION_ACCOUNT };
   }
 
   const destPath = sessionStatePathFor(sourceId);
-  writeStorageStateAtomically(destPath, filtered);
+  await openSessionBackend(sourceId, sessionBackend, destPath).write(filtered);
   return { backend: "local", path: destPath };
 }
 

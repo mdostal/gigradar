@@ -25,7 +25,7 @@ import path from "node:path";
 import { decrypt, encrypt, getOrCreateKey } from "../security/vault.js";
 import { hasAnyEncryptedFile } from "../config/load.js";
 import { getDefaultDataDir } from "../store/path.js";
-import { readSecretViaPortunus, writeSecretViaPortunus, type SessionBackend } from "./session-backend.js";
+import { readSecretViaPortunus, writeSecretViaPortunus, type SessionBackendId } from "./session-backend.js";
 
 const MODULE_PREFIX = "gigradar oauth2";
 
@@ -191,7 +191,7 @@ export async function exchangeCodeForTokens(
 export async function getValidAccessToken(
   provider: OAuthProvider,
   sourceId: string,
-  backend: SessionBackend,
+  backend: SessionBackendId,
   clientId: string,
   clientSecret: string,
 ): Promise<string> {
@@ -218,8 +218,9 @@ export async function storeTokenSet(
   provider: OAuthProvider,
   sourceId: string,
   tokenSet: OAuthTokenSet,
-  backend: SessionBackend,
+  backend: SessionBackendId,
 ): Promise<void> {
+  if (backend === "pantheon") throw new Error("The Pantheon session backend supports browser sessions only.");
   if (backend === "portunus") {
     await writeSecretViaPortunus(portunusSite(provider, sourceId), PORTUNUS_OAUTH_ACCOUNT, tokenSet, PORTUNUS_OAUTH_TTL_SECONDS);
     return;
@@ -228,7 +229,8 @@ export async function storeTokenSet(
 }
 
 /** Reads the stored token set for `provider`/`sourceId` via `backend` — throws a specific "not connected" error if nothing is stored. */
-export async function loadTokenSet(provider: OAuthProvider, sourceId: string, backend: SessionBackend): Promise<OAuthTokenSet> {
+export async function loadTokenSet(provider: OAuthProvider, sourceId: string, backend: SessionBackendId): Promise<OAuthTokenSet> {
+  if (backend === "pantheon") throw new Error("The Pantheon session backend supports browser sessions only.");
   if (backend === "portunus") {
     return readSecretViaPortunus(portunusSite(provider, sourceId), PORTUNUS_OAUTH_ACCOUNT, isOAuthTokenSetShape, "OAuth token set");
   }
@@ -236,7 +238,8 @@ export async function loadTokenSet(provider: OAuthProvider, sourceId: string, ba
 }
 
 /** Deletes the stored token set for `provider`/`sourceId` via `backend` — idempotent, never throws for an already-disconnected source. */
-export async function deleteTokenSet(provider: OAuthProvider, sourceId: string, backend: SessionBackend): Promise<void> {
+export async function deleteTokenSet(provider: OAuthProvider, sourceId: string, backend: SessionBackendId): Promise<void> {
+  if (backend === "pantheon") throw new Error("The Pantheon session backend supports browser sessions only.");
   if (backend === "portunus") {
     // Portunus has no documented "delete" subcommand as of the version
     // this repo has live-verified (see session-backend.ts's header

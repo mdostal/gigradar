@@ -1,3 +1,4 @@
+import { openSessionBackend } from "./session-store.js";
 // stale-pages-and-source-status epic, source-login-status-badge story. A
 // cheap, passive check for the /config Sources list badge and the
 // dashboard's sign-in alerts (src/app/session-alerts.tsx) — deliberately
@@ -17,7 +18,7 @@
 import { resolveAllowedOrigins, resolveLoginUrl, SOURCE_ORIGINS } from "../sources/origins.js";
 import { resolveEnvString } from "../config/load.js";
 import type { SourceConfig } from "../types.js";
-import { filterStorageStateToAllowlist, readStorageStateFile } from "./browser-session.js";
+import { filterStorageStateToAllowlist } from "./browser-session.js";
 import { PORTUNUS_SESSION_ACCOUNT, readSessionWithExpiryViaPortunus, sessionBackendFrom } from "./session-backend.js";
 import { sessionStatePathFor } from "./session-capture.js";
 
@@ -61,13 +62,17 @@ export async function inspectSession(cfg: SourceConfig): Promise<{
   }
 
   try {
+    const backend = sessionBackendFrom(cfg);
     const configuredPath = cfg.settings?.sessionStatePath;
-    const { session, vaultExpiry } = sessionBackendFrom(cfg) === "portunus"
+    const localPath = backend === "local"
+      ? (typeof configuredPath === "string" && configuredPath.length > 0
+        ? resolveEnvString(configuredPath, "session state path")
+        : sessionStatePathFor(cfg.id))
+      : undefined;
+    const { session, vaultExpiry } = backend === "portunus"
       ? await readSessionWithExpiryViaPortunus(cfg.id, PORTUNUS_SESSION_ACCOUNT)
       : {
-        session: readStorageStateFile(typeof configuredPath === "string" && configuredPath.length > 0
-          ? resolveEnvString(configuredPath, "session state path")
-          : sessionStatePathFor(cfg.id)),
+        session: await openSessionBackend(cfg.id, backend, localPath).read(),
         vaultExpiry: null,
       };
     const domains = resolveAllowedOrigins(cfg.id, cfg);
