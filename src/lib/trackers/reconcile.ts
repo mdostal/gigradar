@@ -1,4 +1,4 @@
-import { TrackerCountGap } from "./count-gap.js";
+import { TrackerCountGap, TrackerParseFailed } from "./count-gap.js";
 // The one reconciler every status tracker shares (#289): rows from a
 // board's applications page in, stage history out. It takes rows from
 // anywhere (a tracker's own fetch, a pasted snapshot), so nothing here
@@ -21,8 +21,11 @@ export interface TrackerSyncResult {
   trackerId: string;
   /** Rows read from the board. */
   rows: number;
-  outcome?: "ok" | "partial";
+  outcome?: "ok" | "partial" | "parse-failed";
   reportedRows?: number;
+  /** With `parse-failed`: the page that showed job rows none of which could be read, and how many it showed. */
+  pageUrl?: string;
+  jobRows?: number;
   /** Applications whose stage changed. */
   moved: { gigKey: string; title: string; company: string | null; from: ApplicationStage; to: ApplicationStage; label: string }[];
   /** Applications gigradar did not know about, now recorded as found on the board. `gigCreated` is false when the gig was already stored (under any source). */
@@ -138,6 +141,20 @@ export function recordPartialTrackerRun(trackerId: string, gap: TrackerCountGap,
     moved: [], found: [], current: [], events: [], unfinished: [], unmatched: [], unknownLabels: [],
   };
   recordTrackerRun({ trackerId, outcome: "partial", summary: summarizeTrackerSync(result), error: gap.message, ranAt: opts.now }, opts);
+  return result;
+}
+
+/**
+ * The page showed job rows and none could be read. Recorded as its own
+ * outcome with the page address, never as an empty sync: nothing is
+ * written to the ledger.
+ */
+export function recordParseFailedTrackerRun(trackerId: string, failure: TrackerParseFailed, opts: ReconcileOptions): TrackerSyncResult {
+  const result: TrackerSyncResult = {
+    trackerId, rows: 0, outcome: "parse-failed", pageUrl: failure.pageUrl, jobRows: failure.jobRows,
+    moved: [], found: [], current: [], events: [], unfinished: [], unmatched: [], unknownLabels: [],
+  };
+  recordTrackerRun({ trackerId, outcome: "parse-failed", summary: summarizeTrackerSync(result), error: failure.message, ranAt: opts.now }, opts);
   return result;
 }
 
@@ -349,6 +366,7 @@ export async function syncTracker(
     return applyTrackerRows(tracker, rows, "fetch", { ...opts, sentFrom: opts.sentFrom ?? sentFromAddress(config, sourceId) });
   } catch (error) {
     if (error instanceof TrackerCountGap) return recordPartialTrackerRun(tracker.id, error, opts);
+    if (error instanceof TrackerParseFailed) return recordParseFailedTrackerRun(tracker.id, error, opts);
     throw error;
   }
 }

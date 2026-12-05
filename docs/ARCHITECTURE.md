@@ -2607,8 +2607,9 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   imported. See
   [Linux supervision](linux-supervision.md#keep-application-status-current)
   for browser and service setup.
-- **Shipped trackers**: LinkedIn (below), GoFractional (`gofractional.ts`; rows carry no id
-  or link, so they match by company and title) and Wellfound
+- **Shipped trackers**: LinkedIn (below), GoFractional (`gofractional.ts`; each row
+  carries its `Job ID #<8 chars>` as `jobId`, matched before company and
+  title; see "GoFractional" below) and Wellfound
   (`wellfound.ts`; the number after the dash in an application href is the
   job listing id, which is matched before anything else).
 - **Wellfound in full** (#290). The ongoing and archived lists load as
@@ -2651,15 +2652,37 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   days). LinkedIn is an `auth: "none"` source: the tracker needs
   `settings.cdpUrl` or `settings.sessionStatePath` on the `linkedin`
   source, or the pages imported from a signed-in browser.
-- **GoFractional past jobs** (#292). `/work` keeps "Past jobs (N)"
-  collapsed behind a button: the fetch opens it and throws when it then
-  reads fewer rows than the N the page reports. A past job carries `Job ID
-  #<8 chars>`, the suffix of its public slug, so it is matched to the
-  scanned gig by id (`jobIdFromGoFractionalUrl()`); its company name is
-  often anonymised, so a match by name would miss. `Not selected` is
-  rejected; `Job closed` is `expired`. A verification challenge on `/work`
-  is a `VerificationChallengeError`: if the fallbacks are exhausted, the daily
-  sync records needs-sign-in and includes snapshot instructions.
+- **GoFractional** (#292, #347). `/work` lists each application as a
+  card: a title link (the public `/job/<slug>-<id>` page or the app's
+  `/work/jobs/<id>`), "at <company>", a meta line `<company> · Job ID
+  #<8 chars> · <rate> · <hours>`, a status badge and "Updated <when>".
+  `readGoFractionalPage()` reads the cards by their links and text, never
+  by a class name, into rows with `jobId`, `rate`, `hours`, `stageLabel`
+  and `updatedText`; the older table layout still parses
+  (`fixtures/gofractional-work.html`, beside `fixtures/gofractional-list.html`).
+  The Job ID is the suffix of the public slug, so a row is matched to the
+  scanned gig by id first (`jobIdFromGoFractionalUrl()`); a past job's
+  company name is often anonymised, so a match by name would miss.
+  "Past jobs (N)" sits behind a collapsed button, but its cards are
+  usually already in the DOM: they are read without a click (`list:
+  "past"`). Only when the section is collapsed and holds fewer cards than
+  N does the fetch press the button and read again; a saved page or the
+  page-side extractor in that state throws (a count gap, and
+  `past-jobs-collapsed: ...` from the extractor) rather than returning the
+  current jobs alone. `Not selected` is rejected; `Job closed` is
+  `expired`; any other label is reported in `unknownLabels`. A
+  verification challenge on `/work` is a `VerificationChallengeError`: if
+  the fallbacks are exhausted, the daily sync records needs-sign-in and
+  includes snapshot instructions.
+- **Parse failed.** A page that shows job rows (job links or Job IDs) and
+  yields no row is a layout the reader no longer knows, never an empty
+  list. `TrackerParseFailed` (`count-gap.ts`, `pageUrl` and `jobRows`)
+  becomes a `tracker_runs` row with outcome `parse-failed` and the page
+  address in its error; nothing is reconciled. The import command prints
+  "parse failed. <url> shows N job rows and none could be read", the daily
+  summary says "Parse failed <tracker>: ..." and raises an error, and the
+  tracker panel and sync menu say the page could not be read. The
+  page-side extractor throws `parse-failed: <url> ...` for the same case.
 - **Lists that are not applications.** A tracker's `lists` names lists by
   `TrackerRow.list`: `unfinished` rows (LinkedIn's in-progress tab) are
   returned in the result's `unfinished` and never recorded as applied;

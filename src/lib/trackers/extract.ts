@@ -31,6 +31,8 @@ export const TrackerRowSchema = z.object({
   updatedText: text(200).optional(),
   deadlineText: text(5000).optional(),
   assessmentDomains: z.array(text(253)).max(100).optional(),
+  rate: text(200).optional(),
+  hours: text(200).optional(),
   applicationUrl: z.string().url().max(2000).optional(),
   jobUrl: z.string().url().max(2000).optional(),
   jobId: text(200).optional(),

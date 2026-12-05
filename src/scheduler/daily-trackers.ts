@@ -8,7 +8,7 @@ import { raiseIssue } from "../lib/notify/issues.js";
 import { VerificationChallengeError } from "../lib/sources/verification-challenge.js";
 import { claimTrackerSyncDay, latestTrackerRuns, recordTrackerRun } from "../lib/store/tracker-runs.js";
 import type { DbOption } from "../lib/store/gigs.js";
-import { TrackerCountGap } from "../lib/trackers/count-gap.js";
+import { TrackerCountGap, TrackerParseFailed } from "../lib/trackers/count-gap.js";
 import { summarizeTrackerSync, syncTracker } from "../lib/trackers/reconcile.js";
 import { listTrackers, trackerSourceId, type StatusTracker } from "../lib/trackers/tracker.js";
 import type { Config, SourceConfig } from "../lib/types.js";
@@ -35,6 +35,8 @@ export interface DailyTrackerSummary {
   failed: { trackerId: string; message: string }[];
   synced: string[];
   partial?: { trackerId: string; read: number; reported: number }[];
+  /** The page showed job rows and none could be read: the board changed its layout. Never counted as synced. */
+  parseFailed?: { trackerId: string; pageUrl: string; jobRows: number }[];
   ambiguous?: { trackerId: string; candidateGigKeys: string[] }[];
 }
 
@@ -81,17 +83,21 @@ async function fetchScheduledRows(tracker: StatusTracker, source: SourceConfig) 
   let needsSignIn = false;
   let unexpected: unknown;
   let gap: TrackerCountGap | undefined;
+  let unreadable: TrackerParseFailed | undefined;
   for (const attempt of attempts) {
     try {
       return await fetch(attempt.source);
     } catch (error) {
       if (error instanceof TrackerCountGap) gap ??= error;
+      else if (error instanceof TrackerParseFailed) unreadable ??= error;
       else if (isSignInWall(error)) needsSignIn = true;
       else if (!(error instanceof BrowserAttachError)) unexpected ??= error;
       reasons.push(`${attempt.name}: ${messageOf(error)}`);
     }
   }
   if (gap) throw gap;
+  // The page was reached and could not be read: say so with its address, not as a generic failure.
+  if (unreadable) throw unreadable;
   if (!needsSignIn && unexpected !== undefined) {
     throw attempts.length === 1 ? unexpected : new Error(reasons.join(" "), { cause: unexpected });
   }
@@ -128,6 +134,10 @@ export async function runDailyTrackerSync(options: DailyTrackerSyncOptions): Pro
         (summary.partial ??= []).push({ trackerId: tracker.id, read: result.rows, reported: result.reportedRows });
         continue;
       }
+      if (result.outcome === "parse-failed") {
+        (summary.parseFailed ??= []).push({ trackerId: tracker.id, pageUrl: result.pageUrl ?? tracker.listUrl, jobRows: result.jobRows ?? 0 });
+        continue;
+      }
       const counts = summarizeTrackerSync(result);
       for (const candidateGigKeys of counts.ambiguous ?? []) {
         (summary.ambiguous ??= []).push({ trackerId: tracker.id, candidateGigKeys });
@@ -161,11 +171,12 @@ export async function runDailyTrackerSync(options: DailyTrackerSyncOptions): Pro
   parts.push(`Needs sign-in: ${summary.needsSignIn.join(", ") || "none"}.`);
   parts.push(`Needs human: ${summary.needsHuman.map((n) => `${n.board} (${n.pageUrls.join(", ")}). ${n.reason} Import rows with ${n.importCommand}`).join(", ") || "none"}.`);
   for (const gap of summary.partial ?? []) parts.push(`Partial ${gap.trackerId}: read ${gap.read} of ${gap.reported} reported rows.`);
+  for (const failure of summary.parseFailed ?? []) parts.push(`Parse failed ${failure.trackerId}: ${failure.pageUrl} shows ${failure.jobRows} job rows and none could be read.`);
   for (const row of summary.ambiguous ?? []) parts.push(`Ambiguous ${row.trackerId} row fits ${row.candidateGigKeys.join(", ")}.`);
   if (summary.unknownLabels > 0) parts.push(`Labels not understood: ${summary.unknownLabels}.`);
   if (summary.failed.length > 0) parts.push(`Failed: ${summary.failed.map((f) => f.trackerId).join(", ")}.`);
   await raiseIssue({
-    severity: summary.failed.length > 0 ? "error" : "warning",
+    severity: summary.failed.length > 0 || (summary.parseFailed?.length ?? 0) > 0 ? "error" : "warning",
     source: `tracker-sync:${day}`,
     title: "Application status sync summary",
     message: parts.join(" "),
