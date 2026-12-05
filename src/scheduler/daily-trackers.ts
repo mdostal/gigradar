@@ -1,11 +1,11 @@
 // The scheduler's once-a-day application-status sync (#289): every status
 // tracker whose source is enabled reads its board and reconciles it into
 // the applications ledger, and one summary issue says what happened.
-import { SessionAuthError } from "../lib/auth/browser-session.js";
+import { BrowserAttachError, SessionAuthError } from "../lib/auth/browser-session.js";
 import { cdpUrlFrom } from "../lib/trackers/extract.js";
 import { raiseIssue } from "../lib/notify/issues.js";
 import { VerificationChallengeError } from "../lib/sources/verification-challenge.js";
-import { claimTrackerSyncDay, recordTrackerRun } from "../lib/store/tracker-runs.js";
+import { claimTrackerSyncDay, latestTrackerRuns, recordTrackerRun } from "../lib/store/tracker-runs.js";
 import type { DbOption } from "../lib/store/gigs.js";
 import { summarizeTrackerSync, syncTracker } from "../lib/trackers/reconcile.js";
 import { listTrackers, trackerSourceId, type StatusTracker } from "../lib/trackers/tracker.js";
@@ -34,11 +34,20 @@ export interface DailyTrackerSummary {
   synced: string[];
 }
 
+/**
+ * No way of reading the board worked, and a person can fix it: by signing
+ * in (`needsSignIn`), or by importing a snapshot. Any other error from a
+ * fetch (the page changed shape, a row count did not add up) is left as it
+ * was thrown and counts as failed: a snapshot would not help.
+ */
 class TrackerFetchUnavailable extends Error {
   constructor(message: string, readonly needsSignIn: boolean) {
     super(message);
   }
 }
+
+const isSignInWall = (error: unknown): boolean => error instanceof SessionAuthError || error instanceof VerificationChallengeError;
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 async function fetchScheduledRows(tracker: StatusTracker, source: SourceConfig) {
   const fetch = tracker.fetchApplications?.bind(tracker);
@@ -47,7 +56,8 @@ async function fetchScheduledRows(tracker: StatusTracker, source: SourceConfig) 
     try {
       return await fetch(source);
     } catch (error) {
-      throw new TrackerFetchUnavailable(error instanceof Error ? error.message : String(error), false);
+      if (isSignInWall(error)) throw new TrackerFetchUnavailable(messageOf(error), true);
+      throw error;
     }
   }
 
@@ -59,15 +69,23 @@ async function fetchScheduledRows(tracker: StatusTracker, source: SourceConfig) 
     attempts.push({ name: "Saved session", source: savedSource });
   }
 
+  // Every configured way is tried before giving up. What is recorded when
+  // none works: a sign-in wall anywhere wins (signing in is the fix), then
+  // an unexpected error (failed), then "nothing to attach to" (snapshot).
   const reasons: string[] = [];
   let needsSignIn = false;
+  let unexpected: unknown;
   for (const attempt of attempts) {
     try {
       return await fetch(attempt.source);
     } catch (error) {
-      needsSignIn ||= error instanceof SessionAuthError || error instanceof VerificationChallengeError;
-      reasons.push(`${attempt.name}: ${error instanceof Error ? error.message : String(error)}`);
+      if (isSignInWall(error)) needsSignIn = true;
+      else if (!(error instanceof BrowserAttachError)) unexpected ??= error;
+      reasons.push(`${attempt.name}: ${messageOf(error)}`);
     }
+  }
+  if (!needsSignIn && unexpected !== undefined) {
+    throw attempts.length === 1 ? unexpected : new Error(reasons.join(" "), { cause: unexpected });
   }
   throw new TrackerFetchUnavailable(reasons.join(" ") || "No attached browser or saved session is configured.", needsSignIn);
 }
@@ -81,8 +99,13 @@ async function fetchScheduledRows(tracker: StatusTracker, source: SourceConfig) 
  */
 export async function runDailyTrackerSync(options: DailyTrackerSyncOptions): Promise<DailyTrackerSummary | undefined> {
   const now = new Date(options.now ?? Date.now()).toISOString();
+  // A source that works without signing in (LinkedIn search) can be enabled
+  // with no thought of tracking applications there. Its tracker joins the
+  // daily run once it has a way to sign in or a snapshot was ever imported.
+  const imported = new Set(latestTrackerRuns({ db: options.db }).filter((r) => r.lastOk).map((r) => r.trackerId));
   const trackers = listTrackers().filter(
-    (t) => t.statusSource !== "mail-only" && options.config.sources.some((s) => s.id === trackerSourceId(t) && s.enabled),
+    (t) => t.statusSource !== "mail-only"
+      && options.config.sources.some((s) => s.id === trackerSourceId(t) && s.enabled && ((t.isConfigured?.(s) ?? true) || imported.has(t.id))),
   );
   if (trackers.length === 0) return undefined;
   const day = new Intl.DateTimeFormat("sv-SE", { timeZone: options.timezone, dateStyle: "short" }).format(new Date(now));

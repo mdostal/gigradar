@@ -2529,7 +2529,15 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   day. `tracker_sync_days` holds the claim across restarts. For browser
   trackers it tries CDP, then the configured saved session. A tracker
   that still cannot read its board appears in the daily summary with the
-  page addresses, the reason and a snapshot import command. See
+  page addresses, the reason and a snapshot import command: recorded as
+  needs-sign-in when either way met a sign-in wall or a verification page
+  (`SessionAuthError`, `VerificationChallengeError`), as needs-human when
+  there was no browser to attach to and no saved session. Any other fetch
+  error (the page changed shape) is recorded as failed, since a snapshot
+  would not fix it. A tracker with `isConfigured` (LinkedIn's, whose
+  source is enabled on most installs for search alone) joins the daily
+  run and the tracker panel once that is true or a snapshot has been
+  imported. See
   [Linux supervision](linux-supervision.md#keep-application-status-current)
   for browser and service setup.
 - **Shipped trackers**: LinkedIn (below), GoFractional (`gofractional.ts`; rows carry no id

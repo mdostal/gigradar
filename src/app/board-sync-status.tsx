@@ -10,11 +10,13 @@ const utcDate = new Intl.DateTimeFormat("en", {
   timeZone: "UTC",
 });
 
+export const DEFAULT_TRACKER_STALE_AFTER_HOURS = 36;
+
 export function BoardSyncStatus({ staleOnly = false, now = Date.now() }: { staleOnly?: boolean; now?: number }) {
   registerAllTrackers();
   const { sources, trackerStaleAfterHours } = readRawConfig();
   const maxAge = typeof trackerStaleAfterHours === "number" && Number.isFinite(trackerStaleAfterHours) && trackerStaleAfterHours > 0
-    ? trackerStaleAfterHours : 36;
+    ? trackerStaleAfterHours : DEFAULT_TRACKER_STALE_AFTER_HOURS;
   const configured = new Map(
     (Array.isArray(sources) ? sources : [])
       .flatMap((source: unknown) => {
@@ -24,7 +26,12 @@ export function BoardSyncStatus({ staleOnly = false, now = Date.now() }: { stale
       .map((source) => [source.id, source]),
   );
   const runs = new Map(latestTrackerRuns().map((run) => [run.trackerId, run]));
-  const boards = listTrackers().filter((tracker) => configured.has(trackerSourceId(tracker))).map((board) => {
+  // Same rule as the daily sync: a source enabled only for search is not a
+  // tracker until it has a way to sign in or a snapshot was imported.
+  const boards = listTrackers().filter((tracker) => {
+    const source = configured.get(trackerSourceId(tracker));
+    return source !== undefined && ((tracker.isConfigured?.(source) ?? true) || runs.get(tracker.id)?.lastOk);
+  }).map((board) => {
     const run = runs.get(board.id);
     const stale = board.statusSource !== "mail-only"
       && (!run?.lastOk || now - Date.parse(run.lastOk.ranAt) > maxAge * 3_600_000);

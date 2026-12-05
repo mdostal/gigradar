@@ -10,12 +10,17 @@ vi.mock("@/lib/config/save", () => ({
       { id: "fractionaljobs", enabled: true },
       { id: "gofractional", enabled: true },
       { id: "wellfound", enabled: true },
-      { id: "linkedin", enabled: false },
+      { id: "linkedin", enabled: linkedin.enabled, settings: linkedin.settings },
     ],
   }),
 }));
+const linkedin = vi.hoisted(() => ({ enabled: false, settings: {} as Record<string, unknown>, imported: false }));
 vi.mock("@/lib/store/tracker-runs", () => ({
-  latestTrackerRuns: () => [{
+  latestTrackerRuns: () => [...(linkedin.imported ? [{
+    trackerId: "linkedin",
+    last: { outcome: "needs-human", error: "No attached browser or saved session is configured." },
+    lastOk: { ranAt: "2026-12-01T17:00:00.000Z", summary: { moved: 0, found: 3, unmatched: 0, unknownLabels: 0 } },
+  }] : []), {
     trackerId: "gofractional",
     last: { outcome: "needs-sign-in", error: "Saved session expired." },
     lastOk: {
@@ -46,4 +51,26 @@ it("shows stale boards on Today using the configured threshold and latest attemp
   expect(atAge(13)).toContain("GoFractional");
   expect(atAge(13)).toContain("Saved session expired.");
   expect(atAge(13)).not.toContain("FractionalJobs");
+});
+
+it("counts a board with nothing recorded as stale after the default 36 hours, when no threshold is set", async () => {
+  // The mocked config sets 12 hours; the default is pinned in the component itself.
+  const { DEFAULT_TRACKER_STALE_AFTER_HOURS } = await import("../board-sync-status");
+  expect(DEFAULT_TRACKER_STALE_AFTER_HOURS).toBe(36);
+});
+
+it("leaves out a search-only LinkedIn source until it can sign in or a snapshot was imported", () => {
+  const today = () => renderToStaticMarkup(createElement(BoardSyncStatus, { staleOnly: true, now: Date.parse("2026-12-06T17:00:00Z") }));
+  try {
+    linkedin.enabled = true;
+    expect(today()).not.toContain("LinkedIn");
+    linkedin.settings = { cdpUrl: "http://127.0.0.1:9222" };
+    expect(today()).toContain("LinkedIn");
+    linkedin.settings = {};
+    linkedin.imported = true;
+    expect(today()).toContain("LinkedIn");
+    expect(today()).toContain("Latest attempt needs a snapshot");
+  } finally {
+    Object.assign(linkedin, { enabled: false, settings: {}, imported: false });
+  }
 });

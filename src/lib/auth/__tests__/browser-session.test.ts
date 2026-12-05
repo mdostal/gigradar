@@ -100,6 +100,8 @@ vi.mock("../real-chrome.js", () => ({
 // this ordering is actually irrelevant, but keeping it below documents the
 // dependency clearly).
 import {
+  BrowserAttachError,
+  SessionAuthError,
   checkChromiumAvailable,
   filterStorageStateToAllowlist,
   withBrowserSession,
@@ -107,6 +109,7 @@ import {
 } from "../browser-session.js";
 import { VaultKeyLostError, VaultTamperError, decrypt, encrypt, isEncryptedEnvelope } from "../../security/vault.js";
 import { VerificationChallengeError } from "../../sources/verification-challenge.js";
+import type { Config } from "../../types.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE_PATH = path.join(__dirname, "fixtures", "multi-origin-storage-state.json");
@@ -1517,5 +1520,74 @@ describe("withBrowserSession attached to a running browser (cdpUrl)", () => {
     const noProfile = await withBrowserSession(options(), async () => undefined).catch((e: Error) => e.message);
     expect(noProfile).toMatch(/no open profile/);
     expect(noProfile).not.toContain("secret-token");
+  });
+
+  it("tells a browser that cannot be used apart from a signed-out one by error class", async () => {
+    connectOverCDPMock.mockRejectedValue(new Error("connect ECONNREFUSED"));
+    await expect(withBrowserSession(options(), async () => undefined)).rejects.toBeInstanceOf(BrowserAttachError);
+    runningBrowser(createFakePage(), 0);
+    await expect(withBrowserSession(options(), async () => undefined)).rejects.toBeInstanceOf(BrowserAttachError);
+    runningBrowser(createFakePage({ url: vi.fn().mockReturnValue("https://app.targetsource.example/login") }));
+    const signedOut = await withBrowserSession(options({ isAuthenticated: async () => false }), async () => undefined).catch((e: unknown) => e);
+    expect(signedOut).toBeInstanceOf(SessionAuthError);
+    expect(signedOut).not.toBeInstanceOf(BrowserAttachError);
+  });
+});
+
+// PANT-1916: the daily tracker sync records `needs-sign-in` by error class.
+// Every shipped tracker calls withBrowserSession() with attended:false, so
+// the signed-out saved session it sees is the combined "retry ALSO failed"
+// error, which has to still be a SessionAuthError. The tracker here is
+// made up; withBrowserSession() and the scheduler are the real ones.
+describe("a signed-out saved session, through withBrowserSession() and the daily tracker sync", () => {
+  const signedOut = (attended: boolean, storageStatePath: string) =>
+    withBrowserSession(
+      {
+        sourceId: "signed-out-board",
+        storageStatePathSetting: storageStatePath,
+        allowedOrigins: TARGET_ALLOWLIST,
+        url: "https://app.targetsource.example/applications",
+        attended,
+        isAuthenticated: async () => false,
+      },
+      async () => [],
+    );
+
+  it("is a SessionAuthError when the retry behind it fails too, attended or not", async () => {
+    const storageStatePath = writeFixtureCopy();
+    setUpFakeBrowserChain({});
+    const unattended = await signedOut(false, storageStatePath).catch((e: unknown) => e);
+    expect(unattended).toBeInstanceOf(SessionAuthError);
+    expect((unattended as Error).message).toMatch(/headless persistent-real-chrome retry ALSO failed/);
+    await expect(signedOut(true, storageStatePath)).rejects.toBeInstanceOf(SessionAuthError);
+  });
+
+  it("is recorded by the daily sync as needs-sign-in, not as a snapshot request or a failure", async () => {
+    const storageStatePath = writeFixtureCopy();
+    setUpFakeBrowserChain({});
+    process.env.GIGRADAR_DB_PATH = path.join(tmpDir, "gigs.db");
+    const { registerTracker } = await import("../../trackers/tracker.js");
+    const { runDailyTrackerSync } = await import("../../../scheduler/daily-trackers.js");
+    const { latestTrackerRuns } = await import("../../store/tracker-runs.js");
+    const { closeDb } = await import("../../store/index.js");
+    registerTracker({
+      id: "signed-out-board",
+      label: "Signed-out board",
+      auth: "browser-session",
+      listUrl: "https://app.targetsource.example/applications",
+      labels: {},
+      fetchApplications: (cfg) => signedOut(false, cfg.settings!.sessionStatePath as string),
+    });
+    try {
+      const config = { sources: [{ id: "signed-out-board", enabled: true, settings: { sessionStatePath: storageStatePath } }] } as unknown as Config;
+      const summary = await runDailyTrackerSync({ config, timezone: "UTC", now: "2026-12-04T15:00:00Z" });
+      expect(summary).toMatchObject({ needsSignIn: ["signed-out-board"], failed: [], synced: [] });
+      const runs = latestTrackerRuns();
+      expect(runs.map((r) => [r.trackerId, r.last.outcome, r.lastOk])).toEqual([["signed-out-board", "needs-sign-in", null]]);
+      expect(runs[0]?.last.error).toMatch(/^Saved session: .*Run Capture Login/s);
+    } finally {
+      closeDb();
+      delete process.env.GIGRADAR_DB_PATH;
+    }
   });
 });
