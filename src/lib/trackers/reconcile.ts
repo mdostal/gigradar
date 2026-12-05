@@ -138,7 +138,8 @@ export function reconcileTrackerThreads(tracker: StatusTracker, threads: readonl
     return recordBoardThreads(tracker, threads, (thread) => {
       const title = thread.title ?? "";
       const row = { ...thread, company: thread.company ?? "", title, stageLabel: "" };
-      const match = matchRow(tracker, row, gigs, (key) => applied.has(key), !title);
+      const normalized = tracker.normalizeRow?.(row, { readAt: opts.now ?? new Date().toISOString() }) ?? row;
+      const match = matchRow(tracker, normalized, gigs, (key) => applied.has(key), !title);
       return match && "gig" in match ? match.gig : undefined;
     }, { db, now: opts.now });
   });
