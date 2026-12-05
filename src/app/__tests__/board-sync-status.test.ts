@@ -47,6 +47,10 @@ it("shows the last successful changes alongside a later challenge and identifies
 
 it("includes the connected snapshot trackers and shows their last import when present", () => {
   const html = renderToStaticMarkup(createElement(BoardSyncStatus));
-  expect(html).toMatch(/A\.Team.*?datetime="2026-12-05T04:00:00.000Z".*?0 moved · 2 newly found/);
-  expect(html).toMatch(/Braintrust.*?No successful sync yet/);
+  const rows = html.split("</li>");
+  const ateam = rows.find((row) => row.includes(">A.Team</span>"));
+  const braintrust = rows.find((row) => row.includes(">Braintrust</span>"));
+  expect(ateam).toMatch(/datetime="2026-12-05T04:00:00\.000Z"/i);
+  expect(ateam).toContain("0 moved · 2 newly found");
+  expect(braintrust).toContain("No successful sync yet");
 });
