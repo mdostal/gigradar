@@ -116,7 +116,7 @@ function ActionControls({ action, forms }: { action: DailyAction; forms: TodayFo
           {action.prep ? "Open scheduled step" : action.kind === "reply" ? "Open the message" : "Open the form"}
         </a>
       )}
-      {action.prep && <Link className={BUTTON} href={action.prep.href}>
+      {action.prep?.href && <Link className={BUTTON} href={action.prep.href}>
         {action.prep.stage ? "Notes sheet" : "Interview workspace"}
       </Link>}
       {buttons.map((b) => (
@@ -188,7 +188,7 @@ export function TodayView({ brief, lines, forms }: { brief: DailyBriefView; line
                 <p className="text-sm text-brand-text-dim">
                   <span className="font-medium">{KIND_LABEL[a.kind]}</span>
                   {a.prep?.stage && <span> · {a.prep.stage}</span>}
-                  {(a.prep?.missing || (a.kind === "deadline" && a.title.startsWith("Assessment") && !a.gigKey)) && <span> · Prep missing</span>}
+                  {a.prep?.missing && <span> · Prep missing</span>}
                   {a.overdue && <span className="font-semibold text-red-600"> · Overdue</span>}
                   {a.at && <span> · {a.kind === "question" || a.kind === "verification" || a.kind === "unsent" || a.kind === "reply" ? "since " : ""}{when(a.at)}</span>}
                 </p>

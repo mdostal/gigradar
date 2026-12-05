@@ -6,7 +6,7 @@
 // A line of work is a config group. An item belongs to a line when its gig
 // matched that group; an item with no gig, or whose gig matched no
 // configured group, goes to the first group so it is never left unseen.
-import { interviewNotesHref, roundActionLink } from "../apply/interview-notes-links.js";
+import { interviewNotesHref, mailRoundEvidence, roundActionLink } from "../apply/interview-notes-links.js";
 import { listPipeline } from "../apply/interview-rounds.js";
 import { listIssues } from "../notify/issues.js";
 import { listApplicationDue, type ApplicationDueItem, type DueRules } from "../store/application-due.js";
@@ -42,7 +42,7 @@ export interface DailyAction {
   /** Where the owner does it, when that is outside gigradar (the form, the mail thread). */
   url?: string;
   /** Prep for an interview, call or assessment. */
-  prep?: { href: string; missing: boolean; stage?: string };
+  prep?: { href?: string; missing: boolean; stage?: string };
   /** A needs-answer item: answered or dismissed in place. */
   question?: { id: number; fieldKind: string; options: string[] | null; reused: boolean; waiting: number };
   /** A parked application: marked sent or put back in the queue in place. */
@@ -70,14 +70,7 @@ const VERIFICATION_TITLE = /human verification/i;
 
 function roundForDue(due: ApplicationDueItem, rounds: StoredInterviewRound[]): StoredInterviewRound | undefined {
   const candidates = rounds.filter((round) => due.kind !== "assessment" || round.type === "assessment");
-  // Mail deadlines store [mailbox, message ID], while rounds store mail:<message ID>.
-  let mailEvidence: string | undefined;
-  if (due.source === "mail" && due.evidence?.startsWith("[")) {
-    try {
-      const evidence: unknown = JSON.parse(due.evidence);
-      if (Array.isArray(evidence) && typeof evidence[1] === "string") mailEvidence = `mail:${evidence[1]}`;
-    } catch { /* Older deadline evidence can be plain text. */ }
-  }
+  const mailEvidence = due.source === "mail" ? mailRoundEvidence(due.evidence) : undefined;
   const sameMail = candidates.filter((round) => mailEvidence && round.evidence === mailEvidence);
   if (sameMail.length === 1) return sameMail[0];
   const sameTime = candidates.filter((round) => due.at && Date.parse(round.startsAt ?? "") === Date.parse(due.at));
@@ -210,7 +203,7 @@ export function listDailyActions(input: ListDailyActionsInput, opts: DbOption = 
     const needsPrep = due.kind === "scheduled" || due.kind === "assessment";
     const round = needsPrep && due.gigKey ? roundForDue(due, openRounds.get(due.gigKey) ?? []) : undefined;
     if (round) listedRounds.add(round.id);
-    const prep = needsPrep && due.gigKey ? prepFor(due.gigKey, round) : undefined;
+    const prep = needsPrep ? due.gigKey ? prepFor(due.gigKey, round) : { missing: true } : undefined;
     const url = roundActionLink(round?.link ?? null);
     if (due.kind === "scheduled") {
       actions.push({ ...base, key: `due|scheduled|${subject}|${due.at}`, kind: "interview", title: "Interview or call scheduled", prep, url, overdue: false, ackable: true });

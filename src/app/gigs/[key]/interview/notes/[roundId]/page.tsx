@@ -1,12 +1,15 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { interviewNotes } from "@/lib/apply/interview-notes";
-import { roundActionLink } from "@/lib/apply/interview-notes-links";
+import { mailRoundEvidence, roundActionLink } from "@/lib/apply/interview-notes-links";
+import { extractAssessment } from "@/lib/assessments/briefing";
+import { assessmentProviders } from "@/lib/assessments/providers";
 import { formatInZone } from "@/lib/apply/zoned-time";
 import { readRawConfig } from "@/lib/config/save";
 import { ConfigSchema } from "@/lib/config/schema";
 import { listConfirmedDraftAnswers } from "@/lib/content/answer-sources";
 import { getGig, getInterviewPrep, getInterviewRound } from "@/lib/store";
+import { listAssessmentRequests } from "@/lib/store/assessments";
 import { listContent } from "@/lib/store/content";
 import { ROUND_TYPE_LABELS } from "@/lib/store/round-types";
 import { AssessmentPractice } from "./practice";
@@ -34,6 +37,14 @@ export default async function InterviewNotesPage({ params }: { params: Promise<{
   });
   const href = `/gigs/${encodeURIComponent(gigKey)}/interview#round-${id}`;
   const link = roundActionLink(round.link);
+  const assessment = round.type === "assessment" && round.evidence
+    ? listAssessmentRequests().find((request) => request.gigKey === gigKey && request.source === "mail"
+      && mailRoundEvidence(request.evidence) === round.evidence)?.briefing
+    : undefined;
+  const format = assessment?.format ?? (round.type === "assessment" ? extractAssessment(round.notes ?? "")?.format : undefined);
+  const host = link ? URL.canParse(link) ? new URL(link).hostname : "" : "";
+  const provider = assessmentProviders.find(({ name, domain }) =>
+    name === assessment?.platform || host === domain || host.endsWith(`.${domain}`));
   const blank = <span className={styles.blank}>[Blank]</span>;
 
   return (
@@ -84,7 +95,7 @@ export default async function InterviewNotesPage({ params }: { params: Promise<{
           <p>{notes.tip}</p>
         </section>
       </div>
-      {round.type === "assessment" && <div className={`${styles.screenOnly} mt-6`}><AssessmentPractice /></div>}
+      {round.type === "assessment" && <div className={`${styles.screenOnly} mt-6`}><AssessmentPractice format={format} provider={provider} /></div>}
     </main>
   );
 }

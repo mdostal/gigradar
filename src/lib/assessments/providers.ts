@@ -1,6 +1,14 @@
 // Add providers here with official public candidate resources, never an invitation URL.
 export const assessmentProviders = [
   {
+    name: "Coderbyte",
+    domain: "coderbyte.com",
+    typicalFormat: "Employer-selected coding challenges, short answers or multiple-choice questions, with a timer when enabled.",
+    terms: "Use the invitation to confirm the format, time limit and assessment rules.",
+    reference: "https://coderbyte.com/candidate-guide",
+    practice: "https://coderbyte.com/challenges",
+  },
+  {
     name: "HackerRank",
     domain: "hackerrank.com",
     typicalFormat: "Employer-configured technical questions, such as algorithms, data structures, or framework exercises.",
