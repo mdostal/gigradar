@@ -28,6 +28,10 @@ export interface TrackerRow {
   deadlineText?: string;
   /** Hosts the row links to (https only), which can name an assessment platform. */
   assessmentDomains?: string[];
+  /** The pay the row shows, verbatim ("$130-$155/hr"). Shown, never matched on. */
+  rate?: string;
+  /** The time the row asks for, verbatim ("5–10 h a week"). Shown, never matched on. */
+  hours?: string;
   /** Which of the board's lists the row came from ("ongoing", "archived"). */
   list?: string;
   /**
