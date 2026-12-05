@@ -1,3 +1,4 @@
+import { listOpenReviewActions, type ReviewAction } from "./weekly-reviews.js";
 import { assessmentRequestId, listAssessmentRequests, type AssessmentPolicyContext, type AssessmentRequestRow } from "./assessments.js";
 import type { DeadlineKind } from "../inbox/deadlines.js";
 import type { Config } from "../types.js";
@@ -71,7 +72,7 @@ export interface ApplicationDueItem {
   title: string;
   company: string | null;
   stage: ApplicationStage | null;
-  kind: DeadlineKind | "needs-reply" | "waiting" | "networking-follow-up";
+  kind: DeadlineKind | "needs-reply" | "waiting" | "networking-follow-up" | "weekly-review";
   at: string | null;
   quiet: boolean;
   source?: Deadline["source"];
@@ -79,6 +80,7 @@ export interface ApplicationDueItem {
   requestId?: string;
   url?: string;
   platform?: string;
+  reviewAction?: ReviewAction & { status: "open" };
   briefing?: AssessmentRequestRow["briefing"];
   /** Take, decline or ask under the owner's assessment policy, with reasons (PANT-1966). */
   verdict?: AssessmentRequestRow["verdict"];
@@ -147,6 +149,13 @@ export function listApplicationDue(rules: DueRules = {}, now = Date.now(), opts:
       gigKey: item.gigKey, title: item.title, company: null, stage: null,
       kind: "networking-follow-up", at: item.followUpAt, quiet: false,
       requestId: `networking:${item.id}`, url: item.url ?? undefined, platform: item.platform,
+    });
+  }
+  for (const action of listOpenReviewActions({ db })) {
+    items.push({
+      gigKey: null, title: action.title, company: null, stage: null, kind: "weekly-review",
+      at: action.createdAt, quiet: false, url: action.url, reviewAction: action,
+      requestId: `weekly-review:${action.id}`,
     });
   }
   return items.sort((a, b) => (a.at ?? "~").localeCompare(b.at ?? "~") || (a.gigKey ?? "").localeCompare(b.gigKey ?? "") || a.kind.localeCompare(b.kind));

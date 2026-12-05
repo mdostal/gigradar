@@ -494,6 +494,11 @@ export interface Config {
   groups: GroupConfig[];
   /** Cron cadence, e.g. "0 9 * * *" (daily 9am). */
   schedule?: string;
+  weeklyReview?: {
+    day: "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
+    time: string;
+    cdpUrl?: string;
+  };
   /**
    * Optional apply-specific profile fields (email/phone/LinkedIn/headline/
    * bio/rate anchor) `generateDraft()` needs to fill a real application.

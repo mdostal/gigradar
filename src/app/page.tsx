@@ -1,3 +1,4 @@
+import { WeeklyReviews } from "./weekly-review";
 import { Suspense } from "react";
 import { SessionAlerts } from "./session-alerts";
 import { BoardSyncStatus } from "./board-sync-status";
@@ -27,7 +28,10 @@ export const dynamic = "force-dynamic";
 // (sonar-sweep-header-widget) and the giglist's relocation to /gigs
 // (relocate-giglist-to-all-gigs). See dashboard-overview-client.tsx for
 // the glance-tiles/Today/metrics-teaser composition itself.
-export default function HomePage() {
+export default async function HomePage({ searchParams }: {
+  searchParams?: Promise<{ reviewWeek?: string | string[] }>;
+} = {}) {
+  const { reviewWeek } = await searchParams ?? {};
   // sonar-sweep-header-global-masthead story: SonarSweepHeader itself now
   // renders once, globally, from layout.tsx -- rendering it here too would
   // duplicate it on this exact route. `status`/`lastScanIso` are no longer
@@ -54,6 +58,7 @@ export default function HomePage() {
       <FiledReceiptsNotice moved={listMailMoves({ states: ["moved"] }).length} />
       <BoardSyncStatus />
       {trackerOffers.map(({ id }) => <TrackerIntegrationPrompt key={id} sourceId={id} showSource />)}
+      <WeeklyReviews slot={typeof reviewWeek === "string" ? reviewWeek : undefined} />
       <ApplicationDueList items={listApplicationDue(rules, now, { policy: AssessmentPolicySchema.safeParse(raw?.assessmentPolicy).data, timezone })} now={now} timezone={timezone} />
     </main>
   );

@@ -238,6 +238,18 @@ ${TRACKER_RUNS_SQL}
 -- in date order. A read identical to the tracker's previous one only moves
 -- \`last_seen_at\`. This is the owner's own application list in the
 -- owner's own database; it is never logged or returned in a run summary.
+CREATE TABLE IF NOT EXISTS weekly_reviews (
+  slot TEXT PRIMARY KEY,
+  taken_at TEXT NOT NULL,
+  review TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS weekly_review_actions (
+  id TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('open', 'done', 'dismissed')),
+  action TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS profile_snapshots (
   id INTEGER PRIMARY KEY,
   account_id TEXT NOT NULL,

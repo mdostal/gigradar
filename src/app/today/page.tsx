@@ -1,3 +1,4 @@
+import { WeeklyReviewToday } from "../weekly-review";
 import { BoardSyncStatus } from "../board-sync-status";
 import { listInboxFollowups, listInboxLeads, listInboxOutcomes } from "@/lib/store/inbox-followups";
 import Link from "next/link";
@@ -48,6 +49,7 @@ export default function TodayPage() {
       )}
       <div className="mx-auto max-w-[88rem] px-6">
         <BoardSyncStatus staleOnly />
+        <WeeklyReviewToday />
       </div>
     <TodayClient
       interviewActions={<InterviewActions />}

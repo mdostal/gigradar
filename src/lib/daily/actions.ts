@@ -55,6 +55,7 @@ export interface DailyAction {
   issueId?: string;
   /** True when the action is completed by ticking it off (no store of its own records it done). */
   ackable: boolean;
+  weeklyReview?: ApplicationDueItem["reviewAction"];
   scheduling?: { id: number; draft: string | null; canApprove: boolean; deliveryUncertain: boolean };
   /** An assessment invite's verdict under the owner's policy, and the drafted reply to a declined one (PANT-1966). */
   assessment?: {
@@ -243,7 +244,12 @@ export function listDailyActions(input: ListDailyActionsInput, opts: DbOption = 
     if (round) listedRounds.add(round.id);
     const prep = needsPrep ? due.gigKey ? prepFor(due.gigKey, round) : { missing: true } : undefined;
     const url = roundActionLink(round?.link ?? null);
-    if (due.kind === "networking-follow-up") {
+    if (due.reviewAction) {
+      actions.push({
+        ...base, role: undefined, key: subject, kind: "follow-up", title: due.title, url: due.url,
+        weeklyReview: due.reviewAction, overdue: false, ackable: false,
+      });
+    } else if (due.kind === "networking-follow-up") {
       actions.push({
         ...base, key: due.requestId!, kind: "follow-up", title: "Networking follow-up",
         detail: due.platform, url: due.url, overdue: past, ackable: false,

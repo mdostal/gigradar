@@ -83,6 +83,8 @@ const EXPECTED = {
   import_tracker_rows: WRITE_IDEMPOTENT,
   import_profile_snapshot: WRITE_OPEN_WORLD,
   audit_profiles: READ_ONLY,
+  get_weekly_review: READ_ONLY,
+  set_weekly_review_action_status: WRITE_IDEMPOTENT,
   import_source_snapshot: WRITE_IDEMPOTENT,
   check_board_setup: WRITE_OPEN_WORLD,
   generate_prep_packet: WRITE,

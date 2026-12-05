@@ -9,6 +9,7 @@ import { auditProfiles } from "../../lib/accounts/profile-audit.js";
 import { importProfileSnapshot, ImportProfileInputSchema } from "../../lib/accounts/import-profile.js";
 import { loadAccountsView, removeAccount, upsertAccount } from "../../lib/accounts/registry.js";
 import { importPlatformCapture, platformWatchHistory, platformWatchPlan, WatchAccountId, WatchImportInput, WatchPageInput } from "../../lib/accounts/platform-watch.js";
+import { REVIEW_ACTION_STATUSES, setReviewActionStatus } from "../../lib/store/weekly-reviews.js";
 import { AccountConfigSchema } from "../../lib/config/schema.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { READ_ONLY, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, runTool } from "../tool-kit.js";
@@ -35,6 +36,13 @@ export function updateAccount(input: z.infer<typeof UpdateAccountInputSchema>): 
 }
 
 export function registerAccountTools(server: McpServer): void {
+  server.registerTool("set_weekly_review_action_status", {
+    title: "Set weekly review action status",
+    description: "Update the local status of an account review suggestion.",
+    inputSchema: { id: z.string().min(1), status: z.enum(REVIEW_ACTION_STATUSES) },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ id, status }) => runTool(() => setReviewActionStatus(id, status)));
+
   server.registerTool(
     "list_accounts",
     {

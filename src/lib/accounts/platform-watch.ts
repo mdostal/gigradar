@@ -33,14 +33,14 @@ function captureUrl(value: string): string {
   return url.href;
 }
 
-export function platformWatchPlan(accountId: string, page?: z.infer<typeof WatchPageInput>) {
-  const account = requireAccount(accountId, readRawConfig());
+export function platformWatchPlan(accountId: string, page?: z.infer<typeof WatchPageInput>, raw = readRawConfig()) {
+  const account = requireAccount(accountId, raw);
   const platform = getPlatform(account.platform);
-  const pages = [
-    ...(platform?.home ? [{ kind: "navigation", label: platform.label, url: platform.home, confirmed: false }] : []),
-    ...(platform?.programPages.map((item) => ({ ...item, kind: "program" })) ?? []),
-    ...(platform?.notificationPages.map((item) => ({ ...item, kind: "notifications" })) ?? []),
-    ...(platform?.changelogPages?.map((item) => ({ ...item, kind: "changelog" })) ?? []),
+  const pages: { kind: z.infer<typeof WatchPageKind>; label: string; url: string; confirmed: boolean }[] = [
+    ...(platform?.home ? [{ kind: "navigation" as const, label: platform.label, url: platform.home, confirmed: false }] : []),
+    ...(platform?.programPages.map((item) => ({ ...item, kind: "program" as const })) ?? []),
+    ...(platform?.notificationPages.map((item) => ({ ...item, kind: "notifications" as const })) ?? []),
+    ...(platform?.changelogPages?.map((item) => ({ ...item, kind: "changelog" as const })) ?? []),
   ];
   return {
     accountId,
@@ -97,9 +97,9 @@ async function suggestChanges(changes: WatchChange[], raw: Record<string, unknow
   return suggestions;
 }
 
-export async function importPlatformCapture(input: z.input<typeof WatchImportInput>, opts: DbOption = {}) {
+export async function importPlatformCapture(input: z.input<typeof WatchImportInput>, opts: DbOption & { raw?: Record<string, unknown> } = {}) {
   const { accountId, kind, url: rawUrl, takenAt, items, html } = WatchImportInput.parse(input);
-  const raw = readRawConfig();
+  const raw = opts.raw ?? readRawConfig();
   const account = requireAccount(accountId, raw);
   const url = captureUrl(rawUrl);
   const extracted = html === undefined
