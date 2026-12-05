@@ -32,5 +32,13 @@ export function boardListingId(value: string): string | undefined {
     const id = url.pathname.match(/^\/job\/(?:[^/]*-)?([a-z0-9]{8})\/?$/i)?.[1];
     if (id) return `gofractional:${id.toLowerCase()}`;
   }
+  // Ladders, PANT-1960: `/job/<slug>_<digits>` (optionally `/apply` after
+  // it) or a `jobId` query parameter. Assumed from Ladders' public job
+  // pages, not live-verified; see sources/ladders.ts.
+  if (/^(?:www\.)?theladders\.com$/.test(url.hostname)) {
+    const id = url.pathname.match(/^\/job\/(?:[^/]*_)?(\d{4,})(?:\/|$)/)?.[1]
+      ?? url.searchParams.get("jobId") ?? url.searchParams.get("job_id");
+    if (id && /^\d{4,}$/.test(id)) return `ladders:${id}`;
+  }
   return undefined;
 }

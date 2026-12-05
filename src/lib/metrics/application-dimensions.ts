@@ -9,6 +9,7 @@ const PLATFORM_LABELS: Record<string, string> = {
   ashby: "Ashby",
   lever: "Lever",
   greenhouse: "Greenhouse",
+  ladders: "Ladders",
   indeed: "Indeed",
   mail: "Mail leads",
   email: "Mail leads",

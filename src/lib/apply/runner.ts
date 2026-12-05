@@ -325,6 +325,9 @@ export async function runRadar(
       const key = gigKey(g.sourceId, g.externalId);
       if (seenInBatch.has(key)) continue;
       seenInBatch.add(key);
+      // A posting its source shows as closed is never matched or drafted;
+      // recordScan only uses it to mark the stored gig unavailable.
+      if (g.closed) { deduped.push(g); continue; }
 
       const gateResult = primaryGroup
         ? gate(g, primaryGroup.needs, config.profile, primaryGroup.roleArea)

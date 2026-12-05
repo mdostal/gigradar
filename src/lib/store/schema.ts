@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS gigs (
   stage             TEXT,               -- 'fresh' | 'stale' | 'proposed' | 'unknown'
   posted_at         TEXT,               -- ISO date, as reported by the source
   closes_at         TEXT,               -- ISO date or datetime the listing closes, only when the source states one (PANT-1910); see db.ts's ensureColumn()
+  apply_url         TEXT,               -- off-site apply URL a posting links to, when shown (PANT-1960); see db.ts's ensureColumn()
   description       TEXT,
   raw               TEXT,               -- JSON-stringified original payload, for debugging
   tier              TEXT                -- 'green' | 'yellow' | 'red', nullable (not yet classified); see matching/tiering.ts

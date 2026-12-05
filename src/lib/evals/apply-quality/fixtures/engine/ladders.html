@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>AI Platform Engineer | Ladders</title></head>
+<body>
+  <main>
+    <h1>AI Platform Engineer</h1>
+    <div class="job-company">Example Robotics</div>
+    <aside class="upsell-card">
+      <p>Featured applicants are seen first.</p>
+      <a id="boost" href="https://www.theladders.com/premium/boost">Apply</a>
+    </aside>
+    <button id="apply-now" type="button">Apply now</button>
+    <form id="apply-form" method="post" enctype="multipart/form-data" hidden>
+      <section id="contact-step">
+        <h3>Contact information</h3>
+        <label for="first_name">First name</label>
+        <input id="first_name" name="first_name" required>
+        <button id="next-contact" type="button">Next</button>
+      </section>
+      <section id="resume-step" hidden>
+        <h3>Upload your resume</h3>
+        <label for="resume">Resume</label>
+        <input id="resume" name="resume" type="file" required>
+        <label><input id="partner_offers" name="partner_offers" type="checkbox"> Send me special offers from our partners</label>
+        <div class="upsell-banner">
+          <p>Get a professionally written resume, 20% off.</p>
+          <a id="resume-upsell" href="https://www.theladders.com/resume-writing">Continue</a>
+        </div>
+        <button id="next-resume" type="button">Next</button>
+      </section>
+      <section id="eligibility-step" hidden>
+        <h3>Work eligibility</h3>
+        <fieldset id="authorization">
+          <legend>Are you legally authorized to work in the United States?</legend>
+          <label><input type="radio" id="authorization-no" name="authorization" value="No" required> No</label>
+          <label><input type="radio" id="authorization-yes" name="authorization" value="Yes"> Yes</label>
+        </fieldset>
+        <button id="next-eligibility" type="button">Review application</button>
+      </section>
+      <section id="review-step" hidden>
+        <h3>Review your application</h3>
+        <p><span id="resume-name" class="resume-file"></span></p>
+        <button type="submit">Submit application</button>
+      </section>
+    </form>
+  </main>
+  <script>
+    const byId = (id) => document.getElementById(id);
+    const go = (from, to, field) => () => {
+      if (field && !byId(field).reportValidity()) return;
+      byId(from).hidden = true;
+      byId(to).hidden = false;
+    };
+    byId("apply-now").onclick = () => {
+      byId("apply-now").hidden = true;
+      byId("apply-form").hidden = false;
+    };
+    byId("next-contact").onclick = go("contact-step", "resume-step", "first_name");
+    byId("next-resume").onclick = () => {
+      if (!byId("resume").reportValidity()) return;
+      byId("resume-name").textContent = byId("resume").files[0].name;
+      go("resume-step", "eligibility-step")();
+    };
+    byId("next-eligibility").onclick = go("eligibility-step", "review-step", "authorization-no");
+  </script>
+</body>
+</html>

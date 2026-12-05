@@ -179,6 +179,38 @@ const fixtures: FormFixture[] = [
       answers: { "cards[authorization][field0]": { value: "Yes", source: "answer-memory" } },
     },
   },
+  {
+    id: "ladders",
+    platform: "ladders",
+    description: "Ladders steps behind an Apply button, with upsell links that must never be clicked",
+    gig: { ...gig, url: "https://www.theladders.com/job/ai-platform-engineer-example-robotics_80000001" },
+    steps: [
+      {
+        title: "Contact information",
+        fields: [{ id: "first_name", label: "First name", kind: "text", required: true }],
+      },
+      {
+        title: "Upload your resume",
+        fields: [{ id: "resume", label: "Resume", kind: "file", required: true }],
+      },
+      {
+        title: "Work eligibility",
+        fields: [{
+          id: "authorization", label: "Are you legally authorized to work in the United States?",
+          kind: "radio", required: true, options: ["No", "Yes"],
+        }],
+      },
+    ],
+    expected: {
+      outcome: "submit",
+      resumeId: "ai-agentic",
+      answers: {
+        first_name: { value: "Jordan", source: "profile" },
+        resume: { value: "ai-agentic", source: "resume" },
+        authorization: { value: "Yes", source: "answer-memory" },
+      },
+    },
+  },
 ];
 
 export function loadEngineSuite(): EvalSuite {

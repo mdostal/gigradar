@@ -38,7 +38,10 @@ nothing outside `src/lib/store/` should ever need raw SQL. `recordScan()`
 preserves user-set fields (`status`, `firstSeen`) across re-scans and
 implements delisting detection: a gig is flagged `unavailableSince` only
 when its source *did* return results this scan but that gig didn't reappear
-— never when a source returns zero results or errors.
+— never when a source returns zero results or errors. A gig a source
+returns with `closed: true` (a posting that says it no longer takes
+applications) is flagged on that scan whatever the source, and is never
+inserted if it was not already stored (PANT-1960, see "Ladders").
 
 The same module holds the apply loop's persistence (the apply queue, the
 result log, the needs-answer inbox and the consent log); see "Apply queue,
@@ -1540,6 +1543,54 @@ framing `profile-suggest.ts`'s `buildPageSnapshotBlock()` established,
 reused verbatim in spirit (a byte-for-byte copy, since this file's version
 isn't imported as a shared utility).
 
+## Ladders (`src/lib/sources/ladders.ts`, `ladders-parse.ts`, `linkedin-repost.ts`, PANT-1960)
+
+Ladders listings reach gigradar three ways: the signed-in matches feed and
+job search, Ladders alert emails, and Ladders reposts on LinkedIn. All
+three key a listing by its Ladders job id, which
+`store/listing-identity.ts` reads as `ladders:<id>` from the listing URL or
+its `Gig.applyUrl`. The store links listings that share a listing id, so the
+three paths make one gig, not three.
+
+- **The source** (`ladders`, `auth: "browser-session"`,
+  `browserPreferred`, `incremental`). It reads `/jobs/matches` and
+  `/jobs/search-jobs` with a captured session (`settings.sessionStatePath`
+  or the Portunus backend). The card reader is a `pageExtractor`, so the
+  `source-browser-snapshot` path can run it too. Each card gives the title,
+  employer, pay range (`parseLaddersPay`: "$150K - $200K", "$180K+",
+  "$95/hr"), location and remote flag, and the Ladders job id from the
+  `/job/<slug>_<digits>` link. Links to paid services do not match that path
+  and are never read as listings. A scan with zero cards throws, so a markup
+  change shows up as a scan error, never as an empty result.
+- **Alert emails** (`parseLaddersAlertEmail`). The Gmail digest source
+  parses mail from `theladders.com` without the LLM. It handles new-match,
+  "<Company> is hiring" and pay-band digests. A company-hiring email names
+  the employer once, and every listing in it inherits that name. A pay-band
+  email's band is used as the pay floor only when the listing shows no pay
+  of its own.
+- **LinkedIn reposts**. A LinkedIn job whose company is "Ladders" is a
+  repost. `enrichLaddersReposts` (from `linkedin.ts` and `linkedin-feed.ts`,
+  at most `MAX_REPOST_DETAILS` per scan) reads the public posting page. From
+  it the repost takes the pay, the industry hint
+  (`raw.ladders.industryHint`), the closed banner and the off-site Apply
+  URL. That URL becomes `Gig.applyUrl`, so the repost merges with the direct
+  Ladders listing. "Ladders" is cleared as the company, because it is the
+  reposter, not the employer.
+- **Closed postings** (`Gig.closed`). Two notices count:
+  - "Not currently accepting applications" on LinkedIn.
+  - The Ladders closed state on a card, an email or a posting.
+
+  Either is a positive signal. `recordScan` flags the stored gig
+  unavailable on that scan even for an incremental source, and it never
+  inserts a closed gig it has not seen before.
+- **The apply driver** (`apply/engine/drivers/ladders.ts`): see the
+  Ladders entry under "Apply engine".
+- **Not live-verified.** No Ladders account was available while this was
+  built. The page URLs, the login and profile paths in `origins.ts`, the
+  card, email and form markup, and LinkedIn's posting-page selectors are all
+  written against invented fixtures. Confirm them against live pages before
+  relying on them.
+
 ## Custom LLM sources (`llm-custom-sources` epic)
 
 The biggest fix to this repo's core/user-layer boundary rule since it was
@@ -1937,6 +1988,32 @@ Greenhouse, is PANT-1857).
     (`security-code`), which the run reports as `needs-human`.
   - Field errors (`[id$="-error"]`, `.helper-text--error`, `[role=alert]`)
     are read with their field's label.
+- **Ladders** (`drivers/ladders.ts`, PANT-1960) matches https
+  `theladders.com` job and apply paths. On a posting page with no form, it
+  returns `step: "posting"` and advances through the Apply button. Each
+  step is read with Greenhouse's `readQuestions`:
+  - resume upload
+  - contact
+  - employment
+  - eligibility
+  - voluntary self-identification
+  - review
+
+  A required question memory lacks therefore stops the run as
+  `needs-answer` before anything on that step is filled. The submit control
+  is planned only on the review step, through the engine's
+  `decideSubmit`/`reviewErrors` path.
+  - Ladders shows paid services on the same pages: resume writing, premium,
+    "boost" and discounts. A control whose label, link target or container
+    (`upsell`/`promo`/`offer`/`premium` classes) reads as an offer is never
+    chosen as Apply, Next or Submit.
+  - A marketing opt-in box is a declined consent.
+  - A page that is only an offer makes the snapshot throw.
+  - A resume whose extension the file input's `accept` does not list (the
+    form takes `.docx`) fails in `plan()`, before anything is uploaded.
+  - The review step must show exactly the chosen resume's file name.
+  - Its markup is **not live-verified**: the fixtures under
+    `drivers/__fixtures__/ladders/` are invented.
 - **Adding a driver.** Implement `AtsDriver`, save a few pages of the ATS as
   HTML fixtures with invented applicant data, and test `snapshot()` and
   `plan()` against them and `runApplyItem()` through

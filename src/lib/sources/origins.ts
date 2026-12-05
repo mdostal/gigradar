@@ -27,6 +27,8 @@ export const SOURCE_ORIGINS: Record<string, readonly string[]> = {
   // storageState file might also carry — see wellfound.ts's own
   // ALLOWED_ORIGINS comment.
   wellfound: ["wellfound.com"],
+  // PANT-1960: theladders.com only (www. matches as a subdomain).
+  ladders: ["theladders.com"],
 };
 
 /**
@@ -70,6 +72,9 @@ export const SOURCE_LOGIN_URLS: Record<string, string> = {
   // isSignInPage() for the same live-observed title/body content reused as
   // this adapter's auth-failure signal.
   wellfound: "https://wellfound.com/login",
+  // PANT-1960: Ladders' sign-in route, a guess NOT live-verified (no Ladders
+  // account was available while ladders.ts was built).
+  ladders: "https://www.theladders.com/login",
 };
 
 /**
@@ -108,6 +113,8 @@ export const SOURCE_PROFILE_URLS: Record<string, string> = {
   gofractional: "https://www.gofractional.com/talent/profile",
   ateam: "https://platform.a.team/profile",
   wellfound: "https://wellfound.com/profile/edit",
+  // PANT-1960: a guess, NOT live-verified (no Ladders account was available).
+  ladders: "https://www.theladders.com/member/profile",
 };
 
 /**
@@ -157,6 +164,8 @@ export const KNOWN_SOURCES: readonly { id: string; label: string; auth: "none" |
   // headers returning the exact same server-rendered HTML, and /jobs is
   // not in axialsearch.com's robots.txt Disallow list.
   { id: "axialsearch", label: "Axial Search", auth: "none" },
+  // PANT-1960: src/lib/sources/ladders.ts, signed-in matches and search.
+  { id: "ladders", label: "Ladders", auth: "browser-session" },
 ];
 
 /**
