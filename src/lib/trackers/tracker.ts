@@ -60,6 +60,8 @@ export interface StatusTracker {
   id: string;
   label: string;
   auth: Source["auth"];
+  /** Status comes from application email when the board has no applied list. */
+  statusSource?: "mail-only";
   /**
    * The configured source whose settings (session file) this tracker reads
    * and whose gigs carry this board's job ids as `externalId`. Defaults to

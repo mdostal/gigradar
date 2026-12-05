@@ -26,6 +26,7 @@ export function importTrackerRows(trackerId: string, input: TrackerImportInput, 
   registerAllTrackers();
   const tracker = getTracker(trackerId);
   if (!tracker) throw new Error(`no status tracker "${trackerId}". Registered: ${listTrackers().map((t) => t.id).join(", ") || "none"}.`);
+  if (tracker.statusSource === "mail-only") throw new Error(`status tracker "${trackerId}" uses application email for status updates`);
   if ((input.rows === undefined) === (input.html === undefined)) throw new Error("give either rows or html, not both and not neither");
 
   let takenAt: string | undefined;

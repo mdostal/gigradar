@@ -13,5 +13,5 @@ export interface SyncStatusSource {
 
 export function syncStatusSources(): SyncStatusSource[] {
   registerAllTrackers();
-  return listTrackers().map((t) => ({ id: t.id, label: t.label }));
+  return listTrackers().filter((t) => t.statusSource !== "mail-only").map((t) => ({ id: t.id, label: t.label }));
 }
