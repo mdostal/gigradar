@@ -433,7 +433,11 @@ export async function runRadar(
         id: gmailDigestSource.id,
         incremental: gmailDigestSource.incremental,
         fetch: (sourceConfig: SourceConfig, profile: Config["profile"], credential?: LlmCredential) =>
-          gmailDigestSource.fetch(sourceConfig, profile, credential, storeOpts),
+          gmailDigestSource.fetch(sourceConfig, profile, credential, {
+            ...storeOpts,
+            digestMailbox: (runOpts.inboxSources ?? config.sources).find((mailbox) =>
+              mailbox.enabled && mailbox.kind === "imap-mailbox" && mailbox.id === sourceConfig.settings?.digestMailboxId),
+          }),
       } : undefined
     );
     if (!src) { errors.push({ sourceId: sc.id, message: "no such registered source" }); continue; }
@@ -475,7 +479,7 @@ export async function runRadar(
 
   const sweptMailboxes = new Set<string>();
   // Every connected mailbox (#294), Gmail or IMAP; each read lands in mailbox_runs as that mailbox's health.
-  const inboxSources = (runOpts.inboxSources ?? config.sources).filter((s) => s.enabled && isMailboxSource(s) && s.settings?.digestAccess !== "browser");
+  const inboxSources = (runOpts.inboxSources ?? config.sources).filter((s) => s.enabled && isMailboxSource(s));
   for (const source of inboxSources) {
     const swept = await sweepMailbox(source, sweptMailboxes, { db: storeOpts.db });
     if (swept.outcome === "ok") continue;

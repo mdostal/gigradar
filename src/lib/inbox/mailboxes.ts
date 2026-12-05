@@ -17,8 +17,9 @@ import { imapMailboxAddress, sweepImapFollowups, type ImapOptions } from "./imap
 /** The `issues.source` of every mailbox problem this module's callers raise. */
 export const MAILBOX_ISSUE_SOURCE = "mailbox";
 
-export function isMailboxSource(source: Pick<SourceConfig, "kind">): boolean {
-  return source.kind === "gmail-digest" || source.kind === "imap-mailbox";
+export function isMailboxSource(source: Pick<SourceConfig, "kind" | "settings">): boolean {
+  return source.kind === "imap-mailbox" || (source.kind === "gmail-digest" &&
+    source.settings?.digestMailboxId === undefined && source.settings?.digestAccess !== "browser");
 }
 
 /**

@@ -28,6 +28,7 @@ import type { DbOption } from "../store/gigs.js";
 import type { Source } from "./source.js";
 import type { Gig, Profile, SourceConfig } from "../types.js";
 import { getValidAccessToken } from "../auth/oauth2.js";
+import { readImapDigestBodies } from "../inbox/imap-sweep.js";
 import { withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { GMAIL_PROVIDER } from "../auth/oauth-providers/gmail.js";
@@ -93,13 +94,13 @@ function digestSendersFrom(cfg: SourceConfig): string[] {
 
 /**
  * `settings.excludeTitleTerms`: listing titles to drop from a digest before
- * they reach the gate (whole word or phrase, case-insensitive). Which
- * titles are noise is the owner's call, so there is no built-in list.
+ * they reach the gate (whole word or phrase, case-insensitive). An explicit
+ * list overrides the defaults.
  */
 function excludedTitleTermsFrom(cfg: SourceConfig): string[] {
   const value = cfg.settings?.excludeTitleTerms;
-  if (!Array.isArray(value)) return [];
-  return value.filter((v): v is string => typeof v === "string").map((v) => v.trim().toLowerCase()).filter((v) => v.length > 0);
+  if (!Array.isArray(value)) return ["radiologist", "sales", "junior"];
+  return value.filter((v): v is string => typeof v === "string").map((v) => v.trim().toLowerCase()).filter((v) => /[\p{L}\p{N}]/u.test(v));
 }
 
 function titleHasExcludedTerm(title: string, terms: string[]): boolean {
@@ -326,7 +327,7 @@ export const gmailDigestSource = {
   label: "Gmail digest",
   auth: "oauth",
   incremental: true,
-  async fetch(cfg: SourceConfig, _profile: Profile, credential?: LlmCredential, opts: DbOption = {}): Promise<Gig[]> {
+  async fetch(cfg: SourceConfig, _profile: Profile, credential?: LlmCredential, opts: DbOption & { digestMailbox?: SourceConfig } = {}): Promise<Gig[]> {
     if (!credential) {
       throw new Error(`${MODULE_PREFIX}: source "${cfg.id}" needs an LLM credential (BYOK API key or Claude Code harness) to extract listings from digest emails.`);
     }
@@ -334,10 +335,15 @@ export const gmailDigestSource = {
     const senders = digestSendersFrom(cfg);
     const query = senders.map((s) => `from:${s}`).join(" OR ");
     const excludedTitleTerms = excludedTitleTermsFrom(cfg);
-    if (cfg.settings?.digestAccess === "browser") {
+    if (cfg.settings?.digestMailboxId !== undefined || cfg.settings?.digestAccess === "browser") {
+      if (cfg.settings?.digestMailboxId !== undefined && !opts.digestMailbox) {
+        throw new Error(`${MODULE_PREFIX}: digestMailboxId must name an enabled IMAP mailbox.`);
+      }
       // No OAuth token on this path, so the confirmation-email match below
       // (a Gmail API read) does not run.
-      const bodies = await browserDigestBodies(query, senders);
+      const bodies = opts.digestMailbox
+        ? await readImapDigestBodies(opts.digestMailbox, senders, (from) => senderMatches(from, senders))
+        : await browserDigestBodies(query, senders);
       const gigs: Gig[] = [];
       for (const body of bodies) gigs.push(...await extractListingsFromEmail(cfg.id, body, credential, excludedTitleTerms));
       return gigs;
