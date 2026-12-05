@@ -272,7 +272,12 @@ async function readBodyWithSizeCap(response: Response, controller: AbortControll
  * raw resolved IP, or raw exception text — link failures never carry
  * any of those).
  */
-export async function fetchAndExtractLink(url: string, crawl: boolean | "html" = false): Promise<LinkFetchResult & { html?: string }> {
+export function fetchAndExtractLink(url: string, crawl: "html"): Promise<{ html: string } | { warning: string }>;
+export function fetchAndExtractLink(url: string, crawl?: boolean): Promise<LinkFetchResult>;
+export async function fetchAndExtractLink(
+  url: string,
+  crawl: boolean | "html" = false,
+): Promise<LinkFetchResult | { html: string }> {
   const blockedWarning = await findBlockedTargetWarning(url);
   if (blockedWarning) {
     return { warning: blockedWarning };

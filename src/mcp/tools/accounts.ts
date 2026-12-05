@@ -5,10 +5,11 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import { importProfileSnapshot, ImportProfileInputSchema } from "../../lib/accounts/import-profile.js";
 import { loadAccountsView, removeAccount, upsertAccount } from "../../lib/accounts/registry.js";
 import { AccountConfigSchema } from "../../lib/config/schema.js";
 import { readRawConfig } from "../../lib/config/save.js";
-import { READ_ONLY, WRITE_IDEMPOTENT, runTool } from "../tool-kit.js";
+import { READ_ONLY, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, runTool } from "../tool-kit.js";
 import { redactSecrets } from "./config.js";
 
 export async function listAccounts(): Promise<unknown> {
@@ -41,6 +42,17 @@ export function registerAccountTools(server: McpServer): void {
       annotations: READ_ONLY,
     },
     () => runTool(listAccounts),
+  );
+
+  server.registerTool(
+    "import_profile_snapshot",
+    {
+      title: "Import a profile snapshot",
+      description: "Store a dated capture of a configured account profile. Accepts the JSON returned by the platform extractor, saved HTML, or fetchWebsite for a configured website account. Returns changes from each view's previous snapshot and differences between the latest views.",
+      inputSchema: ImportProfileInputSchema,
+      annotations: WRITE_OPEN_WORLD,
+    },
+    (input) => runTool(() => importProfileSnapshot(input)),
   );
 
   server.registerTool(

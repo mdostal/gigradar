@@ -31,6 +31,7 @@
     "electron": "npm run build && electron electron/main.ts",
     "update": "bash scripts/update.sh",
     "tracker:scaffold": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/trackers/scaffold-cli.ts",
+    "profiles:import": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/accounts/profile-import-cli.ts",
     "profile:ingest": "NODE_OPTIONS=--experimental-sqlite tsx scripts/ingest-profile.ts"
   },
   "dependencies": {

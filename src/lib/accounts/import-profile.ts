@@ -38,7 +38,7 @@ export async function importProfileSnapshot(
     }
     url = ProfileUrlSchema.parse(account.profileUrl);
     const result = await fetchAndExtractLink(url, "html");
-    if (!result.html) throw new Error(result.warning ?? "The website returned no HTML.");
+    if ("warning" in result) throw new Error(result.warning);
     html = result.html;
   }
 
