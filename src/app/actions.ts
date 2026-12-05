@@ -6,6 +6,7 @@ import type { GigStatus } from "@/lib/store";
 import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
 import { runRadar, stageApplication } from "@/lib/apply/runner";
 import { generatePrepPacket, type PrepPacketContent } from "@/lib/apply/prep";
+import { loadRelationshipHistory } from "@/lib/people";
 import { loadConfig } from "@/lib/config/load";
 import { resolveLlmCredential } from "@/lib/config/env-store";
 import { readRawConfig } from "@/lib/config/save";
@@ -272,7 +273,9 @@ async function runPrepPacketGeneration(key: string, resumeId?: string): Promise<
     // resumes are on file, the SAME call also scores every one of them
     // against this gig (see PrepPacketContent.resumeSuggestion), regardless
     // of `resumeId`.
-    content = await generatePrepPacket(gig, parsedConfig.data.profile, parsedConfig.data.applyProfile, credential, resumeId);
+    // People and company memory (#301): load who we dealt with before generating.
+    const relationshipHistory = await loadRelationshipHistory(gig.key);
+    content = await generatePrepPacket(gig, parsedConfig.data.profile, parsedConfig.data.applyProfile, credential, resumeId, { relationshipHistory });
   } catch (e) {
     return actionErr(e);
   }

@@ -3,7 +3,7 @@
 // store into the browser bundle.
 
 /** "ai-recorded" is an AI-led or one-way recorded interview. "other" is a round whose type is not known yet. */
-export const ROUND_TYPES = ["recruiter", "hiring-manager", "technical", "panel", "ai-recorded", "other"] as const;
+export const ROUND_TYPES = ["recruiter", "hiring-manager", "technical", "panel", "ai-recorded", "assessment", "offer", "other"] as const;
 export type RoundType = (typeof ROUND_TYPES)[number];
 
 /** A round's result once known. No outcome (null) means it has not been decided or has not happened. */
@@ -21,5 +21,7 @@ export const ROUND_TYPE_LABELS: Record<RoundType, string> = {
   "technical": "technical",
   "panel": "panel",
   "ai-recorded": "AI or recorded",
+  "assessment": "assessment",
+  "offer": "offer call",
   "other": "interview",
 };

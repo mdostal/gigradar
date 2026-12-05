@@ -45,7 +45,7 @@ describe("/[group]/today", () => {
         action({ key: "apply|4|needs-human", kind: "verification", title: "Maybe sent", url: "https://example.test/form2", applyQueueId: 4, needsCheck: true }),
         action({ key: "apply|5|filled", kind: "unsent", title: "Filled, not sent", url: "https://example.test/form3", applyQueueId: 5 }),
         action({ key: "issue|abc", kind: "verification", title: "Source needs human verification", issueId: "abc" }),
-        action({ key: "due|scheduled|x", kind: "interview", title: "Interview scheduled", gigKey: "board:a/b", ackable: true }),
+        action({ key: "due|scheduled|x", kind: "interview", title: "Interview scheduled", gigKey: "board:a/b", prep: { href: "/gigs/board%3Aa%2Fb/interview", missing: true }, ackable: true }),
         action({ key: "due|reply|x", kind: "deadline", title: "Reply due", overdue: true, ackable: true }),
         action({ key: "mail|m|t", kind: "reply", title: "Answer the recruiter", url: "https://mail.example.test/m", ackable: true }),
         action({ key: "due|follow-up|x", kind: "follow-up", title: "No word: follow up", overdue: true }),
