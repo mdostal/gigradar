@@ -90,3 +90,26 @@ it("refuses to undo over a later edit and rolls back attempted reversal", () => 
   expect(listGigs({}, { db })).toHaveLength(1);
   expect(seed("mirror", "second", "https://mirror.example.test/two")).toBe(keep);
 });
+
+it("keeps existing tracker history when upgrading to partial outcomes", async () => {
+  const { closeDb, getDb } = await import("../db.js");
+  const { latestTrackerRuns, recordTrackerRun } = await import("../tracker-runs.js");
+  const old = temp.db();
+  const path = old.prepare("PRAGMA database_list").all().find((row) => row.name === "main")!.file as string;
+  old.exec(`
+    DROP TABLE tracker_runs;
+    CREATE TABLE tracker_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, tracker_id TEXT NOT NULL, ran_at TEXT NOT NULL,
+      outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'needs-sign-in', 'needs-human', 'failed')),
+      summary TEXT, error TEXT
+    ) STRICT;
+    INSERT INTO tracker_runs (id, tracker_id, ran_at, outcome) VALUES (5, 'fiction', '2026-03-01T00:00:00Z', 'ok');
+  `);
+  closeDb();
+  const db = getDb({ path });
+  recordTrackerRun({ trackerId: "fiction", outcome: "partial", ranAt: at(5) }, { db });
+  expect(latestTrackerRuns({ db })).toMatchObject([{
+    lastOk: { id: 5, outcome: "ok" },
+    last: { id: 6, outcome: "partial" },
+  }]);
+});
