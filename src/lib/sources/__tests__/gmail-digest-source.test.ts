@@ -252,3 +252,25 @@ it("links a confirmation to a sent application once and ignores unrelated or amb
   expect(records.find((record) => record.gigKey === "linkedin:456")?.emails).toEqual([]);
   expect(mockGenerateText).not.toHaveBeenCalled();
 });
+
+describe("fetch(): Ladders alert emails (PANT-1960)", () => {
+  it("parses a Ladders alert with the deterministic parser, never the LLM, keyed by the canonical Ladders job URL", async () => {
+    const ladders = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "fixtures", "ladders-email-new-match.html"), "utf8");
+    global.fetch = vi.fn(async (url: string | URL) => {
+      const u = String(url);
+      if (u.includes("/messages?")) return { ok: true, status: 200, json: async () => ({ messages: [{ id: "lad-1", threadId: "lad-1" }] }) };
+      return { ok: true, status: 200, json: async () => ({ id: "lad-1", payload: { mimeType: "text/html", body: { data: base64url(ladders) } } }) };
+    }) as unknown as typeof fetch;
+
+    const gigs = await gmailDigestSource.fetch(
+      { ...BASE_CFG, settings: { ...BASE_CFG.settings, excludeTitleTerms: ["cio"] } },
+      PROFILE,
+      FAKE_CREDENTIAL,
+    );
+
+    expect(mockGenerateText).not.toHaveBeenCalled();
+    expect(gigs.map((g) => [g.sourceId, g.title, g.url])).toEqual([
+      ["gmail-digest", "Director of Platform Engineering", "https://www.theladders.com/job/director-platform-initech-remote_7770001"],
+    ]);
+  });
+});

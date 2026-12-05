@@ -838,6 +838,20 @@ export interface Gig {
    * not (src/lib/daily/brief.ts).
    */
   closesAt?: string;
+  /**
+   * The listing's off-site apply URL, when the source shows one (a LinkedIn
+   * posting whose Apply button leaves LinkedIn, e.g. a Ladders repost). The
+   * store matches it against other boards' listing ids, so the repost and
+   * the direct listing stay one gig (store/gigs.ts linkDuplicateGig).
+   */
+  applyUrl?: string;
+  /**
+   * True when the source itself shows this posting as closed ("No longer
+   * accepting applications", a board's closed state). A closed gig is never
+   * matched or inserted; recordScan marks a stored one unavailable, even for
+   * an incremental source whose absences prove nothing.
+   */
+  closed?: boolean;
   description?: string;
   raw?: unknown;              // original payload for debugging
   /**

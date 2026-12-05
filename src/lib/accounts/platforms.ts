@@ -160,6 +160,19 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     notificationPages: [],
   },
   {
+    // PANT-1960: every Ladders address here is unconfirmed (no Ladders
+    // account was available when the source was built).
+    id: "ladders",
+    label: "Ladders",
+    home: "https://www.theladders.com/",
+    sourceIds: ["ladders"],
+    trackerIds: [],
+    profilePages: [page("Profile", "https://www.theladders.com/member/profile", false)],
+    programPages: [page("Matches", "https://www.theladders.com/jobs/matches", false)],
+    notificationPages: [],
+    signInUrl: "https://www.theladders.com/login",
+  },
+  {
     id: "axialsearch",
     label: "Axial Search",
     home: "https://axialsearch.com/jobs",
