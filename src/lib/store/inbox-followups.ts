@@ -294,6 +294,13 @@ export function listInboxLeads(opts: DbOption = {}, pendingOnly = false) {
   }));
 }
 
+export function isInboxLeadPending(lead: { mailbox: string; messageId: string }, opts: DbOption): boolean {
+  const db = opts.db ?? getDb();
+  return Boolean(db.prepare(`
+    SELECT 1 FROM inbox_followups WHERE mailbox = ? AND message_id = ? AND lead_state = 'pending'
+  `).get(lead.mailbox, lead.messageId));
+}
+
 export function finishInboxLead(
   lead: { mailbox: string; messageId: string },
   state: Exclude<LeadState, "pending">,

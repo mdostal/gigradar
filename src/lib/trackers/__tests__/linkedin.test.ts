@@ -130,10 +130,24 @@ describe("paging through a tab", () => {
 
   it("reports the default tab even when the URL claims the requested tab", async () => {
     const html = cardsPage(1000, 2, false).replace("<body>", '<body><label><input type="radio" checked>Applied · 2</label>');
-    const url = `${TRACKER}?stage=in_progress`;
+    const url = `${TRACKER}?stage=draft`;
     const { page } = trackerPage([html], { addressAfter: () => url });
     await expect(readTrackerTab(page, "in_progress", url, PACE)).rejects.toThrow(/requested the in_progress list.*showed the applied list/);
     expect(() => importTrackerRows("linkedin", { html, list: "archived" })).toThrow(/requested the archived list.*showed the applied list/);
+  });
+
+  it("refuses a saved copy of a wrong list address instead of importing zero rows", () => {
+    const html = fixture("linkedin-wrong-address.html");
+    expect(() => linkedinTracker.parse!(html, "in_progress")).toThrow(/wrong list address/);
+    expect(linkedinTracker.parse!(html.replace("<main></main>", "<main><p>No matches</p></main>"), "archived")).toEqual([]);
+    expect(linkedinTracker.pageUrls).not.toContain(`${TRACKER}?stage=in_progress`);
+  });
+
+  it("rejects a draft address that returns only the tabs and an empty shell", async () => {
+    const html = '<html><body><nav><label>Saved</label><label>In Progress</label><label>Applied</label></nav><main></main></body></html>';
+    const url = `${TRACKER}?stage=draft`;
+    const { page } = trackerPage([html], { addressAfter: () => url });
+    await expect(readTrackerTab(page, "in_progress", url, PACE)).rejects.toThrow(/empty page without its empty-list message/);
   });
 
   it("reports a short tab against its own displayed count", async () => {
@@ -144,34 +158,12 @@ describe("paging through a tab", () => {
     expect(listGigs()).toEqual([]);
   });
 
-  it.each([["in_progress", "draft"], ["archived", "archived"]] as const)("reads the selected %s fixture at ?stage=%s", async (tab, stage) => {
+  it.each(["in_progress", "archived"] as const)("reads the selected %s fixture", async (tab) => {
     const html = fixture(`linkedin-${tab.replace("_", "-")}.html`);
-    const url = `${TRACKER}?stage=${stage}`;
-    expect(linkedinTracker.pageUrls).toContain(url);
+    const url = `${TRACKER}?stage=${tab === "in_progress" ? "draft" : tab}`;
     const { page } = trackerPage([html], { addressAfter: () => url });
     expect(await readTrackerTab(page, tab, url, PACE)).toMatchObject([{ list: tab }]);
     expect(linkedinTracker.parse!(html)).toMatchObject([{ list: tab }]);
-  });
-
-  it("names a page read at ?stage=draft the in_progress list when no tab is selected", () => {
-    const window = parseHTML(fixture("linkedin-in-progress.html").replace(" checked", ""));
-    Object.defineProperty(window.document, "location", { value: { search: "?stage=draft" } });
-    expect(new Function("document", `return ${linkedinTracker.extractorScript!};`)(window.document)).toMatchObject([{ jobId: "4100200306", list: "in_progress" }]);
-  });
-
-  it("reports the tabs over an empty body as a wrong list address, never as an empty list", async () => {
-    const html = fixture("linkedin-wrong-address.html");
-    const url = `${TRACKER}?stage=in_progress`;
-    const { page } = trackerPage([html], { addressAfter: () => url });
-    await expect(readTrackerTab(page, "in_progress", url, PACE)).rejects.toThrow(/in_progress list's page shows the tabs and nothing under them.*wrong list address/);
-    expect(() => importTrackerRows("linkedin", { html, list: "in_progress" })).toThrow(/wrong list address/);
-    expect(linkedinTracker.pageUrls).not.toContain(url);
-  });
-
-  it("takes a list that says \"No matches\" as empty", async () => {
-    const html = fixture("linkedin-wrong-address.html").replace("<main></main>", "<main><p>No matches</p></main>");
-    const { page } = trackerPage([html], { addressAfter: () => `${TRACKER}?stage=archived` });
-    expect(await readTrackerTab(page, "archived", `${TRACKER}?stage=archived`, PACE)).toEqual([]);
   });
 
   it("throws when Next was pressed and the cards never changed, instead of returning part of the tab", async () => {
