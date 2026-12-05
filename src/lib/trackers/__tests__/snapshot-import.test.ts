@@ -96,13 +96,13 @@ describe("page extractors", () => {
   it("parse a saved Wellfound page into rows, skipping the tab links", () => {
     expect(getTracker("wellfound")!.parse!(fixture("wellfound-ongoing.html"))).toEqual([
       { company: "Acme Robotics", title: "Founding CTO", stageLabel: "Pending", updatedText: "Nov 26", applicationUrl: "https://wellfound.com/jobs/applications/700100200-4100200" },
-      { company: "Harbor Labs", title: "Head of Platform", stageLabel: "Under Consideration", updatedText: "Nov 30", applicationUrl: "https://wellfound.com/jobs/applications/700100201-4100201" },
+      { company: "Harbor Labs", title: "Head of Platform", stageLabel: "Under Consideration", updatedText: "Nov 30", deadlineText: "Assessment deadline: 2027-02-11T11:00-05:00", applicationUrl: "https://wellfound.com/jobs/applications/700100201-4100201" },
     ]);
   });
 
   it("parse a saved GoFractional page into rows, reading the name and the title and not the cell around them", () => {
     expect(getTracker("gofractional")!.parse!(fixture("gofractional-work.html"))).toEqual([
-      { company: "Northwind Robotics", title: "Fractional CTO", stageLabel: "Applied", updatedText: "3 days ago" },
+      { company: "Northwind Robotics", title: "Fractional CTO", stageLabel: "Applied", updatedText: "3 days ago", deadlineText: "Coding test", assessmentDomains: ["app.codesignal.com"] },
       { company: "Lakeshore Analytics", title: "Head of Data", stageLabel: "Passed", updatedText: "2 months ago" },
     ]);
   });
@@ -155,7 +155,7 @@ describe("the same ledger whichever way the rows arrive", () => {
     expect({ ...fromRows }).toEqual({ ...fetched });
   });
 
-  it("GoFractional: fetch and a saved page", async () => {
+  it("GoFractional: fetch, saved page, and extractor rows", async () => {
     seedGoFractional();
     servePages({ "https://app.gofractional.com/work": fixture("gofractional-work.html") });
     const fetched = await syncTracker("gofractional", configFor("gofractional"), { now: AT });
@@ -168,6 +168,13 @@ describe("the same ledger whichever way the rows arrive", () => {
     const imported = importTrackerRows("gofractional", { html: fixture("gofractional-work.html"), takenAt: AT });
     expect(ledgerState()).toEqual(afterFetch);
     expect(imported).toEqual(fetched);
+
+    freshDb();
+    seedGoFractional();
+    const rows = evaluateInPage(getTracker("gofractional")!.extractorScript!, fixture("gofractional-work.html"));
+    expect(importTrackerRows("gofractional", { rows, takenAt: AT })).toEqual(fetched);
+    expect(ledgerState()).toEqual(afterFetch);
+    expect(listTrackerSnapshots({ trackerId: "gofractional" })[0]?.rows).toEqual(rows);
   });
 });
 
