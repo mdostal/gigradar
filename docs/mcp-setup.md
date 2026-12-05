@@ -1,6 +1,6 @@
 # Using gigradar as an MCP tool
 
-gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 66 tools
+gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 68 tools
 over stdio, so any MCP client (T3 Code, Claude Code, Claude Desktop, or
 another agent) can do everything the dashboard does: sweep, list and filter
 gigs, explain a rejection, edit the criteria and schedule, stage, edit and
@@ -60,7 +60,7 @@ sites or an LLM over the network. No tool is marked destructive.
 | `run_scan` | write, open-world | One sweep across every enabled source. Slow; don't loop it. |
 | `reconcile_statuses` | write, open-world | Read one board's own applications page (`sourceId`: any registered status tracker, e.g. `gofractional`, `wellfound`) and reconcile it into the applications ledger: what moved, what was newly found, what it could not place, labels it does not know. |
 | `list_trackers` | read-only | Every registered status tracker: id, the page URLs that hold its applications list, whether gigradar can fetch it itself, its last run, and `extractorScript`, a JavaScript expression that returns the page's rows when evaluated in that page in any signed-in browser. |
-| `import_tracker_rows` | write, idempotent | Reconcile rows some signed-in browser already read: `trackerId` plus either `rows` (what `extractorScript` returned) or `html` (a saved copy of one applications page), optional `reportedRows`, `takenAt` and `list` (which tab a saved page is; LinkedIn: `applied`, `interview`, `in_progress`, `saved`, `archived`). Same reconciler and result as `reconcile_statuses`; opens no browser or connection and reads no config. The rows are kept as a dated snapshot. |
+| `import_tracker_rows` | write, idempotent | Reconcile rows some signed-in browser already read: `trackerId` plus either `rows` (what `extractorScript` returned) or `html` (a saved copy of one applications page), optional `reportedRows`, `takenAt` and `list` (which tab a saved page is; LinkedIn: `applied`, `interview`, `in_progress` for the page at `?stage=draft`, `saved`, `archived`). Same reconciler and result as `reconcile_statuses`; opens no browser or connection and reads no config. The rows are kept as a dated snapshot. |
 | `merge_gigs` | write, idempotent, destructive | Merge `duplicateKey` into `keepKey`. Returns the local snapshot ID. If both gigs have a draft, the kept gig's active draft takes precedence and undo restores the other draft. |
 | `undo_gig_merge` | write, idempotent | Undo a merge by ID. Refuses to overwrite subsequent edits to records touched by the merge. |
 | `retry_source` | write, open-world | Re-fetch one source and resolve its issues if it now works. |

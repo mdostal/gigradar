@@ -599,7 +599,7 @@ than assume this one generalizes.
 - [x] App icon picker (`icon-picker` story) — `Config.appIcon` (optional, defaults to `"iso-radar"`), an id into `src/lib/app-icons.ts`'s `APP_ICONS` registry (the original hand-drawn `"classic"` mark plus 10 Gemini-generated candidates). Drives the web app's favicon (`layout.tsx`'s `generateMetadata()`, reading raw config server-side) and a small nav-header mark, plus the desktop app's bundle icon (`src-tauri/icons/`, regenerated from the same source via `npx tauri icon`). A visual picker grid lives in `/config`'s new "Appearance" section, with a link to vote/suggest more on GitHub Discussions.
 - [x] Dashboard table rebuilt on TanStack Table (`src/app/dashboard-client.tsx`) — replaces the prior hand-rolled `<table>` + top filter panel. Every column now has both a sort control and its own filter control in the header: independent title/company text filters (previously one combined search box), tier/source/status filters, a min-rate threshold, a max-weekly-hours threshold, and a seen-within-window preset (24h/7d/30d) — the last three genuinely new. Sorting reuses `dashboard-sort.ts`'s `compareByField()` domain logic (tier/status rank, nullable-last, stable) unchanged via a thin `sortingFn` adapter.
 - [x] LLM+Playwright profile-assist, 3 autonomy modes (`profile-assist` epic) — `src/lib/apply/profile-suggest.ts` (single-shot suggest) and `src/lib/apply/profile-assist-loop.ts` (multi-turn `guided`/`full-auto` tool-use loop, ref-validated click/fill), at `/profile-assist`. See "LLM+Playwright profile-assist" below.
-- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 66 tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
+- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 68 tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
 - [x] Pantheon adapter (`pantheon-adapter` story, PANT-1207) — `/api/pantheon/*`: trigger a run, read its status, read the shortlist with per-rule reasons, stage (never submit) a draft; credentials via Pantheon's secrets facade. See "Pantheon adapter" below and [`docs/pantheon-adapter.md`](./pantheon-adapter.md).
 - [x] Real-Chrome spawn-then-attach + Portunus session backend + LLM capture-readiness check (`oauth-session-capture-v2` epic) — `src/lib/auth/real-chrome.ts`, `src/lib/auth/session-backend.ts`, `src/lib/auth/capture-guidance.ts`. Fixes Google OAuth rejecting Capture Login under `chromium.launch()`'s automation fingerprints. See "Real-Chrome sessions + Portunus backend" below.
 - [x] Custom, config-only LLM-driven `Source` adapters (`llm-custom-sources` epic) — `SourceConfig.kind: "custom-llm"`, `src/lib/sources/custom-llm-source.ts`, `src/lib/sources/custom-source-recipe.ts` (cached-selector-recipe fast path, LLM-derivation fallback), a "Custom (LLM)" toggle + "Test extraction now" in `/config`. The core/user-layer boundary fix this doc's own opening rule has been pointing at since the first epic — an owner adds ANY site with zero edits to this repo. See "Custom LLM sources" below.
@@ -2447,7 +2447,11 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
      dedupes with); when either side has no company, by title alone among
      the board's own gigs. Several fits narrow to the one that has an
      application, then to the board's own gig. Anything still plural is
-     reported as `unmatched` (`ambiguous`) and nothing is written.
+     reported as `unmatched` (`ambiguous`) with `candidateGigKeys`, the
+     keys of the gigs it fits (those with an application when more than
+     one has one), and nothing is written. A source key that was merged or
+     linked away (`gig_aliases`, see "Duplicate gigs" below) matches as
+     the gig it now belongs to.
   2. **Record the application if there is none**, marked as found on the
      board: channel `tracker:<id>`, first history row learned from
      `tracker`. It goes on the stored gig when one matched, under whatever
@@ -2545,8 +2549,23 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   stage stays), `Accepted` (the company wants to talk: `screen`, never
   `offer`), `Not Accepted` (rejected), `Expired`.
 - **LinkedIn** (`linkedin.ts`, #291). The job tracker at
-  `/jobs-tracker/?stage=applied` and its saved, in-progress and interview
-  tabs, ten cards a page behind a "Next" button. Cards are read by their
+  `/jobs-tracker/?stage=applied` and its interview, in-progress, saved and
+  archived lists, ten cards a page behind a "Next" button. The unfinished
+  list's address is `?stage=draft` (read signed in, 2026-12-05, #327); its
+  tab reads "Draft" on its own page and "In Progress" on the others, and
+  its list kind stays `in_progress`. The tabs are checkbox labels that
+  ignore a scripted click, so each list is opened by its address. Every
+  page is checked three ways before its rows count: the selected tab must
+  be the list asked for (an address that falls back to the default list
+  throws "requested the X list but LinkedIn showed the Y list"), the
+  address arrived at must be the one asked for, and a page with the tabs
+  over an empty body (no card, no "No matches") is a wrong address, never
+  an empty list; `?stage=in_progress` answers that way. A saved page given
+  to `importTrackerRows()` is held to the same checks. When the selected
+  tab shows a count ("Applied · 14") and fewer rows were read, the read
+  is a count gap (below). "Next" stays enabled after the last page and
+  leads to an empty "No matches" page; `isPastTheEnd()` ends the list
+  there. Cards are read by their
   `/jobs/view/<jobId>` link and their text, never by a class name. The
   tabs are read one after another and each page turn waits a reader's
   pace; a turn that lands on a checkpoint raises a
@@ -2575,6 +2594,55 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   `not-applied` rows (its saved tab) are ignored. `importTrackerRows()`
   takes `list` to name the tab of a saved page; without it a LinkedIn card
   counts as an application only when it says "Applied ... ago".
+- **Count gaps.** When a board states a total and the rows read are
+  fewer, the tracker throws `TrackerCountGap` (`count-gap.ts`, `read` and
+  `reported`): LinkedIn's tab count, Wellfound's list count, GoFractional's
+  "Past jobs (N)". `syncTracker()` and `importTrackerRows()` turn it into
+  `recordPartialTrackerRun()`: nothing is reconciled, the result and the
+  `tracker_runs` row have outcome `partial` with `rows` and `reportedRows`,
+  never `ok`. `importTrackerRows()` also takes `reportedRows` from the
+  caller, for rows read by an agent's own browser. The daily summary says
+  "Partial <tracker>: read R of N reported rows", `list_trackers` over
+  MCP returns the run, and the tracker panel shows both numbers.
+- **Where an ambiguous row is reported.** In the sync result
+  (`unmatched[].candidateGigKeys`, returned by `reconcile_statuses` and
+  `import_tracker_rows`), in the stored run summary (`ambiguous`, one key
+  list per row; returned as `lastRun` by `list_trackers`), in the daily summary issue, and
+  on the dashboard's tracker panel (`src/app/board-sync-status.tsx`),
+  which offers the merge below for the candidates that still exist.
+- **Duplicate gigs** (#327). Two stored gigs can be one posting seen
+  through two sources. `gig_aliases` maps a source key that no longer has
+  a row of its own (`alias_key`) to the gig that holds its record
+  (`gig_key`), with the source id, external id and URL it came with;
+  `resolveGigKey()` follows it.
+  - **On ingest** (`linkDuplicateGig()` in `src/lib/store/gigs.ts`, inside
+    the upsert transaction, only for a key not stored yet): a gig from
+    another source with the same board job id (`boardListingId()`:
+    LinkedIn's `/jobs/view/<id>`, GoFractional's `/job/...-<8 chars>`), or,
+    failing that, with the same company and normalised title
+    (`sameCompanyRole()`) *and an application already recorded*, is the
+    same posting: an alias is written and no second gig. It links only
+    when exactly one stored gig fits; a gig whose URL carries a different
+    id on the same board is never a name match. The first source's
+    metadata and delisting state are left alone.
+  - **Merge** (`mergeGigs(keepKey, duplicateKey)` in
+    `src/lib/store/gig-merges.ts`; the `mergeGigsAction` server action and
+    the `merge_gigs` MCP tool). In one transaction every row keyed by the
+    duplicate (application, stage history, drafts, deadlines, confirmation
+    emails, interview prep and rounds, assessment requests, inbox
+    follow-ups, queue rows and attempts, people, company and interaction
+    links, and the rest of `TABLES`) moves to the kept gig, the duplicate
+    gig row is deleted and its key becomes an alias. Where both hold a row
+    only one can keep (one application, one active draft per gig), the
+    kept gig's row stays and the later stage of the two applications
+    wins; the other row is in the snapshot. A merge is refused while
+    either gig has a submission running.
+  - **Undo** (`undoGigMerge(id)`, `undoGigMergeAction`, `undo_gig_merge`).
+    `gig_merges.snapshot` holds, per table, each changed row before and
+    after. Undo puts the "before" rows back and removes the alias. It
+    refuses when a row the merge touched has been edited since, or when a
+    newer merge involving the gig has not been undone first, so it never
+    overwrites later work.
 - **A row with no title** is placed by its job id or link when one matches
   a stored gig; it is never matched by name and never given a gig of its
   own (reported as `unmatched`, `no-title`).
@@ -2837,7 +2905,7 @@ fixtures, not a live site.
 ## Agent integration: MCP server (`agent-integration` epic)
 
 `src/mcp/server.ts` (`npm run mcp`) exposes gigradar over the Model Context
-Protocol via stdio: 66 tools, registered from
+Protocol via stdio: 68 tools, registered from
 `src/mcp/tools/*.ts` and `src/mcp/apps/register.ts`, that cover the dashboard loop.
 They are thin clients of `src/lib` (shared helpers such as display filters
 and metrics live in `src/lib`, never `src/app`, which `src/mcp` must not

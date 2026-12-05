@@ -10,6 +10,7 @@ import { closeDb, listApplicationLedger } from "../../lib/store/index.js";
 import { latestTrackerRuns } from "../../lib/store/tracker-runs.js";
 import { registerTracker, type StatusTracker, type TrackerRow } from "../../lib/trackers/tracker.js";
 import type { Config } from "../../lib/types.js";
+import { seedGig } from "../../lib/trackers/__tests__/tracker-test-helpers.js";
 import { runDailyTrackerSync } from "../daily-trackers.js";
 
 const behaviour: Record<string, () => Promise<TrackerRow[]>> = {};
@@ -69,6 +70,20 @@ const config = {
 } as unknown as Config;
 
 describe("runDailyTrackerSync", () => {
+  it("names the candidate gig keys of an ambiguous row in the summary", async () => {
+    const first = seedGig({ sourceId: "daily-a", externalId: "dup-1", title: "Staff Engineer", company: "Juniper Freight" });
+    const second = seedGig({ sourceId: "daily-a", externalId: "dup-2", title: "Staff Engineer", company: "Juniper Freight" });
+    behaviour["daily-a"] = async () => [{ company: "Juniper Freight", title: "Staff Engineer", stageLabel: "Open" }];
+    const only = { ...config, sources: [{ id: "daily-a", enabled: true, settings: {} }] } as unknown as Config;
+
+    const summary = await runDailyTrackerSync({ config: only, timezone: "America/Chicago", now: "2026-12-04T15:00:00.000Z" });
+
+    const keys = [first, second].sort();
+    expect(summary?.ambiguous).toEqual([{ trackerId: "daily-a", candidateGigKeys: keys }]);
+    expect(listIssues().find((issue) => issue.title === "Application status sync summary")?.message).toContain(`Ambiguous daily-a row fits ${keys.join(", ")}.`);
+    expect(latestTrackerRuns().find((run) => run.trackerId === "daily-a")?.last.summary?.ambiguous).toEqual([keys]);
+  });
+
   it("runs every enabled tracker once and raises one summary", async () => {
     const summary = await runDailyTrackerSync({ config, timezone: "America/Chicago", now: "2026-12-04T15:00:00.000Z" });
 

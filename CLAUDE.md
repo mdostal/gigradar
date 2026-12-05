@@ -87,7 +87,7 @@ release pipeline.
 ## Using gigradar as an MCP tool
 
 gigradar ships an MCP server (`src/mcp/server.ts`, tools in `src/mcp/tools/`,
-run via `npm run mcp`) exposing 66 tools over stdio that cover the whole
+run via `npm run mcp`) exposing 68 tools over stdio that cover the whole
 dashboard loop: sweep, list and filter, explain a rejection, edit criteria
 and schedule, stage/edit/approve drafts, the submit policy, issues, answer
 memory, and people and company memory. Three of them (`open_shortlist`,

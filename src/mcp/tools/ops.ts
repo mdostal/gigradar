@@ -230,7 +230,7 @@ export function registerOpsTools(server: McpServer): void {
         html: z.string().min(1).max(20_000_000).optional().describe("A saved copy of one applications page, instead of rows."),
         reportedRows: z.number().int().nonnegative().optional().describe("The total reported by the board for these rows."),
         takenAt: z.string().optional().describe("When the page was read (ISO 8601). Defaults to now."),
-        list: z.string().max(100).optional().describe("Which of the board's lists the page is, for rows that do not say (LinkedIn: applied, interview, in_progress, saved)."),
+        list: z.string().max(100).optional().describe("Which of the board's lists the page is, for rows that do not say (LinkedIn: applied, interview, in_progress for the page at ?stage=draft, saved, archived)."),
       },
       annotations: WRITE_IDEMPOTENT,
     },
