@@ -29,14 +29,15 @@ function matchGig(message: InboxMessage, gigs: Gig[]): Gig | undefined {
 }
 
 /**
- * Where a thread opens. A Gmail thread id is hex and has a web link; a
- * thread read over IMAP (#294) is named by a Message-ID and has none, so it
- * gets a `mail:` reference that is unique but not a link (`isMailLink()`).
+ * Where a thread opens. A Gmail thread has a web link. A thread read over
+ * IMAP (#294) is named by a Message-ID (`<...>`) or by the sweep's own
+ * `imap-` id and has none, so it gets a `mail:` reference that is unique
+ * but not a link (`isMailLink()`).
  */
 export function mailThreadUrl(mailbox: string, threadId: string): string {
-  return /^[0-9a-f]+$/i.test(threadId)
-    ? `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(mailbox)}#all/${encodeURIComponent(threadId)}`
-    : `mail:${mailbox}/${threadId}`;
+  return /^(?:<|imap-)/.test(threadId)
+    ? `mail:${mailbox}/${threadId}`
+    : `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(mailbox)}#all/${encodeURIComponent(threadId)}`;
 }
 
 /** True when `mailThreadUrl()` gave a page that can be opened. */

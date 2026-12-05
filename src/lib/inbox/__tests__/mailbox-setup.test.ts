@@ -121,5 +121,7 @@ describe("mailThreadUrl", () => {
     const imap = mailThreadUrl(USER, "<m4@northwind.example.test>");
     expect(isMailLink(imap)).toBe(false);
     expect(imap).toBe(`mail:${USER}/<m4@northwind.example.test>`);
+    expect(isMailLink(mailThreadUrl(USER, "imap-7-11"))).toBe(false);
+    expect(isMailLink(mailThreadUrl("me@example.test", "reply-thread"))).toBe(true);
   });
 });
