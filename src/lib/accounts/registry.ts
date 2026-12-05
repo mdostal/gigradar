@@ -11,6 +11,7 @@ import { inspectSession } from "../auth/session-readiness.js";
 import { AccountConfigSchema } from "../config/schema.js";
 import { readRawConfig, saveConfig } from "../config/save.js";
 import { lastSeenBySource, type DbOption } from "../store/gigs.js";
+import { latestProfileSnapshotTimes } from "../store/profile-snapshots.js";
 import { latestTrackerRuns } from "../store/tracker-runs.js";
 import { registerAllTrackers } from "../trackers/register-all.js";
 import { listTrackers, trackerSourceId } from "../trackers/tracker.js";
@@ -38,7 +39,7 @@ export interface AccountsView {
 
 export interface AccountsViewOptions extends DbOption {
   now?: Date;
-  /** Account id -> last profile snapshot time; profile snapshots land in a later story. */
+  /** Account id -> last profile snapshot time override. */
   profileSnapshots?: ReadonlyMap<string, string>;
   /** Test seam for the session check. */
   inspect?: (cfg: SourceConfig) => Promise<{ readiness: SessionSignalInput["readiness"]; cookieExpiry: number | null; vaultExpiry: number | null }>;
@@ -108,7 +109,7 @@ export async function loadAccountsView(raw: Record<string, unknown>, opts: Accou
     sessions,
     trackerRuns,
     lastSeen: lastSeenBySource({ db: opts.db }),
-    profileSnapshots: opts.profileSnapshots ?? new Map<string, string>(),
+    profileSnapshots: opts.profileSnapshots ?? latestProfileSnapshotTimes({ db: opts.db }),
     ...DEFAULT_HEALTH_THRESHOLDS,
     trackerStaleAfterHours: staleHours,
   };
