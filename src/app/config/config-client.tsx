@@ -5,6 +5,7 @@ import { APP_ICONS, DEFAULT_APP_ICON_ID } from "@/lib/app-icons";
 import type { SessionReadiness } from "@/lib/auth/session-readiness";
 import { ROLE_TEMPLATES } from "@/lib/config/role-templates";
 import { DEFAULT_UI_THEME, UI_THEMES, type UiThemeId } from "@/lib/ui-theme";
+import { DEFAULT_MIN_APPLICATIONS } from "@/lib/metrics/application-analytics";
 import type { ConfigEdits } from "@/lib/config/save";
 import { mergeDedupe } from "@/lib/profile-ingestion/merge";
 import { findRoleSkillOverlap } from "./profile-data-quality";
@@ -311,6 +312,7 @@ interface DraftConfig {
    * scheduler's own code (both mean "don't do the behavior") — no
    * enabled-flag tri-state needed here, always sent as a plain boolean.
    */
+  analyticsMinimumApplications: string;
   autoDraftOnScan: boolean;
   /** chat-copilot-self-tuning epic — same "omitted/false are identical" no-tri-state pattern as autoDraftOnScan above. */
   chatAutoApproveConfigEdits: boolean;
@@ -444,6 +446,7 @@ function configToDraft(config: Config): DraftConfig {
     selectedGroupId: config.groups[0]?.id ?? "",
     sources: config.sources.map(sourceToDraft),
     schedule: config.schedule ?? "",
+    analyticsMinimumApplications: String(config.applicationAnalytics?.minimumApplications ?? DEFAULT_MIN_APPLICATIONS),
     autoDraftOnScan: config.autoDraftOnScan ?? false,
     chatAutoApproveConfigEdits: config.chatAutoApproveConfigEdits ?? false,
     notifyOnGreenMatch: config.notifyOnGreenMatch ?? false,
@@ -649,6 +652,7 @@ function draftToEdits(draft: DraftConfig): ConfigEdits {
 
   // Always sent as plain booleans -- see DraftConfig's own comment on why
   // these two don't need roleArea/schedule's enabled-flag tri-state.
+  edits.applicationAnalytics = { minimumApplications: draftNumber(draft.analyticsMinimumApplications) };
   edits.autoDraftOnScan = draft.autoDraftOnScan;
   edits.chatAutoApproveConfigEdits = draft.chatAutoApproveConfigEdits;
   edits.notifyOnGreenMatch = draft.notifyOnGreenMatch;
@@ -3220,6 +3224,23 @@ export function ConfigClient({
           </p>
         )}
       </section>
+      )}
+
+      {activeSection === "automation" && (
+        <section className={sectionClass}>
+          <h2 className="text-lg font-semibold text-theme-text">Application analytics</h2>
+          <label>
+            <span className={labelClass}>Minimum applications per ranked group</span>
+            <input
+              type="number"
+              min={1}
+              step={1}
+              value={draft.analyticsMinimumApplications}
+              onChange={(event) => setDraft({ ...draft, analyticsMinimumApplications: event.target.value })}
+              className={inputClass}
+            />
+          </label>
+        </section>
       )}
 
       {activeSection === "automation" && (

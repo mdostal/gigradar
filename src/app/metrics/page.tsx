@@ -1,3 +1,7 @@
+import { readRawConfig } from "@/lib/config/save";
+import { analyticsMinimum, withApplicationDimensions } from "@/lib/metrics/application-dimensions";
+import { countFeedbackReasons, feedbackTexts } from "@/lib/metrics/feedback";
+import { METRICS_DATE_RANGE_OPTIONS, type MetricsDateRange } from "@/lib/metrics/metrics-calc";
 import { MetricsClient } from "./metrics-client";
 import { loadMetricsData } from "../metrics-data";
 
@@ -18,5 +22,16 @@ export default function MetricsPage() {
   // agreed on before the client ever runs, closes that class of bug for
   // this page.
   const now = Date.now();
-  return <MetricsClient gigs={gigs} drafts={drafts} applications={applications} history={history} now={now} />;
+  const reasonsByRange = Object.fromEntries(METRICS_DATE_RANGE_OPTIONS.map(({ value }) => [
+    value, countFeedbackReasons(feedbackTexts(gigs, applications, history, value, now)),
+  ])) as Record<MetricsDateRange, ReturnType<typeof countFeedbackReasons>>;
+  return <MetricsClient
+    gigs={gigs}
+    drafts={drafts}
+    applications={withApplicationDimensions(applications, gigs)}
+    history={history}
+    now={now}
+    analyticsMinimum={analyticsMinimum(readRawConfig())}
+    reasonsByRange={reasonsByRange}
+  />;
 }

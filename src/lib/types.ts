@@ -394,6 +394,7 @@ export interface ApplicationTerms {
 }
 
 export interface Config {
+  applicationAnalytics?: { minimumApplications: number };
   content?: ContentConfig;
   /** Optional application compensation and availability preferences in USD. */
   applicationTerms?: ApplicationTerms;
