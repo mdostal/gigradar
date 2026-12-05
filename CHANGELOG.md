@@ -17,6 +17,22 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Your rules decide which assessments are worth taking.** Set
+  `assessmentPolicy` (maximum length, accepted kinds, exceptions for
+  research roles, roles using the tested skills, pay thresholds, interest
+  tags and named companies, and weekday-only windows). Every assessment
+  invite, from any connected mailbox, board thread or ATS page, is
+  classified (platform, time cap, sections, one sitting, skip rules,
+  anti-cheat, deadline, whether anyone has spoken with you yet) and gets
+  take, decline or ask with reasons, on Today and the due list before the
+  deadline. A decline comes with a short drafted reply offering a
+  walkthrough, a system-design conversation or a paid trial, or asking for
+  a weekday window; it is sent only under your reply approval policy.
+  Company memory notes who screens with algorithm quizzes and at which
+  step, and metrics count assessments by kind and verdict. New MCP tool
+  `set_application_stage` records a withdrawal or declined assessment
+  after the fact.
+
 - **The right resume for each role, checked before anything is sent.**
   In Config, under Resumes, you can now list rules ("titles matching `vp|director`
   use the leadership resume", "listings mentioning LLM use the AI

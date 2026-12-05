@@ -3044,6 +3044,50 @@ read-only MCP tool `get_daily_brief`. `/today` remains the unscoped
 shortlist and links to each line's page. An interview action links to
 `/gigs/<key>/interview`.
 
+## Assessment policy (`src/lib/assessments/`, PANT-1966)
+
+The owner's rules decide which assessments are worth taking before anyone
+opens one. Every rule lives in `Config.assessmentPolicy`; the core holds
+none of them.
+
+- **Policy** (`AssessmentPolicy`, schema `AssessmentPolicySchema`):
+  `maxMinutes`, `acceptedKinds` (`algorithmic`, `multiple-choice`,
+  `take-home`, `system-design`, `recorded-interview`),
+  `requireConversationFirst`, `exceptions` (`researchRoles`,
+  `usesTestedSkills`, `minHourlyRate`, `minAnnualPay`, `interestTags`,
+  `companies`), `weekdaysOnly` with `weekendReply` (`ask-weekday` or
+  `withdraw`), and the `alternatives` a decline offers (`walkthrough`,
+  `system-design`, `paid-trial`).
+- **Detection.** Every connected mailbox (each mail source, so a secondary
+  mailbox too), board thread and ATS page is swept for invites;
+  `assessment_requests` keeps one row per invite, with the mailbox it came
+  from, matched to its application the way any mail outcome is
+  (`matchMailOutcome`). `extractAssessment()` (`briefing.ts`) classifies
+  the text: kind, platform, time cap and stated typical time, sections,
+  one sitting, skip rules, anti-cheat and deadline. Whether a person has
+  spoken with the owner yet comes from the stage history before the invite.
+- **Verdict** (`policy.ts`, `assessmentVerdict()`): no policy => ask. The
+  weekday rule declines whatever else holds (Saturday or Sunday deadline,
+  or under 24 weekday hours in a window that crosses a weekend, read in
+  `profile.timezone`). Otherwise an exception => take; a broken rule =>
+  decline; anything the invite does not say => ask. Every verdict carries
+  its reasons. It shows on Today's assessment action and on the due list.
+- **Reply** (`replies.ts`): a decline gets a short draft
+  (`assessmentReplyDraft()`) that declines and offers the alternatives,
+  asks for a weekday window, or withdraws. It is sent only under the reply
+  approval policy (`schedulingPolicy`, kill switch): approved on Today
+  under `on-approval`, or under `auto` only to listed senders or stages, in
+  the invite's own Gmail thread. A send that failed after its claim is
+  `check-send` and never resent.
+- **After the fact.** `recordApplicationStage()`
+  (`store/application-stage-record.ts`, MCP `set_application_stage`)
+  records `withdrawn` or `assessment-declined` (an event; the stage stays)
+  for an application that already exists.
+- **Memory and analytics.** Company memory keeps which companies screen
+  with algorithm quizzes and at what step (`CompanyRollup.assessments`);
+  `computeAssessmentAnalytics()` counts invites by kind and verdict for
+  `/metrics` and `get_metrics`.
+
 ## Apply loop (`src/lib/apply/apply-loop.ts`)
 
 The engine, the queue and the stores meet in one file. Nothing in it

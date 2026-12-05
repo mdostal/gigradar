@@ -65,5 +65,20 @@
     },
     { "id": "linkedin", "platform": "linkedin", "handle": "example-person" }
   ],
-  "schedule": "0 9 * * *"
+  "schedule": "0 9 * * *",
+  "assessmentPolicy": {
+    "maxMinutes": 90,
+    "acceptedKinds": ["take-home", "system-design", "recorded-interview"],
+    "requireConversationFirst": true,
+    "exceptions": {
+      "researchRoles": true,
+      "usesTestedSkills": true,
+      "minHourlyRate": 200,
+      "interestTags": ["robotics"],
+      "companies": ["Example Co"]
+    },
+    "weekdaysOnly": true,
+    "weekendReply": "ask-weekday",
+    "alternatives": ["walkthrough", "system-design", "paid-trial"]
+  }
 }
