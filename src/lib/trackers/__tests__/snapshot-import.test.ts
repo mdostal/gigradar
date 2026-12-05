@@ -191,8 +191,7 @@ describe("importTrackerRows", () => {
       ["2026-11-01T10:00:00.000Z", "import", ["Pending"]],
       ["2026-11-15T10:00:00.000Z", "import", ["Expired"]],
     ]);
-    // Stored as reconciled: with the job id its URL implies.
-    expect(snapshots[0]!.rows[0]).toMatchObject({ jobId: "4100200", list: "ongoing" });
+    expect(snapshots[0]!.rows).toEqual([row("Pending")]);
     const application = listApplicationLedger().find((a) => a.gigKey === "wellfound:4100200-founding-cto")!;
     expect([application.stage, application.stageUpdatedAt]).toEqual(["expired", "2026-11-15T10:00:00.000Z"]);
     expect(latestTrackerRuns().map((r) => [r.trackerId, r.last.outcome, r.last.ranAt])).toEqual([["wellfound", "ok", "2026-11-15T10:00:00.000Z"]]);
