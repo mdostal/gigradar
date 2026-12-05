@@ -12,6 +12,7 @@ type Snapshot = Record<string, Change[]>;
 const COLLISION_KEYS: Partial<Record<string, string[]>> = {
   apply_queue: ["platform"],
   applications: [],
+  resume_overrides: [],
   application_drafts: [],
   interview_prep: [],
   application_deadlines: ["kind", "source"],
@@ -23,7 +24,7 @@ const COLLISION_KEYS: Partial<Record<string, string[]>> = {
 };
 
 const TABLES = [
-  "gigs", "applications", "application_stage_history", "application_drafts",
+  "gigs", "applications", "application_stage_history", "application_drafts", "resume_overrides",
   "application_deadlines", "application_confirmation_emails", "draft_phrase_removals",
   "interview_prep", "interview_rounds", "assessment_requests", "inbox_followups",
   "autofire_decisions", "resume_review_suggestions", "adapter_run_results",

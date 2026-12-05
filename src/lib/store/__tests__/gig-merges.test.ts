@@ -4,6 +4,7 @@ import {
   ensureGig, getDraft, getPerson, listApplicationLedger, listGigs, listStageHistory,
   recordApplication, recordScan, saveDraft, setApplicationStage, upsertPerson,
 } from "../index.js";
+import { getResumeOverride, setResumeOverride } from "../resume-overrides.js";
 import { at, useTempDb } from "./apply-store-helpers.js";
 
 const temp = useTempDb("gig-merges");
@@ -76,6 +77,27 @@ it("keeps both applications' history and restores an overlapping draft from the 
   undoGigMerge(id, { db });
   expect(getDraft(duplicate, { db })?.content.coverText).toBe("Second draft");
   expect(listApplicationLedger({ db })).toHaveLength(2);
+});
+
+it.each([false, true])("moves and restores a resume override (kept gig has override: %s)", (hasKeptOverride) => {
+  const db = temp.db();
+  const keep = seed("board", "first", "https://jobs.example.test/one");
+  const duplicate = seed("mirror", "second", "https://mirror.example.test/two");
+  if (hasKeptOverride) setResumeOverride(keep, "fictional-kept-resume", { db });
+  setResumeOverride(duplicate, "fictional-duplicate-resume", { db });
+
+  const { id } = mergeGigs(keep, duplicate, { db });
+  expect(getResumeOverride(keep, { db })).toEqual({
+    resumeId: hasKeptOverride ? "fictional-kept-resume" : "fictional-duplicate-resume",
+  });
+  expect(getResumeOverride(duplicate, { db })).toBeUndefined();
+
+  undoGigMerge(id, { db });
+  expect(getResumeOverride(keep, { db })).toEqual(
+    hasKeptOverride ? { resumeId: "fictional-kept-resume" } : undefined,
+  );
+  expect(getResumeOverride(duplicate, { db })).toEqual({ resumeId: "fictional-duplicate-resume" });
+  expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
 });
 
 it("folds overlapping queue items and moves mail records, then restores their links on undo", () => {
