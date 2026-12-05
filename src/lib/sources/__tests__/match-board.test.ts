@@ -126,7 +126,7 @@ describe("Jobgether matches page", () => {
   });
 
   it("reads the live page through the browser session and refuses to run unconfigured", async () => {
-    await expect(jobgetherSource.fetch({ id: "jobgether", enabled: true })).rejects.toThrow(/settings\.cdpUrl/);
+    await expect(jobgetherSource.fetch({ id: "jobgether", enabled: true }, {} as never)).rejects.toThrow(/settings\.cdpUrl/);
     expect(withBrowserSessionMock).not.toHaveBeenCalled();
 
     const html = fixture("jobgether-matches.html");
@@ -135,11 +135,11 @@ describe("Jobgether matches page", () => {
       expect(opts.allowedOrigins).toContain("jobgether.com");
       return [jobgether.source.pageExtractor!.parse(html)];
     });
-    const gigs = await jobgetherSource.fetch({ id: "jobgether", enabled: true, settings: { cdpUrl: "http://127.0.0.1:9222" } });
+    const gigs = await jobgetherSource.fetch({ id: "jobgether", enabled: true, settings: { cdpUrl: "http://127.0.0.1:9222" } }, {} as never);
     expect(gigs.map((g) => g.externalId)).toEqual(["66f0a1b2c3", "77a1b2c3d4", "88b2c3d4e5", "99c3d4e5f6"]);
 
     withBrowserSessionMock.mockResolvedValue([[]]);
-    await expect(jobgetherSource.fetch({ id: "jobgether", enabled: true, settings: { cdpUrl: "http://127.0.0.1:9222" } })).rejects.toThrow(/found 0 job cards/);
+    await expect(jobgetherSource.fetch({ id: "jobgether", enabled: true, settings: { cdpUrl: "http://127.0.0.1:9222" } }, {} as never)).rejects.toThrow(/found 0 job cards/);
   });
 });
 
