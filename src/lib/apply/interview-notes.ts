@@ -23,9 +23,13 @@ const QUESTIONS: Partial<Record<RoundType, string[]>> = {
   offer: ["What would help you accept the offer?", "When could you start?"],
 };
 
-// The sheet has a dedicated compensation section using the posted band only.
-// Screen free-text excerpts for compensation data, including legacy packets.
+// Screen question and answer text from legacy packets and answer memory.
+// Library evidence can contain business metrics expressed as money or rates.
 const COMPENSATION = /\b(?:pay|salary|salaries|compensation|floor|minimum|wage|hourly|annual|bonus|OTE|TC|rates?|USD|CAD|EUR|GBP)\b|\p{Sc}|\b\d+(?:\.\d+)?\s*k\b/iu;
+
+function notesQuestionKey(question: string): string {
+  return answerQuestionKey(question.trimEnd().replace(/[.!?…。！？]+$/u, ""));
+}
 
 function compact(text: string, limit = 180): string {
   const clean = text.replace(/\s+/gu, " ").trim();
@@ -46,9 +50,15 @@ export function interviewNotes(input: {
   const prep = input.prep as { likelyQuestions?: unknown; predictedQuestions?: unknown; questionsToAsk?: unknown } | null;
   const { terms } = input;
   const privateRates = new Set([terms?.hourlyFloor, terms?.annualFloor, ...(input.privateRates ?? [])]);
+  function hasPrivateRate(text: string): boolean {
+    for (const [, amount, suffix] of text.matchAll(/(\d+(?:,\d{3})*(?:\.\d+)?)(?:\s*([km])\b)?/giu)) {
+      const scale = suffix?.toLowerCase() === "k" ? 1_000 : suffix ? 1_000_000 : 1;
+      if (privateRates.has(Number(amount.replaceAll(",", "")) * scale)) return true;
+    }
+    return false;
+  }
   function safe(text: string): boolean {
-    return !COMPENSATION.test(text) && !(text.match(/\d[\d,]*(?:\.\d+)?/gu) ?? [])
-      .some((number) => privateRates.has(Number(number.replaceAll(",", ""))));
+    return !COMPENSATION.test(text) && !hasPrivateRate(text);
   }
   function safeLines(value: unknown): string[] {
     if (!Array.isArray(value)) return [];
@@ -58,7 +68,7 @@ export function interviewNotes(input: {
   const stories = content.filter((item) => item.enabled && item.useFor !== "voice" && !item.neverQuote)
     .flatMap((item) => {
       const evidence = splitSentences(item.text).find((line) =>
-        line.length <= 220 && /\d/u.test(line) && safe(line));
+        line.length <= 220 && /\d/u.test(line) && !hasPrivateRate(line));
       if (!evidence) return [];
       const score = new Set(words(`${item.title} ${evidence}`).filter((word) => roleWords.has(word))).size;
       return [{ evidence, score }];
@@ -68,10 +78,15 @@ export function interviewNotes(input: {
   const fallback = QUESTIONS[type] ?? ["Which project best shows your fit?", "What did you contribute personally?", "What would you do differently?"];
   const questions = new Map<string, string>();
   for (const question of [...safeLines(prep?.likelyQuestions ?? prep?.predictedQuestions), ...fallback]) {
-    const key = answerQuestionKey(question);
+    const key = notesQuestionKey(question);
     if (!questions.has(key)) questions.set(key, question);
   }
-  const memory = new Map(answers.map(({ question, answer }) => [answerQuestionKey(question), answer]));
+  const memory = new Map(answers
+    .filter(({ answer }) => answer.trim() && safe(answer))
+    .map(({ question, answer }) => [notesQuestionKey(question), answer]));
+  const rankedQuestions = [...questions]
+    .sort(([a], [b]) => Number(memory.has(b)) - Number(memory.has(a)))
+    .slice(0, 3);
   const rate = gig.rate;
   const format = (value: number) => new Intl.NumberFormat("en", { maximumFractionDigits: 2 }).format(value);
   const min = rate?.min;
@@ -85,7 +100,7 @@ export function interviewNotes(input: {
   const quote = ask !== undefined && !privateRates.has(ask) ? `USD ${format(ask)} per ${unit}` : null;
   return {
     stories: [...new Set(stories)].slice(0, 3),
-    questions: [...questions].slice(0, 3).map(([key, question]) => {
+    questions: rankedQuestions.map(([key, question]) => {
       const background = key === "tell me about yourself" && profile
         ? [...profile.roles.slice(0, 2), ...profile.skills.slice(0, 3)].join(" · ")
         : "";
