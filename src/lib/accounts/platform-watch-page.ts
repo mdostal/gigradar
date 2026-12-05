@@ -1,0 +1,83 @@
+import { z } from "zod";
+import { pageExtractor } from "../sources/page-extractor.js";
+
+export const WatchPageKind = z.enum(["navigation", "program", "notifications", "changelog"]);
+export type WatchPageKind = z.infer<typeof WatchPageKind>;
+
+export const WatchPageUrl = z.url({ protocol: /^https?$/ }).refine((value) => {
+  const url = new URL(value);
+  return !url.username && !url.password;
+}, "Use an HTTP(S) URL without credentials");
+
+export const WatchItem = z.object({
+  kind: z.enum(["section", "program", "notification", "announcement"]),
+  title: z.string().trim().min(1).max(300),
+  url: WatchPageUrl.optional(),
+  dates: z.string().max(2000).optional(),
+  terms: z.string().max(4000).optional(),
+  state: z.string().max(2000).optional(),
+}).strict();
+
+export type WatchItem = z.infer<typeof WatchItem>;
+
+/** Standalone DOM reader. The same function runs in a browser and on saved HTML. */
+function readWatchPage(doc: Document, kind: WatchPageKind, url: string): WatchItem[] {
+  const text = (element: Element | null | undefined, limit: number) =>
+    element?.textContent?.replace(/\s+/g, " ").trim().slice(0, limit) || undefined;
+
+  const address = (value: string | null | undefined) => {
+    if (!value || value.startsWith("#")) return undefined;
+    try {
+      const resolved = new URL(value, url);
+      if (!["http:", "https:"].includes(resolved.protocol) || resolved.username || resolved.password) return undefined;
+      // Page captures never need tracking or sign-in parameters.
+      resolved.search = "";
+      resolved.hash = "";
+      return resolved.href;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const rows: WatchItem[] = [];
+  for (const link of doc.querySelectorAll('nav a[href], [role="navigation"] a[href]')) {
+    const title = text(link, 300) ?? link.getAttribute("aria-label")?.trim().slice(0, 300);
+    const href = address(link.getAttribute("href"));
+    if (title && href) rows.push({ kind: "section", title, url: href });
+  }
+
+  if (kind === "navigation") return rows;
+  const main = doc.querySelector('main, [role="main"]') ?? doc.body;
+  const explicit = main.querySelectorAll("[data-watch-item]");
+  const cards = main.querySelectorAll('article, [role="article"], ul > li, ol > li, [role="listitem"]');
+  const elements = explicit.length ? [...explicit] : [...cards].filter((card) =>
+    !card.closest('nav, [role="navigation"]') && ![...cards].some((other) => other !== card && other.contains(card)));
+  for (const element of elements.length ? elements : kind === "program" ? [main] : []) {
+    const heading = element.querySelector("h1, h2, h3, h4, [role=heading]");
+    const link = heading?.querySelector("a[href]") ?? element.querySelector("a[href]");
+    const title = text(heading ?? link ?? element, 300);
+    if (!title) continue;
+    const details = (label: RegExp, limit: number) => [...element.querySelectorAll("dt")]
+      .filter((term) => label.test(text(term, 300) ?? "") && term.nextElementSibling?.matches("dd"))
+      .map((term) => text(term.nextElementSibling, limit)).filter(Boolean).join(" · ").slice(0, limit) || undefined;
+    const times = [...element.querySelectorAll("time")]
+      .map((time) => time.getAttribute("datetime") || text(time, 300)).filter(Boolean).join(" · ").slice(0, 2000);
+    rows.push({
+      kind: kind === "program" ? "program" : kind === "notifications" ? "notification" : "announcement",
+      title,
+      url: address(link?.getAttribute("href")),
+      dates: text(element.querySelector("[data-watch-dates]"), 2000)
+        ?? details(/date|deadline|opens|closes|schedule/i, 2000) ?? (times || undefined),
+      terms: text(element.querySelector("[data-watch-terms]"), 4000)
+        ?? details(/terms|eligibility|price|cost|benefits/i, 4000)
+        ?? text(element.querySelector("p"), 4000),
+      state: kind === "program" ? text(element.querySelector("[data-watch-state]"), 2000)
+        ?? details(/status|membership|waitlist|intro|points|badges/i, 2000) : undefined,
+    });
+  }
+  return rows;
+}
+
+export function watchPageExtractor(kind: WatchPageKind, url: string) {
+  return pageExtractor(readWatchPage, kind, WatchPageUrl.parse(url));
+}
