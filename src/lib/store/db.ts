@@ -156,6 +156,8 @@ function ensureApplicationLedger(db: DatabaseSyncType): void {
   ensureColumn(db, "applications", "stage_updated_at", "TEXT");
   ensureColumn(db, "applications", "date_known", "INTEGER NOT NULL DEFAULT 1");
   ensureColumn(db, "applications", "sent_from", "TEXT");
+  ensureColumn(db, "applications", "last_inbound_message_at", "TEXT");
+  ensureColumn(db, "applications", "replied_since_inbound", "INTEGER");
   withTransaction(db, () => backfillStageHistory(db));
 }
 

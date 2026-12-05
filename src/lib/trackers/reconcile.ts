@@ -5,7 +5,7 @@
 import { sameCompanyRole } from "../apply/dedupe.js";
 import { sentFromAddress } from "../apply/sent-from.js";
 import type { ApplicationStage } from "../store/application-stages.js";
-import { listingIdentity, recordApplication, recordApplicationEvent, setApplicationStage } from "../store/applications.js";
+import { listingIdentity, recordApplication, recordApplicationEvent, setApplicationStage, setApplicationThread } from "../store/applications.js";
 import { getDb, withTransaction } from "../store/db.js";
 import { ensureGig, listGigs, setOutcome, setStatus, type DbOption } from "../store/gigs.js";
 import { recordTrackerRun, type TrackerRunSummary } from "../store/tracker-runs.js";
@@ -244,6 +244,8 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
           movedBy = label.trim();
         }
       }
+
+      if (row.thread) setApplicationThread(gigKey, row.thread, { db });
 
       if (found) result.found.push({ gigKey, title, company, stage, gigCreated });
       else if (stage !== before) result.moved.push({ gigKey, title, company, from: before, to: stage, label: movedBy });

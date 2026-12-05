@@ -44,14 +44,15 @@ export const TrackerRowSchema = z.object({
   title: text(500).default(""),
   stageLabel: text(200).default(""),
   updatedText: text(200).optional(),
+  deadlineText: text(5000).optional(),
+  assessmentDomains: z.array(text(253)).max(100).optional(),
   applicationUrl: z.string().url().max(2000).optional(),
   jobUrl: z.string().url().max(2000).optional(),
   jobId: text(200).optional(),
   appliedAt: z.iso.datetime({ offset: true }).optional(),
   signals: z.array(text(200)).max(20).optional(),
   list: text(100).optional(),
-  deadlineText: text(5000).optional(),
-  assessmentDomains: z.array(text(253)).max(100).optional(),
+  thread: z.object({ lastInboundAt: z.iso.datetime({ offset: true }), replied: z.boolean() }).optional(),
 });
 
 /** The most rows one import takes. A board's own list is far shorter; this only stops a runaway paste. */

@@ -121,7 +121,13 @@ CREATE TABLE IF NOT EXISTS applications (
   date_known INTEGER NOT NULL DEFAULT 1,
   -- The address the application was sent from (#294), lower-cased; null
   -- when nobody knows. Also added by db.ts's ensureColumn().
-  sent_from TEXT
+  sent_from TEXT,
+  -- The application's message thread on the board (#290), as a tracker
+  -- read it: when the company last wrote, and whether the applicant has
+  -- written back since (1/0). Both NULL when no thread is known. Times
+  -- only, never a message.
+  last_inbound_message_at TEXT,
+  replied_since_inbound INTEGER
 ) STRICT;
 
 -- Preserve known submission dates from before application recording existed.

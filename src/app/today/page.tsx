@@ -1,6 +1,7 @@
 import { listInboxFollowups, listInboxLeads, listInboxOutcomes } from "@/lib/store/inbox-followups";
 import Link from "next/link";
 import { readRawConfig } from "@/lib/config/save";
+import { InterviewActions } from "./interview-actions";
 import { readDailyConfig } from "@/lib/daily/settings";
 import { TodayClient } from "./today-client";
 import { extractRankBucketLabels, loadDashboardData, resolveHideOutOfBandDefault, resolvePrimaryGroupId } from "../dashboard-data";
@@ -45,6 +46,7 @@ export default function TodayPage() {
         </nav>
       )}
     <TodayClient
+      interviewActions={<InterviewActions />}
       gigs={gigs}
       inboxFollowups={listInboxFollowups(gigs)}
       inboxMailOutcomes={listInboxOutcomes()}

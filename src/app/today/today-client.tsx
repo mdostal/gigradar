@@ -6,7 +6,7 @@ import type { listInboxFollowups, listInboxLeads, listInboxOutcomes } from "@/li
 // Deck) -- ships the verified, bug-free Daily Shortlist concept's IA
 // "as is" per the owner's own words, reusing the SAME real data/actions
 // dashboard-client.tsx already uses (never a second, parallel data model).
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fraunces, IBM_Plex_Mono, Libre_Franklin } from "next/font/google";
@@ -215,6 +215,7 @@ const shortlistMonoFont = IBM_Plex_Mono({ subsets: ["latin"], weight: ["400", "5
 
 export function TodayClient({
   gigs,
+  interviewActions,
   inboxFollowups = [],
   inboxMailOutcomes = [],
   inboxLeads = [],
@@ -226,6 +227,7 @@ export function TodayClient({
   rankBucketGroupId,
 }: {
   gigs: StoredGig[];
+  interviewActions?: ReactNode;
   inboxFollowups?: ReturnType<typeof listInboxFollowups>;
   inboxMailOutcomes?: ReturnType<typeof listInboxOutcomes>;
   inboxLeads?: ReturnType<typeof listInboxLeads>;
@@ -445,6 +447,8 @@ export function TodayClient({
           </div>
         </div>
       </header>
+
+      {interviewActions}
 
       {inboxFollowups.length > 0 && (
         <section aria-labelledby="inbox-followups-heading" className={styles.inboxFollowups}>
