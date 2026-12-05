@@ -64,6 +64,15 @@ async function isWorkPageHydrated(page: Page): Promise<boolean> {
  * job IDs are only reachable by actually clicking through, not scraped
  * here). These rows therefore carry no job id or URL, and the shared
  * reconciler matches them by company and normalised title.
+ *
+ * PAST JOBS (seen live 2026-12-04): `/work` also has "Past jobs (N)",
+ * collapsed behind a button. Each past job shows title, company (often
+ * anonymised), `Job ID #<8 chars>`, rate, hours, the label `Not selected`
+ * or `Job closed`, and `Updated N months ago`. The Job ID is the suffix of
+ * the job's public slug, so a past job is matched to the scanned gig by
+ * id, which matters because its company name is often not the real one.
+ * NOT live-verified: the markup around that text. The reader finds a past
+ * job by its "Job ID #" text and takes the fields in the order above.
  */
 const WORK_URL = "https://app.gofractional.com/work";
 const ALLOWED_ORIGINS = SOURCE_ORIGINS["gofractional"]!;
@@ -82,6 +91,9 @@ const LABELS: Readonly<Record<string, TrackerLabel>> = {
   passed: { stage: "rejected" },
   rejected: { stage: "rejected" },
   "not selected": { stage: "rejected" },
+  // Seen live 2026-12-04 on past jobs: the job was closed with nobody
+  // told a decision. The listing lapsed; it is not a rejection.
+  "job closed": { stage: "expired" },
   declined: { stage: "rejected" },
   withdrawn: { stage: "withdrawn" },
   shortlisted: { stage: "screen" },
@@ -114,6 +126,7 @@ const LABELS: Readonly<Record<string, TrackerLabel>> = {
  */
 export function extractGoFractionalRows(doc: Document): TrackerRow[] {
   const rows: TrackerRow[] = [];
+  const jobIdIn = /Job ID\s*#\s*([A-Za-z0-9]{8})(?![A-Za-z0-9])/;
   for (const tr of doc.querySelectorAll("table tbody tr")) {
     const cells = [...tr.querySelectorAll("td")];
     if (cells.length < 5) continue;
@@ -122,8 +135,11 @@ export function extractGoFractionalRows(doc: Document): TrackerRow[] {
     const title = (titleCell?.querySelector("div")?.textContent ?? titleCell?.textContent ?? "").trim();
     const stageLabel = (cells[3]?.textContent ?? "").trim();
     const updatedText = (cells[4]?.textContent ?? "").trim();
+    if (title.length === 0) continue;
+    const row: TrackerRow = { company, title, stageLabel, updatedText };
     const deadlineText = cells.slice(5).map((cell) => cell.textContent?.trim()).filter(Boolean).join(" ");
-    const assessmentDomains = [...tr.querySelectorAll('a[href]')].flatMap((anchor) => {
+    if (deadlineText) row.deadlineText = deadlineText;
+    const assessmentDomains = Array.from(tr.querySelectorAll("a[href]")).flatMap((anchor) => {
       try {
         const url = new URL(anchor.getAttribute("href") ?? "", "https://app.gofractional.com/work");
         return url.protocol === "https:" ? [url.hostname] : [];
@@ -131,16 +147,133 @@ export function extractGoFractionalRows(doc: Document): TrackerRow[] {
         return [];
       }
     });
-    if (title.length > 0) rows.push({
-      company, title, stageLabel, updatedText,
-      ...(deadlineText && { deadlineText }),
-      ...(assessmentDomains.length > 0 && { assessmentDomains }),
-    });
+    if (assessmentDomains.length) row.assessmentDomains = assessmentDomains;
+    const id = (tr.textContent ?? "").match(jobIdIn);
+    if (id) row.jobId = id[1]!.toLowerCase();
+    rows.push(row);
+  }
+
+  // "Past jobs": one block per job, outside the tables, each carrying its
+  // "Job ID #xxxxxxxx". The block is the largest element around the id
+  // that holds no other job's id. Its text, in the order the board shows
+  // it: title, company, Job ID, rate, hours, label, "Updated N months ago".
+  const seen: Record<string, boolean> = {};
+  for (const el of doc.querySelectorAll("*")) {
+    if (el.children.length > 0 || el.closest("table")) continue;
+    const id = (el.textContent ?? "").match(jobIdIn);
+    if (!id || seen[id[1]!.toLowerCase()]) continue;
+    seen[id[1]!.toLowerCase()] = true;
+    let card: Element = el;
+    for (let up = el.parentElement; up && up.tagName !== "BODY"; up = up.parentElement) {
+      const text = up.textContent ?? "";
+      if ((text.match(/Job ID\s*#/g) ?? []).length > 1 || /Past jobs/i.test(text) || up.querySelector("table")) break;
+      card = up;
+    }
+    const leaves: string[] = [];
+    for (const leaf of card.querySelectorAll("*")) {
+      const text = (leaf.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (leaf.children.length === 0 && text.length > 0) leaves.push(text);
+    }
+    let idAt = -1;
+    let updatedAt = -1;
+    for (let i = 0; i < leaves.length; i += 1) {
+      if (idAt < 0 && jobIdIn.test(leaves[i]!)) idAt = i;
+      if (/^Updated\b/i.test(leaves[i]!)) updatedAt = i;
+    }
+    let stageLabel = "";
+    for (let i = (updatedAt < 0 ? leaves.length : updatedAt) - 1; i > idAt && !stageLabel; i -= 1) {
+      // Rate and hours carry figures; the label is words only.
+      if (!/[\d$]/.test(leaves[i]!)) stageLabel = leaves[i]!;
+    }
+    // The live block (read signed in, 2026-12-04):
+    //   <a href="/work/jobs/..."><span>View </span>TITLE<span> at COMPANY</span></a>
+    //   or, for most jobs, <a href="https://www.gofractional.com/job/slug-xxxxxxxx">TITLE</a>
+    //   <p>COMPANY · Engineering · remote · <span>Job ID #xxxxxxxx</span></p>
+    // The title is the link's own text, outside its spans; the company
+    // opens the line that carries the Job ID.
+    let title = "";
+    let company = "";
+    let applicationUrl = "";
+    let jobUrl = "";
+    const link = card.querySelector('a[href*="/work/jobs/"], a[href*="gofractional.com/job/"]');
+    if (link) {
+      for (const node of link.childNodes) {
+        if (node.nodeType === 3) title += node.textContent ?? "";
+      }
+      title = title.replace(/\s+/g, " ").trim();
+      const line = (el.parentElement?.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (line.includes(" · ")) company = line.split(" · ")[0]!.trim();
+      if (!company) {
+        for (const span of link.querySelectorAll("span")) {
+          const at = (span.textContent ?? "").replace(/\s+/g, " ").trim().match(/^at (.+)$/i);
+          if (at) company = at[1]!;
+        }
+      }
+      try {
+        const target = new URL(link.getAttribute("href") ?? "", "https://app.gofractional.com/work");
+        if (target.protocol === "https:" && target.pathname.indexOf("/job/") === 0) jobUrl = target.origin + target.pathname;
+        else if (target.protocol === "https:") applicationUrl = target.href;
+      } catch {
+        applicationUrl = "";
+      }
+    }
+    // An older block: plain elements in order, title then company.
+    if (!title) {
+      title = idAt > 0 ? leaves[0]! : "";
+      company = idAt > 1 ? leaves[1]! : "";
+    }
+    const row: TrackerRow = { company, title, stageLabel, jobId: id[1]!.toLowerCase(), list: "past" };
+    if (applicationUrl) row.applicationUrl = applicationUrl;
+    if (jobUrl) row.jobUrl = jobUrl;
+    if (updatedAt >= 0) row.updatedText = leaves[updatedAt]!;
+    rows.push(row);
   }
   return rows;
 }
 
 const EXTRACTOR = pageExtractor(extractGoFractionalRows);
+
+/**
+ * Opens the "Past jobs (N)" section when it is collapsed and returns N,
+ * the number of past jobs the page reports; null when the page has no
+ * such button.
+ *
+ * Shipped to the page as text: must stand alone (see extract.ts).
+ */
+export function openPastJobs(doc: Document): number | null {
+  for (const button of doc.querySelectorAll("button")) {
+    const label = (button.textContent ?? "").replace(/\s+/g, " ").trim().match(/^Past jobs\s*\((\d+)\)/i);
+    if (!label) continue;
+    if (button.getAttribute("aria-expanded") !== "true") (button as unknown as { click(): void }).click();
+    return Number(label[1]);
+  }
+  return null;
+}
+
+const OPEN_PAST_JOBS_SCRIPT = `(${openPastJobs.toString()})(document)`;
+const PAST_JOBS_SETTLE_MS = 800;
+const PAST_JOBS_POLLS = 10;
+
+/**
+ * The job id that ends a public job URL's slug
+ * ("https://www.gofractional.com/job/fractional-cto-1a2b3c4d" ->
+ * "1a2b3c4d"): the same eight characters a past job shows as its "Job ID".
+ * A slug with no id suffix gives its last word when that is eight
+ * characters long; it only ever matters when a row carries that very id.
+ */
+export function jobIdFromGoFractionalUrl(url: string): string | undefined {
+  try {
+    const parsed = new URL(url);
+    if (!/(^|\.)gofractional\.com$/.test(parsed.hostname)) return undefined;
+    return parsed.pathname.match(/^\/job\/(?:[^/]*-)?([A-Za-z0-9]{8})\/?$/)?.[1]?.toLowerCase();
+  } catch {
+    return undefined;
+  }
+}
+
+function normalizeRow(row: TrackerRow): TrackerRow {
+  return row.jobId && row.jobId !== row.jobId.toLowerCase() ? { ...row, jobId: row.jobId.toLowerCase() } : row;
+}
 
 /** Waits for the table to render, then reads it with the page-side extractor. */
 export async function scrapeApplicationStatuses(page: Page): Promise<TrackerRow[]> {
@@ -151,7 +284,22 @@ export async function scrapeApplicationStatuses(page: Page): Promise<TrackerRow[
   // giving a false-empty read on an account that has applications. Wait
   // for a real row too; a timeout here just means there are none.
   await page.waitForSelector("table tbody tr", { timeout: 15000 }).catch(() => {});
-  return page.evaluate<TrackerRow[]>(EXTRACTOR.script);
+
+  // "Past jobs (N)" is collapsed behind a button. Open it and wait for the
+  // page to hold at least the N jobs it reports on top of what it showed
+  // before; a read that stays short of that is not the list.
+  const before = (await page.evaluate<TrackerRow[]>(EXTRACTOR.script)).length;
+  const reported = await page.evaluate<number | null>(OPEN_PAST_JOBS_SCRIPT);
+  let rows = await page.evaluate<TrackerRow[]>(EXTRACTOR.script);
+  if (reported === null || reported === 0) return rows;
+  for (let poll = 0; poll < PAST_JOBS_POLLS && rows.length < Math.max(reported, before + 1); poll += 1) {
+    await page.waitForTimeout(PAST_JOBS_SETTLE_MS);
+    rows = await page.evaluate<TrackerRow[]>(EXTRACTOR.script);
+  }
+  if (rows.length < reported) {
+    throw new Error(`gofractional tracker: read ${rows.length} applications but the page reports ${reported} past jobs. Nothing was reconciled; the past jobs section may not have opened.`);
+  }
+  return rows;
 }
 
 /** Required only for the "local" (default) session backend -- same convention as every other browser-session adapter's own sessionStatePathFrom(). */
@@ -204,4 +352,6 @@ export const gofractionalTracker: StatusTracker = {
   fetchApplications,
   parse: EXTRACTOR.parse,
   extractorScript: EXTRACTOR.script,
+  normalizeRow,
+  jobIdFromUrl: jobIdFromGoFractionalUrl,
 };

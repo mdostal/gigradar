@@ -1,4 +1,4 @@
-// `npm run trackers:import -- --tracker <id> (--rows <file> | --html <file>) [--taken-at <ISO>]`
+// `npm run trackers:import -- --tracker <id> (--rows <file> | --html <file>) [--taken-at <ISO>] [--page-list <name>]`
 // `npm run trackers:import -- --tracker <id> --print-extractor`
 // `npm run trackers:import -- --list`
 //
@@ -21,15 +21,16 @@ import { getTracker, listTrackers } from "./tracker.js";
 export type TrackerImportArgs =
   | { mode: "list" }
   | { mode: "print-extractor"; tracker: string }
-  | { mode: "import"; tracker: string; rows?: string; html?: string; takenAt?: string };
+  | { mode: "import"; tracker: string; rows?: string; html?: string; takenAt?: string; pageList?: string };
 
-const USAGE = "Usage: trackers:import --tracker <id> (--rows <file|-> | --html <file|->) [--taken-at <ISO>] | --tracker <id> --print-extractor | --list";
+const USAGE = "Usage: trackers:import --tracker <id> (--rows <file|-> | --html <file|->) [--taken-at <ISO>] [--page-list <name>] | --tracker <id> --print-extractor | --list";
 
 export function parseTrackerImportArgs(argv: string[]): TrackerImportArgs {
   let tracker = "";
   let rows: string | undefined;
   let html: string | undefined;
   let takenAt: string | undefined;
+  let pageList: string | undefined;
   let printExtractor = false;
   let list = false;
   const value = (flag: string, i: number): string => {
@@ -45,13 +46,14 @@ export function parseTrackerImportArgs(argv: string[]): TrackerImportArgs {
     else if (arg === "--rows") rows = value(arg, ++i);
     else if (arg === "--html") html = value(arg, ++i);
     else if (arg === "--taken-at") takenAt = value(arg, ++i);
+    else if (arg === "--page-list") pageList = value(arg, ++i);
     else throw new Error(`unknown argument "${arg}". ${USAGE}`);
   }
   if (list) return { mode: "list" };
   if (!tracker) throw new Error(`--tracker is required. ${USAGE}`);
   if (printExtractor) return { mode: "print-extractor", tracker };
   if ((rows === undefined) === (html === undefined)) throw new Error(`give one of --rows or --html. ${USAGE}`);
-  return { mode: "import", tracker, ...(rows !== undefined ? { rows } : {}), ...(html !== undefined ? { html } : {}), ...(takenAt !== undefined ? { takenAt } : {}) };
+  return { mode: "import", tracker, ...(rows !== undefined ? { rows } : {}), ...(html !== undefined ? { html } : {}), ...(takenAt !== undefined ? { takenAt } : {}), ...(pageList !== undefined ? { pageList } : {}) };
 }
 
 export interface TrackerImportIo {
@@ -69,6 +71,7 @@ function printResult(result: TrackerSyncResult, io: TrackerImportIo): void {
   io.print(`${result.trackerId}: ${result.rows} rows. Moved ${result.moved.length}, found ${result.found.length}, current ${result.current.length}, unmatched ${result.unmatched.length}, labels not understood ${result.unknownLabels.length}.`);
   for (const m of result.moved) io.print(`  moved   ${m.gigKey}: ${m.from} -> ${m.to} (${m.label})`);
   for (const f of result.found) io.print(`  found   ${f.gigKey}: ${f.stage}${f.gigCreated ? " (new gig)" : ""}`);
+  for (const u of result.unfinished) io.print(`  unfinished: ${u.title || "(no title)"}${u.gigKey ? ` (${u.gigKey})` : ""}`);
   for (const u of result.unmatched) io.print(`  unmatched (${u.reason}): ${u.title || "(no title)"}`);
   for (const l of result.unknownLabels) io.print(`  label not understood: "${l.label}"`);
 }
@@ -95,9 +98,9 @@ export function runTrackerImport(args: TrackerImportArgs, io: TrackerImportIo = 
     } catch (e) {
       throw new Error(`--rows is not readable JSON: ${e instanceof Error ? e.message : String(e)}`);
     }
-    result = importTrackerRows(args.tracker, { rows, takenAt: args.takenAt });
+    result = importTrackerRows(args.tracker, { rows, takenAt: args.takenAt, list: args.pageList });
   } else {
-    result = importTrackerRows(args.tracker, { html: io.readFile(args.html ?? "-"), takenAt: args.takenAt });
+    result = importTrackerRows(args.tracker, { html: io.readFile(args.html ?? "-"), takenAt: args.takenAt, list: args.pageList });
   }
   printResult(result, io);
   return result;

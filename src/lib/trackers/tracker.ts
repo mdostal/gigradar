@@ -60,6 +60,8 @@ export interface StatusTracker {
   id: string;
   label: string;
   auth: Source["auth"];
+  /** Status comes from application email when the board has no applied list. */
+  statusSource?: "mail-only";
   /**
    * The configured source whose settings (session file) this tracker reads
    * and whose gigs carry this board's job ids as `externalId`. Defaults to
@@ -96,11 +98,29 @@ export interface StatusTracker {
    */
   extractorScript?: string;
   /**
-   * Fills in what the board's own URLs imply (the job id in an
-   * application URL, which list a row is on). The reconciler applies it to
-   * every row, however the row arrived.
+   * Fills in what the row itself implies (the job id in an application
+   * URL, which list a row is on, a date from "Applied 3d ago"). The
+   * reconciler applies it to every row, however the row arrived. `readAt`
+   * is when the page was read (ISO). Must leave a value the row already
+   * has alone, so applying it twice changes nothing.
    */
-  normalizeRow?(row: TrackerRow): TrackerRow;
+  normalizeRow?(row: TrackerRow, ctx: { readAt: string }): TrackerRow;
+  /**
+   * Whether the source is set up for this tracker's own fetch. For a board
+   * whose source works without signing in (so being enabled says nothing
+   * about a session): the daily sync leaves the tracker out until this is
+   * true, instead of reporting a missing sign-in every day. Absent means
+   * an enabled source is enough.
+   */
+  isConfigured?(cfg: SourceConfig): boolean;
+  /**
+   * Lists on the board whose rows are not sent applications, by
+   * `TrackerRow.list`. `unfinished`: started and not submitted; reported,
+   * never recorded as applied. `not-applied`: nothing to do with an
+   * application (saved jobs); ignored. A list not named here holds
+   * applications.
+   */
+  lists?: Readonly<Record<string, "unfinished" | "not-applied">>;
   /**
    * This board's job id from a listing URL on it, so a gig stored under any
    * source (a digest mail, an import) matches a row by id.

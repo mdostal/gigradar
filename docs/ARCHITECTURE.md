@@ -2526,11 +2526,12 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   error.
 - **Daily sync** (`src/scheduler/daily-trackers.ts`). A dedicated scheduler job syncs enabled trackers with a fetch on the first
   eligible tick of the local day. `tracker_sync_days` holds the claim across
-  restarts. A tracker that cannot run does not stop the others. One issue,
+  restarts. A tracker with `isConfigured` (LinkedIn's) also needs that to be
+  true: its source is enabled on most installs with no session at all. A tracker that cannot run does not stop the others. One issue,
   "Application status sync summary", gives moved, new, unmatched, needs
   sign-in and needs human (with the URL to clear). The next day's run is
   the retry.
-- **Shipped trackers**: GoFractional (`gofractional.ts`; rows carry no id
+- **Shipped trackers**: LinkedIn (below), GoFractional (`gofractional.ts`; rows carry no id
   or link, so they match by company and title) and Wellfound
   (`wellfound.ts`; the number after the dash in an application href is the
   job listing id, which is matched before anything else).
@@ -2543,6 +2544,40 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   Offsite` (an event: the company tracks status in its own system, the
   stage stays), `Accepted` (the company wants to talk: `screen`, never
   `offer`), `Not Accepted` (rejected), `Expired`.
+- **LinkedIn** (`linkedin.ts`, #291). The job tracker at
+  `/jobs-tracker/?stage=applied` and its saved, in-progress and interview
+  tabs, ten cards a page behind a "Next" button. Cards are read by their
+  `/jobs/view/<jobId>` link and their text, never by a class name. The
+  tabs are read one after another and each page turn waits a reader's
+  pace; a turn that lands on a checkpoint raises a
+  `VerificationChallengeError` (needs a person, with the URL), one that
+  lands on a sign-in page a sign-in error, and a "Next" that changes
+  nothing an error, so a partial tab is never reconciled. Matching is on
+  the job id, across sources. `Application viewed`, `Resume downloaded`
+  and `No longer accepting applications` are events and move no stage;
+  the interview tab moves the application to `interview`. "Applied 3d
+  ago" becomes a date as of when the page was read (a month counts as 30
+  days). LinkedIn is an `auth: "none"` source: the tracker needs
+  `settings.cdpUrl` or `settings.sessionStatePath` on the `linkedin`
+  source, or the pages imported from a signed-in browser.
+- **GoFractional past jobs** (#292). `/work` keeps "Past jobs (N)"
+  collapsed behind a button: the fetch opens it and throws when it then
+  reads fewer rows than the N the page reports. A past job carries `Job ID
+  #<8 chars>`, the suffix of its public slug, so it is matched to the
+  scanned gig by id (`jobIdFromGoFractionalUrl()`); its company name is
+  often anonymised, so a match by name would miss. `Not selected` is
+  rejected; `Job closed` is `expired`. A verification challenge on `/work`
+  is a `VerificationChallengeError`: the daily sync lists it as needs-human
+  with the URL and the next day's run tries again.
+- **Lists that are not applications.** A tracker's `lists` names lists by
+  `TrackerRow.list`: `unfinished` rows (LinkedIn's in-progress tab) are
+  returned in the result's `unfinished` and never recorded as applied;
+  `not-applied` rows (its saved tab) are ignored. `importTrackerRows()`
+  takes `list` to name the tab of a saved page; without it a LinkedIn card
+  counts as an application only when it says "Applied ... ago".
+- **A row with no title** is placed by its job id or link when one matches
+  a stored gig; it is never matched by name and never given a gig of its
+  own (reported as `unmatched`, `no-title`).
 - **Message threads.** A `TrackerRow` may carry `thread: {lastInboundAt,
   replied}`; the reconciler stores it on the application
   (`last_inbound_message_at`, `replied_since_inbound`;
