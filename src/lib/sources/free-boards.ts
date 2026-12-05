@@ -48,7 +48,7 @@ import type { Source } from "./source.js";
  * Remotely's "AI Auto-Apply") is not one either; it is simply never used.
  */
 export const PAYWALL_PATTERN =
-  /\b(?:upgrade (?:to|for) (?:premium|pro|plus|apply|see|view|unlock)\b|premium (?:members?|subscribers?|users?) only|(?:subscribe|subscription required) to (?:apply|see|view|unlock)|start (?:your|a) (?:free )?trial to (?:apply|see|view)|unlock (?:this|the|full) (?:job|listing|posting|details)|requires? an? (?:paid|premium) (?:plan|subscription|membership|account)|payment required|paid members only)|\/(?:checkout|pricing|subscribe|upgrade)(?:[/?#]|\b)/i;
+  /\b(?:upgrade (?:to|for) (?:premium|pro|plus|apply|see|view|unlock)\b|premium (?:members?|subscribers?|users?) only|(?:subscribe|subscription required) to (?:apply|see|view|unlock)|start (?:your|a) (?:free )?trial to (?:apply|see|view)|unlock (?:this|the|full) (?:job|listing|posting|details)|requires? an? (?:paid|premium) (?:plan|subscription|membership|account)|payment required|paid members only)|\/(?:checkout|pricing|upgrade)(?:[/?#]|\b)/i;
 
 /** Default feed and page reads stay small: a couple of reads a day is plenty (Remotive asks for at most four). */
 const FEED_TIMEOUT_MS = 15_000;
