@@ -4,11 +4,18 @@ function readProfile(document: Document, pageUrl: string, rules: ProfileSelector
   const views = ["public", "preview", "client"] as const;
   const read = (root: ParentNode) => {
     const clean = (text: string | null | undefined) => text?.replace(/\s+/g, " ").trim() || undefined;
-    const value = (node: Element) => clean(node.getAttribute("content") ?? node.getAttribute("value") ?? node.textContent);
+    const value = (node: Element) => {
+      const liveValue = "value" in node && typeof node.value === "string" ? node.value : undefined;
+      return clean(liveValue ?? node.getAttribute("content") ?? node.getAttribute("value") ?? node.textContent);
+    };
     const values = (field: string, fallback = "") => {
       const selector = rules[field] ?? fallback;
       const marked = Array.from(root.querySelectorAll(`[data-profile-field="${field}"]`));
-      const nodes = marked.length || !selector ? marked : Array.from(root.querySelectorAll(selector));
+      const platformNodes = marked.length || !selector ? marked : Array.from(root.querySelectorAll(selector));
+      // Profile edit pages can expose the same fields as form controls.
+      const nodes = platformNodes.length ? platformNodes : Array.from(
+        root.querySelectorAll(`input[name="${field}"], textarea[name="${field}"]`),
+      );
       return Array.from(new Set(nodes.map(value).filter((text): text is string => Boolean(text))));
     };
     const linkSelector = '[data-profile-field="links"] a[href], a[data-profile-field="links"][href], a[itemprop="sameAs"][href], a[itemprop="url"][href]';
@@ -72,6 +79,9 @@ export const PROFILE_SELECTORS: Readonly<Record<string, ProfileSelectors>> = {
   ateam: {
     headline: '[data-testing-id="profile-title"], [itemprop=headline]',
     skills: '[data-testing-id="profile-skill"], [itemprop=knowsAbout]',
+  },
+  builtin: {
+    headline: '[itemprop="headline"], [aria-label="Professional headline"]',
   },
   braintrust: {
     headline: '[data-testid="talent-headline"], [itemprop=headline]',

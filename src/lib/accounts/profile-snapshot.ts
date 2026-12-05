@@ -6,8 +6,8 @@ export type ProfileView = z.infer<typeof ProfileViewSchema>;
 const text = z.string().trim().min(1).max(20000);
 const list = z.array(text).max(500).optional();
 export const ProfileUrlSchema = z.url({ protocol: /^https?$/ }).refine((url) => {
-  const parsed = new URL(url);
-  return !parsed.username && !parsed.password;
+  const parsed = URL.parse(url);
+  return parsed !== null && !parsed.username && !parsed.password;
 }, "Profile URLs cannot include credentials.");
 
 export const ProfileFieldsSchema = z.strictObject({

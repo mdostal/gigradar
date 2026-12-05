@@ -166,6 +166,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "builtin",
+    profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.builtin),
     label: "BuiltIn",
     home: "https://builtin.com/",
     sourceIds: ["builtin"],

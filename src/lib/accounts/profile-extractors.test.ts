@@ -10,6 +10,7 @@ describe("profile browser extractors", () => {
     ["wellfound", '<h1 data-test="ProfileHeadline">Invented CTO</h1>'],
     ["gofractional", '<h1 data-testid="profile-headline">Invented CTO</h1>'],
     ["ateam", '<h1 data-testing-id="profile-title">Invented CTO</h1>'],
+    ["builtin", '<input aria-label="Professional headline" value="Invented CTO">'],
     ["braintrust", '<h1 data-testid="talent-headline">Invented CTO</h1>'],
   ])("runs the %s descriptor script with browser globals alone", (platform, html) => {
     const location = { href: "https://profile.example/fictional" };
