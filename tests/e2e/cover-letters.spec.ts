@@ -6,7 +6,9 @@ test("shows a recommendation per queued application and saves an isolated overri
   await page.goto("/apply");
   const letters = page.getByRole("region", { name: "Cover letters" });
   const first = letters.getByRole("listitem").filter({ hasText: "Acme Robotics" });
-  const second = letters.getByRole("listitem").filter({ hasText: "Northwind Labs · direct" });
+  const second = letters.getByRole("listitem").filter({
+    has: page.getByRole("heading", { name: "Fractional CTO at Northwind · Northwind Labs · direct", exact: true }),
+  });
 
   await expect(first.getByText("The upload is optional on this high-volume channel.")).toBeVisible();
   await expect(second.getByText("The posting is for a senior role.")).toBeVisible();
