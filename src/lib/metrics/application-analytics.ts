@@ -154,7 +154,7 @@ export function computeApplicationAnalytics(
     const counts = { applied: 0, firstResponses: 0, firstAdvances: 0, firstRejections: 0 };
     for (const { submitted, first } of facts.values()) {
       const within = (at: number | undefined) => at !== undefined && at > start && at <= end;
-      if (within(submitted)) counts.applied++;
+      if (submitted !== null && within(submitted)) counts.applied++;
       if (within(first.get("responded"))) counts.firstResponses++;
       if (within(first.get("advanced"))) counts.firstAdvances++;
       if (within(first.get("rejected"))) counts.firstRejections++;
