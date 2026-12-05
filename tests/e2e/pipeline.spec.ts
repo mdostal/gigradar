@@ -90,6 +90,10 @@ test("rounds are added, written up and listed on the pipeline", async ({ page })
   const todayActions = page.getByRole("region", { name: "Interview actions" });
   await expect(todayActions.getByRole("link", { name: "Notes sheet" })).toHaveAttribute("href", new URL(notesUrl).pathname);
 
+  await page.goto("/g1/today");
+  const dailyActions = page.getByRole("region", { name: /Your actions/ });
+  await expect(dailyActions.getByRole("link", { name: "Notes sheet" })).toHaveAttribute("href", new URL(notesUrl).pathname);
+
   await page.goto("/pipeline");
   await row.getByRole("link", { name: "Fractional CTO at Umbrella" }).click();
   await expect(rounds.getByText("Round 2: Panel")).toBeVisible();
@@ -99,7 +103,11 @@ test("rounds are added, written up and listed on the pipeline", async ({ page })
   await rounds.getByLabel("When (leave empty if not set yet)").fill("2030-03-15T09:30");
   await rounds.getByRole("button", { name: "Add round" }).click();
   const assessment = rounds.getByRole("listitem").filter({ hasText: "Round 3: Assessment" });
-  await assessment.getByRole("link", { name: "Open notes sheet" }).click();
+  const assessmentHref = await assessment.getByRole("link", { name: "Open notes sheet" }).getAttribute("href");
+  await page.goto("/g1/today");
+  const assessmentAction = dailyActions.getByRole("listitem").filter({ hasText: "Assessment scheduled" });
+  await expect(assessmentAction.getByRole("link", { name: "Notes sheet" })).toHaveAttribute("href", assessmentHref!);
+  await assessmentAction.getByRole("link", { name: "Notes sheet" }).click();
   await page.getByRole("button", { name: "Start 10-minute practice" }).click();
   await page.getByRole("textbox", { name: "Your solution" }).fill("Scan from left to right; track IDs in a set.");
   await page.getByRole("button", { name: "Submit practice" }).click();

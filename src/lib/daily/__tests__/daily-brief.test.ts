@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 // raiseIssue() sends a desktop notification; never shell out from a test.
 vi.mock("../../notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async () => undefined) }));
+import { addRound } from "../../apply/interview-rounds.js";
 import { saveApplicationDeadline } from "../../store/application-due.js";
 import { recordApplication, recordApplicationEvent, setApplicationStage } from "../../store/applications.js";
 import { raiseIssue } from "../../notify/issues.js";
@@ -354,4 +355,42 @@ describe("completing an action in place", () => {
     expect(actions()).toEqual([]);
     expect(() => completeDailyAction({ do: "done", actionKey: "" }, { db })).toThrow();
   });
+});
+
+it("links daily interview and assessment actions to the matching round or the workspace", () => {
+  const db = temp.db();
+  const key = seed("scheduled-rounds");
+  const legacy = seed("deadline-only");
+  const start = "2026-03-12T15:00:00.000Z";
+  const assessmentDue = "2026-03-14T15:00:00.000Z";
+  apply(key, "2026-03-01T12:00:00.000Z");
+  apply(legacy, "2026-03-01T12:00:00.000Z");
+  const { round: interview } = addRound(key, {
+    type: "technical", startsAt: start, timeZone: "UTC", link: "https://example.test/meeting",
+  }, {}, { db });
+  const { round: assessment } = addRound(key, {
+    type: "assessment", evidence: "mail:assessment-message",
+  }, { source: "mail" }, { db });
+  const observedAt = NOW.toISOString();
+  saveApplicationDeadline(key, { kind: "scheduled", dueAt: start, source: "tracker", evidence: "tracker", observedAt }, { db });
+  saveApplicationDeadline(key, {
+    kind: "assessment", dueAt: assessmentDue, source: "mail",
+    evidence: JSON.stringify(["candidate@example.test", "assessment-message"]), observedAt,
+  }, { db });
+  saveApplicationDeadline(legacy, { kind: "assessment", dueAt: assessmentDue, source: "tracker", evidence: "tracker", observedAt }, { db });
+
+  const actions = readDailyBrief(CONFIG, "jobs", { db, now: NOW })!.actions;
+  const steps = actions.filter((action) => action.prep);
+  expect(steps).toHaveLength(3);
+  expect(steps).toEqual(expect.arrayContaining([
+    expect.objectContaining({
+      gigKey: key, kind: "interview", url: "https://example.test/meeting",
+      prep: expect.objectContaining({ href: `/gigs/board%3Ascheduled-rounds/interview/notes/${interview.id}`, missing: true }),
+    }),
+    expect.objectContaining({
+      gigKey: key, title: "Assessment due",
+      prep: expect.objectContaining({ href: `/gigs/board%3Ascheduled-rounds/interview/notes/${assessment.id}`, missing: true }),
+    }),
+    expect.objectContaining({ gigKey: legacy, prep: { href: "/gigs/board%3Adeadline-only/interview", missing: true } }),
+  ]));
 });
