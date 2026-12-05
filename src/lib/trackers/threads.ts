@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { getDb, withTransaction } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
-import { linkCompanyToApplication, recordInteraction, upsertPerson } from "../store/people.js";
+import { recordInteraction, upsertPerson } from "../store/people.js";
 import type { StoredGig } from "../store/types.js";
 import type { StatusTracker, TrackerThread } from "./tracker.js";
 
@@ -77,9 +77,6 @@ export function recordBoardThreads(
         handles: thread.counterpartHandle ? [{ channel: tracker.id, handle: thread.counterpartHandle }] : undefined,
         applications: gigKey ? [{ gigKey, relation: "contact" }] : undefined,
       }, { db, now: observedAt });
-      if (person.company?.id && gigKey && !thread.company) {
-        linkCompanyToApplication(person.company?.id, gigKey, "employer", { db, now: observedAt });
-      }
       const interaction = recordInteraction({
         personId: person.id,
         companyId: person.company?.id ?? undefined,
@@ -93,7 +90,7 @@ export function recordBoardThreads(
       if (gigKey && !interaction.gigKey) {
         db.prepare("UPDATE interactions SET gig_key = ? WHERE id = ?").run(gigKey, interaction.id);
       }
-      save.run(tracker.id, thread.id, gigKey ?? null, thread.counterpart, company ?? null, thread.url,
+      save.run(tracker.id, thread.id, gigKey ?? null, thread.counterpart, company ?? person.company?.name ?? null, thread.url,
         at, thread.direction, thread.excerpt ?? null, observedAt);
       count += 1;
     }
