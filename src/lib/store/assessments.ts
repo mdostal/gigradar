@@ -26,17 +26,18 @@ export function saveAssessmentRequest(request: {
   observedAt: string;
   details: AssessmentDetails;
   /** The mail the invite came in, so a reply can go back in its thread (PANT-1966). */
-  mail?: { sourceId?: string; threadId: string; messageId: string; sender: string; receivedAt: number };
+  mail?: { sourceId?: string; account?: string; threadId: string; messageId: string; sender: string; receivedAt: number };
 }, opts: DbOption = {}): void {
   const mail = request.mail;
   (opts.db ?? getDb()).prepare(`
     INSERT INTO assessment_requests (source, request_key, gig_key, title, company, evidence, observed_at, details,
-      mail_source_id, thread_id, message_id, sender, received_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      mail_source_id, mail_account, thread_id, message_id, sender, received_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(source, request_key) DO UPDATE SET
       gig_key = coalesce(excluded.gig_key, assessment_requests.gig_key),
       evidence = excluded.evidence, observed_at = excluded.observed_at, details = excluded.details,
       mail_source_id = coalesce(excluded.mail_source_id, assessment_requests.mail_source_id),
+      mail_account = coalesce(excluded.mail_account, assessment_requests.mail_account),
       thread_id = coalesce(excluded.thread_id, assessment_requests.thread_id),
       message_id = coalesce(excluded.message_id, assessment_requests.message_id),
       sender = coalesce(excluded.sender, assessment_requests.sender),
@@ -47,7 +48,7 @@ export function saveAssessmentRequest(request: {
   `).run(request.source, request.key, request.gigKey ?? null, request.title ?? null,
     request.company ?? null, request.evidence,
     request.observedAt, JSON.stringify(request.details),
-    mail?.sourceId ?? null, mail?.threadId ?? null, mail?.messageId ?? null, mail?.sender.slice(0, 250) ?? null, mail?.receivedAt ?? null);
+    mail?.sourceId ?? null, mail?.account?.toLowerCase() ?? null, mail?.threadId ?? null, mail?.messageId ?? null, mail?.sender.slice(0, 250) ?? null, mail?.receivedAt ?? null);
 }
 
 export type AssessmentDecision = "declined" | "taken";
@@ -74,7 +75,7 @@ export function listAssessmentRequests(opts: DbOption & AssessmentPolicyContext)
     SELECT source, request_key AS key, evidence, observed_at AS observedAt, details,
       a.gig_key AS gigKey, coalesce(g.title, a.title) AS title, coalesce(g.company, a.company) AS company, g.status, app.stage,
       g.description, g.rate_min AS rateMin, g.rate_max AS rateMax, g.rate_unit AS rateUnit,
-      a.mail_source_id AS mailSourceId, a.thread_id AS threadId, a.message_id AS messageId, a.sender, a.received_at AS receivedAt,
+      a.mail_source_id AS mailSourceId, a.mail_account AS mailAccount, a.thread_id AS threadId, a.message_id AS messageId, a.sender, a.received_at AS receivedAt,
       a.decision, a.decided_at AS decidedAt, a.reply_state AS replyState, a.reply_draft AS replyDraft,
       ${HUMAN_CONTACT} AS humanContact
     FROM assessment_requests a
@@ -85,9 +86,9 @@ export function listAssessmentRequests(opts: DbOption & AssessmentPolicyContext)
     gigKey: string | null; title: string | null; company: string | null;
     stage: import("./application-stages.js").ApplicationStage | null; status: string | null;
     description: string | null; rateMin: number | null; rateMax: number | null; rateUnit: string | null;
-    mailSourceId: string | null; threadId: string | null; messageId: string | null; sender: string | null; receivedAt: number | null;
+    mailSourceId: string | null; mailAccount: string | null; threadId: string | null; messageId: string | null; sender: string | null; receivedAt: number | null;
     decision: AssessmentDecision | null; decidedAt: string | null;
-    replyState: "sending" | "sent" | "check-send" | null; replyDraft: string | null; humanContact: number | null;
+    replyState: "sending" | "sent" | "check-send" | "answered" | null; replyDraft: string | null; humanContact: number | null;
   }[];
   return rows.map(({ details, description, rateMin, rateMax, rateUnit, humanContact, ...row }) => {
     const parsed = JSON.parse(details) as AssessmentDetails;

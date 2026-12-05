@@ -109,11 +109,13 @@ export function listApplicationDue(rules: DueRules = {}, now = Date.now(), opts:
     if (request.decision === "declined" || request.replyState === "sent") continue;
     const title = request.title ?? briefing.format ?? "Assessment request";
     items.push({
-      gigKey, title, company, stage, source, evidence, briefing, verdict, kind: "assessment",
+      gigKey, title, company, stage, source, evidence, briefing, kind: "assessment",
+      // With no policy set every verdict is "ask"; the list then shows the invite as before.
+      ...(opts.policy ? { verdict } : {}),
       requestId: assessmentRequestId(source, request.key), at: briefing.deadline, quiet: false,
-      ...(request.draft ? { assessmentReply: {
+      ...(opts.policy && request.draft ? { assessmentReply: {
         draft: request.draft, state: request.replyState, decision: request.decision,
-        canSend: Boolean(request.threadId && request.messageId && request.sender && request.mailSourceId && !request.replyState),
+        canSend: Boolean(request.threadId && request.messageId && request.sender && request.mailSourceId && request.mailAccount && !request.replyState),
       } } : {}),
     });
     if (gigKey) {

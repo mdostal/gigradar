@@ -1,12 +1,13 @@
 import { sendDesktopNotification } from "../lib/notify/desktop.js";
 import { applyApplicationDueRules, listApplicationDue, type DueRules } from "../lib/store/application-due.js";
 import type { DbOption } from "../lib/store/gigs.js";
+import type { AssessmentPolicyContext } from "../lib/store/assessments.js";
 
 export async function runDailyApplicationDue(
   rules: DueRules,
   now: number,
   notify: typeof sendDesktopNotification,
-  opts: DbOption = {},
+  opts: DbOption & AssessmentPolicyContext = {},
 ): Promise<void> {
   applyApplicationDueRules(rules, now, opts);
   const items = listApplicationDue(rules, now, opts);

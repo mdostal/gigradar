@@ -234,6 +234,7 @@ function ensureApplyQueueColumns(db: DatabaseSyncType): void {
   ensureColumn(db, "needs_answer", "scope", "TEXT NOT NULL DEFAULT 'global' CHECK (scope IN ('global', 'posting'))");
   // PANT-1966: assessment invite thread, owner decision and reply state.
   ensureColumn(db, "assessment_requests", "mail_source_id", "TEXT");
+  ensureColumn(db, "assessment_requests", "mail_account", "TEXT");
   ensureColumn(db, "assessment_requests", "thread_id", "TEXT");
   ensureColumn(db, "assessment_requests", "message_id", "TEXT");
   ensureColumn(db, "assessment_requests", "sender", "TEXT");

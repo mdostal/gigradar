@@ -186,7 +186,7 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         const key = deadlineOnly ? JSON.stringify([mailbox, "thread", message.threadId]) : evidence;
         saveAssessmentRequest({
           source: "mail", key, gigKey: gig?.key, evidence, observedAt: at, details,
-          mail: { sourceId, threadId: message.threadId, messageId: message.id, sender: message.sender, receivedAt: message.receivedAt },
+          mail: { sourceId, account: mailbox, threadId: message.threadId, messageId: message.id, sender: message.sender, receivedAt: message.receivedAt },
         }, { db });
       }
       markAssessmentChecked.run(mailbox, message.id);
