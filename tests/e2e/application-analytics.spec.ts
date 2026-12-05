@@ -144,7 +144,7 @@ test("every current outcome links to the matching rows in a 30-application audit
   } finally {
     // The shared suite starts its pipeline scenario with no active conversations.
     for (const app of fixtures) {
-      if (app.stage === "screen" || app.stage === "interview" || app.stage === "offer") {
+      if (app.stage === "assessment" || app.stage === "screen" || app.stage === "interview" || app.stage === "offer") {
         setApplicationStage(app.gigKey, "withdrawn", { source: "import" });
       }
     }
