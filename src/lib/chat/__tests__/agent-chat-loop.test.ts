@@ -500,6 +500,8 @@ describe("write tools: propose then approve, no exceptions", () => {
       FAKE_CONFIG.applyProfile,
       { kind: "api-key", provider: "anthropic", value: "fake-api-key" },
       "r1",
+      // People and company memory (#301): the history is loaded first and passed along.
+      { relationshipHistory: expect.objectContaining({ gigKey: expect.any(String), citations: [] }) },
     );
     endChatSession("w11");
   });
