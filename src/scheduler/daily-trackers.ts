@@ -1,13 +1,15 @@
 // The scheduler's once-a-day application-status sync (#289): every status
 // tracker whose source is enabled reads its board and reconciles it into
 // the applications ledger, and one summary issue says what happened.
+import { SessionAuthError } from "../lib/auth/browser-session.js";
+import { cdpUrlFrom } from "../lib/trackers/extract.js";
 import { raiseIssue } from "../lib/notify/issues.js";
 import { VerificationChallengeError } from "../lib/sources/verification-challenge.js";
 import { claimTrackerSyncDay, recordTrackerRun } from "../lib/store/tracker-runs.js";
 import type { DbOption } from "../lib/store/gigs.js";
 import { summarizeTrackerSync, syncTracker } from "../lib/trackers/reconcile.js";
-import { listTrackers, trackerSourceId } from "../lib/trackers/tracker.js";
-import type { Config } from "../lib/types.js";
+import { listTrackers, trackerSourceId, type StatusTracker } from "../lib/trackers/tracker.js";
+import type { Config, SourceConfig } from "../lib/types.js";
 
 export interface DailyTrackerSyncOptions extends DbOption {
   /** The resolved config (the scheduler's own `loadConfig()`): trackers need their source's session settings. */
@@ -24,16 +26,51 @@ export interface DailyTrackerSummary {
   new: number;
   unmatched: number;
   unknownLabels: number;
-  /** Tracker ids whose saved session is signed out. */
+  /** Tracker ids whose browser showed sign-in or verification. */
   needsSignIn: string[];
-  /** Trackers stopped by a verification challenge, with the URL a person has to clear. */
-  needsHuman: { trackerId: string; url: string }[];
+  /** Trackers that need a manually imported snapshot. */
+  needsHuman: { trackerId: string; board: string; pageUrls: readonly string[]; importCommand: string; reason: string }[];
   failed: { trackerId: string; message: string }[];
   synced: string[];
 }
 
-/** A signed-out or missing session, as the browser-session layer and the trackers word it. */
-const SIGN_IN_ERROR = /session expired|re-authenticate|sign(?:ed)?[- ]?(?:in|out)|log(?:ged)?[- ]?in|sessionStatePath|no (?:saved|usable) session/i;
+class TrackerFetchUnavailable extends Error {
+  constructor(message: string, readonly needsSignIn: boolean) {
+    super(message);
+  }
+}
+
+async function fetchScheduledRows(tracker: StatusTracker, source: SourceConfig) {
+  const fetch = tracker.fetchApplications?.bind(tracker);
+  if (!fetch) throw new TrackerFetchUnavailable("This tracker imports snapshots only.", false);
+  if (tracker.auth !== "browser-session") {
+    try {
+      return await fetch(source);
+    } catch (error) {
+      throw new TrackerFetchUnavailable(error instanceof Error ? error.message : String(error), false);
+    }
+  }
+
+  const { cdpUrl, ...savedSettings } = source.settings ?? {};
+  const savedSource = { ...source, settings: savedSettings };
+  const attempts = [];
+  if (cdpUrlFrom(source)) attempts.push({ name: "Attached browser", source });
+  if (savedSettings.sessionBackend === "portunus" || (typeof savedSettings.sessionStatePath === "string" && savedSettings.sessionStatePath.trim())) {
+    attempts.push({ name: "Saved session", source: savedSource });
+  }
+
+  const reasons: string[] = [];
+  let needsSignIn = false;
+  for (const attempt of attempts) {
+    try {
+      return await fetch(attempt.source);
+    } catch (error) {
+      needsSignIn ||= error instanceof SessionAuthError || error instanceof VerificationChallengeError;
+      reasons.push(`${attempt.name}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  throw new TrackerFetchUnavailable(reasons.join(" ") || "No attached browser or saved session is configured.", needsSignIn);
+}
 
 /**
  * Runs each enabled tracker once per local day; a second call the same
@@ -45,7 +82,7 @@ const SIGN_IN_ERROR = /session expired|re-authenticate|sign(?:ed)?[- ]?(?:in|out
 export async function runDailyTrackerSync(options: DailyTrackerSyncOptions): Promise<DailyTrackerSummary | undefined> {
   const now = new Date(options.now ?? Date.now()).toISOString();
   const trackers = listTrackers().filter(
-    (t) => t.fetchApplications !== undefined && options.config.sources.some((s) => s.id === trackerSourceId(t) && s.enabled && (t.isConfigured?.(s) ?? true)),
+    (t) => t.statusSource !== "mail-only" && options.config.sources.some((s) => s.id === trackerSourceId(t) && s.enabled),
   );
   if (trackers.length === 0) return undefined;
   const day = new Intl.DateTimeFormat("sv-SE", { timeZone: options.timezone, dateStyle: "short" }).format(new Date(now));
@@ -55,7 +92,7 @@ export async function runDailyTrackerSync(options: DailyTrackerSyncOptions): Pro
   const run = options.syncTrackerFn ?? syncTracker;
   for (const tracker of trackers) {
     try {
-      const counts = summarizeTrackerSync(await run(tracker.id, options.config, { db: options.db, now }));
+      const counts = summarizeTrackerSync(await run(tracker.id, options.config, { db: options.db, now }, fetchScheduledRows));
       summary.moved += counts.moved;
       summary.new += counts.found;
       summary.unmatched += counts.unmatched;
@@ -63,12 +100,17 @@ export async function runDailyTrackerSync(options: DailyTrackerSyncOptions): Pro
       summary.synced.push(tracker.id);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      if (e instanceof VerificationChallengeError) {
-        summary.needsHuman.push({ trackerId: tracker.id, url: e.url });
-        recordTrackerRun({ trackerId: tracker.id, outcome: "needs-human", error: message, ranAt: now }, { db: options.db });
-      } else if (SIGN_IN_ERROR.test(message)) {
-        summary.needsSignIn.push(tracker.id);
-        recordTrackerRun({ trackerId: tracker.id, outcome: "needs-sign-in", error: message, ranAt: now }, { db: options.db });
+      if (e instanceof TrackerFetchUnavailable) {
+        const pageUrls = tracker.pageUrls ?? [tracker.listUrl];
+        const importCommand = `npm run trackers:import -- --tracker '${tracker.id.replaceAll("'", "'\\''")}' --rows rows.json`;
+        summary.needsHuman.push({ trackerId: tracker.id, board: tracker.label, pageUrls, importCommand, reason: message });
+        if (e.needsSignIn) summary.needsSignIn.push(tracker.id);
+        recordTrackerRun({
+          trackerId: tracker.id,
+          outcome: e.needsSignIn ? "needs-sign-in" : "needs-human",
+          error: message,
+          ranAt: now,
+        }, { db: options.db });
       } else {
         summary.failed.push({ trackerId: tracker.id, message });
         recordTrackerRun({ trackerId: tracker.id, outcome: "failed", error: message, ranAt: now }, { db: options.db });
@@ -78,7 +120,7 @@ export async function runDailyTrackerSync(options: DailyTrackerSyncOptions): Pro
 
   const parts = [`Moved: ${summary.moved}.`, `New: ${summary.new}.`, `Unmatched: ${summary.unmatched}.`];
   parts.push(`Needs sign-in: ${summary.needsSignIn.join(", ") || "none"}.`);
-  parts.push(`Needs human: ${summary.needsHuman.map((n) => `${n.trackerId} (${n.url})`).join(", ") || "none"}.`);
+  parts.push(`Needs human: ${summary.needsHuman.map((n) => `${n.board} (${n.pageUrls.join(", ")}). ${n.reason} Import rows with ${n.importCommand}`).join(", ") || "none"}.`);
   if (summary.unknownLabels > 0) parts.push(`Labels not understood: ${summary.unknownLabels}.`);
   if (summary.failed.length > 0) parts.push(`Failed: ${summary.failed.map((f) => f.trackerId).join(", ")}.`);
   await raiseIssue({
