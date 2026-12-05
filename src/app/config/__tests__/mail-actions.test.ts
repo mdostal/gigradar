@@ -97,12 +97,14 @@ describe("mail setup actions", () => {
     expect(await setMailboxPasswordAction("exampleboard", "x")).toMatchObject({ ok: false, error: expect.stringMatching(/no mailbox named/) });
   });
 
-  it("removes a mailbox's row and its stored Google grant, and nothing else", async () => {
+  it("removes a mailbox's row and its two stored Google grants", async () => {
     await saveGmailClientAction("client-id", "client-secret-invented");
     await addMailboxAction({ kind: "gmail", id: "personal-gmail" });
     expect(await removeMailboxAction("personal-gmail")).toEqual({ ok: true, data: null });
-    expect(deleteTokenSetMock).toHaveBeenCalledTimes(1);
-    expect(deleteTokenSetMock.mock.calls[0]!.slice(1)).toEqual(["personal-gmail", "local"]);
+    expect(deleteTokenSetMock.mock.calls.map(([provider, ...args]) => [provider.id, ...args])).toEqual([
+      ["gmail-send", "personal-gmail", "local"],
+      ["gmail", "personal-gmail", "local"],
+    ]);
     expect(sources().map((s) => s.id)).toEqual(["exampleboard"]);
     expect(await removeMailboxAction("exampleboard")).toMatchObject({ ok: false });
   });

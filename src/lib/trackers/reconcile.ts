@@ -12,6 +12,7 @@ import { recordTrackerRun, type TrackerRunSummary } from "../store/tracker-runs.
 import { saveTrackerSnapshot, type TrackerSnapshotVia } from "../store/tracker-snapshots.js";
 import type { StoredGig } from "../store/types.js";
 import type { Config } from "../types.js";
+import { recordSchedulingRequest } from "../scheduling/requests.js";
 import { recordTrackerDeadlines } from "./deadlines.js";
 import { getTracker, trackerSourceId, type StatusTracker, type TrackerRow } from "./tracker.js";
 
@@ -270,7 +271,16 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
         }
       }
 
-      if (row.thread) setApplicationThread(gigKey, row.thread, { db });
+      if (row.thread) {
+        setApplicationThread(gigKey, row.thread, { db });
+        if (row.thread.inboundText) {
+          const receivedAt = Date.parse(row.thread.lastInboundAt);
+          recordSchedulingRequest({
+            channel: "board", account: tracker.id, threadId: gigKey, messageId: String(receivedAt),
+            gigKey, sender: row.thread.sender ?? "", receivedAt, text: row.thread.inboundText,
+          }, { db });
+        }
+      }
 
       if (found) result.found.push({ gigKey, title, company, stage, gigCreated });
       else if (stage !== before) result.moved.push({ gigKey, title, company, from: before, to: stage, label: movedBy });
@@ -304,15 +314,21 @@ export function applyTrackerRows(tracker: StatusTracker, rows: readonly TrackerR
  * resolved one (the caller's `loadConfig()`): a tracker needs its source's
  * real session settings. Nothing from it is returned or logged.
  */
-export async function syncTracker(trackerId: string, config: Config, opts: ReconcileOptions = {}): Promise<TrackerSyncResult> {
+export async function syncTracker(
+  trackerId: string,
+  config: Config,
+  opts: ReconcileOptions = {},
+  fetchRows?: (tracker: StatusTracker, source: Config["sources"][number]) => Promise<TrackerRow[]>,
+): Promise<TrackerSyncResult> {
   const tracker = getTracker(trackerId);
   if (!tracker) throw new Error(`no status tracker registered with id "${trackerId}"`);
   if (tracker.statusSource === "mail-only") throw new Error(`status tracker "${trackerId}" uses application email for status updates`);
-  if (!tracker.fetchApplications) {
+  if (!tracker.fetchApplications && !fetchRows) {
     throw new Error(`status tracker "${trackerId}" has no fetch of its own: read its applications page in a signed-in browser and import the rows (import_tracker_rows).`);
   }
   const sourceId = trackerSourceId(tracker);
   const source = config.sources.find((s) => s.id === sourceId);
   if (!source) throw new Error(`status tracker "${trackerId}": no "${sourceId}" source configured`);
-  return applyTrackerRows(tracker, await tracker.fetchApplications(source), "fetch", { ...opts, sentFrom: opts.sentFrom ?? sentFromAddress(config, sourceId) });
+  const rows = await (fetchRows ? fetchRows(tracker, source) : tracker.fetchApplications!(source));
+  return applyTrackerRows(tracker, rows, "fetch", { ...opts, sentFrom: opts.sentFrom ?? sentFromAddress(config, sourceId) });
 }

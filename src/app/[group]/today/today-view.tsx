@@ -15,6 +15,8 @@ export interface TodayForms {
   resolveIssue: FormAction;
   followedUp: FormAction;
   done: FormAction;
+  approveScheduling?: FormAction;
+  markSchedulingAnswered?: FormAction;
 }
 
 const BUTTON = "rounded border border-brand-border px-3 py-1 text-sm hover:bg-brand-surface";
@@ -109,6 +111,7 @@ function ActionControls({ action, forms }: { action: DailyAction; forms: TodayFo
     buttons.push({ form: forms.done, name: "key", value: action.key, label: "Done" });
   }
 
+  const scheduling = action.scheduling;
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
       {action.url && (
@@ -119,6 +122,28 @@ function ActionControls({ action, forms }: { action: DailyAction; forms: TodayFo
       {action.prep?.href && <Link className={BUTTON} href={action.prep.href}>
         {action.prep.stage ? "Notes sheet" : "Interview workspace"}
       </Link>}
+      {scheduling && (
+        <div className="w-full space-y-2">
+          {scheduling.deliveryUncertain
+            ? <p>Check Sent before replying again.</p>
+            : scheduling.draft
+              ? <textarea className={FIELD} aria-label="Scheduling reply draft" readOnly rows={7} value={scheduling.draft} />
+              : <p>A draft needs a verified thread and a booking URL or future proposed times in the apply profile.</p>}
+          {scheduling.canApprove && scheduling.draft && forms.approveScheduling && (
+            <form action={forms.approveScheduling}>
+              <Hidden name="id" value={scheduling.id} />
+              <Hidden name="draft" value={scheduling.draft} />
+              <button type="submit" className={BUTTON}>Approve and send</button>
+            </form>
+          )}
+          {forms.markSchedulingAnswered && (
+            <form action={forms.markSchedulingAnswered}>
+              <Hidden name="id" value={scheduling.id} />
+              <button type="submit" className={BUTTON}>Mark answered</button>
+            </form>
+          )}
+        </div>
+      )}
       {buttons.map((b) => (
         <form key={b.label} action={b.form}>
           <Hidden name={b.name} value={b.value} />
