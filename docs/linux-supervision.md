@@ -96,7 +96,11 @@ MCP connection. On each board's first scheduled run of the local day, GigRadar
 tries its attached browser, then its configured saved session (local storage
 state or Portunus). If neither can read the board, the daily summary gives its
 page URLs and a snapshot import command. Sign-in walls and verification
-challenges appear as needs-sign-in. Today and the dashboard's Board status
+challenges appear as needs-sign-in. A read that breaks for another reason
+(the page changed shape) appears as failed: a snapshot would not fix it.
+LinkedIn, whose source also runs the public job search, joins the daily
+sync once its source has `cdpUrl` or a saved session, or after the first
+snapshot import. Today and the dashboard's Board status
 sync panel show stale trackers and the latest failure reason. Set
 `"trackerStaleAfterHours": 36` at the top level of the config to change the
 default threshold.

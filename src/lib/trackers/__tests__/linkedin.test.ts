@@ -178,14 +178,23 @@ describe("fetchApplications", () => {
 describe("the daily sync", () => {
   const configWith = (settings: Record<string, unknown>) => ({ sources: [{ id: "linkedin", enabled: true, settings }] }) as unknown as Config;
 
-  it("requests a LinkedIn snapshot until its source has a way to sign in", async () => {
+  it("leaves LinkedIn out until its source has a way to sign in, and runs it once it has", async () => {
     registerAllTrackers();
     const syncTrackerFn = vi.fn(async (trackerId: string) => ({ trackerId, rows: 0, moved: [], found: [], current: [], events: [], unfinished: [], unmatched: [], unknownLabels: [] }));
-    const missing = await runDailyTrackerSync({ config: configWith({ searchKeywords: "fractional" }), timezone: "UTC", now: AT });
-    expect(missing?.needsHuman).toMatchObject([{ trackerId: "linkedin", board: "LinkedIn" }]);
+    // The public job search is on, nothing else: not a tracker the owner set up.
+    expect(await runDailyTrackerSync({ config: configWith({ searchKeywords: "fractional" }), timezone: "UTC", now: AT, syncTrackerFn })).toBeUndefined();
+    expect(syncTrackerFn).not.toHaveBeenCalled();
 
-    const summary = await runDailyTrackerSync({ config: configWith({ cdpUrl: "http://127.0.0.1:9222" }), timezone: "UTC", now: "2026-12-02T12:00:00Z", syncTrackerFn });
+    const summary = await runDailyTrackerSync({ config: configWith({ cdpUrl: "http://127.0.0.1:9222" }), timezone: "UTC", now: AT, syncTrackerFn });
     expect(summary?.synced).toEqual(["linkedin"]);
+  });
+
+  it("asks for a LinkedIn snapshot every day once one has been imported, with no session set up", async () => {
+    registerAllTrackers();
+    importTrackerRows("linkedin", { rows: [], takenAt: AT });
+    const summary = await runDailyTrackerSync({ config: configWith({ searchKeywords: "fractional" }), timezone: "UTC", now: "2026-12-02T12:00:00Z" });
+    expect(summary?.needsHuman).toMatchObject([{ trackerId: "linkedin", board: "LinkedIn", importCommand: "npm run trackers:import -- --tracker 'linkedin' --rows rows.json" }]);
+    expect(summary?.needsSignIn).toEqual([]);
   });
 });
 
