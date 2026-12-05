@@ -53,6 +53,9 @@ export type JobBoard = "indeed" | "ziprecruiter" | "dice" | "glassdoor" | "built
 
 export const JOB_BOARDS: readonly JobBoard[] = ["indeed", "ziprecruiter", "dice", "glassdoor", "builtin", "wellfound"];
 
+/** Source ids that scan one of the JOB_BOARDS: each board's own id, plus Built In's signed-in source. */
+export const JOB_BOARD_SOURCE_IDS: readonly string[] = [...JOB_BOARDS, "builtin-signed-in"];
+
 const hostIs = (hostname: string, domain: string) => hostname === domain || hostname.endsWith(`.${domain}`);
 
 /**

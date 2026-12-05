@@ -3,7 +3,7 @@
 // if a caller needs a new query shape, add a function here instead of
 // reaching for getDb() + prepare() elsewhere.
 import { sameCompanyRole } from "../apply/dedupe.js";
-import { JOB_BOARDS, listingIdsOf } from "./listing-identity.js";
+import { JOB_BOARD_SOURCE_IDS, listingIdsOf } from "./listing-identity.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { Gig, RankBucketAssignment } from "../types.js";
 import { getDb, withTransaction } from "./db.js";
@@ -114,7 +114,7 @@ export function listGigAliases(opts: DbOption = {}): { gig_key: string; source_i
 
 /** True for a source that is one of the major job boards (store/listing-identity.ts JOB_BOARDS). */
 function isCrossPostingBoard(sourceId: string): boolean {
-  return (JOB_BOARDS as readonly string[]).includes(sourceId);
+  return JOB_BOARD_SOURCE_IDS.includes(sourceId);
 }
 
 /** Called only for a new source key, inside the ingest transaction. */
