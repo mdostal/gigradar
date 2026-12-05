@@ -13,8 +13,9 @@
 // layer with `registerPlatform()`; no core edit is needed. A source or
 // tracker id that no descriptor claims gets a bare descriptor named after
 // the id (`platformForSource()`), so a custom source still gets an account.
-
-import { SOURCE_LOGIN_URLS, SOURCE_PROFILE_URLS } from "../sources/origins.js";
+//
+// The profile-edit and sign-in addresses repeat SOURCE_PROFILE_URLS and
+// SOURCE_LOGIN_URLS in src/lib/sources/origins.ts (a test keeps them equal).
 
 export interface PlatformPage {
   label: string;
@@ -71,13 +72,13 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     home: "https://wellfound.com/",
     sourceIds: ["wellfound"],
     trackerIds: ["wellfound"],
-    profilePages: [page("Edit profile", SOURCE_PROFILE_URLS.wellfound, false)],
+    profilePages: [page("Edit profile", "https://wellfound.com/profile/edit", false)],
     programPages: [
       page("Applications", "https://wellfound.com/jobs/applications", true),
       page("Archived applications", "https://wellfound.com/jobs/applications/archived", true),
     ],
     notificationPages: [],
-    signInUrl: SOURCE_LOGIN_URLS.wellfound,
+    signInUrl: "https://wellfound.com/login",
   },
   {
     id: "gofractional",
@@ -85,10 +86,10 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     home: "https://www.gofractional.com/",
     sourceIds: ["gofractional"],
     trackerIds: ["gofractional"],
-    profilePages: [page("Edit profile", SOURCE_PROFILE_URLS.gofractional, false)],
+    profilePages: [page("Edit profile", "https://www.gofractional.com/talent/profile", false)],
     programPages: [page("Work (applications and engagements)", "https://app.gofractional.com/work", true)],
     notificationPages: [],
-    signInUrl: SOURCE_LOGIN_URLS.gofractional,
+    signInUrl: "https://www.gofractional.com/login",
   },
   {
     id: "ateam",
@@ -96,13 +97,13 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     home: "https://platform.a.team/",
     sourceIds: ["ateam"],
     trackerIds: ["ateam"],
-    profilePages: [page("Profile", SOURCE_PROFILE_URLS.ateam, false)],
+    profilePages: [page("Profile", "https://platform.a.team/profile", false)],
     programPages: [
       page("Mission Control", "https://platform.a.team/mission-control/all", true),
       page("Applied missions", "https://platform.a.team/mission-control/applied", true),
     ],
     notificationPages: [],
-    signInUrl: SOURCE_LOGIN_URLS.ateam,
+    signInUrl: "https://platform.a.team/mission-control/all",
   },
   {
     id: "braintrust",
