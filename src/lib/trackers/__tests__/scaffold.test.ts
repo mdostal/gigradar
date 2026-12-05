@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -64,14 +65,15 @@ describe("tracker scaffolding", () => {
   it("registers verified declarative trackers from user storage and skips invalid files", () => {
     const directory = trackerRecipeDirectory();
     fs.mkdirSync(directory, { recursive: true });
-    const file = path.join(directory, "sample-board.json");
+    const privateRecipe = { ...recipe, id: `private-board-${randomUUID()}` };
+    const file = path.join(directory, `${privateRecipe.id}.json`);
     const invalid = path.join(directory, "invalid-board.json");
     try {
-      fs.writeFileSync(file, JSON.stringify(recipe));
+      fs.writeFileSync(file, JSON.stringify(privateRecipe));
       fs.writeFileSync(invalid, "{");
-      expect(localTrackerRecipes()).toEqual([recipe]);
-      expect(registeredTrackerSourceIds()).toEqual(expect.arrayContaining(["sample-board", "wellfound"]));
-      expect(getTracker("sample-board")?.parse?.(board)).toEqual(readRecipeRows(board, recipe));
+      expect(localTrackerRecipes()).toEqual([privateRecipe]);
+      expect(registeredTrackerSourceIds()).toEqual(expect.arrayContaining([privateRecipe.id, "wellfound"]));
+      expect(getTracker(privateRecipe.id)?.parse?.(board)).toEqual(readRecipeRows(board, recipe));
     } finally {
       fs.rmSync(file);
       fs.rmSync(invalid);

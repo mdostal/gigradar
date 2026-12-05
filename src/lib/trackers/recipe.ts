@@ -7,6 +7,7 @@ import { APPLICATION_STAGES } from "../store/application-stages.js";
 import type { SourceConfig } from "../types.js";
 import type { StatusTracker, TrackerRow } from "./tracker.js";
 
+import { cdpUrlFrom, pageExtractor } from "./extract.js";
 import { trackerIdPattern } from "./id.js";
 const tags = "body|main|section|article|aside|div|ul|ol|li|table|thead|tbody|tr|td|th|a|span|p|h[1-6]|strong|small|time|label|button|header|footer|nav|dl|dt|dd";
 const selectorPart = `(?:${tags})(?::nth-of-type\\([1-9][0-9]{0,3}\\))?`;
@@ -64,39 +65,36 @@ export function pageShape(html: string, markStatusCandidates = false): string {
   return shape(document.body, 0);
 }
 
-export function readRecipeRows(html: string, recipe: TrackerRecipe): TrackerRow[] {
-  const { document } = parseHTML(html);
-  const fields = recipe.selectors;
+function readRecipeDocument(document: Document, fields: TrackerSelectors, url: string): TrackerRow[] {
   const rows = [...document.querySelectorAll(fields.row)];
   if (rows.length === 0 && !(fields.empty && document.querySelector(fields.empty))) {
     throw new Error("Tracker could not find the applications list or its empty state. Check sign-in and page layout.");
   }
 
-  const listUrl = new URL(recipe.listUrl);
+  const listUrl = new URL(url);
   return rows.map((row) => {
-    const text = (field: string | null) => field ? row.querySelector(field)?.textContent?.trim() ?? "" : "";
-    const link = (field: string | null) => {
+    const columns = [fields.company, fields.title, fields.stageLabel].map((field) => row.querySelector(field));
+    const [company, title, stageLabel] = columns.map((node) => node?.textContent?.trim());
+    if (!company || !title || !stageLabel || new Set(columns).size !== 3) {
+      throw new Error("Tracker found an application row without distinct company, title and status fields.");
+    }
+    const updatedText = fields.updatedText && row.querySelector(fields.updatedText)?.textContent?.trim();
+    const [applicationUrl, jobUrl] = [fields.applicationUrl, fields.jobUrl].map((field) => {
       const href = field && row.querySelector(field)?.getAttribute("href");
       if (!href) return undefined;
       try {
-        const url = new URL(href, listUrl);
-        return url.origin === listUrl.origin && !url.username && !url.password ? url.href : undefined;
+        const link = new URL(href, listUrl);
+        return link.origin === listUrl.origin && !link.username && !link.password ? link.href : undefined;
       } catch {
         return undefined;
       }
-    };
-    const company = text(fields.company);
-    const title = text(fields.title);
-    const stageLabel = text(fields.stageLabel);
-    if (!company || !title || !stageLabel ||
-      new Set([fields.company, fields.title, fields.stageLabel].map((field) => row.querySelector(field))).size !== 3) {
-      throw new Error("Tracker found an application row without distinct company, title and status fields.");
-    }
-    const updatedText = text(fields.updatedText);
-    const applicationUrl = link(fields.applicationUrl);
-    const jobUrl = link(fields.jobUrl);
+    });
     return { company, title, stageLabel, ...(updatedText && { updatedText }), ...(applicationUrl && { applicationUrl }), ...(jobUrl && { jobUrl }) };
   });
+}
+
+export function readRecipeRows(html: string, recipe: TrackerRecipe): TrackerRow[] {
+  return pageExtractor(readRecipeDocument, recipe.selectors, recipe.listUrl).parse(html);
 }
 
 export function appliedPageUrl(value: string, allowedOrigins: string[]): URL {
@@ -120,6 +118,7 @@ export async function captureAppliedPage(cfg: SourceConfig, listUrl: string, row
     sourceId: cfg.id,
     storageStatePathSetting: typeof cfg.settings?.sessionStatePath === "string" ? cfg.settings.sessionStatePath : undefined,
     sessionBackend: sessionBackendFrom(cfg),
+    cdpUrl: cdpUrlFrom(cfg),
     allowedOrigins,
     url: url.href,
     isAuthenticated: async (page) => onList(page.url()) && !(await page.locator('input[type="password"]:visible').count()),
@@ -133,17 +132,18 @@ export async function captureAppliedPage(cfg: SourceConfig, listUrl: string, row
 }
 
 export function trackerFromRecipe(recipe: TrackerRecipe): StatusTracker {
-  const parse = (html: string) => readRecipeRows(html, recipe);
+  const extractor = pageExtractor(readRecipeDocument, recipe.selectors, recipe.listUrl);
   return {
     id: recipe.id,
     label: recipe.id,
     auth: "browser-session",
     listUrl: recipe.listUrl,
     labels: Object.fromEntries(recipe.labels.map(({ label, stage }) => [label, { stage }])),
-    parse,
+    parse: extractor.parse,
+    extractorScript: extractor.script,
     async fetchApplications(cfg) {
       const ready = recipe.selectors.empty ? `${recipe.selectors.row}, ${recipe.selectors.empty}` : recipe.selectors.row;
-      return parse(await captureAppliedPage(cfg, recipe.listUrl, ready));
+      return extractor.parse(await captureAppliedPage(cfg, recipe.listUrl, ready));
     },
   };
 }
