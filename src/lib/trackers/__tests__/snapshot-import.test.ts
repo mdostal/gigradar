@@ -88,6 +88,7 @@ function seedGoFractional(): void {
 const WELLFOUND_PAGES = {
   "https://wellfound.com/jobs/applications": fixture("wellfound-ongoing.html"),
   "https://wellfound.com/jobs/applications/archived": fixture("wellfound-archived.html"),
+  "https://wellfound.com/jobs/messages": fixture("wellfound-messages.html"),
 };
 
 beforeEach(() => {
