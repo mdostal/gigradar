@@ -5,7 +5,7 @@ import { TrackerIntegrationPrompt } from "./tracker-integration-prompt";
 import { registeredTrackerSourceIds } from "@/lib/trackers/register-all";
 import { ApplicationDueList } from "./application-due-list";
 import { readRawConfig } from "@/lib/config/save";
-import { ApplicationDueConfigSchema, ProfileSchema, SourceConfigSchema } from "@/lib/config/schema";
+import { ApplicationDueConfigSchema, AssessmentPolicySchema, ProfileSchema, SourceConfigSchema } from "@/lib/config/schema";
 import { listApplicationDue } from "@/lib/store/application-due";
 import { listMailMoves } from "@/lib/store/mail-moves";
 import { DashboardOverviewClient } from "./dashboard-overview-client";
@@ -54,7 +54,7 @@ export default function HomePage() {
       <FiledReceiptsNotice moved={listMailMoves({ states: ["moved"] }).length} />
       <BoardSyncStatus />
       {trackerOffers.map(({ id }) => <TrackerIntegrationPrompt key={id} sourceId={id} showSource />)}
-      <ApplicationDueList items={listApplicationDue(rules, now)} now={now} timezone={timezone} />
+      <ApplicationDueList items={listApplicationDue(rules, now, { policy: AssessmentPolicySchema.safeParse(raw?.assessmentPolicy).data, timezone })} now={now} timezone={timezone} />
     </main>
   );
 }

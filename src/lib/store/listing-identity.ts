@@ -52,5 +52,115 @@ export function boardListingId(value: string): string | undefined {
     const id = url.pathname.match(/^\/jobs?\/((?=[a-z0-9-]*\d)[a-z0-9][a-z0-9-]{3,})(?:\/|$)/i)?.[1];
     if (id) return `talenthop:${id.toLowerCase()}`;
   }
+  return jobBoardListing(url.href)?.key ?? atsListingId(url.href);
+}
+
+/** Every board listing id a gig carries: its own URL's and its off-site apply URL's. */
+export function listingIdsOf(url: string, applyUrl?: string | null): string[] {
+  return [...new Set([boardListingId(url), applyUrl ? boardListingId(applyUrl) : undefined].filter((id): id is string => id !== undefined))];
+}
+
+/** Job boards that cross-post the same employers' roles (PANT-1963). */
+export type JobBoard = "indeed" | "ziprecruiter" | "dice" | "glassdoor" | "builtin" | "wellfound";
+
+export const JOB_BOARDS: readonly JobBoard[] = ["indeed", "ziprecruiter", "dice", "glassdoor", "builtin", "wellfound"];
+
+/** Source ids that scan one of the JOB_BOARDS: each board's own id, plus Built In's signed-in source. */
+export const JOB_BOARD_SOURCE_IDS: readonly string[] = [...JOB_BOARDS, "builtin-signed-in"];
+
+const hostIs = (hostname: string, domain: string) => hostname === domain || hostname.endsWith(`.${domain}`);
+
+/**
+ * The board and its own job id for a listing URL on one of the major job
+ * boards (PANT-1963), plus the listing's canonical URL on that board.
+ * Undefined for any other URL, and for a board URL that is not one
+ * listing (a search page, a company page).
+ *
+ * NOT LIVE-VERIFIED: the URL shapes below are assumptions from the boards'
+ * public job pages, written against invented fixtures. Each is scoped to
+ * its board's own host and a listing route, so an unknown shape is no id
+ * (no merge), never a wrong one.
+ * - Indeed: a 16-hex-digit `jk` (or `vjk`) parameter on any `*.indeed.com`
+ *   route (`/viewjob`, `/rc/clk`, `/pagead/clk`, `/jobs`).
+ * - ZipRecruiter: a `jid` parameter, or `/ek/l/<id>` / `/k/l/<id>`.
+ * - Dice: `/job-detail/<uuid>` or `/jobs/detail/<slug>/<uuid>`.
+ * - Glassdoor: a numeric `jl` or `jobListingId` parameter.
+ * - Built In: `/job/<slug>/<digits>` on builtin.com or a city site
+ *   (builtinnyc.com and the like).
+ * - Wellfound: `/jobs/<digits>-<slug>`, optionally under `/company/<slug>`.
+ */
+export function jobBoardListing(value: string): { board: JobBoard; id: string; key: string; url: string } | undefined {
+  const url = URL.parse(value.trim());
+  if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) return undefined;
+  const host = url.hostname.toLowerCase();
+  const param = (...names: string[]) => names.map((name) => url.searchParams.get(name)).find((v) => v !== null && v !== "") ?? undefined;
+  const out = (board: JobBoard, id: string, canonical: string) => ({ board, id, key: `${board}:${id}`, url: canonical });
+  if (hostIs(host, "indeed.com")) {
+    const jk = param("jk", "vjk");
+    if (jk && /^[0-9a-f]{16}$/i.test(jk)) return out("indeed", jk.toLowerCase(), `https://${host}/viewjob?jk=${jk.toLowerCase()}`);
+    return undefined;
+  }
+  if (hostIs(host, "ziprecruiter.com")) {
+    const id = param("jid") ?? url.pathname.match(/^\/(?:ek|k)\/l\/([A-Za-z0-9_-]{6,})\/?$/)?.[1];
+    if (id && /^[A-Za-z0-9_-]{6,64}$/.test(id)) {
+      const path = /^\/(?:ek|k)\/l\//.test(url.pathname) ? url.pathname.replace(/\/$/, "") : `${url.pathname.replace(/\/$/, "")}?jid=${id}`;
+      return out("ziprecruiter", id, `https://www.ziprecruiter.com${path}`);
+    }
+    return undefined;
+  }
+  if (hostIs(host, "dice.com")) {
+    const id = url.pathname.match(/^\/(?:job-detail|jobs\/detail\/[^/]+)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})\/?$/i)?.[1];
+    return id ? out("dice", id.toLowerCase(), `https://www.dice.com/job-detail/${id.toLowerCase()}`) : undefined;
+  }
+  if (hostIs(host, "glassdoor.com")) {
+    const id = param("jl", "jobListingId");
+    if (id && /^\d{5,}$/.test(id)) return out("glassdoor", id, `https://www.glassdoor.com/job-listing/index.htm?jl=${id}`);
+    return undefined;
+  }
+  if (/^(?:www\.)?builtin[a-z]*\.com$/.test(host)) {
+    const m = url.pathname.match(/^\/job\/[^/]+\/(\d{3,})\/?$/);
+    return m ? out("builtin", m[1]!, `https://${host.replace(/^www\./, "")}${url.pathname.replace(/\/$/, "")}`) : undefined;
+  }
+  if (hostIs(host, "wellfound.com") || hostIs(host, "angel.co")) {
+    const m = url.pathname.match(/^(?:\/company\/[^/]+)?\/jobs\/((\d+)(?:-[a-z0-9-]*)?)\/?$/i);
+    return m ? out("wellfound", m[2]!, `https://wellfound.com/jobs/${m[1]}`) : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * The employer's own ATS posting a URL names, as `<ats>:<id>` (PANT-1963):
+ * the same job reached from Indeed, Dice and a direct careers page is one
+ * ATS posting, whichever board linked to it. Only ATSes whose posting URL
+ * carries a stable id are read; any other URL is undefined.
+ */
+export function atsListingId(value: string): string | undefined {
+  const url = URL.parse(value.trim());
+  if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) return undefined;
+  const host = url.hostname.toLowerCase();
+  const path = url.pathname;
+  if (hostIs(host, "greenhouse.io")) {
+    const id = path.match(/^\/[^/]+\/jobs\/(\d{4,})(?:\/|$)/)?.[1]
+      ?? (/\/embed\/job_app\/?$/.test(path) ? url.searchParams.get("token") ?? undefined : undefined)
+      ?? url.searchParams.get("gh_jid") ?? undefined;
+    return id && /^\d{4,}$/.test(id) ? `greenhouse:${id}` : undefined;
+  }
+  const uuid = String.raw`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`;
+  if (host === "jobs.lever.co" || host === "jobs.eu.lever.co") {
+    const id = path.match(new RegExp(`^/[^/]+/(${uuid})(?:/|$)`, "i"))?.[1];
+    return id ? `lever:${id.toLowerCase()}` : undefined;
+  }
+  if (host === "jobs.ashbyhq.com") {
+    const id = path.match(new RegExp(`^/[^/]+/(${uuid})(?:/|$)`, "i"))?.[1];
+    return id ? `ashby:${id.toLowerCase()}` : undefined;
+  }
+  if (host === "apply.workable.com") {
+    const m = path.match(/^\/([^/]+)\/j\/([A-Z0-9]{6,})(?:\/|$)/i);
+    return m ? `workable:${m[1]!.toLowerCase()}/${m[2]!.toUpperCase()}` : undefined;
+  }
+  if (host === "jobs.smartrecruiters.com") {
+    const id = path.match(/^\/[^/]+\/(\d{6,})(?:-|\/|$)/)?.[1];
+    return id ? `smartrecruiters:${id}` : undefined;
+  }
   return undefined;
 }

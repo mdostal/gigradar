@@ -1,6 +1,6 @@
 // Daily brief settings and the clock it runs on (PANT-1910). Every number
 // here is a default the owner can change under `dailyBrief` in config.json.
-import { ApplicationDueConfigSchema, DailyBriefConfigSchema, ProfileSchema } from "../config/schema.js";
+import { ApplicationDueConfigSchema, AssessmentPolicySchema, DailyBriefConfigSchema, ProfileSchema } from "../config/schema.js";
 import type { Config } from "../types.js";
 
 export interface DailyBriefSettings {
@@ -52,6 +52,7 @@ export function readDailyConfig(config: unknown): {
   timezone: string;
   settings: DailyBriefSettings;
   dueRules: NonNullable<Config["applicationDue"]>;
+  assessmentPolicy: Config["assessmentPolicy"];
 } {
   const doc = (typeof config === "object" && config !== null ? config : {}) as Record<string, unknown>;
   const lines: WorkLine[] = [];
@@ -68,6 +69,7 @@ export function readDailyConfig(config: unknown): {
     timezone,
     settings: resolveDailyBriefSettings(DailyBriefConfigSchema.safeParse(doc.dailyBrief).data),
     dueRules: ApplicationDueConfigSchema.safeParse(doc.applicationDue).data ?? {},
+    assessmentPolicy: AssessmentPolicySchema.safeParse(doc.assessmentPolicy).data,
   };
 }
 

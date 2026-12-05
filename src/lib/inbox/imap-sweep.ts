@@ -13,12 +13,13 @@ import { cleanMailBody } from "./gmail-sweep.js";
 import { imapDate, withImap, type ImapConnection, type ImapSession } from "./imap-client.js";
 import type { SchedulingRequest } from "../scheduling/requests.js";
 import { NETWORKING_MAIL_KEYWORDS } from "./networking.js";
+import { ASSESSMENT_MAIL_KEYWORDS } from "../assessments/providers.js";
 import { parseMail } from "./mime.js";
 
 // The Gmail sweep's FOLLOWUP_QUERY, as ASCII words an IMAP server can search for.
 const KEYWORDS = [
   "application", "interview", "schedule", "scheduling", "assessment", "coding test", "take-home", "one-way", "onboarding", "availability",
-  "resume", "CV", "project", "mission", "opportunity", "role", "recruiter", "job posting", "please reply", ...NETWORKING_MAIL_KEYWORDS,
+  "resume", "CV", "project", "mission", "opportunity", "role", "recruiter", "job posting", "please reply", ...ASSESSMENT_MAIL_KEYWORDS, ...NETWORKING_MAIL_KEYWORDS,
 ];
 /** Messages read in one sweep, newest first; the rest wait for the next one. */
 const MAX_MESSAGES_PER_SWEEP = 200;

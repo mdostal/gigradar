@@ -138,6 +138,11 @@ describe("page extractors", () => {
     const pages: Record<string, string[]> = {
       ateam: ["ateam-applied.html"],
       braintrust: ["braintrust-open-applications.html"],
+      indeed: ["indeed-applied.html"],
+      ziprecruiter: ["ziprecruiter-applied.html"],
+      dice: ["dice-applied.html"],
+      glassdoor: ["glassdoor-applied.html"],
+      builtin: ["builtin-applied.html"],
       wellfound: ["wellfound-ongoing.html", "wellfound-archived.html"],
       gofractional: ["gofractional-work.html", "gofractional-past-jobs.html", "gofractional-list.html"],
       mygreenhouse: ["mygreenhouse-applications.html"],

@@ -41,8 +41,10 @@ import { refreshContentSources } from "../lib/content/ingest.js";
 import { Cron } from "croner";
 import { runDailyApplicationDue } from "./application-due.js";
 import { refreshDueDailyBriefs } from "../lib/daily/index.js";
+import { readDailyConfig } from "../lib/daily/settings.js";
 import { runDailyApply } from "./daily-apply.js";
 import { runSchedulingReview } from "../lib/scheduling/send.js";
+import { runAssessmentReplies } from "../lib/assessments/replies.js";
 import { runDailyMailSweep } from "./daily-mail.js";
 import { runDailyTrackerSync } from "./daily-trackers.js";
 import { startSidecarHealthCheck } from "./sidecar-health.js";
@@ -865,7 +867,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
         },
         () => {
           const current = reloadConfigForCycle();
-          if (!stopped && current) return runDailyApplicationDue(current.applicationDue ?? {}, nowFn(), notifyFn);
+          if (!stopped && current) return runDailyApplicationDue(current.applicationDue ?? {}, nowFn(), notifyFn, { policy: current.assessmentPolicy, timezone: readDailyConfig(current).timezone });
         },
       );
       schedulingJob ??= new Cron(
@@ -873,7 +875,9 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
         { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: scheduling review failed:", error) },
         async () => {
           const current = reloadConfigForCycle();
-          if (!stopped && current) await runSchedulingReview(current, { getConfig: loadConfigFn }, new Date(nowFn()).getTime());
+          if (stopped || !current) return;
+          await runSchedulingReview(current, { getConfig: loadConfigFn }, new Date(nowFn()).getTime());
+          if (!stopped) await runAssessmentReplies(current, { getConfig: loadConfigFn }, new Date(nowFn()).getTime());
         },
       );
       dailyBriefJob ??= new Cron(

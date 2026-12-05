@@ -34,6 +34,14 @@ export const SOURCE_ORIGINS: Record<string, readonly string[]> = {
   // links to is opened by the apply engine, never by the scan session.
   talenthop: ["talenthop.com"],
   jobgether: ["jobgether.com"],
+  // PANT-1963: the major job boards' own domains only (subdomains match).
+  // NOT LIVE-VERIFIED: a board whose sign-in lives on another domain needs
+  // that domain captured separately, never added here.
+  indeed: ["indeed.com"],
+  ziprecruiter: ["ziprecruiter.com"],
+  dice: ["dice.com"],
+  glassdoor: ["glassdoor.com"],
+  "builtin-signed-in": ["builtin.com"],
 };
 
 /**
@@ -83,6 +91,12 @@ export const SOURCE_LOGIN_URLS: Record<string, string> = {
   // PANT-1961: guesses, NOT live-verified (no accounts were available).
   talenthop: "https://talenthop.com/login",
   jobgether: "https://jobgether.com/login",
+  // PANT-1963: sign-in routes, guesses NOT live-verified.
+  indeed: "https://secure.indeed.com/auth",
+  ziprecruiter: "https://www.ziprecruiter.com/authn/login",
+  dice: "https://www.dice.com/dashboard/login",
+  glassdoor: "https://www.glassdoor.com/profile/login_input.htm",
+  "builtin-signed-in": "https://builtin.com/auth/login",
 };
 
 /**
@@ -127,6 +141,12 @@ export const SOURCE_PROFILE_URLS: Record<string, string> = {
   // guesses, NOT live-verified.
   talenthop: "https://talenthop.com/profile/preferences",
   jobgether: "https://jobgether.com/dashboard/preferences",
+  // PANT-1963: guesses, NOT live-verified.
+  indeed: "https://profile.indeed.com/",
+  ziprecruiter: "https://www.ziprecruiter.com/candidate/profile",
+  dice: "https://www.dice.com/dashboard/profiles",
+  glassdoor: "https://www.glassdoor.com/member/profile/index.htm",
+  "builtin-signed-in": "https://builtin.com/my-profile",
 };
 
 /**
@@ -181,6 +201,12 @@ export const KNOWN_SOURCES: readonly { id: string; label: string; auth: "none" |
   // PANT-1961: src/lib/sources/talenthop.ts / jobgether.ts, signed-in matches pages.
   { id: "talenthop", label: "TalentHop", auth: "browser-session" },
   { id: "jobgether", label: "Jobgether", auth: "browser-session" },
+  // PANT-1963: src/lib/sources/job-board-sources.ts, signed-in feeds and search.
+  { id: "indeed", label: "Indeed", auth: "browser-session" },
+  { id: "ziprecruiter", label: "ZipRecruiter", auth: "browser-session" },
+  { id: "dice", label: "Dice", auth: "browser-session" },
+  { id: "glassdoor", label: "Glassdoor", auth: "browser-session" },
+  { id: "builtin-signed-in", label: "Built In (signed in)", auth: "browser-session" },
 ];
 
 /**

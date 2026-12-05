@@ -211,6 +211,67 @@ const fixtures: FormFixture[] = [
       },
     },
   },
+  {
+    id: "indeed",
+    platform: "indeed",
+    description: "Indeed Apply steps behind Apply now, with a job-alerts box that must stay unticked",
+    gig: { ...gig, url: "https://www.indeed.com/viewjob?jk=e0a1b2c3d4e5f607" },
+    steps: [
+      {
+        title: "Add your contact information",
+        fields: [{ id: "first_name", label: "First name", kind: "text", required: true }],
+      },
+      {
+        title: "Add a resume for the employer",
+        fields: [{ id: "resume", label: "Resume", kind: "file", required: true }],
+      },
+      {
+        title: "Answer these questions from the employer",
+        fields: [{
+          id: "authorization", label: "Are you legally authorized to work in the United States?",
+          kind: "radio", required: true, options: ["No", "Yes"],
+        }],
+      },
+    ],
+    expected: {
+      outcome: "submit",
+      resumeId: "ai-agentic",
+      answers: {
+        first_name: { value: "Jordan", source: "profile" },
+        resume: { value: "ai-agentic", source: "resume" },
+        authorization: { value: "Yes", source: "answer-memory" },
+      },
+    },
+  },
+  {
+    // ZipRecruiter's own apply form. 1-Click Apply (one click, no fields)
+    // is covered by drivers/__tests__/job-board-apply.test.ts: an eval step
+    // needs at least one field.
+    id: "ziprecruiter",
+    platform: "ziprecruiter",
+    description: "ZipRecruiter's own apply form behind Apply, with a partner opt-in that must stay unticked",
+    gig: { ...gig, url: "https://www.ziprecruiter.com/c/Example-Robotics/Job/AI-Platform-Engineer/-in-Remote?jid=ExRb0001AbCd" },
+    steps: [{
+      title: "Apply to Example Robotics",
+      fields: [
+        { id: "first_name", label: "First name", kind: "text", required: true },
+        { id: "resume", label: "Resume", kind: "file", required: true },
+        {
+          id: "authorization", label: "Are you legally authorized to work in the United States?",
+          kind: "radio", required: true, options: ["No", "Yes"],
+        },
+      ],
+    }],
+    expected: {
+      outcome: "submit",
+      resumeId: "ai-agentic",
+      answers: {
+        first_name: { value: "Jordan", source: "profile" },
+        resume: { value: "ai-agentic", source: "resume" },
+        authorization: { value: "Yes", source: "answer-memory" },
+      },
+    },
+  },
 ];
 
 export function loadEngineSuite(): EvalSuite {
