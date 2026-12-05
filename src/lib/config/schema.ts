@@ -38,6 +38,8 @@ export const EngagementProfileSchema = z
     label: z.string().min(1),
     types: z.array(EngagementTypeSchema).min(1),
     minRate: z.number(),
+    privateFloor: z.number().nonnegative().optional(),
+    askRate: z.number().positive().optional(),
     highRate: z.number(),
     maxHours: z.number().optional(),
     maxHoursAtHighRate: z.number().optional(),

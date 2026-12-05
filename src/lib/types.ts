@@ -46,6 +46,10 @@ export interface EngagementProfile {
   /** Which engagement type(s) this profile covers. Usually one; contract+fractional commonly share a profile since they're priced the same way. */
   types: EngagementType[];
   minRate: number;
+  /** Private minimum acceptable posted ceiling, in this profile’s rate unit. */
+  privateFloor?: number;
+  /** Outbound ask when the posting gives no usable ceiling. */
+  askRate?: number;
   /** A higher rate that unlocks more weekly hours (see maxHoursAtHighRate) — only meaningful when rateUnit is "hour". */
   highRate: number;
   /**
