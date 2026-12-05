@@ -133,6 +133,8 @@ CREATE TABLE IF NOT EXISTS applications (
   gig_key TEXT PRIMARY KEY REFERENCES gigs(key),
   channel TEXT NOT NULL,
   resume_used TEXT,
+  cover_letter_used TEXT,
+  answer_set_used TEXT,
   answers_used TEXT,
   confirmation TEXT,
   submitted_at TEXT NOT NULL,
