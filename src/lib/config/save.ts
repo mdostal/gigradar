@@ -52,6 +52,7 @@ import { decrypt, encrypt, getOrCreateKey, isEncryptedEnvelope, VaultTamperError
 import type { Config } from "../types.js";
 import { getConfigPath, migrateApplyProfileResumes, migrateFlatNeedsRoleAreaToGroups, migrateNeedsEngagementProfiles } from "./load.js";
 import { ConfigSchema } from "./schema.js";
+import { withConfigWriteLock } from "./write-lock.js";
 
 /**
  * The caller's proposed changes, as a raw (not-yet-validated) partial
@@ -68,7 +69,7 @@ export type ConfigEdits = Record<string, unknown>;
 
 /**
  * Local, deliberately-DUPLICATED equivalents of load.ts's
- * hasAnyEncryptedFile() / migrateConfigToEncryptedAtomically() — see
+ * hasAnyEncryptedFile() / writeEncryptedConfigAtomically() — see
  * this file's header comment's NON-NEGOTIABLE MECHANISM: this module never
  * imports anything from load.ts other than the plain getConfigPath() path
  * helper, full stop, so this file stays independently auditable by grep. A
@@ -92,8 +93,8 @@ function hasAnyEncryptedConfigFile(configPath: string): boolean {
   return isEncryptedEnvelope(raw);
 }
 
-/** Same atomic-write mechanism as load.ts's migrateConfigToEncryptedAtomically() — see that function's doc comment. */
-function migrateConfigToEncryptedAtomically(configPath: string, raw: string): void {
+/** Same atomic-write mechanism as load.ts's writeEncryptedConfigAtomically() — see that function's doc comment. */
+function writeEncryptedConfigAtomically(configPath: string, raw: string): void {
   const dir = path.dirname(configPath);
   const tmpPath = path.join(dir, `.${path.basename(configPath)}.tmp-${crypto.randomUUID()}`);
   try {
@@ -234,7 +235,9 @@ export function readRawConfig(): Record<string, unknown> {
   const configPath = getConfigPath();
   const { document, wasLegacyPlaintext, rawBytes } = readRawConfigDocument(configPath);
   if (wasLegacyPlaintext && rawBytes !== null) {
-    migrateConfigToEncryptedAtomically(configPath, rawBytes);
+    withConfigWriteLock(configPath, () => {
+      if (fs.readFileSync(configPath, "utf8") === rawBytes) writeEncryptedConfigAtomically(configPath, rawBytes);
+    });
   }
   return document;
 }
@@ -266,13 +269,28 @@ function formatValidationError(configPath: string, error: import("zod").ZodError
  * comment. Never resolves, logs, or otherwise touches an "env:"-prefixed
  * string's real value; such strings are opaque data to this function.
  */
-export function saveConfig(edits: ConfigEdits): ActionResult<Config> {
+export function saveConfig(
+  edits: ConfigEdits,
+  options: { autoFirePatch?: Record<string, unknown> } = {},
+): ActionResult<Config> {
   if (typeof edits !== "object" || edits === null || Array.isArray(edits)) {
     return actionErr(new Error("gigradar config: edits must be a JSON object."));
   }
 
   const configPath = getConfigPath();
 
+  try {
+    return withConfigWriteLock(configPath, () => saveLockedConfig(configPath, edits, options.autoFirePatch));
+  } catch (e) {
+    return actionErr(e);
+  }
+}
+
+function saveLockedConfig(
+  configPath: string,
+  edits: ConfigEdits,
+  autoFirePatch?: Record<string, unknown>,
+): ActionResult<Config> {
   let currentRaw: Record<string, unknown>;
   try {
     // .document only — readRawConfigDocument() never migrate-writes (see
@@ -288,7 +306,15 @@ export function saveConfig(edits: ConfigEdits): ActionResult<Config> {
   // `sources`) fully replaces that section of the current document rather
   // than being deep-merged into it. Any "env:" string inside `edits` rides
   // along completely unexamined, exactly like every other string value.
-  const merged: unknown = { ...currentRaw, ...edits };
+  const merged = { ...currentRaw, ...edits };
+  if (autoFirePatch) {
+    const previous = currentRaw.autoFire;
+    merged.autoFire = {
+      rules: [],
+      ...(typeof previous === "object" && previous !== null && !Array.isArray(previous) ? previous : {}),
+      ...autoFirePatch,
+    };
+  }
 
   const result = ConfigSchema.safeParse(merged);
   if (!result.success) {
@@ -298,18 +324,7 @@ export function saveConfig(edits: ConfigEdits): ActionResult<Config> {
   const validated = result.data;
 
   try {
-    fs.mkdirSync(path.dirname(configPath), { recursive: true });
-    // `mode` on writeFileSync is subject to the process umask (so an 0o600
-    // request can land as something looser on a permissive umask) —
-    // chmodSync afterward pins the exact bits, same belt-and-suspenders
-    // approach this repo's own tests use (see
-    // src/lib/config/__tests__/load.test.ts's writeConfig() helper).
-    // The validated document is passed through encrypt() before ever
-    // touching disk — saveConfig() always writes an encrypted envelope,
-    // never plaintext (readRawConfigDocument() above already ensured the
-    // vault key exists).
-    fs.writeFileSync(configPath, encrypt(`${JSON.stringify(validated, null, 2)}\n`), { mode: 0o600 });
-    fs.chmodSync(configPath, 0o600);
+    writeEncryptedConfigAtomically(configPath, `${JSON.stringify(validated, null, 2)}\n`);
   } catch (e) {
     return actionErr(
       new Error(`gigradar config: could not write "${configPath}": ${e instanceof Error ? e.message : String(e)}`),

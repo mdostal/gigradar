@@ -24,7 +24,7 @@ const NOW = "2026-01-01T00:00:00.000Z";
 describe("answer memory", () => {
   it("saves an answer and returns it for a differently worded form question", () => {
     rememberAnswer(
-      { topic: "Work Authorization", question: "Are you legally authorized to work in the United States?", answer: "Yes", category: "eligibility", source: "owner" },
+      { topic: "Work Authorization", question: "Are you legally authorized to work in the United States?", answer: "Yes", category: "eligibility", source: "owner", savedBy: "owner" },
       { db, now: NOW },
     );
     rememberAnswer({ topic: "home-city", question: "What city do you live in? Current location", answer: "Springfield" }, { db, now: NOW });
@@ -37,6 +37,7 @@ describe("answer memory", () => {
       answer: "Yes",
       category: "eligibility",
       source: "owner",
+      savedBy: "owner",
       updatedAt: NOW,
     });
   });
@@ -46,7 +47,7 @@ describe("answer memory", () => {
     rememberAnswer({ topic: "Day Rate", question: "Standard day rate", answer: "2000" }, { db, now: "2026-02-01T00:00:00.000Z" });
 
     expect(recallAnswers(undefined, { db })).toEqual([
-      { topic: "day-rate", question: "Standard day rate", answer: "2000", category: null, source: null, updatedAt: "2026-02-01T00:00:00.000Z" },
+      { topic: "day-rate", question: "Standard day rate", answer: "2000", category: null, source: null, savedBy: null, updatedAt: "2026-02-01T00:00:00.000Z" },
     ]);
   });
 
@@ -109,7 +110,7 @@ describe("applicant_answers shape migration", () => {
     try {
       const db = getDb({ path: file });
       expect(listApplicantAnswers({ db })).toEqual([
-        { topic: "availability", question: "Availability?", answer: "Mondays", category: null, source: "owner", updatedAt: "2026-01-01T00:00:00.000Z" },
+        { topic: "availability", question: "Availability?", answer: "Mondays", category: null, source: "owner", savedBy: "owner", updatedAt: "2026-01-01T00:00:00.000Z" },
       ]);
     } finally {
       closeDb();

@@ -8,9 +8,9 @@
 // apply profile hold no secrets, so nothing here resolves one.
 import { readRawConfig } from "../config/save.js";
 import { ConfigSchema } from "../config/schema.js";
+import { getDb, withTransaction } from "../store/db.js";
 import { getDraft, setDraftStatus } from "../store/drafts.js";
 import { getGig } from "../store/gigs.js";
-import { getSubmitAdapter } from "../submit/adapter.js";
 import type { Config } from "../types.js";
 import { resolveSubmitMode } from "./submit-policy.js";
 import { attemptSubmit, type SubmitOutcome } from "./submit-runner.js";
@@ -22,16 +22,35 @@ import { attemptSubmit, type SubmitOutcome } from "./submit-runner.js";
  * missing draft or one that is already submitted or in flight.
  */
 export async function reviewDraft(gigKey: string, status: "approved" | "rejected"): Promise<SubmitOutcome | undefined> {
-  const draft = getDraft(gigKey);
-  if (draft && (draft.status === "submitted" || draft.status === "submitting")) {
-    throw new Error(`draft "${gigKey}" is already "${draft.status}" and can't be re-reviewed`);
-  }
-  setDraftStatus(gigKey, status);
+  const db = getDb();
+  withTransaction(db, () => {
+    const draft = getDraft(gigKey, { db });
+    if (draft && (draft.status === "submitted" || draft.status === "submitting")) {
+      throw new Error(`draft "${gigKey}" is already "${draft.status}" and can't be re-reviewed`);
+    }
+    setDraftStatus(gigKey, status, { db });
+  });
   if (status !== "approved") return undefined;
-  const parsed = ConfigSchema.safeParse(readRawConfig());
+  const invalidConfig: SubmitOutcome = {
+    status: "not-submitted", mode: undefined, dryRun: false,
+    reasons: ["Draft approved, but the submit configuration could not be read or validated. Check /config."],
+  };
+  let parsed: ReturnType<typeof ConfigSchema.safeParse>;
+  try {
+    parsed = ConfigSchema.safeParse(readRawConfig());
+  } catch {
+    return invalidConfig;
+  }
+  if (!parsed.success) return invalidConfig;
   const gig = getGig(gigKey);
-  if (!parsed.success || !gig) return undefined;
+  if (!gig) return undefined;
   const config = parsed.data as Config;
-  if (resolveSubmitMode(gig, config).mode !== "on-approval" || !getSubmitAdapter(gig.sourceId) || !config.applyProfile) return undefined;
+  if (resolveSubmitMode(gig, config).mode !== "on-approval") return undefined;
+  if (!config.applyProfile) {
+    return {
+      status: "not-submitted", mode: "on-approval", dryRun: false,
+      reasons: ["Draft approved, but on-approval submission requires an application profile."],
+    };
+  }
   return attemptSubmit(gigKey, config, config.applyProfile);
 }

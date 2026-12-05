@@ -19,7 +19,7 @@ export function registerMemoryTools(server: McpServer): void {
     {
       title: "List saved form answers",
       description:
-        "Your confirmed answers to the questions application forms keep asking (work authorization, citizenship, address, availability, rates, past-project facts). Pass `query` (the form's question, or a few keywords) to get the matching answers, best first; omit it for all of them. Check this before answering any application question. If nothing matches, the answer is not known: ask the owner, then save it with remember_answer. Never infer one answer from another.",
+        "Saved candidates for the questions application forms keep asking (work authorization, citizenship, address, availability, rates, past-project facts). Pass `query` (the form's question, or a few keywords) to get the matching answers, best first; omit it for all of them. Only answers with savedBy=owner are confirmed. If no confirmed answer matches, ask the owner. Never infer one answer from another.",
       inputSchema: {
         query: z.string().optional().describe("A form question or keywords to match. Omit to list every saved answer."),
       },
@@ -33,7 +33,7 @@ export function registerMemoryTools(server: McpServer): void {
     {
       title: "Save a form answer",
       description:
-        "Saves one confirmed answer so it is never asked for again. Saving a topic that already exists replaces its answer, which is also how a wrong answer is corrected. Save only what the owner stated or what a cited source shows; say which in `source`.",
+        "Saves an unconfirmed agent answer. Saving an existing topic replaces it. Record the basis in `source`; this text does not establish owner confirmation.",
       inputSchema: {
         topic: z.string().min(1).describe('Short stable name for the fact, e.g. "work-authorization" or "home-address".'),
         question: z.string().min(1).describe("How forms phrase the question, including common variants, for matching."),
@@ -43,6 +43,6 @@ export function registerMemoryTools(server: McpServer): void {
       },
       annotations: WRITE_IDEMPOTENT,
     },
-    (args) => runTool(() => rememberAnswer(args)),
+    (args) => runTool(() => rememberAnswer({ ...args, savedBy: "agent" })),
   );
 }

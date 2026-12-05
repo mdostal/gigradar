@@ -396,6 +396,9 @@ export function evaluateAutoFire(
   // sequence.
   const reasons = mode === "graduated" ? ["all checks passed"] : [`all checks passed (submit policy: ${mode})`];
   const decision: AutoFireDecision = { gigKey, decidedAt: now, fired: true, reasons, ruleSnapshot: rule, mode };
-  recordAutoFireDecision(decision, { db: opts.db, now });
+  const auditDecision = channel === "agent"
+    ? { ...decision, fired: false, allowed: true, dailyCap: cap }
+    : decision;
+  recordAutoFireDecision(auditDecision, { db: opts.db, now });
   return decision;
 }

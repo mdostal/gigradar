@@ -13,8 +13,8 @@ export interface ConfirmedDraftAnswer {
 
 /**
  * The owner's saved answers (answer memory, src/lib/apply/answer-memory.ts)
- * in the shape draft generation takes. Every row in answer memory is a
- * confirmed answer: nothing inferred is ever saved there. `id` is the
+ * in the shape draft generation takes. Provenance must explicitly identify
+ * the owner before an answer is reused in a draft. `id` is the
  * answer's topic slug.
  */
 const isPostingAnswer = (a: { category?: string | null }): boolean => a.category?.startsWith("posting:") === true;
@@ -23,7 +23,7 @@ export function listConfirmedDraftAnswers(db: DatabaseSync = getDb()): Confirmed
   // An answer written for one posting (category "posting:<gigKey>") is not a standing fact: it never feeds another gig's draft.
   return listApplicantAnswers({ db })
     // A career-tree rule is JSON for the tree, not an answer to a form question.
-    .filter((a) => !isPostingAnswer(a) && a.category !== PROFILE_RULE_CATEGORY)
+    .filter((a) => a.savedBy === "owner" && !isPostingAnswer(a) && a.category !== PROFILE_RULE_CATEGORY)
     .map((a) => ({ id: a.topic, question: a.question, answer: a.answer }));
 }
 
@@ -44,6 +44,7 @@ export function saveCorrectedDraftAnswer(db: DatabaseSync, question: string, ans
       answer,
       category: existing?.category ?? undefined,
       source: "owner (draft edit)",
+      savedBy: "owner",
     },
     { db },
   );

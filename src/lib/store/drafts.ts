@@ -173,6 +173,8 @@ interface AutoFireDecisionRow {
   gig_key: string;
   decided_at: string;
   fired: number;
+  allowed: number;
+  daily_cap: number | null;
   reasons: string;
   rule_snapshot: string | null;
 }
@@ -182,6 +184,8 @@ function toStoredAutoFireDecision(row: AutoFireDecisionRow): StoredAutoFireDecis
     gigKey: row.gig_key,
     decidedAt: row.decided_at,
     fired: row.fired === 1,
+    allowed: row.allowed === 1,
+    dailyCap: row.daily_cap,
     reasons: JSON.parse(row.reasons) as string[],
     ruleSnapshot: row.rule_snapshot ? (JSON.parse(row.rule_snapshot) as AutoFireRuleConfig) : null,
   };
@@ -196,18 +200,20 @@ function toStoredAutoFireDecision(row: AutoFireDecisionRow): StoredAutoFireDecis
  * history worth keeping, not just the latest.
  */
 export function recordAutoFireDecision(
-  decision: { gigKey: string; fired: boolean; reasons: string[]; ruleSnapshot?: AutoFireRuleConfig },
+  decision: { gigKey: string; fired: boolean; allowed?: boolean; dailyCap?: number; reasons: string[]; ruleSnapshot?: AutoFireRuleConfig },
   opts: DbOption & { now?: string } = {},
 ): void {
   const db = opts.db ?? getDb();
   const now = opts.now ?? new Date().toISOString();
   db.prepare(
-    `INSERT INTO autofire_decisions (gig_key, decided_at, fired, reasons, rule_snapshot)
-     VALUES (:gig_key, :decided_at, :fired, :reasons, :rule_snapshot)`,
+    `INSERT INTO autofire_decisions (gig_key, decided_at, fired, allowed, daily_cap, reasons, rule_snapshot)
+     VALUES (:gig_key, :decided_at, :fired, :allowed, :daily_cap, :reasons, :rule_snapshot)`,
   ).run({
     gig_key: decision.gigKey,
     decided_at: now,
     fired: decision.fired ? 1 : 0,
+    allowed: decision.allowed ? 1 : 0,
+    daily_cap: decision.dailyCap ?? null,
     reasons: JSON.stringify(decision.reasons),
     rule_snapshot: decision.ruleSnapshot ? JSON.stringify(decision.ruleSnapshot) : null,
   });
@@ -217,7 +223,7 @@ export function recordAutoFireDecision(
 export function listAutoFireDecisions(gigKey: string, opts: DbOption = {}): StoredAutoFireDecision[] {
   const db = opts.db ?? getDb();
   const rows = db
-    .prepare(`SELECT * FROM autofire_decisions WHERE gig_key = ? ORDER BY decided_at DESC`)
+    .prepare(`SELECT * FROM autofire_decisions WHERE gig_key = ? ORDER BY decided_at DESC, rowid DESC`)
     .all(gigKey) as unknown as AutoFireDecisionRow[];
   return rows.map(toStoredAutoFireDecision);
 }

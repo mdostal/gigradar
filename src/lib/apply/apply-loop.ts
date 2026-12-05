@@ -141,7 +141,7 @@ export function applyKnowledgeFromConfig(config: Config, opts: DbOption & { gigK
     },
     recall: (question) =>
       recallAnswers(question, { db: opts.db })
-        .filter((a: ApplicantAnswer) => !isPostingCategory(a.category) || a.category === own)
+        .filter((a: ApplicantAnswer) => a.savedBy === "owner" && (!isPostingCategory(a.category) || a.category === own))
         .map((a: ApplicantAnswer) => ({ topic: a.topic, question: a.question, answer: a.answer })),
   };
 }
@@ -519,7 +519,7 @@ export function answerNeeded(
     }
 
     const saved = rememberAnswer(
-      { topic, question: open.question, answer, category, source: "owner (needs-answer inbox)" },
+      { topic, question: open.question, answer, category, source: "owner (needs-answer inbox)", savedBy: "owner" },
       { db, now: opts.now },
     );
     const resolved = resolveNeedsAnswer(id, { answerTopic: saved.topic }, { db, now: opts.now });

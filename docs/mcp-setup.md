@@ -56,7 +56,7 @@ sites or an LLM over the network. No tool is marked destructive.
 | `set_submit_policy` | write, idempotent | Set the submit policy: default mode (`manual`, `on-approval`, `graduated`, `auto`), overrides, cap, dry run, graduated rules, kill switch on or off. |
 | `engage_kill_switch` | write, idempotent | Stop every automatic submission at once. Keeps the policy and rules. `set_submit_policy` turns it back off. |
 | `list_answers` | read-only | Your saved answers to recurring application-form questions; pass the form's question to get the matching ones. Check it before answering any form. |
-| `remember_answer` | write, idempotent | Save one confirmed answer (or correct one by saving its topic again) so it is never asked for twice. |
+| `remember_answer` | write, idempotent | Save an agent-sourced candidate. Drafts and automatic form fills reuse owner-confirmed answers. |
 | `remember_person` | write, idempotent | Save a person you dealt with: role, company or agency, contact handles, the applications they are tied to, facts (each with source and date) and dated interactions (message, board thread, interview round, call note, viewed application). |
 | `get_person` | read-only | One person with their facts, interactions and their company's record (applications sent, viewed, replied, rejected, last outcome). With `gig_key` instead: everything on record about the people and company behind one application, each entry with an id to cite. Load it before drafting a reply, a follow-up or interview prep. |
 | `search_people` | read-only | Find people by name, role, company, handle or what was said. Also searches the configured memory service, if any. |
@@ -121,8 +121,11 @@ Two ways an application gets sent:
   calls `mark_draft_submitted`; if not, it fills the form and stops before
   the final submit.
 
-Every decision, sent or not, is written to the `autofire_decisions` log
-with its reasons.
+Every policy decision is written to `autofire_decisions` with its reasons.
+A successful `check_submit` records `allowed: true` and `fired: false`.
+The check is advisory and reserves no slot. Record each confirmed send
+before checking the next draft. If overlapping checks lead to a recorded
+count above the authorized cap, `mark_draft_submitted` raises an issue.
 
 What no tool can do, by design:
 

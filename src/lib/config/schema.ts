@@ -248,7 +248,10 @@ export const SubmitPolicySchema = z
             groupId: z.string().min(1).optional(),
             mode: SubmitModeSchema,
           })
-          .strict(),
+          .strict()
+          .refine(({ sourceId, tier, groupId }) => sourceId !== undefined || tier !== undefined || groupId !== undefined, {
+            message: "Select at least one source, tier or group",
+          }),
       )
       .optional(),
     dailyCap: z.number().int().min(1).optional(),
@@ -365,4 +368,13 @@ export const ConfigSchema = z.object({
       timeoutMs: z.number().int().positive().max(60_000).optional(),
     })
     .optional(),
+}).superRefine((config, ctx) => {
+  for (const [index, override] of (config.submitPolicy?.overrides ?? []).entries()) {
+    if (override.sourceId && !config.sources.some((source) => source.id === override.sourceId)) {
+      ctx.addIssue({ code: "custom", path: ["submitPolicy", "overrides", index, "sourceId"], message: "Select a configured source" });
+    }
+    if (override.groupId && !config.groups.some((group) => group.id === override.groupId)) {
+      ctx.addIssue({ code: "custom", path: ["submitPolicy", "overrides", index, "groupId"], message: "Select a configured group" });
+    }
+  }
 });
