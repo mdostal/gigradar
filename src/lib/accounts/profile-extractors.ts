@@ -2,13 +2,16 @@
 // remain self-contained because the browser evaluates its source directly.
 function readProfile(document: Document, pageUrl: string, rules: ProfileSelectors) {
   const views = ["public", "preview", "client"] as const;
-  const read = (root: ParentNode) => {
-    const clean = (text: string | null | undefined) => text?.replace(/\s+/g, " ").trim() || undefined;
-    const value = (node: Element) => {
+  // Object methods stay standalone when tsx preserves function names.
+  const reader = {
+    clean(text: string | null | undefined) {
+      return text?.replace(/\s+/g, " ").trim() || undefined;
+    },
+    value(node: Element) {
       const liveValue = "value" in node && typeof node.value === "string" ? node.value : undefined;
-      return clean(liveValue ?? node.getAttribute("content") ?? node.getAttribute("value") ?? node.textContent);
-    };
-    const values = (field: string, fallback = "") => {
+      return reader.clean(liveValue ?? node.getAttribute("content") ?? node.getAttribute("value") ?? node.textContent);
+    },
+    values(root: ParentNode, field: string, fallback = "") {
       const selector = rules[field] ?? fallback;
       const marked = Array.from(root.querySelectorAll(`[data-profile-field="${field}"]`));
       const platformNodes = marked.length || !selector ? marked : Array.from(root.querySelectorAll(selector));
@@ -16,39 +19,41 @@ function readProfile(document: Document, pageUrl: string, rules: ProfileSelector
       const nodes = platformNodes.length ? platformNodes : Array.from(
         root.querySelectorAll(`input[name="${field}"], textarea[name="${field}"]`),
       );
-      return Array.from(new Set(nodes.map(value).filter((text): text is string => Boolean(text))));
-    };
-    const linkSelector = '[data-profile-field="links"] a[href], a[data-profile-field="links"][href], a[itemprop="sameAs"][href], a[itemprop="url"][href]';
-    const links = Array.from(root.querySelectorAll(linkSelector)).flatMap((node) => {
-      const href = node.getAttribute("href")?.trim();
-      if (!href) return [];
-      try {
-        const url = new URL(href, pageUrl);
-        return /^https?:$/.test(url.protocol) && !url.username && !url.password ? [url.href] : [];
-      } catch {
-        return [];
-      }
-    });
-    const testimonials = values("testimonialCount", '[itemprop="reviewCount"]')[0];
-    return {
-      headline: values("headline", '[itemprop="headline"]')[0],
-      location: values("location", '[itemprop="addressLocality"]')[0],
-      summary: values("summary", '[itemprop="description"]')[0],
-      titles: values("titles", '[itemprop="jobTitle"]'),
-      skills: values("skills", '[itemprop="knowsAbout"]'),
-      rate: values("rate", '[itemprop="priceRange"]')[0],
-      availability: values("availability", '[itemprop="availability"]')[0],
-      links: Array.from(new Set(links)),
-      testimonialCount: testimonials && /^\d+$/.test(testimonials) ? Number(testimonials) : undefined,
-      completenessHints: values("completenessHints"),
-    };
+      return Array.from(new Set(nodes.map(reader.value).filter((text): text is string => Boolean(text))));
+    },
+    read(root: ParentNode) {
+      const linkSelector = '[data-profile-field="links"] a[href], a[data-profile-field="links"][href], a[itemprop="sameAs"][href], a[itemprop="url"][href]';
+      const links = Array.from(root.querySelectorAll(linkSelector)).flatMap((node) => {
+        const href = node.getAttribute("href")?.trim();
+        if (!href) return [];
+        try {
+          const url = new URL(href, pageUrl);
+          return /^https?:$/.test(url.protocol) && !url.username && !url.password ? [url.href] : [];
+        } catch {
+          return [];
+        }
+      });
+      const testimonials = reader.values(root, "testimonialCount", '[itemprop="reviewCount"]')[0];
+      return {
+        headline: reader.values(root, "headline", '[itemprop="headline"]')[0],
+        location: reader.values(root, "location", '[itemprop="addressLocality"]')[0],
+        summary: reader.values(root, "summary", '[itemprop="description"]')[0],
+        titles: reader.values(root, "titles", '[itemprop="jobTitle"]'),
+        skills: reader.values(root, "skills", '[itemprop="knowsAbout"]'),
+        rate: reader.values(root, "rate", '[itemprop="priceRange"]')[0],
+        availability: reader.values(root, "availability", '[itemprop="availability"]')[0],
+        links: Array.from(new Set(links)),
+        testimonialCount: testimonials && /^\d+$/.test(testimonials) ? Number(testimonials) : undefined,
+        completenessHints: reader.values(root, "completenessHints"),
+      };
+    },
   };
 
   const markedViews = views.flatMap((view) => {
     const root = document.querySelector(`[data-profile-view="${view}"]`);
-    return root ? [{ view, ...read(root) }] : [];
+    return root ? [{ view, ...reader.read(root) }] : [];
   });
-  return { url: pageUrl, views: markedViews.length ? markedViews : [read(document)] };
+  return { url: pageUrl, views: markedViews.length ? markedViews : [reader.read(document)] };
 }
 
 export type ProfileSelectors = Readonly<Record<string, string>>;

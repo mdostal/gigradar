@@ -1,4 +1,5 @@
 import { runInNewContext } from "node:vm";
+import { transformSync } from "esbuild";
 import { parseHTML } from "linkedom";
 import { describe, expect, it } from "vitest";
 
@@ -17,7 +18,11 @@ describe("profile browser extractors", () => {
     const { document } = parseHTML(html);
     const descriptor = getPlatform(platform);
     expect(descriptor?.profileExtractorScript).toBeDefined();
-    const json = runInNewContext(descriptor!.profileExtractorScript!, { document, location, URL });
+    const script = descriptor!.profileExtractorScript!;
+    expect(script).not.toMatch(/__name|__vite/);
+    const helperCalls = transformSync(script, { keepNames: true }).code.split("__name(").length - 1;
+    expect(helperCalls).toBeLessThanOrEqual(1);
+    const json = runInNewContext(script, { document, location, URL });
     expect(JSON.parse(json)).toMatchObject({ url: location.href, views: [{ headline: "Invented CTO" }] });
   });
 });
