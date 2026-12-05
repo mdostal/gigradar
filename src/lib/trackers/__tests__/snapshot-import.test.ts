@@ -203,7 +203,9 @@ describe("the same ledger whichever way the rows arrive", () => {
     const rows = Object.values(WELLFOUND_PAGES).flatMap((html) => evaluateInPage(script, html));
     const fromRows = importTrackerRows("wellfound", { rows, takenAt: AT });
     expect(ledgerState()).toEqual(afterFetch);
-    expect({ ...fromRows }).toEqual({ ...fetched });
+    const { threadsSynced, ...applicationResult } = fetched;
+    expect(threadsSynced).toBe(1);
+    expect(fromRows).toEqual(applicationResult);
   });
 
   it("GoFractional: fetch, saved page, and extractor rows", async () => {
