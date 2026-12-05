@@ -11,7 +11,6 @@ import { ConfigSchema } from "../config/schema.js";
 import { getDb, withTransaction } from "../store/db.js";
 import { getDraft, setDraftStatus } from "../store/drafts.js";
 import { getGig } from "../store/gigs.js";
-import { getSubmitAdapter } from "../submit/adapter.js";
 import type { Config } from "../types.js";
 import { resolveSubmitMode } from "./submit-policy.js";
 import { attemptSubmit, type SubmitOutcome } from "./submit-runner.js";
@@ -46,7 +45,7 @@ export async function reviewDraft(gigKey: string, status: "approved" | "rejected
   const gig = getGig(gigKey);
   if (!gig) return undefined;
   const config = parsed.data as Config;
-  if (resolveSubmitMode(gig, config).mode !== "on-approval" || !getSubmitAdapter(gig.sourceId)) return undefined;
+  if (resolveSubmitMode(gig, config).mode !== "on-approval") return undefined;
   if (!config.applyProfile) {
     return {
       status: "not-submitted", mode: "on-approval", dryRun: false,

@@ -75,6 +75,16 @@ describe("get_submit_policy / set_submit_policy", () => {
     expect(readRawConfig().autoFire).toEqual({ killSwitch: false, rules });
   });
 
+  it("rejects selectors with no scope or unknown source and group IDs", async () => {
+    saveConfig(validConfigDoc());
+    for (const selector of [{}, { sourceId: "missing" }, { groupId: "missing" }]) {
+      expectToolError(await callTool("set_submit_policy", {
+        policy: { default: "manual", overrides: [{ ...selector, mode: "auto" }] },
+      }));
+      expect(readRawConfig().submitPolicy).toBeUndefined();
+    }
+  });
+
   it("rejects an unknown mode and writes nothing", async () => {
     saveConfig(validConfigDoc());
     expectToolError(await callTool("set_submit_policy", { policy: { default: "yolo" } }));
