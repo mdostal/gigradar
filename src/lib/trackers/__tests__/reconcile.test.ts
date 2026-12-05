@@ -49,6 +49,14 @@ describe("matching", () => {
     });
   });
 
+  it("matches an imported external job id before falling back to the title", () => {
+    const key = seedGig({ sourceId: "import", externalId: "4411", title: "Chief Technology Officer" });
+    seedApplication(key);
+    const result = reconcileTrackerRows(board, [row({ jobId: "4411", stageLabel: "Closed" })], { now: NOW });
+    expect(result.moved.map((entry) => entry.gigKey)).toEqual([key]);
+    expect(listGigs()).toHaveLength(1);
+  });
+
   it("matches by job URL, then by company and normalised title, across source ids", () => {
     const byUrl = seedGig({ sourceId: "import", externalId: "u1", title: "Head of Platform", company: "Lakeshore Analytics", url: "https://careers.example.org/openings/77?utm_source=mail" });
     const byName = seedGig({ sourceId: "otherboard", externalId: "o1", title: "VP Engineering (Remote)", company: "Harbor Freight Labs, Inc." });
@@ -126,12 +134,12 @@ describe("labels", () => {
     seedApplication(key);
     setApplicationStage(key, "interview", { source: "mail" });
 
-    const result = reconcileTrackerRows(board, [row({ jobId: "7001", stageLabel: "Awaiting Committee" })], { now: NOW });
+    const result = reconcileTrackerRows(board, [row({ jobId: "7001", stageLabel: " Awaiting Committee ", signals: ["constructor"] })], { now: NOW });
 
-    expect(result.unknownLabels).toEqual([{ label: "Awaiting Committee", gigKey: key, title: "Fractional CTO", company: "Northwind Robotics" }]);
+    expect(result.unknownLabels.map(({ label, gigKey }) => [label, gigKey])).toEqual([[" Awaiting Committee ", key], ["constructor", key]]);
     expect(result.current).toEqual([{ gigKey: key, title: "Fractional CTO", stage: "interview" }]);
     expect(stageOf(key)).toBe("interview");
-    expect(historyOf(key).at(-1)).toEqual(["event", "label: awaiting committee"]);
+    expect(historyOf(key).slice(-2)).toEqual([["event", "label:  Awaiting Committee "], ["event", "label: constructor"]]);
   });
 
   it("records an event label and extra signals without moving the stage, once", () => {

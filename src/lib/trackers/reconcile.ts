@@ -110,6 +110,11 @@ function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly Stored
   const strong = pick(byIdentity, hasApplication, own);
   if (strong) return strong;
 
+  if (row.jobId) {
+    const byExternalId = pick(gigs.filter((g) => g.externalId === row.jobId), hasApplication, own);
+    if (byExternalId) return byExternalId;
+  }
+
   const title = normalizeTitle(row.title);
   const byName = gigs.filter((g) =>
     g.company && row.company
@@ -137,17 +142,29 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
   const result: TrackerSyncResult = { trackerId: tracker.id, rows: rows.length, moved: [], found: [], current: [], events: [], unmatched: [], unknownLabels: [] };
   const hasApplicationStmt = db.prepare("SELECT 1 FROM applications WHERE gig_key = ?");
   const hasApplication = (key: string) => Boolean(hasApplicationStmt.get(key));
-  const meaning = (label: string) => tracker.labels[label.trim().toLowerCase()];
+  const meaning = (label: string) => {
+    const key = label.trim().toLowerCase();
+    return Object.hasOwn(tracker.labels, key) ? tracker.labels[key] : undefined;
+  };
 
   for (const row of rows) {
+    const labels = [row.stageLabel, ...(row.signals ?? [])].filter((label) => label.trim());
+    const unknown = labels.filter((label) => !meaning(label));
+    const reportUnknown = (gigKey: string | null) => {
+      for (const label of unknown) {
+        result.unknownLabels.push({ label, gigKey, title: row.title, company: row.company });
+      }
+    };
     if (row.title.trim().length === 0) {
       result.unmatched.push({ ...row, reason: "no-title" });
+      reportUnknown(null);
       continue;
     }
     withTransaction(db, () => {
       const match = matchRow(tracker, row, listGigs({}, { db }), hasApplication);
       if (match && "ambiguous" in match) {
         result.unmatched.push({ ...row, reason: "ambiguous", matchCount: match.ambiguous });
+        reportUnknown(null);
         return;
       }
       const evidence = row.applicationUrl ?? row.jobUrl ?? tracker.listUrl;
@@ -195,14 +212,13 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
       let stage = before;
       let movedBy = "";
 
-      for (const label of [row.stageLabel, ...(row.signals ?? [])]) {
-        if (label.trim().length === 0) continue;
+      reportUnknown(gigKey);
+      for (const label of labels) {
         const means = meaning(label);
         const labelEvidence = `${label.trim()} (${evidence})`;
         if (!means) {
           // Kept verbatim on the application, and reported; never guessed at.
-          result.unknownLabels.push({ label, gigKey, title: row.title, company: row.company });
-          recordApplicationEvent(gigKey, `label: ${label.trim()}`, meta, { db });
+          recordApplicationEvent(gigKey, `label: ${label}`, meta, { db, preserveEventText: true });
         } else if ("event" in means) {
           if (recordApplicationEvent(gigKey, means.event, { ...meta, evidence: labelEvidence }, { db })) {
             result.events.push({ gigKey, event: means.event });

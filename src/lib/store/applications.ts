@@ -163,13 +163,13 @@ export function setApplicationStage(
 }
 
 /** Records an event that does not move the stage. See `writeEvent()`; false when it was already on record. */
-export function recordApplicationEvent(gigKey: string, event: string, meta: StageChangeMeta, opts: DbOption = {}): boolean {
+export function recordApplicationEvent(gigKey: string, event: string, meta: StageChangeMeta, opts: DbOption & { preserveEventText?: boolean } = {}): boolean {
   const db = opts.db ?? getDb();
   return withTransaction(db, () => {
     if (!db.prepare("SELECT 1 FROM applications WHERE gig_key = ?").get(gigKey)) {
       throw new Error(`No application recorded for gig "${gigKey}"`);
     }
-    return writeEvent(db, gigKey, event.trim().toLowerCase(), meta);
+    return writeEvent(db, gigKey, opts.preserveEventText ? event : event.trim().toLowerCase(), meta);
   });
 }
 
