@@ -42,6 +42,7 @@ import {
   enqueueApplication,
   extendApplyLease,
   getDraft,
+  getDb,
   getGig,
   getApplyItem,
   getPlatformHold,
@@ -49,6 +50,7 @@ import {
   requeueApplyItem,
   listApplicantAnswers,
   listApplyQueue,
+  listApplyPlatformSignals,
   listNeedsAnswer,
   logConsent,
   raiseNeedsAnswer,
@@ -56,6 +58,7 @@ import {
   requeueAnswered,
   resolveNeedsAnswer,
   startApplyAttempt,
+  withTransaction,
   type DbOption,
   type StoredApplyQueueItem,
   type StoredNeedsAnswer,
@@ -77,6 +80,13 @@ export interface ApplyLoopOptions extends DbOption {
   /** Scheduled runs retry policy-deferred items on a later day. */
   policyRetryAt?: () => string;
   now?: () => string;
+  /**
+   * The run stopped on a CAPTCHA, a Cloudflare check or an emailed security
+   * code, with the page still open and filled. Return true to keep that
+   * page for a person (the caller then closes it); otherwise it is closed.
+   * A headless runner leaves this unset: nobody can take over its page.
+   */
+  handOff?(item: StoredApplyQueueItem, verification: NonNullable<ApplyResult["humanVerification"]>, actuator: FormActuator): boolean | Promise<boolean>;
   /** Passed through to the engine (tests shorten the post-submit wait). */
   settle?: { attempts?: number; delayMs?: number; sleep?(ms: number): Promise<void> };
 }
@@ -161,6 +171,22 @@ export function enqueueGigForApply(
   );
 }
 
+/** Records a question from either runner in the owner's shared inbox. */
+export function recordApplyQuestion(
+  item: Pick<StoredApplyQueueItem, "gigKey" | "platform">,
+  question: { label: string; kind: string; options?: string[]; exactAnswerLabel?: string },
+  opts: DbOption & { now?: string } = {},
+): void {
+  raiseNeedsAnswer({
+    question: question.exactAnswerLabel || question.label,
+    kind: question.kind,
+    options: question.options ?? null,
+    gigKey: item.gigKey,
+    platform: item.platform,
+    scope: isPostingQuestion(question.kind, question.label) ? "posting" : "global",
+  }, opts);
+}
+
 /** Runs one queued application for `platform`, or says why nothing ran. */
 export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyLoopStep> {
   const { platform, lane, db } = opts;
@@ -183,11 +209,11 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   const finish = async (reported: ApplyResult, duplicateOf?: number | null): Promise<ApplyLoopStep> => {
     // The submit control was clicked and no confirmation was seen: the
     // application may or may not have gone through. Retrying could send it
-    // twice, so whatever the engine called it, it goes to the owner to
-    // check and the queue keeps it flagged until someone says which it was.
+    // twice, so the queue keeps it flagged for the owner to check.
+    // A site limit also holds the rest of the platform's queue.
     const outcomeUnknown = reported.submitAttempted && reported.status !== "submitted";
     const result: ApplyResult = outcomeUnknown
-      ? { ...reported, status: "needs-human", reasons: ["submit was clicked but no confirmation was seen: check the site before this is retried", ...reported.reasons] }
+      ? { ...reported, status: reported.status === "rate-limited" ? "rate-limited" : "needs-human", reasons: ["submit was clicked but no confirmation was seen: check the site before this is retried", ...reported.reasons] }
       : reported;
     if (outcomeUnknown) await raiseCheckIssue();
     const recorded = recordApplyResult(
@@ -279,6 +305,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
       actuator,
       knowledge: applyKnowledgeFromConfig(config, { db, gigKey: item.gigKey }),
       settle: opts.settle,
+      ...(opts.handOff ? { handOff: (_: unknown, verification: NonNullable<ApplyResult["humanVerification"]>, live: FormActuator) => opts.handOff!(item, verification, live) } : {}),
       findDuplicate: () => {
         const dup = findDuplicateApplication({ gigKey: item.gigKey, company: item.company, role: item.role, queueId: item.id }, { db });
         if (!dup) return null;
@@ -297,19 +324,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
         const decision = evaluateAutoFire(item.gigKey, current, { db, now: nowIso(opts), channel: "agent" });
         return { allowed: decision.fired, reasons: decision.reasons };
       },
-      onNeedsAnswer: (question) => {
-        raiseNeedsAnswer(
-          {
-            question: question.exactAnswerLabel || question.label,
-            kind: question.kind,
-            options: question.options ?? null,
-            gigKey: item.gigKey,
-            platform,
-            scope: isPostingQuestion(question.kind, question.label) ? "posting" : "global",
-          },
-          { db, now: nowIso(opts) },
-        );
-      },
+      onNeedsAnswer: (question) => recordApplyQuestion(item, question, { db, now: nowIso(opts) }),
       onConsent: (consent) => {
         logConsent(
           { gigKey: item.gigKey, platform, consentText: consent.text, decision: consent.decision, source: consent.source },
@@ -340,7 +355,11 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
       result.reasons.push(`submitted, but the application record could not be written: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
-  if (result.status === "needs-human" && !result.submitAttempted) {
+  if (result.status === "needs-human" && result.humanVerification) {
+    // A challenge is the person's to answer, before or after the submit
+    // click: the item stays parked and the issue opens the co-pilot on it.
+    await raiseHumanVerificationIssue(item, result.humanVerification, result.submitAttempted, { db, now: nowIso(opts) });
+  } else if (result.status === "needs-human" && !result.submitAttempted) {
     await raiseIssue(
       {
         severity: "warning",
@@ -352,6 +371,74 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     ).catch(() => undefined);
   }
   return finish(result, result.status === "duplicate" ? duplicateQueueId : undefined);
+}
+
+/** Title of the issue raised when an application stops on a challenge for a person. */
+export const HUMAN_VERIFICATION_ISSUE_TITLE = "Application needs human verification";
+
+const CHALLENGE_NAMES: Record<NonNullable<ApplyResult["humanVerification"]>["kind"], string> = {
+  recaptcha: "a reCAPTCHA",
+  hcaptcha: "an hCaptcha",
+  cloudflare: "a Cloudflare check",
+  "security-code": "an emailed security code",
+  other: "a human verification step",
+};
+
+/** What an apply human-verification issue carries in its context, read by the co-pilot. */
+export interface ApplyVerificationContext {
+  applyQueueId: number;
+  gigKey: string;
+  blockedUrl: string;
+  challengeKind: NonNullable<ApplyResult["humanVerification"]>["kind"];
+}
+
+function raiseHumanVerificationIssue(
+  item: StoredApplyQueueItem,
+  verification: NonNullable<ApplyResult["humanVerification"]>,
+  submitAttempted: boolean,
+  opts: DbOption & { now: string },
+): Promise<unknown> {
+  const context: ApplyVerificationContext = { applyQueueId: item.id, gigKey: item.gigKey, blockedUrl: item.url, challengeKind: verification.kind };
+  const what = CHALLENGE_NAMES[verification.kind];
+  const after = submitAttempted
+    ? " It appeared after the form was submitted, so check on the site whether the application went through before it is retried."
+    : "";
+  return raiseIssue(
+    {
+      severity: "warning",
+      source: `apply:${item.gigKey}`,
+      title: HUMAN_VERIFICATION_ISSUE_TITLE,
+      message: `${item.role}${item.company ? ` at ${item.company}` : ""}: the form stopped on ${what}. gigradar never answers one itself: open the browser to clear it, then finish here and the application goes back in the queue.${after}`,
+      context: { ...context },
+    },
+    opts,
+  ).catch(() => undefined);
+}
+
+/**
+ * The owner cleared the challenge an application stopped on (in the
+ * co-pilot, or by hand). The item goes back in the queue so the loop picks
+ * it up again. Only an item parked as `needs-human` resumes this way; one
+ * whose submit was already clicked (`needsCheck`) is not: it may have been
+ * sent, so it waits for the owner to mark it sent or say it was not.
+ */
+export function resumeAfterHumanVerification(
+  queueId: number,
+  opts: DbOption & { now?: string } = {},
+): { resumed: true; item: StoredApplyQueueItem } | { resumed: false; item: StoredApplyQueueItem; reason: string } {
+  const item = getApplyItem(queueId, { db: opts.db });
+  if (!item) throw new Error(`apply queue: no item with id ${queueId}`);
+  if (item.state !== "parked" || item.lastStatus !== "needs-human") {
+    return { resumed: false, item, reason: `the application is ${item.state}${item.lastStatus ? ` (${item.lastStatus})` : ""}, not waiting on a person` };
+  }
+  if (item.needsCheck) {
+    return {
+      resumed: false,
+      item,
+      reason: "the form may already have been sent: on the Apply page, mark it sent or put it back in the queue after checking the site",
+    };
+  }
+  return { resumed: true, item: requeueApplyItem(queueId, { db: opts.db, now: opts.now }) };
 }
 
 /**
@@ -386,53 +473,56 @@ export function answerNeeded(
   input: { answer: string; topic?: string; category?: string },
   opts: DbOption & { now?: string } = {},
 ): { item: StoredNeedsAnswer; saved: ApplicantAnswer; requeued: StoredApplyQueueItem[] } {
-  const open = listNeedsAnswer({}, { db: opts.db }).find((n) => n.id === id);
-  if (!open) throw new Error(`needs-answer: no item with id ${id}`);
-  if (open.status !== "open") throw new Error(`needs-answer: item ${id} is already ${open.status}`);
-  let answer = input.answer.trim();
-  if (!answer) throw new Error("needs-answer: the answer is empty");
-  if (open.options && open.options.length > 0) {
-    // A choice question takes one of its choices, spelled as the form spells it.
-    const match = open.options.find((o) => o.trim().toLowerCase() === answer.toLowerCase());
-    if (!match) throw new Error(`needs-answer: that answer is not one of the choices (${open.options.join(", ")})`);
-    answer = match;
-  }
-
-  // An answer written for one posting stays with that posting: it is saved
-  // under a topic and category of its own and never recalled for another.
-  const postingGig = open.scope === "posting" ? open.gigs[0]?.gigKey : undefined;
-  const category = postingGig !== undefined ? postingCategory(postingGig) : input.category;
-  const existing = listApplicantAnswers({ db: opts.db });
-  // A topic may be reused only for the same question in the same scope: a
-  // posting's answer never replaces another posting's or a standing one.
-  const sameQuestion = (topic: string) => {
-    const held = existing.find((a) => a.topic === topic);
-    if (!held) return true;
-    const sameScope = postingGig !== undefined ? held.category === category : !isPostingCategory(held.category);
-    return sameScope && answerQuestionKey(held.question) === answerQuestionKey(open.question);
-  };
-  let topic: string;
-  if (input.topic?.trim() && postingGig === undefined) {
-    topic = normalizeTopic(input.topic);
-    if (!sameQuestion(topic)) {
-      throw new Error(`needs-answer: the topic "${topic}" already holds the answer to a different question; choose another topic`);
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    const open = listNeedsAnswer({}, { db }).find((n) => n.id === id);
+    if (!open) throw new Error(`needs-answer: no item with id ${id}`);
+    if (open.status !== "open") throw new Error(`needs-answer: item ${id} is already ${open.status}`);
+    let answer = input.answer.trim();
+    if (!answer) throw new Error("needs-answer: the answer is empty");
+    if (open.options && open.options.length > 0) {
+      // A choice question takes one of its choices, spelled as the form spells it.
+      const match = open.options.find((o) => o.trim().toLowerCase() === answer.toLowerCase());
+      if (!match) throw new Error(`needs-answer: that answer is not one of the choices (${open.options.join(", ")})`);
+      answer = match;
     }
-  } else {
-    // A saved answer is replaced only by a new answer to the same question:
-    // two questions whose default topics collide get distinct topics.
-    const base = normalizeTopic(postingGig !== undefined ? `${open.question} ${postingGig}` : open.question).slice(0, 120);
-    topic = base;
-    // ("v2", not "2": normalizeTopic() drops one-character tokens.)
-    for (let n = 2; !sameQuestion(topic); n += 1) topic = `${base}-v${n}`;
-  }
 
-  const saved = rememberAnswer(
-    { topic, question: open.question, answer, category, source: "owner (needs-answer inbox)" },
-    { db: opts.db, now: opts.now },
-  );
-  const resolved = resolveNeedsAnswer(id, { answerTopic: saved.topic }, { db: opts.db, now: opts.now });
-  const requeued = requeueAnswered(id, { db: opts.db, now: opts.now });
-  return { item: resolved.item, saved, requeued };
+    // An answer written for one posting stays with that posting: it is saved
+    // under a topic and category of its own and never recalled for another.
+    const postingGig = open.scope === "posting" ? open.gigs[0]?.gigKey : undefined;
+    const category = postingGig !== undefined ? postingCategory(postingGig) : input.category;
+    const existing = listApplicantAnswers({ db });
+    // A topic may be reused only for the same question in the same scope: a
+    // posting's answer never replaces another posting's or a standing one.
+    const sameQuestion = (topic: string) => {
+      const held = existing.find((a) => a.topic === topic);
+      if (!held) return true;
+      const sameScope = postingGig !== undefined ? held.category === category : !isPostingCategory(held.category);
+      return sameScope && answerQuestionKey(held.question) === answerQuestionKey(open.question);
+    };
+    let topic: string;
+    if (input.topic?.trim() && postingGig === undefined) {
+      topic = normalizeTopic(input.topic);
+      if (!sameQuestion(topic)) {
+        throw new Error(`needs-answer: the topic "${topic}" already holds the answer to a different question; choose another topic`);
+      }
+    } else {
+      // A saved answer is replaced only by a new answer to the same question:
+      // two questions whose default topics collide get distinct topics.
+      const base = normalizeTopic(postingGig !== undefined ? `${open.question} ${postingGig}` : open.question).slice(0, 120);
+      topic = base;
+      // ("v2", not "2": normalizeTopic() drops one-character tokens.)
+      for (let n = 2; !sameQuestion(topic); n += 1) topic = `${base}-v${n}`;
+    }
+
+    const saved = rememberAnswer(
+      { topic, question: open.question, answer, category, source: "owner (needs-answer inbox)" },
+      { db, now: opts.now },
+    );
+    const resolved = resolveNeedsAnswer(id, { answerTopic: saved.topic }, { db, now: opts.now });
+    const requeued = requeueAnswered(id, { db, now: opts.now });
+    return { item: resolved.item, saved, requeued };
+  });
 }
 
 /**
@@ -474,6 +564,8 @@ export interface ApplyPlatformOverview {
   remainingToday: number | null;
   /** The platform told us to stop until this time, if it did. */
   holdUntil: string | null;
+  reserveSlots: number | null;
+  reserveObservedAt: string | null;
 }
 
 /** Everything the dashboard and the MCP overview show: the queue by platform, what waits on the owner, and the tally. */
@@ -481,26 +573,35 @@ export function applyOverview(config: Pick<Config, "apply">, opts: DbOption & { 
   const now = opts.now ?? new Date().toISOString();
   const queue = listApplyQueue({}, { db: opts.db });
   const platforms = new Map<string, ApplyPlatformOverview>();
-  for (const item of queue) {
-    let p = platforms.get(item.platform);
-    if (!p) {
-      p = {
-        platform: item.platform,
-        queued: 0,
-        running: 0,
-        parked: 0,
-        deferred: 0,
-        done: 0,
-        dailyCap: platformDailyCap(item.platform, config),
-        remainingToday: remainingToday(item.platform, config, { db: opts.db, now }),
-        holdUntil: getPlatformHold(item.platform, { db: opts.db, now }),
-      };
-      platforms.set(item.platform, p);
-    }
-    p[item.state] += 1;
+  const signals = new Map(listApplyPlatformSignals(now, { db: opts.db }).map((signal) => [signal.platform, signal]));
+  for (const platform of new Set([...queue.map((item) => item.platform), ...signals.keys()])) {
+    const signal = signals.get(platform);
+    platforms.set(platform, {
+      platform,
+      queued: 0,
+      running: 0,
+      parked: 0,
+      deferred: 0,
+      done: 0,
+      dailyCap: platformDailyCap(platform, config),
+      remainingToday: remainingToday(platform, config, { db: opts.db, now }),
+      holdUntil: getPlatformHold(platform, { db: opts.db, now }),
+      reserveSlots: signal?.reserveSlots ?? null,
+      reserveObservedAt: signal?.observedAt ?? null,
+    });
   }
+  for (const item of queue) platforms.get(item.platform)![item.state] += 1;
   const parked = queue.filter((i) => i.state === "parked");
-  const needsAnswer = listNeedsAnswer({ status: "open" }, { db: opts.db });
+  const queueByPosting = new Map(queue.map((item) => [`${item.gigKey}\u0000${item.platform}`, item]));
+  const needsAnswer = listNeedsAnswer({ status: "open" }, { db: opts.db }).map((question) => ({
+    ...question,
+    gigs: question.gigs.map((link) => {
+      const posting = queueByPosting.get(`${link.gigKey}\u0000${link.platform}`);
+      if (posting) return { ...link, url: posting.url, title: posting.role };
+      const gig = getGig(link.gigKey, { db: opts.db });
+      return { ...link, url: gig?.url ?? null, title: gig?.title ?? link.gigKey };
+    }),
+  }));
   const openQuestionGigs = new Set(needsAnswer.flatMap((n) => n.gigs.map((g) => `${g.gigKey}\u0000${g.platform}`)));
   return {
     platforms: [...platforms.values()].sort((a, b) => a.platform.localeCompare(b.platform)),

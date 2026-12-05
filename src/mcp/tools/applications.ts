@@ -1,11 +1,37 @@
+import { listApplicationDue } from "../../lib/store/application-due.js";
+import { ApplicationDueConfigSchema } from "../../lib/config/schema.js";
+import { readRawConfig } from "../../lib/config/save.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { applyTally } from "../../lib/store/apply-attempts.js";
 import { APPLICATION_STAGES } from "../../lib/store/application-stages.js";
 import { importApplications, recordApplication } from "../../lib/store/applications.js";
+import { readDailyBrief, readDailyBriefs } from "../../lib/daily/index.js";
 import { READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
 
 export function registerApplicationTools(server: McpServer): void {
+  server.registerTool("list_application_due", {
+    title: "List application deadlines and follow-ups",
+    description: "Read the local time-ordered due list, including pre-start assessment briefings, deadlines, replies needed and applications waiting for a response.",
+    inputSchema: {},
+    annotations: READ_ONLY,
+  }, () => runTool(() => listApplicationDue(ApplicationDueConfigSchema.safeParse(readRawConfig()?.applicationDue).data)));
+
+  server.registerTool("get_daily_brief", {
+    title: "Read the daily brief per line of work",
+    description: "Read today's brief for each line of work (config group): the top new opportunities ranked by posted pay, fit and closing date, the actions due from the owner (questions, captchas, unsent forms, interviews, deadlines, replies, follow-ups) and what was sent, answered and rejected since yesterday. The top list is the stored one the scheduler rebuilds up to four times a day; this read never rebuilds or changes it.",
+    inputSchema: {
+      groupId: z.string().trim().min(1).optional().describe("One line of work (a config group id). Omit for every line."),
+    },
+    annotations: READ_ONLY,
+  }, ({ groupId }) => runTool(() => {
+    const config = readRawConfig();
+    if (groupId === undefined) return { lines: readDailyBriefs(config) };
+    const brief = readDailyBrief(config, groupId);
+    if (!brief) throw new Error(`No group "${groupId}" in config. Use get_config to list the groups.`);
+    return { lines: [brief] };
+  }));
+
   server.registerTool("get_apply_tally", {
     title: "Read application attempt counts",
     description: "Count local application attempts by UTC day, platform and status.",

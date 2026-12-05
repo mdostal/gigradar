@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS gigs (
   employment_type   TEXT,               -- 'contract' | 'fractional' | 'full-time', nullable (no explicit source signal); see db.ts's ensureColumn() for the ALTER TABLE path this same column needs on a pre-existing DB
   stage             TEXT,               -- 'fresh' | 'stale' | 'proposed' | 'unknown'
   posted_at         TEXT,               -- ISO date, as reported by the source
+  closes_at         TEXT,               -- ISO date or datetime the listing closes, only when the source states one (PANT-1910); see db.ts's ensureColumn()
   description       TEXT,
   raw               TEXT,               -- JSON-stringified original payload, for debugging
   tier              TEXT                -- 'green' | 'yellow' | 'red', nullable (not yet classified); see matching/tiering.ts
@@ -192,6 +193,28 @@ CREATE TABLE IF NOT EXISTS tracker_sync_days (
   local_day TEXT PRIMARY KEY
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS application_deadlines (
+  gig_key TEXT NOT NULL REFERENCES applications(gig_key),
+  kind TEXT NOT NULL CHECK (kind IN ('assessment', 'reply', 'scheduled')),
+  due_at TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('mail', 'tracker')),
+  evidence TEXT NOT NULL,
+  observed_at TEXT NOT NULL,
+  PRIMARY KEY (gig_key, kind, source)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS assessment_requests (
+  source TEXT NOT NULL CHECK (source IN ('mail', 'tracker')),
+  request_key TEXT NOT NULL,
+  gig_key TEXT REFERENCES gigs(key),
+  title TEXT,
+  company TEXT,
+  evidence TEXT NOT NULL,
+  observed_at TEXT NOT NULL,
+  details TEXT NOT NULL,
+  PRIMARY KEY (source, request_key)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS application_confirmation_emails (
   mailbox TEXT NOT NULL,
   message_id TEXT NOT NULL,
@@ -214,6 +237,53 @@ CREATE TABLE IF NOT EXISTS interview_prep (
   content      TEXT NOT NULL,      -- JSON-stringified PrepPacketContent
   generated_at TEXT NOT NULL       -- ISO datetime, set on every saveInterviewPrep() (including regeneration)
 ) STRICT;
+
+-- Interview rounds (#298): what happens to an application once the company
+-- responds. One row per round; the people on it are kept on the row as
+-- JSON ({name?, email?, title?}[]). \`starts_at\`/\`ends_at\` are UTC
+-- instants and \`time_zone\` is the IANA zone the round was scheduled in;
+-- a time is never stored without its zone (the CHECK below). \`outcome\`
+-- is NULL until it is known. \`external_uid\` is the calendar event's UID
+-- or \`mail-thread:<id>\`, so the same invite arriving again updates the
+-- round. \`prep\` is that round's own prep packet (JSON RoundPrepContent).
+-- \`evidence\` is a reference (a mail id), never an answer or a secret.
+CREATE TABLE IF NOT EXISTS interview_rounds (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  gig_key TEXT NOT NULL REFERENCES applications(gig_key),
+  type TEXT NOT NULL,
+  starts_at TEXT,
+  ends_at TEXT,
+  time_zone TEXT,
+  people TEXT NOT NULL DEFAULT '[]',
+  link TEXT,
+  outcome TEXT,
+  notes TEXT,
+  debriefed_at TEXT,
+  external_uid TEXT,
+  source TEXT NOT NULL,
+  evidence TEXT,
+  prep TEXT,
+  prep_generated_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  CHECK (starts_at IS NULL OR time_zone IS NOT NULL)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_interview_rounds_gig ON interview_rounds(gig_key, starts_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_interview_rounds_uid ON interview_rounds(gig_key, external_uid)
+  WHERE external_uid IS NOT NULL;
+
+-- What was asked in a round, and what the applicant answered. A question
+-- with an answer is also saved to answer memory (applicant_answers) under
+-- \`answer_topic\`; one without stays here until it is answered.
+CREATE TABLE IF NOT EXISTS interview_round_questions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  round_id INTEGER NOT NULL REFERENCES interview_rounds(id) ON DELETE CASCADE,
+  question TEXT NOT NULL,
+  answer TEXT,
+  answer_topic TEXT,
+  created_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_interview_round_questions_round ON interview_round_questions(round_id, id);
 
 -- Append-only audit trail of every evaluateAutoFire() decision, fire or not
 -- (graduated-auto-fire-trust epic). One gig can accumulate many rows over
@@ -438,6 +508,11 @@ CREATE TABLE IF NOT EXISTS apply_queue (
   UNIQUE (gig_key, platform)
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS apply_cover_letter_settings (
+  queue_id INTEGER PRIMARY KEY REFERENCES apply_queue(id) ON DELETE CASCADE,
+  settings_json TEXT NOT NULL
+) STRICT;
+
 CREATE INDEX IF NOT EXISTS idx_apply_queue_drain ON apply_queue(platform, state, has_draft, pay_top, created_at);
 CREATE INDEX IF NOT EXISTS idx_apply_queue_state ON apply_queue(state);
 CREATE INDEX IF NOT EXISTS idx_apply_queue_gig_key ON apply_queue(gig_key);
@@ -453,6 +528,19 @@ CREATE TABLE IF NOT EXISTS apply_platform_holds (
   until      TEXT NOT NULL,      -- ISO datetime
   updated_at TEXT NOT NULL
 ) STRICT;
+
+-- Browser observations are retried by report ID. Budget readings expire and
+-- stay separate from the submission-based local rolling cap.
+CREATE TABLE IF NOT EXISTS apply_browser_reports (
+  report_id        TEXT PRIMARY KEY,
+  platform         TEXT NOT NULL,
+  observed_at      TEXT NOT NULL,
+  reserve_slots    INTEGER CHECK (reserve_slots >= 0),
+  queue_id         INTEGER REFERENCES apply_queue(id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_apply_browser_budget
+  ON apply_browser_reports(platform, observed_at DESC) WHERE reserve_slots IS NOT NULL;
 
 -- Apply result log (PANT-1868). One row is inserted when an attempt starts
 -- (status 'running') and updated once when it ends, so a process that dies
@@ -531,4 +619,24 @@ CREATE TABLE IF NOT EXISTS consent_log (
 
 CREATE INDEX IF NOT EXISTS idx_consent_log_gig_key ON consent_log(gig_key);
 CREATE INDEX IF NOT EXISTS idx_consent_log_created_at ON consent_log(created_at);
+
+-- Daily brief (PANT-1910). One row per local day and line of work (config
+-- group): the ranked opportunities as built at that time, so the dashboard
+-- and the MCP digest read the same list all day. The scheduler rebuilds it
+-- when a new slot of the day starts (daily-briefs.ts).
+CREATE TABLE IF NOT EXISTS daily_briefs (
+  local_day TEXT NOT NULL,      -- YYYY-MM-DD in the profile's timezone
+  group_id  TEXT NOT NULL,
+  slot      INTEGER NOT NULL,   -- which refresh of the day built it (0-based)
+  built_at  TEXT NOT NULL,
+  content   TEXT NOT NULL,      -- JSON: the ranked picks
+  PRIMARY KEY (local_day, group_id)
+) STRICT;
+
+-- Actions the owner ticked off on a Today page. The key carries the action's
+-- own due time, so a new deadline or a new message brings the action back.
+CREATE TABLE IF NOT EXISTS daily_action_acks (
+  action_key TEXT PRIMARY KEY,
+  acked_at   TEXT NOT NULL
+) STRICT;
 `;

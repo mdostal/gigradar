@@ -163,13 +163,13 @@ export function setApplicationStage(
 }
 
 /** Records an event that does not move the stage. See `writeEvent()`; false when it was already on record. */
-export function recordApplicationEvent(gigKey: string, event: string, meta: StageChangeMeta, opts: DbOption = {}): boolean {
+export function recordApplicationEvent(gigKey: string, event: string, meta: StageChangeMeta, opts: DbOption & { preserveEventText?: boolean } = {}): boolean {
   const db = opts.db ?? getDb();
   return withTransaction(db, () => {
     if (!db.prepare("SELECT 1 FROM applications WHERE gig_key = ?").get(gigKey)) {
       throw new Error(`No application recorded for gig "${gigKey}"`);
     }
-    return writeEvent(db, gigKey, event.trim().toLowerCase(), meta);
+    return writeEvent(db, gigKey, opts.preserveEventText ? event : event.trim().toLowerCase(), meta);
   });
 }
 
@@ -181,15 +181,17 @@ export function recordApplicationEvent(gigKey: string, event: string, meta: Stag
  */
 export function setApplicationThread(gigKey: string, thread: { lastInboundAt: string; replied: boolean }, opts: DbOption = {}): boolean {
   const db = opts.db ?? getDb();
-  const at = new Date(thread.lastInboundAt);
-  if (Number.isNaN(at.getTime())) throw new Error("lastInboundAt is not a date");
+  const date = new Date(thread.lastInboundAt);
+  if (Number.isNaN(date.getTime())) throw new Error("lastInboundAt is not a date");
+  const at = date.toISOString();
   const row = db.prepare("SELECT last_inbound_message_at AS at, replied_since_inbound AS replied FROM applications WHERE gig_key = ?").get(gigKey) as
     | { at: string | null; replied: number | null }
     | undefined;
   if (!row) throw new Error(`No application recorded for gig "${gigKey}"`);
   const replied = thread.replied ? 1 : 0;
-  if (row.at === at.toISOString() && row.replied === replied) return false;
-  db.prepare("UPDATE applications SET last_inbound_message_at = ?, replied_since_inbound = ? WHERE gig_key = ?").run(at.toISOString(), replied, gigKey);
+  if (row.at && row.at > at) return false;
+  if (row.at === at && (row.replied === 1 || row.replied === replied)) return false;
+  db.prepare("UPDATE applications SET last_inbound_message_at = ?, replied_since_inbound = ? WHERE gig_key = ?").run(at, replied, gigKey);
   return true;
 }
 

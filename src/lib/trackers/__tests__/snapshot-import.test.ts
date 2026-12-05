@@ -98,13 +98,13 @@ describe("page extractors", () => {
   it("parse a saved Wellfound page into rows, skipping the tab links", () => {
     expect(getTracker("wellfound")!.parse!(fixture("wellfound-ongoing.html"))).toEqual([
       { company: "Acme Robotics", title: "Founding CTO", stageLabel: "Pending", updatedText: "Nov 26", applicationUrl: "https://wellfound.com/jobs/applications/700100200-4100200" },
-      { company: "Harbor Labs", title: "Head of Platform", stageLabel: "Under Consideration", updatedText: "Nov 30", applicationUrl: "https://wellfound.com/jobs/applications/700100201-4100201" },
+      { company: "Harbor Labs", title: "Head of Platform", stageLabel: "Under Consideration", updatedText: "Nov 30", deadlineText: "Assessment deadline: 2027-02-11T11:00-05:00", applicationUrl: "https://wellfound.com/jobs/applications/700100201-4100201" },
     ]);
   });
 
   it("parse a saved GoFractional page into rows, reading the name and the title and not the cell around them", () => {
     expect(getTracker("gofractional")!.parse!(fixture("gofractional-work.html"))).toEqual([
-      { company: "Northwind Robotics", title: "Fractional CTO", stageLabel: "Applied", updatedText: "3 days ago" },
+      { company: "Northwind Robotics", title: "Fractional CTO", stageLabel: "Applied", updatedText: "3 days ago", deadlineText: "Coding test", assessmentDomains: ["app.codesignal.com"] },
       { company: "Lakeshore Analytics", title: "Head of Data", stageLabel: "Passed", updatedText: "2 months ago" },
     ]);
   });
@@ -126,11 +126,14 @@ describe("page extractors", () => {
       // (The one wrap it always adds is for the extractor function itself, which is not part of the shipped text.)
       const helperCalls = transformSync(`const rows = ${tracker.extractorScript};`, { keepNames: true }).code.split("__name(").length - 1;
       expect(helperCalls, `${tracker.id}: a function declared by name inside the extractor`).toBeLessThanOrEqual(1);
-      expect(pages[tracker.id], `add a fixture page for ${tracker.id}`).toBeDefined();
-      for (const page of pages[tracker.id]!) {
-        const rows = evaluateInPage(tracker.extractorScript!, fixture(page));
+      const builtInPages = pages[tracker.id];
+      const htmlPages: string[] = builtInPages ? builtInPages.map(fixture) : [
+        JSON.parse(fs.readFileSync(path.join(FIXTURES, "..", `${tracker.id}.generated.fixture.json`), "utf8")).html,
+      ];
+      for (const html of htmlPages) {
+        const rows = evaluateInPage(tracker.extractorScript!, html);
         expect(rows.length).toBeGreaterThan(0);
-        expect(rows).toEqual(tracker.parse!(fixture(page)));
+        expect(rows).toEqual(tracker.parse!(html));
       }
     }
   });
@@ -167,7 +170,7 @@ describe("the same ledger whichever way the rows arrive", () => {
     expect({ ...fromRows }).toEqual({ ...fetched });
   });
 
-  it("GoFractional: fetch and a saved page", async () => {
+  it("GoFractional: fetch, saved page, and extractor rows", async () => {
     seedGoFractional();
     servePages({ "https://app.gofractional.com/work": fixture("gofractional-work.html") });
     const fetched = await syncTracker("gofractional", configFor("gofractional"), { now: AT });
@@ -180,6 +183,13 @@ describe("the same ledger whichever way the rows arrive", () => {
     const imported = importTrackerRows("gofractional", { html: fixture("gofractional-work.html"), takenAt: AT });
     expect(ledgerState()).toEqual(afterFetch);
     expect(imported).toEqual(fetched);
+
+    freshDb();
+    seedGoFractional();
+    const rows = evaluateInPage(getTracker("gofractional")!.extractorScript!, fixture("gofractional-work.html"));
+    expect(importTrackerRows("gofractional", { rows, takenAt: AT })).toEqual(fetched);
+    expect(ledgerState()).toEqual(afterFetch);
+    expect(listTrackerSnapshots({ trackerId: "gofractional" })[0]?.rows).toEqual(rows);
   });
 });
 
@@ -196,8 +206,7 @@ describe("importTrackerRows", () => {
       ["2026-11-01T10:00:00.000Z", "import", ["Pending"]],
       ["2026-11-15T10:00:00.000Z", "import", ["Expired"]],
     ]);
-    // Stored as reconciled: with the job id its URL implies.
-    expect(snapshots[0]!.rows[0]).toMatchObject({ jobId: "4100200", list: "ongoing" });
+    expect(snapshots[0]!.rows).toEqual([row("Pending")]);
     const application = listApplicationLedger().find((a) => a.gigKey === "wellfound:4100200-founding-cto")!;
     expect([application.stage, application.stageUpdatedAt]).toEqual(["expired", "2026-11-15T10:00:00.000Z"]);
     expect(latestTrackerRuns().map((r) => [r.trackerId, r.last.outcome, r.last.ranAt])).toEqual([["wellfound", "ok", "2026-11-15T10:00:00.000Z"]]);
@@ -244,7 +253,7 @@ describe("importTrackerRows", () => {
 
   it("drops keys a row should not have before anything is stored", () => {
     importTrackerRows("wellfound", { rows: [{ ...row("Pending"), cookie: "x", html: "<b>" }] });
-    expect(Object.keys(listTrackerSnapshots<TrackerRow>({ trackerId: "wellfound" })[0]!.rows[0]!).sort()).toEqual(["applicationUrl", "company", "jobId", "list", "stageLabel", "title"]);
+    expect(listTrackerSnapshots<TrackerRow>({ trackerId: "wellfound" })[0]!.rows).toEqual([row("Pending")]);
   });
 });
 

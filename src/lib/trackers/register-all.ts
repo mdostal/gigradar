@@ -1,16 +1,27 @@
+import communityRecipes from "./community.json";
+import { trackerFromRecipe, trackerRecipe } from "./recipe.js";
+import { localTrackerRecipes } from "./local-recipes.js";
 // Registers every built-in status tracker, once. A private tracker
 // registers itself from the user layer with registerTracker() and is
 // picked up by everything that calls listTrackers() (reconcile_statuses,
 // the scheduler's daily sync, the dashboard's sync menu).
 import { gofractionalTracker } from "./gofractional.js";
 import { linkedinTracker } from "./linkedin.js";
-import { getTracker, registerTracker, type StatusTracker } from "./tracker.js";
+import { getTracker, registerTracker, listTrackers, trackerSourceId, type StatusTracker } from "./tracker.js";
 import { wellfoundTracker } from "./wellfound.js";
 
-export const BUILTIN_TRACKERS: readonly StatusTracker[] = [gofractionalTracker, linkedinTracker, wellfoundTracker];
+export const BUILTIN_TRACKERS: readonly StatusTracker[] = [gofractionalTracker, linkedinTracker, wellfoundTracker, ...communityRecipes.map((recipe) => trackerFromRecipe(trackerRecipe.parse(recipe)))];
 
 export function registerAllTrackers(): void {
   for (const tracker of BUILTIN_TRACKERS) {
     if (!getTracker(tracker.id)) registerTracker(tracker);
   }
+  for (const recipe of localTrackerRecipes()) {
+    if (!getTracker(recipe.id)) registerTracker(trackerFromRecipe(recipe));
+  }
+}
+
+export function registeredTrackerSourceIds(): string[] {
+  registerAllTrackers();
+  return listTrackers().map(trackerSourceId);
 }

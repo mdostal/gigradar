@@ -27,6 +27,7 @@ export const engineCandidate: ApplyCandidate = async (fixture, knowledge) => {
     readFile(path.join(fixtureDir, `${fixture.platform}-confirmation.html`), "utf8"),
   ]);
   const resume = knowledge.resumes.find(({ id }) => id === chooseResume(fixture, knowledge));
+  const resumeFilename = resume ? `${resume.id}.txt` : undefined;
   const browser = await chromium.launch({ args: ["--disable-gpu"] });
   let tempDir: string | undefined;
   try {
@@ -51,22 +52,22 @@ export const engineCandidate: ApplyCandidate = async (fixture, knowledge) => {
     const actuator = createPlaywrightActuator(page, {
       keepOpen: true,
       async resolveFile(fileRef) {
-        const file = knowledge.resumes.find(({ id }) => id === fileRef);
-        if (!file) throw new Error(`unknown eval resume: ${fileRef}`);
+        if (!resume || fileRef !== resumeFilename) throw new Error(`unknown eval resume: ${fileRef}`);
         tempDir ??= await mkdtemp(path.join(tmpdir(), "gigradar-eval-"));
-        const filename = path.join(tempDir, `${file.id}.txt`);
-        await writeFile(filename, file.text);
+        const filename = path.join(tempDir, fileRef);
+        await writeFile(filename, resume.text);
         return filename;
       },
     });
     const result = await runApplyItem({ gigKey: fixture.id, ...fixture.gig }, {
       actuator,
       resolveDriver: resolveAtsDriver,
+      discoverDriverOnPage: true,
       knowledge: {
         profile: knowledge.profile,
         rateAsks: knowledge.rateAsks,
         recall: () => knowledge.answers.map(({ id, question, answer }) => ({ topic: id, question, answer })),
-        resumes: resume ? { resume: { id: resume.id, fileRef: resume.id } } : undefined,
+        resumes: resume && resumeFilename ? { resume: { id: resume.id, fileRef: resumeFilename } } : undefined,
       },
       findDuplicate: () => alreadyApplied(fixture, knowledge) ? { reason: "already applied" } : null,
       decideSubmit: () => ({ allowed: true, reasons: [] }),

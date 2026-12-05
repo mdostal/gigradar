@@ -1,6 +1,6 @@
 # Using gigradar as an MCP tool
 
-gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 54 tools
+gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 63 tools
 over stdio, so any MCP client (T3 Code, Claude Code, Claude Desktop, or
 another agent) can do everything the dashboard does: sweep, list and filter
 gigs, explain a rejection, edit the criteria and schedule, stage, edit and
@@ -65,10 +65,13 @@ sites or an LLM over the network. No tool is marked destructive.
 | `set_draft_status` | write | Approve or reject a draft. Under the `on-approval` mode, approving submits it (when the source has a submit adapter). |
 | `submit_application` | write, open-world | Submit one gig's draft now through its source's submit adapter, if the policy allows it. |
 | `check_submit` | write | Ask the policy whether an agent that fills the form itself may send this one. Records the decision. |
+| `list_application_due` | read-only | List application deadlines, replies needed and applications awaiting a response, ordered by time. |
+| `get_daily_brief` | read-only | The daily brief per line of work (config group), or one line with `groupId`: the top new opportunities ranked by pay, fit and closing date, the actions due from the owner, and what happened since yesterday. Stores nothing; the scheduler builds the top list. |
 | `get_apply_tally` | read-only | Count application attempts by UTC day, platform and status, optionally after a timestamp. |
 | `get_apply_overview` | read-only | The apply loop at a glance: per-platform queue counts, daily cap, what is left today, any hold, open questions, items that need you, filled-not-sent forms, and the tally. |
 | `list_apply_queue` | read-only | Queued applications in run order, filterable by state, platform or gig. |
 | `enqueue_application` | write, idempotent | Put a known gig on the apply queue. Sends nothing; the runner fills the form later and the submit policy decides the send. |
+| `report_browser_apply` | write, idempotent | Record a browser-observed saved form, verbatim questions, a platform limit or remaining reserve slots. Use the same report ID for retries. Results appear on Apply. |
 | `list_needs_answer` | read-only | Form questions no saved answer covered, each asked once, with the gigs waiting on it. |
 | `answer_needed` | write, idempotent | Record your answer to one of those: saved to answer memory, the item closed, the waiting applications requeued. |
 | `list_apply_attempts` | read-only | The result log, newest first: status, driver, resume, reasons, and which questions were answered from where (never the values). |
@@ -77,6 +80,12 @@ sites or an LLM over the network. No tool is marked destructive.
 | `import_applications` | write, idempotent | Record up to 500 applications made elsewhere, without a scan: `url`, `title`, `channel`, `submittedAt`, optional `company`, `resumeUsed`, `stage`. Matched to a stored gig by source id + external id, then URL; otherwise stored under the `import` source. |
 | `mark_draft_submitted` | write | Record a submission made outside gigradar's submit adapters (by you, or by the agent after `check_submit`). Sends nothing itself. |
 | `generate_prep_packet` | write | Generate and store an interview prep packet (LLM). |
+| `list_pipeline` | read-only | Every active conversation with its rounds, next step and date. |
+| `list_interview_rounds` | read-only | The interview rounds of one application, or all. |
+| `save_interview_round` | write | Add a round (`gigKey` + `type`) or change one (`roundId`); a time is stored with its IANA zone. |
+| `ingest_interview_invite` | write, idempotent | Create or update a round from a calendar invite's `.ics` text. |
+| `record_interview_debrief` | write, idempotent | How a round went and what was asked; answered questions go to answer memory. |
+| `generate_round_prep` | write | Generate and store one round's prep packet, carrying forward earlier rounds (LLM). |
 | `save_config_section` | write | Replace whole sections: `profile`, `groups` (needs, role area, rates, rank buckets), `schedule` (cron), and the auto-draft / notify / auto-prep toggles. Validated before anything is written. |
 
 ### Submitting

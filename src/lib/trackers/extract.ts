@@ -25,10 +25,14 @@ export interface PageExtractor {
   parse(html: string): TrackerRow[];
 }
 
-export function pageExtractor(extract: RowExtractor): PageExtractor {
+export function pageExtractor<Args extends unknown[]>(
+  extract: (doc: Document, ...args: Args) => TrackerRow[],
+  ...args: Args
+): PageExtractor {
+  const serializedArgs = args.map((value) => `, ${JSON.stringify(value)}`).join("");
   return {
-    script: `(${extract.toString()})(document)`,
-    parse: (html) => extract(parseHTML(html).document as unknown as Document),
+    script: `(${extract.toString()})(document${serializedArgs})`,
+    parse: (html) => extract(parseHTML(html).document as unknown as Document, ...args),
   };
 }
 
@@ -40,6 +44,8 @@ export const TrackerRowSchema = z.object({
   title: text(500).default(""),
   stageLabel: text(200).default(""),
   updatedText: text(200).optional(),
+  deadlineText: text(5000).optional(),
+  assessmentDomains: z.array(text(253)).max(100).optional(),
   applicationUrl: z.string().url().max(2000).optional(),
   jobUrl: z.string().url().max(2000).optional(),
   jobId: text(200).optional(),

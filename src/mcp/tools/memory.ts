@@ -2,13 +2,15 @@
 // to recurring application-form questions, so an agent filling a form looks
 // the answer up here instead of asking again (or, worse, guessing).
 //
-// Thin clients of src/lib/apply/answer-memory.ts. No config is read here at
-// all, so there is no secret boundary to hold; the answers are the owner's
-// own personal data and stay in their database.
+// Thin clients of src/lib/apply/answer-memory.ts. No config is read here;
+// the memory adapter (src/lib/memory/) reads the raw `memory` section
+// itself. The answers are the owner's own personal data: they stay in
+// their database, and go to a second memory backend only if the owner
+// configured one.
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
-import { recallAnswers, rememberAnswer } from "../../lib/apply/answer-memory.js";
+import { recallAnswersFromMemory, rememberAnswer } from "../../lib/apply/answer-memory.js";
 import { READ_ONLY, WRITE_IDEMPOTENT, runTool } from "../tool-kit.js";
 
 export function registerMemoryTools(server: McpServer): void {
@@ -23,7 +25,7 @@ export function registerMemoryTools(server: McpServer): void {
       },
       annotations: READ_ONLY,
     },
-    (args) => runTool(() => ({ answers: recallAnswers(args.query) })),
+    (args) => runTool(async () => ({ answers: await recallAnswersFromMemory(args.query) })),
   );
 
   server.registerTool(

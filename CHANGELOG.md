@@ -17,6 +17,44 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Today, per line of work.** Each group has a page at `/<group>/today`
+  with the 10 best new opportunities (ranked by posted pay, fit and
+  closing date), the actions waiting on you (questions, captchas,
+  interviews, follow-ups due, deadlines) and what happened since yesterday
+  (sent, replies, rejections). Each action is answered or completed on the
+  page. The scheduler builds the list overnight and refreshes it up to four
+  times a day; tune it with `dailyBrief` in config.json. The same data is
+  on the new read-only MCP tool `get_daily_brief`. Sources that state a
+  closing date (JSON-LD `validThrough`, a custom recipe, the Pantheon
+  adapter) now keep it on the gig.
+
+- **Interview rounds, per application.** An application that reaches a
+  conversation now has rounds: the type (recruiter, hiring manager,
+  technical, panel, AI or recorded), when, with whom, the link and how it
+  ended. Add one on the interview workspace, upload the `.ics` invite, or
+  let the Gmail follow-up sweep do it: a calendar invite creates the round
+  and a re-sent invite updates it. Times keep the zone they were
+  scheduled in. **Generate prep for this round** writes a packet for that
+  round and carries forward your notes and the questions from earlier
+  rounds. After a round, **Record how it went**: questions you record with
+  your answer are saved to answer memory. The new `/pipeline` page lists
+  every active conversation with its next step and date. Six MCP tools
+  cover the same loop (`list_pipeline`, `list_interview_rounds`,
+  `save_interview_round`, `ingest_interview_invite`,
+  `record_interview_debrief`, `generate_round_prep`).
+
+- **A captcha or emailed code on an application goes to you.** When a
+  form stops on a reCAPTCHA, hCaptcha, Cloudflare check or emailed
+  security code, gigradar never tries to answer it: the application is
+  parked (not failed) and an "Application needs human verification" issue
+  opens. On `/issues` it has the same co-pilot as a blocked scan: **Open
+  browser** loads the form in a real Chrome window; then **Cleared it: put
+  it back in the queue** lets gigradar finish it, or **I sent it myself**
+  records it as sent so it is never sent twice. With `apply:drain --headed` the
+  filled page is simply left open for you. If the challenge appeared after
+  the form was sent, the application is not requeued until you have
+  checked the site on `/apply`.
+
 - **The apply loop, end to end.** Queue a gig (`enqueue_application`, or
   from code), and `npm run apply:drain -- --platform greenhouse` opens the
   form, fills it from your profile and saved answers, and sends it only if
