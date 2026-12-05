@@ -1,4 +1,8 @@
 "use client";
+import { computeApplicationAnalytics, type AnalyticsApplication } from "@/lib/metrics/application-analytics";
+import type { countFeedbackReasons } from "@/lib/metrics/feedback";
+import { ApplicationAnalyticsPanel } from "./application-analytics-panel";
+
 
 // gigradar-command-center epic, metrics-page story. The founding
 // north_star.success criterion from this project's own scaffold, finally
@@ -9,7 +13,7 @@
 // correctly under whichever theme is active (gigradar-command-center's
 // design-discussion.md §2 "Resolved" item 3).
 import { useMemo, useState } from "react";
-import type { ApplicationLedgerEntry, StageHistoryEntry, StoredDraft, StoredGig } from "@/lib/store";
+import type { StageHistoryEntry, StoredDraft, StoredGig } from "@/lib/store";
 import {
   computeDiscoveredByDay,
   computeDraftFunnel,
@@ -122,12 +126,16 @@ export function MetricsClient({
   applications,
   history,
   now,
+  analyticsMinimum,
+  reasonsByRange,
 }: {
   gigs: StoredGig[];
   drafts: StoredDraft[];
-  applications: ApplicationLedgerEntry[];
+  applications: AnalyticsApplication[];
   history: StageHistoryEntry[];
   now: number;
+  analyticsMinimum: number;
+  reasonsByRange: Record<MetricsDateRange, ReturnType<typeof countFeedbackReasons>>;
 }) {
   const [range, setRange] = useState<MetricsDateRange>("30d");
 
@@ -146,6 +154,8 @@ export function MetricsClient({
   const submissionsByDay = useMemo(() => computeSubmissionsByDay(applications, GRAPH_WINDOW_DAYS, now), [applications, now]);
   const discoveredByDay = useMemo(() => computeDiscoveredByDay(gigs, GRAPH_WINDOW_DAYS, now), [gigs, now]);
 
+  const analytics = useMemo(() => computeApplicationAnalytics(applications, history, range, now, analyticsMinimum),
+    [applications, history, range, now, analyticsMinimum]);
   const totalFailed = outcomeCounts.rejected + outcomeCounts.withdrawn + outcomeCounts.expired_unapplied;
 
   return (
@@ -172,7 +182,7 @@ export function MetricsClient({
           ))}
         </div>
       </div>
-      <p className="mt-1 text-sm text-theme-text-dim">Every number below reflects the selected range, except the two throughput graphs, which always show the trailing {GRAPH_WINDOW_DAYS} days.</p>
+      <p className="mt-1 text-sm text-theme-text-dim">The date range filters the application cohort and pipeline totals. The weekly summary and throughput charts use fixed windows.</p>
 
       <section className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <Tile value={rangedGigs.length} label="Tracked" hint="In range" />
@@ -240,6 +250,7 @@ export function MetricsClient({
           <BarChart buckets={discoveredByDay} color="var(--color-theme-tier-green)" />
         </div>
       </section>
+      <ApplicationAnalyticsPanel analytics={analytics} range={range} reasons={reasonsByRange[range]} />
     </main>
   );
 }
