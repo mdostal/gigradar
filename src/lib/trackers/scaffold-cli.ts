@@ -26,10 +26,17 @@ const unambiguousStages: Readonly<Record<string, string>> = {
   withdrawn: "withdrawn", expired: "expired",
 };
 
+// loadConfig populates process.env from the user's credential store. Keep
+// those values in this process so candidate tests and hooks run independently.
+const subprocessEnv = { ...process.env };
+delete subprocessEnv.ANTHROPIC_API_KEY;
+delete subprocessEnv.OPENAI_API_KEY;
+delete subprocessEnv.GOOGLE_API_KEY;
+
 function command(program: string, args: string[], cwd: string, inherit = false): string {
   return execFileSync(program, args, {
     cwd, encoding: "utf8", stdio: inherit ? "inherit" : ["ignore", "pipe", "pipe"], timeout: 10 * 60_000,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
+    env: { ...subprocessEnv, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
   }) ?? "";
 }
 
