@@ -63,6 +63,8 @@ interface DraftSource {
   isCustom: boolean;
   /** email-digest-ingestion epic: true when this row is a Gmail job-alert digest source -- maps to SourceConfig.kind: "gmail-digest". Mutually exclusive with isCustom, same "one kind at a time" rule. */
   isGmailDigest: boolean;
+  /** #294: true for an IMAP mailbox row (SourceConfig.kind "imap-mailbox"); it is set up under Config → Mail and kept as is here. */
+  isImapMailbox?: boolean;
   settings: SettingPair[];
   /**
    * multi-group-architecture epic, Slice 2. Mirrors `SourceConfig.groupIds`
@@ -361,7 +363,7 @@ function showsCaptureLogin(source: DraftSource): boolean {
   if (source.id in SOURCE_ORIGINS) return true;
   const hasSetting = (key: string) => source.settings.some((pair) => pair.key === key && pair.value.trim());
   return (source.isCustom && source.settings.some((p) => p.key === "customAuth" && p.value === "browser-session")) ||
-    (!source.isGmailDigest && hasSetting("loginUrl") && hasSetting("allowedOrigins"));
+    (!source.isGmailDigest && !source.isImapMailbox && hasSetting("loginUrl") && hasSetting("allowedOrigins"));
 }
 
 /**
@@ -421,6 +423,7 @@ function sourceToDraft(source: SourceConfig): DraftSource {
     enabled: source.enabled,
     isCustom: source.kind === "custom-llm",
     isGmailDigest: source.kind === "gmail-digest",
+    ...(source.kind === "imap-mailbox" && { isImapMailbox: true }),
     settings: settingsToPairs(source.settings),
     groupIds: source.groupIds,
   };
@@ -547,7 +550,7 @@ function pairsToSettings(pairs: SettingPair[]): Record<string, unknown> | undefi
 
 function draftToSource(draft: DraftSource): SourceConfig {
   const settings = pairsToSettings(draft.settings);
-  const kind = draft.isCustom ? ("custom-llm" as const) : draft.isGmailDigest ? ("gmail-digest" as const) : undefined;
+  const kind = draft.isCustom ? ("custom-llm" as const) : draft.isGmailDigest ? ("gmail-digest" as const) : draft.isImapMailbox ? ("imap-mailbox" as const) : undefined;
   return {
     id: draft.id,
     enabled: draft.enabled,
@@ -1691,7 +1694,7 @@ function AutoFireRulesEditor({
  */
 /** config-dashboard-and-section-pages story: each real /config/<section> route mounts this SAME component with a different activeSection, so only that one section's <section> block (already individually wrapped below) renders — the field logic/validation/draft state itself is unchanged, this only changes what's visible per route. */
 /** "match-quality" and "rank-buckets" are real CONFIG_SECTIONS entries but are NEVER routed through THIS component — see [section]/page.tsx's own branch and match-quality-client.tsx/rank-bucket-client.tsx's own header comments for why: the owner's explicit direction was small, standalone settings surfaces, not more additions to this file. */
-export type ConfigSection = "profile" | "sources" | "groups" | "schedule" | "automation" | "appearance" | "match-quality" | "rank-buckets";
+export type ConfigSection = "profile" | "sources" | "groups" | "schedule" | "automation" | "appearance" | "match-quality" | "rank-buckets" | "mail";
 
 /**
  * Real bug, live-reproduced 2026-09-10 (owner's own BTG dogfood session):

@@ -47,18 +47,16 @@ export type SweepOptions = ImapOptions & {
   sweepImap?: typeof sweepImapFollowups;
 };
 
-/**
- * Reads one mailbox, records the read in `mailbox_runs`, and on success
- * resolves that mailbox's open sign-in issue. Never throws: the outcome is
- * the result. `source` must come from `loadConfig()`.
- */
-export async function sweepMailbox(source: SourceConfig, sweptMailboxes: Set<string>, opts: SweepOptions = {}): Promise<MailboxSweepResult> {
+/** Runs one read of a mailbox, records it in `mailbox_runs`, and on success resolves that mailbox's open sign-in issue. Never throws. */
+export async function recordMailboxRead(
+  source: SourceConfig,
+  read: () => Promise<string>,
+  opts: DbOption & { now?: number } = {},
+): Promise<MailboxSweepResult> {
   const db = opts.db ?? getDb();
   const ranAt = new Date(opts.now ?? Date.now()).toISOString();
   try {
-    const mailbox = source.kind === "imap-mailbox"
-      ? await (opts.sweepImap ?? sweepImapFollowups)(source, sweptMailboxes, opts)
-      : await (opts.sweepGmail ?? sweepGmailFollowups)(source, sweptMailboxes, opts);
+    const mailbox = await read();
     recordMailboxRun({ sourceId: source.id, outcome: "ok", mailbox, ranAt }, { db });
     for (const issue of listIssues({ open: true }, { db })) {
       if (issue.source === MAILBOX_ISSUE_SOURCE && issue.context?.sourceId === source.id) resolveIssue(issue.id, { db, now: ranAt });
@@ -71,6 +69,17 @@ export async function sweepMailbox(source: SourceConfig, sweptMailboxes: Set<str
     recordMailboxRun({ sourceId: source.id, outcome, mailbox, error, ranAt }, { db });
     return { sourceId: source.id, mailbox, outcome, error };
   }
+}
+
+/**
+ * Reads one mailbox for replies and outcomes, and records how the read
+ * went. Never throws: the outcome is the result. `source` must come from
+ * `loadConfig()`.
+ */
+export function sweepMailbox(source: SourceConfig, sweptMailboxes: Set<string>, opts: SweepOptions = {}): Promise<MailboxSweepResult> {
+  return recordMailboxRead(source, () => source.kind === "imap-mailbox"
+    ? (opts.sweepImap ?? sweepImapFollowups)(source, sweptMailboxes, opts)
+    : (opts.sweepGmail ?? sweepGmailFollowups)(source, sweptMailboxes, opts), opts);
 }
 
 export type MailboxState = "connected" | "needs-sign-in" | "failing" | "not-checked";

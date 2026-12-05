@@ -13,6 +13,7 @@ import { isPortunusAvailable } from "@/lib/auth/session-backend";
 import { checkSessionReadiness, type SessionReadiness } from "@/lib/auth/session-readiness";
 import { ConfigSchema } from "@/lib/config/schema";
 import { readRawConfig } from "@/lib/config/save";
+import { mailCoverage, type MailCoverage } from "@/lib/inbox/mailboxes";
 import { listIssues } from "@/lib/notify/issues";
 import type { Config } from "@/lib/types";
 
@@ -51,6 +52,8 @@ export interface ConfigPageData {
   sessionReadiness: Record<string, SessionReadiness>;
   sourcesWithOpenIssues: string[];
   trackerSourceIds: string[];
+  /** #294: the connected mailboxes and their health. */
+  mail: MailCoverage;
   subtitle: string;
 }
 
@@ -118,5 +121,5 @@ export const loadConfigPageData = cache(async function loadConfigPageData(): Pro
       "An existing config.json failed validation, so a blank form is shown below — saving will overwrite the invalid file once the form itself validates.";
   }
 
-  return { trackerSourceIds: registeredTrackerSourceIds(), initial, configExists, parsedSuccessfully: parsed.success, portunusAvailable, sessionReadiness, sourcesWithOpenIssues, subtitle };
+  return { mail: mailCoverage(initial.sources), trackerSourceIds: registeredTrackerSourceIds(), initial, configExists, parsedSuccessfully: parsed.success, portunusAvailable, sessionReadiness, sourcesWithOpenIssues, subtitle };
 });

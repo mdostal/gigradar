@@ -95,7 +95,8 @@ function base64url(input: Buffer): string {
   return input.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function redirectUriFor(provider: OAuthProvider): string {
+/** The redirect URI this running server registers with the provider: it carries the port the server listens on. */
+export function redirectUriFor(provider: OAuthProvider): string {
   return `${redirectBaseUrl()}/api/oauth/${provider.id}/callback`;
 }
 
