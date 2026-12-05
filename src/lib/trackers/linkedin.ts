@@ -187,6 +187,10 @@ function parseSavedPage(html: string, list?: string): TrackerRow[] {
   if (list) assertTab(list, selected);
   const rows = extractLinkedInRows(doc, selected);
   const actual = selected ?? list;
+  // Tabs over an empty body (no card, no "No matches") is what LinkedIn answers an unknown list address with.
+  if (rows.length === 0 && doc.querySelector("label, [role='tab'], [role='radio']") && !isPastTheEnd(doc)) {
+    throw new Error(`linkedin tracker: the ${actual ?? "saved"} page shows the tabs and nothing under them. That is a wrong list address (the unfinished list is ?stage=draft), not an empty list.`);
+  }
   if (actual) verifyCount(actual, rows.length, counts[actual]);
   return rows;
 }

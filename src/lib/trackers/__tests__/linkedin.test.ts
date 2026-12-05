@@ -136,6 +136,13 @@ describe("paging through a tab", () => {
     expect(() => importTrackerRows("linkedin", { html, list: "archived" })).toThrow(/requested the archived list.*showed the applied list/);
   });
 
+  it("refuses a saved copy of a wrong list address instead of importing zero rows", () => {
+    const html = fixture("linkedin-wrong-address.html");
+    expect(() => linkedinTracker.parse!(html, "in_progress")).toThrow(/wrong list address/);
+    expect(linkedinTracker.parse!(html.replace("<main></main>", "<main><p>No matches</p></main>"), "archived")).toEqual([]);
+    expect(linkedinTracker.pageUrls).not.toContain(`${TRACKER}?stage=in_progress`);
+  });
+
   it("rejects a draft address that returns only the tabs and an empty shell", async () => {
     const html = '<html><body><nav><label>Saved</label><label>In Progress</label><label>Applied</label></nav><main></main></body></html>';
     const url = `${TRACKER}?stage=draft`;
