@@ -39,6 +39,7 @@ import { refreshContentSources } from "../lib/content/ingest.js";
 // here (matches electron-wrapper's own "terminal-launched, not a packaged
 // installer/service" scope discipline).
 import { Cron } from "croner";
+import { runDailyApplicationDue } from "./application-due.js";
 import { runDailyApply } from "./daily-apply.js";
 import { startSidecarHealthCheck } from "./sidecar-health.js";
 import { evaluateAutoFire } from "../lib/apply/autofire.js";
@@ -479,6 +480,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   let job: Cron | undefined;
   let keepaliveJob: Cron | undefined;
   let dailyApplyJob: Cron | undefined;
+  let applicationDueJob: Cron | undefined;
   let tracker: BackoffTracker | undefined;
   // real-chrome-leak-proof-cleanup story (2026-09-15, owner's own real,
   // live-reproduced incident). REAL ROOT CAUSE, half of it: GoFractional's
@@ -504,6 +506,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     job?.stop();
     keepaliveJob?.stop();
     dailyApplyJob?.stop();
+    applicationDueJob?.stop();
   }
 
   /**
@@ -774,6 +777,18 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     try {
       const config = loadConfigFn();
       activateDailyApply(config);
+      applicationDueJob ??= new Cron(
+        "0 9 * * *",
+        {
+          timezone: config.profile.timezone,
+          protect: true,
+          catch: (error: unknown) => console.warn("gigradar scheduler: daily application follow-ups failed:", error),
+        },
+        () => {
+          const current = reloadConfigForCycle();
+          if (!stopped && current) return runDailyApplicationDue(current.applicationDue ?? {}, nowFn(), notifyFn);
+        },
+      );
       if (!config.schedule) {
         console.log(
           `gigradar scheduler: Config.schedule is unset — idling, rechecking in ${idleRecheckMs}ms. Set a cron expression in /config to start scheduled scans.`,

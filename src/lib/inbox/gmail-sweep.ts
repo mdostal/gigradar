@@ -3,25 +3,34 @@ import {
   type GmailMessage, type GmailMessagePart, type GmailMessagesListResponse,
 } from "../sources/gmail-digest-source.js";
 import { linkedInboxMessageIds, recordInboxMessages } from "../store/inbox-followups.js";
+import { getDb } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import type { SourceConfig } from "../types.js";
 import type { InboxMessage } from "./classify.js";
 
-const FOLLOWUP_QUERY = 'newer_than:120d -in:sent {application interview assessment onboarding availability resume résumé CV project mission opportunity role recruiter "job posting" "please reply"}';
+const FOLLOWUP_QUERY = '{application interview assessment "coding test" "take-home" "one-way" onboarding availability resume résumé CV project mission opportunity role recruiter "job posting" "please reply"}';
 
 function parseMessage(message: GmailMessage): InboxMessage | undefined {
   const receivedAt = Number(message.internalDate);
   if (!Number.isSafeInteger(receivedAt) || receivedAt <= 0 || !message.threadId) return undefined;
+  if (message.labelIds?.includes("SENT")) {
+    return { id: message.id, threadId: message.threadId, receivedAt, sender: "", subject: "", body: "", sent: true };
+  }
   const header = (name: string) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
+  const assessmentDomains: string[] = [];
   const body = (extractBodyText(message.payload, true) ?? "").slice(0, 50_000)
     .replace(/<(?:blockquote|style|script)\b[^>]*>[\s\S]*?<\/(?:blockquote|style|script)>/gi, " ")
+    .replace(/<a\b[^>]*\bhref=["']https?:\/\/([a-z0-9.-]+)(?=[/?:#"'])[^"']*["'][^>]*>/gi, (anchor, host: string) => {
+      assessmentDomains.push(host.toLowerCase());
+      return anchor;
+    })
     .replace(/<a\b[^>]*\bhref=["'](https:\/\/[^"']+)["'][^>]*>\s*(apply(?: here)?|view (?:job|role)|job (?:posting|link))\s*<\/a>/gi, "$2: $1")
     .replace(/<\/?(?:p|div|br|tr)\b[^>]*>/gi, "\n")
     .replace(/<[a-z][^>]*>|<\/[a-z][^>]*>/gi, " ")
     .replace(/&(?:nbsp|#160);/gi, " ")
     .replace(/&(?:amp|#38);/gi, "&")
     .replace(/&(?:apos|#39|#x27|rsquo);/gi, "'");
-  return { id: message.id, threadId: message.threadId, receivedAt, sender: header("from"), subject: header("subject"), body };
+  return { id: message.id, threadId: message.threadId, receivedAt, sender: header("from"), subject: header("subject"), body, assessmentDomains };
 }
 
 /** The message's calendar part: `text/calendar`, or an attachment that is an .ics file. */
@@ -67,7 +76,10 @@ export async function sweepGmailFollowups(
 
   const seen = linkedInboxMessageIds(mailbox, opts);
   const collected: InboxMessage[] = [];
-  const query = new URLSearchParams({ q: FOLLOWUP_QUERY, maxResults: "100" });
+  const db = opts.db ?? getDb();
+  const { earliest } = db.prepare("SELECT min(submitted_at) AS earliest FROM applications").get() as { earliest: string | null };
+  const days = earliest ? Math.ceil((Date.now() - Date.parse(earliest)) / 86_400_000) + 1 : 120;
+  const query = new URLSearchParams({ q: `newer_than:${Math.max(120, days)}d ${FOLLOWUP_QUERY}`, maxResults: "100" });
   try {
     do {
       const page = await gmailApiFetch(`/messages?${query}`, accessToken, signal) as GmailMessagesListResponse;

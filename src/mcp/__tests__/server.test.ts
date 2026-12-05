@@ -6,6 +6,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { saveConfig } from "../../lib/config/save.js";
 import { closeDb, finishApplyAttempt, getGig, listGigs, recordScan, startApplyAttempt } from "../../lib/store/index.js";
+import { recordApplication } from "../../lib/store/applications.js";
+import { saveApplicationDeadline } from "../../lib/store/application-due.js";
 import type { Gig } from "../../lib/types.js";
 import { GIG_STATUS_VALUES, createServer } from "../server.js";
 
@@ -133,6 +135,7 @@ describe("createServer: tool registration", () => {
         "import_applications",
         "ingest_interview_invite",
         "list_answers",
+        "list_application_due",
         "list_apply_attempts",
         "list_apply_queue",
         "list_consents",
@@ -197,6 +200,32 @@ describe("createServer: tool registration", () => {
       const tool = tools.find((t) => t.name === "update_gig_status");
       const statusSchema = (tool?.inputSchema.properties as Record<string, { enum?: string[] }>)?.status;
       expect(statusSchema?.enum?.slice().sort()).toEqual([...GIG_STATUS_VALUES].sort());
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("list_application_due", () => {
+  it("returns persisted due items in time order over MCP", async () => {
+    const gigs = ["later", "sooner"].map((externalId) => ({
+      externalId, sourceId: "test", title: externalId, url: `https://example.test/jobs/${externalId}`,
+    }));
+    recordScan([{ sourceId: "test", gigs, isFullScan: false }]);
+    for (const gig of gigs) {
+      const gigKey = `test:${gig.externalId}`;
+      recordApplication({ gigKey, channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null });
+      saveApplicationDeadline(gigKey, {
+        kind: "assessment", dueAt: gig.externalId === "sooner" ? "2027-01-01T15:00Z" : "2027-01-01T16:00Z",
+        source: "tracker", evidence: gig.url, observedAt: "2026-12-05T00:00Z",
+      });
+    }
+    const { client, close } = await connectedClient();
+    try {
+      expect(parseJsonResult(await client.callTool({ name: "list_application_due", arguments: {} }))).toMatchObject([
+        { gigKey: "test:sooner", at: "2027-01-01T15:00:00.000Z" },
+        { gigKey: "test:later", at: "2027-01-01T16:00:00.000Z" },
+      ]);
     } finally {
       await close();
     }

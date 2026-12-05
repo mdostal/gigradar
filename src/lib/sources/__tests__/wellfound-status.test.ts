@@ -17,6 +17,8 @@ vi.mock("../../auth/browser-session.js", () => ({
 
 // Imported AFTER the mock is registered (vi.mock is hoisted by vitest).
 import { closeDb, getGig, listGigs, recordScan } from "../../store/index.js";
+import { listApplicationDue } from "../../store/application-due.js";
+import { recordApplication } from "../../store/applications.js";
 import { reconcileWellfoundStatuses } from "../wellfound-status.js";
 
 interface WithBrowserSessionOptions {
@@ -27,7 +29,7 @@ interface WithBrowserSessionOptions {
   isAuthenticated: (page: unknown) => Promise<boolean>;
 }
 
-type Row = { company: string; title: string; statusLabel: string; updatedText: string; href: string };
+type Row = { company: string; title: string; statusLabel: string; updatedText: string; deadlineText?: string; href: string };
 
 /** Wires the mocked withBrowserSession to resolve `ongoingRows` for the "/jobs/applications" call and `archivedRows` for the "/jobs/applications/archived" call — mirroring the two real, separate pages this source fetches. */
 function stubTwoPages(ongoingRows: Row[], archivedRows: Row[]) {
@@ -62,6 +64,41 @@ function seedGig(externalId: string, title: string) {
 }
 
 describe("reconcileWellfoundStatuses", () => {
+  it("records a labelled deadline on the matched application with tracker evidence", async () => {
+    const gigKey = "wellfound:1-a";
+    recordScan([{ sourceId: "wellfound", gigs: [{
+      sourceId: "wellfound", externalId: "1-a", title: "Platform Lead", company: "Example Studio", url: "https://wellfound.com/jobs/1-a",
+    }] }]);
+    recordApplication({ gigKey, channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null });
+    stubTwoPages([{
+      company: "Example Studio", title: "Platform Lead", statusLabel: "Pending", updatedText: "1 day",
+      deadlineText: "Assessment deadline: 2027-02-11T11:00-05:00", href: "/jobs/applications/1-a",
+    }], []);
+
+    await reconcileWellfoundStatuses(cfg);
+
+    expect(listApplicationDue()).toMatchObject([{
+      gigKey, kind: "assessment", at: "2027-02-11T16:00:00.000Z", source: "tracker", evidence: "wellfound.com", briefing: { deadline: "2027-02-11T16:00:00.000Z" },
+    }]);
+  });
+
+  it("briefs an unmatched recorded interview using only the board row", async () => {
+    stubTwoPages([{
+      company: "Example Studio", title: "Platform Lead", statusLabel: "One-way video interview", updatedText: "1 hour ago",
+      deadlineText: "HireVue. One attempt. Deadline: 2027-02-11T11:00-05:00.", href: "/jobs/applications/1-a?token=fictional",
+    }], []);
+
+    await reconcileWellfoundStatuses(cfg);
+    await reconcileWellfoundStatuses(cfg);
+
+    const items = listApplicationDue();
+    expect(items).toMatchObject([{
+      gigKey: null, title: "Platform Lead", kind: "assessment", at: "2027-02-11T16:00:00.000Z", source: "tracker",
+      briefing: { platform: "HireVue", format: "One-way recorded interview", attemptLimit: 1, minutes: null },
+    }]);
+    expect(JSON.stringify(items)).not.toContain("fictional");
+  });
+
   it("updates a locally-tracked gig's status when an ONGOING row maps 'Pending' -> applied", async () => {
     seedGig("123-founding-cto", "Founding CTO");
     stubTwoPages([{ company: "Acme", title: "Founding CTO", statusLabel: "Pending", updatedText: "Aug 26", href: "/jobs/applications/1-2" }], []);
