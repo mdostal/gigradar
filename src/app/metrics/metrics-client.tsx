@@ -85,7 +85,7 @@ export function BarChart({ buckets, color }: { buckets: DayBucket[]; color: stri
   );
 }
 
-const STAGE_LABEL: Record<string, string> = {
+const STAGE_LABEL: Record<(typeof APPLICATION_STAGES)[number], string> = {
   applied: "Applied",
   viewed: "Viewed",
   assessment: "Assessment",
