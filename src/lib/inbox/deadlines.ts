@@ -2,7 +2,7 @@ export const DEADLINE_KINDS = ["assessment", "reply", "scheduled"] as const;
 export type DeadlineKind = (typeof DEADLINE_KINDS)[number];
 
 const labels: ReadonlyArray<[DeadlineKind, RegExp]> = [
-  ["assessment", /\b(?:(?:assessment|test|take-home)\s+(?:deadline|expires|is due)|(?:complete|submit) (?:the |your )?(?:assessment|test|take-home))\s*(?:by|in|within|on|at|:)?\s*[:=]?\s*/gi],
+  ["assessment", /\b(?:(?:assessment|test|take-home|quiz)\s+(?:deadline|expires|is due)|(?:complete|submit) (?:the |your |this )?(?:assessment|test|take-home|quiz))\s*(?:by|in|within|on|at|:)?\s*[:=]?\s*/gi],
   ["reply", /\b(?:reply|respond|confirm)\s+(?:by|within)\s+/gi],
   ["scheduled", /\b(?:interview|call|meeting)\s+(?:(?:is )?scheduled (?:for|on|at)|(?:time|starts at)\s*:?)\s*/gi],
 ];

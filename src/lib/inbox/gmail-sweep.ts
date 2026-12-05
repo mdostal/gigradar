@@ -8,9 +8,10 @@ import type { DbOption } from "../store/gigs.js";
 import type { SourceConfig } from "../types.js";
 import { recordInboxInteractions } from "../people/inbox.js";
 import { NETWORKING_MAIL_KEYWORDS } from "./networking.js";
+import { ASSESSMENT_MAIL_KEYWORDS } from "../assessments/providers.js";
 import type { InboxMessage } from "./classify.js";
 
-const FOLLOWUP_QUERY = `{application interview schedule scheduling assessment "coding test" "take-home" "one-way" onboarding availability resume résumé CV project mission opportunity role recruiter "job posting" "please reply" ${NETWORKING_MAIL_KEYWORDS.map((word) => `"${word}"`).join(" ")}}`;
+const FOLLOWUP_QUERY = `{application interview schedule scheduling assessment "coding test" "take-home" "one-way" onboarding availability resume résumé CV project mission opportunity role recruiter "job posting" "please reply" ${[...ASSESSMENT_MAIL_KEYWORDS, ...NETWORKING_MAIL_KEYWORDS].map((word) => `"${word}"`).join(" ")}}`;
 
 /**
  * A message body as the classifiers read it: quoted replies, styles and
