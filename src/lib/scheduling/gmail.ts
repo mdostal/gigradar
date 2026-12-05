@@ -6,7 +6,10 @@ import { getGmailAccessToken, gmailApiFetch, type GmailMessage } from "../source
 import type { SourceConfig } from "../types.js";
 import type { SchedulingRequest } from "./requests.js";
 
-export async function readGmailSchedulingThread(source: SourceConfig, request: SchedulingRequest, signal: AbortSignal) {
+/** What a reply in an existing Gmail thread needs: scheduling replies and assessment replies (PANT-1966) both use it. */
+export type GmailReplyTarget = Pick<SchedulingRequest, "account" | "threadId" | "messageId" | "sender" | "receivedAt" | "draft">;
+
+export async function readGmailSchedulingThread(source: SourceConfig, request: GmailReplyTarget, signal: AbortSignal) {
   const token = await getGmailAccessToken(source);
   const profile = await gmailApiFetch("/profile", token, signal) as { emailAddress?: string };
   if (profile.emailAddress?.toLowerCase() !== request.account) throw new Error("The Gmail read connection belongs to another mailbox.");
@@ -27,7 +30,7 @@ export function mailboxAddress(value: string): string | undefined {
   return addressPattern.test(email) ? email.toLowerCase() : undefined;
 }
 
-export async function prepareGmailDelivery(source: SourceConfig, request: SchedulingRequest, original: GmailMessage, signal: AbortSignal) {
+export async function prepareGmailDelivery(source: SourceConfig, request: GmailReplyTarget, original: GmailMessage, signal: AbortSignal) {
   const provider = GMAIL_SEND_PROVIDER;
   const backend = sessionBackendFrom(source);
   const stored = await loadTokenSet(provider, source.id, backend);

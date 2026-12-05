@@ -3,6 +3,8 @@ import { computeApplicationAnalytics, type AnalyticsApplication } from "@/lib/me
 import type { countFeedbackReasons } from "@/lib/metrics/feedback";
 import { PositioningPanel, type ScreeningBlockers } from "./positioning-panel";
 import { ApplicationAnalyticsPanel } from "./application-analytics-panel";
+import { AssessmentAnalyticsPanel } from "./assessment-analytics-panel";
+import type { AssessmentAnalytics } from "@/lib/metrics/assessment-analytics";
 
 
 // gigradar-command-center epic, metrics-page story. The founding
@@ -127,6 +129,7 @@ export function MetricsClient({
   now,
   analyticsMinimum,
   reasonsByRange,
+  assessmentsByRange,
   blockers,
   ghostAfterDays,
 }: {
@@ -139,6 +142,7 @@ export function MetricsClient({
   blockers: ScreeningBlockers;
   ghostAfterDays: number;
   reasonsByRange: Record<MetricsDateRange, ReturnType<typeof countFeedbackReasons>>;
+  assessmentsByRange: Record<MetricsDateRange, AssessmentAnalytics>;
 }) {
   const [range, setRange] = useState<MetricsDateRange>("30d");
 
@@ -279,6 +283,7 @@ export function MetricsClient({
       </section>
       <PositioningPanel analytics={analytics} gigs={gigs} blockers={blockers} />
       <ApplicationAnalyticsPanel analytics={analytics} range={range} reasons={reasonsByRange[range]} />
+      <AssessmentAnalyticsPanel analytics={assessmentsByRange[range]} />
     </main>
   );
 }

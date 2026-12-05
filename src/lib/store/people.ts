@@ -14,6 +14,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { listApplications, listStageHistory } from "./applications.js";
+import { listAssessmentHistory, type AssessmentHistoryEntry } from "./assessments.js";
 import { getDb, withTransaction } from "./db.js";
 import { getGig, listGigs, type DbOption } from "./gigs.js";
 import { foldText, keyTokens } from "./text-key.js";
@@ -612,6 +613,16 @@ export interface CompanyRollup {
   lastOutcome: { outcome: CompanyOutcome; at: string; gigKey: string } | null;
   /** The applications counted, newest first. */
   gigKeys: string[];
+  /**
+   * How the company screens with assessments (PANT-1966): every invite on
+   * record for its applications or under its name, oldest first, with the
+   * kind and the application's step when it came. `algorithmQuizSteps` lists
+   * the steps at which it sent an algorithmic puzzle or multiple-choice quiz.
+   */
+  assessments: {
+    invites: Array<Pick<AssessmentHistoryEntry, "gigKey" | "kind" | "step" | "beforeConversation" | "observedAt" | "decision">>;
+    algorithmQuizSteps: string[];
+  };
 }
 
 /**
@@ -698,7 +709,18 @@ export function companyRollup(companyId: number, opts: DbOption = {}): CompanyRo
     rejected: rejected.size,
     lastOutcome: events[0] ?? null,
     gigKeys: applications.map((a) => a.gigKey),
+    assessments: companyAssessments(company.key, applicationKeys, db),
   };
+}
+
+function companyAssessments(key: string, gigKeys: ReadonlySet<string>, db: ReturnType<typeof open>): CompanyRollup["assessments"] {
+  const invites = listAssessmentHistory({ db })
+    .filter((entry) => (entry.gigKey && gigKeys.has(entry.gigKey)) || (entry.company && companyMemoryKey(entry.company) === key))
+    .map(({ gigKey, kind, step, beforeConversation, observedAt, decision }) => ({ gigKey, kind, step, beforeConversation, observedAt, decision }));
+  const steps = invites
+    .filter((invite) => invite.kind === "algorithmic" || invite.kind === "multiple-choice")
+    .map((invite) => invite.beforeConversation ? `${invite.step ?? "unknown"} (before any conversation)` : invite.step ?? "unknown");
+  return { invites, algorithmQuizSteps: [...new Set(steps)] };
 }
 
 /** A rollup for every company on record, most applications first. */
