@@ -3,6 +3,8 @@ import type { Gig as LeadGig } from "../types.js";
 import { classifyMailOutcome, matchMailOutcome, senderDomain, type MailOutcome } from "../inbox/outcomes.js";
 import { recordApplication } from "./applications.js";
 import { classifyInboxMessage, currentMessageText, type InboxMessage } from "../inbox/classify.js";
+import { inviteFromMail, parseCalendarInvite } from "../inbox/interview-invite.js";
+import { ingestInvite } from "../apply/interview-rounds.js";
 import { getDb, withTransaction } from "./db.js";
 import { listGigs, setOutcome, setStatus, type DbOption } from "./gigs.js";
 
@@ -87,6 +89,27 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         const lead = outcome === "other" ? extractInboxLead(message, sourceId) : undefined;
         saveSweepFields.run(classification.kind === "waiting-on-me" ? message.sender.slice(0, 250) : null,
           lead ? JSON.stringify(lead) : null, lead ? "pending" : null, mailbox, message.id);
+      }
+      // Interview rounds (#298): a calendar invite creates or updates its
+      // round; an interview mail without one records an unscheduled round.
+      // Only for a gig with an application on file, and only the first time
+      // the message is recorded, so a re-read never undoes the owner's edits.
+      const invite = message.calendar ? parseCalendarInvite(message.calendar, { exclude: [mailbox] }) : undefined;
+      if (saved.changes && (invite || outcome === "interview")) {
+        let roundGig = gig;
+        if (!roundGig && invite) {
+          roundGig = matchGig({ ...message, subject: `${message.subject} ${invite.summary ?? ""}` }, gigs);
+          const thread = threadGigs.all(mailbox, message.threadId) as { gig_key: string }[];
+          if (!roundGig && thread.length === 1) roundGig = gigsByKey.get(thread[0]!.gig_key);
+        }
+        if (roundGig && application.get(roundGig.key)) {
+          ingestInvite(roundGig.key, invite ?? inviteFromMail(message), {
+            source: invite ? "calendar" : "mail", evidence: `mail:${message.id}`, stageSource: "mail",
+            at: new Date(message.receivedAt).toISOString(), threadUid: `mail-thread:${message.threadId}`,
+            // An interview mail's stage change is made below, under the mail sweep's own rules.
+            followStage: outcome !== "interview",
+          }, { db });
+        }
       }
       if (!gig || outcome === "other" || !saved.changes) continue;
 
