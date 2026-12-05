@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { localTrackerRecipes, trackerRecipeDirectory } from "../local-recipes.js";
 import { appliedPageUrl, pageShape, readRecipeRows, trackerRecipe } from "../recipe.js";
 import { assertSyntheticFixture, makeTrackerFixture } from "../scaffold-fixture.js";
+import { getTracker } from "../tracker.js";
 import { registeredTrackerSourceIds } from "../register-all.js";
 
 const recipe = trackerRecipe.parse({
@@ -70,6 +71,7 @@ describe("tracker scaffolding", () => {
       fs.writeFileSync(invalid, "{");
       expect(localTrackerRecipes()).toEqual([recipe]);
       expect(registeredTrackerSourceIds()).toEqual(expect.arrayContaining(["sample-board", "wellfound"]));
+      expect(getTracker("sample-board")?.parse?.(board)).toEqual(readRecipeRows(board, recipe));
     } finally {
       fs.rmSync(file);
       fs.rmSync(invalid);

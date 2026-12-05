@@ -133,15 +133,17 @@ export async function captureAppliedPage(cfg: SourceConfig, listUrl: string, row
 }
 
 export function trackerFromRecipe(recipe: TrackerRecipe): StatusTracker {
+  const parse = (html: string) => readRecipeRows(html, recipe);
   return {
     id: recipe.id,
     label: recipe.id,
     auth: "browser-session",
     listUrl: recipe.listUrl,
     labels: Object.fromEntries(recipe.labels.map(({ label, stage }) => [label, { stage }])),
+    parse,
     async fetchApplications(cfg) {
       const ready = recipe.selectors.empty ? `${recipe.selectors.row}, ${recipe.selectors.empty}` : recipe.selectors.row;
-      return readRecipeRows(await captureAppliedPage(cfg, recipe.listUrl, ready), recipe);
+      return parse(await captureAppliedPage(cfg, recipe.listUrl, ready));
     },
   };
 }
