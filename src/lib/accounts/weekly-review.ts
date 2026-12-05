@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { withBrowserSession } from "../auth/browser-session.js";
 import { weeklyNetworkingSuggestions } from "../store/networking.js";
-import { latestProfileViews } from "../store/profile-snapshots.js";
+import { profileViewRevisions, latestProfileViews } from "../store/profile-snapshots.js";
 import { listWatchCaptures } from "../store/platform-watch.js";
 import { getWeeklyReview, hasWeeklyReview, saveWeeklyReview, type ReviewAction } from "../store/weekly-reviews.js";
 import type { DbOption } from "../store/gigs.js";
@@ -13,6 +13,7 @@ import { importPlatformCapture, platformWatchPlan } from "./platform-watch.js";
 import { WatchPageUrl, watchPageExtractor, type WatchPageKind } from "./platform-watch-page.js";
 import { getPlatform } from "./platforms.js";
 import { auditProfiles } from "./profile-audit.js";
+import { diffProfileFields } from "./profile-snapshot.js";
 import type { ProfileFinding } from "./profile-audit-rules.js";
 
 type CapturePage = { kind: "profile" | WatchPageKind; url: string; label: string };
@@ -63,6 +64,7 @@ const readAttachedPage: CaptureHtml = (target, { account, cdpUrl }) => withBrows
   sourceId: account.platform,
   url: target.url,
   cdpUrl,
+  attended: false,
   allowedOrigins: [new URL(target.url).hostname],
   isAuthenticated: async (page) => {
     const current = new URL(page.url());
@@ -100,7 +102,7 @@ export async function runWeeklyReview(input: {
   const takenAt = now.toISOString();
   const since = getWeeklyReview(undefined, opts).review?.takenAt ?? "";
   const review: WeeklyReview = { slot, takenAt, accounts: [], improvementIdeas: [] };
-  const profiles = new Map<string, ReturnType<typeof latestProfileViews>>();
+  const profiles = new Map<string, ReturnType<typeof profileViewRevisions>>();
   const sources = config.sources ?? [];
 
   for (const account of config.accounts ?? []) {
@@ -128,21 +130,17 @@ export async function runWeeklyReview(input: {
         ? previousProfiles.some((view) => view.url === page.url && view.takenAt > since && view.takenAt <= takenAt)
         : watchHistory.some((capture) => capture.kind === page.kind && capture.url === page.url && capture.takenAt > since && capture.takenAt <= takenAt);
       try {
-        if (imported) continue;
         if (!cdpUrl && !(profile && account.platform === "website" && account.profileUrl)) {
-          manual.push(manualPage(account.id, page));
+          if (!imported) manual.push(manualPage(account.id, page));
           continue;
         }
         const html = cdpUrl ? await captureHtml(page, { account, cdpUrl }) : undefined;
         const kind = page.kind;
         if (kind === "profile") {
-          const result = await importProfileSnapshot({
+          await importProfileSnapshot({
             accountId: account.id, takenAt,
             ...(html === undefined ? { fetchWebsite: true } : { html, url: page.url }),
           }, opts);
-          for (const { snapshot, changes } of result.imported) {
-            for (const { field } of changes) entry.changes.push({ description: `Profile ${snapshot.view} changed ${field}.`, url: page.url });
-          }
         } else {
           if (!html || (kind === "navigation" && !watchPageExtractor(kind, page.url).parse(html).length)) {
             throw new Error("No navigation found.");
@@ -150,7 +148,7 @@ export async function runWeeklyReview(input: {
           await importPlatformCapture({ accountId: account.id, kind, url: page.url, html, takenAt }, opts);
         }
       } catch (error) {
-        manual.push(manualPage(account.id, page));
+        if (!imported) manual.push(manualPage(account.id, page));
         const captureBlocked = error instanceof Error && ["BrowserAttachError", "SessionAuthError", "VerificationChallengeError"]
           .some((name) => error.constructor.name === name);
         if (!captureBlocked) review.improvementIdeas.push({
@@ -159,12 +157,18 @@ export async function runWeeklyReview(input: {
       }
     }
     if (manual.length || missing.length) entry.needsHuman = { pages: manual, missing };
-    const currentViews = latestProfileViews(account.id, account.platform, opts);
-    profiles.set(account.id, currentViews);
-    // A manual import between runs is also a fresh observation. Compare it
-    for (const view of currentViews) {
-      if (view.takenAt <= since || view.takenAt >= takenAt || !view.url) continue;
-      entry.changes.push({ description: `New ${view.view} profile snapshot.`, url: view.url });
+    const revisions = profileViewRevisions(account.id, account.platform, takenAt, opts);
+    profiles.set(account.id, revisions);
+    for (const { snapshot, previous, startedAt } of revisions.values()) {
+      if (startedAt <= since || !snapshot.url) continue;
+      const url = snapshot.url;
+      if (!previous) {
+        entry.changes.push({ description: `First ${snapshot.view} profile snapshot.`, url });
+      } else {
+        for (const { field } of diffProfileFields(previous.fields, snapshot.fields)) {
+          entry.changes.push({ description: `Profile ${snapshot.view} changed ${field}.`, url });
+        }
+      }
     }
 
     watchHistory = listWatchCaptures(account, -1, opts);
@@ -182,7 +186,7 @@ export async function runWeeklyReview(input: {
           accountId: account.id, title: `Review ${item.title}`, url, rank: item.kind === "program" ? 20 : 40,
           proposedText: wording?.action ?? `Review ${item.title} and decide whether to take part.`,
           prep: [wording?.relevance, item.dates, item.terms, "Confirm the latest details on the platform."].filter(Boolean).join(" "),
-        }, item));
+        }, [capture.id, item]));
       }
     }
   }
@@ -198,13 +202,14 @@ export async function runWeeklyReview(input: {
       ranked.set(`${item.view}:${item.field}`, item);
     }
     for (const item of ranked.values()) {
-      const observed = profiles.get(accountId)?.find(({ view }) => view === item.view);
+      const observed = profiles.get(accountId)?.get(item.view);
       entry.suggestions.push(suggestion({
         accountId, title: `Update profile ${item.field} (${item.view})`, url: item.editUrl, rank: 10,
         proposedText: item.proposedText, prep: "Check the profile finding and confirm this wording before editing.",
-      }, observed?.fields));
+      }, observed?.id));
     }
-    for (const item of networking.filter((item) => item.platform === platform)) {
+    const primaryForPlatform = review.accounts.find((account) => account.platform === platform)?.accountId === accountId;
+    for (const item of networking.filter((item) => primaryForPlatform && item.platform === platform)) {
       const url = publicUrl(item.url ?? undefined);
       if (!url) continue;
       entry.suggestions.push(suggestion({

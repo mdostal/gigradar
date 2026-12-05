@@ -62,7 +62,7 @@ describe("app resources", () => {
     }
   });
 
-  it("each open_* tool points at its app resource", async () => {
+  it("each app tool points at its app resource", async () => {
     const { client, close } = await connectedClient();
     try {
       const { tools } = await client.listTools();
@@ -70,6 +70,7 @@ describe("app resources", () => {
       expect(meta("open_shortlist")).toBe(APP_URIS.shortlist);
       expect(meta("open_gig")).toBe(APP_URIS["gig-detail"]);
       expect(meta("open_draft")).toBe(APP_URIS["draft-review"]);
+      expect(meta("get_weekly_review")).toBe(APP_URIS["weekly-review"]);
     } finally {
       await close();
     }

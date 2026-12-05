@@ -36,11 +36,11 @@ function captureUrl(value: string): string {
 export function platformWatchPlan(accountId: string, page?: z.infer<typeof WatchPageInput>, raw = readRawConfig()) {
   const account = requireAccount(accountId, raw);
   const platform = getPlatform(account.platform);
-  const pages = [
+  const pages: { kind: z.infer<typeof WatchPageKind>; label: string; url: string; confirmed: boolean }[] = [
     ...(platform?.home ? [{ kind: "navigation", label: platform.label, url: platform.home, confirmed: false }] : []),
-    ...(platform?.programPages.map((item) => ({ ...item, kind: "program" })) ?? []),
-    ...(platform?.notificationPages.map((item) => ({ ...item, kind: "notifications" })) ?? []),
-    ...(platform?.changelogPages?.map((item) => ({ ...item, kind: "changelog" })) ?? []),
+    ...(platform?.programPages.map((item) => ({ ...item, kind: "program" as const })) ?? []),
+    ...(platform?.notificationPages.map((item) => ({ ...item, kind: "notifications" as const })) ?? []),
+    ...(platform?.changelogPages?.map((item) => ({ ...item, kind: "changelog" as const })) ?? []),
   ];
   return {
     accountId,
