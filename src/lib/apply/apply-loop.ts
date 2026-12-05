@@ -26,7 +26,7 @@ import { answerQuestionKey } from "./answer-question.js";
 import { evaluateAutoFire } from "./autofire.js";
 import { chooseResume } from "./resume-choice.js";
 import { findDuplicateApplication } from "./dedupe.js";
-import { splitJobUrls } from "./job-url.js";
+import { applyTargetUrl, splitJobUrls } from "./job-url.js";
 import { sentFromAddress } from "./sent-from.js";
 import {
   registerBuiltinAtsDrivers,
@@ -162,7 +162,7 @@ export function enqueueGigForApply(
 ): { item: StoredApplyQueueItem; created: boolean } {
   const gig = getGig(gigKey, { db: opts.db });
   if (!gig) throw new Error(`apply queue: no gig with key "${gigKey}"`);
-  const url = opts.url ?? gig.url;
+  const url = opts.url ?? applyTargetUrl(gig);
   return enqueueApplication(
     {
       gigKey,

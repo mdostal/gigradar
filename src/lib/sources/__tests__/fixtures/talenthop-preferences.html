@@ -1,0 +1,42 @@
+<!doctype html>
+<!-- Invented, anonymised TalentHop-style preferences page, set up to match the test config (PANT-1961). -->
+<html><head><title>Preferences</title></head>
+<body>
+<main>
+  <section class="resume-card">
+    <h2>Your resume</h2>
+    <p>alex-rivera-resume-2026.pdf</p>
+    <p>Uploaded 2026-11-02</p>
+  </section>
+  <form id="prefs">
+    <div data-preference="Target roles">
+      <span class="tag selected">Fractional CTO</span>
+      <span class="tag selected">VP Engineering</span>
+    </div>
+    <div>
+      <label for="min-salary">Minimum annual salary</label>
+      <input id="min-salary" name="salary" value="$200,000">
+    </div>
+    <div role="group" aria-label="Workplace">
+      <button type="button" aria-pressed="true">Remote</button>
+      <button type="button" aria-pressed="false">Hybrid</button>
+      <button type="button" aria-pressed="false">On-site</button>
+    </div>
+    <div>
+      <label for="seniority">Seniority</label>
+      <select id="seniority" name="seniority">
+        <option value="senior">Senior</option>
+        <option value="director">Director</option>
+        <option value="executive" selected>Executive</option>
+      </select>
+    </div>
+    <fieldset>
+      <legend>Employment type</legend>
+      <label><input type="checkbox" name="type" value="full-time" checked> Full-time</label>
+      <label><input type="checkbox" name="type" value="contract" checked> Contract</label>
+      <label><input type="checkbox" name="type" value="part-time" checked> Part-time</label>
+      <label><input type="checkbox" name="type" value="internship"> Internship</label>
+    </fieldset>
+  </form>
+</main>
+</body></html>
