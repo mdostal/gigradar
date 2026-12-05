@@ -91,7 +91,7 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
       const domain = senderDomain(message.sender);
       const text = currentMessageText(message);
       const deadlines = outcome === "rejection" ? [] : extractDeadlines(text, message.receivedAt);
-      const assessmentContext = { relativeTo: message.receivedAt, domains: message.assessmentDomains };
+      const assessmentContext = { relativeTo: message.receivedAt, domains: [...(message.assessmentDomains ?? []), ...(domain ? [domain] : [])] };
       const request = outcome === "rejection" ? undefined : extractAssessment(text, assessmentContext);
       const at = new Date(message.receivedAt).toISOString();
       let gig: Gig | undefined;
@@ -126,8 +126,9 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         const earlyStage = hasEarlyStage(gig?.key, at, { db });
         const details = earlyStage ? extractAssessment(text, { ...assessmentContext, earlyStage }) ?? request : request;
         // A deadline-only update with no identifying details follows the mail thread.
-        const key = details.format || details.platform || !details.deadline
-          ? evidence : JSON.stringify([mailbox, "thread", message.threadId]);
+        const deadlineOnly = details.deadline && !details.format && !details.platform && details.minutes === null
+          && details.attemptLimit === null && !details.tests && !details.languages && !details.proctoring && !details.rules;
+        const key = deadlineOnly ? JSON.stringify([mailbox, "thread", message.threadId]) : evidence;
         saveAssessmentRequest({ source: "mail", key, gigKey: gig?.key, evidence, observedAt: at, details }, { db });
       }
       markAssessmentChecked.run(mailbox, message.id);

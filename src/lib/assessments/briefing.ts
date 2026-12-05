@@ -27,6 +27,7 @@ export function extractAssessment(text: string, context: {
     : takeHome.test(visible) ? "Take-home assignment"
     : coding.test(visible) ? "Coding assessment" : null;
   if ((!format && !request.test(visible) && !(context.board && /^assessment\b/i.test(visible)))
+    && !/\b(?:invited to|please) (?:take|complete) (?:this |the |your |a )?test\b/i.test(visible)
     || completed.test(visible)) return undefined;
 
   const named = assessmentProviders.filter(({ name, domain }) =>
@@ -35,7 +36,7 @@ export function extractAssessment(text: string, context: {
   const statedPlatform = /\b(?:platform|provider)\s*:\s*([\w.-]+(?: [\w.-]+){0,2})(?=[.;,]|$)/i.exec(visible)?.[1];
   const platform = named.length === 1 ? named[0]?.name ?? null : statedPlatform ?? null;
   const deadlineText = visible.replace(new RegExp(`(?:${oneWay.source}|${aiInterview.source}|${takeHome.source}|${coding.source})`, "gi"), "assessment");
-  const labeledDeadline = deadlineText.replace(/\b(?:deadline|due|expires)\s*:\s*/gi, "assessment deadline: ");
+  const labeledDeadline = deadlineText.replace(/(^|[.!?;]\s*)(?:deadline|due|expires)\s*:\s*/gi, "$1assessment deadline: ");
   const deadline = extractDeadlines(labeledDeadline, context.relativeTo).find(({ kind }) => kind === "assessment")?.dueAt ?? null;
 
   // Remove due windows before looking for a stated work duration.
