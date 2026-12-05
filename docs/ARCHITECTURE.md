@@ -1477,16 +1477,12 @@ not a public tool you can install. This section documents an
 owner-selectable alternative to the local AES-256-GCM vault for storing a
 captured browser session — never a forced migration, gracefully absent
 (not broken, and never shown in the UI at all) for OSS users without
-Portunus installed. If you'd rather store sessions in your own secrets
-backend (1Password CLI, Vault, etc.), `session-backend.ts`'s
-`SessionBackend` union is the extension point to fork/add a case to today;
-a real registered-plugin interface for this is a reasonable follow-up, not
-yet built.
-`isPortunusAvailable()` runs a real, live `portunus --version` check
-(cached per-process, never assumed) before anything tries to use it.
-`sessionBackendFrom(cfg)` resolves `SourceConfig.settings.sessionBackend`
-(`"local"`, the default when absent, or `"portunus"`; throws on any other
-value). `writeSessionViaPortunus()`/`readSessionViaPortunus()` shell out to
+Portunus installed. The `SessionBackend` interface in `session-backend.ts`
+defines session reads and writes. The factories in `session-store.ts`
+implement the contract for local encrypted files, the Portunus CLI and
+the Pantheon secrets facade. `sessionBackendFrom(cfg)` resolves
+`SourceConfig.settings.sessionBackend` (`"local"` by default, `"portunus"`,
+or `"pantheon"`; throws on an invalid value). `writeSessionViaPortunus()`/`readSessionViaPortunus()` shell out to
 `portunus session store/load <site> <account> --stdin` — the session JSON
 is piped via stdin on write and read back from Portunus's own 0600 tempfile
 on load (deleted immediately after reading), **never** as a command-line

@@ -111,7 +111,8 @@ encrypted local vault.
 Import the site's Playwright storageState as compact JSON with `cookies`
 and `origins` into your vault. Tag it with
 `provider=<source-id>,kind=browser-session,project=gigradar`.
-The app reads the latest value through the secrets facade on each use and
+Add that exact selector to the GigRadar entry in the facade’s caller
+registry (`inject.selectors`). The app reads the latest value on each use and
 filters it to the source's allowed origins. Update or rotate the session
 in the vault. The Pantheon adapter supports replay only.
 
