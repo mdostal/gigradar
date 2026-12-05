@@ -22,6 +22,10 @@ import {
   startApplyAttempt,
 } from "../../store/index.js";
 import type { Config } from "../../types.js";
+import { applyKnowledgeFromConfig } from "../apply-loop.js";
+import { resolveAnswers } from "../engine/answers.js";
+import { smartRecruitersDriver } from "../engine/drivers/smartrecruiters.js";
+import { explainGate, gate } from "../../matching/gate.js";
 import { findDuplicateApplication } from "../dedupe.js";
 import {
   DEFAULT_PLATFORM_RATE_LIMITS,
@@ -77,6 +81,52 @@ function runOne(platform: string, config: Pick<Config, "apply">, minute: number,
   );
   return next.item.gigKey;
 }
+
+describe("private profile pay floor", () => {
+  it("filters by ceiling, orders claims, and emits only asks in form actions", () => {
+    const config: Config = {
+      profile: { name: "Example", roles: [], skills: [], timezone: "UTC" },
+      sources: [],
+      groups: [{
+        id: "contract", label: "Contract",
+        needs: {
+          freshStageOnly: false, remoteOnly: false,
+          engagementProfiles: [{
+            id: "contract", label: "Contract", types: ["contract"], rateUnit: "hour",
+            minRate: 155, highRate: 200, maxHours: 30, maxHoursAtHighRate: 40,
+            privateFloor: 117, askRate: 161,
+          }],
+        },
+      }],
+    };
+    const needs = config.groups[0]!.needs;
+    const listing = { sourceId: "src", title: "Example", url: "https://example.test/job" };
+    const below = { ...listing, externalId: "below", rate: { max: 111, unit: "hour" as const } };
+    const eligible = { ...listing, externalId: "eligible", rate: { min: 105, max: 145, unit: "hour" as const } };
+    const unknown = { ...listing, externalId: "unknown", rate: { min: 110, unit: "hour" as const } };
+    recordScan([{ sourceId: "src", gigs: [below, eligible, unknown] }], { db, now: at(-60) });
+
+    expect(gate(below, needs, config.profile).pass).toBe(false);
+    expect(gate(eligible, needs, config.profile).pass).toBe(true);
+    expect(gate(unknown, needs, config.profile).pass).toBe(true);
+    expect(JSON.stringify([gate(below, needs, config.profile), explainGate(eligible, needs, config.profile)])).not.toContain("117");
+
+    enqueue("below", "greenhouse", { hasDraft: true, payTop: 111 });
+    enqueue("unknown", "greenhouse", { hasDraft: true });
+    enqueue("eligible", "greenhouse", { payTop: 145 });
+    expect(nextApplyItem({ platform: "greenhouse", config, now: at(0) }, { db }).item?.gigKey).toBe("src:eligible");
+
+    const question = { id: "rate", label: "Desired hourly rate", control: "native", kind: "number" as const, required: true, selector: "#rate" };
+    const snapshot = { driverId: smartRecruitersDriver.id, questions: [question], errors: [], state: "form" as const, url: listing.url };
+    for (const [id, ask] of [["eligible", "145"], ["unknown", "161"]]) {
+      const knowledge = applyKnowledgeFromConfig(config, { db, gigKey: `src:${id}` });
+      const { resolved } = resolveAnswers([question], knowledge);
+      const actions = smartRecruitersDriver.plan(snapshot, resolved);
+      expect(actions).toContainEqual(expect.objectContaining({ value: ask }));
+      expect(JSON.stringify(actions)).not.toContain("117");
+    }
+  });
+});
 
 describe("platformDailyCap / remainingToday", () => {
   it("ships a default for LinkedIn Easy Apply and leaves every other platform uncapped", () => {

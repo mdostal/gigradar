@@ -37,7 +37,7 @@ const fixtures: FormFixture[] = [
         first_name: { value: "Jordan", source: "profile" },
         resume: { value: "ai-agentic", source: "resume" },
         authorization: { value: "Yes", source: "answer-memory" },
-        salary: { value: "290000", source: "answer-memory" },
+        salary: { value: "193400", source: "config" },
       },
     },
   },
@@ -91,7 +91,7 @@ const fixtures: FormFixture[] = [
     }],
     expected: {
       outcome: "submit", resumeId: null,
-      answers: { salary: { value: "290000", source: "answer-memory" } },
+      answers: { salary: { value: "193400", source: "config" } },
     },
   },
   {
@@ -189,7 +189,7 @@ export function loadEngineSuite(): EvalSuite {
   }
   const dir = "src/lib/evals/apply-quality/fixtures/engine";
   const knowledge = ApplicantKnowledgeSchema.parse(BUILTIN_KNOWLEDGE);
-  knowledge.rateAsks = { hourly: 250 };
+  knowledge.rateAsks = { hourly: 250, annual: 193_400 };
   knowledge.answers.push(
     { id: "ans-proposal", question: "Proposal", answer: "I build reliable data pipelines." },
     { id: "ans-office", question: "Preferred office", answer: "East Campus" },

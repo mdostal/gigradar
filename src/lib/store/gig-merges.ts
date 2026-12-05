@@ -20,6 +20,7 @@ const COLLISION_KEYS: Partial<Record<string, string[]>> = {
   company_applications: ["company_id"],
   needs_answer_gigs: ["needs_answer_id", "platform"],
   adapter_run_results: ["run_id"],
+  resume_overrides: [],
 };
 
 const TABLES = [
@@ -29,6 +30,7 @@ const TABLES = [
   "autofire_decisions", "resume_review_suggestions", "adapter_run_results",
   "apply_queue", "apply_attempts", "needs_answer_gigs", "consent_log",
   "person_applications", "company_applications", "interactions", "gig_aliases", "mail_moves", "scheduling_requests",
+  "resume_overrides",
 ] as const;
 
 const SNAPSHOT_TABLES = [...TABLES, "apply_cover_letter_settings", "apply_browser_reports"] as const;

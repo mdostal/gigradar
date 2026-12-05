@@ -1,7 +1,7 @@
 import { sameCompanyRole, type CompanyRole } from "../apply/dedupe.js";
 import { classifyInboxMessage, currentMessageText, isInboxConfirmation, type InboxMessage } from "./classify.js";
 
-export type MailOutcome = "confirmation" | "rejection" | "interview";
+export type MailOutcome = "confirmation" | "rejection" | "interview" | "assessment" | "offer";
 export type MailOutcomeClassification = MailOutcome | "other";
 
 export function classifyMailOutcome(message: InboxMessage): MailOutcomeClassification {
@@ -9,6 +9,9 @@ export function classifyMailOutcome(message: InboxMessage): MailOutcomeClassific
   const text = currentMessageText(message);
   if (classification === "decline" || /\b(?:you were|you have) not (?:been )?selected\b|\bposition has been filled\b/i.test(text)) {
     return "rejection";
+  }
+  if (/\b(?:pleased|delighted|excited) to offer you (?:the |a |our )?(?:position|role|job)\b|\b(?:attached|enclosed) (?:is|find) your (?:formal |written )?offer (?:letter|of employment)\b/i.test(text)) {
+    return "offer";
   }
   const interviewInvitation = /\b(?:interview invitation|interview request|(?:invite you|invitation) to interview)\b/i;
   const interviewAction = /\b(?:please|can you|could you|would you|we(?:'d| would) like to)\s+(?:schedule|book|arrange|set up|confirm|select|choose)\b[^.!?]{0,60}\binterview\b|\byour availability for (?:an? )?interview\b/i;
