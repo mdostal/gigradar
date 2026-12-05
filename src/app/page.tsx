@@ -1,3 +1,4 @@
+import { BoardSyncStatus } from "./board-sync-status";
 import { TrackerIntegrationPrompt } from "./tracker-integration-prompt";
 import { registeredTrackerSourceIds } from "@/lib/trackers/register-all";
 import { ApplicationDueList } from "./application-due-list";
@@ -43,6 +44,7 @@ export default function HomePage() {
   return (
     <main className="mx-auto max-w-[88rem] p-6">
       <DashboardOverviewClient gigs={gigs} drafts={drafts} submissions={submissions} now={now} />
+      <BoardSyncStatus />
       {trackerOffers.map(({ id }) => <TrackerIntegrationPrompt key={id} sourceId={id} showSource />)}
       <ApplicationDueList items={listApplicationDue(rules, now)} now={now} timezone={timezone} />
     </main>

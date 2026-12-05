@@ -147,3 +147,21 @@ describe("gofractionalTracker", () => {
     expect(withBrowserSessionMock).not.toHaveBeenCalled();
   });
 });
+
+describe("the live past-jobs markup (read signed in, 2026-12-04)", () => {
+  const job = (id: string, title: string, company: string, label: string) =>
+    `<li><div aria-hidden="true"><img alt=""></div><div><div><div><a href="/work/jobs/cm${id}0000000000000000000"><span>View </span>${title}<span> at ${company}</span></a></div><p>${company} · Engineering · remote · <span>Job ID #${id}</span></p></div><div><p><span>$6,300/month</span></p><p>20 h a week</p></div><div><span><span data-variant="destructive">${label}</span></span><p>Updated 3 months ago</p></div></div></li>`;
+  const page = `<html><body><main><button aria-expanded="true">Past jobs (3)</button><section><h2>Past jobs</h2><ul>${job("cmsjcyc1", "Fractional Senior Developer", "Acme Robotics", "Not selected")}${job("cmrb82x0", "Fractional Engineering Leader", "Harbor Labs", "Job closed")}<li><div aria-hidden="true">H</div><div><div><div><a href="https://www.gofractional.com/job/fractional-cto-cmux082c" target="_blank" aria-label="View Fractional CTO at Healthcare Software Company (opens in a new tab)">Fractional CTO</a></div><p>Healthcare Software Company · Engineering · Remote · <span>Job ID #cmux082c</span></p></div><div><p><span>$130-$155/hr</span></p><p>5–10 h a week</p></div><div><span><span>Not selected</span></span><p>Updated 22 days ago</p></div></div></li></ul></section></main></body></html>`;
+
+  it("reads the title from the link's own text and the company from the Job ID line", () => {
+    const rows = gofractionalTracker.parse!(page);
+    expect(rows.map((r) => [r.jobId, r.title, r.company, r.stageLabel, r.updatedText])).toEqual([
+      ["cmsjcyc1", "Fractional Senior Developer", "Acme Robotics", "Not selected", "Updated 3 months ago"],
+      ["cmrb82x0", "Fractional Engineering Leader", "Harbor Labs", "Job closed", "Updated 3 months ago"],
+      // Most jobs link to the public posting, with no spans around the title.
+      ["cmux082c", "Fractional CTO", "Healthcare Software Company", "Not selected", "Updated 22 days ago"],
+    ]);
+    expect(rows[2]!.jobUrl).toBe("https://www.gofractional.com/job/fractional-cto-cmux082c");
+    expect(rows[0]!.applicationUrl).toBe("https://app.gofractional.com/work/jobs/cmcmsjcyc10000000000000000000");
+  });
+});

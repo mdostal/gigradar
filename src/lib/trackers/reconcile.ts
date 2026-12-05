@@ -303,6 +303,7 @@ export function applyTrackerRows(tracker: StatusTracker, rows: readonly TrackerR
 export async function syncTracker(trackerId: string, config: Config, opts: ReconcileOptions = {}): Promise<TrackerSyncResult> {
   const tracker = getTracker(trackerId);
   if (!tracker) throw new Error(`no status tracker registered with id "${trackerId}"`);
+  if (tracker.statusSource === "mail-only") throw new Error(`status tracker "${trackerId}" uses application email for status updates`);
   if (!tracker.fetchApplications) {
     throw new Error(`status tracker "${trackerId}" has no fetch of its own: read its applications page in a signed-in browser and import the rows (import_tracker_rows).`);
   }

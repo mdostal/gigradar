@@ -10,7 +10,22 @@ import { linkedinTracker } from "./linkedin.js";
 import { getTracker, registerTracker, listTrackers, trackerSourceId, type StatusTracker } from "./tracker.js";
 import { wellfoundTracker } from "./wellfound.js";
 
-export const BUILTIN_TRACKERS: readonly StatusTracker[] = [gofractionalTracker, linkedinTracker, wellfoundTracker, ...communityRecipes.map((recipe) => trackerFromRecipe(trackerRecipe.parse(recipe)))];
+const fractionalJobsTracker: StatusTracker = {
+  id: "fractionaljobs",
+  label: "FractionalJobs",
+  auth: "none",
+  statusSource: "mail-only",
+  listUrl: "https://www.fractionaljobs.io/",
+  labels: {},
+};
+
+export const BUILTIN_TRACKERS: readonly StatusTracker[] = [
+  fractionalJobsTracker,
+  gofractionalTracker,
+  linkedinTracker,
+  wellfoundTracker,
+  ...communityRecipes.map((recipe) => trackerFromRecipe(trackerRecipe.parse(recipe))),
+];
 
 export function registerAllTrackers(): void {
   for (const tracker of BUILTIN_TRACKERS) {
