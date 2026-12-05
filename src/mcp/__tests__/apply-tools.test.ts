@@ -70,6 +70,45 @@ describe("apply tools", () => {
     }
   });
 
+  it("shares browser observations with the queue and ignores retries after the owner answers", async () => {
+    const gigKey = seed();
+    const { client, close } = await connectedClient();
+    try {
+      const platform = "greenhouse";
+      const observedAt = new Date().toISOString();
+      const report = (reportId: string, result: Record<string, unknown>) =>
+        client.callTool({ name: "report_browser_apply", arguments: { reportId, platform, observedAt, result } });
+      const overview = async () => parseJsonResult(await client.callTool({ name: "get_apply_overview", arguments: {} }));
+      await client.callTool({ name: "enqueue_application", arguments: { gigKey } });
+      const question = {
+        status: "needs-answer", gigKey, reserveSlots: 3,
+        questions: [{ label: QUESTION, kind: "select", options: ["Yes", "No"] }],
+      };
+      expect(parseJsonResult(await report("question", question))).toMatchObject({ replayed: false });
+      const open = parseJsonResult(await client.callTool({ name: "list_needs_answer", arguments: {} })) as { id: number }[];
+      expect(await overview()).toMatchObject({
+        needsAnswer: [{ question: QUESTION, options: ["Yes", "No"], gigs: [{ gigKey, url: expect.stringContaining("/4000001") }] }],
+        platforms: [{ platform, parked: 1, reserveSlots: 3 }],
+      });
+      await client.callTool({ name: "answer_needed", arguments: { id: open[0]!.id, answer: "Yes" } });
+      expect(parseJsonResult(await report("question", question))).toMatchObject({ replayed: true });
+      expect(await overview()).toMatchObject({ needsAnswer: [], platforms: [{ platform, queued: 1 }] });
+
+      const saved = await client.callTool({
+        name: "report_browser_apply",
+        arguments: { reportId: "filled", observedAt: new Date().toISOString(), platform, result: { status: "filled", gigKey } },
+      });
+      expect(parseJsonResult(saved)).toMatchObject({ replayed: false });
+      expect(parseJsonResult(await report("limited", { status: "rate-limited", reserveSlots: 0 }))).toMatchObject({ replayed: false });
+      expect(await overview()).toMatchObject({
+        awaitingSend: [{ gigKey, lastStatus: "filled" }],
+        platforms: [{ platform, holdUntil: expect.any(String), reserveSlots: 0 }],
+      });
+    } finally {
+      await close();
+    }
+  });
+
   it("the read tools answer on an empty store", async () => {
     const { client, close } = await connectedClient();
     try {

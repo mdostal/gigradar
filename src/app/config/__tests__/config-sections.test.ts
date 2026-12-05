@@ -48,6 +48,7 @@ function baseData(overrides: Partial<ConfigPageData> = {}): ConfigPageData {
     portunusAvailable: false,
     sessionReadiness: {},
     sourcesWithOpenIssues: [],
+    trackerSourceIds: [],
     subtitle: "Editing your existing config.json.",
     ...overrides,
   };

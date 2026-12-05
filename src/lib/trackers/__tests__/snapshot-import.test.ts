@@ -114,11 +114,14 @@ describe("page extractors", () => {
       expect(tracker.parse, tracker.id).toBeTypeOf("function");
       // A build helper or an import in the text would be undefined in a page.
       expect(tracker.extractorScript).not.toMatch(/__name|__vite|import\(|require\(/);
-      expect(pages[tracker.id], `add a fixture page for ${tracker.id}`).toBeDefined();
-      for (const page of pages[tracker.id]!) {
-        const rows = evaluateInPage(tracker.extractorScript!, fixture(page));
+      const builtInPages = pages[tracker.id];
+      const htmlPages: string[] = builtInPages ? builtInPages.map(fixture) : [
+        JSON.parse(fs.readFileSync(path.join(FIXTURES, "..", `${tracker.id}.generated.fixture.json`), "utf8")).html,
+      ];
+      for (const html of htmlPages) {
+        const rows = evaluateInPage(tracker.extractorScript!, html);
         expect(rows.length).toBeGreaterThan(0);
-        expect(rows).toEqual(tracker.parse!(fixture(page)));
+        expect(rows).toEqual(tracker.parse!(html));
       }
     }
   });

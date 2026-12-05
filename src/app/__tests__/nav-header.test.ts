@@ -18,7 +18,7 @@ import { groupPillHref, NAV_LINKS } from "../nav-header";
 // `/metrics` by the `metrics-page` story (same epic) -- the founding
 // "weekly throughput overview" success criterion, sits right after Today.
 describe("NAV_LINKS", () => {
-  it("has working links to /, /gigs, /today, /metrics, /evals, /drafts, /applied, /profile-assist, /chat, /issues, /setup, and /config, in that order", () => {
+  it("has working links to /, /gigs, /today, /metrics, /evals, /drafts, /applied, /pipeline, /profile-assist, /chat, /issues, /setup, and /config, in that order", () => {
     expect(NAV_LINKS).toEqual([
       { href: "/", label: "Dashboard" },
       { href: "/gigs", label: "All Gigs" },
@@ -29,6 +29,7 @@ describe("NAV_LINKS", () => {
       { href: "/content", label: "Content" },
       { href: "/apply", label: "Apply" },
       { href: "/applied", label: "Applied" },
+      { href: "/pipeline", label: "Pipeline" },
       { href: "/profile-assist", label: "Profile assist" },
       { href: "/chat", label: "Chat" },
       { href: "/issues", label: "Issues" },

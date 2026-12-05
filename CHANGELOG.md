@@ -28,6 +28,21 @@ All notable changes to this project are documented in this file.
   closing date (JSON-LD `validThrough`, a custom recipe, the Pantheon
   adapter) now keep it on the gig.
 
+- **Interview rounds, per application.** An application that reaches a
+  conversation now has rounds: the type (recruiter, hiring manager,
+  technical, panel, AI or recorded), when, with whom, the link and how it
+  ended. Add one on the interview workspace, upload the `.ics` invite, or
+  let the Gmail follow-up sweep do it: a calendar invite creates the round
+  and a re-sent invite updates it. Times keep the zone they were
+  scheduled in. **Generate prep for this round** writes a packet for that
+  round and carries forward your notes and the questions from earlier
+  rounds. After a round, **Record how it went**: questions you record with
+  your answer are saved to answer memory. The new `/pipeline` page lists
+  every active conversation with its next step and date. Six MCP tools
+  cover the same loop (`list_pipeline`, `list_interview_rounds`,
+  `save_interview_round`, `ingest_interview_invite`,
+  `record_interview_debrief`, `generate_round_prep`).
+
 - **A captcha or emailed code on an application goes to you.** When a
   form stops on a reCAPTCHA, hCaptcha, Cloudflare check or emailed
   security code, gigradar never tries to answer it: the application is

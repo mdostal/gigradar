@@ -25,10 +25,14 @@ export interface PageExtractor {
   parse(html: string): TrackerRow[];
 }
 
-export function pageExtractor(extract: RowExtractor): PageExtractor {
+export function pageExtractor<Args extends unknown[]>(
+  extract: (doc: Document, ...args: Args) => TrackerRow[],
+  ...args: Args
+): PageExtractor {
+  const serializedArgs = args.map((value) => `, ${JSON.stringify(value)}`).join("");
   return {
-    script: `(${extract.toString()})(document)`,
-    parse: (html) => extract(parseHTML(html).document as unknown as Document),
+    script: `(${extract.toString()})(document${serializedArgs})`,
+    parse: (html) => extract(parseHTML(html).document as unknown as Document, ...args),
   };
 }
 
