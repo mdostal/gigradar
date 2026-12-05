@@ -8,7 +8,7 @@ import type { DbOption } from "../store/gigs.js";
 import type { SourceConfig } from "../types.js";
 import type { InboxMessage } from "./classify.js";
 
-const FOLLOWUP_QUERY = '{application interview assessment onboarding availability resume résumé CV project mission opportunity role recruiter "job posting" "please reply"}';
+const FOLLOWUP_QUERY = '{application interview assessment "coding test" "take-home" "one-way" onboarding availability resume résumé CV project mission opportunity role recruiter "job posting" "please reply"}';
 
 function parseMessage(message: GmailMessage): InboxMessage | undefined {
   const receivedAt = Number(message.internalDate);
@@ -17,15 +17,20 @@ function parseMessage(message: GmailMessage): InboxMessage | undefined {
     return { id: message.id, threadId: message.threadId, receivedAt, sender: "", subject: "", body: "", sent: true };
   }
   const header = (name: string) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
+  const assessmentDomains: string[] = [];
   const body = (extractBodyText(message.payload, true) ?? "").slice(0, 50_000)
     .replace(/<(?:blockquote|style|script)\b[^>]*>[\s\S]*?<\/(?:blockquote|style|script)>/gi, " ")
+    .replace(/<a\b[^>]*\bhref=["']https?:\/\/([a-z0-9.-]+)(?=[/?:#"'])[^"']*["'][^>]*>/gi, (anchor, host: string) => {
+      assessmentDomains.push(host.toLowerCase());
+      return anchor;
+    })
     .replace(/<a\b[^>]*\bhref=["'](https:\/\/[^"']+)["'][^>]*>\s*(apply(?: here)?|view (?:job|role)|job (?:posting|link))\s*<\/a>/gi, "$2: $1")
     .replace(/<\/?(?:p|div|br|tr)\b[^>]*>/gi, "\n")
     .replace(/<[a-z][^>]*>|<\/[a-z][^>]*>/gi, " ")
     .replace(/&(?:nbsp|#160);/gi, " ")
     .replace(/&(?:amp|#38);/gi, "&")
     .replace(/&(?:apos|#39|#x27|rsquo);/gi, "'");
-  return { id: message.id, threadId: message.threadId, receivedAt, sender: header("from"), subject: header("subject"), body };
+  return { id: message.id, threadId: message.threadId, receivedAt, sender: header("from"), subject: header("subject"), body, assessmentDomains };
 }
 
 export async function sweepGmailFollowups(

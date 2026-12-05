@@ -156,6 +156,16 @@ CREATE TABLE IF NOT EXISTS application_deadlines (
   PRIMARY KEY (gig_key, kind, source)
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS assessment_requests (
+  source TEXT NOT NULL CHECK (source IN ('mail', 'tracker')),
+  request_key TEXT NOT NULL,
+  gig_key TEXT REFERENCES gigs(key),
+  evidence TEXT NOT NULL,
+  observed_at TEXT NOT NULL,
+  details TEXT NOT NULL,
+  PRIMARY KEY (source, request_key)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS application_confirmation_emails (
   mailbox TEXT NOT NULL,
   message_id TEXT NOT NULL,
