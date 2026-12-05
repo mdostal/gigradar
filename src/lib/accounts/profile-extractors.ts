@@ -64,7 +64,7 @@ export function profileExtractorScript(selectors: ProfileSelectors): string {
 
 export { readProfile };
 
-export const PROFILE_SELECTORS: Readonly<Record<string, ProfileSelectors>> = {
+export const PROFILE_SELECTORS = {
   linkedin: {
     headline: "main .text-body-medium.break-words, [itemprop=headline]",
     location: "main .text-body-small.inline.t-black--light.break-words, [itemprop=addressLocality]",
@@ -92,7 +92,14 @@ export const PROFILE_SELECTORS: Readonly<Record<string, ProfileSelectors>> = {
     headline: '[data-testid="talent-headline"], [itemprop=headline]',
     rate: '[data-testid="talent-hourly-rate"], [itemprop=priceRange]',
   },
-};
+} satisfies Readonly<Record<string, ProfileSelectors>>;
+
+export function selectorsForProfile(platform: string): ProfileSelectors {
+  if (platform === "website") return WEBSITE_SELECTORS;
+  return Object.hasOwn(PROFILE_SELECTORS, platform)
+    ? PROFILE_SELECTORS[platform as keyof typeof PROFILE_SELECTORS]
+    : {};
+}
 
 export const WEBSITE_SELECTORS: ProfileSelectors = {
   headline: '[itemprop="headline"], main h1, meta[property="og:title"], title',

@@ -5,7 +5,7 @@ import { readRawConfig } from "../config/save.js";
 import { fetchAndExtractLink } from "../profile-ingestion/extract.js";
 import type { DbOption } from "../store/gigs.js";
 import { latestProfileViews, recordProfileSnapshots } from "../store/profile-snapshots.js";
-import { PROFILE_SELECTORS, readProfile, WEBSITE_SELECTORS } from "./profile-extractors.js";
+import { readProfile, selectorsForProfile } from "./profile-extractors.js";
 import { diffProfileFields, ProfileCaptureSchema, ProfileUrlSchema, ProfileViewSchema, type ProfileSnapshot } from "./profile-snapshot.js";
 import { parseAccounts } from "./registry.js";
 
@@ -42,9 +42,8 @@ export async function importProfileSnapshot(
     html = result.html;
   }
 
-  const selectors = account.platform === "website" ? WEBSITE_SELECTORS : PROFILE_SELECTORS[account.platform];
   const capture = args.snapshot ?? ProfileCaptureSchema.parse(
-    readProfile(parseHTML(html ?? "").document, url ?? "", selectors ?? {}),
+    readProfile(parseHTML(html ?? "").document, url ?? "", selectorsForProfile(account.platform)),
   );
   const takenAt = new Date(args.takenAt ?? Date.now()).toISOString();
   const snapshots: ProfileSnapshot[] = capture.views.map(({ view, ...fields }) => {
