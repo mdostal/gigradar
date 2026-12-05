@@ -78,6 +78,44 @@ it("keeps both applications' history and restores an overlapping draft from the 
   expect(listApplicationLedger({ db })).toHaveLength(2);
 });
 
+it("folds overlapping queue items and moves mail records, then restores their links on undo", () => {
+  const db = temp.db();
+  const keep = seed("board", "first", "https://jobs.example.test/one");
+  const duplicate = seed("mirror", "second", "https://mirror.example.test/two");
+  const other = seed("other", "third", "https://other.example.test/three");
+  const addQueue = db.prepare(`INSERT INTO apply_queue
+    (gig_key, platform, url, role, created_at, updated_at, duplicate_of)
+    VALUES (?, 'greenhouse', 'https://jobs.example.test/one', 'Engineer', ?, ?, ?)`);
+  const keptId = Number(addQueue.run(keep, at(5), at(5), null).lastInsertRowid);
+  const discardedId = Number(addQueue.run(duplicate, at(5), at(5), null).lastInsertRowid);
+  const otherId = Number(addQueue.run(other, at(5), at(5), discardedId).lastInsertRowid);
+  db.prepare("INSERT INTO apply_cover_letter_settings VALUES (?, ?)").run(discardedId, '{"enabled":true}');
+  db.prepare(`INSERT INTO apply_attempts (queue_id, gig_key, platform, status, started_at)
+    VALUES (?, ?, 'greenhouse', 'skipped', ?)`).run(discardedId, duplicate, at(5));
+  db.prepare(`INSERT INTO apply_browser_reports (report_id, platform, observed_at, queue_id)
+    VALUES ('invented-report', 'greenhouse', ?, ?)`).run(at(5), discardedId);
+  db.prepare(`INSERT INTO mail_moves (source_id, mailbox, message_id, thread_id, gig_key, label, state, recorded_at)
+    VALUES ('gmail', 'ada@example.test', 'invented-message', 'invented-thread', ?, 'Gigradar', 'moved', ?)`).run(duplicate, at(5));
+
+  const { id } = mergeGigs(keep, duplicate, { db });
+  expect(db.prepare("SELECT id FROM apply_queue WHERE gig_key = ?").all(keep)).toEqual([{ id: keptId }]);
+  expect(db.prepare("SELECT gig_key, queue_id FROM apply_attempts").get()).toEqual({ gig_key: keep, queue_id: keptId });
+  expect(db.prepare("SELECT queue_id FROM apply_browser_reports").get()).toEqual({ queue_id: keptId });
+  expect(db.prepare("SELECT duplicate_of FROM apply_queue WHERE id = ?").get(otherId)).toEqual({ duplicate_of: keptId });
+  expect(db.prepare("SELECT gig_key FROM mail_moves").get()).toEqual({ gig_key: keep });
+
+  undoGigMerge(id, { db });
+  expect(db.prepare("SELECT id FROM apply_queue WHERE gig_key = ?").all(duplicate)).toEqual([{ id: discardedId }]);
+  expect(db.prepare("SELECT gig_key, queue_id FROM apply_attempts").get()).toEqual({ gig_key: duplicate, queue_id: discardedId });
+  expect(db.prepare("SELECT queue_id FROM apply_browser_reports").get()).toEqual({ queue_id: discardedId });
+  expect(db.prepare("SELECT duplicate_of FROM apply_queue WHERE id = ?").get(otherId)).toEqual({ duplicate_of: discardedId });
+  expect(db.prepare("SELECT gig_key FROM mail_moves").get()).toEqual({ gig_key: duplicate });
+  expect(db.prepare("SELECT queue_id, settings_json FROM apply_cover_letter_settings").get()).toEqual({
+    queue_id: discardedId, settings_json: '{"enabled":true}',
+  });
+  expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+});
+
 it("refuses to undo over a later edit and rolls back attempted reversal", () => {
   const db = temp.db();
   const keep = seed("board", "first", "https://jobs.example.test/one");

@@ -107,6 +107,10 @@ export function mergeGigs(keepKey: string, duplicateKey: string, opts: DbOption 
       throw new Error("Wait for the active application submission before merging these gigs.");
     }
 
+    if (collisions.some(({ discarded }) => before.get("apply_queue")!.get(discarded)?.needs_check === 1)) {
+      throw new Error("Verify the duplicate queue item's submission outcome before merging these gigs.");
+    }
+
     db.exec("PRAGMA defer_foreign_keys = ON");
     const applications = [...before.get("applications")!.values()];
     const primary = applications.find((app) => app.gig_key === keepKey);
