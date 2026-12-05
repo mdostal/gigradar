@@ -45,6 +45,8 @@ export interface PlatformDescriptor {
   notificationPages: readonly PlatformPage[];
   /** Read-only expression to evaluate on a rendered profile page. Returns JSON. */
   profileExtractorScript?: string;
+  /** Public release notes, announcements, or blog when known. */
+  changelogPages?: readonly PlatformPage[];
   /** Sign-in page, when one is known. */
   signInUrl?: string;
 }
@@ -69,6 +71,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
       page("Notifications", "https://www.linkedin.com/notifications/", true),
       page("Messaging", "https://www.linkedin.com/messaging/", false),
     ],
+    changelogPages: [page("LinkedIn member blog", "https://www.linkedin.com/blog/member", true)],
     signInUrl: "https://www.linkedin.com/login",
   },
   {
@@ -84,6 +87,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
       page("Archived applications", "https://wellfound.com/jobs/applications/archived", true),
     ],
     notificationPages: [],
+    changelogPages: [page("Wellfound blog", "https://wellfound.com/blog/", true)],
     signInUrl: "https://wellfound.com/login",
   },
   {
@@ -96,6 +100,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     profilePages: [page("Edit profile", "https://www.gofractional.com/talent/profile", false)],
     programPages: [page("Work (applications and engagements)", "https://app.gofractional.com/work", true)],
     notificationPages: [],
+    changelogPages: [page("Go Fractional blog", "https://www.gofractional.com/blog", true)],
     signInUrl: "https://www.gofractional.com/login",
   },
   {

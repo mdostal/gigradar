@@ -251,6 +251,20 @@ CREATE TABLE IF NOT EXISTS tracker_snapshots (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_tracker_snapshots_tracker ON tracker_snapshots(tracker_id, id);
 
+-- Read-only observations from the account owner's browser.
+CREATE TABLE IF NOT EXISTS platform_watch_captures (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('navigation', 'program', 'notifications', 'changelog')),
+  url TEXT NOT NULL,
+  taken_at TEXT NOT NULL,
+  items TEXT NOT NULL,
+  changes TEXT NOT NULL,
+  UNIQUE (account_id, platform, kind, url, taken_at)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_platform_watch_account ON platform_watch_captures(account_id, platform, taken_at DESC, id DESC);
+
 -- The durable once-a-day claim of the scheduler's tracker sync, like
 -- scheduled_apply_runs.
 CREATE TABLE IF NOT EXISTS tracker_sync_days (

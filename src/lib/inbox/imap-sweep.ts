@@ -12,12 +12,13 @@ import type { InboxMessage } from "./classify.js";
 import { cleanMailBody } from "./gmail-sweep.js";
 import { imapDate, withImap, type ImapConnection, type ImapSession } from "./imap-client.js";
 import type { SchedulingRequest } from "../scheduling/requests.js";
+import { NETWORKING_MAIL_KEYWORDS } from "./networking.js";
 import { parseMail } from "./mime.js";
 
 // The Gmail sweep's FOLLOWUP_QUERY, as ASCII words an IMAP server can search for.
 const KEYWORDS = [
   "application", "interview", "schedule", "scheduling", "assessment", "coding test", "take-home", "one-way", "onboarding", "availability",
-  "resume", "CV", "project", "mission", "opportunity", "role", "recruiter", "job posting", "please reply",
+  "resume", "CV", "project", "mission", "opportunity", "role", "recruiter", "job posting", "please reply", ...NETWORKING_MAIL_KEYWORDS,
 ];
 /** Messages read in one sweep, newest first; the rest wait for the next one. */
 const MAX_MESSAGES_PER_SWEEP = 200;
@@ -76,13 +77,13 @@ async function readNew(session: ImapSession, seen: Set<string>, sinceMs: number)
       const receivedAt = fetched.internalDate ?? mail.date;
       if (!receivedAt || receivedAt <= 0) continue;
       const id = idOf(fetched.uid);
-      const { body, assessmentDomains } = cleanMailBody(mail.text ?? mail.html ?? "");
+      const { body, assessmentDomains, networkingLinks } = cleanMailBody(mail.text ?? mail.html ?? "");
       const calendar = mail.calendar && /BEGIN:VCALENDAR/i.test(mail.calendar) ? mail.calendar : undefined;
       messages.push({
         id,
         // A reply names the message that began its thread first; a first message is its own thread.
         threadId: mail.references[0] ?? mail.messageId ?? id,
-        receivedAt, sender: mail.from, subject: mail.subject, body, assessmentDomains,
+        receivedAt, sender: mail.from, subject: mail.subject, cc: mail.cc, body, assessmentDomains, networkingLinks,
         ...(calendar ? { calendar } : {}),
       });
     }
