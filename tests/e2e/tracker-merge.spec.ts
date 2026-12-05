@@ -4,13 +4,17 @@ test.use({ launchOptions: { args: ["--disable-gpu"] } });
 
 test("the tracker panel merges candidate gigs and can undo the merge", async ({ page }) => {
   const { closeDb, ensureGig } = await import("../../src/lib/store");
-  const { importTrackerRows } = await import("../../src/lib/trackers/import");
+  const { recordTrackerRun } = await import("../../src/lib/store/tracker-runs");
   const title = "Tracker Fixture Engineer";
   const company = "Illustration Labs";
   const keys = ["fictional-board", "fictional-mirror"].map((sourceId) => ensureGig({
     sourceId, externalId: "test-role", title, company, url: `https://${sourceId}.example.test/test-role`,
   }).key);
-  importTrackerRows("wellfound", { rows: [{ title, company, stageLabel: "Pending" }] });
+  recordTrackerRun({
+    trackerId: "wellfound",
+    outcome: "ok",
+    summary: { rows: 1, moved: 0, found: 0, current: 0, unmatched: 1, unknownLabels: 0, ambiguous: [keys] },
+  });
   closeDb();
 
   await page.goto("/");
