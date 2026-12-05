@@ -23,14 +23,16 @@ export function saveApplicationDeadline(gigKey: string, deadline: Deadline, opts
     SELECT gig_key, ?, ?, ?, ?, ? FROM applications WHERE gig_key = ?
     ON CONFLICT(gig_key, kind) DO UPDATE SET due_at = excluded.due_at, source = excluded.source,
       evidence = excluded.evidence, observed_at = excluded.observed_at
-    WHERE (application_deadlines.observed_at, application_deadlines.evidence) < (excluded.observed_at, excluded.evidence)`)
+    WHERE (application_deadlines.observed_at, application_deadlines.evidence) < (excluded.observed_at, excluded.evidence)
+      AND (application_deadlines.due_at, application_deadlines.source, application_deadlines.evidence)
+        <> (excluded.due_at, excluded.source, excluded.evidence)`)
     .run(deadline.kind, new Date(deadline.dueAt).toISOString(), deadline.source,
       deadline.evidence, new Date(deadline.observedAt).toISOString(), gigKey);
 }
 
 function activeApplications(opts: DbOption) {
   return (opts.db ?? getDb()).prepare(`
-    SELECT a.gig_key AS gigKey, g.title, g.company, a.stage, a.stage_updated_at AS stageUpdatedAt,
+    SELECT a.gig_key AS gigKey, g.title, g.company, a.stage,
       max(a.submitted_at, coalesce((
         SELECT max(h.at) FROM application_stage_history h WHERE h.gig_key = a.gig_key
           AND h.to_stage <> 'ghosted' AND (h.kind = 'stage' OR h.event <> 'posting closed')
@@ -52,7 +54,7 @@ function activeApplications(opts: DbOption) {
     WHERE g.status <> 'ignored' AND a.stage NOT IN ('withdrawn', 'rejected', 'expired')
   `).all() as unknown as {
     gigKey: string; title: string; company: string | null; stage: ApplicationStage;
-    stageUpdatedAt: string | null; lastMovementAt: string; unavailableSince: string | null;
+    lastMovementAt: string; unavailableSince: string | null;
     postingClosedAt: string | null; needsReply: number;
   }[];
 }

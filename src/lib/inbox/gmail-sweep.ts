@@ -3,11 +3,12 @@ import {
   type GmailMessage, type GmailMessagesListResponse,
 } from "../sources/gmail-digest-source.js";
 import { linkedInboxMessageIds, recordInboxMessages } from "../store/inbox-followups.js";
+import { getDb } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import type { SourceConfig } from "../types.js";
 import type { InboxMessage } from "./classify.js";
 
-const FOLLOWUP_QUERY = 'newer_than:120d -in:sent {application interview assessment onboarding availability resume résumé CV project mission opportunity role recruiter "job posting" "please reply"}';
+const FOLLOWUP_QUERY = '-in:sent {application interview assessment onboarding availability resume résumé CV project mission opportunity role recruiter "job posting" "please reply"}';
 
 function parseMessage(message: GmailMessage): InboxMessage | undefined {
   const receivedAt = Number(message.internalDate);
@@ -38,7 +39,10 @@ export async function sweepGmailFollowups(
 
   const seen = linkedInboxMessageIds(mailbox, opts);
   const collected: InboxMessage[] = [];
-  const query = new URLSearchParams({ q: FOLLOWUP_QUERY, maxResults: "100" });
+  const db = opts.db ?? getDb();
+  const { earliest } = db.prepare("SELECT min(submitted_at) AS earliest FROM applications").get() as { earliest: string | null };
+  const days = earliest ? Math.ceil((Date.now() - Date.parse(earliest)) / 86_400_000) + 1 : 120;
+  const query = new URLSearchParams({ q: `newer_than:${Math.max(120, days)}d ${FOLLOWUP_QUERY}`, maxResults: "100" });
   try {
     do {
       const page = await gmailApiFetch(`/messages?${query}`, accessToken, signal) as GmailMessagesListResponse;
