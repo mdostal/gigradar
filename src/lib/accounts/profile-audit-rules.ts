@@ -41,7 +41,7 @@ function dateMatches(left: string | null, right: string | null) {
 }
 
 function employmentFindings(snapshot: ProfileSnapshot, tree: ProfileTree): ProfileFinding[] {
-  return (snapshot.fields.employment ?? []).flatMap((entry) => {
+  return (snapshot.fields.employment ?? []).flatMap<ProfileFinding>((entry) => {
     const observed = snapshotRef(snapshot, entry);
     const employer = tree.employers.find((node) =>
       profileNameKey("employer", node.name) === profileNameKey("employer", entry.employer));
@@ -91,7 +91,7 @@ export function checkProfile(snapshot: ProfileSnapshot, config: AuditConfig, tre
   }
   if (city && fields.location && !contains(fields.location, city) && !contains(city, fields.location)) {
     add("mismatch", "location", locationRef);
-    const formerCity = fields.location.split(",")[0].trim();
+    const formerCity = fields.location.split(",", 1)[0]?.trim();
     if (formerCity && fields.headline && contains(fields.headline, formerCity) && !contains(city, formerCity)) {
       add("mismatch", "headline", locationRef);
     }
@@ -156,9 +156,8 @@ export function checkProfile(snapshot: ProfileSnapshot, config: AuditConfig, tre
     }, title);
   }
   if (tree) {
-    if (tree.employers.length && !fields.employment?.length) {
-      add("missing", "employment", careerRef(tree.employers[0], tree.employers[0].name));
-    }
+    const [employer] = tree.employers;
+    if (employer && !fields.employment?.length) add("missing", "employment", careerRef(employer, employer.name));
     findings.push(...employmentFindings(snapshot, tree));
   }
   return findings;

@@ -145,12 +145,14 @@ export async function auditProfiles(opts: DbOption & { now?: Date; raw?: Record<
       const credential = resolveLlmCredential();
       if (credential) {
         const { choices } = await chooseWording(candidates, credential);
-        if (choices.length !== candidates.length || choices.some((choice, index) => choice >= candidates[index].options.length)) {
-          throw new Error("Invalid profile wording choice.");
-        }
-        candidates.forEach(({ options, ...target }, index) => {
-          suggestions.push({ ...target, proposedText: options[choices[index]], origin: "model" });
+        if (choices.length !== candidates.length) throw new Error("Missing profile wording choices.");
+        const alternatives = candidates.map(({ options, ...target }, index): Suggestion => {
+          const choice = choices[index];
+          const proposedText = choice === undefined ? undefined : options[choice];
+          if (proposedText === undefined) throw new Error("Invalid profile wording choice.");
+          return { ...target, proposedText, origin: "model" };
         });
+        suggestions.push(...alternatives);
         wordingStatus = "available";
       }
     } catch {
