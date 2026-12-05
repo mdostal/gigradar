@@ -100,10 +100,24 @@ export function extractLinkedInRows(doc: Document): TrackerRow[] {
       card = up;
     }
 
+    // The live card (read signed in, 2026-12-04) is one link around the whole
+    // card: <a><div><figure/><div><p>title</p><p>company · place</p>...</div></div></a>.
+    // The title is the link's first paragraph. A verified job repeats it:
+    // <p><span>Title (Verified job)</span><span aria-hidden="true">Title</span></p>.
     let title = "";
     for (const sameJob of card.querySelectorAll('a[href*="/jobs/view/"]')) {
-      const text = (sameJob.textContent ?? "").replace(/\s+/g, " ").trim();
-      if (text.length > title.length) title = text;
+      const heading = sameJob.querySelector("p");
+      if (!heading) continue;
+      const plain = heading.querySelector('span[aria-hidden="true"]') ?? heading;
+      title = (plain.textContent ?? "").replace(/\s+/g, " ").replace(/\s*\(Verified job\)\s*$/i, "").trim();
+      if (title) break;
+    }
+    // An older card: the title is a link of its own, the longest one to the job.
+    if (!title) {
+      for (const sameJob of card.querySelectorAll('a[href*="/jobs/view/"]')) {
+        const text = (sameJob.textContent ?? "").replace(/\s+/g, " ").trim();
+        if (text.length > title.length) title = text;
+      }
     }
     let company = "";
     for (const el of card.querySelectorAll("*")) {
@@ -192,6 +206,21 @@ export function pressNext(doc: Document): boolean {
 
 const NEXT_SCRIPT = `(${pressNext.toString()})(document)`;
 
+/**
+ * Whether the page is the tracker's own empty list. On the live site
+ * (read signed in, 2026-12-04) "Next" stays enabled on the last page and
+ * leads here: the tabs, the words "No matches" and no card.
+ *
+ * Shipped to the page as text: must stand alone (see extract.ts).
+ */
+export function isPastTheEnd(doc: Document): boolean {
+  if (doc.querySelector('a[href*="/jobs/view/"]')) return false;
+  // textContent runs neighbouring elements together, so no word boundaries.
+  return /No matches/i.test(doc.body?.textContent ?? "");
+}
+
+const PAST_END_SCRIPT = `(${isPastTheEnd.toString()})(document)`;
+
 /** One page turn at a time, at a reader's pace: the wait after each "Next", plus up to as much again. */
 const PAGE_PACE_MS = 2500;
 /** How long a pressed "Next" may take to show the next page's cards. */
@@ -209,7 +238,8 @@ const HUMAN_PACE: LinkedInPace = { pageWaitMs: () => PAGE_PACE_MS + Math.floor(M
 
 /**
  * Every card of one tab: read the page, press "Next", wait, read again,
- * until there is no enabled "Next". Stops with an error, keeping nothing,
+ * until there is no enabled "Next" or a turn lands on the empty "No matches"
+ * page. Stops with an error, keeping nothing,
  * when a turn lands on a checkpoint or a sign-in page, or when "Next" was
  * pressed and the cards never changed: a partial tab is never returned as
  * the tab.
@@ -231,6 +261,8 @@ export async function readTrackerTab(page: Page, tab: string, url: string, pace:
       if (!checkAddress(page, url)) throw new Error(`linkedin tracker: session expired/invalid: LinkedIn asked to sign in while reading the ${tab} tab. Nothing was reconciled from it.`);
       pageRows = await page.evaluate<TrackerRow[]>(EXTRACTOR.script);
       turned = pageRows.length > 0 && pageRows.map((r) => r.jobId).join(",") !== before;
+      // The page after the last one: the tab was read whole.
+      if (!turned && pageRows.length === 0 && (await page.evaluate<boolean>(PAST_END_SCRIPT))) return [...rows.values()];
       if (!turned) await page.waitForTimeout(PAGE_TURN_POLL_MS);
     }
     if (!turned) throw new Error(`linkedin tracker: the ${tab} tab did not show its next page after ${rows.size} cards. Nothing was reconciled from it.`);
@@ -294,7 +326,9 @@ export const linkedinTracker: StatusTracker = {
   listUrl: tabUrl("applied"),
   pageUrls: (Object.keys(TABS) as Tab[]).map(tabUrl),
   labels: LABELS,
-  lists: { in_progress: "unfinished", saved: "not-applied", unknown: "not-applied" },
+  // "archived" (a fifth tab on the live page, 2026-12-04) holds closed postings; the page does not say
+  // which of them were applied to, so a row from it never records an application.
+  lists: { in_progress: "unfinished", saved: "not-applied", archived: "not-applied", unknown: "not-applied" },
   fetchApplications,
   isConfigured,
   parse: EXTRACTOR.parse,

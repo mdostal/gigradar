@@ -61,7 +61,9 @@ export interface GmailMessagesListResponse {
 export interface GmailMessagePart {
   headers?: Array<{ name: string; value: string }>;
   mimeType?: string;
-  body?: { data?: string };
+  /** `data` is inline base64url; a part stored as an attachment has only `attachmentId`. */
+  body?: { data?: string; attachmentId?: string };
+  filename?: string;
   parts?: GmailMessagePart[];
 }
 

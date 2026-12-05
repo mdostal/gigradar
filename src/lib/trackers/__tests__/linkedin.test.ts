@@ -123,6 +123,11 @@ describe("paging through a tab", () => {
     await expect(readTrackerTab(page, "applied", `${TRACKER}?stage=applied`, PACE)).rejects.toThrow(/session expired\/invalid.*sign in/);
   });
 
+  it("ends the tab when Next leads to the empty \"No matches\" page, as the live site does after its last page", async () => {
+    const { page } = trackerPage([cardsPage(1000, 10, true), cardsPage(1010, 4, true), "<html><body><main><p>Job tracker</p><p>No matches</p><button>Previous</button><button>Next</button></main></body></html>"]);
+    expect((await readTrackerTab(page, "applied", `${TRACKER}?stage=applied`, PACE)).map((r) => r.jobId)).toEqual(Array.from({ length: 14 }, (_, i) => String(1000 + i)));
+  });
+
   it("throws when Next was pressed and the cards never changed, instead of returning part of the tab", async () => {
     const { page } = trackerPage([cardsPage(1000, 10, true), cardsPage(1010, 10, false)], { stuckAt: 0 });
     await expect(readTrackerTab(page, "applied", `${TRACKER}?stage=applied`, PACE)).rejects.toThrow(/did not show its next page after 10 cards/);
@@ -250,5 +255,29 @@ describe("reconciling the tracker", () => {
   it("refuses a checkpoint page: it holds no cards", () => {
     expect(linkedinTracker.parse!(fixture("linkedin-checkpoint.html"))).toEqual([]);
     expect(() => importTrackerRows("linkedin", { html: fixture("linkedin-checkpoint.html") })).toThrow(/no application rows found/);
+  });
+});
+
+describe("the live card markup (read signed in, 2026-12-04)", () => {
+  const card = (id: string, heading: string, rest: string) =>
+    `<div><div><button type="button" aria-label="More options"></button></div><div><a href="https://www.linkedin.com/jobs/view/${id}/" target="_blank"><div><figure aria-hidden="true"></figure><div><p>${heading}</p>${rest}</div></div></a></div><div><p>Notes</p><a href="https://www.linkedin.com/jobs-tracker/?stage=applied">Add note</a></div></div>`;
+  const page = `<html><body><main>${card("4100200401", "Senior AI Architect", "<p>Harbor Labs · United States (Remote)</p><div><p>Applied 2h ago</p><p>(Posted 3d ago)</p></div>")}${card(
+    "4100200402",
+    '<span>Principal Solutions Architect (Verified job)</span><span aria-hidden="true">Principal Solutions Architect<span> </span></span>',
+    "<p>Acme Robotics · Bloomington, IL (Remote)</p><p>No longer accepting applications</p>",
+  )}</main></body></html>`;
+
+  it("takes the title from the link's first paragraph, without the company, the dates or the verified badge", () => {
+    const rows = linkedinTracker.parse!(page);
+    expect(rows.map((r) => [r.jobId, r.title, r.company])).toEqual([
+      ["4100200401", "Senior AI Architect", "Harbor Labs"],
+      ["4100200402", "Principal Solutions Architect", "Acme Robotics"],
+    ]);
+    expect(rows[0]!.updatedText).toBe("Applied 2h ago");
+    expect(rows[1]!.signals).toEqual(["No longer accepting applications"]);
+  });
+
+  it("never records an application from the archived tab", () => {
+    expect(linkedinTracker.lists?.archived).toBe("not-applied");
   });
 });

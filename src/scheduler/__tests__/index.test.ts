@@ -115,6 +115,21 @@ function start(options: Parameters<typeof startScheduler>[0]): SchedulerHandle {
   return handle;
 }
 
+it("rebuilds the daily brief on its own minute job, without a scan schedule, and stops it", async () => {
+  const now = Date.parse("2026-12-04T08:00:00Z");
+  const config = makeConfig();
+  const refreshDailyBriefsFn = vi.fn(() => ["g1"]);
+  const handle = start({ loadConfigFn: () => config, now: () => now, refreshDailyBriefsFn });
+  expect(handle.getJob()).toBeUndefined();
+  const job = handle.getDailyBriefJob()!;
+  await job.trigger();
+  expect(refreshDailyBriefsFn).toHaveBeenCalledWith(config, { now: new Date(now) });
+  handle.stop();
+  expect(job.isStopped()).toBe(true);
+  await job.trigger();
+  expect(refreshDailyBriefsFn).toHaveBeenCalledTimes(1);
+});
+
 it("runs tracker sync independently of scans and stops its cron job", async () => {
   let now = Date.parse("2026-12-04T08:00:00Z");
   const config = makeConfig({ profile: { ...makeConfig().profile, timezone: "America/Los_Angeles" } });

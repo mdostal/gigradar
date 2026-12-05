@@ -282,12 +282,16 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
  * dates the snapshot and every stage change learned from it.
  */
 export function applyTrackerRows(tracker: StatusTracker, rows: readonly TrackerRow[], via: TrackerSnapshotVia, opts: ReconcileOptions = {}): TrackerSyncResult {
+  const db = opts.db ?? getDb();
   const readAt = new Date(opts.now ?? Date.now()).toISOString();
   const normalized = tracker.normalizeRow ? rows.map((row) => tracker.normalizeRow!(row, { readAt })) : [...rows];
-  saveTrackerSnapshot({ trackerId: tracker.id, takenAt: readAt, via, rows: normalized }, { db: opts.db });
-  const result = reconcileTrackerRows(tracker, normalized, { ...opts, now: readAt });
-  recordTrackerRun({ trackerId: tracker.id, outcome: "ok", summary: summarizeTrackerSync(result), ranAt: readAt }, { db: opts.db });
-  return result;
+  return withTransaction(db, () => {
+    // The snapshot holds what the page showed; what normalizeRow() derives is worked out again from it and `takenAt`.
+    saveTrackerSnapshot({ trackerId: tracker.id, takenAt: readAt, via, rows }, { db });
+    const result = reconcileTrackerRows(tracker, normalized, { db, now: readAt });
+    recordTrackerRun({ trackerId: tracker.id, outcome: "ok", summary: summarizeTrackerSync(result), ranAt: readAt }, { db });
+    return result;
+  });
 }
 
 /**

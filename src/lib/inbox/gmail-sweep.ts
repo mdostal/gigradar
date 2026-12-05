@@ -1,6 +1,6 @@
 import {
   extractBodyText, getGmailAccessToken, gmailApiFetch,
-  type GmailMessage, type GmailMessagesListResponse,
+  type GmailMessage, type GmailMessagePart, type GmailMessagesListResponse,
 } from "../sources/gmail-digest-source.js";
 import { linkedInboxMessageIds, recordInboxMessages } from "../store/inbox-followups.js";
 import { getDb } from "../store/db.js";
@@ -33,6 +33,35 @@ function parseMessage(message: GmailMessage): InboxMessage | undefined {
   return { id: message.id, threadId: message.threadId, receivedAt, sender: header("from"), subject: header("subject"), body, assessmentDomains };
 }
 
+/** The message's calendar part: `text/calendar`, or an attachment that is an .ics file. */
+function findCalendarPart(part: GmailMessagePart | undefined): GmailMessagePart | undefined {
+  if (!part) return undefined;
+  const isCalendar = /^(?:text\/calendar|application\/ics)\b/i.test(part.mimeType ?? "") || /\.ics$/i.test(part.filename ?? "");
+  if (isCalendar && (part.body?.data || part.body?.attachmentId)) return part;
+  for (const child of part.parts ?? []) {
+    const found = findCalendarPart(child);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/**
+ * The text of a message's calendar invite, if it has one. An invite Gmail
+ * holds as an attachment is fetched with `fetchAttachment`. Invites are
+ * small; one over 280,000 base64 characters (about 200 kB) is not read.
+ */
+export async function readCalendarInvite(
+  message: GmailMessage,
+  fetchAttachment: (attachmentId: string) => Promise<{ data?: string }>,
+): Promise<string | undefined> {
+  const part = findCalendarPart(message.payload);
+  if (!part) return undefined;
+  const data = part.body?.data ?? (await fetchAttachment(part.body!.attachmentId!)).data;
+  if (!data || data.length > 280_000) return undefined;
+  const text = Buffer.from(data, "base64url").toString("utf8");
+  return /BEGIN:VCALENDAR/i.test(text) ? text : undefined;
+}
+
 export async function sweepGmailFollowups(
   source: SourceConfig,
   sweptMailboxes: Set<string>,
@@ -59,7 +88,11 @@ export async function sweepGmailFollowups(
         seen.add(id);
         const raw = await gmailApiFetch(`/messages/${encodeURIComponent(id)}?format=full`, accessToken, signal) as GmailMessage;
         const message = parseMessage(raw);
-        if (message) collected.push(message);
+        if (!message) continue;
+        const calendar = await readCalendarInvite(raw, (attachmentId) => gmailApiFetch(
+          `/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`, accessToken, signal,
+        ) as Promise<{ data?: string }>);
+        collected.push(calendar ? { ...message, calendar } : message);
       }
       if (!page.nextPageToken) break;
       query.set("pageToken", page.nextPageToken);

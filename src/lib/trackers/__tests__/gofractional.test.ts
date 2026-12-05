@@ -25,7 +25,7 @@ function stub(rows: Scraped[]) {
   let captured: SessionOptions | undefined;
   withBrowserSessionMock.mockImplementation(async (options: SessionOptions) => {
     captured = options;
-    return rows.map((r) => ({ company: r.company, title: r.title, stageLabel: r.statusLabel, updatedText: r.updatedText, deadlineText: r.deadlineText, assessmentDomains: r.assessmentDomains }));
+    return rows.map(({ statusLabel, ...row }) => ({ ...row, stageLabel: statusLabel }));
   });
   return () => captured;
 }

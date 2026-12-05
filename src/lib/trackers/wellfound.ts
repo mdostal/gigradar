@@ -19,8 +19,7 @@ import type { StatusTracker, TrackerLabel, TrackerRow } from "./tracker.js";
  * `/jobs/applications/archived/<applicationId>-<jobListingId>`). The number
  * after the dash is the job listing's id, the same number that leads the
  * listing's own `/jobs/<jobListingId>-<slug>` URL, so a row is matched to a
- * stored gig by that id before company and title are ever compared. Text
- * after a row's four known fields is kept as `deadlineText`.
+ * stored gig by that id before company and title are ever compared.
  */
 const APPLICATIONS_URL = "https://wellfound.com/jobs/applications";
 const ARCHIVED_APPLICATIONS_URL = "https://wellfound.com/jobs/applications/archived";
@@ -72,7 +71,8 @@ export function jobIdFromListingUrl(url: string): string | undefined {
 
 /** Fills in what an application URL implies: which list the row is on and the job listing's id. */
 function normalizeRow(row: TrackerRow): TrackerRow {
-  if (!row.applicationUrl) return row;
+  const linkedJobId = row.jobUrl ? jobIdFromListingUrl(row.jobUrl) : undefined;
+  if (!row.applicationUrl) return linkedJobId ? { ...row, jobId: linkedJobId } : row;
   let href: string;
   try {
     href = new URL(row.applicationUrl).pathname;
@@ -80,7 +80,7 @@ function normalizeRow(row: TrackerRow): TrackerRow {
     return row;
   }
   const out: TrackerRow = { ...row, list: row.list ?? (href.startsWith("/jobs/applications/archived/") ? "archived" : "ongoing") };
-  const jobId = row.jobId ?? jobIdFromApplicationHref(href);
+  const jobId = linkedJobId ?? row.jobId ?? jobIdFromApplicationHref(href);
   if (jobId) out.jobId = jobId;
   return out;
 }
@@ -101,9 +101,27 @@ function normalizeRow(row: TrackerRow): TrackerRow {
  */
 export function extractWellfoundRows(doc: Document): TrackerRow[] {
   const rows: TrackerRow[] = [];
-  for (const anchor of doc.querySelectorAll('a[href^="/jobs/applications/"]')) {
+  const applicationLinks = 'a[href^="/jobs/applications/"]';
+  for (const anchor of doc.querySelectorAll(applicationLinks)) {
     const href = anchor.getAttribute("href") ?? "";
-    if (href === "/jobs/applications/archived" || href === "/jobs/applications/") continue;
+    const applicationUrl = new URL(href, "https://wellfound.com");
+    if (!/^\/jobs\/applications\/(?:archived\/)?[^/]+\/?$/.test(applicationUrl.pathname) ||
+        /^\/jobs\/applications\/archived\/?$/.test(applicationUrl.pathname)) continue;
+
+    // A separate listing link can sit next to the application anchor. Limit
+    // lookup to the row so a link on another application cannot be picked up.
+    const parent = anchor.parentElement;
+    const row = parent && parent.querySelectorAll(applicationLinks).length === 1 ? parent : anchor;
+    let jobUrl: string | undefined;
+    for (const link of row.querySelectorAll("a[href]")) {
+      const linkHref = link.getAttribute("href") ?? "";
+      if (!/^(?:\/jobs\/\d|https:\/\/(?:www\.)?wellfound\.com\/jobs\/\d)/i.test(linkHref)) continue;
+      const target = new URL(linkHref, "https://wellfound.com");
+      if (/^\/jobs\/\d+(?:-[^/]*)?\/?$/.test(target.pathname)) {
+        jobUrl = target.origin + target.pathname;
+        break;
+      }
+    }
     const texts: string[] = [];
     for (const el of anchor.querySelectorAll("*")) {
       const text = (el.textContent ?? "").trim();
@@ -116,7 +134,9 @@ export function extractWellfoundRows(doc: Document): TrackerRow[] {
       title: texts[1] ?? "",
       stageLabel: texts[2] ?? "",
       updatedText: texts[3] ?? "",
-      applicationUrl: "https://wellfound.com" + href,
+      ...(deadlineText && { deadlineText }),
+      applicationUrl: applicationUrl.origin + applicationUrl.pathname.replace(/\/$/, ""),
+      ...(jobUrl && { jobUrl }),
     });
   }
   return rows;

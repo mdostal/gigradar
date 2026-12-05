@@ -13,6 +13,18 @@ const SENIORITY: [label: string, pattern: RegExp][] = [
   ["Entry-level", /\b(?:junior|jr|entry[- ]level|associate|intern|graduate)\b/i],
 ];
 
+const ROLE_FAMILIES: [label: string, pattern: RegExp][] = [
+  ["Executive leadership", /\b(?:chief|ceo|cto|cio|cpo|cfo|cmo|coo|vp|vice[ -]president)\b/i],
+  ["Architecture", /\barchitect(?:ure)?\b/i],
+  ["Engineering management", /\b(?:(?:engineering|development) (?:manager|director)|(?:head|director|manager) of (?:software |platform )?engineering)\b/i],
+  ["Staff / principal IC", /\b(?:staff|principal|distinguished)\b.*\b(?:engineer|developer|scientist|designer)\b/i],
+  ["Consulting / fractional", /\b(?:consultant|fractional|advisor|adviser)\b/i],
+  ["Engineering", /\b(?:engineer|developer|programmer)\b/i],
+  ["Product / design", /\b(?:product manager|product owner|designer|ux|ui)\b/i],
+  ["Data / analytics", /\b(?:data scientist|analyst|analytics)\b/i],
+  ["Operations", /\boperations\b/i],
+];
+
 function payBand(rate: StoredGig["rate"]): string | undefined {
   const amount = rate?.max ?? rate?.min;
   if (!rate || amount === undefined || !Number.isFinite(amount) || amount <= 0) return undefined;
@@ -46,6 +58,7 @@ export function withApplicationDimensions(
       ats: bucket(ats),
       resume: bucket(app.resumeUsed),
       roleGroup: groups.length ? groups : bucket(),
+      roleFamily: bucket(ROLE_FAMILIES.find(([, pattern]) => gig && pattern.test(gig.title))?.[0]),
       seniority: bucket(SENIORITY.find(([, pattern]) => gig && pattern.test(gig.title))?.[0]),
       payBand: bucket(payBand(gig?.rate)),
       engagement: bucket(gig && effectiveEngagementType(gig)),

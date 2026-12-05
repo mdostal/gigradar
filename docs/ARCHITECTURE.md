@@ -599,7 +599,7 @@ than assume this one generalizes.
 - [x] App icon picker (`icon-picker` story) — `Config.appIcon` (optional, defaults to `"iso-radar"`), an id into `src/lib/app-icons.ts`'s `APP_ICONS` registry (the original hand-drawn `"classic"` mark plus 10 Gemini-generated candidates). Drives the web app's favicon (`layout.tsx`'s `generateMetadata()`, reading raw config server-side) and a small nav-header mark, plus the desktop app's bundle icon (`src-tauri/icons/`, regenerated from the same source via `npx tauri icon`). A visual picker grid lives in `/config`'s new "Appearance" section, with a link to vote/suggest more on GitHub Discussions.
 - [x] Dashboard table rebuilt on TanStack Table (`src/app/dashboard-client.tsx`) — replaces the prior hand-rolled `<table>` + top filter panel. Every column now has both a sort control and its own filter control in the header: independent title/company text filters (previously one combined search box), tier/source/status filters, a min-rate threshold, a max-weekly-hours threshold, and a seen-within-window preset (24h/7d/30d) — the last three genuinely new. Sorting reuses `dashboard-sort.ts`'s `compareByField()` domain logic (tier/status rank, nullable-last, stable) unchanged via a thin `sortingFn` adapter.
 - [x] LLM+Playwright profile-assist, 3 autonomy modes (`profile-assist` epic) — `src/lib/apply/profile-suggest.ts` (single-shot suggest) and `src/lib/apply/profile-assist-loop.ts` (multi-turn `guided`/`full-auto` tool-use loop, ref-validated click/fill), at `/profile-assist`. See "LLM+Playwright profile-assist" below.
-- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 54 tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
+- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 63 tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
 - [x] Pantheon adapter (`pantheon-adapter` story, PANT-1207) — `/api/pantheon/*`: trigger a run, read its status, read the shortlist with per-rule reasons, stage (never submit) a draft; credentials via Pantheon's secrets facade. See "Pantheon adapter" below and [`docs/pantheon-adapter.md`](./pantheon-adapter.md).
 - [x] Real-Chrome spawn-then-attach + Portunus session backend + LLM capture-readiness check (`oauth-session-capture-v2` epic) — `src/lib/auth/real-chrome.ts`, `src/lib/auth/session-backend.ts`, `src/lib/auth/capture-guidance.ts`. Fixes Google OAuth rejecting Capture Login under `chromium.launch()`'s automation fingerprints. See "Real-Chrome sessions + Portunus backend" below.
 - [x] Custom, config-only LLM-driven `Source` adapters (`llm-custom-sources` epic) — `SourceConfig.kind: "custom-llm"`, `src/lib/sources/custom-llm-source.ts`, `src/lib/sources/custom-source-recipe.ts` (cached-selector-recipe fast path, LLM-derivation fallback), a "Custom (LLM)" toggle + "Test extraction now" in `/config`. The core/user-layer boundary fix this doc's own opening rule has been pointing at since the first epic — an owner adds ANY site with zero edits to this repo. See "Custom LLM sources" below.
@@ -2329,6 +2329,84 @@ the application's stage.
   gig with an outcome and no application row (marked by hand before
   applications were recorded) still counts from its own status.
 
+## Interview pipeline (`src/lib/apply/interview-rounds.ts`, `round-debrief.ts`, `round-prep.ts`)
+
+An application that reaches a conversation has **rounds**. A round belongs
+to one application (`interview_rounds.gig_key`; a gig with no recorded
+application gets none) and holds its type (`ROUND_TYPES`: `recruiter`,
+`hiring-manager`, `technical`, `panel`, `ai-recorded`, `other`), when, with
+whom (`people`: name, email, title), a link, an outcome (`advanced`,
+`rejected`, `cancelled`, `no-show`), the applicant's notes, the questions
+asked (`interview_round_questions`) and its own prep packet.
+
+- **Times are an instant plus a zone.** `starts_at` / `ends_at` are UTC
+  ISO instants and `time_zone` is the IANA zone the round was scheduled
+  in. A wall-clock time with no zone is refused, never assumed to be
+  local (`zoned-time.ts` does the conversion with `Intl`, DST included).
+  Every surface shows the time in the round's own zone.
+- **One rule set, three surfaces.** `addRound()`, `updateRound()` and
+  `ingestInvite()` are what the dashboard actions
+  (`src/app/gigs/[key]/interview/round-actions.ts`), the MCP tools
+  (`src/mcp/tools/interviews.ts`) and the mail sweep call. Storage is
+  `src/lib/store/interview-rounds.ts`; the constants a client component
+  may import live in `src/lib/store/round-types.ts`, which imports
+  nothing.
+- **A round moves the application's stage forward, never back.** A
+  recruiter, AI/recorded or untyped round means at least `screen`; a
+  hiring-manager, technical or panel round means `interview`; a round the
+  company ended (`rejected`) closes an open application. The change goes
+  through `setApplicationStage()`, so it is a history row with its source
+  and evidence like any other. A cancelled round changes nothing.
+- **Invites.** `parseCalendarInvite()` (`src/lib/inbox/interview-invite.ts`)
+  reads the first event of an iCalendar text: UID, time and zone (`TZID`,
+  a UTC time, or the calendar's `X-WR-TIMEZONE`; Outlook's Windows zone
+  names are mapped), organizer and attendees minus the applicant, the
+  meeting link, cancellation. `ingestInvite()` finds the round by UID, so
+  a re-sent invite updates its round (moved time, new people, cancelled)
+  instead of adding one. The Gmail sweep reads a mail's calendar part
+  (`readCalendarInvite()` in `gmail-sweep.ts`, inline or fetched as an
+  attachment) and `recordInboxMessages()` hands it to `ingestInvite()`
+  for the application the mail was linked to. An interview mail with no
+  invite creates one unscheduled round per thread (`mail-thread:<id>`)
+  unless the application already has an open round. No time is ever read
+  from prose, and a floating time with no zone stays unscheduled: what an
+  invite does not state stays unset.
+- **Debrief.** `recordDebrief()` stores how the round went, its outcome
+  and the questions asked. A question recorded with the applicant's
+  answer is also saved to answer memory (`rememberAnswer()`, category
+  `interview`, topic `interview-<words of the question>` so it does not
+  replace a written form answer on the same subject); a question with no
+  answer stays on the round only, because answer memory holds answers.
+- **Prep is per round.** `generateRoundPrep()` builds a packet for one
+  round from the listing, the profile and resume, the round's type and
+  people, and the earlier rounds of the same application.
+  `carryForward()` assembles that last part in code from the store
+  (notes, outcome, questions and answers of each earlier round that was
+  not cancelled), passes it to the model as context and stores it on the
+  packet as `carriedForward` verbatim, so what was said earlier is never
+  the model's paraphrase. The packet lives on the round
+  (`interview_rounds.prep`); the older per-gig `interview_prep` packet
+  stays as the listing's own packet.
+- **Pipeline.** `listPipeline()` returns every active conversation: an
+  application at `screen`, `interview` or `offer`, or an open one with a
+  round that has no outcome yet. `nextStepFor()` derives one next step
+  and its date from the stage and rounds (attend the next round, write up
+  a past one, set a time, respond to an offer, or wait on the company),
+  and the applicant's own steps sort first. `/pipeline` and the
+  `list_pipeline` tool show the same list.
+
+- **Application positioning** (`/metrics`) uses the submission cohort for
+  role family, seniority and advertised pay breakdowns. Title patterns
+  estimate role family and seniority. Reply rates include recorded
+  rejections, and interview counts use stage history. The top three
+  recognized role families are sorted by reply rate with their sample
+  sizes and underlying applications.
+- **Recurring screening blockers** use the all-time needs-answer history.
+  Only reusable questions are ranked, including previously answered
+  questions and applications stopped before submission. Each normalized
+  question needs two or more distinct postings. The top five show linked
+  postings and a possible gap to investigate.
+
 ## Status trackers (`src/lib/trackers/`)
 
 A board's own "my applications" page is where a rejection or an invitation
@@ -2345,7 +2423,7 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   writes. A `TrackerRow` is what the page shows:
   `company`, `title`, `stageLabel` (verbatim), and when the row has them
   `updatedText`, `applicationUrl`, `jobUrl`, `jobId`, `appliedAt`,
-  `signals`, `list`, `thread`, `deadlineText` and `assessmentDomains`. A tracker throws on a signed-out page (no silent
+  `signals`, `list`, `deadlineText`, `assessmentDomains` and `thread`. A tracker throws on a signed-out page (no silent
   zero) and lets a `VerificationChallengeError` through.
 - **Registration.** `registerTracker()` / `getTracker()` /
   `listTrackers()`, the same shape as `registerSource()`. Built-ins are
@@ -2446,10 +2524,10 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   read or written, `settings.sessionStatePath` is not needed, there is no
   retry tier behind it, and the endpoint never appears in a log line or an
   error.
-- **Daily sync** (`src/scheduler/daily-trackers.ts`). A dedicated
-  scheduler job checks for enabled trackers each minute and syncs them on
-  the first eligible tick of the local day. `tracker_sync_days` holds the
-  claim across restarts. A tracker that cannot run does not stop the others. One issue,
+- **Daily sync** (`src/scheduler/daily-trackers.ts`). A dedicated scheduler job syncs enabled trackers with a fetch on the first
+  eligible tick of the local day. `tracker_sync_days` holds the claim across
+  restarts. A tracker with `isConfigured` (LinkedIn's) also needs that to be
+  true: its source is enabled on most installs with no session at all. A tracker that cannot run does not stop the others. One issue,
   "Application status sync summary", gives moved, new, unmatched, needs
   sign-in and needs human (with the URL to clear). The next day's run is
   the retry.
@@ -2521,6 +2599,55 @@ node --experimental-sqlite --import tsx --import file:///absolute/path/private-t
 
 A custom host can import the adapter before starting the scheduler or serving
 MCP. Registration lives in the process that loads the adapter.
+
+## Daily brief per line of work (`src/lib/daily/`, PANT-1910)
+
+A line of work is a config group. For each line and local day
+(`profile.timezone`) the daily brief has three parts:
+
+- **Top list** (`brief.ts`): gigs with status `new` whose own group is this
+  line, first seen since yesterday's local midnight, ranked by a weighted sum
+  of posted pay, fit and closing date. Pay uses the posted rate only (never
+  the owner's ask or floor). The closing score counts only where the source
+  stated a date: `Gig.closesAt` (`closes_at` column), filled from JSON-LD
+  `validThrough`, a custom source recipe or the Pantheon adapter
+  (`src/lib/sources/closes-at.ts`). A gig already closed is left out. When
+  fewer than `size` qualify, still-new gigs from the last `carryOverDays`
+  days fill the list, flagged as carried over. The list is a stored snapshot
+  (`daily_briefs`, one row per day and group, `src/lib/store/daily-briefs.ts`)
+  so it does not reshuffle on every page load.
+- **Actions** (`actions.ts`), read live: open questions from the needs-answer
+  store, applications parked on human verification or with an unconfirmed
+  send, open issues tied to an application, interviews, follow-ups and
+  deadlines from the application-due list. An action whose gig matches no
+  configured group is shown on the first line, so nothing is dropped.
+- **Since yesterday** (`activity.ts`), read live: sent, replies, rejections
+  and other ledger events since yesterday's local midnight.
+
+`Config.dailyBrief` (all optional; defaults in `settings.ts`): `size` (10),
+`refreshesPerDay` (4, the maximum), `weights` `{pay, fit, closing}`,
+`closingWindowDays`, `carryOverDays`. The day is cut into `refreshesPerDay`
+equal slots from midnight. The scheduler's own minute job
+(`dailyBriefJob` in `src/scheduler/index.ts`, independent of the scan
+schedule) calls `refreshDueDailyBriefs()`, which rebuilds a line's snapshot
+once per slot and never writes config. Reading (`readDailyBrief()`,
+`readDailyBriefs()`) builds a snapshot in memory when none is stored yet and
+stores nothing.
+
+Completing an action (`complete.ts`, `completeDailyAction()`) calls the
+existing store function for its kind: `answerNeeded` / `dismissNeedsAnswer`,
+`markApplicationSent`, `resumeAfterHumanVerification`, `requeueApplication`,
+`resolveIssue`, a `followed up` application event, or `ackDailyAction` for
+items with nothing else to record (`daily_action_acks`; the key includes the
+deadline or message, so a new one shows again). It sends nothing itself:
+a requeued application is still sent by the apply loop under the submit
+policy.
+
+Surfaces: `/[group]/today` (`src/app/[group]/today/`, server component plus
+Server Actions as plain form targets, one per completion kind) and the
+read-only MCP tool `get_daily_brief`. `/today` remains the unscoped
+shortlist and links to each line's page. An interview action links to
+`/gigs/<key>/interview`.
 
 ## Apply loop (`src/lib/apply/apply-loop.ts`)
 
@@ -2630,11 +2757,25 @@ What the loop guarantees whatever a driver does:
 - The result log stores question labels and where each answer came from,
   never an answer's value.
 
-Surfaces: the `/apply` page (`src/app/apply/`), seven MCP tools
+Surfaces: the `/apply` page (`src/app/apply/`), eight MCP tools
 (`src/mcp/tools/apply.ts`), and the runner `npm run apply:drain --
 --platform <name> [--max n] [--headed]` (`src/lib/apply/drain-cli.ts`),
 which opens pages with Playwright. With `--headed`, pages stay open so a
 filled or stuck form can be finished by hand.
+
+A browser agent using the same gigradar MCP instance can call
+`report_browser_apply` with the observation time, platform ID, and a unique
+`reportId` (reuse that ID on retry). Use `filled` after saving a form on the
+site, or `needs-answer` with the known gig key and each verbatim question, field
+kind, and visible options. The posting link comes from the existing queue
+item or known gig. Supply `postingUrl` when creating the queue row with a
+different posting link. Both runners park these results in the same queue,
+and the owner saves answers from the Apply page.
+
+Report `rate-limited` at the platform level to hold that queue for 24 hours
+from the observation. Include `reserveSlots` with any report or send a
+standalone `budget` report. Apply displays the latest reported reserve
+alongside the local rolling cap for up to 24 hours after it was observed.
 
 Not done yet: the scheduler does not drain the queue (PANT-1877), nothing
 enqueues matches automatically, the browser the runner opens has no saved
@@ -2644,7 +2785,7 @@ fixtures, not a live site.
 ## Agent integration: MCP server (`agent-integration` epic)
 
 `src/mcp/server.ts` (`npm run mcp`) exposes gigradar over the Model Context
-Protocol via stdio: 54 tools, registered from
+Protocol via stdio: 63 tools, registered from
 `src/mcp/tools/*.ts` and `src/mcp/apps/register.ts`, that cover the dashboard loop.
 They are thin clients of `src/lib` (shared helpers such as display filters
 and metrics live in `src/lib`, never `src/app`, which `src/mcp` must not
@@ -2658,7 +2799,16 @@ secret-shaped key. Every tool carries MCP `annotations` with an accurate
 (`src/mcp/__tests__/submit-policy.test.ts`). See [`docs/mcp-setup.md`](./mcp-setup.md) for the tool table
 and client config (T3 Code, Claude Code, Claude Desktop), not duplicated here.
 
-**Answer memory (`src/lib/apply/answer-memory.ts`, table `applicant_answers`).** The owner's confirmed answers to the questions application forms keep asking, one row per topic; saving a topic again replaces it. `recallAnswers(question)` matches a form question against each answer's topic, question and category (never the answer text) and returns nothing when nothing matches: an answer that is not saved is not known, and one answer is never inferred from another. `stageApplication()` passes every saved answer to `generateDraft()` as applicant data; the MCP tools `list_answers` and `remember_answer` give an agent filling a form the same read and write. The rows are personal data and live only in the owner's database.
+**Answer memory (`src/lib/apply/answer-memory.ts`, table `applicant_answers`).** The owner's confirmed answers to the questions application forms keep asking, one row per topic; saving a topic again replaces it. `recallAnswers(question)` matches a form question against each answer's topic, question and category (never the answer text) and returns nothing when nothing matches: an answer that is not saved is not known, and one answer is never inferred from another. `stageApplication()` passes every saved answer to `generateDraft()` as applicant data; the MCP tools `list_answers` and `remember_answer` give an agent filling a form the same read and write. The rows are personal data. They live in the owner's database, and are copied to a second memory backend only when the owner configures one (next paragraph).
+
+**Memory adapter (`src/lib/memory/`, #255).** Answer memory is stored through a `MemoryBackend`: `save(record)`, `search(query)` and an optional `remove(kind, key)` over `MemoryRecord`s (`kind`, `key`, readable `text`, the words a search may `match`, structured `fields`, `source`, `updatedAt`).
+
+- **The built-in backend is the SQLite store** (`local-backend.ts`). It is the default and is always written first. Each kind of record is kept by the module that owns its table, which registers a `LocalMemoryKind`; `answer-memory.ts` registers `answer` over `applicant_answers`.
+- **A second backend is a plugin chosen in config.** `Config.memory` is `{ backend, plugin?, settings?, timeoutMs? }`. `backend` is the id a `MemoryBackendPlugin` (`{ id, create(settings) }`) registered with `registerMemoryBackend()`. `plugin` is the path of a module that exports one (`memoryBackend`, `memoryBackends` or a default export); it is imported on first use, so a backend needs no core edit. The core names no backend other than `local`. Omitting `memory`, or `backend: "local"`, changes nothing.
+- **What the second backend does.** Every saved record is copied to it without waiting (`mirrorToMemory()`); `searchMemory()` asks it first. `recallAnswersFromMemory()`, which the `list_answers` tool uses, returns the local matches and then any further topic the backend names, but only when that answer is saved locally and with the local text. A backend cannot supply an answer the owner did not save, and a corrected answer does not come back in its old wording. The form-filling path (`recallAnswers()`) reads only the local store.
+- **Failure.** A backend that is not registered, will not load, names an unset env var, throws, or takes longer than `timeoutMs` (default 5 s) is reported as one open `warning` issue (`memory:<backend>`), and the local store is used. A save or a recall never fails for that reason.
+- **Secrets.** Top-level `"env:VAR_NAME"` strings in `memory.settings` are resolved in `src/lib/memory/index.ts` (process environment, then the data directory's `.env`) and passed only to the plugin's `create()`. Every resolved value is removed from a backend's error text before that text is stored in an issue. `config.json` keeps the reference.
+- **Tests.** `testing/contract.ts` is the backend contract as a vitest suite; it runs against the SQLite backend and an in-memory fake (`src/lib/memory/__tests__/contract.test.ts`), and a plugin runs the same suite.
 
 The MCP server is becoming GigRadar's main user surface inside T3 Code
 (tools plus MCP Apps). What moves to T3, what we drop and what stays as a
