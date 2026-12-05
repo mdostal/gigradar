@@ -87,8 +87,11 @@ export function diffWatchItems(previous: WatchItem[], current: WatchItem[]): Wat
 export function saveWatchCapture(page: WatchPage, opts: DbOption = {}): WatchCapture {
   const db = opts.db ?? getDb();
   return withTransaction(db, () => {
+    // Repeated navigation menus in the same rendered page represent one observation.
+    const observed = new Map(page.items.map((item) => [itemKey(item), item]));
+    const uniqueItems = [...observed.values()];
     const pageKey = [page.accountId, page.platform, page.kind, page.url] as const;
-    const items = JSON.stringify(page.items);
+    const items = JSON.stringify(uniqueItems);
     const existing = db.prepare(`
       SELECT * FROM platform_watch_captures WHERE account_id = ? AND platform = ? AND kind = ? AND url = ? AND taken_at = ?
     `).get(...pageKey, page.takenAt) as CaptureRow | undefined;
@@ -103,12 +106,12 @@ export function saveWatchCapture(page: WatchPage, opts: DbOption = {}): WatchCap
     if (previous && previous.taken_at > page.takenAt) {
       throw new Error("Import this page's captures in chronological order.");
     }
-    const changes = previous ? diffWatchItems(decode(previous).items, page.items) : [];
+    const changes = previous ? diffWatchItems(decode(previous).items, uniqueItems) : [];
     const inserted = db.prepare(`
       INSERT INTO platform_watch_captures (account_id, platform, kind, url, taken_at, items, changes)
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(...pageKey, page.takenAt, items, JSON.stringify(changes));
-    return { id: Number(inserted.lastInsertRowid), ...page, changes };
+    return { id: Number(inserted.lastInsertRowid), ...page, items: uniqueItems, changes };
   });
 }
 

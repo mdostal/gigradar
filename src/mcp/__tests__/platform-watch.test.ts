@@ -7,8 +7,14 @@ import { generateHarnessObject } from "../../lib/config/llm-client.js";
 import { saveConfig } from "../../lib/config/save.js";
 import { callTool, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
 
-vi.mock("../../lib/config/env-store.js", { spy: true });
-vi.mock("../../lib/config/llm-client.js", { spy: true });
+vi.mock("../../lib/config/env-store.js", async (original) => ({
+  ...await original<typeof import("../../lib/config/env-store.js")>(),
+  resolveLlmCredential: vi.fn(),
+}));
+vi.mock("../../lib/config/llm-client.js", async (original) => ({
+  ...await original<typeof import("../../lib/config/llm-client.js")>(),
+  generateHarnessObject: vi.fn(),
+}));
 useIsolatedGigradarHome();
 
 const accountId = "juniper-casey";
