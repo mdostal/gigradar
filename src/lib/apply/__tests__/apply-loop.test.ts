@@ -169,7 +169,7 @@ describe("runNextApplication", () => {
       const cfg = config({ default: "auto" });
       cfg.applyProfile = {
         ...cfg.applyProfile!,
-        resumes: [{ id: "resume-leadership", label: "Leadership", path: leadership }, { id: "resume-platform", label: "Platform", path: resumePath }],
+        resumes: [{ id: "resume-leadership", label: "Leadership", path: leadership, uploadedAt: NOW }, { id: "resume-platform", label: "Platform", path: resumePath, uploadedAt: NOW }],
         ...extra,
       };
       return cfg;
@@ -209,7 +209,7 @@ describe("runNextApplication", () => {
       expect(openActuator).not.toHaveBeenCalled();
       expect(getApplyItem(item.id, { db })).toMatchObject({ lastStatus: "needs-human" });
       expect(listApplications({ db })).toEqual([]);
-      expect(listIssues({ db }).map((issue) => issue.title)).toContain("Application needs a resume choice");
+      expect(listIssues({}, { db }).map((issue) => issue.title)).toContain("Application needs a resume choice");
     });
   });
 
