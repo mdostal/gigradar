@@ -5,6 +5,7 @@ import { saveApplicationDeadline } from "./application-due.js";
 import { extractInboxLead } from "../inbox/leads.js";
 import type { Gig as LeadGig } from "../types.js";
 import { classifyMailOutcome, matchMailOutcome, senderDomain, type MailOutcome } from "../inbox/outcomes.js";
+import { recordUndatedApplication } from "./application-stages.js";
 import { recordApplication, setApplicationStage } from "./applications.js";
 import { classifyInboxMessage, currentMessageText, type InboxMessage } from "../inbox/classify.js";
 import { classifyReceipt } from "../inbox/receipts.js";
@@ -209,6 +210,9 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
             setApplicationStage(gig.key, outcome, { source: "mail", evidence: learned.evidence, at }, { db });
           }
           continue;
+        }
+        if (outcome === "rejection" && !current?.stage) {
+          recordUndatedApplication(db, gig.key, { source: "mail", evidence: learned.evidence, at });
         }
         setStatus(gig.key, outcome === "rejection" ? "archived" : "interview", learned);
         setOutcome(gig.key, outcome === "rejection" ? "rejected" : null,

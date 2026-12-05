@@ -89,6 +89,14 @@ export function currentStage(db: DatabaseSync, gigKey: string): ApplicationStage
   return row ? (row.stage as ApplicationStage) : undefined;
 }
 
+/** A status update can establish that an application exists without establishing when it was sent. */
+export function recordUndatedApplication(db: DatabaseSync, gigKey: string, meta: StageChangeMeta): void {
+  const at = iso(meta.at);
+  const inserted = db.prepare(`INSERT INTO applications (gig_key, channel, submitted_at, date_known)
+    VALUES (?, 'unknown', ?, 0) ON CONFLICT(gig_key) DO NOTHING`).run(gigKey, at);
+  if (inserted.changes) writeInitialStage(db, gigKey, { ...meta, at });
+}
+
 /** The first history row of a new application: nothing -> applied. */
 export function writeInitialStage(db: DatabaseSync, gigKey: string, meta: StageChangeMeta): void {
   const at = iso(meta.at);
@@ -170,6 +178,10 @@ interface BackfillRow {
  * open (`db.ts`); it does nothing once every application has history.
  */
 export function backfillStageHistory(db: DatabaseSync, now: string = new Date().toISOString()): number {
+  db.prepare(`INSERT INTO applications (gig_key, channel, submitted_at, date_known)
+    SELECT key, 'unknown', ?, 0 FROM gigs
+    WHERE (status IN ('applied', 'interview') OR (status = 'archived' AND outcome_reason = 'rejected'))
+      AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.gig_key = gigs.key)`).run(now);
   const rows = db.prepare(`SELECT a.gig_key, a.submitted_at, g.status, g.outcome_reason, g.outcome_note
     FROM applications a JOIN gigs g ON g.key = a.gig_key
     WHERE NOT EXISTS (SELECT 1 FROM application_stage_history h WHERE h.gig_key = a.gig_key)`).all() as unknown as BackfillRow[];
