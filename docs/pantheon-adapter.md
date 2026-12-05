@@ -11,14 +11,18 @@ The code is in `src/lib/pantheon/` (logic) and `src/app/api/pantheon/`
 
 ## Auth
 
-Every request must send Pantheon's operator token:
+Every request must send gigradar's inbound caller token, in the header
+core-api sends it in:
 
 ```
 x-pantheon-operator-token: <token>
 ```
 
 gigradar resolves the expected token through Pantheon's secrets facade
-(below) using Pantheon's own selector, `provider=pantheon,kind=operator-token`.
+(below) using the selector `provider=pantheon,kind=caller-token,caller=gigradar-inbound`
+(`GIGRADAR_INBOUND_TOKEN_TAGS` overrides it; core-api reads the same variable to
+pick the token it sends). It is gigradar's own token, not Pantheon's operator
+token: core-api does not hand the operator token to gigradar.
 It re-resolves at most once a minute and keeps the last good token if a
 refresh fails. A missing or wrong token gets `401`. If the token has never
 resolved, every request gets `503`. The adapter fails closed and never
