@@ -2401,6 +2401,22 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   (`wellfound.ts`; the number after the dash in an application href is the
   job listing id, which is matched before anything else).
 
+### Loading a private tracker
+
+Keep the adapter in user storage. In its module, import `registerTracker`
+from `src/lib/trackers/tracker.ts` in the running gigradar checkout and
+call it with the adapter. Add a source config with the tracker's `sourceId`
+(or `id` if omitted) and enable the source for daily sync. From the gigradar
+checkout, preload the private module when starting each process that uses it:
+
+```sh
+node --experimental-sqlite --import tsx --import file:///absolute/path/private-tracker.mts src/scheduler/index.ts
+node --experimental-sqlite --import tsx --import file:///absolute/path/private-tracker.mts src/mcp/server.ts
+```
+
+A custom host can import the adapter before starting the scheduler or serving
+MCP. Registration lives in the process that loads the adapter.
+
 ## Apply loop (`src/lib/apply/apply-loop.ts`)
 
 The engine, the queue and the stores meet in one file. Nothing in it
