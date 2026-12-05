@@ -39,7 +39,7 @@ function findCalendarPart(part: GmailMessagePart | undefined): GmailMessagePart 
 /**
  * The text of a message's calendar invite, if it has one. An invite Gmail
  * holds as an attachment is fetched with `fetchAttachment`. Invites are
- * small; one over 200 kB is not read.
+ * small; one over 280,000 base64 characters (about 200 kB) is not read.
  */
 export async function readCalendarInvite(
   message: GmailMessage,
