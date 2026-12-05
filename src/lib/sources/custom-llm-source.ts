@@ -20,7 +20,7 @@
 //   - "browser-session": reuses `withBrowserSession()` (browser-session.ts)
 //     — the SAME fetch-time mechanism gofractional.ts/ateam.ts/wellfound.ts
 //     already use for an authenticated read (origin-scoped storageState
-//     replay, local vault OR Portunus via sessionBackendFrom()). This is a
+//     replay via sessionBackendFrom()). This is a
 //     deliberate refinement over design-discussion.md §6's initial guess
 //     of reusing real-chrome.ts here: real-chrome.ts's spawn-then-attach is
 //     specifically for the LOGIN/CAPTURE moment (session-capture.ts /
@@ -153,7 +153,8 @@ export const customLlmSource: Source = {
     const hint = hintFrom(cfg);
 
     if (isBrowserSessionAuth(cfg)) {
-      const storageStatePathSetting = sessionStatePathFrom(cfg);
+      const sessionBackend = sessionBackendFrom(cfg);
+      const storageStatePathSetting = sessionBackend === "local" ? sessionStatePathFrom(cfg) : undefined;
       const allowedOrigins = resolveAllowedOrigins(cfg.id, cfg);
       if (!allowedOrigins || allowedOrigins.length === 0) {
         throw new Error(
@@ -166,7 +167,7 @@ export const customLlmSource: Source = {
         {
           sourceId: cfg.id,
           storageStatePathSetting,
-          sessionBackend: sessionBackendFrom(cfg),
+          sessionBackend,
           allowedOrigins,
           url,
           isAuthenticated: async () => true,
