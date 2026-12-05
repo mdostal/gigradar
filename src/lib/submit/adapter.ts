@@ -32,6 +32,8 @@ export interface SubmitResult {
   /** Whatever real, observed confirmation the target site showed (e.g. a confirmation message, a submitted-application id) — for the audit trail, never fabricated. */
   confirmation: string;
   resumeUsed?: string;
+  coverLetterUsed?: string | false;
+  answerSetUsed?: string;
   answersUsed?: Record<string, string>;
 }
 
