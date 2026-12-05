@@ -44,7 +44,7 @@ const SIGN_IN_ERROR = /session expired|re-authenticate|sign(?:ed)?[- ]?(?:in|out
  */
 export async function runDailyTrackerSync(options: DailyTrackerSyncOptions): Promise<DailyTrackerSummary | undefined> {
   const now = new Date(options.now ?? Date.now()).toISOString();
-  const trackers = listTrackers().filter((t) => options.config.sources.some((s) => s.id === trackerSourceId(t) && s.enabled));
+  const trackers = listTrackers().filter((t) => t.fetchApplications !== undefined && options.config.sources.some((s) => s.id === trackerSourceId(t) && s.enabled));
   if (trackers.length === 0) return undefined;
   const day = new Intl.DateTimeFormat("sv-SE", { timeZone: options.timezone, dateStyle: "short" }).format(new Date(now));
   if (!claimTrackerSyncDay(day, { db: options.db })) return undefined;
