@@ -96,7 +96,9 @@ export function extractWellfoundRows(doc: Document): TrackerRow[] {
       const text = (el.textContent ?? "").trim();
       if (el.children.length === 0 && text.length > 0) texts.push(text);
     }
+    const deadlineText = texts.slice(4).join(" ");
     rows.push({
+      ...(deadlineText && { deadlineText }),
       company: texts[0] ?? "",
       title: texts[1] ?? "",
       stageLabel: texts[2] ?? "",

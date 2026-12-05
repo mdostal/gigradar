@@ -5,13 +5,14 @@
 import { ashbyDriver } from "./drivers/ashby.js";
 import { ateamDriver } from "./drivers/ateam.js";
 import { greenhouseDriver } from "./drivers/greenhouse.js";
+import { linkedInDriver } from "./drivers/linkedin.js";
 import { leverDriver } from "./drivers/lever.js";
 import { smartRecruitersDriver } from "./drivers/smartrecruiters.js";
 import { workableDriver } from "./drivers/workable.js";
 import { getAtsDriver, registerAtsDriver } from "./registry.js";
 import type { AtsDriver } from "./types.js";
 
-export const BUILTIN_ATS_DRIVERS: AtsDriver[] = [greenhouseDriver, ateamDriver, smartRecruitersDriver, workableDriver, ashbyDriver, leverDriver];
+export const BUILTIN_ATS_DRIVERS: AtsDriver[] = [greenhouseDriver, ateamDriver, smartRecruitersDriver, workableDriver, ashbyDriver, leverDriver, linkedInDriver];
 
 export function registerBuiltinAtsDrivers(): void {
   for (const driver of BUILTIN_ATS_DRIVERS) {

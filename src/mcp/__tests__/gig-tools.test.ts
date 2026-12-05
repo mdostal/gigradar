@@ -183,5 +183,12 @@ describe("get_metrics", () => {
     expect(metrics.submissions.byChannel).toEqual({ greenhouse: 1, manual: 1, "linkedin-easy-apply": 1 });
     expect(metrics.submissions.bySource).toEqual({ braintrust: 2, import: 1 });
     expect(metrics.submissions.byResume).toEqual({ "platform.pdf": 1, unrecorded: 2 });
+    expect(metrics).toMatchObject({
+      applicationAnalytics: { dimensions: {
+        ats: expect.arrayContaining([expect.objectContaining({ label: "greenhouse", applied: 1, smallSample: true, rank: null })]),
+        seniority: expect.arrayContaining([expect.objectContaining({ label: "Executive", interview: 1, responded: 1 })]),
+      } },
+      feedbackReasons: [{ reason: "No recognized reason", count: 1 }],
+    });
   });
 });

@@ -46,6 +46,8 @@ export const TrackerRowSchema = z.object({
   appliedAt: z.iso.datetime({ offset: true }).optional(),
   signals: z.array(text(200)).max(20).optional(),
   list: text(100).optional(),
+  deadlineText: text(5000).optional(),
+  assessmentDomains: z.array(text(253)).max(100).optional(),
 });
 
 /** The most rows one import takes. A board's own list is far shorter; this only stops a runaway paste. */

@@ -115,6 +115,29 @@ function start(options: Parameters<typeof startScheduler>[0]): SchedulerHandle {
   return handle;
 }
 
+it("runs tracker sync independently of scans and stops its cron job", async () => {
+  let now = Date.parse("2026-12-04T08:00:00Z");
+  const config = makeConfig({ profile: { ...makeConfig().profile, timezone: "America/Los_Angeles" } });
+  const runDailyTrackerSyncFn = vi.fn(async () => ({
+    day: "2026-12-04", moved: 0, new: 0, unmatched: 0, unknownLabels: 0,
+    needsSignIn: [], needsHuman: [], failed: [], synced: ["example"],
+  }));
+  const handle = start({ loadConfigFn: () => config, now: () => now, runDailyTrackerSyncFn });
+  expect(handle.getJob()).toBeUndefined();
+  const job = handle.getDailyTrackerJob()!;
+  await job.trigger();
+  await job.trigger();
+  expect(runDailyTrackerSyncFn).toHaveBeenCalledTimes(1);
+  expect(runDailyTrackerSyncFn).toHaveBeenCalledWith({
+    config, timezone: "America/Los_Angeles", now: "2026-12-04T08:00:00.000Z",
+  });
+  now += 86_400_000;
+  await job.trigger();
+  expect(runDailyTrackerSyncFn).toHaveBeenCalledTimes(2);
+  handle.stop();
+  expect(job.isStopped()).toBe(true);
+});
+
 describe("deriveBaseIntervalMs", () => {
   it("derives the gap between a pattern's next two runs", () => {
     // Every second, 6-field (seconds-precision) pattern.

@@ -10,6 +10,7 @@ vi.mock("../../auth/browser-session.js", () => ({
   withBrowserSession: (...args: unknown[]) => withBrowserSessionMock(...args),
 }));
 
+import { listApplicationDue } from "../../store/application-due.js";
 import { getGig, listGigs } from "../../store/index.js";
 import { gofractionalTracker } from "../gofractional.js";
 import { reconcileTrackerRows } from "../reconcile.js";
@@ -17,7 +18,7 @@ import { historyOf, seedGig, stageOf, useTrackerDb } from "./tracker-test-helper
 
 useTrackerDb();
 
-type Scraped = { company: string; title: string; statusLabel: string; updatedText: string };
+type Scraped = { company: string; title: string; statusLabel: string; updatedText: string; deadlineText?: string; assessmentDomains?: string[] };
 interface SessionOptions { sourceId: string; allowedOrigins: string[]; url: string; attended: boolean }
 
 function stub(rows: Scraped[]) {
@@ -38,6 +39,24 @@ beforeEach(() => {
 });
 
 describe("gofractionalTracker", () => {
+  it("names the assessment platform from the row's link host and keeps the reply deadline", async () => {
+    const key = seed("platform-lead-example", "Platform Lead");
+    stub([{
+      company: "Example Studio", title: "Platform Lead", statusLabel: "Applied", updatedText: "1 day ago",
+      deadlineText: "Coding test. Reply by 2027-02-11T11:00-05:00", assessmentDomains: ["app.codesignal.com"],
+    }]);
+
+    await sync();
+    await sync();
+
+    const items = listApplicationDue();
+    expect(items.map((i) => [i.gigKey, i.kind, i.at, i.evidence]).sort()).toEqual([
+      [key, "assessment", null, "app.gofractional.com"],
+      [key, "reply", "2027-02-11T16:00:00.000Z", "https://app.gofractional.com/work"],
+    ]);
+    expect(items.find((i) => i.kind === "assessment")?.briefing).toMatchObject({ platform: "CodeSignal", format: "Coding assessment" });
+  });
+
   it("records a tracked gig as applied when the board shows 'Applied'", async () => {
     const key = seed("fractional-cto-acme", "Fractional CTO");
     stub([{ company: "Acme", title: "Fractional CTO", statusLabel: "Applied", updatedText: "2 days ago" }]);
