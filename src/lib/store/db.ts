@@ -141,6 +141,8 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "gigs", "closes_at", "TEXT");
   // PANT-1960: a posting's off-site apply URL, matched against other boards' listing ids.
   ensureColumn(db, "gigs", "apply_url", "TEXT");
+  // PANT-1965: the board required payment to see or apply; the gig is kept but never applied through the board.
+  ensureColumn(db, "gigs", "paywalled", "INTEGER");
   ensureDraftsSubmittingStatus(db);
   ensureApplicantAnswersTopicShape(db);
   ensureApplyQueueColumns(db);

@@ -892,6 +892,14 @@ export interface Gig {
    * an incremental source whose absences prove nothing.
    */
   closed?: boolean;
+  /**
+   * True when the board that listed this gig required payment to see it or
+   * to apply (a subscription, a trial, a "premium" upsell; PANT-1965).
+   * gigradar never pays: the gig is kept so the owner sees it and so the
+   * cross-board dedupe knows it, but evaluateAutoFire() refuses it unless
+   * an employer ATS link (`applyUrl`) is known to apply at instead.
+   */
+  paywalled?: boolean;
   description?: string;
   raw?: unknown;              // original payload for debugging
   /**

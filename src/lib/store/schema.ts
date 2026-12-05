@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS gigs (
   posted_at         TEXT,               -- ISO date, as reported by the source
   closes_at         TEXT,               -- ISO date or datetime the listing closes, only when the source states one (PANT-1910); see db.ts's ensureColumn()
   apply_url         TEXT,               -- off-site apply URL a posting links to, when shown (PANT-1960); see db.ts's ensureColumn()
+  paywalled         INTEGER,            -- 1 when the board required payment to see or apply (PANT-1965), else NULL; see db.ts's ensureColumn()
   description       TEXT,
   raw               TEXT,               -- JSON-stringified original payload, for debugging
   tier              TEXT                -- 'green' | 'yellow' | 'red', nullable (not yet classified); see matching/tiering.ts

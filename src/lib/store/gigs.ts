@@ -47,6 +47,7 @@ interface GigRow {
   rank_bucket: string | null;
   closes_at: string | null;
   apply_url: string | null;
+  paywalled: number | null;
   status: string;
   outcome_reason: string | null;
   outcome_note: string | null;
@@ -93,6 +94,7 @@ function toStoredGig(row: GigRow): StoredGig {
     rankBucket: row.rank_bucket !== null ? JSON.parse(row.rank_bucket) : undefined,
     closesAt: row.closes_at ?? undefined,
     applyUrl: row.apply_url ?? undefined,
+    ...(row.paywalled === 1 && { paywalled: true }),
     status: row.status as GigStatus,
     outcomeReason: (row.outcome_reason as OutcomeReason | null) ?? null,
     outcomeNote: row.outcome_note ?? null,
@@ -233,6 +235,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     rank_bucket: gig.rankBucket === undefined ? null : JSON.stringify(gig.rankBucket),
     closes_at: gig.closesAt ?? null,
     apply_url: gig.applyUrl ?? null,
+    paywalled: gig.paywalled ? 1 : null,
     now,
   };
 
@@ -242,12 +245,12 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
          key, source_id, external_id, title, company, url, rate_min, rate_max, rate_unit,
          weekly_hours, remote, contract_to_hire, employment_type, stage, posted_at, description, raw, tier,
          matched_profile_ids, matched_group_ids, matched_group_tiers, ai_flags, match_score, matched_group_scores,
-         matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, closes_at, apply_url, status, first_seen, last_seen, unavailable_since, reappeared_at
+         matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, closes_at, apply_url, paywalled, status, first_seen, last_seen, unavailable_since, reappeared_at
        ) VALUES (
          :key, :source_id, :external_id, :title, :company, :url, :rate_min, :rate_max, :rate_unit,
          :weekly_hours, :remote, :contract_to_hire, :employment_type, :stage, :posted_at, :description, :raw, :tier,
          :matched_profile_ids, :matched_group_ids, :matched_group_tiers, :ai_flags, :match_score, :matched_group_scores,
-         :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, :closes_at, :apply_url, 'new', :now, :now, NULL, NULL
+         :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, :closes_at, :apply_url, :paywalled, 'new', :now, :now, NULL, NULL
        )`,
     ).run(params);
     return { key, inserted: true, reappeared: false };
@@ -277,6 +280,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
        rank_bucket = :rank_bucket,
        closes_at = :closes_at,
        apply_url = :apply_url,
+       paywalled = :paywalled,
        last_seen = :now,
        unavailable_since = NULL,
        reappeared_at = CASE WHEN :was_unavailable THEN :now ELSE reappeared_at END
@@ -310,6 +314,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     rank_bucket: params.rank_bucket,
     closes_at: params.closes_at,
     apply_url: params.apply_url,
+    paywalled: params.paywalled,
     now: params.now,
     key: params.key,
     was_unavailable: wasUnavailable ? 1 : 0,
