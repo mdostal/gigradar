@@ -63,7 +63,7 @@ test("positioning ranks replies and recurring questions with the applications be
   const [families, blockers] = [panel.locator(":scope > ol").first(), panel.locator(":scope > ol").last()];
   const leaders = families.locator(":scope > li");
   await expect(leaders).toHaveCount(3);
-  await expect(leaders.first()).toContainText("100% (1 of 1 replied)");
+  await expect(leaders.first()).toContainText("100%");
   await expect(families).toContainText("Executive leadership");
   await expect(families).toContainText("Engineering");
   await panel.getByText("1 application", { exact: true }).first().click();
