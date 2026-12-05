@@ -6,6 +6,7 @@
 // lives in src/lib/daily/complete.ts.
 import { markSchedulingAnswered } from "@/lib/scheduling/requests";
 import { sendSchedulingReply } from "@/lib/scheduling/send";
+import { sendAssessmentReply } from "@/lib/assessments/replies";
 import { revalidatePath } from "next/cache";
 import { completeDailyAction, type DailyActionCompletion } from "@/lib/daily/complete";
 
@@ -69,6 +70,18 @@ export async function approveSchedulingAction(formData: FormData): Promise<void>
   revalidatePath("/[group]/today", "page");
   if (result !== "sent" && result !== "answered" && result !== "check-send") {
     throw new Error(`Scheduling reply could not be sent (${result}). Check Mail settings and refresh the draft.`);
+  }
+}
+
+/** Sends the drafted reply to a declined assessment invite, under the reply approval policy (PANT-1966). */
+export async function approveAssessmentReplyAction(formData: FormData): Promise<void> {
+  const result = await sendAssessmentReply(
+    text(formData.get("id"), "assessment request"),
+    { mode: "on-approval", approvedDraft: String(formData.get("draft") ?? "") },
+  );
+  revalidatePath("/[group]/today", "page");
+  if (result !== "sent" && result !== "answered" && result !== "check-send") {
+    throw new Error(`Assessment reply could not be sent (${result}). Check Mail settings and refresh the page.`);
   }
 }
 

@@ -6,7 +6,7 @@ import { notFound } from "next/navigation";
 import { readRawConfig } from "@/lib/config/save";
 import { readDailyBrief, readDailyConfig } from "@/lib/daily";
 import {
-  approveSchedulingAction, markSchedulingAnsweredAction,
+  approveSchedulingAction, markSchedulingAnsweredAction, approveAssessmentReplyAction,
   answerQuestionAction, clearedAction, dismissQuestionAction, doneAction,
   followedUpAction, markSentAction, requeueAction, resolveIssueAction,
 } from "./actions";
@@ -26,6 +26,7 @@ export default async function GroupTodayPage({ params }: { params: Promise<{ gro
       lines={readDailyConfig(rawConfig).lines}
       forms={{
         approveScheduling: approveSchedulingAction, markSchedulingAnswered: markSchedulingAnsweredAction,
+        approveAssessmentReply: approveAssessmentReplyAction,
         answer: answerQuestionAction, dismiss: dismissQuestionAction, markSent: markSentAction, cleared: clearedAction,
         requeue: requeueAction, resolveIssue: resolveIssueAction, followedUp: followedUpAction, done: doneAction,
       }}

@@ -128,3 +128,41 @@ export function recordAssessmentDecision(gigKey: string, decision: AssessmentDec
       AND (decision IS NULL OR decision <> ?)`)
     .run(decision, at, gigKey, source, source, key, decision).changes);
 }
+
+/** One assessment invite as company memory and analytics see it (PANT-1966). */
+export interface AssessmentHistoryEntry {
+  gigKey: string | null;
+  company: string | null;
+  kind: import("../types.js").AssessmentKind | null;
+  /** The application's stage when the invite came: the step the company screens at. Null with no application. */
+  step: import("./application-stages.js").ApplicationStage | null;
+  /** Whether a person had spoken with the applicant before the invite; null when unknown. */
+  beforeConversation: boolean | null;
+  observedAt: string;
+  verdict: "take" | "decline" | "ask";
+  decision: AssessmentDecision | null;
+}
+
+/** Every assessment invite on record, oldest first, with its step and the verdict under `policy`. */
+export function listAssessmentHistory(opts: DbOption & AssessmentPolicyContext = {}): AssessmentHistoryEntry[] {
+  const db = opts.db ?? getDb();
+  const steps = new Map((db.prepare(`
+    SELECT a.source || char(0) || a.request_key AS id, (
+      SELECT h.to_stage FROM application_stage_history h
+      WHERE h.gig_key = a.gig_key AND h.kind = 'stage' AND h.at <= a.observed_at
+      ORDER BY h.at DESC, h.id DESC LIMIT 1
+    ) AS step FROM assessment_requests a
+  `).all() as { id: string; step: string | null }[]).map(({ id, step }) => [id, step]));
+  return listAssessmentRequests({ ...opts, db })
+    .map((row) => ({
+      gigKey: row.gigKey,
+      company: row.company,
+      kind: row.briefing.kind ?? null,
+      step: (steps.get(`${row.source}\0${row.key}`) ?? null) as AssessmentHistoryEntry["step"],
+      beforeConversation: row.humanContact === null ? null : !row.humanContact,
+      observedAt: row.observedAt,
+      verdict: row.verdict.verdict,
+      decision: row.decision,
+    }))
+    .sort((a, b) => a.observedAt.localeCompare(b.observedAt));
+}

@@ -546,8 +546,9 @@ export function relationshipHistoryBlock(history: RelationshipHistory): string |
   ];
   for (const { company, relation, rollup } of history.companies) {
     const last = rollup.lastOutcome ? `; last outcome: ${rollup.lastOutcome.outcome} on ${day(rollup.lastOutcome.at)}` : "";
+    const quizzes = rollup.assessments?.algorithmQuizSteps.length ? ` Screens with algorithm quizzes at: ${rollup.assessments.algorithmQuizSteps.join(", ")}.` : "";
     lines.push(
-      `Company: ${oneLine(company.name, 120)} (${company.kind}, ${relation} for this application). Applications on record: ${rollup.sent} sent, ${rollup.viewed} viewed, ${rollup.replied} replied, ${rollup.rejected} rejected${last}.`,
+      `Company: ${oneLine(company.name, 120)} (${company.kind}, ${relation} for this application). Applications on record: ${rollup.sent} sent, ${rollup.viewed} viewed, ${rollup.replied} replied, ${rollup.rejected} rejected${last}.${quizzes}`,
     );
   }
   for (const person of history.people) {

@@ -17,6 +17,7 @@ export interface TodayForms {
   done: FormAction;
   approveScheduling?: FormAction;
   markSchedulingAnswered?: FormAction;
+  approveAssessmentReply?: FormAction;
 }
 
 const BUTTON = "rounded border border-brand-border px-3 py-1 text-sm hover:bg-brand-surface";
@@ -112,6 +113,7 @@ function ActionControls({ action, forms }: { action: DailyAction; forms: TodayFo
   }
 
   const scheduling = action.scheduling;
+  const assessment = action.assessment;
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
       {action.url && (
@@ -140,6 +142,20 @@ function ActionControls({ action, forms }: { action: DailyAction; forms: TodayFo
             <form action={forms.markSchedulingAnswered}>
               <Hidden name="id" value={scheduling.id} />
               <button type="submit" className={BUTTON}>Mark answered</button>
+            </form>
+          )}
+        </div>
+      )}
+      {assessment?.draft && (
+        <div className="w-full space-y-2">
+          {assessment.deliveryUncertain
+            ? <p>Check Sent before replying again.</p>
+            : <textarea className={FIELD} aria-label="Assessment reply draft" readOnly rows={7} value={assessment.draft} />}
+          {assessment.canApprove && !assessment.deliveryUncertain && forms.approveAssessmentReply && (
+            <form action={forms.approveAssessmentReply}>
+              <Hidden name="id" value={assessment.requestId} />
+              <Hidden name="draft" value={assessment.draft} />
+              <button type="submit" className={BUTTON}>Approve and send reply</button>
             </form>
           )}
         </div>
