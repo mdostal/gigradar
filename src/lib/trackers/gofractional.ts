@@ -1,3 +1,4 @@
+import { TrackerCountGap } from "./count-gap.js";
 import type { Page } from "playwright";
 import type { SourceConfig } from "../types.js";
 import { withBrowserSession } from "../auth/browser-session.js";
@@ -297,7 +298,7 @@ export async function scrapeApplicationStatuses(page: Page): Promise<TrackerRow[
     rows = await page.evaluate<TrackerRow[]>(EXTRACTOR.script);
   }
   if (rows.length < reported) {
-    throw new Error(`gofractional tracker: read ${rows.length} applications but the page reports ${reported} past jobs. Nothing was reconciled; the past jobs section may not have opened.`);
+    throw new TrackerCountGap(rows.length, reported, `gofractional tracker: read ${rows.length} applications but the page reports ${reported} past jobs. Nothing was reconciled; the past jobs section may not have opened.`);
   }
   return rows;
 }

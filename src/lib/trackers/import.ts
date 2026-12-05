@@ -1,3 +1,4 @@
+import { TrackerCountGap } from "./count-gap.js";
 // Rows read by any signed-in browser, run through the same reconciler as
 // a tracker's own fetch (#302). A board that blocks an automated browser
 // still has an owner who can open its applications page: an agent's
@@ -8,7 +9,7 @@
 // it opens no network connection.
 import { registerAllTrackers } from "./register-all.js";
 import { MAX_IMPORT_ROWS, parseTrackerRows } from "./extract.js";
-import { applyTrackerRows, type ReconcileOptions, type TrackerSyncResult } from "./reconcile.js";
+import { applyTrackerRows, recordPartialTrackerRun, type ReconcileOptions, type TrackerSyncResult } from "./reconcile.js";
 import { getTracker, listTrackers, type TrackerRow } from "./tracker.js";
 
 export interface TrackerImportInput {
@@ -20,6 +21,7 @@ export interface TrackerImportInput {
   takenAt?: string;
   /** Which of the board's lists the page is (a LinkedIn tab), for rows that do not say. A row that names its list keeps it. */
   list?: string;
+  reportedRows?: number;
 }
 
 export function importTrackerRows(trackerId: string, input: TrackerImportInput, opts: Omit<ReconcileOptions, "now"> = {}): TrackerSyncResult {
@@ -40,7 +42,12 @@ export function importTrackerRows(trackerId: string, input: TrackerImportInput, 
   let rows: TrackerRow[];
   if (input.html !== undefined) {
     if (!tracker.parse) throw new Error(`status tracker "${trackerId}" cannot parse a saved page; pass rows instead`);
-    rows = parseTrackerRows(tracker.parse(input.html));
+    try {
+      rows = parseTrackerRows(tracker.parse(input.html));
+    } catch (error) {
+      if (error instanceof TrackerCountGap) return recordPartialTrackerRun(tracker.id, error, { ...opts, now: takenAt });
+      throw error;
+    }
     // A sign-in page, a challenge page or the wrong page all parse to
     // nothing. Never a silent zero: an empty list is said with rows: [].
     if (rows.length === 0) {
@@ -49,6 +56,13 @@ export function importTrackerRows(trackerId: string, input: TrackerImportInput, 
   } else {
     if (Array.isArray(input.rows) && input.rows.length > MAX_IMPORT_ROWS) throw new Error(`too many rows (${input.rows.length}); at most ${MAX_IMPORT_ROWS} per import`);
     rows = parseTrackerRows(input.rows);
+  }
+  if (input.reportedRows !== undefined) {
+    if (!Number.isSafeInteger(input.reportedRows) || input.reportedRows < 0) throw new Error("reportedRows must be a nonnegative integer");
+    if (input.reportedRows > rows.length) {
+      const gap = new TrackerCountGap(rows.length, input.reportedRows, "The board reported more rows than were read.");
+      return recordPartialTrackerRun(tracker.id, gap, { ...opts, now: takenAt });
+    }
   }
   const list = input.list?.trim();
   if (list) rows = rows.map((row) => (row.list === undefined ? { ...row, list } : row));

@@ -52,6 +52,9 @@ export function BoardSyncStatus() {
                         {changes.moved} moved · {changes.found} newly found · {changes.unmatched} unmatched · {changes.unknownLabels} unknown labels
                       </p>
                     )}
+                    {run?.last.outcome === "partial" && run.last.summary && (
+                      <p>Latest sync was partial. Read {run.last.summary.rows} of {run.last.summary.reportedRows} reported rows.</p>
+                    )}
                     {!!run?.last.summary?.ambiguous?.length && (
                       <ul aria-label="Ambiguous tracker rows" className="mt-1 list-disc pl-5">
                         {run.last.summary.ambiguous.map((keys, index) => (

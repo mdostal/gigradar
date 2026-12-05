@@ -227,12 +227,13 @@ export function registerOpsTools(server: McpServer): void {
         trackerId: z.string().min(1).describe("The status tracker's id (from list_trackers)."),
         rows: TrackerRowsSchema.optional().describe("Rows as the tracker's extractorScript returned them. An empty array says the list is empty."),
         html: z.string().min(1).max(20_000_000).optional().describe("A saved copy of one applications page, instead of rows."),
+        reportedRows: z.number().int().nonnegative().optional().describe("The total reported by the board for these rows."),
         takenAt: z.string().optional().describe("When the page was read (ISO 8601). Defaults to now."),
         list: z.string().max(100).optional().describe("Which of the board's lists the page is, for rows that do not say (LinkedIn: applied, interview, in_progress, saved)."),
       },
       annotations: WRITE_IDEMPOTENT,
     },
-    (args) => runTool(() => importTrackerRows(args.trackerId, { rows: args.rows, html: args.html, takenAt: args.takenAt, list: args.list })),
+    (args) => runTool(() => importTrackerRows(args.trackerId, { rows: args.rows, html: args.html, takenAt: args.takenAt, list: args.list, reportedRows: args.reportedRows })),
   );
 
   server.registerTool(

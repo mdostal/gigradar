@@ -30,6 +30,8 @@ export interface DailyTrackerSummary {
   needsHuman: { trackerId: string; url: string }[];
   failed: { trackerId: string; message: string }[];
   synced: string[];
+  partial?: { trackerId: string; read: number; reported: number }[];
+  ambiguous?: { trackerId: string; candidateGigKeys: string[] }[];
 }
 
 /** A signed-out or missing session, as the browser-session layer and the trackers word it. */
@@ -55,7 +57,15 @@ export async function runDailyTrackerSync(options: DailyTrackerSyncOptions): Pro
   const run = options.syncTrackerFn ?? syncTracker;
   for (const tracker of trackers) {
     try {
-      const counts = summarizeTrackerSync(await run(tracker.id, options.config, { db: options.db, now }));
+      const result = await run(tracker.id, options.config, { db: options.db, now });
+      if (result.outcome === "partial" && result.reportedRows !== undefined) {
+        (summary.partial ??= []).push({ trackerId: tracker.id, read: result.rows, reported: result.reportedRows });
+        continue;
+      }
+      const counts = summarizeTrackerSync(result);
+      for (const candidateGigKeys of counts.ambiguous ?? []) {
+        (summary.ambiguous ??= []).push({ trackerId: tracker.id, candidateGigKeys });
+      }
       summary.moved += counts.moved;
       summary.new += counts.found;
       summary.unmatched += counts.unmatched;
@@ -79,6 +89,7 @@ export async function runDailyTrackerSync(options: DailyTrackerSyncOptions): Pro
   const parts = [`Moved: ${summary.moved}.`, `New: ${summary.new}.`, `Unmatched: ${summary.unmatched}.`];
   parts.push(`Needs sign-in: ${summary.needsSignIn.join(", ") || "none"}.`);
   parts.push(`Needs human: ${summary.needsHuman.map((n) => `${n.trackerId} (${n.url})`).join(", ") || "none"}.`);
+  for (const gap of summary.partial ?? []) parts.push(`Partial ${gap.trackerId}: read ${gap.read} of ${gap.reported} reported rows.`);
   if (summary.unknownLabels > 0) parts.push(`Labels not understood: ${summary.unknownLabels}.`);
   if (summary.failed.length > 0) parts.push(`Failed: ${summary.failed.map((f) => f.trackerId).join(", ")}.`);
   await raiseIssue({

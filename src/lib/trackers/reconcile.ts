@@ -1,3 +1,4 @@
+import { TrackerCountGap } from "./count-gap.js";
 // The one reconciler every status tracker shares (#289): rows from a
 // board's applications page in, stage history out. It takes rows from
 // anywhere (a tracker's own fetch, a pasted snapshot), so nothing here
@@ -19,6 +20,8 @@ export interface TrackerSyncResult {
   trackerId: string;
   /** Rows read from the board. */
   rows: number;
+  outcome?: "ok" | "partial";
+  reportedRows?: number;
   /** Applications whose stage changed. */
   moved: { gigKey: string; title: string; company: string | null; from: ApplicationStage; to: ApplicationStage; label: string }[];
   /** Applications gigradar did not know about, now recorded as found on the board. `gigCreated` is false when the gig was already stored (under any source). */
@@ -38,6 +41,7 @@ export interface TrackerSyncResult {
 export function summarizeTrackerSync(result: TrackerSyncResult): TrackerRunSummary {
   return {
     rows: result.rows,
+    ...(result.reportedRows === undefined ? {} : { reportedRows: result.reportedRows }),
     moved: result.moved.length,
     found: result.found.length,
     current: result.current.length,
@@ -123,6 +127,15 @@ function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly Stored
       : own.has(g.sourceId) && normalizeTitle(g.title) === title,
   );
   return pick(byName);
+}
+
+export function recordPartialTrackerRun(trackerId: string, gap: TrackerCountGap, opts: ReconcileOptions): TrackerSyncResult {
+  const result: TrackerSyncResult = {
+    trackerId, rows: gap.read, reportedRows: gap.reported, outcome: "partial",
+    moved: [], found: [], current: [], events: [], unfinished: [], unmatched: [], unknownLabels: [],
+  };
+  recordTrackerRun({ trackerId, outcome: "partial", summary: summarizeTrackerSync(result), error: gap.message, ranAt: opts.now }, opts);
+  return result;
 }
 
 export interface ReconcileOptions extends DbOption {
@@ -292,6 +305,7 @@ export function applyTrackerRows(tracker: StatusTracker, rows: readonly TrackerR
     // The snapshot holds what the page showed; what normalizeRow() derives is worked out again from it and `takenAt`.
     saveTrackerSnapshot({ trackerId: tracker.id, takenAt: readAt, via, rows }, { db });
     const result = reconcileTrackerRows(tracker, normalized, { db, now: readAt, sentFrom: opts.sentFrom });
+    result.outcome = "ok";
     recordTrackerRun({ trackerId: tracker.id, outcome: "ok", summary: summarizeTrackerSync(result), ranAt: readAt }, { db });
     return result;
   });
@@ -313,5 +327,10 @@ export async function syncTracker(trackerId: string, config: Config, opts: Recon
   const sourceId = trackerSourceId(tracker);
   const source = config.sources.find((s) => s.id === sourceId);
   if (!source) throw new Error(`status tracker "${trackerId}": no "${sourceId}" source configured`);
-  return applyTrackerRows(tracker, await tracker.fetchApplications(source), "fetch", { ...opts, sentFrom: opts.sentFrom ?? sentFromAddress(config, sourceId) });
+  try {
+    return applyTrackerRows(tracker, await tracker.fetchApplications(source), "fetch", { ...opts, sentFrom: opts.sentFrom ?? sentFromAddress(config, sourceId) });
+  } catch (error) {
+    if (error instanceof TrackerCountGap) return recordPartialTrackerRun(tracker.id, error, opts);
+    throw error;
+  }
 }
