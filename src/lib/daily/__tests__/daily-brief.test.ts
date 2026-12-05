@@ -1,9 +1,13 @@
 // The daily brief (PANT-1910): ranking, the local-day clock, the action
 // list per line, completing an action, and the scheduler's rebuild step.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// raiseIssue() sends a desktop notification; never shell out from a test.
+vi.mock("../../notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async () => undefined) }));
 import { saveApplicationDeadline } from "../../store/application-due.js";
 import { recordApplication, recordApplicationEvent, setApplicationStage } from "../../store/applications.js";
-import { claimNextApplyItem, completeApplyItem, enqueueApplication } from "../../store/apply-queue.js";
+import { raiseIssue } from "../../notify/issues.js";
+import { claimNextApplyItem, completeApplyItem, enqueueApplication, getApplyItem } from "../../store/apply-queue.js";
 import { ackDailyAction, getDailyBrief, listDailyActionAcks, unackDailyAction } from "../../store/daily-briefs.js";
 import { ensureGig, getGig, setStatus } from "../../store/gigs.js";
 import { raiseNeedsAnswer, resolveNeedsAnswer } from "../../store/needs-answer.js";
@@ -12,6 +16,7 @@ import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import { normalizeClosesAt } from "../../sources/closes-at.js";
 import type { Gig } from "../../types.js";
 import { rankDailyPicks } from "../brief.js";
+import { completeDailyAction } from "../complete.js";
 import { readDailyBrief, readDailyBriefs, refreshDueDailyBriefs } from "../index.js";
 import { DEFAULT_DAILY_BRIEF_SETTINGS, localDay, localDayStartMs, readDailyConfig, refreshSlot, resolveDailyBriefSettings } from "../settings.js";
 
@@ -287,5 +292,66 @@ describe("reading a line's brief", () => {
     expect(activity.replies).toMatchObject([{ gigKey: older, stage: "interview" }]);
     expect(activity.rejections.map((e) => e.gigKey)).toEqual([rejected]);
     expect(readDailyBrief(CONFIG, "rfps", { db, now: NOW })!.activity.sent.map((e) => e.gigKey)).toEqual([otherLine]);
+  });
+});
+
+describe("completing an action in place", () => {
+  const actions = (db = temp.db()) => readDailyBrief(CONFIG, "jobs", { db, now: NOW })!.actions;
+
+  it("answers a question: saved to answer memory, and the waiting application goes back in the queue", () => {
+    const db = temp.db();
+    const key = seed("a");
+    enqueueApplication({ gigKey: key, platform: "greenhouse", url: "https://example.test/apply/a", role: "Role a", company: "Example Company" }, { db });
+    const claimed = claimNextApplyItem({ lane: "t" }, { db })!;
+    const { item } = raiseNeedsAnswer({ question: "Do you need sponsorship?", kind: "select", options: ["Yes", "No"], gigKey: key, platform: "greenhouse" }, { db });
+    completeApplyItem(claimed.id, { status: "needs-answer", note: "waiting" }, { db });
+    expect(actions().map((a) => a.kind)).toEqual(["question"]);
+
+    expect(() => completeDailyAction({ do: "answer", questionId: item.id, answer: "  " }, { db })).toThrow(/Type an answer/);
+    completeDailyAction({ do: "answer", questionId: item.id, answer: "No" }, { db });
+    expect(actions()).toEqual([]);
+    expect(getApplyItem(claimed.id, { db })?.state).toBe("queued");
+  });
+
+  it("dismisses a question, records a parked form as sent, resumes a cleared one and requeues another", () => {
+    const db = temp.db();
+    const { item } = raiseNeedsAnswer({ question: "Favourite colour?", kind: "text", gigKey: seed("q"), platform: "lever" }, { db });
+    const ids: Record<string, number> = {};
+    for (const [id, status] of [["sent", "filled"], ["cleared", "needs-human"], ["again", "filled"]] as const) {
+      enqueueApplication({ gigKey: seed(id), platform: "greenhouse", url: `https://example.test/apply/${id}`, role: `Role ${id}`, company: "Example Company" }, { db });
+      ids[id] = claimNextApplyItem({ lane: "t" }, { db })!.id;
+      completeApplyItem(ids[id]!, { status, note: "stopped" }, { db });
+    }
+    expect(actions().map((a) => a.kind).sort()).toEqual(["question", "unsent", "unsent", "verification"]);
+
+    completeDailyAction({ do: "dismiss-question", questionId: item.id }, { db });
+    completeDailyAction({ do: "mark-sent", applyQueueId: ids.sent! }, { db, now: NOW.toISOString() });
+    completeDailyAction({ do: "cleared", applyQueueId: ids.cleared! }, { db });
+    completeDailyAction({ do: "requeue", applyQueueId: ids.again! }, { db });
+    expect(actions()).toEqual([]);
+    expect(getGig("board:sent", { db })?.status).toBe("applied");
+    expect(getApplyItem(ids.cleared!, { db })?.state).toBe("queued");
+    expect(getApplyItem(ids.again!, { db })?.state).toBe("queued");
+    // A form that is not stopped on a challenge cannot be "cleared".
+    expect(() => completeDailyAction({ do: "cleared", applyQueueId: ids.again! }, { db })).toThrow();
+  });
+
+  it("records a follow-up, ticks off a deadline and resolves a verification issue", async () => {
+    const db = temp.db();
+    const quiet = seed("quiet");
+    apply(quiet, "2026-02-20T00:00:00Z");
+    const due = seed("due");
+    apply(due, "2026-03-01T00:00:00Z");
+    saveApplicationDeadline(due, { kind: "reply", dueAt: "2026-03-11T15:00:00Z", source: "mail", evidence: "x", observedAt: "2026-03-10T00:00:00Z" }, { db });
+    const issueId = await raiseIssue({ severity: "warning", source: "board", title: "board needs human verification", message: "Open the page and clear the check.", context: { sourceId: "board", blockedUrl: "https://example.test/check" } }, { db });
+    const open = actions();
+    expect(open.map((a) => a.kind)).toEqual(["follow-up", "deadline", "verification"]);
+    expect(open[2]).toMatchObject({ issueId, url: "https://example.test/check" });
+
+    completeDailyAction({ do: "followed-up", gigKey: quiet }, { db, now: NOW.toISOString() });
+    completeDailyAction({ do: "done", actionKey: open[1]!.key }, { db, now: NOW.toISOString() });
+    completeDailyAction({ do: "resolve-issue", issueId }, { db });
+    expect(actions()).toEqual([]);
+    expect(() => completeDailyAction({ do: "done", actionKey: "" }, { db })).toThrow();
   });
 });
