@@ -67,12 +67,34 @@ export interface StatusTracker {
    * here is reported and kept verbatim; the reconciler never guesses.
    */
   labels: Readonly<Record<string, TrackerLabel>>;
+  /** The pages that hold the list, when it is more than `listUrl` (an "archived" page). Each one is read, or saved, on its own. */
+  pageUrls?: readonly string[];
   /**
-   * Read the board's applications. Throw on a sign-in page or any page
-   * that is not the list (no silent zero); let a
-   * `VerificationChallengeError` through.
+   * Read the board's applications with gigradar's own browser session.
+   * Optional (#302): a tracker without it is fed through
+   * `importTrackerRows()` only, from a page some other signed-in browser
+   * read. Throw on a sign-in page or any page that is not the list (no
+   * silent zero); let a `VerificationChallengeError` through.
    */
-  fetchApplications(cfg: SourceConfig): Promise<TrackerRow[]>;
+  fetchApplications?(cfg: SourceConfig): Promise<TrackerRow[]>;
+  /**
+   * The rows in a saved copy of one of the board's applications pages.
+   * No browser, no network. A page with no rows gives [].
+   */
+  parse?(html: string): TrackerRow[];
+  /**
+   * The page-side extractor: a JavaScript expression that, evaluated in
+   * one of the board's applications pages in any signed-in browser,
+   * returns that page's rows as JSON-safe `TrackerRow`s. The same code as
+   * `parse()` and `fetchApplications()` run (see extract.ts).
+   */
+  extractorScript?: string;
+  /**
+   * Fills in what the board's own URLs imply (the job id in an
+   * application URL, which list a row is on). The reconciler applies it to
+   * every row, however the row arrived.
+   */
+  normalizeRow?(row: TrackerRow): TrackerRow;
   /**
    * This board's job id from a listing URL on it, so a gig stored under any
    * source (a digest mail, an import) matches a row by id.

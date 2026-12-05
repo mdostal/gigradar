@@ -8,6 +8,7 @@ import { listingIdentity, recordApplication, recordApplicationEvent, setApplicat
 import { getDb, withTransaction } from "../store/db.js";
 import { ensureGig, listGigs, setOutcome, setStatus, type DbOption } from "../store/gigs.js";
 import { recordTrackerRun, type TrackerRunSummary } from "../store/tracker-runs.js";
+import { saveTrackerSnapshot, type TrackerSnapshotVia } from "../store/tracker-snapshots.js";
 import type { StoredGig } from "../store/types.js";
 import type { Config } from "../types.js";
 import { recordTrackerDeadlines } from "./deadlines.js";
@@ -149,7 +150,8 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
     return Object.hasOwn(tracker.labels, key) ? tracker.labels[key] : undefined;
   };
 
-  for (const row of rows) {
+  for (const raw of rows) {
+    const row = tracker.normalizeRow ? tracker.normalizeRow(raw) : raw;
     const labels = [row.stageLabel, ...(row.signals ?? [])].filter((label) => label.trim());
     const unknown = labels.filter((label) => !meaning(label));
     const reportUnknown = (gigKey: string | null) => {
@@ -248,19 +250,35 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
 }
 
 /**
+ * What every way in ends with (#302): keep the rows as a dated snapshot,
+ * reconcile them, log the run. `opts.now` is when the page was read; it
+ * dates the snapshot and every stage change learned from it.
+ */
+export function applyTrackerRows(tracker: StatusTracker, rows: readonly TrackerRow[], via: TrackerSnapshotVia, opts: ReconcileOptions = {}): TrackerSyncResult {
+  const db = opts.db ?? getDb();
+  const now = opts.now ?? new Date().toISOString();
+  return withTransaction(db, () => {
+    saveTrackerSnapshot({ trackerId: tracker.id, takenAt: now, via, rows }, { db });
+    const result = reconcileTrackerRows(tracker, rows, { db, now });
+    recordTrackerRun({ trackerId: tracker.id, outcome: "ok", summary: summarizeTrackerSync(result), ranAt: now }, { db });
+    return result;
+  });
+}
+
+/**
  * Runs one registered tracker end to end: fetch the board's rows with the
- * tracker's configured source, reconcile them, and log the run. `config`
- * is the resolved one (the caller's `loadConfig()`): a tracker needs its
- * source's real session settings. Nothing from it is returned or logged.
+ * tracker's configured source, then `applyTrackerRows()`. `config` is the
+ * resolved one (the caller's `loadConfig()`): a tracker needs its source's
+ * real session settings. Nothing from it is returned or logged.
  */
 export async function syncTracker(trackerId: string, config: Config, opts: ReconcileOptions = {}): Promise<TrackerSyncResult> {
   const tracker = getTracker(trackerId);
   if (!tracker) throw new Error(`no status tracker registered with id "${trackerId}"`);
+  if (!tracker.fetchApplications) {
+    throw new Error(`status tracker "${trackerId}" has no fetch of its own: read its applications page in a signed-in browser and import the rows (import_tracker_rows).`);
+  }
   const sourceId = trackerSourceId(tracker);
   const source = config.sources.find((s) => s.id === sourceId);
   if (!source) throw new Error(`status tracker "${trackerId}": no "${sourceId}" source configured`);
-  const rows = await tracker.fetchApplications(source);
-  const result = reconcileTrackerRows(tracker, rows, opts);
-  recordTrackerRun({ trackerId, outcome: "ok", summary: summarizeTrackerSync(result), ranAt: opts.now }, { db: opts.db });
-  return result;
+  return applyTrackerRows(tracker, await tracker.fetchApplications(source), "fetch", opts);
 }
