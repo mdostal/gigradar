@@ -17,6 +17,19 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Aggregator boards with their own matching: TalentHop and Jobgether.**
+  New browser-session sources read the signed-in matches page: title,
+  employer, pay, remote/location, the board's match score and the employer
+  ATS link. The board's score is stored on the gig and shown beside
+  gigradar's own score; it never affects the gate. A board gig merges with
+  the same ATS job from other sources and is queued at the ATS URL, so it
+  is applied to through that ATS's driver. `npm run sources:board-check`
+  and the `check_board_setup` MCP tool report a missing resume, board
+  preferences that differ from your config (roles, pay floor, work mode,
+  seniority, schedule, location) and match scores that look unconfigured,
+  listing the exact settings to change. Not yet verified against the live
+  sites.
+
 - **One application per job, whatever channel.** `check_submit` (given a
   `url`) and `npm run apply:check <url>` resolve a LinkedIn post or repost,
   a board listing or out-link, or the employer's ATS page to the ATS job
