@@ -957,6 +957,8 @@ describe("add_source: propose then approve, no exceptions", () => {
     await resolveApproval("as3", { kind: "api-key", provider: "anthropic", value: "fake-api-key" }, true, FAKE_CONFIG);
     const gmailCall = mockCreate.mock.calls[1]?.[0] as Anthropic.MessageCreateParams;
     expect(JSON.stringify(gmailCall.messages)).toContain("start_gmail_connect");
+    expect(JSON.stringify(gmailCall.messages)).toContain("Integrate tracking for this board?");
+    expect(JSON.stringify(gmailCall.messages)).toContain("npm run tracker:scaffold -- zoho-recruit");
     endChatSession("as3");
 
     await seedBaseConfig();
