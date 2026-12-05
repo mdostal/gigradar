@@ -33,7 +33,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_gig` | read-only | One gig by key, with its gate verdict (each rule's outcome and reason) against its primary group. |
 | `explain_gate` | read-only | Why a gig passed or was rejected by a group, rule by rule, in the gate's own words. |
 | `get_status_summary` | read-only | Sources configured and needing attention, profile completeness, last scan. |
-| `get_metrics` | read-only | The `/metrics` rollups: status and outcome counts, the draft funnel, daily discovered and submitted series. |
+| `get_metrics` | read-only | The `/metrics` rollups: status and outcome counts, the draft funnel, daily discovered and submitted series, and assessment invites by kind and policy verdict. |
 | `list_content` | read-only | List applicant library metadata. |
 | `search_content` | read-only | Search enabled applicant library excerpts. |
 | `add_content` | write, idempotent | Save applicant-provided writing in the user data directory. |
@@ -101,7 +101,8 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `list_apply_attempts` | read-only | The result log, newest first: status, driver, resume, reasons, and which questions were answered from where (never the values). |
 | `list_consents` | read-only | Every consent a form asked for, verbatim, with the decision and its source. |
 | `record_application` | write, idempotent | Record a sent application for an existing gig with channel, resume, answers, confirmation and optionally the address it went out from (`sentFrom`). View it under Applied. |
-| `import_applications` | write, idempotent | Record up to 500 applications made elsewhere, without a scan: `url`, `title`, `channel`, `submittedAt`, optional `company`, `resumeUsed`, `stage`. Matched to a stored gig by source id + external id, then URL; otherwise stored under the `import` source. |
+| `import_applications` | write, idempotent | Record up to 500 applications made elsewhere, without a scan: `url`, `title`, `channel`, `submittedAt`, optional `company`, `resumeUsed`, `stage`. Matched to a stored gig by source id + external id, then URL; otherwise stored under the `import` source. An application already recorded is left as it is. |
+| `set_application_stage` | write, idempotent | Record a stage after the fact for an existing application: `gigKey`, `stage` (any ledger stage, or `assessment-declined`), optional `at` and `note`. `withdrawn` and `assessment-declined` also mark the gig's assessment invites declined. |
 | `mark_draft_submitted` | write | Record a submission made outside gigradar's submit adapters (by you, or by the agent after `check_submit`). Sends nothing itself. |
 | `generate_prep_packet` | write | Generate and store an interview prep packet (LLM). |
 | `save_resume_rules` | write | Replace ordered resume rules and the default resume. Use `list_resumes` for IDs and `get_config` for current rules. |

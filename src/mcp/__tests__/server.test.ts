@@ -192,6 +192,7 @@ describe("createServer: tool registration", () => {
         "search_content",
         "search_people",
         "search_profile",
+        "set_application_stage",
         "set_draft_status",
         "set_scheduling_policy",
         "set_submit_policy",
