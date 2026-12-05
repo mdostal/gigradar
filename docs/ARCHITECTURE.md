@@ -2329,6 +2329,72 @@ the application's stage.
   gig with an outcome and no application row (marked by hand before
   applications were recorded) still counts from its own status.
 
+## Interview pipeline (`src/lib/apply/interview-rounds.ts`, `round-debrief.ts`, `round-prep.ts`)
+
+An application that reaches a conversation has **rounds**. A round belongs
+to one application (`interview_rounds.gig_key`; a gig with no recorded
+application gets none) and holds its type (`ROUND_TYPES`: `recruiter`,
+`hiring-manager`, `technical`, `panel`, `ai-recorded`, `other`), when, with
+whom (`people`: name, email, title), a link, an outcome (`advanced`,
+`rejected`, `cancelled`, `no-show`), the applicant's notes, the questions
+asked (`interview_round_questions`) and its own prep packet.
+
+- **Times are an instant plus a zone.** `starts_at` / `ends_at` are UTC
+  ISO instants and `time_zone` is the IANA zone the round was scheduled
+  in. A wall-clock time with no zone is refused, never assumed to be
+  local (`zoned-time.ts` does the conversion with `Intl`, DST included).
+  Every surface shows the time in the round's own zone.
+- **One rule set, three surfaces.** `addRound()`, `updateRound()` and
+  `ingestInvite()` are what the dashboard actions
+  (`src/app/gigs/[key]/interview/round-actions.ts`), the MCP tools
+  (`src/mcp/tools/interviews.ts`) and the mail sweep call. Storage is
+  `src/lib/store/interview-rounds.ts`; the constants a client component
+  may import live in `src/lib/store/round-types.ts`, which imports
+  nothing.
+- **A round moves the application's stage forward, never back.** A
+  recruiter, AI/recorded or untyped round means at least `screen`; a
+  hiring-manager, technical or panel round means `interview`; a round the
+  company ended (`rejected`) closes an open application. The change goes
+  through `setApplicationStage()`, so it is a history row with its source
+  and evidence like any other. A cancelled round changes nothing.
+- **Invites.** `parseCalendarInvite()` (`src/lib/inbox/interview-invite.ts`)
+  reads the first event of an iCalendar text: UID, time and zone (`TZID`,
+  a UTC time, or the calendar's `X-WR-TIMEZONE`; Outlook's Windows zone
+  names are mapped), organizer and attendees minus the applicant, the
+  meeting link, cancellation. `ingestInvite()` finds the round by UID, so
+  a re-sent invite updates its round (moved time, new people, cancelled)
+  instead of adding one. The Gmail sweep reads a mail's calendar part
+  (`readCalendarInvite()` in `gmail-sweep.ts`, inline or fetched as an
+  attachment) and `recordInboxMessages()` hands it to `ingestInvite()`
+  for the application the mail was linked to. An interview mail with no
+  invite creates one unscheduled round per thread (`mail-thread:<id>`)
+  unless the application already has an open round. No time is ever read
+  from prose, and a floating time with no zone stays unscheduled: what an
+  invite does not state stays unset.
+- **Debrief.** `recordDebrief()` stores how the round went, its outcome
+  and the questions asked. A question recorded with the applicant's
+  answer is also saved to answer memory (`rememberAnswer()`, category
+  `interview`, topic `interview-<words of the question>` so it does not
+  replace a written form answer on the same subject); a question with no
+  answer stays on the round only, because answer memory holds answers.
+- **Prep is per round.** `generateRoundPrep()` builds a packet for one
+  round from the listing, the profile and resume, the round's type and
+  people, and the earlier rounds of the same application.
+  `carryForward()` assembles that last part in code from the store
+  (notes, outcome, questions and answers of each earlier round that was
+  not cancelled), passes it to the model as context and stores it on the
+  packet as `carriedForward` verbatim, so what was said earlier is never
+  the model's paraphrase. The packet lives on the round
+  (`interview_rounds.prep`); the older per-gig `interview_prep` packet
+  stays as the listing's own packet.
+- **Pipeline.** `listPipeline()` returns every active conversation: an
+  application at `screen`, `interview` or `offer`, or an open one with a
+  round that has no outcome yet. `nextStepFor()` derives one next step
+  and its date from the stage and rounds (attend the next round, write up
+  a past one, set a time, respond to an offer, or wait on the company),
+  and the applicant's own steps sort first. `/pipeline` and the
+  `list_pipeline` tool show the same list.
+
 ## Apply loop (`src/lib/apply/apply-loop.ts`)
 
 The engine, the queue and the stores meet in one file. Nothing in it
