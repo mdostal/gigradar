@@ -11,6 +11,7 @@ import { inspectSession } from "../auth/session-readiness.js";
 import { AccountConfigSchema } from "../config/schema.js";
 import { readRawConfig, saveConfig } from "../config/save.js";
 import { lastSeenBySource, type DbOption } from "../store/gigs.js";
+import { observedProgramStates, type ObservedProgramState } from "../store/platform-watch.js";
 import { latestTrackerRuns } from "../store/tracker-runs.js";
 import { registerAllTrackers } from "../trackers/register-all.js";
 import { listTrackers, trackerSourceId } from "../trackers/tracker.js";
@@ -32,6 +33,7 @@ export interface AccountsView {
   /** Entries that failed validation, by position, so a hand edit is not silently hidden. */
   invalid: { index: number; error: string }[];
   health: AccountHealth[];
+  programStates: { accountId: string; programs: ObservedProgramState[] }[];
   offers: AccountOffer[];
   platforms: PlatformDescriptor[];
 }
@@ -117,6 +119,7 @@ export async function loadAccountsView(raw: Record<string, unknown>, opts: Accou
     accounts,
     invalid,
     health: accounts.map((a) => accountHealth(a, inputs)),
+    programStates: accounts.map((account) => ({ accountId: account.id, programs: observedProgramStates(account, opts) })),
     offers: missingAccountOffers(accounts, inputs.sources, trackers),
     platforms: listPlatforms(),
   };

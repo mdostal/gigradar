@@ -41,6 +41,8 @@ export interface PlatformDescriptor {
   programPages: readonly PlatformPage[];
   /** Where the platform shows notifications and messages. */
   notificationPages: readonly PlatformPage[];
+  /** Public release notes, announcements, or blog when known. */
+  changelogPages?: readonly PlatformPage[];
   /** Sign-in page, when one is known. */
   signInUrl?: string;
 }
