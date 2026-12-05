@@ -1,0 +1,125 @@
+// Guided mailbox setup (#294): the source rows it builds, the one-read
+// verification, and what the dashboard says about unread mail. The IMAP
+// server is a scripted local one; every address and password is invented.
+import { afterEach, describe, expect, it } from "vitest";
+import { sentFromAddress } from "../../apply/sent-from.js";
+import { SourceConfigSchema } from "../../config/schema.js";
+import { isMailLink, mailThreadUrl } from "../../store/inbox-followups.js";
+import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
+import { imapPasswordVar, mailboxIdFrom, mailboxSourceFrom, verifyMailbox } from "../mailbox-setup.js";
+import { mailCoverage, mailCoverageNotices } from "../mailboxes.js";
+import { startFakeImap, type FakeImap } from "./imap-test-server.js";
+
+const temp = useTempDb("mailbox-setup");
+const USER = "owner@mail.example.test";
+const PASSWORD = "invented-app-password";
+let server: FakeImap | undefined;
+afterEach(async () => { await server?.close(); server = undefined; });
+
+describe("mailboxSourceFrom", () => {
+  it("builds a Gmail row that shares the one OAuth client by env reference", () => {
+    expect(mailboxSourceFrom({ kind: "gmail", id: "personal-gmail" })).toEqual({
+      id: "personal-gmail", enabled: true, kind: "gmail-digest",
+      settings: { gmailClientId: "env:GMAIL_OAUTH_CLIENT_ID", gmailClientSecret: "env:GMAIL_OAUTH_CLIENT_SECRET" },
+    });
+  });
+
+  it("builds an IMAP row whose password is an env reference the schema accepts", () => {
+    const row = mailboxSourceFrom({ kind: "imap", id: "work-mail", host: " mail.example.test ", user: USER });
+    expect(row).toEqual({
+      id: "work-mail", enabled: true, kind: "imap-mailbox",
+      settings: { imapHost: "mail.example.test", imapPort: 993, imapUser: USER, imapPassword: "env:IMAP_PASSWORD_WORK_MAIL" },
+    });
+    expect(SourceConfigSchema.safeParse(row).success).toBe(true);
+    expect(imapPasswordVar("work-mail")).toBe("IMAP_PASSWORD_WORK_MAIL");
+  });
+
+  it("refuses a bad name, host, user or port with a message for the owner", () => {
+    expect(() => mailboxSourceFrom({ kind: "gmail", id: "My Mail" })).toThrow(/short name/);
+    expect(() => mailboxSourceFrom({ kind: "imap", id: "a", host: "imap example", user: USER })).toThrow(/host name/);
+    expect(() => mailboxSourceFrom({ kind: "imap", id: "a", host: "mail.example.test", user: " " })).toThrow(/username/);
+    expect(() => mailboxSourceFrom({ kind: "imap", id: "a", host: "mail.example.test", user: USER, port: 0 })).toThrow(/port/);
+    expect(mailboxIdFrom("  My Work Mail! ")).toBe("my-work-mail");
+  });
+});
+
+describe("verifyMailbox", () => {
+  const row = mailboxSourceFrom({ kind: "imap", id: "work-mail", host: "mail.example.test", user: USER });
+  const readEnv = (name: string) => (name === "IMAP_PASSWORD_WORK_MAIL" ? PASSWORD : undefined);
+
+  it("verifies an IMAP mailbox with one read-only read and records it as connected", async () => {
+    const db = temp.db();
+    server = await startFakeImap({ user: USER, password: PASSWORD });
+    const result = await verifyMailbox(row, { db, connect: server.connect, readEnv });
+    expect(result).toMatchObject({ sourceId: "work-mail", outcome: "ok", mailbox: USER });
+    expect(server.commands).toEqual(["AUTHENTICATE PLAIN", "<sasl response>", 'EXAMINE "INBOX"', "LOGOUT"]);
+    expect(mailCoverage([row], { db }).mailboxes[0]).toMatchObject({ state: "connected", address: USER });
+  });
+
+  it("records a refused password as needs-sign-in, without the password anywhere in the result", async () => {
+    const db = temp.db();
+    server = await startFakeImap({ user: USER, password: "revoked" });
+    const result = await verifyMailbox(row, { db, connect: server.connect, readEnv });
+    expect(result.outcome).toBe("needs-sign-in");
+    expect(JSON.stringify(result)).not.toContain(PASSWORD);
+    expect(mailCoverage([row], { db }).mailboxes[0]!.state).toBe("needs-sign-in");
+    expect(JSON.stringify(mailCoverage([row], { db }))).not.toContain(PASSWORD);
+  });
+
+  it("says so when no app password is set, without contacting the server", async () => {
+    const result = await verifyMailbox(row, { db: temp.db(), readEnv: () => undefined, connect: () => { throw new Error("must not connect"); } });
+    expect(result.outcome).not.toBe("ok");
+    expect(result.error).toMatch(/no app password set/);
+  });
+
+  it("verifies a Gmail mailbox by the address its one read returns", async () => {
+    const db = temp.db();
+    const gmail = mailboxSourceFrom({ kind: "gmail", id: "personal-gmail" });
+    const result = await verifyMailbox(gmail, { db, readGmailAddress: async () => "me@example.test" });
+    expect(result).toMatchObject({ outcome: "ok", mailbox: "me@example.test" });
+    const coverage = mailCoverage([gmail, row], { db });
+    expect(coverage.connected).toBe(1);
+    expect(coverage.mailboxes.map((m) => m.state)).toEqual(["connected", "not-checked"]);
+  });
+});
+
+describe("mailCoverageNotices", () => {
+  const base = { mailboxes: [], connected: 0, applications: 0, outcomesUnread: false, unreadAddresses: [] };
+
+  it("says nothing when there is nothing unread", () => {
+    expect(mailCoverageNotices(base)).toEqual([]);
+  });
+
+  it("says outcomes are not being read when applications exist and no mailbox is connected", () => {
+    const [notice] = mailCoverageNotices({ ...base, applications: 2, outcomesUnread: true });
+    expect(notice).toMatch(/^Outcomes are not being read: you have 2 applications and no mailbox is connected/);
+  });
+
+  it("names each address applications went out from that no mailbox reads", () => {
+    const notices = mailCoverageNotices({ ...base, applications: 3, connected: 1, unreadAddresses: [{ address: "board@example.test", applications: 1 }] });
+    expect(notices).toEqual(["1 application went out from board@example.test, and no connected mailbox receives mail for that address: replies to it are not seen."]);
+  });
+});
+
+describe("sentFromAddress", () => {
+  const config = {
+    applyProfile: { email: "me@example.test" },
+    sources: [{ id: "boarda", enabled: true, settings: { accountEmail: " board@example.test " } }, { id: "boardb", enabled: true }],
+  } as unknown as Parameters<typeof sentFromAddress>[0];
+
+  it("uses the board account's address when the source names one, else the apply profile's", () => {
+    expect(sentFromAddress(config, "boarda")).toBe("board@example.test");
+    expect(sentFromAddress(config, "boardb")).toBe("me@example.test");
+    expect(sentFromAddress(config)).toBe("me@example.test");
+    expect(sentFromAddress({ sources: [] } as unknown as Parameters<typeof sentFromAddress>[0], "boardb")).toBeNull();
+  });
+});
+
+describe("mailThreadUrl", () => {
+  it("links a Gmail thread and gives an IMAP thread a reference that is not a link", () => {
+    expect(mailThreadUrl("me@example.test", "18c2f0a9b3d4e5f6")).toBe("https://mail.google.com/mail/u/?authuser=me%40example.test#all/18c2f0a9b3d4e5f6");
+    const imap = mailThreadUrl(USER, "<m4@northwind.example.test>");
+    expect(isMailLink(imap)).toBe(false);
+    expect(imap).toBe(`mail:${USER}/<m4@northwind.example.test>`);
+  });
+});
