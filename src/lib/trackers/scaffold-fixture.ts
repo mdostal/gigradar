@@ -39,12 +39,14 @@ export function makeTrackerFixture(html: string, recipe: TrackerRecipe, liveRows
   }
 
   const expected = rows.map((row, index): TrackerRow => {
+    const live = liveRows[index];
+    if (!live) throw new Error("A fixture row has no matching captured row.");
     const n = index + 1;
     const selectors = recipe.selectors;
     const entry = {
       company: `Example Organization ${n}`,
       title: `Sample Position ${n}`,
-      stageLabel: recipe.labels.find(({ label }) => label === liveRows[index].stageLabel.toLowerCase())?.label ?? "Example unmapped status",
+      stageLabel: recipe.labels.find(({ label }) => label === live.stageLabel.toLowerCase())?.label ?? "Example unmapped status",
     };
     for (const field of ["company", "title", "stageLabel"] as const) {
       const element = row.querySelector(selectors[field]);
@@ -52,16 +54,16 @@ export function makeTrackerFixture(html: string, recipe: TrackerRecipe, liveRows
       element.textContent = entry[field];
     }
     const date = selectors.updatedText && row.querySelector(selectors.updatedText);
-    if (date && liveRows[index].updatedText) date.textContent = "3 days ago";
+    if (date && live.updatedText) date.textContent = "3 days ago";
     const application = selectors.applicationUrl && row.querySelector(selectors.applicationUrl);
     const job = selectors.jobUrl && row.querySelector(selectors.jobUrl);
-    if (application && liveRows[index].applicationUrl) application.setAttribute("href", `/example-applications/${n}`);
-    if (job && liveRows[index].jobUrl) job.setAttribute("href", `/example-jobs/${n}`);
+    if (application && live.applicationUrl) application.setAttribute("href", `/example-applications/${n}`);
+    if (job && live.jobUrl) job.setAttribute("href", `/example-jobs/${n}`);
     return {
       ...entry,
-      ...(date && liveRows[index].updatedText ? { updatedText: "3 days ago" } : {}),
-      ...(application && liveRows[index].applicationUrl ? { applicationUrl: `https://board.example/example-applications/${n}` } : {}),
-      ...(job && liveRows[index].jobUrl ? { jobUrl: `https://board.example/example-jobs/${n}` } : {}),
+      ...(date && live.updatedText ? { updatedText: "3 days ago" } : {}),
+      ...(application && live.applicationUrl ? { applicationUrl: `https://board.example/example-applications/${n}` } : {}),
+      ...(job && live.jobUrl ? { jobUrl: `https://board.example/example-jobs/${n}` } : {}),
     };
   });
   const fixture = { html: document.toString(), expected };

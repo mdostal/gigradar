@@ -130,7 +130,7 @@ async function main() {
     return;
   }
   const [id] = positionals;
-  if (positionals.length !== 1 || !trackerIdPattern.test(id) || (values.fork && !values.pr)) {
+  if (positionals.length !== 1 || !id || !trackerIdPattern.test(id) || (values.fork && !values.pr)) {
     throw new Error(usage);
   }
 
@@ -185,7 +185,9 @@ async function main() {
   let base = "HEAD";
   if (fork) {
     const ref = command("git", ["ls-remote", "--exit-code", upstreamUrl, "refs/heads/dev"], root);
-    base = ref.split(/\s+/)[0];
+    const [sha] = ref.split(/\s+/);
+    if (!sha || !/^[a-f0-9]{40}$/.test(sha)) throw new Error("Could not resolve upstream dev.");
+    base = sha;
     command("git", ["fetch", "--no-tags", upstreamUrl, base], root);
   }
   checkedCandidate(root, base, recipe, fixture, profiles,

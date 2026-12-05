@@ -34,8 +34,8 @@ describe("tracker scaffolding", () => {
   it("reproduces a capture with invented fields and ignores off-board links", () => {
     const live = readRecipeRows(board, recipe);
     const fixture = makeTrackerFixture(board, recipe, live);
-    expect(live[1].stageLabel).toBe("Heard from Ada Lovelace");
-    expect(live[1].jobUrl).toBeUndefined();
+    expect(live[1]?.stageLabel).toBe("Heard from Ada Lovelace");
+    expect(live[1]?.jobUrl).toBeUndefined();
     expect(fixture.expected).toEqual([
       { company: "Example Organization 1", title: "Sample Position 1", stageLabel: "pending", updatedText: "3 days ago", applicationUrl: "https://board.example/example-applications/1", jobUrl: "https://board.example/example-jobs/1" },
       { company: "Example Organization 2", title: "Sample Position 2", stageLabel: "Example unmapped status", updatedText: "3 days ago", applicationUrl: "https://board.example/example-applications/2" },
