@@ -32,14 +32,14 @@ const rowHtml = (n: number, archived = false) =>
  * list that drops rows as they leave the screen. `tabCount` is what the
  * "Ongoing" tab says.
  */
-function lazyPage(opts: { total: number; batch: number; tabCount?: number | null; windowed?: boolean }) {
-  const { document } = parseHTML(`<!doctype html><html><body><nav><a href="/jobs/applications">Ongoing${opts.tabCount == null ? "" : ` (${opts.tabCount})`}</a><a href="/jobs/applications/archived">Archived</a></nav><main></main></body></html>`);
+function lazyPage(opts: { total: number; batch: number; tabCount?: number | null; windowed?: boolean; archived?: boolean }) {
+  const { document } = parseHTML(`<!doctype html><html><body><nav><a href="/jobs/applications">Ongoing${opts.archived || opts.tabCount == null ? "" : ` (${opts.tabCount})`}</a><a href="/jobs/applications/archived">Archived${!opts.archived || opts.tabCount == null ? "" : ` (${opts.tabCount})`}</a></nav><main></main></body></html>`);
   const main = document.querySelector("main")!;
   let shown = 0;
   const reveal = () => {
     const next = Math.min(opts.total, shown + opts.batch);
     if (opts.windowed) main.innerHTML = "";
-    for (let n = shown; n < next; n += 1) main.insertAdjacentHTML("beforeend", rowHtml(n));
+    for (let n = shown; n < next; n += 1) main.insertAdjacentHTML("beforeend", rowHtml(n, opts.archived));
     shown = next;
   };
   reveal();
@@ -68,6 +68,15 @@ describe("a lazily loaded list", () => {
   it("is read whole even when the page drops rows that have scrolled away", async () => {
     const { page } = lazyPage({ total: 25, batch: 10, tabCount: 25, windowed: true });
     expect(await scrapeApplicationStatuses(page)).toHaveLength(25);
+  });
+
+  it("checks the archived tab when reading a lazy archived list", async () => {
+    const url = "https://wellfound.com/jobs/applications/archived";
+    const complete = lazyPage({ total: 21, batch: 8, tabCount: 21, archived: true });
+    expect(await scrapeApplicationStatuses(complete.page, url)).toHaveLength(21);
+
+    const partial = lazyPage({ total: 21, batch: 8, tabCount: 22, archived: true });
+    await expect(scrapeApplicationStatuses(partial.page, url)).rejects.toThrow(/read 21 of the 22 applications the archived list reports/);
   });
 
   it("throws, and returns no partial list, when fewer rows were read than the page reports", async () => {
@@ -124,6 +133,19 @@ describe("the labels seen live", () => {
     expect(stageOf(expired)).toBe("expired");
   });
 
+  it.each([
+    ["Rejected", "rejected"],
+    ["Declined", "rejected"],
+    ["Withdrawn", "withdrawn"],
+    ["Interview", "interview"],
+    ["Interviewing", "interview"],
+  ])("maps %s from the archived fixture to %s", (label, stage) => {
+    const key = seedApplied("4200103", "Staff Engineer");
+    const html = fixture("wellfound-labels-archived.html").replace("Not Accepted", label);
+    expect(importTrackerRows("wellfound", { html }).unknownLabels).toEqual([]);
+    expect(stageOf(key)).toBe(stage);
+  });
+
   it("never reads Accepted as an offer, and does not pull an interview back to screen", () => {
     expect(Object.values(wellfoundTracker.labels).some((l) => "stage" in l && l.stage === "offer")).toBe(false);
     const key = seedApplied("4200102", "VP Engineering");
@@ -131,6 +153,23 @@ describe("the labels seen live", () => {
     reconcileTrackerRows(wellfoundTracker, [{ ...row, stageLabel: "Interview" }]);
     reconcileTrackerRows(wellfoundTracker, [row]);
     expect(stageOf(key)).toBe("interview");
+  });
+});
+
+describe("application and listing links", () => {
+  it("keeps the application href and matches by the explicit job listing link", () => {
+    const key = seedGig({ sourceId: "mail-digest", externalId: "message-7", title: "Principal Engineer", url: "https://wellfound.com/jobs/12345-principal-engineer" });
+    const html = `<main><article>
+      ${rowHtml(1).replace('800001-5001"', '800001-5001?ref=list"')}
+      <a href="/jobs/12345-principal-engineer?ref=tracker">View listing</a>
+    </article></main>`;
+    const [row] = wellfoundTracker.parse!(html);
+
+    expect(row).toMatchObject({
+      applicationUrl: "https://wellfound.com/jobs/applications/800001-5001",
+      jobUrl: "https://wellfound.com/jobs/12345-principal-engineer",
+    });
+    expect(importTrackerRows("wellfound", { html }).found[0]?.gigKey).toBe(key);
   });
 });
 
