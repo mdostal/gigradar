@@ -57,6 +57,7 @@ const EXPECTED = {
   list_apply_attempts: READ_ONLY,
   list_consents: READ_ONLY,
   enqueue_application: WRITE_IDEMPOTENT,
+  report_browser_apply: WRITE_IDEMPOTENT,
   answer_needed: WRITE_IDEMPOTENT,
   record_application: WRITE_IDEMPOTENT,
   import_applications: WRITE_IDEMPOTENT,

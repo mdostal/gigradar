@@ -1,6 +1,5 @@
 // The apply loop over MCP: what is queued, what is waiting on the owner,
-// what happened, and the two writes an agent needs (queue a gig, answer a
-// question). Running the queue is not here: that needs a browser and lives
+// what happened, and reporting from browser agents. Running the queue is not here: that needs a browser and lives
 // in the runner (`npm run apply:drain`), where the submit policy decides
 // every send.
 //
@@ -10,6 +9,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import { answerNeeded, applyOverview, enqueueGigForApply } from "../../lib/apply/apply-loop.js";
+import { reportBrowserApply } from "../../lib/apply/browser-report.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { APPLY_QUEUE_STATES, listApplyAttempts, listApplyQueue, listConsents, listNeedsAnswer } from "../../lib/store/index.js";
 import type { Config } from "../../lib/types.js";
@@ -55,6 +55,37 @@ export function registerApplyTools(server: McpServer): void {
     },
     annotations: WRITE_IDEMPOTENT,
   }, ({ gigKey }) => runTool(() => enqueueGigForApply(gigKey)));
+
+  const reserveSlots = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+  const posting = {
+    gigKey: z.string().trim().min(1).max(500),
+    postingUrl: z.url({ protocol: /^https?$/ }).max(4000).optional()
+      .describe("Posting link for a gig that has no queue row on this platform yet."),
+  };
+  server.registerTool("report_browser_apply", {
+    title: "Report work from a browser apply run",
+    description:
+      "Report a form saved without submitting, questions that need the owner, a platform limit, or remaining reserve slots. Use the same reportId when retrying one observation, and a new ID for each new observation. This only records work already observed.",
+    inputSchema: {
+      reportId: z.string().trim().min(1).max(200),
+      observedAt: z.iso.datetime({ offset: true }).describe("When the browser observed the result."),
+      platform: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,199}$/).describe("Apply queue platform ID, e.g. linkedin-easy-apply."),
+      result: z.discriminatedUnion("status", [
+        z.object({ status: z.literal("filled"), ...posting, reserveSlots: reserveSlots.optional() }),
+        z.object({
+          status: z.literal("needs-answer"), ...posting, reserveSlots: reserveSlots.optional(),
+          questions: z.array(z.object({
+            label: z.string().min(1).max(5000).refine((label) => label.trim().length > 0),
+            kind: z.enum(["text", "textarea", "number", "date", "month", "email", "tel", "url", "select", "radio", "checkbox"]),
+            options: z.array(z.string().min(1).max(1000)).max(100).optional(),
+          })).min(1).max(50),
+        }),
+        z.object({ status: z.literal("rate-limited"), reserveSlots: reserveSlots.optional() }),
+        z.object({ status: z.literal("budget"), reserveSlots }),
+      ]),
+    },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ result, ...report }) => runTool(() => reportBrowserApply({ ...report, ...result })));
 
   server.registerTool("list_needs_answer", {
     title: "List questions waiting on the owner",
