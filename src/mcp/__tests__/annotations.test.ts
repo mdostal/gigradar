@@ -107,9 +107,10 @@ describe("tool annotations", () => {
   it("documents each registered tool once with the matching read-only label", async () => {
     const doc = readFileSync(new URL("../../../docs/mcp-setup.md", import.meta.url), "utf8");
     const table = doc.match(/^\| Tool \| Annotations \| What it does \|\r?\n[^\r\n]+\r?\n((?:^\|[^\r\n]+\r?\n?)+)/m);
-    expect(table, "MCP tools table in docs/mcp-setup.md").not.toBeNull();
-    const rows = table![1].trimEnd().split(/\r?\n/).map((line) => {
-      const [, name, label] = line.split("|").map((cell) => cell.trim());
+    const body = table?.[1];
+    if (!body) throw new Error("Missing MCP tools table in docs/mcp-setup.md");
+    const rows = body.trimEnd().split(/\r?\n/).map((line) => {
+      const [, name = "", label = ""] = line.split("|").map((cell) => cell.trim());
       expect(name, line).toMatch(/^`[a-z_][a-z_0-9]*`$/);
       expect(label, name).toMatch(/^(read-only|write(?:, (?:idempotent|open-world))?)$/);
       return { name: name.slice(1, -1), readOnly: label === "read-only" };
