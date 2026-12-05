@@ -58,6 +58,7 @@ export const INTERACTION_MEMORY_KIND = "interaction";
 type Options = DbOption & { now?: string } & Pick<MemoryOptions, "config" | "raise">;
 
 const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const PROFILE_URL = /https?:\/\/(?:[\w-]+\.)?(?:linkedin\.com\/(?:in|pub)\/|github\.com\/)[^\s<>"\])]+/gi;
 const PHONE = /(?<![\w.])\+?\d[\d\s().-]{7,}\d(?![\w])/g;
 const DATE_LIKE = /^\d{4}-\d{1,2}-\d{1,2}$|^\d{1,2}[.-]\d{1,2}[.-]\d{2,4}$/;
 
@@ -67,10 +68,23 @@ const DATE_LIKE = /^\d{4}-\d{1,2}-\d{1,2}$|^\d{1,2}[.-]\d{1,2}[.-]\d{2,4}$/;
  * left alone.
  */
 export function redactContactDetails(text: string): string {
-  return text.replace(EMAIL, "[email removed]").replace(PHONE, (match) => {
+  return text.replace(EMAIL, "[email removed]").replace(PROFILE_URL, "[profile link removed]").replace(PHONE, (match) => {
     const trimmed = match.trim();
     return DATE_LIKE.test(trimmed) || trimmed.replace(/\D/g, "").length < 8 ? match : "[phone removed]";
   });
+}
+
+function mirrorRelationshipRecord(record: MemoryRecord, opts: MemoryOptions): void {
+  const clean = (value: string | null): string | null => value === null ? null : redactContactDetails(value);
+  mirrorToMemory({
+    ...record,
+    text: redactContactDetails(record.text),
+    match: record.match === undefined ? undefined : redactContactDetails(record.match),
+    source: clean(record.source),
+    fields: Object.fromEntries(Object.entries(record.fields)
+      .filter(([key]) => key !== "domain")
+      .map(([key, value]) => [key, clean(value)])),
+  }, opts);
 }
 
 function day(isoDate: string): string {
@@ -260,8 +274,8 @@ function viewOf(person: StoredPerson, view: ViewOptions, opts: DbOption): Person
   const clean = (text: string): string => (view.includeContactDetails ? text : redactContactDetails(text));
   return {
     person: view.includeContactDetails ? person : { ...person, handles: [] },
-    facts: all.filter((i) => i.kind === "fact").map((i) => ({ id: i.id, text: clean(i.summary), source: i.source, date: i.occurredAt })),
-    interactions: all.filter((i) => i.kind !== "fact").map((i) => ({ ...i, summary: clean(i.summary), externalRef: view.includeContactDetails ? i.externalRef : null })),
+    facts: all.filter((i) => i.kind === "fact").map((i) => ({ id: i.id, text: clean(i.summary), source: clean(i.source), date: i.occurredAt })),
+    interactions: all.filter((i) => i.kind !== "fact").map((i) => ({ ...i, summary: clean(i.summary), source: clean(i.source), externalRef: view.includeContactDetails ? i.externalRef : null })),
     company: person.company ? (companyRollup(person.company.id, opts) ?? null) : null,
     contactDetailsRedacted: !view.includeContactDetails,
   };
@@ -284,15 +298,15 @@ export function rememberPerson(input: RememberPersonInput, opts: Options & ViewO
     { db, now: opts.now },
   );
   const memory = { db, config: opts.config, raise: opts.raise };
-  mirrorToMemory(personRecord(person), memory);
+  mirrorRelationshipRecord(personRecord(person), memory);
   if (person.company) {
     const company = getCompany({ id: person.company.id }, { db });
-    if (company) mirrorToMemory(companyRecord(company), memory);
+    if (company) mirrorRelationshipRecord(companyRecord(company), memory);
   }
 
   const record = (entry: Parameters<typeof recordInteraction>[0]): void => {
     const saved = recordInteraction(entry, { db, now: opts.now });
-    if (saved.created) mirrorToMemory(interactionRecord(saved, { db }), memory);
+    if (saved.created) mirrorRelationshipRecord(interactionRecord(saved, { db }), memory);
   };
   for (const fact of input.facts ?? []) {
     record({ personId: person.id, kind: "fact", summary: fact.text, source: fact.source, occurredAt: fact.date });
@@ -326,7 +340,7 @@ export function getPersonView(id: number, opts: DbOption & ViewOptions = {}): Pe
 /** Records one interaction that is not tied to a known person (for example an automatic notice from a company) and copies it to the memory backend. */
 export function rememberInteraction(entry: Parameters<typeof recordInteraction>[0], opts: Options = {}): StoredInteraction & { created: boolean } {
   const saved = recordInteraction(entry, { db: opts.db, now: opts.now });
-  if (saved.created) mirrorToMemory(interactionRecord(saved, { db: opts.db }), { db: opts.db, config: opts.config, raise: opts.raise });
+  if (saved.created) mirrorRelationshipRecord(interactionRecord(saved, { db: opts.db }), { db: opts.db, config: opts.config, raise: opts.raise });
   return saved;
 }
 
@@ -386,7 +400,7 @@ export async function searchPeople(query: string, opts: Options & ViewOptions & 
   let fellBack = false;
 
   if (query.trim() && configuredMemoryBackendId({ config: opts.config })) {
-    const found = await searchMemory({ text: query, limit: limit * 2 }, { db, config: opts.config, raise: opts.raise });
+    const found = await searchMemory({ text: redactContactDetails(query), limit: limit * 2 }, { db, config: opts.config, raise: opts.raise });
     backend = found.backend;
     fellBack = found.fellBack;
     if (found.backend !== "local") {
@@ -397,7 +411,7 @@ export async function searchPeople(query: string, opts: Options & ViewOptions & 
         if (personId !== undefined && getPerson(personId, { db })) {
           if (!ids.includes(personId)) ids.push(personId);
         } else if (h.kind === null || (h.kind !== PERSON_MEMORY_KIND && h.kind !== INTERACTION_MEMORY_KIND && h.kind !== COMPANY_MEMORY_KIND && h.kind !== "answer")) {
-          notes.push({ text: opts.includeContactDetails ? h.text : redactContactDetails(h.text), score: h.score, source: h.source, backend: found.backend });
+          notes.push({ text: opts.includeContactDetails ? h.text : redactContactDetails(h.text), score: h.score, source: h.source === null || opts.includeContactDetails ? h.source : redactContactDetails(h.source), backend: found.backend });
         }
       }
     }
@@ -467,7 +481,7 @@ export async function loadRelationshipHistory(gigKey: string, opts: Options & { 
       who: person?.name ?? (i.companyId === null ? null : (companyNames.get(i.companyId) ?? getCompany({ id: i.companyId }, { db })?.name ?? null)),
       outcome: i.outcome,
       summary: redactContactDetails(i.summary),
-      source: i.source,
+      source: redactContactDetails(i.source),
     };
   });
 
@@ -479,7 +493,7 @@ export async function loadRelationshipHistory(gigKey: string, opts: Options & { 
       for (const h of found.hits) {
         // What this module wrote there is already in `citations`, from the local store.
         if (h.kind === PERSON_MEMORY_KIND || h.kind === INTERACTION_MEMORY_KIND || h.kind === COMPANY_MEMORY_KIND || h.kind === "answer") continue;
-        notes.push({ id: `M${notes.length + 1}`, text: redactContactDetails(h.text), score: h.score, source: h.source, backend: found.backend });
+        notes.push({ id: `M${notes.length + 1}`, text: redactContactDetails(h.text), score: h.score, source: h.source === null ? null : redactContactDetails(h.source), backend: found.backend });
       }
     }
   }
@@ -537,7 +551,7 @@ export function relationshipHistoryBlock(history: RelationshipHistory): string |
     lines.push(`[${note.id}] note from the memory service: ${oneLine(note.text)}${note.source ? ` (source: ${oneLine(note.source, 80)})` : ""}`);
   }
   lines.push("--- END RELATIONSHIP HISTORY ---");
-  return lines.join("\n");
+  return redactContactDetails(lines.join("\n"));
 }
 
 export interface PeopleExport {
@@ -565,7 +579,7 @@ export function exportPeopleMemory(opts: DbOption & ViewOptions & { now?: string
     people: listPeople({}, { db }).map((person) => viewOf(person, { includeContactDetails: include }, { db })),
     otherInteractions: listInteractions({}, { db })
       .filter((i) => i.personId === null)
-      .map((i) => ({ ...i, summary: clean(i.summary), externalRef: include ? i.externalRef : null })),
+      .map((i) => ({ ...i, summary: clean(i.summary), source: clean(i.source), externalRef: include ? i.externalRef : null })),
   };
 }
 
