@@ -140,6 +140,7 @@ describe("createServer: tool registration", () => {
         "import_applications",
         "import_tracker_rows",
         "ingest_interview_invite",
+        "list_accounts",
         "list_answers",
         "list_application_due",
         "list_apply_attempts",
@@ -188,6 +189,7 @@ describe("createServer: tool registration", () => {
         "submit_application",
         "test_custom_source",
         "undo_gig_merge",
+        "update_account",
         "update_draft_content",
         "update_gig_status",
       ]);

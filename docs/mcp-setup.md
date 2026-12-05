@@ -47,6 +47,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `list_sources` | read-only | Configured sources: id, label, enabled, kind. Never settings. |
 | `get_source_health` | read-only | Per source: login session state and open issues; plus the last scan cycle. |
 | `get_config` | read-only | The raw config document. `env:` references come back as literal strings; any other secret-looking value is masked. |
+| `list_accounts` | read-only | The accounts registry: each board, network and public profile with its addresses, programs, linked sources and trackers, sign-in method (a reference only), health (session, tracker sync, source scan, profile snapshot), offers for platforms with no account, and the platform descriptors. Never a resolved secret. |
 | `list_role_templates` | read-only | List the role templates in the setup catalog. |
 | `list_source_presets` | read-only | List the source presets in the setup catalog. |
 | `list_resumes` | read-only | List stored resumes with their IDs, labels and upload times. |
@@ -108,6 +109,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `record_interview_debrief` | write, idempotent | How a round went and what was asked; answered questions go to answer memory. |
 | `generate_round_prep` | write | Generate and store one round's prep packet, carrying forward earlier rounds (LLM). |
 | `save_config_section` | write | Replace whole sections: `profile`, `groups` (needs, role area, rates, rank buckets), `schedule` (cron), and the auto-draft / notify / auto-prep toggles. Validated before anything is written. |
+| `update_account` | write, idempotent | Add an account, replace the one with the same id, or remove one (`removeId`). `signIn.credentialRef` takes only an `env:` reference. Never edits a profile on the platform. |
 
 ### Submitting
 

@@ -139,12 +139,17 @@ export function upsertAccount(account: AccountConfig, raw: Record<string, unknow
   return writeAccounts(list);
 }
 
-/** Removes the entry with `id`. Removing an id that is not there is an error, so a typo is not reported as done. */
-export function removeAccount(id: string, raw: Record<string, unknown> = readRawConfig()): AccountWrite {
+/**
+ * Removes the entry with `id`. Removing an id that is not there writes
+ * nothing and reports `removed: false`, so a retry is harmless and a typo
+ * is still visible.
+ */
+export function removeAccount(id: string, raw: Record<string, unknown> = readRawConfig()): AccountWrite & { removed?: boolean } {
   const list = Array.isArray(raw.accounts) ? raw.accounts : [];
   const next = list.filter((a) => !(typeof a === "object" && a !== null && (a as { id?: unknown }).id === id));
-  if (next.length === list.length) return { ok: false, error: `No account with id "${id}".` };
-  return writeAccounts(next);
+  if (next.length === list.length) return { ok: true, accounts: parseAccounts(raw).accounts, removed: false };
+  const written = writeAccounts(next);
+  return written.ok ? { ...written, removed: true } : written;
 }
 
 function writeAccounts(list: unknown[]): AccountWrite {
