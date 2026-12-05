@@ -60,20 +60,20 @@ it("runs the whole weekly job against saved pages and keeps action status across
     now += 60_000;
     await job.trigger();
     expect(captureHtml).toHaveBeenCalledTimes(8);
-    expect(captureHtml.mock.calls[0][1].cdpUrl).toBe("env:INVENTED_CDP");
+    expect(captureHtml.mock.calls[0]![1].cdpUrl).toBe("env:INVENTED_CDP");
     await job.trigger();
     expect(captureHtml).toHaveBeenCalledTimes(8);
     const first = getWeeklyReview().review!;
     expect(first.slot).toBe("2026-12-07");
-    expect(first.accounts[1].needsHuman?.pages.map(({ tool }) => tool)).toEqual([
+    expect(first.accounts[1]!.needsHuman?.pages.map(({ tool }) => tool)).toEqual([
       "import_profile_snapshot", "import_platform_capture", "import_platform_capture", "import_platform_capture",
     ]);
     expect(first.improvementIdeas.some(({ description }) => description.includes("extractor"))).toBe(true);
-    const location = first.accounts[0].suggestions.find(({ title }) => title.includes("location"))!;
+    const location = first.accounts[0]!.suggestions.find(({ title }) => title.includes("location"))!;
     expect(location).toMatchObject({ proposedText: "New Harbor", url: home + "edit", status: "open" });
     expect(listApplicationDue().find(({ kind }) => kind === "weekly-review")).toBeDefined();
-    expect(first.accounts[0].suggestions.some(({ title }) => title.includes("roundtable"))).toBe(true);
-    const headline = first.accounts[0].suggestions.find(({ title }) => title.includes("headline"))!;
+    expect(first.accounts[0]!.suggestions.some(({ title }) => title.includes("roundtable"))).toBe(true);
+    const headline = first.accounts[0]!.suggestions.find(({ title }) => title.includes("headline"))!;
     expect(headline).toBeDefined();
     await callTool("set_weekly_review_action_status", { id: location.id, status: "dismissed" });
     await callTool("set_weekly_review_action_status", { id: headline.id, status: "done" });
@@ -83,15 +83,15 @@ it("runs the whole weekly job against saved pages and keeps action status across
     now += 7 * 86_400_000;
     await job.trigger();
     const second = getWeeklyReview().review!;
-    expect(second.accounts[0].suggestions.map(({ id }) => id)).not.toContain(location.id);
-    expect(second.accounts[0].suggestions.map(({ id }) => id)).not.toContain(headline.id);
-    expect(second.accounts[0].changes.some(({ description }) => description.includes("Founding alerts changed"))).toBe(true);
+    expect(second.accounts[0]!.suggestions.map(({ id }) => id)).not.toContain(location.id);
+    expect(second.accounts[0]!.suggestions.map(({ id }) => id)).not.toContain(headline.id);
+    expect(second.accounts[0]!.changes.some(({ description }) => description.includes("Founding alerts changed"))).toBe(true);
     expect(second.improvementIdeas.some(({ url }) => url === home + "perks")).toBe(true);
 
     profile = profile.replaceAll("Old Creek", "Older Creek");
     now += 7 * 86_400_000;
     await job.trigger();
-    expect(getWeeklyReview().review?.accounts[0].suggestions).toEqual(expect.arrayContaining([
+    expect(getWeeklyReview().review?.accounts[0]!.suggestions).toEqual(expect.arrayContaining([
       expect.objectContaining({ title: location.title, status: "open" }),
       expect.objectContaining({ title: headline.title, status: "open" }),
     ]));

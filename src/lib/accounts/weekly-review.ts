@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { withBrowserSession } from "../auth/browser-session.js";
+import { readRawConfig } from "../config/save.js";
 import { weeklyNetworkingSuggestions } from "../store/networking.js";
 import { profileViewRevisions, latestProfileViews } from "../store/profile-snapshots.js";
 import { listWatchCaptures } from "../store/platform-watch.js";
@@ -93,10 +94,11 @@ export async function runWeeklyReview(input: {
   slot: string;
   now: Date;
   config: Config;
-  raw: Record<string, unknown>;
+  /** The unresolved config document; read from disk when omitted. */
+  raw?: Record<string, unknown>;
   captureHtml?: CaptureHtml;
 } & DbOption) {
-  const { slot, now, config, raw, captureHtml = readAttachedPage, db } = input;
+  const { slot, now, config, raw = readRawConfig(), captureHtml = readAttachedPage, db } = input;
   const opts = { db, raw, now };
   if (hasWeeklyReview(slot, opts)) return false;
   const takenAt = now.toISOString();

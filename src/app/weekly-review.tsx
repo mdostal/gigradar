@@ -23,7 +23,7 @@ export function WeeklyReviews({ slot }: { slot?: string }) {
       <h2 id="weekly-review" className="text-lg font-semibold">Weekly account review</h2>
       <form action="/#weekly-review" className="flex flex-wrap gap-2 text-sm">
         <label htmlFor="review-week">Week of</label>
-        <select id="review-week" name="reviewWeek" defaultValue={review?.slot ?? history[0].slot} className="rounded border bg-brand-surface">
+        <select id="review-week" name="reviewWeek" defaultValue={review?.slot ?? history[0]?.slot} className="rounded border bg-brand-surface">
           {history.map(({ slot }) => <option key={slot}>{slot}</option>)}
         </select>
         <button className="underline">View review</button>

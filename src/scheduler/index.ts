@@ -125,8 +125,9 @@ export interface SchedulerOptions {
   runDailyApplyFn?: typeof runDailyApply;
   /** Test seam for the once-a-day application-status sync (#289). */
   runDailyTrackerSyncFn?: typeof runDailyTrackerSync;
-  /** Test seam for the once-a-day read of every connected mailbox (#294). */
+  /** PANT-1946: test seam for the weekly account review (day and time from config.weeklyReview). */
   runDueWeeklyReviewFn?: typeof runDueWeeklyReview;
+  /** Test seam for the once-a-day read of every connected mailbox (#294). */
   runDailyMailSweepFn?: typeof runDailyMailSweep;
   /** PANT-1910: rebuilds the daily brief of each line that is due; returns the rebuilt group ids. Injectable for tests. */
   refreshDailyBriefsFn?: typeof refreshDueDailyBriefs;
