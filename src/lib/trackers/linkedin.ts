@@ -161,7 +161,9 @@ export function readLinkedInTabs(doc: Document): { selected?: string; counts: Re
   return { selected, counts };
 }
 
-const TAB_DETAILS_SCRIPT = `(${readLinkedInTabs.toString()})(document)`;
+// The composed extractor ships two expressions. An anonymous browser-side
+// helper avoids esbuild injecting a keepNames helper into the expression.
+const TAB_DETAILS_SCRIPT = `(${readLinkedInTabs.toString().replace(/^function readLinkedInTabs\s*\(/, "function(")})(document)`;
 
 function assertTab(requested: string, actual: string | undefined): void {
   if (actual && requested !== actual) {
