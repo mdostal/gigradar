@@ -33,9 +33,9 @@ const fixture = (name: string) => fs.readFileSync(path.join(FIXTURES, name), "ut
 
 /** Evaluates an extractor script against a saved page, as a browser's "evaluate" would against the live one. */
 function evaluateInPage(script: string, html: string): TrackerRow[] {
-  const run = new Function("document", `return ${script};`) as (doc: unknown) => TrackerRow[];
+  const run = new Function("document", "window", `return ${script};`) as (doc: unknown, win: unknown) => TrackerRow[];
   // Through JSON, as the rows would cross from a page to the caller.
-  return JSON.parse(JSON.stringify(run(parseHTML(html).document))) as TrackerRow[];
+  return JSON.parse(JSON.stringify(run(parseHTML(html).document, { scrollTo: () => undefined }) ?? null)) as TrackerRow[];
 }
 
 /** withBrowserSession() as the trackers use it: hands the callback a page that is the fixture for the URL asked for. */
@@ -46,6 +46,7 @@ function servePages(pages: Record<string, string>) {
     return run({
       waitForLoadState: async () => undefined,
       waitForSelector: async () => undefined,
+      waitForTimeout: async () => undefined,
       evaluate: async (script: string) => evaluateInPage(script, html),
     });
   });

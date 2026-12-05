@@ -2423,7 +2423,7 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   writes. A `TrackerRow` is what the page shows:
   `company`, `title`, `stageLabel` (verbatim), and when the row has them
   `updatedText`, `applicationUrl`, `jobUrl`, `jobId`, `appliedAt`,
-  `signals`, `list`, `deadlineText` and `assessmentDomains`. A tracker throws on a signed-out page (no silent
+  `signals`, `list`, `deadlineText`, `assessmentDomains` and `thread`. A tracker throws on a signed-out page (no silent
   zero) and lets a `VerificationChallengeError` through.
 - **Registration.** `registerTracker()` / `getTracker()` /
   `listTrackers()`, the same shape as `registerSource()`. Built-ins are
@@ -2534,6 +2534,20 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   or link, so they match by company and title) and Wellfound
   (`wellfound.ts`; the number after the dash in an application href is the
   job listing id, which is matched before anything else).
+- **Wellfound in full** (#290). The ongoing and archived lists load as
+  they are scrolled: the fetch scrolls until three rounds in a row add
+  nothing, collecting rows by application URL, and then checks what it
+  read against the count on the list's tab when the tab carries one. A
+  mismatch throws and nothing is reconciled; a saved page is held to the
+  same count. Labels seen live: `Pending` (applied), `Status Updates
+  Offsite` (an event: the company tracks status in its own system, the
+  stage stays), `Accepted` (the company wants to talk: `screen`, never
+  `offer`), `Not Accepted` (rejected), `Expired`.
+- **Message threads.** A `TrackerRow` may carry `thread: {lastInboundAt,
+  replied}`; the reconciler stores it on the application
+  (`last_inbound_message_at`, `replied_since_inbound`;
+  `setApplicationThread()`, read back by `listApplicationLedger()`). Times
+  only, never a message. No built-in page reader fills it yet.
 
 ### Loading a private tracker
 

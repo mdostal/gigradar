@@ -125,6 +125,7 @@ export {
   recordApplication,
   recordApplicationEvent,
   setApplicationStage,
+  setApplicationThread,
 } from "./applications.js";
 export type { ApplicationLedgerEntry, ImportedApplication, ImportedApplicationResult, StageHistoryEntry } from "./applications.js";
 export { APPLICATION_STAGES, STAGE_SOURCES, gigStatusForStage, isApplicationStage, outcomeForStage } from "./application-stages.js";
