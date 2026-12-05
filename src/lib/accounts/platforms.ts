@@ -1,0 +1,210 @@
+// Accounts registry (PANT-1941, #349): what gigradar knows about each
+// platform an applicant keeps an account on -- where the profile lives,
+// where programs and notifications live, and which sources and trackers
+// read it. Plain data, safe to import from a client component (no fs, no
+// playwright), same posture as src/lib/sources/origins.ts.
+//
+// Every address here is either one the codebase already drives (a tracker's
+// applications page, a source's sign-in page) or is marked
+// `confirmed: false`. Many boards are single-page apps that answer 200 for
+// any path, so an unconfirmed address is shown as a hint, never trusted.
+//
+// A site that is not built in registers its own descriptor from the user
+// layer with `registerPlatform()`; no core edit is needed. A source or
+// tracker id that no descriptor claims gets a bare descriptor named after
+// the id (`platformForSource()`), so a custom source still gets an account.
+
+import { SOURCE_LOGIN_URLS, SOURCE_PROFILE_URLS } from "../sources/origins.js";
+
+export interface PlatformPage {
+  label: string;
+  url: string;
+  /** True only when gigradar already drives this page or it was checked live. */
+  confirmed: boolean;
+}
+
+export interface PlatformDescriptor {
+  /** Stable id; an account's `platform` field names it. */
+  id: string;
+  label: string;
+  home: string;
+  /** Source ids that read this platform. */
+  sourceIds: readonly string[];
+  /** Tracker ids that read this platform's applications. */
+  trackerIds: readonly string[];
+  /** Shape of a public profile address, `{handle}` standing for the account's handle. */
+  publicProfilePattern?: string;
+  /** Your own profile page and its edit page. */
+  profilePages: readonly PlatformPage[];
+  /** Talent networks, applications and other programs you join. */
+  programPages: readonly PlatformPage[];
+  /** Where the platform shows notifications and messages. */
+  notificationPages: readonly PlatformPage[];
+  /** Sign-in page, when one is known. */
+  signInUrl?: string;
+}
+
+const page = (label: string, url: string, confirmed: boolean): PlatformPage => ({ label, url, confirmed });
+
+/** The boards gigradar ships a source or tracker for, plus LinkedIn. */
+export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
+  {
+    id: "linkedin",
+    label: "LinkedIn",
+    home: "https://www.linkedin.com/",
+    sourceIds: ["linkedin", "linkedin-feed"],
+    trackerIds: ["linkedin"],
+    publicProfilePattern: "https://www.linkedin.com/in/{handle}",
+    // /in/me redirects to the signed-in member's own profile (checked live).
+    profilePages: [page("Your profile", "https://www.linkedin.com/in/me", true)],
+    programPages: [page("Jobs tracker", "https://www.linkedin.com/jobs-tracker/", true)],
+    // Answers with a sign-in redirect when signed out (checked live).
+    notificationPages: [
+      page("Notifications", "https://www.linkedin.com/notifications/", true),
+      page("Messaging", "https://www.linkedin.com/messaging/", false),
+    ],
+    signInUrl: "https://www.linkedin.com/login",
+  },
+  {
+    id: "wellfound",
+    label: "Wellfound",
+    home: "https://wellfound.com/",
+    sourceIds: ["wellfound"],
+    trackerIds: ["wellfound"],
+    profilePages: [page("Edit profile", SOURCE_PROFILE_URLS.wellfound, false)],
+    programPages: [
+      page("Applications", "https://wellfound.com/jobs/applications", true),
+      page("Archived applications", "https://wellfound.com/jobs/applications/archived", true),
+    ],
+    notificationPages: [],
+    signInUrl: SOURCE_LOGIN_URLS.wellfound,
+  },
+  {
+    id: "gofractional",
+    label: "GoFractional",
+    home: "https://www.gofractional.com/",
+    sourceIds: ["gofractional"],
+    trackerIds: ["gofractional"],
+    profilePages: [page("Edit profile", SOURCE_PROFILE_URLS.gofractional, false)],
+    programPages: [page("Work (applications and engagements)", "https://app.gofractional.com/work", true)],
+    notificationPages: [],
+    signInUrl: SOURCE_LOGIN_URLS.gofractional,
+  },
+  {
+    id: "ateam",
+    label: "A.Team",
+    home: "https://platform.a.team/",
+    sourceIds: ["ateam"],
+    trackerIds: ["ateam"],
+    profilePages: [page("Profile", SOURCE_PROFILE_URLS.ateam, false)],
+    programPages: [
+      page("Mission Control", "https://platform.a.team/mission-control/all", true),
+      page("Applied missions", "https://platform.a.team/mission-control/applied", true),
+    ],
+    notificationPages: [],
+    signInUrl: SOURCE_LOGIN_URLS.ateam,
+  },
+  {
+    id: "braintrust",
+    label: "Braintrust",
+    home: "https://app.usebraintrust.com/",
+    sourceIds: ["braintrust"],
+    trackerIds: ["braintrust"],
+    profilePages: [],
+    programPages: [page("Applications", "https://app.usebraintrust.com/my-work/applications", true)],
+    notificationPages: [],
+  },
+  {
+    id: "fractionaljobs",
+    label: "FractionalJobs",
+    home: "https://www.fractionaljobs.io/",
+    sourceIds: ["fractionaljobs"],
+    trackerIds: ["fractionaljobs"],
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+  },
+  {
+    id: "fractionus",
+    label: "Fractionus",
+    home: "https://fractionus.com/jobs",
+    sourceIds: ["fractionus"],
+    trackerIds: [],
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+  },
+  {
+    id: "fractionalfinders",
+    label: "FractionalFinders",
+    home: "https://www.fractionalfinders.com/jobs",
+    sourceIds: ["fractionalfinders"],
+    trackerIds: [],
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+  },
+  {
+    id: "axialsearch",
+    label: "Axial Search",
+    home: "https://axialsearch.com/jobs",
+    sourceIds: ["axialsearch"],
+    trackerIds: [],
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+  },
+  {
+    id: "builtin",
+    label: "BuiltIn",
+    home: "https://builtin.com/",
+    sourceIds: ["builtin"],
+    trackerIds: [],
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+  },
+];
+
+const registry = new Map<string, PlatformDescriptor>(BUILTIN_PLATFORMS.map((p) => [p.id, p]));
+
+/** Adds a platform from the user layer. A duplicate id throws, like `registerTracker()`. */
+export function registerPlatform(p: PlatformDescriptor): void {
+  if (registry.has(p.id)) throw new Error(`duplicate platform id: ${p.id}`);
+  registry.set(p.id, p);
+}
+
+export function getPlatform(id: string): PlatformDescriptor | undefined {
+  return registry.get(id);
+}
+
+export function listPlatforms(): PlatformDescriptor[] {
+  return [...registry.values()];
+}
+
+/** A descriptor for an id no registered platform claims: named after the id, no pages. */
+function barePlatform(id: string): PlatformDescriptor {
+  return { id, label: id, home: "", sourceIds: [id], trackerIds: [], profilePages: [], programPages: [], notificationPages: [] };
+}
+
+/** The platform a source reads. Falls back to a bare descriptor named after the source id. */
+export function platformForSource(sourceId: string): PlatformDescriptor {
+  for (const p of registry.values()) if (p.sourceIds.includes(sourceId)) return p;
+  return registry.get(sourceId) ?? barePlatform(sourceId);
+}
+
+/**
+ * The platform a tracker reads. `trackerSourceId` is the configured source
+ * the tracker reads (`trackerSourceId(t)` in src/lib/trackers/tracker.ts);
+ * it decides when no descriptor lists the tracker id.
+ */
+export function platformForTracker(trackerId: string, trackerSourceId?: string): PlatformDescriptor {
+  for (const p of registry.values()) if (p.trackerIds.includes(trackerId)) return p;
+  return platformForSource(trackerSourceId ?? trackerId);
+}
+
+/** Test seam: drop every user-layer registration. */
+export function resetPlatformRegistryForTests(): void {
+  registry.clear();
+  for (const p of BUILTIN_PLATFORMS) registry.set(p.id, p);
+}
