@@ -95,6 +95,13 @@ export const SOURCE_LOGIN_URLS: Record<string, string> = {
   dice: "https://www.dice.com/dashboard/login",
   glassdoor: "https://www.glassdoor.com/profile/login_input.htm",
   "builtin-signed-in": "https://builtin.com/auth/login",
+  // PANT-1965: free-account sign-in pages, guesses NOT live-verified (the
+  // boards' bot walls answered 403 to a plain GET). Signing in to a free
+  // account is all a capture does: never a plan, trial or payment page.
+  lensa: "https://lensa.com/login",
+  jooble: "https://jooble.org/login",
+  simplyhired: "https://www.simplyhired.com/login",
+  hiringcafe: "https://hiring.cafe/",
 };
 
 /**
@@ -141,6 +148,11 @@ export const SOURCE_PROFILE_URLS: Record<string, string> = {
   dice: "https://www.dice.com/dashboard/profiles",
   glassdoor: "https://www.glassdoor.com/member/profile/index.htm",
   "builtin-signed-in": "https://builtin.com/my-profile",
+  // PANT-1965: guesses, NOT live-verified.
+  lensa: "https://lensa.com/profile",
+  jooble: "https://jooble.org/profile",
+  simplyhired: "https://www.simplyhired.com/profile",
+  hiringcafe: "https://hiring.cafe/profile",
 };
 
 /**
