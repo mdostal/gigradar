@@ -15,9 +15,11 @@ vi.mock("@/lib/auth/oauth2", async (original) => ({
 }));
 
 import { readEnvVar } from "@/lib/config/env-store";
-import { getConfigPath } from "@/lib/config/load";
+import { getConfigPath, getEnvPath } from "@/lib/config/load";
 import { readRawConfig } from "@/lib/config/save";
-import { addMailboxAction, removeMailboxAction, saveGmailClientAction, setMailboxPasswordAction } from "../mail-actions";
+import { closeDb } from "@/lib/store/db";
+import { getMailMove, recordMailMove } from "@/lib/store/mail-moves";
+import { addMailboxAction, removeMailboxAction, saveGmailClientAction, saveReceiptFilingAction, setMailboxPasswordAction, undoMailMoveAction } from "../mail-actions";
 
 const PASSWORD = "invented-app-password";
 let dirs: string[];
@@ -103,5 +105,61 @@ describe("mail setup actions", () => {
     expect(deleteTokenSetMock.mock.calls[0]!.slice(1)).toEqual(["personal-gmail", "local"]);
     expect(sources().map((s) => s.id)).toEqual(["exampleboard"]);
     expect(await removeMailboxAction("exampleboard")).toMatchObject({ ok: false });
+  });
+
+  describe("receipt filing (#295)", () => {
+    const add = async () => {
+      await saveGmailClientAction("client-id", "client-secret-invented");
+      await addMailboxAction({ kind: "gmail", id: "personal-gmail" });
+      await addMailboxAction({ kind: "imap", id: "work-mail", host: "mail.example.test", user: "owner@mail.example.test", password: PASSWORD });
+    };
+    const settingsOf = (id: string) => sources().find((s) => s.id === id)!.settings!;
+
+    it("is off for a new mailbox, and turning it on writes only that mailbox's row", async () => {
+      await add();
+      expect(settingsOf("personal-gmail")).not.toHaveProperty("fileReceipts");
+      expect(settingsOf("work-mail")).not.toHaveProperty("fileReceipts");
+
+      expect(await saveReceiptFilingAction("work-mail", { enabled: true, dryRun: false, label: " Jobs/Receipts " })).toEqual({ ok: true, data: { reconnect: false } });
+      expect(settingsOf("work-mail")).toMatchObject({ fileReceipts: true, receiptLabel: "Jobs/Receipts", imapPassword: "env:IMAP_PASSWORD_WORK_MAIL" });
+      expect(settingsOf("work-mail")).not.toHaveProperty("fileReceiptsDryRun");
+      expect(settingsOf("personal-gmail")).not.toHaveProperty("fileReceipts");
+      expect(sources()[0]!.settings).toEqual({ note: "kept as is" });
+      expect(configText()).not.toContain(PASSWORD);
+    });
+
+    it("tells a Gmail mailbox to reconnect only when mail would really move", async () => {
+      await add();
+      expect(await saveReceiptFilingAction("personal-gmail", { enabled: true, dryRun: true, label: "" })).toEqual({ ok: true, data: { reconnect: false } });
+      expect(settingsOf("personal-gmail")).toMatchObject({ fileReceipts: true, fileReceiptsDryRun: true });
+      expect(settingsOf("personal-gmail")).not.toHaveProperty("receiptLabel");
+      expect(await saveReceiptFilingAction("personal-gmail", { enabled: true, dryRun: false, label: "" })).toEqual({ ok: true, data: { reconnect: true } });
+      expect(await saveReceiptFilingAction("personal-gmail", { enabled: false, dryRun: false, label: "" })).toEqual({ ok: true, data: { reconnect: false } });
+      expect(settingsOf("personal-gmail")).toEqual({ gmailClientId: "env:GMAIL_OAUTH_CLIENT_ID", gmailClientSecret: "env:GMAIL_OAUTH_CLIENT_SECRET" });
+    });
+
+    it("refuses a label that cannot be used, and a source that is not a mailbox", async () => {
+      await add();
+      expect(await saveReceiptFilingAction("work-mail", { enabled: true, dryRun: false, label: "Reçus" })).toMatchObject({ ok: false, error: expect.stringMatching(/plain ASCII/) });
+      expect(await saveReceiptFilingAction("work-mail", { enabled: true, dryRun: false, label: "INBOX" })).toMatchObject({ ok: false });
+      expect(await saveReceiptFilingAction("exampleboard", { enabled: true, dryRun: false, label: "" })).toMatchObject({ ok: false, error: expect.stringMatching(/no mailbox named/) });
+      expect(settingsOf("work-mail")).not.toHaveProperty("fileReceipts");
+    });
+
+    it("refuses to undo a move that is not in the log or whose mailbox cannot be signed in to, and keeps the row", async () => {
+      await add();
+      delete process.env.IMAP_PASSWORD_WORK_MAIL;
+      fs.rmSync(getEnvPath(), { force: true });
+      expect(await undoMailMoveAction(4242)).toMatchObject({ ok: false, error: expect.stringMatching(/not in the log/) });
+      recordMailMove({
+        sourceId: "work-mail", label: "Application receipts", state: "moved", locator: "<invented-1@example.test>",
+        candidate: { mailbox: "owner@mail.example.test", messageId: "imap-7-1", threadId: "thread-1", gigKey: "board:a", receivedAt: 0 },
+      });
+      const undone = await undoMailMoveAction(1);
+      expect(undone).toMatchObject({ ok: false, error: expect.stringMatching(/no app password/) });
+      expect(JSON.stringify(undone)).not.toContain(PASSWORD);
+      expect(getMailMove(1)!.state).toBe("moved");
+      closeDb();
+    });
   });
 });

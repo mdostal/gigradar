@@ -7,8 +7,10 @@ is never a centrally-registered app anyone else authenticates against
 (same BYOK model as the Anthropic API key) — every gigradar install uses
 its own Google Cloud OAuth client.
 
-**Scope**: gigradar requests `gmail.readonly` only. It can never send,
-delete, or modify anything in your inbox.
+**Scope**: gigradar requests `gmail.readonly`. With that grant it cannot
+send, delete, or modify anything in your inbox. The one exception is a
+mailbox where you turn on receipt filing (see "Filing application
+receipts" below): for that mailbox only, it asks for `gmail.modify`.
 
 **The short way**: open **Config → Mail** and choose **Add a mailbox**. The
 page walks through the steps below, shows the redirect URI for the port
@@ -26,7 +28,9 @@ a new project (any name — e.g. "gigradar-personal").
 In the project, go to **APIs & Services → OAuth consent screen**. Choose
 **External** (unless you have a Google Workspace org and want Internal),
 fill in the required app name/support email fields, and add the scope
-`https://www.googleapis.com/auth/gmail.readonly` under **Scopes**. You can
+`https://www.googleapis.com/auth/gmail.readonly` under **Scopes** (and
+`https://www.googleapis.com/auth/gmail.modify` too if you will turn on
+receipt filing for a Gmail mailbox). You can
 leave the app in "Testing" status and add your own Gmail address as a test
 user — it doesn't need to go through Google's verification review for
 personal use.
@@ -142,8 +146,42 @@ in your data directory's `.env`; `config.json` holds only the reference:
 }
 ```
 
-gigradar opens `INBOX` read-only over TLS and changes nothing. It reads
-`INBOX` only, so mail filed into another folder by a rule is not seen.
+gigradar opens `INBOX` read-only over TLS and changes nothing, unless you
+turn on receipt filing for the mailbox (below). It reads `INBOX` only, so
+mail filed into another folder by a rule is not seen.
+
+## Filing application receipts
+
+Automatic "we received your application" mail can bury the few messages
+that need you. gigradar can move those receipts under a label and out of
+the inbox. This is off for every mailbox until you turn it on.
+
+On **Config → Mail**, each mailbox has a **File automatic "application
+received" receipts** switch, a label (or IMAP folder) name, and a **Dry
+run** option. Or set it on the mailbox's row in `config.json`:
+
+```json
+"settings": { "fileReceipts": true, "fileReceiptsDryRun": true, "receiptLabel": "Application receipts" }
+```
+
+- **What moves.** Only a message gigradar is sure is an automatic receipt,
+  for an application it has on record. Rejections, interview and
+  assessment requests, questions, anything with a date or a request in it,
+  and anything it is unsure about stay in the inbox. Nothing is deleted.
+- **Dry run.** With the dry run on, nothing in the mailbox changes; the
+  **Filed receipts** list on the Mail page shows what would move. Turn the
+  dry run off when the list looks right.
+- **Undo.** Every move is listed there with the message id, and **Undo**
+  puts the message back in the inbox and takes the label off. A message
+  you put back is not filed again.
+- **Gmail permission.** Filing needs `gmail.modify`. gigradar asks for it
+  only for a mailbox with filing on and the dry run off. If the mailbox
+  was connected before, the page asks you to connect it to Google again;
+  until you do, nothing is moved. Add the `gmail.modify` scope to your
+  OAuth consent screen first.
+- **IMAP.** The server must support `MOVE` or `UIDPLUS`; if it has
+  neither, nothing is moved and the list says so. The folder name must be
+  plain ASCII.
 
 ## Applications sent from another address
 

@@ -14,3 +14,14 @@ export function MailCoverageNotice({ coverage }: { coverage: MailCoverage }) {
     </section>
   );
 }
+
+/** The dashboard's line on receipts gigradar filed out of an inbox (#295), with the way to the log and its Undo. Renders nothing when none are filed. */
+export function FiledReceiptsNotice({ moved }: { moved: number }) {
+  if (moved === 0) return null;
+  return (
+    <p aria-label="Filed receipts" className="mt-4 text-sm text-theme-text-dim">
+      {moved} application {moved === 1 ? "receipt is" : "receipts are"} filed under a label and out of your inbox.{" "}
+      <Link href="/config/mail#filed-receipts" className="font-semibold underline">See the list or undo a move</Link>
+    </p>
+  );
+}
