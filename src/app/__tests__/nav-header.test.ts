@@ -17,8 +17,9 @@ import { groupPillHref, NAV_LINKS } from "../nav-header";
 // the fast daily-check-in counterpart to Dashboard's full working view.
 // `/metrics` by the `metrics-page` story (same epic) -- the founding
 // "weekly throughput overview" success criterion, sits right after Today.
+// `/profile` (the career tree) by PANT-1849, right after Drafts.
 describe("NAV_LINKS", () => {
-  it("has working links to /, /gigs, /today, /metrics, /evals, /drafts, /applied, /pipeline, /profile-assist, /chat, /issues, /setup, and /config, in that order", () => {
+  it("has working links to /, /gigs, /today, /metrics, /evals, /drafts, /profile, /applied, /pipeline, /profile-assist, /chat, /issues, /setup, and /config, in that order", () => {
     expect(NAV_LINKS).toEqual([
       { href: "/", label: "Dashboard" },
       { href: "/gigs", label: "All Gigs" },
@@ -26,6 +27,7 @@ describe("NAV_LINKS", () => {
       { href: "/metrics", label: "Metrics" },
       { href: "/evals", label: "Evals" },
       { href: "/drafts", label: "Drafts" },
+      { href: "/profile", label: "Career profile" },
       { href: "/content", label: "Content" },
       { href: "/apply", label: "Apply" },
       { href: "/applied", label: "Applied" },
