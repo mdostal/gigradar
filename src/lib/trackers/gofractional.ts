@@ -122,7 +122,20 @@ export function extractGoFractionalRows(doc: Document): TrackerRow[] {
     const title = (titleCell?.querySelector("div")?.textContent ?? titleCell?.textContent ?? "").trim();
     const stageLabel = (cells[3]?.textContent ?? "").trim();
     const updatedText = (cells[4]?.textContent ?? "").trim();
-    if (title.length > 0) rows.push({ company, title, stageLabel, updatedText });
+    const deadlineText = cells.slice(5).map((cell) => cell.textContent?.trim()).filter(Boolean).join(" ");
+    const assessmentDomains = Array.from(tr.querySelectorAll("a[href]"), (anchor) => anchor.getAttribute("href") ?? "")
+      .filter((href) => href.startsWith("https://")).map((href) => {
+        try {
+          return new URL(href).hostname;
+        } catch {
+          return "";
+        }
+      }).filter(Boolean);
+    if (title.length > 0) rows.push({
+      company, title, stageLabel, updatedText,
+      ...(deadlineText && { deadlineText }),
+      ...(assessmentDomains.length > 0 && { assessmentDomains }),
+    });
   }
   return rows;
 }

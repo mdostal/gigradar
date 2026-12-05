@@ -469,7 +469,7 @@ export async function runRadar(
   // Persist the scan + run delisting detection. Skipped when every enabled
   // source errored (nothing to record, no DB connection needs opening).
   const newlyInsertedKeys =
-    batches.length > 0 ? recordScan(batches, storeOpts).upserted.filter((u) => u.inserted).map((u) => u.key) : [];
+    batches.length > 0 ? recordScan(batches, { closeApplications: config.applicationDue?.closeWhenPostingCloses, ...storeOpts }).upserted.filter((u) => u.inserted).map((u) => u.key) : [];
 
   const sweptMailboxes = new Set<string>();
   const inboxSources = (runOpts.inboxSources ?? config.sources).filter((s) => s.enabled && s.kind === "gmail-digest");

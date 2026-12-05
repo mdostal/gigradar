@@ -39,6 +39,7 @@ import { refreshContentSources } from "../lib/content/ingest.js";
 // here (matches electron-wrapper's own "terminal-launched, not a packaged
 // installer/service" scope discipline).
 import { Cron } from "croner";
+import { runDailyApplicationDue } from "./application-due.js";
 import { runDailyApply } from "./daily-apply.js";
 import { runDailyTrackerSync } from "./daily-trackers.js";
 import { startSidecarHealthCheck } from "./sidecar-health.js";
@@ -126,6 +127,7 @@ export interface SchedulerHandle {
   /** The active Cron job, once Config.schedule has been set and activate() has run — undefined while idling. */
   getJob: () => Cron | undefined;
   getDailyApplyJob: () => Cron | undefined;
+  getDailyTrackerJob: () => Cron | undefined;
   /** The active BackoffTracker, once activate() has run — undefined while idling. */
   getTracker: () => BackoffTracker | undefined;
   /** The active keepalive Cron job, once activate() has run — undefined while idling. */
@@ -483,6 +485,8 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   let job: Cron | undefined;
   let keepaliveJob: Cron | undefined;
   let dailyApplyJob: Cron | undefined;
+  let dailyTrackerJob: Cron | undefined;
+  let applicationDueJob: Cron | undefined;
   let tracker: BackoffTracker | undefined;
   // real-chrome-leak-proof-cleanup story (2026-09-15, owner's own real,
   // live-reproduced incident). REAL ROOT CAUSE, half of it: GoFractional's
@@ -508,6 +512,8 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     job?.stop();
     keepaliveJob?.stop();
     dailyApplyJob?.stop();
+    dailyTrackerJob?.stop();
+    applicationDueJob?.stop();
   }
 
   /**
@@ -686,20 +692,6 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
           `gigradar scheduler: stale-gig maintenance — ${retiered} re-tiered, ${rebanded} re-banded, ${archived} archived (expired_unapplied).`,
         );
       }
-      // #289: once per local day, on the first cycle of that day, every
-      // status tracker whose source is enabled syncs its board. The day is
-      // claimed in the store, so later cycles and a restart do nothing.
-      // Uses the full config, like maintenance above. Never fails the cycle.
-      try {
-        const trackerSummary = await (options.runDailyTrackerSyncFn ?? runDailyTrackerSync)({
-          config,
-          timezone: config.profile.timezone,
-          now: new Date(nowFn()).toISOString(),
-        });
-        if (trackerSummary) console.log(`gigradar scheduler: application status sync ${JSON.stringify(trackerSummary)}`);
-      } catch (e) {
-        console.warn(`gigradar scheduler: application status sync failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`);
-      }
       const summary = {
         finishedAt: new Date(nowFn()).toISOString(),
         found: result.results.length,
@@ -787,11 +779,48 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     );
   }
 
+  function activateDailyTrackers(): void {
+    if (dailyTrackerJob) return;
+    let completedDay: string | undefined;
+    dailyTrackerJob = new Cron(
+      "* * * * *",
+      { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: application status sync failed:", error) },
+      async () => {
+        if (stopped) return;
+        const config = reloadConfigForCycle();
+        if (!config) return;
+        const instant = new Date(nowFn());
+        const timezone = config.profile.timezone;
+        const day = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short" }).format(instant);
+        if (day === completedDay) return;
+        const summary = await (options.runDailyTrackerSyncFn ?? runDailyTrackerSync)({
+          config,
+          timezone,
+          now: instant.toISOString(),
+        });
+        if (summary) completedDay = day;
+      },
+    );
+  }
+
   function idleTick(): void {
     if (stopped) return;
     try {
       const config = loadConfigFn();
       activateDailyApply(config);
+      activateDailyTrackers();
+      applicationDueJob ??= new Cron(
+        "0 9 * * *",
+        {
+          timezone: config.profile.timezone,
+          protect: true,
+          catch: (error: unknown) => console.warn("gigradar scheduler: daily application follow-ups failed:", error),
+        },
+        () => {
+          const current = reloadConfigForCycle();
+          if (!stopped && current) return runDailyApplicationDue(current.applicationDue ?? {}, nowFn(), notifyFn);
+        },
+      );
       if (!config.schedule) {
         console.log(
           `gigradar scheduler: Config.schedule is unset — idling, rechecking in ${idleRecheckMs}ms. Set a cron expression in /config to start scheduled scans.`,
@@ -812,6 +841,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     stop,
     getJob: () => job,
     getDailyApplyJob: () => dailyApplyJob,
+    getDailyTrackerJob: () => dailyTrackerJob,
     getTracker: () => tracker,
     getKeepaliveJob: () => keepaliveJob,
     getKeepaliveTracker: () => keepaliveTracker,

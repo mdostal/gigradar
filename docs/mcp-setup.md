@@ -65,6 +65,7 @@ sites or an LLM over the network. No tool is marked destructive.
 | `set_draft_status` | write | Approve or reject a draft. Under the `on-approval` mode, approving submits it (when the source has a submit adapter). |
 | `submit_application` | write, open-world | Submit one gig's draft now through its source's submit adapter, if the policy allows it. |
 | `check_submit` | write | Ask the policy whether an agent that fills the form itself may send this one. Records the decision. |
+| `list_application_due` | read-only | List application deadlines, replies needed and applications awaiting a response, ordered by time. |
 | `get_apply_tally` | read-only | Count application attempts by UTC day, platform and status, optionally after a timestamp. |
 | `get_apply_overview` | read-only | The apply loop at a glance: per-platform queue counts, daily cap, what is left today, any hold, open questions, items that need you, filled-not-sent forms, and the tally. |
 | `list_apply_queue` | read-only | Queued applications in run order, filterable by state, platform or gig. |

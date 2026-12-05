@@ -49,6 +49,10 @@ import {
   filterGigsByRange,
   type MetricsDateRange,
 } from "../../lib/metrics/metrics-calc.js";
+import { computeApplicationAnalytics } from "../../lib/metrics/application-analytics.js";
+import { analyticsMinimum, withApplicationDimensions } from "../../lib/metrics/application-dimensions.js";
+import { countFeedbackReasons, feedbackTexts } from "../../lib/metrics/feedback.js";
+import { analyzeFeedback, MAX_FEEDBACK_LENGTH } from "../../lib/metrics/feedback-analysis.js";
 import { probeDashboard } from "../../lib/status/dashboard-health.js";
 import { computeStatusStrip } from "../../lib/status/status-strip.js";
 import { listDrafts } from "../../lib/store/drafts.js";
@@ -247,16 +251,20 @@ export async function statusSummary(groupId?: string) {
 }
 
 /** The numbers /metrics shows, for one date range (30 days by default, like the page). */
-export function metricsView(range: MetricsDateRange = "30d", nowMs: number = Date.now()) {
+function loadMetricsView(range: MetricsDateRange = "30d", nowMs: number = Date.now()) {
   const gigs = listGigs();
   const drafts = listDrafts();
   const applications = listApplicationLedger();
   const rangedGigs = filterGigsByRange(gigs, range, nowMs);
   const rangedDrafts = filterDraftsByRange(drafts, range, nowMs);
   const rangedApplications = filterApplicationsByRange(applications, range, nowMs);
-  const rangedHistory = filterHistoryByRange(listStageHistory(), range, nowMs);
-  return {
+  const history = listStageHistory();
+  const rangedHistory = filterHistoryByRange(history, range, nowMs);
+  const notes = feedbackTexts(gigs, applications, history, range, nowMs);
+  const metrics = {
     range,
+    applicationAnalytics: computeApplicationAnalytics(withApplicationDimensions(applications, gigs), history, range, nowMs, analyticsMinimum(readRawConfig())),
+    feedbackReasons: countFeedbackReasons(notes),
     gigsInRange: rangedGigs.length,
     draftsInRange: rangedDrafts.length,
     applicationsInRange: rangedApplications.length,
@@ -271,6 +279,11 @@ export function metricsView(range: MetricsDateRange = "30d", nowMs: number = Dat
     submissionsByDay: computeSubmissionsByDay(applications, METRICS_GRAPH_WINDOW_DAYS, nowMs),
     discoveredByDay: computeDiscoveredByDay(gigs, METRICS_GRAPH_WINDOW_DAYS, nowMs),
   };
+  return { metrics, notes };
+}
+
+export function metricsView(range?: MetricsDateRange, nowMs?: number) {
+  return loadMetricsView(range, nowMs).metrics;
 }
 
 const groupIdSchema = z.string().optional();
@@ -395,12 +408,18 @@ export function registerGigTools(server: McpServer): void {
     {
       title: "Metrics",
       description:
-        "The numbers the /metrics page shows: gig counts by status and outcome, applications by current stage and by stage reached (from the stage history), submissions by channel, source and resume, the draft funnel, the submission run rate, and per-day submissions (every recorded application) and newly discovered gigs over the last 30 days.",
+        "The numbers the /metrics page shows: gig counts by status and outcome, applications by current stage and by stage reached (from the stage history), submissions by channel, source and resume, the draft funnel, the submission run rate, and per-day submissions (every recorded application) and newly discovered gigs over the last 30 days. Includes application funnels, response and rejection timing by dimension, weekly movement, and heuristic feedback reasons.",
       inputSchema: {
         range: z.enum(METRICS_RANGE_VALUES).optional().describe("Date range for the status/outcome/funnel counts. Defaults to \"30d\"."),
+        analyzeFeedback: z.boolean().optional().describe("Send stored rejection notes and any supplied feedback text to the configured LLM for stated-reason themes."),
+        feedbackText: z.string().max(MAX_FEEDBACK_LENGTH).optional().describe("Additional rejection or feedback text for the optional analysis."),
       },
       annotations: READ_ONLY,
     },
-    (args) => runTool(() => metricsView(args.range)),
+    (args) => runTool(async () => {
+      const { metrics, notes } = loadMetricsView(args.range);
+      if (!args.analyzeFeedback) return metrics;
+      return { ...metrics, feedbackAnalysis: await analyzeFeedback(notes, args.feedbackText) };
+    }),
   );
 }

@@ -106,6 +106,7 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "inbox_followups", "sender_domain", "TEXT");
   ensureColumn(db, "inbox_followups", "sender", "TEXT");
   ensureColumn(db, "inbox_followups", "sweep_checked", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "inbox_followups", "assessment_checked", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "inbox_followups", "lead", "TEXT");
   ensureColumn(db, "inbox_followups", "lead_state", "TEXT");
   ensureColumn(db, "scan_cycles", "trigger", "TEXT");

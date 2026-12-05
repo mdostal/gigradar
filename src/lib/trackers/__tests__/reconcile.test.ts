@@ -2,6 +2,7 @@
 // depends on one site's markup. All companies, titles and ids are invented.
 import { describe, expect, it } from "vitest";
 import { countRecentApplications, getGig, listApplicationLedger, listGigs, listStageHistory, recordScan, setApplicationStage } from "../../store/index.js";
+import { listApplicationDue } from "../../store/application-due.js";
 import { latestTrackerRuns } from "../../store/tracker-runs.js";
 import { reconcileTrackerRows, shouldMoveStage, syncTracker } from "../reconcile.js";
 import { getTracker, listTrackers, registerTracker, type StatusTracker, type TrackerRow } from "../tracker.js";
@@ -47,6 +48,14 @@ describe("matching", () => {
     expect(listStageHistory({ gigKey: key }).at(-1)).toMatchObject({
       toStage: "rejected", learnedFrom: "tracker", at: NOW, evidence: "Not moving forward (https://board.example.com/applications/9001-4411)",
     });
+  });
+
+  it("matches an imported external job id before falling back to the title", () => {
+    const key = seedGig({ sourceId: "import", externalId: "4411", title: "Chief Technology Officer" });
+    seedApplication(key);
+    const result = reconcileTrackerRows(board, [row({ jobId: "4411", stageLabel: "Closed" })], { now: NOW });
+    expect(result.moved.map((entry) => entry.gigKey)).toEqual([key]);
+    expect(listGigs()).toHaveLength(1);
   });
 
   it("matches by job URL, then by company and normalised title, across source ids", () => {
@@ -111,6 +120,14 @@ describe("matching", () => {
     expect(listGigs()).toHaveLength(2);
   });
 
+  it("puts an assessment from a row it cannot place on the due list with no application", () => {
+    seedGig({ sourceId: "exampleboard", externalId: "dup-1", title: "Fractional CTO" });
+    seedGig({ sourceId: "exampleboard", externalId: "dup-2", title: "Fractional CTO" });
+    reconcileTrackerRows(board, [row({ company: "", deadlineText: "Take-home assignment. Deadline: 2027-02-11T11:00-05:00." })], { now: NOW });
+    expect(listApplicationLedger()).toEqual([]);
+    expect(listApplicationDue()).toMatchObject([{ gigKey: null, title: "Fractional CTO", kind: "assessment", at: "2027-02-11T16:00:00.000Z", source: "tracker" }]);
+  });
+
   it("narrows several fits to the one that has an application", () => {
     seedGig({ sourceId: "exampleboard", externalId: "dup-1", title: "Fractional CTO" });
     const applied = seedGig({ sourceId: "exampleboard", externalId: "dup-2", title: "Fractional CTO" });
@@ -126,12 +143,12 @@ describe("labels", () => {
     seedApplication(key);
     setApplicationStage(key, "interview", { source: "mail" });
 
-    const result = reconcileTrackerRows(board, [row({ jobId: "7001", stageLabel: "Awaiting Committee" })], { now: NOW });
+    const result = reconcileTrackerRows(board, [row({ jobId: "7001", stageLabel: " Awaiting Committee ", signals: ["constructor"] })], { now: NOW });
 
-    expect(result.unknownLabels).toEqual([{ label: "Awaiting Committee", gigKey: key, title: "Fractional CTO", company: "Northwind Robotics" }]);
+    expect(result.unknownLabels.map(({ label, gigKey }) => [label, gigKey])).toEqual([[" Awaiting Committee ", key], ["constructor", key]]);
     expect(result.current).toEqual([{ gigKey: key, title: "Fractional CTO", stage: "interview" }]);
     expect(stageOf(key)).toBe("interview");
-    expect(historyOf(key).at(-1)).toEqual(["event", "label: awaiting committee"]);
+    expect(historyOf(key).slice(-2)).toEqual([["event", "label:  Awaiting Committee "], ["event", "label: constructor"]]);
   });
 
   it("records an event label and extra signals without moving the stage, once", () => {

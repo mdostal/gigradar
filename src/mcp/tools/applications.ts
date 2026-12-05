@@ -1,3 +1,6 @@
+import { listApplicationDue } from "../../lib/store/application-due.js";
+import { ApplicationDueConfigSchema } from "../../lib/config/schema.js";
+import { readRawConfig } from "../../lib/config/save.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { applyTally } from "../../lib/store/apply-attempts.js";
@@ -6,6 +9,13 @@ import { importApplications, recordApplication } from "../../lib/store/applicati
 import { READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
 
 export function registerApplicationTools(server: McpServer): void {
+  server.registerTool("list_application_due", {
+    title: "List application deadlines and follow-ups",
+    description: "Read the local time-ordered due list, including pre-start assessment briefings, deadlines, replies needed and applications waiting for a response.",
+    inputSchema: {},
+    annotations: READ_ONLY,
+  }, () => runTool(() => listApplicationDue(ApplicationDueConfigSchema.safeParse(readRawConfig()?.applicationDue).data)));
+
   server.registerTool("get_apply_tally", {
     title: "Read application attempt counts",
     description: "Count local application attempts by UTC day, platform and status.",
