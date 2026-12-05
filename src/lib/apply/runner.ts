@@ -1,6 +1,5 @@
 import { parseHTML } from "linkedom";
 import { fetchSourceListings } from "../sources/browser-snapshot.js";
-import { isVerificationChallengeContent } from "../sources/verification-challenge.js";
 import { getResumeOverride, listResumeOverrides } from "../store/resume-overrides.js";
 import { chooseResume } from "./resume-choice.js";
 import { listAvoidedDraftPhrases } from "../store/draft-learning.js";
@@ -13,7 +12,7 @@ import { isMailboxSource, sweepMailbox } from "../inbox/mailboxes.js";
 import type { Config, DraftContent, Gig, MatchResult, RankBucketAssignment, SourceConfig } from "../types.js";
 import { resolveLlmCredential, type LlmCredential } from "../config/env-store.js";
 import { getSource, type Source } from "../sources/source.js";
-import { VerificationChallengeError } from "../sources/verification-challenge.js";
+import { isVerificationChallengeContent, VerificationChallengeError } from "../sources/verification-challenge.js";
 import { customLlmSource } from "../sources/custom-llm-source.js";
 import { gmailDigestSource } from "../sources/gmail-digest-source.js";
 import { registerAllSources } from "../sources/register-all.js";
@@ -478,7 +477,7 @@ export async function runRadar(
     // email-digest-ingestion epic extends the SAME fallback chain a
     // second time for kind:"gmail-digest" — not a second, parallel
     // mechanism.
-    const src = getSource(sc.id) ?? (
+    const src: Pick<Source, "id" | "fetch" | "incremental" | "pageExtractor" | "browserPreferred"> | undefined = getSource(sc.id) ?? (
       sc.kind === "custom-llm" ? customLlmSource :
       sc.kind === "gmail-digest" ? {
         id: gmailDigestSource.id,
@@ -515,8 +514,8 @@ export async function runRadar(
       if (e instanceof VerificationChallengeError) {
         const pageUrls = src.pageExtractor?.pageUrls;
         const importCall = pageUrls ? `import_source_snapshot({ sourceId: ${JSON.stringify(sc.id)}, listings })` : undefined;
-        const message = importCall
-          ? `The scan hit a verification page. Your signed-in browser is likely fine. Open ${pageUrls!.join(", ")} in that browser, then pass the listings to ${importCall}.`
+        const message = pageUrls
+          ? `The scan hit a verification page. Your signed-in browser is likely fine. Open ${pageUrls.join(", ")} in that browser. Get the extractor with npm run sources:import -- --source ${sc.id} --print-extractor, then pass the listings to ${importCall}.`
           : e.message;
         errors.push({ sourceId: sc.id, message, needsVerification: true, blockedUrl: e.url,
           ...(pageUrls && { outcome: "needs-sign-in", pageUrls, importCall }),

@@ -239,38 +239,31 @@ export async function isAuthenticatedGoFractional(page: Page): Promise<boolean> 
  * simulated DOM, only this plain-data shape.
  */
 const extractor = pageExtractor((doc): GoFractionalRawCard[] => {
-  const anchors = [...doc.querySelectorAll<HTMLAnchorElement>('a[href^="/job/"]')].filter(
-    (a) => !a.getAttribute("href")!.startsWith("/jobs"),
-  );
+  const anchors = [...doc.querySelectorAll<HTMLAnchorElement>('a[href^="/job/"]')];
+  return anchors.flatMap((anchor) => {
+    const href = anchor.getAttribute("href")!.split(/[?#]/)[0]!;
+    const title = (anchor.querySelector("h2, h3, h4")?.textContent ?? anchor.textContent ?? "").trim();
+    if (!/^\/job\/[a-z0-9-]+$/i.test(href) || !title) return [];
 
-  return anchors.map((anchor) => {
-    // Climb from the title anchor to the smallest ancestor whose text
-    // includes both "Posted" and "hrs/week" — the real card container
-    // (confirmed live; GoFractional's markup has no single stable
-    // data-testid/class marking the card itself).
+    // Stop at the smallest card with a posted label, even when hours are missing.
     let card: Element = anchor;
-    for (let i = 0; i < 12 && card.parentElement; i++) {
-      card = card.parentElement;
-      const t = card.textContent ?? "";
-      if (t.includes("Posted")) break;
-      if (card.querySelectorAll('a[href^="/job/"]').length > 1) {
-        card = anchor.parentElement ?? anchor;
-        break;
-      }
+    for (let i = 0; i < 12 && card.parentElement && !card.textContent?.includes("Posted"); i++) {
+      const parent: Element = card.parentElement;
+      if ([...parent.querySelectorAll('a[href^="/job/"]')].some((link) => link.getAttribute("href") !== anchor.getAttribute("href"))) break;
+      card = parent;
     }
 
-    const href = anchor.getAttribute("href")!;
-    const title = (anchor.textContent ?? "").trim();
     const companyEl = card.querySelector(".text-blue-400");
     const company = companyEl ? (companyEl.textContent ?? "").trim() : null;
     const postedEl = [...card.querySelectorAll("span")].find((s) => /^Posted /.test(s.textContent ?? ""));
     const posted = postedEl ? (postedEl.textContent ?? "").trim() : null;
-    const badge = card.querySelector("span.rounded-full");
+    const badge = [...card.querySelectorAll("span.rounded-full")].find((span) =>
+      /^(Remote|Hybrid|On-site)$/.test(span.textContent?.trim() ?? ""));
     const workType = badge ? (badge.textContent ?? "").trim() : null;
     const hoursMatch = /(\d+(?:-\d+)?\s*hrs\/week)/.exec(card.textContent ?? "");
     const hours = hoursMatch ? hoursMatch[1]! : null;
 
-    return { href, title, company, posted, workType, hours };
+    return [{ href, title, company, posted, workType, hours }];
   });
 });
 

@@ -302,7 +302,7 @@ to return anything meaningful.
 ### Import job listings from a browser
 
 GoFractional prefers an attached browser when the source has a `settings.cdpUrl`.
-Use the localhost-only profile described in the [service setup](service-setup.md) if
+Use the localhost-only profile described in the [Linux supervision guide](linux-supervision.md) if
 you want scheduled scans to read from a browser you already use. Set
 `settings.browserPreferred` to override the adapter's default preference.
 

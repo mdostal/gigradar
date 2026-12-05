@@ -7,7 +7,7 @@ import { VerificationChallengeError } from "./verification-challenge.js";
 
 /** The provider's normal fetch is still available if the attached profile cannot read the listings. */
 export async function fetchSourceListings(
-  source: Source,
+  source: Pick<Source, "fetch" | "pageExtractor" | "browserPreferred">,
   config: SourceConfig,
   profile: Profile,
   credential?: LlmCredential,
