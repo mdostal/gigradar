@@ -2,6 +2,8 @@ import { expect, it, vi } from "vitest";
 import { runDailyApplicationDue } from "../../../scheduler/application-due.js";
 import { extractDeadlines } from "../../inbox/deadlines.js";
 import { applyApplicationDueRules, listApplicationDue, saveApplicationDeadline } from "../application-due.js";
+import { repairUndatedMailRejections } from "../application-stages.js";
+import { withTransaction } from "../db.js";
 import { listStageHistory, recordApplication, recordApplicationEvent, setApplicationStage } from "../applications.js";
 import { ensureGig, getGig, recordScan } from "../gigs.js";
 import { recordInboxMessages } from "../inbox-followups.js";
@@ -191,4 +193,20 @@ it("records an assessment and an offer as dated stages", () => {
       ["assessment", "2026-02-02T00:00:00.000Z", "mail"],
       ["offer", "2026-02-03T00:00:00.000Z", "mail"],
     ]);
+});
+
+it("repairs a previously skipped linked rejection once", () => {
+  const gigKey = seed("a");
+  const opts = { db: temp.db() };
+  recordInboxMessages("owner@example.test", [
+    mail("historical", "2026-01-30T00:00Z", "Your application was unsuccessful."),
+  ], opts);
+  expect(getGig(gigKey, opts)?.status).toBe("applied");
+  opts.db.prepare("UPDATE applications SET date_known = 0 WHERE gig_key = ?").run(gigKey);
+  withTransaction(opts.db, () => repairUndatedMailRejections(opts.db));
+  withTransaction(opts.db, () => repairUndatedMailRejections(opts.db));
+  expect(getGig(gigKey, opts)).toMatchObject({ status: "archived", outcomeReason: "rejected" });
+  expect(listStageHistory({ gigKey }, opts)).toMatchObject([
+    { toStage: "applied" }, { toStage: "rejected", evidence: "mail:historical" },
+  ]);
 });
