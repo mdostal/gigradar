@@ -58,6 +58,9 @@ export function importTrackerRows(trackerId: string, input: TrackerImportInput, 
     if (Array.isArray(input.rows) && input.rows.length > MAX_IMPORT_ROWS) throw new Error(`too many rows (${input.rows.length}); at most ${MAX_IMPORT_ROWS} per import`);
     rows = parseTrackerRows(input.rows);
   }
+  if (tracker.id === "linkedin" && list && rows.some((row) => row.list && row.list !== list)) {
+    throw new Error(`linkedin tracker: the imported rows do not belong to the requested ${list} list.`);
+  }
   if (input.reportedRows !== undefined) {
     if (!Number.isSafeInteger(input.reportedRows) || input.reportedRows < 0) throw new Error("reportedRows must be a nonnegative integer");
     if (input.reportedRows > rows.length) {

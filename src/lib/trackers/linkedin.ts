@@ -5,7 +5,7 @@ import type { SourceConfig } from "../types.js";
 import { withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { VerificationChallengeError } from "../sources/verification-challenge.js";
-import { cdpUrlFrom, pageExtractor } from "./extract.js";
+import { cdpUrlFrom } from "./extract.js";
 import type { StatusTracker, TrackerLabel, TrackerRow } from "./tracker.js";
 
 /**
@@ -74,14 +74,14 @@ export function jobIdFromLinkedInUrl(url: string): string | undefined {
  *
  * Shipped to the page as text: must stand alone (see extract.ts).
  */
-export function extractLinkedInRows(doc: Document): TrackerRow[] {
+export function extractLinkedInRows(doc: Document, selected?: string): TrackerRow[] {
   // No helper function in here: a named one would not survive being
   // shipped to a page as text (see extract.ts).
   const jobIdIn = /\/jobs\/view\/(?:[^/?#]*-)?(\d+)/;
-  let list: string | undefined;
+  let list = selected;
   const address = (doc as unknown as { location?: { search?: string } }).location?.search ?? "";
   const stage = address.match(/[?&]stage=([a-z_-]+)/i);
-  if (stage) list = stage[1]!.toLowerCase().replace(/-/g, "_");
+  if (!list && stage) list = stage[1]!.toLowerCase().replace(/-/g, "_");
 
   const rows: TrackerRow[] = [];
   const seen: Record<string, boolean> = {};
@@ -179,13 +179,13 @@ function parseSavedPage(html: string, list?: string): TrackerRow[] {
   const doc = parseHTML(html).document as unknown as Document;
   const { selected, counts } = readLinkedInTabs(doc);
   if (list) assertTab(list, selected);
-  const rows = extractLinkedInRows(doc);
+  const rows = extractLinkedInRows(doc, selected);
   const actual = selected ?? list;
   if (actual) verifyCount(actual, rows.length, counts[actual]);
-  return selected ? rows.map((row) => ({ ...row, list: selected })) : rows;
+  return rows;
 }
 
-const EXTRACTOR = pageExtractor(extractLinkedInRows);
+const EXTRACTOR_SCRIPT = `(${extractLinkedInRows.toString()})(document, ${TAB_DETAILS_SCRIPT}.selected)`;
 
 const AGE_MS: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000, mo: 2_592_000_000, y: 31_536_000_000 };
 
@@ -303,7 +303,7 @@ export async function readTrackerTab(page: Page, tab: string, url: string, pace:
   };
   let reported = await inspectTab();
   const rows = new Map<string, TrackerRow>();
-  let pageRows = await page.evaluate<TrackerRow[]>(EXTRACTOR.script);
+  let pageRows = await page.evaluate<TrackerRow[]>(EXTRACTOR_SCRIPT);
   for (let turn = 0; ; turn += 1) {
     for (const row of pageRows) if (row.jobId && !rows.has(row.jobId)) rows.set(row.jobId, { ...row, list: tab });
     if (turn >= MAX_PAGES || !(await page.evaluate<boolean>(NEXT_SCRIPT))) break;
@@ -313,7 +313,7 @@ export async function readTrackerTab(page: Page, tab: string, url: string, pace:
     let turned = false;
     for (let poll = 0; poll < PAGE_TURN_POLLS && !turned; poll += 1) {
       reported = (await inspectTab()) ?? reported;
-      pageRows = await page.evaluate<TrackerRow[]>(EXTRACTOR.script);
+      pageRows = await page.evaluate<TrackerRow[]>(EXTRACTOR_SCRIPT);
       turned = pageRows.length > 0 && pageRows.map((r) => r.jobId).join(",") !== before;
       // The page after the last one: the tab was read whole.
       if (!turned && pageRows.length === 0 && (await page.evaluate<boolean>(PAST_END_SCRIPT))) {
@@ -391,7 +391,7 @@ export const linkedinTracker: StatusTracker = {
   fetchApplications,
   isConfigured,
   parse: parseSavedPage,
-  extractorScript: EXTRACTOR.script,
+  extractorScript: EXTRACTOR_SCRIPT,
   normalizeRow,
   jobIdFromUrl: jobIdFromLinkedInUrl,
 };
