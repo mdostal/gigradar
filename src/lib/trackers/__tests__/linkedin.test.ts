@@ -10,7 +10,8 @@ import type { Page } from "playwright";
 import type { Config, SourceConfig } from "../../types.js";
 
 const withBrowserSessionMock = vi.fn();
-vi.mock("../../auth/browser-session.js", () => ({
+vi.mock("../../auth/browser-session.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../auth/browser-session.js")>(),
   withBrowserSession: (...args: unknown[]) => withBrowserSessionMock(...args),
 }));
 

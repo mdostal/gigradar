@@ -106,11 +106,8 @@ export interface StatusTracker {
    */
   normalizeRow?(row: TrackerRow, ctx: { readAt: string }): TrackerRow;
   /**
-   * Whether the source is set up for this tracker's own fetch. For a board
-   * whose source works without signing in (so being enabled says nothing
-   * about a session): the daily sync leaves the tracker out until this is
-   * true, instead of reporting a missing sign-in every day. Absent means
-   * an enabled source is enough.
+   * Whether the source is set up for this tracker's own fetch. Enabled
+   * trackers without session settings can still receive manual snapshots.
    */
   isConfigured?(cfg: SourceConfig): boolean;
   /**
