@@ -4,6 +4,8 @@ import { TrackerCountGap } from "./count-gap.js";
 // anywhere (a tracker's own fetch, a pasted snapshot), so nothing here
 // opens a browser.
 import { sameCompanyRole } from "../apply/dedupe.js";
+import { SessionAuthError } from "../auth/browser-session.js";
+import { VerificationChallengeError } from "../sources/verification-challenge.js";
 import { sentFromAddress } from "../apply/sent-from.js";
 import type { ApplicationStage } from "../store/application-stages.js";
 import { listingIdentity, recordApplication, recordApplicationEvent, setApplicationStage, setApplicationThread } from "../store/applications.js";
@@ -24,6 +26,7 @@ export interface TrackerSyncResult {
   rows: number;
   threadsSynced?: number;
   threadError?: string;
+  threadNeedsSignIn?: true;
   outcome?: "ok" | "partial";
   reportedRows?: number;
   /** Applications whose stage changed. */
@@ -376,9 +379,18 @@ export async function syncTracker(
   if (tracker.threads?.fetch) {
     try {
       const threads = await tracker.threads.fetch(source);
-      result.threadsSynced = reconcileTrackerThreads(tracker, threads, { db, now });
-    } catch {
-      result.threadError = "Board messages could not be synced.";
+      if (threads.length === 0) {
+        result.threadError = "No readable message threads found. The inbox may be empty or its layout may have changed.";
+      } else {
+        result.threadsSynced = reconcileTrackerThreads(tracker, threads, { db, now });
+      }
+    } catch (error) {
+      if (error instanceof SessionAuthError || error instanceof VerificationChallengeError) {
+        result.threadNeedsSignIn = true;
+        result.threadError = "Sign in or complete verification to sync board messages.";
+      } else {
+        result.threadError = "Board messages could not be synced.";
+      }
     }
   }
   return result;

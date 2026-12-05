@@ -121,11 +121,21 @@ export async function runDailyTrackerSync(options: DailyTrackerSyncOptions): Pro
 
   const summary: DailyTrackerSummary = { day, moved: 0, new: 0, unmatched: 0, unknownLabels: 0, needsSignIn: [], needsHuman: [], failed: [], synced: [] };
   const run = options.syncTrackerFn ?? syncTracker;
-  const threadFailures: string[] = [];
+  const threadWarnings: string[] = [];
   for (const tracker of trackers) {
     try {
       const result = await run(tracker.id, options.config, { db: options.db, now }, fetchScheduledRows);
-      if (result.threadError) threadFailures.push(tracker.id);
+      if (result.threadError) threadWarnings.push(`${tracker.label}: ${result.threadError}`);
+      if (result.threadNeedsSignIn && tracker.threads) {
+        summary.needsSignIn.push(tracker.id);
+        summary.needsHuman.push({
+          trackerId: tracker.id,
+          board: tracker.label,
+          pageUrls: tracker.threads.pageUrls,
+          importCommand: `npm run trackers:import -- --tracker '${tracker.id.replaceAll("'", "'\\''")}' --threads --rows rows.json`,
+          reason: result.threadError ?? "Sign in to sync board messages.",
+        });
+      }
       if (result.outcome === "partial" && result.reportedRows !== undefined) {
         (summary.partial ??= []).push({ trackerId: tracker.id, read: result.rows, reported: result.reportedRows });
         continue;
@@ -166,7 +176,7 @@ export async function runDailyTrackerSync(options: DailyTrackerSyncOptions): Pro
   for (const row of summary.ambiguous ?? []) parts.push(`Ambiguous ${row.trackerId} row fits ${row.candidateGigKeys.join(", ")}.`);
   if (summary.unknownLabels > 0) parts.push(`Labels not understood: ${summary.unknownLabels}.`);
   if (summary.failed.length > 0) parts.push(`Failed: ${summary.failed.map((f) => f.trackerId).join(", ")}.`);
-  if (threadFailures.length > 0) parts.push(`Board message sync failed: ${threadFailures.join(", ")}.`);
+  parts.push(...threadWarnings);
   await raiseIssue({
     severity: summary.failed.length > 0 ? "error" : "warning",
     source: `tracker-sync:${day}`,
