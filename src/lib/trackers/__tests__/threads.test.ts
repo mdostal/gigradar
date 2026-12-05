@@ -70,3 +70,26 @@ it("syncs an inbound thread, links it and keeps its excerpt out of exports", asy
   expect(JSON.stringify(exportPeopleMemory({ includeContactDetails: true }))).not.toContain(inbound.excerpt);
   expect(JSON.stringify(listTrackerSnapshots({ trackerId }))).not.toContain(inbound.excerpt);
 });
+
+it("keeps the application snapshot and reports a messaging fetch failure separately", async () => {
+  const trackerId = "fixture-board-message-failure";
+  const origin = "https://board.example.com";
+  registerTracker({
+    id: trackerId, label: "Invented Board", auth: "browser-session",
+    labels: { Pending: { stage: "applied" } },
+    listUrl: `${origin}/applications`,
+    fetchApplications: async () => [{ company: "Juniper Labs", title: "Platform Lead", stageLabel: "Pending" }],
+    threads: {
+      pageUrls: [`${origin}/messages`],
+      extractorScript: "[]",
+      parse: () => [],
+      fetch: async () => { throw new Error("Private browser error"); },
+    },
+  });
+  const config = { sources: [{ id: trackerId, enabled: true, settings: {} }] } as Parameters<typeof syncTracker>[1];
+
+  const result = await syncTracker(trackerId, config);
+  expect(result.found).toMatchObject([{ stage: "applied" }]);
+  expect(result.threadError).toBe("Board messages could not be synced.");
+  expect(listTrackerSnapshots({ trackerId })).toHaveLength(1);
+});

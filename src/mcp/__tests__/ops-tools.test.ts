@@ -190,6 +190,22 @@ describe("import_tracker_rows and list_trackers", () => {
     ]));
   });
 
+  it("advertises the messaging extractor and reconciles its rows without exporting previews", async () => {
+    const trackerId = "linkedin";
+    expect(parseJsonResult(await callTool("list_trackers"))).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: trackerId, threads: { pageUrls: [expect.stringContaining("/messaging")], extractorScript: expect.any(String) } }),
+    ]));
+    const thread = {
+      id: "abc", counterpart: "Taylor Gray", company: "Cedar Systems", direction: "inbound",
+      url: "https://www.linkedin.com/messaging/thread/abc/", lastMessageAt: "2026-12-01T09:00:00Z",
+      excerpt: "Invented confidential preview",
+    };
+    const result = parseJsonResult(await callTool("import_tracker_rows", { trackerId, threadRows: [thread] }));
+    expect(result).toEqual({ trackerId, threadsSynced: 1 });
+    expect(expectToolError(await callTool("import_tracker_rows", { trackerId, rows: [], threadRows: [thread] })))
+      .toContain("separate calls");
+  });
+
   it("takes a saved page instead of rows", async () => {
     const html = '<table><tbody><tr><td><span class="line-clamp-1">Northwind Robotics</span></td><td><div>Fractional CTO</div></td><td></td><td>Passed</td><td>1 month ago</td></tr></tbody></table>';
     const result = parseJsonResult(await callTool("import_tracker_rows", { trackerId: "gofractional", html })) as { found: { stage: string }[] };
