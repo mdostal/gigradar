@@ -30,7 +30,8 @@ export interface RoundFormInput {
 
 function refreshed(gigKey: string): ActionResult<StoredInterviewRound[]> {
   revalidatePath("/pipeline");
-  revalidatePath(`/gigs/${encodeURIComponent(gigKey)}/interview`);
+  revalidatePath("/today");
+  revalidatePath(`/gigs/${encodeURIComponent(gigKey)}/interview`, "layout");
   return actionOk(listInterviewRounds({ gigKey }));
 }
 

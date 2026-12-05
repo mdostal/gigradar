@@ -215,6 +215,7 @@ const shortlistMonoFont = IBM_Plex_Mono({ subsets: ["latin"], weight: ["400", "5
 
 export function TodayClient({
   gigs,
+  interviewActions,
   inboxFollowups = [],
   inboxMailOutcomes = [],
   inboxLeads = [],
@@ -226,6 +227,7 @@ export function TodayClient({
   rankBucketGroupId,
 }: {
   gigs: StoredGig[];
+  interviewActions?: import("react").ReactNode;
   inboxFollowups?: ReturnType<typeof listInboxFollowups>;
   inboxMailOutcomes?: ReturnType<typeof listInboxOutcomes>;
   inboxLeads?: ReturnType<typeof listInboxLeads>;
@@ -445,6 +447,8 @@ export function TodayClient({
           </div>
         </div>
       </header>
+
+      {interviewActions}
 
       {inboxFollowups.length > 0 && (
         <section aria-labelledby="inbox-followups-heading" className={styles.inboxFollowups}>
