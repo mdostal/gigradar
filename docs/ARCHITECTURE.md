@@ -2852,6 +2852,49 @@ per-mailbox setting and off unless the owner turns it on.
   filed. No error shown or stored repeats a mail server's words or a
   credential.
 
+## Accounts registry (`src/lib/accounts/`, PANT-1941)
+
+The user-layer `accounts` section of `config.json` lists every board,
+network and public profile the owner keeps an account on: a platform id,
+the public profile and edit addresses, programs joined (free text with an
+optional date), the linked source and tracker ids, and the sign-in method.
+The sign-in method is a reference only (`password`, `google`, `sso`, …,
+an optional note, and an optional `credentialRef` that must be an
+`env:VAR_NAME` reference; `AccountConfigSchema` rejects anything else).
+The section is optional; ids are unique.
+
+- **Platform descriptors** (`platforms.ts`, client-safe): the shipped
+  boards and LinkedIn, each with its source and tracker ids, public profile
+  pattern, profile, program and notification pages, and sign-in page. An
+  address gigradar does not already drive (a tracker's applications page)
+  or that was not checked live is `confirmed: false` and shown as a hint.
+  A site that is not built in calls `registerPlatform()` from the user
+  layer; a source id no descriptor claims gets a bare descriptor named after
+  it, so a custom source still gets an account without a core edit.
+- **Health** (`health.ts`, pure) is derived, never stored: the session of
+  each linked source (`inspectSession()`: readiness and expiry), the last
+  run of each linked tracker (`latestTrackerRuns()`, stale after
+  `trackerStaleAfterHours`), the last scan that returned a gig from each
+  linked source (`lastSeenBySource()`), and the last profile snapshot
+  (none until profile snapshots land; `loadAccountsView()` takes them as
+  `profileSnapshots`). An account with no `sourceIds`/`trackerIds` links
+  the configured sources and active trackers its platform lists.
+- **Offers** (`offers.ts`): an enabled source or active tracker whose
+  platform no account covers yields an offer with a suggested entry. The
+  sources editor and `/config/accounts` show it with a "Create account
+  entry" button.
+- **Reads and writes** (`registry.ts`) work on `readRawConfig()` only, so
+  no secret is ever resolved; writes go through `saveConfig()`.
+  `upsertAccount()` keeps invalid hand-edited entries verbatim and
+  `removeAccount()` is idempotent.
+- **Surfaces**: the `/config/accounts` page (`accounts-client.tsx`,
+  `account-actions.ts`) and the MCP tools `list_accounts` (read-only) and
+  `update_account` (add/replace by id, or `removeId`). Both return the raw
+  entries, health, offers and platform descriptors, passed through
+  `redactSecrets()` as well.
+
+Nothing here signs in, edits a profile or sends a message.
+
 ## Daily brief per line of work (`src/lib/daily/`, PANT-1910)
 
 A line of work is a config group. For each line and local day
