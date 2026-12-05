@@ -127,7 +127,7 @@ describe("submitting under the policy", () => {
   it("check_submit gives an agent the policy's verdict for a source with no adapter, and logs it", async () => {
     const key = seed("7", BROWSER_SOURCE, { submitPolicy: { default: "auto" } });
     expect(parseJsonResult(await callTool("check_submit", { key }))).toMatchObject({ allowed: true, mode: "auto", hasSubmitAdapter: false });
-    expect(listAutoFireDecisions(key)).toHaveLength(1);
+    expect(listAutoFireDecisions(key)).toMatchObject([{ fired: false, allowed: true }]);
 
     const manual = seed("8", BROWSER_SOURCE, { submitPolicy: { default: "manual" } });
     expect(parseJsonResult(await callTool("check_submit", { key: manual }))).toMatchObject({ allowed: false, mode: "manual" });

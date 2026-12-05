@@ -111,6 +111,8 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "inbox_followups", "lead_state", "TEXT");
   // #295: 1 when the message is, with high confidence, only an automatic receipt; NULL for mail read before that was decided.
   ensureColumn(db, "inbox_followups", "receipt", "INTEGER");
+  ensureColumn(db, "autofire_decisions", "allowed", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "autofire_decisions", "daily_cap", "INTEGER");
   ensureColumn(db, "scan_cycles", "trigger", "TEXT");
   ensureColumn(db, "gigs", "employment_type", "TEXT");
   ensureColumn(db, "gigs", "matched_profile_ids", "TEXT");

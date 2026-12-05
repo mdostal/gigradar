@@ -37,7 +37,9 @@ import { attemptSubmit, type SubmitOutcome } from "../../lib/apply/submit-runner
 import { resolveLlmCredential } from "../../lib/config/env-store.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { ConfigSchema } from "../../lib/config/schema.js";
-import { getDraft, listDrafts, markDraftSubmitted, saveDraft, setDraftStatus } from "../../lib/store/drafts.js";
+import { raiseIssue } from "../../lib/notify/issues.js";
+import { countRecentApplications } from "../../lib/store/applications.js";
+import { getDraft, listAutoFireDecisions, listDrafts, markDraftSubmitted, saveDraft, setDraftStatus } from "../../lib/store/drafts.js";
 import { getGig } from "../../lib/store/gigs.js";
 import { getInterviewPrep, saveInterviewPrep } from "../../lib/store/prep.js";
 import type { DraftStatus, StoredDraft, StoredGig } from "../../lib/store/types.js";
@@ -214,13 +216,30 @@ export function checkSubmit(key: string): { allowed: boolean; mode: string | nul
  * user, or by an agent after check_submit). Marks the draft 'submitted' and the gig 'applied' atomically
  * via markDraftSubmitted(). Sends nothing anywhere.
  */
-export function recordDraftSubmitted(key: string): DraftView {
+export async function recordDraftSubmitted(key: string): Promise<DraftView> {
   const draft = requireDraft("mark_draft_submitted", key);
   if (draft.status === "submitting") {
     throw new Error(`mark_draft_submitted: draft "${key}" has an automated submission in flight; check /drafts before recording it`);
   }
-  if (draft.status === "submitted") return withGig(draft);
-  markDraftSubmitted(key);
+  const now = new Date().toISOString();
+  if (draft.status !== "submitted") markDraftSubmitted(key, { now });
+
+  // Concurrent advisory checks can both pass before either agent records a send.
+  // Use the cap that authorized the send, even if the policy changed afterward.
+  const allowed = listAutoFireDecisions(key).find((decision) => decision.allowed && decision.decidedAt <= now);
+  const cap = allowed?.dailyCap;
+  if (cap != null) {
+    const count = countRecentApplications(now);
+    if (count > cap) {
+      await raiseIssue({
+        severity: "warning",
+        source: "submit-policy:daily-cap",
+        title: "Application daily cap exceeded",
+        message: `Recorded ${count} applications in 24 hours against an agent submission cap of ${cap}.`,
+        context: { gigKey: key, cap, count },
+      });
+    }
+  }
   return withGig(requireDraft("mark_draft_submitted", key));
 }
 

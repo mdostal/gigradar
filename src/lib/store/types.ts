@@ -169,6 +169,8 @@ export interface StoredInterviewPrep {
 
 /** An `autofire_decisions` row as persisted by the store (store/drafts.ts's recordAutoFireDecision()). */
 export interface StoredAutoFireDecision {
+  allowed: boolean;
+  dailyCap: number | null;
   gigKey: string;
   decidedAt: string;
   fired: boolean;
