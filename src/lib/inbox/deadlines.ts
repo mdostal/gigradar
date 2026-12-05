@@ -8,6 +8,13 @@ const labels: ReadonlyArray<[DeadlineKind, RegExp]> = [
 ];
 
 const absolute = /^(?:\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?\s*(?:Z|UTC|GMT|[+-]\d{2}:?\d{2})|[A-Za-z]{3,9} \d{1,2},? \d{4}(?:,| at)? \d{1,2}:\d{2}\s*(?:[ap]m\s*)?(?:UTC|GMT|[+-]\d{2}:?\d{2}))\b/i;
+function normalizeDate(value: string): string {
+  if (!/^\d{4}-/.test(value)) return value.replace(/ at /i, " ");
+  return value.replace(/^(\d{4}-\d{2}-\d{2}) /, "$1T")
+    .replace(/\s*(?:UTC|GMT)$/i, "Z")
+    .replace(/\s+(?=[+-]\d{2}:?\d{2}$)/, "");
+}
+
 const relative = /^(\d{1,4})\s*(hours?|days?)\b/i;
 
 /** Only extract labelled times. Absolute times require a zone, and relative times require a stable message timestamp. */
@@ -19,9 +26,9 @@ export function extractDeadlines(text: string, relativeTo?: number): { kind: Dea
       const date = absolute.exec(value)?.[0];
       const duration = relative.exec(value);
       const at = date
-        ? Date.parse(date.replace(/(\d{4}-\d{2}-\d{2}) /, "$1T").replace(/\s*(?:UTC|GMT)$/i, (zone) => /^\d{4}-/.test(date) ? "Z" : zone))
+        ? Date.parse(normalizeDate(date))
         : duration && relativeTo !== undefined
-          ? relativeTo + Number(duration[1]) * 3_600_000 * (/^day/i.test(duration[2]) ? 24 : 1)
+          ? relativeTo + Number(duration[1]) * 3_600_000 * (/^day/i.test(duration[2] ?? "") ? 24 : 1)
           : NaN;
       if (Number.isFinite(at)) {
         result.push({ kind, dueAt: new Date(at).toISOString() });

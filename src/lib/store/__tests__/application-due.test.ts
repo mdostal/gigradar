@@ -98,8 +98,9 @@ it("sends one daily summary with upcoming deadlines and quiet applications", asy
   }, opts);
   const notify = vi.fn();
   await runDailyApplicationDue({}, Date.parse("2026-02-11"), notify, opts);
-  expect(notify).toHaveBeenCalledExactlyOnceWith({
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(notify).toHaveBeenCalledWith({
     title: "GigRadar application follow-ups",
-    body: expect.stringMatching(/1 due within 48 hours or overdue: Engineer assessment\s+1 gone quiet: Engineer quiet/),
+    body: expect.stringMatching(/1 due within 48 hours or overdue · 1 gone quiet\. Engineer assessment, Engineer quiet/),
   });
 });

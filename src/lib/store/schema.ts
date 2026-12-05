@@ -153,7 +153,7 @@ CREATE TABLE IF NOT EXISTS application_deadlines (
   source TEXT NOT NULL CHECK (source IN ('mail', 'tracker')),
   evidence TEXT NOT NULL,
   observed_at TEXT NOT NULL,
-  PRIMARY KEY (gig_key, kind)
+  PRIMARY KEY (gig_key, kind, source)
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS application_confirmation_emails (

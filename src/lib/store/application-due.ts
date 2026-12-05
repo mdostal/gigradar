@@ -21,11 +21,11 @@ export function saveApplicationDeadline(gigKey: string, deadline: Deadline, opts
   const db = opts.db ?? getDb();
   db.prepare(`INSERT INTO application_deadlines (gig_key, kind, due_at, source, evidence, observed_at)
     SELECT gig_key, ?, ?, ?, ?, ? FROM applications WHERE gig_key = ?
-    ON CONFLICT(gig_key, kind) DO UPDATE SET due_at = excluded.due_at, source = excluded.source,
+    ON CONFLICT(gig_key, kind, source) DO UPDATE SET due_at = excluded.due_at,
       evidence = excluded.evidence, observed_at = excluded.observed_at
     WHERE (application_deadlines.observed_at, application_deadlines.evidence) < (excluded.observed_at, excluded.evidence)
-      AND (application_deadlines.due_at, application_deadlines.source, application_deadlines.evidence)
-        <> (excluded.due_at, excluded.source, excluded.evidence)`)
+      AND (application_deadlines.due_at, application_deadlines.evidence)
+        <> (excluded.due_at, excluded.evidence)`)
     .run(deadline.kind, new Date(deadline.dueAt).toISOString(), deadline.source,
       deadline.evidence, new Date(deadline.observedAt).toISOString(), gigKey);
 }
@@ -35,7 +35,7 @@ function activeApplications(opts: DbOption) {
     SELECT a.gig_key AS gigKey, g.title, g.company, a.stage,
       max(a.submitted_at, coalesce((
         SELECT max(h.at) FROM application_stage_history h WHERE h.gig_key = a.gig_key
-          AND h.to_stage <> 'ghosted' AND (h.kind = 'stage' OR h.event <> 'posting closed')
+          AND ((h.kind = 'stage' AND h.to_stage <> 'ghosted') OR (h.kind = 'event' AND h.event <> 'posting closed'))
       ), a.submitted_at), coalesce((
         SELECT strftime('%Y-%m-%dT%H:%M:%fZ', max(f.received_at) / 1000.0, 'unixepoch')
         FROM inbox_followups f WHERE f.gig_key = a.gig_key AND f.kind = 'waiting-on-me'
@@ -75,7 +75,10 @@ export function listApplicationDue(rules: DueRules = {}, now = Date.now(), opts:
   const db = opts.db ?? getDb();
   const applications = new Map(activeApplications({ db }).map((row) => [row.gigKey, row]));
   const deadlines = db.prepare(`SELECT gig_key AS gigKey, kind, due_at AS dueAt, source, evidence
-    FROM application_deadlines`).all() as unknown as (Omit<Deadline, "observedAt"> & { gigKey: string })[];
+    FROM (
+      SELECT *, row_number() OVER (PARTITION BY gig_key, kind ORDER BY observed_at DESC, source, evidence DESC) AS rank
+      FROM application_deadlines
+    ) WHERE rank = 1`).all() as unknown as (Omit<Deadline, "observedAt"> & { gigKey: string })[];
   const items: ApplicationDueItem[] = [];
   const hasAction = new Set<string>();
   for (const deadline of deadlines) {
@@ -102,7 +105,8 @@ export function listApplicationDue(rules: DueRules = {}, now = Date.now(), opts:
 export function applyApplicationDueRules(rules: DueRules, now: number, opts: DbOption = {}): void {
   const db = opts.db ?? getDb();
   withTransaction(db, () => {
-    const waiting = new Set(listApplicationDue(rules, now, { db }).filter((item) => item.kind === "waiting").map((item) => item.gigKey));
+    const waiting = new Set(listApplicationDue(rules, now, { db })
+      .filter((item) => item.kind === "waiting").map((item) => item.gigKey));
     const ghostDays = rules.ghostAfterDays ?? defaults.ghostAfterDays;
     for (const app of activeApplications({ db })) {
       if (app.stage === "offer") continue;

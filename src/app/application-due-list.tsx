@@ -25,7 +25,7 @@ export function ApplicationDueList({ items, now, timezone }: {
             <li key={JSON.stringify([item.gigKey, item.kind])} className="flex flex-wrap justify-between gap-x-4 py-2 text-sm">
               <span>
                 <strong>{item.title}</strong>{item.company && <> · {item.company}</>}
-                {" · "}{item.stage === "ghosted" ? "Gone quiet" : item.quiet ? "Follow up" : labels[item.kind]}
+                {" · "}{item.kind === "waiting" && item.stage === "ghosted" ? "Gone quiet" : item.quiet ? "Follow up" : labels[item.kind]}
                 {item.source && <> · {item.source === "mail" ? "Mail" : "Board"}</>}
                 {item.source && item.kind !== "scheduled" && Date.parse(item.at) < now && <> · Overdue</>}
               </span>

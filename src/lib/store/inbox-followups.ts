@@ -121,8 +121,8 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
           submittedAt: new Date(message.receivedAt).toISOString(),
         }, { db, allowInFlight: true, preserveGigStatus: true, learnedFrom: "mail", evidence: `mail:${message.id}` });
       }
-      const scanExpiry = current?.stage === "expired" && current.stage_source === "scan" ||
-        typeof current?.outcome_note === "string" && current.outcome_note.startsWith("Listing disappeared from ");
+      const scanExpiry = (current?.stage === "expired" && current.stage_source === "scan") ||
+        (typeof current?.outcome_note === "string" && current.outcome_note.startsWith("Listing disappeared from "));
       if (current?.status === "ignored" || (current?.outcome_reason === "withdrawn" && !(scanExpiry && outcome === "rejection"))) continue;
       if (typeof current?.submitted_at === "string" && at < current.submitted_at) continue;
 

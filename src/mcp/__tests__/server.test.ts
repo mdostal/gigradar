@@ -132,6 +132,7 @@ describe("createServer: tool registration", () => {
         "get_submit_policy",
         "import_applications",
         "list_answers",
+        "list_application_due",
         "list_apply_attempts",
         "list_apply_queue",
         "list_consents",

@@ -1,3 +1,4 @@
+import { sameCompanyRole } from "../apply/dedupe.js";
 import { recordTrackerDeadlines } from "./tracker-deadlines.js";
 import type { Page } from "playwright";
 import type { SourceConfig } from "../types.js";
@@ -274,7 +275,9 @@ export async function reconcileGoFractionalStatuses(cfg: SourceConfig): Promise<
     const normalizedRowTitle = normalizeTitle(row.title);
     const matches = localGigs.filter((g) => normalizeTitle(g.title) === normalizedRowTitle);
     const [match] = matches;
-    if (match && matches.length === 1) {
+    if (match && matches.length === 1 && sameCompanyRole(
+      { company: row.company, role: row.title }, { company: match.company, role: match.title },
+    )) {
       recordTrackerDeadlines(match.key, [row.statusLabel, row.updatedText, row.deadlineText].filter(Boolean).join(" "), WORK_URL);
     }
 
