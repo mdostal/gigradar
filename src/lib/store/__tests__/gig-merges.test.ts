@@ -173,3 +173,27 @@ it("keeps existing tracker history when upgrading to partial outcomes", async ()
     last: { id: 6, outcome: "partial" },
   }]);
 });
+
+it("keeps existing tracker history when upgrading a database with partial runs to parse-failed outcomes (PANT-1939)", async () => {
+  const { closeDb, getDb } = await import("../db.js");
+  const { latestTrackerRuns, recordTrackerRun } = await import("../tracker-runs.js");
+  const old = temp.db();
+  const path = old.prepare("PRAGMA database_list").all().find((row) => row.name === "main")!.file as string;
+  old.exec(`
+    DROP TABLE tracker_runs;
+    CREATE TABLE tracker_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, tracker_id TEXT NOT NULL, ran_at TEXT NOT NULL,
+      outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'partial', 'needs-sign-in', 'needs-human', 'failed')),
+      summary TEXT, error TEXT
+    ) STRICT;
+    INSERT INTO tracker_runs (id, tracker_id, ran_at, outcome) VALUES (5, 'fiction', '2026-03-01T00:00:00Z', 'ok');
+    INSERT INTO tracker_runs (id, tracker_id, ran_at, outcome) VALUES (6, 'fiction', '2026-03-02T00:00:00Z', 'partial');
+  `);
+  closeDb();
+  const db = getDb({ path });
+  recordTrackerRun({ trackerId: "fiction", outcome: "parse-failed", error: "https://board.example.test/work shows 3 job rows and none could be read.", ranAt: at(7) }, { db });
+  expect(latestTrackerRuns({ db })).toMatchObject([{
+    lastOk: { id: 5, outcome: "ok" },
+    last: { id: 7, outcome: "parse-failed" },
+  }]);
+});

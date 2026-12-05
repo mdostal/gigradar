@@ -35,7 +35,7 @@ export function BoardSyncStatus({ staleOnly = false, now = Date.now() }: { stale
   const boards = listTrackers().filter((tracker) => {
     const source = configured.get(trackerSourceId(tracker));
     const last = runs.get(tracker.id)?.last;
-    if (!staleOnly && (last?.outcome === "partial" || last?.summary?.ambiguous?.length)) return true;
+    if (!staleOnly && (last?.outcome === "partial" || last?.outcome === "parse-failed" || last?.summary?.ambiguous?.length)) return true;
     return source !== undefined && ((tracker.isConfigured?.(source) ?? true) || runs.get(tracker.id)?.lastOk);
   }).map((board) => {
     const run = runs.get(board.id);
@@ -88,6 +88,7 @@ export function BoardSyncStatus({ staleOnly = false, now = Date.now() }: { stale
                     {run?.last.outcome === "needs-human" && <p>Latest attempt needs a snapshot</p>}
                     {run?.last.outcome === "needs-sign-in" && <p>Latest attempt needs sign-in</p>}
                     {run?.last.outcome === "failed" && <p>Latest attempt failed</p>}
+                    {run?.last.outcome === "parse-failed" && <p>Latest attempt could not read the page: it shows job rows and none could be read</p>}
                     {run?.last.error && <p>{run.last.error}</p>}
                   </>
                 )}
