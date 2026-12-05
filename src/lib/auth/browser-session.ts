@@ -68,7 +68,8 @@ import fs from "node:fs";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { hasAnyEncryptedFile, resolveEnvString } from "../config/load.js";
 import { decrypt, getOrCreateKey, isEncryptedEnvelope, VaultTamperError } from "../security/vault.js";
-import { PORTUNUS_SESSION_ACCOUNT, readSessionViaPortunus, type SessionBackend } from "./session-backend.js";
+import type { SessionBackendId } from "./session-backend.js";
+import { openSessionBackend } from "./session-store.js";
 import { writeStorageStateAtomically } from "./session-capture.js";
 import { isVerificationChallengeContent, VerificationChallengeError } from "../sources/verification-challenge.js";
 import { attachToRealChrome, closeRealChrome, minimizeChromeWindow, spawnRealChrome } from "./real-chrome.js";
@@ -123,7 +124,7 @@ export interface BrowserSessionOptions {
    * story — see session-backend.ts). Omitting this field is byte-identical
    * to explicitly passing `"local"`.
    */
-  sessionBackend?: SessionBackend;
+  sessionBackend?: SessionBackendId;
   /**
    * Attach to a browser that is already running and signed in, over the
    * Chrome DevTools Protocol, instead of starting one (#302): the
@@ -170,6 +171,8 @@ export interface BrowserSessionOptions {
    * touch) for exactly the class of bug this guards against recurring.
    */
   attended: boolean;
+  /** Use the captured account only, with no recovery through a different browser profile. */
+  snapshotOnly?: boolean;
 }
 
 /**
@@ -621,7 +624,9 @@ async function acquireViaStorageStateSnapshot<T>(
   checkChromiumAvailable();
   const { browser, pid, close } = await launchScopedChromium(headless, `source "${sourceId}"`);
   try {
-    const context = await browser.newContext({ storageState: scopedStorageState });
+    const context = await browser.newContext({ storageState: scopedStorageState }).catch(() => {
+      throw new Error(`${MODULE_PREFIX}: could not initialize the browser session for "${sourceId}".`);
+    });
     try {
       const page = await context.newPage();
       await navigateAndCheckAuth(page, url, sourceId, isAuthenticated);
@@ -807,18 +812,10 @@ export async function withBrowserSession<T>(options: BrowserSessionOptions, run:
   const backend = sessionBackend ?? "local";
 
   let resolvedStorageStatePath: string | undefined;
-  let rawStorageState: StorageState;
-  if (backend === "portunus") {
-    rawStorageState = await readSessionViaPortunus(sourceId, PORTUNUS_SESSION_ACCOUNT);
-  } else {
-    if (!storageStatePathSetting) {
-      throw new Error(
-        `${MODULE_PREFIX}: source "${sourceId}" is using the local session backend but no storageState path was supplied.`,
-      );
-    }
+  if (backend === "local" && storageStatePathSetting) {
     resolvedStorageStatePath = resolveEnvString(storageStatePathSetting, `source "${sourceId}" settings storageState path`);
-    rawStorageState = readStorageStateFile(resolvedStorageStatePath);
   }
+  const rawStorageState = await openSessionBackend(sourceId, backend, resolvedStorageStatePath).read();
 
   const scopedStorageState = filterStorageStateToAllowlist(rawStorageState, allowedOrigins);
 
@@ -828,7 +825,7 @@ export async function withBrowserSession<T>(options: BrowserSessionOptions, run:
   try {
     return await acquireViaStorageStateSnapshot(options, scopedStorageState, run, /* headless */ true, /* minimizeAfterAuth */ false);
   } catch (e) {
-    if (!isSessionOrChallengeError(e)) throw e; // an unrelated failure (e.g. from run() itself) -- never retried
+    if (backend === "pantheon" || options.snapshotOnly || !isSessionOrChallengeError(e)) throw e; // an unrelated failure (e.g. from run() itself) -- never retried
 
     if (!attended) {
       // real-chrome-unattended-self-heal story. Previously re-thrown `e`
@@ -870,7 +867,7 @@ export async function withBrowserSession<T>(options: BrowserSessionOptions, run:
   try {
     return await acquireViaStorageStateSnapshot(options, scopedStorageState, run, /* headless */ false, /* minimizeAfterAuth */ true);
   } catch (e) {
-    if (!isSessionOrChallengeError(e)) throw e; // an unrelated failure (e.g. from run() itself) -- never retried
+    if (options.snapshotOnly || !isSessionOrChallengeError(e)) throw e; // an unrelated failure (e.g. from run() itself) -- never retried
     fastPathError = e;
   }
 

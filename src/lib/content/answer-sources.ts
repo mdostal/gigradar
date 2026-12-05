@@ -1,3 +1,4 @@
+import { PROFILE_RULE_CATEGORY } from "../profile-ingestion/overrides.js";
 import type { DatabaseSync } from "node:sqlite";
 import { rememberAnswer } from "../apply/answer-memory.js";
 import { answerQuestionKey } from "../apply/answer-question.js";
@@ -21,7 +22,8 @@ const isPostingAnswer = (a: { category?: string | null }): boolean => a.category
 export function listConfirmedDraftAnswers(db: DatabaseSync = getDb()): ConfirmedDraftAnswer[] {
   // An answer written for one posting (category "posting:<gigKey>") is not a standing fact: it never feeds another gig's draft.
   return listApplicantAnswers({ db })
-    .filter((a) => !isPostingAnswer(a))
+    // A career-tree rule is JSON for the tree, not an answer to a form question.
+    .filter((a) => !isPostingAnswer(a) && a.category !== PROFILE_RULE_CATEGORY)
     .map((a) => ({ id: a.topic, question: a.question, answer: a.answer }));
 }
 

@@ -6,7 +6,13 @@ import { sentFromAddress } from "../../apply/sent-from.js";
 import { SourceConfigSchema } from "../../config/schema.js";
 import { isMailLink, mailThreadUrl } from "../../store/inbox-followups.js";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
-import { imapPasswordVar, mailboxIdFrom, mailboxSourceFrom, verifyMailbox } from "../mailbox-setup.js";
+import { recordApplication } from "../../store/applications.js";
+import { ensureGig } from "../../store/gigs.js";
+import { recordInboxMessages } from "../../store/inbox-followups.js";
+import { listMailMoves } from "../../store/mail-moves.js";
+import type { SourceConfig } from "../../types.js";
+import { imapPasswordVar, mailboxIdFrom, mailboxSourceFrom, undoMailboxMove, verifyMailbox } from "../mailbox-setup.js";
+import { fileReceipts } from "../receipt-filing.js";
 import { mailCoverage, mailCoverageNotices } from "../mailboxes.js";
 import { startFakeImap, type FakeImap } from "./imap-test-server.js";
 
@@ -80,6 +86,53 @@ describe("verifyMailbox", () => {
     const coverage = mailCoverage([gmail, row], { db });
     expect(coverage.connected).toBe(1);
     expect(coverage.mailboxes.map((m) => m.state)).toEqual(["connected", "not-checked"]);
+  });
+});
+
+describe("undoMailboxMove", () => {
+  // The dashboard holds the raw row only: the app password is an env reference there.
+  const raw = (port: number): SourceConfig => ({
+    ...mailboxSourceFrom({ kind: "imap", id: "work-mail", host: "127.0.0.1", port, user: USER }),
+  });
+
+  async function fileOne(): Promise<{ imap: FakeImap; moveId: number }> {
+    const { key } = ensureGig({ sourceId: "board", externalId: "a", title: "Widget Engineer a", company: "Example Labs", url: "https://example.test/jobs/a" }, { db: temp.db() });
+    recordApplication({ gigKey: key, channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: "2026-11-01T00:00:00.000Z" }, { db: temp.db() });
+    recordInboxMessages(USER, [{
+      id: "imap-7-1", threadId: "thread-1", receivedAt: Date.parse("2026-11-02T00:00:00Z"),
+      sender: "Example Labs Careers <no-reply@example.test>", subject: "Your application for Widget Engineer a at Example Labs",
+      body: "Thank you for applying. We have received your application for Widget Engineer a at Example Labs. This is an automated message.",
+    }], { db: temp.db() });
+    const imap = server = await startFakeImap({
+      user: USER, password: PASSWORD,
+      mails: [{ uid: 1, internalDate: "02-Nov-2026 00:00:00 +0000", raw: "Message-ID: <invented-1@example.test>\r\nSubject: invented\r\n\r\nbody\r\n" }],
+    });
+    const resolved = { ...raw(imap.port), settings: { ...raw(imap.port).settings, imapPassword: PASSWORD, fileReceipts: true } } as SourceConfig;
+    expect(await fileReceipts(resolved, USER, { db: temp.db(), connect: imap.connect })).toMatchObject({ moved: 1 });
+    return { imap, moveId: listMailMoves({ db: temp.db() })[0]!.id };
+  }
+
+  it("puts a filed receipt back from the raw row, reading the app password only for that connection", async () => {
+    const { imap, moveId } = await fileOne();
+    expect(imap.folders.INBOX).toHaveLength(0);
+    const result = await undoMailboxMove(raw(imap.port), moveId, { db: temp.db(), connect: imap.connect, readEnv: (name) => (name === "IMAP_PASSWORD_WORK_MAIL" ? PASSWORD : undefined) });
+    expect(result).toEqual({ ok: true });
+    expect(imap.folders.INBOX).toHaveLength(1);
+    expect(listMailMoves({ db: temp.db() })[0]).toMatchObject({ state: "undone", messageId: "imap-7-1" });
+  });
+
+  it("says so when the app password is missing, and leaves the move as it was", async () => {
+    const { imap, moveId } = await fileOne();
+    const before = imap.commands.length;
+    const result = await undoMailboxMove(raw(imap.port), moveId, { db: temp.db(), connect: imap.connect, readEnv: () => undefined });
+    expect(result).toEqual({ ok: false, error: expect.stringMatching(/no app password/) });
+    expect(imap.commands).toHaveLength(before);
+    expect(listMailMoves({ db: temp.db() })[0]!.state).toBe("moved");
+  });
+
+  it("undoes a Gmail move with the grant handed to it", async () => {
+    const result = await undoMailboxMove(mailboxSourceFrom({ kind: "gmail", id: "personal-gmail" }), 999, { db: temp.db(), gmailAccess: async () => ({ token: "invented-token", scope: "" }) });
+    expect(result).toEqual({ ok: false, error: expect.stringMatching(/not in the log/) });
   });
 });
 

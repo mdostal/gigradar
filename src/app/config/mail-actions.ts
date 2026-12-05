@@ -5,15 +5,17 @@
 // into `.env` through `setEnvVar()` and is never returned to the client.
 import { revalidatePath } from "next/cache";
 import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
-import { GMAIL_PROVIDER } from "@/lib/auth/oauth-providers/gmail";
+import { GMAIL_MODIFY_SCOPE, GMAIL_PROVIDER, movesMail } from "@/lib/auth/oauth-providers/gmail";
 import { deleteTokenSet } from "@/lib/auth/oauth2";
 import { sessionBackendFrom } from "@/lib/auth/session-backend";
 import { readEnvVar, setEnvVar } from "@/lib/config/env-store";
 import { readRawConfig, saveConfig } from "@/lib/config/save";
 import {
-  GMAIL_CLIENT_ID_VAR, GMAIL_CLIENT_SECRET_VAR, imapPasswordVar, mailboxSourceFrom, verifyMailbox, type NewMailbox,
+  GMAIL_CLIENT_ID_VAR, GMAIL_CLIENT_SECRET_VAR, imapPasswordVar, mailboxSourceFrom, storedGmailScope, undoMailboxMove, verifyMailbox, type NewMailbox,
 } from "@/lib/inbox/mailbox-setup";
 import { isMailboxSource } from "@/lib/inbox/mailboxes";
+import { DEFAULT_RECEIPT_LABEL, receiptLabelProblem } from "@/lib/inbox/receipt-filing";
+import { getMailMove } from "@/lib/store/mail-moves";
 import type { SourceConfig } from "@/lib/types";
 
 function rawSources(): SourceConfig[] {
@@ -117,6 +119,57 @@ export async function removeMailboxAction(sourceId: string): Promise<ActionResul
     const saved = saveConfig({ sources: readRawSourcesVerbatim().filter((s) => (s as SourceConfig | null)?.id !== sourceId) });
     if (!saved.ok) throw new Error(saved.error);
     refresh();
+    return actionOk(null);
+  } catch (e) {
+    return actionErr(e);
+  }
+}
+
+export interface ReceiptFilingInput {
+  /** File receipts for this mailbox. Off unless this is true. */
+  enabled: boolean;
+  /** Only list what would move; change nothing in the mailbox. */
+  dryRun: boolean;
+  /** The label (Gmail) or folder (IMAP) receipts go under. */
+  label: string;
+}
+
+/**
+ * Saves one mailbox's receipt-filing choice (#295). `reconnect` is true when
+ * a Gmail mailbox now needs a wider grant than the one it has: the owner
+ * has to go through Google's consent screen again before anything moves.
+ */
+export async function saveReceiptFilingAction(sourceId: string, input: ReceiptFilingInput): Promise<ActionResult<{ reconnect: boolean }>> {
+  try {
+    const source = mailboxRow(sourceId);
+    const label = input.label.trim() || DEFAULT_RECEIPT_LABEL;
+    const problem = receiptLabelProblem(source.kind ?? "", label);
+    if (problem) throw new Error(`gigradar mail: ${problem}`);
+    const settings: Record<string, unknown> = { ...source.settings, receiptLabel: label };
+    // Off is the absence of the setting, so a mailbox that never used this keeps a row with no trace of it.
+    if (input.enabled === true) settings.fileReceipts = true; else delete settings.fileReceipts;
+    if (input.dryRun === true) settings.fileReceiptsDryRun = true; else delete settings.fileReceiptsDryRun;
+    if (label === DEFAULT_RECEIPT_LABEL) delete settings.receiptLabel;
+    const next = { ...source, settings } as SourceConfig;
+    const saved = saveConfig({ sources: readRawSourcesVerbatim().map((s) => ((s as SourceConfig | null)?.id === sourceId ? { ...(s as object), settings } : s)) });
+    if (!saved.ok) throw new Error(saved.error);
+    refresh();
+    if (source.kind !== "gmail-digest" || !movesMail(next)) return actionOk({ reconnect: false });
+    const scope = (await storedGmailScope(source)) ?? "";
+    return actionOk({ reconnect: !scope.split(/\s+/).includes(GMAIL_MODIFY_SCOPE) });
+  } catch (e) {
+    return actionErr(e);
+  }
+}
+
+/** Puts one filed receipt back in its inbox and takes the label off (#295). */
+export async function undoMailMoveAction(moveId: number): Promise<ActionResult<null>> {
+  try {
+    const move = Number.isInteger(moveId) ? getMailMove(moveId) : undefined;
+    if (!move) throw new Error("gigradar mail: that move is not in the log.");
+    const result = await undoMailboxMove(mailboxRow(move.sourceId), moveId);
+    refresh();
+    if (!result.ok) throw new Error(result.error);
     return actionOk(null);
   } catch (e) {
     return actionErr(e);

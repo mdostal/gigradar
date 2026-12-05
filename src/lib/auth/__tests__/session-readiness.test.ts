@@ -23,7 +23,7 @@ vi.mock("node:child_process", () => ({
   spawn: (...args: unknown[]) => spawnMock(...args),
 }));
 
-import { checkSessionReadiness } from "../session-readiness.js";
+import { checkSessionReadiness, inspectSession } from "../session-readiness.js";
 import { writeStorageStateAtomically } from "../session-capture.js";
 import type { SourceConfig } from "../../types.js";
 
@@ -74,6 +74,20 @@ describe("checkSessionReadiness: local backend", () => {
     expect(await checkSessionReadiness(cfg)).toBe("connected");
   });
 
+  it("reports only configured auth cookie deadlines on allowed domains", async () => {
+    const cfg: SourceConfig = {
+      id: "gofractional", enabled: true, settings: { sessionExpiryCookieNames: ["session"] },
+    };
+    const cookie = { name: "session", value: "fixture", domain: "gofractional.com", path: "/", expires: 2_000, httpOnly: true, secure: true, sameSite: "Lax" as const };
+    const filePath = path.join(tmpDataDir, "gigradar", "gofractional-session.json");
+    writeStorageStateAtomically(filePath, {
+      cookies: [cookie, { ...cookie, domain: "example.com", expires: 10 }, { ...cookie, name: "tracking", expires: 20 }],
+      origins: [],
+    });
+
+    expect(await inspectSession(cfg)).toEqual({ readiness: "connected", cookieExpiry: 2_000_000, vaultExpiry: null });
+  });
+
   it('returns "needs-login" when no session file exists yet (e.g. wellfound before Capture Login)', async () => {
     const cfg: SourceConfig = { id: "wellfound", enabled: true };
     expect(await checkSessionReadiness(cfg)).toBe("needs-login");
@@ -120,10 +134,14 @@ describe("checkSessionReadiness: portunus backend", () => {
       settings: { url: "https://app.gun.io/", customAuth: "browser-session", sessionBackend: "portunus" },
     };
     const tmpFile = path.join(tmpDataDir, "portunus-fake-tempfile.json");
-    fs.writeFileSync(tmpFile, JSON.stringify({ schema: "portunus.session.v1", session: { cookies: [], origins: [] } }));
+    fs.writeFileSync(tmpFile, JSON.stringify({ schema: "portunus.session.v1", ttl: { expires_at: "2027-01-01T00:00:00Z" }, session: { cookies: [], origins: [] } }));
     spawnMock.mockReturnValue(fakeChild(tmpFile, 0));
 
-    expect(await checkSessionReadiness(cfg)).toBe("connected");
+    expect(await inspectSession(cfg)).toEqual({
+      readiness: "connected",
+      cookieExpiry: null,
+      vaultExpiry: Date.parse("2027-01-01T00:00:00Z"),
+    });
   });
 
   it('returns "needs-login" (never throws) when readSessionViaPortunus rejects -- e.g. no session stored yet', async () => {

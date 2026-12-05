@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+import { SessionAlerts } from "./session-alerts";
 import { BoardSyncStatus } from "./board-sync-status";
 import { TrackerIntegrationPrompt } from "./tracker-integration-prompt";
 import { registeredTrackerSourceIds } from "@/lib/trackers/register-all";
@@ -5,9 +7,10 @@ import { ApplicationDueList } from "./application-due-list";
 import { readRawConfig } from "@/lib/config/save";
 import { ApplicationDueConfigSchema, ProfileSchema, SourceConfigSchema } from "@/lib/config/schema";
 import { listApplicationDue } from "@/lib/store/application-due";
+import { listMailMoves } from "@/lib/store/mail-moves";
 import { DashboardOverviewClient } from "./dashboard-overview-client";
 import { loadDashboardData } from "./dashboard-data";
-import { MailCoverageNotice } from "./mail-coverage-notice";
+import { FiledReceiptsNotice, MailCoverageNotice } from "./mail-coverage-notice";
 import { mailCoverage } from "@/lib/inbox/mailboxes";
 import { listApplicationLedger, listDrafts } from "@/lib/store";
 
@@ -45,8 +48,10 @@ export default function HomePage() {
 
   return (
     <main className="mx-auto max-w-[88rem] p-6">
+      <Suspense fallback={null}><SessionAlerts /></Suspense>
       <DashboardOverviewClient gigs={gigs} drafts={drafts} submissions={submissions} now={now} />
       <MailCoverageNotice coverage={mailCoverage(configuredSources)} />
+      <FiledReceiptsNotice moved={listMailMoves({ states: ["moved"] }).length} />
       <BoardSyncStatus />
       {trackerOffers.map(({ id }) => <TrackerIntegrationPrompt key={id} sourceId={id} showSource />)}
       <ApplicationDueList items={listApplicationDue(rules, now)} now={now} timezone={timezone} />

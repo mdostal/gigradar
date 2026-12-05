@@ -9,7 +9,7 @@ import { finishEmbeddedCapture, type RawEmbeddedStorageState } from "@/lib/auth/
 import { sessionBackendFrom } from "@/lib/auth/session-backend";
 import { buildAuthorizationUrl, deleteTokenSet, loadTokenSet, storeTokenSet } from "@/lib/auth/oauth2";
 import { resolveOAuthClientCredentials } from "@/lib/auth/oauth-credentials";
-import { GMAIL_PROVIDER } from "@/lib/auth/oauth-providers/gmail";
+import { GMAIL_PROVIDER, gmailProviderFor } from "@/lib/auth/oauth-providers/gmail";
 import { resolveLlmCredential, setEnvVar } from "@/lib/config/env-store";
 import { type ConfigEdits, readRawConfig, saveConfig } from "@/lib/config/save";
 import { deleteResume, getResumePath, newResumeId, saveResume } from "@/lib/documents/resume-store";
@@ -190,12 +190,12 @@ function withSessionStatePath(
  * Finds `sourceId`'s raw entry in `rawSources` and resolves which session
  * backend it's configured for via session-backend.ts's sessionBackendFrom()
  * — "local" (the default, when the source has no entry yet or no
- * settings.sessionBackend) or "portunus". This is deliberately a READ of
+ * settings.sessionBackend) or a configured vault. This is deliberately a READ of
  * whatever's already configured (set via the /config Settings editor, same
  * convention as every other per-source setting) — Capture Login itself
  * never lets the user pick a backend ad hoc.
  */
-function rawSessionBackendFor(rawSources: unknown, sourceId: string): "local" | "portunus" {
+function rawSessionBackendFor(rawSources: unknown, sourceId: string) {
   return sessionBackendFrom(rawSourceConfigFor(rawSources, sourceId));
 }
 
@@ -758,7 +758,9 @@ export async function getAutoFireApprovedCountAction(sourceId: string, tier: Tie
 export async function startGmailOAuthAction(sourceId: string): Promise<ActionResult<{ authorizationUrl: string }>> {
   try {
     const { clientId } = resolveOAuthClientCredentials(sourceId, GMAIL_PROVIDER);
-    const { url } = buildAuthorizationUrl(GMAIL_PROVIDER, sourceId, clientId);
+    // Read-only, unless this mailbox's owner turned receipt filing on (#295).
+    const provider = gmailProviderFor(rawSourceConfigFor(readRawConfig().sources, sourceId));
+    const { url } = buildAuthorizationUrl(provider, sourceId, clientId);
     return actionOk({ authorizationUrl: url });
   } catch (e) {
     return actionErr(e);

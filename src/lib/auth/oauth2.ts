@@ -25,7 +25,7 @@ import path from "node:path";
 import { decrypt, encrypt, getOrCreateKey } from "../security/vault.js";
 import { hasAnyEncryptedFile } from "../config/load.js";
 import { getDefaultDataDir } from "../store/path.js";
-import { readSecretViaPortunus, writeSecretViaPortunus, type SessionBackend } from "./session-backend.js";
+import { readSecretViaPortunus, writeSecretViaPortunus, type SessionBackendId } from "./session-backend.js";
 
 const MODULE_PREFIX = "gigradar oauth2";
 
@@ -191,7 +191,7 @@ export async function exchangeCodeForTokens(
 export async function getValidAccessToken(
   provider: OAuthProvider,
   sourceId: string,
-  backend: SessionBackend,
+  backend: SessionBackendId,
   clientId: string,
   clientSecret: string,
 ): Promise<string> {
@@ -208,7 +208,7 @@ export async function getValidAccessToken(
     client_secret: clientSecret,
   });
 
-  const refreshed = await postTokenRequest(provider, body, stored.refreshToken);
+  const refreshed = await postTokenRequest(provider, body, stored.refreshToken, stored.scope);
   await storeTokenSet(provider, sourceId, refreshed, backend);
   return refreshed.accessToken;
 }
@@ -218,8 +218,9 @@ export async function storeTokenSet(
   provider: OAuthProvider,
   sourceId: string,
   tokenSet: OAuthTokenSet,
-  backend: SessionBackend,
+  backend: SessionBackendId,
 ): Promise<void> {
+  if (backend === "pantheon") throw new Error("The Pantheon session backend supports browser sessions only.");
   if (backend === "portunus") {
     await writeSecretViaPortunus(portunusSite(provider, sourceId), PORTUNUS_OAUTH_ACCOUNT, tokenSet, PORTUNUS_OAUTH_TTL_SECONDS);
     return;
@@ -228,7 +229,8 @@ export async function storeTokenSet(
 }
 
 /** Reads the stored token set for `provider`/`sourceId` via `backend` — throws a specific "not connected" error if nothing is stored. */
-export async function loadTokenSet(provider: OAuthProvider, sourceId: string, backend: SessionBackend): Promise<OAuthTokenSet> {
+export async function loadTokenSet(provider: OAuthProvider, sourceId: string, backend: SessionBackendId): Promise<OAuthTokenSet> {
+  if (backend === "pantheon") throw new Error("The Pantheon session backend supports browser sessions only.");
   if (backend === "portunus") {
     return readSecretViaPortunus(portunusSite(provider, sourceId), PORTUNUS_OAUTH_ACCOUNT, isOAuthTokenSetShape, "OAuth token set");
   }
@@ -236,7 +238,8 @@ export async function loadTokenSet(provider: OAuthProvider, sourceId: string, ba
 }
 
 /** Deletes the stored token set for `provider`/`sourceId` via `backend` — idempotent, never throws for an already-disconnected source. */
-export async function deleteTokenSet(provider: OAuthProvider, sourceId: string, backend: SessionBackend): Promise<void> {
+export async function deleteTokenSet(provider: OAuthProvider, sourceId: string, backend: SessionBackendId): Promise<void> {
+  if (backend === "pantheon") throw new Error("The Pantheon session backend supports browser sessions only.");
   if (backend === "portunus") {
     // Portunus has no documented "delete" subcommand as of the version
     // this repo has live-verified (see session-backend.ts's header
@@ -317,7 +320,7 @@ function readTokenLocally(provider: OAuthProvider, sourceId: string): OAuthToken
   return parsed;
 }
 
-async function postTokenRequest(provider: OAuthProvider, body: URLSearchParams, refreshTokenIfUnchanged?: string): Promise<OAuthTokenSet> {
+async function postTokenRequest(provider: OAuthProvider, body: URLSearchParams, refreshTokenIfUnchanged?: string, scopeIfUnchanged?: string): Promise<OAuthTokenSet> {
   const res = await fetch(provider.tokenUrl, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -354,6 +357,8 @@ async function postTokenRequest(provider: OAuthProvider, body: URLSearchParams, 
     // forward rather than losing it.
     refreshToken: typeof obj.refresh_token === "string" ? obj.refresh_token : (refreshTokenIfUnchanged ?? ""),
     expiresAt: Date.now() + obj.expires_in * 1000,
-    scope: typeof obj.scope === "string" ? obj.scope : provider.scope,
+    // A refresh that does not restate the scope keeps the scope the grant
+    // was given (#295: a mailbox may hold a wider grant than provider.scope).
+    scope: typeof obj.scope === "string" ? obj.scope : (scopeIfUnchanged ?? provider.scope),
   };
 }

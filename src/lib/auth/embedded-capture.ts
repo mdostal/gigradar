@@ -23,7 +23,7 @@
 // silently type-casting past the mismatch.
 import type { StorageState, StorageStateCookie } from "./browser-session.js";
 import { persistCapturedSession, type FinishCaptureResult } from "./session-capture.js";
-import type { SessionBackend } from "./session-backend.js";
+import type { SessionBackendId } from "./session-backend.js";
 
 const MODULE_PREFIX = "gigradar embedded-capture";
 
@@ -76,7 +76,7 @@ export function normalizeEmbeddedStorageState(raw: RawEmbeddedStorageState): Sto
 export async function finishEmbeddedCapture(
   sourceId: string,
   rawSession: RawEmbeddedStorageState,
-  sessionBackend: SessionBackend,
+  sessionBackend: SessionBackendId,
   allowedOrigins?: string[],
 ): Promise<FinishCaptureResult> {
   const normalized = normalizeEmbeddedStorageState(rawSession);
