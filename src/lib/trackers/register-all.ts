@@ -7,6 +7,7 @@ import { localTrackerRecipes } from "./local-recipes.js";
 // the scheduler's daily sync, the dashboard's sync menu).
 import { ateamTracker, braintrustTracker } from "./applied-list.js";
 import { gofractionalTracker } from "./gofractional.js";
+import { builtinTracker, diceTracker, glassdoorTracker, indeedTracker, zipRecruiterTracker } from "./job-boards.js";
 import { linkedinTracker } from "./linkedin.js";
 import { getTracker, registerTracker, listTrackers, trackerSourceId, type StatusTracker } from "./tracker.js";
 import { wellfoundTracker } from "./wellfound.js";
@@ -23,10 +24,15 @@ const fractionalJobsTracker: StatusTracker = {
 export const BUILTIN_TRACKERS: readonly StatusTracker[] = [
   ateamTracker,
   braintrustTracker,
+  builtinTracker,
+  diceTracker,
   fractionalJobsTracker,
+  glassdoorTracker,
   gofractionalTracker,
+  indeedTracker,
   linkedinTracker,
   wellfoundTracker,
+  zipRecruiterTracker,
   ...communityRecipes.map((recipe) => trackerFromRecipe(trackerRecipe.parse(recipe))),
 ];
 
