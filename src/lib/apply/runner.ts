@@ -24,6 +24,7 @@ import { applyRankBucketAiOverlay, ruleOnlyRankBucketAssignment } from "../match
 import { gigKey, listApplyQueue, listGigs, listGroupScores, recordScan, saveDraft } from "../store/index.js";
 import type { DbOption, RecordScanOptions, SourceScanBatch } from "../store/index.js";
 import { loadConfig } from "../config/load.js";
+import { assertDraftPayEligible, draftPayTerms } from "./pay.js";
 import { generateDraft, resolveApplicationFormat } from "./draft.js";
 
 /**
@@ -594,6 +595,7 @@ export async function stageApplication(
     );
   }
 
+  assertDraftPayEligible(r.gig, config);
   const format = resolveApplicationFormat(r.gig, config);
   const key = gigKey(r.gig.sourceId, r.gig.externalId);
   const override = getResumeOverride(key, storeOpts);
@@ -607,7 +609,7 @@ export async function stageApplication(
   const confirmedAnswers = listConfirmedDraftAnswers(storeOpts.db);
   const generated = await generateDraft(
     r.gig, config.profile, config.applyProfile, credential, format, choice.resumeId ?? null,
-    config.applicationTerms, config.content ?? {}, confirmedAnswers, listAvoidedDraftPhrases(storeOpts.db),
+    draftPayTerms(r.gig, config), config.content ?? {}, confirmedAnswers, listAvoidedDraftPhrases(storeOpts.db),
   );
   const content = choice.resumeId ? {
     ...generated,

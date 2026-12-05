@@ -97,6 +97,8 @@ interface DraftEngagementProfile {
   label: string;
   types: EngagementType[];
   minRate: string;
+  privateFloor: string;
+  askRate: string;
   highRate: string;
   maxHours: string;
   maxHoursAtHighRate: string;
@@ -130,6 +132,8 @@ function defaultEngagementProfile(): DraftEngagementProfile {
     label: "",
     types: ["contract", "fractional"],
     minRate: "",
+    privateFloor: "",
+    askRate: "",
     highRate: "",
     maxHours: "",
     maxHoursAtHighRate: "",
@@ -197,6 +201,8 @@ function draftGroupFrom(group: { id: string; label: string; needs: Config["group
         label: p.label,
         types: p.types,
         minRate: String(p.minRate),
+        privateFloor: p.privateFloor?.toString() ?? "",
+        askRate: p.askRate?.toString() ?? "",
         highRate: String(p.highRate),
         maxHours: String(p.maxHours),
         maxHoursAtHighRate: String(p.maxHoursAtHighRate),
@@ -605,6 +611,8 @@ function buildGroupEdits(g: DraftGroup): Record<string, unknown> {
       label: p.label,
       types: p.types,
       minRate: draftNumber(p.minRate),
+      privateFloor: p.privateFloor.trim() ? draftNumber(p.privateFloor) : undefined,
+      askRate: p.askRate.trim() ? draftNumber(p.askRate) : undefined,
       highRate: draftNumber(p.highRate),
       rateUnit: p.rateUnit,
       // maxHours/maxHoursAtHighRate are omitted entirely for a "year"
@@ -1490,6 +1498,29 @@ function EngagementProfilesEditor({
                 value={p.highRate}
                 onChange={(e) =>
                   onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, highRate: e.target.value } : pp)))
+                }
+                className={inputClass}
+              />
+            </label>
+            <label>
+              <span className={labelClass}>Private pay floor (optional)</span>
+              <input
+                type="password"
+                inputMode="decimal"
+                value={p.privateFloor}
+                onChange={(e) =>
+                  onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, privateFloor: e.target.value } : pp)))
+                }
+                className={inputClass}
+              />
+            </label>
+            <label>
+              <span className={labelClass}>Application ask (optional)</span>
+              <input
+                type="number"
+                value={p.askRate}
+                onChange={(e) =>
+                  onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, askRate: e.target.value } : pp)))
                 }
                 className={inputClass}
               />

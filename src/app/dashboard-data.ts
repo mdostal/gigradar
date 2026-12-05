@@ -1,3 +1,4 @@
+import { explainGate, type GateExplanation } from "@/lib/matching/gate";
 // multi-group-architecture epic, Slice 3. Shared between src/app/page.tsx
 // (the unscoped "All groups" dashboard) and src/app/[group]/page.tsx (a
 // single group's dashboard) so both routes assemble their
@@ -12,7 +13,7 @@ import { computeLastScanIso, computeStatusStrip, type StatusStripView } from "@/
 import { z } from "zod";
 import { explainProfileMismatch, type ProfileMismatchKind } from "@/lib/matching/gate";
 import { EngagementProfileSchema } from "@/lib/config/schema";
-import { extractGateConfig, type GateConfigSnapshot } from "@/lib/config/raw-config-views";
+import { extractGateConfig } from "@/lib/config/raw-config-views";
 import type { EngagementProfile } from "@/lib/types";
 
 // Relocated to src/lib/config/raw-config-views.ts (PANT-1556); re-exported so
@@ -29,7 +30,7 @@ export {
 export interface DashboardData {
   gigs: StoredGig[];
   /** gate-reasons-in-dashboard story -- see GateConfigSnapshot. `null` when the relevant group's needs/profile don't parse (first run, no config yet): the UI then falls back to its generic copy. */
-  gateConfig: GateConfigSnapshot | null;
+  gateDetails: { groupLabel: string; explanations: Record<string, GateExplanation> } | null;
   status: StatusStripView;
   /** Same MAX(gig.lastSeen) computeStatusStrip() already formats into status.lastScanLabel — surfaced separately here so the sonar-sweep header can tick it live client-side rather than render a frozen string (sonar-sweep-header-widget story). */
   lastScanIso: string | null;
@@ -147,8 +148,14 @@ export function loadDashboardData(groupId?: string): DashboardData {
   }
 
   const gateConfig = extractGateConfig(rawConfig, groupId);
+  const gateDetails = gateConfig && {
+    groupLabel: gateConfig.groupLabel,
+    explanations: Object.fromEntries(gigs.map((gig) => [
+      gig.key, explainGate(gig, gateConfig.needs, gateConfig.profile, gateConfig.roleArea),
+    ])),
+  };
 
-  return { gigs, gateConfig, status, lastScanIso, engagementProfiles, draftedGigKeys, prepByGigKey, profileMismatchByGigKey };
+  return { gigs, gateDetails, status, lastScanIso, engagementProfiles, draftedGigKeys, prepByGigKey, profileMismatchByGigKey };
 }
 
 export interface SonarSweepStatusData {

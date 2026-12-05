@@ -24,7 +24,7 @@ import { z } from "zod";
 import { ResumeRulesEditSchema, saveResumeRules } from "../../lib/config/resume-rules.js";
 import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
 import { readRawConfig, saveConfig } from "../../lib/config/save.js";
-import { AutoFireRuleConfigSchema, GroupConfigSchema, ProfileSchema, SubmitPolicySchema } from "../../lib/config/schema.js";
+import { AutoFireRuleConfigSchema, GroupConfigSchema, NeedsSchema, PrivateFloorSchema, ProfileSchema, SubmitPolicySchema, engagementProfileSchema } from "../../lib/config/schema.js";
 import { describeCron } from "../../lib/schedule/describe-cron.js";
 import { LEGACY_DEFAULT_SUBMIT_MODE } from "../../lib/apply/submit-policy.js";
 import { SOURCE_PRESETS } from "../../lib/sources/source-presets.js";
@@ -88,10 +88,15 @@ export function listResumes(): { id: string; label: string; uploadedAt: string |
  * key (autoFire, sources, applyProfile, llm*, …) a validation error before
  * the handler runs.
  */
+const McpEngagementProfileSchema = engagementProfileSchema(z.union([PrivateFloorSchema, z.literal(REDACTED)]).optional());
+const McpGroupConfigSchema = GroupConfigSchema.extend({
+  needs: NeedsSchema.extend({ engagementProfiles: z.array(McpEngagementProfileSchema).min(1) }),
+});
+
 export const ConfigSectionEditsSchema = z
   .object({
     profile: ProfileSchema.optional(),
-    groups: z.array(GroupConfigSchema).min(1).optional(),
+    groups: z.array(McpGroupConfigSchema).min(1).optional(),
     schedule: z.string().optional(),
     autoDraftOnScan: z.boolean().optional(),
     notifyOnGreenMatch: z.boolean().optional(),
@@ -110,7 +115,25 @@ export function saveConfigSection(edits: ConfigSectionEdits): { saved: string[];
   if (parsed.data.schedule !== undefined && describeCron(parsed.data.schedule) === null) {
     throw new Error(`save_config_section: schedule "${parsed.data.schedule}" isn't a cron expression gigradar understands`);
   }
-  const result = saveConfig(parsed.data);
+  const { groups, ...sections } = parsed.data;
+  const currentGroups = groups ? z.array(GroupConfigSchema).safeParse(readRawConfig().groups).data : undefined;
+  const restoredGroups = groups?.map((group) => ({
+    ...group,
+    needs: {
+      ...group.needs,
+      engagementProfiles: group.needs.engagementProfiles.map((profile) => {
+        const saved = currentGroups?.find((entry) => entry.id === group.id)?.needs.engagementProfiles
+          .find((entry) => entry.id === profile.id);
+        return {
+          ...profile,
+          privateFloor: typeof profile.privateFloor === "number"
+            ? profile.privateFloor
+            : saved?.rateUnit === profile.rateUnit ? saved.privateFloor : undefined,
+        };
+      }),
+    },
+  }));
+  const result = saveConfig({ ...sections, ...(restoredGroups ? { groups: restoredGroups } : {}) });
   if (!result.ok) throw new Error(result.error);
   const schedule = result.data.schedule ?? null;
   return { saved: Object.keys(parsed.data), schedule, scheduleDescription: schedule ? describeCron(schedule) : null };

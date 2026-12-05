@@ -221,6 +221,8 @@ export interface ClaimApplyItemInput {
    * no application the cap has not counted.
    */
   needsCheckOnly?: boolean;
+  /** Optional priority before the standard drain order, evaluated within the claim transaction. */
+  priority?: (gigKey: string, needsCheck: boolean) => number;
 }
 
 /**
@@ -256,15 +258,20 @@ export function claimNextApplyItem(input: ClaimApplyItemInput = {}, opts: DbOpti
         " AND (a.status = 'interrupted' OR a.outcome_unknown = 1) AND a.finished_at > ?)";
       params.push(new Date(Date.parse(now) - 86_400_000).toISOString());
     }
-    const next = db
+    const candidates = db
       .prepare(
-        `SELECT q.id FROM apply_queue q
+        `SELECT q.id, q.gig_key, q.needs_check FROM apply_queue q
          WHERE q.state IN ('queued', 'deferred') AND (q.not_before IS NULL OR q.not_before <= ?)
            AND NOT EXISTS (SELECT 1 FROM apply_platform_holds h WHERE h.platform = q.platform AND h.until > ?)
            AND NOT EXISTS (SELECT 1 FROM apply_queue r WHERE r.gig_key = q.gig_key AND r.state = 'running')${platformClause}
-         ORDER BY ${DRAIN_ORDER} LIMIT 1`,
+         ORDER BY ${DRAIN_ORDER}${input.priority ? "" : " LIMIT 1"}`,
       )
-      .get(...params) as { id: number } | undefined;
+      .all(...params) as { id: number; gig_key: string; needs_check: number }[];
+    const priority = input.priority;
+    const next = priority
+      ? candidates.map((row) => ({ row, rank: priority(row.gig_key, row.needs_check === 1) }))
+        .sort((a, b) => b.rank - a.rank)[0]?.row
+      : candidates[0];
     if (!next) return null;
     return claimApplyItem(db, next.id, input.lane, now, leaseExpiresAt);
   });

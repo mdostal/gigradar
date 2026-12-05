@@ -77,6 +77,7 @@ function config(submitPolicy: Config["submitPolicy"], extra: Partial<Config> = {
       linkedInUrl: "https://www.linkedin.com/in/alex-rivera-example",
       resumes: [{ id: "resume-platform", label: "Platform", path: resumePath }],
     },
+    applicationTerms: { hourlyAsk: 140, hourlyFloor: 0, annualFloor: 0, annualAsk: 185_000, availableWeeklyHours: 30 },
     submitPolicy,
     ...extra,
   } as unknown as Config;
