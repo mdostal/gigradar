@@ -1,3 +1,5 @@
+import { recurringScreeningBlockers } from "@/lib/metrics/screening-blockers";
+import { listNeedsAnswer } from "@/lib/store";
 import { readRawConfig } from "@/lib/config/save";
 import { analyticsMinimum, withApplicationDimensions } from "@/lib/metrics/application-dimensions";
 import { countFeedbackReasons, feedbackTexts } from "@/lib/metrics/feedback";
@@ -33,5 +35,6 @@ export default function MetricsPage() {
     now={now}
     analyticsMinimum={analyticsMinimum(readRawConfig())}
     reasonsByRange={reasonsByRange}
+    blockers={recurringScreeningBlockers(listNeedsAnswer())}
   />;
 }
