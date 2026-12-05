@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import type { StageHistoryEntry, StoredGig } from "../store/index.js";
+import type { StageHistoryEntry, StoredGig, StoredNeedsAnswer } from "../store/index.js";
 import { computeApplicationAnalytics } from "./application-analytics.js";
 import { analyticsMinimum, withApplicationDimensions } from "./application-dimensions.js";
+import { recurringScreeningBlockers } from "./screening-blockers.js";
 import { analyzeFeedback } from "./feedback-analysis.js";
 
 const { credential, generate } = vi.hoisted(() => ({
@@ -84,5 +85,42 @@ describe("application analytics", () => {
       themes: ["Compensation exceeded the budget"],
     });
     expect(generate).toHaveBeenCalledWith(expect.objectContaining({ prompt: expect.stringContaining(gig.outcomeNote!) }));
+  });
+});
+
+describe("positioning", () => {
+  it("ranks recognized title families by reply rate and keeps their application keys", () => {
+    const cohort = withApplicationDimensions(applications, [
+      { ...gig, title: "CTO" },
+      { ...gig, key: "board:two", title: "Solutions Architect" },
+      { ...gig, key: "mail:one", title: "Unclassified fixture" },
+    ]);
+    const history = [
+      stage(1, "rejected", 1),
+      { ...stage(2, "interview", 1), gigKey: "mail:one" },
+    ];
+    const result = computeApplicationAnalytics(cohort, history, "30d", now, 10);
+    expect(result.topRoleFamilies).toMatchObject([
+      { label: "Executive leadership", responded: 1, applied: 1, applicationKeys: [gig.key], smallSample: true },
+      { label: "Architecture", responded: 0, applied: 1, applicationKeys: ["board:two"] },
+    ]);
+    expect(result.dimensions.roleFamily).toContainEqual(expect.objectContaining({ label: "Unknown", interview: 1 }));
+  });
+
+  it("counts distinct postings with the same reusable prompt and ignores one-offs and posting-specific prompts", () => {
+    const question = (id: number, prompt: string, gigKeys: string[], scope: StoredNeedsAnswer["scope"] = "global"): StoredNeedsAnswer => ({
+      id, scope, question: prompt, questionKey: String(id), kind: "text", options: null,
+      status: "answered", answerTopic: "fixture", createdAt: ago(3), answeredAt: ago(2),
+      gigs: gigKeys.map((gigKey) => ({ gigKey, platform: String(id) })),
+    });
+    const result = recurringScreeningBlockers([
+      question(1, "Do you hold a licence?", ["one", "two"]),
+      question(2, "Do you hold a licence? (Required)", ["one", "three"]),
+      question(3, "Why do you want to work here?", ["one"], "posting"),
+      question(4, "Why do you want to work here?", ["two"], "posting"),
+      question(5, "May we call a reference?", ["two"]),
+    ]);
+    expect(result).toMatchObject([{ question: "Do you hold a licence?", gigKeys: ["one", "two", "three"] }]);
+    expect(result[0]?.gap).toContain("credential");
   });
 });
