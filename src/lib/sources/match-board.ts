@@ -273,7 +273,8 @@ function extractBoardPreferences(doc: Document): BoardPreferencesRaw[] {
     if (control.closest("[hidden], [aria-hidden='true'], nav, header, footer")) continue;
     const tag = control.tagName.toLowerCase();
     const type = (control.getAttribute("type") ?? "").toLowerCase();
-    if (["hidden", "submit", "button", "file", "password", "search"].includes(type)) continue;
+    // Only inputs are skipped by type: a pressed chip is often a <button type="button">.
+    if (tag === "input" && ["hidden", "submit", "button", "reset", "image", "file", "password", "search"].includes(type)) continue;
     const group = control.closest("fieldset, [data-preference], [role='group'], [role='listbox'], [class*='preference'], [class*='field']");
     let field = control.getAttribute("data-preference") ?? group?.getAttribute("data-preference") ?? "";
     if (!field) field = group?.querySelector("legend")?.textContent ?? "";
