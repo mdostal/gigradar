@@ -225,7 +225,7 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
       }
 
       const found = !hasApplication(gigKey);
-      if (found) {
+      if (found || row.appliedAt !== undefined) {
         recordApplication({
           gigKey,
           channel: `tracker:${tracker.id}`,
@@ -237,7 +237,7 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
           sentFrom: opts.sentFrom,
         }, { db, allowInFlight: true, learnedFrom: "tracker", evidence });
         // "Closed before we applied" was wrong: the board says we applied.
-        if (outcomeReason === "expired_unapplied") {
+        if (found && outcomeReason === "expired_unapplied") {
           setStatus(gigKey, "applied", { db });
           setOutcome(gigKey, null, null, { db });
         }

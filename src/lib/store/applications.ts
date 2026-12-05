@@ -101,9 +101,22 @@ export function recordApplication(
     const gig = getGig(details.gigKey, { db });
     if (!gig) throw new Error(`No gig with key "${details.gigKey}"`);
 
-    const existing = db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as
+    let existing = db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as
       | ApplicationRow
       | undefined;
+    // A source can supply the actual date on a later import. Replace the
+    // observation timestamp while retaining every subsequent stage change.
+    if (existing?.date_known === 0 && details.submittedAt && details.dateKnown !== false) {
+      db.prepare(`UPDATE applications SET submitted_at = ?, date_known = 1,
+        stage_updated_at = CASE WHEN stage = 'applied' AND stage_updated_at = ?
+          THEN ? ELSE stage_updated_at END WHERE gig_key = ?`)
+        .run(submittedAt, existing.submitted_at, submittedAt, details.gigKey);
+      db.prepare(`UPDATE application_stage_history SET at = ?
+        WHERE gig_key = ? AND kind = 'stage' AND from_stage IS NULL`).run(submittedAt, details.gigKey);
+      db.prepare("UPDATE application_drafts SET submitted_at = ? WHERE gig_key = ? AND status = 'submitted'")
+        .run(submittedAt, details.gigKey);
+      existing = db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as unknown as ApplicationRow;
+    }
     const sentFrom = normalizeAddress(details.sentFrom);
     if (existing && (existing.channel !== "unknown" || details.channel === "unknown")) {
       // A retry never rewrites the evidence, but it may supply the address nobody knew.
