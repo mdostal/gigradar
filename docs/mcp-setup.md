@@ -425,7 +425,6 @@ npm run platform-watch -- history --account example-board
 
 Use `--items items.json` for the browser output, `-` for stdin, and
 `--taken-at` to supply the original observation time.
->>>>>>> origin/dev
 
 ### Weekly account review
 

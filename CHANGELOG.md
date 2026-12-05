@@ -17,6 +17,17 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **One weekly review of every account.** Set `weeklyReview` (day, time,
+  optional browser endpoint). Once a week the scheduler captures each
+  account's profile and platform pages through an attached browser, or
+  raises one needs-human item listing every page and its import call. The
+  dated review lists what is new, what disagrees, and ranked suggestions
+  with a link, proposed text and prep. Suggestions appear on Today and the
+  due list as open, done or dismissed, and are not raised again unless the
+  page changes. It also lists improvement ideas for gigradar itself. Works
+  without an LLM key. See `get_weekly_review`, the MCP App view and the
+  dashboard history.
+
 - **Your rules decide which assessments are worth taking.** Set
   `assessmentPolicy` (maximum length, accepted kinds, exceptions for
   research roles, roles using the tested skills, pay thresholds, interest
