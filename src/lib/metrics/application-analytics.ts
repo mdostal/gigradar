@@ -79,11 +79,11 @@ function signalsFor(row: StageHistoryEntry): Signal[] {
 }
 
 function applicationSignals(app: ApplicationLedgerEntry, rows: StageHistoryEntry[], now: number) {
-  const submitted = Date.parse(app.submittedAt);
+  const submitted = app.dateKnown ? Date.parse(app.submittedAt) : null;
   const first = new Map<Signal, number>();
   for (const row of rows) {
     const at = Date.parse(row.at);
-    if (!(at >= submitted && at <= now)) continue;
+    if (!(at <= now && (submitted === null || at >= submitted))) continue;
     for (const signal of signalsFor(row)) {
       first.set(signal, Math.min(at, first.get(signal) ?? Infinity));
     }
@@ -99,8 +99,8 @@ function rollup(label: string, facts: ReturnType<typeof applicationSignals>[], m
     counts.applied++;
     for (const [signal, at] of first) {
       counts[signal]++;
-      if (signal === "responded") responses.push(at - submitted);
-      if (signal === "rejected") rejections.push(at - submitted);
+      if (submitted !== null && signal === "responded") responses.push(at - submitted);
+      if (submitted !== null && signal === "rejected") rejections.push(at - submitted);
     }
   }
   return { label, ...counts, applicationKeys: facts.map(({ gigKey }) => gigKey), responseTime: latency(responses), rejectionTime: latency(rejections),

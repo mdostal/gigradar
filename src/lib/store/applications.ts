@@ -307,7 +307,8 @@ export interface ImportedApplication {
   externalId?: string;
   /** How it was sent: a platform id (`linkedin-easy-apply`, `greenhouse`), `manual`, `mail`. */
   channel: string;
-  submittedAt: string;
+  /** Omit when the source does not supply a submission date. */
+  submittedAt?: string;
   resumeUsed?: string | null;
   confirmation?: string | null;
   /** Where it stands now, when known. Defaults to `applied`. */
@@ -320,7 +321,7 @@ export interface ImportedApplicationResult {
   gigKey: string;
   /** A gig row was created for it (no stored gig matched). */
   gigCreated: boolean;
-  /** False when an application for that gig was already on record (nothing was overwritten). */
+  /** False when an application for that gig was already on record. */
   recorded: boolean;
   stage: ApplicationStage;
 }
@@ -347,7 +348,7 @@ export function importApplications(rows: readonly ImportedApplication[], opts: D
       if (!identity) throw new Error(`${where}: "url" must be the real http(s) listing or application URL`);
       if (!row.title?.trim()) throw new Error(`${where}: "title" is required`);
       if (!row.channel?.trim()) throw new Error(`${where}: "channel" is required`);
-      if (Number.isNaN(Date.parse(row.submittedAt))) throw new Error(`${where}: "submittedAt" is not a date`);
+      if (row.submittedAt !== undefined && Number.isNaN(Date.parse(row.submittedAt))) throw new Error(`${where}: "submittedAt" is not a date`);
       if (row.stage !== undefined && !isApplicationStage(row.stage)) throw new Error(`${where}: unknown stage "${String(row.stage)}"`);
       if ((row.sourceId === undefined) !== (row.externalId === undefined)) {
         throw new Error(`${where}: "sourceId" and "externalId" go together`);
@@ -372,6 +373,7 @@ export function importApplications(rows: readonly ImportedApplication[], opts: D
         answersUsed: null,
         confirmation: row.confirmation ?? null,
         submittedAt: row.submittedAt,
+        dateKnown: row.submittedAt !== undefined,
       }, { db, learnedFrom: "import", evidence: row.url });
       let stage = application.stage;
       if (recorded && row.stage && row.stage !== "applied") {

@@ -67,7 +67,7 @@ export function registerApplicationTools(server: McpServer): void {
         sourceId: z.string().trim().min(1).optional().describe("With externalId, names the stored gig directly."),
         externalId: z.string().trim().min(1).optional(),
         channel: z.string().trim().min(1).max(100).describe("How it was sent: a platform id such as linkedin-easy-apply, or manual."),
-        submittedAt: z.iso.datetime({ offset: true }).describe("Submission time with timezone."),
+        submittedAt: z.iso.datetime({ offset: true }).optional().describe("Submission time with timezone. Omit when unknown."),
         resumeUsed: z.string().trim().min(1).nullable().optional(),
         confirmation: z.string().trim().min(1).nullable().optional(),
         stage: z.enum(APPLICATION_STAGES).optional().describe("Where it stands now, when known. Defaults to applied."),
