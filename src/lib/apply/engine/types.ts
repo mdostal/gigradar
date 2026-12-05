@@ -68,6 +68,9 @@ export interface FormSnapshot {
   errors: string[];
   /** The form's submit control, when the page shows one. A driver's submitAction() clicks this. */
   submit?: { selector: string };
+  /** For multi-step forms, identifies the current step independently of its answers and errors. */
+  step?: string;
+  advance?: { selector: string };
 }
 
 interface FillActionBase {
@@ -123,6 +126,10 @@ export interface AtsDriver {
   embeddedFormUrl?(html: string, url: string): string | undefined;
   snapshot(html: string, url: string, listingUrl?: string): FormSnapshot;
   plan(snapshot: FormSnapshot, answers: ResolvedAnswer[]): FillAction[];
+  /** Explicit platform rule for an optional consent. */
+  declineConsent?(question: FormQuestion): boolean;
+  /** Final read-back checks, before asking the submit policy. */
+  reviewErrors?(snapshot: FormSnapshot, resume?: { id: string; fileRef: string }): string[];
   /** The action that submits the form, or null when the snapshot shows no submit control. */
   submitAction(snapshot: FormSnapshot): FillAction | null;
 }
@@ -163,6 +170,12 @@ export interface ApplyResult {
   consents: ConsentRecord[];
   /** Id of the resume uploaded, when one was. */
   resumeUsed?: string;
+  /**
+   * Set when the run stopped on a challenge only a person may answer
+   * (a CAPTCHA, a Cloudflare check, an emailed security code). The engine
+   * never tries to answer one: it stops, and this says which kind it was.
+   */
+  humanVerification?: { kind: HumanVerificationKind; detail?: string };
   /**
    * True once the submit control was clicked. A "failed" or "needs-human"
    * result with this set means the outcome is unknown, not that nothing was
