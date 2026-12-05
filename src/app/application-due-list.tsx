@@ -1,3 +1,4 @@
+import { ReviewActionControls } from "./weekly-review-actions";
 import type { ApplicationDueItem } from "@/lib/store/application-due";
 
 const labels: Record<ApplicationDueItem["kind"], string> = {
@@ -6,6 +7,7 @@ const labels: Record<ApplicationDueItem["kind"], string> = {
   scheduled: "Scheduled",
   "needs-reply": "Needs a reply",
   "networking-follow-up": "Networking follow-up",
+  "weekly-review": "Weekly account review",
   waiting: "Waiting for a response",
 };
 
@@ -31,6 +33,12 @@ export function ApplicationDueList({ items, now, timezone }: {
                 {(item.source || item.kind === "networking-follow-up") && item.kind !== "scheduled" && item.at && Date.parse(item.at) < now && <> · Overdue</>}
               </span>
               {item.at && <time dateTime={item.at} title={timezone ?? "UTC"}>{format.format(new Date(item.at))}</time>}
+              {item.reviewAction && <div className="w-full">
+                <p>{item.reviewAction.proposedText}</p>
+                <p>{item.reviewAction.prep}</p>
+                <span>Open</span>
+                <ReviewActionControls id={item.reviewAction.id} />
+              </div>}
               {item.briefing && <AssessmentBriefing briefing={item.briefing} />}
             </li>
           ))}

@@ -1,6 +1,7 @@
 // The markup of /[group]/today. No client state: every control is a form
 // posting to a server action, so the page works without JavaScript and a
 // completed action is gone on the next render.
+import { ReviewActionControls } from "../../weekly-review-actions";
 import Link from "next/link";
 import type { DailyAction, DailyActionKind, DailyActivityEntry, DailyBriefView, DailyPickView, WorkLine } from "@/lib/daily";
 
@@ -122,6 +123,12 @@ function ActionControls({ action, forms }: { action: DailyAction; forms: TodayFo
       {action.prep?.href && <Link className={BUTTON} href={action.prep.href}>
         {action.prep.stage ? "Notes sheet" : "Interview workspace"}
       </Link>}
+      {action.weeklyReview && <div className="w-full">
+        <p>{action.weeklyReview.proposedText}</p>
+        <p>{action.weeklyReview.prep}</p>
+        <span>Open</span>
+        <ReviewActionControls id={action.weeklyReview.id} />
+      </div>}
       {scheduling && (
         <div className="w-full space-y-2">
           {scheduling.deliveryUncertain
