@@ -18,6 +18,13 @@ const upstream = "mdostal/gigradar";
 const upstreamUrl = `https://github.com/${upstream}.git`;
 const communityFile = "src/lib/trackers/community.json";
 const testDirectory = "src/lib/trackers/__tests__";
+const usage = "Usage: npm run tracker:scaffold -- <source-id> [--url <applied-page>] [--pr [--fork <owner/repo>]]";
+const unambiguousStages: Readonly<Record<string, string>> = {
+  applied: "applied", pending: "applied", submitted: "applied", received: "applied",
+  viewed: "viewed", assessment: "assessment", screen: "screen", interview: "interview",
+  interviewing: "interview", offer: "offer", rejected: "rejected", "not selected": "rejected",
+  withdrawn: "withdrawn", expired: "expired",
+};
 
 function command(program: string, args: string[], cwd: string, inherit = false): string {
   return execFileSync(program, args, {
@@ -116,11 +123,15 @@ function installLocalRecipe(recipe: TrackerRecipe): void {
 async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
-    options: { url: { type: "string" }, pr: { type: "boolean" }, fork: { type: "string" } },
+    options: { help: { type: "boolean" }, url: { type: "string" }, pr: { type: "boolean" }, fork: { type: "string" } },
   });
+  if (values.help) {
+    console.log(usage);
+    return;
+  }
   const [id] = positionals;
   if (positionals.length !== 1 || !trackerIdPattern.test(id) || (values.fork && !values.pr)) {
-    throw new Error("Usage: npm run tracker:scaffold -- <source-id> [--url <applied-page>] [--pr [--fork <owner/repo>]]");
+    throw new Error(usage);
   }
 
   const config = loadConfig();
@@ -165,7 +176,9 @@ async function main() {
   const liveRows = readRecipeRows(html, recipe);
   if (!liveRows.length) throw new Error("Capture an applications page with at least one application to verify the tracker.");
   const liveLabels = new Set(liveRows.map(({ stageLabel }) => stageLabel.toLowerCase()));
-  recipe.labels = recipe.labels.filter(({ label }) => liveLabels.has(label));
+  recipe.labels = recipe.labels.filter(({ label, stage }, index, labels) =>
+    liveLabels.has(label) && unambiguousStages[label] === stage &&
+    labels.findIndex((entry) => entry.label === label && entry.stage === stage) === index);
   const fixture = makeTrackerFixture(html, recipe, liveRows);
   assertSyntheticFixture({ fixture, recipe }, profiles);
 
