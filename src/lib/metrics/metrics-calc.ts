@@ -230,10 +230,10 @@ export function filterDraftsByRange(drafts: readonly StoredDraft[], range: Metri
 }
 
 /** Applications submitted within `range` of `nowMs`. */
-export function filterApplicationsByRange<T extends { submittedAt: string }>(applications: readonly T[], range: MetricsDateRange, nowMs: number): T[] {
+export function filterApplicationsByRange<T extends { submittedAt: string; dateKnown?: boolean }>(applications: readonly T[], range: MetricsDateRange, nowMs: number): T[] {
   if (range === "all") return [...applications];
   const start = rangeStartMs(range, nowMs);
-  return applications.filter((a) => new Date(a.submittedAt).getTime() >= start);
+  return applications.filter((a) => a.dateKnown !== false && new Date(a.submittedAt).getTime() >= start);
 }
 
 /** History rows dated within `range` of `nowMs`. */

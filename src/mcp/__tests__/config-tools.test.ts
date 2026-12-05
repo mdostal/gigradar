@@ -93,6 +93,39 @@ describe("engage_kill_switch", () => {
   });
 });
 
+describe("save_resume_rules", () => {
+  it("round-trips the rules and exposes the chosen resume and reason on an email lead", async () => {
+    const { recordScan } = await import("../../lib/store/gigs.js");
+    const { setResumeOverride } = await import("../../lib/store/resume-overrides.js");
+    const resumes = ["engineering", "agentic"].map((id) => ({
+      id, label: id, path: `/private/${id}.pdf`, uploadedAt: "2026-11-01",
+    }));
+    saveConfig(validConfigDoc({ applyProfile: { email: "a@example.test", resumes, phone: "env:PHONE" } }));
+    const settings = { resumeRules: [{ keywords: ["agentic AI"], resumeId: "agentic" }], defaultResumeId: "engineering" };
+    expect(parseJsonResult(await callTool("save_resume_rules", settings))).toEqual(settings);
+    expect(parseJsonResult(await callTool("get_config"))).toMatchObject({ applyProfile: { ...settings, phone: "env:PHONE" } });
+
+    recordScan([{ sourceId: "email-alerts", gigs: [{
+      sourceId: "email-alerts", externalId: "1", title: "Engineering Director",
+      description: "Build an agentic AI platform.", url: "https://example.test/job",
+    }] }]);
+    const key = "email-alerts:1";
+    expect(parseJsonResult(await callTool("list_gigs"))).toMatchObject([{
+      key, resumeChoice: { resumeId: "agentic", source: "rule", reason: expect.stringContaining("agentic AI") },
+    }]);
+    setResumeOverride(key, "engineering");
+    expect(parseJsonResult(await callTool("get_gig", { key }))).toMatchObject({
+      resumeChoice: { resumeId: "engineering", source: "override" },
+    });
+    setResumeOverride(key, null);
+    expect(parseJsonResult(await callTool("get_gig", { key }))).toMatchObject({
+      resumeChoice: { resumeId: "agentic", source: "rule" },
+    });
+    expectToolError(await callTool("save_resume_rules", { ...settings, defaultResumeId: "missing" }));
+    expect(readRawConfig()).toMatchObject({ applyProfile: settings });
+  });
+});
+
 describe("get_config and the private pay floors", () => {
   it("masks the floors and leaves the asks readable", () => {
     const view = redactSecrets({

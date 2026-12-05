@@ -91,6 +91,7 @@ sites or an LLM over the network. No tool is marked destructive.
 | `import_applications` | write, idempotent | Record up to 500 applications made elsewhere, without a scan: `url`, `title`, `channel`, `submittedAt`, optional `company`, `resumeUsed`, `stage`. Matched to a stored gig by source id + external id, then URL; otherwise stored under the `import` source. |
 | `mark_draft_submitted` | write | Record a submission made outside gigradar's submit adapters (by you, or by the agent after `check_submit`). Sends nothing itself. |
 | `generate_prep_packet` | write | Generate and store an interview prep packet (LLM). |
+| `save_resume_rules` | write | Replace ordered resume rules and the default resume. Use `list_resumes` for IDs and `get_config` for current rules. |
 | `list_pipeline` | read-only | Every active conversation with its rounds, next step and date. |
 | `list_scheduling_requests` | read-only | Scheduling requests and their drafts. Pass `includeClosed` to find an answered or sent request. |
 | `list_scheduling_send_log` | read-only | Delivery attempts and their results for the given request ID. |

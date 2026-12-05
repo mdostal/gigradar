@@ -1,7 +1,10 @@
 "use server";
 
+import { readResumeProfile } from "@/lib/config/resume-rules";
+import { getDb, withTransaction } from "@/lib/store/db";
+import { setResumeOverride } from "@/lib/store/resume-overrides";
 import { revalidatePath } from "next/cache";
-import { markDraftSubmitted } from "@/lib/store";
+import { getDraft, markDraftSubmitted, setDraftStatus } from "@/lib/store";
 import { reviewDraft } from "@/lib/apply/review";
 import type { SubmitOutcome } from "@/lib/apply/submit-runner";
 import type { DraftStatus } from "@/lib/store";
@@ -89,4 +92,26 @@ export async function markSubmittedAction(gigKey: string): Promise<ActionResult<
   revalidatePath("/drafts");
   revalidatePath("/");
   return actionOk({ gigKey });
+}
+
+
+export async function setDraftResumeAction(key: string, resumeId: string | null): Promise<ActionResult<{ gigKey: string }>> {
+  try {
+    if (resumeId !== null && !readResumeProfile()?.resumes?.some((record) => record.id === resumeId)) {
+      throw new Error("Choose a stored resume.");
+    }
+    const db = getDb();
+    withTransaction(db, () => {
+      const draft = getDraft(key, { db });
+      if (!draft || draft.status === "submitted" || draft.status === "submitting") {
+        throw new Error("Choose a resume on a draft that is available for review.");
+      }
+      setResumeOverride(key, resumeId, { db });
+      if (draft.status === "approved") setDraftStatus(key, "draft", { db });
+    });
+    revalidatePath("/drafts");
+    return actionOk({ gigKey: key });
+  } catch (error) {
+    return actionErr(error);
+  }
 }

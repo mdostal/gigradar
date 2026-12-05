@@ -13,6 +13,7 @@ import { listIssues } from "@/lib/notify/issues";
 import { resolveUiTheme } from "@/lib/ui-theme";
 import { sweepNowAction } from "./actions";
 import { loadSonarSweepStatus } from "./dashboard-data";
+import { ImportStatus } from "./import-status";
 import { issuesBadgeInfo } from "./issues-badge";
 import { NavHeader } from "./nav-header";
 import { SonarSweepHeader } from "./sonar-sweep-header";
@@ -93,6 +94,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body className="theme-body min-h-screen antialiased">
         <div className="mx-auto max-w-[88rem] px-6 pt-6">
           <SonarSweepHeader status={status} lastScanIso={lastScanIso} now={now} sweepAction={sweepNowAction} />
+          <ImportStatus />
         </div>
         <NavHeader issuesBadge={issuesBadgeInfo(openIssues)} groups={groups} />
         {children}
