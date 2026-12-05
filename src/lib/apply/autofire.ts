@@ -137,6 +137,11 @@ export function checkDraftContentSanity(content: DraftContent): boolean {
 }
 
 /** Check 3: the gig is still 'new' (not applied/archived/ignored) and hasn't gone unavailable_since -- a delisted or already-handled gig must never auto-fire. */
+/** PANT-1965: a paywalled gig may be applied to only at the employer's own ATS (`applyUrl`), never through the board. */
+export function checkNotPaywalled(gig: { paywalled?: boolean; applyUrl?: string }): boolean {
+  return gig.paywalled !== true || (gig.applyUrl ?? "").length > 0;
+}
+
 export function checkGigIsFresh(status: string, unavailableSince: string | null): boolean {
   return status === "new" && unavailableSince === null;
 }
@@ -375,6 +380,11 @@ export function evaluateAutoFire(
   }
   if (!checkGigIsFresh(gig.status, gig.unavailableSince)) {
     failedChecks.push(`freshness check failed: status="${gig.status}", unavailableSince=${gig.unavailableSince ?? "null"}`);
+  }
+  // PANT-1965: gigradar never pays a board. A gig whose board required
+  // payment to apply goes only to the employer's own ATS, when one is known.
+  if (!checkNotPaywalled(gig)) {
+    failedChecks.push("paywall check failed: the board requires payment to apply and no employer ATS link is known");
   }
   // The daily cap counts observed submissions from every source and channel
   // in the trailing 24h, in every mode.
