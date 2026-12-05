@@ -89,6 +89,14 @@ export function currentStage(db: DatabaseSync, gigKey: string): ApplicationStage
   return row ? (row.stage as ApplicationStage) : undefined;
 }
 
+/** A status update can establish that an application exists without establishing when it was sent. */
+export function recordUndatedApplication(db: DatabaseSync, gigKey: string, meta: StageChangeMeta): void {
+  const at = iso(meta.at);
+  const inserted = db.prepare(`INSERT INTO applications (gig_key, channel, submitted_at, date_known)
+    VALUES (?, 'unknown', ?, 0) ON CONFLICT(gig_key) DO NOTHING`).run(gigKey, at);
+  if (inserted.changes) writeInitialStage(db, gigKey, { ...meta, at });
+}
+
 /** The first history row of a new application: nothing -> applied. */
 export function writeInitialStage(db: DatabaseSync, gigKey: string, meta: StageChangeMeta): void {
   const at = iso(meta.at);
@@ -170,6 +178,10 @@ interface BackfillRow {
  * open (`db.ts`); it does nothing once every application has history.
  */
 export function backfillStageHistory(db: DatabaseSync, now: string = new Date().toISOString()): number {
+  db.prepare(`INSERT INTO applications (gig_key, channel, submitted_at, date_known)
+    SELECT key, 'unknown', ?, 0 FROM gigs
+    WHERE (status IN ('applied', 'interview') OR (status = 'archived' AND outcome_reason = 'rejected'))
+      AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.gig_key = gigs.key)`).run(now);
   const rows = db.prepare(`SELECT a.gig_key, a.submitted_at, g.status, g.outcome_reason, g.outcome_note
     FROM applications a JOIN gigs g ON g.key = a.gig_key
     WHERE NOT EXISTS (SELECT 1 FROM application_stage_history h WHERE h.gig_key = a.gig_key)`).all() as unknown as BackfillRow[];
@@ -194,4 +206,48 @@ export function backfillStageHistory(db: DatabaseSync, now: string = new Date().
       : { source: "migration", at: now, evidence: row.outcome_note });
   }
   return rows.length;
+}
+
+/** Reconcile linked rejections previously skipped because an import's observation date looked like its submission date. */
+export function repairUndatedMailRejections(db: DatabaseSync): void {
+  const rows = db.prepare(`
+    SELECT a.gig_key, f.message_id, f.received_at
+    FROM applications a
+    JOIN gigs g ON g.key = a.gig_key
+    JOIN inbox_followups f ON f.gig_key = a.gig_key
+    WHERE a.date_known = 0 AND g.status <> 'ignored'
+      AND (a.stage IN ('applied', 'viewed', 'ghosted') OR
+        (a.stage = 'expired' AND EXISTS (
+          SELECT 1 FROM application_stage_history h WHERE h.id = (
+            SELECT max(id) FROM application_stage_history
+            WHERE gig_key = a.gig_key AND kind = 'stage'
+          ) AND h.learned_from = 'scan'
+        )))
+      AND (a.stage <> 'applied' OR NOT EXISTS (
+        SELECT 1 FROM application_stage_history h
+        WHERE h.gig_key = a.gig_key AND h.kind = 'stage' AND h.to_stage = 'applied' AND h.from_stage IS NOT NULL
+      ))
+      AND f.mail_outcome = 'rejection' AND f.received_at < unixepoch(a.submitted_at, 'subsec') * 1000
+      AND NOT EXISTS (
+        SELECT 1 FROM inbox_followups newer WHERE newer.gig_key = a.gig_key
+          AND newer.mail_outcome IN ('rejection', 'interview', 'offer', 'assessment')
+          AND (newer.received_at, newer.mail_outcome = 'rejection', newer.message_id, newer.mailbox)
+            > (f.received_at, 1, f.message_id, f.mailbox)
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM application_stage_history h
+        WHERE h.gig_key = a.gig_key AND h.kind = 'stage' AND h.from_stage IS NOT NULL
+          AND h.learned_from IN ('manual', 'mail')
+          AND unixepoch(h.at, 'subsec') * 1000 >= f.received_at
+      )
+  `).all() as { gig_key: string; message_id: string; received_at: number }[];
+  const archive = db.prepare(`UPDATE gigs
+    SET status = 'archived', outcome_reason = 'rejected', outcome_note = 'Decline received in Gmail'
+    WHERE key = ?`);
+  for (const row of rows) {
+    writeStage(db, row.gig_key, "rejected", {
+      source: "mail", at: new Date(row.received_at).toISOString(), evidence: `mail:${row.message_id}`,
+    });
+    archive.run(row.gig_key);
+  }
 }

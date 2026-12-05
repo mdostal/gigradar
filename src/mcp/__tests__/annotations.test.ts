@@ -1,6 +1,7 @@
 // T3 Code (and other MCP clients) decide whether to prompt before a tool
 // call from its annotations. Every tool is pinned to its profile here, so a
 // write tool can't ship marked read-only by accident (docs/t3-integration.md).
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { READ_ONLY, WRITE, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD } from "../tool-kit.js";
 import { connectedClient, useIsolatedGigradarHome } from "./mcp-test-helpers.js";
@@ -79,6 +80,7 @@ const EXPECTED = {
   record_interview_debrief: WRITE_IDEMPOTENT,
   generate_round_prep: WRITE,
   save_config_section: WRITE,
+  save_resume_rules: WRITE_IDEMPOTENT,
   list_scheduling_requests: READ_ONLY,
   list_scheduling_send_log: READ_ONLY,
   review_scheduling_requests: WRITE_OPEN_WORLD,
@@ -99,6 +101,31 @@ describe("tool annotations", () => {
         expect({ name: tool.name, annotations: tool.annotations }).toEqual({ name: tool.name, annotations: expected });
         expect(tool.title, tool.name).toEqual(expect.any(String));
         expect(tool.description?.length ?? 0, tool.name).toBeGreaterThan(20);
+      }
+    } finally {
+      await close();
+    }
+  });
+
+  it("documents each registered tool once with the matching read-only label", async () => {
+    const doc = readFileSync(new URL("../../../docs/mcp-setup.md", import.meta.url), "utf8");
+    const table = doc.match(/^\| Tool \| Annotations \| What it does \|\r?\n[^\r\n]+\r?\n((?:^\|[^\r\n]+\r?\n?)+)/m);
+    const body = table?.[1];
+    if (!body) throw new Error("Missing MCP tools table in docs/mcp-setup.md");
+    const rows = body.trimEnd().split(/\r?\n/).map((line) => {
+      const [, name = "", label = ""] = line.split("|").map((cell) => cell.trim());
+      expect(name, line).toMatch(/^`[a-z_][a-z_0-9]*`$/);
+      expect(label, name).toMatch(/^(read-only|write(?:, (?:idempotent|open-world))?(?:, destructive)?)$/);
+      return { name: name.slice(1, -1), readOnly: label === "read-only" };
+    });
+
+    const { client, close } = await connectedClient();
+    try {
+      const { tools } = await client.listTools();
+      expect(rows.map((row) => row.name).sort()).toEqual(tools.map((tool) => tool.name).sort());
+      const readOnlyByName = new Map(rows.map((row) => [row.name, row.readOnly]));
+      for (const tool of tools) {
+        expect(readOnlyByName.get(tool.name), tool.name).toBe(tool.annotations?.readOnlyHint);
       }
     } finally {
       await close();

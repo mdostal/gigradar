@@ -178,6 +178,7 @@ describe("createServer: tool registration", () => {
         "save_config_section",
         "save_interview_round",
         "save_profile_rule",
+        "save_resume_rules",
         "search_content",
         "search_people",
         "search_profile",

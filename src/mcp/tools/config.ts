@@ -15,14 +15,16 @@
 // The submit policy is the owner's setting and is fully editable here:
 // set_submit_policy sets the default mode (manual, on-approval, graduated,
 // auto), the overrides, caps, dry run, the graduated rules and the kill
-// switch (on or off). engage_kill_switch is the one-call stop. Source and
-// resume edits are deferred to story 5 (docs/t3-integration.md).
+// switch (on or off). engage_kill_switch is the one-call stop. Resume rule
+// changes use save_resume_rules; source and resume-file edits are deferred
+// to story 5 (docs/t3-integration.md).
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import { ResumeRulesEditSchema, saveResumeRules } from "../../lib/config/resume-rules.js";
 import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
 import { readRawConfig, saveConfig } from "../../lib/config/save.js";
-import { AutoFireRuleConfigSchema, GroupConfigSchema, ProfileSchema, SubmitPolicySchema } from "../../lib/config/schema.js";
+import { AutoFireRuleConfigSchema, GroupConfigSchema, NeedsSchema, PrivateFloorSchema, ProfileSchema, SubmitPolicySchema, engagementProfileSchema } from "../../lib/config/schema.js";
 import { describeCron } from "../../lib/schedule/describe-cron.js";
 import { LEGACY_DEFAULT_SUBMIT_MODE } from "../../lib/apply/submit-policy.js";
 import { SOURCE_PRESETS } from "../../lib/sources/source-presets.js";
@@ -48,12 +50,13 @@ const PRIVATE_KEY_PATTERN = /floor$/i;
  * key, and every value under a private key (the pay floors), replaced by
  * REDACTED.
  */
-export function redactSecrets(value: unknown, keyName = ""): unknown {
+export function redactSecrets(value: unknown, keyName = "", parentPath = ""): unknown {
   if (PRIVATE_KEY_PATTERN.test(keyName) && value !== null && value !== undefined) return REDACTED;
-  if (Array.isArray(value)) return value.map((v) => redactSecrets(v, keyName));
+  if (Array.isArray(value)) return value.map((v) => redactSecrets(v, keyName, parentPath));
   if (typeof value === "object" && value !== null) {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactSecrets(v, k)]));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactSecrets(v, k, [parentPath, keyName].filter(Boolean).join("."))]));
   }
+  if (parentPath === "applyProfile.resumeRules" && keyName === "keywords") return value;
   if (typeof value === "string" && SECRET_KEY_PATTERN.test(keyName) && !value.startsWith("env:") && value.length > 0) {
     // Known enum-valued settings whose names merely look secret-shaped.
     // An explicit list, not a "looks like an enum" heuristic: a pasted
@@ -85,10 +88,15 @@ export function listResumes(): { id: string; label: string; uploadedAt: string |
  * key (autoFire, sources, applyProfile, llm*, …) a validation error before
  * the handler runs.
  */
+const McpEngagementProfileSchema = engagementProfileSchema(z.union([PrivateFloorSchema, z.literal(REDACTED)]).optional());
+const McpGroupConfigSchema = GroupConfigSchema.extend({
+  needs: NeedsSchema.extend({ engagementProfiles: z.array(McpEngagementProfileSchema).min(1) }),
+});
+
 export const ConfigSectionEditsSchema = z
   .object({
     profile: ProfileSchema.optional(),
-    groups: z.array(GroupConfigSchema).min(1).optional(),
+    groups: z.array(McpGroupConfigSchema).min(1).optional(),
     schedule: z.string().optional(),
     autoDraftOnScan: z.boolean().optional(),
     notifyOnGreenMatch: z.boolean().optional(),
@@ -107,7 +115,25 @@ export function saveConfigSection(edits: ConfigSectionEdits): { saved: string[];
   if (parsed.data.schedule !== undefined && describeCron(parsed.data.schedule) === null) {
     throw new Error(`save_config_section: schedule "${parsed.data.schedule}" isn't a cron expression gigradar understands`);
   }
-  const result = saveConfig(parsed.data);
+  const { groups, ...sections } = parsed.data;
+  const currentGroups = groups ? z.array(GroupConfigSchema).safeParse(readRawConfig().groups).data : undefined;
+  const restoredGroups = groups?.map((group) => ({
+    ...group,
+    needs: {
+      ...group.needs,
+      engagementProfiles: group.needs.engagementProfiles.map((profile) => {
+        const saved = currentGroups?.find((entry) => entry.id === group.id)?.needs.engagementProfiles
+          .find((entry) => entry.id === profile.id);
+        return {
+          ...profile,
+          privateFloor: typeof profile.privateFloor === "number"
+            ? profile.privateFloor
+            : saved?.rateUnit === profile.rateUnit ? saved.privateFloor : undefined,
+        };
+      }),
+    },
+  }));
+  const result = saveConfig({ ...sections, ...(restoredGroups ? { groups: restoredGroups } : {}) });
   if (!result.ok) throw new Error(result.error);
   const schedule = result.data.schedule ?? null;
   return { saved: Object.keys(parsed.data), schedule, scheduleDescription: schedule ? describeCron(schedule) : null };
@@ -183,6 +209,16 @@ export function setSubmitPolicy(edits: SubmitPolicyEdits): SubmitPolicyView {
 }
 
 export function registerConfigTools(server: McpServer): void {
+  server.registerTool(
+    "save_resume_rules",
+    {
+      title: "Save resume rules",
+      description: "Replace the ordered role-to-resume rules and default. Read them with get_config and look up resume IDs with list_resumes. Use null to clear the default.",
+      inputSchema: ResumeRulesEditSchema,
+      annotations: WRITE_IDEMPOTENT,
+    },
+    (edits) => runTool(() => saveResumeRules(edits)),
+  );
   server.registerTool(
     "get_config",
     {

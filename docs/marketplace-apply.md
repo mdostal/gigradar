@@ -43,24 +43,20 @@ are placeholders, use your own):
 }
 ```
 
-- **Asks are what gets quoted.** Drafts quote the top of the posted range
-  when there is one, and otherwise `hourlyAsk` (or `annualAsk` for a
-  full-time role). With no posted range and no `annualAsk`, a full-time
-  draft states no figure and leaves the pay question to you.
-- **Proposal form rates use the configured ask.** The A.Team driver uses
-  `hourlyAsk` or `annualAsk` for the corresponding USD rate field. A missing
-  ask pauses the application so you can configure it.
-- **Floors are private filters.** A gig whose posted maximum, in the same
-  unit (hourly against `hourlyFloor`, yearly against `annualFloor` for a
-  full-time role), is below the floor is not drafted. A posting with only a
-  minimum, or pay in another unit, is not filtered. The floor is never sent
-  to the model by gigradar's draft generation, never put in the error for a
-  skipped gig, and `get_config` masks it, so a draft cannot reveal that you
-  would accept less than you ask. Do not save a minimum as a remembered
-  answer: saved answers are given to the model as written.
-- Review unknown or differently denominated pay in the browser. Set the
-  matching engagement profiles in Config if you also want the floors to
-  filter search matches.
+- Set `askRate` and `privateFloor` on an engagement profile in Config.
+  Both use the profile's hourly or annual unit. Drafts and recognized rate
+  fields quote the top of a posted range in the requested unit, then the
+  profile's ask, then the legacy `applicationTerms` ask if configured.
+  A missing ask leaves the rate unanswered.
+- The private floor compares against the posted ceiling for the matching
+  engagement profile. The queue prioritizes listings that clear a private
+  floor, keeps postings with unknown ceilings eligible for review, and
+  skips postings below every applicable threshold. A minimum-only posting
+  has an unknown ceiling. The floor is masked in gate reasons and MCP
+  configuration output.
+- Existing top-level floors continue to filter drafts when applicable
+  engagement profiles have no private floor. Keep private rates out of
+  remembered answers, which are supplied to the model as written.
 
 ## Daily submission volume
 

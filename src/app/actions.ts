@@ -211,11 +211,6 @@ export async function generateDraftAction(key: string, resumeId?: string): Promi
   };
 
   try {
-    // resume-store-multi-resume-and-tailoring story: `resumeId` (optional
-    // -- a specific stored resume the caller wants THIS draft grounded
-    // in) is threaded straight through to stageApplication()/
-    // generateDraft(), which fall back to the first stored resume when
-    // omitted, byte-identical to the old single-resume default.
     await stageApplication(matchResult, parsedConfig.data, credential, {}, resumeId);
   } catch (e) {
     return actionErr(e);

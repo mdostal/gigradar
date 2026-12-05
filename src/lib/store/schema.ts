@@ -571,6 +571,11 @@ CREATE TABLE IF NOT EXISTS apply_eval_runs (
 
 CREATE INDEX IF NOT EXISTS idx_apply_eval_runs_ran_at ON apply_eval_runs(ran_at);
 
+CREATE TABLE IF NOT EXISTS resume_overrides (
+  gig_key TEXT PRIMARY KEY REFERENCES gigs(key),
+  resume_id TEXT NOT NULL
+) STRICT;
+
 -- Apply queue (PANT-1863). One row per gig per platform waiting to be
 -- applied to; drained a platform at a time, a day at a time (apply-queue.ts,
 -- policy in src/lib/apply/queue.ts). url/company/role/pay_top/has_draft are

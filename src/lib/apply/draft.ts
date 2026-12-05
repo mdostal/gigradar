@@ -31,10 +31,10 @@
 import { type FilePart, NoOutputGeneratedError, Output, type TextPart, generateText } from "ai";
 import { z } from "zod";
 import { createHash } from "node:crypto";
-import type { ApplicationTerms, ApplyProfileConfig, Config, DraftContent, DraftFormat, Gig, Profile } from "../types.js";
+import type { ApplyProfileConfig, Config, DraftContent, DraftFormat, Gig, Profile } from "../types.js";
 import { createAiSdkModel, generateHarnessObject, toHarnessContentBlocks } from "../config/llm-client.js";
 import type { LlmCredential } from "../config/env-store.js";
-import { effectiveEngagementType } from "../matching/gate.js";
+import { applicationPayUnit, postedAsk, type DraftPayTerms } from "./pay.js";
 import { getSource } from "../sources/source.js";
 import { loadResume, pickResume } from "../documents/resume-store.js";
 import { readProfile, searchProfile } from "../profile-ingestion/profile-store.js";
@@ -170,43 +170,12 @@ const FORMAT_INSTRUCTIONS: Record<DraftFormat, string> = {
     "(answers, keyed by question) — e.g. years of experience, availability, or rate expectations, if implied.",
 };
 
-/**
- * The gig's posted pay ceiling is below the applicant's private floor, so
- * no draft is made. A filter decision, not a failure: callers that draft in
- * bulk (the scheduler) skip the gig quietly instead of raising an issue.
- */
-export class BelowPayFloorError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "BelowPayFloorError";
-  }
-}
-
-export function applicationTermsBlock(gig: Gig, terms: ApplicationTerms): string {
-  const fullTime = effectiveEngagementType(gig) === "full-time";
-  const rate = gig.rate;
-  // Only a posted maximum is a ceiling. A posting that gives just a minimum
-  // ("from 95/hour") says nothing about where pay tops out: it is neither
-  // filtered against the floor nor quoted, and the configured ask applies.
-  const top = typeof rate?.max === "number" && Number.isFinite(rate.max) && rate.max > 0 ? rate.max : undefined;
-  const floor = fullTime ? terms.annualFloor : terms.hourlyFloor;
-  const unit = fullTime ? "year" : "hour";
-  // The floor is a private filter: it decides whether to draft at all and
-  // goes nowhere else. It is never put in the prompt (anything the model
-  // sees can end up in the application text) and never in this error,
-  // which is stored in issues and logs.
-  if (rate?.unit === unit && top !== undefined && top < floor) {
-    throw new BelowPayFloorError(`Posted pay tops out at USD ${top}/${unit}, below your configured pay floor.`);
-  }
-
-  // What to ask for: the top of the posted range, else the configured ask.
-  // With neither (a full-time role with no posted range and no annualAsk)
-  // the block says nothing about pay, so the question goes to the applicant.
-  const ask = fullTime
-    ? (rate?.unit === "year" ? top : undefined) ?? terms.annualAsk
-    : (rate?.unit === "hour" ? top : undefined) ?? terms.hourlyAsk;
+export function applicationTermsBlock(gig: Gig, terms: DraftPayTerms): string {
+  const unit = applicationPayUnit(gig);
+  const fullTime = unit === "year";
+  const ask = postedAsk(gig, unit) ?? (fullTime ? terms.annualAsk : terms.hourlyAsk);
   return [
-    `Availability: ${terms.availableWeeklyHours} hours per week.`,
+    ...(terms.availableWeeklyHours === undefined ? [] : [`Availability: ${terms.availableWeeklyHours} hours per week.`]),
     ...(ask === undefined
       ? ["Do not state a pay figure. If the application asks for pay expectations, leave that question unanswered."]
       : [
@@ -269,8 +238,8 @@ export async function generateDraft(
   applyProfile: ApplyProfileConfig,
   credential: LlmCredential,
   format: DraftFormat = "cover-letter",
-  resumeId?: string,
-  terms?: ApplicationTerms,
+  resumeId?: string | null,
+  terms?: DraftPayTerms,
   contentConfig?: ContentConfig,
   confirmedAnswers: readonly ConfirmedDraftAnswer[] = [],
   avoidedPhrases: readonly string[] = [],
@@ -286,7 +255,9 @@ export async function generateDraft(
     }
   }
   const termsBlock = terms ? applicationTermsBlock(gig, terms) : undefined;
-  let selectedResume = pickResume(applyProfile.resumes, resumeId);
+  // `null` means the caller chose no resume (PANT-1840): no resume grounding and no guess.
+  // `undefined` leaves the pick to the career evidence below, else the first stored resume.
+  let selectedResume = resumeId === null ? undefined : pickResume(applyProfile.resumes, resumeId);
   let resumeFile = selectedResume ? loadResume(selectedResume.path) : undefined;
   let resumeChoiceEvidence;
   if (resumeId === undefined && evidenceByHash.size) {
@@ -425,7 +396,7 @@ export async function generateDraft(
     throw e;
   }
 
-  const draft: DraftContent = { ...result, format, resumeId: selectedResume?.id, ...provenance };
+  const draft: DraftContent = { ...result, format, resumeId: resumeFile ? selectedResume?.id : undefined, ...provenance };
   if (!context) return draft;
   const sentences = reviewSentences(draft);
   let assessments: z.infer<typeof GroundingSchema>["assessments"] = [];

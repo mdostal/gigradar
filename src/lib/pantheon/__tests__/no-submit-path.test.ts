@@ -94,7 +94,7 @@ describe("staging a draft through the adapter stops at `draft`", () => {
   const submit = vi.fn();
 
   registerSource({ id: "pantheon-no-submit-source", label: "test double", auth: "none", fetch: async () => nextGigs });
-  registerSubmitAdapter({ id: "pantheon-no-submit-source", submit });
+  registerSubmitAdapter({ id: "pantheon-no-submit-source", prepare: submit });
 
   const config: Config = {
     profile: { name: "Test User", roles: ["Fractional CTO"], skills: [], timezone: "UTC" },

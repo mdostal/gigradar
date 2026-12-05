@@ -22,6 +22,7 @@ import {
   getApplyAttempt,
   getApplyItem,
   getDb,
+  getGig,
   getPlatformHold,
   listApplyQueue,
   markApplyItemNeedsCheck,
@@ -41,6 +42,8 @@ import {
 import type { Config, PlatformRateLimit } from "../types.js";
 import { findDuplicateApplication, type DuplicateApplication } from "./dedupe.js";
 
+import { privatePayPriority } from "./pay.js";
+
 const DAY_MS = 86_400_000;
 
 /**
@@ -59,7 +62,7 @@ export const DEFAULT_PLATFORM_RATE_LIMITS: Readonly<Record<string, PlatformRateL
   "linkedin-easy-apply": { perDay: 40 },
 };
 
-type ApplyConfigSource = Pick<Config, "apply">;
+type ApplyConfigSource = Pick<Config, "apply"> & Partial<Pick<Config, "groups" | "sources">>;
 
 function iso(value: string | undefined): string {
   return (value === undefined ? new Date() : new Date(value)).toISOString();
@@ -209,10 +212,16 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
       }
     }
 
+    const priority = config.groups?.some((group) => group.needs.engagementProfiles.some((profile) => profile.privateFloor !== undefined))
+      ? (gigKey: string, needsCheck: boolean) => {
+          const gig = getGig(gigKey, { db });
+          return needsCheck || !gig ? 0 : privatePayPriority(gig, config);
+        }
+      : undefined;
     const duplicates: SkippedDuplicate[] = [];
     while (duplicates.length < MAX_DUPLICATES_PER_CALL) {
       // With the cap used up, only an item that may already have been sent is handed out, to be verified.
-      const item = claimNextApplyItem({ platform, lane: input.lane, leaseMs: input.leaseMs, now, needsCheckOnly: capReached !== null }, { db });
+      const item = claimNextApplyItem({ platform, lane: input.lane, leaseMs: input.leaseMs, now, needsCheckOnly: capReached !== null, priority }, { db });
       if (!item) break;
       const duplicateOf = findDuplicateApplication({ gigKey: item.gigKey, company: item.company, role: item.role, queueId: item.id }, { db, now });
       if (!duplicateOf) return { item, reason: null, recovered, duplicates };

@@ -13,7 +13,8 @@ import { mergeDedupe } from "@/lib/profile-ingestion/merge";
 import { findRoleSkillOverlap } from "./profile-data-quality";
 import { KNOWN_SOURCES, SOURCES_OFFERING_GOOGLE_SSO, SOURCE_ORIGINS } from "@/lib/sources/origins";
 import { SOURCE_PRESETS, sourceConfigFromPreset } from "@/lib/sources/source-presets";
-import type { Config, EngagementType, ResumeRecord, RoleAreaConfig, SourceConfig, Tier } from "@/lib/types";
+import { ResumeRulesEditor } from "./resume-rules-editor";
+import type { Config, EngagementType, ResumeRecord, ResumeRule, RoleAreaConfig, SourceConfig, Tier } from "@/lib/types";
 import { ContextualChatTrigger } from "../contextual-chat/contextual-chat-trigger";
 import { isTauri } from "@/lib/is-tauri";
 import { closeEmbeddedWebview, readEmbeddedWebviewSession, showEmbeddedWebview } from "@/lib/tauri/embedded-webview";
@@ -96,6 +97,8 @@ interface DraftEngagementProfile {
   label: string;
   types: EngagementType[];
   minRate: string;
+  privateFloor: string;
+  askRate: string;
   highRate: string;
   maxHours: string;
   maxHoursAtHighRate: string;
@@ -129,6 +132,8 @@ function defaultEngagementProfile(): DraftEngagementProfile {
     label: "",
     types: ["contract", "fractional"],
     minRate: "",
+    privateFloor: "",
+    askRate: "",
     highRate: "",
     maxHours: "",
     maxHoursAtHighRate: "",
@@ -196,6 +201,8 @@ function draftGroupFrom(group: { id: string; label: string; needs: Config["group
         label: p.label,
         types: p.types,
         minRate: String(p.minRate),
+        privateFloor: p.privateFloor?.toString() ?? "",
+        askRate: p.askRate?.toString() ?? "",
         highRate: String(p.highRate),
         maxHours: String(p.maxHours),
         maxHoursAtHighRate: String(p.maxHoursAtHighRate),
@@ -264,6 +271,8 @@ interface DraftApplyProfile {
    * single resumePath string.
    */
   resumes: ResumeRecord[];
+  resumeRules: ResumeRule[];
+  defaultResumeId: string;
   /** career-documents epic, persisted-links story: portfolio/GitHub/personal-site links, editable via StringListEditor below. Generalizes linkedInUrl (kept as its own field, unchanged) into a real list. */
   links: string[];
 }
@@ -488,6 +497,8 @@ function configToDraft(config: Config): DraftConfig {
       bio: config.applyProfile?.bio ?? "",
       rateAnchor: config.applyProfile?.rateAnchor !== undefined ? String(config.applyProfile.rateAnchor) : "",
       resumes: config.applyProfile?.resumes ?? [],
+      resumeRules: config.applyProfile?.resumeRules ?? [],
+      defaultResumeId: config.applyProfile?.defaultResumeId ?? "",
       links: config.applyProfile?.links ?? [],
     },
   };
@@ -600,6 +611,8 @@ function buildGroupEdits(g: DraftGroup): Record<string, unknown> {
       label: p.label,
       types: p.types,
       minRate: draftNumber(p.minRate),
+      privateFloor: p.privateFloor.trim() ? draftNumber(p.privateFloor) : undefined,
+      askRate: p.askRate.trim() ? draftNumber(p.askRate) : undefined,
       highRate: draftNumber(p.highRate),
       rateUnit: p.rateUnit,
       // maxHours/maxHoursAtHighRate are omitted entirely for a "year"
@@ -711,6 +724,8 @@ function draftToEdits(draft: DraftConfig): ConfigEdits {
       applyProfile.rateAnchor = draftNumber(draft.applyProfile.rateAnchor);
     }
     if (draft.applyProfile.resumes.length > 0) applyProfile.resumes = draft.applyProfile.resumes;
+    if (draft.applyProfile.resumeRules.length) applyProfile.resumeRules = draft.applyProfile.resumeRules;
+    if (draft.applyProfile.defaultResumeId) applyProfile.defaultResumeId = draft.applyProfile.defaultResumeId;
     const links = nonBlank(draft.applyProfile.links);
     if (links.length > 0) applyProfile.links = links;
     edits.applyProfile = applyProfile;
@@ -1483,6 +1498,29 @@ function EngagementProfilesEditor({
                 value={p.highRate}
                 onChange={(e) =>
                   onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, highRate: e.target.value } : pp)))
+                }
+                className={inputClass}
+              />
+            </label>
+            <label>
+              <span className={labelClass}>Private pay floor (optional)</span>
+              <input
+                type="password"
+                inputMode="decimal"
+                value={p.privateFloor}
+                onChange={(e) =>
+                  onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, privateFloor: e.target.value } : pp)))
+                }
+                className={inputClass}
+              />
+            </label>
+            <label>
+              <span className={labelClass}>Application ask (optional)</span>
+              <input
+                type="number"
+                value={p.askRate}
+                onChange={(e) =>
+                  onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, askRate: e.target.value } : pp)))
                 }
                 className={inputClass}
               />
@@ -2534,6 +2572,17 @@ export function ConfigClient({
                   );
                 })}
               </ul>
+            )}
+            {draft.applyProfile.enabled && (
+              <ResumeRulesEditor
+                resumes={draft.applyProfile.resumes}
+                rules={draft.applyProfile.resumeRules}
+                defaultId={draft.applyProfile.defaultResumeId}
+                onChange={(resumeRules, defaultResumeId) => setDraft((previous) => ({
+                  ...previous,
+                  applyProfile: { ...previous.applyProfile, resumeRules, defaultResumeId },
+                }))}
+              />
             )}
             <div className="mt-2 flex flex-col gap-2">
               <label>

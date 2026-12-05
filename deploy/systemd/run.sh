@@ -12,9 +12,10 @@ case "${1:-}" in
   scheduler) exec npm run scheduler ;;
   mcp) exec node --experimental-sqlite --import tsx src/mcp/server.ts ;;
   watchdog) exec node --experimental-sqlite --import tsx src/lib/status/watchdog.ts ;;
+  import) exec bash deploy/systemd/import.sh ;;
   build)
     npm ci --no-audit --no-fund
     exec npm run build
     ;;
-  *) printf 'Usage: %s {dashboard|scheduler|mcp|watchdog|build}\n' "$0" >&2; exit 2 ;;
+  *) printf 'Usage: %s {dashboard|scheduler|mcp|watchdog|import|build}\n' "$0" >&2; exit 2 ;;
 esac

@@ -24,6 +24,7 @@
 import { normalizeTopic, recallAnswers, rememberAnswer, type ApplicantAnswer } from "./answer-memory.js";
 import { answerQuestionKey } from "./answer-question.js";
 import { evaluateAutoFire } from "./autofire.js";
+import { chooseResume } from "./resume-choice.js";
 import { findDuplicateApplication } from "./dedupe.js";
 import { sentFromAddress } from "./sent-from.js";
 import {
@@ -34,9 +35,9 @@ import {
   type ApplyResult,
   type FormActuator,
 } from "./engine/index.js";
+import { configuredAsk, postedAsk, privatePayPriority } from "./pay.js";
 import { nextApplyItem, platformDailyCap, platformForUrl, recordApplyResult, remainingToday } from "./queue.js";
 import { resolveSubmitMode } from "./submit-policy.js";
-import { pickResume } from "../documents/resume-store.js";
 import { raiseIssue } from "../notify/issues.js";
 import {
   applyTally,
@@ -64,6 +65,7 @@ import {
   type StoredApplyQueueItem,
   type StoredNeedsAnswer,
 } from "../store/index.js";
+import { getResumeOverride } from "../store/resume-overrides.js";
 import type { Config } from "../types.js";
 
 export interface ApplyLoopOptions extends DbOption {
@@ -132,12 +134,13 @@ export function applyKnowledgeFromConfig(config: Config, opts: DbOption & { gigK
   if (apply?.email) profile.email = apply.email;
   if (apply?.phone) profile.phone = apply.phone;
   if (apply?.linkedInUrl) profile.linkedin = apply.linkedInUrl;
+  const gig = opts.gigKey === undefined ? undefined : getGig(opts.gigKey, { db: opts.db });
   const own = opts.gigKey === undefined ? undefined : postingCategory(opts.gigKey);
   return {
     profile,
     rateAsks: {
-      hourly: config.applicationTerms?.hourlyAsk,
-      annual: config.applicationTerms?.annualAsk,
+      hourly: gig ? postedAsk(gig, "hour") ?? configuredAsk(gig, config, "hour") : config.applicationTerms?.hourlyAsk,
+      annual: gig ? postedAsk(gig, "year") ?? configuredAsk(gig, config, "year") : config.applicationTerms?.annualAsk,
     },
     recall: (question) =>
       recallAnswers(question, { db: opts.db })
@@ -269,6 +272,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   // unattended fill that nobody is watching helps no one, so nothing opens.
   const gig = getGig(item.gigKey, { db });
   if (!gig) return finish(stopped("skipped", `no gig with key "${item.gigKey}"`));
+  if (privatePayPriority(gig, config) < 0) return finish(stopped("skipped", "posted pay is below your configured pay floor"));
   if (opts.policyRetryAt) {
     const decision = evaluateAutoFire(item.gigKey, config, { db, now: nowIso(opts), channel: "agent" });
     if (!decision.fired) return finish(stopped("blocked", decision.reasons.join("; ")));
@@ -281,7 +285,25 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   const discoverDriverOnPage = /^https?:\/\/(?:www\.)?linkedin\.com\/jobs\//i.test(item.url);
   if (!driver && !discoverDriverOnPage) return finish(stopped("skipped", "no apply driver recognises this URL"));
 
-  const resume = pickResume(config.applyProfile?.resumes, undefined);
+  // The resume for this role: the owner's pick for this gig, else the first
+  // matching rule, else the default (resume-choice.ts). With resumes stored
+  // but none chosen, nothing opens: a site would otherwise send whichever
+  // file it used last. The driver then checks the review step shows it.
+  const storedResumes = config.applyProfile?.resumes ?? [];
+  const resumeChoice = chooseResume(gig, config.applyProfile, getResumeOverride(item.gigKey, { db }));
+  const resume = storedResumes.find((record) => record.id === resumeChoice.resumeId);
+  if (storedResumes.length > 0 && !resume) {
+    await raiseIssue(
+      {
+        severity: "warning",
+        source: `apply:${item.gigKey}`,
+        title: "Application needs a resume choice",
+        message: `${item.role}${item.company ? ` at ${item.company}` : ""}: ${resumeChoice.reason}`,
+      },
+      { db, now: nowIso(opts) },
+    ).catch(() => undefined);
+    return finish(stopped("needs-human", `resume check failed: ${resumeChoice.reason}`));
+  }
   let duplicateQueueId: number | null = null;
   let actuator: FormActuator;
   try {

@@ -1,3 +1,6 @@
+import { chooseResume } from "@/lib/apply/resume-choice";
+import { readResumeProfile } from "@/lib/config/resume-rules";
+import { listResumeOverrides } from "@/lib/store/resume-overrides";
 import { readRawConfig } from "@/lib/config/save";
 import { getGig, listDrafts } from "@/lib/store";
 import { extractGroupSummaries } from "../layout";
@@ -27,7 +30,11 @@ export default function DraftsPage() {
   // group ids/labels, never a secret) config read, same
   // extractGroupSummaries() NavHeader's own switcher already uses -- one
   // real registry of configured groups, never a second hand-rolled copy.
-  const groups = extractGroupSummaries(readRawConfig());
+  const raw = readRawConfig();
+  const groups = extractGroupSummaries(raw);
+  const profile = readResumeProfile(raw);
+  const resumes = (profile?.resumes ?? []).map(({ id, label }) => ({ id, label }));
+  const overrides = listResumeOverrides();
 
   const drafts = listDrafts();
   const items: DraftListItem[] = drafts.flatMap((draft) => {
@@ -36,6 +43,9 @@ export default function DraftsPage() {
     return [
       {
         gigKey: draft.gigKey,
+        resumeChoice: chooseResume(gig, profile, overrides.get(gig.key)),
+        resumeOverrideId: overrides.get(gig.key)?.resumeId,
+        resumes,
         content: draft.content,
         status: draft.status,
         generatedAt: draft.generatedAt,

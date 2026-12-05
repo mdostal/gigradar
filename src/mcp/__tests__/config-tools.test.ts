@@ -1,3 +1,4 @@
+import type { Config } from "../../lib/types.js";
 import { describe, expect, it } from "vitest";
 import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
 import { readRawConfig, saveConfig } from "../../lib/config/save.js";
@@ -93,7 +94,53 @@ describe("engage_kill_switch", () => {
   });
 });
 
+describe("save_resume_rules", () => {
+  it("round-trips the rules and exposes the chosen resume and reason on an email lead", async () => {
+    const { recordScan } = await import("../../lib/store/gigs.js");
+    const { setResumeOverride } = await import("../../lib/store/resume-overrides.js");
+    const resumes = ["engineering", "agentic"].map((id) => ({
+      id, label: id, path: `/private/${id}.pdf`, uploadedAt: "2026-11-01",
+    }));
+    saveConfig(validConfigDoc({ applyProfile: { email: "a@example.test", resumes, phone: "env:PHONE" } }));
+    const settings = { resumeRules: [{ keywords: ["agentic AI"], resumeId: "agentic" }], defaultResumeId: "engineering" };
+    expect(parseJsonResult(await callTool("save_resume_rules", settings))).toEqual(settings);
+    expect(parseJsonResult(await callTool("get_config"))).toMatchObject({ applyProfile: { ...settings, phone: "env:PHONE" } });
+
+    recordScan([{ sourceId: "email-alerts", gigs: [{
+      sourceId: "email-alerts", externalId: "1", title: "Engineering Director",
+      description: "Build an agentic AI platform.", url: "https://example.test/job",
+    }] }]);
+    const key = "email-alerts:1";
+    expect(parseJsonResult(await callTool("list_gigs"))).toMatchObject([{
+      key, resumeChoice: { resumeId: "agentic", source: "rule", reason: expect.stringContaining("agentic AI") },
+    }]);
+    setResumeOverride(key, "engineering");
+    expect(parseJsonResult(await callTool("get_gig", { key }))).toMatchObject({
+      resumeChoice: { resumeId: "engineering", source: "override" },
+    });
+    setResumeOverride(key, null);
+    expect(parseJsonResult(await callTool("get_gig", { key }))).toMatchObject({
+      resumeChoice: { resumeId: "agentic", source: "rule" },
+    });
+    expectToolError(await callTool("save_resume_rules", { ...settings, defaultResumeId: "missing" }));
+    expect(readRawConfig()).toMatchObject({ applyProfile: settings });
+  });
+});
+
 describe("get_config and the private pay floors", () => {
+  it("masks a private profile floor and preserves it when the MCP view is saved back", async () => {
+    const doc = validConfigDoc() as unknown as Config;
+    const profile = doc.groups[0]!.needs.engagementProfiles[0]!;
+    Object.assign(profile, { privateFloor: 137, askRate: 191 });
+    expect(saveConfig({ ...doc }).ok).toBe(true);
+    const view = parseJsonResult(await callTool("get_config")) as typeof doc;
+    expect(view.groups[0]?.needs.engagementProfiles[0]).toMatchObject({ privateFloor: REDACTED, askRate: 191 });
+    expect(JSON.stringify(view.groups)).not.toContain("137");
+    const result = await callTool("save_config_section", { groups: view.groups });
+    expect(parseJsonResult(result)).toMatchObject({ saved: ["groups"] });
+    expect(readRawConfig().groups).toMatchObject(doc.groups);
+  });
+
   it("masks the floors and leaves the asks readable", () => {
     const view = redactSecrets({
       applicationTerms: { hourlyAsk: 140, hourlyFloor: 87, annualAsk: 210_000, annualFloor: 163_000, availableWeeklyHours: 30 },
