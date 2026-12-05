@@ -9,6 +9,7 @@ import { listIssues } from "../../lib/notify/issues.js";
 import { VerificationChallengeError } from "../../lib/sources/verification-challenge.js";
 import { closeDb, listApplicationLedger } from "../../lib/store/index.js";
 import { latestTrackerRuns, recordTrackerRun } from "../../lib/store/tracker-runs.js";
+import { TrackerCountGap } from "../../lib/trackers/count-gap.js";
 import { registerTracker, type StatusTracker, type TrackerRow } from "../../lib/trackers/tracker.js";
 import type { Config } from "../../lib/types.js";
 import { seedGig } from "../../lib/trackers/__tests__/tracker-test-helpers.js";
@@ -75,7 +76,7 @@ describe("runDailyTrackerSync", () => {
     const first = seedGig({ sourceId: "daily-a", externalId: "dup-1", title: "Staff Engineer", company: "Juniper Freight" });
     const second = seedGig({ sourceId: "daily-a", externalId: "dup-2", title: "Staff Engineer", company: "Juniper Freight" });
     behaviour["daily-a"] = async () => [{ company: "Juniper Freight", title: "Staff Engineer", stageLabel: "Open" }];
-    const only = { ...config, sources: [{ id: "daily-a", enabled: true, settings: {} }] } as unknown as Config;
+    const only = { ...config, sources: config.sources.slice(0, 1) };
 
     const summary = await runDailyTrackerSync({ config: only, timezone: "America/Chicago", now: "2026-12-04T15:00:00.000Z" });
 
@@ -83,6 +84,19 @@ describe("runDailyTrackerSync", () => {
     expect(summary?.ambiguous).toEqual([{ trackerId: "daily-a", candidateGigKeys: keys }]);
     expect(listIssues().find((issue) => issue.title === "Application status sync summary")?.message).toContain(`Ambiguous daily-a row fits ${keys.join(", ")}.`);
     expect(latestTrackerRuns().find((run) => run.trackerId === "daily-a")?.last.summary?.ambiguous).toEqual([keys]);
+  });
+
+  it("reports the known count gap when neither scheduled browser fetch succeeds", async () => {
+    const source = config.sources[0]!;
+    const only = { ...config, sources: [{ ...source, settings: { ...source.settings, cdpUrl: "http://127.0.0.1:9222" } }] };
+    behaviour["daily-a"] = async (attempt) => {
+      if (attempt.settings?.cdpUrl) throw new TrackerCountGap(2, 3, "Read two of three invented rows");
+      throw new SessionAuthError("Saved session signed out.");
+    };
+    const summary = await runDailyTrackerSync({ config: only, timezone: "UTC", now: "2026-12-04T15:00:00Z" });
+    expect(summary).toMatchObject({ partial: [{ trackerId: "daily-a", read: 2, reported: 3 }], synced: [] });
+    expect(latestTrackerRuns()).toMatchObject([{ last: { outcome: "partial", summary: { rows: 2, reportedRows: 3 } } }]);
+    expect(listApplicationLedger()).toEqual([]);
   });
 
   it("runs every enabled tracker once and raises one summary", async () => {
