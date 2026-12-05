@@ -6,7 +6,17 @@
 // server error's message to the browser in production.
 import { revalidatePath } from "next/cache";
 import { answerNeeded, markApplicationSent, requeueApplication } from "@/lib/apply/apply-loop";
-import { dismissNeedsAnswer } from "@/lib/store";
+import { dismissNeedsAnswer, getApplyItem } from "@/lib/store";
+import { coverLetterSettingsSchema, recommendCoverLetter } from "@/lib/apply/cover-letter";
+import { generateDraft } from "@/lib/apply/draft";
+import { resolveLlmCredential } from "@/lib/config/env-store";
+import { readRawConfig } from "@/lib/config/save";
+import { ConfigSchema } from "@/lib/config/schema";
+import { listConfirmedDraftAnswers } from "@/lib/content/answer-sources";
+import { reviewSentences } from "@/lib/content/review";
+import { listCoverLetterSettings, saveCoverLetterSettings } from "@/lib/store/cover-letters";
+import { listAvoidedDraftPhrases } from "@/lib/store/draft-learning";
+import { coverLetterPosting, coverLetterResume, coverLetterSettings } from "./cover-letter-context";
 
 function positiveInt(value: FormDataEntryValue | null, what: string): number {
   const n = Number(value);
@@ -45,4 +55,52 @@ export async function markSentAction(formData: FormData): Promise<void> {
   markApplicationSent(positiveInt(formData.get("id"), "apply queue"));
   revalidatePath("/apply");
   revalidatePath("/applied");
+}
+
+export async function saveLetterSettingsAction(formData: FormData): Promise<void> {
+  const choice = formData.get("override");
+  const settings = coverLetterSettingsSchema.parse({
+    override: choice === "" ? null : choice,
+    form: formData.get("form"),
+    interested: formData.get("interested") === "on",
+    recipient: formData.get("recipient"),
+  });
+  if (!saveCoverLetterSettings(positiveInt(formData.get("id"), "apply queue"), settings)) {
+    throw new Error("This application is no longer in the queue.");
+  }
+  revalidatePath("/apply");
+}
+
+export async function draftCoverLetterAction(id: number): Promise<{ text?: string; error?: string }> {
+  const item = getApplyItem(id);
+  if (!item || item.state === "done") return { error: "This application is no longer in the queue." };
+
+  const parsed = ConfigSchema.safeParse(readRawConfig());
+  if (!parsed.success) return { error: "Complete your profile in Config to draft a cover letter." };
+  const config = parsed.data;
+  const credential = resolveLlmCredential();
+  if (!credential) return { error: "Set up a drafting provider in Config first." };
+
+  const posting = coverLetterPosting(item);
+  const settings = coverLetterSettings(item, listCoverLetterSettings().get(id));
+  const resume = await coverLetterResume(item, config);
+  const recommendation = recommendCoverLetter(settings, posting, item.platform, config.profile, config.applicationTerms, resume.text);
+  const choice = settings.override ?? recommendation.choice;
+  if (choice === "skip") return { error: "Choose Write or Short note to draft for this application." };
+
+  try {
+    const draft = await generateDraft(
+      posting, config.profile, config.applyProfile ?? { email: "" }, credential,
+      "cover-letter", resume.id, undefined, config.content ?? {}, listConfirmedDraftAnswers(),
+      listAvoidedDraftPhrases(), undefined,
+      { recipient: choice === "short note" ? settings.recipient || "[Recipient name]" : undefined },
+    );
+    const unverified = new Set(draft.grounding?.warnings.filter(({ reason }) => reason === "unsourced").map(({ sentence }) => sentence));
+    const text = reviewSentences({ coverText: draft.coverText, answers: {} })
+      .map(({ sentence }) => unverified.has(sentence) ? "[Add a verified detail.]" : sentence)
+      .join(" ");
+    return text ? { text } : { error: "The provider returned an empty letter. Try drafting again." };
+  } catch {
+    return { error: "Could not draft the letter. Check your drafting provider and try again." };
+  }
 }

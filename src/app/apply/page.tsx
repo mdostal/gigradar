@@ -5,9 +5,15 @@
 // server actions next door.
 import { applyOverview } from "@/lib/apply/apply-loop";
 import { readRawConfig } from "@/lib/config/save";
-import { listApplyAttempts, type StoredApplyQueueItem } from "@/lib/store";
+import { listApplyAttempts, listApplyQueue, type StoredApplyQueueItem } from "@/lib/store";
 import type { Config } from "@/lib/types";
-import { answerNeededAction, dismissNeededAction, markSentAction, requeueApplyItemAction } from "./actions";
+import { answerNeededAction, dismissNeededAction, markSentAction, requeueApplyItemAction, saveLetterSettingsAction } from "./actions";
+
+import { coverLetterChoices, coverLetterForms, defaultCoverLetterSettings, recommendCoverLetter } from "@/lib/apply/cover-letter";
+import { ConfigSchema } from "@/lib/config/schema";
+import { listCoverLetterSettings } from "@/lib/store/cover-letters";
+import { coverLetterPosting, coverLetterResume, coverLetterSettings } from "./cover-letter-context";
+import { CoverLetterDraft } from "./cover-letter-draft";
 
 export const dynamic = "force-dynamic";
 
@@ -58,9 +64,20 @@ function ParkedList({ items, empty, action, canMarkSent = false }: { items: Stor
   );
 }
 
-export default function ApplyPage() {
+export default async function ApplyPage() {
   const overview = applyOverview(applyLimits());
   const attempts = listApplyAttempts({ limit: 25 });
+
+  const config = ConfigSchema.safeParse(readRawConfig()).data;
+  const storedSettings = listCoverLetterSettings();
+  const resumeCache = new Map<string, Promise<string | undefined>>();
+  const applications = await Promise.all(listApplyQueue({ state: ["queued", "running", "parked", "deferred"] }).map(async (item) => {
+    const saved = storedSettings.get(item.id) ?? defaultCoverLetterSettings;
+    const settings = coverLetterSettings(item, saved, overview.needsAnswer);
+    const resume = await coverLetterResume(item, config, resumeCache);
+    const recommendation = recommendCoverLetter(settings, coverLetterPosting(item), item.platform, config?.profile, config?.applicationTerms, resume.text);
+    return { item, saved, recommendation, choice: settings.override ?? recommendation.choice };
+  }));
 
   return (
     <main className="mx-auto max-w-6xl p-6">
@@ -103,6 +120,49 @@ export default function ApplyPage() {
             </table>
           </div>
         )}
+      </section>
+
+      <section className="mt-8" aria-labelledby="cover-letters-heading">
+        <h2 id="cover-letters-heading" className="text-lg font-semibold">Cover letters</h2>
+        {!applications.length && <p className="mt-2 text-brand-text-dim">No active applications.</p>}
+        <ul className="mt-2 space-y-3">
+          {applications.map(({ item, saved, recommendation, choice }) => (
+            <li key={item.id} className="rounded-lg border border-brand-border p-4">
+              <h3 className="font-medium">
+                <a className="text-brand-accent hover:underline" href={item.url} target="_blank" rel="noreferrer">{item.role}</a>
+                {item.company && <span> · {item.company}</span>}
+                <span className="text-brand-text-dim"> · {item.platform}</span>
+              </h3>
+              <p className="mt-1 text-sm"><strong className="capitalize">{recommendation.choice}</strong> · {recommendation.reason}</p>
+              {saved.override && <p className="mt-1 text-sm">Your choice · <strong className="capitalize">{saved.override}</strong></p>}
+              <details className="mt-2">
+                <summary className="cursor-pointer text-sm">Change cover letter settings</summary>
+                <form action={saveLetterSettingsAction} className="mt-2 flex flex-wrap items-end gap-3">
+                  <input type="hidden" name="id" value={item.id} />
+                  <label className="grid gap-1 text-sm">Form
+                    <select name="form" defaultValue={saved.form} className={BUTTON}>
+                      {coverLetterForms.map((form) => <option key={form} value={form}>{form}</option>)}
+                    </select>
+                  </label>
+                  <label className="grid gap-1 text-sm">Recipient name
+                    <input name="recipient" defaultValue={saved.recipient} maxLength={120} className={BUTTON} />
+                  </label>
+                  <label className="grid gap-1 text-sm">Your choice
+                    <select name="override" defaultValue={saved.override ?? ""} className={BUTTON}>
+                      <option value="">Use recommendation</option>
+                      {coverLetterChoices.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-1 py-1 text-sm">
+                    <input type="checkbox" name="interested" defaultChecked={saved.interested} /> Priority role
+                  </label>
+                  <button type="submit" className={BUTTON}>Save settings</button>
+                </form>
+              </details>
+              {choice !== "skip" && <CoverLetterDraft key={JSON.stringify([choice, saved])} id={item.id} choice={choice} />}
+            </li>
+          ))}
+        </ul>
       </section>
 
       <section className="mt-8" aria-labelledby="needs-answer-heading">

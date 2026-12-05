@@ -24,13 +24,16 @@ export function coverLetterSettings(
   return question ? { ...settings, form: question.kind === "textarea" ? "text box" : "required" } : settings;
 }
 
-export async function coverLetterResume(item: StoredApplyQueueItem, config?: Config) {
+export async function coverLetterResume(item: StoredApplyQueueItem, config?: Config, cache = new Map<string, Promise<string | undefined>>()) {
   const resumeId = getDraft(item.gigKey)?.content.resumeId;
   const resume = pickResume(config?.applyProfile?.resumes, resumeId)
     ?? pickResume(config?.applyProfile?.resumes);
-  const file = resume && loadResume(resume.path);
-  const text = file?.mediaType === "application/pdf"
-    ? await extractPdfText(file.data).catch(() => undefined)
-    : file?.data.toString("utf8");
-  return { id: resume?.id, text };
+  if (!resume) return {};
+  if (!cache.has(resume.path)) {
+    const file = loadResume(resume.path);
+    cache.set(resume.path, file?.mediaType === "application/pdf"
+      ? extractPdfText(file.data).catch(() => undefined)
+      : Promise.resolve(file?.data.toString("utf8")));
+  }
+  return { id: resume.id, text: await cache.get(resume.path) };
 }
