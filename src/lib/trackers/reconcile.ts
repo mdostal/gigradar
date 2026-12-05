@@ -1,0 +1,266 @@
+// The one reconciler every status tracker shares (#289): rows from a
+// board's applications page in, stage history out. It takes rows from
+// anywhere (a tracker's own fetch, a pasted snapshot), so nothing here
+// opens a browser.
+import { sameCompanyRole } from "../apply/dedupe.js";
+import type { ApplicationStage } from "../store/application-stages.js";
+import { listingIdentity, recordApplication, recordApplicationEvent, setApplicationStage } from "../store/applications.js";
+import { getDb, withTransaction } from "../store/db.js";
+import { ensureGig, listGigs, setOutcome, setStatus, type DbOption } from "../store/gigs.js";
+import { recordTrackerRun, type TrackerRunSummary } from "../store/tracker-runs.js";
+import type { StoredGig } from "../store/types.js";
+import type { Config } from "../types.js";
+import { recordTrackerDeadlines } from "./deadlines.js";
+import { getTracker, trackerSourceId, type StatusTracker, type TrackerRow } from "./tracker.js";
+
+export interface TrackerSyncResult {
+  trackerId: string;
+  /** Rows read from the board. */
+  rows: number;
+  /** Applications whose stage changed. */
+  moved: { gigKey: string; title: string; company: string | null; from: ApplicationStage; to: ApplicationStage; label: string }[];
+  /** Applications gigradar did not know about, now recorded as found on the board. `gigCreated` is false when the gig was already stored (under any source). */
+  found: { gigKey: string; title: string; company: string | null; stage: ApplicationStage; gigCreated: boolean }[];
+  /** Applications already at the stage the board shows. */
+  current: { gigKey: string; title: string; stage: ApplicationStage }[];
+  /** Facts recorded without moving a stage. */
+  events: { gigKey: string; event: string }[];
+  /** Rows that could not be placed: no title, or more than one stored application fits. No application or stage is written for them; an assessment the row asks for still reaches the due list. */
+  unmatched: (TrackerRow & { reason: "no-title" | "ambiguous"; matchCount?: number })[];
+  /** Labels the tracker has no meaning for, verbatim. The row is still matched; its stage is left alone. */
+  unknownLabels: { label: string; gigKey: string | null; title: string; company: string }[];
+}
+
+export function summarizeTrackerSync(result: TrackerSyncResult): TrackerRunSummary {
+  return {
+    rows: result.rows,
+    moved: result.moved.length,
+    found: result.found.length,
+    current: result.current.length,
+    unmatched: result.unmatched.length,
+    unknownLabels: result.unknownLabels.length,
+  };
+}
+
+function normalizeTitle(t: string): string {
+  return t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+const PROGRESS: Partial<Record<ApplicationStage, number>> = { applied: 0, viewed: 1, assessment: 2, screen: 3, interview: 4, offer: 5 };
+
+/**
+ * Whether what the board shows should replace the stage on record. A
+ * board is slow and coarse: its "applied" never undoes anything, a
+ * weaker in-progress label never undoes a stronger one learned elsewhere
+ * (mail said interview, the board still says viewed), and "expired" or
+ * "ghosted" never replaces an explicit decision.
+ */
+export function shouldMoveStage(current: ApplicationStage, next: ApplicationStage): boolean {
+  if (next === current || next === "applied") return false;
+  const from = PROGRESS[current];
+  const to = PROGRESS[next];
+  if (from !== undefined && to !== undefined) return to > from;
+  if ((next === "expired" || next === "ghosted") && (current === "rejected" || current === "withdrawn" || current === "offer")) return false;
+  return true;
+}
+
+/** The id a gig created for a row gets: the board's job id, else the row's own page, else company + title. */
+function externalIdFor(row: TrackerRow): string {
+  if (row.jobId) return row.jobId;
+  if (row.applicationUrl) {
+    try {
+      return new URL(row.applicationUrl).pathname.replace(/^\/+|\/+$/g, "");
+    } catch {
+      // fall through to the synthetic id
+    }
+  }
+  return `applied-${normalizeTitle(`${row.company} ${row.title}`).replace(/\s+/g, "-")}`;
+}
+
+type Match = { gig: StoredGig } | { ambiguous: number } | undefined;
+
+function pick(candidates: StoredGig[], hasApplication: (key: string) => boolean, ownSourceIds: ReadonlySet<string>): Match {
+  if (candidates.length === 0) return undefined;
+  if (candidates.length === 1) return { gig: candidates[0]! };
+  const applied = candidates.filter((g) => hasApplication(g.key));
+  if (applied.length === 1) return { gig: applied[0]! };
+  if (applied.length > 1) return { ambiguous: applied.length };
+  const own = candidates.filter((g) => ownSourceIds.has(g.sourceId));
+  return own.length === 1 ? { gig: own[0]! } : { ambiguous: candidates.length };
+}
+
+/**
+ * Finds the stored gig a row is about, across every source id.
+ * 1. By identity: the board's job id (as the `externalId` of a gig from
+ *    this board, or read out of any gig's URL), the row's job or
+ *    application URL, or the id a gig created for this row would have.
+ * 2. Otherwise by company and normalised title (`sameCompanyRole()`); when
+ *    either side has no company, by title alone among this board's gigs.
+ * Several fits are narrowed to the one that has an application, then to
+ * the one from this board; anything still plural is ambiguous.
+ */
+function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly StoredGig[], hasApplication: (key: string) => boolean): Match {
+  const own = new Set([tracker.id, trackerSourceId(tracker)]);
+  const identities = new Set([row.jobUrl, row.applicationUrl].flatMap((u) => (u ? [listingIdentity(u)] : [])).filter(Boolean));
+  const externalId = externalIdFor(row);
+  const byIdentity = gigs.filter((g) => {
+    if (own.has(g.sourceId) && (g.externalId === externalId || (row.jobId !== undefined && g.externalId === row.jobId))) return true;
+    if (row.jobId !== undefined && tracker.jobIdFromUrl?.(g.url) === row.jobId) return true;
+    return identities.has(listingIdentity(g.url));
+  });
+  const strong = pick(byIdentity, hasApplication, own);
+  if (strong) return strong;
+
+  if (row.jobId) {
+    const byExternalId = pick(gigs.filter((g) => g.externalId === row.jobId), hasApplication, own);
+    if (byExternalId) return byExternalId;
+  }
+
+  const title = normalizeTitle(row.title);
+  const byName = gigs.filter((g) =>
+    g.company && row.company
+      ? sameCompanyRole({ company: g.company, role: g.title }, { company: row.company, role: row.title })
+      : own.has(g.sourceId) && normalizeTitle(g.title) === title,
+  );
+  return pick(byName, hasApplication, own);
+}
+
+export interface ReconcileOptions extends DbOption {
+  now?: string;
+}
+
+/**
+ * Applies a board's rows to the applications ledger. For each row: find
+ * its gig (`matchRow()`); record the application as found on the board
+ * when there is none (on the stored gig when one exists under any source,
+ * so no duplicate gig is made); then move its stage or record an event as
+ * the tracker's label map says, and record what the row says is due
+ * (`recordTrackerDeadlines()`). Each row is its own transaction, and
+ * running the same rows twice changes nothing the second time.
+ */
+export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly TrackerRow[], opts: ReconcileOptions = {}): TrackerSyncResult {
+  const db = opts.db ?? getDb();
+  const now = new Date(opts.now ?? Date.now()).toISOString();
+  const result: TrackerSyncResult = { trackerId: tracker.id, rows: rows.length, moved: [], found: [], current: [], events: [], unmatched: [], unknownLabels: [] };
+  const hasApplicationStmt = db.prepare("SELECT 1 FROM applications WHERE gig_key = ?");
+  const hasApplication = (key: string) => Boolean(hasApplicationStmt.get(key));
+  const meaning = (label: string) => {
+    const key = label.trim().toLowerCase();
+    return Object.hasOwn(tracker.labels, key) ? tracker.labels[key] : undefined;
+  };
+
+  for (const row of rows) {
+    const labels = [row.stageLabel, ...(row.signals ?? [])].filter((label) => label.trim());
+    const unknown = labels.filter((label) => !meaning(label));
+    const reportUnknown = (gigKey: string | null) => {
+      for (const label of unknown) {
+        result.unknownLabels.push({ label, gigKey, title: row.title, company: row.company });
+      }
+    };
+    // A row that cannot be placed still reaches the due list, with no application.
+    const rowEvidence = row.applicationUrl ?? row.jobUrl ?? tracker.listUrl;
+    if (row.title.trim().length === 0) {
+      result.unmatched.push({ ...row, reason: "no-title" });
+      recordTrackerDeadlines(undefined, row, rowEvidence, { db, now });
+      reportUnknown(null);
+      continue;
+    }
+    withTransaction(db, () => {
+      const match = matchRow(tracker, row, listGigs({}, { db }), hasApplication);
+      if (match && "ambiguous" in match) {
+        result.unmatched.push({ ...row, reason: "ambiguous", matchCount: match.ambiguous });
+        recordTrackerDeadlines(undefined, row, rowEvidence, { db, now });
+        reportUnknown(null);
+        return;
+      }
+      const evidence = rowEvidence;
+      const meta = { source: "tracker" as const, evidence, at: now };
+
+      let gigKey: string;
+      let gigCreated = false;
+      let outcomeReason = match?.gig.outcomeReason ?? null;
+      if (match) {
+        gigKey = match.gig.key;
+      } else {
+        const made = ensureGig({
+          sourceId: tracker.id,
+          externalId: externalIdFor(row),
+          title: row.title.trim(),
+          company: row.company.trim() || undefined,
+          url: row.jobUrl ?? row.applicationUrl ?? tracker.listUrl,
+        }, { db, now });
+        gigKey = made.key;
+        gigCreated = made.inserted;
+        outcomeReason = null;
+      }
+
+      const found = !hasApplication(gigKey);
+      if (found) {
+        recordApplication({
+          gigKey,
+          channel: `tracker:${tracker.id}`,
+          resumeUsed: null,
+          answersUsed: null,
+          confirmation: null,
+          submittedAt: row.appliedAt ?? now,
+          dateKnown: row.appliedAt !== undefined,
+        }, { db, allowInFlight: true, learnedFrom: "tracker", evidence });
+        // "Closed before we applied" was wrong: the board says we applied.
+        if (outcomeReason === "expired_unapplied") {
+          setStatus(gigKey, "applied", { db });
+          setOutcome(gigKey, null, null, { db });
+        }
+      }
+
+      // Before the labels move the stage: an assessment is judged against where the application stood.
+      recordTrackerDeadlines(gigKey, row, evidence, { db, now });
+
+      const title = match?.gig.title ?? row.title.trim();
+      const company = match?.gig.company ?? (row.company.trim() || null);
+      const before = (db.prepare("SELECT stage FROM applications WHERE gig_key = ?").get(gigKey) as { stage: ApplicationStage }).stage;
+      let stage = before;
+      let movedBy = "";
+
+      reportUnknown(gigKey);
+      for (const label of labels) {
+        const means = meaning(label);
+        const labelEvidence = `${label.trim()} (${evidence})`;
+        if (!means) {
+          // Kept verbatim on the application, and reported; never guessed at.
+          recordApplicationEvent(gigKey, `label: ${label}`, meta, { db, preserveEventText: true });
+        } else if ("event" in means) {
+          if (recordApplicationEvent(gigKey, means.event, { ...meta, evidence: labelEvidence }, { db })) {
+            result.events.push({ gigKey, event: means.event });
+          }
+        } else if (shouldMoveStage(stage, means.stage)) {
+          setApplicationStage(gigKey, means.stage, { ...meta, evidence: labelEvidence }, { db });
+          stage = means.stage;
+          movedBy = label.trim();
+        }
+      }
+
+      if (found) result.found.push({ gigKey, title, company, stage, gigCreated });
+      else if (stage !== before) result.moved.push({ gigKey, title, company, from: before, to: stage, label: movedBy });
+      else result.current.push({ gigKey, title, stage });
+    });
+  }
+  return result;
+}
+
+/**
+ * Runs one registered tracker end to end: fetch the board's rows with the
+ * tracker's configured source, reconcile them, and log the run. `config`
+ * is the resolved one (the caller's `loadConfig()`): a tracker needs its
+ * source's real session settings. Nothing from it is returned or logged.
+ */
+export async function syncTracker(trackerId: string, config: Config, opts: ReconcileOptions = {}): Promise<TrackerSyncResult> {
+  const tracker = getTracker(trackerId);
+  if (!tracker) throw new Error(`no status tracker registered with id "${trackerId}"`);
+  const sourceId = trackerSourceId(tracker);
+  const source = config.sources.find((s) => s.id === sourceId);
+  if (!source) throw new Error(`status tracker "${trackerId}": no "${sourceId}" source configured`);
+  const rows = await tracker.fetchApplications(source);
+  const result = reconcileTrackerRows(tracker, rows, opts);
+  recordTrackerRun({ trackerId, outcome: "ok", summary: summarizeTrackerSync(result), ranAt: opts.now }, { db: opts.db });
+  return result;
+}

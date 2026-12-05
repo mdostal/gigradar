@@ -183,11 +183,12 @@ function denseDayBuckets(days: number, nowMs: number): DayBucket[] {
  * window regardless of the page's own selected date-range filter (the
  * COUNT tiles respect the full range; this graph's own x-axis does not).
  */
-export function computeSubmissionsByDay(drafts: readonly { submittedAt: string | null }[], days: number, nowMs: number): DayBucket[] {
+export function computeSubmissionsByDay(drafts: readonly { submittedAt: string | null; dateKnown?: boolean }[], days: number, nowMs: number): DayBucket[] {
   const buckets = denseDayBuckets(days, nowMs);
   const byDate = new Map(buckets.map((b) => [b.date, b]));
   for (const d of drafts) {
-    if (!d.submittedAt) continue;
+    // Found on a board with no date: when it was sent is not known.
+    if (!d.submittedAt || d.dateKnown === false) continue;
     const date = isoDateOnly(d.submittedAt);
     const bucket = date ? byDate.get(date) : undefined;
     if (bucket) bucket.count++;
@@ -208,7 +209,7 @@ export function computeDiscoveredByDay(gigs: readonly StoredGig[], days: number,
 }
 
 /** Average real submissions/day over the trailing `days` days -- the single headline "run rate" number, derived from the SAME dense buckets computeSubmissionsByDay() builds (never a second, potentially-inconsistent computation). */
-export function computeRunRate(drafts: readonly { submittedAt: string | null }[], days: number, nowMs: number): number {
+export function computeRunRate(drafts: readonly { submittedAt: string | null; dateKnown?: boolean }[], days: number, nowMs: number): number {
   const buckets = computeSubmissionsByDay(drafts, days, nowMs);
   const total = buckets.reduce((sum, b) => sum + b.count, 0);
   return days > 0 ? total / days : 0;
