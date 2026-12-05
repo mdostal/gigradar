@@ -265,6 +265,25 @@ describe("list_application_due", () => {
   });
 });
 
+describe("set_application_stage", () => {
+  it("records a withdrawal after the fact for an application import_applications would leave unchanged", async () => {
+    recordScan([{ sourceId: "test", isFullScan: false, gigs: [{ sourceId: "test", externalId: "w", title: "Manager", url: "https://example.test/jobs/w" }] }]);
+    recordApplication({ gigKey: "test:w", channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null });
+    const { client, close } = await connectedClient();
+    try {
+      const args = { gigKey: "test:w", stage: "withdrawn", at: "2026-12-04T10:00:00Z", note: "Withdrew by mail" };
+      expect(parseJsonResult(await client.callTool({ name: "set_application_stage", arguments: args })))
+        .toMatchObject({ gigKey: "test:w", stage: "withdrawn", changed: true, from: "applied" });
+      expect(parseJsonResult(await client.callTool({ name: "set_application_stage", arguments: args })))
+        .toMatchObject({ changed: false });
+      const missing = await client.callTool({ name: "set_application_stage", arguments: { gigKey: "test:none", stage: "withdrawn" } });
+      expect(missing.isError).toBe(true);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe("get_apply_tally", () => {
   it("returns daily counts from the persisted attempt log", async () => {
     const id = startApplyAttempt({ gigKey: "test:1", platform: "lever" }, { now: "2026-12-03T23:59:00Z" });
