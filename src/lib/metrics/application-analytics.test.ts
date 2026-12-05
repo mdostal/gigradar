@@ -26,9 +26,9 @@ const gig: StoredGig = {
   unavailableSince: null, reappearedAt: null, outcomeReason: "rejected", outcomeNote: "The rate was above our budget.",
 };
 const applications = withApplicationDimensions([
-  { gigKey: gig.key, sourceId: "board", channel: "manual", resumeUsed: "platform", submittedAt: ago(10), dateKnown: true, stage: "rejected", stageUpdatedAt: ago(1) },
-  { gigKey: "board:two", sourceId: "board", channel: "manual", resumeUsed: null, submittedAt: ago(4), dateKnown: true, stage: "applied", stageUpdatedAt: ago(4) },
-  { gigKey: "mail:one", sourceId: "mail", channel: "mail", resumeUsed: null, submittedAt: ago(3), dateKnown: true, stage: "applied", stageUpdatedAt: ago(3) },
+  { gigKey: gig.key, sourceId: "board", channel: "manual", resumeUsed: "platform", submittedAt: ago(10), dateKnown: true, stage: "rejected", stageUpdatedAt: ago(1), lastInboundMessageAt: null, repliedSinceInbound: null },
+  { gigKey: "board:two", sourceId: "board", channel: "manual", resumeUsed: null, submittedAt: ago(4), dateKnown: true, stage: "applied", stageUpdatedAt: ago(4), lastInboundMessageAt: null, repliedSinceInbound: null },
+  { gigKey: "mail:one", sourceId: "mail", channel: "mail", resumeUsed: null, submittedAt: ago(3), dateKnown: true, stage: "applied", stageUpdatedAt: ago(3), lastInboundMessageAt: null, repliedSinceInbound: null },
 ], [gig]);
 const stage = (id: number, toStage: StageHistoryEntry["toStage"], daysAgo: number, event?: string): StageHistoryEntry => ({
   id, gigKey: gig.key, kind: event ? "event" : "stage", event: event ?? null,
