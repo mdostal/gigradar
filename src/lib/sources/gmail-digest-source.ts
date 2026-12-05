@@ -102,6 +102,24 @@ export async function gmailApiFetch(path: string, accessToken: string, signal?: 
   return res.json();
 }
 
+/**
+ * A Gmail API write (#295). Only receipt filing calls it, for a mailbox
+ * whose owner turned filing on and granted `gmail.modify`. The error
+ * carries the status only, never the response.
+ */
+export async function gmailApiPost(path: string, accessToken: string, body: unknown, signal?: AbortSignal): Promise<unknown> {
+  const res = await fetch(`${GMAIL_API_BASE}${path}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok) {
+    throw new Error(`${MODULE_PREFIX}: Gmail API request failed (${res.status}).`);
+  }
+  return res.json();
+}
+
 /** Depth-first search for the first text/html part, falling back to the first text/plain part -- a digest email's job links live in the HTML, plain text is a fallback for senders that don't send multipart. */
 export function extractBodyText(payload: GmailMessagePart | undefined, preferPlain = false): string | undefined {
   if (!payload) return undefined;

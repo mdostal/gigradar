@@ -32,6 +32,16 @@ All notable changes to this project are documented in this file.
   replaced by `prepare()`, which stops on the review screen and returns
   `{ readResumeFileName, submit }`.
 
+- **File application receipts under a label.** Each mailbox on the
+  **Mail** page has a new switch, off by default: gigradar moves automatic
+  "application received" mail for your recorded applications under a
+  label you name and out of the inbox. Rejections, interview and
+  assessment requests, questions and anything it is unsure about stay
+  put, and nothing is deleted. A dry run lists what would move without
+  touching the mailbox. Every move is listed with its message id and has
+  an Undo. Gmail's wider `gmail.modify` permission is asked for only for a
+  mailbox with filing on; IMAP needs a server that can move messages.
+
 - **Several mailboxes, with a guided setup.** Config has a new **Mail**
   page. Connect as many mailboxes as you use; each has its own sign-in and
   its own health (connected, needs sign-in, failing). Adding Gmail walks

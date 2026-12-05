@@ -9,7 +9,7 @@ import { finishEmbeddedCapture, type RawEmbeddedStorageState } from "@/lib/auth/
 import { sessionBackendFrom } from "@/lib/auth/session-backend";
 import { buildAuthorizationUrl, deleteTokenSet, loadTokenSet, storeTokenSet } from "@/lib/auth/oauth2";
 import { resolveOAuthClientCredentials } from "@/lib/auth/oauth-credentials";
-import { GMAIL_PROVIDER } from "@/lib/auth/oauth-providers/gmail";
+import { GMAIL_PROVIDER, gmailProviderFor } from "@/lib/auth/oauth-providers/gmail";
 import { resolveLlmCredential, setEnvVar } from "@/lib/config/env-store";
 import { type ConfigEdits, readRawConfig, saveConfig } from "@/lib/config/save";
 import { deleteResume, getResumePath, newResumeId, saveResume } from "@/lib/documents/resume-store";
@@ -758,7 +758,9 @@ export async function getAutoFireApprovedCountAction(sourceId: string, tier: Tie
 export async function startGmailOAuthAction(sourceId: string): Promise<ActionResult<{ authorizationUrl: string }>> {
   try {
     const { clientId } = resolveOAuthClientCredentials(sourceId, GMAIL_PROVIDER);
-    const { url } = buildAuthorizationUrl(GMAIL_PROVIDER, sourceId, clientId);
+    // Read-only, unless this mailbox's owner turned receipt filing on (#295).
+    const provider = gmailProviderFor(rawSourceConfigFor(readRawConfig().sources, sourceId));
+    const { url } = buildAuthorizationUrl(provider, sourceId, clientId);
     return actionOk({ authorizationUrl: url });
   } catch (e) {
     return actionErr(e);

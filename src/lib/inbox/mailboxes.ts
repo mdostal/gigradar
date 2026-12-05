@@ -13,6 +13,7 @@ import type { SourceConfig } from "../types.js";
 import { sweepGmailFollowups } from "./gmail-sweep.js";
 import { ImapSignInError } from "./imap-client.js";
 import { imapMailboxAddress, sweepImapFollowups, type ImapOptions } from "./imap-sweep.js";
+import { fileReceipts, receiptFilingSettings, type FilingOptions, type FilingResult } from "./receipt-filing.js";
 
 /** The `issues.source` of every mailbox problem this module's callers raise. */
 export const MAILBOX_ISSUE_SOURCE = "mailbox";
@@ -40,9 +41,11 @@ export interface MailboxSweepResult {
   outcome: MailboxRunOutcome;
   /** A src/lib-authored message; never a credential. */
   error?: string;
+  /** What receipt filing did after this read; absent when the mailbox has filing off or the read failed. */
+  filing?: FilingResult;
 }
 
-export type SweepOptions = ImapOptions & {
+export type SweepOptions = ImapOptions & Pick<FilingOptions, "gmailAccess"> & {
   sweepGmail?: typeof sweepGmailFollowups;
   sweepImap?: typeof sweepImapFollowups;
 };
@@ -73,13 +76,17 @@ export async function recordMailboxRead(
 
 /**
  * Reads one mailbox for replies and outcomes, and records how the read
- * went. Never throws: the outcome is the result. `source` must come from
+ * went. Then, only if the mailbox's owner turned receipt filing on
+ * (`settings.fileReceipts`), files the receipts that read found (#295).
+ * Never throws: the outcome is the result. `source` must come from
  * `loadConfig()`.
  */
-export function sweepMailbox(source: SourceConfig, sweptMailboxes: Set<string>, opts: SweepOptions = {}): Promise<MailboxSweepResult> {
-  return recordMailboxRead(source, () => source.kind === "imap-mailbox"
+export async function sweepMailbox(source: SourceConfig, sweptMailboxes: Set<string>, opts: SweepOptions = {}): Promise<MailboxSweepResult> {
+  const result = await recordMailboxRead(source, () => source.kind === "imap-mailbox"
     ? (opts.sweepImap ?? sweepImapFollowups)(source, sweptMailboxes, opts)
     : (opts.sweepGmail ?? sweepGmailFollowups)(source, sweptMailboxes, opts), opts);
+  if (result.outcome !== "ok" || !result.mailbox || !receiptFilingSettings(source).enabled) return result;
+  return { ...result, filing: await fileReceipts(source, result.mailbox, opts) };
 }
 
 export type MailboxState = "connected" | "needs-sign-in" | "failing" | "not-checked";
