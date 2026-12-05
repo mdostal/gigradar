@@ -26,7 +26,7 @@ vi.mock("@/lib/store/tracker-runs", () => ({
 }));
 
 it("shows the last successful changes alongside a later challenge and identifies mail-only boards", () => {
-  const html = renderToStaticMarkup(createElement(BoardSyncStatus));
+  const html = renderToStaticMarkup(createElement(BoardSyncStatus, {}));
   expect(html).toMatch(/datetime="2026-12-04T17:00:00.000Z"/i);
   expect(html).toContain("2 moved · 1 newly found");
   expect(html).toContain("Latest attempt needs sign-in");

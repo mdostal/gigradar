@@ -10,7 +10,7 @@ const utcDate = new Intl.DateTimeFormat("en", {
   timeZone: "UTC",
 });
 
-export function BoardSyncStatus({ staleOnly = false, now = Date.now() }: { staleOnly?: boolean; now?: number } = {}) {
+export function BoardSyncStatus({ staleOnly = false, now = Date.now() }: { staleOnly?: boolean; now?: number }) {
   registerAllTrackers();
   const { sources, trackerStaleAfterHours } = readRawConfig();
   const maxAge = typeof trackerStaleAfterHours === "number" && Number.isFinite(trackerStaleAfterHours) && trackerStaleAfterHours > 0
