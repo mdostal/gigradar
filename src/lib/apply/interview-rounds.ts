@@ -25,16 +25,10 @@ import {
   type RoundType,
   type StoredInterviewRound,
 } from "../store/interview-rounds.js";
+import { ROUND_TYPE_LABELS } from "../store/round-types.js";
 import { isValidTimeZone, toInstant } from "./zoned-time.js";
 
-export const ROUND_TYPE_LABELS: Record<RoundType, string> = {
-  "recruiter": "recruiter",
-  "hiring-manager": "hiring manager",
-  "technical": "technical",
-  "panel": "panel",
-  "ai-recorded": "AI or recorded",
-  "other": "interview",
-};
+export { ROUND_TYPE_LABELS };
 
 /** How far along an application is, for "did this round get it further". Ghosted counts as applied. */
 const PROGRESS: Partial<Record<ApplicationStage, number>> = { applied: 0, ghosted: 0, viewed: 1, assessment: 2, screen: 3, interview: 4 };

@@ -6,17 +6,10 @@
 import { getDb, withTransaction } from "./db.js";
 import type { DbOption } from "./gigs.js";
 
-/** "ai-recorded" is an AI-led or one-way recorded interview. "other" is a round whose type is not known yet. */
-export const ROUND_TYPES = ["recruiter", "hiring-manager", "technical", "panel", "ai-recorded", "other"] as const;
-export type RoundType = (typeof ROUND_TYPES)[number];
+import { ROUND_OUTCOMES, ROUND_SOURCES, ROUND_TYPES, type RoundOutcome, type RoundSource, type RoundType } from "./round-types.js";
 
-/** A round's result once known. No outcome (null) means it has not been decided or has not happened. */
-export const ROUND_OUTCOMES = ["advanced", "rejected", "cancelled", "no-show"] as const;
-export type RoundOutcome = (typeof ROUND_OUTCOMES)[number];
-
-/** Where the round was learned: the owner, a mail, or a calendar invite. */
-export const ROUND_SOURCES = ["manual", "mail", "calendar"] as const;
-export type RoundSource = (typeof ROUND_SOURCES)[number];
+export { ROUND_OUTCOMES, ROUND_SOURCES, ROUND_TYPES };
+export type { RoundOutcome, RoundSource, RoundType };
 
 export interface RoundPerson {
   name?: string;

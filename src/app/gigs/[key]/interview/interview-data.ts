@@ -7,8 +7,9 @@
 // "Secrets" contract requires by default.
 import { readRawConfig } from "@/lib/config/save";
 import { ConfigSchema } from "@/lib/config/schema";
-import { getDraft, getGig, getInterviewPrep } from "@/lib/store";
-import type { StoredDraft, StoredGig } from "@/lib/store";
+import { isValidTimeZone } from "@/lib/apply/zoned-time";
+import { getDraft, getGig, getInterviewPrep, listInterviewRounds } from "@/lib/store";
+import type { StoredDraft, StoredGig, StoredInterviewRound } from "@/lib/store";
 import type { PrepPacketContent } from "@/lib/apply/prep";
 import type { ApplyProfileConfig, Profile } from "@/lib/types";
 
@@ -18,6 +19,10 @@ export interface InterviewWorkspaceData {
   draft: StoredDraft | undefined;
   profile: Profile | undefined;
   applyProfile: ApplyProfileConfig | undefined;
+  /** The application's interview rounds (#298), in the order they were recorded. */
+  rounds: StoredInterviewRound[];
+  /** The profile's time zone when it is a zone name a round can be scheduled in, else "". */
+  defaultZone: string;
 }
 
 /** Returns `undefined` for an unknown key -- the page treats that as a real 404, not an empty workspace. */
@@ -35,5 +40,6 @@ export function loadInterviewWorkspaceData(key: string): InterviewWorkspaceData 
   const profile = parsedConfig.success ? parsedConfig.data.profile : undefined;
   const applyProfile = parsedConfig.success ? parsedConfig.data.applyProfile : undefined;
 
-  return { gig, prep, draft, profile, applyProfile };
+  const defaultZone = profile?.timezone && isValidTimeZone(profile.timezone) ? profile.timezone : "";
+  return { gig, prep, draft, profile, applyProfile, rounds: listInterviewRounds({ gigKey: key }), defaultZone };
 }
