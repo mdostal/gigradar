@@ -15,7 +15,7 @@ async function main() {
     },
   });
   const accountId = values.account;
-  if (!accountId || !["plan", "extractor", "import", "history"].includes(mode)) {
+  if (!accountId || !mode || !["plan", "extractor", "import", "history"].includes(mode)) {
     throw new Error("Usage: platform-watch <plan|extractor|import|history> --account <id> [--kind <kind> --url <url>] [--items <file|-> | --html <file|->] [--taken-at <ISO>]");
   }
   if (mode === "plan") return platformWatchPlan(accountId);
