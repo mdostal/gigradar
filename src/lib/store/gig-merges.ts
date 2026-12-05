@@ -10,6 +10,7 @@ type Snapshot = Record<string, Change[]>;
 // On a unique-key collision the first gig keeps the active record. The
 // duplicate's full record stays in the undo snapshot.
 const COLLISION_KEYS: Partial<Record<string, string[]>> = {
+  apply_queue: ["platform"],
   applications: [],
   application_drafts: [],
   interview_prep: [],
@@ -27,8 +28,18 @@ const TABLES = [
   "interview_prep", "interview_rounds", "assessment_requests", "inbox_followups",
   "autofire_decisions", "resume_review_suggestions", "adapter_run_results",
   "apply_queue", "apply_attempts", "needs_answer_gigs", "consent_log",
-  "person_applications", "company_applications", "interactions", "gig_aliases",
+  "person_applications", "company_applications", "interactions", "gig_aliases", "mail_moves",
 ] as const;
+
+const SNAPSHOT_TABLES = [...TABLES, "apply_cover_letter_settings", "apply_browser_reports"] as const;
+
+function queueCollisions(db: DatabaseSync, keep: string, duplicate: string) {
+  return db.prepare(`
+    SELECT discarded.id AS discarded, kept.id AS kept FROM apply_queue discarded
+    JOIN apply_queue kept ON kept.platform = discarded.platform
+    WHERE discarded.gig_key = ? AND kept.gig_key = ?
+  `).all(duplicate, keep) as { discarded: number; kept: number }[];
+}
 
 function rowsFor(db: DatabaseSync, table: string, keep: string, duplicate: string): Row[] {
   const key = table === "gigs" ? "key" : "gig_key";
@@ -61,18 +72,43 @@ export function mergeGigs(keepKey: string, duplicateKey: string, opts: DbOption 
     const active = db.prepare("SELECT id FROM gig_merges WHERE keep_key = ? AND duplicate_key = ? AND undone_at IS NULL")
       .get(keepKey, duplicateKey) as { id: number } | undefined;
     if (active) return { id: active.id };
-    const before = new Map(TABLES.map((table) => [table, rowsFor(db, table, keepKey, duplicateKey)]));
-    const gigs = before.get("gigs")!;
+    const collisions = queueCollisions(db, keepKey, duplicateKey);
+    const queueRelatedRows = new Map<string, Set<number>>();
+    for (const { discarded } of collisions) {
+      for (const [table, column] of [
+        ["apply_queue", "duplicate_of"], ["apply_attempts", "queue_id"],
+        ["apply_cover_letter_settings", "queue_id"], ["apply_browser_reports", "queue_id"],
+      ] as const) {
+        const ids = queueRelatedRows.get(table) ?? new Set<number>();
+        for (const row of db.prepare(`SELECT rowid AS id FROM ${table} WHERE ${column} = ?`).all(discarded)) {
+          ids.add(Number(row.id));
+        }
+        queueRelatedRows.set(table, ids);
+      }
+    }
+    const readRows = (table: typeof SNAPSHOT_TABLES[number]) => {
+      const rows = new Map<number, Row>();
+      if (table !== "apply_cover_letter_settings" && table !== "apply_browser_reports") {
+        for (const row of rowsFor(db, table, keepKey, duplicateKey)) rows.set(row.snapshot_rowid, row);
+      }
+      for (const id of queueRelatedRows.get(table) ?? []) {
+        const row = db.prepare(`SELECT rowid AS snapshot_rowid, * FROM ${table} WHERE rowid = ?`).get(id) as Row | undefined;
+        if (row) rows.set(id, row);
+      }
+      return rows;
+    };
+    const before = new Map(SNAPSHOT_TABLES.map((table) => [table, readRows(table)]));
+    const gigs = [...before.get("gigs")!.values()];
     const kept = gigs.find((gig) => gig.key === keepKey);
     const duplicate = gigs.find((gig) => gig.key === duplicateKey);
     if (!kept || !duplicate) throw new Error("Both gig keys must refer to existing gigs.");
-    if (before.get("apply_queue")!.some((row) => row.state === "running") ||
-        before.get("application_drafts")!.some((row) => row.status === "submitting")) {
+    if ([...before.get("apply_queue")!.values()].some((row) => row.state === "running") ||
+        [...before.get("application_drafts")!.values()].some((row) => row.status === "submitting")) {
       throw new Error("Wait for the active application submission before merging these gigs.");
     }
 
     db.exec("PRAGMA defer_foreign_keys = ON");
-    const applications = before.get("applications")!;
+    const applications = [...before.get("applications")!.values()];
     const primary = applications.find((app) => app.gig_key === keepKey);
     const secondary = applications.find((app) => app.gig_key === duplicateKey);
     if (secondary && (!primary || String(secondary.stage_updated_at ?? "") > String(primary.stage_updated_at ?? ""))) {
@@ -82,15 +118,20 @@ export function mergeGigs(keepKey: string, duplicateKey: string, opts: DbOption 
         .run(duplicate.status!, duplicate.outcome_reason ?? null, duplicate.outcome_note ?? null, keepKey);
     }
 
+    for (const { discarded, kept } of collisions) {
+      db.prepare("UPDATE apply_attempts SET queue_id = ? WHERE queue_id = ?").run(kept, discarded);
+      db.prepare("UPDATE apply_browser_reports SET queue_id = ? WHERE queue_id = ?").run(kept, discarded);
+      db.prepare("UPDATE apply_queue SET duplicate_of = NULLIF(?, id) WHERE duplicate_of = ?").run(kept, discarded);
+    }
     for (const table of TABLES) {
       if (table !== "gigs") moveRows(db, table, keepKey, duplicateKey);
     }
     db.prepare("DELETE FROM gigs WHERE key = ?").run(duplicateKey);
 
     const snapshot: Snapshot = {};
-    for (const table of TABLES) {
-      const after = new Map(rowsFor(db, table, keepKey, duplicateKey).map((row) => [row.snapshot_rowid, row]));
-      const changed = before.get(table)!.flatMap((row) => {
+    for (const table of SNAPSHOT_TABLES) {
+      const after = readRows(table);
+      const changed = [...before.get(table)!.values()].flatMap((row) => {
         const current = after.get(row.snapshot_rowid) ?? null;
         return JSON.stringify(row) === JSON.stringify(current) ? [] : [{ before: row, after: current }];
       });
@@ -120,7 +161,7 @@ export function undoGigMerge(id: number, opts: DbOption = {}): { id: number } {
 
     const snapshot = JSON.parse(merge.snapshot) as Snapshot;
     db.exec("PRAGMA defer_foreign_keys = ON");
-    for (const table of TABLES) {
+    for (const table of SNAPSHOT_TABLES) {
       const changes = snapshot[table] ?? [];
       for (const change of changes) {
         if (!change.after) continue;
