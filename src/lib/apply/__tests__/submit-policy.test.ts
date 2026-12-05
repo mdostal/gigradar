@@ -22,7 +22,8 @@ import { attemptSubmit } from "../submit-runner.js";
 const SOURCE = "policy-test-source";
 const NO_ADAPTER_SOURCE = "policy-test-no-adapter";
 const submit = vi.fn(async () => ({ ok: true as const, confirmation: "application #42 received" }));
-registerSubmitAdapter({ id: SOURCE, submit });
+// No resume is stored in these tests, so the review screen shows none.
+registerSubmitAdapter({ id: SOURCE, prepare: async () => ({ readResumeFileName: async () => null, submit }) });
 
 const GOOD: DraftContent = { coverText: "Dear hiring team, I'm excited to apply for this fractional CTO role given my background.", answers: {} };
 const NOW = "2026-01-02T00:00:00.000Z";

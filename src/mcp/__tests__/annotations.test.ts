@@ -77,6 +77,7 @@ const EXPECTED = {
   record_interview_debrief: WRITE_IDEMPOTENT,
   generate_round_prep: WRITE,
   save_config_section: WRITE,
+  save_resume_rules: WRITE_IDEMPOTENT,
   list_scheduling_requests: READ_ONLY,
   list_scheduling_send_log: READ_ONLY,
   review_scheduling_requests: WRITE_OPEN_WORLD,

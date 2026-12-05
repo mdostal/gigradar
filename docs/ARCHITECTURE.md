@@ -599,7 +599,7 @@ than assume this one generalizes.
 - [x] App icon picker (`icon-picker` story) — `Config.appIcon` (optional, defaults to `"iso-radar"`), an id into `src/lib/app-icons.ts`'s `APP_ICONS` registry (the original hand-drawn `"classic"` mark plus 10 Gemini-generated candidates). Drives the web app's favicon (`layout.tsx`'s `generateMetadata()`, reading raw config server-side) and a small nav-header mark, plus the desktop app's bundle icon (`src-tauri/icons/`, regenerated from the same source via `npx tauri icon`). A visual picker grid lives in `/config`'s new "Appearance" section, with a link to vote/suggest more on GitHub Discussions.
 - [x] Dashboard table rebuilt on TanStack Table (`src/app/dashboard-client.tsx`) — replaces the prior hand-rolled `<table>` + top filter panel. Every column now has both a sort control and its own filter control in the header: independent title/company text filters (previously one combined search box), tier/source/status filters, a min-rate threshold, a max-weekly-hours threshold, and a seen-within-window preset (24h/7d/30d) — the last three genuinely new. Sorting reuses `dashboard-sort.ts`'s `compareByField()` domain logic (tier/status rank, nullable-last, stable) unchanged via a thin `sortingFn` adapter.
 - [x] LLM+Playwright profile-assist, 3 autonomy modes (`profile-assist` epic) — `src/lib/apply/profile-suggest.ts` (single-shot suggest) and `src/lib/apply/profile-assist-loop.ts` (multi-turn `guided`/`full-auto` tool-use loop, ref-validated click/fill), at `/profile-assist`. See "LLM+Playwright profile-assist" below.
-- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 69 tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
+- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 70 tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
 - [x] Pantheon adapter (`pantheon-adapter` story, PANT-1207) — `/api/pantheon/*`: trigger a run, read its status, read the shortlist with per-rule reasons, stage (never submit) a draft; credentials via Pantheon's secrets facade. See "Pantheon adapter" below and [`docs/pantheon-adapter.md`](./pantheon-adapter.md).
 - [x] Real-Chrome spawn-then-attach + Portunus session backend + LLM capture-readiness check (`oauth-session-capture-v2` epic) — `src/lib/auth/real-chrome.ts`, `src/lib/auth/session-backend.ts`, `src/lib/auth/capture-guidance.ts`. Fixes Google OAuth rejecting Capture Login under `chromium.launch()`'s automation fingerprints. See "Real-Chrome sessions + Portunus backend" below.
 - [x] Custom, config-only LLM-driven `Source` adapters (`llm-custom-sources` epic) — `SourceConfig.kind: "custom-llm"`, `src/lib/sources/custom-llm-source.ts`, `src/lib/sources/custom-source-recipe.ts` (cached-selector-recipe fast path, LLM-derivation fallback), a "Custom (LLM)" toggle + "Test extraction now" in `/config`. The core/user-layer boundary fix this doc's own opening rule has been pointing at since the first epic — an owner adds ANY site with zero edits to this repo. See "Custom LLM sources" below.
@@ -1757,13 +1757,52 @@ cycle; if that reload fails the cycle is skipped.
   `autofire_decisions` row with its reasons.
 - **One runner.** `attemptSubmit()` (`submit-runner.ts`) evaluates, then
   `reserveApplicationSubmission()` (marks the draft `submitting` and holds
-  a slot under the cap, in one transaction) → `adapter.submit()` →
-  `recordApplication()`. On
+  a slot under the cap, in one transaction) → the resume check (see
+  "Resume choice per role") → `adapter.prepare()` → the review screen's
+  attached file is compared → `review.submit()` → `recordApplication()`. On
   failure the draft goes back to the status it had (a never-approved draft
   returns to `draft`, not `approved`) and an `error` issue is raised.
   Callers: the scheduler after an auto-draft, the MCP server's
   `submit_application`, and approving a draft under `on-approval` from
   the dashboard or the MCP server (`reviewDraft()`, `review.ts`).
+- **Resume choice per role** (`resume-choice.ts`, PANT-1840).
+  `chooseResume(gig, applyProfile, override)` is pure and returns the
+  resume and a one-sentence reason. Order: the owner's pick for this gig
+  (`resume_overrides` table), else the first `applyProfile.resumeRules`
+  entry whose title `pattern` or `keywords` match, else
+  `defaultResumeId`, else the only stored resume. With several resumes and
+  nothing that chooses one, the result is `none`: no fallback to the first
+  stored resume. Rules are edited in Config (Resumes) and through the MCP
+  tool `save_resume_rules`; a rule naming a resume that is not stored is
+  rejected on save. `runRadar()` puts the choice on every gig it returns,
+  inbox leads included; `stageApplication()` writes the draft against it
+  and saves `resumeId` and `resumeReason` in the draft, where the review
+  page shows them with a control to pick another resume.
+  Both submit paths enforce it:
+  - *Adapter path.* `attemptSubmit()` chooses again at send time and
+    stops if no resume is chosen or the draft was written against another
+    one. `SubmitAdapter.prepare()` receives the file (named
+    `gigradar-<content hash>.pdf`) and returns the site's review screen;
+    `submitReviewedApplication()` calls `review.submit()` only when that
+    screen shows exactly that file name (or no file when no resume is
+    stored). An adapter cannot submit without going through this.
+  - *Browser path.* `runNextApplication()` (`apply-loop.ts`) passes the
+    chosen resume to the engine as `item.resume`; with resumes stored and
+    none chosen it parks the item `needs-human` before a browser opens.
+    The LinkedIn driver's `reviewErrors()` fails the run when the review
+    step lists any file other than the chosen one, both before the policy
+    check and again right before the click. Other drivers upload the file
+    themselves and have no preselected resume to check.
+  Example with invented data (`resumeId` values come from `list_resumes`):
+  ```json
+  "applyProfile": {
+    "resumeRules": [
+      { "pattern": "\\b(ai|ml|agentic)\\b", "keywords": ["LLM", "agents"], "resumeId": "resume-ai", "note": "AI roles" },
+      { "pattern": "vp|head of|director", "resumeId": "resume-leadership" }
+    ],
+    "defaultResumeId": "resume-general"
+  }
+  ```
 - **No real `SubmitAdapter` ships in the core yet** (the GoFractional one
   is paused, see the roadmap). Until one is registered, `auto` and
   `on-approval` reach "no SubmitAdapter registered" on the adapter channel;
@@ -2932,7 +2971,7 @@ fixtures, not a live site.
 ## Agent integration: MCP server (`agent-integration` epic)
 
 `src/mcp/server.ts` (`npm run mcp`) exposes gigradar over the Model Context
-Protocol via stdio: 69 tools, registered from
+Protocol via stdio: 70 tools, registered from
 `src/mcp/tools/*.ts` and `src/mcp/apps/register.ts`, that cover the dashboard loop.
 They are thin clients of `src/lib` (shared helpers such as display filters
 and metrics live in `src/lib`, never `src/app`, which `src/mcp` must not

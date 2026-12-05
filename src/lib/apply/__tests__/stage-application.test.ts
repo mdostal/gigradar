@@ -156,7 +156,7 @@ describe("stageApplication: successful draft generation and persistence (AC7)", 
 
     const result = await stageApplication(makeMatchResult(gig, "green"), config, { kind: "api-key", provider: "anthropic", value: "fake-api-key" }, { db });
 
-    expect(mockGenerateDraft).toHaveBeenCalledWith(gig, config.profile, config.applyProfile, { kind: "api-key", provider: "anthropic", value: "fake-api-key" }, "cover-letter", undefined, config.applicationTerms, {}, [], []);
+    expect(mockGenerateDraft).toHaveBeenCalledWith(gig, config.profile, config.applyProfile, { kind: "api-key", provider: "anthropic", value: "fake-api-key" }, "cover-letter", null, config.applicationTerms, {}, [], []);
     expect(result).toEqual({ gig, content, status: "draft" });
 
     const stored = getDraft(`${gig.sourceId}:${gig.externalId}`, { db });
@@ -179,7 +179,7 @@ describe("stageApplication: successful draft generation and persistence (AC7)", 
     mockGenerateDraft.mockResolvedValueOnce({ coverText: "Next draft", answers: {} });
     await stageApplication(makeMatchResult(nextGig, "green"), config, credential, { db });
     expect(mockGenerateDraft).toHaveBeenCalledWith(
-      nextGig, config.profile, config.applyProfile, credential, "cover-letter", undefined, undefined, {},
+      nextGig, config.profile, config.applyProfile, credential, "cover-letter", null, undefined, {},
       [{ id: expect.any(String), question: "Availability?", answer: "Tuesdays" }], ["i move mountains"],
     );
   });
