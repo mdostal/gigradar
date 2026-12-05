@@ -50,6 +50,7 @@ import {
   requeueApplyItem,
   listApplicantAnswers,
   listApplyQueue,
+  listApplyPlatformSignals,
   listNeedsAnswer,
   logConsent,
   raiseNeedsAnswer,
@@ -563,6 +564,8 @@ export interface ApplyPlatformOverview {
   remainingToday: number | null;
   /** The platform told us to stop until this time, if it did. */
   holdUntil: string | null;
+  reserveSlots: number | null;
+  reserveObservedAt: string | null;
 }
 
 /** Everything the dashboard and the MCP overview show: the queue by platform, what waits on the owner, and the tally. */
@@ -570,26 +573,35 @@ export function applyOverview(config: Pick<Config, "apply">, opts: DbOption & { 
   const now = opts.now ?? new Date().toISOString();
   const queue = listApplyQueue({}, { db: opts.db });
   const platforms = new Map<string, ApplyPlatformOverview>();
-  for (const item of queue) {
-    let p = platforms.get(item.platform);
-    if (!p) {
-      p = {
-        platform: item.platform,
-        queued: 0,
-        running: 0,
-        parked: 0,
-        deferred: 0,
-        done: 0,
-        dailyCap: platformDailyCap(item.platform, config),
-        remainingToday: remainingToday(item.platform, config, { db: opts.db, now }),
-        holdUntil: getPlatformHold(item.platform, { db: opts.db, now }),
-      };
-      platforms.set(item.platform, p);
-    }
-    p[item.state] += 1;
+  const signals = new Map(listApplyPlatformSignals(now, { db: opts.db }).map((signal) => [signal.platform, signal]));
+  for (const platform of new Set([...queue.map((item) => item.platform), ...signals.keys()])) {
+    const signal = signals.get(platform);
+    platforms.set(platform, {
+      platform,
+      queued: 0,
+      running: 0,
+      parked: 0,
+      deferred: 0,
+      done: 0,
+      dailyCap: platformDailyCap(platform, config),
+      remainingToday: remainingToday(platform, config, { db: opts.db, now }),
+      holdUntil: getPlatformHold(platform, { db: opts.db, now }),
+      reserveSlots: signal?.reserveSlots ?? null,
+      reserveObservedAt: signal?.observedAt ?? null,
+    });
   }
+  for (const item of queue) platforms.get(item.platform)![item.state] += 1;
   const parked = queue.filter((i) => i.state === "parked");
-  const needsAnswer = listNeedsAnswer({ status: "open" }, { db: opts.db });
+  const queueByPosting = new Map(queue.map((item) => [`${item.gigKey}\u0000${item.platform}`, item]));
+  const needsAnswer = listNeedsAnswer({ status: "open" }, { db: opts.db }).map((question) => ({
+    ...question,
+    gigs: question.gigs.map((link) => {
+      const posting = queueByPosting.get(`${link.gigKey}\u0000${link.platform}`);
+      if (posting) return { ...link, url: posting.url, title: posting.role };
+      const gig = getGig(link.gigKey, { db: opts.db });
+      return { ...link, url: gig?.url ?? null, title: gig?.title ?? link.gigKey };
+    }),
+  }));
   const openQuestionGigs = new Set(needsAnswer.flatMap((n) => n.gigs.map((g) => `${g.gigKey}\u0000${g.platform}`)));
   return {
     platforms: [...platforms.values()].sort((a, b) => a.platform.localeCompare(b.platform)),

@@ -700,6 +700,29 @@ export function getPlatformHold(platform: string, opts: NowOption = {}): string 
   return row?.until ?? null;
 }
 
+/** Latest fresh browser budget per platform, plus platforms on an active hold. */
+export function listApplyPlatformSignals(now: string, opts: DbOption = {}): {
+  platform: string;
+  reserveSlots: number | null;
+  observedAt: string | null;
+}[] {
+  const db = opts.db ?? getDb();
+  const cutoff = new Date(Date.parse(now) - 86_400_000).toISOString();
+  return db.prepare(`
+    WITH budgets AS (
+      SELECT platform, reserve_slots, observed_at,
+        ROW_NUMBER() OVER (PARTITION BY platform ORDER BY observed_at DESC, rowid DESC) AS rank
+      FROM apply_browser_reports
+      WHERE reserve_slots IS NOT NULL AND observed_at > ?
+    )
+    SELECT platform, reserve_slots AS reserveSlots, observed_at AS observedAt
+    FROM budgets WHERE rank = 1
+    UNION ALL
+    SELECT platform, NULL, NULL FROM apply_platform_holds h
+    WHERE until > ? AND NOT EXISTS (SELECT 1 FROM budgets b WHERE b.platform = h.platform)
+  `).all(cutoff, now) as unknown as { platform: string; reserveSlots: number | null; observedAt: string | null }[];
+}
+
 /**
  * Lifts a platform's hold early (the person knows the limit has reset).
  * The platform's items that were deferred by the rate limit lose their own

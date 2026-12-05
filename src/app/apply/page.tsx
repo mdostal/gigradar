@@ -82,7 +82,8 @@ export default function ApplyPage() {
                   <th scope="col" className="p-2 text-right">Waiting on you</th>
                   <th scope="col" className="p-2 text-right">Deferred</th>
                   <th scope="col" className="p-2 text-right">Done</th>
-                  <th scope="col" className="p-2 text-right">Left today</th>
+                  <th scope="col" className="p-2 text-right">Left under daily cap</th>
+                  <th scope="col" className="p-2 text-right">Reported reserve slots</th>
                   <th scope="col" className="p-2">On hold until</th>
                 </tr>
               </thead>
@@ -96,6 +97,14 @@ export default function ApplyPage() {
                     <td className="p-2 text-right tabular-nums">{p.deferred}</td>
                     <td className="p-2 text-right tabular-nums">{p.done}</td>
                     <td className="p-2 text-right tabular-nums">{p.dailyCap === null ? "No cap" : `${p.remainingToday} of ${p.dailyCap}`}</td>
+                    <td className="p-2 text-right tabular-nums">
+                      {p.reserveObservedAt ? (
+                        <>
+                          {p.reserveSlots}
+                          <span className="block text-xs text-brand-text-dim">{when(p.reserveObservedAt)}</span>
+                        </>
+                      ) : "—"}
+                    </td>
                     <td className="p-2">{p.holdUntil ? when(p.holdUntil) : "—"}</td>
                   </tr>
                 ))}
@@ -111,11 +120,21 @@ export default function ApplyPage() {
           <ul className="mt-2 space-y-3">
             {overview.needsAnswer.map((n) => (
               <li key={n.id} className="rounded-lg border border-brand-border p-4">
-                <p className="font-medium">{n.question}</p>
+                <p className="whitespace-pre-wrap font-medium">{n.question}</p>
                 <p className="mt-1 text-sm text-brand-text-dim">
                   {n.gigs.length} {n.gigs.length === 1 ? "application is" : "applications are"} waiting
                   {n.scope === "posting" ? " · specific to this posting" : " · your answer is reused wherever this is asked"}
                 </p>
+                <ul className="mt-1 space-y-1 text-sm">
+                  {n.gigs.map((gig) => (
+                    <li key={JSON.stringify([gig.gigKey, gig.platform])}>
+                      {gig.url && /^https?:\/\//i.test(gig.url) ? (
+                        <a href={gig.url} target="_blank" rel="noreferrer" className="text-brand-accent hover:underline">{gig.title}</a>
+                      ) : gig.title}
+                      <span className="text-brand-text-dim"> · {gig.platform}</span>
+                    </li>
+                  ))}
+                </ul>
                 <form action={answerNeededAction} className="mt-3 space-y-2">
                   <input type="hidden" name="id" value={n.id} />
                   <label className="block text-sm" htmlFor={`answer-${n.id}`}>Your answer</label>
@@ -148,7 +167,7 @@ export default function ApplyPage() {
 
       <section className="mt-8" aria-labelledby="awaiting-send-heading">
         <h2 id="awaiting-send-heading" className="text-lg font-semibold">Filled, not sent ({overview.awaitingSend.length})</h2>
-        <ParkedList items={overview.awaitingSend} empty="No filled forms are waiting on your submit policy." action="Try again" canMarkSent />
+        <ParkedList items={overview.awaitingSend} empty="No filled forms are waiting to be sent." action="Put back in the queue" canMarkSent />
       </section>
 
       <section className="mt-8" aria-labelledby="blocked-heading">

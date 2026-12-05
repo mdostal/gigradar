@@ -128,6 +128,7 @@ export {
   getApplyItem,
   getPlatformHold,
   listApplyQueue,
+  listApplyPlatformSignals,
   queueStateForStatus,
   recoverStaleApplyItems,
   requeueAnswered,
