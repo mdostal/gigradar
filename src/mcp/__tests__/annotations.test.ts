@@ -42,6 +42,7 @@ const EXPECTED = {
   engage_kill_switch: WRITE_IDEMPOTENT,
   set_submit_policy: WRITE_IDEMPOTENT,
   remember_answer: WRITE_IDEMPOTENT,
+  save_profile_rule: WRITE_IDEMPOTENT,
   remember_person: WRITE_IDEMPOTENT,
   get_person: READ_ONLY,
   search_people: READ_ONLY,
