@@ -10,13 +10,11 @@ import { dismissNeedsAnswer, getApplyItem } from "@/lib/store";
 import { coverLetterSettingsSchema, recommendCoverLetter } from "@/lib/apply/cover-letter";
 import { generateDraft } from "@/lib/apply/draft";
 import { resolveLlmCredential } from "@/lib/config/env-store";
-import { readRawConfig } from "@/lib/config/save";
-import { ConfigSchema } from "@/lib/config/schema";
 import { listConfirmedDraftAnswers } from "@/lib/content/answer-sources";
 import { reviewSentences } from "@/lib/content/review";
 import { listCoverLetterSettings, saveCoverLetterSettings } from "@/lib/store/cover-letters";
 import { listAvoidedDraftPhrases } from "@/lib/store/draft-learning";
-import { coverLetterPosting, coverLetterResume, coverLetterSettings } from "./cover-letter-context";
+import { coverLetterPosting, coverLetterResume, coverLetterSettings, readCoverLetterConfig } from "./cover-letter-context";
 
 function positiveInt(value: FormDataEntryValue | null, what: string): number {
   const n = Number(value);
@@ -75,9 +73,8 @@ export async function draftCoverLetterAction(id: number): Promise<{ text?: strin
   const item = getApplyItem(id);
   if (!item || item.state === "done") return { error: "This application is no longer in the queue." };
 
-  const parsed = ConfigSchema.safeParse(readRawConfig());
-  if (!parsed.success) return { error: "Complete your profile in Config to draft a cover letter." };
-  const config = parsed.data;
+  const config = readCoverLetterConfig();
+  if (!config) return { error: "Complete your profile in Config to draft a cover letter." };
   const credential = resolveLlmCredential();
   if (!credential) return { error: "Set up a drafting provider in Config first." };
 
@@ -95,7 +92,8 @@ export async function draftCoverLetterAction(id: number): Promise<{ text?: strin
       listAvoidedDraftPhrases(), undefined,
       { recipient: choice === "short note" ? settings.recipient || "[Recipient name]" : undefined },
     );
-    const unverified = new Set(draft.grounding?.warnings.filter(({ reason }) => reason === "unsourced").map(({ sentence }) => sentence));
+    if (!draft.grounding) return { error: "The draft could not be checked against your saved evidence." };
+    const unverified = new Set(draft.grounding.warnings.filter(({ reason }) => reason === "unsourced").map(({ sentence }) => sentence));
     const text = reviewSentences({ coverText: draft.coverText, answers: {} })
       .map(({ sentence }) => unverified.has(sentence) ? "[Add a verified detail.]" : sentence)
       .join(" ");

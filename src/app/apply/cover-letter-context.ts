@@ -1,8 +1,18 @@
 import { defaultCoverLetterSettings, type CoverLetterSettings } from "@/lib/apply/cover-letter";
+import { ConfigSchema } from "@/lib/config/schema";
+import { readRawConfig } from "@/lib/config/save";
 import { extractPdfText } from "@/lib/content/ingest";
 import { loadResume, pickResume } from "@/lib/documents/resume-store";
 import { getDraft, getGig, listNeedsAnswer, type StoredApplyQueueItem, type StoredNeedsAnswer } from "@/lib/store";
 import type { Config, Gig } from "@/lib/types";
+
+export function readCoverLetterConfig(): Config | undefined {
+  try {
+    return ConfigSchema.safeParse(readRawConfig()).data;
+  } catch {
+    return undefined;
+  }
+}
 
 export function coverLetterPosting(item: StoredApplyQueueItem): Gig {
   return getGig(item.gigKey) ?? {
@@ -30,10 +40,10 @@ export async function coverLetterResume(item: StoredApplyQueueItem, config?: Con
     ?? pickResume(config?.applyProfile?.resumes);
   if (!resume) return {};
   if (!cache.has(resume.path)) {
-    const file = loadResume(resume.path);
-    cache.set(resume.path, file?.mediaType === "application/pdf"
-      ? extractPdfText(file.data).catch(() => undefined)
-      : Promise.resolve(file?.data.toString("utf8")));
+    cache.set(resume.path, Promise.resolve().then(() => {
+      const file = loadResume(resume.path);
+      return file?.mediaType === "application/pdf" ? extractPdfText(file.data) : file?.data.toString("utf8");
+    }).catch(() => undefined));
   }
   return { id: resume.id, text: await cache.get(resume.path) };
 }

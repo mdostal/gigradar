@@ -10,9 +10,8 @@ import type { Config } from "@/lib/types";
 import { answerNeededAction, dismissNeededAction, markSentAction, requeueApplyItemAction, saveLetterSettingsAction } from "./actions";
 
 import { coverLetterChoices, coverLetterForms, defaultCoverLetterSettings, recommendCoverLetter } from "@/lib/apply/cover-letter";
-import { ConfigSchema } from "@/lib/config/schema";
 import { listCoverLetterSettings } from "@/lib/store/cover-letters";
-import { coverLetterPosting, coverLetterResume, coverLetterSettings } from "./cover-letter-context";
+import { coverLetterPosting, coverLetterResume, coverLetterSettings, readCoverLetterConfig } from "./cover-letter-context";
 import { CoverLetterDraft } from "./cover-letter-draft";
 
 export const dynamic = "force-dynamic";
@@ -68,7 +67,7 @@ export default async function ApplyPage() {
   const overview = applyOverview(applyLimits());
   const attempts = listApplyAttempts({ limit: 25 });
 
-  const config = ConfigSchema.safeParse(readRawConfig()).data;
+  const config = readCoverLetterConfig();
   const storedSettings = listCoverLetterSettings();
   const resumeCache = new Map<string, Promise<string | undefined>>();
   const applications = await Promise.all(listApplyQueue({ state: ["queued", "running", "parked", "deferred"] }).map(async (item) => {
