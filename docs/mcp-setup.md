@@ -33,7 +33,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_gig` | read-only | One gig by key, with its gate verdict (each rule's outcome and reason) against its primary group. |
 | `explain_gate` | read-only | Why a gig passed or was rejected by a group, rule by rule, in the gate's own words. |
 | `get_status_summary` | read-only | Sources configured and needing attention, profile completeness, last scan. |
-| `get_metrics` | read-only | The `/metrics` rollups: status and outcome counts, the draft funnel, daily discovered and submitted series. |
+| `get_metrics` | read-only | The `/metrics` rollups: status and outcome counts, the draft funnel, daily discovered and submitted series, and assessment invites by kind and policy verdict. |
 | `list_content` | read-only | List applicant library metadata. |
 | `search_content` | read-only | Search enabled applicant library excerpts. |
 | `add_content` | write, idempotent | Save applicant-provided writing in the user data directory. |
@@ -90,7 +90,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `update_draft_content` | write | Edit a draft's cover text and answers. Only while it is a `draft`. |
 | `set_draft_status` | write, open-world | Approve or reject a draft. Under the `on-approval` mode, approving submits it (when the source has a submit adapter). |
 | `submit_application` | write, open-world | Submit one gig's draft now through its source's submit adapter, if the policy allows it. |
-| `check_submit` | write | Ask the policy whether an agent that fills the form itself may send this one. Records the decision. |
+| `check_submit` | write | Ask whether an agent that fills the form itself may send this one: give the gig `key`, or the job `url` from any channel (a LinkedIn post or repost, a board listing or out-link, the employer's ATS page) with `company` and `title`. Reports `alreadyApplied` and the `priorApplications` that matched: the same ATS job or listing at any age, or the same employer and normalised title within 90 days, including imported and tracker-recorded applications. Allowed only when the policy fires and nothing matched. Records the decision; reserves nothing. |
 | `list_application_due` | read-only | List application deadlines, replies needed, applications awaiting a response and networking follow-ups, ordered by time. |
 | `get_daily_brief` | read-only | The daily brief per line of work (config group), or one line with `groupId`: the top new opportunities ranked by pay, fit and closing date, the actions due from the owner, and what happened since yesterday. Stores nothing; the scheduler builds the top list. |
 | `get_apply_tally` | read-only | Count application attempts by UTC day, platform and status, optionally after a timestamp. |
@@ -102,9 +102,10 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `answer_needed` | write, idempotent | Record your answer to one of those: saved to answer memory, the item closed, the waiting applications requeued. |
 | `list_apply_attempts` | read-only | The result log, newest first: status, driver, resume, reasons, and which questions were answered from where (never the values). |
 | `list_consents` | read-only | Every consent a form asked for, verbatim, with the decision and its source. |
-| `record_application` | write, idempotent | Record a sent application for an existing gig with channel, resume, answers, confirmation and optionally the address it went out from (`sentFrom`). View it under Applied. |
-| `import_applications` | write, idempotent | Record up to 500 applications made elsewhere, without a scan: `url`, `title`, `channel`, `submittedAt`, optional `company`, `resumeUsed`, `stage`. Matched to a stored gig by source id + external id, then URL; otherwise stored under the `import` source. |
-| `mark_draft_submitted` | write | Record a submission made outside gigradar's submit adapters (by you, or by the agent after `check_submit`). Sends nothing itself. |
+| `record_application` | write, idempotent | Record a sent application with channel, resume, answers, confirmation, optionally the address it went out from (`sentFrom`), and the `atsUrl` and `boardUrl` it was made on, so a later check matches on either. Give the `gigKey`, or the URLs (plus `title` and `company` for a job gigradar has not stored). Never refused for an earlier application. View it under Applied. |
+| `import_applications` | write, idempotent | Record up to 500 applications made elsewhere, without a scan: `url`, `title`, `channel`, `submittedAt`, optional `company`, `atsUrl`, `boardUrl`, `resumeUsed`, `stage`. A legacy tab-separated log imports from the command line with `npm run apply:import-log -- <file.tsv>`. Matched to a stored gig by source id + external id, then URL; otherwise stored under the `import` source. An application already recorded is left as it is. |
+| `set_application_stage` | write, idempotent | Record a stage after the fact for an existing application: `gigKey`, `stage` (any ledger stage, or `assessment-declined`), optional `at` and `note`. `withdrawn` and `assessment-declined` also mark the gig's assessment invites declined. |
+| `mark_draft_submitted` | write | Record a submission made outside gigradar's submit adapters (by you, or by the agent after `check_submit`), with optional `channel`, `atsUrl` and `boardUrl`. Sends nothing itself. |
 | `generate_prep_packet` | write | Generate and store an interview prep packet (LLM). |
 | `save_resume_rules` | write | Replace ordered resume rules and the default resume. Use `list_resumes` for IDs and `get_config` for current rules. |
 | `list_pipeline` | read-only | Every active conversation with its rounds, next step and date. |
@@ -146,9 +147,24 @@ Two ways an application gets sent:
   `get_submit_policy`). The scheduler, `submit_application` and approving
   under `on-approval` all use it.
 - **The agent fills the form** in a browser, for a source with no adapter.
-  It calls `check_submit` first. If the policy allows it, it submits and
-  calls `mark_draft_submitted`; if not, it fills the form and stops before
-  the final submit.
+  It calls `check_submit` with the URL before opening the form. If it reports
+  an earlier application to the same job, it does not apply. If the policy
+  allows it, it submits and records it straight away with
+  `mark_draft_submitted` or `record_application`, passing the ATS and board
+  URLs. If not, it fills the form and stops before the final submit.
+
+**One application per job.** The same role reaches you as a LinkedIn post and
+its reposts, other boards' listings and out-links, and the employer's own
+careers page. gigradar resolves a URL to the employer's ATS job where the URL
+says it (Greenhouse, Lever, Ashby, Workable, SmartRecruiters and Workday links,
+`gh_jid` / `ashby_jid` / `lever_jid` on a careers page, or an out-link wrapping
+one). It does not apply again when an earlier application names the same job,
+at any age, or the same employer and normalised title within 90 days. The
+check reads every recorded application: gigradar's own, ones an agent recorded,
+tracker imports and imported logs. Its own apply drivers and submit adapters
+run the same check before opening a form. From the command line:
+`npm run apply:check -- <url> [--company <name>] [--title <title>] [--json]`
+exits 2 when an earlier application is on record.
 
 Every decision, sent or not, is written to the `autofire_decisions` log
 with its reasons.

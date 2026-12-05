@@ -192,6 +192,7 @@ describe("createServer: tool registration", () => {
         "search_content",
         "search_people",
         "search_profile",
+        "set_application_stage",
         "set_draft_status",
         "set_scheduling_policy",
         "set_submit_policy",
@@ -258,6 +259,25 @@ describe("list_application_due", () => {
         { gigKey: "test:sooner", at: "2027-01-01T15:00:00.000Z" },
         { gigKey: "test:later", at: "2027-01-01T16:00:00.000Z" },
       ]);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("set_application_stage", () => {
+  it("records a withdrawal after the fact for an application import_applications would leave unchanged", async () => {
+    recordScan([{ sourceId: "test", isFullScan: false, gigs: [{ sourceId: "test", externalId: "w", title: "Manager", url: "https://example.test/jobs/w" }] }]);
+    recordApplication({ gigKey: "test:w", channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null });
+    const { client, close } = await connectedClient();
+    try {
+      const args = { gigKey: "test:w", stage: "withdrawn", at: "2026-12-04T10:00:00Z", note: "Withdrew by mail" };
+      expect(parseJsonResult(await client.callTool({ name: "set_application_stage", arguments: args })))
+        .toMatchObject({ gigKey: "test:w", stage: "withdrawn", changed: true, from: "applied" });
+      expect(parseJsonResult(await client.callTool({ name: "set_application_stage", arguments: args })))
+        .toMatchObject({ changed: false });
+      const missing = await client.callTool({ name: "set_application_stage", arguments: { gigKey: "test:none", stage: "withdrawn" } });
+      expect(missing.isError).toBe(true);
     } finally {
       await close();
     }

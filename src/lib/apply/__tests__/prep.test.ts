@@ -471,6 +471,7 @@ describe("generatePrepPacket: relationship history", () => {
           rejected: 1,
           lastOutcome: { outcome: "rejected", at: "2026-02-10T09:00:00.000Z", gigKey: "braintrust:99" },
           gigKeys: ["braintrust:123", "braintrust:99"],
+          assessments: { invites: [], algorithmQuizSteps: [] },
         },
       },
     ],

@@ -160,6 +160,19 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     notificationPages: [],
   },
   {
+    // PANT-1960: every Ladders address here is unconfirmed (no Ladders
+    // account was available when the source was built).
+    id: "ladders",
+    label: "Ladders",
+    home: "https://www.theladders.com/",
+    sourceIds: ["ladders"],
+    trackerIds: [],
+    profilePages: [page("Profile", "https://www.theladders.com/member/profile", false)],
+    programPages: [page("Matches", "https://www.theladders.com/jobs/matches", false)],
+    notificationPages: [],
+    signInUrl: "https://www.theladders.com/login",
+  },
+  {
     id: "axialsearch",
     label: "Axial Search",
     home: "https://axialsearch.com/jobs",
@@ -174,9 +187,86 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.builtin),
     label: "BuiltIn",
     home: "https://builtin.com/",
-    sourceIds: ["builtin"],
-    trackerIds: [],
+    // PANT-1963: the signed-in source, its applied tracker and every address
+    // added for them are unconfirmed (no Built In account was available).
+    sourceIds: ["builtin", "builtin-signed-in"],
+    trackerIds: ["builtin"],
+    profilePages: [page("Profile", "https://builtin.com/my-profile", false)],
+    programPages: [page("Applied jobs", "https://builtin.com/my-jobs/applied", false)],
+    notificationPages: [],
+    signInUrl: "https://builtin.com/auth/login",
+  },
+  // PANT-1963: the major job boards. Every address below is unconfirmed (no
+  // account on any of them was available when the sources were built).
+  {
+    id: "indeed",
+    label: "Indeed",
+    home: "https://www.indeed.com/",
+    sourceIds: ["indeed"],
+    trackerIds: ["indeed"],
+    profilePages: [page("Profile", "https://profile.indeed.com/", false)],
+    programPages: [page("Applied jobs", "https://myjobs.indeed.com/applied", false)],
+    notificationPages: [],
+    signInUrl: "https://secure.indeed.com/auth",
+  },
+  {
+    id: "ziprecruiter",
+    label: "ZipRecruiter",
+    home: "https://www.ziprecruiter.com/",
+    sourceIds: ["ziprecruiter"],
+    trackerIds: ["ziprecruiter"],
+    profilePages: [page("Profile", "https://www.ziprecruiter.com/candidate/profile", false)],
+    programPages: [page("Applied jobs", "https://www.ziprecruiter.com/candidate/my-jobs/applied", false)],
+    notificationPages: [],
+    signInUrl: "https://www.ziprecruiter.com/authn/login",
+  },
+  {
+    id: "dice",
+    label: "Dice",
+    home: "https://www.dice.com/",
+    sourceIds: ["dice"],
+    trackerIds: ["dice"],
+    profilePages: [page("Profile", "https://www.dice.com/dashboard/profiles", false)],
+    programPages: [page("Applied jobs", "https://www.dice.com/dashboard/jobs/applied", false)],
+    notificationPages: [],
+    signInUrl: "https://www.dice.com/dashboard/login",
+  },
+  {
+    id: "glassdoor",
+    label: "Glassdoor",
+    home: "https://www.glassdoor.com/",
+    sourceIds: ["glassdoor"],
+    trackerIds: ["glassdoor"],
+    profilePages: [page("Profile", "https://www.glassdoor.com/member/profile/index.htm", false)],
+    programPages: [page("Applied jobs", "https://www.glassdoor.com/member/jobs/applied", false)],
+    notificationPages: [],
+    signInUrl: "https://www.glassdoor.com/profile/login_input.htm",
+  },
+  // ATS candidate accounts (PANT-1962): no source, read from a signed-in browser.
+  {
+    id: "mygreenhouse",
+    label: "MyGreenhouse",
+    // Sends a signed-out visitor to /users/sign_in (checked live 2026-12-05).
+    home: "https://my.greenhouse.io/",
+    sourceIds: [],
+    trackerIds: ["mygreenhouse"],
     profilePages: [],
+    // The signed-in applications list was not seen live.
+    programPages: [page("Applications", "https://my.greenhouse.io/", false)],
+    notificationPages: [],
+    // Signs in with a one-time code it emails each time; the person types it.
+    signInUrl: "https://my.greenhouse.io/users/sign_in",
+  },
+  {
+    id: "workday",
+    label: "Workday (one account per employer)",
+    home: "https://www.workday.com/",
+    sourceIds: [],
+    trackerIds: ["workday"],
+    profilePages: [],
+    // Each tenant's candidate home, <tenant>.wdN.myworkdayjobs.com/<site>/userHome,
+    // sends a signed-out visitor to /<site>/login (checked live 2026-12-05).
+    // The tenants are on the account (`tenants`), not here.
     programPages: [],
     notificationPages: [],
   },

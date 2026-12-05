@@ -1,11 +1,13 @@
 import { listApplicationDue } from "../../lib/store/application-due.js";
 import { ApplicationDueConfigSchema } from "../../lib/config/schema.js";
+import { readDailyConfig } from "../../lib/daily/settings.js";
+import { RECORDABLE_STAGES, recordApplicationStage } from "../../lib/store/application-stage-record.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { applyTally } from "../../lib/store/apply-attempts.js";
 import { APPLICATION_STAGES } from "../../lib/store/application-stages.js";
-import { importApplications, recordApplication } from "../../lib/store/applications.js";
+import { gigForApplicationUrls, importApplications, recordApplication } from "../../lib/store/applications.js";
 import { readDailyBrief, readDailyBriefs } from "../../lib/daily/index.js";
 import { READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
 
@@ -17,10 +19,14 @@ const answerSetUsed = z.string().trim().min(1).max(200).nullable().optional()
 export function registerApplicationTools(server: McpServer): void {
   server.registerTool("list_application_due", {
     title: "List application deadlines and follow-ups",
-    description: "Read the local time-ordered due list, including pre-start assessment briefings, deadlines, replies needed and applications waiting for a response.",
+    description: "Read the local time-ordered due list, including pre-start assessment briefings with the take/decline/ask verdict under the owner's assessment policy (and the drafted reply to a declined invite), deadlines, replies needed and applications waiting for a response.",
     inputSchema: {},
     annotations: READ_ONLY,
-  }, () => runTool(() => listApplicationDue(ApplicationDueConfigSchema.safeParse(readRawConfig()?.applicationDue).data)));
+  }, () => runTool(() => {
+    const raw = readRawConfig();
+    const { timezone, assessmentPolicy } = readDailyConfig(raw);
+    return listApplicationDue(ApplicationDueConfigSchema.safeParse(raw?.applicationDue).data, Date.now(), { policy: assessmentPolicy, timezone });
+  }));
 
   server.registerTool("get_daily_brief", {
     title: "Read the daily brief per line of work",
@@ -48,9 +54,13 @@ export function registerApplicationTools(server: McpServer): void {
 
   server.registerTool("record_application", {
     title: "Record a sent application",
-    description: "Record an application after it has been sent. Stores the actual channel, resume, cover letter, answers and observed confirmation. This local write never submits an application.",
+    description: "Record an application right after it has been sent (a confirmed submit). Stores the actual channel, resume, cover letter, answers, observed confirmation, and the employer ATS URL and board URL, so a later check_submit matches the job on either. Give the gigKey, or the URLs with the title and company to record it against the stored gig they name (or a new one). This local write never submits an application, and is never refused for an earlier application.",
     inputSchema: {
-      gigKey: z.string().trim().min(1),
+      gigKey: z.string().trim().min(1).optional().describe("The stored gig. Omit to find it by atsUrl/boardUrl."),
+      atsUrl: z.string().url().optional().describe("The employer ATS page the form was on (Greenhouse, Lever, Ashby, Workday...)."),
+      boardUrl: z.string().url().optional().describe("The board listing the job came through (LinkedIn, Ladders, Jobgether...), when it was not the ATS itself."),
+      title: z.string().trim().min(1).max(300).optional().describe("The job title, needed when no stored gig matches the URLs."),
+      company: z.string().trim().min(1).max(200).optional().describe("The employer, when no stored gig matches the URLs."),
       channel: z.string().trim().min(1).max(100),
       resumeUsed: z.string().trim().min(1).nullable().describe("Resume ID or filename actually used, or null if unknown or none."),
       coverLetterUsed,
@@ -61,7 +71,10 @@ export function registerApplicationTools(server: McpServer): void {
       sentFrom: z.string().trim().max(254).optional().describe("The email address the application was sent from, when known. Replies go there, so gigradar can say when no connected mailbox reads it."),
     },
     annotations: WRITE_IDEMPOTENT,
-  }, (details) => runTool(() => recordApplication(details)));
+  }, ({ gigKey, title, company, ...details }) => runTool(() => {
+    const key = gigKey ?? gigForApplicationUrls({ atsUrl: details.atsUrl, boardUrl: details.boardUrl, title, company }).key;
+    return recordApplication({ ...details, gigKey: key });
+  }));
 
   server.registerTool("import_applications", {
     title: "Import applications made elsewhere",
@@ -69,6 +82,8 @@ export function registerApplicationTools(server: McpServer): void {
     inputSchema: {
       applications: z.array(z.object({
         url: z.string().url().describe("The real listing or application URL, never a search page."),
+        atsUrl: z.string().url().optional().describe("The employer ATS job URL, when known apart from url."),
+        boardUrl: z.string().url().optional().describe("The board listing it came through, when known apart from url."),
         title: z.string().trim().min(1),
         company: z.string().trim().min(1).optional(),
         sourceId: z.string().trim().min(1).optional().describe("With externalId, names the stored gig directly."),
@@ -85,4 +100,16 @@ export function registerApplicationTools(server: McpServer): void {
     },
     annotations: WRITE_IDEMPOTENT,
   }, ({ applications }) => runTool(() => importApplications(applications)));
+
+  server.registerTool("set_application_stage", {
+    title: "Record an application stage after the fact",
+    description: "Move an already recorded application to a stage that happened elsewhere, such as withdrawn, or record that its assessment was declined (\"assessment-declined\": an event that settles its assessment invites; the stage itself is unchanged). import_applications leaves a recorded application unchanged; use this instead. Setting the same stage again changes nothing. This local write sends nothing.",
+    inputSchema: {
+      gigKey: z.string().trim().min(1),
+      stage: z.enum(RECORDABLE_STAGES),
+      at: z.iso.datetime({ offset: true }).optional().describe("When it happened, with timezone. Defaults to now."),
+      note: z.string().trim().min(1).max(500).optional().describe("What backs it, such as where you withdrew. Never an answer or a secret."),
+    },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ gigKey, stage, at, note }) => runTool(() => recordApplicationStage(gigKey, stage, at, note)));
 }

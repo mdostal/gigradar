@@ -1,6 +1,7 @@
 import { APPLICATION_STAGES } from "../store/application-stages.js";
 import { ContentConfigSchema } from "../content/schema.js";
 import { ACCOUNT_SIGN_IN_METHODS } from "../accounts/sign-in.js";
+import { ASSESSMENT_KINDS } from "../assessments/kinds.js";
 // zod schema for `Config` (src/lib/types.ts) — the source of truth this file
 // mirrors field-for-field. Keep the two in sync by hand; there's no
 // codegen step. `roleArea` and `schedule` are `.optional()` — never
@@ -343,6 +344,24 @@ export const SchedulingPolicySchema = z.object({
   autoStages: z.array(z.enum(APPLICATION_STAGES)).optional(),
 }).strict();
 
+/** Mirrors `AssessmentPolicy` in src/lib/types.ts (PANT-1966). */
+export const AssessmentPolicySchema = z.object({
+  maxMinutes: z.number().int().positive().max(10_080).optional(),
+  acceptedKinds: z.array(z.enum(ASSESSMENT_KINDS)).optional(),
+  requireConversationFirst: z.boolean().optional(),
+  exceptions: z.object({
+    researchRoles: z.boolean().optional(),
+    usesTestedSkills: z.boolean().optional(),
+    minHourlyRate: z.number().positive().optional(),
+    minAnnualPay: z.number().positive().optional(),
+    interestTags: z.array(z.string().trim().min(1)).optional(),
+    companies: z.array(z.string().trim().min(1)).optional(),
+  }).strict().optional(),
+  weekdaysOnly: z.boolean().optional(),
+  weekendReply: z.enum(["ask-weekday", "withdraw"]).optional(),
+  alternatives: z.array(z.enum(["walkthrough", "system-design", "paid-trial"])).optional(),
+}).strict();
+
 /**
  * Mirrors `AccountConfig` in src/lib/types.ts (accounts registry, PANT-1941).
  * `signIn.credentialRef` only ever holds an "env:VAR_NAME" reference; the
@@ -379,6 +398,9 @@ export const AccountConfigSchema = z
           .optional(),
       })
       .strict()
+      .optional(),
+    tenants: z
+      .array(z.string().trim().toLowerCase().regex(/^[a-z0-9-]+\.wd\d+\.myworkdayjobs\.com$/, 'A Workday tenant host, such as "acme.wd5.myworkdayjobs.com"'))
       .optional(),
     notes: z.string().optional(),
   })
@@ -423,6 +445,7 @@ export const ConfigSchema = z.object({
   autoFire: AutoFireConfigSchema.optional(),
   submitPolicy: SubmitPolicySchema.optional(),
   schedulingPolicy: SchedulingPolicySchema.optional(),
+  assessmentPolicy: AssessmentPolicySchema.optional(),
   apply: ApplyConfigSchema.optional(),
   appIcon: z.string().optional(),
   // ui-theme-system epic: see types.ts's Config.uiTheme doc comment.

@@ -214,6 +214,44 @@ export interface SchedulingPolicy {
   autoStages?: string[];
 }
 
+/** The kinds of assessment an `AssessmentPolicy` can accept (PANT-1966); values in src/lib/assessments/kinds.ts. */
+export type AssessmentKind = "algorithmic" | "multiple-choice" | "take-home" | "system-design" | "recorded-interview";
+
+/**
+ * The owner's rules for which assessments are worth taking (PANT-1966), see
+ * src/lib/assessments/policy.ts. Omitted => every invite is "ask". A case
+ * the rules do not settle (unknown kind or length) is also "ask".
+ */
+export interface AssessmentPolicy {
+  /** Longest acceptable test, in minutes (time cap, else stated typical time). */
+  maxMinutes?: number;
+  /** Kinds worth taking. Omitted => kind alone never declines. */
+  acceptedKinds?: AssessmentKind[];
+  /** Decline a test sent before any human conversation on the application. */
+  requireConversationFirst?: boolean;
+  /** Any one of these makes a test worth taking whatever its kind or length. */
+  exceptions?: {
+    /** The role is research (title says research or scientist). */
+    researchRoles?: boolean;
+    /** The role's posting names the skills or languages the test covers. */
+    usesTestedSkills?: boolean;
+    /** Posted pay at or above this hourly rate. */
+    minHourlyRate?: number;
+    /** Posted pay at or above this annual figure. */
+    minAnnualPay?: number;
+    /** Words in the role's title or posting the owner is interested in. */
+    interestTags?: string[];
+    /** Named companies, matched case-insensitively. */
+    companies?: string[];
+  };
+  /** Only weekday windows: a deadline or window that falls over a weekend is declined. */
+  weekdaysOnly?: boolean;
+  /** What the drafted reply to a weekend window does. Default "ask-weekday". */
+  weekendReply?: "ask-weekday" | "withdraw";
+  /** Alternatives the decline reply offers, in order. Default: walkthrough, system design. */
+  alternatives?: ("walkthrough" | "system-design" | "paid-trial")[];
+}
+
 export interface ApplyProfileConfig {
   bookingUrl?: string;
   meetingBookingUrls?: Record<string, string>;
@@ -561,6 +599,8 @@ export interface Config {
    */
   submitPolicy?: SubmitPolicyConfig;
   schedulingPolicy?: SchedulingPolicy;
+  /** Which assessments are worth taking (PANT-1966). Replies are sent only under `schedulingPolicy`. */
+  assessmentPolicy?: AssessmentPolicy;
   /**
    * How the apply queue is drained: per-platform daily caps and the retry
    * limit. See `ApplyConfig` below and `src/lib/apply/queue.ts`. Omitted =>
@@ -663,6 +703,11 @@ export interface AccountConfig {
    * "env:VAR_NAME" reference and is never resolved by the registry.
    */
   signIn?: { method: AccountSignInMethod; note?: string; credentialRef?: string };
+  /**
+   * For an ATS whose candidate accounts are per employer (Workday): the
+   * tenant hosts this account is on ("acme.wd5.myworkdayjobs.com").
+   */
+  tenants?: string[];
   notes?: string;
 }
 
@@ -838,6 +883,20 @@ export interface Gig {
    * not (src/lib/daily/brief.ts).
    */
   closesAt?: string;
+  /**
+   * The listing's off-site apply URL, when the source shows one (a LinkedIn
+   * posting whose Apply button leaves LinkedIn, e.g. a Ladders repost). The
+   * store matches it against other boards' listing ids, so the repost and
+   * the direct listing stay one gig (store/gigs.ts linkDuplicateGig).
+   */
+  applyUrl?: string;
+  /**
+   * True when the source itself shows this posting as closed ("No longer
+   * accepting applications", a board's closed state). A closed gig is never
+   * matched or inserted; recordScan marks a stored one unavailable, even for
+   * an incremental source whose absences prove nothing.
+   */
+  closed?: boolean;
   description?: string;
   raw?: unknown;              // original payload for debugging
   /**

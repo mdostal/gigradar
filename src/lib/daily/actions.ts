@@ -57,6 +57,16 @@ export interface DailyAction {
   ackable: boolean;
   weeklyReview?: ApplicationDueItem["reviewAction"];
   scheduling?: { id: number; draft: string | null; canApprove: boolean; deliveryUncertain: boolean };
+  /** An assessment invite's verdict under the owner's policy, and the drafted reply to a declined one (PANT-1966). */
+  assessment?: {
+    requestId: string;
+    verdict: "take" | "decline" | "ask";
+    reasons: string[];
+    draft: string | null;
+    /** True when the reply approval policy allows sending the draft on approval. */
+    canApprove: boolean;
+    deliveryUncertain: boolean;
+  };
 }
 
 /** Which line each gig belongs to; see the header comment. */
@@ -87,6 +97,8 @@ function prepFor(gigKey: string, round?: StoredInterviewRound): DailyAction["pre
   return { href: interviewNotesHref(gigKey, round.id), missing: !round.prep, stage: ROUND_TYPE_LABELS[round.type] };
 }
 
+const VERDICT_LABELS = { take: "take it", decline: "decline", ask: "your call" } as const;
+
 export interface ListDailyActionsInput {
   groupId: string;
   lines: WorkLine[];
@@ -95,6 +107,9 @@ export interface ListDailyActionsInput {
   /** Reuse an already loaded gig list instead of reading it again. */
   gigs?: StoredGig[];
   schedulingApproval?: boolean;
+  /** The owner's assessment policy and zone: verdicts on assessment invites (PANT-1966). */
+  assessmentPolicy?: import("../types.js").AssessmentPolicy;
+  timezone?: string;
 }
 
 /** Every open action for one line, most urgent first. Ticked-off actions are left out. */
@@ -214,7 +229,7 @@ export function listDailyActions(input: ListDailyActionsInput, opts: DbOption = 
     entry.gigKey, entry.rounds.filter((round) => !round.outcome && !round.debriefedAt),
   ]));
   const listedRounds = new Set<number>();
-  for (const due of listApplicationDue(input.dueRules ?? {}, nowMs, opts)) {
+  for (const due of listApplicationDue(input.dueRules ?? {}, nowMs, { ...opts, policy: input.assessmentPolicy, timezone: input.timezone })) {
     if (!inLine(due.gigKey)) continue;
     const subject = due.requestId ?? due.gigKey ?? due.title;
     const base = {
@@ -246,9 +261,17 @@ export function listDailyActions(input: ListDailyActionsInput, opts: DbOption = 
         ...base,
         key: `due|assessment|${subject}|${due.at ?? ""}`,
         kind: "deadline",
-        title: due.at ? "Assessment due" : "Assessment requested",
+        title: `${due.at ? "Assessment due" : "Assessment requested"}${due.verdict ? `: ${VERDICT_LABELS[due.verdict.verdict]}` : ""}`,
         prep, url,
-        ...(due.briefing?.format ? { detail: due.briefing.format } : {}),
+        ...(due.briefing?.format || due.verdict ? { detail: [due.briefing?.format, ...(due.verdict?.reasons ?? [])].filter(Boolean).join(" · ") } : {}),
+        ...(due.verdict && due.requestId ? { assessment: {
+          requestId: due.requestId,
+          verdict: due.verdict.verdict,
+          reasons: due.verdict.reasons,
+          draft: due.assessmentReply?.draft ?? null,
+          canApprove: Boolean(input.schedulingApproval && due.assessmentReply?.canSend),
+          deliveryUncertain: due.assessmentReply?.state === "check-send" || due.assessmentReply?.state === "sending",
+        } } : {}),
         overdue: past,
         ackable: true,
       });

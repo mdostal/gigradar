@@ -142,6 +142,30 @@ describe("runApplyItem", () => {
     expect(ends).toHaveLength(1);
   });
 
+  it("asks again with the URL a board out-link landed on, and stops before filling (#367)", async () => {
+    const landed = "https://jobs.example.com/apply/1?gh_jid=4012345";
+    const asked: (string | undefined)[] = [];
+    const { actuator, deps } = setup(
+      { urlFor: () => landed },
+      { findDuplicate: (_item, landedUrl) => (asked.push(landedUrl), landedUrl ? { reason: "already applied to the same Greenhouse job" } : null) },
+    );
+
+    const result = await runApplyItem(ITEM, deps);
+
+    expect(asked).toEqual([undefined, landed]);
+    expect(result).toMatchObject({ status: "duplicate", reasons: ["already applied to the same Greenhouse job"], landedUrl: landed, submitAttempted: false });
+    expect(actuator.performed).toEqual([]);
+    expect(actuator.closed).toBe(1);
+  });
+
+  it("does not ask twice when the page did not redirect, and reports where it landed", async () => {
+    const findDuplicate = vi.fn(() => null);
+    const { deps } = setup({}, { findDuplicate });
+    const result = await runApplyItem(ITEM, deps);
+    expect(findDuplicate).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ status: "submitted", landedUrl: ITEM.url });
+  });
+
   it("skips a url no driver matches, with the reason", async () => {
     const { actuator, deps, ends } = setup();
 

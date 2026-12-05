@@ -13,7 +13,9 @@ import { getResumeOverride } from "../store/resume-overrides.js";
 import { reserveApplicationSubmission } from "../store/applications.js";
 import { getSubmitAdapter, readResumeAttachment, submitReviewedApplication } from "../submit/adapter.js";
 import type { ApplyProfileConfig, Config, SubmitMode } from "../types.js";
+import { checkPriorApplication, describePriorApplication } from "./application-check.js";
 import { evaluateAutoFire } from "./autofire.js";
+import { splitJobUrls } from "./job-url.js";
 import { chooseResume, resumeSubmitProblem } from "./resume-choice.js";
 import { sentFromAddress } from "./sent-from.js";
 
@@ -78,6 +80,23 @@ export async function attemptSubmit(key: string, config: Config, applyProfile: A
     console.error(`${logPrefix}: ${error}`);
     return { status: "failed", mode: decision.mode, error };
   }
+  // One application per job (#367): the same job reached through another
+  // channel (another gig for the same ATS job, a repost, an imported or
+  // tracker-recorded application to the same employer and title) is not
+  // sent again. This gig's own record is the reservation's to refuse below.
+  let prior: string[];
+  try {
+    prior = checkPriorApplication({ gigKey: key, url: gig.url }).priorApplications
+      .filter((p) => p.gigKey !== key)
+      .map(describePriorApplication);
+  } catch (e) {
+    const error = `could not check for an earlier application to "${key}": ${e instanceof Error ? e.message : String(e)}; nothing sent.`;
+    console.error(`${logPrefix}: ${error}`);
+    return { status: "failed", mode: decision.mode, error };
+  }
+  if (prior.length > 0) {
+    return { status: "not-submitted", mode: decision.mode, dryRun: false, reasons: prior };
+  }
   if (!reserveApplicationSubmission(key, cap ?? Number.POSITIVE_INFINITY)) {
     return {
       status: "not-submitted",
@@ -110,6 +129,7 @@ export async function attemptSubmit(key: string, config: Config, applyProfile: A
         answersUsed: result?.answersUsed ?? null,
         confirmation: result?.confirmation ?? null,
         sentFrom: sentFromAddress({ sources: config.sources, applyProfile }, gig.sourceId),
+        ...splitJobUrls(gig.url),
       },
       { requireDraft: true, allowInFlight: true, learnedFrom: "apply-engine" },
     );

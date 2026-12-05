@@ -27,6 +27,16 @@ export const SOURCE_ORIGINS: Record<string, readonly string[]> = {
   // storageState file might also carry — see wellfound.ts's own
   // ALLOWED_ORIGINS comment.
   wellfound: ["wellfound.com"],
+  // PANT-1960: theladders.com only (www. matches as a subdomain).
+  ladders: ["theladders.com"],
+  // PANT-1963: the major job boards' own domains only (subdomains match).
+  // NOT LIVE-VERIFIED: a board whose sign-in lives on another domain needs
+  // that domain captured separately, never added here.
+  indeed: ["indeed.com"],
+  ziprecruiter: ["ziprecruiter.com"],
+  dice: ["dice.com"],
+  glassdoor: ["glassdoor.com"],
+  "builtin-signed-in": ["builtin.com"],
 };
 
 /**
@@ -70,6 +80,15 @@ export const SOURCE_LOGIN_URLS: Record<string, string> = {
   // isSignInPage() for the same live-observed title/body content reused as
   // this adapter's auth-failure signal.
   wellfound: "https://wellfound.com/login",
+  // PANT-1960: Ladders' sign-in route, a guess NOT live-verified (no Ladders
+  // account was available while ladders.ts was built).
+  ladders: "https://www.theladders.com/login",
+  // PANT-1963: sign-in routes, guesses NOT live-verified.
+  indeed: "https://secure.indeed.com/auth",
+  ziprecruiter: "https://www.ziprecruiter.com/authn/login",
+  dice: "https://www.dice.com/dashboard/login",
+  glassdoor: "https://www.glassdoor.com/profile/login_input.htm",
+  "builtin-signed-in": "https://builtin.com/auth/login",
 };
 
 /**
@@ -108,6 +127,14 @@ export const SOURCE_PROFILE_URLS: Record<string, string> = {
   gofractional: "https://www.gofractional.com/talent/profile",
   ateam: "https://platform.a.team/profile",
   wellfound: "https://wellfound.com/profile/edit",
+  // PANT-1960: a guess, NOT live-verified (no Ladders account was available).
+  ladders: "https://www.theladders.com/member/profile",
+  // PANT-1963: guesses, NOT live-verified.
+  indeed: "https://profile.indeed.com/",
+  ziprecruiter: "https://www.ziprecruiter.com/candidate/profile",
+  dice: "https://www.dice.com/dashboard/profiles",
+  glassdoor: "https://www.glassdoor.com/member/profile/index.htm",
+  "builtin-signed-in": "https://builtin.com/my-profile",
 };
 
 /**
@@ -157,6 +184,14 @@ export const KNOWN_SOURCES: readonly { id: string; label: string; auth: "none" |
   // headers returning the exact same server-rendered HTML, and /jobs is
   // not in axialsearch.com's robots.txt Disallow list.
   { id: "axialsearch", label: "Axial Search", auth: "none" },
+  // PANT-1960: src/lib/sources/ladders.ts, signed-in matches and search.
+  { id: "ladders", label: "Ladders", auth: "browser-session" },
+  // PANT-1963: src/lib/sources/job-board-sources.ts, signed-in feeds and search.
+  { id: "indeed", label: "Indeed", auth: "browser-session" },
+  { id: "ziprecruiter", label: "ZipRecruiter", auth: "browser-session" },
+  { id: "dice", label: "Dice", auth: "browser-session" },
+  { id: "glassdoor", label: "Glassdoor", auth: "browser-session" },
+  { id: "builtin-signed-in", label: "Built In (signed in)", auth: "browser-session" },
 ];
 
 /**

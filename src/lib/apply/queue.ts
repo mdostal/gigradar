@@ -433,6 +433,13 @@ const PLATFORM_HOSTS: [suffix: string, platform: string][] = [
   ["ashbyhq.com", "ashby"],
   ["apply.workable.com", "workable"],
   ["smartrecruiters.com", "smartrecruiters"],
+  ["theladders.com", "ladders"],
+  // PANT-1963: a board-hosted application (Indeed Apply, ZipRecruiter
+  // 1-Click) is rate-limited per board, whatever its regional host.
+  ["indeed.com", "indeed"],
+  ["ziprecruiter.com", "ziprecruiter"],
+  ["dice.com", "dice"],
+  ["glassdoor.com", "glassdoor"],
 ];
 
 /**

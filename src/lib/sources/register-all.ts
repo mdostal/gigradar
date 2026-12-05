@@ -37,5 +37,7 @@ export async function registerAllSources(): Promise<void> {
     import("./linkedin.js"),
     import("./linkedin-feed.js"),
     import("./axialsearch.js"),
+    import("./ladders.js"),
+    import("./job-board-sources.js"),
   ]);
 }

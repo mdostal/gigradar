@@ -21,6 +21,9 @@ import {
   resolvePrimaryGroupId,
 } from "../../lib/config/raw-config-views.js";
 import { readRawConfig } from "../../lib/config/save.js";
+import { readDailyConfig } from "../../lib/daily/settings.js";
+import { listAssessmentHistory } from "../../lib/store/assessments.js";
+import { computeAssessmentAnalytics } from "../../lib/metrics/assessment-analytics.js";
 import {
   comparePicksRank,
   isWithinSeenWindow,
@@ -276,9 +279,12 @@ function loadMetricsView(range: MetricsDateRange = "30d", nowMs: number = Date.n
   const history = listStageHistory();
   const rangedHistory = filterHistoryByRange(history, range, nowMs);
   const notes = feedbackTexts(gigs, applications, history, range, nowMs);
+  const raw = readRawConfig();
+  const { assessmentPolicy, timezone } = readDailyConfig(raw);
   const metrics = {
     range,
-    applicationAnalytics: computeApplicationAnalytics(withApplicationDimensions(applications, gigs), history, range, nowMs, analyticsMinimum(readRawConfig())),
+    applicationAnalytics: computeApplicationAnalytics(withApplicationDimensions(applications, gigs), history, range, nowMs, analyticsMinimum(raw)),
+    assessmentAnalytics: computeAssessmentAnalytics(listAssessmentHistory({ policy: assessmentPolicy, timezone }), range, nowMs),
     feedbackReasons: countFeedbackReasons(notes),
     gigsInRange: rangedGigs.length,
     draftsInRange: rangedDrafts.length,

@@ -139,6 +139,8 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "gigs", "matched_group_profile_ids", "TEXT");
   // PANT-1910: the closing date a source stated, for the daily brief's ranking.
   ensureColumn(db, "gigs", "closes_at", "TEXT");
+  // PANT-1960: a posting's off-site apply URL, matched against other boards' listing ids.
+  ensureColumn(db, "gigs", "apply_url", "TEXT");
   ensureDraftsSubmittingStatus(db);
   ensureApplicantAnswersTopicShape(db);
   ensureApplyQueueColumns(db);
@@ -183,6 +185,8 @@ function ensureApplicationLedger(db: DatabaseSyncType): void {
   ensureColumn(db, "applications", "sent_from", "TEXT");
   ensureColumn(db, "applications", "last_inbound_message_at", "TEXT");
   ensureColumn(db, "applications", "replied_since_inbound", "INTEGER");
+  ensureColumn(db, "applications", "ats_url", "TEXT");
+  ensureColumn(db, "applications", "board_url", "TEXT");
   withTransaction(db, () => {
     backfillStageHistory(db);
     repairUndatedMailRejections(db);
@@ -230,6 +234,19 @@ function ensureApplyQueueColumns(db: DatabaseSyncType): void {
   }
   ensureColumn(db, "apply_attempts", "outcome_unknown", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "needs_answer", "scope", "TEXT NOT NULL DEFAULT 'global' CHECK (scope IN ('global', 'posting'))");
+  // PANT-1966: assessment invite thread, owner decision and reply state.
+  ensureColumn(db, "assessment_requests", "mail_source_id", "TEXT");
+  ensureColumn(db, "assessment_requests", "mail_account", "TEXT");
+  ensureColumn(db, "assessment_requests", "thread_id", "TEXT");
+  ensureColumn(db, "assessment_requests", "message_id", "TEXT");
+  ensureColumn(db, "assessment_requests", "sender", "TEXT");
+  ensureColumn(db, "assessment_requests", "received_at", "INTEGER");
+  ensureColumn(db, "assessment_requests", "decision", "TEXT");
+  ensureColumn(db, "assessment_requests", "decided_at", "TEXT");
+  ensureColumn(db, "assessment_requests", "reply_state", "TEXT");
+  ensureColumn(db, "assessment_requests", "reply_draft", "TEXT");
+  ensureColumn(db, "assessment_requests", "reply_attempted_at", "TEXT");
+  ensureColumn(db, "assessment_requests", "delivery_ref", "TEXT");
 }
 
 /**

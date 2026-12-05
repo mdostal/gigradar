@@ -17,6 +17,33 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Your rules decide which assessments are worth taking.** Set
+  `assessmentPolicy` (maximum length, accepted kinds, exceptions for
+  research roles, roles using the tested skills, pay thresholds, interest
+  tags and named companies, and weekday-only windows). Every assessment
+  invite, from any connected mailbox, board thread or ATS page, is
+  classified (platform, time cap, sections, one sitting, skip rules,
+  anti-cheat, deadline, whether anyone has spoken with you yet) and gets
+  take, decline or ask with reasons, on Today and the due list before the
+  deadline. A decline comes with a short drafted reply offering a
+  walkthrough, a system-design conversation or a paid trial, or asking for
+  a weekday window; it is sent only under your reply approval policy.
+  Company memory notes who screens with algorithm quizzes and at which
+  step, and metrics count assessments by kind and verdict. New MCP tool
+  `set_application_stage` records a withdrawal or declined assessment
+  after the fact.
+
+- **One application per job, whatever channel.** `check_submit` (given a
+  `url`) and `npm run apply:check <url>` resolve a LinkedIn post or repost,
+  a board listing or out-link, or the employer's ATS page to the ATS job
+  and report an earlier application to the same job (any age) or to the
+  same employer and title within 90 days, including tracker rows and
+  imported logs (`npm run apply:import-log`). Applications now store
+  `ats_url` and `board_url`; the apply loop re-checks the URL a form
+  landed on, `attemptSubmit()` refuses a second submit to the same job
+  under another gig, and the browser apply skill checks before opening a
+  form and records right after submit (#367).
+
 - **The right resume for each role, checked before anything is sent.**
   In Config, under Resumes, you can now list rules ("titles matching `vp|director`
   use the leadership resume", "listings mentioning LLM use the AI

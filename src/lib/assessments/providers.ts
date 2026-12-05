@@ -33,3 +33,9 @@ export const assessmentProviders = [
     practice: "https://www.hirevue.com/wp-content/uploads/2020/10/interview-tips-neurodiverse-candidates.pdf",
   },
 ] as const;
+
+/**
+ * Words the mail sweeps search for so an assessment invite is read even when
+ * it never says "assessment" (PANT-1966: a quiz invite was never read).
+ */
+export const ASSESSMENT_MAIL_KEYWORDS = ["quiz", "challenge", "test invitation", ...assessmentProviders.map(({ name }) => name)];
