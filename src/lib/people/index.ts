@@ -269,14 +269,26 @@ export interface ViewOptions {
   includeContactDetails?: boolean;
 }
 
+function redactCompanyRollup(rollup: CompanyRollup | undefined, includeContactDetails?: boolean): CompanyRollup | null {
+  if (!rollup) return null;
+  if (includeContactDetails) return rollup;
+  return { ...rollup, company: { ...rollup.company, name: redactContactDetails(rollup.company.name), domain: null } };
+}
+
 function viewOf(person: StoredPerson, view: ViewOptions, opts: DbOption): PersonView {
   const all = listInteractions({ personIds: [person.id] }, opts);
   const clean = (text: string): string => (view.includeContactDetails ? text : redactContactDetails(text));
   return {
-    person: view.includeContactDetails ? person : { ...person, handles: [] },
+    person: view.includeContactDetails ? person : {
+      ...person,
+      name: clean(person.name),
+      role: person.role === null ? null : clean(person.role),
+      company: person.company ? { ...person.company, name: clean(person.company.name) } : null,
+      handles: [],
+    },
     facts: all.filter((i) => i.kind === "fact").map((i) => ({ id: i.id, text: clean(i.summary), source: clean(i.source), date: i.occurredAt })),
     interactions: all.filter((i) => i.kind !== "fact").map((i) => ({ ...i, summary: clean(i.summary), source: clean(i.source), externalRef: view.includeContactDetails ? i.externalRef : null })),
-    company: person.company ? (companyRollup(person.company.id, opts) ?? null) : null,
+    company: person.company ? redactCompanyRollup(companyRollup(person.company.id, opts), view.includeContactDetails) : null,
     contactDetailsRedacted: !view.includeContactDetails,
   };
 }
@@ -474,11 +486,12 @@ export async function loadRelationshipHistory(gigKey: string, opts: Options & { 
   const interactions = listInteractions({ personIds: [...peopleById.keys()], companyIds: [...companyNames.keys()], gigKeys: [gigKey], limit }, { db });
   const citations = interactions.map((i, index): HistoryCitation => {
     const person = i.personId === null ? undefined : (peopleById.get(i.personId) ?? getPerson(i.personId, { db }));
+    const who = person?.name ?? (i.companyId === null ? null : (companyNames.get(i.companyId) ?? getCompany({ id: i.companyId }, { db })?.name ?? null));
     return {
       id: `H${index + 1}`,
       date: day(i.occurredAt),
       kind: i.kind,
-      who: person?.name ?? (i.companyId === null ? null : (companyNames.get(i.companyId) ?? getCompany({ id: i.companyId }, { db })?.name ?? null)),
+      who: who === null ? null : redactContactDetails(who),
       outcome: i.outcome,
       summary: redactContactDetails(i.summary),
       source: redactContactDetails(i.source),
@@ -488,7 +501,7 @@ export async function loadRelationshipHistory(gigKey: string, opts: Options & { 
   const notes: Array<MemoryNote & { id: string }> = [];
   const names = [...companies.map((c) => c.company.name), ...[...peopleById.values()].map((p) => p.name)];
   if (names.length > 0 && configuredMemoryBackendId({ config: opts.config })) {
-    const found = await searchMemory({ text: names.join(" "), limit: 8 }, { db, config: opts.config, raise: opts.raise });
+    const found = await searchMemory({ text: redactContactDetails(names.join(" ")), limit: 8 }, { db, config: opts.config, raise: opts.raise });
     if (found.backend !== "local") {
       for (const h of found.hits) {
         // What this module wrote there is already in `citations`, from the local store.
@@ -503,9 +516,9 @@ export async function loadRelationshipHistory(gigKey: string, opts: Options & { 
     companies,
     people: [...peopleById.values()].map((p) => ({
       id: p.id,
-      name: p.name,
-      role: p.role,
-      company: p.company?.name ?? null,
+      name: redactContactDetails(p.name),
+      role: p.role === null ? null : redactContactDetails(p.role),
+      company: p.company ? redactContactDetails(p.company.name) : null,
       relation: p.applications.find((a) => a.gigKey === gigKey)?.relation ?? null,
       firstContact: p.firstContact,
       lastContact: p.lastContact,
@@ -575,7 +588,7 @@ export function exportPeopleMemory(opts: DbOption & ViewOptions & { now?: string
   return {
     exportedAt: opts.now ?? new Date().toISOString(),
     contactDetailsRedacted: !include,
-    companies: listCompanyRollups({ db }).map((rollup) => (include ? rollup : { ...rollup, company: { ...rollup.company, domain: null } })),
+    companies: listCompanyRollups({ db }).map((rollup) => redactCompanyRollup(rollup, include)!),
     people: listPeople({}, { db }).map((person) => viewOf(person, { includeContactDetails: include }, { db })),
     otherInteractions: listInteractions({}, { db })
       .filter((i) => i.personId === null)
