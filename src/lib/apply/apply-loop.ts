@@ -26,6 +26,7 @@ import { answerQuestionKey } from "./answer-question.js";
 import { evaluateAutoFire } from "./autofire.js";
 import { chooseResume } from "./resume-choice.js";
 import { findDuplicateApplication } from "./dedupe.js";
+import { splitJobUrls } from "./job-url.js";
 import { sentFromAddress } from "./sent-from.js";
 import {
   registerBuiltinAtsDrivers,
@@ -329,8 +330,10 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
       knowledge: applyKnowledgeFromConfig(config, { db, gigKey: item.gigKey }),
       settle: opts.settle,
       ...(opts.handOff ? { handOff: (_: unknown, verification: NonNullable<ApplyResult["humanVerification"]>, live: FormActuator) => opts.handOff!(item, verification, live) } : {}),
-      findDuplicate: () => {
-        const dup = findDuplicateApplication({ gigKey: item.gigKey, company: item.company, role: item.role, queueId: item.id }, { db });
+      findDuplicate: (_: unknown, landedUrl?: string) => {
+        // The same job reached through another channel counts too: matched on the item's, the gig's and the landed URL's job identities (#367).
+        const urls = [item.url, gig.url, landedUrl];
+        const dup = findDuplicateApplication({ gigKey: item.gigKey, company: item.company, role: item.role, queueId: item.id, urls }, { db });
         if (!dup) return null;
         duplicateQueueId = dup.queueId;
         const when = dup.submittedAt ? ` on ${dup.submittedAt.slice(0, 10)}` : dup.inFlight ? " (in progress)" : "";
@@ -373,7 +376,9 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
       const coverLetter = result.answersUsed?.find(({ source }) => source.startsWith("cover-letter:"));
       recordApplication(
         { gigKey: item.gigKey, channel: platform, resumeUsed: result.resumeUsed ?? null,
-          coverLetterUsed: coverLetter?.source.slice("cover-letter:".length), answersUsed: null, confirmation: result.confirmation ?? null, submittedAt: nowIso(opts), sentFrom: sentFromAddress(config, gig.sourceId) },
+          coverLetterUsed: coverLetter?.source.slice("cover-letter:".length), answersUsed: null, confirmation: result.confirmation ?? null, submittedAt: nowIso(opts), sentFrom: sentFromAddress(config, gig.sourceId),
+          // The ATS job and the board listing, so a later check finds this application from either (#367).
+          ...splitJobUrls(result.landedUrl, item.url, gig.url) },
         { db, allowInFlight: true, learnedFrom: "apply-engine" },
       );
     } catch (e) {
@@ -560,8 +565,10 @@ export function markApplicationSent(queueId: number, opts: DbOption & { now?: st
   const item = getApplyItem(queueId, { db: opts.db });
   if (!item) throw new Error(`apply queue: no item with id ${queueId}`);
   if (item.state === "running") throw new Error("apply queue: this application is being worked on right now; try again when it has finished");
+  const gig = getGig(item.gigKey, { db: opts.db });
   recordApplication(
-    { gigKey: item.gigKey, channel: item.platform, resumeUsed: null, answersUsed: null, confirmation: "confirmed by the owner", submittedAt: opts.now },
+    { gigKey: item.gigKey, channel: item.platform, resumeUsed: null, answersUsed: null, confirmation: "confirmed by the owner", submittedAt: opts.now,
+      ...splitJobUrls(item.url, gig?.url) },
     { db: opts.db, allowInFlight: true },
   );
   return markApplyItemSent(queueId, { db: opts.db, now: opts.now });

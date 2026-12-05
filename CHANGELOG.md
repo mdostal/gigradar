@@ -17,6 +17,17 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **One application per job, whatever channel.** `check_submit` (given a
+  `url`) and `npm run apply:check <url>` resolve a LinkedIn post or repost,
+  a board listing or out-link, or the employer's ATS page to the ATS job
+  and report an earlier application to the same job (any age) or to the
+  same employer and title within 90 days, including tracker rows and
+  imported logs (`npm run apply:import-log`). Applications now store
+  `ats_url` and `board_url`; the apply loop re-checks the URL a form
+  landed on, `attemptSubmit()` refuses a second submit to the same job
+  under another gig, and the browser apply skill checks before opening a
+  form and records right after submit (#367).
+
 - **The right resume for each role, checked before anything is sent.**
   In Config, under Resumes, you can now list rules ("titles matching `vp|director`
   use the leadership resume", "listings mentioning LLM use the AI
