@@ -433,6 +433,7 @@ const PLATFORM_HOSTS: [suffix: string, platform: string][] = [
   ["ashbyhq.com", "ashby"],
   ["apply.workable.com", "workable"],
   ["smartrecruiters.com", "smartrecruiters"],
+  ["theladders.com", "ladders"],
 ];
 
 /**

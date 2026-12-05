@@ -1,6 +1,7 @@
 import type { Source } from "./source.js";
 import type { Gig, SourceConfig } from "../types.js";
 import { registerSource } from "./source.js";
+import { enrichLaddersReposts } from "./linkedin-repost.js";
 
 /**
  * LinkedIn (linkedin.com) — `auth: "none"`, fetch-and-gate.
@@ -208,7 +209,10 @@ export const linkedinSource: Source = {
       throw new Error(`linkedin: found ${cards.length} job card(s) but could not parse any of them`);
     }
 
-    return [...byId.values()].map(toGig);
+    // PANT-1960: a listing posted by Ladders is a repost; its public detail
+    // page gives pay, the industry hint, the closed state and the Ladders
+    // Apply URL the store merges on (linkedin-repost.ts).
+    return enrichLaddersReposts([...byId.values()].map(toGig), (gig) => gig.externalId);
   },
 };
 
