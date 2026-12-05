@@ -4,7 +4,9 @@
 import { describe, expect, it } from "vitest";
 import { listApplicantAnswers } from "../../lib/store/answers.js";
 import { completeApplyItem, claimNextApplyItem, raiseNeedsAnswer, recordScan } from "../../lib/store/index.js";
-import { connectedClient, makeGig, parseJsonResult, useIsolatedGigradarHome } from "./mcp-test-helpers.js";
+import { saveConfig } from "../../lib/config/save.js";
+import { getDailyBrief } from "../../lib/store/daily-briefs.js";
+import { connectedClient, makeGig, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
 
 useIsolatedGigradarHome();
 
@@ -74,6 +76,34 @@ describe("apply tools", () => {
       expect(parseJsonResult(await client.callTool({ name: "list_apply_attempts", arguments: {} }))).toEqual([]);
       expect(parseJsonResult(await client.callTool({ name: "list_consents", arguments: {} }))).toEqual([]);
       expect(parseJsonResult(await client.callTool({ name: "get_apply_overview", arguments: {} }))).toMatchObject({ platforms: [], needsAnswer: [], needsHuman: [] });
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("get_daily_brief (PANT-1910)", () => {
+  it("returns each line's top list and actions, reads a dailyBrief setting, and stores nothing", async () => {
+    saveConfig(validConfigDoc({ dailyBrief: { size: 1 } }) as never);
+    recordScan([{ sourceId: "example-board", gigs: [
+      makeGig({ sourceId: "example-board", externalId: "1", title: "Fractional CTO", company: "Example Robotics", matchedGroupIds: ["g1"], matchedGroupScores: { g1: 0.9 }, rate: { min: 150, unit: "hour" }, closesAt: "2099-01-31" }),
+      makeGig({ sourceId: "example-board", externalId: "2", title: "Interim VP Engineering", matchedGroupIds: ["g1"], matchedGroupScores: { g1: 0.3 } }),
+    ] }]);
+    raiseNeedsAnswer({ question: QUESTION, kind: "select", options: ["Yes", "No"], gigKey: "example-board:1", platform: "greenhouse" });
+    const { client, close } = await connectedClient();
+    try {
+      const all = parseJsonResult(await client.callTool({ name: "get_daily_brief", arguments: {} })) as { lines: { localDay: string }[] };
+      expect(all.lines).toMatchObject([{
+        line: { id: "g1", label: "Group 1" },
+        timezone: "America/Chicago",
+        stored: false,
+        top: [{ gigKey: "example-board:1", title: "Fractional CTO", closesAt: "2099-01-31", fit: 0.9, currentStatus: "new" }],
+        actions: [{ kind: "question", title: QUESTION, question: { options: ["Yes", "No"] } }],
+        activity: { sent: [], replies: [], rejections: [] },
+      }]);
+      expect(parseJsonResult(await client.callTool({ name: "get_daily_brief", arguments: { groupId: "g1" } }))).toMatchObject({ lines: [{ line: { id: "g1" } }] });
+      expect(getDailyBrief(all.lines[0]!.localDay, "g1")).toBeUndefined();
+      expect((await client.callTool({ name: "get_daily_brief", arguments: { groupId: "nope" } })).isError).toBe(true);
     } finally {
       await close();
     }
