@@ -139,6 +139,7 @@ describe("createServer: tool registration", () => {
         "get_submit_policy",
         "import_applications",
         "import_tracker_rows",
+        "import_source_snapshot",
         "ingest_interview_invite",
         "list_answers",
         "list_application_due",
