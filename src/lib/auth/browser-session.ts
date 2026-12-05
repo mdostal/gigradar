@@ -613,7 +613,9 @@ async function acquireViaStorageStateSnapshot<T>(
   checkChromiumAvailable();
   const { browser, pid, close } = await launchScopedChromium(headless, `source "${sourceId}"`);
   try {
-    const context = await browser.newContext({ storageState: scopedStorageState });
+    const context = await browser.newContext({ storageState: scopedStorageState }).catch(() => {
+      throw new Error(`${MODULE_PREFIX}: could not initialize the browser session for "${sourceId}".`);
+    });
     try {
       const page = await context.newPage();
       await navigateAndCheckAuth(page, url, sourceId, isAuthenticated);

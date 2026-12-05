@@ -113,8 +113,7 @@ export function sessionBackendFrom(cfg: SourceConfig): SessionBackendId {
 /**
  * Shells out to `portunus session store <site> <account> --ttl-seconds <n>
  * --stdin`, piping `value` (JSON.stringify'd) via stdin — never a temp
- * file, never a command-line argument. Throws a specific error including
- * Portunus's own stderr on any non-zero exit or spawn failure.
+ * file, never a command-line argument. Throws a sanitized error on any non-zero exit or spawn failure.
  *
  * Generalized (email-digest-ingestion epic, oauth2-generic-mechanism
  * story) from a storageState-only function to any JSON-serializable `T` —
@@ -133,15 +132,11 @@ export async function writeSecretViaPortunus<T>(
     const child = spawn(
       "portunus",
       ["session", "store", site, account, "--ttl-seconds", String(ttlSeconds), "--stdin"],
-      { stdio: ["pipe", "ignore", "pipe"] },
+      { stdio: ["pipe", "ignore", "ignore"] },
     );
 
-    let stderr = "";
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
-    });
-    child.on("error", (e) => {
-      reject(new Error(`${MODULE_PREFIX}: failed to spawn portunus for "${site}"/"${account}": ${e.message}`));
+    child.on("error", () => {
+      reject(new Error(`${MODULE_PREFIX}: failed to spawn portunus for "${site}"/"${account}"`));
     });
     child.on("exit", (code) => {
       if (code === 0) {
@@ -149,14 +144,14 @@ export async function writeSecretViaPortunus<T>(
       } else {
         reject(
           new Error(
-            `${MODULE_PREFIX}: portunus session store for "${site}"/"${account}" failed (exit ${code}): ${stderr.trim() || "no error output"}`,
+            `${MODULE_PREFIX}: portunus session store for "${site}"/"${account}" failed (exit ${code})`,
           ),
         );
       }
     });
 
-    child.stdin.write(payload);
-    child.stdin.end();
+    child.stdin.on("error", () => reject(new Error(`${MODULE_PREFIX}: could not write to portunus stdin.`)));
+    child.stdin.end(payload);
   });
 }
 
@@ -169,8 +164,7 @@ export async function writeSecretViaPortunus<T>(
  * DELETES the tempfile immediately after reading regardless of outcome.
  *
  * Throws a specific error naming `site`/`account` on: a spawn failure, a
- * non-zero exit (e.g. nothing stored for that site/account — Portunus's
- * own "unknown secret" error is included verbatim), an unexpected envelope
+ * non-zero exit (e.g. nothing stored for that site/account — recognized by its exact error line), an unexpected envelope
  * shape, or a `.session` payload that doesn't pass `validate`. `shapeLabel`
  * (e.g. "storageState", "OAuth token set") names the expected shape in
  * that last error message only — never logged, never part of any other
@@ -196,24 +190,27 @@ export async function readSecretViaPortunus<T>(
     child.stderr.on("data", (chunk: Buffer) => {
       stderr += chunk.toString("utf8");
     });
-    child.on("error", (e) => {
-      reject(new Error(`${MODULE_PREFIX}: failed to spawn portunus for "${site}"/"${account}": ${e.message}`));
+    child.on("error", () => {
+      reject(new Error(`${MODULE_PREFIX}: failed to spawn portunus for "${site}"/"${account}"`));
     });
     child.on("exit", (code) => {
       if (code === 0) {
         resolve(stdout.trim());
       } else {
-        reject(
-          new Error(
-            `${MODULE_PREFIX}: portunus session load for "${site}"/"${account}" failed (exit ${code}): ${stderr.trim() || "no error output"}`,
-          ),
-        );
+        const missing = `unknown secret: session:${site}:${account}`;
+        const reason = stderr.trim() === `portunus: ${missing}` ? `: ${missing}` : "";
+        reject(new Error(`${MODULE_PREFIX}: portunus session load for "${site}"/"${account}" failed (exit ${code})${reason}`));
       }
     });
   });
 
   try {
-    const raw = fs.readFileSync(tempFilePath, "utf8");
+    let raw: string;
+    try {
+      raw = fs.readFileSync(tempFilePath, "utf8");
+    } catch {
+      throw new Error(`${MODULE_PREFIX}: could not read the Portunus session tempfile.`);
+    }
 
     let envelope: unknown;
     try {

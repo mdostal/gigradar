@@ -221,13 +221,19 @@ export async function startAssistSession(
     // `browser.newContext({storageState})` always discards the persistent
     // profile's own real Google/SSO session; reuse `browser.contexts()[0]`
     // when persistent and seed it via applyStorageStateToContext() instead.
-    const existingContext = realChrome.persistent ? browser.contexts()[0] : undefined;
+    const existingContext = realChrome.persistent && sessionBackend !== "pantheon" ? browser.contexts()[0] : undefined;
     if (existingContext) {
       context = existingContext;
       await applyStorageStateToContext(context, scopedStorageState);
     } else {
       context = await browser.newContext({ storageState: scopedStorageState });
     }
+  } catch {
+    await safeCloseBrowser(browser, realChrome);
+    throw new Error(`${MODULE_PREFIX}: could not initialize the browser session for "${sourceId}".`);
+  }
+
+  try {
     page = await context.newPage();
     await page.goto(profileUrl);
   } catch (e) {
