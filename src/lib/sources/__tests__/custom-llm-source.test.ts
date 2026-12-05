@@ -272,13 +272,14 @@ describe("customLlmSource.fetch: settings.customAuth === \"browser-session\"", (
     await expect(options.isAuthenticated()).resolves.toBe(true);
   });
 
-  it("passes sessionBackend:\"portunus\" through when settings.sessionBackend is portunus", async () => {
-    withBrowserSessionMock.mockResolvedValue(FAKE_GIGS);
+  it.each(["portunus", "pantheon"])("uses the %s session backend without demanding a local path", async (sessionBackend) => {
+    const cfg = authedCfg({ sessionBackend });
+    delete cfg.settings?.sessionStatePath;
+    await customLlmSource.fetch(cfg, PROFILE, FAKE_CREDENTIAL);
 
-    await customLlmSource.fetch(authedCfg({ sessionBackend: "portunus" }), PROFILE, FAKE_CREDENTIAL);
-
-    const [options] = withBrowserSessionMock.mock.calls[0] as [Record<string, unknown>, unknown];
-    expect(options.sessionBackend).toBe("portunus");
+    const [options] = withBrowserSessionMock.mock.calls[0]!;
+    expect(options.sessionBackend).toBe(sessionBackend);
+    expect(options.storageStatePathSetting).toBeUndefined();
   });
 
   it("throws a specific error (before calling withBrowserSession()) when settings.sessionStatePath is missing", async () => {
