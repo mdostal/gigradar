@@ -1,7 +1,14 @@
-// A minimal read-only IMAP client (#294) for mailboxes without an OAuth
-// client: sign in with an app password, open INBOX read-only (EXAMINE),
-// search, and fetch messages without marking them read (BODY.PEEK). It
-// sends nothing else: no STORE, no APPEND, no EXPUNGE.
+// A minimal IMAP client (#294) for mailboxes without an OAuth client: sign
+// in with an app password, open INBOX read-only (EXAMINE), search, and
+// fetch messages without marking them read (BODY.PEEK). Reading a mailbox
+// sends nothing else.
+//
+// Receipt filing (#295) is the one writer, and only for a mailbox whose
+// owner turned it on: it opens a folder read-write (SELECT), creates the
+// label's folder (CREATE) and moves named messages between the inbox and
+// that folder (UID MOVE, or UID COPY + \Deleted + UID EXPUNGE of exactly
+// those UIDs). It never deletes a message, never sends one, and never
+// changes a flag other than on a message it has just copied.
 //
 // The password is written to the socket and nowhere else. No error from
 // this module carries it, nor any text the server sent back.
@@ -22,6 +29,9 @@ export interface ImapConnection {
 /** The server refused the sign-in: the grant (app password) is wrong, revoked or expired. */
 export class ImapSignInError extends Error {}
 
+/** The server has no way to move one message without touching others (neither MOVE nor UIDPLUS). */
+export class ImapCannotMoveError extends Error {}
+
 export interface ImapMessage {
   uid: number;
   /** When the server received the message (INTERNALDATE), epoch ms; undefined when unreadable. */
@@ -37,6 +47,16 @@ export interface ImapSession {
   search(criteria: string): Promise<number[]>;
   /** Fetches whole messages (up to `maxBytes` each) without setting \Seen. */
   fetch(uids: readonly number[], maxBytes: number): Promise<ImapMessage[]>;
+  /** Opens a folder read-write. Only receipt filing (#295) calls this and the methods below. */
+  select(folder: string): Promise<{ exists: number; uidValidity: number }>;
+  /** The Message-ID header of each of these messages in the open folder; a UID that is gone, or has no Message-ID, is absent. */
+  messageIds(uids: readonly number[]): Promise<Map<number, string>>;
+  /** UIDs in the open folder whose Message-ID header is exactly `messageId`. */
+  findByMessageId(messageId: string): Promise<number[]>;
+  /** Creates a folder unless it exists. */
+  ensureFolder(folder: string): Promise<void>;
+  /** Moves messages from the open folder (opened with `select`) to another. Throws `ImapCannotMoveError` when the server cannot move just these. */
+  move(uids: readonly number[], folder: string): Promise<void>;
 }
 
 interface Response {
@@ -155,11 +175,60 @@ export async function withImap<T>(connection: ImapConnection, use: (session: Ima
       }
     }
 
+    const opened = (untagged: Response[]) => {
+      const find = (pattern: RegExp) => Number(untagged.map((r) => pattern.exec(r.text)?.[1]).find((v) => v !== undefined) ?? 0);
+      return { exists: find(/^\* (\d+) EXISTS/i), uidValidity: find(/\[UIDVALIDITY (\d+)\]/i) };
+    };
+    const uidSet = (uids: readonly number[]) => {
+      if (uids.length === 0 || uids.some((uid) => !Number.isSafeInteger(uid) || uid <= 0)) throw new Error("gigradar imap: not a message number.");
+      return uids.join(",");
+    };
+    let capabilities: Set<string> | undefined;
+
     const session: ImapSession = {
       async examine(folder) {
-        const untagged = await expectOk(`EXAMINE ${quoted(folder)}`, `open ${folder}`);
-        const find = (pattern: RegExp) => Number(untagged.map((r) => pattern.exec(r.text)?.[1]).find((v) => v !== undefined) ?? 0);
-        return { exists: find(/^\* (\d+) EXISTS/i), uidValidity: find(/\[UIDVALIDITY (\d+)\]/i) };
+        return opened(await expectOk(`EXAMINE ${quoted(folder)}`, `open ${folder}`));
+      },
+      async select(folder) {
+        return opened(await expectOk(`SELECT ${quoted(folder)}`, `open ${folder} for changes`));
+      },
+      async messageIds(uids) {
+        const found = new Map<number, string>();
+        if (uids.length === 0) return found;
+        const untagged = await expectOk(`UID FETCH ${uidSet(uids)} (UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])`, "read message headers");
+        for (const response of untagged) {
+          if (!/^\* \d+ FETCH\b/i.test(response.text) || response.literals.length === 0) continue;
+          const uid = Number(/\bUID (\d+)/i.exec(response.text)?.[1]);
+          const value = /^message-id:((?:.*)(?:\r?\n[ \t].*)*)/im.exec(response.literals[0]!.toString("latin1"))?.[1]?.replace(/\s+/g, " ").trim();
+          if (Number.isSafeInteger(uid) && value) found.set(uid, value);
+        }
+        return found;
+      },
+      findByMessageId(messageId) {
+        return session.search(`HEADER Message-ID ${quoted(messageId)}`);
+      },
+      async ensureFolder(folder) {
+        if ((await command(`STATUS ${quoted(folder)} (UIDVALIDITY)`)).status === "OK") return;
+        await expectOk(`CREATE ${quoted(folder)}`, `create the folder ${folder}`);
+      },
+      async move(uids, folder) {
+        if (uids.length === 0) return;
+        if (!capabilities) {
+          const untagged = await expectOk("CAPABILITY", "list what it supports");
+          capabilities = new Set(untagged.flatMap((r) => /^\* CAPABILITY\b(.*)$/i.exec(r.text)?.[1]?.trim().toUpperCase().split(/\s+/) ?? []));
+        }
+        const set = uidSet(uids);
+        if (capabilities.has("MOVE")) {
+          await expectOk(`UID MOVE ${set} ${quoted(folder)}`, `move a message to ${folder}`);
+        } else if (capabilities.has("UIDPLUS")) {
+          // UID EXPUNGE removes only the named messages; a plain EXPUNGE would
+          // also remove whatever else the owner had marked deleted.
+          await expectOk(`UID COPY ${set} ${quoted(folder)}`, `copy a message to ${folder}`);
+          await expectOk(`UID STORE ${set} +FLAGS.SILENT (\\Deleted)`, "take a copied message out of its folder");
+          await expectOk(`UID EXPUNGE ${set}`, "take a copied message out of its folder");
+        } else {
+          throw new ImapCannotMoveError(`gigradar imap: ${where} cannot move a single message (it supports neither MOVE nor UIDPLUS), so nothing was moved.`);
+        }
       },
       async search(criteria) {
         const untagged = await expectOk(`UID SEARCH ${criteria}`, "search the mailbox");

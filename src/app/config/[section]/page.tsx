@@ -6,6 +6,7 @@ import { GMAIL_PROVIDER, GMAIL_SEND_PROVIDER } from "@/lib/auth/oauth-providers/
 import { redirectUriFor } from "@/lib/auth/oauth2";
 import { readEnvVar } from "@/lib/config/env-store";
 import { GMAIL_CLIENT_ID_VAR, GMAIL_CLIENT_SECRET_VAR } from "@/lib/inbox/mailbox-setup";
+import { receiptFilingOverview } from "@/lib/inbox/receipt-filing";
 import { MailClient } from "../mail-client";
 import { MatchQualityClient } from "../match-quality-client";
 import { RankBucketClient } from "../rank-bucket-client";
@@ -49,6 +50,7 @@ export default async function ConfigSectionPage({ params }: { params: Promise<{ 
             schedulingPolicy: data.initial.schedulingPolicy,
             port: process.env.PORT ?? "3000",
             gmailClientSaved: !!readEnvVar(GMAIL_CLIENT_ID_VAR) && !!readEnvVar(GMAIL_CLIENT_SECRET_VAR),
+            filing: receiptFilingOverview(data.initial.sources),
           }}
         />
       ) : activeSection === "rank-buckets" ? (

@@ -84,6 +84,21 @@ describe("startGmailOAuthAction", () => {
     expect(buildAuthorizationUrlMock).toHaveBeenCalledWith(expect.objectContaining({ id: "gmail" }), "gmail-primary", "client-id-123");
   });
 
+  // #295: the wider scope is asked for only by a mailbox that files receipts for real.
+  it.each([
+    ["filing off", {}, "gmail.readonly"],
+    ["a dry run", { fileReceipts: true, fileReceiptsDryRun: true }, "gmail.readonly"],
+    ["filing on", { fileReceipts: true }, "gmail.modify"],
+  ])("asks Google for the scope %s needs", async (_name, settings, scope) => {
+    writeConfig({ sources: [{ id: "gmail-primary", kind: "gmail-digest", enabled: true, settings }] });
+    resolveOAuthClientCredentialsMock.mockReturnValue({ clientId: "client-id-123", clientSecret: "client-secret-456" });
+    buildAuthorizationUrlMock.mockReturnValue({ url: "https://accounts.google.com/o/oauth2/v2/auth", state: "s1" });
+
+    await startGmailOAuthAction("gmail-primary");
+
+    expect(buildAuthorizationUrlMock.mock.calls[0]![0]).toMatchObject({ id: "gmail", scope: `https://www.googleapis.com/auth/${scope}` });
+  });
+
   it("propagates resolveOAuthClientCredentials()'s own \"not configured yet\" error verbatim", async () => {
     resolveOAuthClientCredentialsMock.mockImplementation(() => {
       throw new Error('gigradar oauth: source "gmail-primary" has no gmail OAuth client id/secret configured yet -- see docs/gmail-oauth-setup.md.');

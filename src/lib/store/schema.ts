@@ -237,6 +237,32 @@ CREATE TABLE IF NOT EXISTS mailbox_runs (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_mailbox_runs_source ON mailbox_runs(source_id, id);
 
+-- Receipt filing (#295): every message gigradar moved out of an inbox, or
+-- would move in a dry run. One row per message; \`message_id\` is the id
+-- the sweep knows the message by (\`inbox_followups.message_id\`).
+-- \`locator\` is what an undo needs to find the message again: the Gmail
+-- label's id, or the mail's own Message-ID header for IMAP. \`detail\` is a
+-- src/lib-authored message, never mail text. A row in state 'undone' or
+-- 'kept' is never moved again.
+CREATE TABLE IF NOT EXISTS mail_moves (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_id TEXT NOT NULL,
+  mailbox TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  gig_key TEXT,
+  label TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('moved', 'undone', 'would-move', 'failed', 'kept')),
+  locator TEXT,
+  detail TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  recorded_at TEXT NOT NULL,
+  moved_at TEXT,
+  undone_at TEXT,
+  UNIQUE (mailbox, message_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_mail_moves_state ON mail_moves(state, id);
+
 -- The durable once-a-day claim of the scheduler's mail sweep, like
 -- tracker_sync_days.
 CREATE TABLE IF NOT EXISTS mail_sweep_days (
