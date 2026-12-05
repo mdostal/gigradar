@@ -1,6 +1,7 @@
 "use client";
 import { computeApplicationAnalytics, type AnalyticsApplication } from "@/lib/metrics/application-analytics";
 import type { countFeedbackReasons } from "@/lib/metrics/feedback";
+import { PositioningPanel, type ScreeningBlockers } from "./positioning-panel";
 import { ApplicationAnalyticsPanel } from "./application-analytics-panel";
 
 
@@ -128,6 +129,7 @@ export function MetricsClient({
   now,
   analyticsMinimum,
   reasonsByRange,
+  blockers,
 }: {
   gigs: StoredGig[];
   drafts: StoredDraft[];
@@ -135,6 +137,7 @@ export function MetricsClient({
   history: StageHistoryEntry[];
   now: number;
   analyticsMinimum: number;
+  blockers: ScreeningBlockers;
   reasonsByRange: Record<MetricsDateRange, ReturnType<typeof countFeedbackReasons>>;
 }) {
   const [range, setRange] = useState<MetricsDateRange>("30d");
@@ -250,6 +253,7 @@ export function MetricsClient({
           <BarChart buckets={discoveredByDay} color="var(--color-theme-tier-green)" />
         </div>
       </section>
+      <PositioningPanel analytics={analytics} gigs={gigs} blockers={blockers} />
       <ApplicationAnalyticsPanel analytics={analytics} range={range} reasons={reasonsByRange[range]} />
     </main>
   );
