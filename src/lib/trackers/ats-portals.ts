@@ -112,7 +112,14 @@ export function extractMyGreenhouseRows(doc: Document): TrackerRow[] {
   const rows: TrackerRow[] = [];
   const base = "https://my.greenhouse.io/";
   const items = 'article, li, tbody tr, [role=row], [data-testid*="application"], [data-role=application]';
-  const pick = (scope: Element, selector: string) => scope.querySelector(selector)?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+  // Field selectors, read in one loop below: a named helper function would
+  // be wrapped by the runtime's keepNames build in a helper the page lacks.
+  const fields = {
+    title: '[data-role=title], [data-testid*="title"], [class*="title"], [class*="Title"], h2, h3, h4',
+    company: '[data-role=company], [data-testid*="company"], [class*="company"], [class*="Company"], [class*="employer"]',
+    status: '[data-role=status], [data-testid*="status"], [class*="status"], [class*="Status"], [role=status]',
+    applied: '[data-role=applied], [class*="applied"], [class*="date"]',
+  };
   for (const item of doc.querySelectorAll(items)) {
     if (item.closest("[hidden], [aria-hidden=true], nav, header, footer")) continue;
     if (item.querySelector(items)) continue;
@@ -138,14 +145,18 @@ export function extractMyGreenhouseRows(doc: Document): TrackerRow[] {
         if (!linkText) linkText = link.textContent?.replace(/\s+/g, " ").trim() ?? "";
       }
     }
-    const title = pick(item, '[data-role=title], [data-testid*="title"], [class*="title"], [class*="Title"], h2, h3, h4') || linkText;
-    const company = pick(item, '[data-role=company], [data-testid*="company"], [class*="company"], [class*="Company"], [class*="employer"]');
-    const stageLabel = pick(item, '[data-role=status], [data-testid*="status"], [class*="status"], [class*="Status"], [role=status]');
+    const text: Record<string, string> = {};
+    for (const [field, selector] of Object.entries(fields)) {
+      text[field] = item.querySelector(selector)?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+    }
+    const title = text.title || linkText;
+    const company = text.company ?? "";
+    const stageLabel = text.status ?? "";
     if (!title || (!jobUrl && !applicationUrl && !(company && stageLabel))) continue;
 
     const row: TrackerRow = { company, title, stageLabel };
     const time = item.querySelector("time");
-    const dateText = (time?.textContent ?? pick(item, '[data-role=applied], [class*="applied"], [class*="date"]')).replace(/\s+/g, " ").trim();
+    const dateText = (time?.textContent ?? text.applied ?? "").replace(/\s+/g, " ").trim();
     const stamp = time?.getAttribute("datetime");
     if (dateText) row.updatedText = dateText;
     if (stamp && /^\d{4}-\d{2}-\d{2}/.test(stamp) && !Number.isNaN(new Date(stamp).getTime())) row.appliedAt = new Date(stamp).toISOString();
@@ -191,25 +202,24 @@ export function extractWorkdayRows(doc: Document): TrackerRow[] {
   const tenant = tenantHost.exec(base.hostname)![1]!.toLowerCase();
   const siteName = (doc.querySelector('meta[property="og:site_name"]')?.getAttribute("content") ?? "").trim();
   const company = siteName || tenant;
-  const clean = (value: string | null | undefined) => (value ?? "").replace(/\s+/g, " ").trim();
-
+  // No named helpers here: the runtime's keepNames build would wrap them in
+  // a helper the page does not have. Cell text is cleaned inline.
   for (const table of doc.querySelectorAll("table")) {
     if (table.closest("[hidden], [aria-hidden=true]")) continue;
-    const headers = [...table.querySelectorAll("thead th, tr:first-child th")].map((th) => clean(th.textContent).toLowerCase());
-    const column = (pattern: RegExp) => headers.findIndex((header) => pattern.test(header));
-    const titleAt = column(/job title|position|^title$|^job$/);
-    const statusAt = column(/status/);
+    const headers = [...table.querySelectorAll("thead th, tr:first-child th")].map((th) => (th.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase());
+    const titleAt = headers.findIndex((header) => /job title|position|^title$|^job$/.test(header));
+    const statusAt = headers.findIndex((header) => /status/.test(header));
     if (titleAt < 0 || statusAt < 0) continue;
-    const reqAt = column(/req|requisition|job id/);
-    const dateAt = column(/submitted|applied|date/);
+    const reqAt = headers.findIndex((header) => /req|requisition|job id/.test(header));
+    const dateAt = headers.findIndex((header) => /submitted|applied|date/.test(header));
     for (const tr of table.querySelectorAll("tbody tr")) {
-      const cells = [...tr.querySelectorAll("td, th")];
-      const title = clean(cells[titleAt]?.textContent);
+      const cells = [...tr.querySelectorAll("td, th")].map((cell) => (cell.textContent ?? "").replace(/\s+/g, " ").trim());
+      const title = cells[titleAt] ?? "";
       if (!title) continue;
-      const row: TrackerRow = { company, title, stageLabel: clean(cells[statusAt]?.textContent) };
-      const date = dateAt >= 0 ? clean(cells[dateAt]?.textContent) : "";
+      const row: TrackerRow = { company, title, stageLabel: cells[statusAt] ?? "" };
+      const date = dateAt >= 0 ? (cells[dateAt] ?? "") : "";
       if (date) row.updatedText = date;
-      const req = reqAt >= 0 ? clean(cells[reqAt]?.textContent) : "";
+      const req = reqAt >= 0 ? (cells[reqAt] ?? "") : "";
       const link = tr.querySelector("a[href]");
       if (link) {
         try {
