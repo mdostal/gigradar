@@ -2,7 +2,8 @@
 // source's application statuses, retry one source, try a custom source
 // without saving it, the issues list, and source health.
 //
-// Secret boundary: run_scan, reconcile_statuses, retry_source and import_source_snapshot run the
+// Secret boundary: run_scan, reconcile_statuses, retry_source, import_source_snapshot and a live
+// check_board_setup run the
 // real pipeline, so they call loadConfig(), the resolving
 // reader, exactly like the dashboard's Sweep / Reconcile / Retry actions.
 // Their results are counts, gig keys and src/lib-authored error messages,
@@ -25,6 +26,7 @@ import { loadConfig } from "../../lib/config/load.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { listIssues, resolveIssue, resolveIssuesForSource } from "../../lib/notify/issues.js";
 import { customLlmSource } from "../../lib/sources/custom-llm-source.js";
+import { MATCH_BOARDS, runBoardSetupCheck } from "../../lib/sources/match-board-check.js";
 import { KNOWN_SOURCES } from "../../lib/sources/origins.js";
 import { registerAllSources } from "../../lib/sources/register-all.js";
 import { mergeGigs, undoGigMerge } from "../../lib/store/gig-merges.js";
@@ -264,6 +266,27 @@ export function registerOpsTools(server: McpServer): void {
     ({ sourceId, listings, html }) => runTool(async () => {
       await registerAllSources();
       return importSourceSnapshot(loadConfig(), sourceId, { listings, html }, {}, resolveLlmCredential());
+    }),
+  );
+
+  server.registerTool(
+    "check_board_setup",
+    {
+      title: "Check a matching board's setup",
+      description: "For an aggregator board that ranks jobs against its own stored resume and preferences (TalentHop, Jobgether): report a missing resume, preferences (roles, pay floor, work mode, seniority, schedule, location) that differ from your config, and match scores that look unconfigured, with the exact settings to change. Reads the board's preferences page through the source's browser session unless `preferencesHtml` (a saved page) is given; scores come from `matchesHtml` or the board's stored gigs. Raises or resolves a warning issue.",
+      inputSchema: {
+        sourceId: z.enum(MATCH_BOARDS.map((board) => board.spec.id) as [string, ...string[]]),
+        preferencesHtml: z.string().min(1).max(20_000_000).optional(),
+        matchesHtml: z.string().min(1).max(20_000_000).optional(),
+        skipPreferences: z.boolean().optional().describe("Only check the match scores."),
+      },
+      annotations: WRITE_OPEN_WORLD,
+    },
+    ({ sourceId, preferencesHtml, matchesHtml, skipPreferences }) => runTool(async () => {
+      // A live read needs the source's session settings resolved; the report holds no config value.
+      const live = preferencesHtml === undefined && !skipPreferences;
+      const config = live ? loadConfig() : readRawConfig() as unknown as Parameters<typeof runBoardSetupCheck>[0];
+      return runBoardSetupCheck(config, sourceId, { preferencesHtml, matchesHtml, skipPreferences });
     }),
   );
 

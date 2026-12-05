@@ -28,6 +28,7 @@
     "apply:check": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/check-cli.ts",
     "apply:import-log": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/import-log-cli.ts",
     "sources:import": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/sources/import-cli.ts",
+    "sources:board-check": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/sources/board-check-cli.ts",
     "platform-watch": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/accounts/platform-watch-cli.ts",
     "trackers:import": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/trackers/import-cli.ts",
     "eval:apply": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/evals/apply-quality/cli.ts",
