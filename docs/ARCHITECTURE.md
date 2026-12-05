@@ -2524,13 +2524,14 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   read or written, `settings.sessionStatePath` is not needed, there is no
   retry tier behind it, and the endpoint never appears in a log line or an
   error.
-- **Daily sync** (`src/scheduler/daily-trackers.ts`). A dedicated scheduler job syncs enabled trackers with a fetch on the first
-  eligible tick of the local day. `tracker_sync_days` holds the claim across
-  restarts. A tracker with `isConfigured` (LinkedIn's) also needs that to be
-  true: its source is enabled on most installs with no session at all. A tracker that cannot run does not stop the others. One issue,
-  "Application status sync summary", gives moved, new, unmatched, needs
-  sign-in and needs human (with the URL to clear). The next day's run is
-  the retry.
+- **Daily sync** (`src/scheduler/daily-trackers.ts`). A dedicated scheduler
+  job syncs enabled board trackers on the first eligible tick of the local
+  day. `tracker_sync_days` holds the claim across restarts. For browser
+  trackers it tries CDP, then the configured saved session. A tracker
+  that still cannot read its board appears in the daily summary with the
+  page addresses, the reason and a snapshot import command. See
+  [Linux supervision](linux-supervision.md#keep-application-status-current)
+  for browser and service setup.
 - **Shipped trackers**: LinkedIn (below), GoFractional (`gofractional.ts`; rows carry no id
   or link, so they match by company and title) and Wellfound
   (`wellfound.ts`; the number after the dash in an application href is the
@@ -2567,8 +2568,8 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   scanned gig by id (`jobIdFromGoFractionalUrl()`); its company name is
   often anonymised, so a match by name would miss. `Not selected` is
   rejected; `Job closed` is `expired`. A verification challenge on `/work`
-  is a `VerificationChallengeError`: the daily sync lists it as needs-human
-  with the URL and the next day's run tries again.
+  is a `VerificationChallengeError`: if the fallbacks are exhausted, the daily
+  sync records needs-sign-in and includes snapshot instructions.
 - **Lists that are not applications.** A tracker's `lists` names lists by
   `TrackerRow.list`: `unfinished` rows (LinkedIn's in-progress tab) are
   returned in the result's `unfinished` and never recorded as applied;
