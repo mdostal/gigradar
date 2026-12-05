@@ -146,6 +146,16 @@ CREATE TABLE IF NOT EXISTS application_stage_history (
 CREATE INDEX IF NOT EXISTS idx_stage_history_gig ON application_stage_history(gig_key, id);
 CREATE INDEX IF NOT EXISTS idx_stage_history_stage ON application_stage_history(to_stage, at);
 
+CREATE TABLE IF NOT EXISTS application_deadlines (
+  gig_key TEXT NOT NULL REFERENCES applications(gig_key),
+  kind TEXT NOT NULL CHECK (kind IN ('assessment', 'reply', 'scheduled')),
+  due_at TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('mail', 'tracker')),
+  evidence TEXT NOT NULL,
+  observed_at TEXT NOT NULL,
+  PRIMARY KEY (gig_key, kind)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS application_confirmation_emails (
   mailbox TEXT NOT NULL,
   message_id TEXT NOT NULL,

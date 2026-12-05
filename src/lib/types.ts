@@ -443,6 +443,12 @@ export interface Config {
    * pattern as autoDraftOnScan above.
    */
   notifyOnGreenMatch?: boolean;
+  applicationDue?: {
+    /** Days without movement. Zero disables the corresponding rule. */
+    nudgeAfterDays?: number;
+    ghostAfterDays?: number;
+    closeWhenPostingCloses?: boolean;
+  };
   /**
    * Opt-in: when true, marking a gig "applied" (dashboard's status change,
    * updateGigStatusAction) best-effort auto-generates and persists its
