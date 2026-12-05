@@ -27,14 +27,16 @@ export default function MetricsPage() {
   const reasonsByRange = Object.fromEntries(METRICS_DATE_RANGE_OPTIONS.map(({ value }) => [
     value, countFeedbackReasons(feedbackTexts(gigs, applications, history, value, now)),
   ])) as Record<MetricsDateRange, ReturnType<typeof countFeedbackReasons>>;
+  const config = readRawConfig();
   return <MetricsClient
     gigs={gigs}
     drafts={drafts}
     applications={withApplicationDimensions(applications, gigs)}
     history={history}
     now={now}
-    analyticsMinimum={analyticsMinimum(readRawConfig())}
+    analyticsMinimum={analyticsMinimum(config)}
     reasonsByRange={reasonsByRange}
+    ghostAfterDays={config?.applicationDue?.ghostAfterDays ?? 30}
     blockers={recurringScreeningBlockers(listNeedsAnswer())}
   />;
 }
