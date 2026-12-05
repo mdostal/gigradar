@@ -14,7 +14,7 @@ import { enqueueGigForApply } from "../../apply/apply-loop.js";
 import { listIssues } from "../../notify/issues.js";
 import { boardListingId } from "../../store/listing-identity.js";
 import { getGig, listGigs, recordScan } from "../../store/index.js";
-import { resolveGigKey } from "../../store/gigs.js";
+import { listBoardGigs, resolveGigKey } from "../../store/gigs.js";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 
 const withBrowserSessionMock = vi.fn();
@@ -259,6 +259,19 @@ describe("runBoardSetupCheck", () => {
     expect(listIssues({ open: true }, { db })).toEqual([]);
     await expect(runBoardSetupCheck(CONFIG, "linkedin", { skipPreferences: true }, { db })).rejects.toThrow(/not a board with its own matching/);
   });
+
+  it("counts the board's listings merged into another source's gig when scoring stored gigs", async () => {
+    const db = temp.db();
+    const direct: Gig = { sourceId: "builtin", externalId: "gh-4012345", title: "VP of Engineering", company: "Northwind Robotics", url: GREENHOUSE };
+    recordScan([{ sourceId: "builtin", gigs: [direct], isFullScan: false }], { db });
+    const [vp, , , cto] = jobgether.parseMatchesPage(fixture("jobgether-matches.html"));
+    expect(cto!.boardMatchScore).toBeUndefined();
+    recordScan([{ sourceId: "jobgether", gigs: [vp!, cto!], isFullScan: false }], { db });
+    expect(listBoardGigs("jobgether", { db }).map((g) => g.title).sort()).toEqual([cto!.title, "VP of Engineering"].sort());
+    // Only the unscored CTO is stored under jobgether itself; the merged VP's 92 counts.
+    const report = await runBoardSetupCheck(CONFIG, "jobgether", { skipPreferences: true }, { db, raise: false });
+    expect(report.findings.filter((f) => f.area === "scores")).toEqual([]);
+  });
 });
 
 describe("a board gig in the store and the apply queue", () => {
@@ -274,6 +287,28 @@ describe("a board gig in the store and the apply queue", () => {
     expect(recordScan([{ sourceId: "jobgether", gigs: [vp], isFullScan: false }], { db }).upserted).toEqual([{ key, inserted: false }]);
     expect(listGigs({}, { db })).toHaveLength(1);
     expect(resolveGigKey("jobgether:66f0a1b2c3", { db })).toBe(key);
+  });
+
+  it("keeps the board's score on a gig another source stored first, labelled with the board, across later scans", () => {
+    const db = temp.db();
+    const direct: Gig = { sourceId: "builtin", externalId: "gh-4012345", title: "VP of Engineering", company: "Northwind Robotics", url: GREENHOUSE };
+    const key = recordScan([{ sourceId: "builtin", gigs: [direct], isFullScan: false }], { db }).upserted[0]!.key;
+    recordScan([{ sourceId: "jobgether", gigs: [boardGigs()[0]!], isFullScan: false }], { db });
+    expect(getGig(key, { db })).toMatchObject({ sourceId: "builtin", title: "VP of Engineering", boardMatchScore: 92, boardMatchSource: "jobgether" });
+
+    // The primary source's own rescan carries no score and keeps the board's.
+    recordScan([{ sourceId: "builtin", gigs: [direct], isFullScan: false }], { db });
+    expect(getGig(key, { db })).toMatchObject({ boardMatchScore: 92, boardMatchSource: "jobgether" });
+    // The board's next scan updates it.
+    recordScan([{ sourceId: "jobgether", gigs: [{ ...boardGigs()[0]!, boardMatchScore: 88 }], isFullScan: false }], { db });
+    expect(getGig(key, { db })).toMatchObject({ boardMatchScore: 88, boardMatchSource: "jobgether" });
+    expect(listGigs({}, { db })).toHaveLength(1);
+  });
+
+  it("labels a board's own gig's score with the board", () => {
+    const db = temp.db();
+    const key = recordScan([{ sourceId: "jobgether", gigs: [boardGigs()[0]!], isFullScan: false }], { db }).upserted[0]!.key;
+    expect(getGig(key, { db })).toMatchObject({ boardMatchScore: 92, boardMatchSource: "jobgether" });
   });
 
   it("keeps the board's score on the stored gig, apart from gigradar's own fields", () => {

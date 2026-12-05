@@ -1621,9 +1621,14 @@ the employer's own ATS, which is where the application happens.
     are never read as listings.
   - Zero cards throws, so a markup change shows up as a scan error.
 - **The board's score** is stored as `Gig.boardMatchScore` (0-100, column
-  `board_match_score`). The dashboard's score column, the gig panel and the
-  shortlist app show it beside gigradar's own score. It is never read by
-  the gate, the tiering or the sort.
+  `board_match_score`), with the board that gave it in
+  `Gig.boardMatchSource` (column `board_match_source`). When the board's
+  listing merges into a gig another source stored first, the score is
+  written onto that gig (and the primary source's later scans keep it);
+  nothing else of the gig is overwritten. The dashboard's score column,
+  the gig panel and the shortlist app's row line show it beside
+  gigradar's own score, labelled with the board. It is never read by the
+  gate, the tiering or the sort.
 - **The employer ATS link.** The out-link is unwrapped from the board's
   redirect (`redirect=`, `dest=`, `url=`) by `resolveJobUrl()` and stored
   as `Gig.applyUrl`. A redirect to an unknown host is kept as it is.
@@ -1652,7 +1657,9 @@ the employer's own ATS, which is where the application happens.
 - **Running it.** `npm run sources:board-check -- --source jobgether`
   checks the live board. Pass `--preferences <file>` / `--matches <file>`
   for saved pages, `--scores-only` to skip preferences, `--json` for JSON.
-  The command exits 2 when there are findings. The MCP tool is
+  Without a matches page it scores the board's stored gigs
+  (`listBoardGigs`), including its listings merged into another source's
+  gig. The command exits 2 when there are findings. The MCP tool is
   `check_board_setup`. Both raise one warning issue (source
   `board-setup:<id>`, so a successful scan does not resolve it) listing
   the settings to change, and resolve it once the board is set up right.
