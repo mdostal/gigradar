@@ -14,7 +14,9 @@
 // SIGN-IN. MyGreenhouse signs in with a one-time code it emails each time.
 // The person types the code into their own browser. gigradar never asks for
 // it, never receives it and never stores it: a saved sign-in or code page is
-// refused with `PortalSignInRequired`, which says what to do.
+// refused with `PortalSignInRequired`, which says what to do. The daily sync
+// lists each portal with an account as a human step (the page to read and
+// the import command), the same path as any import-only tracker.
 //
 // NOT LIVE-VERIFIED. Checked live (2026-12-05): my.greenhouse.io/ sends a
 // signed-out visitor to /users/sign_in, and <tenant>.wd5.myworkdayjobs.com/
@@ -24,16 +26,15 @@
 // status and a date) and lean on text and links, not class names, so a
 // first live read is the check.
 import { parseHTML } from "linkedom";
-import { SessionAuthError } from "../auth/browser-session.js";
 import { pageExtractor } from "./extract.js";
 import type { StatusTracker, TrackerLabel, TrackerRow } from "./tracker.js";
 
 /**
- * A portal page that is a sign-in step, not the applications list. With
- * `emailedCode`, the portal is waiting for the code it emailed: the person
- * types it into the browser. Recorded by the daily sync as needing sign-in.
+ * A saved portal page that is a sign-in step, not the applications list.
+ * With `emailedCode`, the portal is waiting for the code it emailed: the
+ * person types it into the browser. Nothing is imported.
  */
-export class PortalSignInRequired extends SessionAuthError {
+export class PortalSignInRequired extends Error {
   constructor(readonly trackerId: string, label: string, readonly emailedCode: boolean) {
     super(emailedCode
       ? `${label} is waiting for the one-time code it emailed. Type the code into that browser yourself, then read the applications page again. gigradar never asks for the code and never keeps it.`
