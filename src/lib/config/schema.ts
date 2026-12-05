@@ -393,6 +393,11 @@ export const ConfigSchema = z.object({
   // Needs.engagementProfiles's own existing .min(1) precedent.
   groups: z.array(GroupConfigSchema).min(1),
   schedule: z.string().optional(),
+  weeklyReview: z.strictObject({
+    day: z.enum(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]),
+    time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "Use 24-hour HH:MM"),
+    cdpUrl: z.string().min(1).optional(),
+  }).optional(),
   applyProfile: ApplyProfileConfigSchema.optional(),
   content: ContentConfigSchema.optional(),
   applicationTerms: z.object({
