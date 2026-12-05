@@ -21,6 +21,21 @@ function readProfile(document: Document, pageUrl: string, rules: ProfileSelector
       );
       return Array.from(new Set(nodes.map(reader.value).filter((text): text is string => Boolean(text))));
     },
+    employment(root: ParentNode) {
+      return Array.from(root.querySelectorAll('[data-profile-employment], [itemprop="hasOccupation"]')).flatMap((row) => {
+        const employer = reader.values(row, "employer", '[itemprop="hiringOrganization"] [itemprop="name"]')[0];
+        if (!employer) return [];
+        const title = reader.values(row, "title", '[itemprop="name"], [itemprop="jobTitle"]')[0];
+        const start = reader.values(row, "start", '[itemprop="startDate"]')[0];
+        const end = reader.values(row, "end", '[itemprop="endDate"]')[0];
+        const date = /^\d{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?)?$/;
+        return [{
+          employer, title,
+          start: start && date.test(start) ? start : undefined,
+          end: end && /^(present|current)$/i.test(end) ? null : end && date.test(end) ? end : undefined,
+        }];
+      });
+    },
     read(root: ParentNode) {
       const linkSelector = '[data-profile-field="links"] a[href], a[data-profile-field="links"][href], a[itemprop="sameAs"][href], a[itemprop="url"][href]';
       const links = Array.from(root.querySelectorAll(linkSelector)).flatMap((node) => {
@@ -34,7 +49,9 @@ function readProfile(document: Document, pageUrl: string, rules: ProfileSelector
         }
       });
       const testimonials = reader.values(root, "testimonialCount", '[itemprop="reviewCount"]')[0];
+      const employment = reader.employment(root);
       return {
+        ...(employment.length ? { employment } : {}),
         headline: reader.values(root, "headline", '[itemprop="headline"]')[0],
         location: reader.values(root, "location", '[itemprop="addressLocality"]')[0],
         summary: reader.values(root, "summary", '[itemprop="description"]')[0],
