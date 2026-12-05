@@ -60,10 +60,18 @@ export function listingIdsOf(url: string, applyUrl?: string | null): string[] {
   return [...new Set([boardListingId(url), applyUrl ? boardListingId(applyUrl) : undefined].filter((id): id is string => id !== undefined))];
 }
 
-/** Job boards that cross-post the same employers' roles (PANT-1963). */
-export type JobBoard = "indeed" | "ziprecruiter" | "dice" | "glassdoor" | "builtin" | "wellfound";
+/**
+ * Long-tail and aggregator boards read on free tiers only (PANT-1965). They
+ * repost other employers' roles, so they cross-post like the major boards.
+ */
+export type FreeBoard = "lensa" | "jooble" | "simplyhired" | "himalayas" | "remotive" | "weworkremotely" | "hiringcafe";
 
-export const JOB_BOARDS: readonly JobBoard[] = ["indeed", "ziprecruiter", "dice", "glassdoor", "builtin", "wellfound"];
+export const FREE_BOARDS: readonly FreeBoard[] = ["lensa", "jooble", "simplyhired", "himalayas", "remotive", "weworkremotely", "hiringcafe"];
+
+/** Job boards that cross-post the same employers' roles (PANT-1963, PANT-1965). */
+export type JobBoard = "indeed" | "ziprecruiter" | "dice" | "glassdoor" | "builtin" | "wellfound" | FreeBoard;
+
+export const JOB_BOARDS: readonly JobBoard[] = ["indeed", "ziprecruiter", "dice", "glassdoor", "builtin", "wellfound", ...FREE_BOARDS];
 
 /** Source ids that scan one of the JOB_BOARDS: each board's own id, plus Built In's signed-in source. */
 export const JOB_BOARD_SOURCE_IDS: readonly string[] = [...JOB_BOARDS, "builtin-signed-in"];
@@ -88,6 +96,18 @@ const hostIs = (hostname: string, domain: string) => hostname === domain || host
  * - Built In: `/job/<slug>/<digits>` on builtin.com or a city site
  *   (builtinnyc.com and the like).
  * - Wellfound: `/jobs/<digits>-<slug>`, optionally under `/company/<slug>`.
+ *
+ * The free-tier boards (PANT-1965). Remotive, Himalayas and We Work
+ * Remotely were checked against their public feeds on 2026-12-05; Jooble's
+ * `/desc/` route is named in its robots.txt; Lensa, SimplyHired and Hiring
+ * Cafe sat behind bot walls and are NOT LIVE-VERIFIED.
+ * - Remotive: `/remote-jobs/<category>/<slug>-<digits>`.
+ * - Himalayas: `/companies/<company>/jobs/<slug>`; the id is `<company>/<slug>`.
+ * - We Work Remotely: `/remote-jobs/<company>-<title-slug>`; the slug is the id.
+ * - Jooble: `/desc/<digits>` (the id may be negative) on any `*.jooble.org`.
+ * - SimplyHired: `/job/<id>`.
+ * - Lensa: `/job-v<n>/.../<id>` or `/job/<id>`, the id last.
+ * - Hiring Cafe: `/viewjob/<id>`.
  */
 export function jobBoardListing(value: string): { board: JobBoard; id: string; key: string; url: string } | undefined {
   const url = URL.parse(value.trim());
@@ -124,6 +144,48 @@ export function jobBoardListing(value: string): { board: JobBoard; id: string; k
   if (hostIs(host, "wellfound.com") || hostIs(host, "angel.co")) {
     const m = url.pathname.match(/^(?:\/company\/[^/]+)?\/jobs\/((\d+)(?:-[a-z0-9-]*)?)\/?$/i);
     return m ? out("wellfound", m[2]!, `https://wellfound.com/jobs/${m[1]}`) : undefined;
+  }
+  return freeBoardListing(url, host, out);
+}
+
+/** We Work Remotely paths under /remote-jobs/ that are not one listing. */
+const WWR_NOT_LISTINGS = new Set(["new", "search", "find-your-plan", "ai_auto_apply_count", "bundles"]);
+
+function freeBoardListing(
+  url: URL,
+  host: string,
+  out: (board: JobBoard, id: string, canonical: string) => { board: JobBoard; id: string; key: string; url: string },
+): { board: JobBoard; id: string; key: string; url: string } | undefined {
+  const path = url.pathname.replace(/\/$/, "");
+  if (hostIs(host, "remotive.com") || hostIs(host, "remotive.io")) {
+    const m = path.match(/^\/remote-jobs\/([a-z0-9-]+)\/([a-z0-9-]*-)?(\d{4,})$/i);
+    return m ? out("remotive", m[3]!, `https://remotive.com/remote-jobs/${m[1]!.toLowerCase()}/${(m[2] ?? "").toLowerCase()}${m[3]}`) : undefined;
+  }
+  if (hostIs(host, "himalayas.app")) {
+    const m = path.match(/^\/companies\/([a-z0-9-]+)\/jobs\/([a-z0-9-]+)$/i);
+    if (!m) return undefined;
+    const id = `${m[1]!.toLowerCase()}/${m[2]!.toLowerCase()}`;
+    return out("himalayas", id, `https://himalayas.app/companies/${id.replace("/", "/jobs/")}`);
+  }
+  if (hostIs(host, "weworkremotely.com")) {
+    const slug = path.match(/^\/remote-jobs\/([a-z0-9]+(?:-[a-z0-9]+)+)$/i)?.[1]?.toLowerCase();
+    return slug && !WWR_NOT_LISTINGS.has(slug) ? out("weworkremotely", slug, `https://weworkremotely.com/remote-jobs/${slug}`) : undefined;
+  }
+  if (hostIs(host, "jooble.org")) {
+    const id = path.match(/^\/desc\/(-?\d{5,})$/)?.[1];
+    return id ? out("jooble", id, `https://${host}/desc/${id}`) : undefined;
+  }
+  if (hostIs(host, "simplyhired.com")) {
+    const id = path.match(/^\/job\/([A-Za-z0-9_-]{8,})$/)?.[1];
+    return id ? out("simplyhired", id, `https://www.simplyhired.com/job/${id}`) : undefined;
+  }
+  if (hostIs(host, "lensa.com")) {
+    const id = path.match(/^\/(?:job-v\d+(?:\/[^/]+)*|job)\/([A-Za-z0-9_-]{10,})$/)?.[1];
+    return id ? out("lensa", id, `https://lensa.com${path}`) : undefined;
+  }
+  if (hostIs(host, "hiring.cafe")) {
+    const id = path.match(/^\/viewjob\/([A-Za-z0-9_-]{6,})$/)?.[1];
+    return id ? out("hiringcafe", id, `https://hiring.cafe/viewjob/${id}`) : undefined;
   }
   return undefined;
 }

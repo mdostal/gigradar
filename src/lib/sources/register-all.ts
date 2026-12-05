@@ -41,5 +41,6 @@ export async function registerAllSources(): Promise<void> {
     import("./talenthop.js"),
     import("./jobgether.js"),
     import("./job-board-sources.js"),
+    import("./free-board-sources.js"),
   ]);
 }

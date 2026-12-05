@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { ingestProfileDocuments, type ProfileClaim } from "../tree.js";
+import { ingestProfileDocuments, type ProfileClaim, type ProfileDates } from "../tree.js";
 import { searchProfile } from "../profile-store.js";
 
 it("isolates bad sources, reconciles historical aliases, preserves competing dates and reuses extraction", async () => {
@@ -23,7 +23,7 @@ it("isolates bad sources, reconciles historical aliases, preserves competing dat
     const first = await ingestProfileDocuments(docs, dir, extract, aliases);
     expect(first.failures).toEqual([{ source: "broken.pdf", stage: "read" }]);
     expect(first.tree.employers.map((node) => node.name)).toEqual(["Northwind"]);
-    expect(first.tree.employers[0]?.children[0]?.dates.map((date) => date.end)).toEqual(["2021", "2022"]);
+    expect(first.tree.employers[0]?.children[0]?.dates.map((date: ProfileDates) => date.end)).toEqual(["2021", "2022"]);
     expect(first.tree.employers[0]?.children[0]?.evidence.map((evidence) => evidence.source)).toEqual(["old.txt", "new.txt"]);
     expect(searchProfile(first, "Systems Architect")[0]?.node.name).toBe("Systems Architect");
     expect(extract).toHaveBeenCalledTimes(2);

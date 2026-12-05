@@ -17,6 +17,20 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Long-tail boards on free tiers.** New read-only sources:
+  - Remotive, Himalayas and We Work Remotely, read from their public
+    feeds;
+  - Lensa, Jooble, SimplyHired and Hiring Cafe, read through the browser
+    from public pages or your free account.
+
+  Each listing resolves to the employer's ATS link where the board shows
+  one, and feeds the cross-board dedupe, so a repost never gets a second
+  application.
+
+  gigradar never subscribes, starts a trial or clicks an upsell. A listing
+  that needs payment is marked `paywalled`, and auto-fire refuses it
+  unless the employer's own link is known. Turn a board off with
+  `enabled: false`.
 - **Aggregator boards with their own matching: TalentHop and Jobgether.**
   New browser-session sources read the signed-in matches page: title,
   employer, pay, remote/location, the board's match score and the employer
