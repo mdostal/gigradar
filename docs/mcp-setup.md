@@ -66,6 +66,10 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `remember_person` | write, idempotent | Save a person you dealt with: role, company or agency, contact handles, the applications they are tied to, facts (each with source and date) and dated interactions (message, board thread, interview round, call note, viewed application). |
 | `get_person` | read-only | One person with their facts, interactions and their company's record (applications sent, viewed, replied, rejected, last outcome). With `gig_key` instead: everything on record about the people and company behind one application, each entry with an id to cite. Load it before drafting a reply, a follow-up or interview prep. |
 | `search_people` | read-only | Find people by name, role, company, handle or what was said. Also searches the configured memory service, if any. |
+| `list_networking_opportunities` | read-only | List local intros, events, community posts, panels and podcast calls with contacts, dates and outcomes. Gmail and IMAP inbox sweeps also record matching notices. |
+| `record_networking_opportunity` | write, idempotent | Record a sourced opportunity and connect people. Use a stable `source_ref` across retries. Intros default to a same-day follow-up, and events with named people default to the day after. |
+| `update_networking_opportunity` | write, idempotent | Change the status or follow-up date, or record the outcome (met, no reply, lead, application). Pass `gig_key` to link an existing application. |
+| `get_networking_suggestions` | write, idempotent | Reserve and list up to three linked suggestions per UTC Monday-to-Sunday week. The owner follows the links to take action. |
 | `run_scan` | write, open-world | One sweep across every enabled source. Slow; don't loop it. |
 | `reconcile_statuses` | write, open-world | Read one board's own applications page (`sourceId`: any registered status tracker, e.g. `gofractional`, `wellfound`) and reconcile it into the applications ledger: what moved, what was newly found, what it could not place, labels it does not know. |
 | `list_trackers` | read-only | Every registered status tracker: id, the page URLs that hold its applications list, whether gigradar can fetch it itself, its last run, and `extractorScript`, a JavaScript expression that returns the page's rows when evaluated in that page in any signed-in browser. |
@@ -80,7 +84,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `set_draft_status` | write, open-world | Approve or reject a draft. Under the `on-approval` mode, approving submits it (when the source has a submit adapter). |
 | `submit_application` | write, open-world | Submit one gig's draft now through its source's submit adapter, if the policy allows it. |
 | `check_submit` | write | Ask the policy whether an agent that fills the form itself may send this one. Records the decision. |
-| `list_application_due` | read-only | List application deadlines, replies needed and applications awaiting a response, ordered by time. |
+| `list_application_due` | read-only | List application deadlines, replies needed, applications awaiting a response and networking follow-ups, ordered by time. |
 | `get_daily_brief` | read-only | The daily brief per line of work (config group), or one line with `groupId`: the top new opportunities ranked by pay, fit and closing date, the actions due from the owner, and what happened since yesterday. Stores nothing; the scheduler builds the top list. |
 | `get_apply_tally` | read-only | Count application attempts by UTC day, platform and status, optionally after a timestamp. |
 | `get_apply_overview` | read-only | The apply loop at a glance: per-platform queue counts, daily cap, what is left today, any hold, open questions, items that need you, filled-not-sent forms, and the tally. |

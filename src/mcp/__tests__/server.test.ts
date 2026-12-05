@@ -131,6 +131,7 @@ describe("createServer: tool registration", () => {
         "get_draft",
         "get_gig",
         "get_metrics",
+        "get_networking_suggestions",
         "get_person",
         "get_prep_packet",
         "get_profile_tree",
@@ -153,6 +154,7 @@ describe("createServer: tool registration", () => {
         "list_interview_rounds",
         "list_issues",
         "list_needs_answer",
+        "list_networking_opportunities",
         "list_pipeline",
         "list_resumes",
         "list_role_templates",
@@ -170,6 +172,7 @@ describe("createServer: tool registration", () => {
         "reconcile_statuses",
         "record_application",
         "record_interview_debrief",
+        "record_networking_opportunity",
         "remember_answer",
         "remember_person",
         "report_browser_apply",
@@ -193,6 +196,7 @@ describe("createServer: tool registration", () => {
         "update_account",
         "update_draft_content",
         "update_gig_status",
+        "update_networking_opportunity",
       ]);
     } finally {
       await close();
