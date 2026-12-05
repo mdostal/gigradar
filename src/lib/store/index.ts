@@ -42,6 +42,48 @@ export {
   saveChatSessionHistory,
 } from "./chat.js";
 export { deleteApplicantAnswer, listApplicantAnswers, saveApplicantAnswer } from "./answers.js";
+// People and company memory (#301). Its tables are created by the module itself, on first use.
+export {
+  COMPANY_KINDS,
+  INTERACTION_KINDS,
+  INTERACTION_OUTCOMES,
+  companiesForApplication,
+  companyMemoryKey,
+  companyRollup,
+  deleteInteraction,
+  deletePerson,
+  ensurePeopleSchema,
+  findPersonByHandle,
+  getCompany,
+  getInteraction,
+  getPerson,
+  gigKeysForCompany,
+  linkCompanyToApplication,
+  listCompanies,
+  listCompanyRollups,
+  listInteractions,
+  listPeople,
+  recordInteraction,
+  upsertCompany,
+  upsertPerson,
+} from "./people.js";
+export type {
+  CompanyKind,
+  CompanyOutcome,
+  CompanyRollup,
+  InteractionFilter,
+  InteractionKind,
+  InteractionOutcome,
+  PeopleFilter,
+  PersonApplicationLink,
+  PersonHandle,
+  RecordInteractionInput,
+  StoredCompany,
+  StoredInteraction,
+  StoredPerson,
+  UpsertCompanyInput,
+  UpsertPersonInput,
+} from "./people.js";
 export type { GetDbOptions } from "./db.js";
 export type {
   AdapterRunStatus,

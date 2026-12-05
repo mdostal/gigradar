@@ -36,6 +36,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { createAnthropicClient } from "../config/llm-client.js";
 import type { LlmCredential } from "../config/env-store.js";
 import { generatePrepPacket } from "../apply/prep.js";
+import { loadRelationshipHistory, relationshipHistoryBlock } from "../people/index.js";
 import { stageApplication, runRadar } from "../apply/runner.js";
 import { cancelCapture, finishCapture, getCapturePage, startCapture } from "../auth/session-capture.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
@@ -64,6 +65,7 @@ export const MAX_TURNS = 20;
 
 const LIST_GIGS_TOOL = "list_gigs";
 const GET_GIG_TOOL = "get_gig";
+const GET_RELATIONSHIP_HISTORY_TOOL = "get_relationship_history";
 const GET_STATUS_SUMMARY_TOOL = "get_status_summary";
 const UPDATE_GIG_STATUS_TOOL = "update_gig_status";
 const GENERATE_DRAFT_TOOL = "generate_draft";
@@ -124,6 +126,16 @@ const CHAT_TOOLS: Anthropic.Tool[] = [
     input_schema: {
       type: "object",
       properties: { key: { type: "string", description: "The opaque key from a prior list_gigs result." } },
+      required: ["key"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: GET_RELATIONSHIP_HISTORY_TOOL,
+    description: "Load dated person and company history before drafting a reply or follow-up. Cite the entries used by their bracketed IDs.",
+    input_schema: {
+      type: "object",
+      properties: { key: { type: "string", description: "The tracked gig key." } },
       required: ["key"],
       additionalProperties: false,
     },
@@ -498,6 +510,13 @@ async function executeReadOnlyTool(toolUse: Anthropic.ToolUseBlock, entry: LoopE
     return { message: toolResultMessage(toolUse.id, buildGigResultBlock(gig)) };
   }
 
+  if (toolUse.name === GET_RELATIONSHIP_HISTORY_TOOL) {
+    const key = String(input.key ?? "");
+    if (!getGig(key)) return { message: toolResultMessage(toolUse.id, "No tracked gig matches that key.", true) };
+    const history = await loadRelationshipHistory(key);
+    return { message: toolResultMessage(toolUse.id, relationshipHistoryBlock(history) ?? "No relationship history is on record.") };
+  }
+
   if (toolUse.name === GET_STATUS_SUMMARY_TOOL) {
     const gigs = listGigs();
     const rawConfig = readRawConfig();
@@ -661,7 +680,9 @@ async function executeWriteTool(
     const gig = getGig(key);
     if (!gig) throw new Error(`generate_prep_packet: no gig found with key "${key}".`);
     const resumeId = typeof input.resumeId === "string" ? input.resumeId : undefined;
-    const content = await generatePrepPacket(gig, config.profile, config.applyProfile, credential, resumeId);
+    // People and company memory (#301): load who we dealt with before generating.
+    const relationshipHistory = await loadRelationshipHistory(key);
+    const content = await generatePrepPacket(gig, config.profile, config.applyProfile, credential, resumeId, { relationshipHistory });
     saveInterviewPrep(key, content);
     const suggestionNote = content.resumeSuggestion
       ? ` Best-fit resume: "${content.resumeSuggestion.bestResumeId}".`
@@ -839,6 +860,7 @@ function buildSystemPrompt(): string {
   const lines = [
     "You are gigradar's chat co-pilot -- you help the owner track and manage their fractional/contract job search: tracked gigs, application drafts, config, and sources.",
   ];
+  lines.push("Before drafting any reply or follow-up for a tracked application, call get_relationship_history. Cite any history you use next to the draft, outside the message intended for the recipient.");
   if (preferences.length > 0) {
     lines.push(
       "",

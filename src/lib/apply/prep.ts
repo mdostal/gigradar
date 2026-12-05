@@ -37,6 +37,7 @@ import type { ApplyProfileConfig, Gig, Profile } from "../types.js";
 import { createAiSdkModel, generateHarnessObject, toHarnessContentBlocks } from "../config/llm-client.js";
 import type { LlmCredential } from "../config/env-store.js";
 import { buildApplicantDataBlock, buildGigDataBlock } from "./draft.js";
+import { isEmptyHistory, relationshipHistoryBlock, type HistoryCitation, type RelationshipHistory } from "../people/index.js";
 
 const PREP_TOOL_NAME = "report_prep_packet";
 
@@ -133,6 +134,23 @@ export interface PrepPacketContent {
     rankings: Array<{ resumeId: string; label: string; fitScore: number; reasoning: string }>;
     bestResumeId: string;
   };
+  /**
+   * People and company memory (#301). The history entries that were loaded
+   * and given to the model for this packet, each with the id ("H1", "M1")
+   * the packet's text cites. Absent when there was no history on record.
+   */
+  relationshipHistory?: {
+    companies: Array<{ name: string; kind: string; sent: number; viewed: number; replied: number; rejected: number; lastOutcome: string | null; lastOutcomeAt: string | null }>;
+    people: Array<{ name: string; role: string | null; company: string | null }>;
+    citations: HistoryCitation[];
+    notes: Array<{ id: string; text: string; source: string | null; backend: string }>;
+  };
+}
+
+/** What a caller loads before generating, so the packet can use and cite it. */
+export interface PrepContext {
+  /** From loadRelationshipHistory(gig.key) in src/lib/people/. */
+  relationshipHistory?: RelationshipHistory;
 }
 
 /**
@@ -166,7 +184,10 @@ export async function generatePrepPacket(
   applyProfile: ApplyProfileConfig | undefined,
   credential: LlmCredential,
   selectedResumeId?: string,
+  context: PrepContext = {},
 ): Promise<PrepPacketContent> {
+  const history = context.relationshipHistory && !isEmptyHistory(context.relationshipHistory) ? context.relationshipHistory : undefined;
+  const historyBlock = history ? relationshipHistoryBlock(history) : undefined;
   // career-documents epic, real-parseability-check story: loadResume()
   // returns undefined gracefully (missing/never-uploaded/deleted file),
   // never throws for that case -- this call degrades to the keyword-overlap-
@@ -242,12 +263,20 @@ export async function generatePrepPacket(
             "file, so the applicant can see which one best fits this gig."
           : " No resume options are attached for a multi-resume comparison this time -- resumeRankings MUST be an " +
             "empty array.") +
+        (historyBlock
+          ? " A RELATIONSHIP HISTORY block follows the gig data: what is on record about the people and the company " +
+            "behind this application (earlier applications and their outcomes, who was in touch, what was said). Use " +
+            "it in the recommendation, the predicted questions and the story prompts where it is relevant, and cite " +
+            "the entry you rely on by its id in square brackets, e.g. [H2]. Never state anything about a person or " +
+            "the company's past behaviour that is not in that block."
+          : "") +
         " CRITICAL: never invent, embellish, or assume experience, skills, requirements, or figures that are not " +
         "explicitly present in the data below. A gap, question, or keyword claim must be grounded in what's " +
         "actually stated, not an assumption about what a listing like this usually asks.",
     },
     { type: "text", text: buildApplicantDataBlock(profile, applyProfile ?? { email: "" }) },
     { type: "text", text: buildGigDataBlock(gig) },
+    ...(historyBlock ? [{ type: "text" as const, text: historyBlock }] : []),
     ...(resumeBlock ? [{ type: "text" as const, text: "The applicant's real, current resume file follows:" }, resumeBlock] : []),
     ...resumeOptionBlocks,
     { type: "text", text: `Now report the complete result via the ${PREP_TOOL_NAME} structured output.` },
@@ -313,5 +342,24 @@ export async function generatePrepPacket(
       const bestResumeId = rankings.reduce((a, b) => (b.fitScore > a.fitScore ? b : a)).resumeId;
       return { resumeSuggestion: { rankings, bestResumeId } };
     })(),
+    ...(history
+      ? {
+          relationshipHistory: {
+            companies: history.companies.map(({ company, rollup }) => ({
+              name: company.name,
+              kind: company.kind,
+              sent: rollup.sent,
+              viewed: rollup.viewed,
+              replied: rollup.replied,
+              rejected: rollup.rejected,
+              lastOutcome: rollup.lastOutcome?.outcome ?? null,
+              lastOutcomeAt: rollup.lastOutcome?.at ?? null,
+            })),
+            people: history.people.map((p) => ({ name: p.name, role: p.role, company: p.company })),
+            citations: history.citations,
+            notes: history.notes.map((n) => ({ id: n.id, text: n.text, source: n.source, backend: n.backend })),
+          },
+        }
+      : {}),
   };
 }
