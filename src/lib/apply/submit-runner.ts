@@ -9,10 +9,12 @@
 // read of its own; the caller passes the Config it already has.
 import { raiseIssue } from "../notify/issues.js";
 import { getDraft, getGig, markDraftFailed, recordApplication } from "../store/index.js";
+import { getResumeOverride } from "../store/resume-overrides.js";
 import { reserveApplicationSubmission } from "../store/applications.js";
-import { getSubmitAdapter } from "../submit/adapter.js";
+import { getSubmitAdapter, readResumeAttachment, submitReviewedApplication } from "../submit/adapter.js";
 import type { ApplyProfileConfig, Config, SubmitMode } from "../types.js";
 import { evaluateAutoFire } from "./autofire.js";
+import { chooseResume, resumeSubmitProblem } from "./resume-choice.js";
 import { sentFromAddress } from "./sent-from.js";
 
 export type SubmitOutcome =
@@ -86,13 +88,23 @@ export async function attemptSubmit(key: string, config: Config, applyProfile: A
   }
   let submitted = false;
   try {
-    const result = await adapter.submit(gig, draft.content, applyProfile);
+    // The resume is chosen again at the moment of sending (a rule or the
+    // owner's override may have changed since the draft was written), and
+    // the adapter's review screen must show exactly that file, or no file
+    // at all when no resume is stored.
+    const latest = getDraft(key) ?? draft;
+    const stored = applyProfile.resumes ?? [];
+    const choice = chooseResume(gig, applyProfile, getResumeOverride(key));
+    const problem = stored.length === 0 ? undefined : resumeSubmitProblem(choice, latest.content.resumeId);
+    if (problem) throw new Error(problem);
+    const resume = stored.find((record) => record.id === choice.resumeId);
+    const result = await submitReviewedApplication(adapter, gig, latest.content, applyProfile, resume ? readResumeAttachment(resume) : null);
     submitted = true;
     recordApplication(
       {
         gigKey: key,
         channel: `adapter:${adapter.id}`,
-        resumeUsed: result?.resumeUsed ?? null,
+        resumeUsed: resume?.id ?? null,
         coverLetterUsed: result?.coverLetterUsed,
         answerSetUsed: result?.answerSetUsed,
         answersUsed: result?.answersUsed ?? null,

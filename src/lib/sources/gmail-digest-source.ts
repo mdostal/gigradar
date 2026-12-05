@@ -181,6 +181,7 @@ const DigestListingsSchema = z.object({
         title: z.string(),
         url: z.string().describe("The listing's own real, absolute detail-page URL found in the email body -- never invented."),
         company: z.string().optional(),
+        description: z.string().optional().describe("Role description or excerpt about this specific listing from the email."),
         rateMin: z.number().optional(),
         rateMax: z.number().optional(),
         rateUnit: z.enum(["hour", "month", "year"]).optional(),
@@ -246,6 +247,7 @@ async function extractListingsFromEmail(sourceId: string, bodyText: string, cred
     .map((l) => {
       const gig: Gig = { sourceId, externalId: l.url, title: l.title, url: l.url };
       if (l.company) gig.company = l.company;
+      if (l.description) gig.description = l.description;
       if (l.rateUnit && (l.rateMin !== undefined || l.rateMax !== undefined)) {
         gig.rate = { unit: l.rateUnit, ...(l.rateMin !== undefined && { min: l.rateMin }), ...(l.rateMax !== undefined && { max: l.rateMax }) };
       }

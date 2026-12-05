@@ -18,7 +18,8 @@ test("editing the profile name, saving, and reloading persists the change", asyn
 
   await nameInput.fill("E2E Test User (edited)");
   await page.getByRole("button", { name: "Save config" }).click();
-  await expect(page.getByRole("status")).toContainText("Saved");
+  // The seeded resumes each render a status row too, so pick the save notice by its text.
+  await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
 
   await page.reload();
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("E2E Test User (edited)");

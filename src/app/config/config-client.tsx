@@ -13,7 +13,8 @@ import { mergeDedupe } from "@/lib/profile-ingestion/merge";
 import { findRoleSkillOverlap } from "./profile-data-quality";
 import { KNOWN_SOURCES, SOURCES_OFFERING_GOOGLE_SSO, SOURCE_ORIGINS } from "@/lib/sources/origins";
 import { SOURCE_PRESETS, sourceConfigFromPreset } from "@/lib/sources/source-presets";
-import type { Config, EngagementType, ResumeRecord, RoleAreaConfig, SourceConfig, Tier } from "@/lib/types";
+import { ResumeRulesEditor } from "./resume-rules-editor";
+import type { Config, EngagementType, ResumeRecord, ResumeRule, RoleAreaConfig, SourceConfig, Tier } from "@/lib/types";
 import { ContextualChatTrigger } from "../contextual-chat/contextual-chat-trigger";
 import { isTauri } from "@/lib/is-tauri";
 import { closeEmbeddedWebview, readEmbeddedWebviewSession, showEmbeddedWebview } from "@/lib/tauri/embedded-webview";
@@ -270,6 +271,8 @@ interface DraftApplyProfile {
    * single resumePath string.
    */
   resumes: ResumeRecord[];
+  resumeRules: ResumeRule[];
+  defaultResumeId: string;
   /** career-documents epic, persisted-links story: portfolio/GitHub/personal-site links, editable via StringListEditor below. Generalizes linkedInUrl (kept as its own field, unchanged) into a real list. */
   links: string[];
 }
@@ -494,6 +497,8 @@ function configToDraft(config: Config): DraftConfig {
       bio: config.applyProfile?.bio ?? "",
       rateAnchor: config.applyProfile?.rateAnchor !== undefined ? String(config.applyProfile.rateAnchor) : "",
       resumes: config.applyProfile?.resumes ?? [],
+      resumeRules: config.applyProfile?.resumeRules ?? [],
+      defaultResumeId: config.applyProfile?.defaultResumeId ?? "",
       links: config.applyProfile?.links ?? [],
     },
   };
@@ -719,6 +724,8 @@ function draftToEdits(draft: DraftConfig): ConfigEdits {
       applyProfile.rateAnchor = draftNumber(draft.applyProfile.rateAnchor);
     }
     if (draft.applyProfile.resumes.length > 0) applyProfile.resumes = draft.applyProfile.resumes;
+    if (draft.applyProfile.resumeRules.length) applyProfile.resumeRules = draft.applyProfile.resumeRules;
+    if (draft.applyProfile.defaultResumeId) applyProfile.defaultResumeId = draft.applyProfile.defaultResumeId;
     const links = nonBlank(draft.applyProfile.links);
     if (links.length > 0) applyProfile.links = links;
     edits.applyProfile = applyProfile;
@@ -2565,6 +2572,17 @@ export function ConfigClient({
                   );
                 })}
               </ul>
+            )}
+            {draft.applyProfile.enabled && (
+              <ResumeRulesEditor
+                resumes={draft.applyProfile.resumes}
+                rules={draft.applyProfile.resumeRules}
+                defaultId={draft.applyProfile.defaultResumeId}
+                onChange={(resumeRules, defaultResumeId) => setDraft((previous) => ({
+                  ...previous,
+                  applyProfile: { ...previous.applyProfile, resumeRules, defaultResumeId },
+                }))}
+              />
             )}
             <div className="mt-2 flex flex-col gap-2">
               <label>

@@ -53,6 +53,47 @@ its process lifecycle.
    sweep completion time and source IDs that failed or were skipped. It also
    reports the last sweep marked as a scheduled T3 run.
 
+## Import the LinkedIn queue and applications log
+
+Install `gigradar-import@.service` and `gigradar-import@.timer` using the
+same admin-managed unit directory as the dashboard. In the shared
+`service.env`, set these variables to absolute paths to the existing import
+executables (or to executable wrappers that invoke the existing scripts):
+
+```sh
+GIGRADAR_LINKEDIN_IMPORT=/absolute/path/to/import-linkedin-queue
+GIGRADAR_APPLICATIONS_IMPORT=/absolute/path/to/import-applications-log
+# Optional. The parent directory must exist and be writable by the service account.
+GIGRADAR_IMPORT_STAMP=/pantheon/state/gigradar/last-import
+```
+
+Each executable runs without arguments or a login shell, from the deployed
+checkout, with the application's existing config and database environment.
+Pass any input paths, interpreter options or working directory in the wrapper.
+Both imports must be safe to rerun and return nonzero on failure. Run them under
+the same service account used by the dashboard so it can read the timestamp.
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl start "gigradar-import@${account}.service"
+sudo systemctl enable --now "gigradar-import@${account}.timer"
+systemctl list-timers "gigradar-import@${account}.timer"
+journalctl -u "gigradar-import@${account}.service" -n 30
+curl -fsS http://127.0.0.1:3917/api/import-status
+```
+
+The timer runs two minutes after boot and at minute 00 and 30. The service
+updates the shared timestamp once both imports exit successfully. The date on
+every dashboard page stays at the last successful pair if a later run fails.
+Check the service journal for the failed run. This timer imports the two local
+feeds. The scheduler's board reconciliation uses its own signed-in sessions
+and tracks its own freshness.
+
+After a normal reboot, verify the dashboard and timer are enabled and active,
+then check that the current boot's import service ran and that
+`/api/import-status` reports a successful run from this boot. Compare at least
+one LinkedIn queue entry and one logged submission with the source records.
+
 ## Rebuild after a code update
 
 Disconnect MCP and stop the dashboard and scheduler before updating the checkout

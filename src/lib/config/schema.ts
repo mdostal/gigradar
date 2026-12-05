@@ -168,6 +168,32 @@ export const ResumeRecordSchema = z.object({
   uploadedAt: z.string(),
 });
 
+/** True when `pattern` compiles as a JavaScript regular expression. */
+function isValidRegex(pattern: string): boolean {
+  try {
+    new RegExp(pattern, "i");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Mirrors `ResumeRule` in src/lib/types.ts (PANT-1840). */
+export const ResumeRuleSchema = z
+  .object({
+    pattern: z.string().optional(),
+    keywords: z.array(z.string()).optional(),
+    resumeId: z.string().min(1),
+    note: z.string().optional(),
+  })
+  .refine((r) => (r.pattern?.trim() ?? "") !== "" || (r.keywords ?? []).some((k) => k.trim() !== ""), {
+    message: "a resume rule needs a title pattern or at least one keyword",
+  })
+  .refine((r) => r.pattern === undefined || r.pattern.trim() === "" || isValidRegex(r.pattern), {
+    message: "the title pattern is not a valid regular expression",
+    path: ["pattern"],
+  });
+
 const bookingUrl = z.url({ protocol: /^https?$/ }).max(2000);
 
 export const ApplyProfileConfigSchema = z.object({
@@ -182,6 +208,10 @@ export const ApplyProfileConfigSchema = z.object({
   rateAnchor: z.number().optional(),
   /** resume-store-multi-resume-and-tailoring story: replaces the old single `resumePath` field with a keyed/versioned list -- see ResumeRecord's own doc comment in types.ts. A pre-existing config.json with the old flat `resumePath` field is migrated into a one-entry list on read (config/load.ts's migrateApplyProfileResumes()) before this schema ever sees it. */
   resumes: z.array(ResumeRecordSchema).optional(),
+  /** PANT-1840: ordered role-to-resume rules, first match wins. */
+  resumeRules: z.array(ResumeRuleSchema).optional(),
+  /** PANT-1840: the resume used when no rule matches. */
+  defaultResumeId: z.string().optional(),
   /** career-documents epic, persisted-links story: portfolio/GitHub/personal-site links, generalizing linkedInUrl (kept unchanged). */
   links: z.array(z.string()).optional(),
 });

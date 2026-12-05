@@ -1,3 +1,4 @@
+import type { ResumeChoice } from "./apply/resume-choice.js";
 import type { DraftGrounding } from "./content/review.js";
 import type { ContentConfig } from "./content/schema.js";
 // Core domain types for gigradar. One place; everything imports from here.
@@ -177,6 +178,26 @@ export interface ResumeRecord {
 }
 
 /**
+ * PANT-1840: one role-to-resume rule. `applyProfile.resumeRules` is an
+ * ORDERED list and the first rule that matches a gig wins -- the same
+ * "first match, in declared order" precedence tiering and rank buckets use.
+ * A rule matches when `pattern` (a case-insensitive regular expression)
+ * matches the gig title, or when any of `keywords` appears as a whole word
+ * in the title or description. At least one of the two is required (the
+ * config schema enforces it). See `apply/resume-choice.ts`.
+ */
+export interface ResumeRule {
+  /** Case-insensitive regular expression tested against the gig title. */
+  pattern?: string;
+  /** Whole words/phrases, case-insensitive, looked for in the title and the description. */
+  keywords?: string[];
+  /** The `ResumeRecord.id` to use when this rule matches. */
+  resumeId: string;
+  /** Optional note shown in the reason ("AI roles get the agentic resume"). */
+  note?: string;
+}
+
+/**
  * Apply-specific fields a real application form needs that `Profile`
  * doesn't hold today — email, phone, LinkedIn, a short headline/bio, and a
  * single rate figure to anchor when a form asks for one. Optional on
@@ -216,6 +237,10 @@ export interface ApplyProfileConfig {
    * install that only ever has one.
    */
   resumes?: ResumeRecord[];
+  /** PANT-1840: ordered role-to-resume rules, first match wins. See `ResumeRule`. */
+  resumeRules?: ResumeRule[];
+  /** PANT-1840: the resume used when no rule matches. Omitted with more than one resume stored means "no resume chosen" for an unmatched gig, never a silent pick. */
+  defaultResumeId?: string;
   /** career-documents epic, persisted-links story: portfolio/GitHub/personal-site links -- generalizes linkedInUrl (kept unchanged) into a real list. Read by buildApplicantDataBlock() so every LLM call site (generateDraft, generatePrepPacket) picks it up automatically. */
   links?: string[];
 }
@@ -733,6 +758,8 @@ export interface AutoFireDecision {
 
 /** A normalized gig, whatever source it came from. */
 export interface Gig {
+  /** Current resume selection when returned by a resume-aware scan or read surface. */
+  resumeChoice?: ResumeChoice;
   sourceId: string;
   externalId: string;         // stable id within the source (for dedup)
   title: string;
@@ -902,6 +929,8 @@ export interface DraftContent {
    * falling back to the first one.
    */
   resumeId?: string;
+  /** PANT-1840: why `resumeId` was chosen ("rule 2 matched the title: /\\bai\\b/"), stamped when the draft is staged. */
+  resumeReason?: string;
   /** Imported career passages provided to the draft model. */
   profileEvidence?: Array<{ source: string; passage: string; offset: number }>;
   /** Passage used to select a stored resume by matching document bytes. */

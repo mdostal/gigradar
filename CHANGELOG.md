@@ -17,6 +17,21 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **The right resume for each role, checked before anything is sent.**
+  In Config, under Resumes, you can now list rules ("titles matching `vp|director`
+  use the leadership resume", "listings mentioning LLM use the AI
+  resume") and a default. Every gig and email lead shows the resume
+  chosen for it and why, and the draft review page lets you pick a
+  different one. When gigradar applies, it uploads or selects that
+  resume and stops without submitting if the site's review step shows
+  any other file, such as the resume LinkedIn used last time. With
+  several resumes and no rule, default or pick, it asks you instead of
+  guessing. Agents can edit the rules with the MCP tool
+  `save_resume_rules`.
+  Breaking for private submit adapters: `SubmitAdapter.submit()` is
+  replaced by `prepare()`, which stops on the review screen and returns
+  `{ readResumeFileName, submit }`.
+
 - **Your whole career, with a source for every line.** Point
   `npm run profile:ingest` at a folder of resumes, bios, a LinkedIn export
   and your site, and gigradar builds a tree of employers, dated roles,

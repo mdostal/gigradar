@@ -85,6 +85,20 @@ describe("matching", () => {
     expect(historyOf(key)).toEqual([[null, "applied", "tracker"]]);
   });
 
+  it("fills an unknown submission date on a later sync and preserves stage history", () => {
+    const appliedAt = "2026-11-20T00:00:00.000Z";
+    const application = row({ jobId: "6002", stageLabel: "They want to talk" });
+    reconcileTrackerRows(board, [application], { now: NOW });
+    const [before] = listApplicationLedger();
+    expect(before).toMatchObject({ dateKnown: false, stage: "screen" });
+
+    reconcileTrackerRows(board, [{ ...application, appliedAt }], { now: "2026-12-05T10:00:00.000Z" });
+    expect(listApplicationLedger()[0]).toMatchObject({ submittedAt: appliedAt, dateKnown: true, stage: "screen" });
+    expect(listStageHistory().map(({ toStage, at }) => [toStage, at])).toEqual([
+      ["applied", appliedAt], ["screen", NOW],
+    ]);
+  });
+
   it("creates a gig for a row nothing matches, and finds it again on the next run", () => {
     const rows = [row({ jobId: "6001", jobUrl: "https://board.example.com/jobs/6001-fractional-cto", stageLabel: "They want to talk", appliedAt: "2026-11-20T00:00:00.000Z" })];
     const first = reconcileTrackerRows(board, rows, { now: NOW });

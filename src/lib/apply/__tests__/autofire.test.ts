@@ -317,7 +317,7 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     autoFire: { rules: [{ sourceId: "src-a", tier: "green", enabled: true, minApprovals: 3, dailyCap: 3 }] },
   } as Config;
 
-  registerSubmitAdapter({ id: ADAPTER_ID, submit: async () => ({ ok: true, confirmation: "n/a" }) });
+  registerSubmitAdapter({ id: ADAPTER_ID, prepare: async () => { throw new Error("Unexpected browser preparation"); } });
 
   function seedReadyGig(sourceId: string, externalId: string): string {
     // rate-band-match-quality epic: matchBand: "in-band" alongside tier --
@@ -541,7 +541,7 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
 
   describe("group-aware-auto-fire-trust story", () => {
     const MULTI_GROUP_ADAPTER_ID = "test-group-aware-autofire-adapter";
-    registerSubmitAdapter({ id: MULTI_GROUP_ADAPTER_ID, submit: async () => ({ ok: true, confirmation: "n/a" }) });
+    registerSubmitAdapter({ id: MULTI_GROUP_ADAPTER_ID, prepare: async () => { throw new Error("Unexpected browser preparation"); } });
 
     const TWO_GROUPS = [
       { id: "group-a", label: "Group A" },

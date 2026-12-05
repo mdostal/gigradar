@@ -10,6 +10,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeDb, getDb } from "../../store/db.js";
 import { saveDraft, setDraftStatus } from "../../store/drafts.js";
+import { setResumeOverride } from "../../store/resume-overrides.js";
 import { recordScan } from "../../store/gigs.js";
 import { listApplicantAnswers, raiseNeedsAnswer, recordApplication, getApplyItem, startApplyAttempt, listApplyQueue, listApplications, listApplyAttempts, listConsents, listNeedsAnswer } from "../../store/index.js";
 import { listIssues } from "../../notify/issues.js";
@@ -160,6 +161,59 @@ describe("enqueueGigForApply", () => {
 });
 
 describe("runNextApplication", () => {
+  describe("resume choice per role (PANT-1840)", () => {
+    // Two stored resumes; "Leadership" is first, so a loop that took the
+    // first stored resume would send it for a platform role.
+    function twoResumes(extra: Record<string, unknown> = {}): Config {
+      const leadership = path.join(tmpDir, "alex-rivera-leadership.pdf");
+      fs.writeFileSync(leadership, "%PDF-1.4 invented leadership");
+      const cfg = config({ default: "auto" });
+      cfg.applyProfile = {
+        ...cfg.applyProfile!,
+        resumes: [{ id: "resume-leadership", label: "Leadership", path: leadership, uploadedAt: NOW }, { id: "resume-platform", label: "Platform", path: resumePath, uploadedAt: NOW }],
+        ...extra,
+      };
+      return cfg;
+    }
+
+    it("uploads the resume the first matching rule names, not the first stored one", async () => {
+      const key = seedGig("4000001");
+      remember();
+      enqueueGigForApply(key, { db, now: NOW });
+      const { opts } = loop(twoResumes({ resumeRules: [{ pattern: "platform", resumeId: "resume-platform" }], defaultResumeId: "resume-leadership" }));
+
+      const step = await runNextApplication(opts);
+
+      expect(step).toMatchObject({ ran: true, result: { status: "submitted", resumeUsed: "resume-platform" } });
+      expect(listApplications({ db })).toMatchObject([{ gigKey: key, resumeUsed: "resume-platform" }]);
+    });
+
+    it("uses the owner's pick for this gig over the rules", async () => {
+      const key = seedGig("4000001");
+      remember();
+      enqueueGigForApply(key, { db, now: NOW });
+      setResumeOverride(key, "resume-leadership", { db });
+      const { opts } = loop(twoResumes({ resumeRules: [{ pattern: "platform", resumeId: "resume-platform" }] }));
+
+      expect(await runNextApplication(opts)).toMatchObject({ ran: true, result: { status: "submitted", resumeUsed: "resume-leadership" } });
+    });
+
+    it("opens nothing when several resumes are stored and no rule, default or pick chooses one", async () => {
+      const key = seedGig("4000001");
+      remember();
+      const { item } = enqueueGigForApply(key, { db, now: NOW });
+      const { openActuator, opts } = loop(twoResumes());
+
+      const step = await runNextApplication(opts);
+
+      expect(step).toMatchObject({ ran: true, result: { status: "needs-human", submitAttempted: false, reasons: [expect.stringMatching(/^resume check failed: No rule matched/)] } });
+      expect(openActuator).not.toHaveBeenCalled();
+      expect(getApplyItem(item.id, { db })).toMatchObject({ lastStatus: "needs-human" });
+      expect(listApplications({ db })).toEqual([]);
+      expect(listIssues({}, { db }).map((issue) => issue.title)).toContain("Application needs a resume choice");
+    });
+  });
+
   it('under "auto": fills from answer memory, submits, and records the attempt, the consent and the application', async () => {
     const key = seedGig("4000001");
     remember();

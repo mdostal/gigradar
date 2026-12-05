@@ -5,7 +5,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Gig, RankBucketAssignment } from "../types.js";
 import { getDb, withTransaction } from "./db.js";
-import { syncStageFromGigStatus, syncStageFromOutcome, writeStage, type StageChangeMeta, type StageSource } from "./application-stages.js";
+import { recordUndatedApplication, syncStageFromGigStatus, syncStageFromOutcome, writeStage, type StageChangeMeta, type StageSource } from "./application-stages.js";
 import type { GigFilter, GigStatus, OutcomeReason, ScanSummary, SourceScanBatch, StoredGig } from "./types.js";
 
 /** The store's primary key for a gig: stable across re-scans and sources. */
@@ -490,7 +490,9 @@ export function setStatus(key: string, status: GigStatus, opts: DbOption & Stage
     if (Number(result.changes) === 0) {
       throw new Error(`gigradar store: setStatus: no gig with key "${key}"`);
     }
-    syncStageFromGigStatus(db, key, status, stageMeta(opts));
+    const meta = stageMeta(opts);
+    if (status === "applied" || status === "interview") recordUndatedApplication(db, key, meta);
+    syncStageFromGigStatus(db, key, status, meta);
   });
 }
 

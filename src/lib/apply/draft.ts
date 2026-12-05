@@ -238,7 +238,7 @@ export async function generateDraft(
   applyProfile: ApplyProfileConfig,
   credential: LlmCredential,
   format: DraftFormat = "cover-letter",
-  resumeId?: string,
+  resumeId?: string | null,
   terms?: DraftPayTerms,
   contentConfig?: ContentConfig,
   confirmedAnswers: readonly ConfirmedDraftAnswer[] = [],
@@ -255,7 +255,9 @@ export async function generateDraft(
     }
   }
   const termsBlock = terms ? applicationTermsBlock(gig, terms) : undefined;
-  let selectedResume = pickResume(applyProfile.resumes, resumeId);
+  // `null` means the caller chose no resume (PANT-1840): no resume grounding and no guess.
+  // `undefined` leaves the pick to the career evidence below, else the first stored resume.
+  let selectedResume = resumeId === null ? undefined : pickResume(applyProfile.resumes, resumeId);
   let resumeFile = selectedResume ? loadResume(selectedResume.path) : undefined;
   let resumeChoiceEvidence;
   if (resumeId === undefined && evidenceByHash.size) {
@@ -394,7 +396,7 @@ export async function generateDraft(
     throw e;
   }
 
-  const draft: DraftContent = { ...result, format, resumeId: selectedResume?.id, ...provenance };
+  const draft: DraftContent = { ...result, format, resumeId: resumeFile ? selectedResume?.id : undefined, ...provenance };
   if (!context) return draft;
   const sentences = reviewSentences(draft);
   let assessments: z.infer<typeof GroundingSchema>["assessments"] = [];

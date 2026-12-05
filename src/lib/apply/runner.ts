@@ -1,3 +1,5 @@
+import { getResumeOverride, listResumeOverrides } from "../store/resume-overrides.js";
+import { chooseResume } from "./resume-choice.js";
 import { listAvoidedDraftPhrases } from "../store/draft-learning.js";
 import { listConfirmedDraftAnswers } from "../content/answer-sources.js";
 import { enqueueGigForApply } from "./apply-loop.js";
@@ -526,6 +528,13 @@ export async function runRadar(
       }
     }
   }
+  // Every gig and email lead carries the resume chosen for its role, and why.
+  if (results.length > 0) {
+    const overrides = listResumeOverrides(storeOpts);
+    for (const { gig } of results) {
+      gig.resumeChoice = chooseResume(gig, config.applyProfile, overrides.get(gigKey(gig.sourceId, gig.externalId)));
+    }
+  }
   const passed = results.filter((r) => r.pass).sort((a, b) => b.score - a.score);
   return { results, passed, errors, newlyInsertedKeys };
 }
@@ -588,17 +597,25 @@ export async function stageApplication(
 
   assertDraftPayEligible(r.gig, config);
   const format = resolveApplicationFormat(r.gig, config);
-  // resume-store-multi-resume-and-tailoring story: `resumeId` selects which
-  // of `config.applyProfile.resumes` this draft is grounded in -- omitted
-  // falls back to generateDraft()'s own default (the first stored resume),
-  // preserving the old single-resume behavior byte-for-byte. The resume
-  // actually used (if any) rides through on `content.resumeId`.
+  const key = gigKey(r.gig.sourceId, r.gig.externalId);
+  const override = getResumeOverride(key, storeOpts);
+  if (resumeId !== undefined && !config.applyProfile.resumes?.some((record) => record.id === resumeId)) {
+    throw new Error(`Unknown stored resume "${resumeId}".`);
+  }
+  // The draft is grounded in the resume chosen for this role (an explicit
+  // `resumeId`, else the owner's per-gig override, else the role-to-resume
+  // rules and default). No choice means no resume grounding, never a guess.
+  const choice = chooseResume(r.gig, config.applyProfile, resumeId === undefined ? override : { resumeId });
   const confirmedAnswers = listConfirmedDraftAnswers(storeOpts.db);
-  const content = await generateDraft(
-    r.gig, config.profile, config.applyProfile, credential, format, resumeId,
+  const generated = await generateDraft(
+    r.gig, config.profile, config.applyProfile, credential, format, choice.resumeId ?? null,
     draftPayTerms(r.gig, config), config.content ?? {}, confirmedAnswers, listAvoidedDraftPhrases(storeOpts.db),
   );
-  saveDraft(gigKey(r.gig.sourceId, r.gig.externalId), content, storeOpts);
+  const content = choice.resumeId ? {
+    ...generated,
+    resumeReason: generated.resumeId ? choice.reason : `The chosen resume "${choice.label}" could not be read.`,
+  } : generated;
+  saveDraft(key, content, storeOpts);
 
   return { gig: r.gig, content, status: "draft" };
 }
