@@ -1872,7 +1872,12 @@ Greenhouse, is PANT-1857).
      opened.
   2. No driver matches the URL: `skipped`.
   3. Open and snapshot. A page that is not a form maps to `closed`,
-     `duplicate` (already applied), `rate-limited` or `needs-human`.
+     `duplicate` (already applied), `rate-limited` or `needs-human`. The
+     URL the page landed on is kept as `result.landedUrl`; when a board
+     link redirected to another URL (the employer's ATS form, say),
+     `findDuplicate(item, landedUrl)` is asked again with it before
+     anything is filled, so an application to the same ATS job under
+     another listing returns `duplicate`.
   4. Resolve answers. A required question with no answer calls
      `onNeedsAnswer` for each one and returns `needs-answer`. Nothing is
      filled.
@@ -2286,8 +2291,13 @@ and "Example" do not merge; and a posting already applied to as the bare
 title blocks every qualified variant of it ("Staff Engineer" blocks both
 "Staff Engineer (Remote, EMEA)" and "(Remote, APAC)").
 
-`findDuplicateApplication({gigKey, company, role, queueId}, {now?,
-windowDays?})` returns the earlier application, or null. A finished
+`findDuplicateApplication({gigKey, company, role, queueId, urls}, {now?,
+windowDays?})` returns the earlier application, or null. `urls` are the
+URLs the job was reached through (the queue item's, the gig's, the page
+the form landed on); an application whose gig URL, `ats_url` or
+`board_url` names the same job (`jobIdentities()` in `job-url.ts`: the
+same ATS job id or the same listing) counts like one for this very gig
+key, at any age and whatever the company is spelled. A finished
 application under ANOTHER gig key only counts if it was sent within the
 window (`DEFAULT_DUPLICATE_WINDOW_DAYS`, 180; an option of the call, not
 config): a company that posts the role again half a year later is a new
@@ -2313,6 +2323,31 @@ application (`gigKey`, `channel`, `title`, `company`, `submittedAt`,
 `inFlight`, `queueId`) so the person can be told what it was; the caller
 records the attempt as `duplicate`, passing `duplicateOf: queueId` when the
 match was in flight.
+
+### One application per job (`job-url.ts`, `application-check.ts`)
+
+`resolveJobUrl(url)` reads, from the URL alone (nothing is fetched), the
+employer's ATS job a URL names: a direct Greenhouse, Lever, Ashby,
+Workable, SmartRecruiters or Workday link, an employer page carrying the
+ATS id (`gh_jid`, `ashby_jid`, `lever_jid`), or a board out-link that
+wraps the ATS link in a query parameter (LinkedIn `/redir/redirect?url=`,
+`redirect=`, `dest=`...; double-encoded targets too). It returns the ATS
+job, the board listing URL, the channel and every identity to match on.
+An opaque out-link (Indeed `/rc/clk?jk=`) resolves to the listing only.
+`splitJobUrls()` picks the ATS URL and the board URL to record.
+
+`checkPriorApplication({url, gigKey, company, title}, {now?, windowDays?})`
+answers "have I applied to this already?" for a URL from any channel. It
+reads every `applications` row, whoever wrote it (gigradar's submits,
+`record_application`, tracker reconciliation, `import_applications`,
+`npm run apply:import-log`), plus the result log and apply queue through
+`findDuplicateApplication()`. Two matches count: **same job** (same ATS
+job or listing, or the very gig) at any age, and **same employer and
+normalised title** (`sameCompanyRole()`) within
+`PRIOR_APPLICATION_WINDOW_DAYS` (90). It is advisory and reserves nothing.
+Callers: MCP `check_submit` (given `url`), `npm run apply:check <url>`
+(exit 2 when already applied), and `attemptSubmit()`, which refuses a
+submit when an application under another gig key names the same job.
 
 ### Needs-answer inbox and consent log
 
@@ -2377,7 +2412,16 @@ the application's stage.
   `stageAt`. It is matched to a stored gig by `sourceId` + `externalId`,
   then by URL (`utm_*` parameters and fragments ignored), and otherwise
   stored through `ensureGig()` under the `import` source. One bad row
-  rejects the batch; importing the same rows again changes nothing.
+  rejects the batch; importing the same rows again changes nothing. A
+  row may also give `atsUrl` and `boardUrl`; when it does not, they are
+  derived from `url` (an out-link's wrapped ATS link becomes `atsUrl`).
+  `npm run apply:import-log <file|->` imports a legacy TSV/CSV log the
+  same way (header aliases such as `link`, `role`, `employer`, `applied`).
+- **Job URLs.** Each row stores `channel`, `ats_url` (the employer's ATS
+  job) and `board_url` (the listing it came through), written by
+  `recordApplication()`, the apply loop, `attemptSubmit()`,
+  `record_application` / `mark_draft_submitted` and imports. They are what
+  `checkPriorApplication()` matches a later URL on.
 - **Migration.** `ensureApplicationLedger()` (`db.ts`) adds the two columns
   to an older database and `backfillStageHistory()` writes the history of
   every application that has none: `applied` at its submission time, then
