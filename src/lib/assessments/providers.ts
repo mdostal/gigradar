@@ -1,0 +1,19 @@
+// Add providers here with official public candidate resources, never an invitation URL.
+export const assessmentProviders = [
+  {
+    name: "HackerRank",
+    domain: "hackerrank.com",
+    typicalFormat: "Employer-configured technical questions, such as algorithms, data structures, or framework exercises.",
+    terms: "Employers select the languages and can require proctoring. Check the instructions for the rules for your test.",
+    reference: "https://candidatesupport.hackerrank.com/articles/9881337709-getting-familiar-with-hackerrank-tests",
+    practice: "https://www.hackerrank.com/domains",
+  },
+  {
+    name: "CodeSignal",
+    domain: "codesignal.com",
+    typicalFormat: "Timed coding exercises. Public practice includes single-function and filesystem exercises.",
+    terms: "When enabled, proctoring records camera, microphone and screen and requires identity verification.",
+    reference: "https://support.codesignal.com/hc/en-us/articles/360039872174-What-is-proctoring-and-how-does-it-work",
+    practice: "https://app.codesignal.com/assessments/practice",
+  },
+] as const;
