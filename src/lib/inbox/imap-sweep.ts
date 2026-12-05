@@ -107,3 +107,25 @@ export async function sweepImapFollowups(source: SourceConfig, sweptMailboxes: S
   sweptMailboxes.add(mailbox);
   return mailbox;
 }
+
+/** Reads recent digest bodies through an existing IMAP connection, without changing message flags. */
+export async function readImapDigestBodies(
+  source: SourceConfig, senders: string[], matchesSender: (from: string) => boolean, opts: ImapOptions = {},
+): Promise<string[]> {
+  const keys = senders.filter((sender) => /^[\x20-\x7e]+$/.test(sender))
+    .map((sender) => `FROM "${sender.replace(/[\\"]/g, "\\$&")}"`);
+  if (keys.length === 0) return [];
+  const criteria = `SINCE ${imapDate((opts.now ?? Date.now()) - 30 * 86_400_000)} ${keys.map((key, index) =>
+    index < keys.length - 1 ? `OR ${key}` : key).join(" ")}`;
+  return withImap({ ...imapConnectionFrom(source), connect: opts.connect }, async (session) => {
+    await session.examine("INBOX");
+    const uids = (await session.search(criteria)).slice(-FETCH_BATCH);
+    if (uids.length === 0) return [];
+    return (await session.fetch(uids, MAX_MESSAGE_BYTES)).flatMap(({ raw }) => {
+      const { from, html, text } = parseMail(raw);
+      const address = from.match(/<([^<>]+)>\s*$/)?.[1] ?? from;
+      const body = html || text;
+      return body && matchesSender(address.trim()) ? [body] : [];
+    });
+  });
+}
