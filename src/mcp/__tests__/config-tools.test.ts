@@ -1,3 +1,4 @@
+import type { Config } from "../../lib/types.js";
 import { describe, expect, it } from "vitest";
 import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
 import { readRawConfig, saveConfig } from "../../lib/config/save.js";
@@ -94,6 +95,19 @@ describe("engage_kill_switch", () => {
 });
 
 describe("get_config and the private pay floors", () => {
+  it("masks a private profile floor and preserves it when the MCP view is saved back", async () => {
+    const doc = validConfigDoc() as unknown as Config;
+    const profile = doc.groups[0]!.needs.engagementProfiles[0]!;
+    Object.assign(profile, { privateFloor: 137, askRate: 191 });
+    expect(saveConfig({ ...doc }).ok).toBe(true);
+    const view = parseJsonResult(await callTool("get_config")) as typeof doc;
+    expect(view.groups[0]?.needs.engagementProfiles[0]).toMatchObject({ privateFloor: REDACTED, askRate: 191 });
+    expect(JSON.stringify(view.groups)).not.toContain("137");
+    const result = await callTool("save_config_section", { groups: view.groups });
+    expect(parseJsonResult(result)).toMatchObject({ saved: ["groups"] });
+    expect(readRawConfig().groups).toMatchObject(doc.groups);
+  });
+
   it("masks the floors and leaves the asks readable", () => {
     const view = redactSecrets({
       applicationTerms: { hourlyAsk: 140, hourlyFloor: 87, annualAsk: 210_000, annualFloor: 163_000, availableWeeklyHours: 30 },

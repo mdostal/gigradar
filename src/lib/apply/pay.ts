@@ -1,4 +1,4 @@
-import { effectiveEngagementType, postedPayCeiling } from "../matching/gate.js";
+import { effectiveEngagementType, normalizeRate, postedPayCeiling } from "../matching/gate.js";
 import type { Config, EngagementProfile, Gig } from "../types.js";
 
 type PayConfig = Pick<Config, "applicationTerms" | "groups" | "sources">;
@@ -10,13 +10,13 @@ export interface DraftPayTerms {
   availableWeeklyHours?: number;
 }
 
-function applicableProfiles(gig: Gig, config: Partial<PayConfig>, unit: RateUnit): EngagementProfile[] {
+function applicableProfiles(gig: Gig, config: Partial<PayConfig>): EngagementProfile[] {
   const type = effectiveEngagementType(gig);
   const groupIds = config.sources?.find((source) => source.id === gig.sourceId)?.groupIds;
   return (config.groups ?? [])
     .filter((group) => !groupIds || groupIds.includes(group.id))
     .flatMap((group) => group.needs.engagementProfiles)
-    .filter((profile) => profile.rateUnit === unit && (type ? profile.types.includes(type) : unit === "hour"));
+    .filter((profile) => type ? profile.types.includes(type) : profile.rateUnit === "hour");
 }
 
 export function applicationPayUnit(gig: Gig): RateUnit {
@@ -24,7 +24,7 @@ export function applicationPayUnit(gig: Gig): RateUnit {
 }
 
 export function configuredAsk(gig: Gig, config: Partial<PayConfig>, unit: RateUnit): number | undefined {
-  const profile = applicableProfiles(gig, config, unit).find((entry) => entry.askRate !== undefined);
+  const profile = applicableProfiles(gig, config).find((entry) => entry.rateUnit === unit && entry.askRate !== undefined);
   return profile?.askRate ?? (unit === "hour" ? config.applicationTerms?.hourlyAsk : config.applicationTerms?.annualAsk);
 }
 
@@ -34,12 +34,20 @@ export function postedAsk(gig: Gig, unit: RateUnit): number | undefined {
 
 /** Used inside the queue transaction. The ordinal never leaves the claim. */
 export function privatePayPriority(gig: Gig, config: Partial<PayConfig>): number {
-  const unit = applicationPayUnit(gig);
-  const profiles = applicableProfiles(gig, config, unit);
-  const ceiling = postedPayCeiling(gig, unit);
-  if (ceiling === undefined || !profiles.some((profile) => profile.privateFloor !== undefined)) return 0;
-  if (profiles.some((profile) => profile.privateFloor !== undefined && ceiling >= profile.privateFloor)) return 1;
-  return profiles.some((profile) => profile.privateFloor === undefined && ceiling >= profile.minRate) ? 0 : -1;
+  const profiles = applicableProfiles(gig, config);
+  if (!profiles.some((profile) => profile.privateFloor !== undefined)) return 0;
+  let hasUnblockedProfile = false;
+  for (const profile of profiles) {
+    if (profile.privateFloor === undefined) {
+      const rate = normalizeRate(gig, profile.rateUnit);
+      if (rate === null || rate >= profile.minRate) hasUnblockedProfile = true;
+      continue;
+    }
+    const ceiling = postedPayCeiling(gig, profile.rateUnit);
+    if (ceiling === undefined) hasUnblockedProfile = true;
+    else if (ceiling >= profile.privateFloor) return 1;
+  }
+  return hasUnblockedProfile ? 0 : -1;
 }
 
 export class BelowPayFloorError extends Error {
@@ -51,7 +59,7 @@ export class BelowPayFloorError extends Error {
 
 export function assertDraftPayEligible(gig: Gig, config: PayConfig): void {
   const unit = applicationPayUnit(gig);
-  const hasPrivateFloor = applicableProfiles(gig, config, unit).some((profile) => profile.privateFloor !== undefined);
+  const hasPrivateFloor = applicableProfiles(gig, config).some((profile) => profile.privateFloor !== undefined);
   const ceiling = postedAsk(gig, unit);
   const legacyFloor = unit === "hour" ? config.applicationTerms?.hourlyFloor : config.applicationTerms?.annualFloor;
   if (hasPrivateFloor ? privatePayPriority(gig, config) < 0 : ceiling !== undefined && legacyFloor !== undefined && ceiling < legacyFloor) {

@@ -1,3 +1,5 @@
+import { BelowPayFloorError } from "../../apply/pay.js";
+import { saveConfig } from "../../config/save.js";
 // pantheon-adapter story (PANT-1207). Drives the adapter against the REAL
 // runRadar() -> gate() -> recordScan() path with a network-free test-double
 // source, so every reason asserted below is one the real gate produced —
@@ -263,6 +265,16 @@ describe("stageDraft", () => {
       message: expect.stringContaining("no LLM credential"),
     });
     expect(stageApplicationFn).not.toHaveBeenCalled();
+  });
+
+  it("reports a below-floor draft as HTTP 422", async () => {
+    nextGigs = [makeGig("ok")];
+    await runToCompletion();
+    expect(saveConfig({ ...makeConfig(), llmCredentialKind: "claude-code-harness" }).ok).toBe(true);
+    const stageApplicationFn = vi.fn().mockRejectedValue(new BelowPayFloorError());
+    await expect(stageDraft({ key: "pantheon-adapter-test-source:ok" }, { ...deps, stageApplicationFn }))
+      .rejects.toMatchObject({ status: 422, message: "Posted pay is below your configured pay floor." });
+    expect(stageApplicationFn).toHaveBeenCalledOnce();
   });
 
   it("404s a gig that is not in the run", async () => {

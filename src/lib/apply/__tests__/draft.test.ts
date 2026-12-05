@@ -33,6 +33,7 @@ vi.mock("../../config/llm-client.js", async (importOriginal) => {
 });
 
 import { NoOutputGeneratedError } from "ai";
+import { assertDraftPayEligible, draftPayTerms } from "../pay.js";
 import { applicationTermsBlock, buildApplicantDataBlock, generateDraft } from "../draft.js";
 import { saveResume } from "../../documents/resume-store.js";
 
@@ -357,8 +358,23 @@ describe("applicationTermsBlock", () => {
   const terms = { hourlyAsk: 140, hourlyFloor: 87, annualFloor: 163_000, availableWeeklyHours: 30 };
   const gig: Gig = { sourceId: "ateam", externalId: "mission", title: "Lead Engineer", url: "https://platform.a.team/mission" };
   const fullTimeGig: Gig = { ...gig, employmentType: "full-time" };
+  const config = {
+    applicationTerms: terms,
+    sources: [],
+    groups: [{
+      id: "default", label: "Default",
+      needs: {
+        remoteOnly: false, freshStageOnly: false,
+        engagementProfiles: [{
+          id: "hourly", label: "Contract", types: ["contract"] as const,
+          rateUnit: "hour" as const, minRate: 125, highRate: 180, maxHours: 30,
+          maxHoursAtHighRate: 40, askRate: 149, privateFloor: 113,
+        }],
+      },
+    }],
+  } satisfies Pick<import("../../types.js").Config, "applicationTerms" | "sources" | "groups">;
   // Either floor in any common spelling: 87, 163000, 163,000, 163 000, 163.000, 163k.
-  const FLOOR_FIGURES = /\b87\b|\b163[\s,._]?000\b|\b163\s?k\b/i;
+  const FLOOR_FIGURES = /\b113\b|\b87\b|\b163[\s,._]?000\b|\b163\s?k\b/i;
 
   it("sends no floor to the model anywhere in the whole draft request", async () => {
     const seen: string[] = [];
@@ -369,12 +385,12 @@ describe("applicationTermsBlock", () => {
     for (const g of [gig, { ...gig, rate: { min: 90, max: 175, unit: "hour" as const } }, fullTimeGig]) {
       await generateDraft(
         g, REAL_PROFILE, { ...REAL_APPLY_PROFILE, resumes: [] }, { kind: "claude-code-harness" }, "cover-letter", undefined,
-        terms, undefined, [], [], { listContent: () => [], request: request as never },
+        draftPayTerms(g, config), undefined, [], [], { listContent: () => [], request: request as never },
       );
     }
     expect(seen.length).toBeGreaterThan(0);
     for (const payload of seen) expect(payload).not.toMatch(FLOOR_FIGURES);
-    expect(seen.join("\n")).toContain("quote USD 140/hour");
+    expect(seen.join("\n")).toContain("quote USD 149/hour");
   });
 
   it("quotes the posted hourly ceiling or falls back to the configured ask and includes availability", () => {
@@ -389,8 +405,8 @@ describe("applicationTermsBlock", () => {
   });
 
   it("rejects hourly and full-time rates whose posted ceiling is below the applicable floor", () => {
-    expect(() => applicationTermsBlock({ ...gig, rate: { max: 86, unit: "hour" } }, terms)).toThrow(/floor/);
-    expect(() => applicationTermsBlock({ ...gig, rate: { max: 162_999, unit: "year" } }, terms)).toThrow(/floor/);
+    expect(() => assertDraftPayEligible({ ...gig, rate: { max: 112, unit: "hour" } }, config)).toThrow(/floor/);
+    expect(() => assertDraftPayEligible({ ...gig, rate: { max: 162_999, unit: "year" } }, config)).toThrow(/floor/);
     expect(applicationTermsBlock({ ...gig, rate: { max: 190_000, unit: "year" } }, terms)).toContain("quote USD 190000/year");
   });
 
@@ -407,7 +423,7 @@ describe("applicationTermsBlock", () => {
     for (const below of [{ max: 86, unit: "hour" as const }, { max: 162_999, unit: "year" as const }]) {
       let message = "";
       try {
-        applicationTermsBlock({ ...gig, rate: below }, terms);
+        assertDraftPayEligible({ ...gig, rate: below }, config);
       } catch (e) {
         message = (e as Error).message;
       }

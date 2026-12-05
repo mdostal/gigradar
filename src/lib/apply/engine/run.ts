@@ -334,7 +334,7 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
         const blocking = resolution.unanswered.filter((q) => q.required);
         const missingAsk = blocking.find((q) => q.rateUnit);
         if (missingAsk) {
-          return finish("needs-human", [`set a ${missingAsk.rateUnit} application ask to answer "${missingAsk.label}"`]);
+          return finish("needs-human", [`configure the ${missingAsk.rateUnit} application ask to answer "${missingAsk.label}"`]);
         }
         if (blocking.length > 0) {
           for (const question of withoutValues(blocking)) await deps.onNeedsAnswer?.(question, item);
