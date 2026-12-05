@@ -27,3 +27,61 @@ test("metrics shows recorded movement, a small sample, and local feedback reason
   await analytics.getByLabel("Group applications by").selectOption("resume");
   await expect(analytics.getByRole("rowheader", { name: "analytics.pdf" })).toBeVisible();
 });
+
+test("positioning ranks replies and recurring questions with the applications behind them", async ({ page }) => {
+  const { closeDb, importApplications, raiseNeedsAnswer, resolveNeedsAnswer } = await import("../../src/lib/store");
+  const submittedAt = new Date(Date.now() - 14 * 86_400_000).toISOString();
+  const titles = ["Chief Technology Officer", "Senior Engineer", "Solutions Architect", "Product Manager"];
+  const applications = importApplications(titles.map((title, index) => ({
+    url: `https://example.com/positioning/${index}`,
+    title,
+    channel: "manual",
+    submittedAt,
+    stage: index === 0 ? "interview" : index === 1 ? "rejected" : "applied",
+  })));
+  // Two distinct postings count even if a second platform records the same prompt.
+  const prompt = "Do you hold a professional licence?";
+  const raise = (question: string, index: number, platform = "lever") =>
+    raiseNeedsAnswer({ question, kind: "text", gigKey: applications[index]!.gigKey, platform }).item;
+  const licence = raise(prompt, 0);
+  raise(prompt, 0, "ashby");
+  raise(prompt, 1);
+  raise(prompt, 2);
+  resolveNeedsAnswer(licence.id, { answerTopic: "licence" });
+  for (const question of [
+    "How many years of SQL experience do you have?", "Can you relocate?",
+    "Are you authorized to work here?", "Can you travel?", "When can you start?",
+  ]) {
+    raise(question, 0);
+    raise(question, 1);
+  }
+  raise("May we contact a reference?", 0);
+  closeDb();
+
+  await page.goto("/metrics");
+  const panel = page.getByRole("region", { name: "Application positioning" });
+  const [families, blockers] = [panel.getByRole("list").nth(0), panel.getByRole("list").last()];
+  const leaders = families.locator(":scope > li");
+  await expect(leaders).toHaveCount(3);
+  await expect(leaders.first()).toContainText("100% (1 of 1 replied)");
+  await expect(families).toContainText("Executive leadership");
+  await expect(families).toContainText("Engineering");
+  await panel.getByText("1 application", { exact: true }).first().click();
+  await expect(panel.getByRole("link", { name: /chief technology officer|senior engineer/i })).toBeVisible();
+  await expect(panel.getByRole("table", { name: "By seniority" }).getByRole("row", { name: /Executive/ }))
+    .toContainText("1 (100%)");
+  await expect(panel.getByRole("table", { name: "By role family" })).toBeVisible();
+  await expect(panel.getByRole("table", { name: "By pay band" })).toBeVisible();
+
+  const blockerRows = blockers.locator(":scope > li");
+  await expect(blockerRows).toHaveCount(5);
+  await expect(blockerRows.first()).toContainText(prompt);
+  await expect(blockerRows.first()).toContainText("Check which credential");
+  await blockerRows.first().getByText("3 applications", { exact: true }).click();
+  await expect(blockerRows.first().getByRole("link")).toHaveCount(3);
+  await expect(panel.getByText("May we contact a reference?")).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "Last 7 days" }).click();
+  await expect(panel.getByRole("table", { name: "By seniority" }).getByRole("row", { name: /Executive/ })).toHaveCount(0);
+  await expect(panel.getByText(prompt)).toBeVisible();
+});
