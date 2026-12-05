@@ -19,7 +19,7 @@ import type { StatusTracker, TrackerLabel, TrackerRow } from "./tracker.js";
  * downloaded`, and a "Did you hear back? Yes/No" control.
  *
  * Applied, interview, saved and archived addresses were observed signed in
- * (PR #309). The in-progress address is provisional. Check the selected
+ * (PR #309). The In Progress tab uses stage=draft (PANT-1915). Check the selected
  * tab as well as the URL so a fallback page is never attributed to it.
  *
  * LinkedIn is an `auth: "none"` source in this repo (its public job
@@ -33,7 +33,7 @@ const TRACKER_URL = "https://www.linkedin.com/jobs-tracker/";
 const ALLOWED_ORIGINS = ["linkedin.com"];
 
 /** Tab -> its `stage` query value. */
-const TABS = { applied: "applied", interview: "interview", in_progress: "in_progress", saved: "saved", archived: "archived" } as const;
+const TABS = { applied: "applied", interview: "interview", in_progress: "draft", saved: "saved", archived: "archived" } as const;
 type Tab = keyof typeof TABS;
 const tabUrl = (tab: Tab) => `${TRACKER_URL}?stage=${TABS[tab]}`;
 
@@ -81,7 +81,10 @@ export function extractLinkedInRows(doc: Document, selected?: string): TrackerRo
   let list = selected;
   const address = (doc as unknown as { location?: { search?: string } }).location?.search ?? "";
   const stage = address.match(/[?&]stage=([a-z_-]+)/i);
-  if (!list && stage) list = stage[1]!.toLowerCase().replace(/-/g, "_");
+  if (!list && stage) {
+    const route = stage[1]!.toLowerCase().replace(/-/g, "_");
+    list = route === "draft" ? "in_progress" : route;
+  }
 
   const rows: TrackerRow[] = [];
   const seen: Record<string, boolean> = {};
@@ -147,9 +150,10 @@ export function readLinkedInTabs(doc: Document): { selected?: string; counts: Re
   let selected: string | undefined;
   for (const element of doc.querySelectorAll('label, [role="radio"], [role="tab"], a[aria-current]')) {
     const text = (element.textContent ?? "").replace(/\s+/g, " ").trim();
-    const match = /^(saved|in progress|applied|interview|archived)(?: *[·(] *([\d,]+)\)?)?$/i.exec(text);
+    const match = /^(saved|draft|in progress|applied|interview|archived)(?: *[·(] *([\d,]+)\)?)?$/i.exec(text);
     if (!match) continue;
-    const tab = match[1]!.toLowerCase().replace(" ", "_");
+    const label = match[1]!.toLowerCase();
+    const tab = label === "draft" ? "in_progress" : label.replace(" ", "_");
     if (match[2]) counts[tab] = Number(match[2].replace(/,/g, ""));
     const id = element.getAttribute("for");
     const control = id ? doc.getElementById(id) : element.querySelector("input");
@@ -297,15 +301,23 @@ export async function readTrackerTab(page: Page, tab: string, url: string, pace:
   const inspectTab = async () => {
     if (!checkAddress(page, url)) throw new Error(`linkedin tracker: session expired/invalid: LinkedIn asked to sign in while reading the ${tab} tab. Nothing was reconciled from it.`);
     const at = new URL(page.url());
-    const route = at.searchParams.get("stage")?.toLowerCase().replace(/-/g, "_");
+    const askedRoute = new URL(url).searchParams.get("stage");
+    const arrivedRoute = at.searchParams.get("stage");
     const { selected, counts } = await page.evaluate<ReturnType<typeof readLinkedInTabs>>(TAB_DETAILS_SCRIPT);
-    assertTab(tab, route ?? selected ?? "default");
     assertTab(tab, selected);
+    if ((arrivedRoute && arrivedRoute !== askedRoute) || (!arrivedRoute && selected !== tab)) {
+      throw new Error(`linkedin tracker: the ${tab} list opened an unexpected address (${arrivedRoute ?? "default list"}).`);
+    }
     return counts[tab];
   };
   let reported = await inspectTab();
   const rows = new Map<string, TrackerRow>();
   let pageRows = await page.evaluate<TrackerRow[]>(EXTRACTOR_SCRIPT);
+  if (pageRows.length === 0) {
+    verifyCount(tab, 0, reported);
+    if (await page.evaluate<boolean>(PAST_END_SCRIPT)) return [];
+    throw new Error(`linkedin tracker: the ${tab} list returned an empty page without its empty-list message.`);
+  }
   for (let turn = 0; ; turn += 1) {
     for (const row of pageRows) if (row.jobId && !rows.has(row.jobId)) rows.set(row.jobId, { ...row, list: tab });
     if (turn >= MAX_PAGES || !(await page.evaluate<boolean>(NEXT_SCRIPT))) break;

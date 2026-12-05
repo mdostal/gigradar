@@ -130,10 +130,17 @@ describe("paging through a tab", () => {
 
   it("reports the default tab even when the URL claims the requested tab", async () => {
     const html = cardsPage(1000, 2, false).replace("<body>", '<body><label><input type="radio" checked>Applied · 2</label>');
-    const url = `${TRACKER}?stage=in_progress`;
+    const url = `${TRACKER}?stage=draft`;
     const { page } = trackerPage([html], { addressAfter: () => url });
     await expect(readTrackerTab(page, "in_progress", url, PACE)).rejects.toThrow(/requested the in_progress list.*showed the applied list/);
     expect(() => importTrackerRows("linkedin", { html, list: "archived" })).toThrow(/requested the archived list.*showed the applied list/);
+  });
+
+  it("rejects a draft address that returns only the tabs and an empty shell", async () => {
+    const html = '<html><body><nav><label>Saved</label><label>In Progress</label><label>Applied</label></nav><main></main></body></html>';
+    const url = `${TRACKER}?stage=draft`;
+    const { page } = trackerPage([html], { addressAfter: () => url });
+    await expect(readTrackerTab(page, "in_progress", url, PACE)).rejects.toThrow(/empty page without its empty-list message/);
   });
 
   it("reports a short tab against its own displayed count", async () => {
@@ -146,7 +153,7 @@ describe("paging through a tab", () => {
 
   it.each(["in_progress", "archived"] as const)("reads the selected %s fixture", async (tab) => {
     const html = fixture(`linkedin-${tab.replace("_", "-")}.html`);
-    const url = `${TRACKER}?stage=${tab}`;
+    const url = `${TRACKER}?stage=${tab === "in_progress" ? "draft" : tab}`;
     const { page } = trackerPage([html], { addressAfter: () => url });
     expect(await readTrackerTab(page, tab, url, PACE)).toMatchObject([{ list: tab }]);
     expect(linkedinTracker.parse!(html)).toMatchObject([{ list: tab }]);
@@ -175,7 +182,7 @@ describe("fetchApplications", () => {
       return options.url.endsWith("stage=applied") ? [{ company: "Acme Robotics", title: "Fractional CTO", stageLabel: "", jobId: "4100200301", list: "applied" }] : [];
     });
     const rows = await linkedinTracker.fetchApplications!(cfg);
-    expect(order).toEqual(["applied", "interview", "in_progress", "saved", "archived"].map((s) => `${TRACKER}?stage=${s}`));
+    expect(order).toEqual(["applied", "interview", "draft", "saved", "archived"].map((s) => `${TRACKER}?stage=${s}`));
     expect(rows).toHaveLength(1);
   });
 
