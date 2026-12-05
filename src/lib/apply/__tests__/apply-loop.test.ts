@@ -1,0 +1,1024 @@
+// The apply loop end to end (PANT-1839, PANT-1863, PANT-1838, PANT-1868):
+// queue -> Greenhouse driver over saved fixtures -> answer memory ->
+// needs-answer inbox -> result log -> applications. Real temp SQLite db, a
+// fixture actuator instead of a browser, invented data throughout.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeDb, getDb } from "../../store/db.js";
+import { saveDraft, setDraftStatus } from "../../store/drafts.js";
+import { recordScan } from "../../store/gigs.js";
+import { listApplicantAnswers, raiseNeedsAnswer, recordApplication, getApplyItem, startApplyAttempt, listApplyQueue, listApplications, listApplyAttempts, listConsents, listNeedsAnswer } from "../../store/index.js";
+import { listIssues } from "../../notify/issues.js";
+import type { Config, Gig } from "../../types.js";
+import { rememberAnswer } from "../answer-memory.js";
+import { listConfirmedDraftAnswers, saveCorrectedDraftAnswer } from "../../content/answer-sources.js";
+import { HUMAN_VERIFICATION_ISSUE_TITLE, answerNeeded, applyOverview, isPostingQuestion, drainApplyQueue, enqueueGigForApply, markApplicationSent, requeueApplication, resumeAfterHumanVerification, runNextApplication } from "../apply-loop.js";
+import { runDailyApply } from "../../../scheduler/daily-apply.js";
+import { startScheduler } from "../../../scheduler/index.js";
+import { nextApplyItem } from "../queue.js";
+import { createFixtureActuator } from "../engine/testing/fixture-actuator.js";
+import type { FillAction } from "../engine/types.js";
+
+// raiseIssue() also fires a desktop notification; a test run must not.
+vi.mock("../../notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async () => undefined) }));
+
+const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "engine", "drivers", "__fixtures__", "greenhouse");
+const fixture = (name: string): string => fs.readFileSync(path.join(FIXTURES, `${name}.html`), "utf8");
+
+const NOW = "2026-03-02T09:00:00.000Z";
+const SOURCE = "example-board";
+const AUTH = "Are you legally authorized to work in the United States?";
+const VISA = "Will you now or in the future require visa sponsorship?";
+const WHY = "Why do you want to work at Example Robotics?";
+const SALARY = "What are your salary expectations in USD? (numbers only)";
+const PRIVACY = "Candidate privacy I agree to the Example Robotics candidate privacy policy";
+const SUBMIT = '[id="application-form"] [type="submit"]';
+
+const SAVED = [
+  { topic: "legal-first-name", question: "First Name", answer: "Alex" },
+  { topic: "legal-last-name", question: "Last Name", answer: "Rivera" },
+  { topic: "work-authorization", question: AUTH, answer: "Yes" },
+  { topic: "visa-sponsorship", question: VISA, answer: "No" },
+  { topic: "why-example-robotics", question: WHY, answer: "I have run warehouse automation platforms for six years and want to do it at robot scale." },
+  { topic: "salary-expectation", question: SALARY, answer: "$185,000" },
+  { topic: "example-robotics-privacy", question: PRIVACY, answer: "Yes" },
+];
+
+let tmpDir: string;
+let db: DatabaseSync;
+let resumePath: string;
+
+beforeEach(() => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-apply-loop-test-"));
+  vi.stubEnv("GIGRADAR_DB_PATH", path.join(tmpDir, "gigs.db"));
+  vi.stubEnv("XDG_DATA_HOME", tmpDir);
+  db = getDb();
+  resumePath = path.join(tmpDir, "alex-rivera-resume.pdf");
+  fs.writeFileSync(resumePath, "%PDF-1.4 invented");
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  closeDb();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+function config(submitPolicy: Config["submitPolicy"], extra: Partial<Config> = {}): Config {
+  return {
+    profile: { name: "Alex Rivera" },
+    applyProfile: {
+      email: "alex@example.com",
+      phone: "+1 555 0100",
+      linkedInUrl: "https://www.linkedin.com/in/alex-rivera-example",
+      resumes: [{ id: "resume-platform", label: "Platform", path: resumePath }],
+    },
+    submitPolicy,
+    ...extra,
+  } as unknown as Config;
+}
+
+const seeded: Gig[] = [];
+function seedGig(id: string, opts: { draft?: boolean; company?: string; title?: string; url?: string } = {}): string {
+  const gig: Gig = {
+    sourceId: SOURCE,
+    externalId: id,
+    title: opts.title ?? "Staff Platform Engineer",
+    company: opts.company ?? "Example Robotics",
+    url: opts.url ?? `https://job-boards.greenhouse.io/examplerobotics/jobs/${id}`,
+    tier: "green",
+    matchBand: "in-band",
+  };
+  seeded.push(gig);
+  recordScan([{ sourceId: SOURCE, gigs: [...seeded] }], { db, now: "2026-03-01T00:00:00.000Z" });
+  const key = `${SOURCE}:${id}`;
+  if (opts.draft !== false) {
+    saveDraft(key, { coverText: "Dear hiring team, I would like to apply for the staff platform engineer role.", answers: {} }, { db, now: "2026-03-01T00:00:00.000Z" });
+  }
+  return key;
+}
+
+function remember(answers = SAVED): void {
+  for (const a of answers) rememberAnswer(a, { db, now: NOW });
+}
+
+/** A page that opens the dropdown when clicked, shows the filled form after the consent is ticked, and `afterSubmit` on submit. */
+function page(afterSubmit = "confirmation", initial = "form") {
+  return createFixtureActuator({
+    checkSelectors: true,
+    states: {
+      form: fixture("application-form"),
+      open: fixture("application-form-select-open"),
+      filled: fixture("application-form-filled"),
+      code: fixture("security-code"),
+      confirmation: fixture("confirmation"),
+      closed: fixture("closed"),
+    },
+    initial,
+    transition: (state: string, action: FillAction) => {
+      if (state === "form" && action.type === "click" && action.questionId === "question_1004") return "open";
+      if (state === "open" && action.type === "click-option") return "form";
+      if (state === "form" && action.type === "check") return "filled";
+      if (state === "filled" && action.type === "click" && action.selector === SUBMIT) return afterSubmit;
+      return undefined;
+    },
+  });
+}
+
+function loop(cfg: Config, actuator = page()) {
+  const openActuator = vi.fn(() => actuator);
+  return {
+    actuator,
+    openActuator,
+    opts: { platform: "greenhouse", lane: "lane-1", config: cfg, db, now: () => NOW, openActuator, settle: { attempts: 2, delayMs: 0, sleep: async () => {} } },
+  };
+}
+
+beforeEach(() => {
+  seeded.length = 0;
+});
+
+describe("enqueueGigForApply", () => {
+  it("queues a known gig on the platform its URL belongs to, once", () => {
+    const key = seedGig("4000001");
+    const first = enqueueGigForApply(key, { db, now: NOW });
+    const again = enqueueGigForApply(key, { db, now: NOW });
+
+    expect(first.created).toBe(true);
+    expect(first.item).toMatchObject({ gigKey: key, platform: "greenhouse", company: "Example Robotics", role: "Staff Platform Engineer", state: "queued" });
+    expect(again.created).toBe(false);
+    expect(again.item.id).toBe(first.item.id);
+  });
+
+  it("refuses a gig it has never seen", () => {
+    expect(() => enqueueGigForApply("nope:1", { db })).toThrow(/no gig with key/);
+  });
+});
+
+describe("runNextApplication", () => {
+  it('under "auto": fills from answer memory, submits, and records the attempt, the consent and the application', async () => {
+    const key = seedGig("4000001");
+    remember();
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    const { actuator, opts } = loop(config({ default: "auto" }));
+
+    const step = await runNextApplication(opts);
+
+    expect(step.ran).toBe(true);
+    if (!step.ran) return;
+    expect(step.result.status).toBe("submitted");
+    expect(step.result.confirmation).toMatch(/^Thank you for applying\./);
+    expect(actuator.visited.at(-1)).toBe("confirmation");
+    expect(getApplyItem(item.id, { db })).toMatchObject({ state: "done", lastStatus: "submitted" });
+    const attempts = listApplyAttempts({}, { db });
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0]).toMatchObject({ gigKey: key, platform: "greenhouse", driverId: "greenhouse", lane: "lane-1", status: "submitted", resumeUsed: "resume-platform" });
+    expect(listConsents({}, { db })).toMatchObject([{ gigKey: key, platform: "greenhouse", consentText: PRIVACY, decision: "given" }]);
+    expect(listApplications({ db })).toMatchObject([{ gigKey: key, channel: "greenhouse", resumeUsed: "resume-platform" }]);
+  });
+
+  it("the result log names which answers were used, never their values", async () => {
+    const key = seedGig("4000001");
+    remember();
+    enqueueGigForApply(key, { db, now: NOW });
+
+    await runNextApplication(loop(config({ default: "auto" })).opts);
+
+    const logged = JSON.stringify(listApplyAttempts({}, { db }));
+    expect(logged).toContain(SALARY);
+    expect(logged).not.toContain("185");
+    expect(logged).not.toContain("alex@example.com");
+    expect(logged).not.toContain("warehouse automation");
+  });
+
+  it("a required question with no saved answer goes to the inbox and parks the item; nothing is typed", async () => {
+    const key = seedGig("4000001");
+    remember(SAVED.filter((a) => a.topic !== "visa-sponsorship"));
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    const { actuator, opts } = loop(config({ default: "auto" }));
+
+    const step = await runNextApplication(opts);
+
+    expect(step.ran && step.result.status).toBe("needs-answer");
+    expect(actuator.performed).toEqual([]);
+    expect(getApplyItem(item.id, { db })).toMatchObject({ state: "parked", lastStatus: "needs-answer" });
+    expect(listNeedsAnswer({ status: "open" }, { db })).toMatchObject([{ question: VISA, gigs: [{ gigKey: key, platform: "greenhouse" }] }]);
+    expect(listApplications({ db })).toEqual([]);
+  });
+
+  it("answering the inbox item saves it to answer memory, requeues the application, and the next run submits", async () => {
+    const key = seedGig("4000001");
+    remember(SAVED.filter((a) => a.topic !== "visa-sponsorship"));
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    const cfg = config({ default: "auto" });
+    await runNextApplication(loop(cfg).opts);
+    const [open] = listNeedsAnswer({ status: "open" }, { db });
+
+    const answered = answerNeeded(open!.id, { answer: "No", topic: "visa-sponsorship" }, { db, now: NOW });
+
+    expect(answered.saved).toMatchObject({ topic: "visa-sponsorship", question: VISA, answer: "No" });
+    expect(answered.requeued.map((q) => q.id)).toEqual([item.id]);
+    expect(listNeedsAnswer({ status: "open" }, { db })).toEqual([]);
+
+    const second = await runNextApplication(loop(cfg).opts);
+    expect(second.ran && second.result.status).toBe("submitted");
+    expect(listApplyAttempts({}, { db }).map((a) => a.status).sort()).toEqual(["needs-answer", "submitted"]);
+  });
+
+  it('under "manual" the gig is never opened: the attempt is recorded as blocked', async () => {
+    const key = seedGig("4000001");
+    remember();
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    const { openActuator, opts } = loop(config({ default: "manual" }));
+
+    const step = await runNextApplication(opts);
+
+    expect(step.ran && step.result.status).toBe("blocked");
+    expect(openActuator).not.toHaveBeenCalled();
+    expect(getApplyItem(item.id, { db })).toMatchObject({ state: "parked", lastStatus: "blocked" });
+    expect(listApplications({ db })).toEqual([]);
+  });
+
+  it('under "on-approval" with an unapproved draft the form is filled and left unsent', async () => {
+    const key = seedGig("4000001");
+    remember();
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    const { actuator, opts } = loop(config({ default: "on-approval" }));
+
+    const step = await runNextApplication(opts);
+
+    expect(step.ran && step.result.status).toBe("filled");
+    expect(step.ran && step.result.submitAttempted).toBe(false);
+    expect(actuator.performed.some((a) => a.type === "click" && a.selector === SUBMIT)).toBe(false);
+    expect(getApplyItem(item.id, { db })).toMatchObject({ state: "parked", lastStatus: "filled" });
+    expect(listApplications({ db })).toEqual([]);
+  });
+
+  it("the kill switch stops the loop before anything is claimed or opened", async () => {
+    const key = seedGig("4000001");
+    remember();
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    const { openActuator, opts } = loop(config({ default: "auto" }, { autoFire: { killSwitch: true, rules: [] } }));
+
+    const step = await runNextApplication(opts);
+
+    expect(step).toMatchObject({ ran: false, reason: "kill-switch" });
+    expect(openActuator).not.toHaveBeenCalled();
+    expect(getApplyItem(item.id, { db })).toMatchObject({ state: "queued" });
+    expect(listApplyAttempts({}, { db })).toEqual([]);
+  });
+
+  it("a security-code page after submit is handed to the owner: parked, an issue raised, no application recorded", async () => {
+    const key = seedGig("4000001");
+    remember();
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+
+    const step = await runNextApplication(loop(config({ default: "auto" }), page("code")).opts);
+
+    expect(step.ran && step.result.status).toBe("needs-human");
+    expect(step.ran && step.result.submitAttempted).toBe(true);
+    expect(getApplyItem(item.id, { db })).toMatchObject({ state: "parked", lastStatus: "needs-human" });
+    expect(listApplications({ db })).toEqual([]);
+    expect(getApplyItem(item.id, { db })?.needsCheck).toBe(true);
+    expect(listIssues({}, { db }).map((i) => i.title)).toContain("Check whether this application was sent");
+  });
+
+  describe("submit was clicked and no confirmation was seen", () => {
+    // The click leaves the page on the filled form: the engine reports "failed" with submitAttempted.
+    async function unknownOutcome() {
+      const key = seedGig("4000001");
+      remember();
+      const { item } = enqueueGigForApply(key, { db, now: NOW });
+      const cfg = config({ default: "auto" });
+      const first = await runNextApplication(loop(cfg, page("filled")).opts);
+      return { key, item, cfg, first };
+    }
+    const LATER = "2026-03-02T12:00:00.000Z";
+
+    it("is parked for the owner to check and is not opened again, however much later", async () => {
+      const { item, cfg, first } = await unknownOutcome();
+      expect(first.ran && first.result.status).toBe("needs-human");
+      expect(getApplyItem(item.id, { db })).toMatchObject({ state: "parked", lastStatus: "needs-human", needsCheck: true });
+      expect(listIssues({}, { db }).map((i) => i.title)).toContain("Check whether this application was sent");
+
+      const again = loop(cfg);
+      const step = await runNextApplication({ ...again.opts, now: () => LATER });
+      expect(step.ran).toBe(false);
+      expect(again.openActuator).not.toHaveBeenCalled();
+    });
+
+    it('"it was sent" records the application and finishes the item', async () => {
+      const { key, item } = await unknownOutcome();
+
+      markApplicationSent(item.id, { db, now: LATER });
+
+      expect(getApplyItem(item.id, { db })).toMatchObject({ state: "done", lastStatus: "submitted", needsCheck: false });
+      expect(listApplications({ db })).toMatchObject([{ gigKey: key, channel: "greenhouse" }]);
+    });
+
+    it('"it was not sent" clears the flag and the next run opens the form again', async () => {
+      const { item, cfg } = await unknownOutcome();
+
+      requeueApplication(item.id, { db, now: LATER });
+      expect(getApplyItem(item.id, { db })).toMatchObject({ state: "queued", needsCheck: false });
+
+      const step = await runNextApplication({ ...loop(cfg).opts, now: () => LATER });
+      expect(step.ran && step.result.status).toBe("submitted");
+      expect(listApplications({ db })).toHaveLength(1);
+    });
+  });
+
+  it("an item whose earlier attempt died mid-run is not opened again: it goes to the owner to check", async () => {
+    const key = seedGig("4000001");
+    remember();
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    // A lane claims it, starts, and is never heard from again.
+    const dead = nextApplyItem({ platform: "greenhouse", lane: "lane-dead", config: config({ default: "auto" }), now: NOW, leaseMs: 60_000 }, { db });
+    startApplyAttempt({ queueId: dead.item!.id, gigKey: key, platform: "greenhouse", lane: "lane-dead" }, { db, now: NOW });
+    const later = "2026-03-02T11:00:00.000Z";
+    const { openActuator, opts } = loop(config({ default: "auto" }));
+
+    const step = await runNextApplication({ ...opts, now: () => later });
+
+    expect(step.ran && step.result.status).toBe("needs-human");
+    expect(openActuator).not.toHaveBeenCalled();
+    expect(getApplyItem(item.id, { db })).toMatchObject({ state: "parked", lastStatus: "needs-human" });
+    expect(listApplications({ db })).toEqual([]);
+    expect(listIssues({}, { db }).map((i) => i.title)).toContain("Check whether this application was sent");
+  });
+
+  it("a browser that will not open is a failed attempt, not a crash", async () => {
+    const key = seedGig("4000001");
+    remember();
+    enqueueGigForApply(key, { db, now: NOW });
+    const { opts } = loop(config({ default: "auto" }));
+
+    const step = await runNextApplication({ ...opts, openActuator: () => Promise.reject(new Error("no browser")) });
+
+    expect(step.ran && step.result.status).toBe("failed");
+    expect(listApplyAttempts({}, { db })).toMatchObject([{ status: "failed" }]);
+  });
+
+  it("does not apply twice to the same company and role reached through another listing", async () => {
+    const first = seedGig("4000001");
+    const second = seedGig("4000002");
+    remember();
+    enqueueGigForApply(first, { db, now: NOW });
+    const cfg = config({ default: "auto" });
+    expect((await runNextApplication(loop(cfg).opts)).ran).toBe(true);
+
+    enqueueGigForApply(second, { db, now: NOW });
+    const { actuator, opts } = loop(cfg);
+    const step = await runNextApplication(opts);
+
+    // The queue closes the second listing as a duplicate when it is claimed, so it never reaches a browser.
+    expect(step).toMatchObject({ ran: false, reason: "empty" });
+    expect(actuator.performed).toEqual([]);
+    expect(listApplyQueue({}, { db }).map((q) => q.lastStatus)).toEqual(["submitted", "duplicate"]);
+    expect(listApplications({ db }).map((a) => a.gigKey)).toEqual([first]);
+  });
+});
+
+describe("the send decision", () => {
+  async function runWith(cfg: Config, before?: () => void) {
+    const key = seedGig("4000001");
+    remember();
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    before?.();
+    const l = loop(cfg);
+    const step = await runNextApplication(l.opts);
+    return { key, item, step, ...l };
+  }
+  const clickedSubmit = (performed: FillAction[]) => performed.some((a) => a.type === "click" && a.selector === SUBMIT);
+
+  it("dry run fills the form and sends nothing", async () => {
+    const { step, actuator } = await runWith(config({ default: "auto", dryRun: true }));
+    expect(step.ran && step.result.status).toBe("filled");
+    expect(clickedSubmit(actuator.performed)).toBe(false);
+    expect(listApplications({ db })).toEqual([]);
+  });
+
+  it("the policy's daily cap stops the send once it is reached", async () => {
+    const earlier = seedGig("3999999", { company: "Example Logistics" });
+    recordApplication({ gigKey: earlier, channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: "2026-03-02T08:00:00.000Z" }, { db });
+    const { step, actuator } = await runWith(config({ default: "auto", dailyCap: 1 }));
+    expect(step.ran && step.result.status).toBe("filled");
+    expect(step.ran && step.result.reasons.join(" ")).toMatch(/daily cap reached/);
+    expect(clickedSubmit(actuator.performed)).toBe(false);
+  });
+
+  it("a lane that lost its lease does not send", async () => {
+    const key = seedGig("4000001");
+    remember();
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    const actuator = page();
+    const { opts } = loop(config({ default: "auto" }), actuator);
+    // Another lane takes the item over while this one is filling the form.
+    const perform = actuator.perform.bind(actuator);
+    let stolen = false;
+    actuator.perform = async (action) => {
+      if (!stolen) {
+        stolen = true;
+        db.prepare("UPDATE apply_queue SET lease_owner = 'lane-2', claim_seq = claim_seq + 1 WHERE id = ?").run(item.id);
+      }
+      return perform(action);
+    };
+
+    const step = await runNextApplication(opts);
+
+    expect(step.ran && step.result.status).toBe("filled");
+    expect(step.ran && step.result.reasons.join(" ")).toMatch(/no longer holds/);
+    expect(clickedSubmit(actuator.performed)).toBe(false);
+    expect(listApplications({ db })).toEqual([]);
+  });
+
+  it("reads the config again for every item, so the kill switch reaches a running drain", async () => {
+    const keys = [seedGig("4000001"), seedGig("4000002", { company: "Example Logistics" })];
+    remember();
+    for (const k of keys) enqueueGigForApply(k, { db, now: NOW });
+    let killed = false;
+    const live = () => (killed ? config({ default: "auto" }, { autoFire: { killSwitch: true, rules: [] } }) : config({ default: "auto" }));
+    const openActuator = vi.fn(() => page());
+
+    const drained = await drainApplyQueue({ platform: "greenhouse", lane: "lane-1", config: live, db, now: () => NOW, openActuator, onStep: () => { killed = true; }, settle: { attempts: 2, delayMs: 0, sleep: async () => {} } });
+
+    expect(drained.steps.map((s) => s.result.status)).toEqual(["submitted"]);
+    expect(drained.stopped.reason).toBe("kill-switch");
+    expect(openActuator).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens no browser for a URL no driver recognises", async () => {
+    seeded.push({ sourceId: SOURCE, externalId: "x1", title: "Staff Engineer", company: "Example Freight", url: "https://careers.example.com/jobs/x1", tier: "green", matchBand: "in-band" });
+    recordScan([{ sourceId: SOURCE, gigs: [...seeded] }], { db, now: "2026-03-01T00:00:00.000Z" });
+    enqueueGigForApply(`${SOURCE}:x1`, { db, now: NOW, platform: "greenhouse" });
+    const { openActuator, opts } = loop(config({ default: "auto" }));
+
+    const step = await runNextApplication(opts);
+
+    expect(step.ran && step.result.status).toBe("skipped");
+    expect(openActuator).not.toHaveBeenCalled();
+  });
+});
+
+describe("what goes on the form", () => {
+  it("never types the display name: a name question with no saved answer goes to the inbox", async () => {
+    const key = seedGig("4000001");
+    remember(SAVED.filter((a) => !a.topic.startsWith("legal-")));
+    enqueueGigForApply(key, { db, now: NOW });
+    const { actuator, opts } = loop(config({ default: "auto" }));
+
+    const step = await runNextApplication(opts);
+
+    expect(step.ran && step.result.status).toBe("needs-answer");
+    expect(actuator.performed).toEqual([]);
+    expect(listNeedsAnswer({ status: "open" }, { db }).map((n) => n.question).sort()).toEqual(["First Name", "Last Name"]);
+  });
+
+  it("an answer written for one posting is not reused on another posting that asks the same thing", async () => {
+    const first = seedGig("4000001");
+    const second = seedGig("4000002", { company: "Example Logistics" });
+    remember(SAVED.filter((a) => a.topic !== "why-example-robotics"));
+    const cfg = config({ default: "auto" });
+    enqueueGigForApply(first, { db, now: NOW });
+    await runNextApplication(loop(cfg).opts);
+    const [open] = listNeedsAnswer({ status: "open" }, { db });
+    expect(open).toMatchObject({ question: WHY, scope: "posting" });
+
+    const answered = answerNeeded(open!.id, { answer: SAVED.find((a) => a.topic === "why-example-robotics")!.answer }, { db, now: NOW });
+    expect(answered.saved.category).toBe(`posting:${first}`);
+    const rerun = await runNextApplication(loop(cfg).opts);
+    expect(rerun.ran && rerun.result.status).toBe("submitted");
+    expect(listApplications({ db }).map((a) => a.gigKey)).toEqual([first]);
+
+    enqueueGigForApply(second, { db, now: NOW });
+    const { actuator, opts } = loop(cfg);
+    const step = await runNextApplication(opts);
+
+    expect(step.ran && step.result.status).toBe("needs-answer");
+    expect(actuator.performed).toEqual([]);
+    expect(listApplications({ db }).map((a) => a.gigKey)).toEqual([first]);
+  });
+});
+
+describe("answerNeeded", () => {
+  function raise(question: string, extra: { options?: string[]; kind?: string } = {}) {
+    const key = seeded[0] ? `${SOURCE}:${seeded[0].externalId}` : seedGig("4000001");
+    return raiseNeedsAnswer({ question, kind: extra.kind ?? "text", options: extra.options ?? null, gigKey: key, platform: "greenhouse" }, { db, now: NOW }).item;
+  }
+
+  it("refuses an unknown id and an item that is already answered", () => {
+    expect(() => answerNeeded(999, { answer: "x" }, { db })).toThrow(/no item with id/);
+    const item = raise("Do you have a driving licence?");
+    answerNeeded(item.id, { answer: "Yes" }, { db, now: NOW });
+    expect(() => answerNeeded(item.id, { answer: "No" }, { db, now: NOW })).toThrow(/already answered/);
+    expect(listApplicantAnswers({ db }).map((a) => a.answer)).toEqual(["Yes"]);
+  });
+
+  it("takes only one of the choices for a choice question, spelled as the form spells it", () => {
+    const item = raise("Are you over 18?", { kind: "select", options: ["Yes", "No"] });
+    expect(() => answerNeeded(item.id, { answer: "Absolutely" }, { db })).toThrow(/not one of the choices/);
+    expect(answerNeeded(item.id, { answer: "yes" }, { db, now: NOW }).saved.answer).toBe("Yes");
+  });
+
+  it("two questions whose default topics collide are both kept", () => {
+    const a = raise("Do you have C++ experience?");
+    const b = raise("Do you have C# experience?");
+    const first = answerNeeded(a.id, { answer: "Yes" }, { db, now: NOW });
+    const second = answerNeeded(b.id, { answer: "No" }, { db, now: NOW });
+
+    expect(second.saved.topic).not.toBe(first.saved.topic);
+    expect(listApplicantAnswers({ db }).map((x) => [x.question, x.answer]).sort()).toEqual([
+      ["Do you have C# experience?", "No"],
+      ["Do you have C++ experience?", "Yes"],
+    ]);
+  });
+
+  it("refuses an explicit topic that already holds another question's answer", () => {
+    rememberAnswer({ topic: "work-authorization", question: AUTH, answer: "Yes" }, { db, now: NOW });
+    const item = raise("Do you need relocation support?");
+    expect(() => answerNeeded(item.id, { answer: "No", topic: "work-authorization" }, { db })).toThrow(/different question/);
+    expect(listApplicantAnswers({ db })).toMatchObject([{ topic: "work-authorization", answer: "Yes" }]);
+  });
+});
+
+describe("second review", () => {
+  it("a submit click that throws after landing is an unknown outcome: parked, flagged, never re-opened", async () => {
+    const key = seedGig("4000001");
+    remember();
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    const actuator = page();
+    const perform = actuator.perform.bind(actuator);
+    actuator.perform = async (action) => {
+      await perform(action);
+      if (action.type === "click" && action.selector === SUBMIT) throw new Error("Timeout 30000ms exceeded waiting for navigation");
+    };
+    const cfg = config({ default: "auto" });
+
+    const step = await runNextApplication(loop(cfg, actuator).opts);
+
+    expect(step.ran && step.result.status).toBe("needs-human");
+    expect(getApplyItem(item.id, { db })).toMatchObject({ state: "parked", needsCheck: true });
+    const again = loop(cfg);
+    expect((await runNextApplication({ ...again.opts, now: () => "2026-03-02T12:00:00.000Z" })).ran).toBe(false);
+    expect(again.openActuator).not.toHaveBeenCalled();
+  });
+
+  it("the kill switch engaged while the form is being filled stops that send", async () => {
+    const key = seedGig("4000001");
+    remember();
+    enqueueGigForApply(key, { db, now: NOW });
+    let killed = false;
+    const actuator = page();
+    const perform = actuator.perform.bind(actuator);
+    actuator.perform = async (action) => {
+      killed = true;
+      return perform(action);
+    };
+    const live = () => (killed ? config({ default: "auto" }, { autoFire: { killSwitch: true, rules: [] } }) : config({ default: "auto" }));
+
+    const step = await runNextApplication({ ...loop(config({ default: "auto" }), actuator).opts, config: live });
+
+    expect(step.ran && step.result.status).toBe("filled");
+    expect(actuator.performed.some((a) => a.type === "click" && a.selector === SUBMIT)).toBe(false);
+    expect(listApplications({ db })).toEqual([]);
+  });
+
+  it("a short question about this company is posting-specific; a standing fact is not", () => {
+    expect(isPostingQuestion("text", "Why do you want to work here?")).toBe(true);
+    expect(isPostingQuestion("text", "What interests you about this role?")).toBe(true);
+    expect(isPostingQuestion("textarea", "Anything else?")).toBe(true);
+    expect(isPostingQuestion("text", "First Name")).toBe(false);
+    expect(isPostingQuestion("text", "What are your salary expectations in USD?")).toBe(false);
+    expect(isPostingQuestion("select", "Why are you leaving your current role?")).toBe(false);
+  });
+
+  it("two postings whose default topics collide keep one answer each", () => {
+    const a = seedGig("7");
+    const b = seedGig("8", { company: "Example Logistics" });
+    const qa = raiseNeedsAnswer({ question: WHY, kind: "textarea", options: null, gigKey: a, platform: "greenhouse", scope: "posting" }, { db, now: NOW }).item;
+    const qb = raiseNeedsAnswer({ question: WHY, kind: "textarea", options: null, gigKey: b, platform: "greenhouse", scope: "posting" }, { db, now: NOW }).item;
+    expect(qb.id).not.toBe(qa.id);
+
+    answerNeeded(qa.id, { answer: "For the robots." }, { db, now: NOW });
+    answerNeeded(qb.id, { answer: "For the trucks." }, { db, now: NOW });
+
+    expect(listApplicantAnswers({ db }).map((x) => [x.category, x.answer]).sort()).toEqual([
+      [`posting:${a}`, "For the robots."],
+      [`posting:${b}`, "For the trucks."],
+    ]);
+  });
+
+  it("a posting's answer never feeds another gig's draft, and a draft edit does not rewrite it", () => {
+    const a = seedGig("4000001");
+    const q = raiseNeedsAnswer({ question: WHY, kind: "textarea", options: null, gigKey: a, platform: "greenhouse", scope: "posting" }, { db, now: NOW }).item;
+    answerNeeded(q.id, { answer: "For the robots." }, { db, now: NOW });
+    rememberAnswer({ topic: "work-authorization", question: AUTH, answer: "Yes" }, { db, now: NOW });
+
+    expect(listConfirmedDraftAnswers(db).map((x) => x.question)).toEqual([AUTH]);
+    saveCorrectedDraftAnswer(db, WHY, "A different company entirely.");
+    expect(listApplicantAnswers({ db }).filter((x) => x.category === `posting:${a}`).map((x) => x.answer)).toEqual(["For the robots."]);
+  });
+});
+
+describe("drainApplyQueue", () => {
+  it("stops at the platform's daily cap and leaves the rest queued", async () => {
+    const keys = [seedGig("4000001"), seedGig("4000002", { company: "Example Logistics" }), seedGig("4000003", { company: "Example Freight" })];
+    remember();
+    for (const k of keys) enqueueGigForApply(k, { db, now: NOW });
+    const cfg = config({ default: "auto" }, { apply: { rateLimits: { greenhouse: { perDay: 2 } } } } as Partial<Config>);
+    const openActuator = vi.fn(() => page());
+
+    const drained = await drainApplyQueue({ platform: "greenhouse", lane: "lane-1", config: cfg, db, now: () => NOW, openActuator, settle: { attempts: 2, delayMs: 0, sleep: async () => {} } });
+
+    expect(drained.steps.map((s) => s.result.status)).toEqual(["submitted", "submitted"]);
+    expect(drained.stopped.reason).toBe("cap-reached");
+    expect(openActuator).toHaveBeenCalledTimes(2);
+    expect(applyOverview(cfg, { db, now: NOW }).platforms).toMatchObject([{ platform: "greenhouse", queued: 1, done: 2, dailyCap: 2, remainingToday: 0 }]);
+  });
+});
+
+describe("applyOverview", () => {
+  it("shows what waits on the owner", async () => {
+    const key = seedGig("4000001");
+    remember(SAVED.filter((a) => a.topic !== "visa-sponsorship"));
+    enqueueGigForApply(key, { db, now: NOW });
+    const cfg = config({ default: "auto" });
+    await runNextApplication(loop(cfg).opts);
+
+    const overview = applyOverview(cfg, { db, now: NOW });
+
+    expect(overview.platforms).toMatchObject([{ platform: "greenhouse", parked: 1, queued: 0 }]);
+    expect(overview.needsAnswer.map((n) => n.question)).toEqual([VISA]);
+    expect(overview.needsHuman).toEqual([]);
+  });
+});
+
+describe("LinkedIn Easy Apply through the daily queue", () => {
+  const platform = "linkedin-easy-apply";
+  const followText = "Follow Example Robotics to stay up to date with their page.";
+  const linkedInFixture = (name: string): string =>
+    fs.readFileSync(path.join(path.dirname(FIXTURES), "linkedin", `${name}.html`), "utf8");
+
+  function enqueue(id = "8000001") {
+    const key = seedGig(id, { url: `https://www.linkedin.com/jobs/view/${id}`, title: `Engineer ${id}` });
+    return enqueueGigForApply(key, { db, now: NOW }).item;
+  }
+
+  function fixtureRun({ initial = "posting", afterNext = "resume", afterSubmit = "confirmation",
+    filename = "alex-rivera-resume.pdf", uncheckWorks = true, allowed = true } = {}) {
+    const contact = linkedInFixture("contact");
+    const review = linkedInFixture("review").replace("alex-rivera-resume.pdf", filename);
+    const actuator = createFixtureActuator({
+      initial,
+      checkSelectors: true,
+      states: {
+        posting: linkedInFixture("posting"),
+        contact,
+        "contact-filled": contact.replace('type="email"', 'type="email" value="alex@example.com"'),
+        "contact-error": linkedInFixture("contact-error"),
+        resume: linkedInFixture("resume"),
+        review,
+        "review-unchecked": review.replace(" checked", ""),
+        confirmation: linkedInFixture("confirmation"),
+        "rate-limit": linkedInFixture("rate-limit"),
+        "already-applied": linkedInFixture("already-applied"),
+        closed: linkedInFixture("closed"),
+      },
+      transition(state, action) {
+        if (state === "posting" && action.selector === '[id="easy-apply"]') return "contact";
+        if (state === "contact" && action.type === "type") return "contact-filled";
+        if (state === "contact-filled" && action.selector === '[id="next"]') return afterNext;
+        if (state === "resume" && action.selector === '[id="review"]') return "review";
+        if (state === "review" && action.type === "check" && !action.checked && uncheckWorks) return "review-unchecked";
+        if (state === "review-unchecked" && action.selector === '[id="submit"]') return afterSubmit;
+        return undefined;
+      },
+    });
+    const opts = {
+      ...loop(config({ default: allowed ? "auto" : "manual" }), actuator).opts,
+      platform,
+    };
+    return { actuator, opts, run: () => runNextApplication(opts) };
+  }
+
+  it("fills each step, checks the chosen resume, logs the opt-out, and submits once", async () => {
+    const item = enqueue();
+    const { actuator, run } = fixtureRun();
+    expect(await run()).toMatchObject({
+      ran: true,
+      result: { status: "submitted", confirmation: "Application submitted", resumeUsed: "resume-platform" },
+    });
+    expect(actuator.performed.map((action) => action.type)).toEqual(["click", "type", "click", "upload", "click", "check", "click"]);
+    expect(listConsents({ gigKey: item.gigKey }, { db })).toEqual([
+      expect.objectContaining({ platform, consentText: followText, decision: "declined", source: "rule:linkedin-easy-apply:decline-optional-consent" }),
+    ]);
+  });
+
+  it.each(["contact-error", "contact-filled"])("stops after one unsuccessful Next click (%s)", async (afterNext) => {
+    enqueue();
+    const { actuator, run } = fixtureRun({ afterNext });
+    const reasons = ['field on step: "Email address"'];
+    if (afterNext === "contact-error") reasons.push("Enter a different email address.");
+    expect(await run()).toMatchObject({
+      ran: true,
+      result: { status: "failed", submitAttempted: false, reasons: expect.arrayContaining(reasons) },
+    });
+    expect(actuator.performed.filter((action) => action.selector === '[id="next"]')).toHaveLength(1);
+  });
+
+  it("does not reopen the form if Next returns to the posting", async () => {
+    enqueue();
+    const { actuator, run } = fixtureRun({ afterNext: "posting" });
+    expect(await run()).toMatchObject({ ran: true, result: { status: "failed", submitAttempted: false } });
+    expect(actuator.performed.filter((action) => action.selector === '[id="easy-apply"]')).toHaveLength(1);
+  });
+
+  it("stops on the last-used resume if it differs from the chosen one", async () => {
+    enqueue();
+    const { run } = fixtureRun({ filename: "last-used-resume.pdf" });
+    expect(await run()).toMatchObject({
+      ran: true,
+      result: { status: "failed", submitAttempted: false, reasons: expect.arrayContaining([expect.stringContaining("chosen resume")]) },
+    });
+  });
+
+  it("stops if Follow company remains checked and records no opt-out", async () => {
+    const item = enqueue();
+    const { run } = fixtureRun({ uncheckWorks: false });
+    expect(await run()).toMatchObject({ ran: true, result: { status: "failed", submitAttempted: false } });
+    expect(listConsents({ gigKey: item.gigKey }, { db })).toEqual([]);
+  });
+
+  it("honors the manual submit policy", async () => {
+    enqueue();
+    const { actuator, run } = fixtureRun({ allowed: false });
+    expect(await run()).toMatchObject({ ran: true, result: { status: "blocked", submitAttempted: false } });
+    expect(actuator.opened).toEqual([]);
+  });
+
+  it.each([["already-applied", "duplicate"], ["closed", "closed"]])("records %s without opening the dialog", async (initial, status) => {
+    enqueue();
+    const { actuator, run } = fixtureRun({ initial });
+    expect(await run()).toMatchObject({ ran: true, result: { status, submitAttempted: false } });
+    expect(actuator.performed).toEqual([]);
+  });
+
+  it.each(["open", "next", "submit"])("stops on a daily-limit notice at %s and holds all LinkedIn items", async (where) => {
+    enqueue();
+    enqueue("8000002");
+    const { actuator, opts, run } = fixtureRun({
+      ...(where === "open" ? { initial: "rate-limit" } : {}),
+      ...(where === "next" ? { afterNext: "rate-limit" } : {}),
+      ...(where === "submit" ? { afterSubmit: "rate-limit" } : {}),
+    });
+    const until = "2026-03-03T09:00:00.000Z";
+    expect(await run()).toMatchObject({
+      ran: true,
+      result: { status: "rate-limited", submitAttempted: where === "submit" },
+      item: { needsCheck: where === "submit" },
+      deferredUntil: until,
+    });
+    const clicks = actuator.performed.length;
+    expect(await run()).toMatchObject({ ran: false, reason: "deferred", availableAt: until });
+    expect(actuator.performed).toHaveLength(clicks);
+    expect(nextApplyItem({ platform, config: opts.config, now: until, lane: "lane-1" }, { db }).item).not.toBeNull();
+  });
+});
+
+describe("daily scheduled apply", () => {
+  it.each([
+    ["manual", false, false],
+    ["on-approval", false, false],
+    ["on-approval", true, true],
+    ["graduated", false, false],
+    ["graduated", true, true],
+    ["auto", false, true],
+  ] as const)("honors %s with approved=%s", async (mode, approved, sends) => {
+    const key = seedGig("4000001");
+    if (approved) setDraftStatus(key, "approved", { db, now: NOW });
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    remember();
+    const cfg = config({ default: mode }, {
+      autoFire: { killSwitch: false, rules: [{ sourceId: SOURCE, tier: "green", enabled: true, minApprovals: 1, dailyCap: 2 }] },
+    });
+    const { opts, openActuator } = loop(cfg);
+    await runDailyApply({ ...opts, timezone: "UTC", config: () => cfg });
+
+    expect(openActuator).toHaveBeenCalledTimes(sends ? 1 : 0);
+    expect(getApplyItem(item.id, { db })).toMatchObject(sends
+      ? { state: "done", lastStatus: "submitted" }
+      : { state: "deferred", lastStatus: "blocked", notBefore: "2026-03-03T00:00:00.000Z" });
+    expect(listIssues({}, { db })).toMatchObject([{
+      title: "Daily apply queue summary",
+      context: { submitted: Number(sends), needsAnswer: 0, needsHuman: 0, deferred: Number(!sends) },
+    }]);
+  });
+
+  it("stops with the kill switch on at startup or engaged during filling", async () => {
+    const key = seedGig("4000001");
+    enqueueGigForApply(key, { db, now: NOW });
+    remember();
+    const cfg = config({ default: "auto" }, { autoFire: { killSwitch: true, rules: [] } });
+    const { opts, actuator, openActuator } = loop(cfg);
+    await runDailyApply({ ...opts, timezone: "UTC", config: () => cfg });
+    expect(openActuator).not.toHaveBeenCalled();
+    expect(listApplyAttempts({}, { db })).toEqual([]);
+    expect(listIssues({}, { db })[0]?.context).toMatchObject({ stopped: "kill-switch", deferred: 1 });
+
+    cfg.autoFire!.killSwitch = false;
+    await runDailyApply({
+      ...opts,
+      timezone: "UTC",
+      now: () => "2026-03-03T09:00:00.000Z",
+      config: () => cfg,
+      openActuator: () => {
+        cfg.autoFire!.killSwitch = true;
+        return actuator;
+      },
+    });
+    expect(actuator.performed.some((action) => action.type === "click" && action.selector === SUBMIT)).toBe(false);
+    expect(listApplications({ db })).toEqual([]);
+    expect(listIssues({}, { db })[0]?.context).toMatchObject({ stopped: "kill-switch", deferred: 1 });
+  });
+
+  it("honors queue order and the rolling cap across local dates, with one run per local day", async () => {
+    const first = seedGig("4000001", { company: "First Example" });
+    const second = seedGig("4000002", { company: "Second Example" });
+    enqueueGigForApply(second, { db, now: NOW });
+    enqueueGigForApply(first, { db, now: "2026-03-02T08:00:00.000Z" });
+    remember();
+    const cfg = config({ default: "auto" }, { apply: { rateLimits: { greenhouse: { perDay: 1 } } } });
+    const { opts } = loop(cfg);
+    const openActuator = vi.fn(() => page());
+    const run = (at: string) => runDailyApply({
+      ...opts, timezone: "America/Los_Angeles", config: () => cfg, now: () => at, openActuator,
+    });
+    await run("2026-03-02T23:59:00.000Z");
+    await run("2026-03-03T01:00:00.000Z"); // Same local date after UTC midnight.
+    expect(listIssues({}, { db })).toHaveLength(1);
+    expect(listApplications({ db }).map(({ gigKey }) => gigKey)).toEqual([first]);
+
+    await run("2026-03-03T08:00:00.000Z"); // Next local date, still inside the rolling cap.
+    expect(listIssues({}, { db })).toHaveLength(2);
+    expect(openActuator).toHaveBeenCalledTimes(1);
+
+    await run("2026-03-04T23:59:00.000Z");
+    expect(openActuator).toHaveBeenCalledTimes(2);
+    expect(listApplications({ db }).map(({ gigKey }) => gigKey)).toEqual([second, first]);
+  });
+
+  it("reports outcomes across platforms in one daily notification", async () => {
+    const submit = seedGig("4000001", { company: "Submit Example" });
+    const missing = seedGig("4000002", { company: "Answer Example" });
+    const human = seedGig("4000003", { company: "Human Example" });
+    const deferred = seedGig("4000004", { company: "Deferred Example" });
+    enqueueGigForApply(submit, { db, now: NOW });
+    enqueueGigForApply(deferred, { db, now: NOW });
+    enqueueGigForApply(missing, { db, now: NOW, platform: "example-answers" });
+    enqueueGigForApply(human, { db, now: NOW, platform: "example-review" });
+    remember();
+    const cfg = config({ default: "auto" }, { apply: { rateLimits: { greenhouse: { perDay: 1 } } } });
+    const { opts } = loop(cfg);
+    await runDailyApply({
+      ...opts,
+      timezone: "UTC",
+      config: () => cfg,
+      openActuator: ({ gigKey }) => {
+        if (gigKey === missing) {
+          const html = fixture("application-form").replace(VISA, "Do you hold a municipal electrician license?");
+          return createFixtureActuator({ states: { form: html }, initial: "form" });
+        }
+        return gigKey === human ? page("confirmation", "code") : page();
+      },
+    });
+    const summary = listIssues({}, { db }).filter(({ title }) => title === "Daily apply queue summary");
+    expect(summary).toHaveLength(1);
+    expect(summary[0]?.context).toMatchObject({ submitted: 1, needsAnswer: 1, needsHuman: 1, deferred: 1 });
+  });
+
+  it("runs at the configured local time and catches a time skipped by daylight saving", async () => {
+    const cfg = config({ default: "manual" }, { apply: { dailyDrainTime: "02:15" } });
+    cfg.profile.timezone = "America/Los_Angeles";
+    const runDailyApplyFn = vi.fn(async () => {});
+    let instant = Date.parse("2026-03-08T09:59:00Z"); // 01:59 PST
+    const handle = startScheduler({ loadConfigFn: () => cfg, runDailyApplyFn, now: () => instant });
+    try {
+      const job = handle.getDailyApplyJob()!;
+      await job.trigger();
+      expect(runDailyApplyFn).not.toHaveBeenCalled();
+      instant = Date.parse("2026-03-08T10:00:00Z"); // 03:00 PDT
+      await job.trigger();
+      await job.trigger();
+      expect(runDailyApplyFn).toHaveBeenCalledTimes(1);
+      expect(runDailyApplyFn).toHaveBeenCalledWith(expect.objectContaining({ timezone: cfg.profile.timezone }));
+      expect(handle.getJob()).toBeUndefined();
+    } finally {
+      handle.stop();
+    }
+    expect(handle.getDailyApplyJob()?.isStopped()).toBe(true);
+  });
+});
+
+describe("an application that stops on a challenge (PANT-1867)", () => {
+  const RECAPTCHA = '<div style="visibility: visible"><iframe title="recaptcha challenge expires in two minutes" src="https://www.google.com/recaptcha/enterprise/bframe?k=fixture"></iframe></div>';
+
+  /** The Greenhouse form with a reCAPTCHA challenge over it from the moment it opens. */
+  function challengedPage() {
+    return createFixtureActuator({
+      states: { challenge: fixture("application-form").replace("</body>", `${RECAPTCHA}</body>`) },
+      initial: "challenge",
+      transition: (_state, action) => {
+        throw new Error(`the engine acted on a challenge page: ${action.type} ${action.selector}`);
+      },
+    });
+  }
+
+  async function stopOnChallenge(extra: { handOff?: (...args: unknown[]) => boolean } = {}) {
+    const key = seedGig("4000001");
+    remember();
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    const actuator = challengedPage();
+    const { opts } = loop(config({ default: "auto" }), actuator);
+    const step = await runNextApplication({ ...opts, ...extra });
+    return { key, item, actuator, step };
+  }
+
+  it("parks the item (not failed) and raises an issue that points the co-pilot at it", async () => {
+    const { key, item, actuator, step } = await stopOnChallenge();
+
+    expect(step.ran && step.result).toMatchObject({ status: "needs-human", submitAttempted: false, humanVerification: { kind: "recaptcha" } });
+    expect(actuator.performed).toEqual([]);
+    expect(getApplyItem(item.id, { db })).toMatchObject({ state: "parked", lastStatus: "needs-human", needsCheck: false });
+    expect(listApplications({ db })).toEqual([]);
+
+    const issues = listIssues({ open: true }, { db }).filter((i) => i.title === HUMAN_VERIFICATION_ISSUE_TITLE);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({
+      severity: "warning",
+      source: `apply:${key}`,
+      context: { applyQueueId: item.id, gigKey: key, blockedUrl: item.url, challengeKind: "recaptcha" },
+    });
+    expect(issues[0]?.message).toMatch(/reCAPTCHA/);
+    expect(issues[0]?.message).toMatch(/never answers one itself/);
+    // The generic "needs you" issue is not raised as well.
+    expect(listIssues({ open: true }, { db }).map((i) => i.title)).not.toContain("Application needs you");
+  });
+
+  it("is not opened again while it is parked", async () => {
+    await stopOnChallenge();
+    const again = loop(config({ default: "auto" }));
+    const step = await runNextApplication(again.opts);
+    expect(step.ran).toBe(false);
+    expect(again.openActuator).not.toHaveBeenCalled();
+  });
+
+  it("passes the live page to the hand-off and leaves it open when the hand-off takes it", async () => {
+    const handOff = vi.fn((..._args: unknown[]) => true);
+    const { item, actuator } = await stopOnChallenge({ handOff });
+
+    expect(handOff).toHaveBeenCalledTimes(1);
+    expect(handOff.mock.calls[0]?.[0]).toMatchObject({ id: item.id, gigKey: item.gigKey });
+    expect(handOff.mock.calls[0]?.[1]).toEqual({ kind: "recaptcha" });
+    expect(handOff.mock.calls[0]?.[2]).toBe(actuator);
+    expect(actuator.closed).toBe(0);
+  });
+
+  it("resumes when the person is done: the item goes back in the queue and runs again", async () => {
+    const { item } = await stopOnChallenge();
+
+    const resumed = resumeAfterHumanVerification(item.id, { db, now: NOW });
+
+    expect(resumed.resumed).toBe(true);
+    expect(getApplyItem(item.id, { db })).toMatchObject({ state: "queued" });
+    // The challenge is gone now: the next run fills and submits it.
+    const next = loop(config({ default: "auto" }), page());
+    const step = await runNextApplication(next.opts);
+    expect(step.ran && step.result.status).toBe("submitted");
+    expect(getApplyItem(item.id, { db })).toMatchObject({ state: "done", lastStatus: "submitted" });
+  });
+
+  it("does not resume an item whose submit was already clicked: it may have been sent", async () => {
+    const key = seedGig("4000001");
+    remember();
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    const step = await runNextApplication(loop(config({ default: "auto" }), page("code")).opts);
+    expect(step.ran && step.result).toMatchObject({ status: "needs-human", submitAttempted: true, humanVerification: { kind: "security-code" } });
+    const issue = listIssues({ open: true }, { db }).find((i) => i.title === HUMAN_VERIFICATION_ISSUE_TITLE);
+    expect(issue?.message).toMatch(/after the form was submitted/);
+
+    const resumed = resumeAfterHumanVerification(item.id, { db, now: NOW });
+
+    expect(resumed).toMatchObject({ resumed: false, reason: expect.stringMatching(/may already have been sent/) });
+    expect(getApplyItem(item.id, { db })).toMatchObject({ state: "parked", needsCheck: true });
+  });
+
+  it("does not resume an item that is not waiting on a person", async () => {
+    const key = seedGig("4000001");
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    expect(resumeAfterHumanVerification(item.id, { db, now: NOW })).toMatchObject({ resumed: false, reason: expect.stringMatching(/not waiting on a person/) });
+    expect(() => resumeAfterHumanVerification(999_999, { db })).toThrow(/no item with id 999999/);
+  });
+});

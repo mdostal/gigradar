@@ -2,6 +2,11 @@ import { notFound } from "next/navigation";
 import { loadConfigPageData } from "../config-data";
 import { CONFIG_SECTIONS } from "../config-sections";
 import { ConfigClient, type ConfigSection } from "../config-client";
+import { GMAIL_PROVIDER } from "@/lib/auth/oauth-providers/gmail";
+import { redirectUriFor } from "@/lib/auth/oauth2";
+import { readEnvVar } from "@/lib/config/env-store";
+import { GMAIL_CLIENT_ID_VAR, GMAIL_CLIENT_SECRET_VAR } from "@/lib/inbox/mailbox-setup";
+import { MailClient } from "../mail-client";
 import { MatchQualityClient } from "../match-quality-client";
 import { RankBucketClient } from "../rank-bucket-client";
 
@@ -34,16 +39,28 @@ export default async function ConfigSectionPage({ params }: { params: Promise<{ 
         // deliberately NOT routed through ConfigClient (already 3000+
         // lines) -- see match-quality-client.tsx's own header comment.
         <MatchQualityClient initialGroups={data.initial.groups} />
+      ) : activeSection === "mail" ? (
+        // #294: mailboxes and their guided setup -- the same standalone pattern.
+        <MailClient
+          setup={{
+            coverage: data.mail,
+            redirectUri: redirectUriFor(GMAIL_PROVIDER),
+            port: process.env.PORT ?? "3000",
+            gmailClientSaved: !!readEnvVar(GMAIL_CLIENT_ID_VAR) && !!readEnvVar(GMAIL_CLIENT_SECRET_VAR),
+          }}
+        />
       ) : activeSection === "rank-buckets" ? (
         // rank-buckets epic: same small-standalone-component pattern --
         // see rank-bucket-client.tsx's own header comment.
         <RankBucketClient initialGroups={data.initial.groups} />
       ) : (
         <ConfigClient
+          // "mail" is handled above; ConfigClient renders the sections of the one big form.
           initial={data.initial}
           portunusAvailable={data.portunusAvailable}
           sessionReadiness={data.sessionReadiness}
           sourcesWithOpenIssues={data.sourcesWithOpenIssues}
+          trackerSourceIds={data.trackerSourceIds}
           activeSection={activeSection}
         />
       )}

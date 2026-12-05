@@ -16,9 +16,9 @@ import os from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { closeDb, getDb, getGig, gigKey, listGigs } from "../../store/index.js";
-import { listInboxFollowups } from "../../store/inbox-followups.js";
-import { statusSummary } from "../../../mcp/tools/gigs.js";
+import { closeDb, getDb, listApplications, listApplyQueue, listGigs, recordApplication } from "../../store/index.js";
+import { listInboxFollowups, listInboxLeads, listInboxOutcomes, listMailOutcomeHistory, listUnmatchedMailOutcomes, recordInboxMessages } from "../../store/inbox-followups.js";
+import { getGigView, statusSummary } from "../../../mcp/tools/gigs.js";
 import type { Config } from "../../types.js";
 
 const { mockGenerateText, mockCreateAnthropic, mockAnthropicModel } = vi.hoisted(() => {
@@ -42,6 +42,7 @@ vi.mock("../../auth/oauth2.js", () => ({
   getValidAccessToken: (...args: unknown[]) => getValidAccessTokenMock(...args),
 }));
 
+import { findDuplicateApplication } from "../dedupe.js";
 import { runRadar } from "../runner.js";
 
 const FAKE_CREDENTIAL = { kind: "api-key" as const, provider: "anthropic" as const, value: "fake-api-key" };
@@ -97,6 +98,7 @@ function setUpFakeGmailAndAnthropic(listings: Array<{ title: string; url: string
   global.fetch = fetchMock as unknown as typeof fetch;
 
   mockGenerateText.mockResolvedValue({ output: { listings } });
+  return fetchMock;
 }
 
 let tmpDir: string;
@@ -140,9 +142,49 @@ function makeConfig(): Config {
   };
 }
 
-const baseConfig = makeConfig;
-
 describe('runRadar(): kind:"gmail-digest" routing fallback', () => {
+  it("lists recruiter requests and outcomes and queues only gated, unique leads across repeated sweeps", async () => {
+    const fetchMock = setUpFakeGmailAndAnthropic([], [
+      { subject: "Quick question", body: "Could you reply by Thursday?", threadId: "reply-thread", sender: "Sam Recruiter <sam@example.test>" },
+      { subject: "Application update", body: "Your application was rejected.", threadId: "outcome-thread" },
+      { subject: "New role: Staff Engineer at Acme Inc", body: "Location: Remote\nJob posting: https://jobs.example.test/staff?utm_source=mail", threadId: "lead-thread" },
+      { subject: "New role: Staff Engineer at Acme", body: "Location: Remote\nJob posting: https://jobs.example.test/repost", threadId: "duplicate-thread" },
+      { subject: "New role: Staff Engineer at Other Corp", body: "Location: Onsite\nJob posting: https://jobs.example.test/onsite", threadId: "filtered-thread" },
+      { subject: "New role: CTO at Cold Co", body: "On Monday Recruiter wrote:\nJob posting: https://jobs.example.test/quoted", threadId: "quoted-thread" },
+    ]);
+    const config = makeConfig();
+    config.profile.roles = ["Staff Engineer"];
+    config.groups[0]!.needs.remoteOnly = true;
+    config.groups[0]!.needs.engagementProfiles = [{
+      id: "contract", label: "Contract", types: ["contract"], minRate: 0, highRate: 100,
+      maxHours: 40, maxHoursAtHighRate: 40, rateUnit: "hour",
+    }];
+
+    const first = await runRadar(config, { db }, { credential: FAKE_CREDENTIAL });
+    const second = await runRadar(config, { db }, { credential: FAKE_CREDENTIAL });
+    expect(first.errors).toEqual([]);
+    expect(second.errors).toEqual([]);
+    const leads = listInboxLeads({ db });
+    expect(leads.map((lead) => lead.state).sort()).toEqual(["duplicate", "filtered", "queued"]);
+    const queued = listApplyQueue({}, { db });
+    expect(queued).toHaveLength(1);
+    expect(queued[0]?.role).toBe("Staff Engineer");
+    expect(first.newlyInsertedKeys).toEqual([queued[0]?.gigKey]);
+    expect(second.newlyInsertedKeys).toEqual([]);
+    expect(listInboxOutcomes({ db })).toEqual([expect.objectContaining({ outcome: "rejection" })]);
+    expect(listInboxFollowups(listGigs({}, { db }), true, { db })).toEqual([
+      expect.objectContaining({
+        sender: "Sam Recruiter <sam@example.test>",
+        receivedAt: new Date(1700000000000).toISOString(),
+        gmailUrl: expect.stringContaining("#all/reply-thread"),
+      }),
+    ]);
+    for (const [url, options] of fetchMock.mock.calls as unknown as [string, RequestInit?][]) {
+      expect(new URL(url).pathname).toMatch(/\/(?:profile|messages)(?:\/[^/]+)?$/);
+      expect(options?.method ?? "GET").toBe("GET");
+    }
+  });
+
   it("fetches real gigs for an id with NO registerSource() call at all, purely via config", async () => {
     setUpFakeGmailAndAnthropic([{ title: "Fractional CTO", url: "https://linkedin.com/jobs/1" }]);
 
@@ -154,34 +196,7 @@ describe('runRadar(): kind:"gmail-digest" routing fallback', () => {
     expect(result.results[0]?.gig.sourceId).toBe("gmail-digest");
   });
 
-  it("drops titles with a configured excluded term and preserves gigs absent from a later digest", async () => {
-    const firstUrl = "https://jobs.example.com/cto";
-    // Which titles are noise is the owner's setting, not a list in the source.
-    const makeConfig = (): Config => {
-      const config = baseConfig();
-      config.sources[0]!.settings = { ...config.sources[0]!.settings, excludeTitleTerms: ["radiologist", "Sales", "junior"] };
-      return config;
-    };
-    setUpFakeGmailAndAnthropic([
-      { title: "Fractional CTO", url: firstUrl },
-      { title: "Radiologist", url: "https://jobs.example.com/radiology" },
-      { title: "Sales Representative", url: "https://jobs.example.com/sales" },
-      { title: "Junior Engineer", url: "https://jobs.example.com/junior" },
-      { title: "Wholesale Operations Lead", url: "https://jobs.example.com/wholesale" }, // whole words only: not "sales"
-    ]);
-    const firstScan = await runRadar(makeConfig(), { db }, { credential: FAKE_CREDENTIAL });
-    expect(firstScan.results.map((result) => result.gig.title)).toEqual(["Fractional CTO", "Wholesale Operations Lead"]);
-
-    setUpFakeGmailAndAnthropic([{ title: "VP Engineering", url: "https://jobs.example.com/vp" }]);
-    const secondScan = await runRadar(makeConfig(), { db }, { credential: FAKE_CREDENTIAL });
-    expect(secondScan.errors).toEqual([]);
-    expect(getGig(gigKey("gmail-digest", firstUrl), { db })).toMatchObject({
-      status: "new",
-      unavailableSince: null,
-    });
-  });
-
-  it("paginates follow-ups, links a new gig and reconciles confirmation and decline in order", async () => {
+  it("paginates follow-ups, links a new gig and reconciles mail outcomes and lists unmatched messages", async () => {
     const listings = [
       { title: "Field CTO", company: "Example Studio", url: "https://example.test/jobs/cto" },
       { title: "Platform Lead", company: "Example Labs", url: "https://example.test/jobs/platform" },
@@ -190,8 +205,10 @@ describe('runRadar(): kind:"gmail-digest" routing fallback', () => {
     const fixtures = [
       { subject: "Field CTO at Example Studio", body: "Please complete your application on our careers site.", threadId: "action" },
       { subject: "Platform Lead at Example Labs", body: "Thank you for applying.", threadId: "outcome" },
-      { subject: "An update", body: "We have decided to move forward with other candidates.", threadId: "outcome" },
+      { subject: "Platform Lead at Example Labs", body: "We have decided to move forward with other candidates.", threadId: "outcome" },
       { subject: "Your Engineering Director application at Example Works", body: "We received your application.", threadId: "applied" },
+      { subject: "Engineering Director at Example Works", body: "Please schedule an interview. Private fixture marker.", threadId: "interview" },
+      { subject: "Engineering Director at Example Works", body: "Your application was unsuccessful.", threadId: "unrelated", sender: "jobs@unrelated.test" },
       { subject: "Project invitation", body: "You are invited to review a mission.", threadId: "unlinked" },
       { subject: "Field CTO at Example Studio", body: "Send me your CV.", threadId: "pitch", sender: "Person <random@gmail.com>" },
     ];
@@ -208,15 +225,65 @@ describe('runRadar(): kind:"gmail-digest" routing fallback', () => {
       expect(result.errors).toEqual([]);
       const gigs = listGigs({}, { db });
       expect(gigs.find((gig) => gig.title === "Platform Lead")).toMatchObject({ status: "archived", outcomeReason: "rejected" });
-      expect(gigs.find((gig) => gig.title === "Engineering Director")).toMatchObject({ status: "applied" });
+      const director = gigs.find((gig) => gig.title === "Engineering Director")!;
+      expect(director.status).toBe("interview");
+      expect(listMailOutcomeHistory(director.key, { db })).toEqual([
+        expect.objectContaining({ messageId: "followup-3", outcome: "confirmation" }),
+        expect.objectContaining({ messageId: "followup-4", outcome: "interview" }),
+      ]);
+      expect(getGigView(director.key).mailOutcomeHistory).toEqual(listMailOutcomeHistory(director.key, { db }));
+      expect(listApplications({ db })).toEqual([
+        expect.objectContaining({ gigKey: director.key, channel: "mail" }),
+        expect.objectContaining({ channel: "mail", title: "Platform Lead" }),
+      ]);
+      expect(findDuplicateApplication(
+        { gigKey: "other:director", company: "Example Works Inc", role: "Engineering Director" },
+        { db, now: "2023-11-15T00:00:00.000Z" },
+      )).toMatchObject({ channel: "mail" });
+      expect(listUnmatchedMailOutcomes({ db })).toEqual([
+        expect.objectContaining({ outcome: "rejection", senderDomain: "unrelated.test" }),
+      ]);
+      expect(JSON.stringify(db.prepare("SELECT * FROM inbox_followups").all())).not.toContain("Private fixture marker");
       const followups = listInboxFollowups(gigs, true, { db });
       expect(followups).toEqual([
         expect.objectContaining({ gigKey: null, subject: "Project invitation" }),
+        expect.objectContaining({ title: "Engineering Director", action: expect.stringContaining("interview") }),
         expect.objectContaining({ title: "Field CTO", action: expect.stringContaining("Complete the application") }),
       ]);
       expect(db.prepare("SELECT COUNT(*) AS count FROM inbox_followups").get()?.count).toBe(fixtures.length);
       expect((await statusSummary()).waitingOnMe).toEqual(followups.map(({ gmailUrl: _gmailUrl, ...item }) => item));
     }
+  });
+
+  it("preserves existing submission evidence and the latest decision when old mail arrives", async () => {
+    setUpFakeGmailAndAnthropic([{ title: "Tech Lead", company: "Example Labs", url: "https://example.test/jobs/1" }]);
+    await runRadar(makeConfig(), { db }, { credential: FAKE_CREDENTIAL });
+    const [gig] = listGigs({}, { db });
+    recordApplication({
+      gigKey: gig!.key, channel: "manual", resumeUsed: null, answersUsed: null,
+      confirmation: "Prior evidence", submittedAt: "2023-11-14T00:00:00Z",
+    }, { db });
+
+    const base = { threadId: "application", sender: "jobs@example.test", subject: "Tech Lead at Example Labs" };
+    recordInboxMessages("owner@example.test", [{
+      ...base, id: "newer", receivedAt: 1700000000002, body: "Your application was unsuccessful.",
+    }], { db });
+    recordInboxMessages("owner@example.test", [
+      { ...base, id: "older", receivedAt: 1700000000001, body: "Please book an interview." },
+      { ...base, id: "confirmation", receivedAt: 1700000000000, body: "We received your application." },
+    ], { db });
+    expect(listGigs({}, { db })[0]).toMatchObject({ status: "archived", outcomeReason: "rejected" });
+    expect(listApplications({ db })).toEqual([expect.objectContaining({
+      channel: "manual", confirmation: "Prior evidence", submittedAt: "2023-11-14T00:00:00.000Z",
+    })]);
+    expect(listMailOutcomeHistory(gig!.key, { db }).map((event) => event.messageId)).toEqual(["confirmation", "older", "newer"]);
+  });
+
+  it("does not access a disabled Gmail connection", async () => {
+    const config = makeConfig();
+    await runRadar({ ...config, sources: config.sources.map((source) => ({ ...source, enabled: false })) }, { db });
+    expect(getValidAccessTokenMock).not.toHaveBeenCalled();
+    expect(listUnmatchedMailOutcomes({ db })).toEqual([]);
   });
 
   it("reports a per-source error (never a thrown exception out of runRadar itself) when the token is invalid/missing", async () => {

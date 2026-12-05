@@ -15,8 +15,22 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-/** Pantheon's own selector for its operator token (core/api/middleware/operator-token.ts in pantheon-v2). */
-export const OPERATOR_TOKEN_TAGS = "provider=pantheon,kind=operator-token";
+/**
+ * Selector of the token core-api sends on every /api/pantheon/* call: gigradar's
+ * own inbound caller token (the `gigradar-inbound` entry of pantheon-v2's
+ * config/pantheon-callers.yaml). Never Pantheon's operator token — core-api
+ * does not hand that one to gigradar, and a holder of it could answer for the
+ * operator everywhere else in Pantheon.
+ */
+export const DEFAULT_INBOUND_TOKEN_TAGS = "provider=pantheon,kind=caller-token,caller=gigradar-inbound";
+
+/**
+ * The inbound token's selector: `GIGRADAR_INBOUND_TOKEN_TAGS` when set (the
+ * same variable core-api reads to pick the token it sends), else the default.
+ */
+export function inboundTokenTags(env: NodeJS.ProcessEnv = process.env): string {
+  return env.GIGRADAR_INBOUND_TOKEN_TAGS?.trim() || DEFAULT_INBOUND_TOKEN_TAGS;
+}
 
 const DEFAULT_CORE_API_URL = "http://core-api:3012";
 const DEFAULT_SHARED_SECRETS_DIR = "/pantheon-secrets";

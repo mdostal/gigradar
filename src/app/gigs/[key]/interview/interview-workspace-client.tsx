@@ -18,9 +18,10 @@
 // than a second, parallel one, per this story's own acceptance criteria
 // ("reuses [the approval posture] rather than inventing a second one").
 import Link from "next/link";
+import { PeopleNoteForm } from "./people-note-form";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import type { StoredDraft, StoredGig } from "@/lib/store";
+import type { StoredDraft, StoredGig, StoredInterviewRound } from "@/lib/store";
 import type { PrepPacketContent } from "@/lib/apply/prep";
 import type { ApplyProfileConfig, Profile } from "@/lib/types";
 import { generateDraftAction, generatePrepPacketAction } from "../../../actions";
@@ -28,6 +29,7 @@ import { canGenerateDraft, draftButtonLabel } from "../../../dashboard-draft";
 import { formatDate, formatRate, OUTCOME_LABEL, STATUS_LABEL, TIER_BADGE_FALLBACK_STYLE, TIER_BADGE_STYLE } from "../../../dashboard-client";
 import { useOpenExternalLink } from "@/lib/tauri/use-open-external-link";
 import { ExternalLinkFeedbackToast } from "@/lib/tauri/external-link-feedback-toast";
+import { RoundsPanel } from "./rounds-panel";
 
 const DRAFT_STATUS_LABEL: Record<StoredDraft["status"], string> = {
   draft: "Drafted — not yet reviewed",
@@ -67,12 +69,16 @@ export function InterviewWorkspaceClient({
   draft,
   profile,
   applyProfile,
+  rounds,
+  defaultZone,
 }: {
   gig: StoredGig;
   prep: PrepPacketContent | undefined;
   draft: StoredDraft | undefined;
   profile: Profile | undefined;
   applyProfile: ApplyProfileConfig | undefined;
+  rounds: StoredInterviewRound[];
+  defaultZone: string;
 }) {
   const router = useRouter();
   const { openExternalLink, feedback: externalLinkFeedback, dismissFeedback: dismissExternalLinkFeedback } = useOpenExternalLink();
@@ -159,10 +165,13 @@ export function InterviewWorkspaceClient({
         </p>
       )}
 
+      {/* The rounds of this application (#298), each with its own prep packet. */}
+      <RoundsPanel gigKey={gig.key} rounds={rounds} defaultZone={defaultZone} />
+
       {/* Prep packet -- this page's primary action, per the story's own acceptance criteria. */}
       <section className="mt-6 rounded-lg border border-theme-surface-border bg-theme-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-theme-heading text-lg font-semibold text-theme-text">Prep packet</h2>
+          <h2 className="font-theme-heading text-lg font-semibold text-theme-text">Prep packet for the listing</h2>
           <button
             type="button"
             disabled={isGeneratingPrep}
@@ -287,6 +296,7 @@ export function InterviewWorkspaceClient({
       </section>
 
       <ExternalLinkFeedbackToast feedback={externalLinkFeedback} onDismiss={dismissExternalLinkFeedback} />
+      <PeopleNoteForm gigKey={gig.key} company={gig.company ?? undefined} />
     </main>
   );
 }

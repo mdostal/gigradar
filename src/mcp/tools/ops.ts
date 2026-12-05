@@ -24,17 +24,18 @@ import { loadConfig } from "../../lib/config/load.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { listIssues, resolveIssue, resolveIssuesForSource } from "../../lib/notify/issues.js";
 import { customLlmSource } from "../../lib/sources/custom-llm-source.js";
-import { reconcileGoFractionalStatuses } from "../../lib/sources/gofractional-status.js";
 import { KNOWN_SOURCES } from "../../lib/sources/origins.js";
 import { registerAllSources } from "../../lib/sources/register-all.js";
-import { reconcileWellfoundStatuses } from "../../lib/sources/wellfound-status.js";
 import { getLastScanCycle, recordScanCycle } from "../../lib/store/scan-cycles.js";
+import { latestTrackerRuns } from "../../lib/store/tracker-runs.js";
+import { TrackerRowsSchema } from "../../lib/trackers/extract.js";
+import { importTrackerRows } from "../../lib/trackers/import.js";
+import { syncTracker } from "../../lib/trackers/reconcile.js";
+import { registerAllTrackers } from "../../lib/trackers/register-all.js";
+import { listTrackers } from "../../lib/trackers/tracker.js";
 import type { Profile, SourceConfig } from "../../lib/types.js";
 import { READ_ONLY, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, runTool } from "../tool-kit.js";
 import { MISSING_API_KEY_ERROR } from "./drafts.js";
-
-const RECONCILABLE_SOURCES = ["gofractional", "wellfound"] as const;
-type ReconcilableSource = (typeof RECONCILABLE_SOURCES)[number];
 
 /** The dashboard's "Sweep now": one radar pass over every enabled source, recorded as a scan cycle. */
 export async function runScan(trigger?: "t3-scheduled"): Promise<{ passedCount: number; newCount: number; errors: { sourceId: string; message: string }[] }> {
@@ -49,12 +50,37 @@ export async function runScan(trigger?: "t3-scheduled"): Promise<{ passedCount: 
   return { passedCount: passed.length, newCount: newlyInsertedKeys.length, errors };
 }
 
-/** The dashboard's "Reconcile statuses" action for one source (pulls the site's own application statuses). */
-export async function reconcileStatuses(sourceId: ReconcilableSource) {
-  const config = loadConfig();
-  const source = config.sources.find((s) => s.id === sourceId);
-  if (!source) throw new Error(`reconcile_statuses: no "${sourceId}" source configured`);
-  return sourceId === "gofractional" ? reconcileGoFractionalStatuses(source) : reconcileWellfoundStatuses(source);
+/** The dashboard's "Sync statuses" for one registered status tracker: read the board's applications page, reconcile it into the ledger. */
+export async function reconcileStatuses(trackerId: string) {
+  registerAllTrackers();
+  if (!listTrackers().some((t) => t.id === trackerId)) {
+    throw new Error(`reconcile_statuses: no status tracker "${trackerId}". Registered: ${listTrackers().map((t) => t.id).join(", ") || "none"}.`);
+  }
+  return syncTracker(trackerId, loadConfig());
+}
+
+/**
+ * Every registered status tracker: where its applications list lives, the
+ * page-side extractor to evaluate there, whether gigradar can fetch it
+ * itself, and how its last run went. Reads no config.
+ */
+export function trackersView() {
+  registerAllTrackers();
+  const runs = new Map(latestTrackerRuns().map((r) => [r.trackerId, r]));
+  return listTrackers().map((t) => {
+    const run = runs.get(t.id);
+    return {
+      id: t.id,
+      label: t.label,
+      pageUrls: [...(t.pageUrls ?? [t.listUrl])],
+      lists: t.lists ?? {},
+      canFetch: t.fetchApplications !== undefined,
+      canParseHtml: t.parse !== undefined,
+      extractorScript: t.extractorScript ?? null,
+      lastRun: run ? { ranAt: run.last.ranAt, outcome: run.last.outcome, summary: run.last.summary } : null,
+      lastOkAt: run?.lastOk?.ranAt ?? null,
+    };
+  });
 }
 
 /** /issues' "Retry now": re-fetch one source (even if disabled); on success resolve its open issues. */
@@ -170,13 +196,43 @@ export function registerOpsTools(server: McpServer): void {
     {
       title: "Reconcile application statuses",
       description:
-        "Pull your application statuses from GoFractional or Wellfound and update the matching gigs (needs a captured login for that site). Returns which gigs changed.",
+        "Pull your application statuses from one board's own applications page (any registered status tracker, e.g. gofractional or wellfound; needs a captured login for that site) and reconcile them into the applications ledger. Returns what moved, what was newly found on the board, what was already current, rows it could not place and labels it does not know.",
       inputSchema: {
-        sourceId: z.enum(RECONCILABLE_SOURCES).describe("The source to reconcile: gofractional or wellfound."),
+        sourceId: z.string().min(1).describe("The status tracker's id (usually the source id): gofractional, wellfound, or any other registered tracker."),
       },
       annotations: WRITE_OPEN_WORLD,
     },
     (args) => runTool(() => reconcileStatuses(args.sourceId)),
+  );
+
+  server.registerTool(
+    "list_trackers",
+    {
+      title: "List status trackers",
+      description:
+        "Every registered status tracker (a board's own applications page): its id, the page URLs that hold the list, whether gigradar can fetch it itself, its last run, and extractorScript, a JavaScript expression that returns the page's rows as JSON when evaluated in that page in any signed-in browser. Pass those rows to import_tracker_rows.",
+      inputSchema: {},
+      annotations: READ_ONLY,
+    },
+    () => runTool(() => trackersView()),
+  );
+
+  server.registerTool(
+    "import_tracker_rows",
+    {
+      title: "Import a board's application rows",
+      description:
+        "Reconcile rows from a board's applications page that some signed-in browser already read, through the same reconciler reconcile_statuses uses. Give rows (what the tracker's extractorScript from list_trackers returned in that page) or html (a saved copy of one applications page), never both. For a board with more than one list page, import each page. Opens no browser and no network connection, reads no config, and importing the same rows twice changes nothing the second time. The rows are kept as a dated snapshot. Returns what moved, what was newly found, what was already current, rows it could not place and labels it does not know.",
+      inputSchema: {
+        trackerId: z.string().min(1).describe("The status tracker's id (from list_trackers)."),
+        rows: TrackerRowsSchema.optional().describe("Rows as the tracker's extractorScript returned them. An empty array says the list is empty."),
+        html: z.string().min(1).max(20_000_000).optional().describe("A saved copy of one applications page, instead of rows."),
+        takenAt: z.string().optional().describe("When the page was read (ISO 8601). Defaults to now."),
+        list: z.string().max(100).optional().describe("Which of the board's lists the page is, for rows that do not say (LinkedIn: applied, interview, in_progress, saved)."),
+      },
+      annotations: WRITE_IDEMPOTENT,
+    },
+    (args) => runTool(() => importTrackerRows(args.trackerId, { rows: args.rows, html: args.html, takenAt: args.takenAt, list: args.list })),
   );
 
   server.registerTool(

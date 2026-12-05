@@ -179,11 +179,16 @@ export const ApplyProfileConfigSchema = z.object({
 export const SourceConfigSchema = z.object({
   id: z.string(),
   enabled: z.boolean(),
-  kind: z.enum(["custom-llm", "gmail-digest"]).optional(),
+  kind: z.enum(["custom-llm", "gmail-digest", "imap-mailbox"]).optional(),
   settings: z.record(z.string(), z.unknown()).optional(),
   /** multi-group-architecture epic — see SourceConfig.groupIds's own doc comment in types.ts. Omitted = every group. */
   groupIds: z.array(z.string()).optional(),
-});
+}).refine(
+  // An IMAP mailbox's app password is a secret: config.json may only name the env var that holds it (#294).
+  (source) => source.kind !== "imap-mailbox" || source.settings?.imapPassword === undefined ||
+    (typeof source.settings.imapPassword === "string" && /^env:[A-Za-z_][A-Za-z0-9_]*$/.test(source.settings.imapPassword)),
+  { message: 'An IMAP mailbox\'s imapPassword must be an "env:VAR_NAME" reference, never the password itself.', path: ["settings", "imapPassword"] },
+);
 
 /**
  * Mirrors `Config` in src/lib/types.ts exactly. `roleArea`, `schedule`,
@@ -253,7 +258,45 @@ export const SubmitPolicySchema = z
   })
   .strict();
 
+/**
+ * Mirrors `ApplyConfig` in src/lib/types.ts: how the apply queue is drained
+ * (src/lib/apply/queue.ts). `rateLimits` is keyed by platform id; `perDay: 0`
+ * switches a platform off. Omitted => the built-in defaults.
+ */
+export const ApplyConfigSchema = z
+  .object({
+    rateLimits: z.record(z.string().min(1), z.object({ perDay: z.number().int().min(0) }).strict()).optional(),
+    maxAttempts: z.number().int().min(1).optional(),
+    dailyDrainTime: z.string().regex(/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/).optional(),
+  })
+  .strict();
+
+export const ApplicationDueConfigSchema = z.object({
+  nudgeAfterDays: z.number().int().min(0).max(3650).optional(),
+  ghostAfterDays: z.number().int().min(0).max(3650).optional(),
+  closeWhenPostingCloses: z.boolean().optional(),
+});
+
+/** Mirrors `Config.dailyBrief` in src/lib/types.ts (PANT-1910). */
+export const DailyBriefConfigSchema = z
+  .object({
+    size: z.number().int().min(1).max(50).optional(),
+    refreshesPerDay: z.number().int().min(1).max(4).optional(),
+    weights: z
+      .object({
+        pay: z.number().min(0).optional(),
+        fit: z.number().min(0).optional(),
+        closing: z.number().min(0).optional(),
+      })
+      .strict()
+      .optional(),
+    closingWindowDays: z.number().int().min(1).max(365).optional(),
+    carryOverDays: z.number().int().min(0).max(365).optional(),
+  })
+  .strict();
+
 export const ConfigSchema = z.object({
+  applicationAnalytics: z.object({ minimumApplications: z.number().int().positive() }).optional(),
   profile: ProfileSchema,
   sources: z.array(SourceConfigSchema),
   // multi-group-architecture epic: replaces the old flat needs/roleArea
@@ -267,17 +310,24 @@ export const ConfigSchema = z.object({
     hourlyAsk: z.number().positive(),
     hourlyFloor: z.number().positive(),
     annualFloor: z.number().positive(),
+    annualAsk: z.number().positive().optional(),
     availableWeeklyHours: z.number().positive().max(168),
   }).refine((terms) => terms.hourlyAsk >= terms.hourlyFloor, {
     path: ["hourlyAsk"],
     message: "Hourly ask must meet the hourly floor",
+  }).refine((terms) => terms.annualAsk === undefined || terms.annualAsk >= terms.annualFloor, {
+    path: ["annualAsk"],
+    message: "Annual ask must meet the annual floor",
   }).optional(),
   autoDraftOnScan: z.boolean().optional(),
   notifyOnGreenMatch: z.boolean().optional(),
+  applicationDue: ApplicationDueConfigSchema.optional(),
+  dailyBrief: DailyBriefConfigSchema.optional(),
   // dashboard-redesign story: see types.ts's Config.autoPrepOnApply doc comment.
   autoPrepOnApply: z.boolean().optional(),
   autoFire: AutoFireConfigSchema.optional(),
   submitPolicy: SubmitPolicySchema.optional(),
+  apply: ApplyConfigSchema.optional(),
   appIcon: z.string().optional(),
   // ui-theme-system epic: see types.ts's Config.uiTheme doc comment.
   uiTheme: z.enum(["radar", "editorial", "terminal", "signal-deck", "signal-desk"]).optional(),
@@ -305,4 +355,14 @@ export const ConfigSchema = z.object({
    */
   llmProvider: z.enum(["anthropic", "openai", "google"]).optional(),
   chatAutoApproveConfigEdits: z.boolean().optional(),
+  // Memory adapter (#255): see types.ts's MemoryConfig. `settings` is opaque
+  // here and "env:VAR_NAME" strings in it are stored verbatim.
+  memory: z
+    .object({
+      backend: z.string().min(1),
+      plugin: z.string().min(1).optional(),
+      settings: z.record(z.string(), z.unknown()).optional(),
+      timeoutMs: z.number().int().positive().max(60_000).optional(),
+    })
+    .optional(),
 });

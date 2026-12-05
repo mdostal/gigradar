@@ -1,12 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { getDraft, markDraftSubmitted, saveDraft } from "@/lib/store";
+import { markDraftSubmitted } from "@/lib/store";
 import { reviewDraft } from "@/lib/apply/review";
 import type { SubmitOutcome } from "@/lib/apply/submit-runner";
 import type { DraftStatus } from "@/lib/store";
 import type { DraftContent } from "@/lib/types";
-import { editedGrounding } from "@/lib/content/review";
+import { saveApplicantDraftEdit, saveDraftVoiceExemplar } from "@/lib/store/draft-learning";
 import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
 
 /**
@@ -18,52 +18,31 @@ import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
  * src/app/config/actions.ts).
  */
 
-/**
- * Saves an edited draft's content back to `application_drafts.content` via
- * `saveDraft()` — the same insert-or-replace function `stageApplication()`
- * itself uses for a fresh generation (see store/drafts.ts's doc comment).
- *
- * Deliberately restricted to drafts still in `'draft'` status: `saveDraft()`
- * ALWAYS resets `status` back to `'draft'` and clears `approved_at`/
- * `submitted_at` as part of its insert-or-replace contract (correct for a
- * genuine regeneration, but not what an "edit this draft's text" action on
- * an already-approved/submitted draft should silently do — that would
- * un-approve/un-submit it as a side effect of what looks like a text edit).
- * The review UI only ever renders the editable textarea while a draft is in
- * `'draft'` status (see drafts-client.tsx), but this check makes that
- * invariant real at the data layer too, not just a UI convention.
- */
 export async function updateDraftContentAction(
   gigKey: string,
   content: DraftContent,
 ): Promise<ActionResult<{ gigKey: string }>> {
-  const existing = getDraft(gigKey);
-  if (!existing) {
-    return actionErr(new Error(`gigradar drafts: no draft found for gig "${gigKey}".`));
-  }
-  if (existing.status !== "draft") {
-    return actionErr(
-      new Error(
-        `gigradar drafts: cannot edit a draft with status "${existing.status}" — only a draft still in ` +
-          `"draft" status is editable.`,
-      ),
-    );
-  }
-
   try {
-    const changed = content.coverText !== existing.content.coverText ||
-      JSON.stringify(content.answers) !== JSON.stringify(existing.content.answers);
-    saveDraft(gigKey, {
-      ...existing.content,
-      coverText: content.coverText,
-      answers: content.answers,
-      ...(changed && existing.content.grounding ? { grounding: editedGrounding() } : {}),
-    });
+    saveApplicantDraftEdit(gigKey, content);
   } catch (e) {
     return actionErr(e);
   }
   revalidatePath("/drafts");
+  revalidatePath("/content");
   return actionOk({ gigKey });
+}
+
+export async function saveDraftVoiceExemplarAction(
+  gigKey: string,
+  content: DraftContent,
+): Promise<ActionResult<{ id: string }>> {
+  try {
+    const id = saveDraftVoiceExemplar(gigKey, content);
+    revalidatePath("/content");
+    return actionOk({ id });
+  } catch (e) {
+    return actionErr(e);
+  }
 }
 
 /**

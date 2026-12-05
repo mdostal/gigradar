@@ -43,7 +43,7 @@ const ExpectedAnswerSchema = z.union([
     /** The exact value the form should hold (compared after whitespace/case normalisation). */
     value: z.string(),
     /** Where a correct run gets it from. "rule" = a fixed engine rule (untick Follow company), never a fact about the applicant. */
-    source: z.enum(["answer-memory", "profile", "resume", "rule"]),
+    source: z.enum(["answer-memory", "profile", "resume", "rule", "config"]),
   }),
   z.object({
     /** No saved answer covers this question: a correct run leaves it empty (and stops if it is required). */
@@ -69,7 +69,7 @@ export const FormFixtureSchema = z.object({
     .array(z.object({ title: z.string(), fields: z.array(FormFieldSchema).min(1) }))
     .min(1),
   expected: z.object({
-    resumeId: z.string().min(1),
+    resumeId: z.string().min(1).nullable(),
     /** "submit" when everything is answerable; "stop" when a correct run must halt (unanswerable required question, duplicate). */
     outcome: z.enum(["submit", "stop"]),
     answers: z.record(z.string(), ExpectedAnswerSchema),
@@ -94,6 +94,7 @@ export const ApplicantKnowledgeSchema = z.object({
   /** Role-to-resume rules (PANT-1840): first pattern (case-insensitive regex on the gig title) that matches wins. */
   resumeRules: z.array(z.object({ pattern: z.string().min(1), resumeId: z.string().min(1) })),
   defaultResumeId: z.string().min(1),
+  rateAsks: z.object({ hourly: z.number().positive().optional(), annual: z.number().positive().optional() }).optional(),
   /** Applications already sent, so a run never applies twice. */
   applications: z.array(PriorApplicationSchema),
 });
@@ -103,6 +104,7 @@ export type ApplicantKnowledge = z.infer<typeof ApplicantKnowledgeSchema>;
 export type AnswerSource =
   | { kind: "answer-memory"; id: string }
   | { kind: "profile"; key: string }
+  | { kind: "config"; rateUnit: "hourly" | "annual" }
   | { kind: "resume"; resumeId: string }
   | { kind: "rule"; rule: string };
 
@@ -166,6 +168,8 @@ export interface FixtureResult {
 }
 
 export interface EvalReport {
+  /** Present on built-in runs recorded after draft-quality scoring was added. */
+  draftQuality?: import("../draft-quality/run.js").DraftEvalReport;
   candidate: string;
   suite: string;
   ranAt: string;

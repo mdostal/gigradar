@@ -30,6 +30,7 @@ import { z } from "zod";
 
 import { evaluateAutoFire } from "../../lib/apply/autofire.js";
 import { generatePrepPacket } from "../../lib/apply/prep.js";
+import { loadRelationshipHistory } from "../../lib/people/index.js";
 import { stageApplication } from "../../lib/apply/runner.js";
 import { reviewDraft } from "../../lib/apply/review.js";
 import { attemptSubmit, type SubmitOutcome } from "../../lib/apply/submit-runner.js";
@@ -90,7 +91,7 @@ function requireGig(tool: string, key: string): StoredGig {
 }
 
 /** The dashboard's generate-draft/prep preamble: an LLM key, and a config that parses. */
-function draftingInputs(what: string): { credential: NonNullable<ReturnType<typeof resolveLlmCredential>>; config: Config } {
+export function draftingInputs(what: string): { credential: NonNullable<ReturnType<typeof resolveLlmCredential>>; config: Config } {
   const credential = resolveLlmCredential();
   if (!credential) throw new Error(MISSING_API_KEY_ERROR);
   const parsed = ConfigSchema.safeParse(readRawConfig());
@@ -233,7 +234,9 @@ export function getPrepPacket(key: string) {
 export async function generatePrepPacketFor(key: string, resumeId?: string) {
   const gig = requireGig("generate_prep_packet", key);
   const { credential, config } = draftingInputs("a prep packet");
-  const content = await generatePrepPacket(gig, config.profile, config.applyProfile, credential, resumeId);
+  // People and company memory (#301): load who we dealt with before generating.
+  const relationshipHistory = await loadRelationshipHistory(key);
+  const content = await generatePrepPacket(gig, config.profile, config.applyProfile, credential, resumeId, { relationshipHistory });
   saveInterviewPrep(key, content);
   return getPrepPacket(key);
 }

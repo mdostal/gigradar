@@ -5,7 +5,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { saveConfig } from "../../lib/config/save.js";
-import { closeDb, getGig, listGigs, recordScan } from "../../lib/store/index.js";
+import { closeDb, finishApplyAttempt, getGig, listGigs, recordScan, startApplyAttempt } from "../../lib/store/index.js";
+import { recordApplication } from "../../lib/store/applications.js";
+import { saveApplicationDeadline } from "../../lib/store/application-due.js";
 import type { Gig } from "../../lib/types.js";
 import { GIG_STATUS_VALUES, createServer } from "../server.js";
 
@@ -110,42 +112,65 @@ describe("createServer: tool registration", () => {
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name).sort()).toEqual([
         "add_content",
+        "answer_needed",
         "bulk_update_gig_status",
         "check_submit",
         "confirm_rank_bucket",
         "engage_kill_switch",
+        "enqueue_application",
         "explain_gate",
         "generate_draft",
         "generate_prep_packet",
+        "generate_round_prep",
+        "get_apply_overview",
+        "get_apply_tally",
         "get_config",
+        "get_daily_brief",
         "get_draft",
         "get_gig",
         "get_metrics",
+        "get_person",
         "get_prep_packet",
         "get_source_health",
         "get_status_summary",
         "get_submit_policy",
+        "import_applications",
+        "import_tracker_rows",
+        "ingest_interview_invite",
         "list_answers",
+        "list_application_due",
+        "list_apply_attempts",
+        "list_apply_queue",
+        "list_consents",
         "list_content",
         "list_drafts",
         "list_gigs",
+        "list_interview_rounds",
         "list_issues",
+        "list_needs_answer",
+        "list_pipeline",
         "list_resumes",
         "list_role_templates",
         "list_source_presets",
         "list_sources",
+        "list_trackers",
         "mark_draft_submitted",
         "open_draft",
         "open_gig",
         "open_shortlist",
         "reconcile_statuses",
         "record_application",
+        "record_interview_debrief",
         "remember_answer",
+        "remember_person",
+        "report_browser_apply",
         "resolve_issue",
         "retry_source",
         "run_scan",
         "save_config_section",
+        "save_interview_round",
         "search_content",
+        "search_people",
         "set_draft_status",
         "set_submit_policy",
         "submit_application",
@@ -182,6 +207,48 @@ describe("createServer: tool registration", () => {
       const tool = tools.find((t) => t.name === "update_gig_status");
       const statusSchema = (tool?.inputSchema.properties as Record<string, { enum?: string[] }>)?.status;
       expect(statusSchema?.enum?.slice().sort()).toEqual([...GIG_STATUS_VALUES].sort());
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("list_application_due", () => {
+  it("returns persisted due items in time order over MCP", async () => {
+    const gigs = ["later", "sooner"].map((externalId) => ({
+      externalId, sourceId: "test", title: externalId, url: `https://example.test/jobs/${externalId}`,
+    }));
+    recordScan([{ sourceId: "test", gigs, isFullScan: false }]);
+    for (const gig of gigs) {
+      const gigKey = `test:${gig.externalId}`;
+      recordApplication({ gigKey, channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null });
+      saveApplicationDeadline(gigKey, {
+        kind: "assessment", dueAt: gig.externalId === "sooner" ? "2027-01-01T15:00Z" : "2027-01-01T16:00Z",
+        source: "tracker", evidence: gig.url, observedAt: "2026-12-05T00:00Z",
+      });
+    }
+    const { client, close } = await connectedClient();
+    try {
+      expect(parseJsonResult(await client.callTool({ name: "list_application_due", arguments: {} }))).toMatchObject([
+        { gigKey: "test:sooner", at: "2027-01-01T15:00:00.000Z" },
+        { gigKey: "test:later", at: "2027-01-01T16:00:00.000Z" },
+      ]);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("get_apply_tally", () => {
+  it("returns daily counts from the persisted attempt log", async () => {
+    const id = startApplyAttempt({ gigKey: "test:1", platform: "lever" }, { now: "2026-12-03T23:59:00Z" });
+    finishApplyAttempt(id, { status: "submitted", confirmation: "Received" }, { now: "2026-12-04T00:01:00Z" });
+
+    const { client, close } = await connectedClient();
+    try {
+      expect(parseJsonResult(await client.callTool({
+        name: "get_apply_tally", arguments: { sinceIso: "2026-12-04T00:00:00Z" },
+      }))).toEqual([{ day: "2026-12-04", platform: "lever", status: "submitted", count: 1 }]);
     } finally {
       await close();
     }

@@ -243,7 +243,7 @@ describe("delisting detection", () => {
     setStatus("wellfound:1", "applied", { db });
     setStatus("wellfound:2", "applied", { db });
 
-    // Exactly the shape wellfound-status.ts's/gofractional-status.ts's own
+    // Exactly the shape the status trackers' own
     // backfill call sites use: one synthetic gig, isFullScan:false.
     const backfillGig = makeGig({ sourceId: "wellfound", externalId: "backfilled-4" });
     const summary = recordScan([{ sourceId: "wellfound", gigs: [backfillGig], isFullScan: false }], { db, now: t1 });
