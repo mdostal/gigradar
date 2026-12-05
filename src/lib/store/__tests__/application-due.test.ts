@@ -48,6 +48,22 @@ it("keeps a rescheduled mail deadline when a previous message arrives afterward"
   ]);
 });
 
+it("moves a dated reply to waiting after mail has been sent on the thread", () => {
+  const gigKey = seed("a");
+  const opts = { db: temp.db() };
+  recordInboxMessages("owner@example.test", [
+    mail("request", "2026-02-05T00:00Z", "Please reply by 2026-02-10T12:00Z."),
+  ], opts);
+  const now = Date.parse("2026-02-07");
+  expect(listApplicationDue({}, now, opts)).toMatchObject([{ gigKey, kind: "reply" }]);
+
+  recordInboxMessages("owner@example.test", [{
+    ...mail("sent", "2026-02-06T00:00Z", "My availability is private."), sent: true,
+  }], opts);
+  expect(listApplicationDue({}, now, opts)).toMatchObject([{ gigKey, kind: "waiting", at: "2026-02-13T00:00:00.000Z" }]);
+  expect(JSON.stringify(opts.db.prepare("SELECT * FROM inbox_followups").all())).not.toContain("My availability");
+});
+
 it("nudges and marks quiet applications once, and closes only when the posting rule is enabled", () => {
   const quiet = seed("quiet");
   const closed = seed("closed");

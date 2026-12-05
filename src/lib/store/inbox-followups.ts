@@ -28,8 +28,8 @@ export function linkedInboxMessageIds(mailbox: string, opts: DbOption = {}): Set
   const db = opts.db ?? getDb();
   const rows = db.prepare(`
     SELECT message_id FROM inbox_followups
-    WHERE mailbox = ? AND sweep_checked = 1 AND mail_outcome IS NOT NULL
-      AND (gig_key IS NOT NULL OR (mail_outcome = 'other' AND kind = 'pitch-or-scam'))
+    WHERE mailbox = ? AND (kind = 'sent' OR (sweep_checked = 1 AND mail_outcome IS NOT NULL
+      AND (gig_key IS NOT NULL OR (mail_outcome = 'other' AND kind = 'pitch-or-scam'))))
   `).all(mailbox) as { message_id: string }[];
   return new Set(rows.map((row) => row.message_id));
 }
@@ -57,6 +57,10 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
       WHERE inbox_followups.mail_outcome IS NULL
         OR (inbox_followups.gig_key IS NULL AND excluded.gig_key IS NOT NULL)
     `);
+    const saveSent = db.prepare(`
+      INSERT INTO inbox_followups (mailbox, message_id, thread_id, received_at, kind)
+      VALUES (?, ?, ?, ?, 'sent') ON CONFLICT(mailbox, message_id) DO NOTHING
+    `);
     const saveSweepFields = db.prepare(`
       UPDATE inbox_followups SET sender = ?, sweep_checked = 1, lead = ?, lead_state = ?
       WHERE mailbox = ? AND message_id = ? AND sweep_checked = 0
@@ -75,6 +79,10 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
     `);
 
     for (const message of [...messages].sort((a, b) => a.receivedAt - b.receivedAt)) {
+      if (message.sent) {
+        saveSent.run(mailbox, message.id, message.threadId, message.receivedAt);
+        continue;
+      }
       const classification = classifyInboxMessage(message);
       const outcome = classifyMailOutcome(message);
       const domain = senderDomain(message.sender);

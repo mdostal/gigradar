@@ -8,11 +8,14 @@ import type { DbOption } from "../store/gigs.js";
 import type { SourceConfig } from "../types.js";
 import type { InboxMessage } from "./classify.js";
 
-const FOLLOWUP_QUERY = '-in:sent {application interview assessment onboarding availability resume résumé CV project mission opportunity role recruiter "job posting" "please reply"}';
+const FOLLOWUP_QUERY = '{application interview assessment onboarding availability resume résumé CV project mission opportunity role recruiter "job posting" "please reply"}';
 
 function parseMessage(message: GmailMessage): InboxMessage | undefined {
   const receivedAt = Number(message.internalDate);
   if (!Number.isSafeInteger(receivedAt) || receivedAt <= 0 || !message.threadId) return undefined;
+  if (message.labelIds?.includes("SENT")) {
+    return { id: message.id, threadId: message.threadId, receivedAt, sender: "", subject: "", body: "", sent: true };
+  }
   const header = (name: string) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
   const body = (extractBodyText(message.payload, true) ?? "").slice(0, 50_000)
     .replace(/<(?:blockquote|style|script)\b[^>]*>[\s\S]*?<\/(?:blockquote|style|script)>/gi, " ")

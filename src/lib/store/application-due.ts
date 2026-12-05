@@ -40,6 +40,10 @@ function activeApplications(opts: DbOption) {
         SELECT strftime('%Y-%m-%dT%H:%M:%fZ', max(f.received_at) / 1000.0, 'unixepoch')
         FROM inbox_followups f WHERE f.gig_key = a.gig_key AND f.kind = 'waiting-on-me'
       ), a.submitted_at), coalesce((
+        SELECT strftime('%Y-%m-%dT%H:%M:%fZ', max(sent.received_at) / 1000.0, 'unixepoch')
+        FROM inbox_followups f JOIN inbox_followups sent USING (mailbox, thread_id)
+        WHERE f.gig_key = a.gig_key AND sent.kind = 'sent' AND sent.received_at > f.received_at
+      ), a.submitted_at), coalesce((
         SELECT max(d.observed_at) FROM application_deadlines d WHERE d.gig_key = a.gig_key
       ), a.submitted_at)) AS lastMovementAt,
       g.unavailable_since AS unavailableSince,
@@ -78,7 +82,12 @@ export function listApplicationDue(rules: DueRules = {}, now = Date.now(), opts:
     FROM (
       SELECT *, row_number() OVER (PARTITION BY gig_key, kind ORDER BY observed_at DESC, source, evidence DESC) AS rank
       FROM application_deadlines
-    ) WHERE rank = 1`).all() as unknown as (Omit<Deadline, "observedAt"> & { gigKey: string })[];
+    ) d WHERE rank = 1 AND NOT (kind = 'reply' AND source = 'mail' AND EXISTS (
+      SELECT 1 FROM inbox_followups message JOIN inbox_followups sent USING (mailbox, thread_id)
+      WHERE CASE WHEN json_valid(d.evidence) THEN json_extract(d.evidence, '$[0]') END = message.mailbox
+        AND CASE WHEN json_valid(d.evidence) THEN json_extract(d.evidence, '$[1]') END = message.message_id
+        AND sent.kind = 'sent' AND sent.received_at > message.received_at
+    ))`).all() as unknown as (Omit<Deadline, "observedAt"> & { gigKey: string })[];
   const items: ApplicationDueItem[] = [];
   const hasAction = new Set<string>();
   for (const deadline of deadlines) {
