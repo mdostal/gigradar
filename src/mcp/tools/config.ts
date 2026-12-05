@@ -22,7 +22,7 @@ import { z } from "zod";
 
 import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
 import { readRawConfig, saveConfig } from "../../lib/config/save.js";
-import { AutoFireRuleConfigSchema, EngagementProfileSchema, GroupConfigSchema, NeedsSchema, ProfileSchema, SubmitPolicySchema } from "../../lib/config/schema.js";
+import { AutoFireRuleConfigSchema, GroupConfigSchema, NeedsSchema, PrivateFloorSchema, ProfileSchema, SubmitPolicySchema, engagementProfileSchema } from "../../lib/config/schema.js";
 import { describeCron } from "../../lib/schedule/describe-cron.js";
 import { LEGACY_DEFAULT_SUBMIT_MODE } from "../../lib/apply/submit-policy.js";
 import { SOURCE_PRESETS } from "../../lib/sources/source-presets.js";
@@ -85,9 +85,7 @@ export function listResumes(): { id: string; label: string; uploadedAt: string |
  * key (autoFire, sources, applyProfile, llm*, …) a validation error before
  * the handler runs.
  */
-const McpEngagementProfileSchema = EngagementProfileSchema.safeExtend({
-  privateFloor: z.union([z.number().nonnegative(), z.literal(REDACTED).transform(() => undefined)]).optional(),
-});
+const McpEngagementProfileSchema = engagementProfileSchema(z.union([PrivateFloorSchema, z.literal(REDACTED)]).optional());
 const McpGroupConfigSchema = GroupConfigSchema.extend({
   needs: NeedsSchema.extend({ engagementProfiles: z.array(McpEngagementProfileSchema).min(1) }),
 });

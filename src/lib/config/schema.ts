@@ -33,22 +33,25 @@ export const EngagementTypeSchema = z.enum(["contract", "fractional", "contract-
  * object shape alone can't express a conditional-on-a-sibling-field
  * requirement.
  */
-export const EngagementProfileSchema = z
-  .object({
+export function engagementProfileSchema<Floor extends z.ZodType>(privateFloor: Floor) {
+  return z.object({
     id: z.string().min(1),
     label: z.string().min(1),
     types: z.array(EngagementTypeSchema).min(1),
     minRate: z.number(),
-    privateFloor: z.number().nonnegative().optional(),
+    privateFloor,
     askRate: z.number().positive().optional(),
     highRate: z.number(),
     maxHours: z.number().optional(),
     maxHoursAtHighRate: z.number().optional(),
     rateUnit: z.enum(["hour", "year"]),
-  })
-  .refine((p) => p.rateUnit !== "hour" || (p.maxHours !== undefined && p.maxHoursAtHighRate !== undefined), {
-    message: "maxHours and maxHoursAtHighRate are required when rateUnit is \"hour\"",
+  }).refine((p) => p.rateUnit !== "hour" || (p.maxHours !== undefined && p.maxHoursAtHighRate !== undefined), {
+    message: 'maxHours and maxHoursAtHighRate are required when rateUnit is "hour"',
   });
+}
+
+export const PrivateFloorSchema = z.number().nonnegative();
+export const EngagementProfileSchema = engagementProfileSchema(PrivateFloorSchema.optional());
 
 /** Mirrors `Needs` in src/lib/types.ts — every field here is required (the gate's hard constraints). */
 export const NeedsSchema = z.object({
