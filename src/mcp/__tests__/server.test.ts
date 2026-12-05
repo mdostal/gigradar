@@ -114,6 +114,7 @@ describe("createServer: tool registration", () => {
         "add_content",
         "answer_needed",
         "approve_scheduling_reply",
+        "audit_profiles",
         "bulk_update_gig_status",
         "check_submit",
         "confirm_rank_bucket",

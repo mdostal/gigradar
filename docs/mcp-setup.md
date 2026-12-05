@@ -49,6 +49,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_config` | read-only | The raw config document. `env:` references come back as literal strings; any other secret-looking value is masked. |
 | `list_accounts` | read-only | The accounts registry: each board, network and public profile with its addresses, programs, linked sources and trackers, sign-in method (a reference only), health (session, tracker sync, source scan, profile snapshot), offers for platforms with no account, and the platform descriptors. Never a resolved secret. |
 | `import_profile_snapshot` | write | Import a dated JSON capture, saved profile HTML, or an unauthenticated website fetch. Returns changes from the previous capture of each view and differences between the latest views. |
+| `audit_profiles` | read-only | Check the latest captures against configuration, cited career history, and other profiles. Returns findings and text for manual edits. |
 | `get_platform_watch_plan` | read-only | Lists known account pages and returns a browser extractor for a supplied page. |
 | `import_platform_capture` | write, open-world | Saves a dated browser or HTML observation and returns changes. A configured model can add advice. |
 | `list_platform_captures` | read-only | Lists an account's dated captures and observed program states. |
@@ -352,6 +353,22 @@ npm run profiles:import -- --account sample-website --fetch-website
 ```
 
 Use `-` in place of a filename to read from standard input.
+
+### Audit profile consistency
+
+After importing captures, call `audit_profiles`. Each finding identifies the
+observed account, view, capture time and page, alongside the comparison value
+and its source when available. Older captures remain in history. Captures can
+include `employment` rows with `employer`, optional `title`, and optional ISO
+`start` and `end` dates at year, month, or day precision. Use `end: null` for a
+role shown as current. Saved HTML can mark a row with `data-profile-employment`
+and its fields with `data-profile-field`.
+
+Configure the account's direct `editUrl` to receive copy-ready suggestions.
+Review and apply each edit yourself. Rule findings run without a model. A
+configured model can select alternate wording from screened options. Rate
+checks use comparable units and configured target bands. Verify rates,
+employment claims, and date findings against the linked sources before editing.
 
 ## Platform watch
 

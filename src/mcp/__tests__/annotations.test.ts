@@ -81,6 +81,7 @@ const EXPECTED = {
   import_applications: WRITE_IDEMPOTENT,
   import_tracker_rows: WRITE_IDEMPOTENT,
   import_profile_snapshot: WRITE_OPEN_WORLD,
+  audit_profiles: READ_ONLY,
   import_source_snapshot: WRITE_IDEMPOTENT,
   generate_prep_packet: WRITE,
   list_pipeline: READ_ONLY,
@@ -147,7 +148,7 @@ describe("tool annotations", () => {
 
   it("marks only reads as read-only and identifies the gig merge as destructive", () => {
     for (const [name, a] of Object.entries(EXPECTED)) {
-      const reads = /^(list_|get_|explain_|open_|search_)/.test(name);
+      const reads = /^(list_|get_|explain_|open_|search_|audit_)/.test(name);
       expect({ name, readOnly: a.readOnlyHint }).toEqual({ name, readOnly: reads });
       expect(a.destructiveHint).toBe(name === "merge_gigs");
     }

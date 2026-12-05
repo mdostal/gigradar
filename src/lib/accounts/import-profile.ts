@@ -48,7 +48,7 @@ export async function importProfileSnapshot(
   const takenAt = new Date(args.takenAt ?? Date.now()).toISOString();
   const snapshots: ProfileSnapshot[] = capture.views.map(({ view, ...fields }) => {
     // Missing and empty lists have the same meaning in both input formats.
-    for (const field of ["titles", "skills", "links", "completenessHints"] as const) {
+    for (const field of ["titles", "skills", "links", "completenessHints", "employment"] as const) {
       if (!fields[field]?.length) delete fields[field];
     }
     if (!Object.values(fields).some((value) => value !== undefined)) {

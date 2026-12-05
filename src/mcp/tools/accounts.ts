@@ -5,6 +5,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import { auditProfiles } from "../../lib/accounts/profile-audit.js";
 import { importProfileSnapshot, ImportProfileInputSchema } from "../../lib/accounts/import-profile.js";
 import { loadAccountsView, removeAccount, upsertAccount } from "../../lib/accounts/registry.js";
 import { importPlatformCapture, platformWatchHistory, platformWatchPlan, WatchAccountId, WatchImportInput, WatchPageInput } from "../../lib/accounts/platform-watch.js";
@@ -54,6 +55,16 @@ export function registerAccountTools(server: McpServer): void {
       annotations: WRITE_OPEN_WORLD,
     },
     (input) => runTool(() => importProfileSnapshot(input)),
+  );
+
+  server.registerTool(
+    "audit_profiles",
+    {
+      title: "Audit account profiles",
+      description: "Compare the latest capture of each account view against the owner's config, cited career history, and other platforms. Returns findings with both sources and proposed text with direct edit links where available. Applying any edit is a human step.",
+      annotations: READ_ONLY,
+    },
+    () => runTool(auditProfiles),
   );
 
   server.registerTool(
