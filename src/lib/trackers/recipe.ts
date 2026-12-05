@@ -1,0 +1,143 @@
+import { parseHTML } from "linkedom";
+import { z } from "zod";
+import { withBrowserSession } from "../auth/browser-session.js";
+import { sessionBackendFrom } from "../auth/session-backend.js";
+import { resolveAllowedOrigins } from "../sources/origins.js";
+import { APPLICATION_STAGES } from "../store/application-stages.js";
+import type { SourceConfig } from "../types.js";
+import type { StatusTracker, TrackerRow } from "./tracker.js";
+
+export const trackerIdPattern = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const tags = "body|main|section|article|aside|div|ul|ol|li|table|thead|tbody|tr|td|th|a|span|p|h[1-6]|strong|small|time|label|button|header|footer|nav|dl|dt|dd";
+const selectorPart = `(?:${tags})(?::nth-of-type\\([1-9][0-9]{0,3}\\))?`;
+const selector = z.string().max(240).regex(new RegExp(`^${selectorPart}(?:(?: > | )${selectorPart})*$`));
+const observedLabels = [
+  "applied", "pending", "submitted", "received", "viewed", "under review",
+  "assessment", "screen", "interview", "interviewing", "offer", "rejected", "not selected",
+  "withdrawn", "expired", "closed", "archived", "accepted", "declined", "in progress",
+] as const;
+
+export const trackerSelectors = z.strictObject({
+  row: selector,
+  company: selector,
+  title: selector,
+  stageLabel: selector,
+  updatedText: selector.nullable(),
+  applicationUrl: selector.nullable(),
+  jobUrl: selector.nullable(),
+  empty: selector.nullable(),
+});
+
+export const trackerDesign = z.strictObject({
+  selectors: trackerSelectors,
+  labels: z.array(z.strictObject({ label: z.enum(observedLabels), stage: z.enum(APPLICATION_STAGES) })).max(observedLabels.length),
+});
+
+export const trackerRecipe = trackerDesign.extend({
+  id: z.string().regex(trackerIdPattern),
+  listUrl: z.url(),
+});
+
+export type TrackerRecipe = z.infer<typeof trackerRecipe>;
+export type TrackerSelectors = z.infer<typeof trackerSelectors>;
+
+// Rebuild a small, inert DOM shape out of fixed HTML tags. No attribute,
+// text, custom element name, comment, URL or script goes to the model.
+export function pageShape(html: string): string {
+  const { document } = parseHTML(html);
+  const known = new RegExp(`^(?:${tags})$`);
+  let remaining = 90_000;
+  function shape(element: Element, depth: number): string {
+    const tag = element.localName;
+    if (!known.test(tag) || depth > 24 || remaining < 12) return "";
+    remaining -= tag.length * 2 + 5;
+    const children: string[] = [];
+    for (const child of element.children) {
+      if (remaining < 12) break;
+      children.push(shape(child, depth + 1));
+    }
+    return `<${tag}>${children.join("")}</${tag}>`;
+  }
+  return shape(document.body, 0);
+}
+
+export function readRecipeRows(html: string, recipe: TrackerRecipe): TrackerRow[] {
+  const { document } = parseHTML(html);
+  const fields = recipe.selectors;
+  const rows = [...document.querySelectorAll(fields.row)];
+  if (rows.length === 0 && !(fields.empty && document.querySelector(fields.empty))) {
+    throw new Error("Tracker could not find the applications list or its empty state. Check sign-in and page layout.");
+  }
+
+  const listUrl = new URL(recipe.listUrl);
+  return rows.map((row) => {
+    const text = (field: string | null) => field ? row.querySelector(field)?.textContent?.trim() ?? "" : "";
+    const link = (field: string | null) => {
+      const href = field && row.querySelector(field)?.getAttribute("href");
+      if (!href) return undefined;
+      try {
+        const url = new URL(href, listUrl);
+        return url.origin === listUrl.origin && !url.username && !url.password ? url.href : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const company = text(fields.company);
+    const title = text(fields.title);
+    const stageLabel = text(fields.stageLabel);
+    if (!company || !title || !stageLabel ||
+      new Set([fields.company, fields.title, fields.stageLabel].map((field) => row.querySelector(field))).size !== 3) {
+      throw new Error("Tracker found an application row without distinct company, title and status fields.");
+    }
+    const updatedText = text(fields.updatedText);
+    const applicationUrl = link(fields.applicationUrl);
+    const jobUrl = link(fields.jobUrl);
+    return { company, title, stageLabel, ...(updatedText && { updatedText }), ...(applicationUrl && { applicationUrl }), ...(jobUrl && { jobUrl }) };
+  });
+}
+
+export function appliedPageUrl(value: string, allowedOrigins: string[]): URL {
+  const url = new URL(value);
+  if (url.protocol !== "https:" || url.port || url.username || url.password || url.search || url.hash ||
+    !allowedOrigins.some((host) => url.hostname === host)) {
+    throw new Error("Use the board's HTTPS applications URL on a configured host, without credentials, query or fragment.");
+  }
+  return url;
+}
+
+export async function captureAppliedPage(cfg: SourceConfig, listUrl: string, rowSelector?: string): Promise<string> {
+  const allowedOrigins = resolveAllowedOrigins(cfg.id, cfg);
+  if (!allowedOrigins) throw new Error("Configure settings.allowedOrigins for this source first.");
+  const url = appliedPageUrl(listUrl, allowedOrigins);
+  return withBrowserSession({
+    sourceId: cfg.id,
+    storageStatePathSetting: typeof cfg.settings?.sessionStatePath === "string" ? cfg.settings.sessionStatePath : undefined,
+    sessionBackend: sessionBackendFrom(cfg),
+    allowedOrigins,
+    url: url.href,
+    isAuthenticated: async (page) => {
+      const current = new URL(page.url());
+      return current.origin === url.origin && current.pathname.replace(/\/$/, "") === url.pathname.replace(/\/$/, "") &&
+        !(await page.locator('input[type="password"]:visible').count());
+    },
+    attended: false,
+  }, async (page) => {
+    if (rowSelector) await page.locator(rowSelector).first().waitFor({ timeout: 15_000 });
+    else await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
+    return page.content();
+  });
+}
+
+export function trackerFromRecipe(recipe: TrackerRecipe): StatusTracker {
+  return {
+    id: recipe.id,
+    label: recipe.id,
+    auth: "browser-session",
+    listUrl: recipe.listUrl,
+    labels: Object.fromEntries(recipe.labels.map(({ label, stage }) => [label, { stage }])),
+    async fetchApplications(cfg) {
+      const ready = recipe.selectors.empty ? `${recipe.selectors.row}, ${recipe.selectors.empty}` : recipe.selectors.row;
+      return readRecipeRows(await captureAppliedPage(cfg, recipe.listUrl, ready), recipe);
+    },
+  };
+}
