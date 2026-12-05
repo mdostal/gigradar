@@ -28,6 +28,20 @@ function matchGig(message: InboxMessage, gigs: Gig[]): Gig | undefined {
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+/**
+ * Where a thread opens. A Gmail thread id is hex and has a web link; a
+ * thread read over IMAP (#294) is named by a Message-ID and has none, so it
+ * gets a `mail:` reference that is unique but not a link (`isMailLink()`).
+ */
+export function mailThreadUrl(mailbox: string, threadId: string): string {
+  return /^[0-9a-f]+$/i.test(threadId)
+    ? `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(mailbox)}#all/${encodeURIComponent(threadId)}`
+    : `mail:${mailbox}/${threadId}`;
+}
+
+/** True when `mailThreadUrl()` gave a page that can be opened. */
+export const isMailLink = (url: string): boolean => url.startsWith("https://");
+
 export function linkedInboxMessageIds(mailbox: string, opts: DbOption = {}): Set<string> {
   const db = opts.db ?? getDb();
   const rows = db.prepare(`
@@ -167,6 +181,8 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         recordApplication({
           gigKey: gig.key, channel: "mail", resumeUsed: null, answersUsed: null, confirmation: null,
           submittedAt: new Date(message.receivedAt).toISOString(),
+          // The confirmation came to this mailbox, so that is the address it was sent from.
+          sentFrom: mailbox,
         }, { db, allowInFlight: true, preserveGigStatus: true, learnedFrom: "mail", evidence: `mail:${message.id}` });
       }
       const scanExpiry = (current?.stage === "expired" && current.stage_source === "scan") ||
@@ -216,7 +232,7 @@ export function listInboxFollowups(gigs: Gig[], includeUnlinked = true, opts: Db
       gigKey: gig?.key ?? null,
       title: gig?.title ?? null,
       company: gig?.company ?? null,
-      gmailUrl: `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(row.mailbox)}#all/${encodeURIComponent(row.thread_id)}`,
+      gmailUrl: mailThreadUrl(row.mailbox, row.thread_id),
     }];
   });
 }
@@ -251,7 +267,7 @@ export function listInboxOutcomes(opts: DbOption = {}, unmatchedOnly = false) {
     senderDomain: row.sender_domain,
     gigKey: row.gig_key,
     receivedAt: new Date(row.received_at).toISOString(),
-    gmailUrl: `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(row.mailbox)}#all/${encodeURIComponent(row.thread_id)}`,
+    gmailUrl: mailThreadUrl(row.mailbox, row.thread_id),
   }));
 }
 
@@ -273,7 +289,7 @@ export function listInboxLeads(opts: DbOption = {}, pendingOnly = false) {
     receivedAt: new Date(row.received_at).toISOString(),
     gig: JSON.parse(row.lead) as LeadGig,
     state: row.lead_state,
-    gmailUrl: `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(row.mailbox)}#all/${encodeURIComponent(row.thread_id)}`,
+    gmailUrl: mailThreadUrl(row.mailbox, row.thread_id),
   }));
 }
 

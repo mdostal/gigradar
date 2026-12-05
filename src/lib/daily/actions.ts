@@ -12,7 +12,7 @@ import { listApplicationDue, type DueRules } from "../store/application-due.js";
 import { listApplyQueue } from "../store/apply-queue.js";
 import { listDailyActionAcks } from "../store/daily-briefs.js";
 import { listGigs, type DbOption } from "../store/gigs.js";
-import { listInboxFollowups } from "../store/inbox-followups.js";
+import { isMailLink, listInboxFollowups } from "../store/inbox-followups.js";
 import { listNeedsAnswer } from "../store/needs-answer.js";
 import type { StoredGig } from "../store/types.js";
 import type { WorkLine } from "./settings.js";
@@ -161,7 +161,7 @@ export function listDailyActions(input: ListDailyActionsInput, opts: DbOption = 
       ...(mail.company ? { company: mail.company } : {}),
       at: mail.receivedAt,
       overdue: false,
-      url: mail.gmailUrl,
+      ...(isMailLink(mail.gmailUrl) ? { url: mail.gmailUrl } : {}),
       ackable: true,
     });
   }

@@ -25,6 +25,7 @@ import { normalizeTopic, recallAnswers, rememberAnswer, type ApplicantAnswer } f
 import { answerQuestionKey } from "./answer-question.js";
 import { evaluateAutoFire } from "./autofire.js";
 import { findDuplicateApplication } from "./dedupe.js";
+import { sentFromAddress } from "./sent-from.js";
 import {
   registerBuiltinAtsDrivers,
   resolveAtsDriver,
@@ -348,7 +349,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   if (result.status === "submitted") {
     try {
       recordApplication(
-        { gigKey: item.gigKey, channel: platform, resumeUsed: result.resumeUsed ?? null, answersUsed: null, confirmation: result.confirmation ?? null, submittedAt: nowIso(opts) },
+        { gigKey: item.gigKey, channel: platform, resumeUsed: result.resumeUsed ?? null, answersUsed: null, confirmation: result.confirmation ?? null, submittedAt: nowIso(opts), sentFrom: sentFromAddress(config, gig.sourceId) },
         { db, allowInFlight: true, learnedFrom: "apply-engine" },
       );
     } catch (e) {

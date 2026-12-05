@@ -106,6 +106,20 @@ export interface MailCoverage {
   unreadAddresses: { address: string; applications: number }[];
 }
 
+/** What the dashboard says about mail nobody is reading; empty when there is nothing to say. */
+export function mailCoverageNotices(coverage: MailCoverage): string[] {
+  const notices: string[] = [];
+  const count = (n: number) => `${n} ${n === 1 ? "application" : "applications"}`;
+  if (coverage.outcomesUnread) {
+    const why = coverage.mailboxes.length === 0 ? "no mailbox is connected" : "no connected mailbox can be read";
+    notices.push(`Outcomes are not being read: you have ${count(coverage.applications)} and ${why}, so confirmations, rejections and interview invitations go unseen.`);
+  }
+  for (const { address, applications } of coverage.unreadAddresses) {
+    notices.push(`${count(applications)} went out from ${address}, and no connected mailbox receives mail for that address: replies to it are not seen.`);
+  }
+  return notices;
+}
+
 /**
  * What mail gigradar can see. Works on the raw config (`readRawConfig()`):
  * it reads ids, kinds and the IMAP username only, never a secret.
