@@ -138,6 +138,7 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   // PANT-1910: the closing date a source stated, for the daily brief's ranking.
   ensureColumn(db, "gigs", "closes_at", "TEXT");
   ensureDraftsSubmittingStatus(db);
+  ensureTrackerRunsPartialOutcome(db);
   ensureApplicantAnswersTopicShape(db);
   ensureApplyQueueColumns(db);
   ensureApplicationLedger(db);
@@ -248,6 +249,27 @@ function ensureDraftsSubmittingStatus(db: DatabaseSyncType): void {
     execWithBusyRetry(db, SCHEMA_SQL, DEFAULT_BUSY_TIMEOUT_MS);
     db.exec(`INSERT INTO application_drafts SELECT * FROM application_drafts_pre_submitting`);
     db.exec(`DROP TABLE application_drafts_pre_submitting`);
+  });
+}
+
+/**
+ * `tracker_runs.outcome` gained `'partial'` (#327: a read that holds fewer
+ * rows than the board reports). SQLite cannot alter a CHECK constraint, so
+ * a table created before that is rebuilt once, keeping its rows.
+ */
+function ensureTrackerRunsPartialOutcome(db: DatabaseSyncType): void {
+  const row = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tracker_runs'`)
+    .get() as { sql: string } | undefined;
+  if (!row || row.sql.includes("'partial'")) return;
+
+  withTransaction(db, () => {
+    db.exec(`DROP INDEX IF EXISTS idx_tracker_runs_tracker`);
+    db.exec(`ALTER TABLE tracker_runs RENAME TO tracker_runs_pre_partial`);
+    execWithBusyRetry(db, SCHEMA_SQL, DEFAULT_BUSY_TIMEOUT_MS);
+    db.exec(`INSERT INTO tracker_runs (id, tracker_id, ran_at, outcome, summary, error)
+      SELECT id, tracker_id, ran_at, outcome, summary, error FROM tracker_runs_pre_partial`);
+    db.exec(`DROP TABLE tracker_runs_pre_partial`);
   });
 }
 

@@ -167,7 +167,7 @@ CREATE TABLE IF NOT EXISTS tracker_runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tracker_id TEXT NOT NULL,
   ran_at TEXT NOT NULL,
-  outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'needs-sign-in', 'needs-human', 'failed')),
+  outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'partial', 'needs-sign-in', 'needs-human', 'failed')),
   summary TEXT,
   error TEXT
 ) STRICT;
