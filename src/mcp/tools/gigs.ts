@@ -251,7 +251,7 @@ export async function statusSummary(groupId?: string) {
 }
 
 /** The numbers /metrics shows, for one date range (30 days by default, like the page). */
-export function metricsView(range: MetricsDateRange = "30d", nowMs: number = Date.now()) {
+function loadMetricsView(range: MetricsDateRange = "30d", nowMs: number = Date.now()) {
   const gigs = listGigs();
   const drafts = listDrafts();
   const applications = listApplicationLedger();
@@ -261,7 +261,7 @@ export function metricsView(range: MetricsDateRange = "30d", nowMs: number = Dat
   const history = listStageHistory();
   const rangedHistory = filterHistoryByRange(history, range, nowMs);
   const notes = feedbackTexts(gigs, applications, history, range, nowMs);
-  return {
+  const metrics = {
     range,
     applicationAnalytics: computeApplicationAnalytics(withApplicationDimensions(applications, gigs), history, range, nowMs, analyticsMinimum(readRawConfig())),
     feedbackReasons: countFeedbackReasons(notes),
@@ -279,6 +279,11 @@ export function metricsView(range: MetricsDateRange = "30d", nowMs: number = Dat
     submissionsByDay: computeSubmissionsByDay(applications, METRICS_GRAPH_WINDOW_DAYS, nowMs),
     discoveredByDay: computeDiscoveredByDay(gigs, METRICS_GRAPH_WINDOW_DAYS, nowMs),
   };
+  return { metrics, notes };
+}
+
+export function metricsView(range?: MetricsDateRange, nowMs?: number) {
+  return loadMetricsView(range, nowMs).metrics;
 }
 
 const groupIdSchema = z.string().optional();
@@ -412,10 +417,8 @@ export function registerGigTools(server: McpServer): void {
       annotations: READ_ONLY,
     },
     (args) => runTool(async () => {
-      const now = Date.now();
-      const metrics = metricsView(args.range, now);
+      const { metrics, notes } = loadMetricsView(args.range);
       if (!args.analyzeFeedback) return metrics;
-      const notes = feedbackTexts(listGigs(), listApplicationLedger(), listStageHistory(), metrics.range, now);
       return { ...metrics, feedbackAnalysis: await analyzeFeedback(notes, args.feedbackText) };
     }),
   );

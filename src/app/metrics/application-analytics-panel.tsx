@@ -39,6 +39,7 @@ function FeedbackPanel({ range, counts }: { range: MetricsDateRange; counts: Fee
       <form className="mt-3 grid max-w-xl gap-2" onSubmit={(event) => {
         event.preventDefault();
         setFailed(false);
+        setResult(undefined);
         startTransition(async () => {
           try { setResult(await analyzeMetricsFeedback(range, text)); }
           catch { setFailed(true); }
