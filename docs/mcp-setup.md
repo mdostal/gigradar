@@ -212,6 +212,25 @@ MCP servers from the repo's `.mcp.json` (per T3's own docs; see
    they go on, so every write tool here, including approving a draft and
    stopping auto-fire, is marked as one.
 
+The repo also ships a `t3.json` at its root, which T3 reads as project
+settings. New threads default to the main checkout (`local`), since
+gigradar's config and store live in your data directory and not in the
+checkout. It adds four project actions:
+
+| Action | Runs | Notes |
+| --- | --- | --- |
+| Setup | `npm ci` | Runs when T3 creates a worktree, and finishes before the agent starts, so `npm run mcp` has its dependencies. |
+| Local page | `npm run dev` | Opens `http://127.0.0.1:3000` in T3's browser on desktop. Stops when the thread settles. |
+| Test | `npm test` | |
+| Typecheck | `npm run typecheck` | |
+
+Two project skills tell the agent how to work.
+[`gigradar`](../.claude/skills/gigradar/SKILL.md) covers the day-to-day
+loop: sweep, shortlist, gate reasons, criteria, drafts, issues, and which
+steps need the local page. `gigradar-apply` covers the application queue
+(below). In a Claude Code thread, invoke `/gigradar`. In a Codex thread,
+ask the agent to follow the skill file.
+
 For side-by-side applications, enable **Agent browser access** in T3,
 restart the agent session, and open the **Browser** panel. In a Claude
 Code thread, invoke `/gigradar-apply` from this checkout. In a Codex
