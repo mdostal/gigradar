@@ -90,6 +90,54 @@ describe("save_config_section", () => {
   });
 });
 
+describe("propose_config_edit", () => {
+  it("lists what would change and writes nothing; save_config_section with the same arguments then saves it", async () => {
+    saveConfig(validConfigDoc());
+    const before = JSON.stringify(readRawConfig());
+    const profile = { name: "Ada", roles: ["Fractional CTO", "Interim VP Engineering"], skills: ["TypeScript"], timezone: "America/Chicago" };
+    const proposal = parseJsonResult(await callTool("propose_config_edit", { profile, schedule: "0 8 * * 1" })) as {
+      valid: boolean; sections: string[]; changes: { path: string; before?: unknown; after?: unknown }[]; scheduleDescription: string;
+    };
+    expect(proposal.valid).toBe(true);
+    expect(proposal.sections.sort()).toEqual(["profile", "schedule"]);
+    expect(proposal.changes).toEqual(expect.arrayContaining([
+      { path: "profile.roles.1", after: "Interim VP Engineering" },
+      { path: "schedule", after: "0 8 * * 1" },
+    ]));
+    expect(proposal.changes).toHaveLength(2);
+    expect(proposal.scheduleDescription).toEqual(expect.any(String));
+    expect(JSON.stringify(readRawConfig())).toBe(before);
+
+    parseJsonResult(await callTool("save_config_section", { profile, schedule: "0 8 * * 1" }));
+    expect(readRawConfig()).toMatchObject({ profile, schedule: "0 8 * * 1" });
+    expect(parseJsonResult(await callTool("propose_config_edit", { profile }))).toMatchObject({ valid: true, changes: [] });
+  });
+
+  it("works on a fresh install and reports an edit the saved config can't take as invalid", async () => {
+    const fresh = parseJsonResult(await callTool("propose_config_edit", { schedule: "0 9 * * *" })) as { valid: boolean; error: string; changes: unknown[] };
+    // No profile/groups yet, so the whole config doesn't validate: the proposal says so instead of throwing.
+    expect(fresh.valid).toBe(false);
+    expect(fresh.error).toEqual(expect.any(String));
+    expect(fresh.changes).toEqual([{ path: "schedule", after: "0 9 * * *" }]);
+    expect(readRawConfig()).toEqual({});
+    expect(expectToolError(await callTool("propose_config_edit", { schedule: "whenever" }))).toContain("cron");
+    expectToolError(await callTool("propose_config_edit", { sources: [] }));
+  });
+
+  it("masks pay floors in the changes and keeps a masked floor as it is", async () => {
+    const doc = validConfigDoc() as unknown as Config;
+    Object.assign(doc.groups[0]!.needs.engagementProfiles[0]!, { privateFloor: 137 });
+    expect(saveConfig({ ...doc }).ok).toBe(true);
+    const view = parseJsonResult(await callTool("get_config")) as typeof doc;
+    expect(parseJsonResult(await callTool("propose_config_edit", { groups: view.groups }))).toMatchObject({ valid: true, changes: [] });
+    const groups = JSON.parse(JSON.stringify(view.groups)) as typeof doc.groups;
+    Object.assign(groups[0]!.needs.engagementProfiles[0]!, { privateFloor: 151 });
+    const result = await callTool("propose_config_edit", { groups });
+    expect(parseJsonResult(result)).toMatchObject({ changes: [{ path: "groups.0.needs.engagementProfiles.0.privateFloor", before: REDACTED, after: REDACTED }] });
+    expect(JSON.stringify(result)).not.toMatch(/137|151/);
+  });
+});
+
 describe("engage_kill_switch", () => {
   it("sets killSwitch true and keeps the rules; repeat calls are idempotent", async () => {
     saveConfig(validConfigDoc({ autoFire: { killSwitch: false, rules: [RULE] } }));

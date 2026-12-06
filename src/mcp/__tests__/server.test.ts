@@ -175,6 +175,7 @@ describe("createServer: tool registration", () => {
         "open_draft",
         "open_gig",
         "open_shortlist",
+        "propose_config_edit",
         "reconcile_statuses",
         "record_application",
         "record_interview_debrief",

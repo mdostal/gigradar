@@ -95,6 +95,7 @@ const EXPECTED = {
   record_interview_debrief: WRITE_IDEMPOTENT,
   generate_round_prep: WRITE,
   save_config_section: WRITE,
+  propose_config_edit: READ_ONLY,
   update_account: WRITE_IDEMPOTENT,
   save_resume_rules: WRITE_IDEMPOTENT,
   list_scheduling_requests: READ_ONLY,
@@ -105,6 +106,9 @@ const EXPECTED = {
   set_scheduling_policy: WRITE_IDEMPOTENT,
   confirm_scheduling_booking: WRITE_IDEMPOTENT,
 } as const;
+
+/** Tools that discard data: the gig merge, and deleting a stored resume (PANT-1558). */
+const DESTRUCTIVE = new Set(["merge_gigs"]);
 
 describe("tool annotations", () => {
   it("every tool carries its expected annotations, title and description", async () => {
@@ -150,11 +154,11 @@ describe("tool annotations", () => {
     }
   });
 
-  it("marks only reads as read-only and identifies the gig merge as destructive", () => {
+  it("marks only reads (and dry runs) as read-only and identifies the deleting tools as destructive", () => {
     for (const [name, a] of Object.entries(EXPECTED)) {
-      const reads = /^(list_|get_|explain_|open_|search_|audit_)/.test(name);
+      const reads = /^(list_|get_|explain_|open_|search_|audit_|propose_)/.test(name);
       expect({ name, readOnly: a.readOnlyHint }).toEqual({ name, readOnly: reads });
-      expect(a.destructiveHint).toBe(name === "merge_gigs");
+      expect(a.destructiveHint, name).toBe(DESTRUCTIVE.has(name));
     }
   });
 });

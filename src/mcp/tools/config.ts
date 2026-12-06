@@ -23,7 +23,7 @@ import { z } from "zod";
 
 import { ResumeRulesEditSchema, saveResumeRules } from "../../lib/config/resume-rules.js";
 import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
-import { readRawConfig, saveConfig } from "../../lib/config/save.js";
+import { previewConfig, readRawConfig, saveConfig } from "../../lib/config/save.js";
 import { isRawSecretValue } from "../../lib/config/secret-fields.js";
 import { AutoFireRuleConfigSchema, GroupConfigSchema, NeedsSchema, PrivateFloorSchema, ProfileSchema, SubmitPolicySchema, engagementProfileSchema } from "../../lib/config/schema.js";
 import { describeCron } from "../../lib/schedule/describe-cron.js";
@@ -99,13 +99,19 @@ export const ConfigSectionEditsSchema = z
 
 export type ConfigSectionEdits = z.infer<typeof ConfigSectionEditsSchema>;
 
-export function saveConfigSection(edits: ConfigSectionEdits): { saved: string[]; schedule: string | null; scheduleDescription: string | null } {
+/**
+ * Validates `edits` and turns them into the top-level update saveConfig()
+ * merges: a masked pay floor ("[redacted]", as get_config shows it) is
+ * swapped back for the saved one, so sending the get_config view back
+ * never loses a floor. `tool` names the caller in error messages.
+ */
+function sectionUpdate(edits: ConfigSectionEdits, tool: string): { update: Record<string, unknown>; saved: string[] } {
   const parsed = ConfigSectionEditsSchema.safeParse(edits);
   if (!parsed.success) {
-    throw new Error(`save_config_section: ${parsed.error.issues.map((i) => `${i.path.join(".") || "edits"}: ${i.message}`).join("; ")}`);
+    throw new Error(`${tool}: ${parsed.error.issues.map((i) => `${i.path.join(".") || "edits"}: ${i.message}`).join("; ")}`);
   }
   if (parsed.data.schedule !== undefined && describeCron(parsed.data.schedule) === null) {
-    throw new Error(`save_config_section: schedule "${parsed.data.schedule}" isn't a cron expression gigradar understands`);
+    throw new Error(`${tool}: schedule "${parsed.data.schedule}" isn't a cron expression gigradar understands`);
   }
   const { groups, ...sections } = parsed.data;
   const currentGroups = groups ? z.array(GroupConfigSchema).safeParse(readRawConfig().groups).data : undefined;
@@ -125,10 +131,72 @@ export function saveConfigSection(edits: ConfigSectionEdits): { saved: string[];
       }),
     },
   }));
-  const result = saveConfig({ ...sections, ...(restoredGroups ? { groups: restoredGroups } : {}) });
+  return { update: { ...sections, ...(restoredGroups ? { groups: restoredGroups } : {}) }, saved: Object.keys(parsed.data) };
+}
+
+export function saveConfigSection(edits: ConfigSectionEdits): { saved: string[]; schedule: string | null; scheduleDescription: string | null } {
+  const { update, saved } = sectionUpdate(edits, "save_config_section");
+  const result = saveConfig(update);
   if (!result.ok) throw new Error(result.error);
   const schedule = result.data.schedule ?? null;
-  return { saved: Object.keys(parsed.data), schedule, scheduleDescription: schedule ? describeCron(schedule) : null };
+  return { saved, schedule, scheduleDescription: schedule ? describeCron(schedule) : null };
+}
+
+export interface ConfigChange {
+  /** Dotted path, e.g. `groups.0.roleArea.keywords.2`. */
+  path: string;
+  /** The saved value, absent when the change adds it. Pay floors and secrets show as "[redacted]". */
+  before?: unknown;
+  /** The proposed value, absent when the change removes it. */
+  after?: unknown;
+}
+
+/** Every leaf that differs between `before` and `after`, values masked the way get_config masks them. */
+function diffLeaves(before: unknown, after: unknown, keyName: string, path: string[], parentPath: string): ConfigChange[] {
+  const bothObjects = typeof before === "object" && before !== null && typeof after === "object" && after !== null && Array.isArray(before) === Array.isArray(after);
+  if (bothObjects) {
+    const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+    const childParent = Array.isArray(before) ? parentPath : [parentPath, keyName].filter(Boolean).join(".");
+    return [...keys].flatMap((k) => {
+      const childKey = Array.isArray(before) ? keyName : k;
+      return diffLeaves((before as Record<string, unknown>)[k], (after as Record<string, unknown>)[k], childKey, [...path, k], childParent);
+    });
+  }
+  if (JSON.stringify(before) === JSON.stringify(after)) return [];
+  return [{
+    path: path.join("."),
+    ...(before !== undefined ? { before: redactSecrets(before, keyName, parentPath) } : {}),
+    ...(after !== undefined ? { after: redactSecrets(after, keyName, parentPath) } : {}),
+  }];
+}
+
+export interface ConfigEditProposal {
+  /** True when save_config_section with the same arguments would save. */
+  valid: boolean;
+  /** Why it wouldn't, when `valid` is false. */
+  error?: string;
+  /** The sections the edit replaces. */
+  sections: string[];
+  /** What would change, leaf by leaf. Empty when the edit matches what is saved. */
+  changes: ConfigChange[];
+  scheduleDescription?: string | null;
+}
+
+/**
+ * The dry run of save_config_section: validates the same edits against
+ * the saved config and lists what would change. Writes nothing. The agent
+ * shows `changes` to the user and calls save_config_section with the same
+ * arguments once they approve.
+ */
+export function proposeConfigEdit(edits: ConfigSectionEdits): ConfigEditProposal {
+  const { update, saved } = sectionUpdate(edits, "propose_config_edit");
+  const current = readRawConfig();
+  const changes = saved.flatMap((section) => diffLeaves(current[section], update[section], section, [section], ""));
+  const preview = previewConfig(update);
+  const schedule = typeof update.schedule === "string" ? { scheduleDescription: describeCron(update.schedule) } : {};
+  return preview.ok
+    ? { valid: true, sections: saved, changes, ...schedule }
+    : { valid: false, error: preview.error, sections: saved, changes, ...schedule };
 }
 
 function rawAutoFire(): { killSwitch: boolean; rules: unknown[]; rest: Record<string, unknown> } {
@@ -262,6 +330,18 @@ export function registerConfigTools(server: McpServer): void {
       annotations: WRITE,
     },
     (args) => runTool(() => saveConfigSection(args)),
+  );
+
+  server.registerTool(
+    "propose_config_edit",
+    {
+      title: "Preview a criteria or schedule edit",
+      description:
+        "Dry run of save_config_section, with the same arguments: validates the edit against the saved config and returns `changes` (path, before, after for every value that would change) without writing anything. Show the user the changes, and call save_config_section with the same arguments only after they approve. Pay floors and secrets show as \"[redacted]\".",
+      inputSchema: ConfigSectionEditsSchema,
+      annotations: READ_ONLY,
+    },
+    (args) => runTool(() => proposeConfigEdit(args)),
   );
 
   server.registerTool(

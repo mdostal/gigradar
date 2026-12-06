@@ -122,6 +122,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `ingest_interview_invite` | write, idempotent | Create or update a round from a calendar invite's `.ics` text. |
 | `record_interview_debrief` | write, idempotent | How a round went and what was asked; answered questions go to answer memory. |
 | `generate_round_prep` | write | Generate and store one round's prep packet, carrying forward earlier rounds (LLM). |
+| `propose_config_edit` | read-only | Dry run of `save_config_section` with the same arguments: validates the edit and returns every value that would change (`path`, `before`, `after`; floors and secrets masked). Writes nothing; the agent shows the changes and saves only after the user approves. |
 | `save_config_section` | write | Replace whole sections: `profile`, `groups` (needs, role area, rates, rank buckets), `schedule` (cron), and the auto-draft / notify / auto-prep toggles. Validated before anything is written. |
 | `update_account` | write, idempotent | Add an account, replace the one with the same id, or remove one (`removeId`). `signIn.credentialRef` takes only an `env:` reference. Never edits a profile on the platform. |
 
