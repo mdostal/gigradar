@@ -4,12 +4,6 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
-### Added
-
-- **`list_inbox_mail` MCP tool.** Lists the mail outcomes and recruiter
-  leads the Today page used to show, without the mail link or mailbox
-  address (PANT-1559).
-
 ### Removed
 
 - **The dashboard is now one local page; everything else is in T3.**
@@ -55,6 +49,10 @@ All notable changes to this project are documented in this file.
   optional `annualAsk` covers full-time roles with no posted range.
 
 ### Added
+
+- **`list_inbox_mail` MCP tool.** Lists the mail outcomes and recruiter
+  leads the Today page used to show, without the mail link or mailbox
+  address (PANT-1559).
 
 - **T3 Code project settings and a `gigradar` skill.** The repo's
   `t3.json` gives T3 Code four project actions: Setup (`npm ci`, run when
