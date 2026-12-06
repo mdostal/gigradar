@@ -230,7 +230,8 @@ What went, in two slices:
 
 What each removed view is in T3: `list_gigs` and `open_shortlist` (lists),
 `get_gig`, `open_gig` and `explain_gate` (detail and gate reasons),
-`get_daily_brief` (Today), `get_metrics` (metrics), `get_weekly_review`,
+`get_daily_brief` (Today), `list_inbox_mail` (Today's mail outcomes and
+inbox leads, added with this slice), `get_metrics` (metrics), `get_weekly_review`,
 `list_application_due`, `list_drafts` and `open_draft` (draft review),
 `save_config_section`, `save_resume_rules`, `ingest_resume` and
 `set_submit_policy` (settings), `list_accounts` and `update_account`,

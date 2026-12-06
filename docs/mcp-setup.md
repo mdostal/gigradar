@@ -33,6 +33,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_gig` | read-only | One gig by key, with its gate verdict (each rule's outcome and reason) against its primary group. |
 | `explain_gate` | read-only | Why a gig passed or was rejected by a group, rule by rule, in the gate's own words. |
 | `get_status_summary` | read-only | Sources configured and needing attention, profile completeness, last scan. |
+| `list_inbox_mail` | read-only | What the mail sweep found: application outcomes read from mail and recruiter leads, newest first. No mail link or mailbox address. |
 | `get_metrics` | read-only | The metrics rollups: status and outcome counts, the draft funnel, daily discovered and submitted series, and assessment invites by kind and policy verdict. |
 | `list_content` | read-only | List applicant library metadata. |
 | `search_content` | read-only | Search enabled applicant library excerpts. |

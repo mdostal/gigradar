@@ -158,6 +158,7 @@ describe("createServer: tool registration", () => {
         "list_content",
         "list_drafts",
         "list_gigs",
+        "list_inbox_mail",
         "list_interview_rounds",
         "list_issues",
         "list_needs_answer",
