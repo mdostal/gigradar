@@ -209,6 +209,14 @@ an MCP server's tool directly), not a fork.
 
 ## What we drop (story 6, PANT-1559)
 
+**Status: partly shipped.** The T3 project settings (`t3.json`: Setup,
+Local page, Test and Typecheck actions) and the `gigradar` skill
+(`.claude/skills/gigradar/SKILL.md`) are in; `docs/mcp-setup.md`'s
+"T3 Code" section describes both. Nothing below has been removed yet.
+The trim waits on story 5 (PANT-1558), because removing `/setup` and the
+`/config` forms first would leave no way to set up a profile, and on the
+three open questions at the end of this doc.
+
 Once stories 4 and 5 reach parity:
 
 Status (2026-12-06): stories 4 and 5 are merged, and the trim is shipping in

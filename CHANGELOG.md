@@ -33,6 +33,12 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **T3 Code project settings and a `gigradar` skill.** The repo's
+  `t3.json` gives T3 Code four project actions: Setup (`npm ci`, run when
+  a worktree is created), Local page (`npm run dev`, previewed on
+  `127.0.0.1:3000`), Test and Typecheck. The `gigradar` skill tells an
+  agent in a T3 thread how to run the day-to-day loop through the MCP
+  server and which steps need the local page. See `docs/mcp-setup.md`.
 - **Set up GigRadar from a T3 thread.** The new `gigradar-setup` skill
   asks for your profile and criteria (attach a resume or LinkedIn PDF to
   an answer), shows what would change and saves only what you approve.
@@ -41,7 +47,6 @@ All notable changes to this project are documented in this file.
   `set_source_enabled`; `list_sources` now shows each source's settings.
   Saving the config now refuses a raw secret in a secret field (it must
   be an `env:VAR_NAME` reference), from any surface.
-
 - **One weekly review of every account.** Set `weeklyReview` (day, time,
   optional browser endpoint). Once a week the scheduler captures each
   account's profile and platform pages through an attached browser, or
