@@ -89,7 +89,7 @@ describe("saveRoundAction", () => {
     });
     expect(listApplicationLedger().find((a) => a.gigKey === KEY)?.stage).toBe("screen");
     expect(revalidatePath).toHaveBeenCalledWith("/pipeline");
-    expect(revalidatePath).toHaveBeenCalledWith("/today");
+    expect(revalidatePath).toHaveBeenCalledWith("/");
     expect(revalidatePath).toHaveBeenCalledWith(`/gigs/${encodeURIComponent(KEY)}/interview`);
   });
 
