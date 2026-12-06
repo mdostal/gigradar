@@ -26,7 +26,7 @@ import type { PrepPacketContent } from "@/lib/apply/prep";
 import type { ApplyProfileConfig, Profile } from "@/lib/types";
 import { generateDraftAction, generatePrepPacketAction } from "../../../actions";
 import { canGenerateDraft, draftButtonLabel } from "../../../dashboard-draft";
-import { formatDate, formatRate, OUTCOME_LABEL, STATUS_LABEL, TIER_BADGE_FALLBACK_STYLE, TIER_BADGE_STYLE } from "../../../dashboard-client";
+import { formatDate, formatRate, OUTCOME_LABEL, STATUS_LABEL, TIER_BADGE_FALLBACK_STYLE, TIER_BADGE_STYLE } from "../../../gig-display";
 import { useOpenExternalLink } from "@/lib/tauri/use-open-external-link";
 import { ExternalLinkFeedbackToast } from "@/lib/tauri/external-link-feedback-toast";
 import { RoundsPanel } from "./rounds-panel";

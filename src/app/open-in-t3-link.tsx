@@ -11,7 +11,7 @@ export function OpenInT3Link({ kind, itemKey, label }: { kind: T3PromptSubject["
       rel="noopener noreferrer"
       title={`Open ${label} in T3`}
       aria-label={`Open ${label} in T3`}
-      className="rounded-md border border-theme-surface-border px-1.5 py-1 text-xs text-theme-text-dim opacity-0 transition-opacity hover:bg-theme-surface-raised hover:text-theme-text group-hover:opacity-100 focus-visible:opacity-100"
+      className="rounded-md border border-theme-surface-border px-1.5 py-1 text-xs text-theme-text-dim hover:bg-theme-surface-raised hover:text-theme-text"
     >
       T3
     </a>
