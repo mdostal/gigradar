@@ -211,6 +211,13 @@ an MCP server's tool directly), not a fork.
 
 Once stories 4 and 5 reach parity:
 
+Status (2026-12-06): stories 4 and 5 are merged, and the trim is shipping in
+slices. Slice 1 removed `/chat`, `contextual-chat/` and `src/lib/chat/`;
+rows link to a T3 prompt draft (`src/lib/t3/prompt-link.ts`) instead. The
+chat tables in the store stay so existing databases still open. The
+Electron/Tauri shells and profile-assist stay until the founder answers
+open questions 1 and 2.
+
 - Pages: `/`, `/[group]`, `/gigs`, `/[group]/gigs`, `/today`, `/metrics`,
   `/drafts`, `/chat`, `/profile-assist`, `/setup`, `/gigs/[key]/interview`,
   and the `/config` section forms except Connections and Automation.
