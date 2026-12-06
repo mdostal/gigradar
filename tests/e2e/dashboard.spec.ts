@@ -14,8 +14,8 @@ import { expect, test } from "@playwright/test";
 test("the giglist loads and shows the seeded gigs with correct fields", async ({ page }) => {
   await page.goto("/gigs");
 
-  await expect(page.getByRole("link", { name: "Fractional CTO at Acme" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Fractional CTO at Northwind" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Fractional CTO at Acme", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Fractional CTO at Northwind", exact: true })).toBeVisible();
 
   const row = page.locator("tr", { has: page.getByRole("link", { name: "Fractional CTO at Acme" }) });
   await expect(row.getByText("Acme Robotics")).toBeVisible();
