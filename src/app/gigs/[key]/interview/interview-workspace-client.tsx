@@ -20,13 +20,14 @@
 import Link from "next/link";
 import { PeopleNoteForm } from "./people-note-form";
 import { useRouter } from "next/navigation";
+import { OpenInT3Link } from "../../../open-in-t3-link";
 import { useState, useTransition } from "react";
 import type { StoredDraft, StoredGig, StoredInterviewRound } from "@/lib/store";
 import type { PrepPacketContent } from "@/lib/apply/prep";
 import type { ApplyProfileConfig, Profile } from "@/lib/types";
 import { generateDraftAction, generatePrepPacketAction } from "../../../actions";
 import { canGenerateDraft, draftButtonLabel } from "../../../dashboard-draft";
-import { formatDate, formatRate, OUTCOME_LABEL, STATUS_LABEL, TIER_BADGE_FALLBACK_STYLE, TIER_BADGE_STYLE } from "../../../dashboard-client";
+import { formatDate, formatRate, OUTCOME_LABEL, STATUS_LABEL, TIER_BADGE_FALLBACK_STYLE, TIER_BADGE_STYLE } from "../../../gig-display";
 import { useOpenExternalLink } from "@/lib/tauri/use-open-external-link";
 import { ExternalLinkFeedbackToast } from "@/lib/tauri/external-link-feedback-toast";
 import { RoundsPanel } from "./rounds-panel";
@@ -121,13 +122,14 @@ export function InterviewWorkspaceClient({
         setDraftError(result.error);
         return;
       }
-      router.push("/drafts");
+      // The draft review page is gone (PANT-1559): show the new draft here; review it in T3.
+      router.refresh();
     });
   }
 
   return (
     <main className="mx-auto max-w-4xl p-6">
-      <Link href="/gigs" className="text-sm font-medium text-theme-text-dim hover:underline">
+      <Link href="/#gigs" className="text-sm font-medium text-theme-text-dim hover:underline">
         ← All Gigs
       </Link>
 
@@ -271,12 +273,7 @@ export function InterviewWorkspaceClient({
               {draft.approvedAt && ` · Approved ${formatDate(draft.approvedAt)}`}
               {draft.submittedAt && ` · Submitted ${formatDate(draft.submittedAt)}`}
             </p>
-            <Link
-              href="/drafts"
-              className="rounded-md border border-theme-surface-border bg-theme-surface px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised"
-            >
-              Review on /drafts
-            </Link>
+<OpenInT3Link kind="draft" itemKey={gig.key} label={gig.title} />
           </div>
         ) : canGenerateDraft(gig.tier) ? (
           <div className="mt-2">
@@ -288,7 +285,7 @@ export function InterviewWorkspaceClient({
             >
               {isGeneratingDraft ? "Generating…" : draftButtonLabel(false)}
             </button>
-            <p className="mt-1 text-xs text-theme-text-dim">Generates a real draft, staged for your review on /drafts. Whether it is then sent for you follows your submit policy.</p>
+            <p className="mt-1 text-xs text-theme-text-dim">Generates a real draft, staged for your review in T3 (open_draft). Whether it is then sent for you follows your submit policy.</p>
           </div>
         ) : (
           <p className="mt-2 text-sm text-theme-text-dim">This gig is tier "red" — no draft can be generated for it.</p>

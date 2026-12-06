@@ -43,7 +43,7 @@ export async function SessionAlerts() {
         {loginUrl && SOURCES_OFFERING_GOOGLE_SSO.includes(source.id) && (
           <a className="underline" href={loginUrl} target="_blank" rel="noreferrer">Sign in with Google in your browser</a>
         )}
-        <a className="underline" href="/config/sources">Manage connection</a>
+        <a className="underline" href="/#settings">Manage connection</a>
       </li>,
     );
   }

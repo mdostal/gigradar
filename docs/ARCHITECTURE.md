@@ -703,7 +703,43 @@ leaves no orphaned `next-server` process behind, and launching with port
 3000 already occupied by an unrelated real service (not gigradar) falls
 back to a free port and starts successfully instead of failing outright.
 
-## The dashboard (`src/app/page.tsx`) and the giglist (`src/app/gigs/`)
+## The local fallback page (`src/app/page.tsx`, PANT-1559)
+
+The UI is T3 Code threads over the MCP server (`docs/t3-integration.md`).
+gigradar itself serves one page for what must work offline or must not
+pass through a model, at `/`:
+
+- **Needs you** (`issues/issues-client.tsx`): open issues, the
+  verification co-pilot, Retry source.
+- **Connections, automation and LLM key** (`config/config-client.tsx`,
+  rendered with `sections={["connections", "automation", "llm"]}`):
+  Google connection, sources with Capture login, auto-fire rules with the
+  kill switch, the apply profile, the LLM key form. The form's draft state
+  still carries every `Config` field, so Save writes back the sections
+  whose editors are gone unchanged (pinned by
+  `tests/e2e/fallback-page.spec.ts`).
+- **Gmail** (`config/mail-client.tsx`).
+- **Approved drafts** (`fallback/approved-drafts.tsx`): copy-ready text,
+  Copy, and Mark submitted (`markSubmittedAction`), the one draft write
+  the page keeps.
+- **Gigs** (`fallback/gig-rows.ts`): read-only, open green and yellow
+  gigs, green first, capped at `FALLBACK_GIG_LIMIT`.
+
+Every gig and draft has an "Open in T3" link (`open-in-t3-link.tsx`,
+`src/lib/t3/prompt-link.ts`). The page reads config with
+`readRawConfig()` only. Server actions revalidate `/`.
+
+Still served alongside it: `/pipeline`, `/gigs/[key]/interview`, `/apply`,
+`/applied`, `/content`, `/evals`, `/profile`, `/profile-assist`.
+
+The sections below that describe the dashboard, the giglist, Today, the
+`/config` section pages, the setup wizard, `/metrics`, `/issues` and
+`/drafts` are history: those routes and their components were removed in
+PANT-1559. They stay because the `src/lib` behaviour they explain
+(gating, bands, drafts, issues, config saving) is unchanged and is what
+the MCP tools call.
+
+## History: the dashboard (`src/app/page.tsx`) and the giglist (`src/app/gigs/`), removed in PANT-1559
 
 Two separate routes, deliberately — owner's own correction that landed the
 split: "the table view IS NOT THE DASHBOARD — that is our giglist or all
@@ -799,6 +835,12 @@ action) for every Server Action in this app to follow, including
    mutation invalidates.
 
 ## The config editor (`src/app/config/`)
+
+> PANT-1559: only the Connections, Automation and LLM key sections of this
+> form still render, on the local fallback page. The `/config` routes, the
+> section dashboard and the other editors described below were removed;
+> those settings are edited with `save_config_section` and the other MCP
+> config tools.
 
 Covers the full `Config` shape (`src/lib/types.ts`): Profile, Groups (each
 with its own Needs/engagementProfiles/RoleArea/tierScoring/aiVerify),
@@ -1203,6 +1245,11 @@ correctness, the FK relationship genuinely enforced, and the
 failure).
 
 ### The draft review/approve UI (`draft-review-ui` story)
+
+> PANT-1559: `/drafts` was removed. Drafts are reviewed, edited and
+> approved in T3 (`open_draft`, `update_draft_content`, `set_draft_status`);
+> the store functions and server actions below are unchanged, and the
+> fallback page keeps Mark submitted.
 
 Wires the foundation above into a real UI — `/drafts` plus a "Generate
 draft" entry point on the dashboard.

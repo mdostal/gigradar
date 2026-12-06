@@ -89,7 +89,7 @@ const validConfig = {
 };
 
 describe("saveConfigAction: successful save (first-run, no config.json yet)", () => {
-  it("writes the document, returns {ok:true,data}, and calls revalidatePath('/config')", async () => {
+  it("writes the document, returns {ok:true,data}, and calls revalidatePath('/')", async () => {
     expect(fs.existsSync(getConfigPath())).toBe(false);
 
     const result = await saveConfigAction(validConfig);
@@ -102,7 +102,7 @@ describe("saveConfigAction: successful save (first-run, no config.json yet)", ()
     expect(onDisk.profile.name).toBe("Ada");
 
     expect(revalidatePath).toHaveBeenCalledTimes(1);
-    expect(revalidatePath).toHaveBeenCalledWith("/config");
+    expect(revalidatePath).toHaveBeenCalledWith("/");
   });
 });
 

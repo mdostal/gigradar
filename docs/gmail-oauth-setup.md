@@ -11,7 +11,7 @@ its own Google Cloud OAuth client.
 requests `gmail.modify` when enabled for a mailbox. Scheduling replies use a
 separate, optional `gmail.send` grant.
 
-**The short way**: open **Config → Mail** and choose **Add a mailbox**. The
+**The short way**: open the Gmail section of the local page (`/`) and choose **Add a mailbox**. The
 page walks through the steps below, shows the redirect URI for the port
 gigradar is running on, saves the client id and secret for you, and checks
 the connection with one read. The rest of this page is the same thing by
@@ -76,7 +76,7 @@ Same `env:VAR_NAME` convention as every other secret in gigradar's
 `config.json` (see `docs/ARCHITECTURE.md`'s "Secrets" section) — never a
 raw value directly in `config.json`.
 
-In your gigradar data directory's `.env` (via `/config`, or hand-edit):
+In your gigradar data directory's `.env` (via the Gmail section of the local page at `/`, or hand-edit):
 
 ```
 GMAIL_OAUTH_CLIENT_ID=your-client-id-here.apps.googleusercontent.com
@@ -97,11 +97,11 @@ In `config.json`, add a source with `kind: "gmail-digest"`:
 }
 ```
 
-(Or use `/config`'s "Connect Gmail" flow, which writes this for you.)
+(Or use the local page's "Connect Gmail" flow, which writes this for you.)
 
 ## 6. Connect
 
-In `/config`, click **Connect Gmail** on the source you just added. You'll
+On the local page (`/`), click **Connect Gmail** on the source you just added. You'll
 be sent to Google's real consent screen, then redirected back — gigradar
 never sees your Gmail password, only the token Google issues after you
 approve.
@@ -110,19 +110,19 @@ approve.
 
 Each scheduled radar scan checks enabled Gmail digest connections for application-related messages, including messages from outside the configured digest sender list. It searches the last 120 days and skips messages already linked or dismissed as pitches. It uses the existing Gmail read-only permission and works locally without sending follow-up email text to an LLM.
 
-Open **Today → Waiting on me** or call MCP `get_status_summary` for the requested actions. Matches use the gig's company and role title, or a previously linked Gmail thread. Ambiguous or unmatched messages can still appear with an action, but they leave gig status alone. A matching confirmation can mark a gig applied, and a matching decline can archive it as rejected. Personal Gmail messages asking for a CV are filtered out.
+Call MCP `get_status_summary` for the requested actions (`waitingOnMe`). Matches use the gig's company and role title, or a previously linked Gmail thread. Ambiguous or unmatched messages can still appear with an action, but they leave gig status alone. A matching confirmation can mark a gig applied, and a matching decline can archive it as rejected. Personal Gmail messages asking for a CV are filtered out.
 
 
-**Today** also shows **Mail outcomes** and **Inbox leads**. The sweep recognizes a direct recruiter lead when the subject names the role and company (for example, `New role: Staff Engineer at Example Labs`) and the current message includes a labeled HTTPS posting link such as `Job posting: https://example.com/jobs/staff`. Leads that clear the configured matching rules and duplicate checks enter the ordinary application queue. Digest-sender extraction remains available through the Gmail digest source. Follow-up replies are handled in Gmail using the thread link.
+MCP `list_inbox_mail` lists the mail outcomes and inbox leads. The sweep recognizes a direct recruiter lead when the subject names the role and company (for example, `New role: Staff Engineer at Example Labs`) and the current message includes a labeled HTTPS posting link such as `Job posting: https://example.com/jobs/staff`. Leads that clear the configured matching rules and duplicate checks enter the ordinary application queue. Digest-sender extraction remains available through the Gmail digest source. Follow-up replies are handled in Gmail using the thread link.
 
 ## Several mailboxes
 
-Add one source row per mailbox under **Config → Mail**. Each Gmail mailbox
+Add one source row per mailbox in the Gmail section of the local page. Each Gmail mailbox
 signs in separately and keeps its own token; they all use the one OAuth
 client above. The page shows each mailbox's state (connected, needs
 sign-in, failing) and when it was last read. gigradar reads every connected
-mailbox once a day; when a sign-in expires, **Today** lists it as something
-to do.
+mailbox once a day; when a sign-in expires, the mailbox shows as needing sign-in
+there.
 
 ## IMAP, for mail without an OAuth client
 
@@ -155,7 +155,7 @@ Automatic "we received your application" mail can bury the few messages
 that need you. gigradar can move those receipts under a label and out of
 the inbox. This is off for every mailbox until you turn it on.
 
-On **Config → Mail**, each mailbox has a **File automatic "application
+In the Gmail section of the local page, each mailbox has a **File automatic "application
 received" receipts** switch, a label (or IMAP folder) name, and a **Dry
 run** option. Or set it on the mailbox's row in `config.json`:
 
@@ -168,7 +168,7 @@ run** option. Or set it on the mailbox's row in `config.json`:
   assessment requests, questions, anything with a date or a request in it,
   and anything it is unsure about stay in the inbox. Nothing is deleted.
 - **Dry run.** With the dry run on, nothing in the mailbox changes; the
-  **Filed receipts** list on the Mail page shows what would move. Turn the
+  **Filed receipts** list in that section shows what would move. Turn the
   dry run off when the list looks right.
 - **Undo.** Every move is listed there with the message id, and **Undo**
   puts the message back in the inbox and takes the label off. A message
@@ -193,12 +193,12 @@ is registered to another address:
 ```
 
 When applications went out from an address that no connected mailbox
-receives, the dashboard and **Config → Mail** say so, since replies to that
+receives, the Gmail section of the local page says so, since replies to that
 address are not being read.
 
 ## Job-alert digests from connected IMAP or a browser session
 
-For a mailbox already connected in Config → Mail, add a digest source and set
+For a mailbox already connected on the local page, add a digest source and set
 `settings.digestMailboxId` to the id of the enabled IMAP mailbox. This uses its
 existing connection for alert emails. The IMAP mailbox still handles its own
 application outcomes. The digest reads up to 20 recent matching messages per
@@ -228,8 +228,8 @@ imported records when checking for duplicate applications across sources.
 ## Scheduling replies
 
 In the apply profile, add an HTTP(S) booking URL, optional meeting-type
-overrides, or proposed times with UTC offsets. Scheduling requests appear in
-Today under **Reply**. A configured booking URL takes priority over proposed
+overrides, or proposed times with UTC offsets. Scheduling requests are listed by
+`list_scheduling_requests`. A configured booking URL takes priority over proposed
 times. With neither a link nor future times, the request stays visible until
 the profile can supply a draft. Gigradar checks for a later reply first and
 closes the item if it finds one.
@@ -241,19 +241,19 @@ closes the item if it finds one.
 - For board snapshots, pass `thread.lastInboundAt`, `thread.replied`, and
   optionally `thread.inboundText` and `thread.sender` on the application row
   in `import_tracker_rows`. This uses the saved snapshot as reply evidence.
-  Reply on the board using the draft from Today. Import a fresh snapshot to
+  Reply on the board using the drafted reply. Import a fresh snapshot to
   update the reply state after answering.
 
 The default policy is **On approval**. Drafts can be copied and sent by
 hand with the read connection alone. **Manual** keeps delivery with the
 applicant. **Auto** can deliver an eligible draft when the sender or the
-application stage matches a configured rule. Set the policy under
-**Config → Mail** or with `set_scheduling_policy` over MCP. The global
+application stage matches a configured rule. Set the policy in the
+Gmail section of the local page or with `set_scheduling_policy` over MCP. The global
 kill switch stops connected sends in every mode.
 
 ### Optional Gmail sending
 
-Add the second redirect URI shown for your mailbox in **Config → Mail**
+Add the second redirect URI shown for your mailbox in the Gmail section of the local page
 to your Google OAuth client. On the default port it is
 `http://127.0.0.1:3000/api/oauth/gmail-send/callback`. Add
 `https://www.googleapis.com/auth/gmail.send` and

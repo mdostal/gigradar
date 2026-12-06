@@ -9,7 +9,6 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import type { FiledReceipt } from "@/lib/inbox/receipt-filing";
-import { FiledReceiptsNotice } from "../../mail-coverage-notice";
 import { FiledReceiptsList, ReceiptFilingSettingsRow } from "../receipt-filing-client";
 
 const move = (fields: Partial<FiledReceipt>): FiledReceipt => ({
@@ -56,14 +55,5 @@ describe("ReceiptFilingSettingsRow", () => {
     expect(html).toContain("Dry run: only list what would move");
     expect(html).toContain("Folder");
     expect(html).not.toContain("gmail.modify");
-  });
-});
-
-describe("FiledReceiptsNotice", () => {
-  it("links the dashboard to the log, and says nothing when no receipt is filed", () => {
-    expect(renderToStaticMarkup(createElement(FiledReceiptsNotice, { moved: 0 }))).toBe("");
-    const html = renderToStaticMarkup(createElement(FiledReceiptsNotice, { moved: 2 }));
-    expect(html).toContain("2 application receipts are filed");
-    expect(html).toContain('href="/config/mail#filed-receipts"');
   });
 });
