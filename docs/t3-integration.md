@@ -99,9 +99,12 @@ Legend for **Decision**:
 
 ## MCP tools (story 3, PANT-1556)
 
-Shipped in PANT-1556; `docs/mcp-setup.md` has the final tool table. Deferred
-to story 5: `add_source`, `set_source_enabled`, `ingest_resume`,
-`remove_resume` (and `propose_config_edit`; `save_config_section` shipped).
+Shipped in PANT-1556; `docs/mcp-setup.md` has the final tool table. Story 5
+(PANT-1558) shipped the rest: `propose_config_edit` (a dry run of
+`save_config_section` that returns the changes), `add_source`,
+`set_source_enabled`, `ingest_resume` and `remove_resume`, plus the
+`gigradar-setup` skill (`.claude/skills/gigradar-setup/SKILL.md`) that runs
+setup in a thread.
 `resolve_issue` and `engage_kill_switch` shipped as write, idempotent.
 
 Every tool carries MCP `annotations`. T3 asks before an MCP App runs any
@@ -125,8 +128,10 @@ read-only skips the user's consent, and that is a bug.
 | `update_draft_content`, `set_draft_status` | new | write |
 | `mark_draft_submitted` | new | write. Description: "records that the user submitted this themselves; sends nothing" |
 | `resolve_issue` | new | write |
-| `propose_config_edit` / `save_config_section`, `set_source_enabled`, `add_source` | new (story 5 may own these) | write |
-| `ingest_resume`, `remove_resume` | new (story 5 may own these) | write (`remove_resume` destructive) |
+| `propose_config_edit` | shipped (story 5) | read-only (dry run) |
+| `save_config_section`, `add_source` | shipped | write |
+| `set_source_enabled` | shipped (story 5) | write, idempotent |
+| `ingest_resume`, `remove_resume` | shipped (story 5) | write (`remove_resume` idempotent, destructive) |
 | `engage_kill_switch` | new | write. It can only turn auto-fire **off**. |
 
 Rules that bind every tool:

@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { decrypt, encrypt, isEncryptedEnvelope } from "../../security/vault.js";
 import { getConfigPath } from "../load.js";
-import { readRawConfig, saveConfig } from "../save.js";
+import { previewConfig, readRawConfig, saveConfig } from "../save.js";
 
 // Same isolation pattern as load.test.ts: every test points XDG_DATA_HOME
 // (config.json's location) AND XDG_CONFIG_HOME (the vault key's location —
@@ -583,5 +583,69 @@ describe("saveConfig: read-merge-write sources (adapter-batch-public-boards acti
     // not as desired behavior.
     expect(result.data.sources).toHaveLength(3);
     expect(result.data.sources.find((s) => s.id === "braintrust")).toBeUndefined();
+  });
+});
+
+describe("saveConfig: raw secrets are refused (PANT-1558)", () => {
+  const PASTED = "sk-live-pasted-into-a-thread-7c1e";
+
+  it("refuses a raw value in a source's apiKey, names the field and never the value, and writes nothing", () => {
+    writeEncryptedConfig(validConfig);
+    const before = readRawFileBytes();
+    const result = saveConfig({ sources: [{ id: "braintrust", enabled: true, settings: { apiKey: PASTED } }] });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("expected the raw secret to be refused");
+    expect(result.error).toContain("sources.0.settings.apiKey");
+    expect(result.error).toContain("env:VAR_NAME");
+    expect(result.error).not.toContain(PASTED);
+    expect(readRawFileBytes()).toBe(before);
+  });
+
+  it("refuses raw values nested under any secret-shaped key, including inside arrays", () => {
+    const result = saveConfig({
+      ...validConfig,
+      sources: [{ id: "board", enabled: true, settings: { auth: { token: PASTED }, cookies: ["sid=abc"] } }],
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toContain("sources.0.settings.auth");
+    expect(result.error).toContain("sources.0.settings.cookies.0");
+    expect(fs.existsSync(getConfigPath())).toBe(false);
+  });
+
+  it("accepts env: references, the known enum values and search keywords under secret-shaped names", () => {
+    const result = saveConfig({
+      ...validConfig,
+      llmCredentialKind: "api-key",
+      sources: [{ id: "board", enabled: true, settings: { apiKey: "env:BOARD_KEY", customAuth: "browser-session", searchKeywords: ["cto"], sessionExpiryCookieNames: ["li_at"] } }],
+    });
+    expect(result.ok, result.ok ? "" : result.error).toBe(true);
+  });
+
+  it("keeps a raw value already on disk (pasted by hand earlier) from blocking an unrelated edit to the same section", () => {
+    writeConfig({ ...validConfig, sources: [{ id: "braintrust", enabled: true, settings: { apiKey: PASTED } }] });
+    const result = saveConfig({ sources: [{ id: "braintrust", enabled: false, settings: { apiKey: PASTED } }] });
+    expect(result.ok, result.ok ? "" : result.error).toBe(true);
+    // ...but replacing it with a different raw value is refused.
+    expect(saveConfig({ sources: [{ id: "braintrust", enabled: false, settings: { apiKey: `${PASTED}-new` } }] }).ok).toBe(false);
+  });
+
+  it("refuses the get_config mask written back as a value", () => {
+    writeConfig({ ...validConfig, sources: [{ id: "braintrust", enabled: true, settings: { apiKey: "env:KEY" } }] });
+    expect(saveConfig({ sources: [{ id: "braintrust", enabled: true, settings: { apiKey: "[redacted]" } }] }).ok).toBe(false);
+  });
+});
+
+describe("previewConfig", () => {
+  it("returns what saveConfig() would write, and writes nothing", () => {
+    writeEncryptedConfig(validConfig);
+    const before = readRawFileBytes();
+    const result = previewConfig({ schedule: "0 8 * * *" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.schedule).toBe("0 8 * * *");
+    expect(result.data.profile.name).toBe("Ada");
+    expect(readRawFileBytes()).toBe(before);
+    expect(previewConfig({ sources: [{ id: "x", enabled: true, settings: { apiKey: "raw" } }] }).ok).toBe(false);
   });
 });
