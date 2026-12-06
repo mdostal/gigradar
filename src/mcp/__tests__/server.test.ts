@@ -112,6 +112,7 @@ describe("createServer: tool registration", () => {
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name).sort()).toEqual([
         "add_content",
+        "add_source",
         "answer_needed",
         "approve_scheduling_reply",
         "audit_profiles",
@@ -147,6 +148,7 @@ describe("createServer: tool registration", () => {
         "import_source_snapshot",
         "import_tracker_rows",
         "ingest_interview_invite",
+        "ingest_resume",
         "list_accounts",
         "list_answers",
         "list_application_due",
@@ -182,6 +184,7 @@ describe("createServer: tool registration", () => {
         "record_networking_opportunity",
         "remember_answer",
         "remember_person",
+        "remove_resume",
         "report_browser_apply",
         "reserve_networking_suggestions",
         "resolve_issue",
@@ -198,6 +201,7 @@ describe("createServer: tool registration", () => {
         "set_application_stage",
         "set_draft_status",
         "set_scheduling_policy",
+        "set_source_enabled",
         "set_submit_policy",
         "set_weekly_review_action_status",
         "submit_application",

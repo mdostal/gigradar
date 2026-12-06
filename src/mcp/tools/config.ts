@@ -21,7 +21,9 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import { resolveLlmCredential } from "../../lib/config/env-store.js";
 import { ResumeRulesEditSchema, saveResumeRules } from "../../lib/config/resume-rules.js";
+import { ingestResumeFile, removeStoredResume } from "../../lib/documents/resume-ingest.js";
 import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
 import { previewConfig, readRawConfig, saveConfig } from "../../lib/config/save.js";
 import { isRawSecretValue } from "../../lib/config/secret-fields.js";
@@ -322,6 +324,34 @@ export function registerConfigTools(server: McpServer): void {
       annotations: READ_ONLY,
     },
     () => runTool(listResumes),
+  );
+
+  server.registerTool(
+    "ingest_resume",
+    {
+      title: "Take a resume from an attachment",
+      description:
+        "Store a resume or LinkedIn PDF the user attached (in T3, a question attachment's local path) and read roles and skills from it. The file is stored encrypted and linked as a resume (needs the email applications go out under: pass `email` the first time); its text and stored path are never returned. `extracted` roles/skills are suggestions: propose them with propose_config_edit and save only after the user approves. Accepts .pdf, .txt and .md up to 10 MB.",
+      inputSchema: {
+        path: z.string().min(1).describe("Absolute path to the attached file."),
+        label: z.string().min(1).max(120).optional().describe("Name shown in list_resumes; defaults to the file name."),
+        email: z.string().email().optional().describe("The email applications go out under. Only needed when none is saved yet."),
+      },
+      annotations: WRITE,
+    },
+    (args) => runTool(() => ingestResumeFile(args, resolveLlmCredential())),
+  );
+
+  server.registerTool(
+    "remove_resume",
+    {
+      title: "Remove a stored resume",
+      description:
+        "Delete one stored resume (id from list_resumes): its encrypted file and its record. Other resumes are kept. Refused while a resume rule or the default resume names it; re-point those with save_resume_rules first. Confirm with the user first.",
+      inputSchema: { resumeId: z.string().min(1).describe("The resume id from list_resumes.") },
+      annotations: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+    },
+    (args) => runTool(() => removeStoredResume(args.resumeId)),
   );
 
   server.registerTool(

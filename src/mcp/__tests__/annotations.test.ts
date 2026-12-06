@@ -96,6 +96,10 @@ const EXPECTED = {
   generate_round_prep: WRITE,
   save_config_section: WRITE,
   propose_config_edit: READ_ONLY,
+  ingest_resume: WRITE,
+  remove_resume: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  add_source: WRITE,
+  set_source_enabled: WRITE_IDEMPOTENT,
   update_account: WRITE_IDEMPOTENT,
   save_resume_rules: WRITE_IDEMPOTENT,
   list_scheduling_requests: READ_ONLY,
@@ -108,7 +112,7 @@ const EXPECTED = {
 } as const;
 
 /** Tools that discard data: the gig merge, and deleting a stored resume (PANT-1558). */
-const DESTRUCTIVE = new Set(["merge_gigs"]);
+const DESTRUCTIVE = new Set(["merge_gigs", "remove_resume"]);
 
 describe("tool annotations", () => {
   it("every tool carries its expected annotations, title and description", async () => {
