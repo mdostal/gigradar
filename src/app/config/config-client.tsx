@@ -1745,9 +1745,13 @@ function AutoFireRulesEditor({
  * on Save — the same `{ok,error}` Server Action convention
  * `updateGigStatusAction` established (src/app/actions.ts).
  */
-/** config-dashboard-and-section-pages story: each real /config/<section> route mounts this SAME component with a different activeSection, so only that one section's <section> block (already individually wrapped below) renders — the field logic/validation/draft state itself is unchanged, this only changes what's visible per route. */
-/** "match-quality" and "rank-buckets" are real CONFIG_SECTIONS entries but are NEVER routed through THIS component — see [section]/page.tsx's own branch and match-quality-client.tsx/rank-bucket-client.tsx's own header comments for why: the owner's explicit direction was small, standalone settings surfaces, not more additions to this file. */
-export type ConfigSection = "profile" | "sources" | "accounts" | "groups" | "schedule" | "automation" | "appearance" | "match-quality" | "rank-buckets" | "mail";
+/**
+ * PANT-1559: the sections the local fallback page still shows. Everything
+ * else in the config (profile, groups, needs, schedule) is edited from a T3
+ * thread through the MCP tools; the draft still carries those fields so a
+ * save here writes them back unchanged.
+ */
+export type FallbackSection = "connections" | "automation" | "llm";
 
 /**
  * Real bug, live-reproduced 2026-09-10 (owner's own BTG dogfood session):
@@ -1779,7 +1783,7 @@ export function ConfigClient({
   sourcesWithOpenIssues: sourcesWithOpenIssuesList,
   trackerSourceIds = [],
   accountOffers = [],
-  activeSection,
+  sections,
 }: {
   initial: Config;
   portunusAvailable: boolean;
@@ -1788,7 +1792,7 @@ export function ConfigClient({
   trackerSourceIds?: string[];
   /** PANT-1941: saved sources whose platform has no account entry yet. */
   accountOffers?: AccountOffer[];
-  activeSection: ConfigSection;
+  sections: readonly FallbackSection[];
 }) {
   const sourcesWithOpenIssues = new Set(sourcesWithOpenIssuesList);
   const [draft, setDraft] = useState<DraftConfig>(() => configToDraft(initial));
@@ -2358,97 +2362,12 @@ export function ConfigClient({
         </div>
       )}
 
-      {activeSection === "profile" && (
+      {sections.includes("llm") && (
       <section className={sectionClass}>
-        <h2 className="text-lg font-semibold text-theme-text">Profile</h2>
+        <h2 className="text-lg font-semibold text-theme-text">LLM API key</h2>
         <div className="mt-3 flex flex-col gap-3">
-          <label>
-            <span className={labelClass}>Name</span>
-            <input
-              type="text"
-              value={draft.profile.name}
-              onChange={(e) => setDraft({ ...draft, profile: { ...draft.profile, name: e.target.value } })}
-              className={inputClass}
-            />
-          </label>
-          <StringListEditor
-            label="Roles"
-            values={draft.profile.roles}
-            onChange={(roles) => setDraft({ ...draft, profile: { ...draft.profile, roles } })}
-            placeholder="e.g. Fractional CTO"
-          />
-          <StringListEditor
-            label="Skills"
-            values={draft.profile.skills}
-            onChange={(skills) => setDraft({ ...draft, profile: { ...draft.profile, skills } })}
-            placeholder="e.g. TypeScript"
-          />
-          {roleSkillOverlap.length > 0 && (
-            <div role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800">
-              {roleSkillOverlap.length === 1
-                ? `"${roleSkillOverlap[0]}" appears in both Roles and Skills — probably a role title that landed in the wrong field.`
-                : `These appear in both Roles and Skills — probably role titles that landed in the wrong field: ${roleSkillOverlap.map((s) => `"${s}"`).join(", ")}.`}{" "}
-              You can still save as-is; this is just a heads-up.
-            </div>
-          )}
-          <label>
-            <span className={labelClass}>Timezone</span>
-            <input
-              type="text"
-              value={draft.profile.timezone}
-              onChange={(e) => setDraft({ ...draft, profile: { ...draft.profile, timezone: e.target.value } })}
-              placeholder="e.g. America/Chicago"
-              className={inputClass}
-            />
-          </label>
-
-          <CheckboxField
-            label="Set a home base (optional)"
-            checked={draft.profile.homeBaseEnabled}
-            onChange={(homeBaseEnabled) => setDraft({ ...draft, profile: { ...draft.profile, homeBaseEnabled } })}
-          />
-          {draft.profile.homeBaseEnabled && (
-            <div className="grid grid-cols-3 gap-2 pl-5">
-              <label>
-                <span className={labelClass}>City</span>
-                <input
-                  type="text"
-                  value={draft.profile.homeBaseCity}
-                  onChange={(e) =>
-                    setDraft({ ...draft, profile: { ...draft.profile, homeBaseCity: e.target.value } })
-                  }
-                  className={inputClass}
-                />
-              </label>
-              <label>
-                <span className={labelClass}>Latitude</span>
-                <input
-                  type="number"
-                  step="any"
-                  value={draft.profile.homeBaseLat}
-                  onChange={(e) =>
-                    setDraft({ ...draft, profile: { ...draft.profile, homeBaseLat: e.target.value } })
-                  }
-                  className={inputClass}
-                />
-              </label>
-              <label>
-                <span className={labelClass}>Longitude</span>
-                <input
-                  type="number"
-                  step="any"
-                  value={draft.profile.homeBaseLng}
-                  onChange={(e) =>
-                    setDraft({ ...draft, profile: { ...draft.profile, homeBaseLng: e.target.value } })
-                  }
-                  className={inputClass}
-                />
-              </label>
-            </div>
-          )}
-
-          <div className="mt-2 border-t border-theme-surface-border pt-3">
-            <span className={labelClass}>LLM provider &amp; credential</span>
+          <div>
+            <span className={labelClass}>Provider and credential</span>
             <p className="text-xs text-theme-text-dim">
               This choice saves with this form&rsquo;s Save button below.
             </p>
@@ -2534,224 +2453,11 @@ export function ConfigClient({
               </>
             )}
           </div>
-
-          <div className="border-t border-theme-surface-border pt-3">
-            <span className={labelClass}>Extract from resume/link</span>
-            <p className="text-xs text-theme-text-dim">
-              Sends the resume and/or link content to Anthropic&rsquo;s API using the key above. Extracted
-              roles/skills are MERGED into the Roles/Skills fields above (existing entries are kept, never
-              overwritten) — review and edit as needed, nothing is saved until you click &ldquo;Save
-              config&rdquo; below. GitHub profiles and personal portfolio/blog links work well; LinkedIn
-              links are not reliably supported (bot-walled against unauthenticated fetches). Uploading a
-              resume also saves it (encrypted) so gigradar can reuse it later — e.g. a real ATS-format check
-              in prep packets, or the co-pilot's resume-vs-gig fit comparison once you have 2+ on file —
-              without asking you to re-upload every time. Each upload ADDS a new stored resume; nothing is
-              overwritten, so you can keep a general resume alongside role-specific tailored versions.
-            </p>
-            {draft.applyProfile.resumes.length > 0 && (
-              <ul className="mt-2 flex flex-col gap-1.5">
-                {draft.applyProfile.resumes.map((r) => {
-                  const rowState = removeResumeState[r.id] ?? { status: "idle" as const };
-                  return (
-                    <li
-                      key={r.id}
-                      className="flex items-center gap-2 rounded-md border border-theme-surface-border bg-theme-surface-raised px-3 py-2 text-xs text-theme-text"
-                    >
-                      <span role="status" className="flex-1 truncate">
-                        {r.label} <span className="text-theme-text-dim">— uploaded {new Date(r.uploadedAt).toLocaleDateString()}</span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveResume(r.id)}
-                        disabled={rowState.status === "removing"}
-                        className="shrink-0 font-medium text-red-600 hover:underline disabled:opacity-50"
-                      >
-                        {rowState.status === "removing" ? "Removing…" : "Remove"}
-                      </button>
-                      {rowState.status === "error" && (
-                        <span role="alert" className="text-red-700">
-                          {rowState.message}
-                        </span>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            {draft.applyProfile.enabled && (
-              <ResumeRulesEditor
-                resumes={draft.applyProfile.resumes}
-                rules={draft.applyProfile.resumeRules}
-                defaultId={draft.applyProfile.defaultResumeId}
-                onChange={(resumeRules, defaultResumeId) => setDraft((previous) => ({
-                  ...previous,
-                  applyProfile: { ...previous.applyProfile, resumeRules, defaultResumeId },
-                }))}
-              />
-            )}
-            <div className="mt-2 flex flex-col gap-2">
-              <label>
-                <span className={labelClass}>Resume (PDF or plain text)</span>
-                <input
-                  type="file"
-                  accept=".pdf,application/pdf,.txt,text/plain"
-                  onChange={handleResumeFileChange}
-                  className={inputClass}
-                />
-              </label>
-              <label>
-                <span className={labelClass}>Links (one per line)</span>
-                <textarea
-                  value={linksText}
-                  onChange={(e) => setLinksText(e.target.value)}
-                  placeholder={"https://github.com/yourhandle\nhttps://yourportfolio.dev"}
-                  rows={3}
-                  className={inputClass}
-                />
-              </label>
-              <button
-                type="button"
-                onClick={handleExtract}
-                disabled={extractState.status === "extracting" || (!resumeFile && linksText.trim() === "")}
-                className={`self-start ${captureButtonClass}`}
-              >
-                {extractState.status === "extracting" ? "Extracting…" : "Extract from resume/link"}
-              </button>
-            </div>
-            {extractState.status === "success" && (
-              <div className="mt-2">
-                <p role="status" className="text-xs text-green-700">
-                  Extracted roles/skills merged into the fields above — review, edit, then Save.
-                </p>
-                {extractState.resumeSaved && (
-                  <p role="status" className="text-xs text-green-700">
-                    Resume saved.
-                  </p>
-                )}
-                {extractState.resumeSaveError && (
-                  <p role="alert" className="text-xs text-amber-700">
-                    {extractState.resumeSaveError}
-                  </p>
-                )}
-                {extractState.warnings.length > 0 && (
-                  <ul className="mt-1 flex flex-col gap-0.5">
-                    {extractState.warnings.map((w, i) => (
-                      // Index keys are acceptable here: this is a fresh,
-                      // append-only list rendered once per successful
-                      // extraction, never reordered/edited in place.
-                      // eslint-disable-next-line react/no-array-index-key
-                      <li key={i} role="alert" className="text-xs text-amber-700">
-                        {w}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-            {extractState.status === "error" && (
-              <p role="alert" className="mt-1 text-xs text-red-700">
-                {extractState.message}
-              </p>
-            )}
-          </div>
         </div>
       </section>
       )}
 
-      {activeSection === "groups" && (
-      <section className={sectionClass}>
-        <h2 className="text-lg font-semibold text-theme-text">Groups (searches)</h2>
-        <p className="text-xs text-theme-text-dim">
-          Each group is an independent search with its own Needs/Role area/scoring below — a gig can clear zero,
-          one, or several at once, sharing the same tracked-gig pool and the same &ldquo;apply once&rdquo; status.
-          Sources are shared across every group by default; scope a source to specific groups in the Sources
-          section below.
-        </p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {draft.groups.map((g) => (
-            <button
-              key={g.id}
-              type="button"
-              onClick={() => setDraft({ ...draft, selectedGroupId: g.id })}
-              className={`rounded-md border px-3 py-1.5 text-sm font-medium ${
-                g.id === draft.selectedGroupId
-                  ? "border-brand-accent bg-brand-accent text-brand-bg"
-                  : "border-theme-surface-border text-theme-text hover:bg-theme-surface-raised"
-              }`}
-            >
-              {g.label || "(untitled group)"}
-            </button>
-          ))}
-        </div>
-        <div className="mt-3 flex items-end gap-2">
-          <label className="flex-1">
-            <span className={labelClass}>New group name</span>
-            <input
-              type="text"
-              value={newGroupLabel}
-              placeholder="e.g. Drone Photography"
-              onChange={(e) => setNewGroupLabel(e.target.value)}
-              className={inputClass}
-            />
-          </label>
-          <button type="button" onClick={handleAddGroup} disabled={!newGroupLabel.trim()} className={captureButtonClass}>
-            + Add group
-          </button>
-        </div>
-        {selectedGroup && (
-          <div className="mt-3 flex items-end gap-2 border-t border-theme-surface-border pt-3">
-            <label className="flex-1">
-              <span className={labelClass}>Selected group&apos;s name</span>
-              <input
-                type="text"
-                value={selectedGroup.label}
-                onChange={(e) => updateSelectedGroup((g) => ({ ...g, label: e.target.value }))}
-                className={inputClass}
-              />
-            </label>
-            <button
-              type="button"
-              onClick={() => handleRemoveGroup(selectedGroup.id)}
-              disabled={draft.groups.length <= 1}
-              title={draft.groups.length <= 1 ? "At least one group is always required" : "Remove this group"}
-              className="rounded-md border border-red-300 px-3 py-1.5 text-xs font-medium text-red-700 transition-colors hover:bg-red-50 disabled:opacity-50"
-            >
-              Remove group
-            </button>
-          </div>
-        )}
-      </section>
-      )}
-
-      {selectedGroup && activeSection === "groups" && (
-        <section className={sectionClass}>
-          <h2 className="text-lg font-semibold text-theme-text">Needs — {selectedGroup.label || "(untitled group)"}</h2>
-          <p className="text-xs text-theme-text-dim">
-            At least one engagement profile is required — this is the gate's hard constraint set. A gig is checked
-            against every profile whose engagement type it matches (a listing can clear more than one); each profile
-            has its own rate floor, so e.g. a low-ball full-time salary can be excluded even while a good hourly
-            contract rate passes.
-          </p>
-          <EngagementProfilesEditor
-            profiles={selectedGroup.needs.engagementProfiles}
-            onChange={(engagementProfiles) => updateSelectedGroup((g) => ({ ...g, needs: { ...g.needs, engagementProfiles } }))}
-          />
-          <div className="mt-3 flex flex-wrap gap-4">
-            <CheckboxField
-              label="Fresh-stage listings only"
-              checked={selectedGroup.needs.freshStageOnly}
-              onChange={(v) => updateSelectedGroup((g) => ({ ...g, needs: { ...g.needs, freshStageOnly: v } }))}
-            />
-            <CheckboxField
-              label="Remote only"
-              checked={selectedGroup.needs.remoteOnly}
-              onChange={(v) => updateSelectedGroup((g) => ({ ...g, needs: { ...g.needs, remoteOnly: v } }))}
-            />
-          </div>
-        </section>
-      )}
-
-      {activeSection === "sources" && (
+      {sections.includes("connections") && (
       <section className={sectionClass}>
         <h2 className="text-lg font-semibold text-theme-text">Google connection</h2>
         <p className="mt-1 text-sm text-theme-text-dim">
@@ -2789,7 +2495,7 @@ export function ConfigClient({
       </section>
       )}
 
-      {activeSection === "sources" && (
+      {sections.includes("connections") && (
       <section className={sectionClass}>
         <h2 className="text-lg font-semibold text-theme-text">Sources</h2>
         <div className="mt-3 flex flex-col gap-4">
@@ -3116,325 +2822,7 @@ export function ConfigClient({
       </section>
       )}
 
-      {selectedGroup && activeSection === "groups" && (
-        <section className={sectionClass}>
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold text-theme-text">Role area (optional) — {selectedGroup.label || "(untitled group)"}</h2>
-            <CheckboxField
-              label="Configure role-area filtering"
-              checked={selectedGroup.roleArea.enabled}
-              onChange={(enabled) => updateSelectedGroup((g) => ({ ...g, roleArea: { ...g.roleArea, enabled } }))}
-            />
-          </div>
-          <p className="text-xs text-theme-text-dim">
-            Left off, every gig tiers &quot;yellow&quot; — the do-nothing default, not an error.
-          </p>
-          <div className="mt-3 flex items-end gap-2">
-            <label className="flex-1">
-              <span className={labelClass}>Start from a template</span>
-              <select
-                value={selectedTemplateId}
-                onChange={(e) => setSelectedTemplateId(e.target.value)}
-                className={inputClass}
-              >
-                {ROLE_TEMPLATES.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button type="button" onClick={handleApplyTemplate} className={captureButtonClass}>
-              Apply
-            </button>
-          </div>
-          {selectedGroup.roleArea.enabled && (
-            <div className="mt-3 flex flex-col gap-3">
-              <StringListEditor
-                label="Core titles (unambiguous title matches — always GREEN)"
-                values={selectedGroup.roleArea.coreTitles}
-                onChange={(coreTitles) => updateSelectedGroup((g) => ({ ...g, roleArea: { ...g.roleArea, coreTitles } }))}
-              />
-              <StringListEditor
-                label="Keywords (broader green signals)"
-                values={selectedGroup.roleArea.keywords}
-                onChange={(keywords) => updateSelectedGroup((g) => ({ ...g, roleArea: { ...g.roleArea, keywords } }))}
-              />
-              <StringListEditor
-                label="Red keywords (title-only hard stop, unless a core title also matches)"
-                values={selectedGroup.roleArea.redKeywords}
-                onChange={(redKeywords) => updateSelectedGroup((g) => ({ ...g, roleArea: { ...g.roleArea, redKeywords } }))}
-              />
-            </div>
-          )}
-          <div className="mt-3 border-t border-theme-surface-border pt-3">
-            <CheckboxField
-              label="Double-check matches with AI (catches keyword false positives)"
-              checked={selectedGroup.aiVerify}
-              onChange={(aiVerify) => updateSelectedGroup((g) => ({ ...g, aiVerify }))}
-            />
-            <p className="mt-1 text-xs text-theme-text-dim">
-              Keyword matching alone can green-tier the wrong role type — e.g. &quot;Interim Finance Director&quot; matching
-              only because &quot;interim&quot; is a green keyword. Turning this on spends one extra LLM call per already-
-              matched gig each scan to double-check its actual role type before counting it as a real match. Requires an
-              LLM credential (Settings below); silently skipped with the heuristic result standing if none is configured.
-            </p>
-          </div>
-          <div className="mt-3 border-t border-theme-surface-border pt-3">
-            <label>
-              <span className={labelClass}>How GREEN/YELLOW/RED is decided</span>
-              <select
-                value={selectedGroup.tierScoring.kind}
-                onChange={(e) => updateSelectedGroup((g) => ({ ...g, tierScoring: { ...g.tierScoring, kind: e.target.value as DraftTierScoring["kind"] } }))}
-                className={inputClass}
-              >
-                <option value="keyword">Keywords (default — core titles / keywords / red keywords above)</option>
-                <option value="score-threshold">Score threshold (fixed cutoffs on the match score, 0–1)</option>
-                <option value="percentile">Percentile (ranked against your other currently-tracked matches)</option>
-              </select>
-            </label>
-            {selectedGroup.tierScoring.kind === "score-threshold" && (
-              <div className="mt-2 flex gap-2">
-                <label className="flex-1">
-                  <span className={labelClass}>Green at/above</span>
-                  <input
-                    type="text"
-                    value={selectedGroup.tierScoring.green}
-                    onChange={(e) => updateSelectedGroup((g) => ({ ...g, tierScoring: { ...g.tierScoring, green: e.target.value } }))}
-                    className={inputClass}
-                  />
-                </label>
-                <label className="flex-1">
-                  <span className={labelClass}>Yellow at/above</span>
-                  <input
-                    type="text"
-                    value={selectedGroup.tierScoring.yellow}
-                    onChange={(e) => updateSelectedGroup((g) => ({ ...g, tierScoring: { ...g.tierScoring, yellow: e.target.value } }))}
-                    className={inputClass}
-                  />
-                </label>
-              </div>
-            )}
-            {selectedGroup.tierScoring.kind === "percentile" && (
-              <div className="mt-2 flex gap-2">
-                <label className="flex-1">
-                  <span className={labelClass}>Green at/above percentile</span>
-                  <input
-                    type="text"
-                    value={selectedGroup.tierScoring.greenPercentile}
-                    onChange={(e) => updateSelectedGroup((g) => ({ ...g, tierScoring: { ...g.tierScoring, greenPercentile: e.target.value } }))}
-                    className={inputClass}
-                  />
-                </label>
-                <label className="flex-1">
-                  <span className={labelClass}>Yellow at/above percentile</span>
-                  <input
-                    type="text"
-                    value={selectedGroup.tierScoring.yellowPercentile}
-                    onChange={(e) => updateSelectedGroup((g) => ({ ...g, tierScoring: { ...g.tierScoring, yellowPercentile: e.target.value } }))}
-                    className={inputClass}
-                  />
-                </label>
-              </div>
-            )}
-            <p className="mt-1 text-xs text-theme-text-dim">
-              {selectedGroup.tierScoring.kind === "keyword" &&
-                "The default — tier comes from the core titles/keywords/red keywords above, not the numeric match score."}
-              {selectedGroup.tierScoring.kind === "score-threshold" &&
-                "Tier comes from the match score (rate/fit/hours/freshness, 0–1) crossing these fixed cutoffs instead of keywords — green must be >= yellow."}
-              {selectedGroup.tierScoring.kind === "percentile" &&
-                "Tier comes from how this gig's score ranks against your OTHER currently-tracked, undecided gigs for this search — e.g. 80 means \"top 20% is green.\" Ranking is approximate with few tracked gigs and improves as more accumulate. Green percentile must be >= yellow percentile."}
-            </p>
-          </div>
-        </section>
-      )}
-
-      {activeSection === "schedule" && (
-        <section className={sectionClass}>
-        <h2 className="text-lg font-semibold text-theme-text">Schedule (optional)</h2>
-        <label>
-          <span className={labelClass}>Cron expression</span>
-          <input
-            type="text"
-            value={draft.schedule}
-            placeholder="e.g. 0 9 * * * (leave blank for no scheduled runs)"
-            onChange={(e) => setDraft({ ...draft, schedule: e.target.value })}
-            className={inputClass}
-          />
-        </label>
-        <p className="mt-3 text-xs text-theme-text-dim">
-          Only take effect while the scheduler (<code>npm run scheduler</code>) is running.
-        </p>
-        <div className="mt-2 flex flex-col gap-2">
-          <CheckboxField
-            label="Auto-draft new green-tier matches each scan"
-            checked={draft.autoDraftOnScan}
-            onChange={(v) => setDraft({ ...draft, autoDraftOnScan: v })}
-          />
-          <CheckboxField
-            label="Notify (desktop) on new green-tier matches each scan"
-            checked={draft.notifyOnGreenMatch}
-            onChange={(v) => setDraft({ ...draft, notifyOnGreenMatch: v })}
-          />
-          <CheckboxField
-            label="Auto-generate a prep packet when marking a gig Applied"
-            checked={draft.autoPrepOnApply}
-            onChange={(v) => setDraft({ ...draft, autoPrepOnApply: v })}
-          />
-        </div>
-        {draft.autoPrepOnApply && (
-          <p className="mt-2 text-xs text-theme-text-dim">
-            Off by default — this makes a real LLM call the moment a gig's status changes to Applied (skipped if
-            one already exists). Turn off any time; you can still generate a prep packet manually from the
-            dashboard.
-          </p>
-        )}
-      </section>
-      )}
-
-      {activeSection === "automation" && (
-        <section className={sectionClass}>
-          <h2 className="text-lg font-semibold text-theme-text">Application analytics</h2>
-          <label>
-            <span className={labelClass}>Minimum applications per ranked group</span>
-            <input
-              type="number"
-              min={1}
-              step={1}
-              value={draft.analyticsMinimumApplications}
-              onChange={(event) => setDraft({ ...draft, analyticsMinimumApplications: event.target.value })}
-              className={inputClass}
-            />
-          </label>
-        </section>
-      )}
-
-      {activeSection === "automation" && (
-      <section className={sectionClass}>
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-theme-text">Apply profile (optional)</h2>
-          <CheckboxField
-            label="Configure apply profile"
-            checked={draft.applyProfile.enabled}
-            onChange={(enabled) => setDraft({ ...draft, applyProfile: { ...draft.applyProfile, enabled } })}
-          />
-        </div>
-        <p className="text-xs text-theme-text-dim">
-          The apply-specific fields a real application form needs (beyond Profile above) — email, phone,
-          LinkedIn, a short headline/bio, and a rate to anchor. Left off, drafting an application throws until
-          this is configured. Encrypted at rest like every other field in <code>config.json</code>.
-        </p>
-        {draft.applyProfile.enabled && (
-          <div className="mt-3 grid grid-cols-2 gap-3">
-            <label>
-              <span className={labelClass}>Email</span>
-              <input
-                type="email"
-                value={draft.applyProfile.email}
-                onChange={(e) =>
-                  setDraft({ ...draft, applyProfile: { ...draft.applyProfile, email: e.target.value } })
-                }
-                className={inputClass}
-              />
-            </label>
-            <label>
-              <span className={labelClass}>Phone</span>
-              <input
-                type="text"
-                value={draft.applyProfile.phone}
-                onChange={(e) =>
-                  setDraft({ ...draft, applyProfile: { ...draft.applyProfile, phone: e.target.value } })
-                }
-                className={inputClass}
-              />
-            </label>
-            <label>
-              <span className={labelClass}>LinkedIn URL</span>
-              <input
-                type="text"
-                value={draft.applyProfile.linkedInUrl}
-                onChange={(e) =>
-                  setDraft({ ...draft, applyProfile: { ...draft.applyProfile, linkedInUrl: e.target.value } })
-                }
-                placeholder="https://linkedin.com/in/..."
-                className={inputClass}
-              />
-            </label>
-            <label>
-              <span className={labelClass}>Booking URL</span>
-              <input type="url" className={inputClass} value={draft.applyProfile.bookingUrl}
-                onChange={(e) => setDraft({ ...draft, applyProfile: { ...draft.applyProfile, bookingUrl: e.target.value } })} />
-            </label>
-            <details>
-              <summary>Meeting-specific booking URLs</summary>
-              {ROUND_TYPES.map((type) => (
-                <label key={type} className="block">
-                  <span className={labelClass}>Booking URL for {ROUND_TYPE_LABELS[type]}</span>
-                  <input type="url" className={inputClass} value={draft.applyProfile.meetingBookingUrls[type] ?? ""}
-                    onChange={(e) => setDraft({
-                      ...draft,
-                      applyProfile: { ...draft.applyProfile, meetingBookingUrls: { ...draft.applyProfile.meetingBookingUrls, [type]: e.target.value } },
-                    })} />
-                </label>
-              ))}
-            </details>
-            <label>
-              <span className={labelClass}>Proposed times if no booking URL applies</span>
-              <textarea className={inputClass} placeholder="2026-12-10T15:30:00Z (one ISO timestamp per line)"
-                value={draft.applyProfile.proposedMeetingTimes}
-                onChange={(e) => setDraft({ ...draft, applyProfile: { ...draft.applyProfile, proposedMeetingTimes: e.target.value } })} />
-            </label>
-            <label>
-              <span className={labelClass}>Rate anchor ($/hr)</span>
-              <input
-                type="number"
-                value={draft.applyProfile.rateAnchor}
-                onChange={(e) =>
-                  setDraft({ ...draft, applyProfile: { ...draft.applyProfile, rateAnchor: e.target.value } })
-                }
-                className={inputClass}
-              />
-            </label>
-            <label className="col-span-2">
-              <span className={labelClass}>Headline</span>
-              <input
-                type="text"
-                value={draft.applyProfile.headline}
-                onChange={(e) =>
-                  setDraft({ ...draft, applyProfile: { ...draft.applyProfile, headline: e.target.value } })
-                }
-                className={inputClass}
-              />
-            </label>
-            <label className="col-span-2">
-              <span className={labelClass}>Bio</span>
-              <textarea
-                value={draft.applyProfile.bio}
-                onChange={(e) =>
-                  setDraft({ ...draft, applyProfile: { ...draft.applyProfile, bio: e.target.value } })
-                }
-                rows={3}
-                className={inputClass}
-              />
-            </label>
-            <div className="col-span-2">
-              <StringListEditor
-                label="Other links (portfolio, GitHub, personal site, etc.)"
-                values={draft.applyProfile.links}
-                onChange={(links) => setDraft({ ...draft, applyProfile: { ...draft.applyProfile, links } })}
-                placeholder="https://github.com/yourhandle"
-              />
-              <p className="mt-1 text-xs text-theme-text-dim">
-                Included alongside your other applicant data whenever gigradar drafts an application or
-                generates a prep packet.
-              </p>
-            </div>
-          </div>
-        )}
-      </section>
-      )}
-
-      {activeSection === "automation" && (
+      {sections.includes("automation") && (
       <section className={sectionClass}>
         <h2 className="text-lg font-semibold text-theme-text">Auto-fire (optional)</h2>
         <p className="text-xs text-theme-text-dim">
@@ -3460,36 +2848,6 @@ export function ConfigClient({
       </section>
       )}
 
-      {activeSection === "appearance" && (
-      <section className={sectionClass}>
-        <h2 className="text-lg font-semibold text-theme-text">Appearance</h2>
-        <p className="text-xs text-theme-text-dim">
-          Sets the favicon and the small mark next to &quot;gigradar&quot; in the nav — cosmetic only, no
-          functional effect. This is a per-install preference (whoever's config.json this is), not shared with
-          anyone else running gigradar.
-        </p>
-        <div className="mt-3">
-          <IconPicker value={draft.appIcon} onChange={(appIcon) => setDraft({ ...draft, appIcon })} />
-        </div>
-        <p className="mt-3 text-xs text-theme-text-dim">
-          Have an opinion, or an idea for another one?{" "}
-          <a
-            href="https://github.com/mdostal/gigradar/discussions/20"
-            target="_blank"
-            rel="noreferrer noopener"
-            className="underline hover:text-theme-text"
-          >
-            Vote / suggest icons on GitHub Discussions
-          </a>
-          .
-        </p>
-        <h3 className="mt-4 text-sm font-semibold text-theme-text">Theme</h3>
-        <p className="text-xs text-theme-text-dim">Which visual style to render the Dashboard, Config, and Issues pages in.</p>
-        <div className="mt-2">
-          <ThemePicker value={draft.uiTheme} onChange={(uiTheme) => setDraft({ ...draft, uiTheme })} />
-        </div>
-      </section>
-      )}
 
       <div>
         <button
