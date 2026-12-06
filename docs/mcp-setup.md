@@ -226,6 +226,14 @@ thread so GigRadar can record it. A captcha, sign-in wall or two-factor
 prompt always stops the agent and hands the tab to you, whatever the
 policy.
 
+To set up a fresh profile (or change your criteria, resumes and sources)
+from a thread, invoke `/gigradar-setup` in Claude Code, or ask a Codex
+agent to follow [the setup skill](../.claude/skills/gigradar-setup/SKILL.md).
+Attach your resume or LinkedIn PDF when it asks. The agent shows each
+change (`propose_config_edit`) and saves only what you approve. Secrets
+never go through the thread: it names the `.env` variable to set and saves
+the `env:` reference.
+
 Things to ask for: "sweep and show me today's picks", "why was
 braintrust:123 rejected?", "raise my minimum rate in group 1 to 150",
 "draft an application for the top pick", "I submitted it, mark it".

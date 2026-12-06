@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **Search keywords survive a round trip through the MCP server.**
+  `get_config` masked `keywords` and `redKeywords` as if they were
+  secrets, so saving the view back wrote "[redacted]" into your criteria.
+
 - **Your pay floor stays private.** The floor in `applicationTerms` was
   being sent to the model as a "minimum acceptable rate", so a draft could
   state it. It is now only a filter: it decides whether a gig is drafted
@@ -16,6 +20,15 @@ All notable changes to this project are documented in this file.
   optional `annualAsk` covers full-time roles with no posted range.
 
 ### Added
+
+- **Set up GigRadar from a T3 thread.** The new `gigradar-setup` skill
+  asks for your profile and criteria (attach a resume or LinkedIn PDF to
+  an answer), shows what would change and saves only what you approve.
+  New MCP tools: `propose_config_edit` (dry run of `save_config_section`),
+  `ingest_resume`, `remove_resume`, `add_source` and
+  `set_source_enabled`; `list_sources` now shows each source's settings.
+  Saving the config now refuses a raw secret in a secret field (it must
+  be an `env:VAR_NAME` reference), from any surface.
 
 - **One weekly review of every account.** Set `weeklyReview` (day, time,
   optional browser endpoint). Once a week the scheduler captures each
