@@ -9,7 +9,7 @@ import type { DraftContent, DraftFormat } from "@/lib/types";
 import { markSubmittedAction, saveDraftVoiceExemplarAction, setDraftStatusAction, updateDraftContentAction } from "./actions";
 import { bulkMarkAppliedElsewhereAction } from "../actions";
 import { DRAFT_STATUS_TABS, filterDrafts, formatCopyReadyDraft, type DraftListItem, type DraftStatusFilter } from "./drafts-filter";
-import { ContextualChatTrigger } from "../contextual-chat/contextual-chat-trigger";
+import { OpenInT3Link } from "../open-in-t3-link";
 import { formatRate, TIER_BADGE_FALLBACK_STYLE, TIER_BADGE_STYLE } from "../dashboard-client";
 import { KNOWN_SOURCES } from "@/lib/sources/origins";
 import { useOpenExternalLink } from "@/lib/tauri/use-open-external-link";
@@ -182,7 +182,7 @@ function DraftCard({ item, checked, onToggleChecked }: { item: DraftListItem; ch
         </div>
         <div className="flex items-center gap-1.5">
           <input type="checkbox" aria-label={`Select ${item.gigTitle}`} checked={checked} onChange={onToggleChecked} />
-          <ContextualChatTrigger kind="draft" itemKey={item.gigKey} label={item.gigTitle} />
+          <OpenInT3Link kind="draft" itemKey={item.gigKey} label={item.gigTitle} />
           <span
             className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_BADGE_CLASS[item.status]}`}
           >

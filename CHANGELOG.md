@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Removed
+
+- **The in-app chat is gone; talk to GigRadar from a T3 Code thread.**
+  `/chat`, the hover "Ask about this" panel and `src/lib/chat/` are
+  removed (PANT-1559, slice 1 of the UI trim in `docs/t3-integration.md`).
+  Gig rows on the dashboard, Today and All Gigs, draft cards and Config
+  source rows now carry an **Open in T3** link that opens a prefilled T3
+  draft about that item. The link never sends anything on its own. The
+  "auto-approve chat config edits" checkbox went with the chat; the
+  `chatAutoApproveConfigEdits` config key is still read so old configs
+  keep loading.
+
 ### Fixed
 
 - **Search keywords survive a round trip through the MCP server.**

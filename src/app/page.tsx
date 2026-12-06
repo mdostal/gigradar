@@ -30,7 +30,7 @@ export const dynamic = "force-dynamic";
 // the glance-tiles/Today/metrics-teaser composition itself.
 export default async function HomePage({ searchParams }: {
   searchParams?: Promise<{ reviewWeek?: string | string[] }>;
-} = {}) {
+}) {
   const { reviewWeek } = await searchParams ?? {};
   // sonar-sweep-header-global-masthead story: SonarSweepHeader itself now
   // renders once, globally, from layout.tsx -- rendering it here too would
