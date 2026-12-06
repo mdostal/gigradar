@@ -26,6 +26,25 @@ test("the fallback page shows every kept section and no removed route still answ
   }
 });
 
+test("the fallback page loads with every request off this machine refused", async ({ page }) => {
+  const offMachine: string[] = [];
+  await page.route("**/*", (route) => {
+    const { hostname } = new URL(route.request().url());
+    if (hostname === "127.0.0.1" || hostname === "localhost") return route.continue();
+    offMachine.push(route.request().url());
+    return route.abort();
+  });
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+
+  await page.goto("/", { waitUntil: "networkidle" });
+
+  await expect(page.getByRole("heading", { level: 1, name: "gigradar local page" })).toBeVisible();
+  await expect(page.getByLabel(/^Kill switch/)).toBeVisible();
+  expect(offMachine).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
 test("the read-only gig list links each seeded gig to its listing and to a T3 prompt draft", async ({ page }) => {
   await page.goto("/");
 
