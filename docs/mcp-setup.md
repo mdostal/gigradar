@@ -44,7 +44,9 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `search_profile` | read-only | Relevant imported career nodes and their source passages. |
 | `save_profile_rule` | write, idempotent | Save one correction you stated about your career tree (same employer, not an employer, dates, rename, remove). It always wins over the documents. |
 | `list_issues` | read-only | Open (or all) issues. |
-| `list_sources` | read-only | Configured sources: id, label, enabled, kind. Never settings. |
+| `list_sources` | read-only | Configured sources: id, label, enabled, kind and raw settings (`env:` references as literal strings, a pasted secret masked). Never a resolved secret. |
+| `set_source_enabled` | write, idempotent | Turn one configured source on or off; its settings are kept. |
+| `add_source` | write | Add an enabled source: a preset (`presetId`, optional `url` for an ATS preset's company page) or a custom LLM source (`sourceId` + `url`, optional `hint`). A taken id gets a numeric suffix. Returns the new source and the dashboard-only next steps (login capture, Gmail). |
 | `get_source_health` | read-only | Per source: login session state and open issues; plus the last scan cycle. |
 | `get_config` | read-only | The raw config document. `env:` references come back as literal strings; any other secret-looking value is masked. |
 | `list_accounts` | read-only | The accounts registry: each board, network and public profile with its addresses, programs, linked sources and trackers, sign-in method (a reference only), health (session, tracker sync, source scan, profile snapshot), offers for platforms with no account, and the platform descriptors. Never a resolved secret. |
@@ -122,6 +124,9 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `ingest_interview_invite` | write, idempotent | Create or update a round from a calendar invite's `.ics` text. |
 | `record_interview_debrief` | write, idempotent | How a round went and what was asked; answered questions go to answer memory. |
 | `generate_round_prep` | write | Generate and store one round's prep packet, carrying forward earlier rounds (LLM). |
+| `ingest_resume` | write | Store a resume or LinkedIn PDF from a local path (a T3 question attachment): encrypted, linked as a resume (needs the apply email, `email` the first time), and roles/skills read from it when an LLM credential is set. Never returns the file's text or stored path. |
+| `remove_resume` | write, idempotent, destructive | Delete one stored resume's file and record. Refused while the resume rules name it. |
+| `propose_config_edit` | read-only | Dry run of `save_config_section` with the same arguments: validates the edit and returns every value that would change (`path`, `before`, `after`; floors and secrets masked). Writes nothing; the agent shows the changes and saves only after the user approves. |
 | `save_config_section` | write | Replace whole sections: `profile`, `groups` (needs, role area, rates, rank buckets), `schedule` (cron), and the auto-draft / notify / auto-prep toggles. Validated before anything is written. |
 | `update_account` | write, idempotent | Add an account, replace the one with the same id, or remove one (`removeId`). `signIn.credentialRef` takes only an `env:` reference. Never edits a profile on the platform. |
 
@@ -220,6 +225,14 @@ visible browser tab for the final click and confirm the outcome in the
 thread so GigRadar can record it. A captcha, sign-in wall or two-factor
 prompt always stops the agent and hands the tab to you, whatever the
 policy.
+
+To set up a fresh profile (or change your criteria, resumes and sources)
+from a thread, invoke `/gigradar-setup` in Claude Code, or ask a Codex
+agent to follow [the setup skill](../.claude/skills/gigradar-setup/SKILL.md).
+Attach your resume or LinkedIn PDF when it asks. The agent shows each
+change (`propose_config_edit`) and saves only what you approve. Secrets
+never go through the thread: it names the `.env` variable to set and saves
+the `env:` reference.
 
 Things to ask for: "sweep and show me today's picks", "why was
 braintrust:123 rejected?", "raise my minimum rate in group 1 to 150",

@@ -44,9 +44,8 @@ import { buildAuthorizationUrl, deleteTokenSet } from "../auth/oauth2.js";
 import { resolveOAuthClientCredentials } from "../auth/oauth-credentials.js";
 import { GMAIL_PROVIDER, gmailProviderFor } from "../auth/oauth-providers/gmail.js";
 import { resolveAllowedOrigins, resolveLoginUrl } from "../sources/origins.js";
-import { SOURCE_PRESETS, sourceConfigFromPreset } from "../sources/source-presets.js";
-import { registeredTrackerSourceIds } from "../trackers/register-all.js";
-import { trackerIdPattern } from "../trackers/id.js";
+import { addSource } from "../sources/add-source.js";
+import { SOURCE_PRESETS } from "../sources/source-presets.js";
 import { computeStatusStrip } from "../status/status-strip.js";
 import { getGig, listGigs, setStatus } from "../store/gigs.js";
 import { saveInterviewPrep } from "../store/prep.js";
@@ -751,59 +750,23 @@ async function executeWriteTool(
   }
 
   if (tool === ADD_SOURCE_TOOL) {
-    // existingIds is computed from the FRESH raw read below, not the
-    // `config` param -- both the collision check and the write itself
-    // must agree on the same up-to-date source-of-truth, never a
-    // possibly-stale snapshot the caller resolved earlier in the request.
-    const raw = readRawConfig();
-    const rawSources = Array.isArray(raw.sources) ? [...(raw.sources as unknown[])] : [];
-    const existingIds = rawSources
-      .map((s) => (typeof s === "object" && s !== null ? (s as Record<string, unknown>).id : undefined))
-      .filter((id): id is string => typeof id === "string");
-
     const presetId = input.presetId ? String(input.presetId) : undefined;
-    let newSource: SourceConfig;
-    let suggestsGmailDigest = false;
-    let label = presetId ?? "";
+    const added = presetId
+      ? addSource({ presetId })
+      : addSource({ sourceId: String(input.sourceId ?? ""), url: String(input.url ?? ""), ...(input.hint ? { hint: String(input.hint) } : {}) });
 
-    if (presetId) {
-      const preset = SOURCE_PRESETS.find((p) => p.id === presetId);
-      if (!preset) throw new Error(`add_source: unknown presetId "${presetId}" -- call list_source_presets first.`);
-      newSource = sourceConfigFromPreset(preset, existingIds);
-      suggestsGmailDigest = preset.suggestsGmailDigest ?? false;
-      label = preset.label;
-    } else {
-      const sourceId = String(input.sourceId ?? "");
-      const url = String(input.url ?? "");
-      const hint = input.hint ? String(input.hint) : undefined;
-      if (!sourceId || !url) throw new Error("add_source: either presetId, or sourceId + url, is required.");
-      let id = sourceId;
-      const taken = new Set(existingIds);
-      let suffix = 2;
-      while (taken.has(id)) {
-        id = `${sourceId}-${suffix}`;
-        suffix += 1;
-      }
-      newSource = { id, enabled: true, kind: "custom-llm", settings: { url, ...(hint && { hint }) } };
-      label = id;
-    }
-
-    rawSources.push(newSource);
-    const saveResult = saveConfig({ sources: rawSources });
-    if (!saveResult.ok) throw new Error(saveResult.error);
-
-    let outcome = `Added source "${newSource.id}" (${label}).`;
+    let outcome = `Added source "${added.source.id}" (${added.label}).`;
     // ats-navigator epic, chat-guided-source-onboarding story: fold the
     // Gmail half of onboarding ("HALF of these things will go with a
     // gmail addition") into the SAME turn rather than a separate ask --
     // start_gmail_connect remains its own independently approval-gated
     // tool call, this is only a hint in the tool_result text for the
     // model to act on if it chooses to.
-    if (suggestsGmailDigest) {
+    if (added.suggestsGmailDigest) {
       outcome += ` Heads up: this platform typically also emails application updates -- want me to connect Gmail for it too (start_gmail_connect)?`;
     }
-    if (trackerIdPattern.test(newSource.id) && !registeredTrackerSourceIds().includes(newSource.id)) {
-      outcome += ` Integrate tracking for this board? After capturing a board login, run npm run tracker:scaffold -- ${newSource.id} --url <applications-page-url> from the gigradar checkout.`;
+    if (added.suggestsTrackerScaffold) {
+      outcome += ` Integrate tracking for this board? After capturing a board login, run npm run tracker:scaffold -- ${added.source.id} --url <applications-page-url> from the gigradar checkout.`;
     }
     return outcome;
   }
