@@ -4,7 +4,7 @@ import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
 import { readRawConfig, saveConfig } from "../../lib/config/save.js";
 import { SOURCE_PRESETS } from "../../lib/sources/source-presets.js";
 import { REDACTED, redactSecrets } from "../tools/config.js";
-import { callTool, expectToolError, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
+import { callTool, expectToolError, parseJsonResult, useIsolatedGigradarHome, validConfigDoc, writeHandEditedConfig } from "./mcp-test-helpers.js";
 
 useIsolatedGigradarHome();
 
@@ -12,7 +12,8 @@ const RULE = { sourceId: "braintrust", tier: "green", enabled: true, minApproval
 
 describe("get_config", () => {
   it("returns the raw document: env: references kept, pasted secret values masked", async () => {
-    saveConfig(
+    // Pasted by hand: saveConfig() refuses a raw secret, so write the file directly.
+    writeHandEditedConfig(
       validConfigDoc({
         sources: [{ id: "my-board", enabled: true, kind: "custom-llm", settings: { url: "https://jobs.example.com", apiKey: "sk-live-pasted-value", token: "env:BOARD_TOKEN", customAuth: "browser-session", authMode: "sk-live-other" } }],
       }),
@@ -22,6 +23,16 @@ describe("get_config", () => {
     expect(config.profile.name).toBe("Ada");
     expect(config.sources[0]?.settings).toEqual({ url: "https://jobs.example.com", apiKey: REDACTED, token: "env:BOARD_TOKEN", customAuth: "browser-session", authMode: REDACTED });
     expect(JSON.stringify(result)).not.toContain("sk-live-pasted-value");
+  });
+
+  it("shows search keywords as they are, so a get_config, edit, save_config_section round trip keeps them", async () => {
+    const doc = validConfigDoc();
+    const groups = (doc.groups as Record<string, unknown>[]).map((g) => ({ ...g, roleArea: { coreTitles: ["CTO"], keywords: ["platform"], redKeywords: ["cfo"] } }));
+    expect(saveConfig({ ...doc, groups }).ok).toBe(true);
+    const view = parseJsonResult(await callTool("get_config")) as { groups: { roleArea: unknown }[] };
+    expect(view.groups[0]?.roleArea).toEqual({ coreTitles: ["CTO"], keywords: ["platform"], redKeywords: ["cfo"] });
+    parseJsonResult(await callTool("save_config_section", { groups: view.groups }));
+    expect((readRawConfig().groups as { roleArea: unknown }[])[0]?.roleArea).toEqual({ coreTitles: ["CTO"], keywords: ["platform"], redKeywords: ["cfo"] });
   });
 
   it("returns an empty document before setup", async () => {

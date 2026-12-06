@@ -24,6 +24,7 @@ import { z } from "zod";
 import { ResumeRulesEditSchema, saveResumeRules } from "../../lib/config/resume-rules.js";
 import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
 import { readRawConfig, saveConfig } from "../../lib/config/save.js";
+import { isRawSecretValue } from "../../lib/config/secret-fields.js";
 import { AutoFireRuleConfigSchema, GroupConfigSchema, NeedsSchema, PrivateFloorSchema, ProfileSchema, SubmitPolicySchema, engagementProfileSchema } from "../../lib/config/schema.js";
 import { describeCron } from "../../lib/schedule/describe-cron.js";
 import { LEGACY_DEFAULT_SUBMIT_MODE } from "../../lib/apply/submit-policy.js";
@@ -31,12 +32,7 @@ import { SOURCE_PRESETS } from "../../lib/sources/source-presets.js";
 import { listSubmitAdapters } from "../../lib/submit/adapter.js";
 import { READ_ONLY, WRITE, WRITE_IDEMPOTENT, runTool } from "../tool-kit.js";
 
-const SECRET_KEY_PATTERN = /key|token|secret|password|passwd|cookie|credential|auth/i;
 export const REDACTED = "[redacted]";
-const NON_SECRET_ENUMS: Record<string, readonly string[]> = {
-  llmCredentialKind: ["api-key", "claude-code-harness"],
-  customAuth: ["browser-session"],
-};
 
 /**
  * Settings that are private rather than secret: the pay floors. An agent
@@ -56,15 +52,10 @@ export function redactSecrets(value: unknown, keyName = "", parentPath = ""): un
   if (typeof value === "object" && value !== null) {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactSecrets(v, k, [parentPath, keyName].filter(Boolean).join("."))]));
   }
-  if (parentPath === "applyProfile.resumeRules" && keyName === "keywords") return value;
   const reviewEndpoint = parentPath === "weeklyReview" && keyName === "cdpUrl";
-  if (typeof value === "string" && (reviewEndpoint || SECRET_KEY_PATTERN.test(keyName)) && !value.startsWith("env:") && value.length > 0) {
-    // Known enum-valued settings whose names merely look secret-shaped.
-    // An explicit list, not a "looks like an enum" heuristic: a pasted
-    // value like "sk-live-..." would pass any such heuristic.
-    if (NON_SECRET_ENUMS[keyName]?.includes(value)) return value;
-    return REDACTED;
-  }
+  if (reviewEndpoint && typeof value === "string" && !value.startsWith("env:") && value.length > 0) return REDACTED;
+  // The same rule saveConfig()'s raw-secret guard applies (secret-fields.ts).
+  if (isRawSecretValue(keyName, value)) return REDACTED;
   return value;
 }
 
