@@ -31,7 +31,7 @@ describe("t3.json", () => {
     for (const script of t3.scripts) {
       const match = /^npm (?:run )?([\w:-]+)$/.exec(script.command);
       expect(match, `${script.name}: ${script.command}`).not.toBeNull();
-      const target = match![1];
+      const target = match?.[1] ?? "";
       if (target !== "ci") expect(npmScripts, script.name).toHaveProperty(target);
     }
   });
@@ -45,9 +45,8 @@ describe("t3.json", () => {
   });
 
   it("previews the local page on loopback only", () => {
-    const previews = t3.scripts.filter((s) => s.previewUrl);
-    expect(previews.length).toBe(1);
-    expect(new URL(previews[0].previewUrl!).hostname).toBe("127.0.0.1");
+    const previews = t3.scripts.flatMap((s) => (s.previewUrl ? [s.previewUrl] : []));
+    expect(previews.map((url) => new URL(url).hostname)).toEqual(["127.0.0.1"]);
   });
 });
 
@@ -56,7 +55,7 @@ describe("project skills", () => {
     const text = read(`.claude/skills/${skill}/SKILL.md`);
     expect(text).toMatch(new RegExp(`^---\\nname: ${skill}\\ndescription: .+\\n---\\n`));
     // A backticked snake_case word, optionally followed by a call: `run_scan`, `list_gigs(view: ...)`.
-    const named = new Set([...text.matchAll(/`([a-z]+(?:_[a-z]+)+)(?:\(|`)/g)].map((m) => m[1]));
+    const named = new Set([...text.matchAll(/`([a-z]+(?:_[a-z]+)+)(?:\(|`)/g)].flatMap((m) => (m[1] ? [m[1]] : [])));
     expect(named.size).toBeGreaterThan(0);
     const { client, close } = await connectedClient();
     try {
