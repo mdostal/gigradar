@@ -1,5 +1,7 @@
 "use client";
 
+import { ROUND_TYPES, ROUND_TYPE_LABELS } from "@/lib/store/round-types";
+
 import { TrackerIntegrationPrompt } from "../tracker-integration-prompt";
 import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
 import { DEFAULT_APP_ICON_ID } from "@/lib/app-icons";
@@ -1192,6 +1194,59 @@ function SessionBackendPicker({
   );
 }
 
+function StringListEditor({
+  label,
+  values,
+  onChange,
+  placeholder,
+}: {
+  label: string;
+  values: string[];
+  onChange: (next: string[]) => void;
+  placeholder?: string;
+}) {
+  return (
+    <div>
+      <span className={labelClass}>{label}</span>
+      <div className="mt-1 flex flex-col gap-1.5">
+        {values.map((v, i) => (
+          // Index keys are acceptable here: rows have no identity of their
+          // own beyond position, and this list is small/rarely reordered.
+          // eslint-disable-next-line react/no-array-index-key
+          <div key={i} className="flex gap-2">
+            <input
+              type="text"
+              value={v}
+              placeholder={placeholder}
+              onChange={(e) => {
+                const next = [...values];
+                next[i] = e.target.value;
+                onChange(next);
+              }}
+              className={inputClass}
+            />
+            <button
+              type="button"
+              onClick={() => onChange(values.filter((_, idx) => idx !== i))}
+              className="shrink-0 text-xs text-red-600 hover:underline"
+            >
+              Remove
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          onClick={() => onChange([...values, ""])}
+          className="self-start text-xs font-medium text-theme-text-dim hover:underline"
+        >
+          + Add
+        </button>
+      </div>
+    </div>
+  );
+}
+
+
 function CheckboxField({
   label,
   checked,
@@ -2346,6 +2401,148 @@ export function ConfigClient({
           {/* PANT-1941: a saved source or tracker on a platform with no account entry offers to create one. */}
           <AccountOffersBanner offers={accountOffers} />
         </div>
+      </section>
+      )}
+
+      {sections.includes("automation") && (
+        <section className={sectionClass}>
+          <h2 className="text-lg font-semibold text-theme-text">Application analytics</h2>
+          <label>
+            <span className={labelClass}>Minimum applications per ranked group</span>
+            <input
+              type="number"
+              min={1}
+              step={1}
+              value={draft.analyticsMinimumApplications}
+              onChange={(event) => setDraft({ ...draft, analyticsMinimumApplications: event.target.value })}
+              className={inputClass}
+            />
+          </label>
+        </section>
+      )}
+
+      {sections.includes("automation") && (
+      <section className={sectionClass}>
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-theme-text">Apply profile (optional)</h2>
+          <CheckboxField
+            label="Configure apply profile"
+            checked={draft.applyProfile.enabled}
+            onChange={(enabled) => setDraft({ ...draft, applyProfile: { ...draft.applyProfile, enabled } })}
+          />
+        </div>
+        <p className="text-xs text-theme-text-dim">
+          The apply-specific fields a real application form needs (beyond Profile above) — email, phone,
+          LinkedIn, a short headline/bio, and a rate to anchor. Left off, drafting an application throws until
+          this is configured. Encrypted at rest like every other field in <code>config.json</code>.
+        </p>
+        {draft.applyProfile.enabled && (
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            <label>
+              <span className={labelClass}>Email</span>
+              <input
+                type="email"
+                value={draft.applyProfile.email}
+                onChange={(e) =>
+                  setDraft({ ...draft, applyProfile: { ...draft.applyProfile, email: e.target.value } })
+                }
+                className={inputClass}
+              />
+            </label>
+            <label>
+              <span className={labelClass}>Phone</span>
+              <input
+                type="text"
+                value={draft.applyProfile.phone}
+                onChange={(e) =>
+                  setDraft({ ...draft, applyProfile: { ...draft.applyProfile, phone: e.target.value } })
+                }
+                className={inputClass}
+              />
+            </label>
+            <label>
+              <span className={labelClass}>LinkedIn URL</span>
+              <input
+                type="text"
+                value={draft.applyProfile.linkedInUrl}
+                onChange={(e) =>
+                  setDraft({ ...draft, applyProfile: { ...draft.applyProfile, linkedInUrl: e.target.value } })
+                }
+                placeholder="https://linkedin.com/in/..."
+                className={inputClass}
+              />
+            </label>
+            <label>
+              <span className={labelClass}>Booking URL</span>
+              <input type="url" className={inputClass} value={draft.applyProfile.bookingUrl}
+                onChange={(e) => setDraft({ ...draft, applyProfile: { ...draft.applyProfile, bookingUrl: e.target.value } })} />
+            </label>
+            <details>
+              <summary>Meeting-specific booking URLs</summary>
+              {ROUND_TYPES.map((type) => (
+                <label key={type} className="block">
+                  <span className={labelClass}>Booking URL for {ROUND_TYPE_LABELS[type]}</span>
+                  <input type="url" className={inputClass} value={draft.applyProfile.meetingBookingUrls[type] ?? ""}
+                    onChange={(e) => setDraft({
+                      ...draft,
+                      applyProfile: { ...draft.applyProfile, meetingBookingUrls: { ...draft.applyProfile.meetingBookingUrls, [type]: e.target.value } },
+                    })} />
+                </label>
+              ))}
+            </details>
+            <label>
+              <span className={labelClass}>Proposed times if no booking URL applies</span>
+              <textarea className={inputClass} placeholder="2026-12-10T15:30:00Z (one ISO timestamp per line)"
+                value={draft.applyProfile.proposedMeetingTimes}
+                onChange={(e) => setDraft({ ...draft, applyProfile: { ...draft.applyProfile, proposedMeetingTimes: e.target.value } })} />
+            </label>
+            <label>
+              <span className={labelClass}>Rate anchor ($/hr)</span>
+              <input
+                type="number"
+                value={draft.applyProfile.rateAnchor}
+                onChange={(e) =>
+                  setDraft({ ...draft, applyProfile: { ...draft.applyProfile, rateAnchor: e.target.value } })
+                }
+                className={inputClass}
+              />
+            </label>
+            <label className="col-span-2">
+              <span className={labelClass}>Headline</span>
+              <input
+                type="text"
+                value={draft.applyProfile.headline}
+                onChange={(e) =>
+                  setDraft({ ...draft, applyProfile: { ...draft.applyProfile, headline: e.target.value } })
+                }
+                className={inputClass}
+              />
+            </label>
+            <label className="col-span-2">
+              <span className={labelClass}>Bio</span>
+              <textarea
+                value={draft.applyProfile.bio}
+                onChange={(e) =>
+                  setDraft({ ...draft, applyProfile: { ...draft.applyProfile, bio: e.target.value } })
+                }
+                rows={3}
+                className={inputClass}
+              />
+            </label>
+            <div className="col-span-2">
+              <StringListEditor
+                label="Other links (portfolio, GitHub, personal site, etc.)"
+                values={draft.applyProfile.links}
+                onChange={(links) => setDraft({ ...draft, applyProfile: { ...draft.applyProfile, links } })}
+                placeholder="https://github.com/yourhandle"
+              />
+              <p className="mt-1 text-xs text-theme-text-dim">
+                Included alongside your other applicant data whenever gigradar drafts an application or
+                generates a prep packet.
+              </p>
+            </div>
+          </div>
+        )}
       </section>
       )}
 

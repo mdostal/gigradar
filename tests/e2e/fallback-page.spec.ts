@@ -17,6 +17,8 @@ test("the fallback page shows every kept section and no removed route still answ
   // Automation: the auto-fire rules with the kill switch. LLM key form: the provider section.
   await expect(page.getByLabel(/^Kill switch/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Save config" })).toBeVisible();
+  // The apply profile has no MCP editor, so its form stays here with Automation.
+  await expect(page.locator("section#settings").getByLabel("Email", { exact: true })).toHaveValue("e2e-test@example.test");
 
   for (const removed of ["/gigs", "/today", "/metrics", "/drafts", "/setup", "/config", "/config/profile", "/issues", "/g1/today"]) {
     const response = await page.request.get(removed);
@@ -55,7 +57,7 @@ test("an approved draft is shown copy-ready and Mark submitted records the appli
   const card = drafts.getByRole("article").filter({ hasText: "Fractional CTO at Globex" });
   await expect(card.getByText("Approved fixture cover letter")).toBeVisible();
   const href = await card.getByRole("link", { name: "Open Fractional CTO at Globex in T3" }).getAttribute("href");
-  expect(new URL(href!).searchParams.get("prompt")).toContain("open_draft");
+  expect(new URL(href!).searchParams.get("prompt")).toContain("get_draft");
 
   await card.getByRole("button", { name: "Mark submitted" }).click();
   await expect(drafts.getByRole("article").filter({ hasText: "Fractional CTO at Globex" })).toHaveCount(0);
@@ -83,7 +85,8 @@ test("the kill switch saves from the fallback page, survives a reload, and leave
   const after = readRawConfig() as { profile: unknown; groups: unknown; applyProfile: unknown; autoFire?: { killSwitch?: boolean } };
   expect(after.autoFire?.killSwitch).toBe(true);
   expect(after.profile).toEqual(before.profile);
-  expect(after.groups).toEqual(before.groups);
+  // Saving writes each group's defaults out explicitly; what was there must still be there.
+  expect(after.groups).toMatchObject(before.groups as object[]);
   expect(after.applyProfile).toEqual(before.applyProfile);
 
   // Put it back: later specs share this server and config.
