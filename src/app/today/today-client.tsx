@@ -34,7 +34,7 @@ import {
 } from "../dashboard-filter";
 import { ALL_STATUSES, formatDate, formatRate, OUTCOME_LABEL, STATUS_LABEL } from "../dashboard-client";
 import { comparePicksRank } from "../dashboard-sort";
-import { ContextualChatTrigger } from "../contextual-chat/contextual-chat-trigger";
+import { OpenInT3Link } from "../open-in-t3-link";
 import { GigDetailPanel } from "../gig-detail-panel";
 import styles from "./today.module.css";
 
@@ -704,7 +704,7 @@ export function TodayClient({
                   <button type="button" disabled={generatingPrepKeys.has(gig.key)} onClick={() => handleGeneratePrep(gig.key)} className={styles.btn}>
                     {generatingPrepKeys.has(gig.key) ? "Analyzing…" : "Analyze"}
                   </button>
-                  <ContextualChatTrigger kind="gig" itemKey={gig.key} label={gig.title} />
+                  <OpenInT3Link kind="gig" itemKey={gig.key} label={gig.title} />
                 </div>
                 {draftErrorByKey[gig.key] && <p className={styles.detailError}>{draftErrorByKey[gig.key]}</p>}
                 {prepErrorByKey[gig.key] && <p className={styles.detailError}>{prepErrorByKey[gig.key]}</p>}
@@ -813,7 +813,7 @@ export function TodayClient({
                         {statusErrorByKey[gig.key] && <p className={styles.detailError}>{statusErrorByKey[gig.key]}</p>}
                       </div>
                       <div className={styles.rowActions}>
-                        <ContextualChatTrigger kind="gig" itemKey={gig.key} label={gig.title} />
+                        <OpenInT3Link kind="gig" itemKey={gig.key} label={gig.title} />
                         <button
                           type="button"
                           onClick={() => setExpandedKey(isOpen ? null : gig.key)}

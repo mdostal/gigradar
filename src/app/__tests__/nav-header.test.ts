@@ -10,8 +10,8 @@ import { groupPillHref, NAV_LINKS } from "../nav-header";
 // asserting the rendered links/hrefs without needing a DOM.
 // `/drafts` was added by the `draft-review-ui` story
 // (`assisted-apply-drafting` epic); `/issues` by the `notifications-epic`;
-// `/profile-assist` by the `profile-assist` epic; `/chat` by the
-// `agent-chat` epic; `/setup` by the `setup-wizard` story
+// `/profile-assist` by the `profile-assist` epic; `/chat` (the
+// `agent-chat` epic) was dropped by PANT-1559 for T3 threads; `/setup` by the `setup-wizard` story
 // (`product-review-followups` epic); `/today` by the `daily-shortlist-page`
 // story (`gigradar-command-center` epic) -- sits right after Dashboard,
 // the fast daily-check-in counterpart to Dashboard's full working view.
@@ -19,7 +19,7 @@ import { groupPillHref, NAV_LINKS } from "../nav-header";
 // "weekly throughput overview" success criterion, sits right after Today.
 // `/profile` (the career tree) by PANT-1849, right after Drafts.
 describe("NAV_LINKS", () => {
-  it("has working links to /, /gigs, /today, /metrics, /evals, /drafts, /profile, /applied, /pipeline, /profile-assist, /chat, /issues, /setup, and /config, in that order", () => {
+  it("has working links to /, /gigs, /today, /metrics, /evals, /drafts, /profile, /applied, /pipeline, /profile-assist, /issues, /setup, and /config, in that order", () => {
     expect(NAV_LINKS).toEqual([
       { href: "/", label: "Dashboard" },
       { href: "/gigs", label: "All Gigs" },
@@ -33,7 +33,6 @@ describe("NAV_LINKS", () => {
       { href: "/applied", label: "Applied" },
       { href: "/pipeline", label: "Pipeline" },
       { href: "/profile-assist", label: "Profile assist" },
-      { href: "/chat", label: "Chat" },
       { href: "/issues", label: "Issues" },
       { href: "/setup", label: "Setup" },
       { href: "/config", label: "Config" },

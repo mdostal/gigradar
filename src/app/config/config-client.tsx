@@ -15,7 +15,7 @@ import { KNOWN_SOURCES, SOURCES_OFFERING_GOOGLE_SSO, SOURCE_ORIGINS } from "@/li
 import { SOURCE_PRESETS, sourceConfigFromPreset } from "@/lib/sources/source-presets";
 import { ResumeRulesEditor } from "./resume-rules-editor";
 import type { Config, EngagementType, ResumeRecord, ResumeRule, RoleAreaConfig, SourceConfig, Tier } from "@/lib/types";
-import { ContextualChatTrigger } from "../contextual-chat/contextual-chat-trigger";
+import { OpenInT3Link } from "../open-in-t3-link";
 import { AccountOffersBanner } from "./accounts-client";
 import type { AccountOffer } from "@/lib/accounts/offers";
 import { isTauri } from "@/lib/is-tauri";
@@ -2842,7 +2842,7 @@ export function ConfigClient({
                   hasOpenIssue={sourcesWithOpenIssues.has(source.id)}
                   onStartCapture={() => handleStartCapture(i, source.id)}
                 />
-                {source.id.trim().length > 0 && <ContextualChatTrigger kind="source" itemKey={source.id} label={source.id} />}
+                {source.id.trim().length > 0 && <OpenInT3Link kind="source" itemKey={source.id} label={source.id} />}
                 <CheckboxField
                   label="Enabled"
                   checked={source.enabled}
@@ -3281,21 +3281,7 @@ export function ConfigClient({
             checked={draft.autoPrepOnApply}
             onChange={(v) => setDraft({ ...draft, autoPrepOnApply: v })}
           />
-          <CheckboxField
-            label="Auto-approve config changes the chat co-pilot proposes"
-            checked={draft.chatAutoApproveConfigEdits}
-            onChange={(v) => setDraft({ ...draft, chatAutoApproveConfigEdits: v })}
-          />
         </div>
-        {draft.chatAutoApproveConfigEdits && (
-          <p className="mt-2 text-xs text-theme-text-dim">
-            Off by default — with this on, when you ask the chat co-pilot (/chat) to change a config setting
-            (rate floors, keywords, group toggles, etc.), it applies the change immediately instead of waiting
-            for your approval. You&apos;ll still see a clear warning banner naming exactly what changed. Every
-            other chat action (marking a gig applied, generating a draft, running a scan, adding a source) still
-            always requires your explicit approval — this only affects config-edit proposals.
-          </p>
-        )}
         {draft.autoPrepOnApply && (
           <p className="mt-2 text-xs text-theme-text-dim">
             Off by default — this makes a real LLM call the moment a gig's status changes to Applied (skipped if

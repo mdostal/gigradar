@@ -54,7 +54,6 @@ export const NAV_LINKS = [
   { href: "/applied", label: "Applied" },
   { href: "/pipeline", label: "Pipeline" },
   { href: "/profile-assist", label: "Profile assist" },
-  { href: "/chat", label: "Chat" },
   { href: "/issues", label: "Issues" },
   { href: "/setup", label: "Setup" },
   { href: "/config", label: "Config" },

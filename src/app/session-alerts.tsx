@@ -1,6 +1,7 @@
 import { inspectSession } from "@/lib/auth/session-readiness";
 import { SourceConfigSchema } from "@/lib/config/schema";
 import { readRawConfig } from "@/lib/config/save";
+import { t3PromptLink } from "@/lib/t3/prompt-link";
 import { resolveLoginUrl, SOURCES_OFFERING_GOOGLE_SSO } from "@/lib/sources/origins";
 
 const WARNING_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -16,10 +17,7 @@ function httpsLoginUrl(raw: string | undefined): string | undefined {
 }
 
 function t3SignInLink(loginUrl: string): string {
-  const link = new URL("https://app.t3.codes/new");
-  link.searchParams.set("repo", "mdostal/gigradar");
-  link.searchParams.set("prompt", `Open this sign-in page in the T3 browser pane and let me take control: ${loginUrl}`);
-  return link.href;
+  return t3PromptLink(`Open this sign-in page in the T3 browser pane and let me take control: ${loginUrl}`);
 }
 
 export async function SessionAlerts() {

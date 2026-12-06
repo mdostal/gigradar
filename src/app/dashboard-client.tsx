@@ -38,7 +38,7 @@ import { type GateExplanation, type ProfileMismatchKind } from "@/lib/matching/g
 import { formatGateTooltip } from "./gate-reasons";
 import { compareByField, compareTierRank, type SortField } from "./dashboard-sort";
 import { GigDetailPanel } from "./gig-detail-panel";
-import { ContextualChatTrigger } from "./contextual-chat/contextual-chat-trigger";
+import { OpenInT3Link } from "./open-in-t3-link";
 import { InfoTooltip } from "./info-tooltip";
 
 /**
@@ -893,7 +893,7 @@ export function DashboardClient({
           >
             View →
           </button>
-          <ContextualChatTrigger kind="gig" itemKey={row.original.key} label={row.original.title} />
+          <OpenInT3Link kind="gig" itemKey={row.original.key} label={row.original.title} />
         </div>
       ),
       meta: { filterKind: "none" },
