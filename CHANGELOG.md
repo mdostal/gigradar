@@ -6,6 +6,23 @@ All notable changes to this project are documented in this file.
 
 ### Removed
 
+- **The dashboard is now one local page; everything else is in T3.**
+  `/` is a minimal fallback page that runs offline: Needs you (issues,
+  the verification co-pilot, Retry source), Connections (Capture login,
+  Google, sources), Automation (auto-fire rules, the kill switch and the
+  apply profile), the LLM key form, Gmail, approved drafts with Copy and
+  Mark submitted, and a read-only list of open green and yellow gigs.
+  Every gig and draft carries an **Open in T3** link. Removed: `/gigs`,
+  `/today`, the per-group pages, `/metrics`, `/drafts`, `/issues`,
+  `/setup` and every `/config` route, with the Profile, Groups, Needs,
+  Role area, Schedule, Appearance, resume-rule, match-quality,
+  rank-bucket and accounts forms. Use the MCP tools from a T3 thread for
+  those (`docs/t3-integration.md` lists which tool replaces which view),
+  or edit `config.json`. Old bookmarks to the removed pages return 404.
+  `/pipeline`, the interview workspace, `/apply`, `/applied`, `/content`,
+  `/evals`, `/profile` and `/profile-assist` are unchanged (PANT-1559,
+  slice 2).
+
 - **The in-app chat is gone; talk to GigRadar from a T3 Code thread.**
   `/chat`, the hover "Ask about this" panel and `src/lib/chat/` are
   removed (PANT-1559, slice 1 of the UI trim in `docs/t3-integration.md`).

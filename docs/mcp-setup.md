@@ -33,7 +33,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_gig` | read-only | One gig by key, with its gate verdict (each rule's outcome and reason) against its primary group. |
 | `explain_gate` | read-only | Why a gig passed or was rejected by a group, rule by rule, in the gate's own words. |
 | `get_status_summary` | read-only | Sources configured and needing attention, profile completeness, last scan. |
-| `get_metrics` | read-only | The `/metrics` rollups: status and outcome counts, the draft funnel, daily discovered and submitted series, and assessment invites by kind and policy verdict. |
+| `get_metrics` | read-only | The metrics rollups: status and outcome counts, the draft funnel, daily discovered and submitted series, and assessment invites by kind and policy verdict. |
 | `list_content` | read-only | List applicant library metadata. |
 | `search_content` | read-only | Search enabled applicant library excerpts. |
 | `add_content` | write, idempotent | Save applicant-provided writing in the user data directory. |
@@ -180,8 +180,8 @@ What no tool can do, by design:
 - **Return a resolved secret.** Only the pipeline tools (`run_scan`,
   `reconcile_statuses`, `retry_source`) resolve config; every other tool
   reads the raw document.
-- **Edit sources, resumes, the apply profile or the LLM key.** Use
-  `/config` for those for now.
+- **Edit the apply profile, source settings or the LLM key.** Use the
+  local page (`/`) for those.
 
 ## T3 Code
 
@@ -356,8 +356,8 @@ to check status).
 Neither snippet needs an `env` block: `npm run mcp` reads your gigradar
 `config.json`/`.env` from your XDG data directory itself (see
 `docs/ARCHITECTURE.md`'s "Config loading" section) — nothing is passed
-through the MCP client config. Set up `config.json` first (`npm run dev`
-then visit `/config`, or hand-edit per "How to configure gigradar" in
+through the MCP client config. Set up `config.json` first (`save_config_section`
+from a thread, or hand-edit per "How to configure gigradar" in
 `docs/ARCHITECTURE.md`) before expecting `run_scan` or `get_status_summary`
 to return anything meaningful.
 
@@ -468,7 +468,7 @@ catch up later in the same week if it starts after the configured time.
 The optional endpoint lets accounts without a linked source endpoint use
 your signed-in browser. A linked source's `settings.cdpUrl` takes precedence.
 
-Open **Weekly account review** on the dashboard, or call `get_weekly_review`
+Call `get_weekly_review`
 with an optional Monday date. If a page needs human capture, use the import
 call shown for that page. Imported captures are picked up by the next scheduled
 review. Mark suggestions done or dismiss them on Today or the due list.

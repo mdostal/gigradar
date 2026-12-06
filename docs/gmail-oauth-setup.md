@@ -76,7 +76,7 @@ Same `env:VAR_NAME` convention as every other secret in gigradar's
 `config.json` (see `docs/ARCHITECTURE.md`'s "Secrets" section) — never a
 raw value directly in `config.json`.
 
-In your gigradar data directory's `.env` (via `/config`, or hand-edit):
+In your gigradar data directory's `.env` (via the Gmail section of the local page at `/`, or hand-edit):
 
 ```
 GMAIL_OAUTH_CLIENT_ID=your-client-id-here.apps.googleusercontent.com
@@ -97,11 +97,11 @@ In `config.json`, add a source with `kind: "gmail-digest"`:
 }
 ```
 
-(Or use `/config`'s "Connect Gmail" flow, which writes this for you.)
+(Or use the local page's "Connect Gmail" flow, which writes this for you.)
 
 ## 6. Connect
 
-In `/config`, click **Connect Gmail** on the source you just added. You'll
+On the local page (`/`), click **Connect Gmail** on the source you just added. You'll
 be sent to Google's real consent screen, then redirected back — gigradar
 never sees your Gmail password, only the token Google issues after you
 approve.
@@ -193,7 +193,7 @@ is registered to another address:
 ```
 
 When applications went out from an address that no connected mailbox
-receives, the dashboard and **Config → Mail** say so, since replies to that
+receives, the Gmail section of the local page says so, since replies to that
 address are not being read.
 
 ## Job-alert digests from connected IMAP or a browser session
