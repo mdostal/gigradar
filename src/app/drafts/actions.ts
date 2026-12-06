@@ -30,7 +30,7 @@ export async function updateDraftContentAction(
   } catch (e) {
     return actionErr(e);
   }
-  revalidatePath("/drafts");
+  revalidatePath("/");
   revalidatePath("/content");
   return actionOk({ gigKey });
 }
@@ -68,7 +68,7 @@ export async function setDraftStatusAction(
   } catch (e) {
     return actionErr(e);
   }
-  revalidatePath("/drafts");
+  revalidatePath("/");
   if (submit?.status === "submitted") revalidatePath("/");
   return actionOk({ gigKey, status: submit?.status === "submitted" ? "submitted" : status, ...(submit ? { submit } : {}) });
 }
@@ -89,7 +89,6 @@ export async function markSubmittedAction(gigKey: string): Promise<ActionResult<
   } catch (e) {
     return actionErr(e);
   }
-  revalidatePath("/drafts");
   revalidatePath("/");
   return actionOk({ gigKey });
 }
@@ -109,7 +108,7 @@ export async function setDraftResumeAction(key: string, resumeId: string | null)
       setResumeOverride(key, resumeId, { db });
       if (draft.status === "approved") setDraftStatus(key, "draft", { db });
     });
-    revalidatePath("/drafts");
+    revalidatePath("/");
     return actionOk({ gigKey: key });
   } catch (error) {
     return actionErr(error);

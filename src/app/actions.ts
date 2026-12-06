@@ -72,7 +72,6 @@ export async function updateGigStatusAction(
   }
 
   revalidatePath("/");
-  revalidatePath("/gigs");
   return actionOk({ key, status });
 }
 
@@ -96,7 +95,6 @@ export async function confirmRankBucketAction(key: string, groupId: string, buck
   }
 
   revalidatePath("/");
-  revalidatePath("/gigs");
   return actionOk({ key, groupId, assignment });
 }
 
@@ -128,7 +126,6 @@ export async function bulkMarkAppliedElsewhereAction(keys: string[]): Promise<Ac
     }
   }
   revalidatePath("/");
-  revalidatePath("/gigs");
   return actionOk({ updated, errors });
 }
 
@@ -216,7 +213,7 @@ export async function generateDraftAction(key: string, resumeId?: string): Promi
     return actionErr(e);
   }
 
-  revalidatePath("/drafts");
+  revalidatePath("/");
   return actionOk({ gigKey: key });
 }
 
@@ -297,8 +294,6 @@ export async function generatePrepPacketAction(key: string, resumeId?: string): 
 
 function refreshGigViews(): void {
   revalidatePath("/");
-  revalidatePath("/gigs");
-  revalidatePath("/metrics");
 }
 
 export async function mergeGigsAction(keepKey: string, duplicateKey: string): Promise<ActionResult<{ id: number }>> {
@@ -393,8 +388,6 @@ export async function sweepNowAction(): Promise<ActionResult<SweepResult>> {
       for (const e of errors) console.error(`  - ${e.sourceId}: ${e.message}`);
     }
     revalidatePath("/");
-    revalidatePath("/gigs");
-    revalidatePath("/today");
     return actionOk({
       passedCount: passed.length,
       newCount: newlyInsertedKeys.length,

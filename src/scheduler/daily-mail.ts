@@ -35,7 +35,7 @@ function signInIssue(source: SourceConfig, result: MailboxSweepResult) {
     source: MAILBOX_ISSUE_SOURCE,
     title: `Mailbox needs sign-in: ${name}`,
     message: `gigradar can no longer read ${name}, so replies and outcomes sent there are not seen. ${how}`,
-    context: { sourceId: source.id, kind: source.kind, url: "/config" },
+    context: { sourceId: source.id, kind: source.kind, url: "/" },
   };
 }
 

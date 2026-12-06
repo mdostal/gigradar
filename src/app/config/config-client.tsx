@@ -1,19 +1,14 @@
 "use client";
 
-import { ROUND_TYPES, ROUND_TYPE_LABELS } from "@/lib/store/round-types";
 import { TrackerIntegrationPrompt } from "../tracker-integration-prompt";
-import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { APP_ICONS, DEFAULT_APP_ICON_ID } from "@/lib/app-icons";
+import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
+import { DEFAULT_APP_ICON_ID } from "@/lib/app-icons";
 import type { SessionReadiness } from "@/lib/auth/session-readiness";
-import { ROLE_TEMPLATES } from "@/lib/config/role-templates";
-import { DEFAULT_UI_THEME, UI_THEMES, type UiThemeId } from "@/lib/ui-theme";
+import { DEFAULT_UI_THEME, type UiThemeId } from "@/lib/ui-theme";
 import { DEFAULT_MIN_APPLICATIONS } from "@/lib/metrics/application-analytics";
 import type { ConfigEdits } from "@/lib/config/save";
-import { mergeDedupe } from "@/lib/profile-ingestion/merge";
-import { findRoleSkillOverlap } from "./profile-data-quality";
 import { KNOWN_SOURCES, SOURCES_OFFERING_GOOGLE_SSO, SOURCE_ORIGINS } from "@/lib/sources/origins";
 import { SOURCE_PRESETS, sourceConfigFromPreset } from "@/lib/sources/source-presets";
-import { ResumeRulesEditor } from "./resume-rules-editor";
 import type { Config, EngagementType, ResumeRecord, ResumeRule, RoleAreaConfig, SourceConfig, Tier } from "@/lib/types";
 import { OpenInT3Link } from "../open-in-t3-link";
 import { AccountOffersBanner } from "./accounts-client";
@@ -27,14 +22,12 @@ import {
   checkCaptureReadinessAction,
   type ConnectedGmailSource,
   disconnectGmailAction,
-  extractProfileFromResumeAction,
   finishCaptureAction,
   finishEmbeddedCaptureAction,
   finishGoogleCaptureAction,
   getAutoFireApprovedCountAction,
   getGoogleConnectionStatusAction,
   listConnectedGmailSourcesAction,
-  removeResumeAction,
   resolveEmbeddedCaptureLoginUrlAction,
   saveConfigAction,
   setLlmApiKeyAction,
@@ -113,36 +106,6 @@ interface DraftNeeds {
   remoteOnly: boolean;
 }
 
-const ALL_ENGAGEMENT_TYPES: EngagementType[] = ["contract", "fractional", "contract-to-hire", "full-time"];
-
-const ENGAGEMENT_TYPE_LABEL: Record<EngagementType, string> = {
-  contract: "Contract",
-  fractional: "Fractional",
-  "contract-to-hire": "Contract-to-hire",
-  "full-time": "Full-time (salaried, benefits)",
-};
-
-/** Generates a stable-enough profile id from its label + a random suffix — collisions are harmless (ids only need to be unique WITHIN one user's profile list, never compared across configs). */
-function makeProfileId(label: string): string {
-  const slug = label.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "profile";
-  return `${slug}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-function defaultEngagementProfile(): DraftEngagementProfile {
-  return {
-    id: makeProfileId("new-profile"),
-    label: "",
-    types: ["contract", "fractional"],
-    minRate: "",
-    privateFloor: "",
-    askRate: "",
-    highRate: "",
-    maxHours: "",
-    maxHoursAtHighRate: "",
-    rateUnit: "hour",
-  };
-}
-
 interface DraftRoleArea {
   enabled: boolean;
   coreTitles: string[];
@@ -186,12 +149,6 @@ interface DraftGroup {
   tierScoring: DraftTierScoring;
 }
 
-/** Mirrors `makeProfileId()`'s slug+random-suffix convention exactly — collisions are harmless (ids only need to be unique within one user's config, never compared across configs). */
-function makeGroupId(label: string): string {
-  const slug = label.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "group";
-  return `${slug}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
 function draftGroupFrom(group: { id: string; label: string; needs: Config["groups"][number]["needs"]; roleArea?: RoleAreaConfig; aiVerify?: boolean; tierScoring?: Config["groups"][number]["tierScoring"] }): DraftGroup {
   const mode = group.tierScoring;
   return {
@@ -225,18 +182,6 @@ function draftGroupFrom(group: { id: string; label: string; needs: Config["group
       : mode.kind === "score-threshold"
         ? { ...defaultTierScoring(), kind: "score-threshold", green: String(mode.green), yellow: String(mode.yellow) }
         : { ...defaultTierScoring(), kind: "percentile", greenPercentile: String(mode.greenPercentile), yellowPercentile: String(mode.yellowPercentile) },
-  };
-}
-
-/** A brand-new, never-saved group — blank needs/roleArea, id generated from the label at creation time (see makeGroupId()). */
-function defaultDraftGroup(label: string): DraftGroup {
-  return {
-    id: makeGroupId(label),
-    label,
-    needs: { engagementProfiles: [], freshStageOnly: false, remoteOnly: false },
-    roleArea: { enabled: false, coreTitles: [], keywords: [], redKeywords: [] },
-    aiVerify: false,
-    tierScoring: defaultTierScoring(),
   };
 }
 
@@ -1070,15 +1015,6 @@ type ApiKeyUIState =
   | { status: "success" }
   | { status: "error"; message: string };
 
-type ExtractUIState =
-  | { status: "idle" }
-  | { status: "extracting" }
-  | { status: "success"; warnings: string[]; resumeSaved: boolean; resumeSaveError?: string }
-  | { status: "error"; message: string };
-
-/** resume-store-multi-resume-and-tailoring story: keyed by ResumeRecord.id -- each stored resume's own "Remove" button has independent status, a missing entry means "idle". */
-type RemoveResumeUIState = { status: "idle" } | { status: "removing" } | { status: "error"; message: string };
-
 // ---------------------------------------------------------------------------
 // Small reusable pieces
 // ---------------------------------------------------------------------------
@@ -1094,58 +1030,6 @@ const PROVIDER_KEY_PLACEHOLDERS: Record<"anthropic" | "openai" | "google", strin
   openai: "sk-...",
   google: "AIza...",
 };
-
-function StringListEditor({
-  label,
-  values,
-  onChange,
-  placeholder,
-}: {
-  label: string;
-  values: string[];
-  onChange: (next: string[]) => void;
-  placeholder?: string;
-}) {
-  return (
-    <div>
-      <span className={labelClass}>{label}</span>
-      <div className="mt-1 flex flex-col gap-1.5">
-        {values.map((v, i) => (
-          // Index keys are acceptable here: rows have no identity of their
-          // own beyond position, and this list is small/rarely reordered.
-          // eslint-disable-next-line react/no-array-index-key
-          <div key={i} className="flex gap-2">
-            <input
-              type="text"
-              value={v}
-              placeholder={placeholder}
-              onChange={(e) => {
-                const next = [...values];
-                next[i] = e.target.value;
-                onChange(next);
-              }}
-              className={inputClass}
-            />
-            <button
-              type="button"
-              onClick={() => onChange(values.filter((_, idx) => idx !== i))}
-              className="shrink-0 text-xs text-red-600 hover:underline"
-            >
-              Remove
-            </button>
-          </div>
-        ))}
-        <button
-          type="button"
-          onClick={() => onChange([...values, ""])}
-          className="self-start text-xs font-medium text-theme-text-dim hover:underline"
-        >
-          + Add
-        </button>
-      </div>
-    </div>
-  );
-}
 
 /**
  * Per-`auth` type Settings guidance — deliberately NOT a single generic
@@ -1341,231 +1225,6 @@ function CheckboxField({
       />
       {label}
     </label>
-  );
-}
-
-/**
- * `Config.appIcon` picker (`icon-picker` story) — a grid of every
- * `APP_ICONS` option (src/lib/app-icons.ts), each a clickable thumbnail
- * button. Unlike CheckboxField's binary on/off, this is single-select over
- * a fixed, non-empty list, so a radio-group-shaped click handler (not a
- * checkbox) is the right control here.
- */
-function IconPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
-  return (
-    <div role="radiogroup" aria-label="App icon" className="grid grid-cols-4 gap-3 sm:grid-cols-6">
-      {APP_ICONS.map((icon) => {
-        const selected = icon.id === value;
-        return (
-          <button
-            key={icon.id}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            title={icon.description}
-            onClick={() => onChange(icon.id)}
-            className={[
-              "flex flex-col items-center gap-1.5 rounded-lg border p-2 text-center transition-colors",
-              selected
-                ? "border-slate-900 bg-theme-surface-raised ring-1 ring-slate-900"
-                : "border-theme-surface-border bg-theme-surface hover:border-slate-400",
-            ].join(" ")}
-          >
-            <img src={icon.path} alt="" width={48} height={48} className="rounded-md" />
-            <span className="text-xs font-medium text-theme-text">{icon.label}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-/** ui-theme-system epic: picks Config.uiTheme -- same radiogroup pattern as IconPicker above, sibling in the Appearance section. Applies live via the data-theme attribute layout.tsx stamps server-side, so a saved change takes effect on next navigation like every other Config field. */
-function ThemePicker({ value, onChange }: { value: UiThemeId; onChange: (id: UiThemeId) => void }) {
-  return (
-    <div role="radiogroup" aria-label="UI theme" className="grid grid-cols-3 gap-3">
-      {UI_THEMES.map((theme) => {
-        const selected = theme.id === value;
-        return (
-          <button
-            key={theme.id}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            onClick={() => onChange(theme.id)}
-            className={[
-              "rounded-lg border p-3 text-center text-sm font-medium transition-colors",
-              selected ? "border-slate-900 bg-theme-surface-raised ring-1 ring-slate-900" : "border-theme-surface-border bg-theme-surface hover:border-slate-400 text-theme-text",
-            ].join(" ")}
-          >
-            {theme.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-/**
- * `Needs.engagementProfiles` editor — a repeatable list, same "+ Add" /
- * "Remove" pattern as SettingsEditor above. Each profile is its own
- * engagement-type checklist + rate/hours threshold — see EngagementProfile
- * in src/lib/types.ts for the full semantics (a gig can clear more than one
- * profile at once; matching/gate.ts checks every applicable one, not just
- * the first).
- */
-function EngagementProfilesEditor({
-  profiles,
-  onChange,
-}: {
-  profiles: DraftEngagementProfile[];
-  onChange: (next: DraftEngagementProfile[]) => void;
-}) {
-  return (
-    <div className="mt-3 flex flex-col gap-3">
-      {profiles.map((p, i) => (
-        <div key={p.id} className="rounded-md border border-theme-surface-border p-3">
-          <div className="flex items-end gap-3">
-            <label className="flex-1">
-              <span className={labelClass}>Profile label</span>
-              <input
-                type="text"
-                value={p.label}
-                placeholder="e.g. Fractional/contract"
-                onChange={(e) =>
-                  onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, label: e.target.value } : pp)))
-                }
-                className={inputClass}
-              />
-            </label>
-            <label>
-              <span className={labelClass}>Rate unit</span>
-              <select
-                value={p.rateUnit}
-                onChange={(e) =>
-                  onChange(
-                    profiles.map((pp, idx) =>
-                      idx === i ? { ...pp, rateUnit: e.target.value as "hour" | "year" } : pp,
-                    ),
-                  )
-                }
-                className={inputClass}
-              >
-                <option value="hour">$/hour</option>
-                <option value="year">$/year (total comp)</option>
-              </select>
-            </label>
-            <button
-              type="button"
-              onClick={() => onChange(profiles.filter((_, idx) => idx !== i))}
-              className="shrink-0 text-xs text-red-600 hover:underline"
-            >
-              Remove profile
-            </button>
-          </div>
-
-          <div className="mt-2 flex flex-wrap gap-3">
-            {ALL_ENGAGEMENT_TYPES.map((t) => (
-              <label key={t} className="flex items-center gap-1.5 text-sm text-theme-text">
-                <input
-                  type="checkbox"
-                  checked={p.types.includes(t)}
-                  onChange={(e) => {
-                    const types = e.target.checked ? [...p.types, t] : p.types.filter((x) => x !== t);
-                    onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, types } : pp)));
-                  }}
-                  className="h-4 w-4 rounded border-theme-surface-border"
-                />
-                {ENGAGEMENT_TYPE_LABEL[t]}
-              </label>
-            ))}
-          </div>
-
-          <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <label>
-              <span className={labelClass}>Minimum rate ({p.rateUnit === "hour" ? "$/hr" : "$/yr"})</span>
-              <input
-                type="number"
-                value={p.minRate}
-                onChange={(e) =>
-                  onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, minRate: e.target.value } : pp)))
-                }
-                className={inputClass}
-              />
-            </label>
-            <label>
-              <span className={labelClass}>High rate ({p.rateUnit === "hour" ? "$/hr" : "$/yr"})</span>
-              <input
-                type="number"
-                value={p.highRate}
-                onChange={(e) =>
-                  onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, highRate: e.target.value } : pp)))
-                }
-                className={inputClass}
-              />
-            </label>
-            <label>
-              <span className={labelClass}>Private pay floor (optional)</span>
-              <input
-                type="password"
-                inputMode="decimal"
-                value={p.privateFloor}
-                onChange={(e) =>
-                  onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, privateFloor: e.target.value } : pp)))
-                }
-                className={inputClass}
-              />
-            </label>
-            <label>
-              <span className={labelClass}>Application ask (optional)</span>
-              <input
-                type="number"
-                value={p.askRate}
-                onChange={(e) =>
-                  onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, askRate: e.target.value } : pp)))
-                }
-                className={inputClass}
-              />
-            </label>
-            {p.rateUnit === "hour" && (
-              <>
-                <label>
-                  <span className={labelClass}>Max weekly hours</span>
-                  <input
-                    type="number"
-                    value={p.maxHours}
-                    onChange={(e) =>
-                      onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, maxHours: e.target.value } : pp)))
-                    }
-                    className={inputClass}
-                  />
-                </label>
-                <label>
-                  <span className={labelClass}>Max weekly hours at high rate</span>
-                  <input
-                    type="number"
-                    value={p.maxHoursAtHighRate}
-                    onChange={(e) =>
-                      onChange(
-                        profiles.map((pp, idx) => (idx === i ? { ...pp, maxHoursAtHighRate: e.target.value } : pp)),
-                      )
-                    }
-                    className={inputClass}
-                  />
-                </label>
-              </>
-            )}
-          </div>
-        </div>
-      ))}
-      <button
-        type="button"
-        onClick={() => onChange([...profiles, defaultEngagementProfile()])}
-        className="self-start text-xs font-medium text-theme-text-dim hover:underline"
-      >
-        + Add profile
-      </button>
-    </div>
   );
 }
 
@@ -1796,39 +1455,6 @@ export function ConfigClient({
 }) {
   const sourcesWithOpenIssues = new Set(sourcesWithOpenIssuesList);
   const [draft, setDraft] = useState<DraftConfig>(() => configToDraft(initial));
-  // multi-group-architecture epic, Slice 2. The group currently shown in
-  // the Needs/Role area section below; falls back to the first group if
-  // the selection ever points at a since-deleted id (shouldn't happen —
-  // handleRemoveGroup() re-selects immediately — but never crashes if it
-  // does).
-  const selectedGroup = draft.groups.find((g) => g.id === draft.selectedGroupId) ?? draft.groups[0];
-
-  /** Applies `updater` to the currently-selected group only, leaving every other group untouched. */
-  function updateSelectedGroup(updater: (g: DraftGroup) => DraftGroup) {
-    setDraft((prev) => ({ ...prev, groups: prev.groups.map((g) => (g.id === prev.selectedGroupId ? updater(g) : g)) }));
-  }
-
-  const [newGroupLabel, setNewGroupLabel] = useState("");
-
-  function handleAddGroup() {
-    const label = newGroupLabel.trim();
-    if (!label) return;
-    const group = defaultDraftGroup(label);
-    setDraft((prev) => ({ ...prev, groups: [...prev.groups, group], selectedGroupId: group.id }));
-    setNewGroupLabel("");
-  }
-
-  /** Disabled/hidden when only one group remains — ConfigSchema requires at least one, same invariant this form must never let the user violate client-side. Also scrubs the removed id out of every source's groupIds, so a stale reference never lingers invisibly (the checkbox UI only ever renders CURRENT groups). */
-  function handleRemoveGroup(groupId: string) {
-    setDraft((prev) => {
-      if (prev.groups.length <= 1) return prev;
-      const groups = prev.groups.filter((g) => g.id !== groupId);
-      const sources = prev.sources.map((s) => (s.groupIds ? { ...s, groupIds: s.groupIds.filter((id) => id !== groupId) } : s));
-      const selectedGroupId = prev.selectedGroupId === groupId ? (groups[0]?.id ?? "") : prev.selectedGroupId;
-      return { ...prev, groups, sources, selectedGroupId };
-    });
-  }
-
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
@@ -1867,30 +1493,9 @@ export function ConfigClient({
     window.history.replaceState(null, "", newSearch ? `${window.location.pathname}?${newSearch}` : window.location.pathname);
   }, []);
 
-  // "Start from a template" (role-templates story) — pure client-side draft
-  // state, no Server Action involved. Applying OVERWRITES whatever's
-  // currently in coreTitles/keywords/redKeywords with no confirmation
-  // dialog: decided v1 behavior (see ROLE_TEMPLATES's design discussion),
-  // trivially re-editable before Save.
-  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(ROLE_TEMPLATES[0]?.id ?? "");
-
-  function handleApplyTemplate() {
-    const template = ROLE_TEMPLATES.find((t) => t.id === selectedTemplateId);
-    if (!template) return;
-    updateSelectedGroup((g) => ({
-      ...g,
-      roleArea: {
-        enabled: true,
-        coreTitles: [...template.config.coreTitles],
-        keywords: [...template.config.keywords],
-        redKeywords: [...template.config.redKeywords],
-      },
-    }));
-  }
-
   // ats-navigator epic, config-add-source-presets story — a preset picker
-  // for the "Add source" flow, same pure-client-side "select id, click
-  // Apply" shape as handleApplyTemplate() above, one layer over: this
+  // for the "Add source" flow, a pure-client-side "select id, click
+  // Apply" step: this
   // APPENDS a new DraftSource (never overwrites an existing one) built by
   // sourceConfigFromPreset() (source-presets.ts) — the SAME preset-to-
   // SourceConfig conversion agent-chat's add_source tool uses (chat-
@@ -2235,84 +1840,6 @@ export function ConfigClient({
     }
     setApiKeyState({ status: "success" });
   }
-
-  // -- Extract from resume/link ("resume-link-ui" story) -------------------
-  // Populates DRAFT profile.roles/skills only, MERGED (not replaced) via
-  // mergeDedupe() — never auto-applied, never persisted until the user's
-  // own Save click below.
-  const [resumeFile, setResumeFile] = useState<File | null>(null);
-  const [linksText, setLinksText] = useState("");
-  const [extractState, setExtractState] = useState<ExtractUIState>({ status: "idle" });
-  // resume-store-multi-resume-and-tailoring story: one status per stored
-  // resume id (each row's own "Remove" button), same keyed-by-id pattern
-  // gmailAssignState above already uses for per-source-row status.
-  const [removeResumeState, setRemoveResumeState] = useState<Record<string, RemoveResumeUIState>>({});
-
-  function handleResumeFileChange(e: ChangeEvent<HTMLInputElement>) {
-    setResumeFile(e.target.files?.[0] ?? null);
-  }
-
-  async function handleExtract() {
-    setExtractState({ status: "extracting" });
-    const formData = new FormData();
-    if (resumeFile) formData.set("resumeFile", resumeFile);
-    formData.set("links", linksText);
-
-    const result = await extractProfileFromResumeAction(formData);
-    if (!result.ok) {
-      setExtractState({ status: "error", message: result.error });
-      return;
-    }
-
-    // Merge, never replace — extracted roles/skills are additive enrichment
-    // of whatever's already in the draft (which may itself hold unsaved
-    // hand-edits), deliberately unlike role-templates' overwrite-on-apply.
-    // The new resume record is APPENDED to draft.applyProfile.resumes too
-    // (not just shown as a status message) — this action already wrote it
-    // to config.json directly, and draft needs to reflect that NOW so a
-    // later "Save config" click (built from draft, see draftToEdits())
-    // doesn't overwrite applyProfile with a stale, pre-upload resumes list
-    // that drops it — same "keep draft and disk in sync after a direct
-    // write" discipline upsertSettingPair()'s own doc comment documents
-    // for Capture Login.
-    setDraft((prev) => ({
-      ...prev,
-      profile: {
-        ...prev.profile,
-        roles: mergeDedupe(prev.profile.roles, result.data.roles),
-        skills: mergeDedupe(prev.profile.skills, result.data.skills),
-      },
-      applyProfile: result.data.resume ? { ...prev.applyProfile, resumes: [...prev.applyProfile.resumes, result.data.resume] } : prev.applyProfile,
-    }));
-    setExtractState({
-      status: "success",
-      warnings: result.data.warnings,
-      resumeSaved: result.data.resumeSaved,
-      resumeSaveError: result.data.resumeSaveError,
-    });
-    setResumeFile(null);
-  }
-
-  async function handleRemoveResume(resumeId: string) {
-    setRemoveResumeState((prev) => ({ ...prev, [resumeId]: { status: "removing" } }));
-    const result = await removeResumeAction(resumeId);
-    if (!result.ok) {
-      setRemoveResumeState((prev) => ({ ...prev, [resumeId]: { status: "error", message: result.error } }));
-      return;
-    }
-    setDraft((prev) => ({ ...prev, applyProfile: { ...prev.applyProfile, resumes: prev.applyProfile.resumes.filter((r) => r.id !== resumeId) } }));
-    setRemoveResumeState((prev) => ({ ...prev, [resumeId]: { status: "idle" } }));
-  }
-
-  // deep-dive-audit-and-testing-framework epic, clean-and-guard-profile-
-  // data-quality story: a WARNING, never a save-blocker -- a title-like
-  // phrase genuinely also being a real skill is rare but possible, so the
-  // owner decides, save is never prevented. See profile-data-quality.ts's
-  // own header comment for the live-verified contamination this catches.
-  const roleSkillOverlap = useMemo(
-    () => findRoleSkillOverlap(draft.profile.roles, draft.profile.skills),
-    [draft.profile.roles, draft.profile.skills],
-  );
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();

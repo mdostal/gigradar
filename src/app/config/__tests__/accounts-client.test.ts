@@ -11,8 +11,6 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 import { getPlatform, listPlatforms } from "@/lib/accounts/platforms";
 import type { AccountConfig } from "@/lib/types";
 import { AccountOffersBanner, AccountsClient, fromDraft, publicProfileUrl } from "../accounts-client";
-import { CONFIG_SECTIONS } from "../config-sections";
-import type { ConfigPageData } from "../config-data";
 
 const account: AccountConfig = {
   id: "li-test-person",
@@ -82,22 +80,5 @@ describe("fromDraft / publicProfileUrl", () => {
     expect(publicProfileUrl(account, getPlatform("linkedin"))).toBe("https://www.linkedin.com/in/test-person-invented");
     expect(publicProfileUrl({ ...account, profileUrl: "https://example.test/p" }, getPlatform("linkedin"))).toBe("https://example.test/p");
     expect(publicProfileUrl({ id: "x", platform: "builtin", handle: "h" }, getPlatform("builtin"))).toBeUndefined();
-  });
-});
-
-describe("accounts dashboard card", () => {
-  const data = (accounts: AccountConfig[], offers: typeof offer[]) => ({ initial: { accounts }, accountOffers: offers }) as unknown as ConfigPageData;
-  const card = CONFIG_SECTIONS.find((s) => s.id === "accounts")!;
-
-  it("counts accounts and programs and names platforms without an entry", () => {
-    expect(card.details(data([account], [offer]))).toEqual([
-      { label: "Accounts", value: "1" },
-      { label: "Programs joined", value: "1" },
-      { label: "No account entry", value: "Wellfound" },
-    ]);
-    expect(card.status(data([account], [offer]))).toBe("warn");
-    expect(card.status(data([account], []))).toBe("ok");
-    expect(card.status(data([], []))).toBe("neutral");
-    expect(card.details(data([], []))).toEqual([{ label: "Accounts", value: "None recorded yet" }]);
   });
 });

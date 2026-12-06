@@ -61,7 +61,7 @@ function rawSourceConfigFor(rawSources: unknown, sourceId: string): SourceConfig
 export async function saveConfigAction(edits: ConfigEdits): Promise<ActionResult<Config>> {
   const result = saveConfig(edits);
   if (!result.ok) return result;
-  revalidatePath("/config");
+  revalidatePath("/");
   return result;
 }
 
@@ -216,7 +216,7 @@ function rawSessionBackendFor(rawSources: unknown, sourceId: string) {
  * writes it back via `saveConfig()` (which itself re-reads config.json
  * fresh at write time — the same full-document-replace-on-save mechanism
  * every other write in this app uses, not a new risk class; see this
- * story's `risks` block). `revalidatePath("/config")` runs only after that
+ * story's `risks` block). `revalidatePath("/")` runs only after that
  * write actually succeeds, so a reload never serves a stale pre-capture
  * config.json from the Full Route Cache.
  *
@@ -262,7 +262,7 @@ export async function finishCaptureAction(
   const saveResult = saveConfig({ sources });
   if (!saveResult.ok) return actionErr(new Error(saveResult.error));
 
-  revalidatePath("/config");
+  revalidatePath("/");
   return actionOk({ backend: "local", path: result.path });
 }
 
@@ -331,7 +331,7 @@ export async function finishEmbeddedCaptureAction(
   const saveResult = saveConfig({ sources });
   if (!saveResult.ok) return actionErr(new Error(saveResult.error));
 
-  revalidatePath("/config");
+  revalidatePath("/");
   return actionOk({ backend: "local", path: result.path });
 }
 
@@ -666,7 +666,7 @@ export async function extractProfileFromResumeAction(formData: FormData): Promis
           if (!saveResult.ok) throw new Error(saveResult.error);
           resumeSaved = true;
           resume = newRecord;
-          revalidatePath("/config");
+          revalidatePath("/");
         }
       } catch (e) {
         resumeSaveError = e instanceof Error ? e.message : String(e);
@@ -702,7 +702,7 @@ export async function removeResumeAction(resumeId: string): Promise<ActionResult
   } catch (e) {
     return actionErr(e);
   }
-  revalidatePath("/config");
+  revalidatePath("/");
   return actionOk(null);
 }
 
@@ -780,7 +780,7 @@ export async function disconnectGmailSendAction(sourceId: string): Promise<Actio
   try {
     const source = rawSourceConfigFor(readRawConfig().sources, sourceId);
     await deleteTokenSet(GMAIL_SEND_PROVIDER, sourceId, sessionBackendFrom(source));
-    revalidatePath("/config/mail");
+    revalidatePath("/");
     return actionOk(null);
   } catch (e) {
     return actionErr(e);
@@ -805,7 +805,7 @@ export async function disconnectGmailAction(sourceId: string): Promise<ActionRes
   } catch (e) {
     return actionErr(e);
   }
-  revalidatePath("/config");
+  revalidatePath("/");
   return actionOk(null);
 }
 
@@ -889,7 +889,7 @@ export async function assignGmailConnectionAction(fromSourceId: string, toSource
   } catch (e) {
     return actionErr(e);
   }
-  revalidatePath("/config");
+  revalidatePath("/");
   return actionOk(null);
 }
 

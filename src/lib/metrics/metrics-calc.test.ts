@@ -14,7 +14,7 @@ import {
   computeSubmissionsByDay,
   filterDraftsByRange,
   filterGigsByRange,
-} from "../metrics-calc";
+} from "./metrics-calc";
 
 // gigradar-command-center epic, metrics-page story. Pure rollup logic --
 // this repo has no React Testing Library dependency, so metrics-calc.ts's
