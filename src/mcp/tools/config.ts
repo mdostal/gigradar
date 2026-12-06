@@ -131,7 +131,11 @@ function sectionUpdate(edits: ConfigSectionEdits, tool: string): { update: Recor
       }),
     },
   }));
-  return { update: { ...sections, ...(restoredGroups ? { groups: restoredGroups } : {}) }, saved: Object.keys(parsed.data) };
+  // A fresh install has no sources[] yet, and ConfigSchema requires one:
+  // seed it empty so the first profile + groups save from a thread
+  // validates (add_source fills it afterwards).
+  const seed = Array.isArray(readRawConfig().sources) ? {} : { sources: [] };
+  return { update: { ...seed, ...sections, ...(restoredGroups ? { groups: restoredGroups } : {}) }, saved: Object.keys(parsed.data) };
 }
 
 export function saveConfigSection(edits: ConfigSectionEdits): { saved: string[]; schedule: string | null; scheduleDescription: string | null } {

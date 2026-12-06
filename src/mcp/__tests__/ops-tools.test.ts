@@ -40,7 +40,7 @@ import { customLlmSource } from "../../lib/sources/custom-llm-source.js";
 import { ensureGig, getLastScanCycle, listApplicationLedger, listGigs } from "../../lib/store/index.js";
 import { registerTracker } from "../../lib/trackers/tracker.js";
 import { MISSING_API_KEY_ERROR } from "../tools/drafts.js";
-import { callTool, expectToolError, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
+import { callTool, expectToolError, parseJsonResult, useIsolatedGigradarHome, validConfigDoc, writeHandEditedConfig } from "./mcp-test-helpers.js";
 
 useIsolatedGigradarHome();
 
@@ -310,16 +310,20 @@ describe("issues", () => {
 });
 
 describe("list_sources and get_source_health", () => {
-  it("list_sources returns id/label/enabled/kind and never settings", async () => {
+  it("list_sources returns id/label/enabled/kind and the raw settings, never a pasted secret", async () => {
     saveConfig(validConfigDoc({ sources: SOURCES }));
-    const result = await callTool("list_sources");
-    const sources = parseJsonResult(result) as { id: string; label: string; enabled: boolean; kind: string | null }[];
+    const sources = parseJsonResult(await callTool("list_sources")) as { id: string; enabled: boolean; kind: string | null; settings: Record<string, unknown> }[];
     expect(sources.map((s) => [s.id, s.enabled, s.kind])).toEqual([
       ["braintrust", true, null],
       ["gofractional", false, null],
       ["my-board", true, "custom-llm"],
     ]);
-    expect(JSON.stringify(result)).not.toContain("jobs.example.com");
+    expect(sources[2]?.settings).toEqual({ url: "https://jobs.example.com", hint: "roles" });
+
+    writeHandEditedConfig(validConfigDoc({ sources: [{ id: "x", enabled: true, settings: { token: "env:X_TOKEN", apiKey: "sk-live-pasted" } }] }));
+    const result = await callTool("list_sources");
+    expect((parseJsonResult(result) as { settings: unknown }[])[0]?.settings).toEqual({ token: "env:X_TOKEN", apiKey: "[redacted]" });
+    expect(JSON.stringify(result)).not.toContain("sk-live-pasted");
   });
 
   it("get_source_health reports session readiness and open issues per source", async () => {

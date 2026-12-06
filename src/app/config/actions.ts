@@ -12,7 +12,8 @@ import { resolveOAuthClientCredentials } from "@/lib/auth/oauth-credentials";
 import { GMAIL_PROVIDER, GMAIL_SEND_PROVIDER, gmailProviderFor } from "@/lib/auth/oauth-providers/gmail";
 import { resolveLlmCredential, setEnvVar } from "@/lib/config/env-store";
 import { type ConfigEdits, readRawConfig, saveConfig } from "@/lib/config/save";
-import { deleteResume, getResumePath, newResumeId, saveResume } from "@/lib/documents/resume-store";
+import { newResumeId, saveResume } from "@/lib/documents/resume-store";
+import { removeStoredResume } from "@/lib/documents/resume-ingest";
 import { extractProfile } from "@/lib/profile-ingestion/extract";
 import { customLlmSource } from "@/lib/sources/custom-llm-source";
 import { GOOGLE_SSO_LOGIN_URL, GOOGLE_SSO_ORIGINS, SOURCES_OFFERING_GOOGLE_SSO, resolveAllowedOrigins, resolveLoginUrl } from "@/lib/sources/origins";
@@ -690,20 +691,14 @@ export async function extractProfileFromResumeAction(formData: FormData): Promis
  * succeeded but its config-link step didn't, per
  * `extractProfileFromResumeAction()`'s own `resumeSaveError` case above) --
  * this action still cleans up that orphaned file, without touching
- * `applyProfile.resumes` (there's no record referencing it to drop).
+ * `applyProfile.resumes` (there's no record referencing it to drop). The
+ * logic lives in `removeStoredResume()` (src/lib/documents/resume-ingest.ts),
+ * shared with the MCP server's remove_resume; it refuses a resume the
+ * resume rules still name.
  */
 export async function removeResumeAction(resumeId: string): Promise<ActionResult<null>> {
   try {
-    const currentApplyProfile = rawApplyProfile(readRawConfig());
-    const existingResumes = Array.isArray(currentApplyProfile.resumes) ? (currentApplyProfile.resumes as ResumeRecord[]) : [];
-    const record = existingResumes.find((r) => r.id === resumeId);
-    deleteResume(record?.path ?? getResumePath());
-
-    if (record) {
-      const resumes = existingResumes.filter((r) => r.id !== resumeId);
-      const saveResult = saveConfig({ applyProfile: { ...currentApplyProfile, resumes } });
-      if (!saveResult.ok) return actionErr(new Error(saveResult.error));
-    }
+    removeStoredResume(resumeId);
   } catch (e) {
     return actionErr(e);
   }
