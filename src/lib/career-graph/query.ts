@@ -117,8 +117,12 @@ export interface KnowledgeAssessment {
   status: KnowledgeStatus;
   /** Nodes that back a `direct` answer, with their evidence. */
   direct: Array<{ node: CareerNode; evidence: Array<{ source: string; passage: string; ownerConfirmed: boolean }> }>;
-  /** Transferable experience: the node the owner has, the node it transfers to, and the owner's rationale. */
-  crossKnowledge: Array<{ from: CareerNode; to: CareerNode; rationale: string }>;
+  /**
+   * Transferable experience: the node the owner has, the node it transfers
+   * to, and the owner's rationale. Ranked strongest first: owner-confirmed
+   * evidence on the edge, then how much evidence backs the `from` work.
+   */
+  crossKnowledge: Array<{ edgeId: number; from: CareerNode; to: CareerNode; rationale: string; rank: number; ownerConfirmed: boolean }>;
   note: string;
 }
 
@@ -158,9 +162,22 @@ export function assessKnowledge(requirement: string, opts: DbOption = {}): Knowl
     }
     for (const edge of edges.filter((e) => e.relation === "cross_knowledge" && e.toId === node.id)) {
       const from = getCareerNode(edge.fromId, opts);
-      if (from) result.crossKnowledge.push({ from, to: node, rationale: edge.rationale ?? "" });
+      if (!from) continue;
+      const edgeEvidence = evidence.get(`edge:${edge.id}`) ?? [];
+      const ownerConfirmed = edgeEvidence.some((item) => item.ownerConfirmed);
+      const fromEvidence = (evidence.get(`node:${from.id}`) ?? []).length;
+      const fromFacets = listCareerFacets(from.id, opts).filter((facet) => facet.status === "answered").length;
+      result.crossKnowledge.push({
+        edgeId: edge.id,
+        from,
+        to: node,
+        rationale: edge.rationale ?? "",
+        rank: (ownerConfirmed ? 10 : 0) + Math.min(fromEvidence, 5) + Math.min(fromFacets, 5),
+        ownerConfirmed,
+      });
     }
   }
+  result.crossKnowledge.sort((a, b) => b.rank - a.rank || a.from.name.localeCompare(b.from.name));
 
   if (result.direct.length) {
     result.status = "direct";
