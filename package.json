@@ -36,7 +36,9 @@
     "update": "bash scripts/update.sh",
     "tracker:scaffold": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/trackers/scaffold-cli.ts",
     "profiles:import": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/accounts/profile-import-cli.ts",
-    "profile:ingest": "NODE_OPTIONS=--experimental-sqlite tsx scripts/ingest-profile.ts"
+    "profile:ingest": "NODE_OPTIONS=--experimental-sqlite tsx scripts/ingest-profile.ts",
+    "graph:ingest": "NODE_OPTIONS=--experimental-sqlite tsx scripts/graph-ingest.ts",
+    "graph:interview": "NODE_OPTIONS=--experimental-sqlite tsx scripts/graph-interview.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.39",

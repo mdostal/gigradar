@@ -44,6 +44,15 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_profile_tree` | read-only | The imported career tree with your rules applied: date variants, source passages, and what each rule changed. |
 | `search_profile` | read-only | Relevant imported career nodes and their source passages. |
 | `save_profile_rule` | write, idempotent | Save one correction you stated about your career tree (same employer, not an employer, dates, rename, remove). It always wins over the documents. |
+| `get_career_graph` | read-only | The career knowledge graph: counts and nodes, or one node with its evidence, deep-dive answers, skill versions and edges. |
+| `search_career_graph` | read-only | Career graph nodes matching a query, with the matching evidence passages. |
+| `get_knowledge_assessment` | read-only | Whether the graph backs a requirement: `direct` (with evidence), `cross_knowledge` (with your transfer rationale) or `unknown` (ask; never a gap). |
+| `propose_cross_knowledge` | read-only | Proposed transferable-experience links from industry signals in your projects, employers and clients. Writes nothing. |
+| `get_deep_dive_questions` | read-only | The next unanswered deep-dive questions, project by project: architecture, scale, decisions, outcomes, links. |
+| `ingest_career_graph` | write, idempotent | Build the graph from the imported career tree, local git repos and your confirmed answers. Only adds. |
+| `upsert_career_node` | write, idempotent | Add or update a node (project, employer, skill with versions, domain...) from what you stated, kept as evidence. |
+| `link_career_nodes` | write, idempotent | Add a typed edge between two nodes; `cross_knowledge` needs your rationale. |
+| `record_deep_dive_answer` | write, idempotent | Save one deep-dive answer (or a skip), with its skills, links, domains and outcomes as linked nodes. |
 | `list_issues` | read-only | Open (or all) issues. |
 | `list_sources` | read-only | Configured sources: id, label, enabled, kind and raw settings (`env:` references as literal strings, a pasted secret masked). Never a resolved secret. |
 | `set_source_enabled` | write, idempotent | Turn one configured source on or off; its settings are kept. |
