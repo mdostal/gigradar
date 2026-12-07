@@ -51,7 +51,9 @@ export function careerGraphRequirements(texts: readonly string[], opts: DbOption
     if (REQUIREMENT_KINDS.has(node.kind) && node.name.trim().length >= 3 && haystack.includes(phrase(node.name))) add(node.name);
   }
   for (const [domain, signals] of Object.entries(DOMAIN_SIGNALS)) {
-    if (haystack.includes(phrase(domain)) || signals.some((signal) => haystack.includes(phrase(signal)))) add(domain);
+    const named = [domain, ...signals].filter((word) => haystack.includes(phrase(word)));
+    // A listing that says "fintech" where the graph has a fintech node asks about that node, not also the umbrella domain.
+    if (named.length && !named.some((word) => wanted.has(phrase(word)))) add(domain);
   }
 
   const order: Record<KnowledgeStatus, number> = { direct: 0, cross_knowledge: 1, unknown: 2 };

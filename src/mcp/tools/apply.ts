@@ -112,7 +112,12 @@ export function registerApplyTools(server: McpServer): void {
     runTool(() => {
       const done = answerNeeded(id, { answer, topic, category });
       // The answer itself is not echoed back: the caller just supplied it.
-      return { id: done.item.id, status: done.item.status, topic: done.saved.topic, requeued: done.requeued.map((q) => ({ id: q.id, gigKey: q.gigKey, platform: q.platform })) };
+      return {
+        id: done.item.id, status: done.item.status, topic: done.saved.topic,
+        requeued: done.requeued.map((q) => ({ id: q.id, gigKey: q.gigKey, platform: q.platform })),
+        // How many career-graph nodes took the answer as owner-confirmed evidence (PANT-2012).
+        careerGraphEvidence: done.careerGraph.evidence,
+      };
     }));
 
   server.registerTool("list_apply_attempts", {

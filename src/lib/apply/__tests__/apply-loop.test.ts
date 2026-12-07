@@ -22,6 +22,8 @@ import { runDailyApply } from "../../../scheduler/daily-apply.js";
 import { startScheduler } from "../../../scheduler/index.js";
 import { nextApplyItem } from "../queue.js";
 import { createFixtureActuator } from "../engine/testing/fixture-actuator.js";
+import { applyKnowledgeFromConfig } from "../apply-loop.js";
+import { addCareerEvidence, linkCareerNodes, listAllCareerEvidence, upsertCareerNode } from "../../store/career-graph.js";
 import type { FillAction } from "../engine/types.js";
 
 // raiseIssue() also fires a desktop notification; a test run must not.
@@ -614,11 +616,66 @@ describe("answerNeeded", () => {
     ]);
   });
 
+  it("writes the answer back to the career graph as owner-confirmed evidence on the nodes it names (PANT-2012)", () => {
+    const k8s = upsertCareerNode({ kind: "skill", name: "Kubernetes" }, { db });
+    const item = raise("How many years of Kubernetes experience do you have?");
+
+    const answered = answerNeeded(item.id, { answer: "Four years running Kubernetes in production." }, { db, now: NOW });
+
+    expect(answered.careerGraph.evidence).toBe(1);
+    expect(listAllCareerEvidence({ db })).toMatchObject([
+      { target: `node:${k8s.id}`, sourceKind: "answer", source: `answer:${answered.saved.topic}`, ownerConfirmed: true },
+    ]);
+  });
+
+  it("an answer naming no node is saved and reported unlinked, never forced onto the graph", () => {
+    upsertCareerNode({ kind: "skill", name: "Kubernetes" }, { db });
+    const item = raise("Do you have a driving licence?");
+    const answered = answerNeeded(item.id, { answer: "Yes" }, { db, now: NOW });
+    expect(answered.careerGraph.unlinkedAnswers).toEqual([answered.saved.topic]);
+    expect(listAllCareerEvidence({ db })).toEqual([]);
+  });
+
   it("refuses an explicit topic that already holds another question's answer", () => {
     rememberAnswer({ topic: "work-authorization", question: AUTH, answer: "Yes" }, { db, now: NOW });
     const item = raise("Do you need relocation support?");
     expect(() => answerNeeded(item.id, { answer: "No", topic: "work-authorization" }, { db })).toThrow(/different question/);
     expect(listApplicantAnswers({ db })).toMatchObject([{ topic: "work-authorization", answer: "Yes" }]);
+  });
+});
+
+describe("career graph in the apply loop (PANT-2012)", () => {
+  function seedGraph() {
+    const pos = upsertCareerNode({ kind: "project", name: "Tessellate POS" }, { db });
+    const payments = upsertCareerNode({ kind: "domain", name: "payments" }, { db });
+    const fintech = upsertCareerNode({ kind: "domain", name: "fintech" }, { db });
+    const k8s = upsertCareerNode({ kind: "skill", name: "Kubernetes" }, { db });
+    addCareerEvidence({ nodeId: k8s.id }, { sourceKind: "document", source: "resume.pdf", passage: "Ran Kubernetes clusters." }, { db });
+    linkCareerNodes({ fromId: pos.id, toId: payments.id, relation: "in_domain" }, { db });
+    const edge = linkCareerNodes({ fromId: pos.id, toId: fintech.id, relation: "cross_knowledge", rationale: "card-present payment flows" }, { db });
+    addCareerEvidence({ edgeId: edge.id }, { sourceKind: "answer", source: "answer:fintech", passage: "POS work transfers to fintech", ownerConfirmed: true }, { db });
+  }
+
+  it("the knowledge port reports direct, transferable and unknown requirements of a question", () => {
+    seedGraph();
+    const knowledge = applyKnowledgeFromConfig(config({ default: "manual" }), { db });
+    expect(knowledge.careerGraph?.("Do you have Kubernetes experience?")).toEqual([{ requirement: "Kubernetes", status: "direct" }]);
+    expect(knowledge.careerGraph?.("Describe your fintech experience")).toEqual([{ requirement: "fintech", status: "cross_knowledge" }]);
+    expect(knowledge.careerGraph?.("Any healthcare experience?")).toEqual([{ requirement: "Healthcare", status: "unknown" }]);
+  });
+
+  it("the overview shows what the graph holds on an open question, and nothing when it holds nothing", () => {
+    seedGraph();
+    const key = seedGig("4000009");
+    raiseNeedsAnswer({ question: "Describe your fintech experience", kind: "textarea", options: null, gigKey: key, platform: "greenhouse" }, { db, now: NOW });
+    raiseNeedsAnswer({ question: "Do you have a driving licence?", kind: "text", options: null, gigKey: key, platform: "greenhouse" }, { db, now: NOW });
+
+    const overview = applyOverview({}, { db, now: NOW });
+    const byQuestion = Object.fromEntries(overview.needsAnswer.map((n) => [n.question, n]));
+    expect(byQuestion["Describe your fintech experience"]).toMatchObject({
+      careerGraph: [{ requirement: "fintech", status: "cross_knowledge", direct: [], crossKnowledge: [{ from: "Tessellate POS", rationale: "card-present payment flows" }] }],
+    });
+    expect(byQuestion["Do you have a driving licence?"]).not.toHaveProperty("careerGraph");
   });
 });
 
