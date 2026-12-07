@@ -19,7 +19,8 @@ import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 import { PROFILE_RULE_CATEGORY } from "../profile-ingestion/overrides.js";
-import type { ProfileSnapshot } from "../profile-ingestion/profile-store.js";
+import { readProfile, type ProfileSnapshot } from "../profile-ingestion/profile-store.js";
+import { listApplicantAnswers } from "../store/answers.js";
 import type { Evidence, ProfileNode } from "../profile-ingestion/tree.js";
 import {
   addCareerEvidence,
@@ -487,4 +488,31 @@ export function mergeIngestReports(reports: CareerIngestReport[]): CareerIngestR
     if (report.unlinkedAnswers) total.unlinkedAnswers = [...(total.unlinkedAnswers ?? []), ...report.unlinkedAnswers];
   }
   return total;
+}
+
+/**
+ * Runs every source into the graph: the career tree (when one has been
+ * imported with `npm run profile:ingest`), each local repo, then the
+ * owner's answers (last, so they can attach to nodes the other sources
+ * created). Safe to re-run; it only adds.
+ */
+export async function ingestCareerGraph(
+  input: { repos?: string[]; tree?: boolean; answers?: boolean } = {},
+  opts: DbOption = {},
+): Promise<CareerIngestReport & { sources: { tree: boolean; repos: number; answers: number } }> {
+  const reports: CareerIngestReport[] = [];
+  let treeFound = false;
+  if (input.tree !== false) {
+    const snapshot = await readProfile(opts);
+    treeFound = snapshot !== null;
+    reports.push(importProfileTree(snapshot, opts));
+  }
+  for (const repo of input.repos ?? []) reports.push(await importRepo(repo, opts));
+  let answerCount = 0;
+  if (input.answers !== false) {
+    const answers = listApplicantAnswers(opts);
+    answerCount = answers.filter((answer) => answer.category !== PROFILE_RULE_CATEGORY).length;
+    reports.push(importApplicantAnswers(answers, opts));
+  }
+  return { ...mergeIngestReports(reports), sources: { tree: treeFound, repos: input.repos?.length ?? 0, answers: answerCount } };
 }
