@@ -31,6 +31,7 @@ const topicFields = {
 
 const extracted = z
   .object({
+    summary: z.string().trim().min(1).optional().describe("The node's corrected summary, when the owner corrected or restated it (a plain \"yes\" leaves the summary as is)."),
     skills: z
       .array(z.object({ name: z.string().trim().min(1), version: z.string().trim().min(1).optional(), start: z.string().optional(), end: z.string().optional() }))
       .optional()

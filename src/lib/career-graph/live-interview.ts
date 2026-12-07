@@ -616,6 +616,8 @@ export function switchCareerInterviewTopic(input: SwitchInterviewInput, opts: Db
 
 /** Structured parts the agent read out of the owner's answer. Everything is saved as owner-confirmed, so pass only what the owner said. */
 export interface InterviewExtraction extends AnswerParts {
+  /** The node's corrected one-line summary, when the owner corrected or restated it. */
+  summary?: string;
   /** Other facts the owner stated about the node, one statement each, kept as owner-confirmed evidence. */
   claims?: string[];
   /** Other projects, employers, clients the answer names, linked to the node (`part_of` from a project to an employer or client, else `related_to`). */
@@ -712,12 +714,15 @@ function applyOwnerTurn(
   }
   addCareerEvidence({ nodeId: node.id }, evidence, write);
   mutations.push({ type: "evidence", target: `node:${node.id}`, label: `your words kept as confirmed evidence on ${node.name}` });
-  if (facet === "summary" && (probe === "gap" || probe === "confirm")) {
+  const extracted = input.extracted ?? {};
+  // A confirmation ("yes, that's right") must not replace the crawled summary with its own words:
+  // the summary changes when the agent passes the corrected one, or when there was none.
+  const summary = extracted.summary?.trim() || (facet === "summary" && probe === "gap" && !node.summary ? answer : "");
+  if (summary && summary !== node.summary) {
     mutations.push({ type: "node", id: node.id, created: false, label: `${node.kind} ${node.name} summary`, previousSummary: node.summary });
-    setCareerNodeSummary(node.id, answer, write);
+    setCareerNodeSummary(node.id, summary, write);
   }
 
-  const extracted = input.extracted ?? {};
   const links = [...(extracted.links ?? [])];
   for (const url of extractUrls(answer)) if (!links.some((link) => link.url === url)) links.push({ url });
   let outcomes = extracted.outcomes;
