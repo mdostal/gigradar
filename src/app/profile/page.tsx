@@ -50,7 +50,7 @@ export default async function ProfilePage() {
       {!!snapshot?.failures.length && (
         <details className="my-4">
           <summary>{snapshot.failures.length} documents could not be imported</summary>
-          <ul>{snapshot.failures.map(({ source, stage }, index) => <li key={index}>{source} ({stage})</li>)}</ul>
+          <ul>{snapshot.failures.map(({ source, stage, reason }, index) => <li key={index}>{source} ({stage}{reason ? `: ${reason}` : ""})</li>)}</ul>
         </details>
       )}
       {!!snapshot?.rules.length && (

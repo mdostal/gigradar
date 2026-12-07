@@ -3755,9 +3755,31 @@ in this repo.
   counts as `direct` only when some work is linked `in_domain` to it. A
   deep-dive skip only stops the question coming back.
 - **Ingestion** (`src/lib/career-graph/ingest.ts`, `npm run graph:ingest
-  -- [--repo <path> ...]`, MCP `ingest_career_graph`). It only adds, so
-  re-running it changes nothing.
-  - The career tree, from `readProfile()` with the owner's rules applied.
+  -- [--corpus <dir>] [--site <url>] [--feed <url>] [--linkedin <dir>]
+  [--repos-root <dir>] [--repo <path>] [--author-email <addr>]`, MCP
+  `ingest_career_graph`). It only adds, so re-running it changes nothing.
+  Every path comes from those flags or MCP params; core holds none. It
+  runs in four layers:
+  - **L1, source registry** (`src/lib/store/corpus-sources.ts`,
+    `corpus_sources`). One row per file, LinkedIn CSV, site, feed, rule
+    file or repo, with its content hash, status (`ingested`, `cached`,
+    `partial`, `failed`, `skipped`) and a plain failure reason. A file
+    whose hash is unchanged is a cache hit and is not re-extracted.
+  - **Corpus crawl** (`src/lib/profile-ingestion/corpus.ts`). It walks a
+    corpus folder recursively (md, txt, pdf, docx, html, json, yaml,
+    skipping dot-folders and `node_modules`). Every LinkedIn export CSV is
+    parsed by column (`deterministic.ts`). Blogs come in through
+    RSS/Atom feeds, sitemaps and the root `MANIFEST.json` (`sites`,
+    `sitemaps`, `feeds`, `urls` of public pages). Files in
+    `ground-truth-rules/` become owner rules, and a re-crawl never
+    overwrites a rule that is already saved. Extraction is
+    deterministic first: dates, titles, employers and skills are read by
+    pattern, so they survive a model failure. The model only enriches
+    the prose. A provider or quota failure marks the source `partial`
+    with the reason, and the report names a cause that several sources
+    share.
+  - **L2, entities and timelines.** The career tree, from
+    `readProfile()` with the owner's rules applied.
     Resumes, docs, LinkedIn exports and sites are read once, by the tree
     importer. Each tree passage becomes evidence, and a rule that changed
     a node becomes owner-confirmed evidence. Dates are copied only when
@@ -3768,9 +3790,28 @@ in this repo.
     `requirements.txt`, `go.mod` and `Cargo.toml` (each with its exact
     manifest line as evidence), deployments from known hosting, store and
     marketplace URLs, and the origin URL with any credential stripped.
+    `--repos-root` finds every repo under a parent folder
+    (`discoverRepos()`). Each repo also contributes its docs and ADRs as
+    evidence (an ADR heading such as "Use X instead of Y" is kept
+    verbatim as a decision), plus a timeline from `git log`: first and
+    last commit, filtered to `--author-email` when given. Emails are
+    used as a filter and never stored.
   - `applicant_answers` (not `profile-rule` rows), attached as
     owner-confirmed evidence to every node they name. An answer that
     names no node is reported in `unlinkedAnswers`, never interpreted.
+  - **L3, cross-knowledge and tradeoffs.** These are the edges above,
+    plus decision evidence from ADRs and docs. Cross-knowledge is still
+    only saved once the owner confirms it.
+  - **L4, gap map** (`gaps.ts`, `career_gap_map`). Every node gets a
+    level. `verified_deep` means owner-confirmed, or at least 2 sources
+    and 3 passages. `crawled_thin` means it has its own evidence, but
+    below that bar. `inferred_needs_confirmation` means only edge or
+    version evidence, or conflicting dates. `unknown` means nothing.
+    Each node also lists the deep-dive facets it is missing. The
+    snapshot is refreshed after each ingest. `npm run graph:status --
+    [--gaps] [--kind] [--level] [--topic]` and the MCP tools
+    `get_corpus_status` and `get_knowledge_gaps` (both read-only) report
+    the registry and the gap map.
 - **Query** (`query.ts`). `searchCareerGraph()` matches names, summaries,
   deep-dive answers and evidence. `proposeCrossKnowledge()` scans
   projects, employers and clients for generic industry signals
