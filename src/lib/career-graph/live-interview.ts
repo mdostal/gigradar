@@ -575,9 +575,8 @@ export function resumeCareerInterview(sessionId: number, opts: DbOption = {}): I
   return withTransaction(db, () => {
     const session = setInterviewSessionStatus(sessionId, "active", write);
     const pending = pendingQuestion(listInterviewTurns(sessionId, write));
-    let question = pending ? toQuestion(pending, write) : nextGapQuestion(session, write);
+    const question = pending ? toQuestion(pending, write) : nextGapQuestion(session, write);
     if (!pending) postQuestion(session, question, write);
-    if (question === null) question = null;
     return { session, brief: buildInterviewBrief(session.focusNodeIds, write), question, suggestions: question ? undefined : suggestInterviewTopics({ ...write, limit: 5 }) };
   });
 }
@@ -672,6 +671,7 @@ function mutationLine(mutation: InterviewMutation): string | null {
     case "facet":
       return mutation.status === "skipped" ? `${mutation.label} (skipped; won't be asked again)` : mutation.label;
     case "node":
+      if (mutation.previousSummary !== undefined) return `${mutation.label} updated`;
       return mutation.created ? `new ${mutation.label}` : null;
     case "edge":
       return `${mutation.created ? "linked" : "confirmed"} ${mutation.label}`;
@@ -713,7 +713,7 @@ function applyOwnerTurn(
   addCareerEvidence({ nodeId: node.id }, evidence, write);
   mutations.push({ type: "evidence", target: `node:${node.id}`, label: `your words kept as confirmed evidence on ${node.name}` });
   if (facet === "summary" && (probe === "gap" || probe === "confirm")) {
-    mutations.push({ type: "node", id: node.id, created: false, label: `${node.kind} ${node.name} summary`, ...({ previousSummary: node.summary } as object) } as InterviewMutation);
+    mutations.push({ type: "node", id: node.id, created: false, label: `${node.kind} ${node.name} summary`, previousSummary: node.summary });
     setCareerNodeSummary(node.id, answer, write);
   }
 
@@ -761,7 +761,7 @@ function undoTurn(turn: InterviewTurn, write: DbOption): string[] {
     } else if (mutation.type === "version" && mutation.created) {
       if (removeSkillVersion(mutation.id, write)) undone.push(`removed version ${mutation.label}`);
     } else if (mutation.type === "node") {
-      const previous = (mutation as { previousSummary?: string | null }).previousSummary;
+      const previous = mutation.previousSummary;
       if (previous !== undefined) {
         setCareerNodeSummary(mutation.id, previous, write);
         undone.push(`restored ${mutation.label}`);

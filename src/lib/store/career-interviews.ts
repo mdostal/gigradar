@@ -31,7 +31,7 @@ export type InterviewProbe = (typeof INTERVIEW_PROBES)[number];
  */
 export type InterviewMutation =
   | { type: "facet"; nodeId: number; facet: CareerFacet; status: "answered" | "skipped"; previous: CareerFacetValue | null; label: string }
-  | { type: "node"; id: number; created: boolean; label: string }
+  | { type: "node"; id: number; created: boolean; label: string; /** Set when the turn replaced the node's summary: what to put back on retraction. */ previousSummary?: string | null }
   | { type: "edge"; id: number; created: boolean; label: string }
   | { type: "version"; id: number; created: boolean; label: string }
   | { type: "evidence"; target: string; label: string };
