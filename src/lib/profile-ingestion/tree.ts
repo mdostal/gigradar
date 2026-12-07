@@ -95,7 +95,9 @@ export async function ingestProfileDocuments(
   await mkdir(cacheDir, { recursive: true, mode: 0o700 });
   const tree: ProfileTree = { people: [], employers: [], other: [] };
   const aliases = new Map(Object.entries(employerAliases).map(([key, value]) => [profileNameKey("employer", key), value]));
-  const failures: Array<{ source: string; stage: "read" | "extract" }> = [];
+  // PANT-2020: each failure keeps its error text (e.g. a Claude weekly cap or
+  // a provider 429) so the caller can say why, not just how many failed.
+  const failures: Array<{ source: string; stage: "read" | "extract"; reason: string }> = [];
   let cacheHits = 0;
   for await (const document of documents) {
     let stage: "read" | "extract" = "read";
@@ -124,8 +126,8 @@ export async function ingestProfileDocuments(
         const offset = text.indexOf(claim.passage);
         if (offset >= 0) addClaim(tree, claim, { source: document.source, passage: claim.passage, offset, documentHash }, aliases);
       }
-    } catch {
-      failures.push({ source: document.source, stage });
+    } catch (error) {
+      failures.push({ source: document.source, stage, reason: error instanceof Error ? error.message : String(error) });
     }
   }
   return { tree, failures, cacheHits };
