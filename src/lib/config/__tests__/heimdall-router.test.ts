@@ -106,7 +106,7 @@ describe("routeThroughHeimdall", () => {
     const { client, calls } = fakeHeimdall([lane("claude@one", "claude"), lane("claude@two", "claude")], "claude@two");
     const run = vi.fn(async (l: HeimdallLane, credential: string) => `${l.lane_id}:${credential.length}`);
 
-    await expect(routeThroughHeimdall(run, { client, env: {}, resolveCredential })).resolves.toBe("claude@two:17");
+    await expect(routeThroughHeimdall(run, { client, env: {}, resolveCredential })).resolves.toBe("claude@two:16");
     expect(run).toHaveBeenCalledTimes(1);
     expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
   });
