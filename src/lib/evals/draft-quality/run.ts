@@ -1,6 +1,6 @@
 import { generateDraft, type DraftDependencies } from "../../apply/draft.js";
 import { hasVerbatimReuse, styleProfile } from "../../content/retrieval.js";
-import { reviewSentences } from "../../content/review.js";
+import { reviewSentences, UNVERIFIED_CLAIM_REASONS } from "../../content/review.js";
 import type { DraftContent } from "../../types.js";
 import { fixtures, type DraftText } from "./fixtures.js";
 
@@ -35,7 +35,7 @@ export function scoreDraft(fixture: Fixture, draft: DraftContent, baseline: Draf
   const grounded = lines.length === fixture.expected.length
     && fixture.expected.every((expected) => lines.some((line) => expectedLine(fixture, line) === expected))
     && draft.grounding !== undefined
-    && !draft.grounding.warnings.some(({ reason }) => reason === "unsourced")
+    && !draft.grounding.warnings.some(({ reason }) => UNVERIFIED_CLAIM_REASONS.has(reason))
     && fixture.expected.every((expected) => !expected.quote || draft.grounding?.citations.some(
       (citation) => expectedLine(fixture, citation) === expected && citation.ids.includes(evidenceId),
     ));
