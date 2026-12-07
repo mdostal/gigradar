@@ -2,6 +2,7 @@
 // CLI (`npm run eval:apply`, CI) and the dashboard's "Run evals now".
 import { DRAFT_CHECKS } from "../draft-quality/checks.js";
 import { runDraftEvals } from "../draft-quality/run.js";
+import { runCrossKnowledgeEvals } from "../cross-knowledge/run.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadEngineSuite } from "./engine-suite.js";
@@ -43,7 +44,10 @@ export async function runApplyEvals(opts: {
     const report = await runEval({
       fixtures: suite.fixtures, knowledge: suite.knowledge, candidate, candidateName: name, suite: suite.name, now: opts.now,
     });
-    if (suite.name === "builtin") report.draftQuality = await runDraftEvals();
+    if (suite.name === "builtin") {
+      report.draftQuality = await runDraftEvals();
+      report.crossKnowledge = await runCrossKnowledgeEvals();
+    }
     reports.push(report);
   }
   return reports;
@@ -51,7 +55,8 @@ export async function runApplyEvals(opts: {
 
 export function evalReportPassed(report: EvalReport): boolean {
   return report.fixturesPassed === report.fixturesTotal
-    && (report.draftQuality?.results.every(({ pass }) => pass) ?? true);
+    && (report.draftQuality?.results.every(({ pass }) => pass) ?? true)
+    && (report.crossKnowledge?.results.every(({ pass }) => pass) ?? true);
 }
 
 /** Human-readable scorecard, one block per suite, failures spelled out. */
@@ -72,6 +77,14 @@ export function formatReport(report: EvalReport): string {
         .filter((key) => !result.checks[key]);
       lines.push(`  ${result.pass ? "PASS" : "FAIL"} ${result.id}: voice distance ${result.adaptedDistance ?? "—"} vs baseline ${result.baselineDistance ?? "—"}`);
       for (const key of failed) lines.push(`       ${DRAFT_CHECKS[key]}`);
+    }
+  }
+  if (report.crossKnowledge) {
+    const { passed, results } = report.crossKnowledge;
+    lines.push(`cross-knowledge evals: ${passed}/${results.length} fixtures pass`);
+    for (const result of results) {
+      const failed = Object.entries(result.checks).filter(([, ok]) => !ok).map(([check]) => check);
+      lines.push(`  ${result.pass ? "PASS" : "FAIL"} ${result.id} (${result.kind})${failed.length ? `: ${failed.join(", ")}` : ""}`);
     }
   }
   return lines.join("\n");

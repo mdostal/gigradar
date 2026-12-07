@@ -170,6 +170,8 @@ export interface FixtureResult {
 export interface EvalReport {
   /** Present on built-in runs recorded after draft-quality scoring was added. */
   draftQuality?: import("../draft-quality/run.js").DraftEvalReport;
+  /** Cross-knowledge framing and false-negative evals (PANT-2012), on built-in runs recorded after they were added. */
+  crossKnowledge?: import("../cross-knowledge/run.js").CrossKnowledgeEvalReport;
   candidate: string;
   suite: string;
   ranAt: string;
