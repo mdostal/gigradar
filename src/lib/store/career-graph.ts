@@ -421,7 +421,14 @@ export function upsertSkillVersion(
 }
 
 export function listSkillVersions(skillId: number, opts: DbOption = {}): CareerSkillVersion[] {
-  return (open(opts).prepare("SELECT * FROM career_skill_versions WHERE skill_id = ? ORDER BY COALESCE(start, ''), version").all(skillId) as unknown as VersionRow[]).map(toVersion);
+  const rows = (open(opts).prepare("SELECT * FROM career_skill_versions WHERE skill_id = ?").all(skillId) as unknown as VersionRow[]).map(toVersion);
+  // A timeline: dated versions by start, then undated ones, versions compared numerically ("8" before "17").
+  return rows.sort(
+    (a, b) =>
+      (a.start === null ? 1 : 0) - (b.start === null ? 1 : 0) ||
+      (a.start ?? "").localeCompare(b.start ?? "") ||
+      a.version.localeCompare(b.version, undefined, { numeric: true }),
+  );
 }
 
 export type EvidenceTarget = { nodeId: number } | { edgeId: number } | { versionId: number };
