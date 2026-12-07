@@ -12,6 +12,9 @@ import {
   type HeimdallLane,
 } from "../heimdall-router.js";
 
+/** A test environment; ProcessEnv requires NODE_ENV in this repo's types. */
+const testEnv = (vars: Record<string, string> = {}) => vars as unknown as NodeJS.ProcessEnv;
+
 function lane(id: string, provider: string, extra: Partial<HeimdallLane> = {}): HeimdallLane {
   return { lane_id: id, provider, status: "up", credential_ref: `REF_${id.replace(/\W/g, "_")}`, effective_enabled: true, ...extra };
 }
@@ -82,15 +85,15 @@ describe("orderCandidateLanes", () => {
 
 describe("fallbackProviders", () => {
   it("defaults to gemini, anthropic, openai; honours a list and 'none'", () => {
-    expect(fallbackProviders({})).toEqual(["gemini", "anthropic", "openai"]);
-    expect(fallbackProviders({ HEIMDALL_FALLBACK_PROVIDERS: "openai, bogus" })).toEqual(["openai"]);
-    expect(fallbackProviders({ HEIMDALL_FALLBACK_PROVIDERS: "none" })).toEqual([]);
+    expect(fallbackProviders(testEnv({}))).toEqual(["gemini", "anthropic", "openai"]);
+    expect(fallbackProviders(testEnv({ HEIMDALL_FALLBACK_PROVIDERS: "openai, bogus" }))).toEqual(["openai"]);
+    expect(fallbackProviders(testEnv({ HEIMDALL_FALLBACK_PROVIDERS: "none" }))).toEqual([]);
   });
 });
 
 describe("resolveLaneCredential", () => {
   it("reads an env-var credential_ref from the environment without calling Pantheon", async () => {
-    await expect(resolveLaneCredential("CLAUDE_TOKEN_A", { CLAUDE_TOKEN_A: "sk-ant-oat01-x" })).resolves.toBe("sk-ant-oat01-x");
+    await expect(resolveLaneCredential("CLAUDE_TOKEN_A", testEnv({ CLAUDE_TOKEN_A: "sk-ant-oat01-x" }))).resolves.toBe("sk-ant-oat01-x");
   });
 });
 
@@ -106,7 +109,7 @@ describe("routeThroughHeimdall", () => {
     const { client, calls } = fakeHeimdall([lane("claude@one", "claude"), lane("claude@two", "claude")], "claude@two");
     const run = vi.fn(async (l: HeimdallLane, credential: string) => `${l.lane_id}:${credential.length}`);
 
-    await expect(routeThroughHeimdall(run, { client, env: {}, resolveCredential })).resolves.toBe("claude@two:16");
+    await expect(routeThroughHeimdall(run, { client, env: testEnv(), resolveCredential })).resolves.toBe("claude@two:16");
     expect(run).toHaveBeenCalledTimes(1);
     expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
   });
@@ -119,7 +122,7 @@ describe("routeThroughHeimdall", () => {
     });
     const warn = vi.fn();
 
-    await expect(routeThroughHeimdall(run, { client, env: {}, resolveCredential, warn })).resolves.toBe("from-gemini");
+    await expect(routeThroughHeimdall(run, { client, env: testEnv(), resolveCredential, warn })).resolves.toBe("from-gemini");
     expect(run.mock.calls.map(([l]) => l.lane_id)).toEqual(["claude@one", "claude@two", "gemini@a"]);
     const writes = calls.filter((c) => c.method !== "GET");
     expect(writes).toEqual([
@@ -137,7 +140,7 @@ describe("routeThroughHeimdall", () => {
       throw new Error("did not include the expected structured output");
     });
 
-    await expect(routeThroughHeimdall(run, { client, env: {}, resolveCredential })).rejects.toThrow("expected structured output");
+    await expect(routeThroughHeimdall(run, { client, env: testEnv(), resolveCredential })).rejects.toThrow("expected structured output");
     expect(run).toHaveBeenCalledTimes(1);
     expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
   });
@@ -148,7 +151,7 @@ describe("routeThroughHeimdall", () => {
       throw new Error(l.provider === "claude" ? "You've hit your session limit · resets 3pm" : "429 Resource has been exhausted (e.g. check quota).");
     });
 
-    const error = await routeThroughHeimdall(run, { client, env: {}, resolveCredential }).catch((e: unknown) => e);
+    const error = await routeThroughHeimdall(run, { client, env: testEnv(), resolveCredential }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(NoHealthyLaneError);
     const message = (error as Error).message;
     expect(message).toContain("claude@one: cap (You've hit your session limit · resets 3pm)");
@@ -159,7 +162,7 @@ describe("routeThroughHeimdall", () => {
 
   it("says so when Heimdall has no usable lane", async () => {
     const { client } = fakeHeimdall([lane("claude@off", "claude", { effective_enabled: false })]);
-    await expect(routeThroughHeimdall(vi.fn(), { client, env: {}, resolveCredential })).rejects.toThrow(/no usable LLM lane/);
+    await expect(routeThroughHeimdall(vi.fn(), { client, env: testEnv(), resolveCredential })).rejects.toThrow(/no usable LLM lane/);
   });
 
   it("only warns when Heimdall bookkeeping fails, and still fails over", async () => {
@@ -176,7 +179,7 @@ describe("routeThroughHeimdall", () => {
     });
     const warn = vi.fn();
 
-    await expect(routeThroughHeimdall(run, { client, env: {}, resolveCredential, warn })).resolves.toBe("ok");
+    await expect(routeThroughHeimdall(run, { client, env: testEnv(), resolveCredential, warn })).resolves.toBe("ok");
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not report claude@one"));
   });
 });

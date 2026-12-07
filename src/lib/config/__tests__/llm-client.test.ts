@@ -217,7 +217,8 @@ describe("generateHarnessObject: Heimdall routing", () => {
 
     await generateHarnessObject(SCHEMA, "a prompt");
 
-    expect(mockQuery.mock.calls[0][0].options.env).toBeUndefined();
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+    expect(mockQuery.mock.calls[0]?.[0].options.env).toBeUndefined();
   });
 
   it("runs on the active Claude lane with its token as CLAUDE_CODE_OAUTH_TOKEN", async () => {
@@ -241,7 +242,7 @@ describe("generateHarnessObject: Heimdall routing", () => {
     await expect(generateHarnessObject(SCHEMA, "a prompt")).resolves.toEqual({ ok: true });
 
     expect(mockQuery).toHaveBeenCalledTimes(1);
-    expect(mockQuery.mock.calls[0][0].options.env.CLAUDE_CODE_OAUTH_TOKEN).toBe("sk-ant-oat01-lane-two");
+    expect(mockQuery.mock.calls[0]?.[0].options.env.CLAUDE_CODE_OAUTH_TOKEN).toBe("sk-ant-oat01-lane-two");
   });
 });
 
