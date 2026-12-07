@@ -36,7 +36,7 @@ const extract = vi.fn(async (text: string): Promise<ProfileClaim[]> =>
 it("imports a folder past a bad file, serves the tree, and applies a saved rule without a second import", async () => {
   extract.mockClear();
   const first = await ingestProfileCorpus([corpus], [], [], extract);
-  expect(first.failures).toEqual([{ source: path.join(corpus, "scan.pdf"), stage: "read" }]);
+  expect(first.failures).toEqual([{ source: path.join(corpus, "scan.pdf"), stage: "read", reason: expect.any(String) }]);
   // The two resumes go to the extractor; the LinkedIn files are parsed directly.
   expect(extract).toHaveBeenCalledTimes(2);
 

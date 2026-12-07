@@ -86,6 +86,22 @@ function addClaim(tree: ProfileTree, claim: ProfileClaim, evidence: Evidence, al
   addEvidence(dates.evidence, evidence);
 }
 
+/**
+ * One line saying why a document failed, safe to print: the error's message
+ * with anything that looks like a credential masked, capped at 300 chars.
+ * A provider refusal (usage cap, rate limit, bad key) keeps its wording so
+ * the owner sees "usage limit reached", not just "extract failed".
+ */
+export function failureReason(error: unknown): string {
+  const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "Unknown error";
+  const masked = raw
+    .replace(/\b(sk|pk|rk|key|token)[-_][A-Za-z0-9_-]{8,}/gi, "[redacted]")
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]")
+    .replace(/\s+/g, " ")
+    .trim();
+  return (masked || "Unknown error").slice(0, 300);
+}
+
 export async function ingestProfileDocuments(
   documents: Iterable<ProfileDocument> | AsyncIterable<ProfileDocument>,
   cacheDir: string,
@@ -95,7 +111,7 @@ export async function ingestProfileDocuments(
   await mkdir(cacheDir, { recursive: true, mode: 0o700 });
   const tree: ProfileTree = { people: [], employers: [], other: [] };
   const aliases = new Map(Object.entries(employerAliases).map(([key, value]) => [profileNameKey("employer", key), value]));
-  const failures: Array<{ source: string; stage: "read" | "extract" }> = [];
+  const failures: Array<{ source: string; stage: "read" | "extract"; reason: string }> = [];
   let cacheHits = 0;
   for await (const document of documents) {
     let stage: "read" | "extract" = "read";
@@ -124,8 +140,8 @@ export async function ingestProfileDocuments(
         const offset = text.indexOf(claim.passage);
         if (offset >= 0) addClaim(tree, claim, { source: document.source, passage: claim.passage, offset, documentHash }, aliases);
       }
-    } catch {
-      failures.push({ source: document.source, stage });
+    } catch (error) {
+      failures.push({ source: document.source, stage, reason: failureReason(error) });
     }
   }
   return { tree, failures, cacheHits };
