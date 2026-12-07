@@ -606,3 +606,8 @@ export function restoreCareerFacet(nodeId: number, facet: CareerFacet, previous:
      ON CONFLICT(node_id, facet) DO UPDATE SET status = excluded.status, value = excluded.value, source = excluded.source, updated_at = excluded.updated_at`,
   ).run(nodeId, facet, previous.status, previous.value, previous.source, previous.updatedAt);
 }
+
+/** Sets a node's summary outright, `null` included (upsertCareerNode never clears one). For putting back a summary a retracted owner turn replaced. */
+export function setCareerNodeSummary(id: number, summary: string | null, opts: WriteOpts = {}): void {
+  open(opts).prepare("UPDATE career_nodes SET summary = ?, updated_at = ? WHERE id = ?").run(summary?.trim() || null, opts.now ?? new Date().toISOString(), id);
+}
