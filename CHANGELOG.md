@@ -50,6 +50,18 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Drafts and the apply engine read the career knowledge graph.** For
+  each requirement a listing or question names, drafting now sees your
+  verified direct experience, the transferable experience you confirmed,
+  and what the graph does not know, as three separate lists. A question
+  about an adjacent domain or tool is answered around your transferable
+  work instead of "I have no X experience"; an unknown is never claimed
+  or stated as a lack. A saved "No" the graph contradicts is no longer
+  sent: the question is asked again, with the graph's evidence shown
+  beside it, and your answer goes straight back into the graph.
+  `npm run eval:apply` adds cross-knowledge framing and false-negative
+  evals (PANT-2012).
+
 - **Career knowledge graph.** Every career source now lands in one graph
   in `gigs.db`: projects, employers, roles, clients, skills with a
   version timeline, domains, deployments and outcomes, linked by typed
