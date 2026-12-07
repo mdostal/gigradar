@@ -97,4 +97,26 @@ describe("interview notes", () => {
     expect(notes.questions.every(({ answer }) => answer === null)).toBe(true);
     expect(notes.tip).toContain("repayment terms");
   });
+
+  it("generates tailored call openers using company, person, and top safe proof story", () => {
+    const notes = interviewNotes({
+      gig: { title: "VP of Engineering", company: "Northwind" },
+      type: "hiring-manager",
+      prep: null,
+      people: [{ name: "Jordan Ellis", title: "CTO" }],
+      content: [
+        item("My floor is $215k."),
+        item("Scaled an engineering org from 8 to 32 while cutting p95 latency by 65%."),
+      ],
+      answers: [],
+      terms: { hourlyFloor: 150, annualFloor: 215000, hourlyAsk: 225, availableWeeklyHours: 40 },
+    });
+
+    expect(notes.openers.openingLine).toContain("Jordan");
+    expect(notes.openers.openingLine).toContain("VP of Engineering at Northwind");
+    expect(notes.openers.thirtySecondBridge).toContain("Scaled an engineering org from 8 to 32");
+    expect(notes.openers.closer.length).toBeGreaterThan(20);
+    expect(JSON.stringify(notes.openers)).not.toContain("215");
+    expect(JSON.stringify(notes.openers)).not.toContain("150");
+  });
 });

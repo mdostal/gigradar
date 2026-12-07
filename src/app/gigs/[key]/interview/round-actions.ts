@@ -6,6 +6,7 @@
 // application's rounds as they now are, so the panel shows what was stored.
 import { revalidatePath } from "next/cache";
 import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
+import { emailRoundCallBriefing } from "@/lib/apply/call-briefing-service";
 import { addRound, ingestInvite, updateRound } from "@/lib/apply/interview-rounds";
 import { recordDebrief, type DebriefQuestion } from "@/lib/apply/round-debrief";
 import { prepareRound } from "@/lib/apply/round-prep";
@@ -97,4 +98,16 @@ export async function deleteRoundAction(roundId: number): Promise<ActionResult<S
   if (!round) return actionErr(new Error(`No interview round with id ${roundId}`));
   deleteInterviewRound(roundId);
   return refreshed(round.gigKey);
+}
+
+/** Emails the round's call openers, cheatsheet, and notes links strictly to the operator's linked mailbox. */
+export async function emailCallBriefingAction(
+  roundId: number,
+  baseUrl?: string | null,
+): Promise<ActionResult<{ deliveredTo: string; messageId: string; notesUrl: string }>> {
+  try {
+    return actionOk(await emailRoundCallBriefing(roundId, { baseUrl }));
+  } catch (e) {
+    return actionErr(e);
+  }
 }

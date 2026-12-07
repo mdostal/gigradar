@@ -2,6 +2,7 @@
 // step and date. A round's time is shown in the zone it was scheduled in.
 import Link from "next/link";
 import { NextStep, STAGE_LABEL } from "./next-step";
+import { interviewNotesHref } from "@/lib/apply/interview-notes-links";
 import { listPipeline, type PipelineEntry } from "@/lib/apply/interview-rounds";
 import { formatInZone } from "@/lib/apply/zoned-time";
 import { ROUND_TYPE_LABELS } from "@/lib/store/round-types";
@@ -39,7 +40,7 @@ export default function PipelinePage() {
                 <th scope="col" className="p-2">Stage</th>
                 <th scope="col" className="p-2">Next step</th>
                 <th scope="col" className="p-2">Date</th>
-                <th scope="col" className="p-2">Rounds</th>
+                <th scope="col" className="p-2">Rounds &amp; cheatsheets</th>
               </tr>
             </thead>
             <tbody>
@@ -55,7 +56,20 @@ export default function PipelinePage() {
                   <td className="p-2"><NextStep entry={entry} /></td>
                   <td className="p-2 whitespace-nowrap"><StepDate step={entry.nextStep} /></td>
                   <td className="p-2">
-                    {entry.rounds.length === 0 ? "None on file" : entry.rounds.map((r) => ROUND_TYPE_LABELS[r.type]).join(", ")}
+                    {entry.rounds.length === 0 ? "None on file" : (
+                      <div className="flex flex-wrap gap-x-2 gap-y-1">
+                        {entry.rounds.map((r) => (
+                          <Link
+                            key={r.id}
+                            href={interviewNotesHref(entry.gigKey, r.id)}
+                            className="underline hover:text-brand-accent"
+                            title="Open call openers & cheatsheet"
+                          >
+                            {ROUND_TYPE_LABELS[r.type]}
+                          </Link>
+                        ))}
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}

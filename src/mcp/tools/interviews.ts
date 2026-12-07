@@ -7,6 +7,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import { emailRoundCallBriefing, loadRoundCallBriefing } from "../../lib/apply/call-briefing-service.js";
 import { addRound, ingestInvite, listPipeline, updateRound } from "../../lib/apply/interview-rounds.js";
 import { recordDebrief } from "../../lib/apply/round-debrief.js";
 import { prepareRound } from "../../lib/apply/round-prep.js";
@@ -115,4 +116,38 @@ export function registerInterviewTools(server: McpServer): void {
     const { credential, config } = draftingInputs("a round's prep packet");
     return prepareRound(roundId, config, credential);
   }));
+
+  server.registerTool("get_call_cheatsheet", {
+    title: "Get call openers, cheatsheet, and calendar/notes links",
+    description: "Build the instant-lookup call openers, 1-screen cheatsheet, calendar-ready description text, private Google Calendar URL, private .ics event, and direct links to notes/pre-work for an interview round. Private compensation floors are always stripped.",
+    inputSchema: {
+      roundId: roundIdSchema,
+      baseUrl: z.string().trim().url().optional().describe("Optional GigRadar base URL (e.g. http://127.0.0.1:3015) so links in the briefing text are absolute."),
+    },
+    annotations: READ_ONLY,
+  }, ({ roundId, baseUrl }) => runTool(() => {
+    const loaded = loadRoundCallBriefing(roundId, { baseUrl });
+    return {
+      gigKey: loaded.gigKey,
+      roundId: loaded.roundId,
+      title: loaded.title,
+      company: loaded.company,
+      links: loaded.links,
+      notes: loaded.notes,
+      briefingText: loaded.briefingText,
+      googleCalendarUrl: loaded.googleCalendarUrl,
+      ics: loaded.ics,
+    };
+  }));
+
+  server.registerTool("email_call_cheatsheet", {
+    title: "Email call openers and cheatsheet to self",
+    description: "Email the round's call openers, cheatsheet, and direct links to notes/pre-work strictly to the operator's own linked Gmail mailbox (never to external guests). Requires Gmail sending enabled in /config.",
+    inputSchema: {
+      roundId: roundIdSchema,
+      baseUrl: z.string().trim().url().optional().describe("Optional GigRadar base URL so links inside the email are clickable."),
+      sourceId: z.string().trim().min(1).optional().describe("Optional connected Gmail source id; defaults to the first configured Gmail mailbox."),
+    },
+    annotations: WRITE,
+  }, ({ roundId, baseUrl, sourceId }) => runTool(() => emailRoundCallBriefing(roundId, { baseUrl, sourceId })));
 }

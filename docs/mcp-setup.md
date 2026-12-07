@@ -134,6 +134,8 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `ingest_interview_invite` | write, idempotent | Create or update a round from a calendar invite's `.ics` text. |
 | `record_interview_debrief` | write, idempotent | How a round went and what was asked; answered questions go to answer memory. |
 | `generate_round_prep` | write | Generate and store one round's prep packet, carrying forward earlier rounds (LLM). |
+| `get_call_cheatsheet` | read-only | Build instant call openers, 1-screen cheatsheet, calendar-ready description text, private Google Calendar URL, private `.ics` event, and direct notes/pre-work links for one round. |
+| `email_call_cheatsheet` | write | Email one round's call openers, cheatsheet, and notes/pre-work links strictly to the operator's linked Gmail mailbox. |
 | `ingest_resume` | write | Store a resume or LinkedIn PDF from a local path (a T3 question attachment): encrypted, linked as a resume (needs the apply email, `email` the first time), and roles/skills read from it when an LLM credential is set. Never returns the file's text or stored path. |
 | `remove_resume` | write, idempotent, destructive | Delete one stored resume's file and record. Refused while the resume rules name it. |
 | `propose_config_edit` | read-only | Dry run of `save_config_section` with the same arguments: validates the edit and returns every value that would change (`path`, `before`, `after`; floors and secrets masked). Writes nothing; the agent shows the changes and saves only after the user approves. |
