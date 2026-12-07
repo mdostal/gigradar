@@ -63,7 +63,7 @@ function runNotifySend(title: string, body: string): Promise<void> {
  * run, and by headless hosts (a T3 plugin session) that surface
  * notifications their own way. Read per call, so a test can toggle it.
  */
-export function desktopNotificationsDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
+export function desktopNotificationsDisabled(env: Record<string, string | undefined> = process.env): boolean {
   const value = env.GIGRADAR_DISABLE_NOTIFICATIONS?.trim().toLowerCase();
   return value === "1" || value === "true";
 }
