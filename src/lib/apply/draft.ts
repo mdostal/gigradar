@@ -332,7 +332,17 @@ export async function generateDraft(
           : FORMAT_INSTRUCTIONS[format]) +
         " CRITICAL: never invent, embellish, or assume experience, skills, employers, dates, or figures that are " +
         "not explicitly present in the applicant data/resume below or the confirmed answers and evidence excerpts furnished. " +
-        "If something isn't stated, do not claim it.",
+        "If something isn't stated, do not claim it. " +
+        // PANT-2010: a missing fact is not a fact about the applicant.
+        "Equally, never state or imply that the applicant lacks a skill, tool, domain, kind of project or experience " +
+        "(for example \"I have no X experience\" or \"I haven't used Y\") unless an owner-confirmed answer says so in " +
+        "those words; when the data is silent on something the listing asks for, say nothing about it and lead with " +
+        "the related experience the data does show. Eligibility answers (work authorization, sponsorship, conflicts " +
+        "of interest) follow the confirmed answers as usual." +
+        (coverOnly
+          ? ""
+          : " Never output placeholders or fill-in blanks such as [Company Name], {{name}}, <insert ...> or TBD; " +
+            "leave a question unanswered rather than answer it with a placeholder."),
     },
     {
       type: "text",
@@ -410,7 +420,9 @@ export async function generateDraft(
               "The posting can support claims about the role or company only. Profile, resume, library evidence, and confirmed answers can support applicant claims. "
             : "Mark no-claim only if it makes no factual claim or commitment about the applicant. ") +
           "Mark supported only if every factual part is entailed by the sources, giving the source id and a short exact quote for each claim. " +
-          "Mark unsupported if any part is missing, exaggerated, contradicted or merely inferred. A single-field answer must be checked in context of its question.\n" +
+          "Mark unsupported if any part is missing, exaggerated, contradicted or merely inferred. A single-field answer must be checked in context of its question. " +
+          "A sentence saying the applicant lacks, has not used, or has no experience with something is a factual claim, never no-claim: " +
+          "mark it supported only with an exact quote from an answer: source; absence from the other sources never supports it.\n" +
           JSON.stringify({ sentences, sources: Object.fromEntries(evidence), confirmedQuestions: Object.fromEntries(
             confirmedAnswers.map(({ id, question }) => [`answer:${id}`, question]),
           ) }),

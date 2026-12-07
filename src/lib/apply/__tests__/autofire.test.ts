@@ -15,6 +15,7 @@ import {
   approvedCount,
   checkDailyCapNotExceeded,
   checkDraftContentSanity,
+  draftContentProblems,
   checkGigIsFresh,
   checkMatchBandInBand,
   checkNotPaywalled,
@@ -282,6 +283,29 @@ describe("the 4 default checks (design-discussion.md §3.4)", () => {
         answers: {},
       }),
     ).toBe(true);
+  });
+
+  it("checkDraftContentSanity rejects unresolved placeholders in the cover or any answer (PANT-2010)", () => {
+    const cover = "Dear hiring team, I'm excited to apply for this fractional CTO role given my background.";
+    expect(checkDraftContentSanity({ coverText: `${cover} Regards, [Your Name]`, answers: {} })).toBe(false);
+    expect(checkDraftContentSanity({ coverText: cover, answers: { "Start date?": "TBD" } })).toBe(false);
+    expect(draftContentProblems({ coverText: cover, answers: { "Why us?": "I admire {{company}}." } }))
+      .toEqual(["contains an unresolved placeholder"]);
+  });
+
+  it("checkDraftContentSanity rejects a self-disqualifying negative unless an owner-confirmed answer is cited (PANT-2010)", () => {
+    const cover = "Dear hiring team, I'm excited to apply for this fractional CTO role given my background.";
+    const negative = "I have no LangGraph experience.";
+    const content = { coverText: cover, answers: { "LangGraph?": negative } };
+    expect(draftContentProblems(content)).toEqual(["states a lack of experience no owner-confirmed answer supports"]);
+    const cited = (ids: string[]) => ({
+      ...content,
+      grounding: { evidenceIds: [], voiceIds: [], warnings: [], citations: [{ question: "LangGraph?", sentence: negative, ids }] },
+    });
+    expect(checkDraftContentSanity(cited(["resume"]))).toBe(false);
+    expect(checkDraftContentSanity(cited(["answer:a1"]))).toBe(true);
+    // Compliance negatives are not a lack of experience.
+    expect(checkDraftContentSanity({ coverText: cover, answers: { "Sponsorship?": "I do not require visa sponsorship." } })).toBe(true);
   });
 
   it("checkNotPaywalled passes a free gig, and a paywalled one only with an employer ATS link (PANT-1965)", () => {
