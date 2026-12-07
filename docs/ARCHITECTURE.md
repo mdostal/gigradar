@@ -3827,6 +3827,48 @@ in this repo.
   owner-confirmed evidence. Its structured parts become linked nodes:
   skills with versions, live links (`deployed_as`), domains (`in_domain`,
   or `cross_knowledge` with a rationale) and outcomes (`achieved`).
+- **Live interview** (`live-interview.ts`, `src/lib/store/career-interviews.ts`,
+  `npm run graph:interview`, PANT-2019). A multi-turn conversation that
+  replaces walking the facet checklist. The core is deterministic and
+  calls no model: the calling agent holds the conversation and passes
+  what the owner said, verbatim plus structured `extracted` parts.
+  - Tables (created by `ensureCareerInterviewSchema()`):
+    `interview_sessions` (topic, focus node ids, `active` / `paused` /
+    `completed`, origin, reason, closing note; a partial unique index
+    allows one `active` at a time) and `interview_turns` (ordered
+    interviewer and owner turns with node, facet, probe, the JSON list of
+    graph mutations the turn made, and `retracted_at`).
+  - Grounding. `buildGapMap()` scores each project, employer, client and
+    skill by what is thin: facets not answered or skipped, crawled facts
+    the owner never confirmed, no numbers, no version timeline.
+    `buildInterviewBrief()` states what the graph holds and its thin
+    spots, and opens every session. Questions on crawled facts are
+    confirm questions that quote the fact.
+  - Topics. `suggestInterviewTopics()` lists paused sessions first, then
+    application-draft sentences flagged `unverified-negative` or
+    `unsourced` (the requirement they name), then the thinnest nodes. A
+    blocker topic with no node yet asks where the owner did the work; the
+    answer is saved on the node they name (`attachTo`).
+  - Turns. `continueCareerInterview()` saves each answer in one
+    transaction: the facet, owner-confirmed evidence with source
+    `interview:<session>:turn:<turn>`, and the extracted parts through
+    the deep dive's `applyAnswerParts()`. It returns one "Saved to graph"
+    line per change. `chooseFollowUp()` then asks at most two follow-ups
+    per facet, judged on the facet's whole saved answer: a number when
+    there is none, why behind a choice, what else was considered, what
+    broke. Otherwise it moves to the next gap. `retractLast` undoes the
+    last owner turn's mutations exactly (new nodes, edges, versions and
+    evidence removed, the facet and summary restored) and re-asks.
+  - Summaries change only when the owner gives a corrected `summary` or
+    the node had none, so a "yes" to a confirm question never overwrites
+    a crawled summary.
+  - The no-false-negatives rule holds: a skip only stops the question
+    coming back, and nothing the interview writes says "no". A plain
+    "I haven't done X" belongs in answer memory (`remember_answer`).
+  - MCP: `suggest_interview_topics` and `list_career_interviews`
+    (read-only), `start_career_interview`, `continue_career_interview`,
+    `switch_career_interview_topic` and `complete_career_interview`
+    (`src/mcp/tools/career-interview.ts`).
 - **Readers.** For now, the MCP tools above. Grounding drafts and resumes
   in the graph is the next stage (PANT-2012, PANT-2013). Until then,
   `generateDraft()` keeps reading the career tree.

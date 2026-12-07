@@ -59,6 +59,12 @@ const EXPECTED = {
   get_knowledge_gaps: READ_ONLY,
   upsert_career_node: WRITE_IDEMPOTENT,
   link_career_nodes: WRITE_IDEMPOTENT,
+  suggest_interview_topics: READ_ONLY,
+  list_career_interviews: READ_ONLY,
+  start_career_interview: WRITE,
+  continue_career_interview: WRITE,
+  switch_career_interview_topic: WRITE,
+  complete_career_interview: WRITE,
   record_deep_dive_answer: WRITE_IDEMPOTENT,
   remember_person: WRITE_IDEMPOTENT,
   get_person: READ_ONLY,
@@ -172,7 +178,7 @@ describe("tool annotations", () => {
 
   it("marks only reads (and dry runs) as read-only and identifies the deleting tools as destructive", () => {
     for (const [name, a] of Object.entries(EXPECTED)) {
-      const reads = /^(list_|get_|explain_|open_|search_|audit_|propose_)/.test(name);
+      const reads = /^(list_|get_|explain_|open_|search_|audit_|propose_|suggest_)/.test(name);
       expect({ name, readOnly: a.readOnlyHint }).toEqual({ name, readOnly: reads });
       expect(a.destructiveHint, name).toBe(DESTRUCTIVE.has(name));
     }
