@@ -128,7 +128,8 @@ const UNKNOWN_NOTE =
 /**
  * Answers whether the graph backs a requirement ("Kafka", "healthcare",
  * "Spring Boot"): `direct` when a node whose name covers the requirement
- * has evidence or a non-transfer edge, `cross_knowledge` when the only
+ * has evidence or a non-transfer edge (for a domain: work linked
+ * `in_domain` to it), `cross_knowledge` when the only
  * link is an owner-confirmed transferable-experience edge, else `unknown`.
  */
 export function assessKnowledge(requirement: string, opts: DbOption = {}): KnowledgeAssessment {
@@ -147,7 +148,9 @@ export function assessKnowledge(requirement: string, opts: DbOption = {}): Knowl
     const plainEdges = edges.filter((edge) => (edge.fromId === node.id || edge.toId === node.id) && edge.relation !== "cross_knowledge");
     const edgeEvidence = plainEdges.flatMap((edge) => evidence.get(`edge:${edge.id}`) ?? []);
     const answered = listCareerFacets(node.id, opts).some((facet) => facet.status === "answered");
-    if (own.length || edgeEvidence.length || answered || plainEdges.length) {
+    // A domain node only names an industry; it backs a requirement when some work is linked in_domain to it.
+    const backed = node.kind === "domain" ? plainEdges.some((edge) => edge.relation === "in_domain") : own.length || edgeEvidence.length || answered || plainEdges.length;
+    if (backed) {
       result.direct.push({
         node,
         evidence: [...own, ...edgeEvidence].slice(0, 5).map((item) => ({ source: item.source, passage: item.passage, ownerConfirmed: item.ownerConfirmed })),
