@@ -50,6 +50,21 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Live career interview.** `npm run graph:interview` and six new MCP
+  tools hold a real conversation about your work instead of a fixed
+  checklist. Each interview opens with what the graph already knows
+  about the topic, asks about its thin spots (no numbers, unconfirmed
+  crawled facts, no version timeline), and follows up on your answer:
+  a number, why you chose something, what else you considered, what
+  broke. Every answer is saved to the graph as you give it, each turn
+  shows what was saved, and you can take back the last one. Interviews
+  can be paused, resumed, or switched to another topic, and topics are
+  suggested from the graph's gaps and from draft sentences flagged as
+  unbacked. New tools: `suggest_interview_topics`,
+  `start_career_interview`, `continue_career_interview`,
+  `switch_career_interview_topic`, `list_career_interviews` and
+  `complete_career_interview` (PANT-2019).
+
 - **Career knowledge graph.** Every career source now lands in one graph
   in `gigs.db`: projects, employers, roles, clients, skills with a
   version timeline, domains, deployments and outcomes, linked by typed
