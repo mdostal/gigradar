@@ -2194,6 +2194,14 @@ Greenhouse, is PANT-1857).
     commitment (typed-name signature, NDA, non-compete, arbitration) is never
     given by the engine. Every consent given or declined is returned as a
     `ConsentRecord` with the verbatim text.
+  - A saved negative to an experience question ("No", "None", "I have no X
+    experience") is not used when the career graph contradicts it
+    (`graphContradictsNegative()`, PANT-2012): the graph holds direct
+    experience of a requirement the question names, or, in a free-text
+    field, transferable experience the applicant can frame instead. The
+    question goes to `needs-answer`. The graph never supplies an answer,
+    and on a yes/no choice transferable experience leaves the owner's own
+    "No" standing.
 - **The run.** `runApplyItem()` goes through these steps and stops at the
   first that ends the attempt:
   1. `findDuplicate` reports a prior application: `duplicate`, nothing
@@ -3491,7 +3499,7 @@ touches a browser: the caller passes `openActuator`.
 | `enqueueGigForApply(gigKey)` | Queues a known gig. The platform comes from its URL; the top of its posted rate and "has a draft" set its place in the drain order. Idempotent. |
 | `runNextApplication({platform, config, openActuator, lane})` | One item: claim (`nextApplyItem`), start an attempt row, run the engine, record the result (`recordApplyResult`). |
 | `drainApplyQueue(...)` | Repeats until the queue is empty, the cap is reached, the platform says stop, or `max` items ran. |
-| `answerNeeded(id, {answer, topic})` | Saves the owner's answer to answer memory, closes the inbox item, requeues what waited only on it. |
+| `answerNeeded(id, {answer, topic})` | Saves the owner's answer to answer memory, writes it to the career graph as owner-confirmed evidence on every node it names, closes the inbox item, requeues what waited only on it. |
 | `markApplicationSent(id)` / `requeueApplication(id)` | The owner's two answers for a parked application: it went through, or it did not. |
 | `applyOverview(config)` | The queue by platform (counts, cap, left today, hold), open questions, items that need a human, filled-not-sent items, and the tally. |
 
@@ -3786,9 +3794,35 @@ in this repo.
   owner-confirmed evidence. Its structured parts become linked nodes:
   skills with versions, live links (`deployed_as`), domains (`in_domain`,
   or `cross_knowledge` with a rationale) and outcomes (`achieved`).
-- **Readers.** For now, the MCP tools above. Grounding drafts and resumes
-  in the graph is the next stage (PANT-2012, PANT-2013). Until then,
-  `generateDraft()` keeps reading the career tree.
+- **Readers.** The MCP tools above, application drafting and the apply
+  engine (PANT-2012). Grounding resumes in the graph is the next stage
+  (PANT-2013).
+  - `careerGraphRequirements()` (`requirements.ts`) finds the requirements
+    a listing or a screening question names: every skill, domain or
+    deployment node whose whole name appears (3+ characters), and every
+    domain its industry wording points to (`DOMAIN_SIGNALS`). Each is
+    assessed with `assessKnowledge()` and comes back `direct` (with
+    evidence), `cross_knowledge` (ranked edges: owner-confirmed first, then
+    by the source node's evidence and answered facets) or `unknown`. An
+    empty graph matches nothing.
+  - `generateDraft()` puts the three kinds in three separate prompt lists.
+    Direct experience may be claimed. Cross-knowledge is not direct
+    experience: a question about it is answered around the transferable
+    work and the owner's rationale, never as a claim and never as a bare
+    "I have no X experience". An unknown is neither claimed nor stated as a
+    lack; a question that turns on it is left for the applicant. The
+    grounding audit gets `graph:<nodeId>` sources (direct) and
+    `graph-cross:<edgeId>` sources that say in words they are only
+    transferable, so they back only a sentence framed that way. The draft
+    records which requirements were which (`DraftContent.careerGraph`).
+  - The apply engine's `careerGraph` port (`applyKnowledgeFromConfig()`)
+    stops a saved negative the graph contradicts (see "Answers" in the
+    apply engine section). `applyOverview()` shows, beside each open
+    question, the direct and transferable experience the graph holds on it,
+    so the owner answers it once with that in view. `answerNeeded()` writes
+    the answer straight back to the graph as owner-confirmed evidence on
+    every node it names (`importApplicantAnswers()`); `answer_needed`
+    reports how many nodes took it.
 
 ## Pantheon adapter (`pantheon-adapter` story, PANT-1207)
 
@@ -3889,6 +3923,17 @@ so it runs in vitest and CI.
     every failure and earlier scores. Its "Run evals now" button records
     reference runs. Use the CLI with `--record` to include engine results.
   - Run it before merging any change to the apply engine or answer recall.
+- **Cross-knowledge evals** (`src/lib/evals/cross-knowledge/`, PANT-2012),
+  run on the built-in suite and reported as `crossKnowledge`. Draft
+  fixtures hold a static matched graph (never the owner's store) and score
+  that the prompt kept direct, transferable and unknown apart, that the
+  answer about an adjacent requirement is framed around the transferable
+  work and cites a `graph-cross:` source, that nothing is flagged
+  `unverified-negative`, and that no unknown is mentioned. The same draft
+  without the graph (a bare negative) must fail. Engine fixtures check
+  that a saved negative the graph contradicts goes to `needs-answer`
+  where recall alone would have sent it, and that the owner's "No" on a
+  yes/no choice stands.
 
 ## The owner's private overlay
 
