@@ -41,6 +41,8 @@ import { nextApplyItem, platformDailyCap, platformForUrl, recordApplyResult, rem
 import { resolveSubmitMode } from "./submit-policy.js";
 import { profileReuseNotice } from "../accounts/ats.js";
 import { raiseIssue } from "../notify/issues.js";
+import { importApplicantAnswers, type CareerIngestReport } from "../career-graph/ingest.js";
+import { careerGraphRequirements } from "../career-graph/requirements.js";
 import {
   applyTally,
   enqueueApplication,
@@ -148,6 +150,8 @@ export function applyKnowledgeFromConfig(config: Config, opts: DbOption & { gigK
       recallAnswers(question, { db: opts.db })
         .filter((a: ApplicantAnswer) => !isPostingCategory(a.category) || a.category === own)
         .map((a: ApplicantAnswer) => ({ topic: a.topic, question: a.question, answer: a.answer })),
+    careerGraph: (question) =>
+      careerGraphRequirements([question], { db: opts.db }).map(({ requirement, status }) => ({ requirement, status })),
   };
 }
 
@@ -503,14 +507,16 @@ export async function drainApplyQueue(
 
 /**
  * The owner answers a needs-answer item. The answer is saved to answer
- * memory first (so it is never asked again), the item is closed, and every
- * application that was waiting only on it goes back in the queue.
+ * memory first (so it is never asked again), written back to the career
+ * knowledge graph as owner-confirmed evidence on every node it names
+ * (PANT-2012), the item is closed, and every application that was waiting
+ * only on it goes back in the queue.
  */
 export function answerNeeded(
   id: number,
   input: { answer: string; topic?: string; category?: string },
   opts: DbOption & { now?: string } = {},
-): { item: StoredNeedsAnswer; saved: ApplicantAnswer; requeued: StoredApplyQueueItem[] } {
+): { item: StoredNeedsAnswer; saved: ApplicantAnswer; requeued: StoredApplyQueueItem[]; careerGraph: CareerIngestReport } {
   const db = opts.db ?? getDb();
   return withTransaction(db, () => {
     const open = listNeedsAnswer({}, { db }).find((n) => n.id === id);
@@ -557,9 +563,10 @@ export function answerNeeded(
       { topic, question: open.question, answer, category, source: "owner (needs-answer inbox)" },
       { db, now: opts.now },
     );
+    const careerGraph = importApplicantAnswers([saved], { db });
     const resolved = resolveNeedsAnswer(id, { answerTopic: saved.topic }, { db, now: opts.now });
     const requeued = requeueAnswered(id, { db, now: opts.now });
-    return { item: resolved.item, saved, requeued };
+    return { item: resolved.item, saved, requeued, careerGraph };
   });
 }
 
@@ -608,6 +615,23 @@ export interface ApplyPlatformOverview {
   reserveObservedAt: string | null;
 }
 
+/**
+ * The direct and transferable experience the career graph holds on a
+ * question's requirements. Empty (no key) when it holds none.
+ */
+function careerGraphContext(question: string, opts: DbOption) {
+  const known = careerGraphRequirements([question], { db: opts.db }).filter(({ status }) => status !== "unknown");
+  if (!known.length) return {};
+  return {
+    careerGraph: known.map(({ requirement, status, direct, crossKnowledge }) => ({
+      requirement,
+      status,
+      direct: direct.map(({ name }) => name),
+      crossKnowledge: crossKnowledge.map(({ from, rationale }) => ({ from, rationale })),
+    })),
+  };
+}
+
 /** Everything the dashboard and the MCP overview show: the queue by platform, what waits on the owner, and the tally. */
 export function applyOverview(config: Pick<Config, "apply">, opts: DbOption & { now?: string; sinceIso?: string } = {}) {
   const now = opts.now ?? new Date().toISOString();
@@ -635,6 +659,8 @@ export function applyOverview(config: Pick<Config, "apply">, opts: DbOption & { 
   const queueByPosting = new Map(queue.map((item) => [`${item.gigKey}\u0000${item.platform}`, item]));
   const needsAnswer = listNeedsAnswer({ status: "open" }, { db: opts.db }).map((question) => ({
     ...question,
+    // PANT-2012: what the career graph already holds on the question, so the owner can answer from it.
+    ...careerGraphContext(question.question, opts),
     gigs: question.gigs.map((link) => {
       const posting = queueByPosting.get(`${link.gigKey}\u0000${link.platform}`);
       if (posting) return { ...link, url: posting.url, title: posting.role };
