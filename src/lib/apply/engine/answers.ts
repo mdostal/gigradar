@@ -56,6 +56,8 @@ export interface ApplyKnowledge {
 export interface CareerGraphView {
   requirement: string;
   status: "direct" | "cross_knowledge" | "unknown";
+  /** Topics of the owner's own answers already written back to this requirement (asked once: they settle it). */
+  ownerAnswers?: string[];
 }
 
 export interface AnswerResolution {
@@ -310,13 +312,17 @@ const BARE_NEGATIVE = /^\s*(?:no|nope|none|never|not yet|not really|0|zero|n\/a|
 /**
  * True when `answer`, saved for `question`, is a negative the career graph
  * contradicts: a "no" to an experience question the graph backs directly,
- * or, in free text, one it backs through transferable experience.
+ * or, in free text, one it backs through transferable experience. A negative
+ * the owner gave for this requirement with the graph in view (its `topic` is
+ * among the requirement's `ownerAnswers`) is never contradicted: the owner
+ * was asked once and that answer stands.
  */
-export function graphContradictsNegative(question: FormQuestion, answer: string, knowledge: ApplyKnowledge): boolean {
+export function graphContradictsNegative(question: FormQuestion, answer: string, knowledge: ApplyKnowledge, topic?: string): boolean {
   if (!knowledge.careerGraph || !EXPERIENCE_QUESTION.test(question.label)) return false;
   if (!BARE_NEGATIVE.test(answer) && !isSelfDisqualifyingNegativeClaim(answer)) return false;
   const views = knowledge.careerGraph(question.label);
   const freeText = question.kind === "text" || question.kind === "textarea";
+  if (topic !== undefined && views.some(({ ownerAnswers }) => ownerAnswers?.includes(topic))) return false;
   return views.some(({ status }) => status === "direct" || (freeText && status === "cross_knowledge"));
 }
 
@@ -377,7 +383,7 @@ export function resolveAnswers(questions: FormQuestion[], knowledge: ApplyKnowle
     } else {
       // Long free text is answered only from an exact saved answer, never from a reworded one.
       const saved = matchSavedAnswer(lookupLabel, knowledge.recall(lookupLabel), !exactLabel && question.kind !== "textarea");
-      if (saved && !graphContradictsNegative(question, saved.answer, knowledge)) {
+      if (saved && !graphContradictsNegative(question, saved.answer, knowledge, saved.topic)) {
         fact = saved.answer;
         source = `answer:${saved.topic}`;
       }

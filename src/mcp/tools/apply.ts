@@ -117,6 +117,8 @@ export function registerApplyTools(server: McpServer): void {
         requeued: done.requeued.map((q) => ({ id: q.id, gigKey: q.gigKey, platform: q.platform })),
         // How many career-graph nodes took the answer as owner-confirmed evidence (PANT-2012).
         careerGraphEvidence: done.careerGraph.evidence,
+        // Which nodes took it, and whether it counted as direct experience ("affirms") or not.
+        careerGraphWritten: (done.careerGraph.written ?? []).map(({ kind, name, stance, created }) => ({ kind, name, stance, created })),
       };
     }));
 

@@ -41,7 +41,7 @@ import { nextApplyItem, platformDailyCap, platformForUrl, recordApplyResult, rem
 import { resolveSubmitMode } from "./submit-policy.js";
 import { profileReuseNotice } from "../accounts/ats.js";
 import { raiseIssue } from "../notify/issues.js";
-import { importApplicantAnswers, type CareerIngestReport } from "../career-graph/ingest.js";
+import { writeBackOwnerAnswer, type CareerIngestReport } from "../career-graph/ingest.js";
 import { careerGraphRequirements } from "../career-graph/requirements.js";
 import {
   applyTally,
@@ -151,7 +151,7 @@ export function applyKnowledgeFromConfig(config: Config, opts: DbOption & { gigK
         .filter((a: ApplicantAnswer) => !isPostingCategory(a.category) || a.category === own)
         .map((a: ApplicantAnswer) => ({ topic: a.topic, question: a.question, answer: a.answer })),
     careerGraph: (question) =>
-      careerGraphRequirements([question], { db: opts.db }).map(({ requirement, status }) => ({ requirement, status })),
+      careerGraphRequirements([question], { db: opts.db }).map(({ requirement, status, ownerAnswers }) => ({ requirement, status, ownerAnswers })),
   };
 }
 
@@ -508,9 +508,11 @@ export async function drainApplyQueue(
 /**
  * The owner answers a needs-answer item. The answer is saved to answer
  * memory first (so it is never asked again), written back to the career
- * knowledge graph as owner-confirmed evidence on every node it names
+ * knowledge graph as owner-confirmed evidence on every node it names, or on
+ * a domain node for an industry the question names that the graph lacked
  * (PANT-2012), the item is closed, and every application that was waiting
- * only on it goes back in the queue.
+ * only on it goes back in the queue. The evidence carries the answer's
+ * stance: only an answer affirming the experience counts as direct backing.
  */
 export function answerNeeded(
   id: number,
@@ -563,7 +565,10 @@ export function answerNeeded(
       { topic, question: open.question, answer, category, source: "owner (needs-answer inbox)" },
       { db, now: opts.now },
     );
-    const careerGraph = importApplicantAnswers([saved], { db });
+    // Written back as the owner's own answer, with its stance: only an answer
+    // affirming the experience backs a node; a "no" or an answer framed around
+    // related work leaves it cross_knowledge or unknown (PANT-2012).
+    const careerGraph = writeBackOwnerAnswer(saved, { db });
     const resolved = resolveNeedsAnswer(id, { answerTopic: saved.topic }, { db, now: opts.now });
     const requeued = requeueAnswered(id, { db, now: opts.now });
     return { item: resolved.item, saved, requeued, careerGraph };
