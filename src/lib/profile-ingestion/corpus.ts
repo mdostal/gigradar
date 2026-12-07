@@ -26,6 +26,24 @@ const htmlExtensions = new Set([".html", ".htm"]);
 export const GROUND_TRUTH_DIRECTORY = "ground-truth-rules";
 /** An optional file at a corpus root listing public URLs to crawl. */
 export const CORPUS_MANIFEST = "MANIFEST.json";
+
+const BLOCK_TAG = /<\/?(?:p|div|section|article|header|footer|main|aside|li|ul|ol|tr|table|h[1-6]|br|hr|pre|blockquote|dt|dd)\b[^>]*>/gi;
+
+/**
+ * Text of a saved HTML page with one line per block (paragraph, heading,
+ * list item), so the deterministic pass sees the same lines a resume or
+ * note has. Each line is cleaned by htmlToText.
+ */
+export function htmlDocumentText(html: string): string {
+  const body = html.replace(/<(script|style|head)\b[^>]*>[\s\S]*?<\/\1>/gi, " ");
+  return body
+    .replace(BLOCK_TAG, "\n")
+    .split("\n")
+    .map((line) => htmlToText(line))
+    .filter(Boolean)
+    .join("\n");
+}
+
 const MAX_FEED_ITEMS = 50;
 const officeExtensions = new Set([".doc", ".docx", ".odt", ".rtf"]);
 
@@ -37,7 +55,7 @@ async function readText(path: string) {
 async function convertFile(path: string) {
   const extension = extname(path).toLowerCase();
   if (textExtensions.has(extension)) return readText(path);
-  if (htmlExtensions.has(extension)) return htmlToText(await readText(path));
+  if (htmlExtensions.has(extension)) return htmlDocumentText(await readText(path));
   if (extension === ".pdf") {
     return (await run("pdftotext", ["-layout", path, "-"], { timeout: 30_000, maxBuffer: maxBytes })).stdout;
   }
@@ -87,7 +105,7 @@ async function* fileDocuments(path: string, root = path): AsyncGenerator<Profile
       async load() {
         if (metadata.size > 32 * 1024 * 1024) throw new Error("Document exceeds size limit");
         const bytes = await readFile(path);
-        const text = textExtensions.has(extension) ? bytes.toString("utf8") : htmlExtensions.has(extension) ? htmlToText(bytes.toString("utf8")) : await convertFile(path);
+        const text = textExtensions.has(extension) ? bytes.toString("utf8") : htmlExtensions.has(extension) ? htmlDocumentText(bytes.toString("utf8")) : await convertFile(path);
         if (Buffer.byteLength(text) > maxBytes) throw new Error("Text exceeds size limit");
         return { text, documentHash: createHash("sha256").update(bytes).digest("hex") };
       },
