@@ -314,3 +314,54 @@ describe("matchSavedAnswer", () => {
     expect(matchSavedAnswer("Anything", [{ topic: "", question: "Something else", answer: "x" }], true)).toBeUndefined();
   });
 });
+
+describe("resolveAnswers: the career graph stops a saved negative it contradicts (PANT-2012)", () => {
+  const NEGATIVES: RecalledAnswer[] = [
+    { topic: "kubernetes-experience", question: "Do you have Kubernetes experience?", answer: "No" },
+    { topic: "fintech-experience", question: "Describe your fintech experience", answer: "None." },
+    { topic: "healthcare-experience", question: "Do you have healthcare experience?", answer: "No" },
+    { topic: "relocate", question: "Are you willing to relocate?", answer: "No" },
+  ];
+  const graph = (question: string) =>
+    /kubernetes/i.test(question) ? [{ requirement: "Kubernetes", status: "direct" as const }]
+    : /fintech/i.test(question) ? [{ requirement: "fintech", status: "cross_knowledge" as const }]
+    : /healthcare/i.test(question) ? [{ requirement: "Healthcare", status: "unknown" as const }]
+    : [];
+  const withGraph = knowledge({ recall: () => NEGATIVES, careerGraph: graph });
+
+  it("a saved 'No' against direct experience goes back to the applicant, for a choice too", () => {
+    const text = q({ label: "Do you have Kubernetes experience?" });
+    const choice = q({ label: "Do you have Kubernetes experience?", kind: "select", options: ["Yes", "No"] });
+    const { resolved, unanswered } = resolveAnswers([text, choice], withGraph);
+    expect(resolved).toEqual([]);
+    expect(unanswered.map((u) => u.kind)).toEqual(["text", "select"]);
+  });
+
+  it("in free text, a bare negative against transferable experience goes back to the applicant to frame", () => {
+    const { resolved, unanswered } = resolveAnswers([q({ label: "Describe your fintech experience", kind: "textarea" })], withGraph);
+    expect(resolved).toEqual([]);
+    expect(unanswered).toHaveLength(1);
+  });
+
+  it("a yes/no choice against only transferable experience keeps the owner's own 'No'", () => {
+    const saved: RecalledAnswer[] = [{ topic: "fintech", question: "Do you have fintech experience?", answer: "No" }];
+    const { resolved } = resolveAnswers(
+      [q({ label: "Do you have fintech experience?", kind: "radio", options: ["Yes", "No"] })],
+      knowledge({ recall: () => saved, careerGraph: graph }),
+    );
+    expect(resolved.map((r) => [r.value, r.source])).toEqual([["No", "answer:fintech"]]);
+  });
+
+  it("an unknown requirement, a non-experience question, or no graph port leaves recall as it was", () => {
+    const questions = [q({ label: "Do you have healthcare experience?" }), q({ label: "Are you willing to relocate?" })];
+    expect(resolveAnswers(questions, withGraph).resolved.map((r) => r.value)).toEqual(["No", "No"]);
+    const noPort = knowledge({ recall: () => NEGATIVES });
+    expect(resolveAnswers([q({ label: "Do you have Kubernetes experience?" })], noPort).resolved.map((r) => r.value)).toEqual(["No"]);
+  });
+
+  it("a positive saved answer is used whatever the graph says", () => {
+    const saved: RecalledAnswer[] = [{ topic: "k8s", question: "Do you have Kubernetes experience?", answer: "Yes, four years" }];
+    const { resolved } = resolveAnswers([q({ label: "Do you have Kubernetes experience?" })], knowledge({ recall: () => saved, careerGraph: graph }));
+    expect(resolved.map((r) => r.value)).toEqual(["Yes, four years"]);
+  });
+});
