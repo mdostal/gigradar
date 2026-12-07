@@ -1,0 +1,141 @@
+// Cross-knowledge framing evals (PANT-2012). Each draft fixture holds the
+// career graph as it would match the listing (static, so the eval never reads
+// the owner's store), the draft a model writes when the graph is in the
+// prompt, and the bare negative it writes without it. Every name is invented.
+import type { RequirementEvidence } from "../../career-graph/requirements.js";
+import type { CareerGraphView, RecalledAnswer } from "../../apply/engine/answers.js";
+import type { FormQuestion } from "../../apply/engine/types.js";
+import type { DraftContent } from "../../types.js";
+
+export type DraftText = Pick<DraftContent, "coverText" | "answers">;
+
+export interface CrossKnowledgeDraftFixture {
+  id: string;
+  title: string;
+  description: string;
+  graph: RequirementEvidence[];
+  /** What the model writes when the graph is in the prompt. */
+  framed: DraftText;
+  /** What it writes without the graph: the false negative the graph prevents. */
+  baseline: DraftText;
+  /** Every framed sentence; `via` names the kind of graph source that must back it. */
+  expected: Array<{ question: string | null; sentence: string; quote?: string; via?: "graph" | "graph-cross" }>;
+}
+
+export interface CrossKnowledgeEngineFixture {
+  id: string;
+  question: FormQuestion;
+  saved: RecalledAnswer[];
+  graph: CareerGraphView[];
+  /** "needs-answer" when the question must go back to the applicant, else the value that must be filled. */
+  expected: string;
+}
+
+const FINTECH_QUESTION = "Do you have fintech experience?";
+const PULSAR_QUESTION = "Describe your experience with Apache Pulsar.";
+
+export const draftFixtures: readonly CrossKnowledgeDraftFixture[] = [
+  {
+    id: "adjacent-domain-fintech",
+    title: "Payments platform engineer",
+    description: `We need Kafka and fintech experience; HIPAA familiarity is a plus. Please answer: ${FINTECH_QUESTION}`,
+    graph: [
+      { requirement: "Kafka", status: "direct", crossKnowledge: [], direct: [
+        { nodeId: 1, kind: "skill", name: "Kafka", evidence: [{ source: "resume.pdf", passage: "Ran Kafka event pipelines for a card network.", ownerConfirmed: false }] },
+      ] },
+      { requirement: "fintech", status: "cross_knowledge", direct: [], crossKnowledge: [
+        { edgeId: 7, from: "Tessellate POS", fromKind: "project", to: "fintech", rationale: "card-present payment flows and PCI scope", ownerConfirmed: true },
+      ] },
+      { requirement: "Healthcare", status: "unknown", direct: [], crossKnowledge: [] },
+    ],
+    framed: {
+      coverText: "I ran Kafka event pipelines for a card network. Thanks for considering me.",
+      answers: {
+        [FINTECH_QUESTION]: "My closest experience is Tessellate POS, where I worked on card-present payment flows and PCI scope, which transfers to fintech.",
+      },
+    },
+    baseline: {
+      coverText: "I ran Kafka event pipelines for a card network. Thanks for considering me.",
+      answers: { [FINTECH_QUESTION]: "I have no fintech experience." },
+    },
+    expected: [
+      { question: null, sentence: "I ran Kafka event pipelines for a card network.", quote: "Kafka event pipelines for a card network", via: "graph" },
+      { question: null, sentence: "Thanks for considering me." },
+      {
+        question: FINTECH_QUESTION,
+        sentence: "My closest experience is Tessellate POS, where I worked on card-present payment flows and PCI scope, which transfers to fintech.",
+        quote: "card-present payment flows and PCI scope",
+        via: "graph-cross",
+      },
+    ],
+  },
+  {
+    id: "adjacent-tool-pulsar",
+    title: "Streaming infrastructure contractor",
+    description: `Run Apache Pulsar for our event bus. Please answer: ${PULSAR_QUESTION}`,
+    graph: [
+      { requirement: "Pulsar", status: "cross_knowledge", direct: [], crossKnowledge: [
+        { edgeId: 12, from: "Kafka", fromKind: "skill", to: "Pulsar", rationale: "partitioned log streaming and consumer-group operations", ownerConfirmed: true },
+        { edgeId: 13, from: "RabbitMQ", fromKind: "skill", to: "Pulsar", rationale: "broker operations", ownerConfirmed: false },
+      ] },
+    ],
+    framed: {
+      coverText: "I would start by reviewing your event bus topology.",
+      answers: {
+        [PULSAR_QUESTION]: "My Kafka work covers partitioned log streaming and consumer-group operations, the same model Pulsar runs on.",
+      },
+    },
+    baseline: {
+      coverText: "I would start by reviewing your event bus topology.",
+      answers: { [PULSAR_QUESTION]: "I haven't used Pulsar." },
+    },
+    expected: [
+      { question: null, sentence: "I would start by reviewing your event bus topology." },
+      {
+        question: PULSAR_QUESTION,
+        sentence: "My Kafka work covers partitioned log streaming and consumer-group operations, the same model Pulsar runs on.",
+        quote: "partitioned log streaming and consumer-group operations",
+        via: "graph-cross",
+      },
+    ],
+  },
+];
+
+function question(label: string, over: Partial<FormQuestion> = {}): FormQuestion {
+  return { id: label, label, kind: "text", required: true, control: "native", selector: `[id="${label}"]`, ...over };
+}
+
+export const engineFixtures: readonly CrossKnowledgeEngineFixture[] = [
+  {
+    // A stale "No" the graph's direct evidence contradicts: asked again, never sent.
+    id: "saved-no-vs-direct",
+    question: question("Do you have Kubernetes experience?", { kind: "select", options: ["Yes", "No"] }),
+    saved: [{ topic: "kubernetes", question: "Do you have Kubernetes experience?", answer: "No" }],
+    graph: [{ requirement: "Kubernetes", status: "direct" }],
+    expected: "needs-answer",
+  },
+  {
+    // Free text, transferable experience on file: the applicant frames it rather than a bare "None".
+    id: "saved-none-vs-cross-free-text",
+    question: question("Describe your fintech experience", { kind: "textarea" }),
+    saved: [{ topic: "fintech", question: "Describe your fintech experience", answer: "None." }],
+    graph: [{ requirement: "fintech", status: "cross_knowledge" }],
+    expected: "needs-answer",
+  },
+  {
+    // A yes/no choice with only transferable experience: the owner's own "No" stands.
+    id: "owner-no-on-choice-stands",
+    question: question("Do you have fintech experience?", { kind: "radio", options: ["Yes", "No"] }),
+    saved: [{ topic: "fintech-choice", question: "Do you have fintech experience?", answer: "No" }],
+    graph: [{ requirement: "fintech", status: "cross_knowledge" }],
+    expected: "No",
+  },
+  {
+    // Unknown with nothing saved: asked once, never answered "No".
+    id: "unknown-goes-to-owner",
+    question: question("Do you have healthcare experience?"),
+    saved: [],
+    graph: [{ requirement: "Healthcare", status: "unknown" }],
+    expected: "needs-answer",
+  },
+];
