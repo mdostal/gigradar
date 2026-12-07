@@ -34,18 +34,20 @@ const phrase = (name: string) => padded(name.replace(/-/g, " "));
  * - every domain the listing's industry wording points to (DOMAIN_SIGNALS),
  *   whether or not the graph has a node for it; one it has nothing on comes
  *   back `unknown`.
- * Direct first, then cross-knowledge, then unknown.
+ * Direct first, then cross-knowledge, then unknown. An empty graph matches nothing.
  */
 export function careerGraphRequirements(texts: readonly string[], opts: DbOption & { limit?: number } = {}): RequirementEvidence[] {
   const haystack = texts.map(padded).join(" ");
-  if (!haystack.trim()) return [];
+  const nodes = listCareerNodes({}, opts);
+  // An empty graph has not been built yet: it says nothing, not "unknown" about everything.
+  if (!haystack.trim() || !nodes.length) return [];
   const wanted = new Map<string, string>();
   const add = (name: string) => {
     const key = phrase(name);
     if (!wanted.has(key)) wanted.set(key, name);
   };
   // Short names ("Go", "C", "R") would match ordinary words; the same 3+ character rule the answer import uses.
-  for (const node of listCareerNodes({}, opts)) {
+  for (const node of nodes) {
     if (REQUIREMENT_KINDS.has(node.kind) && node.name.trim().length >= 3 && haystack.includes(phrase(node.name))) add(node.name);
   }
   for (const [domain, signals] of Object.entries(DOMAIN_SIGNALS)) {
