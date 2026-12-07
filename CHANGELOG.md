@@ -50,6 +50,21 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Career knowledge graph.** Every career source now lands in one graph
+  in `gigs.db`: projects, employers, roles, clients, skills with a
+  version timeline, domains, deployments and outcomes, linked by typed
+  edges. Every node, edge and version carries its evidence. Build it with
+  `npm run graph:ingest -- --repo <path>`, which reads the imported career
+  tree, local git repos (README, manifests, live links) and your
+  confirmed answers. `npm run graph:interview` walks it project by project
+  for architecture, scale, decisions, outcomes and links. New MCP tools:
+  `get_career_graph`, `search_career_graph`, `get_knowledge_assessment`,
+  `propose_cross_knowledge`, `get_deep_dive_questions`,
+  `ingest_career_graph`, `upsert_career_node`, `link_career_nodes` and
+  `record_deep_dive_answer`. A requirement the graph knows nothing about
+  is reported as `unknown`, never as a gap. Transferable experience
+  (`cross_knowledge`) is saved only with your rationale (PANT-2011).
+
 - **`list_inbox_mail` MCP tool.** Lists the mail outcomes and recruiter
   leads the Today page used to show, without the mail link or mailbox
   address (PANT-1559).

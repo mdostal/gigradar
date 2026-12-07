@@ -3717,6 +3717,79 @@ A free-text statement is not turned into a rule automatically: whoever
 saves it (the owner's agent through `save_profile_rule`) picks the rule
 shape, and the statement is kept beside it.
 
+## Career knowledge graph (`src/lib/store/career-graph.ts`, `src/lib/career-graph/`, PANT-2011)
+
+The career tree (above) is a per-document extraction. The career
+knowledge graph is the one queryable record every source feeds: what the
+owner built, where, with what, in which domains, with what result, and
+what transfers. It lives in `gigs.db` (the owner's data directory), never
+in this repo.
+
+- **Schema** (created on first use by `ensureCareerGraphSchema()`):
+  - `career_nodes`: one row per `(kind, key)`. Kinds are `project`,
+    `employer`, `role`, `client`, `skill`, `domain`, `deployment` and
+    `outcome`. The key is the folded name; an employer's or client's key
+    drops the legal suffix. `attributes` is JSON, merged on upsert: a key
+    given replaces the value, a key left out or `null` keeps the stored
+    one, so a later source with less detail never erases a fact.
+  - `career_edges`: typed, one per `(from, to, relation)`. Relations are
+    `role_at`, `client_of`, `part_of`, `uses_skill`, `in_domain`,
+    `deployed_as`, `achieved`, `cross_knowledge` and `related_to`. A
+    `cross_knowledge` edge (transferable experience, e.g. POS work to
+    financial services) must carry a rationale; the table refuses one
+    without.
+  - `career_skill_versions`: a skill's version history (`Java 1.4`,
+    `Java 21`, `Spring Boot 1.5`...) with optional start, end and note,
+    listed as a timeline.
+  - `career_evidence`: provenance for a node, edge or version. It holds
+    the source kind (`document`, `linkedin`, `site`, `repo`, `answer`,
+    `owner`), the source, the verbatim passage, and whether the owner
+    confirmed it.
+  - `career_facets`: the deep dive's answers per node and facet, or
+    `skipped`.
+- **No false negatives.** The graph records only what a source states or
+  the owner confirms. A missing field stays unset; ingestion never writes
+  "no" or "none". `assessKnowledge()` (MCP `get_knowledge_assessment`)
+  answers `direct` (with evidence), `cross_knowledge` (with the owner's
+  rationale) or `unknown`, and there is no "absent" answer. A domain
+  counts as `direct` only when some work is linked `in_domain` to it. A
+  deep-dive skip only stops the question coming back.
+- **Ingestion** (`src/lib/career-graph/ingest.ts`, `npm run graph:ingest
+  -- [--repo <path> ...]`, MCP `ingest_career_graph`). It only adds, so
+  re-running it changes nothing.
+  - The career tree, from `readProfile()` with the owner's rules applied.
+    Resumes, docs, LinkedIn exports and sites are read once, by the tree
+    importer. Each tree passage becomes evidence, and a rule that changed
+    a node becomes owner-confirmed evidence. Dates are copied only when
+    there is exactly one range; otherwise every variant is kept as
+    `dateVariants`.
+  - Local git repos: README summary, skills and versions from
+    `package.json`, `pom.xml`, `build.gradle(.kts)`, `pyproject.toml`,
+    `requirements.txt`, `go.mod` and `Cargo.toml` (each with its exact
+    manifest line as evidence), deployments from known hosting, store and
+    marketplace URLs, and the origin URL with any credential stripped.
+  - `applicant_answers` (not `profile-rule` rows), attached as
+    owner-confirmed evidence to every node they name. An answer that
+    names no node is reported in `unlinkedAnswers`, never interpreted.
+- **Query** (`query.ts`). `searchCareerGraph()` matches names, summaries,
+  deep-dive answers and evidence. `proposeCrossKnowledge()` scans
+  projects, employers and clients for generic industry signals
+  (`DOMAIN_SIGNALS`) and returns proposals with the triggering passage.
+  It writes nothing: the owner confirms a proposal, and only then is it
+  saved with `link_career_nodes` and the owner's rationale.
+- **Deep dive** (`interview.ts`, `npm run graph:interview`, MCP
+  `get_deep_dive_questions` / `record_deep_dive_answer`). It walks
+  projects first (most evidence first), then employers and clients, and
+  asks each facet not yet answered or skipped: summary, role,
+  architecture, stack, scale, decisions, outcomes, links, domain and
+  dates. Each answer is saved in one transaction as the facet plus
+  owner-confirmed evidence. Its structured parts become linked nodes:
+  skills with versions, live links (`deployed_as`), domains (`in_domain`,
+  or `cross_knowledge` with a rationale) and outcomes (`achieved`).
+- **Readers.** For now, the MCP tools above. Grounding drafts and resumes
+  in the graph is the next stage (PANT-2012, PANT-2013). Until then,
+  `generateDraft()` keeps reading the career tree.
+
 ## Pantheon adapter (`pantheon-adapter` story, PANT-1207)
 
 `src/lib/pantheon/` + `src/app/api/pantheon/*` let Pantheon trigger a run,
