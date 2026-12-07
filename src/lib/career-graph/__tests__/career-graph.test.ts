@@ -23,7 +23,7 @@ import {
 } from "../../store/career-graph.js";
 import { closeDb } from "../../store/db.js";
 import type { StoredApplicantAnswer } from "../../store/types.js";
-import { importApplicantAnswers, importProfileTree, importRepo } from "../ingest.js";
+import { answerStance, importApplicantAnswers, importProfileTree, importRepo, writeBackOwnerAnswer } from "../ingest.js";
 import { nextDeepDiveQuestions, recordDeepDiveAnswer } from "../interview.js";
 import { assessKnowledge, proposeCrossKnowledge, searchCareerGraph } from "../query.js";
 
@@ -167,6 +167,37 @@ describe("ingest", () => {
     expect(report.unlinkedAnswers).toEqual(["hobby"]);
     const kafka = findCareerNode("skill", "Kafka")!;
     expect(listCareerEvidence({ nodeId: kafka.id }).some((e) => e.sourceKind === "answer" && e.ownerConfirmed)).toBe(true);
+  });
+
+  it("reads an answer's stance: only an affirming answer is direct experience (PANT-2012)", () => {
+    expect(answerStance("Yes")).toBe("affirms");
+    expect(answerStance("Four years running it in production.")).toBe("affirms");
+    expect(answerStance("3")).toBe("affirms");
+    expect(answerStance("No")).toBe("denies");
+    expect(answerStance("None.")).toBe("denies");
+    expect(answerStance("I haven't used it")).toBe("denies");
+    expect(answerStance("n/a")).toBe("denies");
+    expect(answerStance("Not directly, but I ran Kafka, which is similar.")).toBe("transferable");
+    expect(answerStance("No direct experience; comparable work on RabbitMQ.")).toBe("transferable");
+    expect(answerStance("Mostly backend work, never on call")).toBe("unclear");
+  });
+
+  it("a bulk-imported No stays on the node as evidence but never backs it", () => {
+    const pulsar = upsertCareerNode({ kind: "skill", name: "Pulsar" });
+    const report = importApplicantAnswers([
+      { topic: "pulsar", question: "Do you have Pulsar experience?", answer: "No", category: null, source: "owner", updatedAt: "2026-12-01T00:00:00Z" },
+    ]);
+    expect(report.written).toMatchObject([{ nodeId: pulsar.id, stance: "denies", created: false }]);
+    expect(listCareerEvidence({ nodeId: pulsar.id })).toMatchObject([{ sourceKind: "answer", stance: "denies" }]);
+    expect(assessKnowledge("Pulsar")).toMatchObject({ status: "unknown", direct: [], ownerAnswers: [] });
+  });
+
+  it("an owner write-back names the industry a question asks about, creating its domain node once", () => {
+    const first = writeBackOwnerAnswer({ topic: "healthcare", question: "Any healthcare experience?", answer: "No", category: null });
+    const again = writeBackOwnerAnswer({ topic: "healthcare-v2", question: "Have you worked in healthcare?", answer: "Yes, at a clinic network.", category: null });
+    expect(first.written).toMatchObject([{ kind: "domain", stance: "denies", created: true }]);
+    expect(again.written).toMatchObject([{ nodeId: first.written![0]!.nodeId, stance: "affirms", created: false }]);
+    expect(first.unlinkedAnswers).toEqual([]);
   });
 
   describe("repos", () => {
