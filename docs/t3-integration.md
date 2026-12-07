@@ -99,9 +99,12 @@ Legend for **Decision**:
 
 ## MCP tools (story 3, PANT-1556)
 
-Shipped in PANT-1556; `docs/mcp-setup.md` has the final tool table. Deferred
-to story 5: `add_source`, `set_source_enabled`, `ingest_resume`,
-`remove_resume` (and `propose_config_edit`; `save_config_section` shipped).
+Shipped in PANT-1556; `docs/mcp-setup.md` has the final tool table. Story 5
+(PANT-1558) shipped the rest: `propose_config_edit` (a dry run of
+`save_config_section` that returns the changes), `add_source`,
+`set_source_enabled`, `ingest_resume` and `remove_resume`, plus the
+`gigradar-setup` skill (`.claude/skills/gigradar-setup/SKILL.md`) that runs
+setup in a thread.
 `resolve_issue` and `engage_kill_switch` shipped as write, idempotent.
 
 Every tool carries MCP `annotations`. T3 asks before an MCP App runs any
@@ -125,8 +128,10 @@ read-only skips the user's consent, and that is a bug.
 | `update_draft_content`, `set_draft_status` | new | write |
 | `mark_draft_submitted` | new | write. Description: "records that the user submitted this themselves; sends nothing" |
 | `resolve_issue` | new | write |
-| `propose_config_edit` / `save_config_section`, `set_source_enabled`, `add_source` | new (story 5 may own these) | write |
-| `ingest_resume`, `remove_resume` | new (story 5 may own these) | write (`remove_resume` destructive) |
+| `propose_config_edit` | shipped (story 5) | read-only (dry run) |
+| `save_config_section`, `add_source` | shipped | write |
+| `set_source_enabled` | shipped (story 5) | write, idempotent |
+| `ingest_resume`, `remove_resume` | shipped (story 5) | write (`remove_resume` idempotent, destructive) |
 | `engage_kill_switch` | new | write. It can only turn auto-fire **off**. |
 
 Rules that bind every tool:
@@ -204,32 +209,65 @@ an MCP server's tool directly), not a fork.
 
 ## What we drop (story 6, PANT-1559)
 
-Once stories 4 and 5 reach parity:
+**Status: shipped, except the two items waiting on the founder** (open
+questions 1 and 2: the Electron/Tauri shells and `/profile-assist` are
+still here).
 
-- Pages: `/`, `/[group]`, `/gigs`, `/[group]/gigs`, `/today`, `/metrics`,
-  `/drafts`, `/chat`, `/profile-assist`, `/setup`, `/gigs/[key]/interview`,
-  and the `/config` section forms except Connections and Automation.
-- Code that only those pages use: `dashboard-*`, `today/`, `metrics-client`,
-  `gig-detail-panel`, `chat/` and `src/lib/chat/`, `contextual-chat/`,
-  `profile-assist/` with `src/lib/apply/profile-assist-loop.ts` and
-  `profile-suggest.ts`, the setup wizard, the theme system (`themes/`,
-  `ui-theme.ts`) and app icons.
-- Keep any `src/lib` function that a tool or the scheduler still calls,
-  even if its page goes (for example `metrics-calc.ts` moves under
-  `src/lib`).
-- Electron and Tauri: only if the founder confirms (open question 1).
+What went, in two slices:
+
+- Slice 1: `/chat`, `contextual-chat/` and `src/lib/chat/`. Rows link to a
+  T3 prompt draft (`src/lib/t3/prompt-link.ts`) instead. The chat tables
+  in the store stay so existing databases still open.
+- Slice 2: the pages `/gigs`, `/[group]`, `/[group]/gigs`,
+  `/[group]/today`, `/today`, `/metrics`, `/drafts`, `/issues`, `/setup`
+  and every `/config` route, with the code only they used: `dashboard-*`,
+  `today/`, `metrics-client`, `gig-detail-panel`, the gate-reason tooltip,
+  the weekly review, the application-due list, the board sync panel, the
+  sync-status dropdown, the sonar sweep header, the setup wizard, and the
+  Profile, Groups, Needs, Role area, Schedule, Appearance, resume-rule,
+  match-quality, rank-bucket and accounts forms. `/` is now the fallback
+  page described below.
+
+What each removed view is in T3: `list_gigs` and `open_shortlist` (lists),
+`get_gig`, `open_gig` and `explain_gate` (detail and gate reasons),
+`get_daily_brief` (Today), `list_inbox_mail` (Today's mail outcomes and
+inbox leads, added with this slice), `get_metrics` (metrics), `get_weekly_review`,
+`list_application_due`, `list_drafts` and `open_draft` (draft review),
+`save_config_section`, `save_resume_rules`, `ingest_resume` and
+`set_submit_policy` (settings), `list_accounts` and `update_account`,
+`merge_gigs` and `undo_gig_merge`, `reconcile_statuses`, `run_scan`.
+
+What stayed, and why:
+
+- `src/lib` functions a tool or the scheduler still calls
+  (`metrics-calc.ts` already lived under `src/lib/metrics/`; only the
+  app's re-export went).
+- `/pipeline`, `/gigs/[key]/interview`, `/apply`, `/applied`, `/content`,
+  `/evals` and `/profile`. They were added after this list was written
+  and are not on it, except the interview workspace, which `/pipeline`
+  links into for round notes and printable sheets. Whether they move to
+  T3 is a separate decision.
+- `/profile-assist` (open question 2) and the Electron and Tauri shells
+  (open question 1).
+- The theme system and app icons: the fallback page and the kept pages
+  still render with them. The Appearance form is gone; set `theme` in
+  `config.json`.
+- The apply profile and analytics-minimum forms, inside Automation on the
+  fallback page: no MCP tool edits the apply profile.
 
 ## The minimal local fallback page
 
-One page, `npm run start` on `127.0.0.1`, works offline with no T3:
+One page (`src/app/page.tsx`, at `/`), `npm run start` on `127.0.0.1`,
+works offline with no T3:
 
 - **Connections**: Capture login per source, Gmail connect and disconnect,
   Google capture, source health.
 - **Needs you**: open issues, with "Open browser to help clear it" for
   verification challenges, plus Retry source.
-- **Automation**: graduated rules and the kill switch. The submit policy
-  is edited from a thread with `set_submit_policy` or in `config.json`
-  today; a dashboard form for it is tracked as an open issue.
+- **Automation**: graduated rules and the kill switch, plus the apply
+  profile form. The submit policy is edited from a thread with
+  `set_submit_policy` or in `config.json` today; a form for it is tracked
+  as an open issue.
 - **Read-only gigs and approved drafts**: a plain list plus the
   copy-ready draft text and "Mark submitted", so applying still works if
   T3 is down.
@@ -285,20 +323,20 @@ One page, `npm run start` on `127.0.0.1`, works offline with no T3:
 | Wellfound | Use the headless adapter for job discovery and a signed-in browser for application status when saved sessions are unreliable. |
 | Google | Use a regular browser for interactive Google sign-in and the Gmail OAuth connection for unattended mail. |
 
-For configured browser-session sources, the dashboard links to a T3 draft.
+For configured browser-session sources, the local page links to a T3 draft.
 Send the draft with agent browser access enabled to open the sign-in page
 in the pane. If a Google sign-in popup is invisible in T3, use the
-dashboard’s regular-browser link, complete the sign-in there, then use
+local page’s regular-browser link, complete the sign-in there, then use
 T3 desktop’s browser-profile import if you need that session in the pane.
-GigRadar’s **Capture login** on the Connections page is the path for
+GigRadar’s **Capture login** under Connections on the local page is the path for
 saving a scoped session for headless use on a supported host.
 
 For LinkedIn, Wellfound and GoFractional application status, the existing
 trackers can read from a running signed-in browser configured with
 `settings.cdpUrl`. From a signed-in browser without that connection, call
 `list_trackers` for the page URLs and extractor, then pass its output to
-`import_tracker_rows`. The dashboard session alerts describe saved state
-for headless use. Check **Board status sync** for the latest tracker result.
+`import_tracker_rows`. The local page's session alerts describe saved state
+for headless use. `list_trackers` reports each tracker's latest result.
 
 The local scheduler’s keepalive, and a T3 daily task that calls
 `run_scan`, refresh Portunus-backed saved sessions for the built-in

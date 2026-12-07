@@ -164,7 +164,7 @@ describe("checkCopilotReadinessAction", () => {
 });
 
 describe("finishCopilotSessionAction", () => {
-  it("closes the co-pilot session AND resolves the issue together, revalidating /issues and /", async () => {
+  it("closes the co-pilot session AND resolves the issue together, revalidating /", async () => {
     const issueId = await raiseIssue({ severity: "warning", source: SOURCE_ID, title: "Needs human verification", message: "m" });
     closeCopilotSessionMock.mockResolvedValue(undefined);
 
@@ -173,7 +173,6 @@ describe("finishCopilotSessionAction", () => {
     expect(result).toEqual({ ok: true, data: null });
     expect(closeCopilotSessionMock).toHaveBeenCalledWith("session-1");
     expect(listIssues({ open: true })).toHaveLength(0);
-    expect(revalidatePath).toHaveBeenCalledWith("/issues");
     expect(revalidatePath).toHaveBeenCalledWith("/");
   });
 

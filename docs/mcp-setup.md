@@ -33,7 +33,8 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_gig` | read-only | One gig by key, with its gate verdict (each rule's outcome and reason) against its primary group. |
 | `explain_gate` | read-only | Why a gig passed or was rejected by a group, rule by rule, in the gate's own words. |
 | `get_status_summary` | read-only | Sources configured and needing attention, profile completeness, last scan. |
-| `get_metrics` | read-only | The `/metrics` rollups: status and outcome counts, the draft funnel, daily discovered and submitted series, and assessment invites by kind and policy verdict. |
+| `list_inbox_mail` | read-only | What the mail sweep found: application outcomes read from mail and recruiter leads, newest first. No mail link or mailbox address. |
+| `get_metrics` | read-only | The metrics rollups: status and outcome counts, the draft funnel, daily discovered and submitted series, and assessment invites by kind and policy verdict. |
 | `list_content` | read-only | List applicant library metadata. |
 | `search_content` | read-only | Search enabled applicant library excerpts. |
 | `add_content` | write, idempotent | Save applicant-provided writing in the user data directory. |
@@ -44,7 +45,9 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `search_profile` | read-only | Relevant imported career nodes and their source passages. |
 | `save_profile_rule` | write, idempotent | Save one correction you stated about your career tree (same employer, not an employer, dates, rename, remove). It always wins over the documents. |
 | `list_issues` | read-only | Open (or all) issues. |
-| `list_sources` | read-only | Configured sources: id, label, enabled, kind. Never settings. |
+| `list_sources` | read-only | Configured sources: id, label, enabled, kind and raw settings (`env:` references as literal strings, a pasted secret masked). Never a resolved secret. |
+| `set_source_enabled` | write, idempotent | Turn one configured source on or off; its settings are kept. |
+| `add_source` | write | Add an enabled source: a preset (`presetId`, optional `url` for an ATS preset's company page) or a custom LLM source (`sourceId` + `url`, optional `hint`). A taken id gets a numeric suffix. Returns the new source and the dashboard-only next steps (login capture, Gmail). |
 | `get_source_health` | read-only | Per source: login session state and open issues; plus the last scan cycle. |
 | `get_config` | read-only | The raw config document. `env:` references come back as literal strings; any other secret-looking value is masked. |
 | `list_accounts` | read-only | The accounts registry: each board, network and public profile with its addresses, programs, linked sources and trackers, sign-in method (a reference only), health (session, tracker sync, source scan, profile snapshot), offers for platforms with no account, and the platform descriptors. Never a resolved secret. |
@@ -122,6 +125,9 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `ingest_interview_invite` | write, idempotent | Create or update a round from a calendar invite's `.ics` text. |
 | `record_interview_debrief` | write, idempotent | How a round went and what was asked; answered questions go to answer memory. |
 | `generate_round_prep` | write | Generate and store one round's prep packet, carrying forward earlier rounds (LLM). |
+| `ingest_resume` | write | Store a resume or LinkedIn PDF from a local path (a T3 question attachment): encrypted, linked as a resume (needs the apply email, `email` the first time), and roles/skills read from it when an LLM credential is set. Never returns the file's text or stored path. |
+| `remove_resume` | write, idempotent, destructive | Delete one stored resume's file and record. Refused while the resume rules name it. |
+| `propose_config_edit` | read-only | Dry run of `save_config_section` with the same arguments: validates the edit and returns every value that would change (`path`, `before`, `after`; floors and secrets masked). Writes nothing; the agent shows the changes and saves only after the user approves. |
 | `save_config_section` | write | Replace whole sections: `profile`, `groups` (needs, role area, rates, rank buckets), `schedule` (cron), and the auto-draft / notify / auto-prep toggles. Validated before anything is written. |
 | `update_account` | write, idempotent | Add an account, replace the one with the same id, or remove one (`removeId`). `signIn.credentialRef` takes only an `env:` reference. Never edits a profile on the platform. |
 
@@ -175,8 +181,8 @@ What no tool can do, by design:
 - **Return a resolved secret.** Only the pipeline tools (`run_scan`,
   `reconcile_statuses`, `retry_source`) resolve config; every other tool
   reads the raw document.
-- **Edit sources, resumes, the apply profile or the LLM key.** Use
-  `/config` for those for now.
+- **Edit the apply profile, source settings or the LLM key.** Use the
+  local page (`/`) for those.
 
 ## T3 Code
 
@@ -207,6 +213,25 @@ MCP servers from the repo's `.mcp.json` (per T3's own docs; see
    they go on, so every write tool here, including approving a draft and
    stopping auto-fire, is marked as one.
 
+The repo also ships a `t3.json` at its root, which T3 reads as project
+settings. New threads default to the main checkout (`local`), since
+gigradar's config and store live in your data directory and not in the
+checkout. It adds four project actions:
+
+| Action | Runs | Notes |
+| --- | --- | --- |
+| Setup | `npm ci` | Runs when T3 creates a worktree, and finishes before the agent starts, so `npm run mcp` has its dependencies. |
+| Local page | `npm run dev` | Opens `http://127.0.0.1:3000` in T3's browser on desktop. Stops when the thread settles. |
+| Test | `npm test` | |
+| Typecheck | `npm run typecheck` | |
+
+Two project skills tell the agent how to work.
+[`gigradar`](../.claude/skills/gigradar/SKILL.md) covers the day-to-day
+loop: sweep, shortlist, gate reasons, criteria, drafts, issues, and which
+steps need the local page. `gigradar-apply` covers the application queue
+(below). In a Claude Code thread, invoke `/gigradar`. In a Codex thread,
+ask the agent to follow the skill file.
+
 For side-by-side applications, enable **Agent browser access** in T3,
 restart the agent session, and open the **Browser** panel. In a Claude
 Code thread, invoke `/gigradar-apply` from this checkout. In a Codex
@@ -220,6 +245,14 @@ visible browser tab for the final click and confirm the outcome in the
 thread so GigRadar can record it. A captcha, sign-in wall or two-factor
 prompt always stops the agent and hands the tab to you, whatever the
 policy.
+
+To set up a fresh profile (or change your criteria, resumes and sources)
+from a thread, invoke `/gigradar-setup` in Claude Code, or ask a Codex
+agent to follow [the setup skill](../.claude/skills/gigradar-setup/SKILL.md).
+Attach your resume or LinkedIn PDF when it asks. The agent shows each
+change (`propose_config_edit`) and saves only what you approve. Secrets
+never go through the thread: it names the `.env` variable to set and saves
+the `env:` reference.
 
 Things to ask for: "sweep and show me today's picks", "why was
 braintrust:123 rejected?", "raise my minimum rate in group 1 to 150",
@@ -324,8 +357,8 @@ to check status).
 Neither snippet needs an `env` block: `npm run mcp` reads your gigradar
 `config.json`/`.env` from your XDG data directory itself (see
 `docs/ARCHITECTURE.md`'s "Config loading" section) — nothing is passed
-through the MCP client config. Set up `config.json` first (`npm run dev`
-then visit `/config`, or hand-edit per "How to configure gigradar" in
+through the MCP client config. Set up `config.json` first (`save_config_section`
+from a thread, or hand-edit per "How to configure gigradar" in
 `docs/ARCHITECTURE.md`) before expecting `run_scan` or `get_status_summary`
 to return anything meaningful.
 
@@ -436,7 +469,7 @@ catch up later in the same week if it starts after the configured time.
 The optional endpoint lets accounts without a linked source endpoint use
 your signed-in browser. A linked source's `settings.cdpUrl` takes precedence.
 
-Open **Weekly account review** on the dashboard, or call `get_weekly_review`
+Call `get_weekly_review`
 with an optional Monday date. If a page needs human capture, use the import
 call shown for that page. Imported captures are picked up by the next scheduled
 review. Mark suggestions done or dismiss them on Today or the due list.

@@ -166,7 +166,7 @@ describe("generateDraftAction: missing applyProfile surfaces stageApplication()'
 
 describe("generateDraftAction: successful generation for a green/yellow-tier gig (AC6)", () => {
   it.each(["green", "yellow"] as const)(
-    "tier=%s: calls stageApplication(), persists the draft, and revalidates /drafts",
+    "tier=%s: calls stageApplication(), persists the draft, and revalidates /",
     async (tier) => {
       seedGig({ sourceId: "src-a", externalId: "1", tier });
       saveConfig(baseConfigEdits(REAL_APPLY_PROFILE));
@@ -179,7 +179,7 @@ describe("generateDraftAction: successful generation for a green/yellow-tier gig
       expect(result).toEqual({ ok: true, data: { gigKey: "src-a:1" } });
       expect(getDraft("src-a:1")?.content).toEqual(content);
       expect(getDraft("src-a:1")?.status).toBe("draft");
-      expect(revalidatePath).toHaveBeenCalledWith("/drafts");
+      expect(revalidatePath).toHaveBeenCalledWith("/");
     },
   );
 

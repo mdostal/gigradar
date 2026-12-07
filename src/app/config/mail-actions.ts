@@ -27,7 +27,6 @@ function rawSources(): SourceConfig[] {
 }
 
 function refresh(): void {
-  revalidatePath("/config", "layout");
   revalidatePath("/");
 }
 
@@ -133,8 +132,7 @@ export async function saveSchedulingPolicyAction(policy: unknown): Promise<Actio
   try {
     const result = saveConfig({ schedulingPolicy: SchedulingPolicySchema.parse(policy) });
     if (!result.ok) return actionErr(result.error);
-    revalidatePath("/config/mail");
-    revalidatePath("/[group]/today", "page");
+    revalidatePath("/");
     return actionOk(null);
   } catch (e) {
     return actionErr(e);

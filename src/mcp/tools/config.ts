@@ -21,9 +21,12 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import { resolveLlmCredential } from "../../lib/config/env-store.js";
 import { ResumeRulesEditSchema, saveResumeRules } from "../../lib/config/resume-rules.js";
+import { ingestResumeFile, removeStoredResume } from "../../lib/documents/resume-ingest.js";
 import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
-import { readRawConfig, saveConfig } from "../../lib/config/save.js";
+import { previewConfig, readRawConfig, saveConfig } from "../../lib/config/save.js";
+import { isRawSecretValue } from "../../lib/config/secret-fields.js";
 import { AutoFireRuleConfigSchema, GroupConfigSchema, NeedsSchema, PrivateFloorSchema, ProfileSchema, SubmitPolicySchema, engagementProfileSchema } from "../../lib/config/schema.js";
 import { describeCron } from "../../lib/schedule/describe-cron.js";
 import { LEGACY_DEFAULT_SUBMIT_MODE } from "../../lib/apply/submit-policy.js";
@@ -31,12 +34,7 @@ import { SOURCE_PRESETS } from "../../lib/sources/source-presets.js";
 import { listSubmitAdapters } from "../../lib/submit/adapter.js";
 import { READ_ONLY, WRITE, WRITE_IDEMPOTENT, runTool } from "../tool-kit.js";
 
-const SECRET_KEY_PATTERN = /key|token|secret|password|passwd|cookie|credential|auth/i;
 export const REDACTED = "[redacted]";
-const NON_SECRET_ENUMS: Record<string, readonly string[]> = {
-  llmCredentialKind: ["api-key", "claude-code-harness"],
-  customAuth: ["browser-session"],
-};
 
 /**
  * Settings that are private rather than secret: the pay floors. An agent
@@ -56,15 +54,10 @@ export function redactSecrets(value: unknown, keyName = "", parentPath = ""): un
   if (typeof value === "object" && value !== null) {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactSecrets(v, k, [parentPath, keyName].filter(Boolean).join("."))]));
   }
-  if (parentPath === "applyProfile.resumeRules" && keyName === "keywords") return value;
   const reviewEndpoint = parentPath === "weeklyReview" && keyName === "cdpUrl";
-  if (typeof value === "string" && (reviewEndpoint || SECRET_KEY_PATTERN.test(keyName)) && !value.startsWith("env:") && value.length > 0) {
-    // Known enum-valued settings whose names merely look secret-shaped.
-    // An explicit list, not a "looks like an enum" heuristic: a pasted
-    // value like "sk-live-..." would pass any such heuristic.
-    if (NON_SECRET_ENUMS[keyName]?.includes(value)) return value;
-    return REDACTED;
-  }
+  if (reviewEndpoint && typeof value === "string" && !value.startsWith("env:") && value.length > 0) return REDACTED;
+  // The same rule saveConfig()'s raw-secret guard applies (secret-fields.ts).
+  if (isRawSecretValue(keyName, value)) return REDACTED;
   return value;
 }
 
@@ -108,13 +101,19 @@ export const ConfigSectionEditsSchema = z
 
 export type ConfigSectionEdits = z.infer<typeof ConfigSectionEditsSchema>;
 
-export function saveConfigSection(edits: ConfigSectionEdits): { saved: string[]; schedule: string | null; scheduleDescription: string | null } {
+/**
+ * Validates `edits` and turns them into the top-level update saveConfig()
+ * merges: a masked pay floor ("[redacted]", as get_config shows it) is
+ * swapped back for the saved one, so sending the get_config view back
+ * never loses a floor. `tool` names the caller in error messages.
+ */
+function sectionUpdate(edits: ConfigSectionEdits, tool: string): { update: Record<string, unknown>; saved: string[] } {
   const parsed = ConfigSectionEditsSchema.safeParse(edits);
   if (!parsed.success) {
-    throw new Error(`save_config_section: ${parsed.error.issues.map((i) => `${i.path.join(".") || "edits"}: ${i.message}`).join("; ")}`);
+    throw new Error(`${tool}: ${parsed.error.issues.map((i) => `${i.path.join(".") || "edits"}: ${i.message}`).join("; ")}`);
   }
   if (parsed.data.schedule !== undefined && describeCron(parsed.data.schedule) === null) {
-    throw new Error(`save_config_section: schedule "${parsed.data.schedule}" isn't a cron expression gigradar understands`);
+    throw new Error(`${tool}: schedule "${parsed.data.schedule}" isn't a cron expression gigradar understands`);
   }
   const { groups, ...sections } = parsed.data;
   const currentGroups = groups ? z.array(GroupConfigSchema).safeParse(readRawConfig().groups).data : undefined;
@@ -134,10 +133,76 @@ export function saveConfigSection(edits: ConfigSectionEdits): { saved: string[];
       }),
     },
   }));
-  const result = saveConfig({ ...sections, ...(restoredGroups ? { groups: restoredGroups } : {}) });
+  // A fresh install has no sources[] yet, and ConfigSchema requires one:
+  // seed it empty so the first profile + groups save from a thread
+  // validates (add_source fills it afterwards).
+  const seed = Array.isArray(readRawConfig().sources) ? {} : { sources: [] };
+  return { update: { ...seed, ...sections, ...(restoredGroups ? { groups: restoredGroups } : {}) }, saved: Object.keys(parsed.data) };
+}
+
+export function saveConfigSection(edits: ConfigSectionEdits): { saved: string[]; schedule: string | null; scheduleDescription: string | null } {
+  const { update, saved } = sectionUpdate(edits, "save_config_section");
+  const result = saveConfig(update);
   if (!result.ok) throw new Error(result.error);
   const schedule = result.data.schedule ?? null;
-  return { saved: Object.keys(parsed.data), schedule, scheduleDescription: schedule ? describeCron(schedule) : null };
+  return { saved, schedule, scheduleDescription: schedule ? describeCron(schedule) : null };
+}
+
+export interface ConfigChange {
+  /** Dotted path, e.g. `groups.0.roleArea.keywords.2`. */
+  path: string;
+  /** The saved value, absent when the change adds it. Pay floors and secrets show as "[redacted]". */
+  before?: unknown;
+  /** The proposed value, absent when the change removes it. */
+  after?: unknown;
+}
+
+/** Every leaf that differs between `before` and `after`, values masked the way get_config masks them. */
+function diffLeaves(before: unknown, after: unknown, keyName: string, path: string[], parentPath: string): ConfigChange[] {
+  const bothObjects = typeof before === "object" && before !== null && typeof after === "object" && after !== null && Array.isArray(before) === Array.isArray(after);
+  if (bothObjects) {
+    const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+    const childParent = Array.isArray(before) ? parentPath : [parentPath, keyName].filter(Boolean).join(".");
+    return [...keys].flatMap((k) => {
+      const childKey = Array.isArray(before) ? keyName : k;
+      return diffLeaves((before as Record<string, unknown>)[k], (after as Record<string, unknown>)[k], childKey, [...path, k], childParent);
+    });
+  }
+  if (JSON.stringify(before) === JSON.stringify(after)) return [];
+  return [{
+    path: path.join("."),
+    ...(before !== undefined ? { before: redactSecrets(before, keyName, parentPath) } : {}),
+    ...(after !== undefined ? { after: redactSecrets(after, keyName, parentPath) } : {}),
+  }];
+}
+
+export interface ConfigEditProposal {
+  /** True when save_config_section with the same arguments would save. */
+  valid: boolean;
+  /** Why it wouldn't, when `valid` is false. */
+  error?: string;
+  /** The sections the edit replaces. */
+  sections: string[];
+  /** What would change, leaf by leaf. Empty when the edit matches what is saved. */
+  changes: ConfigChange[];
+  scheduleDescription?: string | null;
+}
+
+/**
+ * The dry run of save_config_section: validates the same edits against
+ * the saved config and lists what would change. Writes nothing. The agent
+ * shows `changes` to the user and calls save_config_section with the same
+ * arguments once they approve.
+ */
+export function proposeConfigEdit(edits: ConfigSectionEdits): ConfigEditProposal {
+  const { update, saved } = sectionUpdate(edits, "propose_config_edit");
+  const current = readRawConfig();
+  const changes = saved.flatMap((section) => diffLeaves(current[section], update[section], section, [section], ""));
+  const preview = previewConfig(update);
+  const schedule = typeof update.schedule === "string" ? { scheduleDescription: describeCron(update.schedule) } : {};
+  return preview.ok
+    ? { valid: true, sections: saved, changes, ...schedule }
+    : { valid: false, error: preview.error, sections: saved, changes, ...schedule };
 }
 
 function rawAutoFire(): { killSwitch: boolean; rules: unknown[]; rest: Record<string, unknown> } {
@@ -262,6 +327,34 @@ export function registerConfigTools(server: McpServer): void {
   );
 
   server.registerTool(
+    "ingest_resume",
+    {
+      title: "Take a resume from an attachment",
+      description:
+        "Store a resume or LinkedIn PDF the user attached (in T3, a question attachment's local path) and read roles and skills from it. The file is stored encrypted and linked as a resume (needs the email applications go out under: pass `email` the first time); its text and stored path are never returned. `extracted` roles/skills are suggestions: propose them with propose_config_edit and save only after the user approves. Accepts .pdf, .txt and .md up to 10 MB.",
+      inputSchema: {
+        path: z.string().min(1).describe("Absolute path to the attached file."),
+        label: z.string().min(1).max(120).optional().describe("Name shown in list_resumes; defaults to the file name."),
+        email: z.string().email().optional().describe("The email applications go out under. Only needed when none is saved yet."),
+      },
+      annotations: WRITE,
+    },
+    (args) => runTool(() => ingestResumeFile(args, resolveLlmCredential())),
+  );
+
+  server.registerTool(
+    "remove_resume",
+    {
+      title: "Remove a stored resume",
+      description:
+        "Delete one stored resume (id from list_resumes): its encrypted file and its record. Other resumes are kept. Refused while a resume rule or the default resume names it; re-point those with save_resume_rules first. Confirm with the user first.",
+      inputSchema: { resumeId: z.string().min(1).describe("The resume id from list_resumes.") },
+      annotations: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+    },
+    (args) => runTool(() => removeStoredResume(args.resumeId)),
+  );
+
+  server.registerTool(
     "save_config_section",
     {
       title: "Edit criteria and schedule",
@@ -271,6 +364,18 @@ export function registerConfigTools(server: McpServer): void {
       annotations: WRITE,
     },
     (args) => runTool(() => saveConfigSection(args)),
+  );
+
+  server.registerTool(
+    "propose_config_edit",
+    {
+      title: "Preview a criteria or schedule edit",
+      description:
+        "Dry run of save_config_section, with the same arguments: validates the edit against the saved config and returns `changes` (path, before, after for every value that would change) without writing anything. Show the user the changes, and call save_config_section with the same arguments only after they approve. Pay floors and secrets show as \"[redacted]\".",
+      inputSchema: ConfigSectionEditsSchema,
+      annotations: READ_ONLY,
+    },
+    (args) => runTool(() => proposeConfigEdit(args)),
   );
 
   server.registerTool(

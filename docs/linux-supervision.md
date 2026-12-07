@@ -141,8 +141,8 @@ challenges appear as needs-sign-in. A read that breaks for another reason
 (the page changed shape) appears as failed: a snapshot would not fix it.
 LinkedIn, whose source also runs the public job search, joins the daily
 sync once its source has `cdpUrl` or a saved session, or after the first
-snapshot import. Today and the dashboard's Board status
-sync panel show stale trackers and the latest failure reason. Set
+snapshot import. `list_trackers` shows each tracker's latest run and
+failure reason. Set
 `"trackerStaleAfterHours": 36` at the top level of the config to change the
 default threshold.
 

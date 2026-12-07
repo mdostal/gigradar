@@ -128,7 +128,7 @@ describe("startGmailSendOAuthAction", () => {
 });
 
 describe("disconnectGmailAction", () => {
-  it("deletes the token set via the source's configured backend and revalidates /config", async () => {
+  it("deletes the token set via the source's configured backend and revalidates /", async () => {
     writeConfig({
       profile: {},
       needs: {},
@@ -141,7 +141,7 @@ describe("disconnectGmailAction", () => {
 
     expect(result).toEqual({ ok: true, data: null });
     expect(deleteTokenSetMock).toHaveBeenCalledWith(expect.objectContaining({ id: "gmail" }), "gmail-primary", "portunus");
-    expect(revalidatePath).toHaveBeenCalledWith("/config");
+    expect(revalidatePath).toHaveBeenCalledWith("/");
   });
 
   it("defaults to the local backend when the source isn't found in raw config", async () => {
@@ -219,7 +219,7 @@ describe("assignGmailConnectionAction", () => {
     expect(result).toEqual({ ok: true, data: null });
     expect(loadTokenSetMock).toHaveBeenCalledWith(expect.objectContaining({ id: "gmail" }), "gmail-primary", "portunus");
     expect(storeTokenSetMock).toHaveBeenCalledWith(expect.objectContaining({ id: "gmail" }), "gmail-secondary", tokenSet, "local");
-    expect(revalidatePath).toHaveBeenCalledWith("/config");
+    expect(revalidatePath).toHaveBeenCalledWith("/");
   });
 
   it("returns {ok:false} without writing anything when the FROM source has no valid token to copy", async () => {

@@ -4,7 +4,40 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Removed
+
+- **The dashboard is now one local page; everything else is in T3.**
+  `/` is a minimal fallback page that runs offline: Needs you (issues,
+  the verification co-pilot, Retry source), Connections (Capture login,
+  Google, sources), Automation (auto-fire rules, the kill switch and the
+  apply profile), the LLM key form, Gmail, approved drafts with Copy and
+  Mark submitted, and a read-only list of open green and yellow gigs.
+  Every gig and draft carries an **Open in T3** link. Removed: `/gigs`,
+  `/today`, the per-group pages, `/metrics`, `/drafts`, `/issues`,
+  `/setup` and every `/config` route, with the Profile, Groups, Needs,
+  Role area, Schedule, Appearance, resume-rule, match-quality,
+  rank-bucket and accounts forms. Use the MCP tools from a T3 thread for
+  those (`docs/t3-integration.md` lists which tool replaces which view),
+  or edit `config.json`. Old bookmarks to the removed pages return 404.
+  `/pipeline`, the interview workspace, `/apply`, `/applied`, `/content`,
+  `/evals`, `/profile` and `/profile-assist` are unchanged (PANT-1559,
+  slice 2).
+
+- **The in-app chat is gone; talk to GigRadar from a T3 Code thread.**
+  `/chat`, the hover "Ask about this" panel and `src/lib/chat/` are
+  removed (PANT-1559, slice 1 of the UI trim in `docs/t3-integration.md`).
+  Gig rows on the dashboard, Today and All Gigs, draft cards and Config
+  source rows now carry an **Open in T3** link that opens a prefilled T3
+  draft about that item. The link never sends anything on its own. The
+  "auto-approve chat config edits" checkbox went with the chat; the
+  `chatAutoApproveConfigEdits` config key is still read so old configs
+  keep loading.
+
 ### Fixed
+
+- **Search keywords survive a round trip through the MCP server.**
+  `get_config` masked `keywords` and `redKeywords` as if they were
+  secrets, so saving the view back wrote "[redacted]" into your criteria.
 
 - **Your pay floor stays private.** The floor in `applicationTerms` was
   being sent to the model as a "minimum acceptable rate", so a draft could
@@ -17,6 +50,24 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **`list_inbox_mail` MCP tool.** Lists the mail outcomes and recruiter
+  leads the Today page used to show, without the mail link or mailbox
+  address (PANT-1559).
+
+- **T3 Code project settings and a `gigradar` skill.** The repo's
+  `t3.json` gives T3 Code four project actions: Setup (`npm ci`, run when
+  a worktree is created), Local page (`npm run dev`, previewed on
+  `127.0.0.1:3000`), Test and Typecheck. The `gigradar` skill tells an
+  agent in a T3 thread how to run the day-to-day loop through the MCP
+  server and which steps need the local page. See `docs/mcp-setup.md`.
+- **Set up GigRadar from a T3 thread.** The new `gigradar-setup` skill
+  asks for your profile and criteria (attach a resume or LinkedIn PDF to
+  an answer), shows what would change and saves only what you approve.
+  New MCP tools: `propose_config_edit` (dry run of `save_config_section`),
+  `ingest_resume`, `remove_resume`, `add_source` and
+  `set_source_enabled`; `list_sources` now shows each source's settings.
+  Saving the config now refuses a raw secret in a secret field (it must
+  be an `env:VAR_NAME` reference), from any surface.
 - **One weekly review of every account.** Set `weeklyReview` (day, time,
   optional browser endpoint). Once a week the scheduler captures each
   account's profile and platform pages through an attached browser, or
