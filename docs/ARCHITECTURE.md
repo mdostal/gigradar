@@ -3841,6 +3841,22 @@ before storing citations. Missing or unverified claims are flagged, and the
 review is invalidated after text edits. The model-based assessment can still
 miss a claim, so the draft review remains the applicant's sign-off.
 
+A missing fact is never evidence that the applicant lacks something. A
+sentence that volunteers a lack of a skill, tool, domain or experience ("I
+have no X experience", "I haven't used Y") is flagged `unverified-negative`
+unless it cites an exact quote from an owner-confirmed `answer:*` source,
+whatever the model's assessment said (`isSelfDisqualifyingNegativeClaim()` in
+`src/lib/content/review.ts`). Eligibility and compliance negatives (visa
+sponsorship, convictions, conflicts of interest) are left to the ordinary
+check. `evaluateAutoFire()`'s content sanity check refuses a draft holding such
+an uncited negative or an unfilled placeholder (`hasUnresolvedPlaceholder()`:
+`[Company Name]`, `{{name}}`, `TBD`) in the cover or any answer.
+
+`GIGRADAR_DISABLE_NOTIFICATIONS=1` (or `true`) turns off native desktop
+notifications (`src/lib/notify/desktop.ts`) for the process. `vitest.setup.ts`
+sets it for every test run; headless hosts such as a T3 plugin session set it
+and surface notifications their own way.
+
 The library uses lexical search over stored text, without an embedding index.
 Deleting an item removes its active text. Historical drafts can retain an
 item ID and the generated language. See the [Content library guide](content-library.md).
