@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Deep corpus crawl for the career knowledge graph (PANT-2018).**
+  `npm run graph:ingest` takes several new flags: `--corpus <dir>`
+  reads md, txt, pdf, docx, html, json and yaml recursively, `--feed`
+  takes RSS/Atom, and `--repos-root <dir>` reads every repo under a
+  parent folder (READMEs, docs, ADRs, manifests and git timelines,
+  filtered by `--author-email`). Every LinkedIn export CSV is parsed.
+  A corpus's `ground-truth-rules/` folder becomes owner rules that a
+  re-crawl never overwrites, and its `MANIFEST.json` lists public URLs.
+  Extraction is deterministic first, and a provider or quota failure
+  now names its reason. A source registry makes re-runs incremental,
+  and a gap map rates every node `verified_deep`, `crawled_thin`,
+  `inferred_needs_confirmation` or `unknown`. The new
+  `npm run graph:status` and the read-only MCP tools
+  `get_corpus_status` and `get_knowledge_gaps` report both.
+
 ### Removed
 
 - **The dashboard is now one local page; everything else is in T3.**
