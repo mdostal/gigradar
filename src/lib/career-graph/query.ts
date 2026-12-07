@@ -7,6 +7,7 @@
 // is `unknown`: something to ask the owner about, never a reason to say
 // "no experience with X".
 import {
+  backsDirectly,
   findCareerNode,
   getCareerNode,
   listAllCareerEvidence,
@@ -123,6 +124,12 @@ export interface KnowledgeAssessment {
    * evidence on the edge, then how much evidence backs the `from` work.
    */
   crossKnowledge: Array<{ edgeId: number; from: CareerNode; to: CareerNode; rationale: string; rank: number; ownerConfirmed: boolean }>;
+  /**
+   * Topics of the owner's own answers written back to the matched nodes
+   * from an open question (PANT-2012), whatever they say. The owner answered
+   * those with the graph in view, so their saved answers settle the question.
+   */
+  ownerAnswers: string[];
   note: string;
 }
 
@@ -138,7 +145,7 @@ const UNKNOWN_NOTE =
  */
 export function assessKnowledge(requirement: string, opts: DbOption = {}): KnowledgeAssessment {
   const wanted = queryTokens(requirement);
-  const result: KnowledgeAssessment = { requirement, status: "unknown", direct: [], crossKnowledge: [], note: UNKNOWN_NOTE };
+  const result: KnowledgeAssessment = { requirement, status: "unknown", direct: [], crossKnowledge: [], ownerAnswers: [], note: UNKNOWN_NOTE };
   if (!wanted.length) return result;
   const evidence = evidenceByTarget(opts);
   const edges = listCareerEdges({}, opts);
@@ -147,13 +154,23 @@ export function assessKnowledge(requirement: string, opts: DbOption = {}): Knowl
     return wanted.every((word) => nameTokens.has(word));
   });
 
+  const ownerAnswers = new Set<string>();
   for (const node of matches) {
-    const own = evidence.get(`node:${node.id}`) ?? [];
+    const all = evidence.get(`node:${node.id}`) ?? [];
+    for (const item of all) {
+      if (item.sourceKind === "owner" && item.source.startsWith("answer:")) ownerAnswers.add(item.source.slice("answer:".length));
+    }
+    // An owner's "no", or an answer framed around related work, stays on the node but never backs it (PANT-2012).
+    const own = all.filter(backsDirectly);
     const plainEdges = edges.filter((edge) => (edge.fromId === node.id || edge.toId === node.id) && edge.relation !== "cross_knowledge");
     const edgeEvidence = plainEdges.flatMap((edge) => evidence.get(`edge:${edge.id}`) ?? []);
     const answered = listCareerFacets(node.id, opts).some((facet) => facet.status === "answered");
-    // A domain node only names an industry; it backs a requirement when some work is linked in_domain to it.
-    const backed = node.kind === "domain" ? plainEdges.some((edge) => edge.relation === "in_domain") : own.length || edgeEvidence.length || answered || plainEdges.length;
+    // A domain node only names an industry; it backs a requirement when some work is linked in_domain to it,
+    // or the owner answered that they have worked in it.
+    const ownerAffirmed = own.some((item) => item.ownerConfirmed && item.stance === "affirms" && item.source.startsWith("answer:"));
+    const backed = node.kind === "domain"
+      ? plainEdges.some((edge) => edge.relation === "in_domain") || ownerAffirmed
+      : own.length || edgeEvidence.length || answered || plainEdges.length;
     if (backed) {
       result.direct.push({
         node,
@@ -165,7 +182,7 @@ export function assessKnowledge(requirement: string, opts: DbOption = {}): Knowl
       if (!from) continue;
       const edgeEvidence = evidence.get(`edge:${edge.id}`) ?? [];
       const ownerConfirmed = edgeEvidence.some((item) => item.ownerConfirmed);
-      const fromEvidence = (evidence.get(`node:${from.id}`) ?? []).length;
+      const fromEvidence = (evidence.get(`node:${from.id}`) ?? []).filter(backsDirectly).length;
       const fromFacets = listCareerFacets(from.id, opts).filter((facet) => facet.status === "answered").length;
       result.crossKnowledge.push({
         edgeId: edge.id,
@@ -177,6 +194,7 @@ export function assessKnowledge(requirement: string, opts: DbOption = {}): Knowl
       });
     }
   }
+  result.ownerAnswers = [...ownerAnswers].sort();
   result.crossKnowledge.sort((a, b) => b.rank - a.rank || a.from.name.localeCompare(b.from.name));
 
   if (result.direct.length) {

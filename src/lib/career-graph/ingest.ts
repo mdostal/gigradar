@@ -24,12 +24,14 @@ import { listApplicantAnswers } from "../store/answers.js";
 import type { Evidence, ProfileNode } from "../profile-ingestion/tree.js";
 import {
   addCareerEvidence,
+  findCareerNode,
   linkCareerNodes,
   listCareerNodes,
   upsertCareerNode,
   upsertSkillVersion,
   type CareerAttributes,
   type CareerEvidenceKind,
+  type CareerEvidenceStance,
   type CareerNode,
   type CareerNodeKind,
   type EvidenceInput,
@@ -37,6 +39,7 @@ import {
 import type { DbOption } from "../store/gigs.js";
 import { foldText, keyTokens } from "../store/text-key.js";
 import type { StoredApplicantAnswer } from "../store/types.js";
+import { domainsNamed } from "./requirements.js";
 
 const run = promisify(execFile);
 
@@ -46,6 +49,8 @@ export interface CareerIngestReport {
   evidence: number;
   /** Answers that named no node in the graph. Kept as answers; nothing was inferred from them. */
   unlinkedAnswers?: string[];
+  /** Each node an answer was written to, and what the answer says about it (PANT-2012). */
+  written?: Array<{ topic: string; nodeId: number; kind: CareerNodeKind; name: string; stance: CareerEvidenceStance; created: boolean }>;
   failures: Array<{ source: string; reason: string }>;
 }
 
@@ -154,34 +159,103 @@ function mentions(textWords: Set<string>, name: string): boolean {
   return nameWords.length > 0 && nameWords.every((word) => textWords.has(word));
 }
 
+// What an owner's answer says, read conservatively: only a plain yes, a
+// number, or a statement with no negation and no "related/transferable"
+// framing affirms experience. Anything else stays on the node without
+// backing it (see backsDirectly()).
+const TRANSFER_CUE = /\b(?:transfer\w*|similar|comparable|adjacent|related|equivalent|analogous|closest|not directly|no direct\w*|indirect\w*|instead)\b/;
+const NEGATIVE_START = /^(?:no|nope|none|never|not|n\/a|na|0|zero|nothing|i (?:do not|don't|dont|have not|haven't|havent|never|lack))\b/;
+const AFFIRM_START = /^(?:yes|yeah|yep|y|true|correct|i (?:do|have|had|did|am|was|led|built|ran|run|used|use|worked|work)\b|\d)/;
+const NEGATION = /\b(?:no|not|never|none|don't|dont|haven't|havent|didn't|didnt|without|lack\w*)\b/;
+
+/** Whether an answer affirms, denies, frames transferable experience, or is unclear. */
+export function answerStance(answer: string): CareerEvidenceStance {
+  const text = answer.normalize("NFKC").toLowerCase().replace(/[\u2018\u2019]/g, "'").trim();
+  if (!text) return "unclear";
+  if (TRANSFER_CUE.test(text)) return "transferable";
+  if (NEGATIVE_START.test(text)) return "denies";
+  if (AFFIRM_START.test(text)) return "affirms";
+  return NEGATION.test(text) ? "unclear" : "affirms";
+}
+
+type AnswerInput = Pick<StoredApplicantAnswer, "topic" | "question" | "answer" | "category">;
+
 /**
- * Attaches each confirmed answer (except profile rules, which the tree
- * import already applied) as owner-confirmed evidence to every graph node
- * whose name it mentions. An answer that names no node is reported, not
- * dropped and not interpreted.
+ * Attaches answers to the nodes they name, each with its stance. An
+ * affirming answer backs a node only when the answer itself names it, or
+ * the question names that one node alone: a "Yes" to "Kafka or Pulsar?"
+ * claims neither. With `createDomains`, an industry the question names that
+ * the graph has no node for gets a domain node, so the answer is kept.
  */
-export function importApplicantAnswers(answers: StoredApplicantAnswer[], opts: DbOption = {}): CareerIngestReport {
-  const report: CareerIngestReport = { ...emptyReport(), unlinkedAnswers: [] };
-  // Short generic names ("Go", "C") would match too much; a node needs a name of 3+ characters to be matched by mention.
-  const nodes = listCareerNodes({}, opts).filter((node) => node.name.trim().length >= 3);
+function attachAnswers(
+  answers: AnswerInput[],
+  sourceKind: "answer" | "owner",
+  opts: DbOption & { createDomains?: boolean },
+): CareerIngestReport {
+  const report: CareerIngestReport = { ...emptyReport(), unlinkedAnswers: [], written: [] };
   for (const answer of answers) {
     if (answer.category === PROFILE_RULE_CATEGORY) continue;
-    const textWords = words(`${answer.question}\n${answer.answer}`);
-    const hits = nodes.filter((node) => mentions(textWords, node.name));
+    // Short generic names ("Go", "C") would match too much; a node needs a name of 3+ characters to be matched by mention.
+    const nodes = listCareerNodes({}, opts).filter((node) => node.name.trim().length >= 3);
+    const questionWords = words(answer.question);
+    const answerWords = words(answer.answer);
+    const hits = nodes
+      .filter((node) => mentions(questionWords, node.name) || mentions(answerWords, node.name))
+      .map((node) => ({ node, created: false }));
+    if (opts.createDomains) {
+      const sameName = (x: string, y: string) => mentions(words(x), y) && mentions(words(y), x);
+      for (const { domain, words: named } of domainsNamed([answer.question])) {
+        // A question that says "fintech" where the graph has a fintech node is about that node, not also the umbrella domain.
+        if (hits.some(({ node }) => [domain, ...named].some((word) => sameName(word, node.name)))) continue;
+        const existing = findCareerNode("domain", domain, opts);
+        const node = existing ?? upsertCareerNode({ kind: "domain", name: domain }, opts);
+        hits.push({ node, created: !existing });
+        if (!existing) report.nodes++;
+      }
+    }
     if (!hits.length) {
       report.unlinkedAnswers!.push(answer.topic);
       continue;
     }
-    for (const node of hits) {
+    const stance = answerStance(answer.answer);
+    const questionOnlyOne = hits.filter(({ node }) => mentions(questionWords, node.name)).length === 1;
+    for (const { node, created } of hits) {
+      const nodeStance: CareerEvidenceStance =
+        stance === "affirms" && !mentions(answerWords, node.name) && !questionOnlyOne ? "unclear" : stance;
       addCareerEvidence(
         { nodeId: node.id },
-        { sourceKind: "answer", source: `answer:${answer.topic}`, passage: `${answer.question}\n${answer.answer}`, ownerConfirmed: true },
+        { sourceKind, source: `answer:${answer.topic}`, passage: `${answer.question}\n${answer.answer}`, ownerConfirmed: true, stance: nodeStance },
         opts,
       );
       report.evidence++;
+      report.written!.push({ topic: answer.topic, nodeId: node.id, kind: node.kind, name: node.name, stance: nodeStance, created });
     }
   }
   return report;
+}
+
+/**
+ * Attaches each confirmed answer (except profile rules, which the tree
+ * import already applied) as owner-confirmed evidence to every graph node
+ * whose name it mentions, with what the answer says about it: only an
+ * answer that affirms the node backs it as direct experience. An answer
+ * that names no node is reported, not dropped and not interpreted.
+ */
+export function importApplicantAnswers(answers: StoredApplicantAnswer[], opts: DbOption = {}): CareerIngestReport {
+  return attachAnswers(answers, "answer", opts);
+}
+
+/**
+ * Writes the owner's answer to an open question back to the graph straight
+ * away (PANT-2012), as the owner's own statement on every node it names. A
+ * "no", or an answer framed around related work, is kept on the node but
+ * never backs it, so the requirement keeps its status (cross-knowledge
+ * stays cross-knowledge, unknown stays unknown) and the saved answer
+ * settles the question. An industry the question names with no node yet
+ * gets a domain node, so no answer is left out of the graph.
+ */
+export function writeBackOwnerAnswer(answer: AnswerInput, opts: DbOption = {}): CareerIngestReport {
+  return attachAnswers([answer], "owner", { ...opts, createDomains: true });
 }
 
 /** Dependency names that identify a framework or platform worth a skill node. Generic technology names only. */

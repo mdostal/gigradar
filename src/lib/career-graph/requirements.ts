@@ -19,6 +19,8 @@ export interface RequirementEvidence {
   direct: Array<{ nodeId: number; kind: string; name: string; evidence: Array<{ source: string; passage: string; ownerConfirmed: boolean }> }>;
   /** Strongest first (see assessKnowledge()). */
   crossKnowledge: Array<{ edgeId: number; from: string; fromKind: string; to: string; rationale: string; ownerConfirmed: boolean }>;
+  /** Topics of the owner's own answers already written back to this requirement's nodes (see assessKnowledge()). */
+  ownerAnswers?: string[];
 }
 
 /** Node kinds a listing names as a requirement. Projects, employers and roles are what the owner did, not what a listing asks for. */
@@ -26,6 +28,15 @@ const REQUIREMENT_KINDS = new Set(["skill", "domain", "deployment"]);
 
 const padded = (text: string) => ` ${keyTokens(foldText(text)).join(" ")} `;
 const phrase = (name: string) => padded(name.replace(/-/g, " "));
+
+/** The industries (DOMAIN_SIGNALS) `texts` point to, each with the words that named it. */
+export function domainsNamed(texts: readonly string[]): Array<{ domain: string; words: string[] }> {
+  const haystack = texts.map(padded).join(" ");
+  if (!haystack.trim()) return [];
+  return Object.entries(DOMAIN_SIGNALS)
+    .map(([domain, signals]) => ({ domain, words: [domain, ...signals].filter((word) => haystack.includes(phrase(word))) }))
+    .filter(({ words }) => words.length > 0);
+}
 
 /**
  * Finds the requirements in `texts` (a listing's title and description, a
@@ -50,10 +61,9 @@ export function careerGraphRequirements(texts: readonly string[], opts: DbOption
   for (const node of nodes) {
     if (REQUIREMENT_KINDS.has(node.kind) && node.name.trim().length >= 3 && haystack.includes(phrase(node.name))) add(node.name);
   }
-  for (const [domain, signals] of Object.entries(DOMAIN_SIGNALS)) {
-    const named = [domain, ...signals].filter((word) => haystack.includes(phrase(word)));
+  for (const { domain, words: named } of domainsNamed(texts)) {
     // A listing that says "fintech" where the graph has a fintech node asks about that node, not also the umbrella domain.
-    if (named.length && !named.some((word) => wanted.has(phrase(word)))) add(domain);
+    if (!named.some((word) => wanted.has(phrase(word)))) add(domain);
   }
 
   const order: Record<KnowledgeStatus, number> = { direct: 0, cross_knowledge: 1, unknown: 2 };
@@ -70,6 +80,7 @@ export function careerGraphRequirements(texts: readonly string[], opts: DbOption
               edgeId, from: from.name, fromKind: from.kind, to: to.name, rationale, ownerConfirmed,
             }))
           : [],
+        ownerAnswers: assessment.ownerAnswers,
       };
     })
     .sort((a, b) => order[a.status] - order[b.status] || a.requirement.localeCompare(b.requirement))
