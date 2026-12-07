@@ -4,18 +4,6 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
-### Added
-
-- **Heimdall multi-lane routing for harness LLM calls (PANT-2020).** Set
-  `HEIMDALL_URL` and harness calls run on Heimdall's Claude subscription
-  lanes, using each lane's token as `CLAUDE_CODE_OAUTH_TOKEN`. A capped,
-  rate-limited or out-of-credit lane is reported to Heimdall, the Claude
-  rotation advances, and the call moves to the next account. When every
-  account is capped, it falls back to API-key lanes
-  (`HEIMDALL_FALLBACK_PROVIDERS`, default `gemini,anthropic,openai`).
-  Errors now carry the provider's own text, never just a count. Nothing
-  changes when `HEIMDALL_URL` is unset.
-
 ### Removed
 
 - **The dashboard is now one local page; everything else is in T3.**
@@ -61,6 +49,16 @@ All notable changes to this project are documented in this file.
   optional `annualAsk` covers full-time roles with no posted range.
 
 ### Added
+
+- **Heimdall multi-lane routing for harness LLM calls (PANT-2020).** Set
+  `HEIMDALL_URL` and harness calls run on Heimdall's Claude subscription
+  lanes, using each lane's token as `CLAUDE_CODE_OAUTH_TOKEN`. A capped,
+  rate-limited or out-of-credit lane is reported to Heimdall, the Claude
+  rotation advances, and the call moves to the next account. When every
+  account is capped, it falls back to API-key lanes
+  (`HEIMDALL_FALLBACK_PROVIDERS`, default `gemini,anthropic,openai`).
+  Errors now carry the provider's own text, never just a count. Nothing
+  changes when `HEIMDALL_URL` is unset.
 
 - **Career knowledge graph.** Every career source now lands in one graph
   in `gigs.db`: projects, employers, roles, clients, skills with a
