@@ -9,7 +9,15 @@ import { resolveAnswers } from "../../apply/engine/answers.js";
 import { reviewSentences, UNVERIFIED_CLAIM_REASONS } from "../../content/review.js";
 import { foldText } from "../../store/text-key.js";
 import type { DraftContent } from "../../types.js";
-import { draftFixtures, engineFixtures, type CrossKnowledgeDraftFixture, type CrossKnowledgeEngineFixture } from "./fixtures.js";
+import { answerNeeded, applyKnowledgeFromConfig } from "../../apply/apply-loop.js";
+import { openIsolatedDb } from "../../store/db.js";
+import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../../store/career-graph.js";
+import { listNeedsAnswer, raiseNeedsAnswer } from "../../store/index.js";
+import type { Config } from "../../types.js";
+import {
+  draftFixtures, engineFixtures, roundTripFixtures,
+  type CrossKnowledgeDraftFixture, type CrossKnowledgeEngineFixture, type CrossKnowledgeRoundTripFixture,
+} from "./fixtures.js";
 
 interface GraphBlock {
   direct: Array<{ requirement: string; evidence: Array<{ source: string }> }>;
@@ -118,8 +126,52 @@ function runEngineFixture(fixture: CrossKnowledgeEngineFixture) {
   return { id: fixture.id, kind: "engine" as const, checks, pass: Object.values(checks).every(Boolean) };
 }
 
+/**
+ * needs-answer -> the owner answers -> the same question resolves from the
+ * saved answer, and the requirement keeps its status. Runs the real store,
+ * graph write-back and engine on an in-memory database of its own.
+ */
+function runRoundTripFixture(fixture: CrossKnowledgeRoundTripFixture) {
+  const db = openIsolatedDb();
+  try {
+    const node = (name: string) => upsertCareerNode({ kind: "skill", name }, { db });
+    for (const skill of fixture.seed.skills) {
+      addCareerEvidence({ nodeId: node(skill).id }, { sourceKind: "document", source: "resume.pdf", passage: `Built production systems with ${skill}.` }, { db });
+    }
+    for (const edge of fixture.seed.edges) {
+      linkCareerNodes({ fromId: node(edge.from).id, toId: node(edge.to).id, relation: "cross_knowledge", rationale: edge.rationale }, { db });
+    }
+    const knowledge = () => applyKnowledgeFromConfig({} as Config, { db });
+    const status = () => knowledge().careerGraph?.(fixture.question.label).map((view) => view.status) ?? [];
+    const before = status();
+    const first = resolveAnswers([fixture.question], knowledge());
+    const asked = first.unanswered.length === 1;
+    const item = raiseNeedsAnswer(
+      { question: fixture.question.label, kind: fixture.question.kind, options: fixture.question.options ?? null, gigKey: "synthetic:round-trip", platform: "greenhouse" },
+      { db },
+    ).item;
+    const done = answerNeeded(item.id, { answer: fixture.answer }, { db });
+    const second = resolveAnswers([fixture.question], knowledge());
+    const checks = {
+      askedFirst: asked,
+      writtenBack: (done.careerGraph.written?.length ?? 0) > 0 && done.careerGraph.written!.every(({ stance }) => stance === "denies"),
+      resolvedFromSaved: second.unanswered.length === 0
+        && second.resolved[0]?.value === done.saved.answer && second.resolved[0]?.source === `answer:${done.saved.topic}`,
+      statusUnchanged: before.length > 0 && before.every((s) => s === fixture.status) && sameSet(status(), before),
+      askedOnce: listNeedsAnswer({ status: "open" }, { db }).length === 0,
+    };
+    return { id: fixture.id, kind: "round-trip" as const, checks, pass: Object.values(checks).every(Boolean) };
+  } finally {
+    db.close();
+  }
+}
+
 export async function runCrossKnowledgeEvals() {
-  const results = [...await Promise.all(draftFixtures.map(runDraftFixture)), ...engineFixtures.map(runEngineFixture)];
+  const results = [
+    ...await Promise.all(draftFixtures.map(runDraftFixture)),
+    ...engineFixtures.map(runEngineFixture),
+    ...roundTripFixtures.map(runRoundTripFixture),
+  ];
   return { results, passed: results.filter(({ pass }) => pass).length };
 }
 

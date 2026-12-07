@@ -11,6 +11,6 @@ describe("cross-knowledge framing evals", () => {
       });
     }
     expect(report.passed).toBe(report.results.length);
-    expect(report.results).toHaveLength(6);
+    expect(report.results).toHaveLength(9);
   });
 });

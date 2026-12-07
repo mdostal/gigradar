@@ -139,3 +139,43 @@ export const engineFixtures: readonly CrossKnowledgeEngineFixture[] = [
     expected: "needs-answer",
   },
 ];
+
+/**
+ * The ask-once round trip, run against a fresh in-memory store: the graph is
+ * seeded, the question goes to needs-answer, the owner answers, and the same
+ * question must then resolve from the saved answer with the requirement's
+ * status unchanged (a "no" never turns into direct experience).
+ */
+export interface CrossKnowledgeRoundTripFixture {
+  id: string;
+  /** Skills the resume backs directly, and cross_knowledge edges from them. */
+  seed: { skills: string[]; edges: Array<{ from: string; to: string; rationale: string }> };
+  question: FormQuestion;
+  answer: string;
+  /** The requirement's status before and after the answer. */
+  status: CareerGraphView["status"];
+}
+
+export const roundTripFixtures: readonly CrossKnowledgeRoundTripFixture[] = [
+  {
+    id: "round-trip-no-to-adjacent-skill",
+    seed: { skills: ["Kafka"], edges: [{ from: "Kafka", to: "Pulsar", rationale: "both are partitioned log brokers" }] },
+    question: question("Do you have Pulsar experience?", { kind: "select", options: ["Yes", "No"] }),
+    answer: "No",
+    status: "cross_knowledge",
+  },
+  {
+    id: "round-trip-none-in-free-text",
+    seed: { skills: ["Kafka"], edges: [{ from: "Kafka", to: "Pulsar", rationale: "both are partitioned log brokers" }] },
+    question: question(PULSAR_QUESTION, { kind: "textarea" }),
+    answer: "None",
+    status: "cross_knowledge",
+  },
+  {
+    id: "round-trip-no-to-unknown-domain",
+    seed: { skills: ["Kafka"], edges: [] },
+    question: question("Any healthcare experience?"),
+    answer: "No",
+    status: "unknown",
+  },
+];

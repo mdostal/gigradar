@@ -365,6 +365,15 @@ export function getDb(opts: GetDbOptions = {}): DatabaseSyncType {
   return shared;
 }
 
+/**
+ * Opens a connection of its own, never the shared one, with the full schema.
+ * For evals that drive store code end to end without touching the owner's
+ * store (defaults to an in-memory database). The caller closes it.
+ */
+export function openIsolatedDb(dbPath = ":memory:", busyTimeoutMs = DEFAULT_BUSY_TIMEOUT_MS): DatabaseSyncType {
+  return openConnection(dbPath, busyTimeoutMs);
+}
+
 /** Closes the shared connection if open. For tests and graceful shutdown. */
 export function closeDb(): void {
   if (shared && isOpen(shared)) shared.close();
