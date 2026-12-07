@@ -66,6 +66,8 @@ function runNotifySend(title: string, body: string): Promise<void> {
  * something that should be able to break a scan cycle.
  */
 export async function sendDesktopNotification(n: DesktopNotification): Promise<void> {
+  const disabled = process.env.GIGRADAR_DISABLE_NOTIFICATIONS?.trim().toLowerCase();
+  if (disabled === "1" || disabled === "true") return;
   const title = sanitizeField(n.title);
   const body = sanitizeField(n.body);
   try {

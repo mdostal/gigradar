@@ -332,7 +332,13 @@ export async function generateDraft(
           : FORMAT_INSTRUCTIONS[format]) +
         " CRITICAL: never invent, embellish, or assume experience, skills, employers, dates, or figures that are " +
         "not explicitly present in the applicant data/resume below or the confirmed answers and evidence excerpts furnished. " +
-        "If something isn't stated, do not claim it.",
+        "If something isn't stated, do not claim it. EQUALLY CRITICAL: absence of a tool, platform, store, or domain from " +
+        "the provided data is NOT evidence that the applicant lacks it — NEVER invent or volunteer weak or self-disqualifying " +
+        "negative disclaimers (\"I have not used X\", \"I do not have Y background\", \"no direct experience\", \"limited experience\") " +
+        "unless explicitly confirmed in the owner-confirmed answers below. Lead with verifiable shipped work; when a role " +
+        "asks about an adjacent tech, stack, or domain, relate it to the closest comparable stack or architecture the applicant " +
+        "has shipped and speak concretely to the tradeoffs and differences. Never embed placeholder notes like " +
+        "[NEEDS OWNER CONFIRMATION] or [LEAVE BLANK] inside answer text (omit an unanswerable question from answers instead).",
     },
     {
       type: "text",
@@ -410,6 +416,7 @@ export async function generateDraft(
               "The posting can support claims about the role or company only. Profile, resume, library evidence, and confirmed answers can support applicant claims. "
             : "Mark no-claim only if it makes no factual claim or commitment about the applicant. ") +
           "Mark supported only if every factual part is entailed by the sources, giving the source id and a short exact quote for each claim. " +
+          "Negative disclaimers about the applicant's experience, tools, or history ('I have not used X', 'I do not have Y background') ARE factual claims — mark them unsupported unless backed by an exact quote from a confirmed answer (answer:*). " +
           "Mark unsupported if any part is missing, exaggerated, contradicted or merely inferred. A single-field answer must be checked in context of its question.\n" +
           JSON.stringify({ sentences, sources: Object.fromEntries(evidence), confirmedQuestions: Object.fromEntries(
             confirmedAnswers.map(({ id, question }) => [`answer:${id}`, question]),

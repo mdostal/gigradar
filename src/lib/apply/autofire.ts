@@ -13,6 +13,7 @@ import type { AutoFireDecision, AutoFireRuleConfig, Config, DraftContent, Gig, M
 import { countRecentApplications, getDb, getDraft, getGig, recordAutoFireDecision } from "../store/index.js";
 import type { DbOption } from "../store/index.js";
 import { getSubmitAdapter } from "../submit/adapter.js";
+import { findUnresolvedPlaceholders, findUnverifiedNegativeClaims } from "../content/review.js";
 import { passesAutoFit, resolveSubmitMode } from "./submit-policy.js";
 
 /**
@@ -125,15 +126,21 @@ export function checkMatchBandInBand(matchBand: MatchBand | undefined): boolean 
 const REFUSAL_MARKERS = [/^i cannot/i, /^i can't/i, /^i'm sorry, but i (cannot|can't)/i, /^as an ai/i];
 
 /**
- * Check 2: the generated content isn't empty, isn't suspiciously short, and
- * doesn't look like an LLM refusal/error string that slipped through --
- * catches "the LLM call degraded silently" before it becomes a real,
- * broken application.
+ * Check 2: the generated content isn't empty, isn't suspiciously short, doesn't
+ * look like an LLM refusal/error string, contains no unresolved placeholder
+ * markers, and carries no unverified self-disqualifying negative claims
+ * ("I have not used X", "I do not have Y background") that weren't backed by
+ * an explicit owner-confirmed answer.
  */
 export function checkDraftContentSanity(content: DraftContent): boolean {
   const text = content.coverText.trim();
   if (text.length < 40) return false;
-  return !REFUSAL_MARKERS.some((re) => re.test(text));
+  if (REFUSAL_MARKERS.some((re) => re.test(text))) return false;
+  if (findUnresolvedPlaceholders(content).length > 0) return false;
+  if (content.grounding) {
+    return !content.grounding.warnings.some(({ reason }) => reason === "unverified-negative");
+  }
+  return findUnverifiedNegativeClaims(content).length === 0;
 }
 
 /** Check 3: the gig is still 'new' (not applied/archived/ignored) and hasn't gone unavailable_since -- a delisted or already-handled gig must never auto-fire. */

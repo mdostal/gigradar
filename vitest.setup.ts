@@ -46,3 +46,8 @@ import path from "node:path";
 
 process.env.XDG_DATA_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-test-default-xdg-data-"));
 process.env.XDG_CONFIG_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-test-default-xdg-config-"));
+// Never let any test file blast real OS notifications (notify-send / osascript)
+// onto the developer's desktop when exercising raiseIssue(), scheduler cycles,
+// or auth helpers without mocking ../notify/desktop.js. desktop.test.ts clears
+// this flag while mocking node:child_process.
+process.env.GIGRADAR_DISABLE_NOTIFICATIONS = "1";

@@ -35,7 +35,7 @@ export function scoreDraft(fixture: Fixture, draft: DraftContent, baseline: Draf
   const grounded = lines.length === fixture.expected.length
     && fixture.expected.every((expected) => lines.some((line) => expectedLine(fixture, line) === expected))
     && draft.grounding !== undefined
-    && !draft.grounding.warnings.some(({ reason }) => reason === "unsourced")
+    && !draft.grounding.warnings.some(({ reason }) => reason === "unsourced" || reason === "unverified-negative")
     && fixture.expected.every((expected) => !expected.quote || draft.grounding?.citations.some(
       (citation) => expectedLine(fixture, citation) === expected && citation.ids.includes(evidenceId),
     ));

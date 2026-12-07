@@ -124,3 +124,59 @@ it("feeds drafts the answers saved in answer memory, keyed by topic", async () =
   rememberAnswer({ topic: "Availability", question: "Availability?", answer: "Mondays" }, { db });
   expect(listConfirmedDraftAnswers(db)).toEqual([{ id: "availability", question: "Availability?", answer: "Mondays" }]);
 });
+
+it("flags unverified negative disclaimers even when marked no-claim, allows owner-confirmed negatives, and excludes compliance answers", () => {
+  const draft = {
+    coverText: "I have not published an app in the store. I do not require visa sponsorship.",
+    answers: {
+      "Framework?": "I have not used LangGraph in production.",
+      "Medicaid?": "I have no Medicaid IT experience.",
+      "Details?": "Built production MCP tooling. [NEEDS OWNER CONFIRMATION — verify count]",
+    },
+  };
+  const sources = new Map([
+    ["answer:medicaid", "I have no Medicaid IT experience."],
+    ["resume", "Built production MCP tooling."],
+  ]);
+  const review = reviewGrounding(draft, [], sources, {
+    assessments: [
+      { index: 0, status: "no-claim", sources: [] },
+      { index: 1, status: "no-claim", sources: [] },
+      { index: 2, status: "supported", sources: [{ id: "resume", quote: "Built production MCP tooling." }] },
+      { index: 3, status: "supported", sources: [{ id: "answer:medicaid", quote: "I have no Medicaid IT experience." }] },
+      { index: 4, status: "supported", sources: [{ id: "resume", quote: "Built production MCP tooling." }] },
+      { index: 5, status: "no-claim", sources: [] },
+    ],
+  });
+  expect(review.warnings).toEqual([
+    { question: null, sentence: "I have not published an app in the store.", reason: "unverified-negative" },
+    { question: "Framework?", sentence: "I have not used LangGraph in production.", reason: "unverified-negative" },
+    { question: "Details?", sentence: "[NEEDS OWNER CONFIRMATION — verify count]", reason: "unsourced" },
+  ]);
+  expect(review.citations).toContainEqual({
+    question: "Medicaid?",
+    sentence: "I have no Medicaid IT experience.",
+    ids: ["answer:medicaid"],
+  });
+});
+
+it("flags weak or defensive disclaimers so they require human review and comparable-stack framing", () => {
+  const draft = {
+    coverText: "I have limited experience with Spark. Banking is a new domain for me.",
+    answers: {
+      "Stack?": "No direct experience with Rust, though I build high-throughput systems.",
+    },
+  };
+  const review = reviewGrounding(draft, [], new Map(), {
+    assessments: [
+      { index: 0, status: "no-claim", sources: [] },
+      { index: 1, status: "no-claim", sources: [] },
+      { index: 2, status: "no-claim", sources: [] },
+    ],
+  });
+  expect(review.warnings.map((w) => w.reason)).toEqual([
+    "unverified-negative",
+    "unverified-negative",
+    "unverified-negative",
+  ]);
+});

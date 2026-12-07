@@ -28,13 +28,21 @@ function mockExecFileFails(message: string): void {
   });
 }
 
+const originalDisableNotifications = process.env.GIGRADAR_DISABLE_NOTIFICATIONS;
+
 beforeEach(() => {
+  delete process.env.GIGRADAR_DISABLE_NOTIFICATIONS;
   execFileMock.mockReset();
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 
 afterEach(() => {
   setPlatform(originalPlatform);
+  if (originalDisableNotifications === undefined) {
+    delete process.env.GIGRADAR_DISABLE_NOTIFICATIONS;
+  } else {
+    process.env.GIGRADAR_DISABLE_NOTIFICATIONS = originalDisableNotifications;
+  }
   vi.restoreAllMocks();
 });
 
@@ -126,5 +134,16 @@ describe("sendDesktopNotification: field sanitization", () => {
     const script = args[1];
     expect(script).not.toContain("x".repeat(500));
     expect(script).toContain("…");
+  });
+});
+
+describe("sendDesktopNotification: GIGRADAR_DISABLE_NOTIFICATIONS guard", () => {
+  it("skips OS notifications when GIGRADAR_DISABLE_NOTIFICATIONS is set to 1 or true", async () => {
+    setPlatform("linux");
+    process.env.GIGRADAR_DISABLE_NOTIFICATIONS = "1";
+    await sendDesktopNotification({ title: "gigradar", body: "should be suppressed" });
+    process.env.GIGRADAR_DISABLE_NOTIFICATIONS = "true";
+    await sendDesktopNotification({ title: "gigradar", body: "still suppressed" });
+    expect(execFileMock).not.toHaveBeenCalled();
   });
 });

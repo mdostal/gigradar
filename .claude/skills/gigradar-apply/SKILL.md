@@ -58,7 +58,10 @@ browser steps.
    required answers that remain unresolved, and pause on a field with
    no verified answer. Save each answer the user confirms with
    `remember_answer`. Draft prose alone does not establish a personal
-   fact.
+   fact. Absence of a skill, tool, store, or domain in the profile is
+   NOT confirmation that the applicant lacks it: never volunteer
+   unverified negative disclaimers ("I have not used X", "I do not have
+   Y background") unless explicitly confirmed in answer memory.
 3. Show the review page in the foreground. Verify the resume filename,
    required answers and validation state.
 4. Submitting follows the owner's submit policy. For a source with a

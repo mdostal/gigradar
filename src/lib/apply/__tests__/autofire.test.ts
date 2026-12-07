@@ -272,16 +272,42 @@ describe("the 4 default checks (design-discussion.md §3.4)", () => {
     expect(checkMatchBandInBand(undefined)).toBe(false);
   });
 
-  it("checkDraftContentSanity rejects empty/too-short/refusal-shaped content", () => {
+  it("checkDraftContentSanity rejects empty/too-short/refusal-shaped content, placeholders, and unverified negative disclaimers", () => {
     expect(checkDraftContentSanity({ coverText: "", answers: {} })).toBe(false);
     expect(checkDraftContentSanity({ coverText: "too short", answers: {} })).toBe(false);
     expect(checkDraftContentSanity({ coverText: "I cannot help with generating this kind of content.", answers: {} })).toBe(false);
     expect(
       checkDraftContentSanity({
         coverText: "Dear hiring team, I'm excited to apply for this fractional CTO role given my background.",
-        answers: {},
+        answers: { "Experience?": "I have not used LangGraph in production." },
+      }),
+    ).toBe(false);
+    expect(
+      checkDraftContentSanity({
+        coverText: "Dear hiring team, I'm excited to apply for this fractional CTO role given my background.",
+        answers: { "Details?": "[NEEDS OWNER CONFIRMATION — not stated]" },
+      }),
+    ).toBe(false);
+    expect(
+      checkDraftContentSanity({
+        coverText: "Dear hiring team, I'm excited to apply for this fractional CTO role given my background.",
+        answers: { "Sponsorship?": "I do not require visa sponsorship." },
       }),
     ).toBe(true);
+    expect(
+      checkDraftContentSanity({
+        coverText: "Dear hiring team, I'm excited to apply for this fractional CTO role given my background.",
+        answers: { "Medicaid?": "I have no Medicaid IT experience." },
+        grounding: { evidenceIds: [], voiceIds: [], citations: [{ question: "Medicaid?", sentence: "I have no Medicaid IT experience.", ids: ["answer:medicaid"] }], warnings: [] },
+      }),
+    ).toBe(true);
+    expect(
+      checkDraftContentSanity({
+        coverText: "Dear hiring team, I'm excited to apply for this fractional CTO role given my background.",
+        answers: {},
+        grounding: { evidenceIds: [], voiceIds: [], citations: [], warnings: [{ question: "Tools?", sentence: "I have not shipped a store app.", reason: "unverified-negative" }] },
+      }),
+    ).toBe(false);
   });
 
   it("checkNotPaywalled passes a free gig, and a paywalled one only with an employer ATS link (PANT-1965)", () => {

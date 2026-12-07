@@ -93,7 +93,11 @@ export async function draftCoverLetterAction(id: number): Promise<{ text?: strin
       { recipient: choice === "short note" ? settings.recipient || "[Recipient name]" : undefined },
     );
     if (!draft.grounding) return { error: "The draft could not be checked against your saved evidence." };
-    const unverified = new Set(draft.grounding.warnings.filter(({ reason }) => reason === "unsourced").map(({ sentence }) => sentence));
+    const unverified = new Set(
+      draft.grounding.warnings
+        .filter(({ reason }) => reason === "unsourced" || reason === "unverified-negative")
+        .map(({ sentence }) => sentence),
+    );
     const text = reviewSentences({ coverText: draft.coverText, answers: {} })
       .map(({ sentence }) => unverified.has(sentence) ? "[Add a verified detail.]" : sentence)
       .join(" ");
