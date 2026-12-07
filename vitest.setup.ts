@@ -46,3 +46,8 @@ import path from "node:path";
 
 process.env.XDG_DATA_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-test-default-xdg-data-"));
 process.env.XDG_CONFIG_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-test-default-xdg-config-"));
+
+// PANT-2010: no test run may pop a real OS notification (notify-send /
+// osascript) on the machine running it. src/lib/notify/desktop.ts honours
+// this; tests of the sending path itself unset it for their own duration.
+process.env.GIGRADAR_DISABLE_NOTIFICATIONS = "1";

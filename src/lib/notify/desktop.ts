@@ -58,6 +58,17 @@ function runNotifySend(title: string, body: string): Promise<void> {
 }
 
 /**
+ * PANT-2010: `GIGRADAR_DISABLE_NOTIFICATIONS=1` (or `true`) turns native
+ * popups off for the whole process -- set by vitest.setup.ts for every test
+ * run, and by headless hosts (a T3 plugin session) that surface
+ * notifications their own way. Read per call, so a test can toggle it.
+ */
+export function desktopNotificationsDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const value = env.GIGRADAR_DISABLE_NOTIFICATIONS?.trim().toLowerCase();
+  return value === "1" || value === "true";
+}
+
+/**
  * Fires one best-effort native desktop notification. NEVER throws and NEVER
  * lets a notification failure propagate — a missing/broken OS notification
  * tool, an unsupported platform, or a permissions issue always just logs a
@@ -66,6 +77,7 @@ function runNotifySend(title: string, body: string): Promise<void> {
  * something that should be able to break a scan cycle.
  */
 export async function sendDesktopNotification(n: DesktopNotification): Promise<void> {
+  if (desktopNotificationsDisabled()) return;
   const title = sanitizeField(n.title);
   const body = sanitizeField(n.body);
   try {
