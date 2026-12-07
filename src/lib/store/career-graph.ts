@@ -558,3 +558,51 @@ export function removeCareerNode(id: number, opts: DbOption = {}): boolean {
     return db.prepare("DELETE FROM career_nodes WHERE id = ?").run(id).changes > 0;
   });
 }
+
+/** The edge `<fromId> <relation> <toId>`, if there is one. */
+export function findCareerEdge(fromId: number, toId: number, relation: CareerEdgeRelation, opts: DbOption = {}): CareerEdge | null {
+  const row = open(opts).prepare("SELECT * FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = ?").get(fromId, toId, relation) as EdgeRow | undefined;
+  return row ? toEdge(row) : null;
+}
+
+/** One version on a skill's timeline, if it is there. */
+export function findSkillVersion(skillId: number, version: string, opts: DbOption = {}): CareerSkillVersion | null {
+  const row = open(opts).prepare("SELECT * FROM career_skill_versions WHERE skill_id = ? AND version = ?").get(skillId, version.trim()) as VersionRow | undefined;
+  return row ? toVersion(row) : null;
+}
+
+/** Removes one edge and the evidence attached to it. */
+export function removeCareerEdge(id: number, opts: DbOption = {}): boolean {
+  const db = open(opts);
+  return withTransaction(db, () => {
+    db.prepare("DELETE FROM career_evidence WHERE target = ?").run(`edge:${id}`);
+    return db.prepare("DELETE FROM career_edges WHERE id = ?").run(id).changes > 0;
+  });
+}
+
+/** Removes one skill version and the evidence attached to it. */
+export function removeSkillVersion(id: number, opts: DbOption = {}): boolean {
+  const db = open(opts);
+  return withTransaction(db, () => {
+    db.prepare("DELETE FROM career_evidence WHERE target = ?").run(`version:${id}`);
+    return db.prepare("DELETE FROM career_skill_versions WHERE id = ?").run(id).changes > 0;
+  });
+}
+
+/** Removes every evidence row from one source (e.g. one interview turn). Returns how many went. */
+export function removeCareerEvidenceBySource(source: string, opts: DbOption = {}): number {
+  return Number(open(opts).prepare("DELETE FROM career_evidence WHERE source = ?").run(source).changes);
+}
+
+/** Puts a facet back as it was: the given previous value, or no row at all when there was none. */
+export function restoreCareerFacet(nodeId: number, facet: CareerFacet, previous: CareerFacetValue | null, opts: DbOption = {}): void {
+  const db = open(opts);
+  if (!previous) {
+    db.prepare("DELETE FROM career_facets WHERE node_id = ? AND facet = ?").run(nodeId, facet);
+    return;
+  }
+  db.prepare(
+    `INSERT INTO career_facets (node_id, facet, status, value, source, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(node_id, facet) DO UPDATE SET status = excluded.status, value = excluded.value, source = excluded.source, updated_at = excluded.updated_at`,
+  ).run(nodeId, facet, previous.status, previous.value, previous.source, previous.updatedAt);
+}
