@@ -14,14 +14,18 @@
 // can turn a gap into a self-disqualifying negative claim. Re-running over
 // the same sources changes nothing (every write is an upsert).
 import { execFile } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { readFile, readdir, stat } from "node:fs/promises";
+import { basename, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 
+import { ingestProfileCorpus } from "../profile-ingestion/corpus.js";
 import { PROFILE_RULE_CATEGORY } from "../profile-ingestion/overrides.js";
+import { recordCorpusSources, type CorpusSourceInput } from "../store/corpus-sources.js";
+import { refreshKnowledgeGaps } from "./gaps.js";
 import { readProfile, type ProfileSnapshot } from "../profile-ingestion/profile-store.js";
 import { listApplicantAnswers } from "../store/answers.js";
 import type { Evidence, ProfileNode } from "../profile-ingestion/tree.js";
+import { LINKEDIN_FILES } from "../profile-ingestion/deterministic.js";
 import {
   addCareerEvidence,
   linkCareerNodes,
@@ -46,6 +50,8 @@ export interface CareerIngestReport {
   evidence: number;
   /** Answers that named no node in the graph. Kept as answers; nothing was inferred from them. */
   unlinkedAnswers?: string[];
+  /** Registry rows for the repos this report read. */
+  repoSources?: CorpusSourceInput[];
   failures: Array<{ source: string; reason: string }>;
 }
 
@@ -54,7 +60,7 @@ const emptyReport = (): CareerIngestReport => ({ nodes: 0, edges: 0, evidence: 0
 function sourceKindOf(source: string): CareerEvidenceKind {
   if (/^https?:\/\//i.test(source)) return "site";
   const file = basename(source).toLowerCase();
-  if (file === "positions.csv" || file === "skills.csv") return "linkedin";
+  if (file in LINKEDIN_FILES) return "linkedin";
   return "document";
 }
 
@@ -362,19 +368,129 @@ function readmeSummary(text: string): string | null {
   return prose ? prose.replace(/\s+/g, " ").slice(0, 600) : null;
 }
 
+/** Folders a repo search never descends into. */
+const SKIP_DIRECTORIES = new Set(["node_modules", "vendor", "dist", "build", "target", ".venv", "venv", "__pycache__"]);
+
+/**
+ * Every git repository under `root` (a folder holding `.git`), up to
+ * `maxDepth` levels down. A repository's own subfolders are not searched
+ * (submodules are their own repos only when listed directly).
+ */
+export async function discoverRepos(root: string, maxDepth = 3): Promise<string[]> {
+  const found: string[] = [];
+  async function walk(dir: string, depth: number) {
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    if (entries.some((entry) => entry.name === ".git")) {
+      found.push(dir);
+      return;
+    }
+    if (depth >= maxDepth) return;
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.isDirectory() && !entry.isSymbolicLink() && !entry.name.startsWith(".") && !SKIP_DIRECTORIES.has(entry.name)) await walk(join(dir, entry.name), depth + 1);
+    }
+  }
+  await walk(resolve(root), 0);
+  return found;
+}
+
+/** Markdown files under a repo's docs folders (and ADR folders), at most `limit`. */
+async function repoDocs(root: string, limit = 60): Promise<string[]> {
+  const files: string[] = [];
+  async function walk(dir: string, depth: number) {
+    if (files.length >= limit || depth > 3) return;
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (files.length >= limit) return;
+      if (entry.name.startsWith(".") || entry.isSymbolicLink()) continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory() && !SKIP_DIRECTORIES.has(entry.name)) await walk(path, depth + 1);
+      else if (entry.isFile() && /\.(?:md|markdown|mdx)$/i.test(entry.name)) files.push(path);
+    }
+  }
+  for (const folder of ["docs", "doc", "adr", "adrs", "architecture"]) await walk(join(root, folder), 0);
+  for (const file of ["ARCHITECTURE.md", "DESIGN.md", "CHANGELOG.md"]) {
+    if ((await readIfPresent(join(root, file))) !== null && files.length < limit) files.push(join(root, file));
+  }
+  return files;
+}
+
+/** True for an architecture decision record: a file under an adr/decisions folder or named like "0007-use-postgres.md". */
+export function isDecisionRecord(path: string): boolean {
+  return /(?:^|[\\/])(?:adrs?|decisions)[\\/]/i.test(path) || /^\d{3,4}[-_]/.test(basename(path));
+}
+
+/** The first heading of a markdown document, as written. */
+function firstHeading(text: string): string | null {
+  return text.split(/\r?\n/).find((line) => /^#{1,3}\s+\S/.test(line))?.trim() ?? null;
+}
+
+export interface GitTimeline {
+  commits: number;
+  firstCommit: string;
+  lastCommit: string;
+  authors: number;
+  /** Set when author emails were given: the commits those authors made. */
+  ownCommits?: number;
+  ownFirstCommit?: string;
+  ownLastCommit?: string;
+}
+
+/**
+ * The repo's commit timeline from `git log` (no merges): commit count,
+ * first and last commit dates, how many distinct authors. Given the
+ * owner's author emails (config or CLI, never hardcoded), also their own
+ * commits and span. Emails are matched, never stored.
+ */
+export async function gitTimeline(root: string, authorEmails: readonly string[] = []): Promise<GitTimeline | null> {
+  let out: string;
+  try {
+    out = (await run("git", ["-C", root, "log", "--no-merges", "--format=%aI%x09%ae"], { timeout: 30_000, maxBuffer: 64 * 1024 * 1024 })).stdout;
+  } catch {
+    return null;
+  }
+  const rows = out.split("\n").filter(Boolean).map((line) => {
+    const [date, email] = line.split("\t");
+    return { date: date!.slice(0, 10), email: (email ?? "").toLowerCase() };
+  });
+  if (!rows.length) return null;
+  const dates = rows.map((row) => row.date).sort();
+  const timeline: GitTimeline = { commits: rows.length, firstCommit: dates[0]!, lastCommit: dates[dates.length - 1]!, authors: new Set(rows.map((row) => row.email)).size };
+  if (authorEmails.length) {
+    const own = new Set(authorEmails.map((email) => email.trim().toLowerCase()));
+    const mine = rows.filter((row) => own.has(row.email)).map((row) => row.date).sort();
+    timeline.ownCommits = mine.length;
+    if (mine.length) {
+      timeline.ownFirstCommit = mine[0];
+      timeline.ownLastCommit = mine[mine.length - 1];
+    }
+  }
+  return timeline;
+}
+
 /**
  * Imports one local git repository as a project node: summary from the
  * README, skills (with versions) from its manifests, deployments from
  * known hosting/store URLs in the README or `homepage`, and the origin URL.
  * Each finding carries the exact manifest or README line as evidence.
  */
-export async function importRepo(repoPath: string, opts: DbOption & { name?: string } = {}): Promise<CareerIngestReport> {
+export async function importRepo(repoPath: string, opts: DbOption & { name?: string; authorEmails?: readonly string[] } = {}): Promise<CareerIngestReport> {
   const report = emptyReport();
   const root = resolve(repoPath);
   try {
     if (!(await stat(root)).isDirectory()) throw new Error("not a directory");
   } catch {
     report.failures.push({ source: root, reason: "not a readable directory" });
+    report.repoSources = [{ source: root, kind: "repo", status: "failed", reason: "not a readable directory" }];
     return report;
   }
 
@@ -430,9 +546,49 @@ export async function importRepo(repoPath: string, opts: DbOption & { name?: str
     origin = null;
   }
 
+  const docs = await repoDocs(root);
+  const docTexts: Array<{ path: string; text: string }> = [];
+  for (const path of docs) {
+    const text = await readIfPresent(path);
+    if (text === null) continue;
+    docTexts.push({ path, text });
+    findings.push(...deploymentFindings(text, path));
+  }
+  const timeline = await gitTimeline(root, opts.authorEmails);
+  let head: string | null = null;
+  try {
+    head = (await run("git", ["-C", root, "rev-parse", "HEAD"], { timeout: 10_000 })).stdout.trim() || null;
+  } catch {
+    head = null;
+  }
+
   projectName ??= basename(root);
-  const project = upsertCareerNode({ kind: "project", name: projectName, summary, attributes: { repo: origin, path: root } }, opts);
+  const attributes: CareerAttributes = { repo: origin, path: root };
+  if (timeline) {
+    attributes.commits = timeline.commits;
+    attributes.firstCommit = timeline.firstCommit;
+    attributes.lastCommit = timeline.lastCommit;
+    attributes.authors = timeline.authors;
+    if (timeline.ownCommits !== undefined) attributes.ownCommits = timeline.ownCommits;
+    if (timeline.ownFirstCommit) attributes.ownFirstCommit = timeline.ownFirstCommit;
+    if (timeline.ownLastCommit) attributes.ownLastCommit = timeline.ownLastCommit;
+  }
+  const project = upsertCareerNode({ kind: "project", name: projectName, summary, attributes }, opts);
   report.nodes++;
+  if (timeline) {
+    const own = timeline.ownCommits !== undefined ? `; ${timeline.ownCommits} by the owner${timeline.ownFirstCommit ? ` ${timeline.ownFirstCommit} – ${timeline.ownLastCommit}` : ""}` : "";
+    addCareerEvidence({ nodeId: project.id }, { sourceKind: "repo", source: `${root} (git log)`, passage: `git log: ${timeline.commits} commits ${timeline.firstCommit} – ${timeline.lastCommit}, ${timeline.authors} authors${own}` }, opts);
+    report.evidence++;
+  }
+  // Architecture docs and decision records: their headings (and a doc's first paragraph) as evidence for the project.
+  for (const { path, text } of docTexts) {
+    const heading = firstHeading(text);
+    const passage = isDecisionRecord(path) ? heading : readmeSummary(text) && text.replace(/\s+/g, " ").includes(readmeSummary(text)!) ? readmeSummary(text) : heading;
+    if (!passage) continue;
+    addCareerEvidence({ nodeId: project.id }, { sourceKind: "repo", source: path, passage: isDecisionRecord(path) ? `decision record ${relative(root, path)}: ${passage}` : passage }, opts);
+    report.evidence++;
+  }
+  report.repoSources = [{ source: root, kind: "repo", status: "ingested", contentHash: head, modifiedAt: timeline?.lastCommit ?? null, claims: findings.length + docTexts.length + (timeline ? 1 : 0) }];
   if (summary && readme !== null && readme.replace(/\s+/g, " ").includes(summary)) {
     addCareerEvidence({ nodeId: project.id }, { sourceKind: "repo", source: readmeSource, passage: summary }, opts);
     report.evidence++;
@@ -486,33 +642,83 @@ export function mergeIngestReports(reports: CareerIngestReport[]): CareerIngestR
     total.evidence += report.evidence;
     total.failures.push(...report.failures);
     if (report.unlinkedAnswers) total.unlinkedAnswers = [...(total.unlinkedAnswers ?? []), ...report.unlinkedAnswers];
+    if (report.repoSources) total.repoSources = [...(total.repoSources ?? []), ...report.repoSources];
   }
   return total;
 }
 
+export interface CareerGraphIngestInput {
+  /** Corpus folders or files (resumes, notes, writings, exports); crawled with `profile:ingest`'s pipeline first. */
+  corpus?: string[];
+  /** Public sites to crawl into the corpus. */
+  sites?: string[];
+  /** Feed URLs (RSS/Atom) whose articles join the corpus. */
+  feeds?: string[];
+  /** LinkedIn export folders. */
+  linkedin?: string[];
+  /** Local git repositories. */
+  repos?: string[];
+  /** Folders searched for git repositories (each repo found is imported). */
+  reposRoots?: string[];
+  /** The owner's git author emails, to tell their commits from others'. */
+  authorEmails?: string[];
+  tree?: boolean;
+  answers?: boolean;
+}
+
 /**
- * Runs every source into the graph: the career tree (when one has been
- * imported with `npm run profile:ingest`), each local repo, then the
+ * Runs every source into the graph, in one idempotent command meant to
+ * run before any interview: the corpus (files, LinkedIn, sites, feeds,
+ * ground-truth rules) is crawled into the career tree, the tree is
+ * imported, every repo given or found under a root is imported, then the
  * owner's answers (last, so they can attach to nodes the other sources
- * created). Safe to re-run; it only adds.
+ * created). Finally the gap and confidence map is refreshed. Safe to
+ * re-run: unchanged documents are cache hits and every write is an upsert.
  */
 export async function ingestCareerGraph(
-  input: { repos?: string[]; tree?: boolean; answers?: boolean } = {},
-  opts: DbOption = {},
-): Promise<CareerIngestReport & { sources: { tree: boolean; repos: number; answers: number } }> {
+  input: CareerGraphIngestInput = {},
+  opts: DbOption & { extract?: Parameters<typeof ingestProfileCorpus>[3] } = {},
+): Promise<CareerIngestReport & { sources: { tree: boolean; repos: number; answers: number; corpus?: CorpusRunSummary }; gaps: ReturnType<typeof refreshKnowledgeGaps>["summary"] }> {
+  const db: DbOption = opts.db ? { db: opts.db } : {};
   const reports: CareerIngestReport[] = [];
+  let corpus: CorpusRunSummary | undefined;
+  if (input.corpus?.length || input.sites?.length || input.feeds?.length || input.linkedin?.length) {
+    const result = await ingestProfileCorpus(input.corpus ?? [], input.sites ?? [], input.linkedin ?? [], opts.extract, { ...db, feeds: input.feeds });
+    const byStatus: Record<string, number> = {};
+    for (const source of result.sources) byStatus[source.status] = (byStatus[source.status] ?? 0) + 1;
+    corpus = { sources: result.sources.length, byStatus, cacheHits: result.cacheHits, rules: result.rules };
+    reports.push({ ...emptyReport(), failures: result.failures.map(({ source, stage, reason }) => ({ source, reason: `${stage}: ${reason}` })) });
+  }
   let treeFound = false;
   if (input.tree !== false) {
-    const snapshot = await readProfile(opts);
+    const snapshot = await readProfile(db);
     treeFound = snapshot !== null;
-    reports.push(importProfileTree(snapshot, opts));
+    reports.push(importProfileTree(snapshot, db));
   }
-  for (const repo of input.repos ?? []) reports.push(await importRepo(repo, opts));
+  const repos = [...(input.repos ?? [])];
+  for (const root of input.reposRoots ?? []) {
+    const found = await discoverRepos(root);
+    if (!found.length) reports.push({ ...emptyReport(), failures: [{ source: resolve(root), reason: "no git repositories found under this folder" }] });
+    repos.push(...found);
+  }
+  const uniqueRepos = [...new Set(repos.map((repo) => resolve(repo)))];
+  for (const repo of uniqueRepos) reports.push(await importRepo(repo, { ...db, authorEmails: input.authorEmails }));
   let answerCount = 0;
   if (input.answers !== false) {
-    const answers = listApplicantAnswers(opts);
+    const answers = listApplicantAnswers(db);
     answerCount = answers.filter((answer) => answer.category !== PROFILE_RULE_CATEGORY).length;
-    reports.push(importApplicantAnswers(answers, opts));
+    reports.push(importApplicantAnswers(answers, db));
   }
-  return { ...mergeIngestReports(reports), sources: { tree: treeFound, repos: input.repos?.length ?? 0, answers: answerCount } };
+  const merged = mergeIngestReports(reports);
+  if (merged.repoSources) recordCorpusSources(merged.repoSources, db);
+  const { repoSources: _repoSources, ...report } = merged;
+  const gaps = refreshKnowledgeGaps(db).summary;
+  return { ...report, sources: { tree: treeFound, repos: uniqueRepos.length, answers: answerCount, ...(corpus ? { corpus } : {}) }, gaps };
+}
+
+export interface CorpusRunSummary {
+  sources: number;
+  byStatus: Record<string, number>;
+  cacheHits: number;
+  rules: { added: number; kept: number; problems: string[] };
 }

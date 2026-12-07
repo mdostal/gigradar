@@ -6,7 +6,9 @@ import { getDefaultDataDir } from "../store/path.js";
 import { applyProfileRules, PROFILE_RULE_CATEGORY, type ProfileRuleResult } from "./overrides.js";
 import type { ProfileNode, ingestProfileDocuments } from "./tree.js";
 
-type ImportedProfile = Awaited<ReturnType<typeof ingestProfileDocuments>>;
+type IngestResult = Awaited<ReturnType<typeof ingestProfileDocuments>>;
+// `sources` is the run's registry rows; tree.json files written before PANT-2018 have none.
+type ImportedProfile = Omit<IngestResult, "sources"> & Partial<Pick<IngestResult, "sources">>;
 /** The imported tree with the owner's rules applied, and what each rule did. */
 export type ProfileSnapshot = ImportedProfile & { rules: ProfileRuleResult[] };
 
