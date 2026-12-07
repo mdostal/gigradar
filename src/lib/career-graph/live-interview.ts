@@ -862,7 +862,9 @@ export function continueCareerInterview(input: ContinueInterviewInput, opts: DbO
     // Next question: follow up on the same facet, or move to the next thin spot.
     let question: InterviewQuestion | null = null;
     if (node && facet && !input.skip && !input.moveOn && answer) {
-      const followUp = chooseFollowUp(node, facet, answer, probesAsked(turns, node.id, facet));
+      // Judge the follow-up on everything said on the facet so far, not only this reply.
+      const saidSoFar = listCareerFacets(node.id, write).find((item) => item.facet === facet)?.value ?? answer;
+      const followUp = chooseFollowUp(node, facet, saidSoFar, probesAsked(turns, node.id, facet));
       if (followUp) question = { nodeId: node.id, nodeName: node.name, facet, ...followUp };
     }
     if (!question && !node && !input.skip) question = toQuestion(pending, write); // the unattached question still stands
