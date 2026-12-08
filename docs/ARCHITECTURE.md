@@ -3755,9 +3755,31 @@ in this repo.
   counts as `direct` only when some work is linked `in_domain` to it. A
   deep-dive skip only stops the question coming back.
 - **Ingestion** (`src/lib/career-graph/ingest.ts`, `npm run graph:ingest
-  -- [--repo <path> ...]`, MCP `ingest_career_graph`). It only adds, so
-  re-running it changes nothing.
-  - The career tree, from `readProfile()` with the owner's rules applied.
+  -- [--corpus <dir>] [--site <url>] [--feed <url>] [--linkedin <dir>]
+  [--repos-root <dir>] [--repo <path>] [--author-email <addr>]`, MCP
+  `ingest_career_graph`). It only adds, so re-running it changes nothing.
+  Every path comes from those flags or MCP params; core holds none. It
+  runs in four layers:
+  - **L1, source registry** (`src/lib/store/corpus-sources.ts`,
+    `corpus_sources`). One row per file, LinkedIn CSV, site, feed, rule
+    file or repo, with its content hash, status (`ingested`, `cached`,
+    `partial`, `failed`, `skipped`) and a plain failure reason. A file
+    whose hash is unchanged is a cache hit and is not re-extracted.
+  - **Corpus crawl** (`src/lib/profile-ingestion/corpus.ts`). It walks a
+    corpus folder recursively (md, txt, pdf, docx, html, json, yaml,
+    skipping dot-folders and `node_modules`). Every LinkedIn export CSV is
+    parsed by column (`deterministic.ts`). Blogs come in through
+    RSS/Atom feeds, sitemaps and the root `MANIFEST.json` (`sites`,
+    `sitemaps`, `feeds`, `urls` of public pages). Files in
+    `ground-truth-rules/` become owner rules, and a re-crawl never
+    overwrites a rule that is already saved. Extraction is
+    deterministic first: dates, titles, employers and skills are read by
+    pattern, so they survive a model failure. The model only enriches
+    the prose. A provider or quota failure marks the source `partial`
+    with the reason, and the report names a cause that several sources
+    share.
+  - **L2, entities and timelines.** The career tree, from
+    `readProfile()` with the owner's rules applied.
     Resumes, docs, LinkedIn exports and sites are read once, by the tree
     importer. Each tree passage becomes evidence, and a rule that changed
     a node becomes owner-confirmed evidence. Dates are copied only when
@@ -3768,9 +3790,28 @@ in this repo.
     `requirements.txt`, `go.mod` and `Cargo.toml` (each with its exact
     manifest line as evidence), deployments from known hosting, store and
     marketplace URLs, and the origin URL with any credential stripped.
+    `--repos-root` finds every repo under a parent folder
+    (`discoverRepos()`). Each repo also contributes its docs and ADRs as
+    evidence (an ADR heading such as "Use X instead of Y" is kept
+    verbatim as a decision), plus a timeline from `git log`: first and
+    last commit, filtered to `--author-email` when given. Emails are
+    used as a filter and never stored.
   - `applicant_answers` (not `profile-rule` rows), attached as
     owner-confirmed evidence to every node they name. An answer that
     names no node is reported in `unlinkedAnswers`, never interpreted.
+  - **L3, cross-knowledge and tradeoffs.** These are the edges above,
+    plus decision evidence from ADRs and docs. Cross-knowledge is still
+    only saved once the owner confirms it.
+  - **L4, gap map** (`gaps.ts`, `career_gap_map`). Every node gets a
+    level. `verified_deep` means owner-confirmed, or at least 2 sources
+    and 3 passages. `crawled_thin` means it has its own evidence, but
+    below that bar. `inferred_needs_confirmation` means only edge or
+    version evidence, or conflicting dates. `unknown` means nothing.
+    Each node also lists the deep-dive facets it is missing. The
+    snapshot is refreshed after each ingest. `npm run graph:status --
+    [--gaps] [--kind] [--level] [--topic]` and the MCP tools
+    `get_corpus_status` and `get_knowledge_gaps` (both read-only) report
+    the registry and the gap map.
 - **Query** (`query.ts`). `searchCareerGraph()` matches names, summaries,
   deep-dive answers and evidence. `proposeCrossKnowledge()` scans
   projects, employers and clients for generic industry signals
@@ -3786,6 +3827,48 @@ in this repo.
   owner-confirmed evidence. Its structured parts become linked nodes:
   skills with versions, live links (`deployed_as`), domains (`in_domain`,
   or `cross_knowledge` with a rationale) and outcomes (`achieved`).
+- **Live interview** (`live-interview.ts`, `src/lib/store/career-interviews.ts`,
+  `npm run graph:interview`, PANT-2019). A multi-turn conversation that
+  replaces walking the facet checklist. The core is deterministic and
+  calls no model: the calling agent holds the conversation and passes
+  what the owner said, verbatim plus structured `extracted` parts.
+  - Tables (created by `ensureCareerInterviewSchema()`):
+    `interview_sessions` (topic, focus node ids, `active` / `paused` /
+    `completed`, origin, reason, closing note; a partial unique index
+    allows one `active` at a time) and `interview_turns` (ordered
+    interviewer and owner turns with node, facet, probe, the JSON list of
+    graph mutations the turn made, and `retracted_at`).
+  - Grounding. `buildGapMap()` scores each project, employer, client and
+    skill by what is thin: facets not answered or skipped, crawled facts
+    the owner never confirmed, no numbers, no version timeline.
+    `buildInterviewBrief()` states what the graph holds and its thin
+    spots, and opens every session. Questions on crawled facts are
+    confirm questions that quote the fact.
+  - Topics. `suggestInterviewTopics()` lists paused sessions first, then
+    application-draft sentences flagged `unverified-negative` or
+    `unsourced` (the requirement they name), then the thinnest nodes. A
+    blocker topic with no node yet asks where the owner did the work; the
+    answer is saved on the node they name (`attachTo`).
+  - Turns. `continueCareerInterview()` saves each answer in one
+    transaction: the facet, owner-confirmed evidence with source
+    `interview:<session>:turn:<turn>`, and the extracted parts through
+    the deep dive's `applyAnswerParts()`. It returns one "Saved to graph"
+    line per change. `chooseFollowUp()` then asks at most two follow-ups
+    per facet, judged on the facet's whole saved answer: a number when
+    there is none, why behind a choice, what else was considered, what
+    broke. Otherwise it moves to the next gap. `retractLast` undoes the
+    last owner turn's mutations exactly (new nodes, edges, versions and
+    evidence removed, the facet and summary restored) and re-asks.
+  - Summaries change only when the owner gives a corrected `summary` or
+    the node had none, so a "yes" to a confirm question never overwrites
+    a crawled summary.
+  - The no-false-negatives rule holds: a skip only stops the question
+    coming back, and nothing the interview writes says "no". A plain
+    "I haven't done X" belongs in answer memory (`remember_answer`).
+  - MCP: `suggest_interview_topics` and `list_career_interviews`
+    (read-only), `start_career_interview`, `continue_career_interview`,
+    `switch_career_interview_topic` and `complete_career_interview`
+    (`src/mcp/tools/career-interview.ts`).
 - **Readers.** For now, the MCP tools above. Grounding drafts and resumes
   in the graph is the next stage (PANT-2012, PANT-2013). Until then,
   `generateDraft()` keeps reading the career tree.
@@ -3824,6 +3907,55 @@ the rest of this doc:
   `settings.sessionBackend: "pantheon"`. The facade delivers the session
   to the browser without a host Portunus CLI. See the
   [browser session setup](./pantheon-adapter.md#browser-sessions).
+
+
+## Heimdall lane routing for harness calls (`src/lib/config/heimdall-router.ts`, PANT-2020)
+
+In `claude-code-harness` mode every LLM call runs on the one `~/.claude`
+login, so one capped account stops ingestion, drafting and evals. When
+`HEIMDALL_URL` is set (for example `http://localhost:4870`),
+`generateHarnessObject()` sends each call through Heimdall's lanes. When it
+is unset, nothing changes: the call goes to `runHarnessQuery()` exactly as
+before. No call site branches on Heimdall.
+
+- **Selection.** The router calls `GET /lanes` and `GET /rotation/claude`,
+  then orders the usable lanes. A lane is usable when it has a
+  `credential_ref` and Heimdall reports it enabled (`effective_enabled`, or
+  `status: "up"` when that field is missing). Claude subscription lanes
+  come first, starting with the active rotation account. API-key lanes
+  follow, in the order of `HEIMDALL_FALLBACK_PROVIDERS`: the default is
+  `gemini,anthropic,openai`, and `none` turns fallback off.
+  `GET /available-route` is not used. Lanes plus the rotation are enough,
+  and the endpoint's task-type values do not fit gigradar's calls.
+- **Credentials.** A `credential_ref` is either an env-var name, which is
+  read from the environment, or a Portunus tag selector, which is resolved
+  through Pantheon's `POST /api/secrets/inject` (`injectSecret()`, same
+  facade as the Pantheon adapter). An `sk-ant-oat01-` token runs the Agent
+  SDK with `CLAUDE_CODE_OAUTH_TOKEN` set in the subprocess env, the way
+  Heimdall's own probe does. Any other key runs the same zod schema through
+  the AI SDK provider for that lane. The resolved value is never logged,
+  returned or put in an error message.
+- **Caps and failover.** `classifyLaneFailure()` reads the provider's own
+  text and HTTP status:
+  - weekly, session, 5-hour, usage and quota limits: `cap`
+  - 402 or credit/spend: `billing`
+  - 429 or overloaded: `rate_limit`
+  - 401/403 or a bad token: `auth`
+
+  On a lane failure the router reports it with `PATCH /lanes/:id {status,
+  error}`, which Heimdall records as a passive signal. On a Claude lane it
+  also calls `POST /rotation/claude/rotate`. Then it tries the next lane.
+  Any other error, such as a bad request or a schema mismatch, is thrown at
+  once, because another lane would fail the same way. If Heimdall
+  bookkeeping fails, the router only logs a warning. When every lane
+  fails, `NoHealthyLaneError` lists each lane with the provider's exact
+  words.
+- **Error text everywhere.** A failed harness query now carries the
+  assistant error, `api_error_status` and the result text, not just its
+  subtype. Corpus ingestion keeps each failure's `reason`, and the profile
+  page shows it.
+- **Not routed:** api-key mode (`createAiSdkModel()` call sites with a
+  configured key) still uses that key directly.
 
 
 ## Apply-quality evals (PANT-1847)

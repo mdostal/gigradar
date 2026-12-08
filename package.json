@@ -38,7 +38,8 @@
     "profiles:import": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/accounts/profile-import-cli.ts",
     "profile:ingest": "NODE_OPTIONS=--experimental-sqlite tsx scripts/ingest-profile.ts",
     "graph:ingest": "NODE_OPTIONS=--experimental-sqlite tsx scripts/graph-ingest.ts",
-    "graph:interview": "NODE_OPTIONS=--experimental-sqlite tsx scripts/graph-interview.ts"
+    "graph:interview": "NODE_OPTIONS=--experimental-sqlite tsx scripts/graph-interview.ts",
+    "graph:status": "NODE_OPTIONS=--experimental-sqlite tsx scripts/graph-status.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.39",

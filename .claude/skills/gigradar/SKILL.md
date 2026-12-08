@@ -1,6 +1,6 @@
 ---
 name: gigradar
-description: Run GigRadar from a T3 Code thread. Sweep sources, show the shortlist, explain a gate verdict, change criteria, review drafts and clear issues through the GigRadar MCP server.
+description: Run GigRadar from a T3 Code thread. Sweep sources, show the shortlist, explain a gate verdict, change criteria, review drafts, clear issues and interview the owner about their career through the GigRadar MCP server.
 ---
 
 ## What you are driving
@@ -47,8 +47,46 @@ gigs.
 | What is waiting on them | `list_application_due`, `list_pipeline`, `list_issues` |
 | To clear or retry a problem | `resolve_issue`, `retry_source`, `get_source_health` |
 | The weekly account review | `get_weekly_review` |
+| To be interviewed about their work, or to back a draft's claim | `suggest_interview_topics`, then `start_career_interview` (see below) |
 
 The full tool table is in `docs/mcp-setup.md`.
+
+## Live career interview
+
+The career knowledge graph holds what the owner built, where and with
+what. The live interview fills its thin spots in conversation. You hold
+the conversation; the tools decide what to ask and save every answer.
+
+1. `suggest_interview_topics` lists paused interviews first, then draft
+   sentences flagged as unbacked (`unverified-negative`), then the
+   graph's thinnest projects and employers. Offer two or three.
+2. `start_career_interview` with the chosen `suggestionKey`, a `nodeId`
+   or a free-text `topic`. Show the brief in a sentence or two ("I
+   already have X from your resume and repo; I don't have numbers or
+   why you picked Y"), then ask its question in your own words.
+3. After each reply, call `continue_career_interview` with the owner's
+   `answer` verbatim. Put what they actually said into `extracted`:
+   skills with versions, links, domains (a transferable domain needs
+   their rationale), outcomes with numbers, a corrected `summary`,
+   other `claims`, `related` employers or projects. Never add what they
+   did not say: everything is saved as owner-confirmed.
+4. Show the `savedToGraph` lines every turn, briefly, so the owner can
+   correct them. When they say a line is wrong, call again with
+   `retractLast: true` and the corrected answer.
+5. Ask the returned `question` next. It is a follow-up (a number, why,
+   what else they considered, what broke) or the next thin spot.
+   `skip: true` when a question does not apply, `moveOn: true` when the
+   owner wants to stop digging on that point.
+6. When the owner jumps to another subject, `switch_career_interview_topic`
+   (it pauses the current one). When a blocker question has no node yet,
+   pass `attachTo` with the project or role the owner names.
+7. `complete_career_interview` when the owner is done, with a short note.
+   Offer the next topics it returns. `list_career_interviews` shows what
+   is open.
+
+A skip is never a "no". When the owner says plainly that they have not
+done something, save that with `remember_answer`, not in the graph: the
+graph only holds what they did.
 
 ## Changing criteria and settings
 

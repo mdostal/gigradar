@@ -11,6 +11,9 @@
 import { getDb, withTransaction } from "../store/db.js";
 import {
   addCareerEvidence,
+  findCareerEdge,
+  findCareerNode,
+  findSkillVersion,
   getCareerNode,
   linkCareerNodes,
   listAllCareerEvidence,
@@ -23,7 +26,10 @@ import {
   type CareerFacet,
   type CareerNode,
   type CareerNodeKind,
+  type CareerEdgeRelation,
+  type EvidenceInput,
 } from "../store/career-graph.js";
+import type { InterviewMutation } from "../store/career-interviews.js";
 import type { DbOption } from "../store/gigs.js";
 
 /** Which facets the deep dive asks about, per node kind, in the order it asks them. */
@@ -33,7 +39,7 @@ export const DEEP_DIVE_FACETS: Partial<Record<CareerNodeKind, CareerFacet[]>> = 
   client: ["summary", "domain", "outcomes"],
 };
 
-const QUESTIONS: Record<CareerFacet, (node: CareerNode) => string> = {
+export const QUESTIONS: Record<CareerFacet, (node: CareerNode) => string> = {
   summary: (n) => `In two or three sentences, what is ${n.name} and who is it for?`,
   role: (n) => `What was your role on ${n.name}, and what did you own end to end?`,
   architecture: (n) => `How is ${n.name} built? Main components, how they talk to each other, where data lives.`,
@@ -157,45 +163,89 @@ export function recordDeepDiveAnswer(input: DeepDiveAnswerInput, opts: DbOption 
     addCareerEvidence({ nodeId: node.id }, owner, write);
     if (input.facet === "summary") upsertCareerNode({ kind: node.kind, name: node.name, summary: answer }, write);
 
-    for (const skill of input.skills ?? []) {
-      if (!skill.name.trim()) continue;
-      const skillNode = upsertCareerNode({ kind: "skill", name: skill.name }, write);
-      const edge = linkCareerNodes({ fromId: node.id, toId: skillNode.id, relation: "uses_skill" }, write);
-      addCareerEvidence({ edgeId: edge.id }, owner, write);
-      created.skills++;
-      if (skill.version?.trim()) {
-        const version = upsertSkillVersion(
-          { skillId: skillNode.id, version: skill.version, start: skill.start ?? null, end: skill.end ?? null, note: `used in ${node.name}` },
-          write,
-        );
-        addCareerEvidence({ versionId: version.id }, owner, write);
-        created.versions++;
-      }
-    }
-    for (const link of input.links ?? []) {
-      const url = link.url.trim();
-      if (!/^https?:\/\//i.test(url)) throw new Error(`Not a URL: ${url}`);
-      const deployment = upsertCareerNode({ kind: "deployment", name: url, attributes: { url, provider: link.provider?.trim() || null } }, write);
-      const edge = linkCareerNodes({ fromId: node.id, toId: deployment.id, relation: "deployed_as" }, write);
-      addCareerEvidence({ edgeId: edge.id }, owner, write);
-      created.deployments++;
-    }
-    for (const domain of input.domains ?? []) {
-      if (!domain.name.trim()) continue;
-      const domainNode = upsertCareerNode({ kind: "domain", name: domain.name }, write);
-      const edge = domain.transferable
-        ? linkCareerNodes({ fromId: node.id, toId: domainNode.id, relation: "cross_knowledge", rationale: domain.rationale }, write)
-        : linkCareerNodes({ fromId: node.id, toId: domainNode.id, relation: "in_domain" }, write);
-      addCareerEvidence({ edgeId: edge.id }, owner, write);
-      created.domains++;
-    }
-    for (const statement of input.outcomes ?? []) {
-      if (!statement.trim()) continue;
-      const outcome = upsertCareerNode({ kind: "outcome", name: statement }, write);
-      const edge = linkCareerNodes({ fromId: node.id, toId: outcome.id, relation: "achieved" }, write);
-      addCareerEvidence({ edgeId: edge.id }, owner, write);
-      created.outcomes++;
-    }
+    const parts = applyAnswerParts(node, input, owner, write);
+    Object.assign(created, parts.created);
     return { nodeId: node.id, facet: input.facet, status: "answered", created };
   });
+}
+
+/** The structured parts of an owner answer, turned into linked nodes by applyAnswerParts(). */
+export interface AnswerParts {
+  links?: Array<{ url: string; provider?: string }>;
+  skills?: Array<{ name: string; version?: string; start?: string; end?: string }>;
+  domains?: Array<{ name: string; transferable?: boolean; rationale?: string }>;
+  outcomes?: string[];
+}
+
+/**
+ * Writes the structured parts of an owner answer about `node`: skills (with
+ * versions) linked `uses_skill`, live links as deployments linked
+ * `deployed_as`, domains linked `in_domain` or `cross_knowledge` (needs a
+ * rationale), and outcomes linked `achieved`, each edge and version with
+ * `evidence`. Returns the counts and every change, marking which rows are
+ * new so a live-interview turn can be taken back. Call it inside a
+ * transaction: a bad part throws.
+ */
+export function applyAnswerParts(
+  node: CareerNode,
+  parts: AnswerParts,
+  evidence: EvidenceInput,
+  write: DbOption,
+): { created: DeepDiveAnswerResult["created"]; mutations: InterviewMutation[] } {
+  const created = { skills: 0, versions: 0, deployments: 0, domains: 0, outcomes: 0 };
+  const mutations: InterviewMutation[] = [];
+  const addNode = (kind: CareerNodeKind, name: string, extra: { attributes?: CareerNode["attributes"] } = {}) => {
+    const existed = findCareerNode(kind, name, write);
+    const saved = upsertCareerNode({ kind, name, ...extra }, write);
+    mutations.push({ type: "node", id: saved.id, created: !existed, label: `${kind} ${saved.name}` });
+    return saved;
+  };
+  const link = (to: CareerNode, relation: CareerEdgeRelation, rationale?: string) => {
+    const existed = findCareerEdge(node.id, to.id, relation, write);
+    const edge = linkCareerNodes({ fromId: node.id, toId: to.id, relation, rationale }, write);
+    addCareerEvidence({ edgeId: edge.id }, evidence, write);
+    mutations.push({ type: "edge", id: edge.id, created: !existed, label: `${node.name} ${relation} ${to.name}${rationale ? ` (${rationale})` : ""}` });
+    return edge;
+  };
+
+  for (const skill of parts.skills ?? []) {
+    if (!skill.name.trim()) continue;
+    const skillNode = addNode("skill", skill.name);
+    link(skillNode, "uses_skill");
+    created.skills++;
+    if (skill.version?.trim()) {
+      const existed = findSkillVersion(skillNode.id, skill.version, write);
+      const version = upsertSkillVersion(
+        { skillId: skillNode.id, version: skill.version, start: skill.start ?? null, end: skill.end ?? null, note: `used in ${node.name}` },
+        write,
+      );
+      addCareerEvidence({ versionId: version.id }, evidence, write);
+      const span = version.start || version.end ? ` (${version.start ?? "?"} to ${version.end ?? "?"})` : "";
+      mutations.push({ type: "version", id: version.id, created: !existed, label: `${skillNode.name} ${version.version}${span}` });
+      created.versions++;
+    }
+  }
+  for (const item of parts.links ?? []) {
+    const url = item.url.trim();
+    if (!/^https?:\/\//i.test(url)) throw new Error(`Not a URL: ${url}`);
+    const deployment = addNode("deployment", url, { attributes: { url, provider: item.provider?.trim() || null } });
+    link(deployment, "deployed_as");
+    created.deployments++;
+  }
+  for (const domain of parts.domains ?? []) {
+    if (!domain.name.trim()) continue;
+    if (domain.transferable && !domain.rationale?.trim()) {
+      throw new Error(`A transferable domain (${domain.name}) needs a rationale: why this experience transfers`);
+    }
+    const domainNode = addNode("domain", domain.name);
+    if (domain.transferable) link(domainNode, "cross_knowledge", domain.rationale);
+    else link(domainNode, "in_domain");
+    created.domains++;
+  }
+  for (const statement of parts.outcomes ?? []) {
+    if (!statement.trim()) continue;
+    link(addNode("outcome", statement), "achieved");
+    created.outcomes++;
+  }
+  return { created, mutations };
 }

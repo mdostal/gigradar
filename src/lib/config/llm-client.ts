@@ -44,11 +44,19 @@ import Anthropic from "@anthropic-ai/sdk";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createGoogle } from "@ai-sdk/google";
-import type { FilePart, LanguageModel, TextPart } from "ai";
+import { Output, generateText, type FilePart, type LanguageModel, type TextPart } from "ai";
 import { query, type Options, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { MessageParam } from "@anthropic-ai/sdk/resources";
 import { z } from "zod";
-import type { LlmCredential } from "./env-store.js";
+import type { LlmCredential, LlmProvider } from "./env-store.js";
+import {
+  HeimdallClient,
+  LaneCallError,
+  heimdallUrl,
+  isClaudeSubscriptionToken,
+  routeThroughHeimdall,
+  type HeimdallLane,
+} from "./heimdall-router.js";
 
 /**
  * Model IDs are deliberately NOT user-configurable (yet) — every call site
@@ -73,7 +81,7 @@ const PROVIDER_MODEL_IDS = {
  * `claude-code-harness` credential — that kind is driven through a
  * completely different mechanism (Slice C), never this function.
  */
-export function createAiSdkModel(credential: LlmCredential): LanguageModel {
+export function createAiSdkModel(credential: LlmCredential, modelId?: string): LanguageModel {
   if (credential.kind === "claude-code-harness") {
     throw new Error(
       "gigradar: createAiSdkModel() was called with a claude-code-harness credential — that kind drives the local claude CLI directly and has no AI SDK model. This call site hasn't been migrated to harness mode yet.",
@@ -82,11 +90,11 @@ export function createAiSdkModel(credential: LlmCredential): LanguageModel {
 
   switch (credential.provider) {
     case "anthropic":
-      return createAnthropic({ apiKey: credential.value })(PROVIDER_MODEL_IDS.anthropic);
+      return createAnthropic({ apiKey: credential.value })(modelId ?? PROVIDER_MODEL_IDS.anthropic);
     case "openai":
-      return createOpenAI({ apiKey: credential.value })(PROVIDER_MODEL_IDS.openai);
+      return createOpenAI({ apiKey: credential.value })(modelId ?? PROVIDER_MODEL_IDS.openai);
     case "google":
-      return createGoogle({ apiKey: credential.value })(PROVIDER_MODEL_IDS.google);
+      return createGoogle({ apiKey: credential.value })(modelId ?? PROVIDER_MODEL_IDS.google);
   }
 }
 
@@ -159,7 +167,7 @@ export function toHarnessContentBlocks(blocks: Array<TextPart | FilePart>): Mess
  * genuine in-session failure (auth expired, no structured output produced),
  * per design-discussion.md §4 open question 4.
  */
-class HarnessQueryError extends Error {}
+class HarnessQueryError extends LaneCallError {}
 
 /**
  * Runs one single-shot, forced-structured-output query against the LOCAL,
@@ -219,10 +227,90 @@ export async function raceWithTimeout<T>(task: Promise<T>, timeoutMs: number, bu
   }
 }
 
+type HarnessOptions = Pick<Options, "abortController" | "tools" | "strictMcpConfig" | "settingSources">;
+
 export async function generateHarnessObject<T>(
   schema: z.ZodType<T>,
   content: string | MessageParam["content"],
-  options?: Pick<Options, "abortController" | "tools" | "strictMcpConfig" | "settingSources">,
+  options?: HarnessOptions,
+): Promise<T> {
+  // PANT-2020: with HEIMDALL_URL set, pick a healthy lane from Heimdall and
+  // fail over across Claude accounts and API-key providers. Unset (the OSS
+  // default), the local logged-in claude CLI is used exactly as before.
+  const url = heimdallUrl();
+  if (url) {
+    return routeThroughHeimdall(
+      (lane, credential) => runHarnessObjectOnLane(lane, credential, schema, content, options),
+      { client: new HeimdallClient(url) },
+    );
+  }
+  return runHarnessQuery(schema, content, options);
+}
+
+/**
+ * Runs one harness call on one Heimdall lane. A Claude Code OAuth token runs
+ * the real claude CLI with CLAUDE_CODE_OAUTH_TOKEN in its environment (the
+ * pattern Heimdall's own subscription probe uses); any other credential is
+ * an API key and runs through the Vercel AI SDK with the same schema.
+ */
+async function runHarnessObjectOnLane<T>(
+  lane: HeimdallLane,
+  credential: string,
+  schema: z.ZodType<T>,
+  content: string | MessageParam["content"],
+  options: HarnessOptions | undefined,
+): Promise<T> {
+  if (lane.provider === "claude" && isClaudeSubscriptionToken(credential)) {
+    return runHarnessQuery(schema, content, {
+      ...options,
+      env: { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: credential },
+    });
+  }
+
+  const provider = laneApiKeyProvider(lane.provider);
+  const model = createAiSdkModel({ kind: "api-key", provider, value: credential }, laneModelId(provider, lane.model));
+  const { output } = await generateText({
+    model,
+    output: Output.object({ schema }),
+    abortSignal: options?.abortController?.signal,
+    ...(typeof content === "string"
+      ? { prompt: content }
+      : { messages: [{ role: "user" as const, content: fromHarnessContentBlocks(content) }] }),
+  });
+  return schema.parse(output);
+}
+
+/** Heimdall provider name → the AI SDK provider that drives its API key. */
+function laneApiKeyProvider(provider: string): LlmProvider {
+  if (provider === "gemini" || provider === "google") return "google";
+  if (provider === "openai") return "openai";
+  // "claude" lanes holding a plain API key, and "anthropic" lanes.
+  return "anthropic";
+}
+
+const LANE_MODEL_PREFIXES: Record<LlmProvider, string> = { anthropic: "claude-", openai: "gpt-", google: "gemini-" };
+
+/** The lane's own model when it is a real model id for that provider, else the provider default. */
+function laneModelId(provider: LlmProvider, model: string | undefined): string | undefined {
+  return model?.startsWith(LANE_MODEL_PREFIXES[provider]) ? model : undefined;
+}
+
+/** The inverse of toHarnessContentBlocks(): Anthropic-shaped blocks back to AI SDK parts. */
+export function fromHarnessContentBlocks(content: MessageParam["content"]): Array<TextPart | FilePart> {
+  if (typeof content === "string") return [{ type: "text", text: content }];
+  return content.map((block): TextPart | FilePart => {
+    if (block.type === "text") return { type: "text", text: block.text };
+    if (block.type === "document" && block.source.type === "base64") {
+      return { type: "file", data: block.source.data, mediaType: block.source.media_type };
+    }
+    throw new Error(`gigradar: an API-key fallback lane cannot carry a "${block.type}" content block.`);
+  });
+}
+
+async function runHarnessQuery<T>(
+  schema: z.ZodType<T>,
+  content: string | MessageParam["content"],
+  options?: HarnessOptions & Pick<Options, "env">,
 ): Promise<T> {
   // z.toJSONSchema() always includes a top-level "$schema" meta key — the
   // claude CLI's own --json-schema validator rejects it outright ("not a
@@ -243,12 +331,20 @@ export async function generateHarnessObject<T>(
 
   // Typed loosely (not the SDK's full SDKResultMessage union) -- only the
   // fields this function actually reads, checked at runtime via `.type`.
-  let result: { type: "result"; subtype: string; is_error: boolean; result: string; structured_output?: unknown } | undefined;
+  let result:
+    | { type: "result"; subtype: string; is_error: boolean; result?: string; errors?: string[]; api_error_status?: number | null; structured_output?: unknown }
+    | undefined;
+  // PANT-2020: the CLI reports a cap / rate limit / auth failure on the
+  // assistant message (`error`) and as the result text; keep both so the
+  // caller sees the provider's own words, never a bare subtype.
+  let assistantError: string | undefined;
 
   try {
     for await (const message of query({ prompt, options: { ...options, outputFormat: { type: "json_schema", schema: jsonSchema } } })) {
       if (message.type === "result") {
         result = message as typeof result;
+      } else if (message.type === "assistant" && typeof (message as { error?: unknown }).error === "string") {
+        assistantError = (message as { error: string }).error;
       }
     }
   } catch (e) {
@@ -261,7 +357,16 @@ export async function generateHarnessObject<T>(
     throw new HarnessQueryError("gigradar: claude-code-harness query produced no result.");
   }
   if (result.is_error) {
-    throw new HarnessQueryError(`gigradar: claude-code-harness query failed (${result.subtype}).`);
+    const detail = [
+      assistantError,
+      result.api_error_status ? `HTTP ${result.api_error_status}` : undefined,
+      result.result?.trim() || undefined,
+      ...(result.errors ?? []),
+    ].filter(Boolean);
+    throw new HarnessQueryError(
+      `gigradar: claude-code-harness query failed (${result.subtype})${detail.length ? `: ${detail.join(" — ")}` : "."}`,
+      result.api_error_status ?? null,
+    );
   }
   if (result.structured_output === undefined) {
     throw new HarnessQueryError(
