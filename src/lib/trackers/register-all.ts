@@ -18,7 +18,7 @@ const fractionalJobsTracker: StatusTracker = {
   label: "FractionalJobs",
   auth: "none",
   statusSource: "mail-only",
-  listUrl: "https://www.fractionaljobs.io/",
+  listUrl: "https://www.fractionaljobs.io/talent",
   labels: {},
 };
 
