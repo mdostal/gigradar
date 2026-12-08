@@ -61,12 +61,46 @@ const TYPEAHEAD_WAIT_MS = 5_000;
 const DOM_KEY = "__gigradarDom";
 
 /**
+ * FNV-1a over UTF-16 code units. The page computes it over what it hands
+ * out and this process over what the agent handed back, so a chunk the
+ * agent truncated or altered on the way is caught instead of read as the
+ * page. PAGE_HASH is the same function as source text for the page; a test
+ * checks the two agree.
+ */
+export function pageHash(s: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h;
+}
+export const PAGE_HASH = `((s) => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h;
+})`;
+
+/**
+ * Removed from the copy before it is read, because no driver reads them
+ * and every character is relayed through the agent: scripts, styles,
+ * stylesheet links and the drawing inside inline SVG icons (the svg
+ * element itself and its attributes stay). Iframes, hidden fields, style
+ * attributes and templates stay: drivers read those.
+ */
+const TRIM = 'script, style, link, svg *';
+
+/**
  * Runs IN THE PAGE (as a string, so no bundler helper leaks into it). The
  * same live-state serialisation as the Playwright actuator: typed, ticked
  * and selected values are copied onto a clone as attributes, the page is
  * not modified. The result is parked on `window` and read back in chunks.
  */
 const SERIALIZE_LIVE_DOM = `(() => {
+  const hash = ${PAGE_HASH};
   const root = document.documentElement;
   const copy = root.cloneNode(true);
   const live = root.querySelectorAll("input, textarea, select");
@@ -92,10 +126,20 @@ const SERIALIZE_LIVE_DOM = `(() => {
       }
     }
   });
+  copy.querySelectorAll(${JSON.stringify(TRIM)}).forEach((el) => el.remove());
   const html = "<!DOCTYPE html>" + copy.outerHTML;
   window.${DOM_KEY} = html;
-  return html.length;
+  return { length: html.length, hash: hash(html) };
 })()`;
+
+function readChunkScript(at: number): string {
+  return `(() => {
+  const page = window.${DOM_KEY};
+  if (typeof page !== "string") return null;
+  const chunk = page.slice(${at}, ${at + HTML_CHUNK});
+  return { chunk, hash: ${PAGE_HASH}(chunk) };
+})()`;
+}
 
 const OPTION_ELEMENTS = '[role="option"], option, label, li';
 
@@ -178,17 +222,25 @@ export function createT3PreviewActuator(tools: PreviewToolCaller, options: T3Pre
     },
 
     async html() {
-      const length = await evaluate(SERIALIZE_LIVE_DOM);
-      if (typeof length !== "number" || !Number.isInteger(length) || length < 0) {
+      const page = await evaluate(SERIALIZE_LIVE_DOM);
+      const length = field(page, "length");
+      const hash = field(page, "hash");
+      if (typeof length !== "number" || !Number.isInteger(length) || length < 0 || typeof hash !== "number") {
         throw new Error("T3 preview actuator: could not read the page");
       }
       if (length > HTML_MAX) throw new Error(`T3 preview actuator: page is too large to read (${length} characters)`);
       let html = "";
       for (let at = 0; at < length; at += HTML_CHUNK) {
-        const chunk = await evaluate(`window.${DOM_KEY}.slice(${at}, ${at + HTML_CHUNK})`);
+        const read = await evaluate(readChunkScript(at));
+        const chunk = field(read, "chunk");
         if (typeof chunk !== "string") throw new Error("T3 preview actuator: the page changed while it was read");
+        // The page's own hash of the chunk against the chunk as handed back.
+        if (chunk.length !== Math.min(HTML_CHUNK, length - at) || field(read, "hash") !== pageHash(chunk)) {
+          throw new Error(`T3 preview actuator: part of the page came back altered (characters ${at} to ${at + chunk.length}); not read`);
+        }
         html += chunk;
       }
+      if (html.length !== length || pageHash(html) !== hash) throw new Error("T3 preview actuator: the page came back altered; not read");
       await evaluate(`(() => { delete window.${DOM_KEY}; return true; })()`);
       return html;
     },

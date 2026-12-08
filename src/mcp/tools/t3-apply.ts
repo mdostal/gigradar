@@ -10,8 +10,11 @@
 //
 // The run is runNextApplication(), the same as `npm run apply:drain`: the
 // submit policy (evaluateAutoFire()) decides every send, the kill switch,
-// cap and dry run apply, and the result is recorded. On a CAPTCHA, sign-in
-// or emailed code the tab is revealed (handed off) and left as it stands.
+// cap and dry run apply, and the result is recorded. The tab is revealed
+// (shown to the user) only when a person is needed: on a CAPTCHA, sign-in
+// or emailed code (the handoff), and for the final review when the submit
+// policy held a filled form back (status "filled"). Otherwise it stays in
+// the background, and its tabId comes back so the next run can reuse it.
 //
 // A preview call's arguments can carry what is typed into the form (a saved
 // answer, the owner's email): the agent types it. Nothing secret is ever an
@@ -33,8 +36,16 @@ import { runTool, WRITE_OPEN_WORLD } from "../tool-kit.js";
 export const T3_APPLY_IDLE_MS = 10 * 60_000;
 const MAX_SESSIONS = 4;
 
+interface RunEnd {
+  step: ApplyLoopStep;
+  tabId: string | undefined;
+  /** Whether the tab was shown to the user, for a handoff or the final review. */
+  revealed: boolean;
+  revealError?: string;
+}
+
 interface Session {
-  relay: PreviewRelay<ApplyLoopStep>;
+  relay: PreviewRelay<RunEnd>;
   idle: ReturnType<typeof setTimeout> | undefined;
 }
 
@@ -48,11 +59,14 @@ function readConfig(): Config {
 }
 
 /** What a run ended with. Statuses, reasons and ids; never an answer's value. */
-function outcomeOf(step: ApplyLoopStep) {
+function outcomeOf({ step, tabId, revealed, revealError }: RunEnd) {
   if (!step.ran) return { ran: false, reason: step.reason, detail: step.detail, availableAt: step.availableAt };
   const { result, item } = step;
   return {
     ran: true,
+    tabId: tabId ?? null,
+    tabRevealed: revealed,
+    ...(revealError ? { revealError } : {}),
     gigKey: item.gigKey,
     platform: item.platform,
     queueState: item.state,
@@ -70,8 +84,26 @@ function outcomeOf(step: ApplyLoopStep) {
 const INSTRUCTIONS =
   "Make this exact call with T3's preview tool of the same name (tool, args as given), then pass its result, or its error message, to t3_apply_step with this sessionId and callId. Do not change the arguments.";
 
+function endInstructions({ step, revealed, tabId }: RunEnd): string {
+  if (!step.ran) return "Nothing was run. Call t3_apply_start again when the queue has an application ready.";
+  const status = step.result.status;
+  if (status === "needs-human") {
+    return revealed
+      ? "The tab was revealed to the user and left as it stands: tell them what it needs. gigradar never answers a CAPTCHA or a security code."
+      : "The page needs a person (a CAPTCHA, sign-in or code), but the tab could not be shown: tell the user which tab it is.";
+  }
+  if (status === "filled") {
+    return revealed
+      ? "The form is filled and the submit policy held the send: the tab was revealed for the user's review. Tell them it is ready to check; do not submit it yourself."
+      : "The form is filled and the submit policy held the send, but the tab could not be shown: tell the user which tab to review.";
+  }
+  return tabId
+    ? `The run is over. For the next queued application, call t3_apply_start with tabId "${tabId}" to reuse this background tab.`
+    : "The run is over. Call t3_apply_start again for the next queued application.";
+}
+
 async function advance(sessionId: string, session: Session) {
-  const event: RelayEvent<ApplyLoopStep> = await session.relay.next();
+  const event: RelayEvent<RunEnd> = await session.relay.next();
   if (session.idle) clearTimeout(session.idle);
   if (event.kind === "call") {
     session.idle = setTimeout(() => {
@@ -91,9 +123,7 @@ async function advance(sessionId: string, session: Session) {
     sessionId,
     done: true,
     outcome: outcomeOf(event.value),
-    instructions: event.value.ran && event.value.result.status === "needs-human"
-      ? "The tab was revealed to the user and left as it stands: tell them what it needs. gigradar never answers a CAPTCHA or a security code."
-      : "The run is over. Call t3_apply_start again for the next queued application.",
+    instructions: endInstructions(event.value),
   };
 }
 
@@ -122,15 +152,28 @@ export function registerT3ApplyTools(server: McpServer): void {
     runTool(async () => {
       if (sessions.size >= MAX_SESSIONS) throw new Error(`${MAX_SESSIONS} T3 apply runs are already in progress: finish one first`);
       let actuator: T3PreviewActuator | undefined;
-      const relay = createPreviewRelay((tools) =>
-        runNextApplication({
+      let handedOff = false;
+      const relay = createPreviewRelay(async (tools): Promise<RunEnd> => {
+        const step = await runNextApplication({
           platform,
           config: readConfig,
           lane: `t3-${process.pid}-${Date.now()}`,
           openActuator: () => (actuator = createT3PreviewActuator(tools, { tabId, profileId })),
           // The CAPTCHA, sign-in or code is the user's to answer: show them the tab, as filled.
-          handOff: () => (actuator ? revealOnHandOff(actuator)() : false),
-        }));
+          handOff: async () => (handedOff = actuator ? await revealOnHandOff(actuator)() : false),
+        });
+        const end: RunEnd = { step, tabId: actuator?.tabId, revealed: handedOff };
+        // The final review: the policy held a filled form back, so the owner sees it as filled.
+        if (step.ran && step.result.status === "filled" && actuator?.tabId) {
+          try {
+            await actuator.reveal();
+            end.revealed = true;
+          } catch (e) {
+            end.revealError = e instanceof Error ? e.message : String(e);
+          }
+        }
+        return end;
+      });
       const sessionId = randomUUID();
       const session: Session = { relay, idle: undefined };
       sessions.set(sessionId, session);
