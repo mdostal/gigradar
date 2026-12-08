@@ -91,7 +91,7 @@ export function registerWarmLeadTools(server: McpServer): void {
     annotations: READ_ONLY,
   }, (args) => runTool(() => listWarmLeads({ gigKey: args.gig_key, personId: args.person_id, statuses: args.statuses })));
 
-  server.registerTool("plan_warm_outreach", {
+  server.registerTool("suggest_warm_outreach", {
     title: "Plan warm outreach",
     description: `Outreach options for one warm lead, calibrated to how the owner knows the person: a referral ask, a note to the hiring team, a soft reconnect, or a short 2nd-degree connection note, best fit first, each with why, writing guidance and a starting draft. While the owner has not said how they know the person and how warm it is, it returns only the questions to ask (then set_relationship_context). Drafts mark the personal line as [[...]] for the owner's own words; show the options to the owner. ${NO_SEND}`,
     inputSchema: { id: z.number().int().positive() },

@@ -81,7 +81,7 @@ const EXPECTED = {
   record_network_connection: WRITE_IDEMPOTENT,
   set_relationship_context: WRITE_IDEMPOTENT,
   list_warm_leads: READ_ONLY,
-  plan_warm_outreach: READ_ONLY,
+  suggest_warm_outreach: READ_ONLY,
   update_warm_lead: WRITE_IDEMPOTENT,
   approve_warm_outreach: WRITE_IDEMPOTENT,
   record_warm_outreach_sent: WRITE_IDEMPOTENT,

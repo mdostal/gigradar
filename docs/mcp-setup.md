@@ -105,7 +105,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `record_network_connection` | write, idempotent | Record a person from the owner's network with their connection degree, without duplicating people (matched by LinkedIn profile, handle, or name at the same company). Optionally adds them as a warm lead for a gig. |
 | `set_relationship_context` | write, idempotent | Save the owner's answers about a person: how they know them, warmth tier, shared context, notes, connection degree. |
 | `list_warm_leads` | read-only | List warm leads with person, relationship context, status and plan; filter by gig, person or status. |
-| `plan_warm_outreach` | read-only | Relationship-calibrated outreach options for one warm lead (referral ask, hiring-team note, soft reconnect, 2nd-degree connect note) with drafts, or the questions to ask the owner first. Sends nothing. |
+| `suggest_warm_outreach` | read-only | Relationship-calibrated outreach options for one warm lead (referral ask, hiring-team note, soft reconnect, 2nd-degree connect note) with drafts, or the questions to ask the owner first. Sends nothing. |
 | `update_warm_lead` | write, idempotent | Set a warm lead's approach, desired outcome or channel, dismiss or reopen it, or record the outcome after sending. |
 | `approve_warm_outreach` | write, idempotent | Record the owner's explicit approval of one exact message (`owner_approved: true`). Nothing may be sent before this. |
 | `record_warm_outreach_sent` | write, idempotent | Record that the approved message went out; adds it to the person's timeline and a networking follow-up. Refused without approval or if the text differs. |
