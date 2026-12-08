@@ -132,6 +132,8 @@ export async function ingestProfileDocuments(
   await mkdir(cacheDir, { recursive: true, mode: 0o700 });
   const tree: ProfileTree = { people: [], employers: [], other: [] };
   const aliases = new Map(Object.entries(employerAliases).map(([key, value]) => [profileNameKey("employer", key), value]));
+  // PANT-2020: each failure keeps its error text (e.g. a Claude weekly cap or
+  // a provider 429) so the caller can say why, not just how many failed.
   const failures: Array<{ source: string; stage: "read" | "extract"; reason: string }> = [];
   const sources: ProfileSourceRecord[] = [];
   let cacheHits = 0;

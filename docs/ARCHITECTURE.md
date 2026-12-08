@@ -3909,6 +3909,55 @@ the rest of this doc:
   [browser session setup](./pantheon-adapter.md#browser-sessions).
 
 
+## Heimdall lane routing for harness calls (`src/lib/config/heimdall-router.ts`, PANT-2020)
+
+In `claude-code-harness` mode every LLM call runs on the one `~/.claude`
+login, so one capped account stops ingestion, drafting and evals. When
+`HEIMDALL_URL` is set (for example `http://localhost:4870`),
+`generateHarnessObject()` sends each call through Heimdall's lanes. When it
+is unset, nothing changes: the call goes to `runHarnessQuery()` exactly as
+before. No call site branches on Heimdall.
+
+- **Selection.** The router calls `GET /lanes` and `GET /rotation/claude`,
+  then orders the usable lanes. A lane is usable when it has a
+  `credential_ref` and Heimdall reports it enabled (`effective_enabled`, or
+  `status: "up"` when that field is missing). Claude subscription lanes
+  come first, starting with the active rotation account. API-key lanes
+  follow, in the order of `HEIMDALL_FALLBACK_PROVIDERS`: the default is
+  `gemini,anthropic,openai`, and `none` turns fallback off.
+  `GET /available-route` is not used. Lanes plus the rotation are enough,
+  and the endpoint's task-type values do not fit gigradar's calls.
+- **Credentials.** A `credential_ref` is either an env-var name, which is
+  read from the environment, or a Portunus tag selector, which is resolved
+  through Pantheon's `POST /api/secrets/inject` (`injectSecret()`, same
+  facade as the Pantheon adapter). An `sk-ant-oat01-` token runs the Agent
+  SDK with `CLAUDE_CODE_OAUTH_TOKEN` set in the subprocess env, the way
+  Heimdall's own probe does. Any other key runs the same zod schema through
+  the AI SDK provider for that lane. The resolved value is never logged,
+  returned or put in an error message.
+- **Caps and failover.** `classifyLaneFailure()` reads the provider's own
+  text and HTTP status:
+  - weekly, session, 5-hour, usage and quota limits: `cap`
+  - 402 or credit/spend: `billing`
+  - 429 or overloaded: `rate_limit`
+  - 401/403 or a bad token: `auth`
+
+  On a lane failure the router reports it with `PATCH /lanes/:id {status,
+  error}`, which Heimdall records as a passive signal. On a Claude lane it
+  also calls `POST /rotation/claude/rotate`. Then it tries the next lane.
+  Any other error, such as a bad request or a schema mismatch, is thrown at
+  once, because another lane would fail the same way. If Heimdall
+  bookkeeping fails, the router only logs a warning. When every lane
+  fails, `NoHealthyLaneError` lists each lane with the provider's exact
+  words.
+- **Error text everywhere.** A failed harness query now carries the
+  assistant error, `api_error_status` and the result text, not just its
+  subtype. Corpus ingestion keeps each failure's `reason`, and the profile
+  page shows it.
+- **Not routed:** api-key mode (`createAiSdkModel()` call sites with a
+  configured key) still uses that key directly.
+
+
 ## Apply-quality evals (PANT-1847)
 
 `src/lib/evals/apply-quality/` measures whether an apply run fills a form
