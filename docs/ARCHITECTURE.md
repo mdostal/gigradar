@@ -2165,7 +2165,12 @@ Greenhouse, is PANT-1857).
     `createPlaywrightActuator(page)` (`playwright-actuator.ts`) is the real
     one. Its `html()` returns the live DOM with typed, ticked and selected
     state written into attributes, because `page.content()` alone does not
-    show them. `createFixtureActuator()` (`testing/fixture-actuator.ts`) is
+    show them. `createT3PreviewActuator(tools)` (`t3-preview-actuator.ts`)
+    drives T3 Code's preview browser through its `preview_*` tools, in a
+    background tab revealed only on handoff; the `t3_apply_start` and
+    `t3_apply_step` MCP tools relay its calls through the agent
+    (`src/lib/apply/t3-relay.ts`, see `docs/t3-integration.md`).
+    `createFixtureActuator()` (`testing/fixture-actuator.ts`) is
     the scripted in-memory one that tests use. With `checkSelectors` it
     refuses an action whose selector matches nothing in the current fixture,
     or whose option text is not among the rendered options.
