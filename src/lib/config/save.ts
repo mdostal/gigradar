@@ -53,6 +53,7 @@ import type { Config } from "../types.js";
 import { getConfigPath, migrateApplyProfileResumes, migrateFlatNeedsRoleAreaToGroups, migrateNeedsEngagementProfiles } from "./load.js";
 import { ConfigSchema } from "./schema.js";
 import { withConfigWriteLock } from "./write-lock.js";
+import { killSwitchPatchError } from "../apply/kill-switch.js";
 import { newRawSecretPaths, rawSecretError } from "./secret-fields.js";
 
 /**
@@ -283,6 +284,10 @@ function mergeAndValidate(
   // before this guard existed doesn't block an unrelated edit.
   const rawSecrets = newRawSecretPaths(edits, currentRaw);
   if (rawSecrets.length > 0) return actionErr(new Error(rawSecretError(rawSecrets)));
+
+  // Only the owner clears the kill switch (src/lib/apply/kill-switch.ts).
+  const killSwitchError = killSwitchPatchError(autoFirePatch);
+  if (killSwitchError) return actionErr(new Error(`gigradar config: ${killSwitchError}`));
 
   // Top-level shallow merge only — a section present in `edits` (e.g.
   // `sources`) fully replaces that section of the current document rather

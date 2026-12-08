@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { actionErr, actionOk } from "@/lib/actions/result";
 import { approvedCount } from "@/lib/apply/autofire";
+import { killSwitchPatch } from "@/lib/apply/kill-switch";
 import { checkCaptureReadiness, type CaptureReadiness } from "@/lib/auth/capture-guidance";
 import { cancelCapture, finishCapture, getCapturePage, startCapture } from "@/lib/auth/session-capture";
 import { finishEmbeddedCapture, type RawEmbeddedStorageState } from "@/lib/auth/embedded-capture";
@@ -59,7 +60,12 @@ function rawSourceConfigFor(rawSources: unknown, sourceId: string): SourceConfig
  * load.ts's resolving reader.
  */
 export async function saveConfigAction(edits: ConfigEdits, autoFirePatch?: Record<string, unknown>): Promise<ActionResult<Config>> {
-  const result = saveConfig(edits, { autoFirePatch });
+  // The dashboard is the owner's surface: a kill switch change made here is
+  // stamped with owner provenance, the only provenance allowed to clear it.
+  const patch = autoFirePatch && typeof autoFirePatch.killSwitch === "boolean"
+    ? { ...autoFirePatch, ...killSwitchPatch(autoFirePatch.killSwitch, "owner") }
+    : autoFirePatch;
+  const result = saveConfig(edits, { autoFirePatch: patch });
   if (!result.ok) return result;
   revalidatePath("/");
   return result;

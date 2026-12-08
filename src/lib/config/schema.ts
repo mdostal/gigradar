@@ -273,6 +273,8 @@ export const AutoFireRuleConfigSchema = z.object({
  */
 export const AutoFireConfigSchema = z.object({
   killSwitch: z.boolean().optional(),
+  killSwitchSetBy: z.enum(["owner", "agent"]).optional(),
+  killSwitchSetAt: z.string().min(1).optional(),
   rules: z.array(AutoFireRuleConfigSchema),
 });
 
@@ -290,6 +292,7 @@ export const SubmitPolicySchema = z
             tier: TierSchema.optional(),
             groupId: z.string().min(1).optional(),
             mode: SubmitModeSchema,
+            dailyCap: z.number().int().min(1).optional(),
           })
           .strict()
           .refine(({ sourceId, tier, groupId }) => sourceId !== undefined || tier !== undefined || groupId !== undefined, {

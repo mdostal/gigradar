@@ -8,6 +8,7 @@ import { DEFAULT_APP_ICON_ID } from "@/lib/app-icons";
 import type { SessionReadiness } from "@/lib/auth/session-readiness";
 import { DEFAULT_UI_THEME, type UiThemeId } from "@/lib/ui-theme";
 import { DEFAULT_MIN_APPLICATIONS } from "@/lib/metrics/application-analytics";
+import { DEFAULT_SUBMIT_DAILY_CAP } from "@/lib/apply/submit-policy";
 import type { ConfigEdits } from "@/lib/config/save";
 import { KNOWN_SOURCES, SOURCES_OFFERING_GOOGLE_SSO, SOURCE_ORIGINS } from "@/lib/sources/origins";
 import { SOURCE_PRESETS, sourceConfigFromPreset } from "@/lib/sources/source-presets";
@@ -1306,9 +1307,9 @@ function SubmitPolicyEditor({ draft, onChange }: { draft: DraftConfig; onChange:
       <SubmitModeSelect label="Default submit mode" value={policy.default} onChange={(mode) => onChange({ ...policy, default: mode })} />
       <label className={labelClass}>
         Daily application cap
-        <input className={inputClass} type="number" min={1} step={1} value={policy.dailyCap}
+        <input className={inputClass} type="number" min={1} step={1} value={policy.dailyCap} placeholder={String(DEFAULT_SUBMIT_DAILY_CAP)}
           onChange={(event) => onChange({ ...policy, dailyCap: event.target.value })} />
-        <span className="text-xs text-theme-text-dim">Applies to Auto and On approval. Leave blank for no cap.</span>
+        <span className="text-xs text-theme-text-dim">Applies to Auto and On approval. Leave blank for the default of {DEFAULT_SUBMIT_DAILY_CAP}.</span>
       </label>
       <CheckboxField label="Dry run (evaluate without sending)" checked={policy.dryRun === true}
         onChange={(dryRun) => onChange({ ...policy, dryRun })} />
@@ -1340,6 +1341,10 @@ function SubmitPolicyEditor({ draft, onChange }: { draft: DraftConfig; onChange:
             </select>
           </label>
           <SubmitModeSelect label="Submit mode" value={rule.mode} onChange={(mode) => updateOverride(index, { mode })} />
+          <label className={labelClass}>Daily cap
+            <input className={inputClass} type="number" min={1} step={1} value={rule.dailyCap ?? ""} placeholder="Policy cap"
+              onChange={(event) => updateOverride(index, { dailyCap: event.target.value.trim() ? Number(event.target.value) : undefined })} />
+          </label>
           <button type="button" className="justify-self-start text-sm underline"
             onClick={() => onChange({ ...policy, overrides: overrides.filter((_, i) => i !== index) })}>Remove override</button>
         </fieldset>
@@ -2640,6 +2645,12 @@ export function ConfigClient({
             onChange={(killSwitch) => setDraft({ ...draft, autoFire: { ...draft.autoFire, killSwitch } })}
             labelClassName="text-red-900"
           />
+          {initial.autoFire?.killSwitchSetBy && (
+            <p className="mt-1 text-xs text-red-900">
+              Last {initial.autoFire.killSwitch ? "turned on" : "turned off"} by {initial.autoFire.killSwitchSetBy === "owner" ? "you" : "an agent"}
+              {initial.autoFire.killSwitchSetAt ? ` at ${new Date(initial.autoFire.killSwitchSetAt).toLocaleString()}` : ""}. Agents can turn it on; only you can turn it off.
+            </p>
+          )}
         </div>
 
         <AutoFireRulesEditor

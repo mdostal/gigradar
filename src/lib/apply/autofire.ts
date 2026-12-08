@@ -13,7 +13,7 @@ import type { AutoFireDecision, AutoFireRuleConfig, Config, DraftContent, Gig, M
 import { countRecentApplications, getDb, getDraft, getGig, recordAutoFireDecision } from "../store/index.js";
 import type { DbOption } from "../store/index.js";
 import { getSubmitAdapter } from "../submit/adapter.js";
-import { passesAutoFit, resolveSubmitMode } from "./submit-policy.js";
+import { passesAutoFit, resolveSubmitDailyCap, resolveSubmitMode } from "./submit-policy.js";
 import { hasUnresolvedPlaceholder, isSelfDisqualifyingNegativeClaim, reviewSentences } from "../content/review.js";
 
 /**
@@ -369,7 +369,7 @@ export function evaluateAutoFire(
     if (!checkTierIsGreen(tier)) failedChecks.push(`tier check failed: tier is "${tier ?? "unset"}", not "green"`);
     if (!checkMatchBandInBand(matchBand)) failedChecks.push(`match-band check failed: matchBand is "${matchBand ?? "unset"}", not "in-band"`);
   } else {
-    cap = config.submitPolicy?.dailyCap;
+    cap = resolveSubmitDailyCap(config.submitPolicy, resolved.override);
     if (mode === "on-approval") {
       if (draft && draft.status !== "approved") {
         return stop([`submit policy is "on-approval": the draft is "${draft.status}", not yet approved`]);
