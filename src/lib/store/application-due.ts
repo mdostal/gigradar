@@ -49,6 +49,8 @@ function activeApplications(opts: DbOption) {
         WHERE f.gig_key = a.gig_key AND sent.kind = 'sent' AND sent.received_at > f.received_at
       ), a.submitted_at), coalesce((
         SELECT max(d.observed_at) FROM application_deadlines d WHERE d.gig_key = a.gig_key
+      ), a.submitted_at), coalesce((
+        SELECT max(t.last_message_at) FROM board_message_threads t WHERE t.gig_key = a.gig_key
       ), a.submitted_at)) AS lastMovementAt,
       g.unavailable_since AS unavailableSince,
       (SELECT max(h.at) FROM application_stage_history h
@@ -124,6 +126,23 @@ export function listApplicationDue(rules: DueRules = {}, now = Date.now(), opts:
       hasAction.add(gigKey);
       if (briefing.deadline) briefed.add(JSON.stringify([gigKey, source, briefing.deadline]));
     }
+  }
+  const threads = db.prepare(`
+    SELECT tracker_id AS trackerId, thread_id AS threadId, gig_key AS gigKey, counterpart, company,
+      url, last_message_at AS at
+    FROM board_message_threads WHERE direction = 'inbound'
+  `).all() as unknown as {
+    trackerId: string; threadId: string; gigKey: string | null; counterpart: string;
+    company: string | null; url: string; at: string;
+  }[];
+  for (const thread of threads) {
+    const app = thread.gigKey ? applications.get(thread.gigKey) : undefined;
+    items.push({
+      gigKey: thread.gigKey, title: app?.title ?? thread.counterpart, company: thread.company,
+      stage: app?.stage ?? null, kind: "needs-reply", at: thread.at, source: "tracker",
+      evidence: thread.url, quiet: false, requestId: JSON.stringify(["board-thread", thread.trackerId, thread.threadId]),
+    });
+    if (thread.gigKey) hasAction.add(thread.gigKey);
   }
   for (const deadline of deadlines) {
     if (deadline.kind === "assessment" && briefed.has(JSON.stringify([deadline.gigKey, deadline.source, deadline.dueAt]))) continue;
