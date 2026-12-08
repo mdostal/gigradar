@@ -194,7 +194,12 @@ CREATE TABLE IF NOT EXISTS applications (
   -- listing it was found on, when known, so a later check from any
   -- channel matches on either. Also added by db.ts's ensureColumn().
   ats_url TEXT,
-  board_url TEXT
+  board_url TEXT,
+  -- The tailored resume that was sent (PANT-2013): tailored_resumes.id,
+  -- whose row holds the exact Markdown, PDF and graph citations. NULL when
+  -- the resume was a stored file or is unknown. Also added by db.ts's
+  -- ensureColumn().
+  tailored_resume_id INTEGER
 ) STRICT;
 
 -- Preserve known submission dates from before application recording existed.

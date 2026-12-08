@@ -196,6 +196,7 @@ function ensureApplicationLedger(db: DatabaseSyncType): void {
   ensureColumn(db, "applications", "replied_since_inbound", "INTEGER");
   ensureColumn(db, "applications", "ats_url", "TEXT");
   ensureColumn(db, "applications", "board_url", "TEXT");
+  ensureColumn(db, "applications", "tailored_resume_id", "INTEGER");
   withTransaction(db, () => {
     backfillStageHistory(db);
     repairUndatedMailRejections(db);
