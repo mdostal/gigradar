@@ -49,6 +49,7 @@ import { registerNetworkingTools } from "./tools/networking.js";
 import { registerProfileTools } from "./tools/profile.js";
 import { registerCareerGraphTools } from "./tools/career-graph.js";
 import { registerCareerInterviewTools } from "./tools/career-interview.js";
+import { registerT3ApplyTools } from "./tools/t3-apply.js";
 import { registerTailoredResumeTools } from "./tools/tailored-resumes.js";
 
 // Registers every built-in source's side-effecting registerSource() call —
@@ -100,6 +101,7 @@ export function createServer(): McpServer {
   registerContentTools(server);
   registerApplicationTools(server);
   registerApplyTools(server);
+  registerT3ApplyTools(server);
   registerInterviewTools(server);
   registerSchedulingTools(server);
   registerOpsTools(server);

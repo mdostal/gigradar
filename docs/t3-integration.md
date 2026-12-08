@@ -195,6 +195,82 @@ so the gig link opens externally.
   for an `env:` reference instead. No such guard exists in `saveConfig()`
   today (checked `src/lib/config/`), so story 5 adds it with tests.
 
+## Applying in T3's browser (PANT-2014)
+
+The apply engine can fill a queued application in the T3 thread's own
+preview browser instead of a Playwright browser of its own.
+`createT3PreviewActuator()` (`src/lib/apply/engine/t3-preview-actuator.ts`)
+is a `FormActuator` over T3's `preview_*` tools:
+
+| Engine step | T3 call |
+| --- | --- |
+| `open(url)` | `preview_open` with `open: false` (a background tab: shadow focus), then `preview_navigate` with `readiness: "load"` |
+| `html()` | `preview_evaluate` serialises the live form state (typed, ticked, selected; never a password or file input), leaves out scripts, styles, stylesheet links and SVG drawing (no driver reads them; a live Greenhouse page goes from 103 KB to 53 KB), and reads it back in 16 KB chunks, under T3's 64 KB result cap. The page hashes each chunk and the whole copy; a chunk the agent hands back cut short or changed fails the read instead of reaching the driver |
+| `url()` | `preview_status` |
+| type, select, click, upload | `preview_act` (real gestures; an upload needs an absolute path) |
+| click an option by its text | `preview_evaluate` marks the option, then `preview_act` clicks it |
+| handoff (CAPTCHA, sign-in, emailed code) | `preview_open` with `open: true` on the same tab |
+| final review: the submit policy held a filled form back (status `filled`) | `preview_open` with `open: true`, so the owner sees the form as filled |
+| `close()` | nothing: T3 gives agents no tool to close a tab, so it stays in the thread's browser |
+
+T3's `preview_*` tools can only be called by the agent in the thread, not
+by gigradar's process, so the run is relayed (`src/lib/apply/t3-relay.ts`):
+
+1. The agent calls `t3_apply_start` with the queue's `platform` (and an
+   optional `tabId` or `profileId`). gigradar starts
+   `runNextApplication()`, the same run as `npm run apply:drain`, and
+   returns its first `preview_*` call.
+2. The agent makes that exact call in T3 and passes the result (or the
+   error) to `t3_apply_step` with the `sessionId` and `callId`. That
+   returns the next call, and so on.
+3. When the run ends, `t3_apply_step` returns its outcome: status,
+   reasons, unanswered question labels, whether a submit was attempted,
+   the `tabId` and whether the tab was shown. Never an answer's value.
+   A tab that was not shown (a failed run, a missing answer) stays in the
+   background; passing its `tabId` to the next `t3_apply_start` reuses it
+   instead of opening another.
+
+The submit policy decides every send, as everywhere else: the run goes
+through `evaluateAutoFire()` and `attemptSubmit()`, so the kill switch,
+daily cap, dry run and audit log apply. A run nobody steps for 10 minutes
+is stopped and recorded as a failed attempt. At most 4 runs at once.
+
+## GigRadar as a T3 plugin (PANT-2014)
+
+T3 has no plugin package format. What reaches every agent it runs
+(Claude, Codex, Grok Build, OpenCode, and ACP agents such as Kiro and
+Antigravity) is the `mcpServers` list in `~/.t3/userdata/settings.json`
+(T3 docs, "MCP servers"). `t3/gigradar-plugin.json` is GigRadar's
+manifest: the server entry, the three MCP Apps (`open_shortlist`,
+`open_gig`, `open_draft`), the knowledge graph tools, the T3 browser apply
+tools and the project skills. A test checks every listed tool against the
+real server.
+
+```
+npm run t3:install             # prints the entry and the file; writes nothing
+npm run t3:install -- --write  # merges it in (old file kept as settings.json.gigradar-backup)
+```
+
+Then run **Restart agent session** in T3. Options: `--settings <path>`
+for another T3 home, `--data-home <dir>` to pin another data location.
+
+The entry runs `npm --prefix <checkout> run mcp` with two variables:
+
+- `XDG_DATA_HOME`: an absolute path, by default the parent of today's
+  data directory, so every agent, the CLI and the local page read the
+  same `config.json`, `.env` and `gigs.db`, whatever directory or home an
+  agent starts in.
+- `GIGRADAR_DISABLE_NOTIFICATIONS=1`: no OS notifications from the
+  server; T3 notifies about the thread itself.
+
+The installer keeps every other setting and server, keeps fields it does
+not set on an existing `gigradar` entry (such as `"enabled": false`),
+changes nothing on a second run, and refuses a settings file it cannot
+parse rather than replacing it. The entry holds paths and a flag only,
+never a secret. The repo's `.mcp.json` still works for Claude Code
+threads opened on the checkout; the plugin entry is what makes gigradar
+available in every T3 project and to every agent.
+
 ## Secrets
 
 GigRadar secrets stay where they are: `.env` (and Portunus for
@@ -255,6 +331,25 @@ What stayed, and why:
 - The apply profile and analytics-minimum forms, inside Automation on the
   fallback page: no MCP tool edits the apply profile.
 
+### Retiring the standalone shells (PANT-2014 part c): deferred
+
+The Playwright apply browser, the Next.js pages kept above, and the
+Electron and Tauri shells stay until T3 parity is confirmed in a live T3
+run. That has not happened yet. The checklist before they go:
+
+1. `npm run t3:install -- --write` on a real T3 install; a Claude thread
+   and a Codex thread (and an ACP agent such as Antigravity) each list
+   gigradar's tools.
+2. `open_shortlist`, `open_gig` and `open_draft` render in those threads.
+3. A `t3_apply_start` run fills a real Greenhouse form in a background
+   tab, reveals the tab on a CAPTCHA, and records the outcome; the
+   selectors gigradar passes work as T3 `preview_act` selectors.
+4. The founder answers open question 1 (Electron and Tauri).
+
+Then `playwright-actuator.ts` stays only for `npm run apply:drain` on a
+machine without T3, and the shells and `tauri-release` workflow go in a
+PR of their own.
+
 ## The minimal local fallback page
 
 One page (`src/app/page.tsx`, at `/`), `npm run start` on `127.0.0.1`,
@@ -311,6 +406,13 @@ works offline with no T3:
 - That T3 picks up a project's `.mcp.json` for Claude Code threads the
   same way Claude Code does on its own. Story 3 confirms this on dragon
   with a real T3 thread.
+- That T3's `preview_act` takes a CSS selector, as the apply drivers
+  produce, and that `preview_open` with `open: false` keeps the tab out
+  of view (PANT-2014; checked against T3's source and fake-T3 tests, not
+  a live T3).
+- That T3's `settings.json` server entries take an `env` map like
+  Claude Code's `.mcp.json` (T3's docs say a server's own JSON works as
+  written).
 
 ## Signed-in platform sessions
 
