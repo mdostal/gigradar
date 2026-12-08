@@ -98,6 +98,8 @@ const EXPECTED = {
   list_consents: READ_ONLY,
   enqueue_application: WRITE_IDEMPOTENT,
   report_browser_apply: WRITE_IDEMPOTENT,
+  t3_apply_start: WRITE_OPEN_WORLD,
+  t3_apply_step: WRITE_OPEN_WORLD,
   answer_needed: WRITE_IDEMPOTENT,
   record_application: WRITE_IDEMPOTENT,
   import_applications: WRITE_IDEMPOTENT,

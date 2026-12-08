@@ -123,6 +123,8 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `list_apply_queue` | read-only | Queued applications in run order, filterable by state, platform or gig. |
 | `enqueue_application` | write, idempotent | Put a known gig on the apply queue. Sends nothing; the runner fills the form later and the submit policy decides the send. |
 | `report_browser_apply` | write, idempotent | Record a browser-observed saved form, verbatim questions, a platform limit or remaining reserve slots. Use the same report ID for retries. Results appear on Apply. |
+| `t3_apply_start` | write, open-world | T3 Code only. Run the next queued application for a platform in T3's own preview browser, in a background tab (shadow focus). Returns the first `preview_*` call for the agent to make; the submit policy decides the send; a CAPTCHA, sign-in or code reveals the tab to you. See [T3 integration](t3-integration.md#applying-in-t3s-browser). |
+| `t3_apply_step` | write, open-world | Hand the result (or error) of that `preview_*` call back; returns the next call, or the run's outcome. |
 | `list_needs_answer` | read-only | Form questions no saved answer covered, each asked once, with the gigs waiting on it. |
 | `answer_needed` | write, idempotent | Record your answer to one of those: saved to answer memory, the item closed, the waiting applications requeued. |
 | `list_apply_attempts` | read-only | The result log, newest first: status, driver, resume, reasons, and which questions were answered from where (never the values). |

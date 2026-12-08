@@ -225,6 +225,8 @@ describe("createServer: tool registration", () => {
         "submit_application",
         "suggest_interview_topics",
         "switch_career_interview_topic",
+        "t3_apply_start",
+        "t3_apply_step",
         "tailor_resume",
         "test_custom_source",
         "undo_gig_merge",
