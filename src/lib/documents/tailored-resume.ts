@@ -352,8 +352,10 @@ function claimLines(resume: ResumeDocument): ResumeLine[] {
  * facts ("Staff Engineer · 2019 – 2021") is cited to those facts, and only
  * when nothing but separators lies between them. Anything else is
  * `unsupported`, so it comes back as a warning and blocks the resume.
+ * `backed` is false when the graph backs none of the listing's requirements,
+ * directly or by an owner-confirmed transfer: such a resume is not tailored.
  */
-export function reviewTailoredResume(resume: ResumeDocument, sources: Map<string, string>) {
+export function reviewTailoredResume(resume: ResumeDocument, sources: Map<string, string>, backed = true) {
   const lines = claimLines(resume);
   const answers: Record<string, string> = {};
   const assessments: Array<{ index: number; status: "supported" | "unsupported"; sources: Array<{ id: string; quote: string }> }> = [];
@@ -377,7 +379,7 @@ export function reviewTailoredResume(resume: ResumeDocument, sources: Map<string
     }
   });
   if (!resume.name.text.trim()) problems.push("no name: set profile.name in config");
-  if (!resume.sections.length) problems.push("the career graph backs nothing this listing asks for");
+  if (!backed || !resume.sections.length) problems.push("the career graph backs nothing this listing asks for");
   const grounding = reviewGrounding({ coverText: "", answers }, [], sources, { assessments });
   const citations: TailoredResumeCitation[] = lines.map((line, n) => ({
     line: `line:${n}`,
@@ -402,7 +404,8 @@ export function tailorResume(gigKey: string, opts: TailorResumeOptions): Tailore
   const template = opts.template ?? "classic";
   if (!RESUME_TEMPLATES.includes(template)) throw new Error(`Unknown resume template "${template}"`);
   const { resume, sources, requirements } = composeTailoredResume(gig, opts.header, { db });
-  const review = reviewTailoredResume(resume, sources);
+  const backed = requirements.some((r) => r.direct.length > 0 || r.crossKnowledge.some((c) => c.ownerConfirmed));
+  const review = reviewTailoredResume(resume, sources, backed);
   const pdf = renderResumePdf(resume, template);
   const record = saveTailoredResume(
     {
