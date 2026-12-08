@@ -5,9 +5,11 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import { auditProfiles } from "../../lib/accounts/profile-audit.js";
 import { importProfileSnapshot, ImportProfileInputSchema } from "../../lib/accounts/import-profile.js";
 import { loadAccountsView, removeAccount, upsertAccount } from "../../lib/accounts/registry.js";
 import { importPlatformCapture, platformWatchHistory, platformWatchPlan, WatchAccountId, WatchImportInput, WatchPageInput } from "../../lib/accounts/platform-watch.js";
+import { REVIEW_ACTION_STATUSES, setReviewActionStatus } from "../../lib/store/weekly-reviews.js";
 import { AccountConfigSchema } from "../../lib/config/schema.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { READ_ONLY, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, runTool } from "../tool-kit.js";
@@ -34,6 +36,13 @@ export function updateAccount(input: z.infer<typeof UpdateAccountInputSchema>): 
 }
 
 export function registerAccountTools(server: McpServer): void {
+  server.registerTool("set_weekly_review_action_status", {
+    title: "Set weekly review action status",
+    description: "Update the local status of an account review suggestion.",
+    inputSchema: { id: z.string().min(1), status: z.enum(REVIEW_ACTION_STATUSES) },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ id, status }) => runTool(() => setReviewActionStatus(id, status)));
+
   server.registerTool(
     "list_accounts",
     {
@@ -54,6 +63,16 @@ export function registerAccountTools(server: McpServer): void {
       annotations: WRITE_OPEN_WORLD,
     },
     (input) => runTool(() => importProfileSnapshot(input)),
+  );
+
+  server.registerTool(
+    "audit_profiles",
+    {
+      title: "Audit account profiles",
+      description: "Compare the latest capture of each account view against the owner's config, cited career history, and other platforms. Returns findings with both sources and proposed text with direct edit links where available. Applying any edit is a human step.",
+      annotations: READ_ONLY,
+    },
+    () => runTool(auditProfiles),
   );
 
   server.registerTool(

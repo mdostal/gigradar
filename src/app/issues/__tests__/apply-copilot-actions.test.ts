@@ -203,7 +203,7 @@ describe("finishApplyCopilotAction", () => {
     expect(getApplyItem(queueId)).toMatchObject({ state: "queued" });
     expect(listIssues({ open: true }).map((i) => i.id)).not.toContain(issueId);
     expect(vi.mocked(revalidatePath).mock.calls.map((c) => c[0])).toEqual(
-      expect.arrayContaining(["/issues", "/apply", "/"]),
+      expect.arrayContaining(["/apply", "/"]),
     );
   });
 
@@ -248,7 +248,7 @@ describe("finishApplyCopilotAction", () => {
     expect(claimNextApplyItem({ platform: "greenhouse", now: NOW })).toBeNull();
     expect(listIssues({ open: true }).map((i) => i.id)).not.toContain(issueId);
     expect(vi.mocked(revalidatePath).mock.calls.map((c) => c[0])).toEqual(
-      expect.arrayContaining(["/issues", "/apply", "/"]),
+      expect.arrayContaining(["/apply", "/"]),
     );
   });
 

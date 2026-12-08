@@ -71,6 +71,12 @@ export interface FormSnapshot {
   /** For multi-step forms, identifies the current step independently of its answers and errors. */
   step?: string;
   advance?: { selector: string };
+  /**
+   * The page offers to sign in to the ATS's candidate account (MyGreenhouse)
+   * so a saved profile fills the form. `portal` is the accounts-list
+   * platform id; `detail` the offer's wording, never page values.
+   */
+  profileReuse?: { portal: string; detail?: string };
 }
 
 interface FillActionBase {
@@ -171,6 +177,12 @@ export interface ApplyResult {
   /** Id of the resume uploaded, when one was. */
   resumeUsed?: string;
   /**
+   * The URL the browser landed on after opening the item's URL (after any
+   * redirect from a board out-link to the employer's ATS). Recorded with the
+   * application so a later check finds it from either URL (#367).
+   */
+  landedUrl?: string;
+  /**
    * Set when the run stopped on a challenge only a person may answer
    * (a CAPTCHA, a Cloudflare check, an emailed security code). The engine
    * never tries to answer one: it stops, and this says which kind it was.
@@ -182,4 +194,6 @@ export interface ApplyResult {
    * sent: check before retrying.
    */
   submitAttempted: boolean;
+  /** The form offered to sign in to the ATS to reuse a saved profile (from `FormSnapshot.profileReuse`). */
+  profileReuse?: { portal: string; detail?: string };
 }

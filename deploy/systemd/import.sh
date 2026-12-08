@@ -16,4 +16,5 @@ fi
 pending=$(mktemp "${stamp}.XXXXXX")
 trap 'rm -f -- "$pending"' EXIT
 date -u +'%Y-%m-%dT%H:%M:%SZ' > "$pending"
-mv -fT -- "$pending" "$stamp"
+# Replace the exact path atomically on both macOS and Linux.
+node -e 'require("node:fs").renameSync(process.argv[1], process.argv[2])' -- "$pending" "$stamp"

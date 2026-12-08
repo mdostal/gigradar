@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- Hand-written MyGreenhouse sign-in step waiting for the emailed code (PANT-1962). No real address. -->
+<html><head><title>MyGreenhouse</title></head>
+<body><main>
+  <h1>Check your email</h1>
+  <p>We sent a code to a***@example.com. Enter the code to sign in.</p>
+  <form action="/users/sign_in/verify" method="post">
+    <label for="code">Security code</label>
+    <input id="code" name="code" autocomplete="one-time-code" inputmode="numeric">
+    <button type="submit">Sign in</button>
+  </form>
+</main></body></html>

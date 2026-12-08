@@ -89,7 +89,7 @@ release pipeline.
 gigradar ships an MCP server (`src/mcp/server.ts`, tools in `src/mcp/tools/`,
 run via `npm run mcp`) with tools over stdio for the dashboard loop: sweep, list and filter, explain a rejection, edit criteria
 and schedule, stage/edit/approve drafts, the submit policy, issues, answer
-memory, people and company memory, and the career tree. Three of them (`open_shortlist`,
+memory, people and company memory, the career tree, and the career knowledge graph (with its deep-dive questions and the live multi-turn career interview). Three of them (`open_shortlist`,
 `open_gig`, `open_draft`) open MCP Apps from `src/mcp/apps/` (view code in
 `src/mcp/apps/ui/`, served inline; gig text only via `textContent`). Every tool carries an
 accurate `readOnlyHint` (pinned by `src/mcp/__tests__/annotations.test.ts`).

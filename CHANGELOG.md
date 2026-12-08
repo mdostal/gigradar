@@ -4,7 +4,57 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Deep corpus crawl for the career knowledge graph (PANT-2018).**
+  `npm run graph:ingest` takes several new flags: `--corpus <dir>`
+  reads md, txt, pdf, docx, html, json and yaml recursively, `--feed`
+  takes RSS/Atom, and `--repos-root <dir>` reads every repo under a
+  parent folder (READMEs, docs, ADRs, manifests and git timelines,
+  filtered by `--author-email`). Every LinkedIn export CSV is parsed.
+  A corpus's `ground-truth-rules/` folder becomes owner rules that a
+  re-crawl never overwrites, and its `MANIFEST.json` lists public URLs.
+  Extraction is deterministic first, and a provider or quota failure
+  now names its reason. A source registry makes re-runs incremental,
+  and a gap map rates every node `verified_deep`, `crawled_thin`,
+  `inferred_needs_confirmation` or `unknown`. The new
+  `npm run graph:status` and the read-only MCP tools
+  `get_corpus_status` and `get_knowledge_gaps` report both.
+
+### Removed
+
+- **The dashboard is now one local page; everything else is in T3.**
+  `/` is a minimal fallback page that runs offline: Needs you (issues,
+  the verification co-pilot, Retry source), Connections (Capture login,
+  Google, sources), Automation (auto-fire rules, the kill switch and the
+  apply profile), the LLM key form, Gmail, approved drafts with Copy and
+  Mark submitted, and a read-only list of open green and yellow gigs.
+  Every gig and draft carries an **Open in T3** link. Removed: `/gigs`,
+  `/today`, the per-group pages, `/metrics`, `/drafts`, `/issues`,
+  `/setup` and every `/config` route, with the Profile, Groups, Needs,
+  Role area, Schedule, Appearance, resume-rule, match-quality,
+  rank-bucket and accounts forms. Use the MCP tools from a T3 thread for
+  those (`docs/t3-integration.md` lists which tool replaces which view),
+  or edit `config.json`. Old bookmarks to the removed pages return 404.
+  `/pipeline`, the interview workspace, `/apply`, `/applied`, `/content`,
+  `/evals`, `/profile` and `/profile-assist` are unchanged (PANT-1559,
+  slice 2).
+
+- **The in-app chat is gone; talk to GigRadar from a T3 Code thread.**
+  `/chat`, the hover "Ask about this" panel and `src/lib/chat/` are
+  removed (PANT-1559, slice 1 of the UI trim in `docs/t3-integration.md`).
+  Gig rows on the dashboard, Today and All Gigs, draft cards and Config
+  source rows now carry an **Open in T3** link that opens a prefilled T3
+  draft about that item. The link never sends anything on its own. The
+  "auto-approve chat config edits" checkbox went with the chat; the
+  `chatAutoApproveConfigEdits` config key is still read so old configs
+  keep loading.
+
 ### Fixed
+
+- **Search keywords survive a round trip through the MCP server.**
+  `get_config` masked `keywords` and `redKeywords` as if they were
+  secrets, so saving the view back wrote "[redacted]" into your criteria.
 
 - **Your pay floor stays private.** The floor in `applicationTerms` was
   being sent to the model as a "minimum acceptable rate", so a draft could
@@ -16,6 +66,127 @@ All notable changes to this project are documented in this file.
   optional `annualAsk` covers full-time roles with no posted range.
 
 ### Added
+
+- **Heimdall multi-lane routing for harness LLM calls (PANT-2020).** Set
+  `HEIMDALL_URL` and harness calls run on Heimdall's Claude subscription
+  lanes, using each lane's token as `CLAUDE_CODE_OAUTH_TOKEN`. A capped,
+  rate-limited or out-of-credit lane is reported to Heimdall, the Claude
+  rotation advances, and the call moves to the next account. When every
+  account is capped, it falls back to API-key lanes
+  (`HEIMDALL_FALLBACK_PROVIDERS`, default `gemini,anthropic,openai`).
+  Errors now carry the provider's own text, never just a count. Nothing
+  changes when `HEIMDALL_URL` is unset.
+
+- **Live career interview.** `npm run graph:interview` and six new MCP
+  tools hold a real conversation about your work instead of a fixed
+  checklist. Each interview opens with what the graph already knows
+  about the topic, asks about its thin spots (no numbers, unconfirmed
+  crawled facts, no version timeline), and follows up on your answer:
+  a number, why you chose something, what else you considered, what
+  broke. Every answer is saved to the graph as you give it, each turn
+  shows what was saved, and you can take back the last one. Interviews
+  can be paused, resumed, or switched to another topic, and topics are
+  suggested from the graph's gaps and from draft sentences flagged as
+  unbacked. New tools: `suggest_interview_topics`,
+  `start_career_interview`, `continue_career_interview`,
+  `switch_career_interview_topic`, `list_career_interviews` and
+  `complete_career_interview` (PANT-2019).
+
+- **Career knowledge graph.** Every career source now lands in one graph
+  in `gigs.db`: projects, employers, roles, clients, skills with a
+  version timeline, domains, deployments and outcomes, linked by typed
+  edges. Every node, edge and version carries its evidence. Build it with
+  `npm run graph:ingest -- --repo <path>`, which reads the imported career
+  tree, local git repos (README, manifests, live links) and your
+  confirmed answers. `npm run graph:interview` walks it project by project
+  for architecture, scale, decisions, outcomes and links. New MCP tools:
+  `get_career_graph`, `search_career_graph`, `get_knowledge_assessment`,
+  `propose_cross_knowledge`, `get_deep_dive_questions`,
+  `ingest_career_graph`, `upsert_career_node`, `link_career_nodes` and
+  `record_deep_dive_answer`. A requirement the graph knows nothing about
+  is reported as `unknown`, never as a gap. Transferable experience
+  (`cross_knowledge`) is saved only with your rationale (PANT-2011).
+
+- **`list_inbox_mail` MCP tool.** Lists the mail outcomes and recruiter
+  leads the Today page used to show, without the mail link or mailbox
+  address (PANT-1559).
+
+- **T3 Code project settings and a `gigradar` skill.** The repo's
+  `t3.json` gives T3 Code four project actions: Setup (`npm ci`, run when
+  a worktree is created), Local page (`npm run dev`, previewed on
+  `127.0.0.1:3000`), Test and Typecheck. The `gigradar` skill tells an
+  agent in a T3 thread how to run the day-to-day loop through the MCP
+  server and which steps need the local page. See `docs/mcp-setup.md`.
+- **Set up GigRadar from a T3 thread.** The new `gigradar-setup` skill
+  asks for your profile and criteria (attach a resume or LinkedIn PDF to
+  an answer), shows what would change and saves only what you approve.
+  New MCP tools: `propose_config_edit` (dry run of `save_config_section`),
+  `ingest_resume`, `remove_resume`, `add_source` and
+  `set_source_enabled`; `list_sources` now shows each source's settings.
+  Saving the config now refuses a raw secret in a secret field (it must
+  be an `env:VAR_NAME` reference), from any surface.
+- **One weekly review of every account.** Set `weeklyReview` (day, time,
+  optional browser endpoint). Once a week the scheduler captures each
+  account's profile and platform pages through an attached browser, or
+  raises one needs-human item listing every page and its import call. The
+  dated review lists what is new, what disagrees, and ranked suggestions
+  with a link, proposed text and prep. Suggestions appear on Today and the
+  due list as open, done or dismissed, and are not raised again unless the
+  page changes. It also lists improvement ideas for gigradar itself. Works
+  without an LLM key. See `get_weekly_review`, the MCP App view and the
+  dashboard history.
+- **Long-tail boards on free tiers.** New read-only sources:
+  - Remotive, Himalayas and We Work Remotely, read from their public
+    feeds;
+  - Lensa, Jooble, SimplyHired and Hiring Cafe, read through the browser
+    from public pages or your free account.
+
+  Each listing resolves to the employer's ATS link where the board shows
+  one, and feeds the cross-board dedupe, so a repost never gets a second
+  application.
+
+  gigradar never subscribes, starts a trial or clicks an upsell. A listing
+  that needs payment is marked `paywalled`, and auto-fire refuses it
+  unless the employer's own link is known. Turn a board off with
+  `enabled: false`.
+- **Aggregator boards with their own matching: TalentHop and Jobgether.**
+  New browser-session sources read the signed-in matches page: title,
+  employer, pay, remote/location, the board's match score and the employer
+  ATS link. The board's score is stored on the gig and shown beside
+  gigradar's own score; it never affects the gate. A board gig merges with
+  the same ATS job from other sources and is queued at the ATS URL, so it
+  is applied to through that ATS's driver. `npm run sources:board-check`
+  and the `check_board_setup` MCP tool report a missing resume, board
+  preferences that differ from your config (roles, pay floor, work mode,
+  seniority, schedule, location) and match scores that look unconfigured,
+  listing the exact settings to change. Not yet verified against the live
+  sites.
+- **Your rules decide which assessments are worth taking.** Set
+  `assessmentPolicy` (maximum length, accepted kinds, exceptions for
+  research roles, roles using the tested skills, pay thresholds, interest
+  tags and named companies, and weekday-only windows). Every assessment
+  invite, from any connected mailbox, board thread or ATS page, is
+  classified (platform, time cap, sections, one sitting, skip rules,
+  anti-cheat, deadline, whether anyone has spoken with you yet) and gets
+  take, decline or ask with reasons, on Today and the due list before the
+  deadline. A decline comes with a short drafted reply offering a
+  walkthrough, a system-design conversation or a paid trial, or asking for
+  a weekday window; it is sent only under your reply approval policy.
+  Company memory notes who screens with algorithm quizzes and at which
+  step, and metrics count assessments by kind and verdict. New MCP tool
+  `set_application_stage` records a withdrawal or declined assessment
+  after the fact.
+
+- **One application per job, whatever channel.** `check_submit` (given a
+  `url`) and `npm run apply:check <url>` resolve a LinkedIn post or repost,
+  a board listing or out-link, or the employer's ATS page to the ATS job
+  and report an earlier application to the same job (any age) or to the
+  same employer and title within 90 days, including tracker rows and
+  imported logs (`npm run apply:import-log`). Applications now store
+  `ats_url` and `board_url`; the apply loop re-checks the URL a form
+  landed on, `attemptSubmit()` refuses a second submit to the same job
+  under another gig, and the browser apply skill checks before opening a
+  form and records right after submit (#367).
 
 - **The right resume for each role, checked before anything is sent.**
   In Config, under Resumes, you can now list rules ("titles matching `vp|director`

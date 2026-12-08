@@ -109,11 +109,13 @@ export function setDraftStatus(gigKey: string, status: DraftStatus, opts: DbOpti
 /** Record a submission through the same transaction used for browser applications. */
 export function markDraftSubmitted(
   gigKey: string,
-  opts: DbOption & { now?: string } = {},
+  opts: DbOption & { now?: string; channel?: string; atsUrl?: string | null; boardUrl?: string | null } = {},
 ): void {
   recordApplication({
     gigKey,
-    channel: "manual",
+    channel: opts.channel?.trim() || "manual",
+    atsUrl: opts.atsUrl,
+    boardUrl: opts.boardUrl,
     resumeUsed: null,
     answersUsed: null,
     confirmation: null,

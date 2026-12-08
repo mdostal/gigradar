@@ -11,7 +11,6 @@ import { removeAccount, upsertAccount } from "@/lib/accounts/registry";
 import type { AccountConfig } from "@/lib/types";
 
 function refresh(): void {
-  revalidatePath("/config", "layout");
   revalidatePath("/");
 }
 

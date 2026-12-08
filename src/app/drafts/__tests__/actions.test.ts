@@ -57,7 +57,7 @@ describe("updateDraftContentAction (AC1, AC2)", () => {
       ...edited,
       originalWording: { coverText: "Original LLM output", answers: {} },
     });
-    expect(revalidatePath).toHaveBeenCalledWith("/drafts");
+    expect(revalidatePath).toHaveBeenCalledWith("/");
   });
 
   it("returns {ok:false} for a gig with no draft, and touches nothing", async () => {
@@ -83,7 +83,7 @@ describe("updateDraftContentAction (AC1, AC2)", () => {
 });
 
 describe("setDraftStatusAction (AC1, AC3)", () => {
-  it("approves a draft, revalidates /drafts", async () => {
+  it("approves a draft, revalidates /", async () => {
     seedGig({ sourceId: "src-a", externalId: "1" });
     saveDraft(GIG_KEY, { coverText: "x", answers: {} });
 
@@ -92,7 +92,7 @@ describe("setDraftStatusAction (AC1, AC3)", () => {
     expect(result).toEqual({ ok: true, data: { gigKey: GIG_KEY, status: "approved" } });
     expect(getDraft(GIG_KEY)?.status).toBe("approved");
     expect(getDraft(GIG_KEY)?.approvedAt).not.toBeNull();
-    expect(revalidatePath).toHaveBeenCalledWith("/drafts");
+    expect(revalidatePath).toHaveBeenCalledWith("/");
   });
 
   it("rejects a draft without touching the linked gig's status", async () => {
@@ -126,13 +126,12 @@ describe("markSubmittedAction: atomic draft+gig status sync (AC4)", () => {
     expect(getGig(GIG_KEY)?.status).toBe("applied");
   });
 
-  it("revalidates BOTH /drafts and / — so the main dashboard reflects the new gig status too", async () => {
+  it("revalidates / — so the local page reflects the new gig status", async () => {
     seedGig({ sourceId: "src-a", externalId: "1" });
     saveDraft(GIG_KEY, { coverText: "x", answers: {} });
 
     await markSubmittedAction(GIG_KEY);
 
-    expect(revalidatePath).toHaveBeenCalledWith("/drafts");
     expect(revalidatePath).toHaveBeenCalledWith("/");
   });
 

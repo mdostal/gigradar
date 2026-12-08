@@ -139,6 +139,14 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "gigs", "matched_group_profile_ids", "TEXT");
   // PANT-1910: the closing date a source stated, for the daily brief's ranking.
   ensureColumn(db, "gigs", "closes_at", "TEXT");
+  // PANT-1960: a posting's off-site apply URL, matched against other boards' listing ids.
+  ensureColumn(db, "gigs", "apply_url", "TEXT");
+  // PANT-1965: the board required payment to see or apply; the gig is kept but never applied through the board.
+  ensureColumn(db, "gigs", "paywalled", "INTEGER");
+  // PANT-1961: the match score an aggregator board showed for this gig (0-100), shown beside gigradar's own score; never gates.
+  ensureColumn(db, "gigs", "board_match_score", "REAL");
+  // PANT-1961: which board gave board_match_score; a merged board listing scores another source's gig.
+  ensureColumn(db, "gigs", "board_match_source", "TEXT");
   ensureDraftsSubmittingStatus(db);
   ensureApplicantAnswersTopicShape(db);
   ensureApplyQueueColumns(db);
@@ -183,6 +191,8 @@ function ensureApplicationLedger(db: DatabaseSyncType): void {
   ensureColumn(db, "applications", "sent_from", "TEXT");
   ensureColumn(db, "applications", "last_inbound_message_at", "TEXT");
   ensureColumn(db, "applications", "replied_since_inbound", "INTEGER");
+  ensureColumn(db, "applications", "ats_url", "TEXT");
+  ensureColumn(db, "applications", "board_url", "TEXT");
   withTransaction(db, () => {
     backfillStageHistory(db);
     repairUndatedMailRejections(db);
@@ -230,6 +240,19 @@ function ensureApplyQueueColumns(db: DatabaseSyncType): void {
   }
   ensureColumn(db, "apply_attempts", "outcome_unknown", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "needs_answer", "scope", "TEXT NOT NULL DEFAULT 'global' CHECK (scope IN ('global', 'posting'))");
+  // PANT-1966: assessment invite thread, owner decision and reply state.
+  ensureColumn(db, "assessment_requests", "mail_source_id", "TEXT");
+  ensureColumn(db, "assessment_requests", "mail_account", "TEXT");
+  ensureColumn(db, "assessment_requests", "thread_id", "TEXT");
+  ensureColumn(db, "assessment_requests", "message_id", "TEXT");
+  ensureColumn(db, "assessment_requests", "sender", "TEXT");
+  ensureColumn(db, "assessment_requests", "received_at", "INTEGER");
+  ensureColumn(db, "assessment_requests", "decision", "TEXT");
+  ensureColumn(db, "assessment_requests", "decided_at", "TEXT");
+  ensureColumn(db, "assessment_requests", "reply_state", "TEXT");
+  ensureColumn(db, "assessment_requests", "reply_draft", "TEXT");
+  ensureColumn(db, "assessment_requests", "reply_attempted_at", "TEXT");
+  ensureColumn(db, "assessment_requests", "delivery_ref", "TEXT");
 }
 
 /**

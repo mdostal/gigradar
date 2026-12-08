@@ -28,7 +28,10 @@ import { editedGrounding } from "../../lib/content/review.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import { checkPriorApplication, describePriorApplication, type PriorApplication } from "../../lib/apply/application-check.js";
 import { evaluateAutoFire } from "../../lib/apply/autofire.js";
+import type { ResolvedJobUrl } from "../../lib/apply/job-url.js";
+import { gigForApplicationUrls } from "../../lib/store/applications.js";
 import { generatePrepPacket } from "../../lib/apply/prep.js";
 import { loadRelationshipHistory } from "../../lib/people/index.js";
 import { stageApplication } from "../../lib/apply/runner.js";
@@ -190,22 +193,79 @@ export async function submitApplication(key: string): Promise<{ outcome: SubmitO
   return { outcome, draft: withGig(requireDraft("submit_application", key)) };
 }
 
+export interface CheckSubmitInput {
+  /** A stored gig (the draft key). */
+  key?: string;
+  /** The job URL from any channel: a board listing or repost, an out-link, the employer ATS page. */
+  url?: string;
+  /** The employer, as the page shows it. */
+  company?: string;
+  /** The job title, as the page shows it. */
+  title?: string;
+}
+
+export interface CheckSubmitResult {
+  allowed: boolean;
+  mode: string | null;
+  dryRun: boolean;
+  reasons: string[];
+  hasSubmitAdapter: boolean;
+  /** The gig checked: the one given, the one the URL names, or one recorded for the URL now. Null when there is none. */
+  key: string | null;
+  /** True when an earlier application to this job, or to the same employer and title within 90 days, was found. */
+  alreadyApplied: boolean;
+  priorApplications: PriorApplication[];
+  /** What the URL resolved to: the employer ATS job, the board it came through. Null when no URL was given. */
+  resolved: ResolvedJobUrl | null;
+}
+
 /**
- * Asks the submit policy whether an agent that fills the application form
- * itself may send this one now. Records the decision in the audit log like
- * every other evaluation. Nothing is reserved: the application counts
- * toward the daily cap once it is recorded (mark_draft_submitted), so the
- * agent must record it right after sending and before checking the next.
+ * Asks whether an agent that fills the application form itself may send
+ * this one now: first whether it was already applied to (#367), through
+ * any channel, then the submit policy. A URL from any channel is resolved
+ * to the employer ATS job where the URL says it; a URL gigradar has no gig
+ * for gets one under the `import` source when the title is given, so the
+ * policy can be asked and the application recorded against it. Records
+ * the policy decision in the audit log like every other evaluation.
+ * Nothing is reserved: the application counts toward the daily cap once
+ * it is recorded (mark_draft_submitted / record_application), so the agent
+ * must record it right after sending and before checking the next.
  */
-export function checkSubmit(key: string): { allowed: boolean; mode: string | null; dryRun: boolean; reasons: string[]; hasSubmitAdapter: boolean } {
-  const gig = requireGig("check_submit", key);
-  const decision = evaluateAutoFire(key, policyConfig("check_submit"), { channel: "agent" });
+export function checkSubmit(input: CheckSubmitInput | string): CheckSubmitResult {
+  const { key: givenKey, url, company, title } = typeof input === "string" ? { key: input } as CheckSubmitInput : input;
+  if (!givenKey && !url) throw new Error("check_submit: give the gig key, or the job url you are about to apply on");
+  if (givenKey) requireGig("check_submit", givenKey);
+  const check = checkPriorApplication({ gigKey: givenKey, url, company, title });
+  let key = check.gigKey;
+  const reasons = check.priorApplications.map(describePriorApplication);
+  if (!key && check.resolved) {
+    if (!check.title) {
+      return {
+        allowed: false, mode: null, dryRun: false, hasSubmitAdapter: false, key: null,
+        reasons: [...reasons, "gigradar has no gig for this URL: give the job title and company so it can record one, then ask again"],
+        alreadyApplied: check.alreadyApplied, priorApplications: check.priorApplications, resolved: check.resolved,
+      };
+    }
+    const r = check.resolved;
+    key = gigForApplicationUrls({
+      boardUrl: r.boardUrl,
+      atsUrl: r.boardUrl === null ? r.url : r.ats?.url ?? null,
+      title: check.title,
+      company: check.company,
+    }).key;
+  }
+  const gig = requireGig("check_submit", key!);
+  const decision = evaluateAutoFire(gig.key, policyConfig("check_submit"), { channel: "agent" });
   return {
-    allowed: decision.fired,
+    allowed: decision.fired && !check.alreadyApplied,
     mode: decision.mode ?? null,
     dryRun: decision.dryRun === true,
-    reasons: decision.reasons,
+    reasons: [...reasons, ...decision.reasons],
     hasSubmitAdapter: getSubmitAdapter(gig.sourceId) !== undefined,
+    key: gig.key,
+    alreadyApplied: check.alreadyApplied,
+    priorApplications: check.priorApplications,
+    resolved: check.resolved,
   };
 }
 
@@ -214,13 +274,13 @@ export function checkSubmit(key: string): { allowed: boolean; mode: string | nul
  * user, or by an agent after check_submit). Marks the draft 'submitted' and the gig 'applied' atomically
  * via markDraftSubmitted(). Sends nothing anywhere.
  */
-export function recordDraftSubmitted(key: string): DraftView {
+export function recordDraftSubmitted(key: string, urls: { channel?: string; atsUrl?: string; boardUrl?: string } = {}): DraftView {
   const draft = requireDraft("mark_draft_submitted", key);
   if (draft.status === "submitting") {
     throw new Error(`mark_draft_submitted: draft "${key}" has an automated submission in flight; check /drafts before recording it`);
   }
   if (draft.status === "submitted") return withGig(draft);
-  markDraftSubmitted(key);
+  markDraftSubmitted(key, urls);
   return withGig(requireDraft("mark_draft_submitted", key));
 }
 
@@ -328,11 +388,16 @@ export function registerDraftTools(server: McpServer): void {
     {
       title: "Check submit policy for a gig",
       description:
-        "Ask whether the submit policy allows sending this gig's application now when you fill the form yourself (a source with no submit adapter). Returns allowed plus the reasons, and records the decision. If allowed, submit the form, then call mark_draft_submitted. If not allowed, fill the form and stop before the final submit.",
-      inputSchema: { key: draftKeySchema },
+        "Call before opening any application form you fill yourself. Pass the gig key, or the job URL from any channel (a LinkedIn post or repost, a Ladders/TalentHop/Jobgether listing, a board out-link, the employer's ATS page) with the title and company the page shows. Reports any earlier application to the same job (matched on the employer ATS job, the board listing or the stored gig, at any age), or to the same employer and title within 90 days, from every channel and imported history; then asks the submit policy and records the decision. A URL gigradar has no gig for gets one recorded (title required). allowed is false when it was already applied to. If allowed, submit the form, then record it at once with record_application (or mark_draft_submitted for a staged draft), passing the ATS and board URLs. If not allowed, stop before the final submit.",
+      inputSchema: {
+        key: draftKeySchema.optional(),
+        url: z.string().url().optional().describe("The job URL you are about to apply on, from any channel."),
+        title: z.string().trim().min(1).max(300).optional().describe("The job title as the page shows it."),
+        company: z.string().trim().min(1).max(200).optional().describe("The employer as the page shows it."),
+      },
       annotations: WRITE,
     },
-    (args) => runTool(() => checkSubmit(args.key)),
+    (args) => runTool(() => checkSubmit(args)),
   );
 
   server.registerTool(
@@ -340,11 +405,16 @@ export function registerDraftTools(server: McpServer): void {
     {
       title: "Record a submission",
       description:
-        "Record that this application was submitted outside gigradar's own submit adapters: by the user, or by you after check_submit allowed it. Marks the draft 'submitted' and the gig 'applied'. It sends nothing itself.",
-      inputSchema: { key: draftKeySchema },
+        "Record that this application was submitted outside gigradar's own submit adapters: by the user, or by you after check_submit allowed it. Call it right after a confirmed submit. Marks the draft 'submitted' and the gig 'applied'. It sends nothing itself.",
+      inputSchema: {
+        key: draftKeySchema,
+        channel: z.string().trim().min(1).max(100).optional().describe("How it was sent: the ATS or board (greenhouse, lever, linkedin-easy-apply). Defaults to manual."),
+        atsUrl: z.string().url().optional().describe("The employer ATS page the form was on, so a later check matches on it."),
+        boardUrl: z.string().url().optional().describe("The board listing the job came through, when it was not the ATS itself."),
+      },
       annotations: WRITE,
     },
-    (args) => runTool(() => recordDraftSubmitted(args.key)),
+    (args) => runTool(() => recordDraftSubmitted(args.key, { channel: args.channel, atsUrl: args.atsUrl, boardUrl: args.boardUrl })),
   );
 
   server.registerTool(

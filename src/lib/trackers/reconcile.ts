@@ -18,7 +18,7 @@ import type { Config } from "../types.js";
 import { recordBoardThreads } from "./threads.js";
 import { recordSchedulingRequest } from "../scheduling/requests.js";
 import { recordTrackerDeadlines } from "./deadlines.js";
-import { getTracker, trackerSourceId, type StatusTracker, type TrackerRow, type TrackerThread } from "./tracker.js";
+import { getTracker, trackerGigSourceId, trackerSourceId, type StatusTracker, type TrackerRow, type TrackerThread } from "./tracker.js";
 
 export interface TrackerSyncResult {
   trackerId: string;
@@ -83,8 +83,18 @@ export function shouldMoveStage(current: ApplicationStage, next: ApplicationStag
   return true;
 }
 
-/** The id a gig created for a row gets: the board's job id, else the row's own page, else company + title. */
-function externalIdFor(row: TrackerRow): string {
+/**
+ * The id a gig created for a row gets. On a board: the board's job id,
+ * else the row's own page, else company + title. From an ATS portal the
+ * same, led by the tracker id ("mygreenhouse:4012345"), because every
+ * portal shares the one `ats-portal` source id.
+ */
+function externalIdFor(tracker: StatusTracker, row: TrackerRow): string {
+  const id = boardExternalId(row);
+  return tracker.kind === "ats-portal" ? `${tracker.id}:${id}` : id;
+}
+
+function boardExternalId(row: TrackerRow): string {
   if (row.jobId) return row.jobId;
   if (row.applicationUrl) {
     try {
@@ -115,11 +125,13 @@ function pick(candidates: StoredGig[]): Match {
  * key so the user can review and merge duplicate gigs.
  */
 function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly StoredGig[], aliases: ReturnType<typeof listGigAliases>, identityOnly = false): Match {
-  const own = new Set([tracker.id, trackerSourceId(tracker)]);
+  const portal = tracker.kind === "ats-portal";
+  const own = new Set([tracker.id, trackerSourceId(tracker), trackerGigSourceId(tracker)]);
   const identities = new Set([row.jobUrl, row.applicationUrl].flatMap((u) => (u ? [listingIdentity(u)] : [])).filter(Boolean));
-  const externalId = externalIdFor(row);
+  const externalId = externalIdFor(tracker, row);
+  // Every portal shares the ats-portal source id: a bare job id there could be another portal's.
   const sameIdentity = (sourceId: string, id: string, url: string) =>
-    (own.has(sourceId) && (id === externalId || id === row.jobId)) ||
+    (own.has(sourceId) && (id === externalId || (!portal && id === row.jobId))) ||
     (row.jobId !== undefined && tracker.jobIdFromUrl?.(url) === row.jobId) ||
     identities.has(listingIdentity(url));
   const linked = new Set(aliases.filter((alias) => sameIdentity(alias.source_id, alias.external_id, alias.url)).map((alias) => alias.gig_key));
@@ -127,7 +139,8 @@ function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly Stored
   const strong = pick(byIdentity);
   if (strong || identityOnly) return strong;
 
-  if (row.jobId) {
+  // A portal's job id is the employer board's number: on another source it could be anything.
+  if (row.jobId && !portal) {
     const byExternalId = pick(gigs.filter((g) => g.externalId === row.jobId));
     if (byExternalId) return byExternalId;
   }
@@ -136,7 +149,7 @@ function matchRow(tracker: StatusTracker, row: TrackerRow, gigs: readonly Stored
   const byName = gigs.filter((g) =>
     g.company && row.company
       ? sameCompanyRole({ company: g.company, role: g.title }, { company: row.company, role: row.title })
-      : own.has(g.sourceId) && normalizeTitle(g.title) === title,
+      : own.has(g.sourceId) && (!portal || g.externalId.startsWith(`${tracker.id}:`)) && normalizeTitle(g.title) === title,
   );
   return pick(byName);
 }
@@ -267,8 +280,8 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
         gigKey = match.gig.key;
       } else {
         const made = ensureGig({
-          sourceId: tracker.id,
-          externalId: externalIdFor(row),
+          sourceId: trackerGigSourceId(tracker),
+          externalId: externalIdFor(tracker, row),
           title: row.title.trim(),
           company: row.company.trim() || undefined,
           url: row.jobUrl ?? row.applicationUrl ?? tracker.listUrl,
@@ -282,7 +295,7 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
       if (found || row.appliedAt !== undefined) {
         recordApplication({
           gigKey,
-          channel: `tracker:${tracker.id}`,
+          channel: tracker.kind === "ats-portal" ? `ats-portal:${tracker.id}` : `tracker:${tracker.id}`,
           resumeUsed: null,
           answersUsed: null,
           confirmation: null,
@@ -381,7 +394,10 @@ export async function syncTracker(
     throw new Error(`status tracker "${trackerId}" has no fetch of its own: read its applications page in a signed-in browser and import the rows (import_tracker_rows).`);
   }
   const sourceId = trackerSourceId(tracker);
-  const source = config.sources.find((s) => s.id === sourceId);
+  // An ATS portal has no configured source of its own (it is read from a
+  // signed-in browser); a source with its id, if any, still lends settings.
+  const source = config.sources.find((s) => s.id === sourceId)
+    ?? (tracker.kind === "ats-portal" ? { id: sourceId, enabled: true } : undefined);
   if (!source) throw new Error(`status tracker "${trackerId}": no "${sourceId}" source configured`);
   let rows: TrackerRow[];
   try {

@@ -38,6 +38,10 @@ CREATE TABLE IF NOT EXISTS gigs (
   stage             TEXT,               -- 'fresh' | 'stale' | 'proposed' | 'unknown'
   posted_at         TEXT,               -- ISO date, as reported by the source
   closes_at         TEXT,               -- ISO date or datetime the listing closes, only when the source states one (PANT-1910); see db.ts's ensureColumn()
+  apply_url         TEXT,               -- off-site apply URL a posting links to, when shown (PANT-1960); see db.ts's ensureColumn()
+  paywalled         INTEGER,            -- 1 when the board required payment to see or apply (PANT-1965), else NULL; see db.ts's ensureColumn()
+  board_match_score REAL,               -- the board's own resume match score (0-100), only for boards that rank against a stored resume (PANT-1961); never gates; see db.ts's ensureColumn()
+  board_match_source TEXT,              -- the source id of the board that gave board_match_score (it differs from source_id when the board's listing merged into another source's gig)
   description       TEXT,
   raw               TEXT,               -- JSON-stringified original payload, for debugging
   tier              TEXT                -- 'green' | 'yellow' | 'red', nullable (not yet classified); see matching/tiering.ts
@@ -185,7 +189,12 @@ CREATE TABLE IF NOT EXISTS applications (
   -- written back since (1/0). Both NULL when no thread is known. Times
   -- only, never a message.
   last_inbound_message_at TEXT,
-  replied_since_inbound INTEGER
+  replied_since_inbound INTEGER,
+  -- Where it was sent (#367): the employer ATS job URL and the board
+  -- listing it was found on, when known, so a later check from any
+  -- channel matches on either. Also added by db.ts's ensureColumn().
+  ats_url TEXT,
+  board_url TEXT
 ) STRICT;
 
 -- Preserve known submission dates from before application recording existed.
@@ -229,6 +238,18 @@ ${TRACKER_RUNS_SQL}
 -- in date order. A read identical to the tracker's previous one only moves
 -- \`last_seen_at\`. This is the owner's own application list in the
 -- owner's own database; it is never logged or returned in a run summary.
+CREATE TABLE IF NOT EXISTS weekly_reviews (
+  slot TEXT PRIMARY KEY,
+  taken_at TEXT NOT NULL,
+  review TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS weekly_review_actions (
+  id TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('open', 'done', 'dismissed')),
+  action TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS profile_snapshots (
   id INTEGER PRIMARY KEY,
   account_id TEXT NOT NULL,
@@ -353,6 +374,20 @@ CREATE TABLE IF NOT EXISTS assessment_requests (
   evidence TEXT NOT NULL,
   observed_at TEXT NOT NULL,
   details TEXT NOT NULL,
+  -- PANT-1966: where a mail invite came from, so a reply can go back in its thread; see db.ts's ensureColumn()
+  mail_source_id TEXT,
+  mail_account TEXT,
+  thread_id TEXT,
+  message_id TEXT,
+  sender TEXT,
+  received_at INTEGER,
+  -- PANT-1966: the owner's recorded decision ('declined' | 'taken') and the reply sent for it
+  decision TEXT,
+  decided_at TEXT,
+  reply_state TEXT,                -- 'sending' | 'sent' | 'check-send' | 'answered' (the owner replied by hand)
+  reply_draft TEXT,
+  reply_attempted_at TEXT,
+  delivery_ref TEXT,
   PRIMARY KEY (source, request_key)
 ) STRICT;
 

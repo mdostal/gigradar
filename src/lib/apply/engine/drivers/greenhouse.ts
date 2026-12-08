@@ -347,9 +347,30 @@ function greenhouseFrame(document: Document, pageUrl: string): string | undefine
   return undefined;
 }
 
+const MYGREENHOUSE_TEXT = /\bmy\s?greenhouse\b/i;
+
+/**
+ * The page offers to sign in to MyGreenhouse so a saved candidate profile
+ * fills the form: a visible link to my.greenhouse.io, or a visible control
+ * that names MyGreenhouse. The engine never signs in itself; the apply run
+ * reports the offer (see `profileReuseNotice()` in src/lib/accounts/ats.ts).
+ */
+function profileReuseOffer(document: Document): FormSnapshot["profileReuse"] {
+  for (const link of visible(document, 'a[href*="my.greenhouse.io"]')) {
+    const text = clean(link.textContent);
+    return { portal: "mygreenhouse", detail: text ? `"${text.slice(0, 80)}"` : "a MyGreenhouse sign-in link" };
+  }
+  for (const control of visible(document, "button, a, [role=button]")) {
+    const text = clean(control.textContent);
+    if (MYGREENHOUSE_TEXT.test(text)) return { portal: "mygreenhouse", detail: `"${text.slice(0, 80)}"` };
+  }
+  return undefined;
+}
+
 function snapshot(html: string, url: string): FormSnapshot {
   const { document } = parseHTML(html);
-  const base = { driverId: DRIVER_ID, url, questions: [] as FormQuestion[], errors: [] as string[] };
+  const reuse = profileReuseOffer(document);
+  const base = { driverId: DRIVER_ID, url, questions: [] as FormQuestion[], errors: [] as string[], ...(reuse ? { profileReuse: reuse } : {}) };
 
   // Anything that needs a person comes first: a page can show a thank-you heading and a challenge at once.
   if (visible(document, SECURITY_CODE_SELECTOR).length > 0) {

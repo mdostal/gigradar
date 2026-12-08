@@ -112,12 +112,17 @@ describe("createServer: tool registration", () => {
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name).sort()).toEqual([
         "add_content",
+        "add_source",
         "answer_needed",
         "approve_scheduling_reply",
+        "audit_profiles",
         "bulk_update_gig_status",
+        "check_board_setup",
         "check_submit",
+        "complete_career_interview",
         "confirm_rank_bucket",
         "confirm_scheduling_booking",
+        "continue_career_interview",
         "engage_kill_switch",
         "enqueue_application",
         "explain_gate",
@@ -126,10 +131,15 @@ describe("createServer: tool registration", () => {
         "generate_round_prep",
         "get_apply_overview",
         "get_apply_tally",
+        "get_career_graph",
         "get_config",
+        "get_corpus_status",
         "get_daily_brief",
+        "get_deep_dive_questions",
         "get_draft",
         "get_gig",
+        "get_knowledge_assessment",
+        "get_knowledge_gaps",
         "get_metrics",
         "get_person",
         "get_platform_watch_plan",
@@ -138,21 +148,27 @@ describe("createServer: tool registration", () => {
         "get_source_health",
         "get_status_summary",
         "get_submit_policy",
+        "get_weekly_review",
         "import_applications",
         "import_platform_capture",
         "import_profile_snapshot",
         "import_source_snapshot",
         "import_tracker_rows",
+        "ingest_career_graph",
         "ingest_interview_invite",
+        "ingest_resume",
+        "link_career_nodes",
         "list_accounts",
         "list_answers",
         "list_application_due",
         "list_apply_attempts",
         "list_apply_queue",
+        "list_career_interviews",
         "list_consents",
         "list_content",
         "list_drafts",
         "list_gigs",
+        "list_inbox_mail",
         "list_interview_rounds",
         "list_issues",
         "list_needs_answer",
@@ -172,12 +188,16 @@ describe("createServer: tool registration", () => {
         "open_draft",
         "open_gig",
         "open_shortlist",
+        "propose_config_edit",
+        "propose_cross_knowledge",
         "reconcile_statuses",
         "record_application",
+        "record_deep_dive_answer",
         "record_interview_debrief",
         "record_networking_opportunity",
         "remember_answer",
         "remember_person",
+        "remove_resume",
         "report_browser_apply",
         "reserve_networking_suggestions",
         "resolve_issue",
@@ -188,19 +208,27 @@ describe("createServer: tool registration", () => {
         "save_interview_round",
         "save_profile_rule",
         "save_resume_rules",
+        "search_career_graph",
         "search_content",
         "search_people",
         "search_profile",
+        "set_application_stage",
         "set_draft_status",
         "set_scheduling_policy",
+        "set_source_enabled",
         "set_submit_policy",
+        "set_weekly_review_action_status",
+        "start_career_interview",
         "submit_application",
+        "suggest_interview_topics",
+        "switch_career_interview_topic",
         "test_custom_source",
         "undo_gig_merge",
         "update_account",
         "update_draft_content",
         "update_gig_status",
         "update_networking_opportunity",
+        "upsert_career_node",
       ]);
     } finally {
       await close();
@@ -257,6 +285,25 @@ describe("list_application_due", () => {
         { gigKey: "test:sooner", at: "2027-01-01T15:00:00.000Z" },
         { gigKey: "test:later", at: "2027-01-01T16:00:00.000Z" },
       ]);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("set_application_stage", () => {
+  it("records a withdrawal after the fact for an application import_applications would leave unchanged", async () => {
+    recordScan([{ sourceId: "test", isFullScan: false, gigs: [{ sourceId: "test", externalId: "w", title: "Manager", url: "https://example.test/jobs/w" }] }]);
+    recordApplication({ gigKey: "test:w", channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null });
+    const { client, close } = await connectedClient();
+    try {
+      const args = { gigKey: "test:w", stage: "withdrawn", at: "2026-12-04T10:00:00Z", note: "Withdrew by mail" };
+      expect(parseJsonResult(await client.callTool({ name: "set_application_stage", arguments: args })))
+        .toMatchObject({ gigKey: "test:w", stage: "withdrawn", changed: true, from: "applied" });
+      expect(parseJsonResult(await client.callTool({ name: "set_application_stage", arguments: args })))
+        .toMatchObject({ changed: false });
+      const missing = await client.callTool({ name: "set_application_stage", arguments: { gigKey: "test:none", stage: "withdrawn" } });
+      expect(missing.isError).toBe(true);
     } finally {
       await close();
     }

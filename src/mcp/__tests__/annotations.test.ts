@@ -15,6 +15,7 @@ const EXPECTED = {
   get_daily_brief: READ_ONLY,
   get_status_summary: READ_ONLY,
   get_metrics: READ_ONLY,
+  list_inbox_mail: READ_ONLY,
   list_drafts: READ_ONLY,
   list_content: READ_ONLY,
   search_content: READ_ONLY,
@@ -48,6 +49,23 @@ const EXPECTED = {
   set_submit_policy: WRITE_IDEMPOTENT,
   remember_answer: WRITE_IDEMPOTENT,
   save_profile_rule: WRITE_IDEMPOTENT,
+  get_career_graph: READ_ONLY,
+  search_career_graph: READ_ONLY,
+  get_knowledge_assessment: READ_ONLY,
+  propose_cross_knowledge: READ_ONLY,
+  get_deep_dive_questions: READ_ONLY,
+  ingest_career_graph: { ...WRITE_OPEN_WORLD, idempotentHint: true },
+  get_corpus_status: READ_ONLY,
+  get_knowledge_gaps: READ_ONLY,
+  upsert_career_node: WRITE_IDEMPOTENT,
+  link_career_nodes: WRITE_IDEMPOTENT,
+  suggest_interview_topics: READ_ONLY,
+  list_career_interviews: READ_ONLY,
+  start_career_interview: WRITE,
+  continue_career_interview: WRITE,
+  switch_career_interview_topic: WRITE,
+  complete_career_interview: WRITE,
+  record_deep_dive_answer: WRITE_IDEMPOTENT,
   remember_person: WRITE_IDEMPOTENT,
   get_person: READ_ONLY,
   search_people: READ_ONLY,
@@ -79,9 +97,14 @@ const EXPECTED = {
   answer_needed: WRITE_IDEMPOTENT,
   record_application: WRITE_IDEMPOTENT,
   import_applications: WRITE_IDEMPOTENT,
+  set_application_stage: WRITE_IDEMPOTENT,
   import_tracker_rows: WRITE_IDEMPOTENT,
   import_profile_snapshot: WRITE_OPEN_WORLD,
+  audit_profiles: READ_ONLY,
+  get_weekly_review: READ_ONLY,
+  set_weekly_review_action_status: WRITE_IDEMPOTENT,
   import_source_snapshot: WRITE_IDEMPOTENT,
+  check_board_setup: WRITE_OPEN_WORLD,
   generate_prep_packet: WRITE,
   list_pipeline: READ_ONLY,
   list_interview_rounds: READ_ONLY,
@@ -90,6 +113,11 @@ const EXPECTED = {
   record_interview_debrief: WRITE_IDEMPOTENT,
   generate_round_prep: WRITE,
   save_config_section: WRITE,
+  propose_config_edit: READ_ONLY,
+  ingest_resume: WRITE,
+  remove_resume: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  add_source: WRITE,
+  set_source_enabled: WRITE_IDEMPOTENT,
   update_account: WRITE_IDEMPOTENT,
   save_resume_rules: WRITE_IDEMPOTENT,
   list_scheduling_requests: READ_ONLY,
@@ -100,6 +128,9 @@ const EXPECTED = {
   set_scheduling_policy: WRITE_IDEMPOTENT,
   confirm_scheduling_booking: WRITE_IDEMPOTENT,
 } as const;
+
+/** Tools that discard data: the gig merge, and deleting a stored resume (PANT-1558). */
+const DESTRUCTIVE = new Set(["merge_gigs", "remove_resume"]);
 
 describe("tool annotations", () => {
   it("every tool carries its expected annotations, title and description", async () => {
@@ -145,11 +176,11 @@ describe("tool annotations", () => {
     }
   });
 
-  it("marks only reads as read-only and identifies the gig merge as destructive", () => {
+  it("marks only reads (and dry runs) as read-only and identifies the deleting tools as destructive", () => {
     for (const [name, a] of Object.entries(EXPECTED)) {
-      const reads = /^(list_|get_|explain_|open_|search_)/.test(name);
+      const reads = /^(list_|get_|explain_|open_|search_|audit_|propose_|suggest_)/.test(name);
       expect({ name, readOnly: a.readOnlyHint }).toEqual({ name, readOnly: reads });
-      expect(a.destructiveHint).toBe(name === "merge_gigs");
+      expect(a.destructiveHint, name).toBe(DESTRUCTIVE.has(name));
     }
   });
 });

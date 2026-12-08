@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { saveConfig } from "../../lib/config/save.js";
+import { recordInboxMessages } from "../../lib/store/inbox-followups.js";
 import { getGig, importApplications, listGigs, recordApplication, recordScan, saveDraft, setDraftStatus, setOutcome } from "../../lib/store/index.js";
 import { callTool, expectToolError, makeGig, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
 
@@ -190,5 +191,38 @@ describe("get_metrics", () => {
       } },
       feedbackReasons: [{ reason: "No recognized reason", count: 1 }],
     });
+  });
+});
+
+describe("list_inbox_mail", () => {
+  // Every message here is invented.
+  it("lists mail outcomes and recruiter leads without the mail link or the mailbox address", async () => {
+    seedGigs();
+    recordInboxMessages("owner@example.test", [
+      {
+        id: "rejection", threadId: "thread-rejection", receivedAt: Date.parse("2026-11-02T00:00:00Z"),
+        sender: "Acme Careers <no-reply@example.test>", subject: "Your application for Fractional CTO at Acme",
+        body: "Thank you for applying for Fractional CTO at Acme. Unfortunately we will not be moving forward.",
+      },
+      {
+        id: "lead", threadId: "thread-lead", receivedAt: Date.parse("2026-11-03T00:00:00Z"),
+        sender: "Recruiter <recruiter@example.test>", subject: "New role: Staff Engineer at Example Labs",
+        body: "Hello, this role may fit.\nJob posting: https://example.test/jobs/staff",
+      },
+    ], {}, "gmail-digest");
+
+    const result = await callTool("list_inbox_mail", {});
+    const view = parseJsonResult(result) as {
+      outcomes: { outcome: string; gigKey: string | null }[]; outcomesTotal: number;
+      leads: { state: string; gig: { title: string } }[]; leadsTotal: number;
+    };
+    expect(view.outcomes).toEqual([expect.objectContaining({ outcome: "rejection", messageId: "rejection", gigKey: null })]);
+    expect(view.outcomesTotal).toBe(1);
+    expect(view.leads).toEqual([expect.objectContaining({ state: "pending", gig: expect.objectContaining({ title: "Staff Engineer" }) })]);
+    expect(JSON.stringify(result)).not.toContain("owner@example.test");
+    expect(JSON.stringify(result)).not.toContain("mail.google.com");
+
+    const unmatched = parseJsonResult(await callTool("list_inbox_mail", { unmatchedOnly: true })) as { outcomes: unknown[] };
+    expect(unmatched.outcomes).toHaveLength(1);
   });
 });

@@ -1,8 +1,10 @@
 // Pipeline and source-operations tools (PANT-1556): sweep, reconcile a
 // source's application statuses, retry one source, try a custom source
-// without saving it, the issues list, and source health.
+// without saving it, add a source or turn one on or off (PANT-1558), the
+// issues list, and source health.
 //
-// Secret boundary: run_scan, reconcile_statuses, retry_source and import_source_snapshot run the
+// Secret boundary: run_scan, reconcile_statuses, retry_source, import_source_snapshot and a live
+// check_board_setup run the
 // real pipeline, so they call loadConfig(), the resolving
 // reader, exactly like the dashboard's Sweep / Reconcile / Retry actions.
 // Their results are counts, gig keys and src/lib-authored error messages,
@@ -24,7 +26,9 @@ import { resolveLlmCredential } from "../../lib/config/env-store.js";
 import { loadConfig } from "../../lib/config/load.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { listIssues, resolveIssue, resolveIssuesForSource } from "../../lib/notify/issues.js";
+import { addSource, setSourceEnabled, type AddSourceInput } from "../../lib/sources/add-source.js";
 import { customLlmSource } from "../../lib/sources/custom-llm-source.js";
+import { MATCH_BOARDS, runBoardSetupCheck } from "../../lib/sources/match-board-check.js";
 import { KNOWN_SOURCES } from "../../lib/sources/origins.js";
 import { registerAllSources } from "../../lib/sources/register-all.js";
 import { mergeGigs, undoGigMerge } from "../../lib/store/gig-merges.js";
@@ -37,7 +41,8 @@ import { syncTracker } from "../../lib/trackers/reconcile.js";
 import { registerAllTrackers } from "../../lib/trackers/register-all.js";
 import { listTrackers } from "../../lib/trackers/tracker.js";
 import type { Profile, SourceConfig } from "../../lib/types.js";
-import { READ_ONLY, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, runTool } from "../tool-kit.js";
+import { READ_ONLY, WRITE, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, runTool } from "../tool-kit.js";
+import { redactSecrets } from "./config.js";
 import { MISSING_API_KEY_ERROR } from "./drafts.js";
 
 /** The dashboard's "Sweep now": one radar pass over every enabled source, recorded as a scan cycle. */
@@ -165,8 +170,36 @@ function labelFor(id: string): string {
   return KNOWN_SOURCES.find((s) => s.id === id)?.label ?? id;
 }
 
-export function listSourcesView(): { id: string; label: string; enabled: boolean; kind: string | null }[] {
-  return rawSources().map((s) => ({ id: s.id, label: labelFor(s.id), enabled: s.enabled, kind: s.kind ?? null }));
+/**
+ * The configured sources with their raw settings: `env:` references as
+ * literal strings, a pasted secret value masked the way get_config masks it.
+ */
+export function listSourcesView(): { id: string; label: string; enabled: boolean; kind: string | null; settings: Record<string, unknown> }[] {
+  return rawSources().map((s) => ({
+    id: s.id,
+    label: labelFor(s.id),
+    enabled: s.enabled,
+    kind: s.kind ?? null,
+    settings: redactSecrets(s.settings ?? {}, "settings") as Record<string, unknown>,
+  }));
+}
+
+/** add_source's result: the new source (settings masked like list_sources) and what to offer next. */
+export function addSourceView(input: AddSourceInput) {
+  const added = addSource(input);
+  const next = [
+    ...(added.source.settings?.customAuth === "browser-session" ? ["This board needs a login: capture one from the dashboard's /config page (login capture isn't available in a thread yet)."] : []),
+    ...(added.suggestsGmailDigest ? ["This platform usually emails application updates; connecting Gmail for it is done from the dashboard's /config page."] : []),
+    ...(added.suggestsTrackerScaffold ? [`To track applications on this board, capture a login, then run npm run tracker:scaffold -- ${added.source.id} --url <applications-page-url> from the gigradar checkout.`] : []),
+  ];
+  return {
+    id: added.source.id,
+    label: added.label,
+    enabled: added.source.enabled,
+    kind: added.source.kind ?? null,
+    settings: redactSecrets(added.source.settings ?? {}, "settings") as Record<string, unknown>,
+    next,
+  };
 }
 
 /**
@@ -280,6 +313,27 @@ export function registerOpsTools(server: McpServer): void {
   );
 
   server.registerTool(
+    "check_board_setup",
+    {
+      title: "Check a matching board's setup",
+      description: "For an aggregator board that ranks jobs against its own stored resume and preferences (TalentHop, Jobgether): report a missing resume, preferences (roles, pay floor, work mode, seniority, schedule, location) that differ from your config, and match scores that look unconfigured, with the exact settings to change. Reads the board's preferences page through the source's browser session unless `preferencesHtml` (a saved page) is given; scores come from `matchesHtml` or the board's stored gigs. Raises or resolves a warning issue.",
+      inputSchema: {
+        sourceId: z.enum(MATCH_BOARDS.map((board) => board.spec.id) as [string, ...string[]]),
+        preferencesHtml: z.string().min(1).max(20_000_000).optional(),
+        matchesHtml: z.string().min(1).max(20_000_000).optional(),
+        skipPreferences: z.boolean().optional().describe("Only check the match scores."),
+      },
+      annotations: WRITE_OPEN_WORLD,
+    },
+    ({ sourceId, preferencesHtml, matchesHtml, skipPreferences }) => runTool(async () => {
+      // A live read needs the source's session settings resolved; the report holds no config value.
+      const live = preferencesHtml === undefined && !skipPreferences;
+      const config = live ? loadConfig() : readRawConfig() as unknown as Parameters<typeof runBoardSetupCheck>[0];
+      return runBoardSetupCheck(config, sourceId, { preferencesHtml, matchesHtml, skipPreferences });
+    }),
+  );
+
+  server.registerTool(
     "merge_gigs",
     {
       title: "Merge duplicate gigs",
@@ -357,10 +411,51 @@ export function registerOpsTools(server: McpServer): void {
     "list_sources",
     {
       title: "List sources",
-      description: "List the configured sources with their label, enabled flag and kind. No settings or secrets.",
+      description:
+        "List the configured sources with their label, enabled flag, kind and raw settings (`env:` references as literal strings; a pasted secret value shows as \"[redacted]\"). Never a resolved secret.",
       annotations: READ_ONLY,
     },
     () => runTool(listSourcesView),
+  );
+
+  server.registerTool(
+    "set_source_enabled",
+    {
+      title: "Turn a source on or off",
+      description:
+        "Enable or disable one configured source (ids from list_sources). Its settings are kept; a disabled source is skipped by run_scan. Idempotent. Confirm with the user first.",
+      inputSchema: {
+        sourceId: z.string().min(1).describe("The configured source id (from list_sources)."),
+        enabled: z.boolean(),
+      },
+      annotations: WRITE_IDEMPOTENT,
+    },
+    (args) => runTool(() => setSourceEnabled(args.sourceId, args.enabled)),
+  );
+
+  server.registerTool(
+    "add_source",
+    {
+      title: "Add a source",
+      description:
+        "Add an enabled source to config.json: either a preset (presetId from list_source_presets; pass url to point an ATS preset at one company's page, since preset urls are placeholders) or a custom LLM source for any listings page (sourceId + url, optional hint; try it with test_custom_source first). A taken id gets a -2, -3, … suffix. Returns the new source and `next` steps (login capture, Gmail, tracking) that stay on the dashboard. Confirm with the user first. Never put a secret in url or hint.",
+      inputSchema: {
+        presetId: z.string().min(1).optional().describe("A preset id from list_source_presets."),
+        sourceId: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "lowercase letters, digits and dashes").optional().describe("For a custom source: the id to give it."),
+        url: z.string().url().optional().describe("The listings page. Required for a custom source; replaces a preset's placeholder url."),
+        hint: z.string().optional().describe("Optional extraction hint for the LLM extractor."),
+      },
+      annotations: WRITE,
+    },
+    (args) =>
+      runTool(() => {
+        if (args.presetId !== undefined) {
+          if (args.sourceId !== undefined) throw new Error("add_source: pass presetId or sourceId, not both.");
+          return addSourceView({ presetId: args.presetId, url: args.url, hint: args.hint });
+        }
+        if (args.sourceId === undefined || args.url === undefined) throw new Error("add_source: either presetId, or sourceId + url, is required.");
+        return addSourceView({ sourceId: args.sourceId, url: args.url, hint: args.hint });
+      }),
   );
 
   server.registerTool(

@@ -417,6 +417,29 @@ describe("runNextApplication", () => {
     expect(listApplyAttempts({}, { db })).toMatchObject([{ status: "failed" }]);
   });
 
+  it("records the ATS URL it applied on, and does not apply again to the same ATS job under another title (#367)", async () => {
+    const first = seedGig("4000001");
+    // The same Greenhouse job, listed by a board under its own wording.
+    const second = seedGig("4000001-board", { title: "Platform Engineer IV", company: "ExRo Inc", url: "https://boards.greenhouse.io/exro/jobs/4000001?gh_src=board" });
+    remember();
+    enqueueGigForApply(first, { db, now: NOW });
+    const cfg = config({ default: "auto" });
+    expect((await runNextApplication(loop(cfg).opts)).ran).toBe(true);
+    expect(listApplications({ db })).toMatchObject([{ gigKey: first, atsUrl: "https://job-boards.greenhouse.io/examplerobotics/jobs/4000001" }]);
+
+    enqueueGigForApply(second, { db, now: NOW });
+    const { actuator, opts } = loop(cfg);
+    const step = await runNextApplication(opts);
+
+    // The queue closes the second listing as a duplicate when it is claimed
+    // (the gigs share the Greenhouse posting, PANT-1963), so it never
+    // reaches a browser.
+    expect(step).toMatchObject({ ran: false, reason: "empty" });
+    expect(listApplyQueue({}, { db }).map((q) => q.lastStatus)).toEqual(["submitted", "duplicate"]);
+    expect(actuator.performed).toEqual([]);
+    expect(listApplications({ db }).map((a) => a.gigKey)).toEqual([first]);
+  });
+
   it("does not apply twice to the same company and role reached through another listing", async () => {
     const first = seedGig("4000001");
     const second = seedGig("4000002");

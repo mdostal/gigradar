@@ -14,6 +14,7 @@ import { countRecentApplications, getDb, getDraft, getGig, recordAutoFireDecisio
 import type { DbOption } from "../store/index.js";
 import { getSubmitAdapter } from "../submit/adapter.js";
 import { passesAutoFit, resolveSubmitMode } from "./submit-policy.js";
+import { hasUnresolvedPlaceholder, isSelfDisqualifyingNegativeClaim, reviewSentences } from "../content/review.js";
 
 /**
  * Counts every `application_drafts` row for gigs from `sourceId` tiered
@@ -128,15 +129,39 @@ const REFUSAL_MARKERS = [/^i cannot/i, /^i can't/i, /^i'm sorry, but i (cannot|c
  * Check 2: the generated content isn't empty, isn't suspiciously short, and
  * doesn't look like an LLM refusal/error string that slipped through --
  * catches "the LLM call degraded silently" before it becomes a real,
- * broken application.
+ * broken application. PANT-2010: it also holds no unfilled placeholder
+ * ("[Company Name]", "{{name}}", "TBD") in the cover or any answer, and no
+ * sentence that volunteers a lack of experience ("I have no X experience")
+ * unless the draft's grounding cites an owner-confirmed `answer:*` source
+ * for that exact sentence. Returns one reason per problem; empty means sane.
  */
-export function checkDraftContentSanity(content: DraftContent): boolean {
+export function draftContentProblems(content: DraftContent): string[] {
+  const problems: string[] = [];
   const text = content.coverText.trim();
-  if (text.length < 40) return false;
-  return !REFUSAL_MARKERS.some((re) => re.test(text));
+  const answers = Object.values(content.answers).map((answer) => answer.trim());
+  if (text.length < 40) problems.push("empty or too short");
+  if (REFUSAL_MARKERS.some((re) => re.test(text))) problems.push("looks like a refusal");
+  if ([text, ...answers].some(hasUnresolvedPlaceholder)) problems.push("contains an unresolved placeholder");
+  const confirmed = new Set((content.grounding?.citations ?? [])
+    .filter(({ ids }) => ids.some((id) => id.startsWith("answer:")))
+    .map(({ question, sentence }) => `${question ?? ""}\u0000${sentence}`));
+  if (reviewSentences(content).some(({ question, sentence }) =>
+    isSelfDisqualifyingNegativeClaim(sentence) && !confirmed.has(`${question ?? ""}\u0000${sentence}`))) {
+    problems.push("states a lack of experience no owner-confirmed answer supports");
+  }
+  return problems;
+}
+
+export function checkDraftContentSanity(content: DraftContent): boolean {
+  return draftContentProblems(content).length === 0;
 }
 
 /** Check 3: the gig is still 'new' (not applied/archived/ignored) and hasn't gone unavailable_since -- a delisted or already-handled gig must never auto-fire. */
+/** PANT-1965: a paywalled gig may be applied to only at the employer's own ATS (`applyUrl`), never through the board. */
+export function checkNotPaywalled(gig: { paywalled?: boolean; applyUrl?: string }): boolean {
+  return gig.paywalled !== true || (gig.applyUrl ?? "").length > 0;
+}
+
 export function checkGigIsFresh(status: string, unavailableSince: string | null): boolean {
   return status === "new" && unavailableSince === null;
 }
@@ -369,12 +394,18 @@ export function evaluateAutoFire(
     if (draft.status === "rejected" || draft.status === "submitting" || draft.status === "submitted") {
       failedChecks.push(`draft is "${draft.status}"`);
     }
-    if (!checkDraftContentSanity(draft.content)) {
-      failedChecks.push("draft content sanity check failed (empty, too short, or looks like a refusal)");
+    const problems = draftContentProblems(draft.content);
+    if (problems.length > 0) {
+      failedChecks.push(`draft content sanity check failed (${problems.join("; ")})`);
     }
   }
   if (!checkGigIsFresh(gig.status, gig.unavailableSince)) {
     failedChecks.push(`freshness check failed: status="${gig.status}", unavailableSince=${gig.unavailableSince ?? "null"}`);
+  }
+  // PANT-1965: gigradar never pays a board. A gig whose board required
+  // payment to apply goes only to the employer's own ATS, when one is known.
+  if (!checkNotPaywalled(gig)) {
+    failedChecks.push("paywall check failed: the board requires payment to apply and no employer ATS link is known");
   }
   // The daily cap counts observed submissions from every source and channel
   // in the trailing 24h, in every mode.

@@ -11,7 +11,7 @@ import { coverLetterSettingsSchema, recommendCoverLetter } from "@/lib/apply/cov
 import { generateDraft } from "@/lib/apply/draft";
 import { resolveLlmCredential } from "@/lib/config/env-store";
 import { listConfirmedDraftAnswers } from "@/lib/content/answer-sources";
-import { reviewSentences } from "@/lib/content/review";
+import { reviewSentences, UNVERIFIED_CLAIM_REASONS } from "@/lib/content/review";
 import { listCoverLetterSettings, saveCoverLetterSettings } from "@/lib/store/cover-letters";
 import { listAvoidedDraftPhrases } from "@/lib/store/draft-learning";
 import { coverLetterPosting, coverLetterResume, coverLetterSettings, readCoverLetterConfig } from "./cover-letter-context";
@@ -93,7 +93,7 @@ export async function draftCoverLetterAction(id: number): Promise<{ text?: strin
       { recipient: choice === "short note" ? settings.recipient || "[Recipient name]" : undefined },
     );
     if (!draft.grounding) return { error: "The draft could not be checked against your saved evidence." };
-    const unverified = new Set(draft.grounding.warnings.filter(({ reason }) => reason === "unsourced").map(({ sentence }) => sentence));
+    const unverified = new Set(draft.grounding.warnings.filter(({ reason }) => UNVERIFIED_CLAIM_REASONS.has(reason)).map(({ sentence }) => sentence));
     const text = reviewSentences({ coverText: draft.coverText, answers: {} })
       .map(({ sentence }) => unverified.has(sentence) ? "[Add a verified detail.]" : sentence)
       .join(" ");

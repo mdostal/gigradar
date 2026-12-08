@@ -25,7 +25,10 @@
     "mcp": "NODE_OPTIONS=--experimental-sqlite tsx src/mcp/server.ts",
     "scheduler": "NODE_OPTIONS=--experimental-sqlite tsx src/scheduler/index.ts",
     "apply:drain": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/drain-cli.ts",
+    "apply:check": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/check-cli.ts",
+    "apply:import-log": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/import-log-cli.ts",
     "sources:import": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/sources/import-cli.ts",
+    "sources:board-check": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/sources/board-check-cli.ts",
     "platform-watch": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/accounts/platform-watch-cli.ts",
     "trackers:import": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/trackers/import-cli.ts",
     "eval:apply": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/evals/apply-quality/cli.ts",
@@ -33,7 +36,10 @@
     "update": "bash scripts/update.sh",
     "tracker:scaffold": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/trackers/scaffold-cli.ts",
     "profiles:import": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/accounts/profile-import-cli.ts",
-    "profile:ingest": "NODE_OPTIONS=--experimental-sqlite tsx scripts/ingest-profile.ts"
+    "profile:ingest": "NODE_OPTIONS=--experimental-sqlite tsx scripts/ingest-profile.ts",
+    "graph:ingest": "NODE_OPTIONS=--experimental-sqlite tsx scripts/graph-ingest.ts",
+    "graph:interview": "NODE_OPTIONS=--experimental-sqlite tsx scripts/graph-interview.ts",
+    "graph:status": "NODE_OPTIONS=--experimental-sqlite tsx scripts/graph-status.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.39",

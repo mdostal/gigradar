@@ -5,6 +5,7 @@ import { registerSource } from "./source.js";
 import { withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { SOURCE_ORIGINS } from "./origins.js";
+import { wellfoundReader } from "./job-boards.js";
 
 /**
  * Wellfound (wellfound.com, formerly AngelList Talent) — a client-rendered,
@@ -169,6 +170,17 @@ export const wellfoundSource: Source = {
   // codebase's own "why-fit" shape (see gofractional.ts) more honestly
   // than "cover-letter".
   applicationFormat: "why-fit",
+  // PANT-1963: an attached signed-in browser reads /jobs through the shared
+  // job-board card reader (job-boards.ts), which also keeps the employer,
+  // pay, remote flag and ATS link when a card shows them. Same page as
+  // fetch() below, so the non-incremental delisting check is unchanged.
+  browserPreferred: true,
+  pageExtractor: {
+    ...wellfoundReader.extractor,
+    pageUrls: [JOBS_URL],
+    allowedOrigins: ALLOWED_ORIGINS,
+    normalize: wellfoundReader.normalize,
+  },
   async fetch(cfg: SourceConfig): Promise<Gig[]> {
     const sessionBackend = sessionBackendFrom(cfg);
     const sessionStatePath = sessionBackend === "local" ? sessionStatePathFrom(cfg) : undefined;

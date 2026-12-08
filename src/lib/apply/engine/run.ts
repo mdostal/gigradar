@@ -50,8 +50,14 @@ export interface ApplyDeps {
   discoverDriverOnPage?: boolean;
   actuator: FormActuator;
   knowledge: ApplyKnowledge;
-  /** A prior application to the same gig. When it returns one, nothing is opened. */
-  findDuplicate?(item: ApplyItem): MaybePromise<{ reason: string } | null>;
+  /**
+   * A prior application to the same job. Asked before anything is opened
+   * (`landedUrl` undefined): when it returns one, nothing is opened. Asked
+   * again with the URL the browser landed on when that differs from the
+   * item's (a board out-link redirected to the employer's ATS): when it
+   * returns one then, nothing is filled.
+   */
+  findDuplicate?(item: ApplyItem, landedUrl?: string): MaybePromise<{ reason: string } | null>;
   /** The owner's submit policy, asked once the form is filled and valid. The engine has no opinion of its own. */
   decideSubmit(item: ApplyItem): MaybePromise<SubmitDecision>;
   /** Called once per REQUIRED question with no saved answer. */
@@ -236,6 +242,12 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
     await deps.actuator.open(item.url);
     const initialHtml = await deps.actuator.html();
     const initialUrl = await deps.actuator.url();
+    result.landedUrl = initialUrl;
+    // A board out-link that redirected to the employer's ATS: ask again with the job it landed on, before anything is filled (#367).
+    if (initialUrl && initialUrl !== item.url) {
+      const landedDuplicate = await deps.findDuplicate?.(item, initialUrl);
+      if (landedDuplicate) return finish("duplicate", [landedDuplicate.reason]);
+    }
     if (!driver) {
       driver = deps.resolveDriver(initialUrl, initialHtml);
       if (!driver) return unsupported();
@@ -257,6 +269,8 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
     } else {
       form = selectedDriver.snapshot(initialHtml, initialUrl, item.url);
     }
+    // An offer to sign in to the ATS (MyGreenhouse) is reported whatever the page turns out to be.
+    if (form.profileReuse) result.profileReuse = form.profileReuse;
     const notAForm = nonFormOutcome(form);
     if (notAForm) return stopOn(notAForm);
     if (form.state === "confirmation") return finish("failed", ["the page showed a confirmation before anything was submitted"]);

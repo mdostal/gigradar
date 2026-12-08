@@ -90,6 +90,28 @@ export interface StatusTracker {
   /** Status comes from application email when the board has no applied list. */
   statusSource?: "mail-only";
   /**
+   * `ats-portal`: the candidate account on an applicant tracking system
+   * (MyGreenhouse, a Workday tenant), not a job board. Its rows are about
+   * jobs posted on many employers' boards, so a gig made for an unmatched
+   * row is stored under source `ats-portal` (see `ATS_PORTAL_SOURCE_ID`)
+   * and the application's channel is `ats-portal:<tracker id>`. It has no
+   * configured source of its own: it runs when the accounts list names its
+   * platform. Absent means a job board.
+   */
+  kind?: "board" | "ats-portal";
+  /**
+   * For an `ats-portal` tracker: the accounts-list platform id
+   * (`AccountConfig.platform`) whose account makes it join the daily sync.
+   * Defaults to `id`.
+   */
+  platform?: string;
+  /**
+   * What a person does to read the list when gigradar cannot (how to sign
+   * in, which page to open). Shown with the import command when the daily
+   * sync records the tracker as needing a human.
+   */
+  humanStep?: string;
+  /**
    * The configured source whose settings (session file) this tracker reads
    * and whose gigs carry this board's job ids as `externalId`. Defaults to
    * `id`.
@@ -171,6 +193,14 @@ export function getTracker(id: string): StatusTracker | undefined {
 
 export function listTrackers(): StatusTracker[] {
   return [...registry.values()];
+}
+
+/** The source id gigs made for rows from an ATS candidate portal are stored under. */
+export const ATS_PORTAL_SOURCE_ID = "ats-portal";
+
+/** The source id a gig made for one of this tracker's unmatched rows gets. */
+export function trackerGigSourceId(t: StatusTracker): string {
+  return t.kind === "ats-portal" ? ATS_PORTAL_SOURCE_ID : t.id;
 }
 
 /** The configured source a tracker reads its settings from. */

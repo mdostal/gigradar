@@ -45,7 +45,6 @@ export async function resolveIssueAction(
   } catch (e) {
     return actionErr(e);
   }
-  revalidatePath("/issues");
   revalidatePath("/");
   return actionOk(null);
 }
@@ -173,7 +172,6 @@ export async function finishCopilotSessionAction(
   } catch (e) {
     return actionErr(e);
   }
-  revalidatePath("/issues");
   revalidatePath("/");
   return actionOk(null);
 }
@@ -245,7 +243,7 @@ export async function finishApplyCopilotAction(
     if (how === "sent") {
       markApplicationSent(queueId);
       resolveIssue(issueId);
-      revalidatePath("/issues");
+      revalidatePath("/");
       revalidatePath("/apply");
       revalidatePath("/");
       return actionOk({
@@ -264,7 +262,7 @@ export async function finishApplyCopilotAction(
   } catch (e) {
     return actionErr(e);
   }
-  revalidatePath("/issues");
+  revalidatePath("/");
   revalidatePath("/apply");
   revalidatePath("/");
   return actionOk(outcome);
@@ -339,7 +337,6 @@ export async function retrySourceAction(
     }
 
     resolveIssuesForSource(sourceId);
-    revalidatePath("/issues");
     revalidatePath("/");
     return actionOk({ ok: true, foundCount: result.results.length });
   } catch (e) {

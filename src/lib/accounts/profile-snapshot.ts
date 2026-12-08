@@ -10,12 +10,20 @@ export const ProfileUrlSchema = z.url({ protocol: /^https?$/ }).refine((url) => 
   return parsed !== null && !parsed.username && !parsed.password;
 }, "Profile URLs cannot include credentials.");
 
+const EmploymentSchema = z.strictObject({
+  employer: text,
+  title: text.optional(),
+  start: z.iso.date().or(z.string().regex(/^\d{4}(?:-(?:0[1-9]|1[0-2]))?$/)).optional(),
+  end: z.iso.date().or(z.string().regex(/^\d{4}(?:-(?:0[1-9]|1[0-2]))?$/)).nullable().optional(),
+});
+
 export const ProfileFieldsSchema = z.strictObject({
   headline: text.optional(),
   location: text.optional(),
   summary: text.optional(),
   titles: list,
   skills: list,
+  employment: z.array(EmploymentSchema).max(500).optional(),
   rate: text.optional(),
   availability: text.optional(),
   links: z.array(ProfileUrlSchema).max(500).optional(),

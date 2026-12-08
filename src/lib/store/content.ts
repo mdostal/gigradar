@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { ContentInputSchema, MAX_CONTENT_BYTES, type ContentItem } from "../content/schema.js";
 import { getDb } from "./db.js";
+import type { DbOption } from "./gigs.js";
 
 export function addContent(input: z.input<typeof ContentInputSchema>): ContentItem {
   const parsed = ContentInputSchema.parse(input);
@@ -20,8 +21,8 @@ export function getContent(id: string): ContentItem | undefined {
   return row && JSON.parse(String(row.item_json)) as ContentItem;
 }
 
-export function listContent(): ContentItem[] {
-  return getDb().prepare("SELECT item_json FROM content_items ORDER BY rowid DESC").all()
+export function listContent({ db = getDb() }: DbOption = {}): ContentItem[] {
+  return db.prepare("SELECT item_json FROM content_items ORDER BY rowid DESC").all()
     .map((row) => JSON.parse(String(row.item_json)) as ContentItem);
 }
 

@@ -325,6 +325,9 @@ export async function runRadar(
       const key = gigKey(g.sourceId, g.externalId);
       if (seenInBatch.has(key)) continue;
       seenInBatch.add(key);
+      // A posting its source shows as closed is never matched or drafted;
+      // recordScan only uses it to mark the stored gig unavailable.
+      if (g.closed) { deduped.push(g); continue; }
 
       const gateResult = primaryGroup
         ? gate(g, primaryGroup.needs, config.profile, primaryGroup.roleArea)
@@ -477,7 +480,11 @@ export async function runRadar(
     // email-digest-ingestion epic extends the SAME fallback chain a
     // second time for kind:"gmail-digest" — not a second, parallel
     // mechanism.
-    const src: Pick<Source, "id" | "fetch" | "incremental" | "pageExtractor" | "browserPreferred"> | undefined = getSource(sc.id) ?? (
+    // PANT-1963: a config whose kind names its own adapter keeps it even
+    // when a built-in source later takes the same id (an "indeed" config
+    // added from the Indeed preset predates the built-in "indeed" source).
+    const builtin = sc.kind === "custom-llm" || sc.kind === "gmail-digest" ? undefined : getSource(sc.id);
+    const src: Pick<Source, "id" | "fetch" | "incremental" | "pageExtractor" | "browserPreferred"> | undefined = builtin ?? (
       sc.kind === "custom-llm" ? customLlmSource :
       sc.kind === "gmail-digest" ? {
         id: gmailDigestSource.id,
