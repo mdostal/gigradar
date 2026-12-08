@@ -28,3 +28,20 @@ export function killSwitchPatchError(patch: Record<string, unknown> | undefined)
   if (!patch || patch.killSwitch !== false) return null;
   return patch.killSwitchSetBy === "owner" ? null : AGENT_KILL_SWITCH_CLEAR_ERROR;
 }
+
+/**
+ * Checks the whole autoFire section before and after a write, whichever
+ * path changed it: a switch that was on and is now off must carry a fresh
+ * owner stamp. Returns an error message, or null.
+ */
+export function killSwitchTransitionError(before: unknown, after: unknown): string | null {
+  const prev = asRecord(before);
+  const next = asRecord(after);
+  if (prev.killSwitch !== true || next.killSwitch === true) return null;
+  const freshOwnerStamp = next.killSwitchSetBy === "owner" && typeof next.killSwitchSetAt === "string" && next.killSwitchSetAt !== prev.killSwitchSetAt;
+  return freshOwnerStamp ? null : AGENT_KILL_SWITCH_CLEAR_ERROR;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}

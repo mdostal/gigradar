@@ -143,8 +143,8 @@ describe("submitting under the policy", () => {
   it("the kill switch and dry run both hold an auto submission back", async () => {
     const killed = seed("5", SOURCE, { submitPolicy: { default: "auto" }, autoFire: { killSwitch: true, rules: [] } });
     expect((parseJsonResult(await callTool("submit_application", { key: killed })) as { outcome: { reasons: string[] } }).outcome.reasons).toEqual(["kill switch enabled"]);
-    // saveConfig() merges, so the kill switch from above has to be turned off explicitly.
-    const dry = seed("6", SOURCE, { submitPolicy: { default: "auto", dryRun: true }, autoFire: { killSwitch: false, rules: [] } });
+    // saveConfig() merges, so the kill switch from above has to be turned off explicitly, as the owner.
+    const dry = seed("6", SOURCE, { submitPolicy: { default: "auto", dryRun: true }, autoFire: { killSwitch: false, killSwitchSetBy: "owner", killSwitchSetAt: "2026-12-08T00:00:00.000Z", rules: [] } });
     expect((parseJsonResult(await callTool("submit_application", { key: dry })) as { outcome: { dryRun: boolean } }).outcome.dryRun).toBe(true);
     expect(submit).not.toHaveBeenCalled();
   });

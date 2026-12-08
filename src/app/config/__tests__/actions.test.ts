@@ -338,6 +338,9 @@ describe("saveConfigAction: autoFire round-trip (graduated-auto-fire-trust epic)
     if (bare.ok) throw new Error("expected failure");
     expect(bare.error).toContain("only the owner");
     expect(saveConfig({}, { autoFirePatch: { killSwitch: false, killSwitchSetBy: "agent" } }).ok).toBe(false);
+    // Replacing the whole autoFire section can't clear it either.
+    expect(saveConfig({ autoFire: { killSwitch: false, rules: [] } }).ok).toBe(false);
+    expect(saveConfig({ autoFire: { killSwitch: false, killSwitchSetBy: "owner", rules: [] } }).ok).toBe(false);
 
     const cleared = await saveConfigAction({}, { killSwitch: false, killSwitchSetBy: "agent" });
     expect(cleared.ok).toBe(true);

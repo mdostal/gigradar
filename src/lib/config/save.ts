@@ -53,7 +53,7 @@ import type { Config } from "../types.js";
 import { getConfigPath, migrateApplyProfileResumes, migrateFlatNeedsRoleAreaToGroups, migrateNeedsEngagementProfiles } from "./load.js";
 import { ConfigSchema } from "./schema.js";
 import { withConfigWriteLock } from "./write-lock.js";
-import { killSwitchPatchError } from "../apply/kill-switch.js";
+import { killSwitchPatchError, killSwitchTransitionError } from "../apply/kill-switch.js";
 import { newRawSecretPaths, rawSecretError } from "./secret-fields.js";
 
 /**
@@ -304,6 +304,10 @@ function mergeAndValidate(
       ...autoFirePatch,
     };
   }
+
+  // Same rule for a write that replaced the whole autoFire section.
+  const transitionError = killSwitchTransitionError(currentRaw.autoFire, merged.autoFire);
+  if (transitionError) return actionErr(new Error(`gigradar config: ${transitionError}`));
 
   const result = ConfigSchema.safeParse(merged);
   if (!result.success) {
