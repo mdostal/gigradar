@@ -3887,8 +3887,7 @@ in this repo.
     `switch_career_interview_topic` and `complete_career_interview`
     (`src/mcp/tools/career-interview.ts`).
 - **Readers.** The MCP tools above, application drafting and the apply
-  engine (PANT-2012). Grounding resumes in the graph is the next stage
-  (PANT-2013).
+  engine (PANT-2012), and tailored resumes (PANT-2013, below).
   - **Evidence stance.** `career_evidence.stance` records what an answer
     says about the node it is attached to: `affirms`, `denies`,
     `transferable` or `unclear` (null for a source's own passage). Only
@@ -3943,6 +3942,58 @@ in this repo.
     every node it names, with its stance (`writeBackOwnerAnswer()`, see
     "Write-back" above); `answer_needed` reports how many nodes took it
     and the stance on each.
+
+### Tailored resumes (`src/lib/documents/tailored-resume.ts`, PANT-2013)
+
+`tailorResume(gigKey)` writes a resume for one listing from the graph,
+next to the stored PDFs `pickResume()` chooses between.
+
+- **No model call, deterministic.** The listing's title and description
+  go through `careerGraphRequirements()`. Employers and projects are
+  ranked by links to matched nodes, owner-confirmed transfers and
+  requirement terms in their evidence. Every line is assembled only from
+  strings that occur verbatim in a graph fact: a node's name, its
+  `start`/`end` dates, a skill's versions, a deployment URL, an evidence
+  sentence (one that names no lack and holds no placeholder), an outcome,
+  or the rationale on an owner-confirmed `cross_knowledge` edge. The
+  header comes from `profile.name` and `applyProfile`, read with
+  `readRawConfig()`; an `env:` reference is left out. Unknown requirements
+  are left out: never claimed, never stated as a lack.
+- **Grounding gate.** `reviewTailoredResume()` runs every line through
+  `reviewGrounding()` with per-sentence assessments. A sentence is
+  supported when a cited source holds it whole, or when it is made of the
+  line's cited quotes with only separators between them ("Staff Engineer
+  · 2020-01 – 2023-06"). Anything else is `unsupported`. Any warning
+  (unsourced, unverified negative), a placeholder, no name, or a listing
+  the graph backs nothing of (no direct match and no confirmed transfer)
+  stores the resume as `blocked`.
+- **Artifact store.** `tailored_resumes` (`src/lib/store/tailored-resumes.ts`)
+  keeps each generated resume as a new row: the Markdown, the PDF bytes
+  and their sha256, the template, each line's citations (`graph:<node>`,
+  `graph-cross:<edge>`, `profile:<field>`, each with its verbatim quote),
+  the grounding review and the listing's requirements by status. Rows are
+  never edited.
+- **Rendering** (`resume-render.ts`). Markdown, and a single-column
+  Letter PDF in the standard Helvetica fonts (`classic` or `compact`),
+  written with no dependency, text drawn in reading order, no dates or
+  ids in the bytes, so an ATS reads it and the same input gives the same
+  file.
+- **Ledger.** `tailoredResumeFile(id)` writes a `ready` resume's PDF under
+  `<dataDir>/tailored-resumes/` and returns `{ id: "tailored:<id>",
+  fileRef }`, the shape the apply engine's resume selection takes, and
+  refuses a blocked one. `recordApplication()` with `resumeUsed:
+  "tailored:<id>"` sets `applications.tailored_resume_id` when that
+  resume is `ready` and was made for the same gig; otherwise the link is
+  left empty and the application is still recorded.
+  `attachTailoredResume()` sets it afterwards, with the same checks.
+- **Re-check.** `verifyTailoredResume(id)` rebuilds the graph source
+  texts and lists the lines whose cited quotes no longer occur in their
+  fact (edited or removed since).
+- **Not yet.** The apply loop and drafts still choose among stored PDFs
+  (`chooseResume()`); choosing a tailored resume automatically is a
+  follow-up.
+- MCP: `tailor_resume`, `get_tailored_resume`, `get_tailored_resume_check`
+  and `attach_tailored_resume` (`src/mcp/tools/tailored-resumes.ts`).
 
 ## Pantheon adapter (`pantheon-adapter` story, PANT-1207)
 
