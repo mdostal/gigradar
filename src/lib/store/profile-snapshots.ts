@@ -55,7 +55,7 @@ export function profileViewRevisions(accountId: string, platform: string, at: st
     SELECT id, snapshot FROM profile_snapshots
     WHERE account_id = ? AND platform = ? AND taken_at <= ?
     ORDER BY taken_at DESC, id DESC
-  `).iterate(accountId, platform, at) as Iterable<Row & { id: number }>;
+  `).all(accountId, platform, at) as unknown as (Row & { id: number })[];
   const revisions = new Map<ProfileSnapshot["view"], { id: number; startedAt: string; snapshot: ProfileSnapshot; previous?: ProfileSnapshot }>();
   for (const row of rows) {
     const snapshot = JSON.parse(row.snapshot) as ProfileSnapshot;
