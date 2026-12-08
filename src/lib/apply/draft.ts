@@ -45,6 +45,13 @@ import type { ContentConfig, ContentItem } from "../content/schema.js";
 import { draftContentContext } from "../content/retrieval.js";
 import { GroundingSchema, reviewGrounding, reviewSentences } from "../content/review.js";
 import { extractPdfText } from "../content/ingest.js";
+import {
+  careerGraphPromptBlock,
+  careerGraphRequirements,
+  careerGraphSources,
+  careerGraphSummary,
+  type RequirementEvidence,
+} from "../career-graph/requirements.js";
 
 const DRAFT_TOOL_NAME = "draft_application";
 
@@ -191,6 +198,8 @@ export interface DraftDependencies {
   listContent: () => ContentItem[];
   /** The imported career profile. Left out, a stubbed draft reads none. */
   readProfile?: () => ReturnType<typeof readProfile>;
+  /** The career knowledge graph matched to the listing (PANT-2012). Left out, a stubbed draft reads none. */
+  careerGraph?: (texts: string[]) => RequirementEvidence[];
   request: <T>(schema: z.ZodType<T>, blocks: Array<TextPart | FilePart>, name: string) => Promise<T>;
 }
 
@@ -254,6 +263,10 @@ export async function generateDraft(
       evidenceByHash.set(evidence.documentHash, evidence);
     }
   }
+  // PANT-2012: direct experience, transferable experience and unknowns, kept apart.
+  const listingTexts = [gig.title, gig.description ?? ""];
+  const requirements = dependencies ? dependencies.careerGraph?.(listingTexts) ?? [] : careerGraphRequirements(listingTexts);
+  const graphBlock = careerGraphPromptBlock(requirements);
   const termsBlock = terms ? applicationTermsBlock(gig, terms) : undefined;
   // `null` means the caller chose no resume (PANT-1840): no resume grounding and no guess.
   // `undefined` leaves the pick to the career evidence below, else the first stored resume.
@@ -279,6 +292,7 @@ export async function generateDraft(
   const provenance = {
     ...(profileEvidence.length ? { profileEvidence } : {}),
     ...(resumeChoiceEvidence ? { resumeChoiceEvidence } : {}),
+    ...(requirements.length ? { careerGraph: careerGraphSummary(requirements) } : {}),
   };
   const resumeBlock = resumeFile
     ? buildResumeContentBlock(
@@ -311,6 +325,7 @@ export async function generateDraft(
         : resumeFile.data.toString("utf8");
       if (text) evidence.set("resume", text);
     }
+    for (const [id, text] of careerGraphSources(requirements)) evidence.set(id, text);
     for (const passage of context.passages) {
       if (passage.purpose === "evidence") {
         evidence.set(passage.id, [evidence.get(passage.id), passage.text].filter(Boolean).join("\n\n"));
@@ -367,6 +382,7 @@ export async function generateDraft(
           passages: node.evidence.slice(0, 3).map(({ passage }) => passage.slice(0, 1500)),
         }))),
     }] : []),
+    ...(graphBlock ? [{ type: "text" as const, text: graphBlock }] : []),
     { type: "text", text: buildGigDataBlock(gig) },
     ...(context?.passages.length || context?.style ? [{
       type: "text" as const,
@@ -422,7 +438,10 @@ export async function generateDraft(
           "Mark supported only if every factual part is entailed by the sources, giving the source id and a short exact quote for each claim. " +
           "Mark unsupported if any part is missing, exaggerated, contradicted or merely inferred. A single-field answer must be checked in context of its question. " +
           "A sentence saying the applicant lacks, has not used, or has no experience with something is a factual claim, never no-claim: " +
-          "mark it supported only with an exact quote from an answer: source; absence from the other sources never supports it.\n" +
+          "mark it supported only with an exact quote from an answer: source; absence from the other sources never supports it. " +
+          // PANT-2012: transferable experience never stands in for direct experience.
+          "A graph-cross: source is transferable experience, not direct experience: it supports only a sentence that frames " +
+          "the work as related or transferable, never a claim of direct experience with the requirement.\n" +
           JSON.stringify({ sentences, sources: Object.fromEntries(evidence), confirmedQuestions: Object.fromEntries(
             confirmedAnswers.map(({ id, question }) => [`answer:${id}`, question]),
           ) }),

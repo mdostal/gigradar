@@ -36,6 +36,11 @@ import { NoOutputGeneratedError } from "ai";
 import { assertDraftPayEligible, draftPayTerms } from "../pay.js";
 import { applicationTermsBlock, buildApplicantDataBlock, generateDraft } from "../draft.js";
 import { saveResume } from "../../documents/resume-store.js";
+import { closeDb } from "../../store/db.js";
+
+// generateDraft() reads the career knowledge graph (PANT-2012), which opens
+// the store; tests that point XDG_DATA_HOME elsewhere need it closed first.
+afterEach(() => closeDb());
 
 beforeEach(() => {
   mockGenerateText.mockReset();

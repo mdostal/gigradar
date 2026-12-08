@@ -23,7 +23,7 @@ import {
 } from "../../store/career-graph.js";
 import { closeDb } from "../../store/db.js";
 import type { StoredApplicantAnswer } from "../../store/types.js";
-import { importApplicantAnswers, importProfileTree, importRepo } from "../ingest.js";
+import { answerStance, importApplicantAnswers, importProfileTree, importRepo, writeBackOwnerAnswer } from "../ingest.js";
 import { nextDeepDiveQuestions, recordDeepDiveAnswer } from "../interview.js";
 import { assessKnowledge, proposeCrossKnowledge, searchCareerGraph } from "../query.js";
 
@@ -168,6 +168,100 @@ describe("ingest", () => {
     expect(report.unlinkedAnswers).toEqual(["hobby"]);
     const kafka = findCareerNode("skill", "Kafka")!;
     expect(listCareerEvidence({ nodeId: kafka.id }).some((e) => e.sourceKind === "answer" && e.ownerConfirmed)).toBe(true);
+  });
+
+  it("reads an answer's stance: only an affirming answer is direct experience (PANT-2012)", () => {
+    expect(answerStance("Yes")).toBe("affirms");
+    expect(answerStance("Four years running it in production.")).toBe("affirms");
+    expect(answerStance("3 years")).toBe("affirms");
+    expect(answerStance("No")).toBe("denies");
+    expect(answerStance("None.")).toBe("denies");
+    expect(answerStance("I haven't used it")).toBe("denies");
+    expect(answerStance("n/a")).toBe("denies");
+    expect(answerStance("Not directly, but I ran Kafka, which is similar.")).toBe("transferable");
+    expect(answerStance("No direct experience; comparable work on RabbitMQ.")).toBe("transferable");
+    expect(answerStance("Mostly backend work, never on call")).toBe("unclear");
+    expect(answerStance("I have led three Pulsar migrations", ["Pulsar"])).toBe("affirms");
+    expect(answerStance("I've used it at Acme for 3 years")).toBe("affirms");
+    expect(answerStance("Yes, I ran Pulsar in production", ["Pulsar"])).toBe("affirms");
+    expect(answerStance("Yes, at a clinic network.")).toBe("affirms");
+  });
+
+  it("an answer the classifier does not recognise as a plain yes is unclear, never affirming (PANT-2012 review)", () => {
+    for (const reply of [
+      "Just Kafka",
+      "Mostly Kafka",
+      "Barely",
+      "Only read the docs",
+      "A little",
+      "Limited",
+      "Minimal",
+      "Hardly any",
+      "Learning it now",
+      "Planning to",
+      "I wish",
+      "I'm afraid I can't claim that",
+      "Very little, I mainly used Kafka",
+      "Yes, a little",
+      "I have only read the docs",
+    ]) {
+      expect([reply, answerStance(reply)]).toEqual([reply, "unclear"]);
+    }
+    expect(answerStance("Unfortunately no")).toBe("unclear");
+  });
+
+  it("only whole recognised answer shapes affirm: a bare I have, a bare number or a zero word never does (PANT-2012 review 3)", () => {
+    for (const reply of [
+      "I have zero Pulsar experience",
+      "I have zero",
+      "I have yet to use it",
+      "I have heard of it",
+      "I had a look at the docs",
+      "I have been meaning to try it",
+      "I have friends who use it",
+      "1 day",
+      "3",
+      "3/10",
+      "I do know of it",
+      "I used a competitor",
+      "I worked next to the team that ran it",
+      "I had a colleague who ran it",
+      "I do, but for a weekend project",
+      "I have absolutely zero",
+      "I do",
+      "I have",
+    ]) {
+      expect([reply, answerStance(reply, ["Pulsar"])]).toEqual([reply, expect.not.stringMatching(/^affirms$/)]);
+    }
+  });
+
+  it("an answer naming the adjacent tool instead of the asked one is transferable for the asked one, not affirming", () => {
+    const kafka = upsertCareerNode({ kind: "skill", name: "Kafka" });
+    const pulsar = upsertCareerNode({ kind: "skill", name: "Pulsar" });
+    const redis = upsertCareerNode({ kind: "skill", name: "Redis" });
+    linkCareerNodes({ fromId: kafka.id, toId: pulsar.id, relation: "cross_knowledge", rationale: "both are log brokers" });
+    const adjacent = writeBackOwnerAnswer({ topic: "pulsar", question: "Describe your Pulsar experience", answer: "Yes, Kafka", category: null });
+    expect(adjacent.written?.map((w) => [w.name, w.stance]).sort()).toEqual([["Kafka", "affirms"], ["Pulsar", "transferable"]]);
+    const unrelated = writeBackOwnerAnswer({ topic: "redis", question: "Describe your Redis experience", answer: "Yes, Kafka", category: null });
+    expect(unrelated.written?.find((w) => w.nodeId === redis.id)?.stance).toBe("unclear");
+  });
+
+  it("a bulk-imported No stays on the node as evidence but never backs it", () => {
+    const pulsar = upsertCareerNode({ kind: "skill", name: "Pulsar" });
+    const report = importApplicantAnswers([
+      { topic: "pulsar", question: "Do you have Pulsar experience?", answer: "No", category: null, source: "owner", savedBy: "owner", updatedAt: "2026-12-01T00:00:00Z" },
+    ]);
+    expect(report.written).toMatchObject([{ nodeId: pulsar.id, stance: "denies", created: false }]);
+    expect(listCareerEvidence({ nodeId: pulsar.id })).toMatchObject([{ sourceKind: "answer", stance: "denies" }]);
+    expect(assessKnowledge("Pulsar")).toMatchObject({ status: "unknown", direct: [], ownerAnswers: [] });
+  });
+
+  it("an owner write-back names the industry a question asks about, creating its domain node once", () => {
+    const first = writeBackOwnerAnswer({ topic: "healthcare", question: "Any healthcare experience?", answer: "No", category: null });
+    const again = writeBackOwnerAnswer({ topic: "healthcare-v2", question: "Have you worked in healthcare?", answer: "Yes, at a clinic network.", category: null });
+    expect(first.written).toMatchObject([{ kind: "domain", stance: "denies", created: true }]);
+    expect(again.written).toMatchObject([{ nodeId: first.written![0]!.nodeId, stance: "affirms", created: false }]);
+    expect(first.unlinkedAnswers).toEqual([]);
   });
 
   describe("repos", () => {

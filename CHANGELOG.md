@@ -61,6 +61,23 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **Answering "No" no longer adds the skill to your experience.** An
+  answer from the needs-answer inbox was written into the career graph
+  as direct experience whatever it said, so a "No" about a tool you only
+  had related experience in made drafts list it as yours, and the same
+  question was asked again forever. Answers now carry a stance: only an
+  answer that affirms the experience counts as direct; a "No" or an
+  answer framed around related work is kept but leaves the requirement
+  transferable or unknown, and your answer is used from then on. An
+  industry the graph had no node for (healthcare, say) gets one, so your
+  answer is kept. A hedged answer ("a little", "only read the docs") or
+  one that names the related tool instead ("Just Kafka" about Pulsar)
+  no longer counts as a yes either, and neither does an answer that only
+  starts like one ("I have zero Pulsar experience", "I have heard of
+  it", a bare "3"). Only a plain yes, a duration, or "I have used/led/ran
+  it" counts; anything else is asked about again rather than guessed
+  (PANT-2012).
+
 - **Search keywords survive a round trip through the MCP server.**
   `get_config` masked `keywords` and `redKeywords` as if they were
   secrets, so saving the view back wrote "[redacted]" into your criteria.
@@ -75,6 +92,18 @@ All notable changes to this project are documented in this file.
   optional `annualAsk` covers full-time roles with no posted range.
 
 ### Added
+
+- **Drafts and the apply engine read the career knowledge graph.** For
+  each requirement a listing or question names, drafting now sees your
+  verified direct experience, the transferable experience you confirmed,
+  and what the graph does not know, as three separate lists. A question
+  about an adjacent domain or tool is answered around your transferable
+  work instead of "I have no X experience"; an unknown is never claimed
+  or stated as a lack. A saved "No" the graph contradicts is no longer
+  sent: the question is asked again, with the graph's evidence shown
+  beside it, and your answer goes straight back into the graph.
+  `npm run eval:apply` adds cross-knowledge framing and false-negative
+  evals (PANT-2012).
 
 - **Heimdall multi-lane routing for harness LLM calls (PANT-2020).** Set
   `HEIMDALL_URL` and harness calls run on Heimdall's Claude subscription

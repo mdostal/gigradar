@@ -22,7 +22,11 @@ import { runDailyApply } from "../../../scheduler/daily-apply.js";
 import { startScheduler } from "../../../scheduler/index.js";
 import { nextApplyItem } from "../queue.js";
 import { createFixtureActuator } from "../engine/testing/fixture-actuator.js";
-import type { FillAction } from "../engine/types.js";
+import { applyKnowledgeFromConfig } from "../apply-loop.js";
+import { addCareerEvidence, linkCareerNodes, listAllCareerEvidence, upsertCareerNode } from "../../store/career-graph.js";
+import type { FillAction, FormQuestion } from "../engine/types.js";
+import { resolveAnswers } from "../engine/answers.js";
+import { assessKnowledge } from "../../career-graph/query.js";
 
 // raiseIssue() also fires a desktop notification; a test run must not.
 vi.mock("../../notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async () => undefined) }));
@@ -614,11 +618,175 @@ describe("answerNeeded", () => {
     ]);
   });
 
+  it("writes the answer back to the career graph as owner-confirmed evidence on the nodes it names (PANT-2012)", () => {
+    const k8s = upsertCareerNode({ kind: "skill", name: "Kubernetes" }, { db });
+    const item = raise("How many years of Kubernetes experience do you have?");
+
+    const answered = answerNeeded(item.id, { answer: "Four years running Kubernetes in production." }, { db, now: NOW });
+
+    expect(answered.careerGraph.evidence).toBe(1);
+    expect(listAllCareerEvidence({ db })).toMatchObject([
+      { target: `node:${k8s.id}`, sourceKind: "owner", source: `answer:${answered.saved.topic}`, ownerConfirmed: true, stance: "affirms" },
+    ]);
+  });
+
+  function seedKafkaPulsar() {
+    const kafka = upsertCareerNode({ kind: "skill", name: "Kafka" }, { db });
+    const pulsar = upsertCareerNode({ kind: "skill", name: "Pulsar" }, { db });
+    addCareerEvidence({ nodeId: kafka.id }, { sourceKind: "document", source: "resume.pdf", passage: "Ran Kafka clusters for event streaming." }, { db });
+    linkCareerNodes({ fromId: kafka.id, toId: pulsar.id, relation: "cross_knowledge", rationale: "both are partitioned log brokers" }, { db });
+    return { kafka, pulsar };
+  }
+  const question = (label: string, kind: "select" | "textarea"): FormQuestion =>
+    ({ id: "q1", label, kind, required: true, ...(kind === "select" ? { options: ["Yes", "No"] } : {}) }) as FormQuestion;
+
+  it("an owner's No to a cross-knowledge-only skill leaves it cross_knowledge and resolves from the saved answer (PANT-2012 review)", () => {
+    const { pulsar } = seedKafkaPulsar();
+    const asked = "Do you have Pulsar experience?";
+    const knowledge = () => applyKnowledgeFromConfig(config({ default: "manual" }), { db });
+    expect(knowledge().careerGraph?.(asked)).toMatchObject([{ requirement: "Pulsar", status: "cross_knowledge" }]);
+    expect(resolveAnswers([question(asked, "select")], knowledge()).unanswered).toHaveLength(1);
+
+    const item = raise(asked, { kind: "select", options: ["Yes", "No"] });
+    const answered = answerNeeded(item.id, { answer: "No" }, { db, now: NOW });
+
+    expect(answered.careerGraph.written).toMatchObject([{ nodeId: pulsar.id, stance: "denies", created: false }]);
+    // Status unchanged: the owner's No never counts as direct experience.
+    expect(knowledge().careerGraph?.(asked)).toMatchObject([{ requirement: "Pulsar", status: "cross_knowledge", ownerAnswers: [answered.saved.topic] }]);
+    expect(assessKnowledge("Pulsar", { db }).direct).toEqual([]);
+    // Asked once: the same question now resolves from the saved answer.
+    const again = resolveAnswers([question(asked, "select")], knowledge());
+    expect(again.unanswered).toEqual([]);
+    expect(again.resolved).toMatchObject([{ value: "No", source: `answer:${answered.saved.topic}` }]);
+  });
+
+  it("an owner's None in free text stands, while a bulk-imported None is still dropped for transferable experience", () => {
+    seedKafkaPulsar();
+    const asked = "Describe your Pulsar experience";
+    const knowledge = () => applyKnowledgeFromConfig(config({ default: "manual" }), { db });
+    rememberAnswer({ topic: "pulsar-imported", question: asked, answer: "None" }, { db, now: NOW });
+    expect(resolveAnswers([question(asked, "textarea")], knowledge()).unanswered).toHaveLength(1);
+
+    const item = raise(asked, { kind: "textarea" });
+    const answered = answerNeeded(item.id, { answer: "None", topic: "pulsar-imported" }, { db, now: NOW });
+
+    expect(answered.careerGraph.written).toMatchObject([{ name: "Pulsar", stance: "denies" }]);
+    expect(knowledge().careerGraph?.(asked)).toMatchObject([{ status: "cross_knowledge" }]);
+    expect(resolveAnswers([question(asked, "textarea")], knowledge()).resolved).toMatchObject([{ value: "None" }]);
+  });
+
+  it("an answer framed around related work is kept as transferable, never as direct", () => {
+    const { pulsar } = seedKafkaPulsar();
+    const item = raise("Do you have Pulsar experience?");
+    answerNeeded(item.id, { answer: "Not directly, but four years of Kafka, which is similar." }, { db, now: NOW });
+    expect(listAllCareerEvidence({ db }).filter((e) => e.target === `node:${pulsar.id}`)).toMatchObject([{ stance: "transferable" }]);
+    expect(assessKnowledge("Pulsar", { db }).status).toBe("cross_knowledge");
+  });
+
+  it.each([
+    ["Just Kafka", "transferable"],
+    ["Mostly Kafka", "transferable"],
+    ["Very little, I mainly used Kafka", "transferable"],
+    ["Barely", "unclear"],
+    ["Only read the docs", "unclear"],
+    ["Unfortunately no", "unclear"],
+    ["I have zero Pulsar experience", "unclear"],
+    ["I have zero", "unclear"],
+    ["I have yet to use it", "unclear"],
+    ["I have heard of it", "unclear"],
+    ["I had a look at the docs", "unclear"],
+    ["I have been meaning to try it", "unclear"],
+    ["I have friends who use it", "unclear"],
+    ["1 day", "unclear"],
+  ])("an owner's %j about Pulsar leaves it cross_knowledge (PANT-2012 review)", (reply, pulsarStance) => {
+    const { pulsar } = seedKafkaPulsar();
+    const asked = "Describe your Pulsar experience";
+    const item = raise(asked, { kind: "textarea" });
+    const answered = answerNeeded(item.id, { answer: reply }, { db, now: NOW });
+
+    expect(answered.careerGraph.written?.find((w) => w.nodeId === pulsar.id)?.stance).toBe(pulsarStance);
+    expect(assessKnowledge("Pulsar", { db })).toMatchObject({ status: "cross_knowledge", direct: [] });
+    expect(applyKnowledgeFromConfig(config({ default: "manual" }), { db }).careerGraph?.(asked)).toMatchObject([
+      { requirement: "Pulsar", status: "cross_knowledge" },
+    ]);
+  });
+
+  it("a Yes to a question naming two nodes backs neither directly", () => {
+    seedKafkaPulsar();
+    const item = raise("Have you used Kafka or Pulsar?");
+    const answered = answerNeeded(item.id, { answer: "Yes" }, { db, now: NOW });
+    expect(answered.careerGraph.written?.map((w) => [w.name, w.stance]).sort()).toEqual([["Kafka", "unclear"], ["Pulsar", "unclear"]]);
+    expect(assessKnowledge("Pulsar", { db }).status).toBe("cross_knowledge");
+  });
+
+  it("an unknown industry with no node gets a domain node holding the answer, and stays unknown on No", () => {
+    upsertCareerNode({ kind: "skill", name: "Kubernetes" }, { db });
+    const asked = "Any healthcare experience?";
+    const item = raise(asked);
+    const answered = answerNeeded(item.id, { answer: "No" }, { db, now: NOW });
+
+    expect(answered.careerGraph.unlinkedAnswers).toEqual([]);
+    expect(answered.careerGraph.written).toMatchObject([{ kind: "domain", stance: "denies", created: true }]);
+    const knowledge = applyKnowledgeFromConfig(config({ default: "manual" }), { db });
+    expect(knowledge.careerGraph?.(asked)).toMatchObject([{ status: "unknown", ownerAnswers: [answered.saved.topic] }]);
+  });
+
+  it("a Yes to an unknown industry makes it direct", () => {
+    upsertCareerNode({ kind: "skill", name: "Kubernetes" }, { db });
+    const item = raise("Any healthcare experience?");
+    answerNeeded(item.id, { answer: "Yes, two years building clinic scheduling software." }, { db, now: NOW });
+    const knowledge = applyKnowledgeFromConfig(config({ default: "manual" }), { db });
+    expect(knowledge.careerGraph?.("Any healthcare experience?")).toMatchObject([{ status: "direct" }]);
+  });
+
+  it("an answer naming no node is saved and reported unlinked, never forced onto the graph", () => {
+    upsertCareerNode({ kind: "skill", name: "Kubernetes" }, { db });
+    const item = raise("Do you have a driving licence?");
+    const answered = answerNeeded(item.id, { answer: "Yes" }, { db, now: NOW });
+    expect(answered.careerGraph.unlinkedAnswers).toEqual([answered.saved.topic]);
+    expect(listAllCareerEvidence({ db })).toEqual([]);
+  });
+
   it("refuses an explicit topic that already holds another question's answer", () => {
     rememberAnswer({ topic: "work-authorization", question: AUTH, answer: "Yes", savedBy: "owner" }, { db, now: NOW });
     const item = raise("Do you need relocation support?");
     expect(() => answerNeeded(item.id, { answer: "No", topic: "work-authorization" }, { db })).toThrow(/different question/);
     expect(listApplicantAnswers({ db })).toMatchObject([{ topic: "work-authorization", answer: "Yes" }]);
+  });
+});
+
+describe("career graph in the apply loop (PANT-2012)", () => {
+  function seedGraph() {
+    const pos = upsertCareerNode({ kind: "project", name: "Tessellate POS" }, { db });
+    const payments = upsertCareerNode({ kind: "domain", name: "payments" }, { db });
+    const fintech = upsertCareerNode({ kind: "domain", name: "fintech" }, { db });
+    const k8s = upsertCareerNode({ kind: "skill", name: "Kubernetes" }, { db });
+    addCareerEvidence({ nodeId: k8s.id }, { sourceKind: "document", source: "resume.pdf", passage: "Ran Kubernetes clusters." }, { db });
+    linkCareerNodes({ fromId: pos.id, toId: payments.id, relation: "in_domain" }, { db });
+    const edge = linkCareerNodes({ fromId: pos.id, toId: fintech.id, relation: "cross_knowledge", rationale: "card-present payment flows" }, { db });
+    addCareerEvidence({ edgeId: edge.id }, { sourceKind: "answer", source: "answer:fintech", passage: "POS work transfers to fintech", ownerConfirmed: true }, { db });
+  }
+
+  it("the knowledge port reports direct, transferable and unknown requirements of a question", () => {
+    seedGraph();
+    const knowledge = applyKnowledgeFromConfig(config({ default: "manual" }), { db });
+    expect(knowledge.careerGraph?.("Do you have Kubernetes experience?")).toEqual([{ requirement: "Kubernetes", status: "direct", ownerAnswers: [] }]);
+    expect(knowledge.careerGraph?.("Describe your fintech experience")).toEqual([{ requirement: "fintech", status: "cross_knowledge", ownerAnswers: [] }]);
+    expect(knowledge.careerGraph?.("Any healthcare experience?")).toEqual([{ requirement: "Healthcare", status: "unknown", ownerAnswers: [] }]);
+  });
+
+  it("the overview shows what the graph holds on an open question, and nothing when it holds nothing", () => {
+    seedGraph();
+    const key = seedGig("4000009");
+    raiseNeedsAnswer({ question: "Describe your fintech experience", kind: "textarea", options: null, gigKey: key, platform: "greenhouse" }, { db, now: NOW });
+    raiseNeedsAnswer({ question: "Do you have a driving licence?", kind: "text", options: null, gigKey: key, platform: "greenhouse" }, { db, now: NOW });
+
+    const overview = applyOverview({}, { db, now: NOW });
+    const byQuestion = Object.fromEntries(overview.needsAnswer.map((n) => [n.question, n]));
+    expect(byQuestion["Describe your fintech experience"]).toMatchObject({
+      careerGraph: [{ requirement: "fintech", status: "cross_knowledge", direct: [], crossKnowledge: [{ from: "Tessellate POS", rationale: "card-present payment flows" }] }],
+    });
+    expect(byQuestion["Do you have a driving licence?"]).not.toHaveProperty("careerGraph");
   });
 });
 

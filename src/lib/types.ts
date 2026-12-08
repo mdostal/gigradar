@@ -1074,6 +1074,16 @@ export interface DraftContent {
   profileEvidence?: Array<{ source: string; passage: string; offset: number }>;
   /** Passage used to select a stored resume by matching document bytes. */
   resumeChoiceEvidence?: { source: string; passage: string; offset: number };
+  /**
+   * PANT-2012: what the career knowledge graph said about the listing's
+   * requirements. `direct` may be claimed, `crossKnowledge` only framed as
+   * transferable, and `unknown` was neither claimed nor stated as a lack.
+   */
+  careerGraph?: {
+    direct: string[];
+    crossKnowledge: Array<{ from: string; to: string; rationale: string }>;
+    unknown: string[];
+  };
 }
 
 /**

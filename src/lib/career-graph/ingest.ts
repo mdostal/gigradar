@@ -28,12 +28,15 @@ import type { Evidence, ProfileNode } from "../profile-ingestion/tree.js";
 import { LINKEDIN_FILES } from "../profile-ingestion/deterministic.js";
 import {
   addCareerEvidence,
+  findCareerNode,
   linkCareerNodes,
+  listCareerEdges,
   listCareerNodes,
   upsertCareerNode,
   upsertSkillVersion,
   type CareerAttributes,
   type CareerEvidenceKind,
+  type CareerEvidenceStance,
   type CareerNode,
   type CareerNodeKind,
   type EvidenceInput,
@@ -41,6 +44,7 @@ import {
 import type { DbOption } from "../store/gigs.js";
 import { foldText, keyTokens } from "../store/text-key.js";
 import type { StoredApplicantAnswer } from "../store/types.js";
+import { domainsNamed } from "./requirements.js";
 
 const run = promisify(execFile);
 
@@ -50,6 +54,8 @@ export interface CareerIngestReport {
   evidence: number;
   /** Answers that named no node in the graph. Kept as answers; nothing was inferred from them. */
   unlinkedAnswers?: string[];
+  /** Each node an answer was written to, and what the answer says about it (PANT-2012). */
+  written?: Array<{ topic: string; nodeId: number; kind: CareerNodeKind; name: string; stance: CareerEvidenceStance; created: boolean }>;
   /** Registry rows for the repos this report read. */
   repoSources?: CorpusSourceInput[];
   failures: Array<{ source: string; reason: string }>;
@@ -160,34 +166,191 @@ function mentions(textWords: Set<string>, name: string): boolean {
   return nameWords.length > 0 && nameWords.every((word) => textWords.has(word));
 }
 
+// What an owner's answer says, read conservatively (PANT-2012). "affirms" is
+// an allowlist of whole answer shapes, never a prefix plus a blocklist:
+//   - a plain yes, alone or followed by a duration, a context phrase ("at a
+//     clinic network"), an experience clause, or a short phrase naming the
+//     asked node ("Yes, Kafka");
+//   - a duration ("4 years", "over two years running it");
+//   - "I (have|'ve|had) <experience verb> <object>", where the object is a
+//     pronoun ("it", "them") or names one of the nodes the answer is about.
+// A bare "I have" / "I do", a bare number ("3", "1 day", "3/10"), and any
+// answer containing a hedge, a negation or a zero word ("zero", "yet to",
+// "nothing") are never "affirms". Anything unrecognised is "unclear": it
+// stays on the node without backing it (see backsDirectly()), so a wrong
+// guess costs one more question to the owner, never an invented claim.
+const TRANSFER_CUE = /\b(?:transfer\w*|similar|comparable|adjacent|related|equivalent|analogous|closest|not directly|no direct\w*|indirect\w*|instead)\b/;
+const NEGATIVE_START = /^(?:no|nope|none|never|not|n\/a|na|0|zero|nothing|i (?:do not|don't|dont|have not|haven't|havent|never|lack))\b/;
+const NEGATION = /\b(?:no|not|never|none|don't|dont|haven't|havent|didn't|didnt|can't|cant|cannot|without|lack\w*)\b/;
+const ZERO = /\b(?:0|zero|nothing|nil|yet to|not yet)\b/;
+// Words that turn a would-be "yes" into a qualified or second-hand one.
+const HEDGE = /\b(?:little|limited|minimal\w*|barely|hardly|scarcely|slight\w*|only|just|mostly|mainly|somewhat|basic|basics|exposure|read|reading|learning|studying|plan\w*|wish|hope|would|could|might|afraid|tutorials?|course|courses|hobby|toy|briefly|once|heard|know of|aware|familiar|meaning|try|trying|tried|look|looked|docs|documentation|friends?|colleagues?|team|teammates?|coworkers?|competitor|next to|around it|watched|seen|saw|weekend|side project|ago)\b/;
+const YES = "(?:yes|yeah|yep|yup|y|true|correct|absolutely|definitely|certainly|of course|indeed)";
+const NUMBER = "(?:\\d+(?:\\.\\d+)?\\+?|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|several|many)";
+const DURATION = `(?:(?:over|more than|about|around|almost|nearly|roughly|approximately|at least) )?${NUMBER} ?\\+? (?:years?|yrs?|months?)`;
+const DURATION_TAIL = "(?: (?:of|with|at|in|on|across|running|using|building|operating|managing|maintaining|developing|working|leading|shipping)\\b.*)?";
+const EXP_VERB = "(?:led|lead|built|ran|run|used|use|worked|work|managed|shipped|designed|owned|maintained|operated|deployed|architected|implemented|developed|administered|configured|programmed|wrote|written|migrated|scaled|tuned|integrated|launched|delivered|had (?:hands-on |professional )?experience|experience)";
+const EXP_CLAUSE = new RegExp(
+  `^(?:i(?: have|'ve| had| did| do)? |i've )(?:(?:professionally|extensively|personally|directly|regularly|daily|also|actively|hands-on) )?${EXP_VERB}(?: (?:with|on|in|for))? (.+)$`,
+);
+const PRONOUN_OBJECT = /^(?:it|this|that|them|these|those|both|each|all of them|the same)\b/;
+const CONTEXT_PHRASE = /^(?:at|in|for|with|on|across|since|during|while|through|as)\b/;
+const ATTACHED = new RegExp(`^${YES}(?:\\s*[,.!;:\\u2013\\u2014-]\\s*|\\s+)(.+)$`);
+
+/** True when an experience clause's object is a pronoun or names one of `subjects`. */
+function clauseAffirms(clause: string, subjects: readonly string[]): boolean {
+  const match = EXP_CLAUSE.exec(clause);
+  if (!match) return false;
+  // The object runs up to a trailing context phrase: "Pulsar at Acme for 3 years" -> "Pulsar".
+  const object = (match[1] ?? "").split(/ (?:at|for|in|on|across|since|during|over|while|as)\b/)[0] ?? "";
+  if (PRONOUN_OBJECT.test(object)) return true;
+  const objectWords = words(object);
+  return subjects.some((name) => mentions(objectWords, name));
+}
+
 /**
- * Attaches each confirmed answer (except profile rules, which the tree
- * import already applied) as owner-confirmed evidence to every graph node
- * whose name it mentions. An answer that names no node is reported, not
- * dropped and not interpreted.
+ * Whether an answer affirms, denies, frames transferable experience, or is
+ * unclear (the default). `subjects` are the names of the nodes the answer
+ * is about; an experience clause affirms only when its object is a pronoun
+ * or names one of them ("I used a competitor" affirms nothing).
  */
-export function importApplicantAnswers(answers: StoredApplicantAnswer[], opts: DbOption = {}): CareerIngestReport {
-  const report: CareerIngestReport = { ...emptyReport(), unlinkedAnswers: [] };
-  // Short generic names ("Go", "C") would match too much; a node needs a name of 3+ characters to be matched by mention.
-  const nodes = listCareerNodes({}, opts).filter((node) => node.name.trim().length >= 3);
+export function answerStance(answer: string, subjects: readonly string[] = []): CareerEvidenceStance {
+  const text = answer
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[.!\s]+$/, "");
+  if (!text) return "unclear";
+  if (TRANSFER_CUE.test(text)) return "transferable";
+  if (NEGATIVE_START.test(text)) return "denies";
+  if (HEDGE.test(text) || NEGATION.test(text) || ZERO.test(text)) return "unclear";
+  return affirmingShape(text, subjects) ? "affirms" : "unclear";
+}
+
+function affirmingShape(text: string, subjects: readonly string[]): boolean {
+  if (new RegExp(`^${YES}$`).test(text)) return true;
+  if (new RegExp(`^${DURATION}${DURATION_TAIL}$`).test(text)) return true;
+  if (clauseAffirms(text, subjects)) return true;
+  const attached = ATTACHED.exec(text);
+  if (!attached) return false;
+  const rest = attached[1] ?? "";
+  if (new RegExp(`^${DURATION}${DURATION_TAIL}$`).test(rest)) return true;
+  if (CONTEXT_PHRASE.test(rest)) return true;
+  if (clauseAffirms(rest, subjects)) return true;
+  // "Yes, Kafka": a short phrase that names a node the answer is about.
+  const restWords = words(rest);
+  return rest.split(" ").length <= 4 && subjects.some((name) => mentions(restWords, name));
+}
+
+type AnswerInput = Pick<StoredApplicantAnswer, "topic" | "question" | "answer" | "category">;
+
+/**
+ * Attaches answers to the nodes they name, each with its stance. An
+ * affirming answer backs a node only when the answer itself names it, or
+ * the question names that one node alone: a "Yes" to "Kafka or Pulsar?"
+ * claims neither. With `createDomains`, an industry the question names that
+ * the graph has no node for gets a domain node, so the answer is kept.
+ */
+function attachAnswers(
+  answers: AnswerInput[],
+  sourceKind: "answer" | "owner",
+  opts: DbOption & { createDomains?: boolean },
+): CareerIngestReport {
+  const report: CareerIngestReport = { ...emptyReport(), unlinkedAnswers: [], written: [] };
   for (const answer of answers) {
     if (answer.category === PROFILE_RULE_CATEGORY) continue;
-    const textWords = words(`${answer.question}\n${answer.answer}`);
-    const hits = nodes.filter((node) => mentions(textWords, node.name));
+    // Short generic names ("Go", "C") would match too much; a node needs a name of 3+ characters to be matched by mention.
+    const nodes = listCareerNodes({}, opts).filter((node) => node.name.trim().length >= 3);
+    const questionWords = words(answer.question);
+    const answerWords = words(answer.answer);
+    const hits = nodes
+      .filter((node) => mentions(questionWords, node.name) || mentions(answerWords, node.name))
+      .map((node) => ({ node, created: false }));
+    if (opts.createDomains) {
+      const sameName = (x: string, y: string) => mentions(words(x), y) && mentions(words(y), x);
+      for (const { domain, words: named } of domainsNamed([answer.question])) {
+        // A question that says "fintech" where the graph has a fintech node is about that node, not also the umbrella domain.
+        if (hits.some(({ node }) => [domain, ...named].some((word) => sameName(word, node.name)))) continue;
+        const existing = findCareerNode("domain", domain, opts);
+        const node = existing ?? upsertCareerNode({ kind: "domain", name: domain }, opts);
+        hits.push({ node, created: !existing });
+        if (!existing) report.nodes++;
+      }
+    }
     if (!hits.length) {
       report.unlinkedAnswers!.push(answer.topic);
       continue;
     }
-    for (const node of hits) {
+    const stance = answerStance(answer.answer, hits.map(({ node }) => node.name));
+    const questionOnlyOne = hits.filter(({ node }) => mentions(questionWords, node.name)).length === 1;
+    const namedInAnswer = hits.filter(({ node }) => mentions(answerWords, node.name)).map(({ node }) => node);
+    for (const { node, created } of hits) {
+      const nodeStance = nodeStanceFor(node, stance, {
+        namedInAnswer,
+        answerNamesIt: mentions(answerWords, node.name),
+        questionOnlyOne,
+        opts,
+      });
       addCareerEvidence(
         { nodeId: node.id },
-        { sourceKind: "answer", source: `answer:${answer.topic}`, passage: `${answer.question}\n${answer.answer}`, ownerConfirmed: true },
+        { sourceKind, source: `answer:${answer.topic}`, passage: `${answer.question}\n${answer.answer}`, ownerConfirmed: true, stance: nodeStance },
         opts,
       );
       report.evidence++;
+      report.written!.push({ topic: answer.topic, nodeId: node.id, kind: node.kind, name: node.name, stance: nodeStance, created });
     }
   }
   return report;
+}
+
+/**
+ * What one answer says about one node it touches. An answer that names
+ * other nodes and not this one is about those, never an affirmation of this
+ * one ("Just Kafka" to "Describe your Pulsar experience"): it is
+ * `transferable` when one of them is the source of a cross-knowledge edge to
+ * this node, otherwise `unclear`. A bare "Yes" to a question naming several
+ * nodes claims none of them.
+ */
+function nodeStanceFor(
+  node: CareerNode,
+  stance: CareerEvidenceStance,
+  ctx: { namedInAnswer: CareerNode[]; answerNamesIt: boolean; questionOnlyOne: boolean; opts: DbOption },
+): CareerEvidenceStance {
+  if (ctx.answerNamesIt || (stance !== "affirms" && stance !== "unclear")) return stance;
+  const others = ctx.namedInAnswer.filter((other) => other.id !== node.id);
+  if (others.length) {
+    const adjacent = listCareerEdges({ nodeId: node.id, relation: "cross_knowledge" }, ctx.opts).some(
+      (edge) => edge.toId === node.id && others.some((other) => other.id === edge.fromId),
+    );
+    return adjacent ? "transferable" : "unclear";
+  }
+  return stance === "affirms" && !ctx.questionOnlyOne ? "unclear" : stance;
+}
+
+/**
+ * Attaches each confirmed answer (except profile rules, which the tree
+ * import already applied) as owner-confirmed evidence to every graph node
+ * whose name it mentions, with what the answer says about it: only an
+ * answer that affirms the node backs it as direct experience. An answer
+ * that names no node is reported, not dropped and not interpreted.
+ */
+export function importApplicantAnswers(answers: StoredApplicantAnswer[], opts: DbOption = {}): CareerIngestReport {
+  return attachAnswers(answers, "answer", opts);
+}
+
+/**
+ * Writes the owner's answer to an open question back to the graph straight
+ * away (PANT-2012), as the owner's own statement on every node it names. A
+ * "no", or an answer framed around related work, is kept on the node but
+ * never backs it, so the requirement keeps its status (cross-knowledge
+ * stays cross-knowledge, unknown stays unknown) and the saved answer
+ * settles the question. An industry the question names with no node yet
+ * gets a domain node, so no answer is left out of the graph.
+ */
+export function writeBackOwnerAnswer(answer: AnswerInput, opts: DbOption = {}): CareerIngestReport {
+  return attachAnswers([answer], "owner", { ...opts, createDomains: true });
 }
 
 /** Dependency names that identify a framework or platform worth a skill node. Generic technology names only. */
