@@ -2201,7 +2201,9 @@ Greenhouse, is PANT-1857).
     field, transferable experience the applicant can frame instead. The
     question goes to `needs-answer`. The graph never supplies an answer,
     and on a yes/no choice transferable experience leaves the owner's own
-    "No" standing.
+    "No" standing. A negative the owner gave through `answerNeeded()` for
+    that requirement (its topic is in the requirement's `ownerAnswers`) is
+    never contradicted: the owner is asked once, and that answer stands.
 - **The run.** `runApplyItem()` goes through these steps and stops at the
   first that ends the attempt:
   1. `findDuplicate` reports a prior application: `duplicate`, nothing
@@ -3797,6 +3799,26 @@ in this repo.
 - **Readers.** The MCP tools above, application drafting and the apply
   engine (PANT-2012). Grounding resumes in the graph is the next stage
   (PANT-2013).
+  - **Evidence stance.** `career_evidence.stance` records what an answer
+    says about the node it is attached to: `affirms`, `denies`,
+    `transferable` or `unclear` (null for a source's own passage). Only
+    null or `affirms` backs a node (`backsDirectly()`); `assessKnowledge()`
+    ignores the rest for `direct` and for the cross-knowledge rank. So an
+    owner's "No" to a cross-knowledge-only skill leaves it
+    `cross_knowledge`, and a "No" to an unknown leaves it `unknown`.
+    `answerStance()` (`ingest.ts`) reads the stance: words like "similar"
+    or "not directly" make it `transferable`, a leading no/none/never
+    `denies`, a leading yes or number `affirms`. A "yes" to a question
+    naming several nodes is `unclear` on each one the answer does not name.
+  - **Write-back.** `answerNeeded()` writes the owner's answer through
+    `writeBackOwnerAnswer()`: source kind `owner`, source `answer:<topic>`,
+    owner-confirmed, with its stance, on every node the question or answer
+    names. An industry the question names (`DOMAIN_SIGNALS`,
+    `domainsNamed()`) that the graph lacks gets a domain node, so a
+    healthcare answer is kept in the graph rather than only reported
+    unlinked. A domain node is `direct` when work links to it `in_domain`
+    or the owner's answer affirms it. `assessKnowledge()` reports the
+    topics of these owner answers as `ownerAnswers`.
   - `careerGraphRequirements()` (`requirements.ts`) finds the requirements
     a listing or a screening question names: every skill, domain or
     deployment node whose whole name appears (3+ characters), and every
@@ -3933,7 +3955,11 @@ so it runs in vitest and CI.
   without the graph (a bare negative) must fail. Engine fixtures check
   that a saved negative the graph contradicts goes to `needs-answer`
   where recall alone would have sent it, and that the owner's "No" on a
-  yes/no choice stands.
+  yes/no choice stands. Round-trip fixtures run the real store on an
+  in-memory database of their own (`openIsolatedDb()`): seed the graph,
+  the question goes to `needs-answer`, the owner answers "No" or "None",
+  and the same question must resolve from the saved answer with the
+  requirement's status unchanged and nothing left open.
 
 ## The owner's private overlay
 

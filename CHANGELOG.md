@@ -35,6 +35,17 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **Answering "No" no longer adds the skill to your experience.** An
+  answer from the needs-answer inbox was written into the career graph
+  as direct experience whatever it said, so a "No" about a tool you only
+  had related experience in made drafts list it as yours, and the same
+  question was asked again forever. Answers now carry a stance: only an
+  answer that affirms the experience counts as direct; a "No" or an
+  answer framed around related work is kept but leaves the requirement
+  transferable or unknown, and your answer is used from then on. An
+  industry the graph had no node for (healthcare, say) gets one, so your
+  answer is kept (PANT-2012).
+
 - **Search keywords survive a round trip through the MCP server.**
   `get_config` masked `keywords` and `redKeywords` as if they were
   secrets, so saving the view back wrote "[redacted]" into your criteria.
