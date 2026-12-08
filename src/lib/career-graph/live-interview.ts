@@ -1,0 +1,940 @@
+// The live career interviewer (PANT-2019): a multi-turn conversation over
+// the Career Knowledge Graph that runs after ingestion (the corpus crawl and
+// graph build) and asks only about what the graph is thin on.
+//
+// - A session opens with what the graph already holds on its topic (sources,
+//   linked skills, answered facets) and the gaps: unanswered facets, missing
+//   numbers, inferences no one confirmed, skills with no version timeline.
+// - Each owner answer is written straight into the graph as owner-confirmed
+//   evidence, with its structured parts (skills, versions, links, domains,
+//   outcomes, cross_knowledge edges) as linked nodes, and the turn returns a
+//   "Saved to graph" diff. A turn can be taken back: what it created is
+//   removed and what it replaced is put back.
+// - The next question is a follow-up on the same facet when the answer left
+//   something out (a number, why a technology was chosen, what it was weighed
+//   against, what broke at scale), up to two, then the next gap.
+// - Topics come from the gap map and from draft sentences the grounding
+//   review flagged (`unverified-negative`, `unsourced`, PANT-2010). One
+//   session is active at a time; others are paused and can be resumed.
+//
+// The conversation itself (phrasing, reading the owner's answer for
+// structure) belongs to whoever drives it: an agent over MCP passes what it
+// extracted as `extracted`; the CLI asks for it. This module stays
+// deterministic: it never calls an LLM, and it never writes a negative. A
+// skip only stops a question coming back.
+import { listDrafts } from "../store/drafts.js";
+import { getDb, withTransaction } from "../store/db.js";
+import {
+  addCareerEvidence,
+  findCareerEdge,
+  findCareerNode,
+  getCareerNode,
+  linkCareerNodes,
+  listAllCareerEvidence,
+  listCareerEdges,
+  listCareerFacets,
+  listCareerNodes,
+  listSkillVersions,
+  removeCareerEdge,
+  removeCareerEvidenceBySource,
+  removeCareerNode,
+  removeSkillVersion,
+  restoreCareerFacet,
+  saveCareerFacet,
+  setCareerNodeSummary,
+  upsertCareerNode,
+  type CareerEdgeRelation,
+  type CareerEvidence,
+  type CareerFacet,
+  type CareerNode,
+  type CareerNodeKind,
+} from "../store/career-graph.js";
+import {
+  addInterviewFocus,
+  addInterviewTurn,
+  createInterviewSession,
+  getActiveInterviewSession,
+  getInterviewSession,
+  listInterviewSessions,
+  listInterviewTurns,
+  markInterviewTurnRetracted,
+  setInterviewSessionStatus,
+  setInterviewTurnMutations,
+  type InterviewMutation,
+  type InterviewOrigin,
+  type InterviewProbe,
+  type InterviewSession,
+  type InterviewStatus,
+  type InterviewTurn,
+} from "../store/career-interviews.js";
+import type { DbOption } from "../store/gigs.js";
+import { UNVERIFIED_CLAIM_REASONS } from "../content/review.js";
+import { applyAnswerParts, QUESTIONS, type AnswerParts } from "./interview.js";
+import { proposeCrossKnowledge, searchCareerGraph } from "./query.js";
+
+// ---------------------------------------------------------------- gap map
+
+/**
+ * What the live interviewer asks about, per node kind, in the order it asks:
+ * numbers and trade-offs first, since those are what drafts and resumes most
+ * often lack. A skill's `dates` facet is its version timeline.
+ */
+export const INTERVIEW_FACETS: Partial<Record<CareerNodeKind, CareerFacet[]>> = {
+  project: ["summary", "stack", "outcomes", "scale", "decisions", "architecture", "role", "links", "domain", "dates"],
+  employer: ["role", "outcomes", "dates", "summary", "domain"],
+  client: ["summary", "outcomes", "domain"],
+  skill: ["dates", "decisions"],
+};
+
+const SKILL_QUESTIONS: Partial<Record<CareerFacet, (node: CareerNode) => string>> = {
+  dates: (n) => `Walk me through the versions of ${n.name} you've used and roughly when (e.g. ${n.name} 8 from 2015 to 2019).`,
+  decisions: (n) => `Where did you choose ${n.name} over an alternative, or replace it with something else? What decided it, and what would you pick today?`,
+};
+
+export interface NodeGaps {
+  nodeId: number;
+  kind: CareerNodeKind;
+  name: string;
+  /** Evidence rows on the node and its edges, by source kind. */
+  sources: Record<string, number>;
+  /** Interview facets with no answer and no skip. */
+  missingFacets: CareerFacet[];
+  /** Linked skills, links and domains only a document or repo states: the owner never confirmed them. */
+  unconfirmed: string[];
+  /** Whether any outcome or answer about the node carries a number. */
+  hasMetric: boolean;
+  /** Skills only: no version timeline yet. */
+  noVersions: boolean;
+  /** Higher means more worth asking about now. */
+  score: number;
+}
+
+export interface CareerGapMap {
+  nodes: NodeGaps[];
+  totals: { nodes: number; missingFacets: number; unconfirmed: number; withoutMetric: number };
+}
+
+const YEAR = /\b(19|20)\d{2}\b/g;
+/** True when the text holds a number that is not just a year. */
+export function hasMetric(text: string): boolean {
+  return /\d/.test(text.replace(YEAR, ""));
+}
+
+interface GraphIndex {
+  nodes: Map<number, CareerNode>;
+  edgesByNode: Map<number, ReturnType<typeof listCareerEdges>>;
+  evidence: Map<string, CareerEvidence[]>;
+}
+
+function indexGraph(opts: DbOption): GraphIndex {
+  const nodes = new Map(listCareerNodes({}, opts).map((node) => [node.id, node]));
+  const edgesByNode = new Map<number, ReturnType<typeof listCareerEdges>>();
+  for (const edge of listCareerEdges({}, opts)) {
+    for (const id of [edge.fromId, edge.toId]) edgesByNode.set(id, [...(edgesByNode.get(id) ?? []), edge]);
+  }
+  const evidence = new Map<string, CareerEvidence[]>();
+  for (const item of listAllCareerEvidence(opts)) evidence.set(item.target, [...(evidence.get(item.target) ?? []), item]);
+  return { nodes, edgesByNode, evidence };
+}
+
+function gapsFor(node: CareerNode, index: GraphIndex, opts: DbOption): NodeGaps {
+  const facets = listCareerFacets(node.id, opts);
+  const done = new Set(facets.map((facet) => facet.facet));
+  const missingFacets = (INTERVIEW_FACETS[node.kind] ?? []).filter((facet) => !done.has(facet));
+  const edges = index.edgesByNode.get(node.id) ?? [];
+  const sources: Record<string, number> = {};
+  const targets = [`node:${node.id}`, ...edges.map((edge) => `edge:${edge.id}`)];
+  for (const target of targets) for (const item of index.evidence.get(target) ?? []) sources[item.sourceKind] = (sources[item.sourceKind] ?? 0) + 1;
+
+  const unconfirmed: string[] = [];
+  for (const edge of edges) {
+    if (edge.fromId !== node.id || !["uses_skill", "deployed_as", "in_domain"].includes(edge.relation)) continue;
+    const items = index.evidence.get(`edge:${edge.id}`) ?? [];
+    if (items.length && !items.some((item) => item.ownerConfirmed)) unconfirmed.push(index.nodes.get(edge.toId)?.name ?? "?");
+  }
+  if (node.summary && !(index.evidence.get(`node:${node.id}`) ?? []).some((item) => item.ownerConfirmed) && !done.has("summary")) {
+    unconfirmed.unshift(`summary: ${node.summary.slice(0, 120)}`);
+  }
+
+  const outcomes = edges.filter((edge) => edge.fromId === node.id && edge.relation === "achieved").map((edge) => index.nodes.get(edge.toId)?.name ?? "");
+  const answers = facets.flatMap((facet) => (facet.value ? [facet.value] : []));
+  const metric = [...outcomes, ...answers].some(hasMetric);
+  const noVersions = node.kind === "skill" && listSkillVersions(node.id, opts).length === 0;
+
+  const evidenceTotal = Object.values(sources).reduce((sum, n) => sum + n, 0);
+  const score =
+    missingFacets.length * 2 +
+    unconfirmed.length * 2 +
+    (metric || node.kind === "skill" ? 0 : 4) +
+    (noVersions ? 2 : 0) +
+    Math.min(evidenceTotal, 10); // more evidence: more the owner has to say, and more an inference may be wrong
+  return { nodeId: node.id, kind: node.kind, name: node.name, sources, missingFacets, unconfirmed, hasMetric: metric, noVersions, score };
+}
+
+/**
+ * The thin spots of the graph, worst first: per project, employer, client
+ * and skill, the facets nobody answered, inferences nobody confirmed, a
+ * missing number and a missing version timeline. A skill only appears when
+ * some project, role or employer uses it (a bare skill name is not worth an
+ * interview).
+ */
+export function buildGapMap(opts: DbOption & { limit?: number; nodeIds?: number[] } = {}): CareerGapMap {
+  const index = indexGraph(opts);
+  const used = new Set(listCareerEdges({ relation: "uses_skill" }, opts).map((edge) => edge.toId));
+  const nodes = [...index.nodes.values()]
+    .filter((node) => (opts.nodeIds ? opts.nodeIds.includes(node.id) : INTERVIEW_FACETS[node.kind] && (node.kind !== "skill" || used.has(node.id))))
+    .map((node) => gapsFor(node, index, opts))
+    .filter((gaps) => gaps.missingFacets.length || gaps.unconfirmed.length || (!gaps.hasMetric && gaps.kind !== "skill") || gaps.noVersions)
+    .sort((a, b) => b.score - a.score || a.nodeId - b.nodeId);
+  return {
+    nodes: nodes.slice(0, opts.limit ?? nodes.length),
+    totals: {
+      nodes: nodes.length,
+      missingFacets: nodes.reduce((sum, gaps) => sum + gaps.missingFacets.length, 0),
+      unconfirmed: nodes.reduce((sum, gaps) => sum + gaps.unconfirmed.length, 0),
+      withoutMetric: nodes.filter((gaps) => !gaps.hasMetric && gaps.kind !== "skill").length,
+    },
+  };
+}
+
+// ---------------------------------------------------------------- topics
+
+export interface InterviewTopicSuggestion {
+  /** Pass to start_career_interview / switch_career_interview_topic as `suggestionKey`. */
+  key: string;
+  kind: "blocker" | "gap" | "resume";
+  title: string;
+  focusNodeIds: number[];
+  reason: string;
+  priority: "high" | "medium" | "low";
+  /** For a paused interview on the same topic: resume it instead of starting over. */
+  sessionId?: number;
+  /** For a draft blocker: the draft and its flagged sentence. */
+  blocker?: { gigKey: string; sentence: string; reason: string; requirement: string | null };
+}
+
+const NOT_A_REQUIREMENT = new Set(
+  "i i'm i've i'd me my we our no not never without lack lacks lacking little limited minimal have has had do does did don't haven't hasn't didn't experience experienced background expertise knowledge exposure hands-on direct prior professional any much worked work used use built shipped deployed familiar with in on of the a an and or but yet so to for years year".split(" "),
+);
+
+/** The thing a flagged sentence says the applicant lacks: its capitalized or technical words ("LangGraph", "Spring Boot", "C#"). Null when nothing stands out. */
+export function requirementHint(sentence: string): string | null {
+  const words = sentence.replace(/[,;:!?()"]/g, " ").split(/\s+/).filter(Boolean);
+  const picked: string[] = [];
+  let run: string[] = [];
+  const flush = () => {
+    if (run.length) picked.push(run.join(" "));
+    run = [];
+  };
+  words.forEach((raw, i) => {
+    const word = raw.replace(/\.$/, "");
+    const technical = /[A-Z]/.test(word.slice(i === 0 ? 1 : 0)) || /[\d#+.]/.test(word);
+    if (technical && !NOT_A_REQUIREMENT.has(word.toLowerCase())) run.push(word);
+    else flush();
+  });
+  flush();
+  return picked.length ? picked.join(", ") : null;
+}
+
+function blockerSuggestions(opts: DbOption): InterviewTopicSuggestion[] {
+  const out = new Map<string, InterviewTopicSuggestion>();
+  for (const draft of listDrafts({}, opts)) {
+    if (draft.status !== "draft" && draft.status !== "approved") continue;
+    for (const warning of draft.content.grounding?.warnings ?? []) {
+      if (!UNVERIFIED_CLAIM_REASONS.has(warning.reason)) continue;
+      const requirement = warning.reason === "unverified-negative" ? requirementHint(warning.sentence) : null;
+      const topicText = requirement ?? warning.sentence;
+      const key = `blocker:${topicText.toLowerCase().replace(/\s+/g, " ").slice(0, 80)}`;
+      if (out.has(key)) continue;
+      const focus = searchCareerGraph(topicText, { ...opts, limit: 3 })
+        .filter((hit) => hit.matchedIn.includes("name") && INTERVIEW_FACETS[hit.node.kind])
+        .map((hit) => hit.node.id);
+      out.set(key, {
+        key,
+        kind: "blocker",
+        title: requirement ? `Your experience with ${requirement}` : `Back up: "${warning.sentence.slice(0, 100)}"`,
+        focusNodeIds: focus,
+        reason:
+          warning.reason === "unverified-negative"
+            ? `A draft (${draft.gigKey}) says you lack this, and nothing you confirmed says so. The graph has nothing either way: tell it what you have.`
+            : `A draft (${draft.gigKey}) makes this claim with no source in the graph.`,
+        priority: "high",
+        blocker: { gigKey: draft.gigKey, sentence: warning.sentence, reason: warning.reason, requirement },
+      });
+    }
+  }
+  return [...out.values()];
+}
+
+/**
+ * Prioritized next topics: paused interviews first (pick up where you left
+ * off), then draft sentences the grounding review flagged as unbacked, then
+ * the graph's thinnest nodes. Nodes an open interview already covers are
+ * left out of the gap topics.
+ */
+export function suggestInterviewTopics(opts: DbOption & { limit?: number } = {}): InterviewTopicSuggestion[] {
+  const open = listInterviewSessions({}, opts).filter((session) => session.status !== "completed");
+  const covered = new Set(open.flatMap((session) => session.focusNodeIds));
+  const resume: InterviewTopicSuggestion[] = open
+    .filter((session) => session.status === "paused")
+    .map((session) => ({
+      key: `resume:${session.id}`,
+      kind: "resume",
+      title: `Resume: ${session.topic}`,
+      focusNodeIds: session.focusNodeIds,
+      reason: "Paused interview with questions left.",
+      priority: "medium",
+      sessionId: session.id,
+    }));
+  const gaps: InterviewTopicSuggestion[] = buildGapMap(opts)
+    .nodes.filter((gaps) => !covered.has(gaps.nodeId))
+    .map((gaps) => {
+      const parts = [
+        gaps.unconfirmed.length ? `${gaps.unconfirmed.length} unconfirmed inference(s)` : "",
+        !gaps.hasMetric && gaps.kind !== "skill" ? "no numbers yet" : "",
+        gaps.noVersions ? "no version timeline" : "",
+        gaps.missingFacets.length ? `unanswered: ${gaps.missingFacets.join(", ")}` : "",
+      ].filter(Boolean);
+      return {
+        key: `node:${gaps.nodeId}`,
+        kind: "gap" as const,
+        title: `Deep dive: ${gaps.name} (${gaps.kind})`,
+        focusNodeIds: [gaps.nodeId],
+        reason: parts.join("; "),
+        priority: gaps.score >= 16 ? ("high" as const) : gaps.score >= 8 ? ("medium" as const) : ("low" as const),
+      };
+    });
+  const order = { high: 0, medium: 1, low: 2 };
+  const blockers = blockerSuggestions(opts);
+  return [...resume, ...blockers, ...gaps.sort((a, b) => order[a.priority] - order[b.priority])].slice(0, opts.limit ?? 10);
+}
+
+// ---------------------------------------------------------------- questions
+
+export interface InterviewQuestion {
+  /** The node the answer will be saved on. Null for a requirement no node holds yet (a draft blocker): name one with `nodeId` or `attachTo` when answering. */
+  nodeId: number | null;
+  nodeName: string | null;
+  facet: CareerFacet | null;
+  probe: InterviewProbe;
+  text: string;
+}
+
+const CHOICE = /\b(chose|choose|chosen|picked|pick|went with|opted|decided|switched|migrated|moved (from|to|off)|replaced|instead of|rather than|adopted|standardi[sz]ed on)\b/i;
+const WHY = /\b(because|since|so that|so we|due to|trade-?offs?|in order to|the reason|which meant|to avoid|cheaper|faster|simpler|safer|needed|couldn't|could not|wasn't|was not)\b/i;
+const MIGRATION = /\b(migrat\w*|replac\w*|switch\w*|moved (from|off)|rewr(o|i)te\w*|ported|instead of|rather than)\b/i;
+const FAILURE = /\b(outage|incident|fail\w*|broke|broken|bug\w*|downtime|rollback|post-?mortem|on-?call|degrad\w*|bottleneck\w*|hot ?spot|limit\w*|throttl\w*|backlog)\b/i;
+
+const METRIC_PROBE: Partial<Record<CareerFacet, (n: string) => string>> = {
+  outcomes: (n) => `Can you put a number on that for ${n}? Before and after, a percentage, money, latency, users: even a rough range is useful.`,
+  scale: (n) => `Roughly how big did ${n} get? Users, requests per second, data volume, team size, uptime.`,
+  role: (n) => `How big was what you owned on ${n}? People led, services, budget, or share of the codebase.`,
+  architecture: (n) => `What load was that architecture of ${n} built for? Requests, data volume, number of services or regions.`,
+  decisions: (n) => `What did that decision on ${n} change, measurably? Cost, speed, incidents, delivery time.`,
+};
+
+/** Picks a follow-up on the facet just answered, or null to move on. Each probe is asked once per facet; at most two follow-ups. */
+export function chooseFollowUp(
+  node: { name: string },
+  facet: CareerFacet,
+  answer: string,
+  asked: ReadonlySet<InterviewProbe>,
+): { probe: InterviewProbe; text: string } | null {
+  if (asked.size - (asked.has("gap") ? 1 : 0) - (asked.has("confirm") ? 1 : 0) >= 2) return null;
+  if (facet === "dates" || facet === "links" || facet === "summary") return null;
+  const n = node.name;
+  if (!asked.has("metric") && METRIC_PROBE[facet] && !hasMetric(answer)) return { probe: "metric", text: METRIC_PROBE[facet]!(n) };
+  if (!asked.has("why") && CHOICE.test(answer) && !WHY.test(answer)) {
+    return { probe: "why", text: `Why that choice on ${n}? What problem made it the right call at the time, and what did it cost you?` };
+  }
+  if (!asked.has("comparison") && (MIGRATION.test(answer) || facet === "decisions" || (facet === "stack" && CHOICE.test(answer)))) {
+    return { probe: "comparison", text: `What did you weigh it against on ${n}, and with the same constraints, what would you choose today?` };
+  }
+  if (!asked.has("failure") && (facet === "architecture" || facet === "scale") && !FAILURE.test(answer)) {
+    return { probe: "failure", text: `What broke or bottlenecked on ${n} as it grew, and how did you handle it?` };
+  }
+  return null;
+}
+
+function linkedNames(node: CareerNode, relation: CareerEdgeRelation, opts: DbOption, onlyUnconfirmed = false): string[] {
+  return listCareerEdges({ nodeId: node.id, relation }, opts)
+    .filter((edge) => edge.fromId === node.id)
+    .filter((edge) => {
+      if (!onlyUnconfirmed) return true;
+      const items = listAllEvidenceFor(`edge:${edge.id}`, opts);
+      return items.length > 0 && !items.some((item) => item.ownerConfirmed);
+    })
+    .map((edge) => getCareerNode(edge.toId, opts)?.name ?? "?");
+}
+
+function listAllEvidenceFor(target: string, opts: DbOption): CareerEvidence[] {
+  return listAllCareerEvidence(opts).filter((item) => item.target === target);
+}
+
+/** The first question on a facet, grounded in what the graph already holds so the owner confirms instead of retyping. */
+export function gapQuestion(node: CareerNode, facet: CareerFacet, opts: DbOption = {}): { probe: InterviewProbe; text: string } {
+  if (node.kind === "skill") return { probe: "gap", text: (SKILL_QUESTIONS[facet] ?? QUESTIONS[facet])(node) };
+  if (facet === "summary" && node.summary) {
+    return { probe: "confirm", text: `From your documents I have ${node.name} as: "${node.summary.slice(0, 240)}". Is that right? Correct it or add who it was for.` };
+  }
+  if (facet === "stack") {
+    const skills = linkedNames(node, "uses_skill", opts, true);
+    if (skills.length) {
+      return {
+        probe: "confirm",
+        text: `Your sources show ${node.name} using ${skills.slice(0, 8).join(", ")}. Is that the stack you'd stand behind? Which versions, and what did you pick each over?`,
+      };
+    }
+  }
+  if (facet === "links") {
+    const links = linkedNames(node, "deployed_as", opts, true);
+    if (links.length) return { probe: "confirm", text: `I found ${links.slice(0, 5).join(", ")} for ${node.name}. Are those yours and still live? Any others (stores, marketplaces, write-ups)?` };
+  }
+  if (facet === "domain") {
+    const proposal = proposeCrossKnowledge({ ...opts, nodeId: node.id })[0];
+    if (proposal) {
+      return {
+        probe: "confirm",
+        text: `${node.name} mentions ${proposal.signals.join(", ")}, which points to ${proposal.domain}. Was the work in ${proposal.domain}, or does it transfer to it? Why?`,
+      };
+    }
+  }
+  return { probe: "gap", text: QUESTIONS[facet](node) };
+}
+
+/** The next unanswered facet among the session's focus nodes, in interview order. */
+function nextGapQuestion(session: InterviewSession, opts: DbOption): InterviewQuestion | null {
+  for (const id of session.focusNodeIds) {
+    const node = getCareerNode(id, opts);
+    if (!node) continue;
+    const done = new Set(listCareerFacets(node.id, opts).map((facet) => facet.facet));
+    for (const facet of INTERVIEW_FACETS[node.kind] ?? []) {
+      if (done.has(facet)) continue;
+      const question = gapQuestion(node, facet, opts);
+      return { nodeId: node.id, nodeName: node.name, facet, ...question };
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- briefs
+
+export interface InterviewBrief {
+  /** A short grounded summary, ready to show the owner. */
+  text: string;
+  nodes: Array<{
+    nodeId: number;
+    kind: CareerNodeKind;
+    name: string;
+    summary: string | null;
+    sources: Record<string, number>;
+    linked: string[];
+    answered: CareerFacet[];
+    gaps: { missingFacets: CareerFacet[]; unconfirmed: string[]; hasMetric: boolean; noVersions: boolean };
+  }>;
+}
+
+function sourceLine(sources: Record<string, number>): string {
+  const labels: Record<string, string> = { document: "document passage", linkedin: "LinkedIn passage", site: "site passage", repo: "repo fact", answer: "saved answer", owner: "statement from you" };
+  const parts = Object.entries(sources).map(([kind, n]) => `${n} ${labels[kind] ?? kind}${n === 1 ? "" : "s"}`);
+  return parts.length ? parts.join(", ") : "nothing yet";
+}
+
+/** What the graph already knows about the focus nodes, and where it is thin. */
+export function buildInterviewBrief(focusNodeIds: number[], opts: DbOption = {}): InterviewBrief {
+  const index = indexGraph(opts);
+  const nodes: InterviewBrief["nodes"] = [];
+  const lines: string[] = [];
+  for (const id of focusNodeIds) {
+    const node = index.nodes.get(id);
+    if (!node) continue;
+    const gaps = gapsFor(node, index, opts);
+    const linked = (index.edgesByNode.get(id) ?? []).map(
+      (edge) => `${edge.relation} ${index.nodes.get(edge.fromId === id ? edge.toId : edge.fromId)?.name ?? "?"}`,
+    );
+    const answered = listCareerFacets(id, opts).filter((facet) => facet.status === "answered").map((facet) => facet.facet);
+    nodes.push({
+      nodeId: id,
+      kind: node.kind,
+      name: node.name,
+      summary: node.summary,
+      sources: gaps.sources,
+      linked,
+      answered,
+      gaps: { missingFacets: gaps.missingFacets, unconfirmed: gaps.unconfirmed, hasMetric: gaps.hasMetric, noVersions: gaps.noVersions },
+    });
+    lines.push(`${node.name} (${node.kind}): ${node.summary ? `${node.summary.slice(0, 200)} ` : ""}[${sourceLine(gaps.sources)}]`);
+    if (linked.length) lines.push(`  Known links: ${linked.slice(0, 10).join("; ")}${linked.length > 10 ? ` (+${linked.length - 10} more)` : ""}`);
+    if (answered.length) lines.push(`  Already answered: ${answered.join(", ")}`);
+    const thin = [
+      gaps.unconfirmed.length ? `unconfirmed: ${gaps.unconfirmed.slice(0, 6).join("; ")}` : "",
+      !gaps.hasMetric && node.kind !== "skill" ? "no numbers" : "",
+      gaps.noVersions ? "no version timeline" : "",
+      gaps.missingFacets.length ? `not yet covered: ${gaps.missingFacets.join(", ")}` : "",
+    ].filter(Boolean);
+    lines.push(`  Thin spots: ${thin.length ? thin.join("; ") : "none"}`);
+  }
+  return { text: lines.join("\n"), nodes };
+}
+
+// ---------------------------------------------------------------- sessions
+
+export interface InterviewState {
+  session: InterviewSession;
+  brief?: InterviewBrief;
+  /** The question waiting for the owner, or null when the topic's thin spots are covered. */
+  question: InterviewQuestion | null;
+  /** When the topic is covered: what to talk about next. */
+  suggestions?: InterviewTopicSuggestion[];
+}
+
+export interface StartInterviewInput {
+  /** Free text: a project, employer, skill or a requirement ("Kafka", "the billing rewrite"). */
+  topic?: string;
+  nodeId?: number;
+  /** A key from suggestInterviewTopics(). */
+  suggestionKey?: string;
+  origin?: InterviewOrigin;
+}
+
+function resolveTopic(input: StartInterviewInput, opts: DbOption): { topic: string; focus: number[]; reason: string | null; blocker?: InterviewTopicSuggestion["blocker"]; resume?: number } {
+  if (input.nodeId !== undefined) {
+    const node = getCareerNode(input.nodeId, opts);
+    if (!node) throw new Error(`No career node with id ${input.nodeId}`);
+    return { topic: `${node.name} (${node.kind})`, focus: [node.id], reason: input.topic?.trim() || null };
+  }
+  if (input.suggestionKey) {
+    const suggestion = suggestInterviewTopics({ ...opts, limit: 500 }).find((item) => item.key === input.suggestionKey);
+    if (!suggestion) throw new Error(`No current topic suggestion ${input.suggestionKey}: call suggest_interview_topics again`);
+    return { topic: suggestion.title, focus: suggestion.focusNodeIds, reason: suggestion.reason, blocker: suggestion.blocker, resume: suggestion.sessionId };
+  }
+  const topic = input.topic?.trim();
+  if (topic) {
+    const hits = searchCareerGraph(topic, { ...opts, limit: 5 }).filter((hit) => INTERVIEW_FACETS[hit.node.kind]);
+    const named = hits.filter((hit) => hit.matchedIn.includes("name"));
+    const focus = (named.length ? named : hits).slice(0, 3).map((hit) => hit.node.id);
+    return { topic, focus, reason: focus.length ? null : "Nothing in the graph matches this topic yet." };
+  }
+  const top = suggestInterviewTopics({ ...opts, limit: 1 })[0];
+  if (!top) throw new Error("Nothing to interview about: the graph is empty or every thin spot is covered. Run ingest_career_graph first, or give a topic.");
+  return { topic: top.title, focus: top.focusNodeIds, reason: top.reason, blocker: top.blocker, resume: top.sessionId };
+}
+
+function postQuestion(session: InterviewSession, question: InterviewQuestion | null, opts: DbOption): void {
+  if (!question) return;
+  addInterviewTurn({ sessionId: session.id, role: "interviewer", text: question.text, nodeId: question.nodeId, facet: question.facet, probe: question.probe }, opts);
+}
+
+function requirementQuestion(topic: string, blocker?: InterviewTopicSuggestion["blocker"]): InterviewQuestion {
+  const subject = blocker?.requirement ?? topic;
+  const text = blocker
+    ? `A draft says "${blocker.sentence}" but nothing you've confirmed says that. What have you actually done with ${subject}, or the closest thing to it? Name the project or role it was in.`
+    : `The graph has nothing on ${subject} yet. Where have you worked with it? Name the project, role or employer, and what you did.`;
+  return { nodeId: null, nodeName: null, facet: null, probe: "gap", text };
+}
+
+/**
+ * Opens a live interview on a topic (a node, a free-text topic, a suggestion
+ * key, or the top suggestion), pausing the active one. Resuming a paused
+ * interview is what a "resume" suggestion does. Returns the grounded brief
+ * and the first question.
+ */
+export function startCareerInterview(input: StartInterviewInput = {}, opts: DbOption = {}): InterviewState {
+  const db = opts.db ?? getDb();
+  const write = { ...opts, db };
+  const resolved = resolveTopic(input, write);
+  if (resolved.resume !== undefined) return resumeCareerInterview(resolved.resume, write);
+  return withTransaction(db, () => {
+    const session = createInterviewSession({ topic: resolved.topic, focusNodeIds: resolved.focus, origin: input.origin ?? "owner", reason: resolved.reason }, write);
+    const brief = buildInterviewBrief(session.focusNodeIds, write);
+    const question = session.focusNodeIds.length && !resolved.blocker ? nextGapQuestion(session, write) : requirementQuestion(resolved.topic, resolved.blocker);
+    postQuestion(session, question, write);
+    return { session: getInterviewSession(session.id, write)!, brief, question, suggestions: question ? undefined : suggestInterviewTopics({ ...write, limit: 5 }) };
+  });
+}
+
+/** The question last asked and not yet answered, if any. */
+function pendingQuestion(turns: InterviewTurn[]): InterviewTurn | null {
+  const live = turns.filter((turn) => !turn.retractedAt);
+  const last = live[live.length - 1];
+  return last?.role === "interviewer" ? last : null;
+}
+
+const toQuestion = (turn: InterviewTurn, opts: DbOption): InterviewQuestion => ({
+  nodeId: turn.nodeId,
+  nodeName: turn.nodeId ? getCareerNode(turn.nodeId, opts)?.name ?? null : null,
+  facet: turn.facet,
+  probe: turn.probe ?? "gap",
+  text: turn.text,
+});
+
+/** Makes a paused interview the active one (pausing any other) and returns its brief and the question it was waiting on. */
+export function resumeCareerInterview(sessionId: number, opts: DbOption = {}): InterviewState {
+  const db = opts.db ?? getDb();
+  const write = { ...opts, db };
+  return withTransaction(db, () => {
+    const session = setInterviewSessionStatus(sessionId, "active", write);
+    const pending = pendingQuestion(listInterviewTurns(sessionId, write));
+    const question = pending ? toQuestion(pending, write) : nextGapQuestion(session, write);
+    if (!pending) postQuestion(session, question, write);
+    return { session, brief: buildInterviewBrief(session.focusNodeIds, write), question, suggestions: question ? undefined : suggestInterviewTopics({ ...write, limit: 5 }) };
+  });
+}
+
+/** Pauses an interview (the active one when no id is given). Its pending question waits for resume. */
+export function pauseCareerInterview(sessionId?: number, opts: DbOption = {}): InterviewSession {
+  const id = sessionId ?? getActiveInterviewSession(opts)?.id;
+  if (id === undefined) throw new Error("No active interview to pause");
+  const session = getInterviewSession(id, opts);
+  if (session?.status === "completed") throw new Error(`Interview ${id} is completed`);
+  return setInterviewSessionStatus(id, "paused", opts);
+}
+
+export interface SwitchInterviewInput extends StartInterviewInput {
+  /** Resume this paused interview. */
+  resumeSessionId?: number;
+  /** Only pause the active interview; start nothing. */
+  pauseOnly?: boolean;
+}
+
+/** Pauses the active interview, then resumes another or starts one on a new topic. */
+export function switchCareerInterviewTopic(input: SwitchInterviewInput, opts: DbOption = {}): InterviewState & { paused: InterviewSession | null } {
+  const active = getActiveInterviewSession(opts);
+  const paused = active ? setInterviewSessionStatus(active.id, "paused", opts) : null;
+  if (input.pauseOnly) {
+    if (!paused) throw new Error("No active interview to pause");
+    return { paused, session: paused, question: null, suggestions: suggestInterviewTopics({ ...opts, limit: 5 }) };
+  }
+  if (input.resumeSessionId !== undefined) return { paused, ...resumeCareerInterview(input.resumeSessionId, opts) };
+  if (input.topic === undefined && input.nodeId === undefined && input.suggestionKey === undefined) {
+    throw new Error("Give resumeSessionId, topic, nodeId or suggestionKey (or pauseOnly)");
+  }
+  return { paused, ...startCareerInterview(input, opts) };
+}
+
+// ---------------------------------------------------------------- turns
+
+/** Structured parts the agent read out of the owner's answer. Everything is saved as owner-confirmed, so pass only what the owner said. */
+export interface InterviewExtraction extends AnswerParts {
+  /** The node's corrected one-line summary, when the owner corrected or restated it. */
+  summary?: string;
+  /** Other facts the owner stated about the node, one statement each, kept as owner-confirmed evidence. */
+  claims?: string[];
+  /** Other projects, employers, clients the answer names, linked to the node (`part_of` from a project to an employer or client, else `related_to`). */
+  related?: Array<{ kind: CareerNodeKind; name: string; summary?: string }>;
+}
+
+export interface ContinueInterviewInput {
+  sessionId: number;
+  /** The owner's answer, in their words. */
+  answer?: string;
+  /** The facet does not apply (or, on a follow-up, move on). Never read as a no. */
+  skip?: boolean;
+  /** Stop digging on this facet: no follow-up, go to the next gap. */
+  moveOn?: boolean;
+  /** Save this answer on another node (the owner talked about something else); it joins the session's focus. */
+  nodeId?: number;
+  /** For a question with no node yet (a draft blocker): the project, role, employer or client the answer is about. Found or added. */
+  attachTo?: { kind: CareerNodeKind; name: string };
+  extracted?: InterviewExtraction;
+  /** Take back the owner's last turn first (its graph changes are undone) and re-ask its question; the answer, if any, then answers it. */
+  retractLast?: boolean;
+  source?: string;
+}
+
+export interface InterviewTurnResult {
+  session: InterviewSession;
+  ownerTurnId: number | null;
+  /** One line per graph change, ready to show: "Saved to graph: ...". */
+  savedToGraph: string[];
+  mutations: InterviewMutation[];
+  /** Numbers in the answer that were not saved as outcomes (the agent can confirm and pass them as `extracted.outcomes`). */
+  detected: { metricSentences: string[]; links: string[] };
+  /** What the retraction undid, when `retractLast` was set. */
+  retracted?: string[];
+  question: InterviewQuestion | null;
+  suggestions?: InterviewTopicSuggestion[];
+  note?: string;
+}
+
+const URL_PATTERN = /https?:\/\/[^\s<>()"'\]]+/gi;
+export function extractUrls(text: string): string[] {
+  return [...new Set((text.match(URL_PATTERN) ?? []).map((url) => url.replace(/[.,;:!?]+$/, "")))];
+}
+export function metricSentences(text: string): string[] {
+  return text
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence.length > 3 && hasMetric(sentence));
+}
+
+function mutationLine(mutation: InterviewMutation): string | null {
+  switch (mutation.type) {
+    case "facet":
+      return mutation.status === "skipped" ? `${mutation.label} (skipped; won't be asked again)` : mutation.label;
+    case "node":
+      if (mutation.previousSummary !== undefined) return `${mutation.label} updated`;
+      return mutation.created ? `new ${mutation.label}` : null;
+    case "edge":
+      return `${mutation.created ? "linked" : "confirmed"} ${mutation.label}`;
+    case "version":
+      return `${mutation.created ? "version" : "confirmed version"} ${mutation.label}`;
+    case "evidence":
+      return mutation.label;
+  }
+}
+
+/** The turn's graph writes, all under evidence source `interview:<session>:<turn>` so a retraction can remove exactly them. */
+function applyOwnerTurn(
+  node: CareerNode,
+  facet: CareerFacet | null,
+  probe: InterviewProbe,
+  input: ContinueInterviewInput,
+  answer: string,
+  source: string,
+  write: DbOption,
+): { mutations: InterviewMutation[]; detected: InterviewTurnResult["detected"] } {
+  const mutations: InterviewMutation[] = [];
+  const detected = { metricSentences: [] as string[], links: [] as string[] };
+  const previousFacet = facet ? listCareerFacets(node.id, write).find((item) => item.facet === facet) ?? null : null;
+
+  if (input.skip || !answer) {
+    if (facet && previousFacet?.status !== "answered") {
+      saveCareerFacet({ nodeId: node.id, facet, status: "skipped", source }, write);
+      mutations.push({ type: "facet", nodeId: node.id, facet, status: "skipped", previous: previousFacet, label: `${node.name}: ${facet}` });
+    }
+    return { mutations, detected };
+  }
+
+  const evidence = { sourceKind: "owner" as const, source, passage: `${facet ?? "answer"}${probe !== "gap" && probe !== "confirm" ? ` (${probe})` : ""}: ${answer}`, ownerConfirmed: true };
+  if (facet) {
+    const value = previousFacet?.status === "answered" && previousFacet.value && probe !== "gap" && probe !== "confirm" ? `${previousFacet.value}\n${probe}: ${answer}` : answer;
+    saveCareerFacet({ nodeId: node.id, facet, status: "answered", value, source }, write);
+    mutations.push({ type: "facet", nodeId: node.id, facet, status: "answered", previous: previousFacet, label: `${node.name}: ${facet}${probe !== "gap" && probe !== "confirm" ? ` (${probe})` : ""} = "${answer.slice(0, 160)}"` });
+  }
+  addCareerEvidence({ nodeId: node.id }, evidence, write);
+  mutations.push({ type: "evidence", target: `node:${node.id}`, label: `your words kept as confirmed evidence on ${node.name}` });
+  const extracted = input.extracted ?? {};
+  // A confirmation ("yes, that's right") must not replace the crawled summary with its own words:
+  // the summary changes when the agent passes the corrected one, or when there was none.
+  const summary = extracted.summary?.trim() || (facet === "summary" && probe === "gap" && !node.summary ? answer : "");
+  if (summary && summary !== node.summary) {
+    mutations.push({ type: "node", id: node.id, created: false, label: `${node.kind} ${node.name} summary`, previousSummary: node.summary });
+    setCareerNodeSummary(node.id, summary, write);
+  }
+
+  const links = [...(extracted.links ?? [])];
+  for (const url of extractUrls(answer)) if (!links.some((link) => link.url === url)) links.push({ url });
+  let outcomes = extracted.outcomes;
+  const sentences = metricSentences(answer);
+  if (!outcomes?.length && (facet === "outcomes" || facet === "scale" || probe === "metric")) outcomes = sentences;
+  else detected.metricSentences = sentences.filter((sentence) => !(outcomes ?? []).includes(sentence));
+  detected.links = links.map((link) => link.url);
+
+  const parts = applyAnswerParts(node, { skills: extracted.skills, domains: extracted.domains, links, outcomes }, evidence, write);
+  mutations.push(...parts.mutations);
+
+  for (const claim of extracted.claims ?? []) {
+    if (!claim.trim()) continue;
+    addCareerEvidence({ nodeId: node.id }, { ...evidence, passage: claim.trim() }, write);
+    mutations.push({ type: "evidence", target: `node:${node.id}`, label: `claim on ${node.name}: "${claim.trim().slice(0, 160)}"` });
+  }
+  for (const item of extracted.related ?? []) {
+    if (!item.name.trim() || item.kind === node.kind && item.name.trim().toLowerCase() === node.name.toLowerCase()) continue;
+    const existed = findCareerNode(item.kind, item.name, write);
+    const other = upsertCareerNode({ kind: item.kind, name: item.name, summary: existed ? undefined : item.summary }, write);
+    mutations.push({ type: "node", id: other.id, created: !existed, label: `${other.kind} ${other.name}` });
+    const relation: CareerEdgeRelation = node.kind === "project" && (item.kind === "employer" || item.kind === "client") ? "part_of" : "related_to";
+    const edgeExisted = findCareerEdge(node.id, other.id, relation, write);
+    const edge = linkCareerNodes({ fromId: node.id, toId: other.id, relation }, write);
+    addCareerEvidence({ edgeId: edge.id }, evidence, write);
+    mutations.push({ type: "edge", id: edge.id, created: !edgeExisted, label: `${node.name} ${relation} ${other.name}` });
+  }
+  return { mutations, detected };
+}
+
+/** Undoes one owner turn: removes what it created and its evidence, and puts back facets and summaries it replaced. */
+function undoTurn(turn: InterviewTurn, write: DbOption): string[] {
+  const undone: string[] = [];
+  removeCareerEvidenceBySource(turnSource(turn.sessionId, turn.id), write);
+  for (const mutation of [...turn.mutations].reverse()) {
+    if (mutation.type === "facet") {
+      restoreCareerFacet(mutation.nodeId, mutation.facet, mutation.previous, write);
+      undone.push(`restored ${mutation.label.split(" = ")[0]}`);
+    } else if (mutation.type === "edge" && mutation.created) {
+      if (removeCareerEdge(mutation.id, write)) undone.push(`unlinked ${mutation.label}`);
+    } else if (mutation.type === "version" && mutation.created) {
+      if (removeSkillVersion(mutation.id, write)) undone.push(`removed version ${mutation.label}`);
+    } else if (mutation.type === "node") {
+      const previous = mutation.previousSummary;
+      if (previous !== undefined) {
+        setCareerNodeSummary(mutation.id, previous, write);
+        undone.push(`restored ${mutation.label}`);
+      } else if (mutation.created && listCareerEdges({ nodeId: mutation.id }, write).length === 0 && listCareerFacets(mutation.id, write).length === 0) {
+        if (removeCareerNode(mutation.id, write)) undone.push(`removed ${mutation.label}`);
+      }
+    }
+  }
+  markInterviewTurnRetracted(turn.id, write);
+  return undone;
+}
+
+const turnSource = (sessionId: number, turnId: number) => `interview:${sessionId}:turn:${turnId}`;
+
+function probesAsked(turns: InterviewTurn[], nodeId: number, facet: CareerFacet): Set<InterviewProbe> {
+  // Probes asked on this facet since the last time the interview moved to another one.
+  const asked = new Set<InterviewProbe>();
+  const live = turns.filter((turn) => !turn.retractedAt && turn.role === "interviewer");
+  for (let i = live.length - 1; i >= 0; i--) {
+    const turn = live[i]!;
+    if (turn.nodeId !== nodeId || turn.facet !== facet) break;
+    if (turn.probe) asked.add(turn.probe);
+  }
+  return asked;
+}
+
+/**
+ * Takes the owner's reply to the pending question: saves it to the graph
+ * (owner-confirmed) with its structured parts, returns what changed, and
+ * asks the next question: a follow-up on the same facet, or the next thin
+ * spot. A paused interview is resumed. With `retractLast`, the owner's
+ * previous turn is undone first and its question asked again.
+ */
+export function continueCareerInterview(input: ContinueInterviewInput, opts: DbOption = {}): InterviewTurnResult {
+  const db = opts.db ?? getDb();
+  const write = { ...opts, db };
+  return withTransaction(db, () => {
+    let session = getInterviewSession(input.sessionId, write);
+    if (!session) throw new Error(`No interview session with id ${input.sessionId}`);
+    if (session.status === "completed") throw new Error(`Interview ${session.id} is completed; start a new one on the topic`);
+    if (session.status !== "active") session = setInterviewSessionStatus(session.id, "active", write);
+
+    let retracted: string[] | undefined;
+    if (input.retractLast) {
+      const turns = listInterviewTurns(session.id, write).filter((turn) => !turn.retractedAt);
+      const lastOwner = [...turns].reverse().find((turn) => turn.role === "owner");
+      if (!lastOwner) throw new Error("Nothing to take back: the owner has not answered in this interview yet");
+      const asked = [...turns].reverse().find((turn) => turn.role === "interviewer" && turn.seq < lastOwner.seq);
+      retracted = undoTurn(lastOwner, write);
+      // Retract the questions asked after it too, then ask its question again.
+      for (const turn of turns) if (turn.seq > lastOwner.seq) markInterviewTurnRetracted(turn.id, write);
+      if (asked) addInterviewTurn({ sessionId: session.id, role: "interviewer", text: asked.text, nodeId: asked.nodeId, facet: asked.facet, probe: asked.probe }, write);
+      const answerGiven = Boolean(input.answer?.trim() || input.skip);
+      if (!answerGiven) {
+        const question = asked ? toQuestion(asked, write) : null;
+        return { session: getInterviewSession(session.id, write)!, ownerTurnId: null, savedToGraph: [], mutations: [], detected: { metricSentences: [], links: [] }, retracted, question };
+      }
+    }
+
+    const turns = listInterviewTurns(session.id, write);
+    const pending = pendingQuestion(turns);
+    if (!pending) throw new Error(`Interview ${session.id} has no question waiting: start or switch to a topic`);
+    const answer = input.answer?.trim() ?? "";
+    if (!answer && !input.skip) throw new Error("Give the owner's answer, or skip");
+
+    let node: CareerNode | null = null;
+    if (input.nodeId !== undefined) {
+      node = getCareerNode(input.nodeId, write);
+      if (!node) throw new Error(`No career node with id ${input.nodeId}`);
+    } else if (input.attachTo) {
+      node = upsertCareerNode({ kind: input.attachTo.kind, name: input.attachTo.name }, write);
+    } else if (pending.nodeId !== null) {
+      node = getCareerNode(pending.nodeId, write);
+    }
+    const sameTarget = node !== null && node.id === pending.nodeId;
+    const facet = sameTarget ? pending.facet : null;
+    const probe = sameTarget ? pending.probe ?? "gap" : "gap";
+
+    const ownerTurn = addInterviewTurn({ sessionId: session.id, role: "owner", text: input.skip && !answer ? "(skip)" : answer, nodeId: node?.id ?? null, facet }, write);
+    let mutations: InterviewMutation[] = [];
+    let detected: InterviewTurnResult["detected"] = { metricSentences: [], links: [] };
+    let note: string | undefined;
+    if (node) {
+      if (!session.focusNodeIds.includes(node.id)) session = addInterviewFocus(session.id, [node.id], write);
+      ({ mutations, detected } = applyOwnerTurn(node, facet, probe, input, answer, input.source ?? turnSource(session.id, ownerTurn.id), write));
+      // Evidence is keyed by the turn, so a retraction removes exactly this turn's.
+      if (input.source) note = "Evidence saved under the given source; a retraction of this turn removes only the rows it created.";
+      setInterviewTurnMutations(ownerTurn.id, mutations, write);
+    } else if (!input.skip) {
+      note = "Nothing saved to the graph: this question has no node yet. Answer again with `attachTo` (the project, role or employer it was in) or `nodeId`.";
+    }
+
+    // Next question: follow up on the same facet, or move to the next thin spot.
+    let question: InterviewQuestion | null = null;
+    if (node && facet && !input.skip && !input.moveOn && answer) {
+      // Judge the follow-up on everything said on the facet so far, not only this reply.
+      const saidSoFar = listCareerFacets(node.id, write).find((item) => item.facet === facet)?.value ?? answer;
+      const followUp = chooseFollowUp(node, facet, saidSoFar, probesAsked(turns, node.id, facet));
+      if (followUp) question = { nodeId: node.id, nodeName: node.name, facet, ...followUp };
+    }
+    if (!question && !node && !input.skip) question = toQuestion(pending, write); // the unattached question still stands
+    if (!question) question = nextGapQuestion(session, write);
+    postQuestion(session, question, write);
+
+    const savedToGraph = mutations.map(mutationLine).filter((line): line is string => Boolean(line)).map((line) => `Saved to graph: ${line}`);
+    return {
+      session: getInterviewSession(session.id, write)!,
+      ownerTurnId: ownerTurn.id,
+      savedToGraph,
+      mutations,
+      detected,
+      retracted,
+      question,
+      suggestions: question ? undefined : suggestInterviewTopics({ ...write, limit: 5 }),
+      note: note ?? (question ? undefined : "That covers this topic's thin spots. Complete it, or pick a next topic."),
+    };
+  });
+}
+
+// ---------------------------------------------------------------- listing and completion
+
+export interface InterviewSummary {
+  session: InterviewSession;
+  turns: number;
+  ownerTurns: number;
+  graphChanges: number;
+  pendingQuestion: string | null;
+}
+
+function summarize(session: InterviewSession, opts: DbOption): InterviewSummary {
+  const turns = listInterviewTurns(session.id, opts).filter((turn) => !turn.retractedAt);
+  const owner = turns.filter((turn) => turn.role === "owner");
+  return {
+    session,
+    turns: turns.length,
+    ownerTurns: owner.length,
+    graphChanges: owner.reduce((sum, turn) => sum + turn.mutations.length, 0),
+    pendingQuestion: session.status === "completed" ? null : pendingQuestion(turns)?.text ?? null,
+  };
+}
+
+/** Interviews, most recently touched first, with turn and graph-change counts and the question each waits on. */
+export function listCareerInterviews(filter: { status?: InterviewStatus } = {}, opts: DbOption = {}): InterviewSummary[] {
+  return listInterviewSessions(filter, opts).map((session) => summarize(session, opts));
+}
+
+/** One interview with its full conversation. */
+export function getCareerInterview(sessionId: number, opts: DbOption = {}): InterviewSummary & { conversation: InterviewTurn[] } {
+  const session = getInterviewSession(sessionId, opts);
+  if (!session) throw new Error(`No interview session with id ${sessionId}`);
+  return { ...summarize(session, opts), conversation: listInterviewTurns(sessionId, opts) };
+}
+
+/** Closes an interview with an optional note, and returns everything it saved and what to talk about next. */
+export function completeCareerInterview(
+  input: { sessionId?: number; note?: string },
+  opts: DbOption = {},
+): { session: InterviewSession; savedToGraph: string[]; remainingGaps: CareerGapMap; suggestions: InterviewTopicSuggestion[] } {
+  const id = input.sessionId ?? getActiveInterviewSession(opts)?.id;
+  if (id === undefined) throw new Error("No active interview to complete: give sessionId");
+  const session = setInterviewSessionStatus(id, "completed", { ...opts, note: input.note ?? null });
+  const saved = listInterviewTurns(id, opts)
+    .filter((turn) => turn.role === "owner" && !turn.retractedAt)
+    .flatMap((turn) => turn.mutations.map(mutationLine).filter((line): line is string => Boolean(line)));
+  return {
+    session,
+    savedToGraph: saved,
+    remainingGaps: buildGapMap({ ...opts, nodeIds: session.focusNodeIds }),
+    suggestions: suggestInterviewTopics({ ...opts, limit: 5 }),
+  };
+}
