@@ -157,6 +157,7 @@ describe("ingest", () => {
       answer: text,
       category,
       source: "owner",
+      savedBy: "owner",
       updatedAt: "2026-12-01T00:00:00Z",
     });
     const report = importApplicantAnswers([

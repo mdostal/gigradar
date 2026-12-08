@@ -412,7 +412,8 @@ export const AccountConfigSchema = z
   })
   .strict();
 
-export const ConfigSchema = z.object({
+/** ConfigSchema without its cross-field checks, for `.pick()`/`.shape` (zod refuses those on a refined schema). */
+export const ConfigObjectSchema = z.object({
   applicationAnalytics: z.object({ minimumApplications: z.number().int().positive() }).optional(),
   profile: ProfileSchema,
   sources: z.array(SourceConfigSchema),
@@ -497,7 +498,9 @@ export const ConfigSchema = z.object({
       message: "Account ids must be unique",
     })
     .optional(),
-}).superRefine((config, ctx) => {
+});
+
+export const ConfigSchema = ConfigObjectSchema.superRefine((config, ctx) => {
   for (const [index, override] of (config.submitPolicy?.overrides ?? []).entries()) {
     if (override.sourceId && !config.sources.some((source) => source.id === override.sourceId)) {
       ctx.addIssue({ code: "custom", path: ["submitPolicy", "overrides", index, "sourceId"], message: "Select a configured source" });

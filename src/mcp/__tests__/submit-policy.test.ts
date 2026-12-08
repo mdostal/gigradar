@@ -63,17 +63,26 @@ describe("get_submit_policy / set_submit_policy", () => {
     expect(readRawConfig().submitPolicy).toEqual(policy);
   });
 
-  it("edits the graduated rules and turns the kill switch on and back off", async () => {
+  it("edits the graduated rules and turns the kill switch on, recording agent provenance", async () => {
     saveConfig(validConfigDoc());
     const rules = [{ sourceId: "braintrust", tier: "green", enabled: true, minApprovals: 1, dailyCap: 9 }];
     await callTool("set_submit_policy", { graduatedRules: rules });
     parseJsonResult(await callTool("engage_kill_switch"));
-    expect(readRawConfig().autoFire).toEqual({ killSwitch: true, rules });
+    expect(readRawConfig().autoFire).toEqual({ killSwitch: true, killSwitchSetBy: "agent", killSwitchSetAt: expect.any(String), rules });
     parseJsonResult(await callTool("set_submit_policy", { graduatedRules: [] }));
-    expect(readRawConfig().autoFire).toEqual({ killSwitch: true, rules: [] });
-    parseJsonResult(await callTool("set_submit_policy", { graduatedRules: rules }));
-    parseJsonResult(await callTool("set_submit_policy", { killSwitch: false }));
-    expect(readRawConfig().autoFire).toEqual({ killSwitch: false, rules });
+    expect(readRawConfig().autoFire).toMatchObject({ killSwitch: true, killSwitchSetBy: "agent", rules: [] });
+  });
+
+  it("an agent can turn the kill switch on but never off (owner decision, PANT-1879)", async () => {
+    saveConfig(validConfigDoc());
+    parseJsonResult(await callTool("set_submit_policy", { killSwitch: true }));
+    expect(readRawConfig().autoFire).toMatchObject({ killSwitch: true, killSwitchSetBy: "agent" });
+    const refused = expectToolError(await callTool("set_submit_policy", { killSwitch: false }));
+    expect(refused).toContain("only the owner");
+    expect(readRawConfig().autoFire).toMatchObject({ killSwitch: true, killSwitchSetBy: "agent" });
+    // Bundling the clear with another edit doesn't get it through either, and writes nothing.
+    expectToolError(await callTool("set_submit_policy", { policy: { default: "manual" }, killSwitch: false }));
+    expect(readRawConfig().submitPolicy).toBeUndefined();
   });
 
   it("rejects selectors with no scope or unknown source and group IDs", async () => {
