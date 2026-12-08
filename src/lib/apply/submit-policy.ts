@@ -13,6 +13,19 @@ export const LEGACY_DEFAULT_SUBMIT_MODE: SubmitMode = "graduated";
 
 export const DEFAULT_AUTO_TIERS: readonly Tier[] = ["green"];
 
+/**
+ * The daily cap `on-approval` and `auto` use when neither the policy nor the
+ * matching override sets one. Owner decision (PANT-1879): 3, the same as an
+ * autoFire rule's default `dailyCap`; conservative while submissions go out
+ * in the owner's name.
+ */
+export const DEFAULT_SUBMIT_DAILY_CAP = 3;
+
+/** The daily cap for a gig under `on-approval`/`auto`: the matching override's, else the policy's, else DEFAULT_SUBMIT_DAILY_CAP. */
+export function resolveSubmitDailyCap(policy: SubmitPolicyConfig | undefined, override?: SubmitPolicyOverride): number {
+  return override?.dailyCap ?? policy?.dailyCap ?? DEFAULT_SUBMIT_DAILY_CAP;
+}
+
 export interface ResolvedSubmitMode {
   mode: SubmitMode;
   /** Where the mode came from, for the decision's reasons. */
@@ -50,6 +63,10 @@ export function resolveSubmitMode(gig: Gig, config: Pick<Config, "submitPolicy">
  * override scoped to a group or tier, only the (group, tier) entries that
  * override matched count: an `auto` override for group A must not fire on
  * the gig's fit in group B, whose mode is something else.
+ *
+ * A tier-scoped override narrows, it never widens: the tier must ALSO be in
+ * `autoTiers` (owner decision, PANT-1879). An `auto` override for `yellow`
+ * with `autoTiers: ["green"]` fires on nothing.
  */
 export function passesAutoFit(gig: Gig, policy: SubmitPolicyConfig | undefined, override?: SubmitPolicyOverride): boolean {
   const tiers = policy?.autoTiers ?? DEFAULT_AUTO_TIERS;

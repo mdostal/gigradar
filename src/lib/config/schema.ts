@@ -273,6 +273,8 @@ export const AutoFireRuleConfigSchema = z.object({
  */
 export const AutoFireConfigSchema = z.object({
   killSwitch: z.boolean().optional(),
+  killSwitchSetBy: z.enum(["owner", "agent"]).optional(),
+  killSwitchSetAt: z.string().min(1).optional(),
   rules: z.array(AutoFireRuleConfigSchema),
 });
 
@@ -290,8 +292,12 @@ export const SubmitPolicySchema = z
             tier: TierSchema.optional(),
             groupId: z.string().min(1).optional(),
             mode: SubmitModeSchema,
+            dailyCap: z.number().int().min(1).optional(),
           })
-          .strict(),
+          .strict()
+          .refine(({ sourceId, tier, groupId }) => sourceId !== undefined || tier !== undefined || groupId !== undefined, {
+            message: "Select at least one source, tier or group",
+          }),
       )
       .optional(),
     dailyCap: z.number().int().min(1).optional(),
@@ -406,7 +412,8 @@ export const AccountConfigSchema = z
   })
   .strict();
 
-export const ConfigSchema = z.object({
+/** ConfigSchema without its cross-field checks, for `.pick()`/`.shape` (zod refuses those on a refined schema). */
+export const ConfigObjectSchema = z.object({
   applicationAnalytics: z.object({ minimumApplications: z.number().int().positive() }).optional(),
   profile: ProfileSchema,
   sources: z.array(SourceConfigSchema),
@@ -491,4 +498,15 @@ export const ConfigSchema = z.object({
       message: "Account ids must be unique",
     })
     .optional(),
+});
+
+export const ConfigSchema = ConfigObjectSchema.superRefine((config, ctx) => {
+  for (const [index, override] of (config.submitPolicy?.overrides ?? []).entries()) {
+    if (override.sourceId && !config.sources.some((source) => source.id === override.sourceId)) {
+      ctx.addIssue({ code: "custom", path: ["submitPolicy", "overrides", index, "sourceId"], message: "Select a configured source" });
+    }
+    if (override.groupId && !config.groups.some((group) => group.id === override.groupId)) {
+      ctx.addIssue({ code: "custom", path: ["submitPolicy", "overrides", index, "groupId"], message: "Select a configured group" });
+    }
+  }
 });

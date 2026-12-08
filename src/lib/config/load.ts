@@ -45,6 +45,7 @@
 // message (errors name the env VAR, never its value), and the loaded
 // Config is never serialized/dumped wholesale anywhere in this module. If
 // you touch this file, keep auditing that invariant.
+import { withConfigWriteLock } from "./write-lock.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -181,7 +182,9 @@ function writeEncryptedAtomically(filePath: string, raw: string): void {
  * calls this).
  */
 export function migrateConfigToEncryptedAtomically(configPath: string, raw: string): void {
-  writeEncryptedAtomically(configPath, raw);
+  withConfigWriteLock(configPath, () => {
+    if (fs.readFileSync(configPath, "utf8") === raw) writeEncryptedAtomically(configPath, raw);
+  });
 }
 
 /**

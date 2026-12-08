@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Conservative submit-policy defaults (PANT-1879).** The submit daily cap
+  defaults to 3 for `auto` and `on-approval` when unset, and each override
+  can set its own `dailyCap`. An agent can turn the kill switch on but never
+  off; clearing it is owner-only, from the dashboard, and the config records
+  who set it and when. A tier-scoped `auto` override still needs the tier in
+  `autoTiers`.
+
 ### Added
 
 - **Deep corpus crawl for the career knowledge graph (PANT-2018).**
@@ -332,8 +341,8 @@ All notable changes to this project are documented in this file.
   what would be sent before turning it on. Settable from a T3 thread
   (`set_submit_policy`); `submit_application` sends one now, and
   `check_submit` lets an agent that fills the form itself follow the same
-  policy. The kill switch stops everything and can be turned back off from
-  the thread. With no policy saved, behaviour is unchanged. The scheduler
+  policy. The kill switch stops everything; an agent can turn it on from
+  the thread, and only the owner turns it off. With no policy saved, behaviour is unchanged. The scheduler
   re-reads your config every cycle, so the kill switch or a policy change
   reaches a running scheduler on its next cycle. An `auto` override for one
   group only fires on that group's fit. `check_submit` is advisory: it does

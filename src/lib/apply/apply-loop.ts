@@ -148,7 +148,7 @@ export function applyKnowledgeFromConfig(config: Config, opts: DbOption & { gigK
     },
     recall: (question) =>
       recallAnswers(question, { db: opts.db })
-        .filter((a: ApplicantAnswer) => !isPostingCategory(a.category) || a.category === own)
+        .filter((a: ApplicantAnswer) => a.savedBy === "owner" && (!isPostingCategory(a.category) || a.category === own))
         .map((a: ApplicantAnswer) => ({ topic: a.topic, question: a.question, answer: a.answer })),
     careerGraph: (question) =>
       careerGraphRequirements([question], { db: opts.db }).map(({ requirement, status, ownerAnswers }) => ({ requirement, status, ownerAnswers })),
@@ -562,7 +562,7 @@ export function answerNeeded(
     }
 
     const saved = rememberAnswer(
-      { topic, question: open.question, answer, category, source: "owner (needs-answer inbox)" },
+      { topic, question: open.question, answer, category, source: "owner (needs-answer inbox)", savedBy: "owner" },
       { db, now: opts.now },
     );
     // Written back as the owner's own answer, with its stance: only an answer
