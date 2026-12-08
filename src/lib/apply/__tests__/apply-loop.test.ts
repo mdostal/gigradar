@@ -683,6 +683,26 @@ describe("answerNeeded", () => {
     expect(assessKnowledge("Pulsar", { db }).status).toBe("cross_knowledge");
   });
 
+  it.each([
+    ["Just Kafka", "transferable"],
+    ["Mostly Kafka", "transferable"],
+    ["Very little, I mainly used Kafka", "transferable"],
+    ["Barely", "unclear"],
+    ["Only read the docs", "unclear"],
+    ["Unfortunately no", "unclear"],
+  ])("an owner's %j about Pulsar leaves it cross_knowledge (PANT-2012 review)", (reply, pulsarStance) => {
+    const { pulsar } = seedKafkaPulsar();
+    const asked = "Describe your Pulsar experience";
+    const item = raise(asked, { kind: "textarea" });
+    const answered = answerNeeded(item.id, { answer: reply }, { db, now: NOW });
+
+    expect(answered.careerGraph.written?.find((w) => w.nodeId === pulsar.id)?.stance).toBe(pulsarStance);
+    expect(assessKnowledge("Pulsar", { db })).toMatchObject({ status: "cross_knowledge", direct: [] });
+    expect(applyKnowledgeFromConfig(config({ default: "manual" }), { db }).careerGraph?.(asked)).toMatchObject([
+      { requirement: "Pulsar", status: "cross_knowledge" },
+    ]);
+  });
+
   it("a Yes to a question naming two nodes backs neither directly", () => {
     seedKafkaPulsar();
     const item = raise("Have you used Kafka or Pulsar?");

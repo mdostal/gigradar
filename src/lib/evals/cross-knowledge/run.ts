@@ -154,7 +154,10 @@ function runRoundTripFixture(fixture: CrossKnowledgeRoundTripFixture) {
     const second = resolveAnswers([fixture.question], knowledge());
     const checks = {
       askedFirst: asked,
-      writtenBack: (done.careerGraph.written?.length ?? 0) > 0 && done.careerGraph.written!.every(({ stance }) => stance === "denies"),
+      writtenBack: (done.careerGraph.written?.length ?? 0) > 0
+        && (fixture.written
+          ? sameSet(done.careerGraph.written!.map(({ name, stance }) => `${name}:${stance}`), Object.entries(fixture.written).map(([name, stance]) => `${name}:${stance}`))
+          : done.careerGraph.written!.every(({ stance }) => stance === "denies")),
       resolvedFromSaved: second.unanswered.length === 0
         && second.resolved[0]?.value === done.saved.answer && second.resolved[0]?.source === `answer:${done.saved.topic}`,
       statusUnchanged: before.length > 0 && before.every((s) => s === fixture.status) && sameSet(status(), before),

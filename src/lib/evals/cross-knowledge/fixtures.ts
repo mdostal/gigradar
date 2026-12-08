@@ -2,6 +2,7 @@
 // career graph as it would match the listing (static, so the eval never reads
 // the owner's store), the draft a model writes when the graph is in the
 // prompt, and the bare negative it writes without it. Every name is invented.
+import type { CareerEvidenceStance } from "../../store/career-graph.js";
 import type { RequirementEvidence } from "../../career-graph/requirements.js";
 import type { CareerGraphView, RecalledAnswer } from "../../apply/engine/answers.js";
 import type { FormQuestion } from "../../apply/engine/types.js";
@@ -154,6 +155,8 @@ export interface CrossKnowledgeRoundTripFixture {
   answer: string;
   /** The requirement's status before and after the answer. */
   status: CareerGraphView["status"];
+  /** The stance written to each node, by name; by default every node the answer touches gets "denies". */
+  written?: Record<string, CareerEvidenceStance>;
 }
 
 export const roundTripFixtures: readonly CrossKnowledgeRoundTripFixture[] = [
@@ -170,6 +173,23 @@ export const roundTripFixtures: readonly CrossKnowledgeRoundTripFixture[] = [
     question: question(PULSAR_QUESTION, { kind: "textarea" }),
     answer: "None",
     status: "cross_knowledge",
+  },
+  {
+    // PANT-2012 review: answering about a tool with the adjacent tool the owner has is not direct experience of the asked one.
+    id: "round-trip-owner-answers-with-adjacent-tool",
+    seed: { skills: ["Kafka"], edges: [{ from: "Kafka", to: "Pulsar", rationale: "both are partitioned log brokers" }] },
+    question: question(PULSAR_QUESTION, { kind: "textarea" }),
+    answer: "Just Kafka",
+    status: "cross_knowledge",
+    written: { Kafka: "unclear", Pulsar: "transferable" },
+  },
+  {
+    id: "round-trip-hedged-answer",
+    seed: { skills: ["Kafka"], edges: [{ from: "Kafka", to: "Pulsar", rationale: "both are partitioned log brokers" }] },
+    question: question(PULSAR_QUESTION, { kind: "textarea" }),
+    answer: "Only read the docs",
+    status: "cross_knowledge",
+    written: { Pulsar: "unclear" },
   },
   {
     id: "round-trip-no-to-unknown-domain",

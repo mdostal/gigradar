@@ -180,6 +180,42 @@ describe("ingest", () => {
     expect(answerStance("Not directly, but I ran Kafka, which is similar.")).toBe("transferable");
     expect(answerStance("No direct experience; comparable work on RabbitMQ.")).toBe("transferable");
     expect(answerStance("Mostly backend work, never on call")).toBe("unclear");
+    expect(answerStance("I have led three Pulsar migrations")).toBe("affirms");
+    expect(answerStance("Yes, at a clinic network.")).toBe("affirms");
+  });
+
+  it("an answer the classifier does not recognise as a plain yes is unclear, never affirming (PANT-2012 review)", () => {
+    for (const reply of [
+      "Just Kafka",
+      "Mostly Kafka",
+      "Barely",
+      "Only read the docs",
+      "A little",
+      "Limited",
+      "Minimal",
+      "Hardly any",
+      "Learning it now",
+      "Planning to",
+      "I wish",
+      "I'm afraid I can't claim that",
+      "Very little, I mainly used Kafka",
+      "Yes, a little",
+      "I have only read the docs",
+    ]) {
+      expect([reply, answerStance(reply)]).toEqual([reply, "unclear"]);
+    }
+    expect(answerStance("Unfortunately no")).toBe("unclear");
+  });
+
+  it("an answer naming the adjacent tool instead of the asked one is transferable for the asked one, not affirming", () => {
+    const kafka = upsertCareerNode({ kind: "skill", name: "Kafka" });
+    const pulsar = upsertCareerNode({ kind: "skill", name: "Pulsar" });
+    const redis = upsertCareerNode({ kind: "skill", name: "Redis" });
+    linkCareerNodes({ fromId: kafka.id, toId: pulsar.id, relation: "cross_knowledge", rationale: "both are log brokers" });
+    const adjacent = writeBackOwnerAnswer({ topic: "pulsar", question: "Describe your Pulsar experience", answer: "Yes, Kafka", category: null });
+    expect(adjacent.written?.map((w) => [w.name, w.stance]).sort()).toEqual([["Kafka", "affirms"], ["Pulsar", "transferable"]]);
+    const unrelated = writeBackOwnerAnswer({ topic: "redis", question: "Describe your Redis experience", answer: "Yes, Kafka", category: null });
+    expect(unrelated.written?.find((w) => w.nodeId === redis.id)?.stance).toBe("unclear");
   });
 
   it("a bulk-imported No stays on the node as evidence but never backs it", () => {

@@ -30,6 +30,7 @@ import {
   addCareerEvidence,
   findCareerNode,
   linkCareerNodes,
+  listCareerEdges,
   listCareerNodes,
   upsertCareerNode,
   upsertSkillVersion,
@@ -165,23 +166,34 @@ function mentions(textWords: Set<string>, name: string): boolean {
   return nameWords.length > 0 && nameWords.every((word) => textWords.has(word));
 }
 
-// What an owner's answer says, read conservatively: only a plain yes, a
-// number, or a statement with no negation and no "related/transferable"
-// framing affirms experience. Anything else stays on the node without
-// backing it (see backsDirectly()).
+// What an owner's answer says, read conservatively (PANT-2012): only a
+// recognised affirmation (a plain yes, a number, "I have/used/led ...", a
+// span of years) with no hedge affirms experience. Anything else, an answer
+// the classifier does not recognise included, is "unclear": it stays on the
+// node without backing it (see backsDirectly()), so a cross-knowledge skill
+// never becomes direct on a guess.
 const TRANSFER_CUE = /\b(?:transfer\w*|similar|comparable|adjacent|related|equivalent|analogous|closest|not directly|no direct\w*|indirect\w*|instead)\b/;
 const NEGATIVE_START = /^(?:no|nope|none|never|not|n\/a|na|0|zero|nothing|i (?:do not|don't|dont|have not|haven't|havent|never|lack))\b/;
-const AFFIRM_START = /^(?:yes|yeah|yep|y|true|correct|i (?:do|have|had|did|am|was|led|built|ran|run|used|use|worked|work)\b|\d)/;
-const NEGATION = /\b(?:no|not|never|none|don't|dont|haven't|havent|didn't|didnt|without|lack\w*)\b/;
+const NUMBER_WORD = "(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|several|many)";
+const AFFIRM_START = new RegExp(
+  "^(?:(?:yes|yeah|yep|y|true|correct|absolutely|definitely|certainly|of course)\\b" +
+    "|i(?: have|'ve| had| did| do| am|'m| was)? (?:led|built|ran|run|used|use|worked|work|managed|shipped|designed|owned|maintained|operated|deployed|architected|implemented|developed)\\b" +
+    "|i (?:do|have|had|did)\\b(?! not| no)" +
+    "|\\d" +
+    `|(?:over |more than |about |around )?${NUMBER_WORD} (?:years?|months?)\\b)`,
+);
+const NEGATION = /\b(?:no|not|never|none|don't|dont|haven't|havent|didn't|didnt|can't|cant|cannot|without|lack\w*)\b/;
+// Words that turn a would-be "yes" into a qualified one: "a little", "only read the docs", "learning it now".
+const HEDGE = /\b(?:little|limited|minimal\w*|barely|hardly|scarcely|slight\w*|only|just|mostly|mainly|somewhat|basic|basics|some exposure|exposure|read|reading|learning|studying|plan\w*|wish|hope|would|could|might|afraid|tutorials?|course|courses|hobby|toy|briefly|once)\b/;
 
-/** Whether an answer affirms, denies, frames transferable experience, or is unclear. */
+/** Whether an answer affirms, denies, frames transferable experience, or is unclear (the default). */
 export function answerStance(answer: string): CareerEvidenceStance {
   const text = answer.normalize("NFKC").toLowerCase().replace(/[\u2018\u2019]/g, "'").trim();
   if (!text) return "unclear";
   if (TRANSFER_CUE.test(text)) return "transferable";
   if (NEGATIVE_START.test(text)) return "denies";
-  if (AFFIRM_START.test(text)) return "affirms";
-  return NEGATION.test(text) ? "unclear" : "affirms";
+  if (AFFIRM_START.test(text) && !HEDGE.test(text) && !NEGATION.test(text)) return "affirms";
+  return "unclear";
 }
 
 type AnswerInput = Pick<StoredApplicantAnswer, "topic" | "question" | "answer" | "category">;
@@ -225,9 +237,14 @@ function attachAnswers(
     }
     const stance = answerStance(answer.answer);
     const questionOnlyOne = hits.filter(({ node }) => mentions(questionWords, node.name)).length === 1;
+    const namedInAnswer = hits.filter(({ node }) => mentions(answerWords, node.name)).map(({ node }) => node);
     for (const { node, created } of hits) {
-      const nodeStance: CareerEvidenceStance =
-        stance === "affirms" && !mentions(answerWords, node.name) && !questionOnlyOne ? "unclear" : stance;
+      const nodeStance = nodeStanceFor(node, stance, {
+        namedInAnswer,
+        answerNamesIt: mentions(answerWords, node.name),
+        questionOnlyOne,
+        opts,
+      });
       addCareerEvidence(
         { nodeId: node.id },
         { sourceKind, source: `answer:${answer.topic}`, passage: `${answer.question}\n${answer.answer}`, ownerConfirmed: true, stance: nodeStance },
@@ -238,6 +255,30 @@ function attachAnswers(
     }
   }
   return report;
+}
+
+/**
+ * What one answer says about one node it touches. An answer that names
+ * other nodes and not this one is about those, never an affirmation of this
+ * one ("Just Kafka" to "Describe your Pulsar experience"): it is
+ * `transferable` when one of them is the source of a cross-knowledge edge to
+ * this node, otherwise `unclear`. A bare "Yes" to a question naming several
+ * nodes claims none of them.
+ */
+function nodeStanceFor(
+  node: CareerNode,
+  stance: CareerEvidenceStance,
+  ctx: { namedInAnswer: CareerNode[]; answerNamesIt: boolean; questionOnlyOne: boolean; opts: DbOption },
+): CareerEvidenceStance {
+  if (ctx.answerNamesIt || (stance !== "affirms" && stance !== "unclear")) return stance;
+  const others = ctx.namedInAnswer.filter((other) => other.id !== node.id);
+  if (others.length) {
+    const adjacent = listCareerEdges({ nodeId: node.id, relation: "cross_knowledge" }, ctx.opts).some(
+      (edge) => edge.toId === node.id && others.some((other) => other.id === edge.fromId),
+    );
+    return adjacent ? "transferable" : "unclear";
+  }
+  return stance === "affirms" && !ctx.questionOnlyOne ? "unclear" : stance;
 }
 
 /**
