@@ -17,6 +17,7 @@ vi.mock("../../auth/browser-session.js", () => ({
 }));
 
 import { closeDb, listApplicationLedger, listGigs } from "../../store/index.js";
+import { listApplicationDue } from "../../store/application-due.js";
 import { latestTrackerRuns } from "../../store/tracker-runs.js";
 import { listTrackerSnapshots } from "../../store/tracker-snapshots.js";
 import { runDailyTrackerSync } from "../../../scheduler/daily-trackers.js";
@@ -88,6 +89,10 @@ function seedGoFractional(): void {
 const WELLFOUND_PAGES = {
   "https://wellfound.com/jobs/applications": fixture("wellfound-ongoing.html"),
   "https://wellfound.com/jobs/applications/archived": fixture("wellfound-archived.html"),
+};
+const WELLFOUND_SYNC_PAGES = {
+  ...WELLFOUND_PAGES,
+  "https://wellfound.com/jobs/messages": fixture("wellfound-messages.html"),
 };
 
 beforeEach(() => {
@@ -177,9 +182,12 @@ describe("page extractors", () => {
 describe("the same ledger whichever way the rows arrive", () => {
   it("Wellfound: fetch, saved pages, and extractor rows", async () => {
     seedWellfound();
-    servePages(WELLFOUND_PAGES);
+    servePages(WELLFOUND_SYNC_PAGES);
     const fetched = await syncTracker("wellfound", configFor("wellfound"), { now: AT });
     const afterFetch = ledgerState();
+    expect(listApplicationDue().filter((row) => row.kind === "needs-reply")).toMatchObject([
+      { company: "Fern Labs", evidence: "https://wellfound.com/jobs/messages/fern-84" },
+    ]);
     expect(fetched.rows).toBe(3);
     expect(fetched.found.map((f) => [f.gigKey, f.gigCreated])).toEqual([["wellfound:4100200-founding-cto", false], ["wellfound:4100201", true]]);
     expect(fetched.moved.map((m) => [m.gigKey, m.to])).toEqual([["mail-digest:d-17", "expired"]]);
@@ -202,7 +210,9 @@ describe("the same ledger whichever way the rows arrive", () => {
     const rows = Object.values(WELLFOUND_PAGES).flatMap((html) => evaluateInPage(script, html));
     const fromRows = importTrackerRows("wellfound", { rows, takenAt: AT });
     expect(ledgerState()).toEqual(afterFetch);
-    expect({ ...fromRows }).toEqual({ ...fetched });
+    const { threadsSynced, ...applicationResult } = fetched;
+    expect(threadsSynced).toBe(1);
+    expect(fromRows).toEqual(applicationResult);
   });
 
   it("GoFractional: fetch, saved page, and extractor rows", async () => {
@@ -260,7 +270,7 @@ describe("importTrackerRows", () => {
   });
 
   it("stores the fetch path's read as a snapshot too", async () => {
-    servePages(WELLFOUND_PAGES);
+    servePages(WELLFOUND_SYNC_PAGES);
     await syncTracker("wellfound", configFor("wellfound"), { now: AT });
     expect(listTrackerSnapshots<TrackerRow>({ trackerId: "wellfound" }).map((s) => [s.takenAt, s.via, s.rows.length])).toEqual([[AT, "fetch", 3]]);
   });

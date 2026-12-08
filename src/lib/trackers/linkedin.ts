@@ -6,7 +6,8 @@ import { SessionAuthError, withBrowserSession } from "../auth/browser-session.js
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { VerificationChallengeError } from "../sources/verification-challenge.js";
 import { cdpUrlFrom } from "./extract.js";
-import type { StatusTracker, TrackerLabel, TrackerRow } from "./tracker.js";
+import { boardThreadExtractor, readThreadPreviews } from "./thread-extract.js";
+import type { StatusTracker, TrackerLabel, TrackerRow, TrackerThreadsPage } from "./tracker.js";
 
 /**
  * LinkedIn's job tracker (#291). Seen live 2026-12-04:
@@ -396,6 +397,39 @@ async function fetchApplications(cfg: SourceConfig): Promise<TrackerRow[]> {
   return rows;
 }
 
+const MESSAGES_URL = "https://www.linkedin.com/messaging/";
+
+// The inbox address is public. The signed-in selectors are covered by invented fixtures.
+const THREAD_EXTRACTOR = boardThreadExtractor({
+  inbox: MESSAGES_URL,
+  thread: '.msg-conversation-listitem, [data-testid="conversation"]',
+  link: 'a[href*="/messaging/thread/"]',
+  counterpart: '.msg-conversation-listitem__participant-names, [data-counterpart]',
+  message: '.msg-s-event-listitem, [data-testid="message"]',
+  sender: '.msg-conversation-card__message-snippet-sender, .msg-s-message-group__name, [data-sender]',
+  excerpt: '.msg-conversation-card__message-snippet-body, .msg-s-event-listitem__body, [data-message-body]',
+});
+
+const threads: TrackerThreadsPage = {
+  pageUrls: [MESSAGES_URL],
+  extractorScript: THREAD_EXTRACTOR.script,
+  parse: THREAD_EXTRACTOR.parse,
+  fetch: (cfg) => {
+    const sessionBackend = sessionBackendFrom(cfg);
+    const cdpUrl = cdpUrlFrom(cfg);
+    return withBrowserSession({
+      sourceId: "linkedin",
+      storageStatePathSetting: sessionBackend === "local" && !cdpUrl ? sessionStatePathFrom(cfg) : undefined,
+      sessionBackend,
+      cdpUrl,
+      allowedOrigins: [...ALLOWED_ORIGINS],
+      url: MESSAGES_URL,
+      isAuthenticated: async (page) => checkAddress(page, MESSAGES_URL),
+      attended: false,
+    }, (page) => readThreadPreviews(page, THREAD_EXTRACTOR));
+  },
+};
+
 export const linkedinTracker: StatusTracker = {
   id: "linkedin",
   label: "LinkedIn",
@@ -403,6 +437,7 @@ export const linkedinTracker: StatusTracker = {
   listUrl: tabUrl("applied"),
   pageUrls: (Object.keys(TABS) as Tab[]).map(tabUrl),
   labels: LABELS,
+  threads,
   // "archived" (a fifth tab on the live page, 2026-12-04) holds closed postings; the page does not say
   // which of them were applied to, so a row from it never records an application.
   lists: { in_progress: "unfinished", saved: "not-applied", archived: "not-applied", unknown: "not-applied" },
