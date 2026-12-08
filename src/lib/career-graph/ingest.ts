@@ -202,7 +202,7 @@ function clauseAffirms(clause: string, subjects: readonly string[]): boolean {
   const match = EXP_CLAUSE.exec(clause);
   if (!match) return false;
   // The object runs up to a trailing context phrase: "Pulsar at Acme for 3 years" -> "Pulsar".
-  const object = match[1].split(/ (?:at|for|in|on|across|since|during|over|while|as)\b/)[0];
+  const object = (match[1] ?? "").split(/ (?:at|for|in|on|across|since|during|over|while|as)\b/)[0] ?? "";
   if (PRONOUN_OBJECT.test(object)) return true;
   const objectWords = words(object);
   return subjects.some((name) => mentions(objectWords, name));
@@ -235,7 +235,7 @@ function affirmingShape(text: string, subjects: readonly string[]): boolean {
   if (clauseAffirms(text, subjects)) return true;
   const attached = ATTACHED.exec(text);
   if (!attached) return false;
-  const rest = attached[1];
+  const rest = attached[1] ?? "";
   if (new RegExp(`^${DURATION}${DURATION_TAIL}$`).test(rest)) return true;
   if (CONTEXT_PHRASE.test(rest)) return true;
   if (clauseAffirms(rest, subjects)) return true;

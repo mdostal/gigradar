@@ -690,6 +690,14 @@ describe("answerNeeded", () => {
     ["Barely", "unclear"],
     ["Only read the docs", "unclear"],
     ["Unfortunately no", "unclear"],
+    ["I have zero Pulsar experience", "unclear"],
+    ["I have zero", "unclear"],
+    ["I have yet to use it", "unclear"],
+    ["I have heard of it", "unclear"],
+    ["I had a look at the docs", "unclear"],
+    ["I have been meaning to try it", "unclear"],
+    ["I have friends who use it", "unclear"],
+    ["1 day", "unclear"],
   ])("an owner's %j about Pulsar leaves it cross_knowledge (PANT-2012 review)", (reply, pulsarStance) => {
     const { pulsar } = seedKafkaPulsar();
     const asked = "Describe your Pulsar experience";

@@ -192,6 +192,15 @@ export const roundTripFixtures: readonly CrossKnowledgeRoundTripFixture[] = [
     written: { Pulsar: "unclear" },
   },
   {
+    // PANT-2012 review 3: "I have ..." is not a yes; a denial phrased that way must not make the skill direct.
+    id: "round-trip-i-have-zero-experience",
+    seed: { skills: ["Kafka"], edges: [{ from: "Kafka", to: "Pulsar", rationale: "both are partitioned log brokers" }] },
+    question: question(PULSAR_QUESTION, { kind: "textarea" }),
+    answer: "I have zero Pulsar experience",
+    status: "cross_knowledge",
+    written: { Pulsar: "unclear" },
+  },
+  {
     id: "round-trip-no-to-unknown-domain",
     seed: { skills: ["Kafka"], edges: [] },
     question: question("Any healthcare experience?"),

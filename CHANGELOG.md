@@ -72,7 +72,11 @@ All notable changes to this project are documented in this file.
   industry the graph had no node for (healthcare, say) gets one, so your
   answer is kept. A hedged answer ("a little", "only read the docs") or
   one that names the related tool instead ("Just Kafka" about Pulsar)
-  no longer counts as a yes either (PANT-2012).
+  no longer counts as a yes either, and neither does an answer that only
+  starts like one ("I have zero Pulsar experience", "I have heard of
+  it", a bare "3"). Only a plain yes, a duration, or "I have used/led/ran
+  it" counts; anything else is asked about again rather than guessed
+  (PANT-2012).
 
 - **Search keywords survive a round trip through the MCP server.**
   `get_config` masked `keywords` and `redKeywords` as if they were
