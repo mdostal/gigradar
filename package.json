@@ -39,7 +39,8 @@
     "profile:ingest": "NODE_OPTIONS=--experimental-sqlite tsx scripts/ingest-profile.ts",
     "graph:ingest": "NODE_OPTIONS=--experimental-sqlite tsx scripts/graph-ingest.ts",
     "graph:interview": "NODE_OPTIONS=--experimental-sqlite tsx scripts/graph-interview.ts",
-    "graph:status": "NODE_OPTIONS=--experimental-sqlite tsx scripts/graph-status.ts"
+    "graph:status": "NODE_OPTIONS=--experimental-sqlite tsx scripts/graph-status.ts",
+    "t3:install": "tsx scripts/t3-install.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.39",
