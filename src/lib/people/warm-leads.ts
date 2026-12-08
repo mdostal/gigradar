@@ -25,6 +25,7 @@ import {
   type WarmOutreachApproach,
   type WarmOutreachApproval,
 } from "../store/index.js";
+import type { MemoryConfig } from "../types.js";
 import { applicationLabel, loadRelationshipHistory, relationshipHistoryBlock, type HistoryCitation } from "./index.js";
 
 /** Relations to an application that make someone part of its hiring team. */
@@ -240,11 +241,11 @@ function draftFor(approach: WarmOutreachApproach, lead: WarmLead, application: {
  * is) there are no options, only the questions to ask. Reads only; sends
  * nothing.
  */
-export async function planWarmOutreach(leadId: number, opts: DbOption = {}): Promise<WarmOutreachPlan> {
+export async function planWarmOutreach(leadId: number, opts: DbOption & { config?: MemoryConfig | null } = {}): Promise<WarmOutreachPlan> {
   const lead = getWarmLead(leadId, opts);
   if (!lead) throw new Error(`warm leads: no warm lead with id ${leadId}`);
   const leadView = view(lead, opts);
-  const history = await loadRelationshipHistory(lead.gigKey, { db: opts.db });
+  const history = await loadRelationshipHistory(lead.gigKey, { db: opts.db, config: opts.config });
   const base = { lead: leadView, citations: history.citations, historyBlock: relationshipHistoryBlock(history) ?? null, approvalRequired: APPROVAL_REQUIRED };
   if (lead.status === "needs-context") return { ...base, ready: false, options: [] };
   const applied = listApplications(opts).some((application) => application.gigKey === lead.gigKey);

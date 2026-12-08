@@ -362,7 +362,6 @@ export function recordWarmLeadOutcome(id: number, outcome: WarmLeadOutcome, inpu
       updateNetworkingOpportunity(current.networking_opportunity_id, { outcome: NETWORKING_OUTCOME[outcome] }, { db });
     }
     if (outcome !== "no-reply") {
-      const person = getPerson(current.person_id, { db })!;
       // Person only: a contact's reply is not the employer answering the
       // application, so it must not count as "replied" in company rollups.
       recordInteraction({
