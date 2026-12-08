@@ -166,34 +166,82 @@ function mentions(textWords: Set<string>, name: string): boolean {
   return nameWords.length > 0 && nameWords.every((word) => textWords.has(word));
 }
 
-// What an owner's answer says, read conservatively (PANT-2012): only a
-// recognised affirmation (a plain yes, a number, "I have/used/led ...", a
-// span of years) with no hedge affirms experience. Anything else, an answer
-// the classifier does not recognise included, is "unclear": it stays on the
-// node without backing it (see backsDirectly()), so a cross-knowledge skill
-// never becomes direct on a guess.
+// What an owner's answer says, read conservatively (PANT-2012). "affirms" is
+// an allowlist of whole answer shapes, never a prefix plus a blocklist:
+//   - a plain yes, alone or followed by a duration, a context phrase ("at a
+//     clinic network"), an experience clause, or a short phrase naming the
+//     asked node ("Yes, Kafka");
+//   - a duration ("4 years", "over two years running it");
+//   - "I (have|'ve|had) <experience verb> <object>", where the object is a
+//     pronoun ("it", "them") or names one of the nodes the answer is about.
+// A bare "I have" / "I do", a bare number ("3", "1 day", "3/10"), and any
+// answer containing a hedge, a negation or a zero word ("zero", "yet to",
+// "nothing") are never "affirms". Anything unrecognised is "unclear": it
+// stays on the node without backing it (see backsDirectly()), so a wrong
+// guess costs one more question to the owner, never an invented claim.
 const TRANSFER_CUE = /\b(?:transfer\w*|similar|comparable|adjacent|related|equivalent|analogous|closest|not directly|no direct\w*|indirect\w*|instead)\b/;
 const NEGATIVE_START = /^(?:no|nope|none|never|not|n\/a|na|0|zero|nothing|i (?:do not|don't|dont|have not|haven't|havent|never|lack))\b/;
-const NUMBER_WORD = "(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|several|many)";
-const AFFIRM_START = new RegExp(
-  "^(?:(?:yes|yeah|yep|y|true|correct|absolutely|definitely|certainly|of course)\\b" +
-    "|i(?: have|'ve| had| did| do| am|'m| was)? (?:led|built|ran|run|used|use|worked|work|managed|shipped|designed|owned|maintained|operated|deployed|architected|implemented|developed)\\b" +
-    "|i (?:do|have|had|did)\\b(?! not| no)" +
-    "|\\d" +
-    `|(?:over |more than |about |around )?${NUMBER_WORD} (?:years?|months?)\\b)`,
-);
 const NEGATION = /\b(?:no|not|never|none|don't|dont|haven't|havent|didn't|didnt|can't|cant|cannot|without|lack\w*)\b/;
-// Words that turn a would-be "yes" into a qualified one: "a little", "only read the docs", "learning it now".
-const HEDGE = /\b(?:little|limited|minimal\w*|barely|hardly|scarcely|slight\w*|only|just|mostly|mainly|somewhat|basic|basics|some exposure|exposure|read|reading|learning|studying|plan\w*|wish|hope|would|could|might|afraid|tutorials?|course|courses|hobby|toy|briefly|once)\b/;
+const ZERO = /\b(?:0|zero|nothing|nil|yet to|not yet)\b/;
+// Words that turn a would-be "yes" into a qualified or second-hand one.
+const HEDGE = /\b(?:little|limited|minimal\w*|barely|hardly|scarcely|slight\w*|only|just|mostly|mainly|somewhat|basic|basics|exposure|read|reading|learning|studying|plan\w*|wish|hope|would|could|might|afraid|tutorials?|course|courses|hobby|toy|briefly|once|heard|know of|aware|familiar|meaning|try|trying|tried|look|looked|docs|documentation|friends?|colleagues?|team|teammates?|coworkers?|competitor|next to|around it|watched|seen|saw|weekend|side project|ago)\b/;
+const YES = "(?:yes|yeah|yep|yup|y|true|correct|absolutely|definitely|certainly|of course|indeed)";
+const NUMBER = "(?:\\d+(?:\\.\\d+)?\\+?|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|several|many)";
+const DURATION = `(?:(?:over|more than|about|around|almost|nearly|roughly|approximately|at least) )?${NUMBER} ?\\+? (?:years?|yrs?|months?)`;
+const DURATION_TAIL = "(?: (?:of|with|at|in|on|across|running|using|building|operating|managing|maintaining|developing|working|leading|shipping)\\b.*)?";
+const EXP_VERB = "(?:led|lead|built|ran|run|used|use|worked|work|managed|shipped|designed|owned|maintained|operated|deployed|architected|implemented|developed|administered|configured|programmed|wrote|written|migrated|scaled|tuned|integrated|launched|delivered|had (?:hands-on |professional )?experience|experience)";
+const EXP_CLAUSE = new RegExp(
+  `^(?:i(?: have|'ve| had| did| do)? |i've )(?:(?:professionally|extensively|personally|directly|regularly|daily|also|actively|hands-on) )?${EXP_VERB}(?: (?:with|on|in|for))? (.+)$`,
+);
+const PRONOUN_OBJECT = /^(?:it|this|that|them|these|those|both|each|all of them|the same)\b/;
+const CONTEXT_PHRASE = /^(?:at|in|for|with|on|across|since|during|while|through|as)\b/;
+const ATTACHED = new RegExp(`^${YES}(?:\\s*[,.!;:\\u2013\\u2014-]\\s*|\\s+)(.+)$`);
 
-/** Whether an answer affirms, denies, frames transferable experience, or is unclear (the default). */
-export function answerStance(answer: string): CareerEvidenceStance {
-  const text = answer.normalize("NFKC").toLowerCase().replace(/[\u2018\u2019]/g, "'").trim();
+/** True when an experience clause's object is a pronoun or names one of `subjects`. */
+function clauseAffirms(clause: string, subjects: readonly string[]): boolean {
+  const match = EXP_CLAUSE.exec(clause);
+  if (!match) return false;
+  // The object runs up to a trailing context phrase: "Pulsar at Acme for 3 years" -> "Pulsar".
+  const object = match[1].split(/ (?:at|for|in|on|across|since|during|over|while|as)\b/)[0];
+  if (PRONOUN_OBJECT.test(object)) return true;
+  const objectWords = words(object);
+  return subjects.some((name) => mentions(objectWords, name));
+}
+
+/**
+ * Whether an answer affirms, denies, frames transferable experience, or is
+ * unclear (the default). `subjects` are the names of the nodes the answer
+ * is about; an experience clause affirms only when its object is a pronoun
+ * or names one of them ("I used a competitor" affirms nothing).
+ */
+export function answerStance(answer: string, subjects: readonly string[] = []): CareerEvidenceStance {
+  const text = answer
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[.!\s]+$/, "");
   if (!text) return "unclear";
   if (TRANSFER_CUE.test(text)) return "transferable";
   if (NEGATIVE_START.test(text)) return "denies";
-  if (AFFIRM_START.test(text) && !HEDGE.test(text) && !NEGATION.test(text)) return "affirms";
-  return "unclear";
+  if (HEDGE.test(text) || NEGATION.test(text) || ZERO.test(text)) return "unclear";
+  return affirmingShape(text, subjects) ? "affirms" : "unclear";
+}
+
+function affirmingShape(text: string, subjects: readonly string[]): boolean {
+  if (new RegExp(`^${YES}$`).test(text)) return true;
+  if (new RegExp(`^${DURATION}${DURATION_TAIL}$`).test(text)) return true;
+  if (clauseAffirms(text, subjects)) return true;
+  const attached = ATTACHED.exec(text);
+  if (!attached) return false;
+  const rest = attached[1];
+  if (new RegExp(`^${DURATION}${DURATION_TAIL}$`).test(rest)) return true;
+  if (CONTEXT_PHRASE.test(rest)) return true;
+  if (clauseAffirms(rest, subjects)) return true;
+  // "Yes, Kafka": a short phrase that names a node the answer is about.
+  const restWords = words(rest);
+  return rest.split(" ").length <= 4 && subjects.some((name) => mentions(restWords, name));
 }
 
 type AnswerInput = Pick<StoredApplicantAnswer, "topic" | "question" | "answer" | "category">;
@@ -235,7 +283,7 @@ function attachAnswers(
       report.unlinkedAnswers!.push(answer.topic);
       continue;
     }
-    const stance = answerStance(answer.answer);
+    const stance = answerStance(answer.answer, hits.map(({ node }) => node.name));
     const questionOnlyOne = hits.filter(({ node }) => mentions(questionWords, node.name)).length === 1;
     const namedInAnswer = hits.filter(({ node }) => mentions(answerWords, node.name)).map(({ node }) => node);
     for (const { node, created } of hits) {
