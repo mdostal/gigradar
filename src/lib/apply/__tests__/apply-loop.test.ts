@@ -10,6 +10,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeDb, getDb } from "../../store/db.js";
 import { saveDraft, setDraftStatus } from "../../store/drafts.js";
+import { setResumeOverride } from "../../store/resume-overrides.js";
 import { recordScan } from "../../store/gigs.js";
 import { listApplicantAnswers, raiseNeedsAnswer, recordApplication, getApplyItem, startApplyAttempt, listApplyQueue, listApplications, listApplyAttempts, listConsents, listNeedsAnswer } from "../../store/index.js";
 import { listIssues } from "../../notify/issues.js";
@@ -76,6 +77,7 @@ function config(submitPolicy: Config["submitPolicy"], extra: Partial<Config> = {
       linkedInUrl: "https://www.linkedin.com/in/alex-rivera-example",
       resumes: [{ id: "resume-platform", label: "Platform", path: resumePath }],
     },
+    applicationTerms: { hourlyAsk: 140, hourlyFloor: 0, annualFloor: 0, annualAsk: 185_000, availableWeeklyHours: 30 },
     submitPolicy,
     ...extra,
   } as unknown as Config;
@@ -159,6 +161,59 @@ describe("enqueueGigForApply", () => {
 });
 
 describe("runNextApplication", () => {
+  describe("resume choice per role (PANT-1840)", () => {
+    // Two stored resumes; "Leadership" is first, so a loop that took the
+    // first stored resume would send it for a platform role.
+    function twoResumes(extra: Record<string, unknown> = {}): Config {
+      const leadership = path.join(tmpDir, "alex-rivera-leadership.pdf");
+      fs.writeFileSync(leadership, "%PDF-1.4 invented leadership");
+      const cfg = config({ default: "auto" });
+      cfg.applyProfile = {
+        ...cfg.applyProfile!,
+        resumes: [{ id: "resume-leadership", label: "Leadership", path: leadership, uploadedAt: NOW }, { id: "resume-platform", label: "Platform", path: resumePath, uploadedAt: NOW }],
+        ...extra,
+      };
+      return cfg;
+    }
+
+    it("uploads the resume the first matching rule names, not the first stored one", async () => {
+      const key = seedGig("4000001");
+      remember();
+      enqueueGigForApply(key, { db, now: NOW });
+      const { opts } = loop(twoResumes({ resumeRules: [{ pattern: "platform", resumeId: "resume-platform" }], defaultResumeId: "resume-leadership" }));
+
+      const step = await runNextApplication(opts);
+
+      expect(step).toMatchObject({ ran: true, result: { status: "submitted", resumeUsed: "resume-platform" } });
+      expect(listApplications({ db })).toMatchObject([{ gigKey: key, resumeUsed: "resume-platform" }]);
+    });
+
+    it("uses the owner's pick for this gig over the rules", async () => {
+      const key = seedGig("4000001");
+      remember();
+      enqueueGigForApply(key, { db, now: NOW });
+      setResumeOverride(key, "resume-leadership", { db });
+      const { opts } = loop(twoResumes({ resumeRules: [{ pattern: "platform", resumeId: "resume-platform" }] }));
+
+      expect(await runNextApplication(opts)).toMatchObject({ ran: true, result: { status: "submitted", resumeUsed: "resume-leadership" } });
+    });
+
+    it("opens nothing when several resumes are stored and no rule, default or pick chooses one", async () => {
+      const key = seedGig("4000001");
+      remember();
+      const { item } = enqueueGigForApply(key, { db, now: NOW });
+      const { openActuator, opts } = loop(twoResumes());
+
+      const step = await runNextApplication(opts);
+
+      expect(step).toMatchObject({ ran: true, result: { status: "needs-human", submitAttempted: false, reasons: [expect.stringMatching(/^resume check failed: No rule matched/)] } });
+      expect(openActuator).not.toHaveBeenCalled();
+      expect(getApplyItem(item.id, { db })).toMatchObject({ lastStatus: "needs-human" });
+      expect(listApplications({ db })).toEqual([]);
+      expect(listIssues({}, { db }).map((issue) => issue.title)).toContain("Application needs a resume choice");
+    });
+  });
+
   it('under "auto": fills from answer memory, submits, and records the attempt, the consent and the application', async () => {
     const key = seedGig("4000001");
     remember();
@@ -360,6 +415,29 @@ describe("runNextApplication", () => {
 
     expect(step.ran && step.result.status).toBe("failed");
     expect(listApplyAttempts({}, { db })).toMatchObject([{ status: "failed" }]);
+  });
+
+  it("records the ATS URL it applied on, and does not apply again to the same ATS job under another title (#367)", async () => {
+    const first = seedGig("4000001");
+    // The same Greenhouse job, listed by a board under its own wording.
+    const second = seedGig("4000001-board", { title: "Platform Engineer IV", company: "ExRo Inc", url: "https://boards.greenhouse.io/exro/jobs/4000001?gh_src=board" });
+    remember();
+    enqueueGigForApply(first, { db, now: NOW });
+    const cfg = config({ default: "auto" });
+    expect((await runNextApplication(loop(cfg).opts)).ran).toBe(true);
+    expect(listApplications({ db })).toMatchObject([{ gigKey: first, atsUrl: "https://job-boards.greenhouse.io/examplerobotics/jobs/4000001" }]);
+
+    enqueueGigForApply(second, { db, now: NOW });
+    const { actuator, opts } = loop(cfg);
+    const step = await runNextApplication(opts);
+
+    // The queue closes the second listing as a duplicate when it is claimed
+    // (the gigs share the Greenhouse posting, PANT-1963), so it never
+    // reaches a browser.
+    expect(step).toMatchObject({ ran: false, reason: "empty" });
+    expect(listApplyQueue({}, { db }).map((q) => q.lastStatus)).toEqual(["submitted", "duplicate"]);
+    expect(actuator.performed).toEqual([]);
+    expect(listApplications({ db }).map((a) => a.gigKey)).toEqual([first]);
   });
 
   it("does not apply twice to the same company and role reached through another listing", async () => {

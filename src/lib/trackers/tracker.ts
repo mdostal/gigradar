@@ -28,14 +28,18 @@ export interface TrackerRow {
   deadlineText?: string;
   /** Hosts the row links to (https only), which can name an assessment platform. */
   assessmentDomains?: string[];
+  /** The pay the row shows, verbatim ("$130-$155/hr"). Shown, never matched on. */
+  rate?: string;
+  /** The time the row asks for, verbatim ("5–10 h a week"). Shown, never matched on. */
+  hours?: string;
   /** Which of the board's lists the row came from ("ongoing", "archived"). */
   list?: string;
   /**
    * The application's message thread on the board, when it has one: when
    * the company last wrote (ISO), and whether the applicant has written
-   * back since. Never the messages themselves.
+   * back since. An opt-in snapshot can include the latest inbound text and sender for scheduling.
    */
-  thread?: { lastInboundAt: string; replied: boolean };
+  thread?: { lastInboundAt: string; replied: boolean; inboundText?: string; sender?: string };
 }
 
 /**
@@ -63,6 +67,28 @@ export interface StatusTracker {
   /** Status comes from application email when the board has no applied list. */
   statusSource?: "mail-only";
   /**
+   * `ats-portal`: the candidate account on an applicant tracking system
+   * (MyGreenhouse, a Workday tenant), not a job board. Its rows are about
+   * jobs posted on many employers' boards, so a gig made for an unmatched
+   * row is stored under source `ats-portal` (see `ATS_PORTAL_SOURCE_ID`)
+   * and the application's channel is `ats-portal:<tracker id>`. It has no
+   * configured source of its own: it runs when the accounts list names its
+   * platform. Absent means a job board.
+   */
+  kind?: "board" | "ats-portal";
+  /**
+   * For an `ats-portal` tracker: the accounts-list platform id
+   * (`AccountConfig.platform`) whose account makes it join the daily sync.
+   * Defaults to `id`.
+   */
+  platform?: string;
+  /**
+   * What a person does to read the list when gigradar cannot (how to sign
+   * in, which page to open). Shown with the import command when the daily
+   * sync records the tracker as needing a human.
+   */
+  humanStep?: string;
+  /**
    * The configured source whose settings (session file) this tracker reads
    * and whose gigs carry this board's job ids as `externalId`. Defaults to
    * `id`.
@@ -89,7 +115,7 @@ export interface StatusTracker {
    * The rows in a saved copy of one of the board's applications pages.
    * No browser, no network. A page with no rows gives [].
    */
-  parse?(html: string): TrackerRow[];
+  parse?(html: string, list?: string): TrackerRow[];
   /**
    * The page-side extractor: a JavaScript expression that, evaluated in
    * one of the board's applications pages in any signed-in browser,
@@ -108,9 +134,10 @@ export interface StatusTracker {
   /**
    * Whether the source is set up for this tracker's own fetch. For a board
    * whose source works without signing in (so being enabled says nothing
-   * about a session): the daily sync leaves the tracker out until this is
-   * true, instead of reporting a missing sign-in every day. Absent means
-   * an enabled source is enough.
+   * about a session): the daily sync and the tracker panel leave the
+   * tracker out until this is true or a snapshot has been imported,
+   * instead of asking for one every day. Absent means an enabled source
+   * is enough.
    */
   isConfigured?(cfg: SourceConfig): boolean;
   /**
@@ -141,6 +168,14 @@ export function getTracker(id: string): StatusTracker | undefined {
 
 export function listTrackers(): StatusTracker[] {
   return [...registry.values()];
+}
+
+/** The source id gigs made for rows from an ATS candidate portal are stored under. */
+export const ATS_PORTAL_SOURCE_ID = "ats-portal";
+
+/** The source id a gig made for one of this tracker's unmatched rows gets. */
+export function trackerGigSourceId(t: StatusTracker): string {
+  return t.kind === "ats-portal" ? ATS_PORTAL_SOURCE_ID : t.id;
 }
 
 /** The configured source a tracker reads its settings from. */

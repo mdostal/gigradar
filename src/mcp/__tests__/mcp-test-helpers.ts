@@ -9,6 +9,7 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, expect, vi } from "vitest";
+import { getConfigPath } from "../../lib/config/load.js";
 import { closeDb } from "../../lib/store/index.js";
 import type { Gig } from "../../lib/types.js";
 import { createServer } from "../server.js";
@@ -39,6 +40,17 @@ export function useIsolatedGigradarHome(): void {
     fs.rmSync(tmpConfigDir, { recursive: true, force: true });
     vi.restoreAllMocks();
   });
+}
+
+/**
+ * Writes `doc` as config.json directly, the way a user editing the file by
+ * hand would: plaintext, bypassing saveConfig()'s raw-secret guard. For
+ * tests of how the tools treat a value that got in that way.
+ */
+export function writeHandEditedConfig(doc: Record<string, unknown>): void {
+  const configPath = getConfigPath();
+  fs.mkdirSync(path.dirname(configPath), { recursive: true });
+  fs.writeFileSync(configPath, JSON.stringify(doc), { mode: 0o600 });
 }
 
 /** A minimal, ConfigSchema-valid config document (see src/lib/config/schema.ts). */

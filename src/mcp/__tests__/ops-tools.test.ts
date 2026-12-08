@@ -37,10 +37,10 @@ vi.mock("../../lib/trackers/wellfound.js", async (importOriginal) => {
 import { saveConfig } from "../../lib/config/save.js";
 import { listIssues, raiseIssue } from "../../lib/notify/issues.js";
 import { customLlmSource } from "../../lib/sources/custom-llm-source.js";
-import { getLastScanCycle, listApplicationLedger } from "../../lib/store/index.js";
+import { ensureGig, getLastScanCycle, listApplicationLedger, listGigs } from "../../lib/store/index.js";
 import { registerTracker } from "../../lib/trackers/tracker.js";
 import { MISSING_API_KEY_ERROR } from "../tools/drafts.js";
-import { callTool, expectToolError, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
+import { callTool, expectToolError, parseJsonResult, useIsolatedGigradarHome, validConfigDoc, writeHandEditedConfig } from "./mcp-test-helpers.js";
 
 useIsolatedGigradarHome();
 
@@ -148,7 +148,8 @@ describe("reconcile_statuses", () => {
   it("errors for a tracker whose source is not configured, and for an id that is no tracker", async () => {
     saveConfig(validConfigDoc({ sources: SOURCES }));
     expect(expectToolError(await callTool("reconcile_statuses", { sourceId: "wellfound" }))).toContain('no "wellfound" source configured');
-    expect(expectToolError(await callTool("reconcile_statuses", { sourceId: "braintrust" }))).toContain('no status tracker "braintrust"');
+    expect(expectToolError(await callTool("reconcile_statuses", { sourceId: "braintrust" }))).toContain("import_tracker_rows");
+    expect(expectToolError(await callTool("reconcile_statuses", { sourceId: "unknown-board" }))).toContain('no status tracker "unknown-board"');
     expect(mocks.fetchWellfound).not.toHaveBeenCalled();
   });
 });
@@ -170,6 +171,25 @@ describe("import_tracker_rows and list_trackers", () => {
     expect([again.found.length, again.current.length]).toEqual([0, 1]);
   });
 
+  it.each([
+    { id: "ateam", url: "https://platform.a.team/mission/0123456789abcdef01234567", key: "0123456789abcdef01234567", label: "Not selected", stage: "rejected" },
+    { id: "braintrust", url: "https://app.usebraintrust.com/jobs/1000000207/", key: "1000000207", label: "Interview", stage: "interview" },
+  ])("imports $id rows using the board's job ID and stage map", async ({ id, url, key, label, stage }) => {
+    const rows = [
+      { company: "Alder Test Labs", title: "Platform Lead", stageLabel: label, jobUrl: url },
+      { company: "Birch Test Labs", title: "Systems Lead", stageLabel: "Client queue" },
+    ];
+    const result = parseJsonResult(await callTool("import_tracker_rows", { trackerId: id, rows }));
+    expect(result).toMatchObject({
+      trackerId: id,
+      found: expect.arrayContaining([expect.objectContaining({ gigKey: `${id}:${key}`, stage, gigCreated: true })]),
+      unknownLabels: [{ label: "Client queue", title: "Systems Lead" }],
+    });
+    expect(parseJsonResult(await callTool("list_trackers"))).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id, canFetch: false, extractorScript: expect.any(String), lastRun: expect.objectContaining({ outcome: "ok" }) }),
+    ]));
+  });
+
   it("takes a saved page instead of rows", async () => {
     const html = '<table><tbody><tr><td><span class="line-clamp-1">Northwind Robotics</span></td><td><div>Fractional CTO</div></td><td></td><td>Passed</td><td>1 month ago</td></tr></tbody></table>';
     const result = parseJsonResult(await callTool("import_tracker_rows", { trackerId: "gofractional", html })) as { found: { stage: string }[] };
@@ -183,6 +203,35 @@ describe("import_tracker_rows and list_trackers", () => {
     expect(expectToolError(await callTool("import_tracker_rows", { trackerId: "wellfound", html: "<p>Log in</p>" }))).toContain("no application rows found");
     expectToolError(await callTool("import_tracker_rows", { trackerId: "wellfound", rows: [{ ...ROW, applicationUrl: "nope" }] }));
     expect(listApplicationLedger()).toEqual([]);
+  });
+
+  it("exposes ambiguity, merge and reversal through the tools", async () => {
+    const keys = ["first", "mirror"].map((sourceId) => ensureGig({
+      sourceId, externalId: "invented", title: ROW.title, company: ROW.company, url: `https://${sourceId}.example.test/job`,
+    }).key);
+    const imported = parseJsonResult(await callTool("import_tracker_rows", { trackerId: "wellfound", rows: [ROW] }));
+    expect(imported).toMatchObject({ unmatched: [{ reason: "ambiguous", candidateGigKeys: keys }] });
+    const trackers = parseJsonResult(await callTool("list_trackers"));
+    expect(trackers).toContainEqual(expect.objectContaining({
+      id: "wellfound",
+      lastRun: expect.objectContaining({ summary: expect.objectContaining({ ambiguous: [keys] }) }),
+    }));
+    const merged = parseJsonResult(await callTool("merge_gigs", { keepKey: keys[0], duplicateKey: keys[1] })) as { id: number };
+    expect(listGigs()).toMatchObject([{ key: keys[0] }]);
+    expect(parseJsonResult(await callTool("undo_gig_merge", merged))).toEqual(merged);
+    expect(listGigs()).toHaveLength(2);
+  });
+
+  it("reports a partial import and preserves the previous last successful run", async () => {
+    await callTool("import_tracker_rows", { trackerId: "wellfound", rows: [], takenAt: "2026-11-14T10:00:00Z" });
+    const result = parseJsonResult(await callTool("import_tracker_rows", { trackerId: "wellfound", rows: [ROW], reportedRows: 2 }));
+    expect(result).toMatchObject({ outcome: "partial", rows: 1, reportedRows: 2 });
+    expect(listApplicationLedger()).toEqual([]);
+    expect(parseJsonResult(await callTool("list_trackers"))).toContainEqual(expect.objectContaining({
+      id: "wellfound",
+      lastOkAt: "2026-11-14T10:00:00.000Z",
+      lastRun: expect.objectContaining({ outcome: "partial", summary: expect.objectContaining({ rows: 1, reportedRows: 2 }) }),
+    }));
   });
 
   it("lists each tracker with its pages, its page-side extractor and its last run", async () => {
@@ -261,16 +310,20 @@ describe("issues", () => {
 });
 
 describe("list_sources and get_source_health", () => {
-  it("list_sources returns id/label/enabled/kind and never settings", async () => {
+  it("list_sources returns id/label/enabled/kind and the raw settings, never a pasted secret", async () => {
     saveConfig(validConfigDoc({ sources: SOURCES }));
-    const result = await callTool("list_sources");
-    const sources = parseJsonResult(result) as { id: string; label: string; enabled: boolean; kind: string | null }[];
+    const sources = parseJsonResult(await callTool("list_sources")) as { id: string; enabled: boolean; kind: string | null; settings: Record<string, unknown> }[];
     expect(sources.map((s) => [s.id, s.enabled, s.kind])).toEqual([
       ["braintrust", true, null],
       ["gofractional", false, null],
       ["my-board", true, "custom-llm"],
     ]);
-    expect(JSON.stringify(result)).not.toContain("jobs.example.com");
+    expect(sources[2]?.settings).toEqual({ url: "https://jobs.example.com", hint: "roles" });
+
+    writeHandEditedConfig(validConfigDoc({ sources: [{ id: "x", enabled: true, settings: { token: "env:X_TOKEN", apiKey: "sk-live-pasted" } }] }));
+    const result = await callTool("list_sources");
+    expect((parseJsonResult(result) as { settings: unknown }[])[0]?.settings).toEqual({ token: "env:X_TOKEN", apiKey: "[redacted]" });
+    expect(JSON.stringify(result)).not.toContain("sk-live-pasted");
   });
 
   it("get_source_health reports session readiness and open issues per source", async () => {

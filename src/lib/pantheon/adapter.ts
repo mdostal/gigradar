@@ -14,6 +14,7 @@
 import { randomUUID } from "node:crypto";
 import { reviewDraft } from "../apply/review.js";
 import { attemptSubmit } from "../apply/submit-runner.js";
+import { BelowPayFloorError } from "../apply/pay.js";
 import { runRadar, stageApplication } from "../apply/runner.js";
 import { resolveLlmCredential } from "../config/env-store.js";
 import { loadConfig } from "../config/load.js";
@@ -317,7 +318,7 @@ export async function stageDraft(input: StageDraftInput, deps: AdapterDeps = {})
     // stageApplication()'s own guardrails (red tier, no apply profile) are
     // actionable and say so with their "gigradar apply:" prefix; anything
     // else is the LLM call itself failing upstream.
-    throw new AdapterError(message(e), message(e).startsWith("gigradar apply:") ? 422 : 502);
+    throw new AdapterError(message(e), e instanceof BelowPayFloorError || message(e).startsWith("gigradar apply:") ? 422 : 502);
   }
 }
 

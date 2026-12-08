@@ -1,6 +1,7 @@
 // T3 Code (and other MCP clients) decide whether to prompt before a tool
 // call from its annotations. Every tool is pinned to its profile here, so a
 // write tool can't ship marked read-only by accident (docs/t3-integration.md).
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { READ_ONLY, WRITE, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD } from "../tool-kit.js";
 import { connectedClient, useIsolatedGigradarHome } from "./mcp-test-helpers.js";
@@ -14,6 +15,7 @@ const EXPECTED = {
   get_daily_brief: READ_ONLY,
   get_status_summary: READ_ONLY,
   get_metrics: READ_ONLY,
+  list_inbox_mail: READ_ONLY,
   list_drafts: READ_ONLY,
   list_content: READ_ONLY,
   search_content: READ_ONLY,
@@ -27,6 +29,10 @@ const EXPECTED = {
   list_trackers: READ_ONLY,
   get_source_health: READ_ONLY,
   get_config: READ_ONLY,
+  list_accounts: READ_ONLY,
+  get_platform_watch_plan: READ_ONLY,
+  list_platform_captures: READ_ONLY,
+  import_platform_capture: WRITE_OPEN_WORLD,
   list_role_templates: READ_ONLY,
   list_source_presets: READ_ONLY,
   list_resumes: READ_ONLY,
@@ -43,11 +49,34 @@ const EXPECTED = {
   set_submit_policy: WRITE_IDEMPOTENT,
   remember_answer: WRITE_IDEMPOTENT,
   save_profile_rule: WRITE_IDEMPOTENT,
+  get_career_graph: READ_ONLY,
+  search_career_graph: READ_ONLY,
+  get_knowledge_assessment: READ_ONLY,
+  propose_cross_knowledge: READ_ONLY,
+  get_deep_dive_questions: READ_ONLY,
+  ingest_career_graph: { ...WRITE_OPEN_WORLD, idempotentHint: true },
+  get_corpus_status: READ_ONLY,
+  get_knowledge_gaps: READ_ONLY,
+  upsert_career_node: WRITE_IDEMPOTENT,
+  link_career_nodes: WRITE_IDEMPOTENT,
+  suggest_interview_topics: READ_ONLY,
+  list_career_interviews: READ_ONLY,
+  start_career_interview: WRITE,
+  continue_career_interview: WRITE,
+  switch_career_interview_topic: WRITE,
+  complete_career_interview: WRITE,
+  record_deep_dive_answer: WRITE_IDEMPOTENT,
   remember_person: WRITE_IDEMPOTENT,
   get_person: READ_ONLY,
   search_people: READ_ONLY,
+  list_networking_opportunities: READ_ONLY,
+  record_networking_opportunity: WRITE_IDEMPOTENT,
+  update_networking_opportunity: WRITE_IDEMPOTENT,
+  reserve_networking_suggestions: WRITE_IDEMPOTENT,
   run_scan: WRITE_OPEN_WORLD,
   reconcile_statuses: WRITE_OPEN_WORLD,
+  merge_gigs: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  undo_gig_merge: WRITE_IDEMPOTENT,
   retry_source: WRITE_OPEN_WORLD,
   test_custom_source: WRITE_OPEN_WORLD,
   submit_application: WRITE_OPEN_WORLD,
@@ -68,7 +97,14 @@ const EXPECTED = {
   answer_needed: WRITE_IDEMPOTENT,
   record_application: WRITE_IDEMPOTENT,
   import_applications: WRITE_IDEMPOTENT,
+  set_application_stage: WRITE_IDEMPOTENT,
   import_tracker_rows: WRITE_IDEMPOTENT,
+  import_profile_snapshot: WRITE_OPEN_WORLD,
+  audit_profiles: READ_ONLY,
+  get_weekly_review: READ_ONLY,
+  set_weekly_review_action_status: WRITE_IDEMPOTENT,
+  import_source_snapshot: WRITE_IDEMPOTENT,
+  check_board_setup: WRITE_OPEN_WORLD,
   generate_prep_packet: WRITE,
   list_pipeline: READ_ONLY,
   list_interview_rounds: READ_ONLY,
@@ -77,7 +113,24 @@ const EXPECTED = {
   record_interview_debrief: WRITE_IDEMPOTENT,
   generate_round_prep: WRITE,
   save_config_section: WRITE,
+  propose_config_edit: READ_ONLY,
+  ingest_resume: WRITE,
+  remove_resume: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  add_source: WRITE,
+  set_source_enabled: WRITE_IDEMPOTENT,
+  update_account: WRITE_IDEMPOTENT,
+  save_resume_rules: WRITE_IDEMPOTENT,
+  list_scheduling_requests: READ_ONLY,
+  list_scheduling_send_log: READ_ONLY,
+  review_scheduling_requests: WRITE_OPEN_WORLD,
+  approve_scheduling_reply: WRITE_OPEN_WORLD,
+  mark_scheduling_answered: WRITE_IDEMPOTENT,
+  set_scheduling_policy: WRITE_IDEMPOTENT,
+  confirm_scheduling_booking: WRITE_IDEMPOTENT,
 } as const;
+
+/** Tools that discard data: the gig merge, and deleting a stored resume (PANT-1558). */
+const DESTRUCTIVE = new Set(["merge_gigs", "remove_resume"]);
 
 describe("tool annotations", () => {
   it("every tool carries its expected annotations, title and description", async () => {
@@ -96,11 +149,38 @@ describe("tool annotations", () => {
     }
   });
 
-  it("only tools that change nothing are read-only, and none is marked destructive", () => {
+  it("documents each registered tool once with the matching read-only label", async () => {
+    const doc = readFileSync(new URL("../../../docs/mcp-setup.md", import.meta.url), "utf8");
+    const table = doc.match(/^\| Tool \| Annotations \| What it does \|\r?\n[^\r\n]+\r?\n((?:^\|[^\r\n]+\r?\n?)+)/m);
+    const body = table?.[1];
+    if (!body) throw new Error("Missing MCP tools table in docs/mcp-setup.md");
+    const rows = body.trimEnd().split(/\r?\n/).map((line) => {
+      const [, name = "", label = ""] = line.split("|").map((cell) => cell.trim());
+      expect(name, line).toMatch(/^`[a-z_][a-z_0-9]*`$/);
+      expect(label, name).toMatch(/^(read-only|write(?:, (?:idempotent|open-world))?(?:, destructive)?)$/);
+      return { name: name.slice(1, -1), readOnly: label === "read-only", destructive: label.endsWith(", destructive") };
+    });
+
+    const { client, close } = await connectedClient();
+    try {
+      const { tools } = await client.listTools();
+      expect(rows.map((row) => row.name).sort()).toEqual(tools.map((tool) => tool.name).sort());
+      const readOnlyByName = new Map(rows.map((row) => [row.name, row.readOnly]));
+      const destructiveByName = new Map(rows.map((row) => [row.name, row.destructive]));
+      for (const tool of tools) {
+        expect(readOnlyByName.get(tool.name), tool.name).toBe(tool.annotations?.readOnlyHint);
+        expect(destructiveByName.get(tool.name), tool.name).toBe(tool.annotations?.destructiveHint === true);
+      }
+    } finally {
+      await close();
+    }
+  });
+
+  it("marks only reads (and dry runs) as read-only and identifies the deleting tools as destructive", () => {
     for (const [name, a] of Object.entries(EXPECTED)) {
-      const reads = /^(list_|get_|explain_|open_|search_)/.test(name);
+      const reads = /^(list_|get_|explain_|open_|search_|audit_|propose_|suggest_)/.test(name);
       expect({ name, readOnly: a.readOnlyHint }).toEqual({ name, readOnly: reads });
-      expect(a.destructiveHint).toBe(false);
+      expect(a.destructiveHint, name).toBe(DESTRUCTIVE.has(name));
     }
   });
 });

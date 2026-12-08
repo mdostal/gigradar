@@ -1,3 +1,4 @@
+import { enrichLaddersReposts } from "./linkedin-repost.js";
 import { withBrowserSession } from "../auth/browser-session.js";
 import type { Gig } from "../types.js";
 import { registerSource, type Source } from "./source.js";
@@ -61,7 +62,9 @@ export const linkedinFeedSource: Source = {
           }
         }
         if (gigs.size === 0) throw new Error("linkedin-feed: no recognizable job cards across the signed-in feeds");
-        return [...gigs.values()];
+        // PANT-1960: Ladders reposts are enriched from LinkedIn's public
+        // posting page (linkedin-repost.ts), the same as the guest source.
+        return enrichLaddersReposts([...gigs.values()], (gig) => gig.externalId);
       },
     );
   },

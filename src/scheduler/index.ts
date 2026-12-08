@@ -38,10 +38,14 @@ import { refreshContentSources } from "../lib/content/ingest.js";
 // that supervision choice itself is the user's own OS-level setup, not built
 // here (matches electron-wrapper's own "terminal-launched, not a packaged
 // installer/service" scope discipline).
+import { runDueWeeklyReview } from "./weekly-review.js";
 import { Cron } from "croner";
 import { runDailyApplicationDue } from "./application-due.js";
 import { refreshDueDailyBriefs } from "../lib/daily/index.js";
+import { readDailyConfig } from "../lib/daily/settings.js";
 import { runDailyApply } from "./daily-apply.js";
+import { runSchedulingReview } from "../lib/scheduling/send.js";
+import { runAssessmentReplies } from "../lib/assessments/replies.js";
 import { runDailyMailSweep } from "./daily-mail.js";
 import { runDailyTrackerSync } from "./daily-trackers.js";
 import { startSidecarHealthCheck } from "./sidecar-health.js";
@@ -121,6 +125,8 @@ export interface SchedulerOptions {
   runDailyApplyFn?: typeof runDailyApply;
   /** Test seam for the once-a-day application-status sync (#289). */
   runDailyTrackerSyncFn?: typeof runDailyTrackerSync;
+  /** PANT-1946: test seam for the weekly account review (day and time from config.weeklyReview). */
+  runDueWeeklyReviewFn?: typeof runDueWeeklyReview;
   /** Test seam for the once-a-day read of every connected mailbox (#294). */
   runDailyMailSweepFn?: typeof runDailyMailSweep;
   /** PANT-1910: rebuilds the daily brief of each line that is due; returns the rebuilt group ids. Injectable for tests. */
@@ -134,6 +140,7 @@ export interface SchedulerHandle {
   getJob: () => Cron | undefined;
   getDailyApplyJob: () => Cron | undefined;
   getDailyTrackerJob: () => Cron | undefined;
+  getWeeklyReviewJob: () => Cron | undefined;
   getDailyMailJob: () => Cron | undefined;
   getDailyBriefJob: () => Cron | undefined;
   /** The active BackoffTracker, once activate() has run — undefined while idling. */
@@ -494,10 +501,12 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   let keepaliveJob: Cron | undefined;
   let dailyApplyJob: Cron | undefined;
   let dailyTrackerJob: Cron | undefined;
+  let weeklyReviewJob: Cron | undefined;
   let dailyMailJob: Cron | undefined;
   let applicationDueJob: Cron | undefined;
   // PANT-1910: rebuilds each line's daily top list when a new part of the
   // owner's day starts (Config.dailyBrief.refreshesPerDay, four at most).
+  let schedulingJob: Cron | undefined;
   let dailyBriefJob: Cron | undefined;
   let tracker: BackoffTracker | undefined;
   // real-chrome-leak-proof-cleanup story (2026-09-15, owner's own real,
@@ -525,9 +534,11 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     keepaliveJob?.stop();
     dailyApplyJob?.stop();
     dailyTrackerJob?.stop();
+    weeklyReviewJob?.stop();
     dailyMailJob?.stop();
     applicationDueJob?.stop();
     dailyBriefJob?.stop();
+    schedulingJob?.stop();
   }
 
   /**
@@ -669,9 +680,13 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
           await raiseIssue({
             severity: "warning",
             source: `runRadar:${e.sourceId}`,
-            title: "Needs human verification",
+            title: e.outcome === "needs-sign-in" ? "Needs sign-in" : "Needs human verification",
             message: e.message,
-            context: { sourceId: e.sourceId, blockedUrl: e.blockedUrl },
+            context: {
+              sourceId: e.sourceId,
+              blockedUrl: e.blockedUrl,
+              ...(e.outcome && { outcome: e.outcome, pageUrls: e.pageUrls, importCall: e.importCall }),
+            },
           });
         } else {
           await raiseIssue({
@@ -849,6 +864,16 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
       activateDailyApply(config);
       activateDailyTrackers();
       activateDailyMail();
+      weeklyReviewJob ??= new Cron(
+        "* * * * *",
+        { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: weekly account review failed:", error) },
+        async () => {
+          const current = reloadConfigForCycle();
+          if (!stopped && current) {
+            await (options.runDueWeeklyReviewFn ?? runDueWeeklyReview)(current, new Date(nowFn()));
+          }
+        },
+      );
       applicationDueJob ??= new Cron(
         "0 9 * * *",
         {
@@ -858,7 +883,17 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
         },
         () => {
           const current = reloadConfigForCycle();
-          if (!stopped && current) return runDailyApplicationDue(current.applicationDue ?? {}, nowFn(), notifyFn);
+          if (!stopped && current) return runDailyApplicationDue(current.applicationDue ?? {}, nowFn(), notifyFn, { policy: current.assessmentPolicy, timezone: readDailyConfig(current).timezone });
+        },
+      );
+      schedulingJob ??= new Cron(
+        "*/15 * * * *",
+        { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: scheduling review failed:", error) },
+        async () => {
+          const current = reloadConfigForCycle();
+          if (stopped || !current) return;
+          await runSchedulingReview(current, { getConfig: loadConfigFn }, new Date(nowFn()).getTime());
+          if (!stopped) await runAssessmentReplies(current, { getConfig: loadConfigFn }, new Date(nowFn()).getTime());
         },
       );
       dailyBriefJob ??= new Cron(
@@ -895,6 +930,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     getJob: () => job,
     getDailyApplyJob: () => dailyApplyJob,
     getDailyTrackerJob: () => dailyTrackerJob,
+    getWeeklyReviewJob: () => weeklyReviewJob,
     getDailyMailJob: () => dailyMailJob,
     getDailyBriefJob: () => dailyBriefJob,
     getTracker: () => tracker,

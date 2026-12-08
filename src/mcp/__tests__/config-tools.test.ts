@@ -1,9 +1,10 @@
+import type { Config } from "../../lib/types.js";
 import { describe, expect, it } from "vitest";
 import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
 import { readRawConfig, saveConfig } from "../../lib/config/save.js";
 import { SOURCE_PRESETS } from "../../lib/sources/source-presets.js";
 import { REDACTED, redactSecrets } from "../tools/config.js";
-import { callTool, expectToolError, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
+import { callTool, expectToolError, parseJsonResult, useIsolatedGigradarHome, validConfigDoc, writeHandEditedConfig } from "./mcp-test-helpers.js";
 
 useIsolatedGigradarHome();
 
@@ -11,7 +12,8 @@ const RULE = { sourceId: "braintrust", tier: "green", enabled: true, minApproval
 
 describe("get_config", () => {
   it("returns the raw document: env: references kept, pasted secret values masked", async () => {
-    saveConfig(
+    // Pasted by hand: saveConfig() refuses a raw secret, so write the file directly.
+    writeHandEditedConfig(
       validConfigDoc({
         sources: [{ id: "my-board", enabled: true, kind: "custom-llm", settings: { url: "https://jobs.example.com", apiKey: "sk-live-pasted-value", token: "env:BOARD_TOKEN", customAuth: "browser-session", authMode: "sk-live-other" } }],
       }),
@@ -21,6 +23,16 @@ describe("get_config", () => {
     expect(config.profile.name).toBe("Ada");
     expect(config.sources[0]?.settings).toEqual({ url: "https://jobs.example.com", apiKey: REDACTED, token: "env:BOARD_TOKEN", customAuth: "browser-session", authMode: REDACTED });
     expect(JSON.stringify(result)).not.toContain("sk-live-pasted-value");
+  });
+
+  it("shows search keywords as they are, so a get_config, edit, save_config_section round trip keeps them", async () => {
+    const doc = validConfigDoc();
+    const groups = (doc.groups as Record<string, unknown>[]).map((g) => ({ ...g, roleArea: { coreTitles: ["CTO"], keywords: ["platform"], redKeywords: ["cfo"] } }));
+    expect(saveConfig({ ...doc, groups }).ok).toBe(true);
+    const view = parseJsonResult(await callTool("get_config")) as { groups: { roleArea: unknown }[] };
+    expect(view.groups[0]?.roleArea).toEqual({ coreTitles: ["CTO"], keywords: ["platform"], redKeywords: ["cfo"] });
+    parseJsonResult(await callTool("save_config_section", { groups: view.groups }));
+    expect((readRawConfig().groups as { roleArea: unknown }[])[0]?.roleArea).toEqual({ coreTitles: ["CTO"], keywords: ["platform"], redKeywords: ["cfo"] });
   });
 
   it("returns an empty document before setup", async () => {
@@ -78,6 +90,54 @@ describe("save_config_section", () => {
   });
 });
 
+describe("propose_config_edit", () => {
+  it("lists what would change and writes nothing; save_config_section with the same arguments then saves it", async () => {
+    saveConfig(validConfigDoc());
+    const before = JSON.stringify(readRawConfig());
+    const profile = { name: "Ada", roles: ["Fractional CTO", "Interim VP Engineering"], skills: ["TypeScript"], timezone: "America/Chicago" };
+    const proposal = parseJsonResult(await callTool("propose_config_edit", { profile, schedule: "0 8 * * 1" })) as {
+      valid: boolean; sections: string[]; changes: { path: string; before?: unknown; after?: unknown }[]; scheduleDescription: string;
+    };
+    expect(proposal.valid).toBe(true);
+    expect(proposal.sections.sort()).toEqual(["profile", "schedule"]);
+    expect(proposal.changes).toEqual(expect.arrayContaining([
+      { path: "profile.roles.1", after: "Interim VP Engineering" },
+      { path: "schedule", after: "0 8 * * 1" },
+    ]));
+    expect(proposal.changes).toHaveLength(2);
+    expect(proposal.scheduleDescription).toEqual(expect.any(String));
+    expect(JSON.stringify(readRawConfig())).toBe(before);
+
+    parseJsonResult(await callTool("save_config_section", { profile, schedule: "0 8 * * 1" }));
+    expect(readRawConfig()).toMatchObject({ profile, schedule: "0 8 * * 1" });
+    expect(parseJsonResult(await callTool("propose_config_edit", { profile }))).toMatchObject({ valid: true, changes: [] });
+  });
+
+  it("works on a fresh install and reports an edit the saved config can't take as invalid", async () => {
+    const fresh = parseJsonResult(await callTool("propose_config_edit", { schedule: "0 9 * * *" })) as { valid: boolean; error: string; changes: unknown[] };
+    // No profile/groups yet, so the whole config doesn't validate: the proposal says so instead of throwing.
+    expect(fresh.valid).toBe(false);
+    expect(fresh.error).toEqual(expect.any(String));
+    expect(fresh.changes).toEqual([{ path: "schedule", after: "0 9 * * *" }]);
+    expect(readRawConfig()).toEqual({});
+    expect(expectToolError(await callTool("propose_config_edit", { schedule: "whenever" }))).toContain("cron");
+    expectToolError(await callTool("propose_config_edit", { sources: [] }));
+  });
+
+  it("masks pay floors in the changes and keeps a masked floor as it is", async () => {
+    const doc = validConfigDoc() as unknown as Config;
+    Object.assign(doc.groups[0]!.needs.engagementProfiles[0]!, { privateFloor: 137 });
+    expect(saveConfig({ ...doc }).ok).toBe(true);
+    const view = parseJsonResult(await callTool("get_config")) as typeof doc;
+    expect(parseJsonResult(await callTool("propose_config_edit", { groups: view.groups }))).toMatchObject({ valid: true, changes: [] });
+    const groups = JSON.parse(JSON.stringify(view.groups)) as typeof doc.groups;
+    Object.assign(groups[0]!.needs.engagementProfiles[0]!, { privateFloor: 151 });
+    const result = await callTool("propose_config_edit", { groups });
+    expect(parseJsonResult(result)).toMatchObject({ changes: [{ path: "groups.0.needs.engagementProfiles.0.privateFloor", before: REDACTED, after: REDACTED }] });
+    expect(JSON.stringify(result)).not.toMatch(/137|151/);
+  });
+});
+
 describe("engage_kill_switch", () => {
   it("sets killSwitch true and keeps the rules; repeat calls are idempotent", async () => {
     saveConfig(validConfigDoc({ autoFire: { killSwitch: false, rules: [RULE] } }));
@@ -93,7 +153,53 @@ describe("engage_kill_switch", () => {
   });
 });
 
+describe("save_resume_rules", () => {
+  it("round-trips the rules and exposes the chosen resume and reason on an email lead", async () => {
+    const { recordScan } = await import("../../lib/store/gigs.js");
+    const { setResumeOverride } = await import("../../lib/store/resume-overrides.js");
+    const resumes = ["engineering", "agentic"].map((id) => ({
+      id, label: id, path: `/private/${id}.pdf`, uploadedAt: "2026-11-01",
+    }));
+    saveConfig(validConfigDoc({ applyProfile: { email: "a@example.test", resumes, phone: "env:PHONE" } }));
+    const settings = { resumeRules: [{ keywords: ["agentic AI"], resumeId: "agentic" }], defaultResumeId: "engineering" };
+    expect(parseJsonResult(await callTool("save_resume_rules", settings))).toEqual(settings);
+    expect(parseJsonResult(await callTool("get_config"))).toMatchObject({ applyProfile: { ...settings, phone: "env:PHONE" } });
+
+    recordScan([{ sourceId: "email-alerts", gigs: [{
+      sourceId: "email-alerts", externalId: "1", title: "Engineering Director",
+      description: "Build an agentic AI platform.", url: "https://example.test/job",
+    }] }]);
+    const key = "email-alerts:1";
+    expect(parseJsonResult(await callTool("list_gigs"))).toMatchObject([{
+      key, resumeChoice: { resumeId: "agentic", source: "rule", reason: expect.stringContaining("agentic AI") },
+    }]);
+    setResumeOverride(key, "engineering");
+    expect(parseJsonResult(await callTool("get_gig", { key }))).toMatchObject({
+      resumeChoice: { resumeId: "engineering", source: "override" },
+    });
+    setResumeOverride(key, null);
+    expect(parseJsonResult(await callTool("get_gig", { key }))).toMatchObject({
+      resumeChoice: { resumeId: "agentic", source: "rule" },
+    });
+    expectToolError(await callTool("save_resume_rules", { ...settings, defaultResumeId: "missing" }));
+    expect(readRawConfig()).toMatchObject({ applyProfile: settings });
+  });
+});
+
 describe("get_config and the private pay floors", () => {
+  it("masks a private profile floor and preserves it when the MCP view is saved back", async () => {
+    const doc = validConfigDoc() as unknown as Config;
+    const profile = doc.groups[0]!.needs.engagementProfiles[0]!;
+    Object.assign(profile, { privateFloor: 137, askRate: 191 });
+    expect(saveConfig({ ...doc }).ok).toBe(true);
+    const view = parseJsonResult(await callTool("get_config")) as typeof doc;
+    expect(view.groups[0]?.needs.engagementProfiles[0]).toMatchObject({ privateFloor: REDACTED, askRate: 191 });
+    expect(JSON.stringify(view.groups)).not.toContain("137");
+    const result = await callTool("save_config_section", { groups: view.groups });
+    expect(parseJsonResult(result)).toMatchObject({ saved: ["groups"] });
+    expect(readRawConfig().groups).toMatchObject(doc.groups);
+  });
+
   it("masks the floors and leaves the asks readable", () => {
     const view = redactSecrets({
       applicationTerms: { hourlyAsk: 140, hourlyFloor: 87, annualAsk: 210_000, annualFloor: 163_000, availableWeeklyHours: 30 },

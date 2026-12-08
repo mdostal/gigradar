@@ -1,5 +1,7 @@
+import type { ResumeChoice } from "./apply/resume-choice.js";
 import type { DraftGrounding } from "./content/review.js";
 import type { ContentConfig } from "./content/schema.js";
+import type { ACCOUNT_SIGN_IN_METHODS } from "./accounts/sign-in.js";
 // Core domain types for gigradar. One place; everything imports from here.
 
 /** Who you are and what you're looking for — the user's config. */
@@ -46,6 +48,10 @@ export interface EngagementProfile {
   /** Which engagement type(s) this profile covers. Usually one; contract+fractional commonly share a profile since they're priced the same way. */
   types: EngagementType[];
   minRate: number;
+  /** Private minimum acceptable posted ceiling, in this profile’s rate unit. */
+  privateFloor?: number;
+  /** Outbound ask when the posting gives no usable ceiling. */
+  askRate?: number;
   /** A higher rate that unlocks more weekly hours (see maxHoursAtHighRate) — only meaningful when rateUnit is "hour". */
   highRate: number;
   /**
@@ -173,6 +179,26 @@ export interface ResumeRecord {
 }
 
 /**
+ * PANT-1840: one role-to-resume rule. `applyProfile.resumeRules` is an
+ * ORDERED list and the first rule that matches a gig wins -- the same
+ * "first match, in declared order" precedence tiering and rank buckets use.
+ * A rule matches when `pattern` (a case-insensitive regular expression)
+ * matches the gig title, or when any of `keywords` appears as a whole word
+ * in the title or description. At least one of the two is required (the
+ * config schema enforces it). See `apply/resume-choice.ts`.
+ */
+export interface ResumeRule {
+  /** Case-insensitive regular expression tested against the gig title. */
+  pattern?: string;
+  /** Whole words/phrases, case-insensitive, looked for in the title and the description. */
+  keywords?: string[];
+  /** The `ResumeRecord.id` to use when this rule matches. */
+  resumeId: string;
+  /** Optional note shown in the reason ("AI roles get the agentic resume"). */
+  note?: string;
+}
+
+/**
  * Apply-specific fields a real application form needs that `Profile`
  * doesn't hold today — email, phone, LinkedIn, a short headline/bio, and a
  * single rate figure to anchor when a form asks for one. Optional on
@@ -182,7 +208,54 @@ export interface ResumeRecord {
  * `apply/runner.ts`'s `stageApplication()`, which throws a specific error
  * when this is unset rather than attempting a degraded draft.
  */
+export interface SchedulingPolicy {
+  mode?: "manual" | "on-approval" | "auto";
+  autoSenders?: string[];
+  autoStages?: string[];
+}
+
+/** The kinds of assessment an `AssessmentPolicy` can accept (PANT-1966); values in src/lib/assessments/kinds.ts. */
+export type AssessmentKind = "algorithmic" | "multiple-choice" | "take-home" | "system-design" | "recorded-interview";
+
+/**
+ * The owner's rules for which assessments are worth taking (PANT-1966), see
+ * src/lib/assessments/policy.ts. Omitted => every invite is "ask". A case
+ * the rules do not settle (unknown kind or length) is also "ask".
+ */
+export interface AssessmentPolicy {
+  /** Longest acceptable test, in minutes (time cap, else stated typical time). */
+  maxMinutes?: number;
+  /** Kinds worth taking. Omitted => kind alone never declines. */
+  acceptedKinds?: AssessmentKind[];
+  /** Decline a test sent before any human conversation on the application. */
+  requireConversationFirst?: boolean;
+  /** Any one of these makes a test worth taking whatever its kind or length. */
+  exceptions?: {
+    /** The role is research (title says research or scientist). */
+    researchRoles?: boolean;
+    /** The role's posting names the skills or languages the test covers. */
+    usesTestedSkills?: boolean;
+    /** Posted pay at or above this hourly rate. */
+    minHourlyRate?: number;
+    /** Posted pay at or above this annual figure. */
+    minAnnualPay?: number;
+    /** Words in the role's title or posting the owner is interested in. */
+    interestTags?: string[];
+    /** Named companies, matched case-insensitively. */
+    companies?: string[];
+  };
+  /** Only weekday windows: a deadline or window that falls over a weekend is declined. */
+  weekdaysOnly?: boolean;
+  /** What the drafted reply to a weekend window does. Default "ask-weekday". */
+  weekendReply?: "ask-weekday" | "withdraw";
+  /** Alternatives the decline reply offers, in order. Default: walkthrough, system design. */
+  alternatives?: ("walkthrough" | "system-design" | "paid-trial")[];
+}
+
 export interface ApplyProfileConfig {
+  bookingUrl?: string;
+  meetingBookingUrls?: Record<string, string>;
+  proposedMeetingTimes?: string[];
   email: string;
   phone?: string;
   linkedInUrl?: string;
@@ -203,6 +276,10 @@ export interface ApplyProfileConfig {
    * install that only ever has one.
    */
   resumes?: ResumeRecord[];
+  /** PANT-1840: ordered role-to-resume rules, first match wins. See `ResumeRule`. */
+  resumeRules?: ResumeRule[];
+  /** PANT-1840: the resume used when no rule matches. Omitted with more than one resume stored means "no resume chosen" for an unmatched gig, never a silent pick. */
+  defaultResumeId?: string;
   /** career-documents epic, persisted-links story: portfolio/GitHub/personal-site links -- generalizes linkedInUrl (kept unchanged) into a real list. Read by buildApplicantDataBlock() so every LLM call site (generateDraft, generatePrepPacket) picks it up automatically. */
   links?: string[];
 }
@@ -417,6 +494,11 @@ export interface Config {
   groups: GroupConfig[];
   /** Cron cadence, e.g. "0 9 * * *" (daily 9am). */
   schedule?: string;
+  weeklyReview?: {
+    day: "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
+    time: string;
+    cdpUrl?: string;
+  };
   /**
    * Optional apply-specific profile fields (email/phone/LinkedIn/headline/
    * bio/rate anchor) `generateDraft()` needs to fill a real application.
@@ -451,6 +533,7 @@ export interface Config {
    * pattern as autoDraftOnScan above.
    */
   notifyOnGreenMatch?: boolean;
+  trackerStaleAfterHours?: number;
   applicationDue?: {
     /** Days without movement. Zero disables the corresponding rule. */
     nudgeAfterDays?: number;
@@ -515,6 +598,9 @@ export interface Config {
    * `autoFire.killSwitch` still stops every mode.
    */
   submitPolicy?: SubmitPolicyConfig;
+  schedulingPolicy?: SchedulingPolicy;
+  /** Which assessments are worth taking (PANT-1966). Replies are sent only under `schedulingPolicy`. */
+  assessmentPolicy?: AssessmentPolicy;
   /**
    * How the apply queue is drained: per-platform daily caps and the retry
    * limit. See `ApplyConfig` below and `src/lib/apply/queue.ts`. Omitted =>
@@ -577,6 +663,52 @@ export interface Config {
    * `MemoryConfig` below and `src/lib/memory/`.
    */
   memory?: MemoryConfig;
+  /**
+   * Accounts registry (PANT-1941, #349): every board, network and public
+   * profile the applicant keeps an account on. Omitted => no accounts, and
+   * nothing else changes. See `AccountConfig` below and `src/lib/accounts/`.
+   */
+  accounts?: AccountConfig[];
+}
+
+/** How an account signs in. A label only; gigradar never signs in with it. */
+export type AccountSignInMethod = (typeof ACCOUNT_SIGN_IN_METHODS)[number];
+
+/**
+ * One account on one platform (accounts registry, PANT-1941). The
+ * registry is the owner's record of where they are listed; health is
+ * derived from what gigradar already stores (session, tracker sync, source
+ * scan, profile snapshot), never kept here.
+ */
+export interface AccountConfig {
+  /** Stable id, lowercase letters, digits and dashes. */
+  id: string;
+  /** Platform id: a built-in descriptor (src/lib/accounts/platforms.ts), a registered one, or a source id. */
+  platform: string;
+  label?: string;
+  /** Public handle, filled into the platform's `publicProfilePattern`. */
+  handle?: string;
+  /** Public profile address. */
+  profileUrl?: string;
+  /** Where the owner edits the profile. */
+  editUrl?: string;
+  /** Programs joined, free text with dates (e.g. joined "2026-03"). */
+  programs?: { name: string; joined?: string; notes?: string }[];
+  /** Linked source ids. Omitted => the configured sources the platform descriptor lists. */
+  sourceIds?: string[];
+  /** Linked tracker ids. Omitted => the registered trackers the platform descriptor lists. */
+  trackerIds?: string[];
+  /**
+   * Sign-in method, as a reference only. `credentialRef` is an
+   * "env:VAR_NAME" reference and is never resolved by the registry.
+   */
+  signIn?: { method: AccountSignInMethod; note?: string; credentialRef?: string };
+  /**
+   * For an ATS whose candidate accounts are per employer (Workday): the
+   * tenant hosts this account is on ("acme.wd5.myworkdayjobs.com").
+   */
+  tenants?: string[];
+  notes?: string;
 }
 
 /**
@@ -718,6 +850,8 @@ export interface AutoFireDecision {
 
 /** A normalized gig, whatever source it came from. */
 export interface Gig {
+  /** Current resume selection when returned by a resume-aware scan or read surface. */
+  resumeChoice?: ResumeChoice;
   sourceId: string;
   externalId: string;         // stable id within the source (for dedup)
   title: string;
@@ -749,6 +883,41 @@ export interface Gig {
    * not (src/lib/daily/brief.ts).
    */
   closesAt?: string;
+  /**
+   * The listing's off-site apply URL, when the source shows one (a LinkedIn
+   * posting whose Apply button leaves LinkedIn, e.g. a Ladders repost). The
+   * store matches it against other boards' listing ids, so the repost and
+   * the direct listing stay one gig (store/gigs.ts linkDuplicateGig).
+   */
+  applyUrl?: string;
+  /**
+   * The board's own match score for this listing (0-100), for boards that
+   * rank every job against a resume and preferences stored on the board
+   * (TalentHop, Jobgether; PANT-1961). Shown beside gigradar's own
+   * `matchScore`; it never feeds the gate, tiering or ranking.
+   */
+  boardMatchScore?: number;
+  /**
+   * The source id of the board that gave `boardMatchScore`. It differs from
+   * `sourceId` when the board's listing merged into the same job stored
+   * from another source. Set by the store; a source need not fill it.
+   */
+  boardMatchSource?: string;
+  /**
+   * True when the source itself shows this posting as closed ("No longer
+   * accepting applications", a board's closed state). A closed gig is never
+   * matched or inserted; recordScan marks a stored one unavailable, even for
+   * an incremental source whose absences prove nothing.
+   */
+  closed?: boolean;
+  /**
+   * True when the board that listed this gig required payment to see it or
+   * to apply (a subscription, a trial, a "premium" upsell; PANT-1965).
+   * gigradar never pays: the gig is kept so the owner sees it and so the
+   * cross-board dedupe knows it, but evaluateAutoFire() refuses it unless
+   * an employer ATS link (`applyUrl`) is known to apply at instead.
+   */
+  paywalled?: boolean;
   description?: string;
   raw?: unknown;              // original payload for debugging
   /**
@@ -887,6 +1056,8 @@ export interface DraftContent {
    * falling back to the first one.
    */
   resumeId?: string;
+  /** PANT-1840: why `resumeId` was chosen ("rule 2 matched the title: /\\bai\\b/"), stamped when the draft is staged. */
+  resumeReason?: string;
   /** Imported career passages provided to the draft model. */
   profileEvidence?: Array<{ source: string; passage: string; offset: number }>;
   /** Passage used to select a stored resume by matching document bytes. */

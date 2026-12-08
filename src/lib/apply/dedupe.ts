@@ -13,7 +13,11 @@
 // false duplicate silently drops a real role. So seniority, team, region
 // and technology words are all kept, and the only trailers dropped from a
 // title are ones that say purely how or where the work is done.
-import { foldText, getDb, keyTokens, type DbOption } from "../store/index.js";
+import { getDb } from "../store/db.js";
+import type { DbOption } from "../store/gigs.js";
+import { listingIdsOf } from "../store/listing-identity.js";
+import { foldText, keyTokens } from "../store/text-key.js";
+import { jobIdentities } from "./job-url.js";
 
 /**
  * Trailing words that say what kind of legal entity a company is, not
@@ -309,6 +313,13 @@ export interface FindDuplicateInput {
    * the caller's.
    */
   queueId?: number;
+  /**
+   * URLs of this job (the listing, the page the apply flow landed on). A
+   * recorded application whose gig URL, ATS URL or board URL names the
+   * same job (see job-url.ts) counts however old it is, like one for this
+   * very gig key (#367).
+   */
+  urls?: readonly (string | null | undefined)[];
 }
 
 export interface FindDuplicateOptions extends DbOption {
@@ -344,7 +355,11 @@ interface QueueMatchRow {
  *    channel: sent by gigradar, recorded by hand, or imported. One for
  *    this very gig key always counts; one for another gig counts when
  *    sameCompanyRole() says so and it was submitted within the window
- *    (`windowDays`, default 180). The earliest is returned.
+ *    (`windowDays`, default 180). One whose gig, ATS or board URL names
+ *    the same job as any of `urls` counts at any age (#367), and so does
+ *    one that shares a board job id or an employer ATS posting with this
+ *    gig's own URL or apply URL (store/listing-identity.ts listingIdsOf(),
+ *    PANT-1963). The earliest is returned.
  * 2. The result log: an attempt on this gig key, on any platform, that
  *    ended `submitted`.
  * 3. Apply-queue items other than the caller's own row (`queueId`), for
@@ -369,18 +384,30 @@ export function findDuplicateApplication(input: FindDuplicateInput, opts: FindDu
   /** `finishedAt`: when the application was sent; null for one still in flight, which no window applies to. */
   const sameRole = (gigKey: string, company: string | null, role: string, finishedAt: string | null) =>
     gigKey === input.gigKey || ((finishedAt === null || finishedAt > cutoff) && sameCompanyRole(input, { company, role }));
+  const wanted = jobIdentities(...(input.urls ?? []));
+  const sameJob = (...urls: (string | null)[]) => wanted.size > 0 && [...jobIdentities(...urls)].some((id) => wanted.has(id));
+  // The same listing under another gig key (PANT-1963): a shared board job
+  // id or employer ATS posting, from the gig's own URL or its apply URL.
+  const ownGig = db.prepare("SELECT url, apply_url FROM gigs WHERE key = ?").get(input.gigKey) as { url: string; apply_url: string | null } | undefined;
+  const ownListingIds = ownGig ? listingIdsOf(ownGig.url, ownGig.apply_url) : [];
+  const sameListing = (url: string, applyUrl: string | null) =>
+    ownListingIds.length > 0 && listingIdsOf(url, applyUrl).some((id) => ownListingIds.includes(id));
 
   const applications = db
     .prepare(
-      `SELECT applications.gig_key, applications.channel, applications.submitted_at, gigs.title, gigs.company
+      `SELECT applications.gig_key, applications.channel, applications.submitted_at, applications.ats_url, applications.board_url,
+              gigs.title, gigs.company, gigs.url, gigs.apply_url
        FROM applications JOIN gigs ON gigs.key = applications.gig_key
        ORDER BY applications.submitted_at, applications.gig_key`,
     )
-    .all() as unknown as { gig_key: string; channel: string; submitted_at: string; title: string; company: string | null }[];
+    .all() as unknown as {
+      gig_key: string; channel: string; submitted_at: string; ats_url: string | null; board_url: string | null;
+      title: string; company: string | null; url: string; apply_url: string | null;
+    }[];
   for (const row of applications) {
     // A timestamp that cannot be read is treated as recent: the application still counts, and one bad row never stops the queue.
     const submitted = Number.isNaN(Date.parse(row.submitted_at)) ? new Date(nowMs).toISOString() : new Date(row.submitted_at).toISOString();
-    if (sameRole(row.gig_key, row.company, row.title, submitted)) {
+    if (sameRole(row.gig_key, row.company, row.title, submitted) || sameJob(row.url, row.ats_url, row.board_url) || sameListing(row.url, row.apply_url)) {
       return {
         gigKey: row.gig_key,
         channel: row.channel,

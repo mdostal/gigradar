@@ -1,9 +1,11 @@
+import { parseHTML } from "linkedom";
+import { TrackerCountGap } from "./count-gap.js";
 import type { Page } from "playwright";
 import type { SourceConfig } from "../types.js";
-import { withBrowserSession } from "../auth/browser-session.js";
+import { SessionAuthError, withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { VerificationChallengeError } from "../sources/verification-challenge.js";
-import { cdpUrlFrom, pageExtractor } from "./extract.js";
+import { cdpUrlFrom } from "./extract.js";
 import type { StatusTracker, TrackerLabel, TrackerRow } from "./tracker.js";
 
 /**
@@ -16,11 +18,9 @@ import type { StatusTracker, TrackerLabel, TrackerRow } from "./tracker.js";
  * applications)`, the optional signals `Application viewed` and `Resume
  * downloaded`, and a "Did you hear back? Yes/No" control.
  *
- * NOT live-verified: the `stage` values of the other three tabs (only
- * `applied` was seen in a URL), and the cards' markup beyond the text and
- * the link above. So the reader goes by text and by the job link, never by
- * a class name, and the other tabs' URLs are this file's best reading of
- * the tab names.
+ * Applied, interview, saved and archived addresses were observed signed in
+ * (PR #309). The In Progress tab uses stage=draft (PANT-1915). Check the selected
+ * tab as well as the URL so a fallback page is never attributed to it.
  *
  * LinkedIn is an `auth: "none"` source in this repo (its public job
  * search needs no sign-in); the tracker needs a signed-in browser. Give
@@ -32,8 +32,8 @@ import type { StatusTracker, TrackerLabel, TrackerRow } from "./tracker.js";
 const TRACKER_URL = "https://www.linkedin.com/jobs-tracker/";
 const ALLOWED_ORIGINS = ["linkedin.com"];
 
-/** Tab -> its `stage` query value. Only `applied` was seen live. */
-const TABS = { applied: "applied", interview: "interview", in_progress: "in_progress", saved: "saved" } as const;
+/** Tab -> its `stage` query value. */
+const TABS = { applied: "applied", interview: "interview", in_progress: "draft", saved: "saved", archived: "archived" } as const;
 type Tab = keyof typeof TABS;
 const tabUrl = (tab: Tab) => `${TRACKER_URL}?stage=${TABS[tab]}`;
 
@@ -74,14 +74,17 @@ export function jobIdFromLinkedInUrl(url: string): string | undefined {
  *
  * Shipped to the page as text: must stand alone (see extract.ts).
  */
-export function extractLinkedInRows(doc: Document): TrackerRow[] {
+export function extractLinkedInRows(doc: Document, selected?: string): TrackerRow[] {
   // No helper function in here: a named one would not survive being
   // shipped to a page as text (see extract.ts).
   const jobIdIn = /\/jobs\/view\/(?:[^/?#]*-)?(\d+)/;
-  let list: string | undefined;
+  let list = selected;
   const address = (doc as unknown as { location?: { search?: string } }).location?.search ?? "";
   const stage = address.match(/[?&]stage=([a-z_-]+)/i);
-  if (stage) list = stage[1]!.toLowerCase().replace(/-/g, "_");
+  if (!list && stage) {
+    const route = stage[1]!.toLowerCase().replace(/-/g, "_");
+    list = route === "draft" ? "in_progress" : route;
+  }
 
   const rows: TrackerRow[] = [];
   const seen: Record<string, boolean> = {};
@@ -141,7 +144,58 @@ export function extractLinkedInRows(doc: Document): TrackerRow[] {
   return rows;
 }
 
-const EXTRACTOR = pageExtractor(extractLinkedInRows);
+/** Reads the count from the tab label, and the selected tab from its control. */
+export function readLinkedInTabs(doc: Document): { selected?: string; counts: Record<string, number> } {
+  const counts: Record<string, number> = {};
+  let selected: string | undefined;
+  for (const element of doc.querySelectorAll('label, [role="radio"], [role="tab"], a[aria-current]')) {
+    const text = (element.textContent ?? "").replace(/\s+/g, " ").trim();
+    const match = /^(saved|draft|in progress|applied|interview|archived)(?: *[·(] *([\d,]+)\)?)?$/i.exec(text);
+    if (!match) continue;
+    const label = match[1]!.toLowerCase();
+    const tab = label === "draft" ? "in_progress" : label.replace(" ", "_");
+    if (match[2]) counts[tab] = Number(match[2].replace(/,/g, ""));
+    const id = element.getAttribute("for");
+    const control = id ? doc.getElementById(id) : element.querySelector("input");
+    if (element.getAttribute("aria-selected") === "true" ||
+        element.getAttribute("aria-checked") === "true" ||
+        ["true", "page"].includes(element.getAttribute("aria-current") ?? "") ||
+        control?.hasAttribute("checked") || (control as HTMLInputElement | null)?.checked) selected = tab;
+  }
+  return { selected, counts };
+}
+
+// The composed extractor ships two expressions. An anonymous browser-side
+// helper avoids esbuild injecting a keepNames helper into the expression.
+const TAB_DETAILS_SCRIPT = `(${readLinkedInTabs.toString().replace(/^function readLinkedInTabs\s*\(/, "function(")})(document)`;
+
+function assertTab(requested: string, actual: string | undefined): void {
+  if (actual && requested !== actual) {
+    throw new Error(`linkedin tracker: requested the ${requested} list but LinkedIn showed the ${actual} list.`);
+  }
+}
+
+function verifyCount(tab: string, read: number, reported: number | undefined): void {
+  if (reported !== undefined && read < reported) {
+    throw new TrackerCountGap(read, reported, `linkedin tracker: read ${read} of ${reported} rows reported by the ${tab} list.`);
+  }
+}
+
+function parseSavedPage(html: string, list?: string): TrackerRow[] {
+  const doc = parseHTML(html).document as unknown as Document;
+  const { selected, counts } = readLinkedInTabs(doc);
+  if (list) assertTab(list, selected);
+  const rows = extractLinkedInRows(doc, selected);
+  const actual = selected ?? list;
+  if (actual) verifyCount(actual, rows.length, counts[actual]);
+  // Tabs over an empty body (no card, no "No matches") is what LinkedIn answers an unknown list address with.
+  if (rows.length === 0 && doc.querySelector("label, [role='tab'], [role='radio']") && !isPastTheEnd(doc)) {
+    throw new Error(`linkedin tracker: the ${actual ?? "saved"} page shows the tabs and nothing under them. That is a wrong list address (the unfinished list is ?stage=draft), not an empty list.`);
+  }
+  return rows;
+}
+
+const EXTRACTOR_SCRIPT = `(${extractLinkedInRows.toString()})(document, ${TAB_DETAILS_SCRIPT}.selected)`;
 
 const AGE_MS: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000, mo: 2_592_000_000, y: 31_536_000_000 };
 
@@ -248,8 +302,26 @@ export async function readTrackerTab(page: Page, tab: string, url: string, pace:
   await page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => {});
   await page.waitForSelector('a[href*="/jobs/view/"]', { timeout: 15000 }).catch(() => {});
 
+  const inspectTab = async () => {
+    if (!checkAddress(page, url)) throw new SessionAuthError(`linkedin tracker: session expired/invalid: LinkedIn asked to sign in while reading the ${tab} tab. Nothing was reconciled from it.`);
+    const at = new URL(page.url());
+    const askedRoute = new URL(url).searchParams.get("stage");
+    const arrivedRoute = at.searchParams.get("stage");
+    const { selected, counts } = await page.evaluate<ReturnType<typeof readLinkedInTabs>>(TAB_DETAILS_SCRIPT);
+    assertTab(tab, selected);
+    if ((arrivedRoute && arrivedRoute !== askedRoute) || (!arrivedRoute && selected !== tab)) {
+      throw new Error(`linkedin tracker: the ${tab} list opened an unexpected address (${arrivedRoute ?? "default list"}).`);
+    }
+    return counts[tab];
+  };
+  let reported = await inspectTab();
   const rows = new Map<string, TrackerRow>();
-  let pageRows = await page.evaluate<TrackerRow[]>(EXTRACTOR.script);
+  let pageRows = await page.evaluate<TrackerRow[]>(EXTRACTOR_SCRIPT);
+  if (pageRows.length === 0) {
+    verifyCount(tab, 0, reported);
+    if (await page.evaluate<boolean>(PAST_END_SCRIPT)) return [];
+    throw new Error(`linkedin tracker: the ${tab} list returned an empty page without its empty-list message.`);
+  }
   for (let turn = 0; ; turn += 1) {
     for (const row of pageRows) if (row.jobId && !rows.has(row.jobId)) rows.set(row.jobId, { ...row, list: tab });
     if (turn >= MAX_PAGES || !(await page.evaluate<boolean>(NEXT_SCRIPT))) break;
@@ -258,15 +330,20 @@ export async function readTrackerTab(page: Page, tab: string, url: string, pace:
     const before = pageRows.map((r) => r.jobId).join(",");
     let turned = false;
     for (let poll = 0; poll < PAGE_TURN_POLLS && !turned; poll += 1) {
-      if (!checkAddress(page, url)) throw new Error(`linkedin tracker: session expired/invalid: LinkedIn asked to sign in while reading the ${tab} tab. Nothing was reconciled from it.`);
-      pageRows = await page.evaluate<TrackerRow[]>(EXTRACTOR.script);
+      reported = (await inspectTab()) ?? reported;
+      pageRows = await page.evaluate<TrackerRow[]>(EXTRACTOR_SCRIPT);
       turned = pageRows.length > 0 && pageRows.map((r) => r.jobId).join(",") !== before;
       // The page after the last one: the tab was read whole.
-      if (!turned && pageRows.length === 0 && (await page.evaluate<boolean>(PAST_END_SCRIPT))) return [...rows.values()];
+      if (!turned && pageRows.length === 0 && (await page.evaluate<boolean>(PAST_END_SCRIPT))) {
+        verifyCount(tab, rows.size, reported);
+        return [...rows.values()];
+      }
       if (!turned) await page.waitForTimeout(PAGE_TURN_POLL_MS);
     }
+    if (!turned) verifyCount(tab, rows.size, reported);
     if (!turned) throw new Error(`linkedin tracker: the ${tab} tab did not show its next page after ${rows.size} cards. Nothing was reconciled from it.`);
   }
+  verifyCount(tab, rows.size, reported);
   return [...rows.values()];
 }
 
@@ -291,7 +368,7 @@ function isConfigured(cfg: SourceConfig): boolean {
   return cdpUrlFrom(cfg) !== undefined || (typeof path === "string" && path.length > 0) || sessionBackendFrom(cfg) !== "local";
 }
 
-/** Reads the four tabs one after another, never side by side. */
+/** Reads the tabs one after another, never side by side. */
 async function fetchApplications(cfg: SourceConfig): Promise<TrackerRow[]> {
   const sessionBackend = sessionBackendFrom(cfg);
   const cdpUrl = cdpUrlFrom(cfg);
@@ -331,8 +408,8 @@ export const linkedinTracker: StatusTracker = {
   lists: { in_progress: "unfinished", saved: "not-applied", archived: "not-applied", unknown: "not-applied" },
   fetchApplications,
   isConfigured,
-  parse: EXTRACTOR.parse,
-  extractorScript: EXTRACTOR.script,
+  parse: parseSavedPage,
+  extractorScript: EXTRACTOR_SCRIPT,
   normalizeRow,
   jobIdFromUrl: jobIdFromLinkedInUrl,
 };

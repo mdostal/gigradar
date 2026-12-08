@@ -6,6 +6,7 @@
 // A line of work is a config group. An item belongs to a line when its gig
 // matched that group; an item with no gig, or whose gig matched no
 // configured group, goes to the first group so it is never left unseen.
+import { hasSchedulingReply, listSchedulingRequests } from "../scheduling/requests.js";
 import { interviewNotesHref, mailRoundEvidence, roundActionLink } from "../apply/interview-notes-links.js";
 import { listPipeline } from "../apply/interview-rounds.js";
 import { listIssues } from "../notify/issues.js";
@@ -14,7 +15,7 @@ import { listApplicationDue, type ApplicationDueItem, type DueRules } from "../s
 import { listApplyQueue } from "../store/apply-queue.js";
 import { listDailyActionAcks } from "../store/daily-briefs.js";
 import { listGigs, type DbOption } from "../store/gigs.js";
-import { isMailLink, listInboxFollowups } from "../store/inbox-followups.js";
+import { isMailLink, listInboxFollowups, mailThreadUrl } from "../store/inbox-followups.js";
 import type { StoredInterviewRound } from "../store/interview-rounds.js";
 import { ROUND_TYPE_LABELS } from "../store/round-types.js";
 import { listNeedsAnswer } from "../store/needs-answer.js";
@@ -54,6 +55,18 @@ export interface DailyAction {
   issueId?: string;
   /** True when the action is completed by ticking it off (no store of its own records it done). */
   ackable: boolean;
+  weeklyReview?: ApplicationDueItem["reviewAction"];
+  scheduling?: { id: number; draft: string | null; canApprove: boolean; deliveryUncertain: boolean };
+  /** An assessment invite's verdict under the owner's policy, and the drafted reply to a declined one (PANT-1966). */
+  assessment?: {
+    requestId: string;
+    verdict: "take" | "decline" | "ask";
+    reasons: string[];
+    draft: string | null;
+    /** True when the reply approval policy allows sending the draft on approval. */
+    canApprove: boolean;
+    deliveryUncertain: boolean;
+  };
 }
 
 /** Which line each gig belongs to; see the header comment. */
@@ -84,6 +97,8 @@ function prepFor(gigKey: string, round?: StoredInterviewRound): DailyAction["pre
   return { href: interviewNotesHref(gigKey, round.id), missing: !round.prep, stage: ROUND_TYPE_LABELS[round.type] };
 }
 
+const VERDICT_LABELS = { take: "take it", decline: "decline", ask: "your call" } as const;
+
 export interface ListDailyActionsInput {
   groupId: string;
   lines: WorkLine[];
@@ -91,6 +106,10 @@ export interface ListDailyActionsInput {
   now: Date;
   /** Reuse an already loaded gig list instead of reading it again. */
   gigs?: StoredGig[];
+  schedulingApproval?: boolean;
+  /** The owner's assessment policy and zone: verdicts on assessment invites (PANT-1966). */
+  assessmentPolicy?: import("../types.js").AssessmentPolicy;
+  timezone?: string;
 }
 
 /** Every open action for one line, most urgent first. Ticked-off actions are left out. */
@@ -168,10 +187,28 @@ export function listDailyActions(input: ListDailyActionsInput, opts: DbOption = 
     });
   }
 
+  const byGigUrl = (key: string | null) => gigs.find((gig) => gig.key === key)?.url;
+  const schedulingThreads = new Set<string>();
+  for (const item of listSchedulingRequests(opts)) {
+    if (hasSchedulingReply(item, opts) || !inLine(item.gigKey)) continue;
+    const url = item.channel === "mail" ? mailThreadUrl(item.account, item.threadId) : byGigUrl(item.gigKey);
+    if (url) schedulingThreads.add(url);
+    actions.push({
+      key: `scheduling|${item.id}`, kind: "reply", title: "Reply to a scheduling request",
+      detail: item.sender || undefined, gigKey: item.gigKey, at: new Date(item.receivedAt).toISOString(),
+      overdue: nowMs - item.receivedAt >= 86_400_000, ackable: false,
+      url: url && isMailLink(url) ? url : undefined,
+      scheduling: {
+        id: item.id, draft: item.draft, deliveryUncertain: item.state === "sending" || item.state === "check-send",
+        canApprove: Boolean(input.schedulingApproval && item.state === "drafted" && item.channel === "mail" && isMailLink(url ?? "")),
+      },
+    });
+  }
+
   const mailGigKeys = new Set<string>();
   for (const mail of listInboxFollowups(gigs, true, opts)) {
     if (mail.gigKey) mailGigKeys.add(mail.gigKey);
-    if (!inLine(mail.gigKey)) continue;
+    if (!inLine(mail.gigKey) || schedulingThreads.has(mail.gmailUrl)) continue;
     actions.push({
       key: `mail|${mail.gmailUrl}|${mail.receivedAt}`,
       kind: "reply",
@@ -192,7 +229,7 @@ export function listDailyActions(input: ListDailyActionsInput, opts: DbOption = 
     entry.gigKey, entry.rounds.filter((round) => !round.outcome && !round.debriefedAt),
   ]));
   const listedRounds = new Set<number>();
-  for (const due of listApplicationDue(input.dueRules ?? {}, nowMs, opts)) {
+  for (const due of listApplicationDue(input.dueRules ?? {}, nowMs, { ...opts, policy: input.assessmentPolicy, timezone: input.timezone })) {
     if (!inLine(due.gigKey)) continue;
     const subject = due.requestId ?? due.gigKey ?? due.title;
     const base = {
@@ -207,16 +244,34 @@ export function listDailyActions(input: ListDailyActionsInput, opts: DbOption = 
     if (round) listedRounds.add(round.id);
     const prep = needsPrep ? due.gigKey ? prepFor(due.gigKey, round) : { missing: true } : undefined;
     const url = roundActionLink(round?.link ?? null);
-    if (due.kind === "scheduled") {
+    if (due.reviewAction) {
+      actions.push({
+        ...base, role: undefined, key: subject, kind: "follow-up", title: due.title, url: due.url,
+        weeklyReview: due.reviewAction, overdue: false, ackable: false,
+      });
+    } else if (due.kind === "networking-follow-up") {
+      actions.push({
+        ...base, key: due.requestId!, kind: "follow-up", title: "Networking follow-up",
+        detail: due.platform, url: due.url, overdue: past, ackable: false,
+      });
+    } else if (due.kind === "scheduled") {
       actions.push({ ...base, key: `due|scheduled|${subject}|${due.at}`, kind: "interview", title: "Interview or call scheduled", prep, url, overdue: false, ackable: true });
     } else if (due.kind === "assessment") {
       actions.push({
         ...base,
         key: `due|assessment|${subject}|${due.at ?? ""}`,
         kind: "deadline",
-        title: due.at ? "Assessment due" : "Assessment requested",
+        title: `${due.at ? "Assessment due" : "Assessment requested"}${due.verdict ? `: ${VERDICT_LABELS[due.verdict.verdict]}` : ""}`,
         prep, url,
-        ...(due.briefing?.format ? { detail: due.briefing.format } : {}),
+        ...(due.briefing?.format || due.verdict ? { detail: [due.briefing?.format, ...(due.verdict?.reasons ?? [])].filter(Boolean).join(" · ") } : {}),
+        ...(due.verdict && due.requestId ? { assessment: {
+          requestId: due.requestId,
+          verdict: due.verdict.verdict,
+          reasons: due.verdict.reasons,
+          draft: due.assessmentReply?.draft ?? null,
+          canApprove: Boolean(input.schedulingApproval && due.assessmentReply?.canSend),
+          deliveryUncertain: due.assessmentReply?.state === "check-send" || due.assessmentReply?.state === "sending",
+        } } : {}),
         overdue: past,
         ackable: true,
       });

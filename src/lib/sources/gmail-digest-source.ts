@@ -30,6 +30,7 @@ import type { Gig, Profile, SourceConfig } from "../types.js";
 import { getValidAccessToken } from "../auth/oauth2.js";
 import { readImapDigestBodies } from "../inbox/imap-sweep.js";
 import { withBrowserSession } from "../auth/browser-session.js";
+import { isLaddersAlertEmail, parseLaddersAlertEmail } from "./ladders-parse.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { GMAIL_PROVIDER } from "../auth/oauth-providers/gmail.js";
 import { createAiSdkModel, generateHarnessObject } from "../config/llm-client.js";
@@ -60,6 +61,9 @@ const DEFAULT_DIGEST_SENDERS = [
   "fractionus",
   "fractionaljobs.io",
   "hackajob",
+  // PANT-1960: Ladders alerts (new matches, company-is-hiring, pay bands)
+  // are parsed deterministically by ladders-parse.ts, no LLM call.
+  "theladders.com",
 ];
 
 export interface GmailMessagesListResponse {
@@ -181,6 +185,7 @@ const DigestListingsSchema = z.object({
         title: z.string(),
         url: z.string().describe("The listing's own real, absolute detail-page URL found in the email body -- never invented."),
         company: z.string().optional(),
+        description: z.string().optional().describe("Role description or excerpt about this specific listing from the email."),
         rateMin: z.number().optional(),
         rateMax: z.number().optional(),
         rateUnit: z.enum(["hour", "month", "year"]).optional(),
@@ -192,6 +197,19 @@ const DigestListingsSchema = z.object({
     )
     .describe("Every real listing found in the email. Omit a field the email doesn't show -- never guess. A listing with no discoverable real URL must be omitted entirely."),
 });
+
+/**
+ * Listings in one digest email. A Ladders alert (any email linking to a
+ * Ladders job page, PANT-1960) is parsed by its deterministic parser, so
+ * its listings carry the canonical Ladders job URL the store merges on;
+ * every other email goes to the LLM extractor.
+ */
+async function listingsFromDigestEmail(sourceId: string, bodyText: string, credential: LlmCredential, excludedTitleTerms: string[] = []): Promise<Gig[]> {
+  if (isLaddersAlertEmail(bodyText)) {
+    return parseLaddersAlertEmail(bodyText, sourceId).filter((gig) => !titleHasExcludedTerm(gig.title, excludedTitleTerms));
+  }
+  return extractListingsFromEmail(sourceId, bodyText, credential, excludedTitleTerms);
+}
 
 async function extractListingsFromEmail(sourceId: string, bodyText: string, credential: LlmCredential, excludedTitleTerms: string[] = []): Promise<Gig[]> {
   const truncated = bodyText.length > MAX_BODY_CHARS;
@@ -246,6 +264,7 @@ async function extractListingsFromEmail(sourceId: string, bodyText: string, cred
     .map((l) => {
       const gig: Gig = { sourceId, externalId: l.url, title: l.title, url: l.url };
       if (l.company) gig.company = l.company;
+      if (l.description) gig.description = l.description;
       if (l.rateUnit && (l.rateMin !== undefined || l.rateMax !== undefined)) {
         gig.rate = { unit: l.rateUnit, ...(l.rateMin !== undefined && { min: l.rateMin }), ...(l.rateMax !== undefined && { max: l.rateMax }) };
       }
@@ -363,7 +382,7 @@ export const gmailDigestSource = {
         ? await readImapDigestBodies(opts.digestMailbox, senders, (from) => senderMatches(from, senders))
         : await browserDigestBodies(query, senders);
       const gigs: Gig[] = [];
-      for (const body of bodies) gigs.push(...await extractListingsFromEmail(cfg.id, body, credential, excludedTitleTerms));
+      for (const body of bodies) gigs.push(...await listingsFromDigestEmail(cfg.id, body, credential, excludedTitleTerms));
       return gigs;
     }
 
@@ -379,7 +398,7 @@ export const gmailDigestSource = {
       const bodyText = extractBodyText(message.payload);
       if (!bodyText) continue;
 
-      const extracted = await extractListingsFromEmail(cfg.id, bodyText, credential, excludedTitleTerms);
+      const extracted = await listingsFromDigestEmail(cfg.id, bodyText, credential, excludedTitleTerms);
       gigs.push(...extracted);
     }
 

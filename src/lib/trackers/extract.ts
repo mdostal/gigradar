@@ -13,28 +13,13 @@
 // function or class declared by name inside it (callbacks passed inline
 // are fine). extract.test.ts runs every built-in tracker's script as text
 // to hold that.
-import { parseHTML } from "linkedom";
 import { z } from "zod";
 import type { SourceConfig } from "../types.js";
 import type { TrackerRow } from "./tracker.js";
 
+export { pageExtractor } from "../sources/page-extractor.js";
+export type PageExtractor = import("../sources/page-extractor.js").PageExtractor<TrackerRow>;
 export type RowExtractor = (doc: Document) => TrackerRow[];
-
-export interface PageExtractor {
-  script: string;
-  parse(html: string): TrackerRow[];
-}
-
-export function pageExtractor<Args extends unknown[]>(
-  extract: (doc: Document, ...args: Args) => TrackerRow[],
-  ...args: Args
-): PageExtractor {
-  const serializedArgs = args.map((value) => `, ${JSON.stringify(value)}`).join("");
-  return {
-    script: `(${extract.toString()})(document${serializedArgs})`,
-    parse: (html) => extract(parseHTML(html).document as unknown as Document, ...args),
-  };
-}
 
 const text = (max: number) => z.string().max(max);
 
@@ -46,13 +31,15 @@ export const TrackerRowSchema = z.object({
   updatedText: text(200).optional(),
   deadlineText: text(5000).optional(),
   assessmentDomains: z.array(text(253)).max(100).optional(),
+  rate: text(200).optional(),
+  hours: text(200).optional(),
   applicationUrl: z.string().url().max(2000).optional(),
   jobUrl: z.string().url().max(2000).optional(),
   jobId: text(200).optional(),
   appliedAt: z.iso.datetime({ offset: true }).optional(),
   signals: z.array(text(200)).max(20).optional(),
   list: text(100).optional(),
-  thread: z.object({ lastInboundAt: z.iso.datetime({ offset: true }), replied: z.boolean() }).optional(),
+  thread: z.object({ lastInboundAt: z.iso.datetime({ offset: true }), replied: z.boolean(), inboundText: text(5000).optional(), sender: text(250).optional() }).optional(),
 });
 
 /** The most rows one import takes. A board's own list is far shorter; this only stops a runaway paste. */

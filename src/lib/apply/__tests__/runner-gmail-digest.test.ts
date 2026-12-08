@@ -18,8 +18,10 @@ import type { DatabaseSync } from "node:sqlite";
 import { parseHTML } from "linkedom";
 import { withBrowserSession } from "../../auth/browser-session.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { closeDb, getDb, importApplications, listApplications, listApplyQueue, listGigs, recordApplication } from "../../store/index.js";
+import { closeDb, getDb, gigKey, importApplications, listApplications, listApplyQueue, listGigs, recordApplication, resolveGigKey } from "../../store/index.js";
 import { listInboxFollowups, listInboxLeads, listInboxOutcomes, listMailOutcomeHistory, listUnmatchedMailOutcomes, recordInboxMessages } from "../../store/inbox-followups.js";
+import { sweepGmailFollowups } from "../../inbox/gmail-sweep.js";
+import { listNetworkingOpportunities } from "../../store/networking.js";
 import { getGigView, statusSummary } from "../../../mcp/tools/gigs.js";
 import type { Config } from "../../types.js";
 
@@ -150,6 +152,20 @@ function makeConfig(): Config {
 }
 
 describe('runRadar(): kind:"gmail-digest" routing fallback', () => {
+  it("sweeps invented networking notices from a connected Gmail mailbox", async () => {
+    const fetchMock = setUpFakeGmailAndAnthropic([], [
+      { subject: "Introduction: meet Inez", body: "I'd like to introduce you to Inez.", threadId: "intro-thread", sender: "Ravi Vale <ravi@example.test>" },
+      { subject: "Community event invitation", body: "Join the accessibility roundtable.", threadId: "event-thread" },
+    ]);
+    await expect(sweepGmailFollowups(makeConfig().sources[0]!, new Set(), { db })).resolves.toBe("owner@example.test");
+    expect(listNetworkingOpportunities({ db })).toMatchObject([
+      { kind: "intro", people: [{ name: "Ravi Vale" }], url: expect.stringContaining("#all/intro-thread") },
+      { kind: "event", title: "Community event invitation", url: expect.stringContaining("#all/event-thread") },
+    ]);
+    const queries = fetchMock.mock.calls.map(([url]) => new URL(url).searchParams.get("q"));
+    expect(queries).toContainEqual(expect.stringContaining('"roundtable"'));
+  });
+
   it("lists recruiter requests and outcomes and queues only gated, unique leads across repeated sweeps", async () => {
     const fetchMock = setUpFakeGmailAndAnthropic([], [
       { subject: "Quick question", body: "Could you reply by Thursday?", threadId: "reply-thread", sender: "Sam Recruiter <sam@example.test>" },
@@ -209,7 +225,8 @@ describe('runRadar(): kind:"gmail-digest" routing fallback', () => {
       url: "https://old.example.test/openings/42", title: "Fractional CTO", company: "Example Labs",
       channel: "mail", submittedAt: "2026-07-20T09:00:00Z",
     }];
-    expect(importApplications(history, { db })[0]?.recorded).toBe(true);
+    const imported = importApplications(history, { db })[0]!;
+    expect(imported.recorded).toBe(true);
     expect(importApplications(history, { db })[0]?.recorded).toBe(false);
 
     const fetchMock = setUpFakeGmailAndAnthropic([
@@ -226,13 +243,17 @@ describe('runRadar(): kind:"gmail-digest" routing fallback', () => {
       "gofractional", "fractionus", "fractionaljobs.io", "hackajob"]) {
       expect(digests.some((query) => query.includes(`from:${sender}`))).toBe(true);
     }
-    expect(findDuplicateApplication({ gigKey: first.newlyInsertedKeys[0]!, company: "Example Labs Inc", role: "Fractional CTO" },
+    const digestKey = gigKey("gmail-digest", url);
+    expect(first.newlyInsertedKeys).toEqual([]);
+    expect(resolveGigKey(digestKey, { db })).toBe(imported.gigKey);
+    expect(findDuplicateApplication({ gigKey: digestKey, company: "Example Labs Inc", role: "Fractional CTO" },
       { db, now: "2026-12-05T00:00:00Z" })?.channel).toBe("mail");
 
     setUpFakeGmailAndAnthropic([]);
     const second = await runRadar(config, { db }, { credential: FAKE_CREDENTIAL });
     expect(second.errors).toEqual([]);
-    expect(listGigs({}, { db }).find((gig) => gig.url === url)?.status).toBe("new");
+    expect(listGigs({}, { db })).toMatchObject([{ key: imported.gigKey, url: history[0]!.url, status: "applied" }]);
+    expect(resolveGigKey(digestKey, { db })).toBe(imported.gigKey);
   });
 
   it("reads only matching Gmail threads on the browser fallback without requesting OAuth", async () => {

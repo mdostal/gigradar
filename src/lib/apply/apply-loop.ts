@@ -24,7 +24,9 @@
 import { normalizeTopic, recallAnswers, rememberAnswer, type ApplicantAnswer } from "./answer-memory.js";
 import { answerQuestionKey } from "./answer-question.js";
 import { evaluateAutoFire } from "./autofire.js";
+import { chooseResume } from "./resume-choice.js";
 import { findDuplicateApplication } from "./dedupe.js";
+import { applyTargetUrl, splitJobUrls } from "./job-url.js";
 import { sentFromAddress } from "./sent-from.js";
 import {
   registerBuiltinAtsDrivers,
@@ -34,9 +36,10 @@ import {
   type ApplyResult,
   type FormActuator,
 } from "./engine/index.js";
+import { configuredAsk, postedAsk, privatePayPriority } from "./pay.js";
 import { nextApplyItem, platformDailyCap, platformForUrl, recordApplyResult, remainingToday } from "./queue.js";
 import { resolveSubmitMode } from "./submit-policy.js";
-import { pickResume } from "../documents/resume-store.js";
+import { profileReuseNotice } from "../accounts/ats.js";
 import { raiseIssue } from "../notify/issues.js";
 import {
   applyTally,
@@ -64,6 +67,7 @@ import {
   type StoredApplyQueueItem,
   type StoredNeedsAnswer,
 } from "../store/index.js";
+import { getResumeOverride } from "../store/resume-overrides.js";
 import type { Config } from "../types.js";
 
 export interface ApplyLoopOptions extends DbOption {
@@ -132,12 +136,13 @@ export function applyKnowledgeFromConfig(config: Config, opts: DbOption & { gigK
   if (apply?.email) profile.email = apply.email;
   if (apply?.phone) profile.phone = apply.phone;
   if (apply?.linkedInUrl) profile.linkedin = apply.linkedInUrl;
+  const gig = opts.gigKey === undefined ? undefined : getGig(opts.gigKey, { db: opts.db });
   const own = opts.gigKey === undefined ? undefined : postingCategory(opts.gigKey);
   return {
     profile,
     rateAsks: {
-      hourly: config.applicationTerms?.hourlyAsk,
-      annual: config.applicationTerms?.annualAsk,
+      hourly: gig ? postedAsk(gig, "hour") ?? configuredAsk(gig, config, "hour") : config.applicationTerms?.hourlyAsk,
+      annual: gig ? postedAsk(gig, "year") ?? configuredAsk(gig, config, "year") : config.applicationTerms?.annualAsk,
     },
     recall: (question) =>
       recallAnswers(question, { db: opts.db })
@@ -157,7 +162,7 @@ export function enqueueGigForApply(
 ): { item: StoredApplyQueueItem; created: boolean } {
   const gig = getGig(gigKey, { db: opts.db });
   if (!gig) throw new Error(`apply queue: no gig with key "${gigKey}"`);
-  const url = opts.url ?? gig.url;
+  const url = opts.url ?? applyTargetUrl(gig);
   return enqueueApplication(
     {
       gigKey,
@@ -213,16 +218,23 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     // twice, so the queue keeps it flagged for the owner to check.
     // A site limit also holds the rest of the platform's queue.
     const outcomeUnknown = reported.submitAttempted && reported.status !== "submitted";
-    const result: ApplyResult = outcomeUnknown
+    const flagged: ApplyResult = outcomeUnknown
       ? { ...reported, status: reported.status === "rate-limited" ? "rate-limited" : "needs-human", reasons: ["submit was clicked but no confirmation was seen: check the site before this is retried", ...reported.reasons] }
       : reported;
+    // The form offered to sign in to the ATS to reuse a saved profile: say
+    // so, and whether the accounts list has that account. Appended, so the
+    // note (the first reason) stays the outcome.
+    const note = flagged.reasons[0];
+    const result: ApplyResult = flagged.profileReuse
+      ? { ...flagged, reasons: [...flagged.reasons, profileReuseNotice(flagged.profileReuse, item.url, config.accounts)] }
+      : flagged;
     if (outcomeUnknown) await raiseCheckIssue();
     const recorded = recordApplyResult(
       item.id,
       attemptId,
       {
         status: result.status,
-        note: result.reasons[0],
+        note,
         // The log requires some confirmation for a submitted row; a driver that saw the page change but read no text still counts.
         confirmation: result.confirmation ?? (result.status === "submitted" ? "submitted (the page showed no confirmation text)" : null),
         reasons: result.reasons,
@@ -269,6 +281,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   // unattended fill that nobody is watching helps no one, so nothing opens.
   const gig = getGig(item.gigKey, { db });
   if (!gig) return finish(stopped("skipped", `no gig with key "${item.gigKey}"`));
+  if (privatePayPriority(gig, config) < 0) return finish(stopped("skipped", "posted pay is below your configured pay floor"));
   if (opts.policyRetryAt) {
     const decision = evaluateAutoFire(item.gigKey, config, { db, now: nowIso(opts), channel: "agent" });
     if (!decision.fired) return finish(stopped("blocked", decision.reasons.join("; ")));
@@ -281,7 +294,25 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   const discoverDriverOnPage = /^https?:\/\/(?:www\.)?linkedin\.com\/jobs\//i.test(item.url);
   if (!driver && !discoverDriverOnPage) return finish(stopped("skipped", "no apply driver recognises this URL"));
 
-  const resume = pickResume(config.applyProfile?.resumes, undefined);
+  // The resume for this role: the owner's pick for this gig, else the first
+  // matching rule, else the default (resume-choice.ts). With resumes stored
+  // but none chosen, nothing opens: a site would otherwise send whichever
+  // file it used last. The driver then checks the review step shows it.
+  const storedResumes = config.applyProfile?.resumes ?? [];
+  const resumeChoice = chooseResume(gig, config.applyProfile, getResumeOverride(item.gigKey, { db }));
+  const resume = storedResumes.find((record) => record.id === resumeChoice.resumeId);
+  if (storedResumes.length > 0 && !resume) {
+    await raiseIssue(
+      {
+        severity: "warning",
+        source: `apply:${item.gigKey}`,
+        title: "Application needs a resume choice",
+        message: `${item.role}${item.company ? ` at ${item.company}` : ""}: ${resumeChoice.reason}`,
+      },
+      { db, now: nowIso(opts) },
+    ).catch(() => undefined);
+    return finish(stopped("needs-human", `resume check failed: ${resumeChoice.reason}`));
+  }
   let duplicateQueueId: number | null = null;
   let actuator: FormActuator;
   try {
@@ -307,8 +338,10 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
       knowledge: applyKnowledgeFromConfig(config, { db, gigKey: item.gigKey }),
       settle: opts.settle,
       ...(opts.handOff ? { handOff: (_: unknown, verification: NonNullable<ApplyResult["humanVerification"]>, live: FormActuator) => opts.handOff!(item, verification, live) } : {}),
-      findDuplicate: () => {
-        const dup = findDuplicateApplication({ gigKey: item.gigKey, company: item.company, role: item.role, queueId: item.id }, { db });
+      findDuplicate: (_: unknown, landedUrl?: string) => {
+        // The same job reached through another channel counts too: matched on the item's, the gig's and the landed URL's job identities (#367).
+        const urls = [item.url, gig.url, landedUrl];
+        const dup = findDuplicateApplication({ gigKey: item.gigKey, company: item.company, role: item.role, queueId: item.id, urls }, { db });
         if (!dup) return null;
         duplicateQueueId = dup.queueId;
         const when = dup.submittedAt ? ` on ${dup.submittedAt.slice(0, 10)}` : dup.inFlight ? " (in progress)" : "";
@@ -351,7 +384,9 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
       const coverLetter = result.answersUsed?.find(({ source }) => source.startsWith("cover-letter:"));
       recordApplication(
         { gigKey: item.gigKey, channel: platform, resumeUsed: result.resumeUsed ?? null,
-          coverLetterUsed: coverLetter?.source.slice("cover-letter:".length), answersUsed: null, confirmation: result.confirmation ?? null, submittedAt: nowIso(opts), sentFrom: sentFromAddress(config, gig.sourceId) },
+          coverLetterUsed: coverLetter?.source.slice("cover-letter:".length), answersUsed: null, confirmation: result.confirmation ?? null, submittedAt: nowIso(opts), sentFrom: sentFromAddress(config, gig.sourceId),
+          // The ATS job and the board listing, so a later check finds this application from either (#367).
+          ...splitJobUrls(result.landedUrl, item.url, gig.url) },
         { db, allowInFlight: true, learnedFrom: "apply-engine" },
       );
     } catch (e) {
@@ -538,8 +573,10 @@ export function markApplicationSent(queueId: number, opts: DbOption & { now?: st
   const item = getApplyItem(queueId, { db: opts.db });
   if (!item) throw new Error(`apply queue: no item with id ${queueId}`);
   if (item.state === "running") throw new Error("apply queue: this application is being worked on right now; try again when it has finished");
+  const gig = getGig(item.gigKey, { db: opts.db });
   recordApplication(
-    { gigKey: item.gigKey, channel: item.platform, resumeUsed: null, answersUsed: null, confirmation: "confirmed by the owner", submittedAt: opts.now },
+    { gigKey: item.gigKey, channel: item.platform, resumeUsed: null, answersUsed: null, confirmation: "confirmed by the owner", submittedAt: opts.now,
+      ...splitJobUrls(item.url, gig?.url) },
     { db: opts.db, allowInFlight: true },
   );
   return markApplyItemSent(queueId, { db: opts.db, now: opts.now });

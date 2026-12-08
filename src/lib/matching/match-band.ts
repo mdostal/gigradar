@@ -96,6 +96,8 @@ export function computeMatchBand(gig: Gig, profiles: EngagementProfile[], tolera
   const reasons: string[] = [];
   let nearBand = false;
   for (const p of applicable) {
+    // Near-band distances would disclose a private floor.
+    if (p.privateFloor !== undefined) continue;
     const rate = normalizeRate(gig, p.rateUnit);
     if (rate == null) continue; // unreachable in practice — matchProfiles() would have already matched this profile.
     const unitLabel = p.rateUnit === "hour" ? "/hr" : "/yr";

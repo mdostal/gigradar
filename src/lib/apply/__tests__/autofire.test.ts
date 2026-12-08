@@ -15,8 +15,10 @@ import {
   approvedCount,
   checkDailyCapNotExceeded,
   checkDraftContentSanity,
+  draftContentProblems,
   checkGigIsFresh,
   checkMatchBandInBand,
+  checkNotPaywalled,
   checkTierIsGreen,
   evaluateAutoFire,
   findAutoFireRule,
@@ -283,6 +285,36 @@ describe("the 4 default checks (design-discussion.md §3.4)", () => {
     ).toBe(true);
   });
 
+  it("checkDraftContentSanity rejects unresolved placeholders in the cover or any answer (PANT-2010)", () => {
+    const cover = "Dear hiring team, I'm excited to apply for this fractional CTO role given my background.";
+    expect(checkDraftContentSanity({ coverText: `${cover} Regards, [Your Name]`, answers: {} })).toBe(false);
+    expect(checkDraftContentSanity({ coverText: cover, answers: { "Start date?": "TBD" } })).toBe(false);
+    expect(draftContentProblems({ coverText: cover, answers: { "Why us?": "I admire {{company}}." } }))
+      .toEqual(["contains an unresolved placeholder"]);
+  });
+
+  it("checkDraftContentSanity rejects a self-disqualifying negative unless an owner-confirmed answer is cited (PANT-2010)", () => {
+    const cover = "Dear hiring team, I'm excited to apply for this fractional CTO role given my background.";
+    const negative = "I have no LangGraph experience.";
+    const content = { coverText: cover, answers: { "LangGraph?": negative } };
+    expect(draftContentProblems(content)).toEqual(["states a lack of experience no owner-confirmed answer supports"]);
+    const cited = (ids: string[]) => ({
+      ...content,
+      grounding: { evidenceIds: [], voiceIds: [], warnings: [], citations: [{ question: "LangGraph?", sentence: negative, ids }] },
+    });
+    expect(checkDraftContentSanity(cited(["resume"]))).toBe(false);
+    expect(checkDraftContentSanity(cited(["answer:a1"]))).toBe(true);
+    // Compliance negatives are not a lack of experience.
+    expect(checkDraftContentSanity({ coverText: cover, answers: { "Sponsorship?": "I do not require visa sponsorship." } })).toBe(true);
+  });
+
+  it("checkNotPaywalled passes a free gig, and a paywalled one only with an employer ATS link (PANT-1965)", () => {
+    expect(checkNotPaywalled({})).toBe(true);
+    expect(checkNotPaywalled({ paywalled: true })).toBe(false);
+    expect(checkNotPaywalled({ paywalled: true, applyUrl: "" })).toBe(false);
+    expect(checkNotPaywalled({ paywalled: true, applyUrl: "https://jobs.lever.co/example/x" })).toBe(true);
+  });
+
   it("checkGigIsFresh requires status 'new' and no unavailableSince", () => {
     expect(checkGigIsFresh("new", null)).toBe(true);
     expect(checkGigIsFresh("applied", null)).toBe(false);
@@ -317,7 +349,7 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     autoFire: { rules: [{ sourceId: "src-a", tier: "green", enabled: true, minApprovals: 3, dailyCap: 3 }] },
   } as Config;
 
-  registerSubmitAdapter({ id: ADAPTER_ID, submit: async () => ({ ok: true, confirmation: "n/a" }) });
+  registerSubmitAdapter({ id: ADAPTER_ID, prepare: async () => { throw new Error("Unexpected browser preparation"); } });
 
   function seedReadyGig(sourceId: string, externalId: string): string {
     // rate-band-match-quality epic: matchBand: "in-band" alongside tier --
@@ -405,6 +437,26 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     const decision = evaluateAutoFire(gigKey, config, { db, now: "2026-01-02T00:00:00.000Z" });
     expect(decision.fired).toBe(false);
     expect(decision.reasons.some((r) => r.includes("tier check failed"))).toBe(true);
+  });
+
+  it("step 5: paywall check fails for a gig whose board required payment and no employer ATS link is known (PANT-1965)", () => {
+    seedApprovedDraft(ADAPTER_ID, "pw-a", "green");
+    seedApprovedDraft(ADAPTER_ID, "pw-b", "green");
+    seedApprovedDraft(ADAPTER_ID, "pw-c", "green");
+    recordScan([{ sourceId: ADAPTER_ID, gigs: [
+      makeGig({ sourceId: ADAPTER_ID, externalId: "pw-1", tier: "green", matchBand: "in-band", paywalled: true }),
+      makeGig({ sourceId: ADAPTER_ID, externalId: "pw-2", tier: "green", matchBand: "in-band", paywalled: true, applyUrl: "https://boards.greenhouse.io/example/jobs/4400001" }),
+    ] }], { db, now: "2026-01-01T00:00:00.000Z" });
+    const config: Config = {
+      autoFire: { rules: [{ sourceId: ADAPTER_ID, tier: "green", enabled: true, minApprovals: 3, dailyCap: 3 }] },
+    } as Config;
+    for (const id of ["pw-1", "pw-2"]) saveDraft(`${ADAPTER_ID}:${id}`, GOOD_CONTENT, { db, now: "2026-01-01T00:00:00.000Z" });
+
+    const refused = evaluateAutoFire(`${ADAPTER_ID}:pw-1`, config, { db, now: "2026-01-02T00:00:00.000Z" });
+    expect(refused.fired).toBe(false);
+    expect(refused.reasons.some((r) => r.includes("paywall check failed"))).toBe(true);
+    const viaAts = evaluateAutoFire(`${ADAPTER_ID}:pw-2`, config, { db, now: "2026-01-02T00:00:00.000Z" });
+    expect(viaAts.reasons.some((r) => r.includes("paywall check failed"))).toBe(false);
   });
 
   it("step 5: match-band check fails for a green-tier gig that's out-of-band (the real, live-confirmed trigger for this epic)", () => {
@@ -541,7 +593,7 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
 
   describe("group-aware-auto-fire-trust story", () => {
     const MULTI_GROUP_ADAPTER_ID = "test-group-aware-autofire-adapter";
-    registerSubmitAdapter({ id: MULTI_GROUP_ADAPTER_ID, submit: async () => ({ ok: true, confirmation: "n/a" }) });
+    registerSubmitAdapter({ id: MULTI_GROUP_ADAPTER_ID, prepare: async () => { throw new Error("Unexpected browser preparation"); } });
 
     const TWO_GROUPS = [
       { id: "group-a", label: "Group A" },

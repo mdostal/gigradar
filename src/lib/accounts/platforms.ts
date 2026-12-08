@@ -1,0 +1,418 @@
+import { PROFILE_SELECTORS, profileExtractorScript } from "./profile-extractors.js";
+
+// Accounts registry (PANT-1941, #349): what gigradar knows about each
+// platform an applicant keeps an account on -- where the profile lives,
+// where programs and notifications live, and which sources and trackers
+// read it. Plain data, safe to import from a client component (no fs, no
+// playwright), same posture as src/lib/sources/origins.ts.
+//
+// Every address here is either one the codebase already drives (a tracker's
+// applications page, a source's sign-in page) or is marked
+// `confirmed: false`. Many boards are single-page apps that answer 200 for
+// any path, so an unconfirmed address is shown as a hint, never trusted.
+//
+// A site that is not built in registers its own descriptor from the user
+// layer with `registerPlatform()`; no core edit is needed. A source or
+// tracker id that no descriptor claims gets a bare descriptor named after
+// the id (`platformForSource()`), so a custom source still gets an account.
+//
+// The profile-edit and sign-in addresses repeat SOURCE_PROFILE_URLS and
+// SOURCE_LOGIN_URLS in src/lib/sources/origins.ts (a test keeps them equal).
+
+export interface PlatformPage {
+  label: string;
+  url: string;
+  /** True only when gigradar already drives this page or it was checked live. */
+  confirmed: boolean;
+}
+
+export interface PlatformDescriptor {
+  /** Stable id; an account's `platform` field names it. */
+  id: string;
+  label: string;
+  home: string;
+  /** Source ids that read this platform. */
+  sourceIds: readonly string[];
+  /** Tracker ids that read this platform's applications. */
+  trackerIds: readonly string[];
+  /** Shape of a public profile address, `{handle}` standing for the account's handle. */
+  publicProfilePattern?: string;
+  /** Your own profile page and its edit page. */
+  profilePages: readonly PlatformPage[];
+  /** Talent networks, applications and other programs you join. */
+  programPages: readonly PlatformPage[];
+  /** Where the platform shows notifications and messages. */
+  notificationPages: readonly PlatformPage[];
+  /** Read-only expression to evaluate on a rendered profile page. Returns JSON. */
+  profileExtractorScript?: string;
+  /** Public release notes, announcements, or blog when known. */
+  changelogPages?: readonly PlatformPage[];
+  /** Sign-in page, when one is known. */
+  signInUrl?: string;
+}
+
+const page = (label: string, url: string, confirmed: boolean): PlatformPage => ({ label, url, confirmed });
+
+/** The boards gigradar ships a source or tracker for, plus LinkedIn. */
+export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
+  {
+    id: "linkedin",
+    profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.linkedin),
+    label: "LinkedIn",
+    home: "https://www.linkedin.com/",
+    sourceIds: ["linkedin", "linkedin-feed"],
+    trackerIds: ["linkedin"],
+    publicProfilePattern: "https://www.linkedin.com/in/{handle}",
+    // /in/me redirects to the signed-in member's own profile (checked live).
+    profilePages: [page("Your profile", "https://www.linkedin.com/in/me", true)],
+    programPages: [page("Jobs tracker", "https://www.linkedin.com/jobs-tracker/", true)],
+    // Answers with a sign-in redirect when signed out (checked live).
+    notificationPages: [
+      page("Notifications", "https://www.linkedin.com/notifications/", true),
+      page("Messaging", "https://www.linkedin.com/messaging/", false),
+    ],
+    changelogPages: [page("LinkedIn member blog", "https://www.linkedin.com/blog/member", true)],
+    signInUrl: "https://www.linkedin.com/login",
+  },
+  {
+    id: "wellfound",
+    profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.wellfound),
+    label: "Wellfound",
+    home: "https://wellfound.com/",
+    sourceIds: ["wellfound"],
+    trackerIds: ["wellfound"],
+    profilePages: [page("Edit profile", "https://wellfound.com/profile/edit", false)],
+    programPages: [
+      page("Applications", "https://wellfound.com/jobs/applications", true),
+      page("Archived applications", "https://wellfound.com/jobs/applications/archived", true),
+    ],
+    notificationPages: [],
+    changelogPages: [page("Wellfound blog", "https://wellfound.com/blog/", true)],
+    signInUrl: "https://wellfound.com/login",
+  },
+  {
+    id: "gofractional",
+    profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.gofractional),
+    label: "GoFractional",
+    home: "https://www.gofractional.com/",
+    sourceIds: ["gofractional"],
+    trackerIds: ["gofractional"],
+    profilePages: [page("Edit profile", "https://www.gofractional.com/talent/profile", false)],
+    programPages: [page("Work (applications and engagements)", "https://app.gofractional.com/work", true)],
+    notificationPages: [],
+    changelogPages: [page("Go Fractional blog", "https://www.gofractional.com/blog", true)],
+    signInUrl: "https://www.gofractional.com/login",
+  },
+  {
+    id: "ateam",
+    profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.ateam),
+    label: "A.Team",
+    home: "https://platform.a.team/",
+    sourceIds: ["ateam"],
+    trackerIds: ["ateam"],
+    profilePages: [page("Profile", "https://platform.a.team/profile", false)],
+    programPages: [
+      page("Mission Control", "https://platform.a.team/mission-control/all", true),
+      page("Applied missions", "https://platform.a.team/mission-control/applied", true),
+    ],
+    notificationPages: [],
+    signInUrl: "https://platform.a.team/mission-control/all",
+  },
+  {
+    id: "braintrust",
+    profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.braintrust),
+    label: "Braintrust",
+    home: "https://app.usebraintrust.com/",
+    sourceIds: ["braintrust"],
+    trackerIds: ["braintrust"],
+    profilePages: [],
+    programPages: [page("Applications", "https://app.usebraintrust.com/my-work/applications", true)],
+    notificationPages: [],
+  },
+  {
+    id: "fractionaljobs",
+    label: "FractionalJobs",
+    home: "https://www.fractionaljobs.io/",
+    sourceIds: ["fractionaljobs"],
+    trackerIds: ["fractionaljobs"],
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+  },
+  {
+    id: "fractionus",
+    label: "Fractionus",
+    home: "https://fractionus.com/jobs",
+    sourceIds: ["fractionus"],
+    trackerIds: [],
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+  },
+  {
+    id: "fractionalfinders",
+    label: "FractionalFinders",
+    home: "https://www.fractionalfinders.com/jobs",
+    sourceIds: ["fractionalfinders"],
+    trackerIds: [],
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+  },
+  {
+    // PANT-1960: every Ladders address here is unconfirmed (no Ladders
+    // account was available when the source was built).
+    id: "ladders",
+    label: "Ladders",
+    home: "https://www.theladders.com/",
+    sourceIds: ["ladders"],
+    trackerIds: [],
+    profilePages: [page("Profile", "https://www.theladders.com/member/profile", false)],
+    programPages: [page("Matches", "https://www.theladders.com/jobs/matches", false)],
+    notificationPages: [],
+    signInUrl: "https://www.theladders.com/login",
+  },
+  // PANT-1961: aggregator boards with their own resume matching. Every
+  // address is unconfirmed (no account was available); they repeat
+  // origins.ts and the matches pages in sources/talenthop.ts, jobgether.ts.
+  {
+    id: "talenthop",
+    label: "TalentHop",
+    home: "https://talenthop.com/",
+    sourceIds: ["talenthop"],
+    trackerIds: [],
+    profilePages: [page("Resume and preferences", "https://talenthop.com/profile/preferences", false)],
+    programPages: [page("Matches", "https://talenthop.com/matches", false)],
+    notificationPages: [],
+    signInUrl: "https://talenthop.com/login",
+  },
+  {
+    id: "jobgether",
+    label: "Jobgether",
+    home: "https://jobgether.com/",
+    sourceIds: ["jobgether"],
+    trackerIds: [],
+    profilePages: [page("Resume and preferences", "https://jobgether.com/dashboard/preferences", false)],
+    programPages: [page("Matches", "https://jobgether.com/dashboard/matches", false)],
+    notificationPages: [],
+    signInUrl: "https://jobgether.com/login",
+  },
+  {
+    id: "axialsearch",
+    label: "Axial Search",
+    home: "https://axialsearch.com/jobs",
+    sourceIds: ["axialsearch"],
+    trackerIds: [],
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+  },
+  {
+    id: "builtin",
+    profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.builtin),
+    label: "BuiltIn",
+    home: "https://builtin.com/",
+    // PANT-1963: the signed-in source, its applied tracker and every address
+    // added for them are unconfirmed (no Built In account was available).
+    sourceIds: ["builtin", "builtin-signed-in"],
+    trackerIds: ["builtin"],
+    profilePages: [page("Profile", "https://builtin.com/my-profile", false)],
+    programPages: [page("Applied jobs", "https://builtin.com/my-jobs/applied", false)],
+    notificationPages: [],
+    signInUrl: "https://builtin.com/auth/login",
+  },
+  // PANT-1963: the major job boards. Every address below is unconfirmed (no
+  // account on any of them was available when the sources were built).
+  {
+    id: "indeed",
+    label: "Indeed",
+    home: "https://www.indeed.com/",
+    sourceIds: ["indeed"],
+    trackerIds: ["indeed"],
+    profilePages: [page("Profile", "https://profile.indeed.com/", false)],
+    programPages: [page("Applied jobs", "https://myjobs.indeed.com/applied", false)],
+    notificationPages: [],
+    signInUrl: "https://secure.indeed.com/auth",
+  },
+  {
+    id: "ziprecruiter",
+    label: "ZipRecruiter",
+    home: "https://www.ziprecruiter.com/",
+    sourceIds: ["ziprecruiter"],
+    trackerIds: ["ziprecruiter"],
+    profilePages: [page("Profile", "https://www.ziprecruiter.com/candidate/profile", false)],
+    programPages: [page("Applied jobs", "https://www.ziprecruiter.com/candidate/my-jobs/applied", false)],
+    notificationPages: [],
+    signInUrl: "https://www.ziprecruiter.com/authn/login",
+  },
+  {
+    id: "dice",
+    label: "Dice",
+    home: "https://www.dice.com/",
+    sourceIds: ["dice"],
+    trackerIds: ["dice"],
+    profilePages: [page("Profile", "https://www.dice.com/dashboard/profiles", false)],
+    programPages: [page("Applied jobs", "https://www.dice.com/dashboard/jobs/applied", false)],
+    notificationPages: [],
+    signInUrl: "https://www.dice.com/dashboard/login",
+  },
+  {
+    id: "glassdoor",
+    label: "Glassdoor",
+    home: "https://www.glassdoor.com/",
+    sourceIds: ["glassdoor"],
+    trackerIds: ["glassdoor"],
+    profilePages: [page("Profile", "https://www.glassdoor.com/member/profile/index.htm", false)],
+    programPages: [page("Applied jobs", "https://www.glassdoor.com/member/jobs/applied", false)],
+    notificationPages: [],
+    signInUrl: "https://www.glassdoor.com/profile/login_input.htm",
+  },
+  // PANT-1965: free-tier long-tail boards, read-only (no board-side apply,
+  // so no tracker). The feed boards need no account; the browser boards'
+  // sign-in pages are guesses NOT live-verified.
+  {
+    id: "remotive",
+    label: "Remotive",
+    home: "https://remotive.com/",
+    sourceIds: ["remotive"],
+    trackerIds: [],
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+  },
+  {
+    id: "himalayas",
+    label: "Himalayas",
+    home: "https://himalayas.app/",
+    sourceIds: ["himalayas"],
+    trackerIds: [],
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+  },
+  {
+    id: "weworkremotely",
+    label: "We Work Remotely",
+    home: "https://weworkremotely.com/",
+    sourceIds: ["weworkremotely"],
+    trackerIds: [],
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+  },
+  {
+    id: "lensa",
+    label: "Lensa",
+    home: "https://lensa.com/",
+    sourceIds: ["lensa"],
+    trackerIds: [],
+    profilePages: [page("Profile", "https://lensa.com/profile", false)],
+    programPages: [],
+    notificationPages: [],
+    signInUrl: "https://lensa.com/login",
+  },
+  {
+    id: "jooble",
+    label: "Jooble",
+    home: "https://jooble.org/",
+    sourceIds: ["jooble"],
+    trackerIds: [],
+    profilePages: [page("Profile", "https://jooble.org/profile", false)],
+    programPages: [],
+    notificationPages: [],
+    signInUrl: "https://jooble.org/login",
+  },
+  {
+    id: "simplyhired",
+    label: "SimplyHired",
+    home: "https://www.simplyhired.com/",
+    sourceIds: ["simplyhired"],
+    trackerIds: [],
+    profilePages: [page("Profile", "https://www.simplyhired.com/profile", false)],
+    programPages: [],
+    notificationPages: [],
+    signInUrl: "https://www.simplyhired.com/login",
+  },
+  {
+    id: "hiringcafe",
+    label: "Hiring Cafe",
+    home: "https://hiring.cafe/",
+    sourceIds: ["hiringcafe"],
+    trackerIds: [],
+    profilePages: [page("Profile", "https://hiring.cafe/profile", false)],
+    programPages: [],
+    notificationPages: [],
+    signInUrl: "https://hiring.cafe/",
+  },
+  // ATS candidate accounts (PANT-1962): no source, read from a signed-in browser.
+  {
+    id: "mygreenhouse",
+    label: "MyGreenhouse",
+    // Sends a signed-out visitor to /users/sign_in (checked live 2026-12-05).
+    home: "https://my.greenhouse.io/",
+    sourceIds: [],
+    trackerIds: ["mygreenhouse"],
+    profilePages: [],
+    // The signed-in applications list was not seen live.
+    programPages: [page("Applications", "https://my.greenhouse.io/", false)],
+    notificationPages: [],
+    // Signs in with a one-time code it emails each time; the person types it.
+    signInUrl: "https://my.greenhouse.io/users/sign_in",
+  },
+  {
+    id: "workday",
+    label: "Workday (one account per employer)",
+    home: "https://www.workday.com/",
+    sourceIds: [],
+    trackerIds: ["workday"],
+    profilePages: [],
+    // Each tenant's candidate home, <tenant>.wdN.myworkdayjobs.com/<site>/userHome,
+    // sends a signed-out visitor to /<site>/login (checked live 2026-12-05).
+    // The tenants are on the account (`tenants`), not here.
+    programPages: [],
+    notificationPages: [],
+  },
+];
+
+const registry = new Map<string, PlatformDescriptor>(BUILTIN_PLATFORMS.map((p) => [p.id, p]));
+
+/** Adds a platform from the user layer. A duplicate id throws, like `registerTracker()`. */
+export function registerPlatform(p: PlatformDescriptor): void {
+  if (registry.has(p.id)) throw new Error(`duplicate platform id: ${p.id}`);
+  registry.set(p.id, p);
+}
+
+export function getPlatform(id: string): PlatformDescriptor | undefined {
+  return registry.get(id);
+}
+
+export function listPlatforms(): PlatformDescriptor[] {
+  return [...registry.values()];
+}
+
+/** A descriptor for an id no registered platform claims: named after the id, no pages. */
+function barePlatform(id: string): PlatformDescriptor {
+  return { id, label: id, home: "", sourceIds: [id], trackerIds: [], profilePages: [], programPages: [], notificationPages: [] };
+}
+
+/** The platform a source reads. Falls back to a bare descriptor named after the source id. */
+export function platformForSource(sourceId: string): PlatformDescriptor {
+  for (const p of registry.values()) if (p.sourceIds.includes(sourceId)) return p;
+  return registry.get(sourceId) ?? barePlatform(sourceId);
+}
+
+/**
+ * The platform a tracker reads. `trackerSourceId` is the configured source
+ * the tracker reads (`trackerSourceId(t)` in src/lib/trackers/tracker.ts);
+ * it decides when no descriptor lists the tracker id.
+ */
+export function platformForTracker(trackerId: string, trackerSourceId?: string): PlatformDescriptor {
+  for (const p of registry.values()) if (p.trackerIds.includes(trackerId)) return p;
+  return platformForSource(trackerSourceId ?? trackerId);
+}
+
+/** Test seam: drop every user-layer registration. */
+export function resetPlatformRegistryForTests(): void {
+  registry.clear();
+  for (const p of BUILTIN_PLATFORMS) registry.set(p.id, p);
+}

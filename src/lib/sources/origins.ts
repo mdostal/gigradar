@@ -27,6 +27,27 @@ export const SOURCE_ORIGINS: Record<string, readonly string[]> = {
   // storageState file might also carry — see wellfound.ts's own
   // ALLOWED_ORIGINS comment.
   wellfound: ["wellfound.com"],
+  // PANT-1960: theladders.com only (www. matches as a subdomain).
+  ladders: ["theladders.com"],
+  // PANT-1961: aggregator boards with their own resume matching
+  // (match-board.ts). Their own domains only; the employer ATS a listing
+  // links to is opened by the apply engine, never by the scan session.
+  talenthop: ["talenthop.com"],
+  jobgether: ["jobgether.com"],
+  // PANT-1963: the major job boards' own domains only (subdomains match).
+  // NOT LIVE-VERIFIED: a board whose sign-in lives on another domain needs
+  // that domain captured separately, never added here.
+  indeed: ["indeed.com"],
+  ziprecruiter: ["ziprecruiter.com"],
+  dice: ["dice.com"],
+  glassdoor: ["glassdoor.com"],
+  "builtin-signed-in": ["builtin.com"],
+  // PANT-1965: free-tier boards read through the browser (bot walls refuse a
+  // plain fetch). Own domains only; NOT LIVE-VERIFIED.
+  lensa: ["lensa.com"],
+  jooble: ["jooble.org"],
+  simplyhired: ["simplyhired.com"],
+  hiringcafe: ["hiring.cafe"],
 };
 
 /**
@@ -70,6 +91,25 @@ export const SOURCE_LOGIN_URLS: Record<string, string> = {
   // isSignInPage() for the same live-observed title/body content reused as
   // this adapter's auth-failure signal.
   wellfound: "https://wellfound.com/login",
+  // PANT-1960: Ladders' sign-in route, a guess NOT live-verified (no Ladders
+  // account was available while ladders.ts was built).
+  ladders: "https://www.theladders.com/login",
+  // PANT-1961: guesses, NOT live-verified (no accounts were available).
+  talenthop: "https://talenthop.com/login",
+  jobgether: "https://jobgether.com/login",
+  // PANT-1963: sign-in routes, guesses NOT live-verified.
+  indeed: "https://secure.indeed.com/auth",
+  ziprecruiter: "https://www.ziprecruiter.com/authn/login",
+  dice: "https://www.dice.com/dashboard/login",
+  glassdoor: "https://www.glassdoor.com/profile/login_input.htm",
+  "builtin-signed-in": "https://builtin.com/auth/login",
+  // PANT-1965: free-account sign-in pages, guesses NOT live-verified (the
+  // boards' bot walls answered 403 to a plain GET). Signing in to a free
+  // account is all a capture does: never a plan, trial or payment page.
+  lensa: "https://lensa.com/login",
+  jooble: "https://jooble.org/login",
+  simplyhired: "https://www.simplyhired.com/login",
+  hiringcafe: "https://hiring.cafe/",
 };
 
 /**
@@ -108,6 +148,23 @@ export const SOURCE_PROFILE_URLS: Record<string, string> = {
   gofractional: "https://www.gofractional.com/talent/profile",
   ateam: "https://platform.a.team/profile",
   wellfound: "https://wellfound.com/profile/edit",
+  // PANT-1960: a guess, NOT live-verified (no Ladders account was available).
+  ladders: "https://www.theladders.com/member/profile",
+  // PANT-1961: the resume and preferences pages the setup check reads;
+  // guesses, NOT live-verified.
+  talenthop: "https://talenthop.com/profile/preferences",
+  jobgether: "https://jobgether.com/dashboard/preferences",
+  // PANT-1963: guesses, NOT live-verified.
+  indeed: "https://profile.indeed.com/",
+  ziprecruiter: "https://www.ziprecruiter.com/candidate/profile",
+  dice: "https://www.dice.com/dashboard/profiles",
+  glassdoor: "https://www.glassdoor.com/member/profile/index.htm",
+  "builtin-signed-in": "https://builtin.com/my-profile",
+  // PANT-1965: guesses, NOT live-verified.
+  lensa: "https://lensa.com/profile",
+  jooble: "https://jooble.org/profile",
+  simplyhired: "https://www.simplyhired.com/profile",
+  hiringcafe: "https://hiring.cafe/profile",
 };
 
 /**
@@ -157,6 +214,25 @@ export const KNOWN_SOURCES: readonly { id: string; label: string; auth: "none" |
   // headers returning the exact same server-rendered HTML, and /jobs is
   // not in axialsearch.com's robots.txt Disallow list.
   { id: "axialsearch", label: "Axial Search", auth: "none" },
+  // PANT-1960: src/lib/sources/ladders.ts, signed-in matches and search.
+  { id: "ladders", label: "Ladders", auth: "browser-session" },
+  // PANT-1961: src/lib/sources/talenthop.ts / jobgether.ts, signed-in matches pages.
+  { id: "talenthop", label: "TalentHop", auth: "browser-session" },
+  { id: "jobgether", label: "Jobgether", auth: "browser-session" },
+  // PANT-1963: src/lib/sources/job-board-sources.ts, signed-in feeds and search.
+  { id: "indeed", label: "Indeed", auth: "browser-session" },
+  { id: "ziprecruiter", label: "ZipRecruiter", auth: "browser-session" },
+  { id: "dice", label: "Dice", auth: "browser-session" },
+  { id: "glassdoor", label: "Glassdoor", auth: "browser-session" },
+  { id: "builtin-signed-in", label: "Built In (signed in)", auth: "browser-session" },
+  // PANT-1965: src/lib/sources/free-board-sources.ts, free tiers only and read-only.
+  { id: "remotive", label: "Remotive", auth: "none" },
+  { id: "himalayas", label: "Himalayas", auth: "none" },
+  { id: "weworkremotely", label: "We Work Remotely", auth: "none" },
+  { id: "lensa", label: "Lensa", auth: "browser-session" },
+  { id: "jooble", label: "Jooble", auth: "browser-session" },
+  { id: "simplyhired", label: "SimplyHired", auth: "browser-session" },
+  { id: "hiringcafe", label: "Hiring Cafe", auth: "browser-session" },
 ];
 
 /**

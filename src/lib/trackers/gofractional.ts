@@ -1,10 +1,12 @@
+import { parseHTML } from "linkedom";
 import type { Page } from "playwright";
+import { TrackerCountGap, TrackerParseFailed } from "./count-gap.js";
 import type { SourceConfig } from "../types.js";
 import { withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { SOURCE_ORIGINS } from "../sources/origins.js";
 import { isAuthenticatedGoFractional } from "../sources/gofractional.js";
-import { cdpUrlFrom, pageExtractor } from "./extract.js";
+import { cdpUrlFrom } from "./extract.js";
 import type { StatusTracker, TrackerLabel, TrackerRow } from "./tracker.js";
 
 /**
@@ -102,34 +104,63 @@ const LABELS: Readonly<Record<string, TrackerLabel>> = {
 };
 
 /**
- * Extracts every application-status row from the `/work` page's DOM.
- * LIVE-VERIFIED table shape: each status section is a `<table>` whose
- * `tbody tr` rows have (in column order) company / job-details (title as
- * the FIRST child `<div>`, category+location as a second) / compensation /
- * status badge / relative-updated-time / a trailing chevron cell. Reads
- * ONLY the first child `<div>` of the job-details cell for `title` —
- * reading the cell's whole `textContent` would concatenate the title with
- * the category/location text right after it (confirmed live).
+ * What one read of the `/work` page found: the rows, how many job rows
+ * the page visibly holds (whether or not they could be read), where the
+ * page was, and the state of "Past jobs (N)".
+ */
+export interface GoFractionalPage {
+  rows: TrackerRow[];
+  /** Job rows the page shows, counted by their marks (a table row, a "Job ID #", a link to a job), not by reading them. */
+  jobRows: number;
+  /** The page's address, when the document knows it. */
+  address: string;
+  /** "Past jobs (N)": N, whether the toggle says it is open, and how many past jobs are in the DOM. Null when the page has no such toggle. */
+  pastJobs: { reported: number; expanded: boolean; inDom: number } | null;
+}
+
+/**
+ * Reads the `/work` page in either layout.
  *
- * The company cell has the SAME kind of trap: it's not bare text, it's an
- * avatar circle (a `<span>` holding just the company's first initial, e.g.
- * "E") followed by a sibling `<span class="line-clamp-1 ...">` holding the
- * real name — `cells[0].textContent` concatenates both, producing a
- * doubled leading letter ("EEngineering Consulting..."), confirmed live
- * 2026-09-02 (self-healing-persistent-session-fix story's own known
- * follow-up). Reads ONLY that `.line-clamp-1` span, same "target the real
- * text node, don't trust the whole cell" discipline as the title read
- * above — falls back to the full cell's textContent if that class ever
- * disappears, rather than silently returning an empty company name.
+ * THE LIST LAYOUT (current, seen live 2026-12-05, #347): the table is
+ * gone. Every application, current and past, is a card in a list: a title
+ * link (`/work/jobs/...` with "View TITLE at COMPANY" spans, or the public
+ * `gofractional.com/job/<slug>-<id>` posting), a meta line `COMPANY ·
+ * Category · Location · Job ID #<8 chars>`, the rate, the hours, a status
+ * badge and "Updated N ago". Past jobs sit after a "Past jobs (N)" toggle,
+ * collapsed by default; when collapsed their cards may or may not be in the
+ * DOM. A card is found by its "Job ID #" text, or by a job link when it
+ * has none; it is the largest element around that holds no other job.
+ * Fields are told apart by what they say (a "$" is the rate, "h a week"
+ * the hours, "Updated" the updated text, a words-only piece after the
+ * Job ID the badge), never by a class name. A card after the toggle (or
+ * inside the region its `aria-controls` names) is a past job.
+ *
+ * THE TABLE LAYOUT (live-verified 2026-08-31, kept for an account still
+ * served it): a `<table>` per status section whose `tbody tr` rows have
+ * company (an avatar initial then a `.line-clamp-1` name) / job details
+ * (title in the first child `<div>`) / compensation / status badge /
+ * updated / trailing cells. These rows carry no job id or link and match
+ * by company and title.
+ *
+ * With `checked`, it also throws when the rows cannot be trusted (see
+ * `rowsFromGoFractionalPage()` for the same checks on the Node side): a
+ * page with job rows and none read is `parse-failed`, and past jobs the
+ * page counts but does not hold are reported, collapsed or short. That is
+ * the shipped extractor's mode, so an agent or browser tool running it in
+ * the page sees why instead of an empty list.
  *
  * Shipped to the page as text: must stand alone (see extract.ts).
  */
-export function extractGoFractionalRows(doc: Document): TrackerRow[] {
+export function readGoFractionalPage(doc: Document, checked = false): GoFractionalPage {
   const rows: TrackerRow[] = [];
   const jobIdIn = /Job ID\s*#\s*([A-Za-z0-9]{8})(?![A-Za-z0-9])/;
+  const jobLinkSelector = 'a[href*="/work/jobs/"], a[href*="gofractional.com/job/"]';
+  let tableRows = 0;
+
   for (const tr of doc.querySelectorAll("table tbody tr")) {
     const cells = [...tr.querySelectorAll("td")];
     if (cells.length < 5) continue;
+    tableRows += 1;
     const company = (cells[0]?.querySelector(".line-clamp-1")?.textContent ?? cells[0]?.textContent ?? "").trim();
     const titleCell = cells[1];
     const title = (titleCell?.querySelector("div")?.textContent ?? titleCell?.textContent ?? "").trim();
@@ -153,101 +184,243 @@ export function extractGoFractionalRows(doc: Document): TrackerRow[] {
     rows.push(row);
   }
 
-  // "Past jobs": one block per job, outside the tables, each carrying its
-  // "Job ID #xxxxxxxx". The block is the largest element around the id
-  // that holds no other job's id. Its text, in the order the board shows
-  // it: title, company, Job ID, rate, hours, label, "Updated N months ago".
-  const seen: Record<string, boolean> = {};
-  for (const el of doc.querySelectorAll("*")) {
+  // The "Past jobs (N)" toggle, and every element in document order so a
+  // card can be placed before or after it.
+  const all = [...doc.querySelectorAll("*")];
+  let toggle: Element | null = null;
+  let reported = 0;
+  for (const el of all) {
+    if (el.closest("table")) continue;
+    const label = (el.textContent ?? "").replace(/\s+/g, " ").trim().match(/^Past jobs\s*\((\d+)\)$/i);
+    if (!label) continue;
+    // The innermost element that says it: the button, or the heading.
+    if (!toggle || toggle.contains(el)) {
+      toggle = el;
+      reported = Number(label[1]);
+    }
+  }
+  if (toggle) {
+    const button = toggle.closest("button, [role=button], summary, [aria-expanded]");
+    if (button) toggle = button;
+  }
+  const toggleAt = toggle ? all.indexOf(toggle) : -1;
+  const controls = toggle?.getAttribute("aria-controls");
+  const pastRegion = controls ? doc.getElementById(controls) : null;
+  const detailsHolder = toggle?.closest("details");
+
+  // Where each card starts: a "Job ID #" leaf, else a job link no card holds.
+  const anchors: Element[] = [];
+  const seenIds: Record<string, boolean> = {};
+  for (const el of all) {
     if (el.children.length > 0 || el.closest("table")) continue;
     const id = (el.textContent ?? "").match(jobIdIn);
-    if (!id || seen[id[1]!.toLowerCase()]) continue;
-    seen[id[1]!.toLowerCase()] = true;
-    let card: Element = el;
-    for (let up = el.parentElement; up && up.tagName !== "BODY"; up = up.parentElement) {
-      const text = up.textContent ?? "";
-      if ((text.match(/Job ID\s*#/g) ?? []).length > 1 || /Past jobs/i.test(text) || up.querySelector("table")) break;
+    if (!id || seenIds[id[1]!.toLowerCase()]) continue;
+    seenIds[id[1]!.toLowerCase()] = true;
+    anchors.push(el);
+  }
+  // A card is the largest element around its start that holds no other
+  // job (no second Job ID, no link to another job), no table and not the
+  // toggle. A job link no card holds starts a card of its own.
+  const cards: Element[] = [];
+  const starts: Element[] = [...anchors, ...doc.querySelectorAll(jobLinkSelector)];
+  anchors.length = 0;
+  for (const start of starts) {
+    if (start.closest("table")) continue;
+    if (start.matches(jobLinkSelector) && cards.some((held) => held.contains(start))) continue;
+    let card: Element = start;
+    for (let up = start.parentElement; up && up.tagName !== "BODY"; up = up.parentElement) {
+      if (up.querySelector("table, h1, h2") || (toggle && (up === toggle || up.contains(toggle)))) break;
+      if (/Past jobs\s*\(\d+\)/i.test(up.textContent ?? "")) break;
+      // Count the jobs inside: a link and a Job ID naming the same job count once.
+      const ids: Record<string, boolean> = {};
+      for (const m of (up.textContent ?? "").matchAll(/Job ID\s*#\s*([A-Za-z0-9]{8})(?![A-Za-z0-9])/g)) ids[m[1]!.toLowerCase()] = true;
+      const hrefs: Record<string, boolean> = {};
+      for (const a of up.querySelectorAll(jobLinkSelector)) {
+        const slugId = (a.getAttribute("href") ?? "").match(/[-/]([A-Za-z0-9]{8})\/?(?:[?#].*)?$/);
+        if (!slugId || !ids[slugId[1]!.toLowerCase()]) hrefs[a.getAttribute("href") ?? ""] = true;
+      }
+      const idCount = Object.keys(ids).length;
+      const hrefCount = Object.keys(hrefs).length;
+      if ((idCount > 0 ? Math.max(idCount, hrefCount) : hrefCount) > 1) break;
       card = up;
     }
-    const leaves: string[] = [];
-    for (const leaf of card.querySelectorAll("*")) {
-      const text = (leaf.textContent ?? "").replace(/\s+/g, " ").trim();
-      if (leaf.children.length === 0 && text.length > 0) leaves.push(text);
-    }
-    let idAt = -1;
-    let updatedAt = -1;
-    for (let i = 0; i < leaves.length; i += 1) {
-      if (idAt < 0 && jobIdIn.test(leaves[i]!)) idAt = i;
-      if (/^Updated\b/i.test(leaves[i]!)) updatedAt = i;
-    }
-    let stageLabel = "";
-    for (let i = (updatedAt < 0 ? leaves.length : updatedAt) - 1; i > idAt && !stageLabel; i -= 1) {
-      // Rate and hours carry figures; the label is words only.
-      if (!/[\d$]/.test(leaves[i]!)) stageLabel = leaves[i]!;
-    }
-    // The live block (read signed in, 2026-12-04):
-    //   <a href="/work/jobs/..."><span>View </span>TITLE<span> at COMPANY</span></a>
-    //   or, for most jobs, <a href="https://www.gofractional.com/job/slug-xxxxxxxx">TITLE</a>
-    //   <p>COMPANY · Engineering · remote · <span>Job ID #xxxxxxxx</span></p>
-    // The title is the link's own text, outside its spans; the company
-    // opens the line that carries the Job ID.
+    anchors.push(start);
+    cards.push(card);
+  }
+
+  let pastInDom = 0;
+  for (let i = 0; i < cards.length; i += 1) {
+    const card = cards[i]!;
+    const anchor = anchors[i]!;
+    const idMatch = anchor.matches(jobLinkSelector) ? null : (anchor.textContent ?? "").match(jobIdIn);
+    const link = card.querySelector(jobLinkSelector) ?? (card.matches(jobLinkSelector) ? card : null);
+
+    // The meta line: the element holding the Job ID with "·" between its parts.
+    let metaLine: Element | null = null;
+    if (idMatch) metaLine = (anchor.textContent ?? "").replace(/\s+/g, " ").trim().includes(" · ") ? anchor : anchor.parentElement;
+    if (metaLine && !(metaLine.textContent ?? "").replace(/\s+/g, " ").trim().includes(" · ")) metaLine = null;
+
     let title = "";
     let company = "";
     let applicationUrl = "";
     let jobUrl = "";
-    const link = card.querySelector('a[href*="/work/jobs/"], a[href*="gofractional.com/job/"]');
+    let jobId = idMatch ? idMatch[1]!.toLowerCase() : "";
     if (link) {
       for (const node of link.childNodes) {
         if (node.nodeType === 3) title += node.textContent ?? "";
       }
-      title = title.replace(/\s+/g, " ").trim();
-      const line = (el.parentElement?.textContent ?? "").replace(/\s+/g, " ").trim();
-      if (line.includes(" · ")) company = line.split(" · ")[0]!.trim();
-      if (!company) {
-        for (const span of link.querySelectorAll("span")) {
-          const at = (span.textContent ?? "").replace(/\s+/g, " ").trim().match(/^at (.+)$/i);
-          if (at) company = at[1]!;
-        }
+      title = (title ?? "").replace(/\s+/g, " ").trim() || (link.textContent ?? "").replace(/\s+/g, " ").trim().replace(/^View\s+/i, "");
+      for (const span of link.querySelectorAll("span")) {
+        const at = (span.textContent ?? "").replace(/\s+/g, " ").trim().match(/^at (.+)$/i);
+        if (at) company = at[1]!;
       }
       try {
         const target = new URL(link.getAttribute("href") ?? "", "https://app.gofractional.com/work");
-        if (target.protocol === "https:" && target.pathname.indexOf("/job/") === 0) jobUrl = target.origin + target.pathname;
-        else if (target.protocol === "https:") applicationUrl = target.href;
+        if (target.protocol === "https:" && target.pathname.indexOf("/job/") === 0) {
+          jobUrl = target.origin + target.pathname;
+          const slugId = target.pathname.match(/^\/job\/(?:[^/]*-)?([A-Za-z0-9]{8})\/?$/);
+          if (!jobId && slugId) jobId = slugId[1]!.toLowerCase();
+        } else if (target.protocol === "https:") applicationUrl = target.href;
       } catch {
         applicationUrl = "";
       }
     }
-    // An older block: plain elements in order, title then company.
-    if (!title) {
-      title = idAt > 0 ? leaves[0]! : "";
-      company = idAt > 1 ? leaves[1]! : "";
+    if (metaLine) {
+      const first = (metaLine.textContent ?? "").replace(/\s+/g, " ").trim().split(" · ")[0]!.trim();
+      if (first && !jobIdIn.test(first)) company = first;
     }
-    const row: TrackerRow = { company, title, stageLabel, jobId: id[1]!.toLowerCase(), list: "past" };
+
+    // Every other piece of text in the card, in order: an element's own
+    // text (outside its children), skipping the link and the meta line.
+    const pieces: string[] = [];
+    let idAt = -1;
+    for (const el of [card, ...card.querySelectorAll("*")]) {
+      if (link && (el === link || link.contains(el))) continue;
+      if (metaLine && (el === metaLine || metaLine.contains(el))) {
+        if (el === metaLine && idAt < 0) idAt = pieces.length;
+        continue;
+      }
+      if (el.getAttribute("aria-hidden") === "true" || el.closest('[aria-hidden="true"]')) continue;
+      let own = "";
+      for (const node of el.childNodes) if (node.nodeType === 3) own += node.textContent ?? "";
+      own = (own ?? "").replace(/\s+/g, " ").trim();
+      if (!own) continue;
+      if (idAt < 0 && jobIdIn.test(own)) {
+        idAt = pieces.length;
+        continue;
+      }
+      pieces.push(own);
+    }
+    let rate = "";
+    let hours = "";
+    let updatedText = "";
+    const words: { text: string; at: number }[] = [];
+    pieces.forEach((piece, at) => {
+      if (/^Updated\b/i.test(piece)) updatedText ||= piece;
+      else if (/\$|€|£|\/(hr|hour|month|mo|year|yr)\b/i.test(piece)) rate ||= piece;
+      else if (/\d/.test(piece) && /\b(h|hrs?|hours?)\b/i.test(piece)) hours ||= piece;
+      else if (!/\d/.test(piece)) words.push({ text: piece, at });
+    });
+    // An older block with no link or meta line: title then company, first.
+    if (!title && words.length > 0 && (idAt < 0 || words[0]!.at < idAt)) title = words.shift()!.text;
+    if (!company && words.length > 0 && (idAt < 0 || words[0]!.at < idAt)) company = words.shift()!.text;
+    // The badge: the last words-only piece after the Job ID, else the last one at all.
+    const afterId = words.filter((w) => idAt < 0 || w.at >= idAt);
+    const stageLabel = (afterId[afterId.length - 1] ?? words[words.length - 1])?.text ?? "";
+
+    const cardAt = all.indexOf(card);
+    const past = Boolean(toggle) && (pastRegion ? pastRegion.contains(card) : detailsHolder ? detailsHolder.contains(card) : cardAt > toggleAt);
+    if (!title && !jobId) continue;
+    const row: TrackerRow = { company, title, stageLabel };
+    if (jobId) row.jobId = jobId;
+    if (past) {
+      row.list = "past";
+      pastInDom += 1;
+    }
     if (applicationUrl) row.applicationUrl = applicationUrl;
     if (jobUrl) row.jobUrl = jobUrl;
-    if (updatedAt >= 0) row.updatedText = leaves[updatedAt]!;
+    if (updatedText) row.updatedText = updatedText;
+    if (rate) row.rate = rate;
+    if (hours) row.hours = hours;
     rows.push(row);
   }
-  return rows;
+
+  let expanded = pastInDom > 0;
+  if (toggle) {
+    const aria = toggle.getAttribute("aria-expanded");
+    if (aria !== null) expanded = aria === "true";
+    else if (detailsHolder) expanded = detailsHolder.hasAttribute("open");
+  }
+  const view = (doc as unknown as { location?: { href?: string } }).location;
+  const result: GoFractionalPage = {
+    rows,
+    jobRows: tableRows + cards.length,
+    address: typeof view?.href === "string" && /^https?:/.test(view.href) ? view.href : "",
+    pastJobs: toggle ? { reported, expanded, inDom: pastInDom } : null,
+  };
+  if (checked) {
+    const where = result.address || "https://app.gofractional.com/work";
+    if (result.jobRows > 0 && rows.length === 0) {
+      throw new Error(`parse-failed: ${where} shows ${result.jobRows} job rows and none could be read. The page layout changed; nothing was imported.`);
+    }
+    if (result.pastJobs && result.pastJobs.reported > pastInDom) {
+      if (pastInDom === 0 && !expanded) {
+        throw new Error(`past-jobs-collapsed: "Past jobs (${reported})" on ${where} is collapsed and its rows are not in the page. Click it, then run the extractor again.`);
+      }
+      throw new Error(`count-gap: read ${pastInDom} of ${reported} reported past jobs on ${where}.`);
+    }
+  }
+  return result;
 }
 
-const EXTRACTOR = pageExtractor(extractGoFractionalRows);
+const READ_PAGE_SCRIPT = `(${readGoFractionalPage.toString()})(document)`;
+const EXTRACTOR_SCRIPT = `(${readGoFractionalPage.toString()})(document, true).rows`;
 
 /**
- * Opens the "Past jobs (N)" section when it is collapsed and returns N,
- * the number of past jobs the page reports; null when the page has no
- * such button.
+ * The Node side of `readGoFractionalPage(doc, true)`: the same checks, as the
+ * errors the reconciler knows. Rows nobody could read are `parse-failed`
+ * with the page address; past jobs the page counts and does not hold are a
+ * count gap (a partial run), never an empty or short list.
+ */
+export function rowsFromGoFractionalPage(page: GoFractionalPage): TrackerRow[] {
+  const address = page.address || WORK_URL;
+  if (page.jobRows > 0 && page.rows.length === 0) {
+    throw new TrackerParseFailed(address, page.jobRows, `gofractional tracker: ${address} shows ${page.jobRows} job rows and none could be read.`);
+  }
+  const past = page.pastJobs;
+  if (past && past.reported > past.inDom) {
+    const why = past.inDom === 0 && !past.expanded
+      ? `read 0 of ${past.reported} reported past jobs: "Past jobs (${past.reported})" is collapsed and its rows are not in the page; expand it and read the page again.`
+      : `read ${past.inDom} of ${past.reported} reported past jobs.`;
+    throw new TrackerCountGap(page.rows.length, page.rows.length - past.inDom + past.reported, `gofractional tracker: ${why}`);
+  }
+  return page.rows;
+}
+
+/** Rows from a saved copy of `/work`. Throws as `rowsFromGoFractionalPage()` does. */
+function parseGoFractional(html: string): TrackerRow[] {
+  return rowsFromGoFractionalPage(readGoFractionalPage(parseHTML(html).document as unknown as Document));
+}
+
+/** Rows only, no checks: what the reader made of a document. */
+export function extractGoFractionalRows(doc: Document): TrackerRow[] {
+  return readGoFractionalPage(doc).rows;
+}
+
+/**
+ * Opens the "Past jobs (N)" section. Only called when the page counts more
+ * past jobs than it holds: rows already in the DOM are read without a click.
  *
  * Shipped to the page as text: must stand alone (see extract.ts).
  */
-export function openPastJobs(doc: Document): number | null {
-  for (const button of doc.querySelectorAll("button")) {
-    const label = (button.textContent ?? "").replace(/\s+/g, " ").trim().match(/^Past jobs\s*\((\d+)\)/i);
-    if (!label) continue;
-    if (button.getAttribute("aria-expanded") !== "true") (button as unknown as { click(): void }).click();
-    return Number(label[1]);
+export function openPastJobs(doc: Document): boolean {
+  for (const el of doc.querySelectorAll("button, [role=button], summary, [aria-expanded]")) {
+    if (!/^Past jobs\s*\(\d+\)/i.test((el.textContent ?? "").replace(/\s+/g, " ").trim())) continue;
+    if (el.getAttribute("aria-expanded") === "true") return false;
+    (el as unknown as { click(): void }).click();
+    return true;
   }
-  return null;
+  return false;
 }
 
 const OPEN_PAST_JOBS_SCRIPT = `(${openPastJobs.toString()})(document)`;
@@ -275,31 +448,29 @@ function normalizeRow(row: TrackerRow): TrackerRow {
   return row.jobId && row.jobId !== row.jobId.toLowerCase() ? { ...row, jobId: row.jobId.toLowerCase() } : row;
 }
 
-/** Waits for the table to render, then reads it with the page-side extractor. */
+/**
+ * Waits for the list (or the old table) to render and reads it. Past jobs
+ * already in the DOM are read as they are; the toggle is clicked only
+ * when the page counts more past jobs than it holds.
+ */
 export async function scrapeApplicationStatuses(page: Page): Promise<TrackerRow[]> {
   await page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => {});
-  // "networkidle" alone is not a reliable signal that the table has
+  // "networkidle" alone is not a reliable signal that the rows have
   // rendered -- live-verified 2026-09-01: on a freshly launched browser the
   // page can report idle network BEFORE the client-rendered rows appear,
   // giving a false-empty read on an account that has applications. Wait
   // for a real row too; a timeout here just means there are none.
-  await page.waitForSelector("table tbody tr", { timeout: 15000 }).catch(() => {});
+  await page.waitForSelector('table tbody tr, a[href*="/work/jobs/"], a[href*="gofractional.com/job/"]', { timeout: 15000 }).catch(() => {});
 
-  // "Past jobs (N)" is collapsed behind a button. Open it and wait for the
-  // page to hold at least the N jobs it reports on top of what it showed
-  // before; a read that stays short of that is not the list.
-  const before = (await page.evaluate<TrackerRow[]>(EXTRACTOR.script)).length;
-  const reported = await page.evaluate<number | null>(OPEN_PAST_JOBS_SCRIPT);
-  let rows = await page.evaluate<TrackerRow[]>(EXTRACTOR.script);
-  if (reported === null || reported === 0) return rows;
-  for (let poll = 0; poll < PAST_JOBS_POLLS && rows.length < Math.max(reported, before + 1); poll += 1) {
-    await page.waitForTimeout(PAST_JOBS_SETTLE_MS);
-    rows = await page.evaluate<TrackerRow[]>(EXTRACTOR.script);
+  let read = await page.evaluate<GoFractionalPage>(READ_PAGE_SCRIPT);
+  const short = () => read.pastJobs !== null && read.pastJobs.reported > read.pastJobs.inDom;
+  if (short() && (await page.evaluate<boolean>(OPEN_PAST_JOBS_SCRIPT))) {
+    for (let poll = 0; poll < PAST_JOBS_POLLS && short(); poll += 1) {
+      await page.waitForTimeout(PAST_JOBS_SETTLE_MS);
+      read = await page.evaluate<GoFractionalPage>(READ_PAGE_SCRIPT);
+    }
   }
-  if (rows.length < reported) {
-    throw new Error(`gofractional tracker: read ${rows.length} applications but the page reports ${reported} past jobs. Nothing was reconciled; the past jobs section may not have opened.`);
-  }
-  return rows;
+  return rowsFromGoFractionalPage(read);
 }
 
 /** Required only for the "local" (default) session backend -- same convention as every other browser-session adapter's own sessionStatePathFrom(). */
@@ -350,8 +521,8 @@ export const gofractionalTracker: StatusTracker = {
   listUrl: WORK_URL,
   labels: LABELS,
   fetchApplications,
-  parse: EXTRACTOR.parse,
-  extractorScript: EXTRACTOR.script,
+  parse: parseGoFractional,
+  extractorScript: EXTRACTOR_SCRIPT,
   normalizeRow,
   jobIdFromUrl: jobIdFromGoFractionalUrl,
 };

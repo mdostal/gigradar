@@ -3,9 +3,7 @@
 // (`recordInboxMessages`), so outcomes, deadlines, assessments and leads
 // work the same whichever way the mailbox is connected.
 //
-// It reads INBOX only, read-only, and never marks a message read. Mail the
-// owner sent is not read (the Sent folder's name differs per provider), so
-// "I already answered this" is not known for an IMAP mailbox.
+// Inbox reads and scheduling checks of the Sent folder are read-only.
 import { getDb } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import { linkedInboxMessageIds, recordInboxMessages } from "../store/inbox-followups.js";
@@ -13,12 +11,15 @@ import type { SourceConfig } from "../types.js";
 import type { InboxMessage } from "./classify.js";
 import { cleanMailBody } from "./gmail-sweep.js";
 import { imapDate, withImap, type ImapConnection, type ImapSession } from "./imap-client.js";
+import type { SchedulingRequest } from "../scheduling/requests.js";
+import { NETWORKING_MAIL_KEYWORDS } from "./networking.js";
+import { ASSESSMENT_MAIL_KEYWORDS } from "../assessments/providers.js";
 import { parseMail } from "./mime.js";
 
 // The Gmail sweep's FOLLOWUP_QUERY, as ASCII words an IMAP server can search for.
 const KEYWORDS = [
-  "application", "interview", "assessment", "coding test", "take-home", "one-way", "onboarding", "availability",
-  "resume", "CV", "project", "mission", "opportunity", "role", "recruiter", "job posting", "please reply",
+  "application", "interview", "schedule", "scheduling", "assessment", "coding test", "take-home", "one-way", "onboarding", "availability",
+  "resume", "CV", "project", "mission", "opportunity", "role", "recruiter", "job posting", "please reply", ...ASSESSMENT_MAIL_KEYWORDS, ...NETWORKING_MAIL_KEYWORDS,
 ];
 /** Messages read in one sweep, newest first; the rest wait for the next one. */
 const MAX_MESSAGES_PER_SWEEP = 200;
@@ -77,18 +78,38 @@ async function readNew(session: ImapSession, seen: Set<string>, sinceMs: number)
       const receivedAt = fetched.internalDate ?? mail.date;
       if (!receivedAt || receivedAt <= 0) continue;
       const id = idOf(fetched.uid);
-      const { body, assessmentDomains } = cleanMailBody(mail.text ?? mail.html ?? "");
+      const { body, assessmentDomains, networkingLinks } = cleanMailBody(mail.text ?? mail.html ?? "");
       const calendar = mail.calendar && /BEGIN:VCALENDAR/i.test(mail.calendar) ? mail.calendar : undefined;
       messages.push({
         id,
         // A reply names the message that began its thread first; a first message is its own thread.
         threadId: mail.references[0] ?? mail.messageId ?? id,
-        receivedAt, sender: mail.from, subject: mail.subject, body, assessmentDomains,
+        receivedAt, sender: mail.from, subject: mail.subject, cc: mail.cc, body, assessmentDomains, networkingLinks,
         ...(calendar ? { calendar } : {}),
       });
     }
   }
   return messages;
+}
+
+/** Check the Sent folder by the Message-ID at the root of the conversation. */
+export async function readImapSchedulingReply(source: SourceConfig, request: SchedulingRequest): Promise<boolean> {
+  if (imapMailboxAddress(source) !== request.account || !/^<[^<>"\\\s]+>$/.test(request.threadId)) {
+    throw new Error("The IMAP thread has no usable Message-ID.");
+  }
+  const folder = typeof source.settings?.imapSentFolder === "string" ? source.settings.imapSentFolder : "Sent";
+  return withImap(imapConnectionFrom(source), async (session) => {
+    await session.examine(folder);
+    const ids = await session.search(`OR HEADER References "${request.threadId}" HEADER In-Reply-To "${request.threadId}"`);
+    for (let i = 0; i < ids.length; i += FETCH_BATCH) {
+      const messages = await session.fetch(ids.slice(i, i + FETCH_BATCH), MAX_MESSAGE_BYTES);
+      if (messages.some((message) => {
+        const mail = parseMail(message.raw);
+        return mail.references.includes(request.threadId) && (message.internalDate ?? mail.date ?? 0) >= request.receivedAt;
+      })) return true;
+    }
+    return false;
+  });
 }
 
 /** Reads new application mail from one IMAP mailbox; resolves to its address. */

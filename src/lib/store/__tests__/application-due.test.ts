@@ -2,8 +2,10 @@ import { expect, it, vi } from "vitest";
 import { runDailyApplicationDue } from "../../../scheduler/application-due.js";
 import { extractDeadlines } from "../../inbox/deadlines.js";
 import { applyApplicationDueRules, listApplicationDue, saveApplicationDeadline } from "../application-due.js";
-import { listStageHistory, recordApplication, recordApplicationEvent, setApplicationStage } from "../applications.js";
-import { ensureGig, getGig, recordScan } from "../gigs.js";
+import { repairUndatedMailRejections } from "../application-stages.js";
+import { withTransaction } from "../db.js";
+import { listApplicationLedger, listStageHistory, recordApplication, recordApplicationEvent, setApplicationStage } from "../applications.js";
+import { ensureGig, getGig, recordScan, setStatus } from "../gigs.js";
 import { recordInboxMessages } from "../inbox-followups.js";
 import { useTempDb } from "./apply-store-helpers.js";
 
@@ -164,4 +166,61 @@ it("briefs separate mail requests, flags early-stage effort, and keeps invite UR
   } finally {
     fetchSpy.mockRestore();
   }
+});
+
+it("counts matched rejection mail even when an undated board import was observed later", () => {
+  const gigKey = seed("a");
+  const opts = { db: temp.db() };
+  opts.db.prepare("UPDATE applications SET date_known = 0 WHERE gig_key = ?").run(gigKey);
+  recordInboxMessages("owner@example.test", [
+    mail("rejection", "2026-01-30T00:00Z", "Your application was unsuccessful."),
+  ], opts);
+  expect(getGig(gigKey, opts)?.outcomeReason).toBe("rejected");
+  expect(listStageHistory({ gigKey }, opts).at(-1)).toMatchObject({
+    toStage: "rejected", at: "2026-01-30T00:00:00.000Z", learnedFrom: "mail",
+  });
+});
+
+it("records an assessment and an offer as dated stages", () => {
+  const gigKey = seed("a");
+  const opts = { db: temp.db() };
+  recordInboxMessages("owner@example.test", [
+    mail("assessment", "2026-02-02T00:00Z", "Please complete the assessment within 48 hours."),
+    mail("offer", "2026-02-03T00:00Z", "We are pleased to offer you the position."),
+  ], opts);
+  expect(listStageHistory({ gigKey }, opts).slice(1).map(({ toStage, at, learnedFrom }) => [toStage, at, learnedFrom]))
+    .toEqual([
+      ["assessment", "2026-02-02T00:00:00.000Z", "mail"],
+      ["offer", "2026-02-03T00:00:00.000Z", "mail"],
+    ]);
+});
+
+it("repairs a previously skipped linked rejection once", () => {
+  const gigKey = seed("a");
+  const opts = { db: temp.db() };
+  recordInboxMessages("owner@example.test", [
+    mail("historical", "2026-01-30T00:00Z", "Your application was unsuccessful."),
+  ], opts);
+  expect(getGig(gigKey, opts)?.status).toBe("applied");
+  opts.db.prepare("UPDATE applications SET date_known = 0 WHERE gig_key = ?").run(gigKey);
+  withTransaction(opts.db, () => repairUndatedMailRejections(opts.db));
+  withTransaction(opts.db, () => repairUndatedMailRejections(opts.db));
+  expect(getGig(gigKey, opts)).toMatchObject({ status: "archived", outcomeReason: "rejected" });
+  expect(listStageHistory({ gigKey }, opts)).toMatchObject([
+    { toStage: "applied" }, { toStage: "rejected", evidence: "mail:historical" },
+  ]);
+});
+
+it("counts a manually marked application while keeping its submission date unknown", () => {
+  const opts = { db: temp.db() };
+  const { key } = ensureGig({
+    sourceId: "board", externalId: "manual", title: "Engineer", url: "https://example.test/jobs/manual",
+  }, opts);
+  setStatus(key, "applied", { ...opts, at: submittedAt });
+  setStatus(key, "interview", { ...opts, at: "2026-02-03T00:00:00.000Z" });
+  expect(listApplicationLedger(opts)).toMatchObject([{ gigKey: key, stage: "interview", dateKnown: false }]);
+  expect(listStageHistory({ gigKey: key }, opts)).toMatchObject([
+    { toStage: "applied", fromStage: null },
+    { toStage: "interview", fromStage: "applied", at: "2026-02-03T00:00:00.000Z" },
+  ]);
 });

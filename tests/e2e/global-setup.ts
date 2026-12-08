@@ -14,7 +14,7 @@ export default async function globalSetup(): Promise<void> {
   process.env.GIGRADAR_DB_PATH = E2E_DB_PATH;
 
   const { saveConfig } = await import("../../src/lib/config/save");
-  const { recordApplication, recordScan, closeDb, enqueueApplication } = await import("../../src/lib/store");
+  const { recordApplication, recordScan, saveDraft, closeDb, enqueueApplication } = await import("../../src/lib/store");
 
   const saveResult = saveConfig({
     profile: { name: "E2E Test User", roles: ["Fractional CTO"], skills: ["TypeScript"], timezone: "America/Chicago" },
@@ -33,7 +33,12 @@ export default async function globalSetup(): Promise<void> {
       },
     ],
     sources: [{ id: "braintrust", enabled: true }],
-    applyProfile: { email: "e2e-test@example.test" },
+    applyProfile: {
+      email: "e2e-test@example.test",
+      resumes: ["Leadership", "AI Engineering"].map((label, index) => ({
+        id: `e2e-resume-${index}`, label, path: `/fixture/resume-${index}.enc`, uploadedAt: "2026-11-01",
+      })),
+    },
   } as never);
   if (!saveResult.ok) throw new Error(`e2e global-setup: saveConfig failed: ${saveResult.error}`);
 
@@ -54,6 +59,8 @@ export default async function globalSetup(): Promise<void> {
     },
   ]);
   recordApplication({ gigKey: "braintrust:e2e-5", channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: "2026-12-01T15:00:00.000Z" });
+
+  saveDraft("braintrust:e2e-1", { coverText: "Fixture cover letter", answers: {}, resumeId: "e2e-resume-0" });
 
   const { item: acme } = enqueueApplication({
     gigKey: "braintrust:e2e-1", platform: "linkedin-easy-apply", url: "https://example.test/e2e-1",

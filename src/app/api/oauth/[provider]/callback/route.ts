@@ -11,7 +11,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { exchangeCodeForTokens, storeTokenSet } from "@/lib/auth/oauth2";
 import { resolveOAuthClientCredentials } from "@/lib/auth/oauth-credentials";
 import { sessionBackendFrom } from "@/lib/auth/session-backend";
-import { OAUTH_PROVIDERS } from "@/lib/auth/oauth-providers/gmail";
+import { GMAIL_SEND_SCOPE, OAUTH_PROVIDERS } from "@/lib/auth/oauth-providers/gmail";
 import { readRawConfig } from "@/lib/config/save";
 import type { SourceConfig } from "@/lib/types";
 
@@ -28,7 +28,7 @@ function rawSourceConfig(sourceId: string): SourceConfig | undefined {
  *
  * An unknown `provider` route param is a 404 -- only ids present in
  * OAUTH_PROVIDERS are real. A missing/invalid state, or any failure
- * during the exchange, redirects back to /config with a short error code
+ * during the exchange, redirects back to the fallback page (/) with a short error code
  * in the query string -- the RAW error message never leaves the server
  * (logged only), matching this repo's "never leak error detail that
  * could echo a secret" discipline.
@@ -42,7 +42,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 
   const code = request.nextUrl.searchParams.get("code");
   const state = request.nextUrl.searchParams.get("state");
-  const configUrl = new URL("/config/mail", request.nextUrl.origin);
+  const configUrl = new URL("/", request.nextUrl.origin);
 
   if (!code || !state) {
     configUrl.searchParams.set(`${provider.id}Error`, "missing-params");
@@ -55,6 +55,10 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     );
 
     const sc = rawSourceConfig(sourceId);
+    if (provider.id === "gmail-send" &&
+        (sc?.kind !== "gmail-digest" || !tokenSet.scope.split(/\s+/).includes(GMAIL_SEND_SCOPE))) {
+      throw new Error("Gmail send consent was not granted for a configured Gmail mailbox.");
+    }
     const backend = sc ? sessionBackendFrom(sc) : "local";
     await storeTokenSet(provider, sourceId, tokenSet, backend);
 

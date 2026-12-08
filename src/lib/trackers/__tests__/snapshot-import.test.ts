@@ -109,11 +109,45 @@ describe("page extractors", () => {
     ]);
   });
 
+  it("reads only the applied list and keeps the board's exact status text", () => {
+    const ateam = getTracker("ateam")!;
+    expect(ateam.parse!(fixture("ateam-applied.html"))).toEqual([
+      {
+        company: "Juniper Test Labs", title: "Platform Architect", stageLabel: "Not selected",
+        updatedText: "Updated two days ago",
+        jobUrl: "https://platform.a.team/mission/0123456789abcdef01234567",
+        applicationUrl: "https://platform.a.team/mission/0123456789abcdef01234567/application",
+      },
+    ]);
+    const braintrust = getTracker("braintrust")!;
+    expect(braintrust.parse!(fixture("braintrust-open-applications.html"))).toEqual([
+      {
+        company: "Hawthorn Test Works", title: "Data Platform Lead", stageLabel: "Interview",
+        updatedText: "Yesterday", jobUrl: "https://app.usebraintrust.com/jobs/1000000207/",
+        applicationUrl: "https://app.usebraintrust.com/my-work/applications/test-41",
+      },
+      {
+        company: "Cedar Test Works", title: "Infrastructure Lead", stageLabel: "Client queue",
+        jobUrl: "https://app.usebraintrust.com/jobs/1000000208/",
+      },
+    ]);
+    expect(braintrust.parse!('<main><h1>Sign in</h1><a href="/jobs/123/">Browse jobs</a></main>')).toEqual([]);
+  });
+
   it("ship a script for every built-in tracker that stands alone and returns what parse() returns", () => {
     const pages: Record<string, string[]> = {
+      ateam: ["ateam-applied.html"],
+      braintrust: ["braintrust-open-applications.html"],
+      indeed: ["indeed-applied.html"],
+      ziprecruiter: ["ziprecruiter-applied.html"],
+      dice: ["dice-applied.html"],
+      glassdoor: ["glassdoor-applied.html"],
+      builtin: ["builtin-applied.html"],
       wellfound: ["wellfound-ongoing.html", "wellfound-archived.html"],
-      gofractional: ["gofractional-work.html", "gofractional-past-jobs.html"],
-      linkedin: ["linkedin-applied-1.html", "linkedin-applied-2.html", "linkedin-interview.html", "linkedin-in-progress.html", "linkedin-saved.html"],
+      gofractional: ["gofractional-work.html", "gofractional-past-jobs.html", "gofractional-list.html"],
+      mygreenhouse: ["mygreenhouse-applications.html"],
+      workday: ["workday-user-home.html"],
+      linkedin: ["linkedin-applied-1.html", "linkedin-applied-2.html", "linkedin-interview.html", "linkedin-in-progress.html", "linkedin-saved.html", "linkedin-archived.html"],
     };
     for (const tracker of BUILTIN_TRACKERS) {
       if (tracker.statusSource === "mail-only") continue;
@@ -267,7 +301,7 @@ describe("a tracker with no fetch of its own", () => {
     labels: { open: { stage: "applied" }, closed: { stage: "rejected" } },
   };
 
-  it("is fed by import, refuses a sync with a pointer to the import, and is skipped by the daily sync", async () => {
+  it("is fed by import, refuses a sync with a pointer to the import, and is reported by the daily sync", async () => {
     if (!getTracker(importOnly.id)) registerTracker(importOnly);
     const result = importTrackerRows(importOnly.id, { rows: [{ company: "Harbor Labs", title: "Staff Engineer", stageLabel: "Closed", jobId: "j-9" }] });
     expect(result.found.map((f) => [f.gigKey, f.stage])).toEqual([["import-only-board:j-9", "rejected"]]);
@@ -276,9 +310,7 @@ describe("a tracker with no fetch of its own", () => {
     await expect(syncTracker(importOnly.id, configFor(importOnly.id))).rejects.toThrow(/no fetch of its own.*import_tracker_rows/);
     expect(() => importTrackerRows(importOnly.id, { html: "<p>x</p>" })).toThrow(/cannot parse a saved page/);
 
-    const syncTrackerFn = vi.fn();
-    const summary = await runDailyTrackerSync({ config: configFor(importOnly.id), timezone: "UTC", syncTrackerFn });
-    expect(summary).toBeUndefined();
-    expect(syncTrackerFn).not.toHaveBeenCalled();
+    const summary = await runDailyTrackerSync({ config: configFor(importOnly.id), timezone: "UTC" });
+    expect(summary?.needsHuman).toMatchObject([{ trackerId: importOnly.id, reason: "This tracker imports snapshots only." }]);
   });
 });

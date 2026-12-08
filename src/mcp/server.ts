@@ -34,16 +34,21 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
 import { registerApps } from "./apps/register.js";
+import { registerAccountTools } from "./tools/accounts.js";
 import { registerApplicationTools } from "./tools/applications.js";
 import { registerApplyTools } from "./tools/apply.js";
 import { registerConfigTools } from "./tools/config.js";
 import { registerDraftTools } from "./tools/drafts.js";
 import { registerGigTools } from "./tools/gigs.js";
 import { registerInterviewTools } from "./tools/interviews.js";
+import { registerSchedulingTools } from "./tools/scheduling.js";
 import { registerMemoryTools } from "./tools/memory.js";
 import { registerOpsTools } from "./tools/ops.js";
 import { registerPeopleTools } from "./tools/people.js";
+import { registerNetworkingTools } from "./tools/networking.js";
 import { registerProfileTools } from "./tools/profile.js";
+import { registerCareerGraphTools } from "./tools/career-graph.js";
+import { registerCareerInterviewTools } from "./tools/career-interview.js";
 
 // Registers every built-in source's side-effecting registerSource() call —
 // runRadar() only ever looks sources up by id (getSource()), so without
@@ -67,6 +72,9 @@ import "../lib/sources/ateam.js";
 import "../lib/sources/braintrust.js";
 import "../lib/sources/builtin.js";
 import "../lib/sources/gofractional.js";
+import "../lib/sources/ladders.js";
+import "../lib/sources/job-board-sources.js";
+import "../lib/sources/free-board-sources.js";
 import "../lib/sources/fractionaljobs.js";
 import "../lib/sources/fractionus.js";
 import "../lib/sources/fractionalfinders.js";
@@ -92,11 +100,16 @@ export function createServer(): McpServer {
   registerApplicationTools(server);
   registerApplyTools(server);
   registerInterviewTools(server);
+  registerSchedulingTools(server);
   registerOpsTools(server);
   registerConfigTools(server);
+  registerAccountTools(server);
   registerMemoryTools(server);
   registerPeopleTools(server);
+  registerNetworkingTools(server);
   registerProfileTools(server);
+  registerCareerGraphTools(server);
+  registerCareerInterviewTools(server);
   registerApps(server);
   return server;
 }

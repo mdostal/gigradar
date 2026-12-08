@@ -4,15 +4,18 @@
 import { getDb } from "./db.js";
 import type { DbOption } from "./gigs.js";
 
-export type TrackerRunOutcome = "ok" | "needs-sign-in" | "needs-human" | "failed";
+/** `parse-failed`: the page showed job rows and none could be read (the board changed its layout). */
+export type TrackerRunOutcome = "ok" | "partial" | "parse-failed" | "needs-sign-in" | "needs-human" | "failed";
 
 export interface TrackerRunSummary {
   rows: number;
+  reportedRows?: number;
   moved: number;
   found: number;
   current: number;
   unmatched: number;
   unknownLabels: number;
+  ambiguous?: string[][];
 }
 
 export interface StoredTrackerRun {

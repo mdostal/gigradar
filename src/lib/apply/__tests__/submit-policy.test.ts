@@ -22,7 +22,8 @@ import { attemptSubmit } from "../submit-runner.js";
 const SOURCE = "policy-test-source";
 const NO_ADAPTER_SOURCE = "policy-test-no-adapter";
 const submit = vi.fn(async () => ({ ok: true as const, confirmation: "application #42 received" }));
-registerSubmitAdapter({ id: SOURCE, submit });
+// No resume is stored in these tests, so the review screen shows none.
+registerSubmitAdapter({ id: SOURCE, prepare: async () => ({ readResumeFileName: async () => null, submit }) });
 
 const GOOD: DraftContent = { coverText: "Dear hiring team, I'm excited to apply for this fractional CTO role given my background.", answers: {} };
 const NOW = "2026-01-02T00:00:00.000Z";
@@ -240,6 +241,20 @@ describe("attemptSubmit", () => {
     const approvedAt = getDraft(approved)?.approvedAt;
     expect((await attemptSubmit(approved, cfg({ default: "on-approval" }), APPLY_PROFILE)).status).toBe("failed");
     expect(getDraft(approved)).toMatchObject({ status: "approved", approvedAt });
+  });
+
+  it("one application per job: the same ATS job under another gig is not sent again, and the record keeps the ATS URL (#367)", async () => {
+    const ats = "https://boards.greenhouse.io/northwind/jobs/4012345";
+    const first = seed("ats1", { url: ats, title: "Staff Platform Engineer", company: "Northwind Robotics" });
+    expect((await attemptSubmit(first, cfg({ default: "auto" }), APPLY_PROFILE)).status).toBe("submitted");
+    expect(db.prepare("SELECT ats_url FROM applications WHERE gig_key = ?").get(first)).toEqual({ ats_url: ats });
+    // The same job found again through a board out-link, as another gig.
+    const again = seed("ats2", { url: `https://jobgether.com/offer/1/apply?redirect=${encodeURIComponent(ats)}`, title: "Platform Engineer IV", company: "NW Robotics" });
+    const outcome = await attemptSubmit(again, cfg({ default: "auto" }), APPLY_PROFILE);
+    expect(outcome).toMatchObject({ status: "not-submitted", dryRun: false });
+    expect(outcome.status === "not-submitted" && outcome.reasons[0]).toMatch(/^already applied: Staff Platform Engineer at Northwind Robotics .*same job \(greenhouse:4012345\)/);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(getDraft(again)?.status).toBe("draft");
   });
 
   it("dailyCap: the second submit in 24h is held back and its draft is left as it was", async () => {

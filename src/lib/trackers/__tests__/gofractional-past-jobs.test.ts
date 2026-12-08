@@ -10,7 +10,8 @@ import type { Page } from "playwright";
 import type { Config } from "../../types.js";
 
 const withBrowserSessionMock = vi.fn();
-vi.mock("../../auth/browser-session.js", () => ({
+vi.mock("../../auth/browser-session.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../auth/browser-session.js")>(),
   withBrowserSession: (...args: unknown[]) => withBrowserSessionMock(...args),
 }));
 
@@ -60,8 +61,8 @@ describe("past jobs", () => {
   it("are read with their Job ID, label and updated text, next to the table rows", () => {
     expect(gofractionalTracker.parse!(OPEN)).toEqual([
       { company: "Northwind Robotics", title: "Fractional CTO", stageLabel: "Applied", updatedText: "3 days ago" },
-      { company: "Confidential Healthcare Company", title: "Head of Data", stageLabel: "Not selected", jobId: "1a2b3c4d", list: "past", updatedText: "Updated 2 months ago" },
-      { company: "Stealth Startup", title: "Fractional VP Engineering", stageLabel: "Job closed", jobId: "9z8y7x6w", list: "past", updatedText: "Updated 5 months ago" },
+      { company: "Confidential Healthcare Company", title: "Head of Data", stageLabel: "Not selected", jobId: "1a2b3c4d", list: "past", updatedText: "Updated 2 months ago", rate: "$150/hr", hours: "20 hrs/week" },
+      { company: "Stealth Startup", title: "Fractional VP Engineering", stageLabel: "Job closed", jobId: "9z8y7x6w", list: "past", updatedText: "Updated 5 months ago", rate: "$200/hr", hours: "10 hrs/week" },
     ]);
   });
 
@@ -73,7 +74,7 @@ describe("past jobs", () => {
   });
 
   it("throw when the page reports more past jobs than could be read", async () => {
-    await expect(scrapeApplicationStatuses(workPage({ opens: false, reported: 6 }).page)).rejects.toThrow(/read 1 applications but the page reports 6 past jobs/);
+    await expect(scrapeApplicationStatuses(workPage({ opens: false, reported: 6 }).page)).rejects.toThrow(/read 0 of 6 reported past jobs: "Past jobs \(6\)" is collapsed/);
   });
 
   it("match the scanned gig by Job ID, whatever name the board gives the company", () => {
@@ -106,9 +107,9 @@ describe("a human-verification challenge", () => {
     registerAllTrackers();
     withBrowserSessionMock.mockRejectedValueOnce(new VerificationChallengeError("gofractional", "https://app.gofractional.com/work"));
     const first = await runDailyTrackerSync({ config, timezone: "UTC", now: "2026-12-01T09:00:00Z" });
-    expect(first?.needsHuman).toEqual([{ trackerId: "gofractional", url: "https://app.gofractional.com/work" }]);
+    expect(first?.needsHuman).toMatchObject([{ trackerId: "gofractional", pageUrls: ["https://app.gofractional.com/work"] }]);
     expect(first?.synced).toEqual([]);
-    expect(latestTrackerRuns().map((r) => [r.trackerId, r.last.outcome, r.lastOk])).toEqual([["gofractional", "needs-human", null]]);
+    expect(latestTrackerRuns().map((r) => [r.trackerId, r.last.outcome, r.lastOk])).toEqual([["gofractional", "needs-sign-in", null]]);
 
     withBrowserSessionMock.mockResolvedValueOnce([{ company: "Northwind Robotics", title: "Fractional CTO", stageLabel: "Applied" }]);
     const second = await runDailyTrackerSync({ config, timezone: "UTC", now: "2026-12-02T09:00:00Z" });

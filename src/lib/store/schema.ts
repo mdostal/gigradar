@@ -4,6 +4,18 @@
 // to run on every connection open. If the shape ever needs to change under
 // existing data, add PRAGMA user_version-guarded ALTER TABLE steps here
 // rather than editing the CREATE TABLE below out from under existing DBs.
+export const TRACKER_RUNS_SQL = `
+CREATE TABLE IF NOT EXISTS tracker_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tracker_id TEXT NOT NULL,
+  ran_at TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'partial', 'parse-failed', 'needs-sign-in', 'needs-human', 'failed')),
+  summary TEXT,
+  error TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_tracker_runs_tracker ON tracker_runs(tracker_id, id);
+`;
+
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS scheduled_apply_runs (
   local_day TEXT PRIMARY KEY
@@ -26,6 +38,10 @@ CREATE TABLE IF NOT EXISTS gigs (
   stage             TEXT,               -- 'fresh' | 'stale' | 'proposed' | 'unknown'
   posted_at         TEXT,               -- ISO date, as reported by the source
   closes_at         TEXT,               -- ISO date or datetime the listing closes, only when the source states one (PANT-1910); see db.ts's ensureColumn()
+  apply_url         TEXT,               -- off-site apply URL a posting links to, when shown (PANT-1960); see db.ts's ensureColumn()
+  paywalled         INTEGER,            -- 1 when the board required payment to see or apply (PANT-1965), else NULL; see db.ts's ensureColumn()
+  board_match_score REAL,               -- the board's own resume match score (0-100), only for boards that rank against a stored resume (PANT-1961); never gates; see db.ts's ensureColumn()
+  board_match_source TEXT,              -- the source id of the board that gave board_match_score (it differs from source_id when the board's listing merged into another source's gig)
   description       TEXT,
   raw               TEXT,               -- JSON-stringified original payload, for debugging
   tier              TEXT                -- 'green' | 'yellow' | 'red', nullable (not yet classified); see matching/tiering.ts
@@ -49,6 +65,50 @@ CREATE TABLE IF NOT EXISTS gigs (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_gigs_source_external ON gigs(source_id, external_id);
 CREATE INDEX IF NOT EXISTS idx_gigs_status ON gigs(status);
 CREATE INDEX IF NOT EXISTS idx_gigs_unavailable ON gigs(unavailable_since);
+CREATE TABLE IF NOT EXISTS gig_aliases (
+  alias_key TEXT PRIMARY KEY,
+  gig_key TEXT NOT NULL REFERENCES gigs(key),
+  source_id TEXT NOT NULL,
+  external_id TEXT NOT NULL,
+  url TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_gig_aliases_gig ON gig_aliases(gig_key);
+
+CREATE TABLE IF NOT EXISTS gig_merges (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  keep_key TEXT NOT NULL,
+  duplicate_key TEXT NOT NULL,
+  merged_at TEXT NOT NULL,
+  snapshot TEXT NOT NULL,
+  undone_at TEXT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS scheduling_requests (
+  id INTEGER PRIMARY KEY,
+  channel TEXT NOT NULL CHECK (channel IN ('mail', 'board')),
+  account TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  gig_key TEXT REFERENCES gigs(key) ON DELETE SET NULL,
+  source_id TEXT,
+  sender TEXT NOT NULL,
+  received_at INTEGER NOT NULL,
+  meeting_type TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending'
+    CHECK (state IN ('pending', 'drafted', 'answered', 'sending', 'sent', 'check-send')),
+  draft TEXT,
+  delivery_ref TEXT,
+  UNIQUE(channel, account, thread_id, message_id)
+);
+
+CREATE TABLE IF NOT EXISTS scheduling_send_log (
+  id INTEGER PRIMARY KEY,
+  request_id INTEGER NOT NULL REFERENCES scheduling_requests(id),
+  attempted_at TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  result TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS inbox_followups (
   mailbox TEXT NOT NULL,
   message_id TEXT NOT NULL,
@@ -129,7 +189,12 @@ CREATE TABLE IF NOT EXISTS applications (
   -- written back since (1/0). Both NULL when no thread is known. Times
   -- only, never a message.
   last_inbound_message_at TEXT,
-  replied_since_inbound INTEGER
+  replied_since_inbound INTEGER,
+  -- Where it was sent (#367): the employer ATS job URL and the board
+  -- listing it was found on, when known, so a later check from any
+  -- channel matches on either. Also added by db.ts's ensureColumn().
+  ats_url TEXT,
+  board_url TEXT
 ) STRICT;
 
 -- Preserve known submission dates from before application recording existed.
@@ -165,15 +230,7 @@ CREATE INDEX IF NOT EXISTS idx_stage_history_stage ON application_stage_history(
 -- One row per run of a status tracker (#289), ok or not: what it changed,
 -- or why it could not run. The daily sync and the dashboard read the
 -- latest row per tracker. \`summary\` is counts and gig keys only.
-CREATE TABLE IF NOT EXISTS tracker_runs (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  tracker_id TEXT NOT NULL,
-  ran_at TEXT NOT NULL,
-  outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'needs-sign-in', 'needs-human', 'failed')),
-  summary TEXT,
-  error TEXT
-) STRICT;
-CREATE INDEX IF NOT EXISTS idx_tracker_runs_tracker ON tracker_runs(tracker_id, id);
+${TRACKER_RUNS_SQL}
 
 -- What a board's applications list said, and when (#302): the rows of one
 -- read, as JSON, whether gigradar fetched the page or the rows were
@@ -181,6 +238,29 @@ CREATE INDEX IF NOT EXISTS idx_tracker_runs_tracker ON tracker_runs(tracker_id, 
 -- in date order. A read identical to the tracker's previous one only moves
 -- \`last_seen_at\`. This is the owner's own application list in the
 -- owner's own database; it is never logged or returned in a run summary.
+CREATE TABLE IF NOT EXISTS weekly_reviews (
+  slot TEXT PRIMARY KEY,
+  taken_at TEXT NOT NULL,
+  review TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS weekly_review_actions (
+  id TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('open', 'done', 'dismissed')),
+  action TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS profile_snapshots (
+  id INTEGER PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  view TEXT NOT NULL CHECK (view IN ('public', 'preview', 'client')),
+  taken_at TEXT NOT NULL,
+  snapshot TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_profile_snapshots_account
+  ON profile_snapshots(account_id, platform, view, taken_at, id);
+
 CREATE TABLE IF NOT EXISTS tracker_snapshots (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tracker_id TEXT NOT NULL,
@@ -191,6 +271,20 @@ CREATE TABLE IF NOT EXISTS tracker_snapshots (
   rows TEXT NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_tracker_snapshots_tracker ON tracker_snapshots(tracker_id, id);
+
+-- Read-only observations from the account owner's browser.
+CREATE TABLE IF NOT EXISTS platform_watch_captures (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('navigation', 'program', 'notifications', 'changelog')),
+  url TEXT NOT NULL,
+  taken_at TEXT NOT NULL,
+  items TEXT NOT NULL,
+  changes TEXT NOT NULL,
+  UNIQUE (account_id, platform, kind, url, taken_at)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_platform_watch_account ON platform_watch_captures(account_id, platform, taken_at DESC, id DESC);
 
 -- The durable once-a-day claim of the scheduler's tracker sync, like
 -- scheduled_apply_runs.
@@ -264,6 +358,20 @@ CREATE TABLE IF NOT EXISTS assessment_requests (
   evidence TEXT NOT NULL,
   observed_at TEXT NOT NULL,
   details TEXT NOT NULL,
+  -- PANT-1966: where a mail invite came from, so a reply can go back in its thread; see db.ts's ensureColumn()
+  mail_source_id TEXT,
+  mail_account TEXT,
+  thread_id TEXT,
+  message_id TEXT,
+  sender TEXT,
+  received_at INTEGER,
+  -- PANT-1966: the owner's recorded decision ('declined' | 'taken') and the reply sent for it
+  decision TEXT,
+  decided_at TEXT,
+  reply_state TEXT,                -- 'sending' | 'sent' | 'check-send' | 'answered' (the owner replied by hand)
+  reply_draft TEXT,
+  reply_attempted_at TEXT,
+  delivery_ref TEXT,
   PRIMARY KEY (source, request_key)
 ) STRICT;
 
@@ -525,6 +633,11 @@ CREATE TABLE IF NOT EXISTS apply_eval_runs (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_apply_eval_runs_ran_at ON apply_eval_runs(ran_at);
+
+CREATE TABLE IF NOT EXISTS resume_overrides (
+  gig_key TEXT PRIMARY KEY REFERENCES gigs(key),
+  resume_id TEXT NOT NULL
+) STRICT;
 
 -- Apply queue (PANT-1863). One row per gig per platform waiting to be
 -- applied to; drained a platform at a time, a day at a time (apply-queue.ts,

@@ -20,7 +20,8 @@ useIsolatedGigradarHome();
 const SOURCE = "mcp-policy-source";
 const BROWSER_SOURCE = "mcp-policy-no-adapter";
 const submit = vi.fn(async () => ({ ok: true as const, confirmation: "received" }));
-registerSubmitAdapter({ id: SOURCE, submit });
+// No resume is stored in these tests, so the review screen shows none.
+registerSubmitAdapter({ id: SOURCE, prepare: async () => ({ readResumeFileName: async () => null, submit }) });
 
 const COVER = "Dear hiring team, I'm excited to apply for this fractional CTO role given my background.";
 
