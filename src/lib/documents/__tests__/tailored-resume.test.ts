@@ -10,7 +10,7 @@ import { recordApplication } from "../../store/applications.js";
 import { attachTailoredResume, getTailoredResumePdf, listTailoredResumes } from "../../store/tailored-resumes.js";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import { renderResumeMarkdown, renderResumePdf, type ResumeDocument } from "../resume-render.js";
-import { reviewTailoredResume, tailorResume, tailoredResumeFile, verifyTailoredResume } from "../tailored-resume.js";
+import { resumeHeaderFromConfig, reviewTailoredResume, tailorResume, tailoredResumeFile, verifyTailoredResume } from "../tailored-resume.js";
 
 const temp = useTempDb("tailored-resume");
 const HEADER = { name: "Ada Example", headline: "Platform engineer", email: "ada@example.com", links: ["https://ada.example.com"] };
@@ -216,5 +216,15 @@ describe("rendering", () => {
     expect(short).toContain("(Shipped release 1 \x97 on time) Tj");
     expect(renderResumePdf(resume(120)).toString("latin1")).toMatch(/\/Count [2-9]/);
     expect(renderResumePdf(resume(120), "compact").length).toBeLessThan(renderResumePdf(resume(120), "classic").length + 1);
+  });
+});
+
+describe("resumeHeaderFromConfig", () => {
+  it("takes the header from the raw config and never carries an env: reference", () => {
+    expect(resumeHeaderFromConfig({
+      profile: { name: " Ada Example " },
+      applyProfile: { email: "ada@example.com", phone: "env:APPLY_PHONE", headline: "Platform engineer", linkedInUrl: "" },
+    })).toEqual({ name: "Ada Example", headline: "Platform engineer", email: "ada@example.com", phone: undefined, linkedInUrl: undefined });
+    expect(resumeHeaderFromConfig(undefined).name).toBe("");
   });
 });

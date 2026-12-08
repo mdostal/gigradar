@@ -66,6 +66,24 @@ export interface ResumeHeader {
   links?: string[];
 }
 
+/**
+ * The resume header from the raw (unresolved) config document: `profile.name`
+ * and `applyProfile`'s headline, email, phone and LinkedIn URL. A value that
+ * is an `env:` reference is left out, never resolved.
+ */
+export function resumeHeaderFromConfig(raw: unknown): ResumeHeader {
+  const doc = (raw ?? {}) as { profile?: { name?: unknown }; applyProfile?: Record<string, unknown> };
+  const plain = (value: unknown) => (typeof value === "string" && value.trim() && !/^env:/i.test(value.trim()) ? value.trim() : undefined);
+  const apply = doc.applyProfile ?? {};
+  return {
+    name: plain(doc.profile?.name) ?? "",
+    headline: plain(apply.headline),
+    email: plain(apply.email),
+    phone: plain(apply.phone),
+    linkedInUrl: plain(apply.linkedInUrl),
+  };
+}
+
 export interface TailorResumeOptions extends DbOption {
   header: ResumeHeader;
   template?: ResumeTemplate;
