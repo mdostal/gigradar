@@ -3891,8 +3891,15 @@ in this repo.
     `cross_knowledge`, and a "No" to an unknown leaves it `unknown`.
     `answerStance()` (`ingest.ts`) reads the stance: words like "similar"
     or "not directly" make it `transferable`, a leading no/none/never
-    `denies`, a leading yes or number `affirms`. A "yes" to a question
-    naming several nodes is `unclear` on each one the answer does not name.
+    `denies`, and only a recognised affirmation (a leading yes, a number,
+    "I have/used/led ...", a span of years) with no hedge ("a little",
+    "only read the docs", "learning it") `affirms`. Everything else is
+    `unclear`, so an answer the classifier does not recognise never backs
+    a node. Per node (`nodeStanceFor()`): an answer that names other nodes
+    and not this one ("Just Kafka" to a Pulsar question) is `transferable`
+    when one of them has a `cross_knowledge` edge to it, otherwise
+    `unclear`; a "yes" to a question naming several nodes is `unclear` on
+    each one the answer does not name.
   - **Write-back.** `answerNeeded()` writes the owner's answer through
     `writeBackOwnerAnswer()`: source kind `owner`, source `answer:<topic>`,
     owner-confirmed, with its stance, on every node the question or answer

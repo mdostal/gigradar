@@ -61,7 +61,9 @@ All notable changes to this project are documented in this file.
   answer framed around related work is kept but leaves the requirement
   transferable or unknown, and your answer is used from then on. An
   industry the graph had no node for (healthcare, say) gets one, so your
-  answer is kept (PANT-2012).
+  answer is kept. A hedged answer ("a little", "only read the docs") or
+  one that names the related tool instead ("Just Kafka" about Pulsar)
+  no longer counts as a yes either (PANT-2012).
 
 - **Search keywords survive a round trip through the MCP server.**
   `get_config` masked `keywords` and `redKeywords` as if they were
