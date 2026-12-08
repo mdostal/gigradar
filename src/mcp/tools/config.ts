@@ -15,7 +15,7 @@
 // The submit policy is the owner's setting and is fully editable here:
 // set_submit_policy sets the default mode (manual, on-approval, graduated,
 // auto), the overrides, caps, dry run, the graduated rules and the kill
-// switch (on or off). engage_kill_switch is the one-call stop. Resume rule
+// switch (on only; clearing it is owner-only). engage_kill_switch is the one-call stop. Resume rule
 // changes use save_resume_rules; source and resume-file edits are deferred
 // to story 5 (docs/t3-integration.md).
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -397,7 +397,7 @@ export function registerConfigTools(server: McpServer): void {
     {
       title: "Set submit policy",
       description:
-        "Set who decides when an application is sent: the default mode (manual, on-approval, graduated or auto), per source/tier/group overrides, daily cap, dry run, the graduated rules, and the kill switch (on or off). This is the user's setting; set it to what they ask for. Read get_submit_policy first and send `policy` complete.",
+        "Set who decides when an application is sent: the default mode (manual, on-approval, graduated or auto), per source/tier/group overrides, daily cap, dry run, the graduated rules, and the kill switch (an agent may turn it on, never off: only the owner clears it, from the dashboard). This is the user's setting; set it to what they ask for. Read get_submit_policy first and send `policy` complete.",
       inputSchema: SubmitPolicyEditsSchema,
       annotations: WRITE_IDEMPOTENT,
     },

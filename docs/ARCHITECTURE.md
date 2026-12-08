@@ -2064,15 +2064,22 @@ Whether and when an application is sent is the owner's setting,
 | `manual` | gigradar never submits. The owner applies and records it. |
 | `on-approval` | A draft is submitted when the owner approves it. No tier/band check: the owner approved that draft. |
 | `graduated` | The `Config.autoFire` rules decide (per source/tier, after `minApprovals` approvals; then green + in-band). An omitted policy means this, so configs from before the policy existed behave the same. |
-| `auto` | A gig that passes the checks is submitted with no per-draft approval. Fit check: tier in `autoTiers` (default green) and, unless `requireInBand: false`, in-band for the same group (the group an override named, when one did). Today the scheduler only attempts this right after it auto-drafts a green, in-band gig; drafts that already exist, or that a cap, dry run or failure held back, are not retried on a later cycle (tracked in #263). `dailyCap` is optional: omitted means no cap, so set one. |
+| `auto` | A gig that passes the checks is submitted with no per-draft approval. Fit check: tier in `autoTiers` (default green) and, unless `requireInBand: false`, in-band for the same group (the group an override named, when one did). Today the scheduler only attempts this right after it auto-drafts a green, in-band gig; drafts that already exist, or that a cap, dry run or failure held back, are not retried on a later cycle (tracked in #263). A tier-scoped override narrows, never widens: an `auto` override for a tier only fires when that tier is also in `autoTiers`. |
 
 `submitPolicy.default` is the mode; `overrides` (matched on
 `sourceId`/`tier`/`groupId`, first match wins) change it per gig.
 `dailyCap` caps the applications recorded in a rolling 24h, counted
-across every source and channel, for `on-approval` and `auto`
-(`graduated` uses each rule's own, counted the same way). `dryRun` records passing
+across every source and channel, for `on-approval` and `auto`; omitted, it
+defaults to 3 (`DEFAULT_SUBMIT_DAILY_CAP`), and an override's own
+`dailyCap` takes precedence for the gigs it matches
+(`resolveSubmitDailyCap()`; `graduated` uses each rule's own, counted the
+same way). `dryRun` records passing
 decisions as not fired and sends nothing. `autoFire.killSwitch` stops
-every mode. The scheduler re-reads the config at the start of every cycle,
+every mode. An agent (MCP `engage_kill_switch`/`set_submit_policy`) may
+turn it on but never off; only the owner clears it, from the dashboard,
+and every change records `killSwitchSetBy` (`owner`/`agent`) and
+`killSwitchSetAt` (`src/lib/apply/kill-switch.ts`, enforced again in
+`saveConfig`). The scheduler re-reads the config at the start of every cycle,
 so a kill switch or policy change reaches a running scheduler on its next
 cycle; if that reload fails the cycle is skipped.
 

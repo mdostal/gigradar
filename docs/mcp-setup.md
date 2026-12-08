@@ -86,7 +86,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `confirm_rank_bucket` | write, idempotent | Confirm (or clear) a gig's rank bucket in a group. |
 | `resolve_issue` | write, idempotent | Mark an issue resolved. |
 | `get_submit_policy` | read-only | The submit policy: default mode, overrides, cap, dry run, graduated rules, kill switch, and which sources gigradar can submit to itself. |
-| `set_submit_policy` | write, idempotent | Set the submit policy: default mode (`manual`, `on-approval`, `graduated`, `auto`), overrides, cap, dry run, graduated rules, kill switch on or off. |
+| `set_submit_policy` | write, idempotent | Set the submit policy: default mode (`manual`, `on-approval`, `graduated`, `auto`), overrides, cap, dry run, graduated rules, kill switch on (turning it off is owner-only, from the dashboard). |
 | `engage_kill_switch` | write, idempotent | Stop every automatic submission at once. Keeps the policy and rules. `set_submit_policy` turns it back off. |
 | `list_answers` | read-only | Your saved answers to recurring application-form questions; pass the form's question to get the matching ones. Check it before answering any form. |
 | `remember_answer` | write, idempotent | Save an agent-sourced candidate. Drafts and automatic form fills reuse owner-confirmed answers. |
@@ -158,12 +158,14 @@ policy** (`get_submit_policy` / `set_submit_policy`):
 | `manual` | Nothing is sent for you. You apply on the job site and the agent records it. |
 | `on-approval` | Approving a draft sends it. |
 | `graduated` | The per source/tier rules decide: after `minApprovals` approvals, new drafts for that pair are sent without asking. This is the mode when no policy is saved. |
-| `auto` | A gig that passes the checks is sent, no approval. Green and in-band by default; `autoTiers` and `requireInBand` change that. The scheduler attempts it once, right after auto-drafting; set `dailyCap`, since an omitted cap means none. |
+| `auto` | A gig that passes the checks is sent, no approval. Green and in-band by default; `autoTiers` and `requireInBand` change that. The scheduler attempts it once, right after auto-drafting. A tier override only fires for tiers that are also in `autoTiers`. |
 
-`overrides` set a different mode per source, tier or group. `dailyCap`
-limits applications per 24 hours, counted across every source and channel. `dryRun: true` logs what would have
+`overrides` set a different mode per source, tier or group, each with an
+optional own `dailyCap`. `dailyCap` limits applications per 24 hours,
+counted across every source and channel; it defaults to 3 when unset. `dryRun: true` logs what would have
 been sent and sends nothing, which is how to test a policy before turning
-it on. The kill switch stops every mode.
+it on. The kill switch stops every mode. An agent can turn it on but
+never off: only the owner clears it, from the dashboard.
 
 Two ways an application gets sent:
 
