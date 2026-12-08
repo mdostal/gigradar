@@ -3,7 +3,7 @@ import { z } from "zod";
 import { resolveLlmCredential } from "../config/env-store.js";
 import { createAiSdkModel, generateHarnessObject } from "../config/llm-client.js";
 import { readRawConfig } from "../config/save.js";
-import { ConfigSchema } from "../config/schema.js";
+import { ConfigObjectSchema } from "../config/schema.js";
 import { hasVerbatimReuse } from "../content/retrieval.js";
 import { readProfile } from "../profile-ingestion/profile-store.js";
 import { listContent } from "../store/content.js";
@@ -14,7 +14,7 @@ import { checkProfile, compareProfiles, type AuditConfig, type ProfileFinding } 
 import { ProfileUrlSchema, type ProfileView } from "./profile-snapshot.js";
 import { parseAccounts } from "./registry.js";
 
-const AuditConfigSchema = ConfigSchema.pick({ profile: true, applicationTerms: true, groups: true, sources: true }).partial();
+const AuditConfigSchema = ConfigObjectSchema.pick({ profile: true, applicationTerms: true, groups: true, sources: true }).partial();
 
 interface Suggestion {
   accountId: string;

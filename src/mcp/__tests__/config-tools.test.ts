@@ -143,13 +143,13 @@ describe("engage_kill_switch", () => {
     saveConfig(validConfigDoc({ autoFire: { killSwitch: false, rules: [RULE] } }));
     expect(parseJsonResult(await callTool("engage_kill_switch"))).toEqual({ killSwitch: true, rulesKept: 1 });
     expect(parseJsonResult(await callTool("engage_kill_switch"))).toEqual({ killSwitch: true, rulesKept: 1 });
-    expect(readRawConfig().autoFire).toEqual({ killSwitch: true, rules: [RULE] });
+    expect(readRawConfig().autoFire).toEqual({ killSwitch: true, killSwitchSetBy: "agent", killSwitchSetAt: expect.any(String), rules: [RULE] });
   });
 
   it("works with no auto-fire configured (rules stay empty, nothing is armed)", async () => {
     saveConfig(validConfigDoc());
     expect(parseJsonResult(await callTool("engage_kill_switch"))).toEqual({ killSwitch: true, rulesKept: 0 });
-    expect(readRawConfig().autoFire).toEqual({ killSwitch: true, rules: [] });
+    expect(readRawConfig().autoFire).toEqual({ killSwitch: true, killSwitchSetBy: "agent", killSwitchSetAt: expect.any(String), rules: [] });
   });
 });
 

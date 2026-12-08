@@ -472,6 +472,8 @@ CREATE TABLE IF NOT EXISTS autofire_decisions (
   gig_key       TEXT NOT NULL REFERENCES gigs(key),
   decided_at    TEXT NOT NULL,      -- ISO datetime
   fired         INTEGER NOT NULL,   -- 0/1
+  allowed       INTEGER NOT NULL DEFAULT 0, -- advisory agent check
+  daily_cap     INTEGER,            -- cap in effect for an allowed agent check
   reasons       TEXT NOT NULL,      -- JSON-stringified string[]
   rule_snapshot TEXT                -- JSON-stringified AutoFireRuleConfig in effect at decision time, nullable (e.g. killSwitch-stopped decisions have no per-pair rule to snapshot)
 ) STRICT;
@@ -626,6 +628,7 @@ CREATE TABLE IF NOT EXISTS applicant_answers (
   answer      TEXT NOT NULL,
   category    TEXT,               -- free-form grouping, e.g. "eligibility"
   source      TEXT,               -- where the answer came from
+  saved_by    TEXT CHECK (saved_by IN ('owner', 'agent')),
   updated_at  TEXT NOT NULL       -- ISO datetime
 ) STRICT;
 
