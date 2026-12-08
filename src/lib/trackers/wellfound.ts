@@ -282,6 +282,15 @@ async function fetchApplications(cfg: SourceConfig): Promise<TrackerRow[]> {
 
 const MESSAGES_URL = "https://wellfound.com/jobs/messages";
 
+/** Seen live (PANT-2081, 2026-12-08): with a stale session the inbox address
+ * redirects to the public home page, not the sign-in page, so the sign-in
+ * check alone passes and the sync reads zero threads. Leaving the inbox path
+ * counts as signed out. */
+export async function isOnWellfoundMessages(page: Pick<Page, "url" | "title" | "textContent">): Promise<boolean> {
+  if (!new URL(page.url()).pathname.startsWith(new URL(MESSAGES_URL).pathname)) return false;
+  return isAuthenticatedWellfound(page as Page);
+}
+
 // The inbox address is public. The signed-in selectors are covered by invented fixtures.
 const THREAD_EXTRACTOR = boardThreadExtractor({
   inbox: MESSAGES_URL,
@@ -307,7 +316,7 @@ const threads: TrackerThreadsPage = {
       cdpUrl,
       allowedOrigins: [...ALLOWED_ORIGINS],
       url: MESSAGES_URL,
-      isAuthenticated: isAuthenticatedWellfound,
+      isAuthenticated: isOnWellfoundMessages,
       attended: false,
     }, (page) => readThreadPreviews(page, THREAD_EXTRACTOR));
   },
