@@ -90,6 +90,16 @@ All notable changes to this project are documented in this file.
   `npm run eval:apply` adds cross-knowledge framing and false-negative
   evals (PANT-2012).
 
+- **Heimdall multi-lane routing for harness LLM calls (PANT-2020).** Set
+  `HEIMDALL_URL` and harness calls run on Heimdall's Claude subscription
+  lanes, using each lane's token as `CLAUDE_CODE_OAUTH_TOKEN`. A capped,
+  rate-limited or out-of-credit lane is reported to Heimdall, the Claude
+  rotation advances, and the call moves to the next account. When every
+  account is capped, it falls back to API-key lanes
+  (`HEIMDALL_FALLBACK_PROVIDERS`, default `gemini,anthropic,openai`).
+  Errors now carry the provider's own text, never just a count. Nothing
+  changes when `HEIMDALL_URL` is unset.
+
 - **Live career interview.** `npm run graph:interview` and six new MCP
   tools hold a real conversation about your work instead of a fixed
   checklist. Each interview opens with what the graph already knows
