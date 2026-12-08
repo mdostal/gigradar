@@ -15,6 +15,16 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Warm leads and relationship-calibrated outreach (#391).** GigRadar
+  finds the hiring team and 1st/2nd-degree connections behind open
+  applications (`detect_warm_leads`, `record_network_connection`, which
+  never duplicates a person), asks the owner how they know each one and
+  how warm it is (`set_relationship_context`), and suggests a referral ask,
+  a hiring-team note, a soft reconnect or a short 2nd-degree connect note
+  to match (`suggest_warm_outreach`). Nothing is sent: the owner approves
+  one exact message (`approve_warm_outreach`), and a recorded send lands on
+  the person's timeline with a networking follow-up.
+
 - **GigRadar in T3's browser and as a T3 plugin (PANT-2014).** The apply
   engine can fill a queued application in the T3 thread's preview browser,
   in a background tab that is shown only for a CAPTCHA, sign-in or code,
