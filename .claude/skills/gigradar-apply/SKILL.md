@@ -47,7 +47,10 @@ with the `sessionId` and `callId`. Repeat until it returns `done: true`.
 Do not change the arguments, skip a call or make other browser calls in
 that tab meanwhile. The submit policy decides whether the form is sent.
 If the outcome is `needs-human`, the tab has been revealed: tell the user
-what it needs.
+what it needs. If it is `filled`, the policy held the send and the tab
+has been revealed for the user's review: tell them it is ready, and do not
+submit it yourself. Otherwise pass the returned `tabId` to the next
+`t3_apply_start` to reuse the background tab.
 
 ## Work one application at a time
 

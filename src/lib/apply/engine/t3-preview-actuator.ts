@@ -44,6 +44,8 @@ export interface T3PreviewActuatorOptions {
   resolveFile?(fileRef: string): string | Promise<string>;
   /** Per-action timeout passed to T3 (it defaults to 15000 ms, max 60000). */
   timeoutMs?: number;
+  /** Relay the whole page, scripts and styles included. Default false: they are trimmed in the page (see TRIM). */
+  untrimmed?: boolean;
 }
 
 export interface T3PreviewActuator extends FormActuator {
@@ -99,7 +101,7 @@ const TRIM = 'script, style, link, svg *';
  * and selected values are copied onto a clone as attributes, the page is
  * not modified. The result is parked on `window` and read back in chunks.
  */
-const SERIALIZE_LIVE_DOM = `(() => {
+const serializeLiveDom = (trim: string) => `(() => {
   const hash = ${PAGE_HASH};
   const root = document.documentElement;
   const copy = root.cloneNode(true);
@@ -126,7 +128,7 @@ const SERIALIZE_LIVE_DOM = `(() => {
       }
     }
   });
-  copy.querySelectorAll(${JSON.stringify(TRIM)}).forEach((el) => el.remove());
+  if (${JSON.stringify(trim)}) copy.querySelectorAll(${JSON.stringify(trim)}).forEach((el) => el.remove());
   const html = "<!DOCTYPE html>" + copy.outerHTML;
   window.${DOM_KEY} = html;
   return { length: html.length, hash: hash(html) };
@@ -222,7 +224,7 @@ export function createT3PreviewActuator(tools: PreviewToolCaller, options: T3Pre
     },
 
     async html() {
-      const page = await evaluate(SERIALIZE_LIVE_DOM);
+      const page = await evaluate(serializeLiveDom(options.untrimmed ? "" : TRIM));
       const length = field(page, "length");
       const hash = field(page, "hash");
       if (typeof length !== "number" || !Number.isInteger(length) || length < 0 || typeof hash !== "number") {

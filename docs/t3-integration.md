@@ -205,11 +205,12 @@ is a `FormActuator` over T3's `preview_*` tools:
 | Engine step | T3 call |
 | --- | --- |
 | `open(url)` | `preview_open` with `open: false` (a background tab: shadow focus), then `preview_navigate` with `readiness: "load"` |
-| `html()` | `preview_evaluate` serialises the live form state (typed, ticked, selected; never a password or file input) and reads it back in 16 KB chunks, under T3's 64 KB result cap |
+| `html()` | `preview_evaluate` serialises the live form state (typed, ticked, selected; never a password or file input), leaves out scripts, styles, stylesheet links and SVG drawing (no driver reads them; a live Greenhouse page goes from 103 KB to 53 KB), and reads it back in 16 KB chunks, under T3's 64 KB result cap. The page hashes each chunk and the whole copy; a chunk the agent hands back cut short or changed fails the read instead of reaching the driver |
 | `url()` | `preview_status` |
 | type, select, click, upload | `preview_act` (real gestures; an upload needs an absolute path) |
 | click an option by its text | `preview_evaluate` marks the option, then `preview_act` clicks it |
-| handoff (CAPTCHA, sign-in, emailed code) | `preview_open` with `open: true` on the same tab: the only time the tab is shown |
+| handoff (CAPTCHA, sign-in, emailed code) | `preview_open` with `open: true` on the same tab |
+| final review: the submit policy held a filled form back (status `filled`) | `preview_open` with `open: true`, so the owner sees the form as filled |
 | `close()` | nothing: T3 gives agents no tool to close a tab, so it stays in the thread's browser |
 
 T3's `preview_*` tools can only be called by the agent in the thread, not
@@ -223,8 +224,11 @@ by gigradar's process, so the run is relayed (`src/lib/apply/t3-relay.ts`):
    error) to `t3_apply_step` with the `sessionId` and `callId`. That
    returns the next call, and so on.
 3. When the run ends, `t3_apply_step` returns its outcome: status,
-   reasons, unanswered question labels, whether a submit was attempted.
-   Never an answer's value.
+   reasons, unanswered question labels, whether a submit was attempted,
+   the `tabId` and whether the tab was shown. Never an answer's value.
+   A tab that was not shown (a failed run, a missing answer) stays in the
+   background; passing its `tabId` to the next `t3_apply_start` reuses it
+   instead of opening another.
 
 The submit policy decides every send, as everywhere else: the run goes
 through `evaluateAutoFire()` and `attemptSubmit()`, so the kill switch,

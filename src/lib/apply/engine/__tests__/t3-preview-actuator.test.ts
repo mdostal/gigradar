@@ -1,6 +1,10 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseHTML } from "linkedom";
 import { describe, expect, it } from "vitest";
-import { createT3PreviewActuator, revealOnHandOff, type PreviewToolCaller, type PreviewToolName } from "../t3-preview-actuator.js";
+import { BUILTIN_ATS_DRIVERS } from "../register-builtin.js";
+import { PAGE_HASH, createT3PreviewActuator, pageHash, revealOnHandOff, type PreviewToolCaller, type PreviewToolName } from "../t3-preview-actuator.js";
 
 type Call = { tool: PreviewToolName; args: Record<string, unknown> };
 
@@ -9,7 +13,7 @@ type Call = { tool: PreviewToolName; args: Record<string, unknown> };
  * expression against a linkedom page, the way T3 runs it in the tab.
  * No browser, no T3.
  */
-function fakeT3(html = "<html><body></body></html>", opts: { url?: string; evaluateLimit?: number } = {}) {
+function fakeT3(html = "<html><body></body></html>", opts: { url?: string; evaluateLimit?: number; relay?: (value: unknown, call: number) => unknown } = {}) {
   const page = parseHTML(html);
   const calls: Call[] = [];
   const { window, document } = page;
@@ -27,7 +31,8 @@ function fakeT3(html = "<html><body></body></html>", opts: { url?: string; evalu
         case "preview_status":
           return { tabId: args.tabId, url: opts.url ?? "https://jobs.example.com/apply/1?step=2" };
         case "preview_evaluate": {
-          const value = await run(String(args.expression));
+          const evaluated = await run(String(args.expression));
+          const value = opts.relay ? opts.relay(evaluated, calls.length) : evaluated;
           if (opts.evaluateLimit !== undefined && JSON.stringify({ value }).length > opts.evaluateLimit) throw new Error("result over the evaluate limit");
           return { value };
         }
@@ -129,6 +134,76 @@ describe("createT3PreviewActuator", () => {
     expect(parseHTML(html).document.querySelectorAll("p")).toHaveLength(3000);
     expect(html.endsWith('<p data-i="2999">"quoted" é 2999</p></body></html>')).toBe(true);
     expect(calls.filter((c) => c.tool === "preview_evaluate").length).toBeGreaterThan(3);
+  });
+
+  it("checks every relayed chunk against the page's own hash, and the whole page too", async () => {
+    const body = Array.from({ length: 2000 }, (_, i) => `<p>${i}</p>`).join("");
+    const chunked = (value: unknown) => value && typeof value === "object" && "chunk" in value ? (value as { chunk: string; hash: number }) : undefined;
+
+    // A chunk cut short on the way.
+    const truncated = fakeT3(`<html><body>${body}</body></html>`, {
+      relay: (value) => { const c = chunked(value); return c ? { ...c, chunk: c.chunk.slice(0, -1) } : value; },
+    });
+    await expect(createT3PreviewActuator(truncated.tools, { tabId: "tab-1" }).html()).rejects.toThrow(/came back altered/);
+
+    // A chunk altered but just as long: one character changed.
+    let altered = false;
+    const changed = fakeT3(`<html><body>${body}</body></html>`, {
+      relay: (value) => {
+        const c = chunked(value);
+        if (!c || altered) return value;
+        altered = true;
+        return { ...c, chunk: c.chunk.replace("<p>1</p>", "<p>7</p>") };
+      },
+    });
+    await expect(createT3PreviewActuator(changed.tools, { tabId: "tab-1" }).html()).rejects.toThrow(/came back altered/);
+
+    // The page's hash is the one this process computes.
+    const sample = 'é "quoted" \u{1F600} <p>';
+    expect(new Function(`return ${PAGE_HASH}`)()(sample)).toBe(pageHash(sample));
+  });
+
+  it("leaves scripts, styles and icon drawings out of what is relayed, not the page", async () => {
+    const { tools, page } = fakeT3(
+      '<html><head><style>.a{}</style><link rel="stylesheet" href="/a.css"><script>var big = 1;</script></head>'
+      + '<body><form><label for="n">Name<svg class="req" aria-label="required"><path d="M0 0L10 10"/></svg></label><input id="n">'
+      + '<iframe src="https://example.com/form"></iframe><template><input id="t"></template></form><script src="/app.js"></script></body></html>',
+    );
+
+    const read = parseHTML(await createT3PreviewActuator(tools, { tabId: "tab-1" }).html()).document;
+
+    expect(read.querySelectorAll("script, style, link, path")).toHaveLength(0);
+    expect(read.querySelector("svg.req")?.getAttribute("aria-label")).toBe("required");
+    expect(read.querySelector("iframe")?.getAttribute("src")).toBe("https://example.com/form");
+    expect(read.querySelector("template")).not.toBeNull();
+    expect(page.document.querySelectorAll("script")).toHaveLength(2);
+  });
+
+  it("reads every driver fixture the same after trimming", async () => {
+    const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "drivers", "__fixtures__");
+    const outcome = (fn: () => unknown) => {
+      try {
+        return JSON.stringify(fn());
+      } catch (e) {
+        return `throws: ${e instanceof Error ? e.message : String(e)}`;
+      }
+    };
+    let compared = 0;
+    for (const dir of readdirSync(root)) {
+      for (const file of readdirSync(path.join(root, dir)).filter((f) => f.endsWith(".html"))) {
+        const original = readFileSync(path.join(root, dir, file), "utf8");
+        const trimmed = await createT3PreviewActuator(fakeT3(original).tools, { tabId: "tab-1" }).html();
+        // The same read on both sides, so only the trimming differs.
+        const untrimmed = await createT3PreviewActuator(fakeT3(original).tools, { tabId: "tab-1", untrimmed: true }).html();
+        expect(trimmed.length).toBeLessThanOrEqual(untrimmed.length);
+        for (const driver of BUILTIN_ATS_DRIVERS) {
+          const url = `https://${dir}.example.com/apply`;
+          expect(outcome(() => driver.snapshot(trimmed, url)), `${driver.id} on ${dir}/${file}`).toBe(outcome(() => driver.snapshot(untrimmed, url)));
+          compared += 1;
+        }
+      }
+    }
+    expect(compared).toBeGreaterThan(100);
   });
 
   it("performs each action as a real preview_act gesture", async () => {

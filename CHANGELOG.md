@@ -17,8 +17,10 @@ All notable changes to this project are documented in this file.
 
 - **GigRadar in T3's browser and as a T3 plugin (PANT-2014).** The apply
   engine can fill a queued application in the T3 thread's preview browser,
-  in a background tab that is shown only for a CAPTCHA, sign-in or code
-  (`t3_apply_start`, `t3_apply_step`). `npm run t3:install` registers the
+  in a background tab that is shown only for a CAPTCHA, sign-in or code,
+  or for the owner's review when the submit policy holds a filled form
+  (`t3_apply_start`, `t3_apply_step`). Relayed page chunks are
+  hash-checked, and scripts and styles are left out of what is relayed. `npm run t3:install` registers the
   MCP server, its apps and knowledge graph tools in T3's settings for every
   agent T3 runs, with one data directory and no OS notifications. Retiring
   the standalone shells waits for a live T3 check.
