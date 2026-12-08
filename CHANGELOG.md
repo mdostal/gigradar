@@ -15,6 +15,17 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Tailored resumes from the career graph (PANT-2013).** `tailor_resume`
+  writes a resume for one gig from the graph: the projects, roles, stack
+  versions, outcomes, live deployments and confirmed transferable
+  experience that back the listing, as an ATS-readable PDF and Markdown.
+  There is no model call. Every line cites the graph facts it is built
+  from and passes the grounding review; one that does not is stored as
+  blocked and is never sent. The applications ledger records which
+  tailored resume was sent (`resumeUsed: "tailored:<id>"`). New tools:
+  `tailor_resume`, `get_tailored_resume`, `get_tailored_resume_check` and
+  `attach_tailored_resume`.
+
 - **Deep corpus crawl for the career knowledge graph (PANT-2018).**
   `npm run graph:ingest` takes several new flags: `--corpus <dir>`
   reads md, txt, pdf, docx, html, json and yaml recursively, `--feed`

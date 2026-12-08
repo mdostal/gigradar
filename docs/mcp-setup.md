@@ -61,6 +61,10 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `continue_career_interview` | write | Save your answer to the graph as owner-confirmed, return the "Saved to graph" diff and the next question (follow-up or next thin spot). `retractLast` undoes the last turn. |
 | `switch_career_interview_topic` | write | Pause the active interview and resume another or start one on a new topic; or just pause. |
 | `complete_career_interview` | write | Close an interview with a note: everything it saved, the gaps left and the next topics. |
+| `tailor_resume` | write | Write a resume for one gig from the career graph (no model call, deterministic): the projects, roles, stack versions, outcomes, deployments and confirmed transferable experience that back the listing, every line cited to graph facts and run through the grounding review. A `ready` one returns `file` (upload `fileRef`, record with `resumeUsed: tailored:<id>`); one with an unsourced line, a volunteered lack or a placeholder is stored `blocked` and never sent. |
+| `get_tailored_resume` | read-only | One tailored resume (Markdown, status, line citations, grounding review, requirements by status), or every one generated for a gig. |
+| `get_tailored_resume_check` | read-only | Re-check a tailored resume against the graph as it is now: the lines whose cited facts changed or were removed. |
+| `attach_tailored_resume` | write, idempotent | Record which tailored resume a gig's application sent, when it was recorded without one. Refuses a blocked resume or one made for another gig. |
 | `list_issues` | read-only | Open (or all) issues. |
 | `list_sources` | read-only | Configured sources: id, label, enabled, kind and raw settings (`env:` references as literal strings, a pasted secret masked). Never a resolved secret. |
 | `set_source_enabled` | write, idempotent | Turn one configured source on or off; its settings are kept. |

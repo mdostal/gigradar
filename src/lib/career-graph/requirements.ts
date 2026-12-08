@@ -132,13 +132,15 @@ export function careerGraphSources(requirements: readonly RequirementEvidence[])
       );
     }
     for (const { edgeId, from, to, rationale } of requirement.crossKnowledge) {
-      sources.set(
-        `graph-cross:${edgeId}`,
-        `Transferable experience, not direct experience of ${to}: ${from} transfers to ${to}. The applicant's reason: ${rationale}`,
-      );
+      sources.set(`graph-cross:${edgeId}`, crossKnowledgeSourceText(from, to, rationale));
     }
   }
   return sources;
+}
+
+/** The grounding source text of one cross-knowledge edge (`graph-cross:<edgeId>`). */
+export function crossKnowledgeSourceText(from: string, to: string, rationale: string): string {
+  return `Transferable experience, not direct experience of ${to}: ${from} transfers to ${to}. The applicant's reason: ${rationale}`;
 }
 
 /** What a draft records about the graph: which requirements were direct, transferable, or left for the applicant. */
