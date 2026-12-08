@@ -4,6 +4,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import { computeKnowledgeGaps, KNOWLEDGE_LEVELS } from "../../lib/career-graph/gaps.js";
 import { ingestCareerGraph } from "../../lib/career-graph/ingest.js";
 import { nextDeepDiveQuestions, recordDeepDiveAnswer } from "../../lib/career-graph/interview.js";
 import { assessKnowledge, proposeCrossKnowledge, searchCareerGraph } from "../../lib/career-graph/query.js";
@@ -20,9 +21,11 @@ import {
   upsertCareerNode,
   upsertSkillVersion,
 } from "../../lib/store/career-graph.js";
-import { READ_ONLY, WRITE_IDEMPOTENT, runTool } from "../tool-kit.js";
+import { corpusSourceSummary, listCorpusSources } from "../../lib/store/corpus-sources.js";
+import { READ_ONLY, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, runTool } from "../tool-kit.js";
 
 const kind = z.enum(CAREER_NODE_KINDS);
+const PATHS = (description: string) => z.array(z.string().trim().min(1)).max(100).optional().describe(description);
 const sourceField = z.string().trim().min(1).optional().describe('Where the statement came from, e.g. "owner, 2026-12-07". Defaults to "owner via MCP".');
 
 export function registerCareerGraphTools(server: McpServer) {
@@ -93,15 +96,55 @@ export function registerCareerGraphTools(server: McpServer) {
     {
       title: "Build the career graph from your sources",
       description:
-        "Adds the imported career tree (resumes, docs, LinkedIn, sites; import it first with `npm run profile:ingest`), the given local git repos (README, manifests with versions, live links, origin URL) and your confirmed answers to the career graph. Only adds; re-running with the same sources changes nothing.",
+        "Crawls every source given into the career graph, then refreshes the knowledge gap map. `corpus` folders are read recursively (.md .txt .pdf .docx .html .json .yaml, LinkedIn CSVs; a `ground-truth-rules/` folder holds owner overrides, saved once and never overwritten by a re-crawl; a root `MANIFEST.json` lists public sites, sitemaps, feeds and URLs). Claims with a fixed shape (LinkedIn CSVs, resume skills and dated roles) are extracted without a model; the model only enriches prose. `reposRoots` are searched for git repos; each repo adds its README, docs and decision records, manifests and git timeline. Then the imported career tree and your confirmed answers. Incremental: unchanged documents are cache hits; re-running with the same sources changes nothing. Failures carry their reason (a provider usage cap, a bad credential, an unreadable file).",
       inputSchema: {
-        repos: z.array(z.string().trim().min(1)).max(100).optional().describe("Absolute paths of local git repositories."),
+        corpus: PATHS("Corpus folders or files (absolute paths)."),
+        sites: PATHS("Public site URLs to crawl."),
+        feeds: PATHS("RSS or Atom feed URLs whose articles join the corpus."),
+        linkedin: PATHS("LinkedIn export folders (absolute paths)."),
+        repos: PATHS("Absolute paths of local git repositories."),
+        reposRoots: PATHS("Folders searched (3 levels deep) for git repositories, each imported."),
+        authorEmails: PATHS("Your git author emails, to count your own commits. Matched, never stored."),
         tree: z.boolean().optional().describe("Import the career tree (default true)."),
         answers: z.boolean().optional().describe("Attach confirmed answers (default true)."),
       },
-      annotations: WRITE_IDEMPOTENT,
+      // Reads the network (sites, feeds) and may call the extraction model; the end state is the same on a re-run.
+      annotations: { ...WRITE_OPEN_WORLD, idempotentHint: true },
     },
-    ({ repos, tree, answers }) => runTool(() => ingestCareerGraph({ repos, tree, answers })),
+    (input) => runTool(() => ingestCareerGraph(input)),
+  );
+  server.registerTool(
+    "get_corpus_status",
+    {
+      title: "Get career corpus status",
+      description:
+        "What the career graph has read: every source the crawler has seen (corpus files, LinkedIn files, pages, feed items, ground-truth rule files, repos) counted by kind and status (ingested, cached, partial, failed, skipped), each problem source with its reason, node and edge counts, and the knowledge gap summary (how many nodes are verified_deep, crawled_thin, inferred_needs_confirmation, unknown). `sources: true` lists every source row.",
+      inputSchema: { sources: z.boolean().optional().describe("Also list every source row (default false).") },
+      annotations: READ_ONLY,
+    },
+    ({ sources }) =>
+      runTool(() => ({
+        corpus: corpusSourceSummary(),
+        graph: careerGraphStats(),
+        gaps: computeKnowledgeGaps({ limit: 0 }).summary,
+        ...(sources ? { sources: listCorpusSources() } : {}),
+      })),
+  );
+  server.registerTool(
+    "get_knowledge_gaps",
+    {
+      title: "Get career knowledge gaps",
+      description:
+        "How well the graph knows each node, most uncertain first: `verified_deep` (owner-confirmed, or 2+ sources and 3+ passages), `crawled_thin` (some crawled evidence), `inferred_needs_confirmation` (only linked evidence, or sources disagree), `unknown` (nothing). Each node lists its unanswered deep-dive facets, so an interviewer asks about what is thin instead of re-asking what the corpus says. `topics` checks requirements (\"Kafka\", \"healthcare\") against the graph. A gap is something to ask the owner, never evidence they lack it.",
+      inputSchema: {
+        kinds: z.array(kind).max(CAREER_NODE_KINDS.length).optional(),
+        levels: z.array(z.enum(KNOWLEDGE_LEVELS)).max(KNOWLEDGE_LEVELS.length).optional(),
+        topics: z.array(z.string().trim().min(1)).max(50).optional(),
+        limit: z.number().int().min(1).max(500).optional().describe("Most nodes to return (default 50)."),
+      },
+      annotations: READ_ONLY,
+    },
+    ({ kinds, levels, topics, limit }) => runTool(() => computeKnowledgeGaps({ kinds, levels, topics, limit: limit ?? 50 })),
   );
   server.registerTool(
     "upsert_career_node",

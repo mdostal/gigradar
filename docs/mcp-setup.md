@@ -49,10 +49,18 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_knowledge_assessment` | read-only | Whether the graph backs a requirement: `direct` (with evidence), `cross_knowledge` (with your transfer rationale) or `unknown` (ask; never a gap). |
 | `propose_cross_knowledge` | read-only | Proposed transferable-experience links from industry signals in your projects, employers and clients. Writes nothing. |
 | `get_deep_dive_questions` | read-only | The next unanswered deep-dive questions, project by project: architecture, scale, decisions, outcomes, links. |
-| `ingest_career_graph` | write, idempotent | Build the graph from the imported career tree, local git repos and your confirmed answers. Only adds. |
+| `ingest_career_graph` | write, open-world | Crawl every source into the graph: corpus folders (recursive .md/.txt/.pdf/.docx/.html/.json/.yaml, every structured LinkedIn CSV, `ground-truth-rules/` owner overrides that a re-crawl never overwrites, a `MANIFEST.json` of public sites, sitemaps, feeds and URLs), sites, RSS/Atom feeds, every git repo under `reposRoots` (README, docs, decision records, manifests, git timeline), the career tree and your confirmed answers; then refresh the gap map. Fixed-shape claims are extracted without a model. Incremental; failures carry their reason. |
+| `get_corpus_status` | read-only | What the crawler has read: sources by kind and status (ingested, cached, partial, failed, skipped), each problem source with its reason, graph counts and the gap summary. |
+| `get_knowledge_gaps` | read-only | How well the graph knows each node (`verified_deep`, `crawled_thin`, `inferred_needs_confirmation`, `unknown`), most uncertain first, with the deep-dive facets still open; optionally checks requirements. A gap is a question for the owner, never evidence they lack it. |
 | `upsert_career_node` | write, idempotent | Add or update a node (project, employer, skill with versions, domain...) from what you stated, kept as evidence. |
 | `link_career_nodes` | write, idempotent | Add a typed edge between two nodes; `cross_knowledge` needs your rationale. |
 | `record_deep_dive_answer` | write, idempotent | Save one deep-dive answer (or a skip), with its skills, links, domains and outcomes as linked nodes. |
+| `suggest_interview_topics` | read-only | What to interview you about next: paused interviews, draft sentences flagged as unbacked (`unverified-negative`, `unsourced`), then the graph's thinnest nodes. |
+| `list_career_interviews` | read-only | Live career interviews with status, turn and graph-change counts and the question each waits on; or one with its full conversation. |
+| `start_career_interview` | write | Open a live interview on a node, topic or suggestion (pausing the active one): a grounded brief of what the graph holds and the first question. |
+| `continue_career_interview` | write | Save your answer to the graph as owner-confirmed, return the "Saved to graph" diff and the next question (follow-up or next thin spot). `retractLast` undoes the last turn. |
+| `switch_career_interview_topic` | write | Pause the active interview and resume another or start one on a new topic; or just pause. |
+| `complete_career_interview` | write | Close an interview with a note: everything it saved, the gaps left and the next topics. |
 | `list_issues` | read-only | Open (or all) issues. |
 | `list_sources` | read-only | Configured sources: id, label, enabled, kind and raw settings (`env:` references as literal strings, a pasted secret masked). Never a resolved secret. |
 | `set_source_enabled` | write, idempotent | Turn one configured source on or off; its settings are kept. |

@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Deep corpus crawl for the career knowledge graph (PANT-2018).**
+  `npm run graph:ingest` takes several new flags: `--corpus <dir>`
+  reads md, txt, pdf, docx, html, json and yaml recursively, `--feed`
+  takes RSS/Atom, and `--repos-root <dir>` reads every repo under a
+  parent folder (READMEs, docs, ADRs, manifests and git timelines,
+  filtered by `--author-email`). Every LinkedIn export CSV is parsed.
+  A corpus's `ground-truth-rules/` folder becomes owner rules that a
+  re-crawl never overwrites, and its `MANIFEST.json` lists public URLs.
+  Extraction is deterministic first, and a provider or quota failure
+  now names its reason. A source registry makes re-runs incremental,
+  and a gap map rates every node `verified_deep`, `crawled_thin`,
+  `inferred_needs_confirmation` or `unknown`. The new
+  `npm run graph:status` and the read-only MCP tools
+  `get_corpus_status` and `get_knowledge_gaps` report both.
+
 ### Removed
 
 - **The dashboard is now one local page; everything else is in T3.**
@@ -72,6 +89,21 @@ All notable changes to this project are documented in this file.
   beside it, and your answer goes straight back into the graph.
   `npm run eval:apply` adds cross-knowledge framing and false-negative
   evals (PANT-2012).
+
+- **Live career interview.** `npm run graph:interview` and six new MCP
+  tools hold a real conversation about your work instead of a fixed
+  checklist. Each interview opens with what the graph already knows
+  about the topic, asks about its thin spots (no numbers, unconfirmed
+  crawled facts, no version timeline), and follows up on your answer:
+  a number, why you chose something, what else you considered, what
+  broke. Every answer is saved to the graph as you give it, each turn
+  shows what was saved, and you can take back the last one. Interviews
+  can be paused, resumed, or switched to another topic, and topics are
+  suggested from the graph's gaps and from draft sentences flagged as
+  unbacked. New tools: `suggest_interview_topics`,
+  `start_career_interview`, `continue_career_interview`,
+  `switch_career_interview_topic`, `list_career_interviews` and
+  `complete_career_interview` (PANT-2019).
 
 - **Career knowledge graph.** Every career source now lands in one graph
   in `gigs.db`: projects, employers, roles, clients, skills with a

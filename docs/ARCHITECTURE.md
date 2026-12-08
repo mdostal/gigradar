@@ -3765,9 +3765,31 @@ in this repo.
   counts as `direct` only when some work is linked `in_domain` to it. A
   deep-dive skip only stops the question coming back.
 - **Ingestion** (`src/lib/career-graph/ingest.ts`, `npm run graph:ingest
-  -- [--repo <path> ...]`, MCP `ingest_career_graph`). It only adds, so
-  re-running it changes nothing.
-  - The career tree, from `readProfile()` with the owner's rules applied.
+  -- [--corpus <dir>] [--site <url>] [--feed <url>] [--linkedin <dir>]
+  [--repos-root <dir>] [--repo <path>] [--author-email <addr>]`, MCP
+  `ingest_career_graph`). It only adds, so re-running it changes nothing.
+  Every path comes from those flags or MCP params; core holds none. It
+  runs in four layers:
+  - **L1, source registry** (`src/lib/store/corpus-sources.ts`,
+    `corpus_sources`). One row per file, LinkedIn CSV, site, feed, rule
+    file or repo, with its content hash, status (`ingested`, `cached`,
+    `partial`, `failed`, `skipped`) and a plain failure reason. A file
+    whose hash is unchanged is a cache hit and is not re-extracted.
+  - **Corpus crawl** (`src/lib/profile-ingestion/corpus.ts`). It walks a
+    corpus folder recursively (md, txt, pdf, docx, html, json, yaml,
+    skipping dot-folders and `node_modules`). Every LinkedIn export CSV is
+    parsed by column (`deterministic.ts`). Blogs come in through
+    RSS/Atom feeds, sitemaps and the root `MANIFEST.json` (`sites`,
+    `sitemaps`, `feeds`, `urls` of public pages). Files in
+    `ground-truth-rules/` become owner rules, and a re-crawl never
+    overwrites a rule that is already saved. Extraction is
+    deterministic first: dates, titles, employers and skills are read by
+    pattern, so they survive a model failure. The model only enriches
+    the prose. A provider or quota failure marks the source `partial`
+    with the reason, and the report names a cause that several sources
+    share.
+  - **L2, entities and timelines.** The career tree, from
+    `readProfile()` with the owner's rules applied.
     Resumes, docs, LinkedIn exports and sites are read once, by the tree
     importer. Each tree passage becomes evidence, and a rule that changed
     a node becomes owner-confirmed evidence. Dates are copied only when
@@ -3778,9 +3800,28 @@ in this repo.
     `requirements.txt`, `go.mod` and `Cargo.toml` (each with its exact
     manifest line as evidence), deployments from known hosting, store and
     marketplace URLs, and the origin URL with any credential stripped.
+    `--repos-root` finds every repo under a parent folder
+    (`discoverRepos()`). Each repo also contributes its docs and ADRs as
+    evidence (an ADR heading such as "Use X instead of Y" is kept
+    verbatim as a decision), plus a timeline from `git log`: first and
+    last commit, filtered to `--author-email` when given. Emails are
+    used as a filter and never stored.
   - `applicant_answers` (not `profile-rule` rows), attached as
     owner-confirmed evidence to every node they name. An answer that
     names no node is reported in `unlinkedAnswers`, never interpreted.
+  - **L3, cross-knowledge and tradeoffs.** These are the edges above,
+    plus decision evidence from ADRs and docs. Cross-knowledge is still
+    only saved once the owner confirms it.
+  - **L4, gap map** (`gaps.ts`, `career_gap_map`). Every node gets a
+    level. `verified_deep` means owner-confirmed, or at least 2 sources
+    and 3 passages. `crawled_thin` means it has its own evidence, but
+    below that bar. `inferred_needs_confirmation` means only edge or
+    version evidence, or conflicting dates. `unknown` means nothing.
+    Each node also lists the deep-dive facets it is missing. The
+    snapshot is refreshed after each ingest. `npm run graph:status --
+    [--gaps] [--kind] [--level] [--topic]` and the MCP tools
+    `get_corpus_status` and `get_knowledge_gaps` (both read-only) report
+    the registry and the gap map.
 - **Query** (`query.ts`). `searchCareerGraph()` matches names, summaries,
   deep-dive answers and evidence. `proposeCrossKnowledge()` scans
   projects, employers and clients for generic industry signals
@@ -3796,6 +3837,48 @@ in this repo.
   owner-confirmed evidence. Its structured parts become linked nodes:
   skills with versions, live links (`deployed_as`), domains (`in_domain`,
   or `cross_knowledge` with a rationale) and outcomes (`achieved`).
+- **Live interview** (`live-interview.ts`, `src/lib/store/career-interviews.ts`,
+  `npm run graph:interview`, PANT-2019). A multi-turn conversation that
+  replaces walking the facet checklist. The core is deterministic and
+  calls no model: the calling agent holds the conversation and passes
+  what the owner said, verbatim plus structured `extracted` parts.
+  - Tables (created by `ensureCareerInterviewSchema()`):
+    `interview_sessions` (topic, focus node ids, `active` / `paused` /
+    `completed`, origin, reason, closing note; a partial unique index
+    allows one `active` at a time) and `interview_turns` (ordered
+    interviewer and owner turns with node, facet, probe, the JSON list of
+    graph mutations the turn made, and `retracted_at`).
+  - Grounding. `buildGapMap()` scores each project, employer, client and
+    skill by what is thin: facets not answered or skipped, crawled facts
+    the owner never confirmed, no numbers, no version timeline.
+    `buildInterviewBrief()` states what the graph holds and its thin
+    spots, and opens every session. Questions on crawled facts are
+    confirm questions that quote the fact.
+  - Topics. `suggestInterviewTopics()` lists paused sessions first, then
+    application-draft sentences flagged `unverified-negative` or
+    `unsourced` (the requirement they name), then the thinnest nodes. A
+    blocker topic with no node yet asks where the owner did the work; the
+    answer is saved on the node they name (`attachTo`).
+  - Turns. `continueCareerInterview()` saves each answer in one
+    transaction: the facet, owner-confirmed evidence with source
+    `interview:<session>:turn:<turn>`, and the extracted parts through
+    the deep dive's `applyAnswerParts()`. It returns one "Saved to graph"
+    line per change. `chooseFollowUp()` then asks at most two follow-ups
+    per facet, judged on the facet's whole saved answer: a number when
+    there is none, why behind a choice, what else was considered, what
+    broke. Otherwise it moves to the next gap. `retractLast` undoes the
+    last owner turn's mutations exactly (new nodes, edges, versions and
+    evidence removed, the facet and summary restored) and re-asks.
+  - Summaries change only when the owner gives a corrected `summary` or
+    the node had none, so a "yes" to a confirm question never overwrites
+    a crawled summary.
+  - The no-false-negatives rule holds: a skip only stops the question
+    coming back, and nothing the interview writes says "no". A plain
+    "I haven't done X" belongs in answer memory (`remember_answer`).
+  - MCP: `suggest_interview_topics` and `list_career_interviews`
+    (read-only), `start_career_interview`, `continue_career_interview`,
+    `switch_career_interview_topic` and `complete_career_interview`
+    (`src/mcp/tools/career-interview.ts`).
 - **Readers.** The MCP tools above, application drafting and the apply
   engine (PANT-2012). Grounding resumes in the graph is the next stage
   (PANT-2013).
@@ -3843,8 +3926,9 @@ in this repo.
     question, the direct and transferable experience the graph holds on it,
     so the owner answers it once with that in view. `answerNeeded()` writes
     the answer straight back to the graph as owner-confirmed evidence on
-    every node it names (`importApplicantAnswers()`); `answer_needed`
-    reports how many nodes took it.
+    every node it names, with its stance (`writeBackOwnerAnswer()`, see
+    "Write-back" above); `answer_needed` reports how many nodes took it
+    and the stance on each.
 
 ## Pantheon adapter (`pantheon-adapter` story, PANT-1207)
 
