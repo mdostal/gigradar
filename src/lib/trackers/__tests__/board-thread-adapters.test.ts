@@ -6,7 +6,7 @@ import { listApplicationDue } from "../../store/application-due.js";
 import { listInteractions } from "../../store/people.js";
 import { linkedinTracker } from "../linkedin.js";
 import { reconcileTrackerThreads } from "../reconcile.js";
-import { wellfoundTracker } from "../wellfound.js";
+import { isOnWellfoundMessages, wellfoundTracker } from "../wellfound.js";
 import { seedApplication, seedGig, useTrackerDb } from "./tracker-test-helpers.js";
 
 useTrackerDb();
@@ -47,4 +47,15 @@ it.each([
   });
   reconcileTrackerThreads(tracker, outbound, { now: "2026-12-01T10:01:00Z" });
   expect(dueReplies()).toHaveLength(0);
+});
+
+it.each([
+  { url: "https://wellfound.com/jobs/messages", title: "Messages | Wellfound", signedIn: true },
+  { url: "https://wellfound.com/jobs/messages/1234", title: "Messages | Wellfound", signedIn: true },
+  // A stale session lands on the public home page, not the sign-in page.
+  { url: "https://wellfound.com/", title: "Wellfound | Startup Jobs", signedIn: false },
+  { url: "https://wellfound.com/login", title: "Log In | Wellfound", signedIn: false },
+])("Wellfound inbox auth check: $url -> $signedIn", async ({ url, title, signedIn }) => {
+  const page = { url: () => url, title: async () => title, textContent: async () => "Continue with Google" };
+  expect(await isOnWellfoundMessages(page)).toBe(signedIn);
 });
