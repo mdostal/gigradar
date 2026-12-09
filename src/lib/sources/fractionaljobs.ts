@@ -74,8 +74,8 @@ import type { StoredGig } from "../store/index.js";
  */
 
 const SITE = "https://www.fractionaljobs.io";
-/** The site's own homepage IS the live jobs list — see file-level comment. */
-const JOBS_URL = `${SITE}/`;
+/** Live jobs list moved from `/` to `/talent` (verified live: `#live-jobs` container + job cards live there). */
+const JOBS_URL = `${SITE}/talent`;
 
 interface FractionalJobsItem {
   /** The `/jobs/<slug>` path's slug, also this Gig's stable externalId. */

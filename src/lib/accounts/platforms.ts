@@ -136,7 +136,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     sourceIds: ["fractionaljobs"],
     trackerIds: ["fractionaljobs"],
     profilePages: [],
-    programPages: [],
+    programPages: [page("Talent", "https://www.fractionaljobs.io/talent", true)],
     notificationPages: [],
   },
   {
