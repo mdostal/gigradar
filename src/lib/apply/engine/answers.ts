@@ -15,6 +15,12 @@
 //   fact.
 // - consents are answered only from a saved answer to that exact text, and
 //   legal commitments are never given automatically.
+// - a saved bare "no" to an experience question is not used when the career
+//   knowledge graph says otherwise (PANT-2012): against direct experience it
+//   is a contradiction, and in free text against transferable experience it
+//   is a disqualifying negative the applicant can frame better. Either way
+//   the question goes back to the applicant.
+import { isSelfDisqualifyingNegativeClaim } from "../../content/review.js";
 import type { ConsentRecord, FormQuestion, ResolvedAnswer } from "./types.js";
 
 export interface RecalledAnswer {
@@ -39,6 +45,19 @@ export interface ApplyKnowledge {
   recall(question: string): RecalledAnswer[];
   rateAsks?: { hourly?: number; annual?: number };
   resumes?: { resume?: KnownFile; coverLetter?: KnownFile };
+  /**
+   * The career knowledge graph's view of the requirements a question names
+   * (PANT-2012). Never an answer: it only stops a saved negative the graph
+   * contradicts.
+   */
+  careerGraph?(question: string): CareerGraphView[];
+}
+
+export interface CareerGraphView {
+  requirement: string;
+  status: "direct" | "cross_knowledge" | "unknown";
+  /** Topics of the owner's own answers already written back to this requirement (asked once: they settle it). */
+  ownerAnswers?: string[];
 }
 
 export interface AnswerResolution {
@@ -287,6 +306,26 @@ function requestedRateUnit(question: FormQuestion): FormQuestion["rateUnit"] {
   return undefined;
 }
 
+const EXPERIENCE_QUESTION = /\b(?:experience|experienced|worked (?:with|in|on)|familiar|familiarity|proficien\w*|background in|used|exposure|knowledge of|skilled)\b/i;
+const BARE_NEGATIVE = /^\s*(?:no|nope|none|never|not yet|not really|0|zero|n\/a|no experience)\s*[.!]?\s*$/i;
+
+/**
+ * True when `answer`, saved for `question`, is a negative the career graph
+ * contradicts: a "no" to an experience question the graph backs directly,
+ * or, in free text, one it backs through transferable experience. A negative
+ * the owner gave for this requirement with the graph in view (its `topic` is
+ * among the requirement's `ownerAnswers`) is never contradicted: the owner
+ * was asked once and that answer stands.
+ */
+export function graphContradictsNegative(question: FormQuestion, answer: string, knowledge: ApplyKnowledge, topic?: string): boolean {
+  if (!knowledge.careerGraph || !EXPERIENCE_QUESTION.test(question.label)) return false;
+  if (!BARE_NEGATIVE.test(answer) && !isSelfDisqualifyingNegativeClaim(answer)) return false;
+  const views = knowledge.careerGraph(question.label);
+  const freeText = question.kind === "text" || question.kind === "textarea";
+  if (topic !== undefined && views.some(({ ownerAnswers }) => ownerAnswers?.includes(topic))) return false;
+  return views.some(({ status }) => status === "direct" || (freeText && status === "cross_knowledge"));
+}
+
 export function resolveAnswers(questions: FormQuestion[], knowledge: ApplyKnowledge): AnswerResolution {
   const resolved: ResolvedAnswer[] = [];
   const unanswered: FormQuestion[] = [];
@@ -344,7 +383,7 @@ export function resolveAnswers(questions: FormQuestion[], knowledge: ApplyKnowle
     } else {
       // Long free text is answered only from an exact saved answer, never from a reworded one.
       const saved = matchSavedAnswer(lookupLabel, knowledge.recall(lookupLabel), !exactLabel && question.kind !== "textarea");
-      if (saved) {
+      if (saved && !graphContradictsNegative(question, saved.answer, knowledge, saved.topic)) {
         fact = saved.answer;
         source = `answer:${saved.topic}`;
       }

@@ -16,7 +16,7 @@ import { recordApplication } from "../../store/applications.js";
 import { registerSubmitAdapter } from "../../submit/adapter.js";
 import type { Config, DraftContent, Gig, SubmitPolicyConfig } from "../../types.js";
 import { evaluateAutoFire } from "../autofire.js";
-import { passesAutoFit, resolveSubmitMode } from "../submit-policy.js";
+import { DEFAULT_SUBMIT_DAILY_CAP, passesAutoFit, resolveSubmitDailyCap, resolveSubmitMode } from "../submit-policy.js";
 import { attemptSubmit } from "../submit-runner.js";
 
 const SOURCE = "policy-test-source";
@@ -177,6 +177,42 @@ describe("evaluateAutoFire under each submit mode", () => {
     const capped = evaluateAutoFire(second, cfg(policy), { db, now: NOW });
     expect(capped.fired).toBe(false);
     expect(capped.reasons.join(" ")).toContain("daily cap reached (1 applications");
+  });
+
+  it("with no dailyCap set, auto and on-approval default to 3 a day (owner decision, PANT-1879)", () => {
+    expect(DEFAULT_SUBMIT_DAILY_CAP).toBe(3);
+    const keys = ["dc1", "dc2", "dc3"].map((id) => seed(id));
+    for (const key of keys) {
+      recordApplication({ gigKey: key, channel: "adapter:test", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: NOW }, { db });
+    }
+    const fourth = seed("dc4");
+    const capped = evaluateAutoFire(fourth, cfg({ default: "auto" }), { db, now: NOW });
+    expect(capped.fired).toBe(false);
+    expect(capped.reasons.join(" ")).toContain("daily cap reached (3 applications");
+    setDraftStatus(fourth, "approved", { db });
+    expect(evaluateAutoFire(fourth, cfg({ default: "on-approval" }), { db, now: NOW }).reasons.join(" ")).toContain("daily cap reached (3 applications");
+    expect(evaluateAutoFire(fourth, cfg({ default: "auto", dailyCap: 4 }), { db, now: NOW }).fired).toBe(true);
+  });
+
+  it("an override's own dailyCap wins over the policy's for the gigs it matches", () => {
+    const first = seed("oc1");
+    recordApplication({ gigKey: first, channel: "adapter:test", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: NOW }, { db });
+    const second = seed("oc2");
+    const policy: SubmitPolicyConfig = { default: "auto", dailyCap: 5, overrides: [{ sourceId: SOURCE, mode: "auto", dailyCap: 1 }] };
+    const capped = evaluateAutoFire(second, cfg(policy), { db, now: NOW });
+    expect(capped.reasons.join(" ")).toContain("daily cap reached (1 applications");
+    expect(resolveSubmitDailyCap(policy, undefined)).toBe(5);
+    expect(resolveSubmitDailyCap(policy, policy.overrides?.[0])).toBe(1);
+    expect(resolveSubmitDailyCap(undefined)).toBe(3);
+  });
+
+  it("a tier-scoped auto override does not authorize its tier unless autoTiers has it too (owner decision, PANT-1879)", () => {
+    const key = seed("ts1", { tier: "yellow", matchBand: "in-band" });
+    const override = { tier: "yellow" as const, mode: "auto" as const };
+    const notAllowed = evaluateAutoFire(key, cfg({ default: "manual", overrides: [override] }), { db, now: NOW });
+    expect(notAllowed.fired).toBe(false);
+    expect(notAllowed.reasons.join(" ")).toContain("auto fit check failed");
+    expect(evaluateAutoFire(key, cfg({ default: "manual", autoTiers: ["green", "yellow"], overrides: [override] }), { db, now: NOW }).fired).toBe(true);
   });
 
   it("a rejected or already-submitted draft never fires", () => {

@@ -61,6 +61,10 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `continue_career_interview` | write | Save your answer to the graph as owner-confirmed, return the "Saved to graph" diff and the next question (follow-up or next thin spot). `retractLast` undoes the last turn. |
 | `switch_career_interview_topic` | write | Pause the active interview and resume another or start one on a new topic; or just pause. |
 | `complete_career_interview` | write | Close an interview with a note: everything it saved, the gaps left and the next topics. |
+| `tailor_resume` | write | Write a resume for one gig from the career graph (no model call, deterministic): the projects, roles, stack versions, outcomes, deployments and confirmed transferable experience that back the listing, every line cited to graph facts and run through the grounding review. A `ready` one returns `file` (upload `fileRef`, record with `resumeUsed: tailored:<id>`); one with an unsourced line, a volunteered lack or a placeholder is stored `blocked` and never sent. |
+| `get_tailored_resume` | read-only | One tailored resume (Markdown, status, line citations, grounding review, requirements by status), or every one generated for a gig. |
+| `get_tailored_resume_check` | read-only | Re-check a tailored resume against the graph as it is now: the lines whose cited facts changed or were removed. |
+| `attach_tailored_resume` | write, idempotent | Record which tailored resume a gig's application sent, when it was recorded without one. Refuses a blocked resume or one made for another gig. |
 | `list_issues` | read-only | Open (or all) issues. |
 | `list_sources` | read-only | Configured sources: id, label, enabled, kind and raw settings (`env:` references as literal strings, a pasted secret masked). Never a resolved secret. |
 | `set_source_enabled` | write, idempotent | Turn one configured source on or off; its settings are kept. |
@@ -86,10 +90,10 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `confirm_rank_bucket` | write, idempotent | Confirm (or clear) a gig's rank bucket in a group. |
 | `resolve_issue` | write, idempotent | Mark an issue resolved. |
 | `get_submit_policy` | read-only | The submit policy: default mode, overrides, cap, dry run, graduated rules, kill switch, and which sources gigradar can submit to itself. |
-| `set_submit_policy` | write, idempotent | Set the submit policy: default mode (`manual`, `on-approval`, `graduated`, `auto`), overrides, cap, dry run, graduated rules, kill switch on or off. |
+| `set_submit_policy` | write, idempotent | Set the submit policy: default mode (`manual`, `on-approval`, `graduated`, `auto`), overrides, cap, dry run, graduated rules, kill switch on (turning it off is owner-only, from the dashboard). |
 | `engage_kill_switch` | write, idempotent | Stop every automatic submission at once. Keeps the policy and rules. `set_submit_policy` turns it back off. |
 | `list_answers` | read-only | Your saved answers to recurring application-form questions; pass the form's question to get the matching ones. Check it before answering any form. |
-| `remember_answer` | write, idempotent | Save one confirmed answer (or correct one by saving its topic again) so it is never asked for twice. |
+| `remember_answer` | write, idempotent | Save an agent-sourced candidate. Drafts and automatic form fills reuse owner-confirmed answers. |
 | `remember_person` | write, idempotent | Save a person you dealt with: role, company or agency, contact handles, the applications they are tied to, facts (each with source and date) and dated interactions (message, board thread, interview round, call note, viewed application). |
 | `get_person` | read-only | One person with their facts, interactions and their company's record (applications sent, viewed, replied, rejected, last outcome). With `gig_key` instead: everything on record about the people and company behind one application, each entry with an id to cite. Load it before drafting a reply, a follow-up or interview prep. |
 | `search_people` | read-only | Find people by name, role, company, handle or what was said. Also searches the configured memory service, if any. |
@@ -97,12 +101,20 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `record_networking_opportunity` | write, idempotent | Record a sourced opportunity and connect people. Use a stable `source_ref` across retries. Intros default to a same-day follow-up, and events with named people default to the day after. |
 | `update_networking_opportunity` | write, idempotent | Change the status or follow-up date, or record the outcome (met, no reply, lead, application). Pass `gig_key` to link an existing application. |
 | `reserve_networking_suggestions` | write, idempotent | Reserve and list up to three linked suggestions per UTC Monday-to-Sunday week. The owner follows the links to take action. |
+| `detect_warm_leads` | write, idempotent | Find the hiring team and 1st/2nd/3rd-degree connections behind open applications and save each as a warm lead, with the questions to ask the owner about anyone not described yet. Sends nothing. |
+| `record_network_connection` | write, idempotent | Record a person from the owner's network with their connection degree, without duplicating people (matched by LinkedIn profile, handle, or name at the same company). Optionally adds them as a warm lead for a gig. |
+| `set_relationship_context` | write, idempotent | Save the owner's answers about a person: how they know them, warmth tier, shared context, notes, connection degree. |
+| `list_warm_leads` | read-only | List warm leads with person, relationship context, status and plan; filter by gig, person or status. |
+| `suggest_warm_outreach` | read-only | Relationship-calibrated outreach options for one warm lead (referral ask, hiring-team note, soft reconnect, 2nd-degree connect note) with drafts, or the questions to ask the owner first. Sends nothing. |
+| `update_warm_lead` | write, idempotent | Set a warm lead's approach, desired outcome or channel, dismiss or reopen it, or record the outcome after sending. |
+| `approve_warm_outreach` | write, idempotent | Record the owner's explicit approval of one exact message (`owner_approved: true`). Nothing may be sent before this. |
+| `record_warm_outreach_sent` | write, idempotent | Record that the approved message went out; adds it to the person's timeline and a networking follow-up. Refused without approval or if the text differs. |
 | `run_scan` | write, open-world | One sweep across every enabled source. Slow; don't loop it. |
 | `reconcile_statuses` | write, open-world | Read one board's own applications page (`sourceId`: any registered status tracker, e.g. `gofractional`, `wellfound`) and reconcile it into the applications ledger: what moved, what was newly found, what it could not place, labels it does not know. |
 | `list_trackers` | read-only | Every registered status tracker: id, the page URLs that hold its applications list, whether gigradar can fetch it itself, its last run, and `extractorScript`, a JavaScript expression that returns the page's rows when evaluated in that page in any signed-in browser. |
 | `import_source_snapshot` | write, idempotent | Match, tier and store job listings for a configured source. Supply `sourceId` and one of `listings` (JSON from the source extractor) or `html` (one saved listing page). Unseen gigs are left untouched. |
 | `check_board_setup` | write, open-world | For TalentHop or Jobgether (boards that score jobs against a resume and preferences stored on the board): list a missing resume, preferences that differ from your config, and match scores that look unconfigured, with the exact settings to change. Reads the board's preferences page through the source session, or `preferencesHtml`; scores from `matchesHtml` or stored gigs. Raises or resolves a warning issue. |
-| `import_tracker_rows` | write, idempotent | Reconcile rows some signed-in browser already read: `trackerId` plus either `rows` (what `extractorScript` returned) or `html` (a saved copy of one applications page), optional `reportedRows`, `takenAt` and `list` (which tab a saved page is; LinkedIn: `applied`, `interview`, `in_progress` for the page at `?stage=draft`, `saved`, `archived`). Same reconciler and result as `reconcile_statuses`; opens no browser or connection and reads no config. The rows are kept as a dated snapshot. |
+| `import_tracker_rows` | write, idempotent | Reconcile rows some signed-in browser already read: `trackerId` plus either `rows` (what `extractorScript` returned) or `html` (a saved copy of one applications page), optional `reportedRows`, `takenAt` and `list` (which tab a saved page is; LinkedIn: `applied`, `interview`, `in_progress` for the page at `?stage=draft`, `saved`, `archived`). Same reconciler and result as `reconcile_statuses`; opens no browser or connection and reads no config. Application rows are kept as a dated snapshot. For messages, use `threadRows` from `list_trackers` → `threads.extractorScript`, or `threadHtml` from a saved inbox. Message previews go directly into local thread storage. |
 | `merge_gigs` | write, idempotent, destructive | Merge `duplicateKey` into `keepKey`. Returns the local snapshot ID. If both gigs have a draft, the kept gig's active draft takes precedence and undo restores the other draft. |
 | `undo_gig_merge` | write, idempotent | Undo a merge by ID. Refuses to overwrite subsequent edits to records touched by the merge. |
 | `retry_source` | write, open-world | Re-fetch one source and resolve its issues if it now works. |
@@ -119,6 +131,8 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `list_apply_queue` | read-only | Queued applications in run order, filterable by state, platform or gig. |
 | `enqueue_application` | write, idempotent | Put a known gig on the apply queue. Sends nothing; the runner fills the form later and the submit policy decides the send. |
 | `report_browser_apply` | write, idempotent | Record a browser-observed saved form, verbatim questions, a platform limit or remaining reserve slots. Use the same report ID for retries. Results appear on Apply. |
+| `t3_apply_start` | write, open-world | T3 Code only. Run the next queued application for a platform in T3's own preview browser, in a background tab (shadow focus). Returns the first `preview_*` call for the agent to make; the submit policy decides the send; a CAPTCHA, sign-in or code reveals the tab to you. See [T3 integration](t3-integration.md#applying-in-t3s-browser-pant-2014). |
+| `t3_apply_step` | write, open-world | Hand the result (or error) of that `preview_*` call back; returns the next call, or the run's outcome. |
 | `list_needs_answer` | read-only | Form questions no saved answer covered, each asked once, with the gigs waiting on it. |
 | `answer_needed` | write, idempotent | Record your answer to one of those: saved to answer memory, the item closed, the waiting applications requeued. |
 | `list_apply_attempts` | read-only | The result log, newest first: status, driver, resume, reasons, and which questions were answered from where (never the values). |
@@ -158,12 +172,14 @@ policy** (`get_submit_policy` / `set_submit_policy`):
 | `manual` | Nothing is sent for you. You apply on the job site and the agent records it. |
 | `on-approval` | Approving a draft sends it. |
 | `graduated` | The per source/tier rules decide: after `minApprovals` approvals, new drafts for that pair are sent without asking. This is the mode when no policy is saved. |
-| `auto` | A gig that passes the checks is sent, no approval. Green and in-band by default; `autoTiers` and `requireInBand` change that. The scheduler attempts it once, right after auto-drafting; set `dailyCap`, since an omitted cap means none. |
+| `auto` | A gig that passes the checks is sent, no approval. Green and in-band by default; `autoTiers` and `requireInBand` change that. The scheduler attempts it once, right after auto-drafting. A tier override only fires for tiers that are also in `autoTiers`. |
 
-`overrides` set a different mode per source, tier or group. `dailyCap`
-limits applications per 24 hours, counted across every source and channel. `dryRun: true` logs what would have
+`overrides` set a different mode per source, tier or group, each with an
+optional own `dailyCap`. `dailyCap` limits applications per 24 hours,
+counted across every source and channel; it defaults to 3 when unset. `dryRun: true` logs what would have
 been sent and sends nothing, which is how to test a policy before turning
-it on. The kill switch stops every mode.
+it on. The kill switch stops every mode. An agent can turn it on but
+never off: only the owner clears it, from the dashboard.
 
 Two ways an application gets sent:
 
@@ -190,8 +206,11 @@ run the same check before opening a form. From the command line:
 `npm run apply:check -- <url> [--company <name>] [--title <title>] [--json]`
 exits 2 when an earlier application is on record.
 
-Every decision, sent or not, is written to the `autofire_decisions` log
-with its reasons.
+Every policy decision is written to `autofire_decisions` with its reasons.
+A successful `check_submit` records `allowed: true` and `fired: false`.
+The check is advisory and reserves no slot. Record each confirmed send
+before checking the next draft. If overlapping checks lead to a recorded
+count above the authorized cap, `mark_draft_submitted` raises an issue.
 
 What no tool can do, by design:
 
@@ -229,6 +248,13 @@ MCP servers from the repo's `.mcp.json` (per T3's own docs; see
    tool that isn't read-only). The annotations in the table above are what
    they go on, so every write tool here, including approving a draft and
    stopping auto-fire, is marked as one.
+
+To make gigradar available in every T3 project and to every agent T3 runs
+(Codex and ACP agents such as Antigravity included), register it in T3's
+own settings instead: `npm run t3:install` prints the entry,
+`npm run t3:install -- --write` adds it to `~/.t3/userdata/settings.json`
+with one absolute `XDG_DATA_HOME` and `GIGRADAR_DISABLE_NOTIFICATIONS=1`.
+See `docs/t3-integration.md`, "GigRadar as a T3 plugin".
 
 The repo also ships a `t3.json` at its root, which T3 reads as project
 settings. New threads default to the main checkout (`local`), since

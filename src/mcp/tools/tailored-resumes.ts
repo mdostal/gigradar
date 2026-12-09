@@ -1,0 +1,84 @@
+// MCP tools over tailored resumes (PANT-2013): generate a resume for one
+// gig from the career knowledge graph, read and re-check what was
+// generated, and record which one was sent. The header comes from the raw
+// config (readRawConfig()); nothing here resolves a secret.
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+
+import { readRawConfig } from "../../lib/config/save.js";
+import { RESUME_TEMPLATES } from "../../lib/documents/resume-render.js";
+import { resumeHeaderFromConfig, tailorResume, tailoredResumeFile, verifyTailoredResume } from "../../lib/documents/tailored-resume.js";
+import { resolveGigKey } from "../../lib/store/gigs.js";
+import { attachTailoredResume, getTailoredResume, listTailoredResumes, type TailoredResumeRecord } from "../../lib/store/tailored-resumes.js";
+import { GIG_KEY_DESCRIPTION, READ_ONLY, WRITE, WRITE_IDEMPOTENT, runTool } from "../tool-kit.js";
+
+const id = z.number().int().positive().describe("A tailored resume id (from tailor_resume or get_tailored_resume).");
+
+/** The record with the file to upload when it passed the gate. */
+function view(record: TailoredResumeRecord) {
+  return record.status === "ready" ? { ...record, file: tailoredResumeFile(record.id) } : { ...record, file: null };
+}
+
+export function registerTailoredResumeTools(server: McpServer) {
+  server.registerTool(
+    "tailor_resume",
+    {
+      title: "Tailor a resume to a gig",
+      description:
+        "Writes a resume for one gig from the career knowledge graph: the projects, roles, stack versions, outcomes, live deployments and owner-confirmed transferable experience that back the listing's requirements, every line cited to the graph facts it is built from. No model call; the same graph and listing give the same bytes. Every line goes through the grounding review: an unsourced sentence, a volunteered lack or a placeholder stores it as `blocked` (with the warnings) and it can never be sent. A `ready` one comes back with `file`: upload `file.fileRef` and record the application with `resumeUsed` set to `file.id` (`tailored:<id>`). Requirements the graph knows nothing about are listed under `requirements.unknown` and left out of the resume. Stores a new resume each call.",
+      inputSchema: {
+        key: z.string().min(1).describe(GIG_KEY_DESCRIPTION),
+        template: z.enum(RESUME_TEMPLATES).optional().describe('PDF layout: "classic" (default) or "compact".'),
+      },
+      annotations: WRITE,
+    },
+    ({ key, template }) => runTool(() => view(tailorResume(key, { header: resumeHeaderFromConfig(readRawConfig()), template }).record)),
+  );
+  server.registerTool(
+    "get_tailored_resume",
+    {
+      title: "Get tailored resumes",
+      description:
+        "With `id`: that tailored resume (Markdown, status, each line's graph citations, the grounding review and the listing's requirements by status). With `key`: every resume generated for that gig, newest first.",
+      inputSchema: { id: id.optional(), key: z.string().min(1).optional().describe(GIG_KEY_DESCRIPTION) },
+      annotations: READ_ONLY,
+    },
+    ({ id: resumeId, key }) =>
+      runTool(() => {
+        if (resumeId !== undefined) {
+          const record = getTailoredResume(resumeId);
+          if (!record) throw new Error(`No tailored resume ${resumeId}`);
+          return record;
+        }
+        if (!key) throw new Error("Give an id or a gig key");
+        return { resumes: listTailoredResumes(resolveGigKey(key)) };
+      }),
+  );
+  server.registerTool(
+    "get_tailored_resume_check",
+    {
+      title: "Re-check a tailored resume against the graph",
+      description:
+        "Checks a stored tailored resume against the career graph as it is now: `stale` lists the lines whose cited facts were edited or removed since it was generated (regenerate before sending it). Profile lines are listed under `unchecked`. Writes nothing.",
+      inputSchema: { id },
+      annotations: READ_ONLY,
+    },
+    ({ id: resumeId }) => runTool(() => verifyTailoredResume(resumeId)),
+  );
+  server.registerTool(
+    "attach_tailored_resume",
+    {
+      title: "Record which tailored resume was sent",
+      description:
+        "Records on a gig's application which tailored resume was sent, when the application was recorded without `resumeUsed: tailored:<id>`. Refuses a blocked resume and one generated for another gig.",
+      inputSchema: { key: z.string().min(1).describe(GIG_KEY_DESCRIPTION), id },
+      annotations: WRITE_IDEMPOTENT,
+    },
+    ({ key, id: resumeId }) =>
+      runTool(() => {
+        const gigKey = resolveGigKey(key);
+        attachTailoredResume(gigKey, resumeId);
+        return { gigKey, tailoredResumeId: resumeId };
+      }),
+  );
+}

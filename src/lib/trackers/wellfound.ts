@@ -7,7 +7,8 @@ import { sessionBackendFrom, type SessionBackendId } from "../auth/session-backe
 import { SOURCE_ORIGINS } from "../sources/origins.js";
 import { isAuthenticatedWellfound } from "../sources/wellfound.js";
 import { cdpUrlFrom, pageExtractor } from "./extract.js";
-import type { StatusTracker, TrackerLabel, TrackerRow } from "./tracker.js";
+import { boardThreadExtractor, readThreadPreviews } from "./thread-extract.js";
+import type { StatusTracker, TrackerLabel, TrackerRow, TrackerThreadsPage } from "./tracker.js";
 
 /**
  * Wellfound's status tracker (#289; first built as a hand-wired reconciler,
@@ -279,6 +280,48 @@ async function fetchApplications(cfg: SourceConfig): Promise<TrackerRow[]> {
   return [...ongoing, ...archived];
 }
 
+const MESSAGES_URL = "https://wellfound.com/jobs/messages";
+
+/** Seen live (PANT-2081, 2026-12-08): with a stale session the inbox address
+ * redirects to the public home page, not the sign-in page, so the sign-in
+ * check alone passes and the sync reads zero threads. Leaving the inbox path
+ * counts as signed out. */
+export async function isOnWellfoundMessages(page: Pick<Page, "url" | "title" | "textContent">): Promise<boolean> {
+  if (!new URL(page.url()).pathname.startsWith(new URL(MESSAGES_URL).pathname)) return false;
+  return isAuthenticatedWellfound(page as Page);
+}
+
+// The inbox address is public. The signed-in selectors are covered by invented fixtures.
+const THREAD_EXTRACTOR = boardThreadExtractor({
+  inbox: MESSAGES_URL,
+  thread: '[data-testid="conversation-preview"], [data-testid="conversation"], article',
+  link: 'a[href^="/jobs/messages/"]',
+  counterpart: '[data-counterpart], [data-testid="conversation-participant"]',
+  message: '[data-testid="message"], [data-testid="message-preview"]',
+  sender: '[data-sender], [data-testid="message-sender"]',
+  excerpt: '[data-message-body], [data-testid="message-text"]',
+});
+
+const threads: TrackerThreadsPage = {
+  pageUrls: [MESSAGES_URL],
+  extractorScript: THREAD_EXTRACTOR.script,
+  parse: THREAD_EXTRACTOR.parse,
+  fetch: (cfg) => {
+    const sessionBackend = sessionBackendFrom(cfg);
+    const cdpUrl = cdpUrlFrom(cfg);
+    return withBrowserSession({
+      sourceId: "wellfound",
+      storageStatePathSetting: sessionBackend === "local" && !cdpUrl ? sessionStatePathFrom(cfg) : undefined,
+      sessionBackend,
+      cdpUrl,
+      allowedOrigins: [...ALLOWED_ORIGINS],
+      url: MESSAGES_URL,
+      isAuthenticated: isOnWellfoundMessages,
+      attended: false,
+    }, (page) => readThreadPreviews(page, THREAD_EXTRACTOR));
+  },
+};
+
 export const wellfoundTracker: StatusTracker = {
   id: "wellfound",
   label: "Wellfound",
@@ -286,6 +329,7 @@ export const wellfoundTracker: StatusTracker = {
   listUrl: APPLICATIONS_URL,
   pageUrls: [APPLICATIONS_URL, ARCHIVED_APPLICATIONS_URL],
   labels: LABELS,
+  threads,
   fetchApplications,
   parse,
   extractorScript: EXTRACTOR.script,

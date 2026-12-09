@@ -8,10 +8,11 @@ import { DEFAULT_APP_ICON_ID } from "@/lib/app-icons";
 import type { SessionReadiness } from "@/lib/auth/session-readiness";
 import { DEFAULT_UI_THEME, type UiThemeId } from "@/lib/ui-theme";
 import { DEFAULT_MIN_APPLICATIONS } from "@/lib/metrics/application-analytics";
+import { DEFAULT_SUBMIT_DAILY_CAP } from "@/lib/apply/submit-policy";
 import type { ConfigEdits } from "@/lib/config/save";
 import { KNOWN_SOURCES, SOURCES_OFFERING_GOOGLE_SSO, SOURCE_ORIGINS } from "@/lib/sources/origins";
 import { SOURCE_PRESETS, sourceConfigFromPreset } from "@/lib/sources/source-presets";
-import type { Config, EngagementType, ResumeRecord, ResumeRule, RoleAreaConfig, SourceConfig, Tier } from "@/lib/types";
+import type { Config, EngagementType, ResumeRecord, ResumeRule, RoleAreaConfig, SourceConfig, SubmitMode, SubmitPolicyConfig, SubmitPolicyOverride, Tier } from "@/lib/types";
 import { OpenInT3Link } from "../open-in-t3-link";
 import { AccountOffersBanner } from "./accounts-client";
 import type { AccountOffer } from "@/lib/accounts/offers";
@@ -285,6 +286,7 @@ interface DraftConfig {
   /** dashboard-redesign story — same "omitted/false are identical" no-tri-state pattern as autoDraftOnScan/notifyOnGreenMatch above; see types.ts's Config.autoPrepOnApply doc comment for what this actually triggers (a status change, not a scan). */
   autoPrepOnApply: boolean;
   autoFire: DraftAutoFire;
+  submitPolicy?: Omit<SubmitPolicyConfig, "dailyCap"> & { dailyCap: string };
   /** An `APP_ICONS` id (src/lib/app-icons.ts) — like autoDraftOnScan/notifyOnGreenMatch, always sent as-is, no enabled-flag tri-state needed (it always has a value, defaulting to DEFAULT_APP_ICON_ID). */
   appIcon: string;
   /** ui-theme-system epic — like appIcon, always has a value, defaulting to DEFAULT_UI_THEME. */
@@ -423,6 +425,7 @@ function configToDraft(config: Config): DraftConfig {
     uiTheme: config.uiTheme ?? DEFAULT_UI_THEME,
     llmCredentialKind: config.llmCredentialKind ?? "api-key",
     llmProvider: config.llmProvider ?? "anthropic",
+    submitPolicy: config.submitPolicy && { ...config.submitPolicy, dailyCap: String(config.submitPolicy.dailyCap ?? "") },
     autoFire: {
       killSwitch: config.autoFire?.killSwitch ?? false,
       rules: (config.autoFire?.rules ?? []).map((r) => ({
@@ -636,20 +639,6 @@ function draftToEdits(draft: DraftConfig): ConfigEdits {
   edits.uiTheme = draft.uiTheme;
   edits.llmCredentialKind = draft.llmCredentialKind;
   edits.llmProvider = draft.llmProvider;
-
-  // NOT typed as AutoFireRuleConfig[] here on purpose -- same draftNumber()
-  // invalid-passthrough reasoning as `needs` above.
-  edits.autoFire = {
-    killSwitch: draft.autoFire.killSwitch,
-    rules: draft.autoFire.rules.map((r) => ({
-      sourceId: r.sourceId,
-      tier: r.tier,
-      ...(r.groupId !== undefined && { groupId: r.groupId }),
-      enabled: r.enabled,
-      minApprovals: draftNumber(r.minApprovals),
-      dailyCap: draftNumber(r.dailyCap),
-    })),
-  };
 
   // NOT typed as `ApplyProfileConfig` here on purpose — same reasoning as
   // `needs` above: `draftNumber(rateAnchor)` can return the original
@@ -1288,6 +1277,84 @@ const TIER_OPTIONS: Tier[] = ["green", "yellow", "red"];
 /** One rule row's live "N/minApprovals approved" trust status -- fetched on demand only (no polling/auto-refresh, same discipline session-capture-ui already established in this file). */
 type TrustStatus = { status: "idle" } | { status: "loading" } | { status: "loaded"; approvedCount: number } | { status: "error"; message: string };
 
+const SUBMIT_MODES: Record<SubmitMode, string> = {
+  manual: "Manual",
+  "on-approval": "On approval",
+  graduated: "Graduated rules",
+  auto: "Auto",
+};
+
+function SubmitModeSelect({ label, value, onChange }: { label: string; value: SubmitMode; onChange: (mode: SubmitMode) => void }) {
+  return (
+    <label className={labelClass}>
+      {label}
+      <select className={inputClass} value={value} onChange={(event) => onChange(event.target.value as SubmitMode)}>
+        {Object.entries(SUBMIT_MODES).map(([mode, name]) => <option key={mode} value={mode}>{name}</option>)}
+      </select>
+    </label>
+  );
+}
+
+function SubmitPolicyEditor({ draft, onChange }: { draft: DraftConfig; onChange: (policy: NonNullable<DraftConfig["submitPolicy"]>) => void }) {
+  const policy = draft.submitPolicy ?? { default: "graduated", dailyCap: "" };
+  const overrides = policy.overrides ?? [];
+  function updateOverride(index: number, edits: Partial<SubmitPolicyOverride>) {
+    onChange({ ...policy, overrides: overrides.map((rule, i) => i === index ? { ...rule, ...edits } : rule) });
+  }
+
+  return (
+    <div className="mt-3 space-y-3">
+      <SubmitModeSelect label="Default submit mode" value={policy.default} onChange={(mode) => onChange({ ...policy, default: mode })} />
+      <label className={labelClass}>
+        Daily application cap
+        <input className={inputClass} type="number" min={1} step={1} value={policy.dailyCap} placeholder={String(DEFAULT_SUBMIT_DAILY_CAP)}
+          onChange={(event) => onChange({ ...policy, dailyCap: event.target.value })} />
+        <span className="text-xs text-theme-text-dim">Applies to Auto and On approval. Leave blank for the default of {DEFAULT_SUBMIT_DAILY_CAP}.</span>
+      </label>
+      <CheckboxField label="Dry run (evaluate without sending)" checked={policy.dryRun === true}
+        onChange={(dryRun) => onChange({ ...policy, dryRun })} />
+      <div>
+        <h3 className="font-medium text-theme-text">Submit mode overrides</h3>
+        <p className="text-xs text-theme-text-dim">Select at least one source, tier or group. The first matching override wins.</p>
+      </div>
+      {overrides.map((rule, index) => (
+        <fieldset className="grid gap-2 rounded-md border border-theme-surface-border p-3 sm:grid-cols-2" key={index}>
+          <legend className={labelClass}>Override {index + 1}</legend>
+          <label className={labelClass}>Source
+            <select className={inputClass} value={rule.sourceId ?? ""} onChange={(event) => updateOverride(index, { sourceId: event.target.value || undefined })}>
+              <option value="">Any source</option>
+              {draft.sources.filter((source) => source.id).map((source) => <option key={source.id} value={source.id}>{source.id}</option>)}
+            </select>
+          </label>
+          <label className={labelClass}>Tier
+            <select className={inputClass} value={rule.tier ?? ""} onChange={(event) => updateOverride(index, { tier: (event.target.value || undefined) as Tier | undefined })}>
+              <option value="">Any tier</option>
+              <option value="green">Green</option>
+              <option value="yellow">Yellow</option>
+              <option value="red">Red</option>
+            </select>
+          </label>
+          <label className={labelClass}>Group
+            <select className={inputClass} value={rule.groupId ?? ""} onChange={(event) => updateOverride(index, { groupId: event.target.value || undefined })}>
+              <option value="">Any group</option>
+              {draft.groups.map((group) => <option key={group.id} value={group.id}>{group.label}</option>)}
+            </select>
+          </label>
+          <SubmitModeSelect label="Submit mode" value={rule.mode} onChange={(mode) => updateOverride(index, { mode })} />
+          <label className={labelClass}>Daily cap
+            <input className={inputClass} type="number" min={1} step={1} value={rule.dailyCap ?? ""} placeholder="Policy cap"
+              onChange={(event) => updateOverride(index, { dailyCap: event.target.value.trim() ? Number(event.target.value) : undefined })} />
+          </label>
+          <button type="button" className="justify-self-start text-sm underline"
+            onClick={() => onChange({ ...policy, overrides: overrides.filter((_, i) => i !== index) })}>Remove override</button>
+        </fieldset>
+      ))}
+      <button type="button" className="rounded-md border border-theme-surface-border px-3 py-1.5 text-sm"
+        onClick={() => onChange({ ...policy, overrides: [...overrides, { mode: "manual" }] })}>Add override</button>
+    </div>
+  );
+}
+
 /**
  * `Config.autoFire.rules` editor — the graduated-auto-fire-trust epic's
  * per-`(sourceId, tier)` rule list, same repeatable-list "+ Add" / "Remove"
@@ -1510,6 +1577,7 @@ export function ConfigClient({
 }) {
   const sourcesWithOpenIssues = new Set(sourcesWithOpenIssuesList);
   const [draft, setDraft] = useState<DraftConfig>(() => configToDraft(initial));
+  const savedAutomation = useRef(draft);
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
@@ -1901,8 +1969,20 @@ export function ConfigClient({
     setError(null);
     setSavedAt(null);
     const edits = draftToEdits(draft);
+    const previous = savedAutomation.current;
+    if (draft.submitPolicy !== previous.submitPolicy && draft.submitPolicy) {
+      const { dailyCap, ...policy } = draft.submitPolicy;
+      edits.submitPolicy = { ...policy, dailyCap: dailyCap.trim() ? draftNumber(dailyCap) : undefined };
+    }
+    const autoFirePatch: Record<string, unknown> = {};
+    if (draft.autoFire.killSwitch !== previous.autoFire.killSwitch) autoFirePatch.killSwitch = draft.autoFire.killSwitch;
+    if (draft.autoFire.rules !== previous.autoFire.rules) {
+      autoFirePatch.rules = draft.autoFire.rules.map((rule) => ({
+        ...rule, minApprovals: draftNumber(rule.minApprovals), dailyCap: draftNumber(rule.dailyCap),
+      }));
+    }
     startTransition(async () => {
-      const result = await saveConfigAction(edits);
+      const result = await saveConfigAction(edits, Object.keys(autoFirePatch).length ? autoFirePatch : undefined);
       if (!result.ok) {
         setError(result.error);
         return;
@@ -1913,7 +1993,8 @@ export function ConfigClient({
       // save (it always should — saveConfig() never drops a group this
       // form itself sent), falling back to the first group otherwise.
       const selectedGroupId = draft.selectedGroupId;
-      setDraft({ ...configToDraft(result.data), selectedGroupId: result.data.groups.some((g) => g.id === selectedGroupId) ? selectedGroupId : (result.data.groups[0]?.id ?? "") });
+      savedAutomation.current = configToDraft(result.data);
+      setDraft({ ...savedAutomation.current, selectedGroupId: result.data.groups.some((g) => g.id === selectedGroupId) ? selectedGroupId : (result.data.groups[0]?.id ?? "") });
       setSavedAt(Date.now());
     });
   }
@@ -2548,7 +2629,9 @@ export function ConfigClient({
 
       {sections.includes("automation") && (
       <section className={sectionClass}>
-        <h2 className="text-lg font-semibold text-theme-text">Auto-fire (optional)</h2>
+        <h2 className="text-lg font-semibold text-theme-text">Submit policy</h2>
+        <SubmitPolicyEditor draft={draft} onChange={(submitPolicy) => setDraft({ ...draft, submitPolicy })} />
+        <h3 className="mt-5 font-semibold text-theme-text">Graduated rules</h3>
         <p className="text-xs text-theme-text-dim">
           Real, automatic application submission — off by default, and gated: a rule only ever fires once
           you&apos;ve manually approved at least its own <code>minApprovals</code> drafts for that exact
@@ -2557,11 +2640,17 @@ export function ConfigClient({
 
         <div className="mt-3 rounded-md border border-red-200 bg-red-50 p-3">
           <CheckboxField
-            label="Kill switch — force-disable ALL auto-fire, regardless of the rules below"
+            label="Kill switch (stop all automatic submissions)"
             checked={draft.autoFire.killSwitch}
             onChange={(killSwitch) => setDraft({ ...draft, autoFire: { ...draft.autoFire, killSwitch } })}
             labelClassName="text-red-900"
           />
+          {initial.autoFire?.killSwitchSetBy && (
+            <p className="mt-1 text-xs text-red-900">
+              Last {initial.autoFire.killSwitch ? "turned on" : "turned off"} by {initial.autoFire.killSwitchSetBy === "owner" ? "you" : "an agent"}
+              {initial.autoFire.killSwitchSetAt ? ` at ${new Date(initial.autoFire.killSwitchSetAt).toLocaleString()}` : ""}. Agents can turn it on; only you can turn it off.
+            </p>
+          )}
         </div>
 
         <AutoFireRulesEditor

@@ -4,7 +4,47 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Conservative submit-policy defaults (PANT-1879).** The submit daily cap
+  defaults to 3 for `auto` and `on-approval` when unset, and each override
+  can set its own `dailyCap`. An agent can turn the kill switch on but never
+  off; clearing it is owner-only, from the dashboard, and the config records
+  who set it and when. A tier-scoped `auto` override still needs the tier in
+  `autoTiers`.
+
 ### Added
+
+- **Warm leads and relationship-calibrated outreach (#391).** GigRadar
+  finds the hiring team and 1st/2nd-degree connections behind open
+  applications (`detect_warm_leads`, `record_network_connection`, which
+  never duplicates a person), asks the owner how they know each one and
+  how warm it is (`set_relationship_context`), and suggests a referral ask,
+  a hiring-team note, a soft reconnect or a short 2nd-degree connect note
+  to match (`suggest_warm_outreach`). Nothing is sent: the owner approves
+  one exact message (`approve_warm_outreach`), and a recorded send lands on
+  the person's timeline with a networking follow-up.
+
+- **GigRadar in T3's browser and as a T3 plugin (PANT-2014).** The apply
+  engine can fill a queued application in the T3 thread's preview browser,
+  in a background tab that is shown only for a CAPTCHA, sign-in or code,
+  or for the owner's review when the submit policy holds a filled form
+  (`t3_apply_start`, `t3_apply_step`). Relayed page chunks are
+  hash-checked, and scripts and styles are left out of what is relayed. `npm run t3:install` registers the
+  MCP server, its apps and knowledge graph tools in T3's settings for every
+  agent T3 runs, with one data directory and no OS notifications. Retiring
+  the standalone shells waits for a live T3 check.
+
+- **Tailored resumes from the career graph (PANT-2013).** `tailor_resume`
+  writes a resume for one gig from the graph: the projects, roles, stack
+  versions, outcomes, live deployments and confirmed transferable
+  experience that back the listing, as an ATS-readable PDF and Markdown.
+  There is no model call. Every line cites the graph facts it is built
+  from and passes the grounding review; one that does not is stored as
+  blocked and is never sent. The applications ledger records which
+  tailored resume was sent (`resumeUsed: "tailored:<id>"`). New tools:
+  `tailor_resume`, `get_tailored_resume`, `get_tailored_resume_check` and
+  `attach_tailored_resume`.
 
 - **Deep corpus crawl for the career knowledge graph (PANT-2018).**
   `npm run graph:ingest` takes several new flags: `--corpus <dir>`
@@ -52,6 +92,23 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **Answering "No" no longer adds the skill to your experience.** An
+  answer from the needs-answer inbox was written into the career graph
+  as direct experience whatever it said, so a "No" about a tool you only
+  had related experience in made drafts list it as yours, and the same
+  question was asked again forever. Answers now carry a stance: only an
+  answer that affirms the experience counts as direct; a "No" or an
+  answer framed around related work is kept but leaves the requirement
+  transferable or unknown, and your answer is used from then on. An
+  industry the graph had no node for (healthcare, say) gets one, so your
+  answer is kept. A hedged answer ("a little", "only read the docs") or
+  one that names the related tool instead ("Just Kafka" about Pulsar)
+  no longer counts as a yes either, and neither does an answer that only
+  starts like one ("I have zero Pulsar experience", "I have heard of
+  it", a bare "3"). Only a plain yes, a duration, or "I have used/led/ran
+  it" counts; anything else is asked about again rather than guessed
+  (PANT-2012).
+
 - **Search keywords survive a round trip through the MCP server.**
   `get_config` masked `keywords` and `redKeywords` as if they were
   secrets, so saving the view back wrote "[redacted]" into your criteria.
@@ -66,6 +123,18 @@ All notable changes to this project are documented in this file.
   optional `annualAsk` covers full-time roles with no posted range.
 
 ### Added
+
+- **Drafts and the apply engine read the career knowledge graph.** For
+  each requirement a listing or question names, drafting now sees your
+  verified direct experience, the transferable experience you confirmed,
+  and what the graph does not know, as three separate lists. A question
+  about an adjacent domain or tool is answered around your transferable
+  work instead of "I have no X experience"; an unknown is never claimed
+  or stated as a lack. A saved "No" the graph contradicts is no longer
+  sent: the question is asked again, with the graph's evidence shown
+  beside it, and your answer goes straight back into the graph.
+  `npm run eval:apply` adds cross-knowledge framing and false-negative
+  evals (PANT-2012).
 
 - **Heimdall multi-lane routing for harness LLM calls (PANT-2020).** Set
   `HEIMDALL_URL` and harness calls run on Heimdall's Claude subscription
@@ -307,8 +376,8 @@ All notable changes to this project are documented in this file.
   what would be sent before turning it on. Settable from a T3 thread
   (`set_submit_policy`); `submit_application` sends one now, and
   `check_submit` lets an agent that fills the form itself follow the same
-  policy. The kill switch stops everything and can be turned back off from
-  the thread. With no policy saved, behaviour is unchanged. The scheduler
+  policy. The kill switch stops everything; an agent can turn it on from
+  the thread, and only the owner turns it off. With no policy saved, behaviour is unchanged. The scheduler
   re-reads your config every cycle, so the kill switch or a policy change
   reaches a running scheduler on its next cycle. An `auto` override for one
   group only fires on that group's fit. `check_submit` is advisory: it does

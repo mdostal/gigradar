@@ -3,11 +3,11 @@
 When gigradar runs as a Pantheon plugin, Pantheon drives it through a small
 HTTP API on gigradar's own port, under `/api/pantheon/*`. The adapter can
 trigger a radar run, report run status, return the shortlist with the gate's
-reasons, and **stage** a draft. It cannot approve, fire, or submit an
-application, and no route for any of those exists.
+reasons, and stage a draft. Authenticated callers can explicitly review
+or request submission of an existing draft under the saved submit policy.
 
 The code is in `src/lib/pantheon/` (logic) and `src/app/api/pantheon/`
-(route handlers). The only service it calls is Pantheon's core-api.
+(route handlers). It uses Pantheon's core-api for credentials.
 
 ## Auth
 
@@ -36,7 +36,8 @@ serves an unauthenticated request.
 | `GET` | `/api/pantheon/runs` | The latest run: `{run}`. `404` before the first run. |
 | `GET` | `/api/pantheon/runs/:id` | One run: `{run}`. |
 | `GET` | `/api/pantheon/shortlist[?runId=]` | `{run, passed[], rejected[]}` for the given run, or the latest **succeeded** run. Returns `409` for a run that hasn't succeeded. |
-| `POST` | `/api/pantheon/drafts` | Body `{key, runId?, resumeId?}`. Stages a draft for a gig that made that run's shortlist and returns `201 {draft}`. The draft stays `draft` until a human approves it in `/drafts`. |
+| `POST` | `/api/pantheon/drafts` | Body `{key, runId?, resumeId?}`. Stages a draft for a gig that made that run's shortlist and returns `201 {draft}`. Staging alone leaves it in `draft`. |
+| `PATCH` | `/api/pantheon/drafts` | Body `{key, action}`. Accepts `approve`, `reject`, or `submit`. Returns `{draft, submit?}` from the shared review and submission path, including the outcome for an attempted send. |
 
 A `run` is `{id, status, startedAt, finishedAt, sourcesTotal, passedCount,
 rejectedCount, newCount, errors[], error}`. `status` is one of `running`,

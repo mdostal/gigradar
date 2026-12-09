@@ -588,6 +588,13 @@ export interface Config {
    */
   autoFire?: {
     killSwitch?: boolean;
+    /**
+     * Who last changed `killSwitch`, and when. An agent (MCP) may only turn
+     * the switch ON; clearing it is owner-only (the dashboard), so a cleared
+     * switch always carries `"owner"` here.
+     */
+    killSwitchSetBy?: KillSwitchActor;
+    killSwitchSetAt?: string;
     rules: AutoFireRuleConfig[];
   };
   /**
@@ -774,6 +781,9 @@ export interface AutoFireRuleConfig {
  */
 export type SubmitMode = "manual" | "on-approval" | "graduated" | "auto";
 
+/** Who changed the kill switch: the owner (dashboard) or an agent (MCP). Only the owner may clear it. */
+export type KillSwitchActor = "owner" | "agent";
+
 /** Overrides the default mode for the gigs it matches. Every field given must match; first matching override wins. */
 export interface SubmitPolicyOverride {
   sourceId?: string;
@@ -782,6 +792,8 @@ export interface SubmitPolicyOverride {
   /** Matches when the gig matched this group. */
   groupId?: string;
   mode: SubmitMode;
+  /** Daily cap for gigs this override matches, in `on-approval`/`auto`. Omitted => the policy's `dailyCap`. Counted the same way (every source and channel). */
+  dailyCap?: number;
 }
 
 /**
@@ -793,7 +805,7 @@ export interface SubmitPolicyConfig {
   /** The mode for every gig no override matches. */
   default: SubmitMode;
   overrides?: SubmitPolicyOverride[];
-  /** Cap on applications recorded in a rolling 24h, counted across every source and channel, for `on-approval` and `auto` (`graduated` uses each rule's own `dailyCap`, counted the same way). Omitted => no cap. */
+  /** Cap on applications recorded in a rolling 24h, counted across every source and channel, for `on-approval` and `auto` (`graduated` uses each rule's own `dailyCap`, counted the same way). An override's own `dailyCap` wins for the gigs it matches. Omitted => `DEFAULT_SUBMIT_DAILY_CAP` (3). */
   dailyCap?: number;
   /** `auto` only: tiers that may be submitted. Omitted => `["green"]`. */
   autoTiers?: Tier[];
@@ -1062,6 +1074,16 @@ export interface DraftContent {
   profileEvidence?: Array<{ source: string; passage: string; offset: number }>;
   /** Passage used to select a stored resume by matching document bytes. */
   resumeChoiceEvidence?: { source: string; passage: string; offset: number };
+  /**
+   * PANT-2012: what the career knowledge graph said about the listing's
+   * requirements. `direct` may be claimed, `crossKnowledge` only framed as
+   * transferable, and `unknown` was neither claimed nor stated as a lack.
+   */
+  careerGraph?: {
+    direct: string[];
+    crossKnowledge: Array<{ from: string; to: string; rationale: string }>;
+    unknown: string[];
+  };
 }
 
 /**

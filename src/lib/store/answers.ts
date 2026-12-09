@@ -13,6 +13,7 @@ interface ApplicantAnswerRow {
   answer: string;
   category: string | null;
   source: string | null;
+  saved_by: StoredApplicantAnswer["savedBy"];
   updated_at: string;
 }
 
@@ -23,25 +24,27 @@ function toStored(row: ApplicantAnswerRow): StoredApplicantAnswer {
     answer: row.answer,
     category: row.category,
     source: row.source,
+    savedBy: row.saved_by,
     updatedAt: row.updated_at,
   };
 }
 
 /** Saves one answer. A topic that already exists is replaced (a correction), never duplicated. */
 export function saveApplicantAnswer(
-  input: { topic: string; question: string; answer: string; category?: string; source?: string },
+  input: { topic: string; question: string; answer: string; category?: string; source?: string; savedBy?: StoredApplicantAnswer["savedBy"] },
   opts: DbOption & { now?: string } = {},
 ): StoredApplicantAnswer {
   const db = opts.db ?? getDb();
   const now = opts.now ?? new Date().toISOString();
   db.prepare(
-    `INSERT INTO applicant_answers (topic, question, answer, category, source, updated_at)
-     VALUES (:topic, :question, :answer, :category, :source, :now)
+    `INSERT INTO applicant_answers (topic, question, answer, category, source, saved_by, updated_at)
+     VALUES (:topic, :question, :answer, :category, :source, :savedBy, :now)
      ON CONFLICT(topic) DO UPDATE SET
        question = excluded.question,
        answer = excluded.answer,
        category = excluded.category,
        source = excluded.source,
+       saved_by = excluded.saved_by,
        updated_at = excluded.updated_at`,
   ).run({
     topic: input.topic,
@@ -49,6 +52,7 @@ export function saveApplicantAnswer(
     answer: input.answer,
     category: input.category ?? null,
     source: input.source ?? null,
+    savedBy: input.savedBy ?? null,
     now,
   });
   return {
@@ -57,6 +61,7 @@ export function saveApplicantAnswer(
     answer: input.answer,
     category: input.category ?? null,
     source: input.source ?? null,
+    savedBy: input.savedBy ?? null,
     updatedAt: now,
   };
 }

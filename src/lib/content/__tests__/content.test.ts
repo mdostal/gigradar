@@ -121,6 +121,6 @@ it("feeds drafts the answers saved in answer memory, keyed by topic", async () =
   const { rememberAnswer } = await import("../../apply/answer-memory.js");
   const db = getDb();
   expect(listConfirmedDraftAnswers(db)).toEqual([]);
-  rememberAnswer({ topic: "Availability", question: "Availability?", answer: "Mondays" }, { db });
+  rememberAnswer({ topic: "Availability", question: "Availability?", answer: "Mondays", savedBy: "owner" }, { db });
   expect(listConfirmedDraftAnswers(db)).toEqual([{ id: "availability", question: "Availability?", answer: "Mondays" }]);
 });

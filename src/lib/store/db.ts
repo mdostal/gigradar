@@ -111,6 +111,8 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "inbox_followups", "lead_state", "TEXT");
   // #295: 1 when the message is, with high confidence, only an automatic receipt; NULL for mail read before that was decided.
   ensureColumn(db, "inbox_followups", "receipt", "INTEGER");
+  ensureColumn(db, "autofire_decisions", "allowed", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "autofire_decisions", "daily_cap", "INTEGER");
   ensureColumn(db, "scan_cycles", "trigger", "TEXT");
   ensureColumn(db, "gigs", "employment_type", "TEXT");
   ensureColumn(db, "gigs", "matched_profile_ids", "TEXT");
@@ -149,6 +151,7 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "gigs", "board_match_source", "TEXT");
   ensureDraftsSubmittingStatus(db);
   ensureApplicantAnswersTopicShape(db);
+  ensureColumn(db, "applicant_answers", "saved_by", "TEXT CHECK (saved_by IN ('owner', 'agent'))");
   ensureApplyQueueColumns(db);
   ensureApplicationLedger(db);
   ensureTrackerRunOutcomes(db);
@@ -193,6 +196,7 @@ function ensureApplicationLedger(db: DatabaseSyncType): void {
   ensureColumn(db, "applications", "replied_since_inbound", "INTEGER");
   ensureColumn(db, "applications", "ats_url", "TEXT");
   ensureColumn(db, "applications", "board_url", "TEXT");
+  ensureColumn(db, "applications", "tailored_resume_id", "INTEGER");
   withTransaction(db, () => {
     backfillStageHistory(db);
     repairUndatedMailRejections(db);
@@ -317,8 +321,9 @@ function ensureApplicantAnswersTopicShape(db: DatabaseSyncType): void {
   withTransaction(db, () => {
     db.exec(`ALTER TABLE applicant_answers RENAME TO applicant_answers_pre_topic`);
     execWithBusyRetry(db, SCHEMA_SQL, DEFAULT_BUSY_TIMEOUT_MS);
-    db.exec(`INSERT OR IGNORE INTO applicant_answers (topic, question, answer, category, source, updated_at)
-      SELECT question_key, question, answer, NULL, source, updated_at FROM applicant_answers_pre_topic`);
+    db.exec(`INSERT OR IGNORE INTO applicant_answers (topic, question, answer, category, source, saved_by, updated_at)
+      SELECT question_key, question, answer, NULL, source,
+        CASE WHEN source IN ('owner', 'agent') THEN source END, updated_at FROM applicant_answers_pre_topic`);
     db.exec(`DROP TABLE applicant_answers_pre_topic`);
   });
 }
@@ -363,6 +368,15 @@ export function getDb(opts: GetDbOptions = {}): DatabaseSyncType {
   shared = openConnection(dbPath, opts.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS);
   sharedPath = dbPath;
   return shared;
+}
+
+/**
+ * Opens a connection of its own, never the shared one, with the full schema.
+ * For evals that drive store code end to end without touching the owner's
+ * store (defaults to an in-memory database). The caller closes it.
+ */
+export function openIsolatedDb(dbPath = ":memory:", busyTimeoutMs = DEFAULT_BUSY_TIMEOUT_MS): DatabaseSyncType {
+  return openConnection(dbPath, busyTimeoutMs);
 }
 
 /** Closes the shared connection if open. For tests and graceful shutdown. */
