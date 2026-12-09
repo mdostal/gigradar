@@ -49,7 +49,7 @@ describe("the T3 plugin manifest", () => {
   it("fills in absolute paths, one data home, optional config home and no notifications", () => {
     expect(entry).toEqual({
       command: "npm",
-      args: ["--prefix", "/opt/gigradar", "run", "mcp"],
+      args: ["--silent", "--prefix", "/opt/gigradar", "run", "mcp"],
       env: { XDG_DATA_HOME: "/Users/me/.local/share", GIGRADAR_DISABLE_NOTIFICATIONS: "1" },
     });
     expect(t3ServerEntry(manifest, { repo: "/opt/gigradar", dataHome: "/data", configHome: "/cfg" }).env).toEqual({
