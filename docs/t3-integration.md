@@ -406,10 +406,12 @@ works offline with no T3:
 - That T3 picks up a project's `.mcp.json` for Claude Code threads the
   same way Claude Code does on its own. Story 3 confirms this on dragon
   with a real T3 thread.
-- That T3's `preview_act` takes a CSS selector, as the apply drivers
-  produce, and that `preview_open` with `open: false` keeps the tab out
-  of view (PANT-2014; checked against T3's source and fake-T3 tests, not
-  a live T3).
+- Verified against live T3 Code tool schemas (2026-12-08): `preview_act`
+  accepts CSS `selector`, `preview_open` supports `open: false` for
+  background shadow-focus tabs, and `t3_preview_close` closes a
+  thread-owned background tab once a batch completes. `t3:install` also
+  supports `--config-home` (auto-inherited from `XDG_CONFIG_HOME`) so a
+  separate vault-key directory is preserved alongside `XDG_DATA_HOME`.
 - That T3's `settings.json` server entries take an `env` map like
   Claude Code's `.mcp.json` (T3's docs say a server's own JSON works as
   written).

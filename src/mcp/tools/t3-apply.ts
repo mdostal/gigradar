@@ -98,7 +98,7 @@ function endInstructions({ step, revealed, tabId }: RunEnd): string {
       : "The form is filled and the submit policy held the send, but the tab could not be shown: tell the user which tab to review.";
   }
   return tabId
-    ? `The run is over. For the next queued application, call t3_apply_start with tabId "${tabId}" to reuse this background tab.`
+    ? `The run is over. For the next queued application, call t3_apply_start with tabId "${tabId}" to reuse this background tab, or call t3_preview_close with tabId "${tabId}" once the batch is done.`
     : "The run is over. Call t3_apply_start again for the next queued application.";
 }
 
