@@ -62,11 +62,13 @@ test("rounds are added, written up and listed on the pipeline", async ({ page })
   await expect(row.getByText("Interview", { exact: true })).toBeVisible();
   await expect(row.getByText("Attend the panel round with Sam Ortiz")).toBeVisible();
   await expect(row.getByText("Tue, Mar 12, 2030, 2:00 PM EDT")).toBeVisible();
-  await expect(row.getByText("recruiter, panel")).toBeVisible();
+  await expect(row.getByRole("link", { name: "recruiter" })).toBeVisible();
+  await expect(row.getByRole("link", { name: "panel" })).toBeVisible();
   await expect(row.getByText("Prep missing")).toBeVisible();
   await expect(row.getByRole("link", { name: "Open scheduled step" })).toHaveAttribute("href", "https://meet.google.com/abc-defg-hij");
   await row.getByRole("link", { name: "Notes sheet" }).click();
-  await expect(page.getByRole("heading", { name: /Interview notes/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Call cheatsheet & notes/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Call openers" })).toBeVisible();
   await expect(page.getByText("Sam Ortiz")).toBeVisible();
   await expect(page.getByText("Round prep missing.")).toBeVisible();
   const notesUrl = page.url();
