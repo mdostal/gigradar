@@ -56,16 +56,25 @@ export function currentDataHome(): string {
   return path.dirname(getDefaultDataDir());
 }
 
-/** The manifest's server with @repo and @dataHome filled in. Both must be absolute: an agent may start anywhere. */
-export function t3ServerEntry(manifest: T3PluginManifest, paths: { repo: string; dataHome: string }): T3ServerEntry {
+/** The active XDG_CONFIG_HOME when set (e.g., when the vault key lives outside $HOME). */
+export function currentConfigHome(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const raw = env.XDG_CONFIG_HOME?.trim();
+  return raw ? path.resolve(raw) : undefined;
+}
+
+/** The manifest's server with @repo and @dataHome (and optional XDG_CONFIG_HOME) filled in. All paths must be absolute: an agent may start anywhere. */
+export function t3ServerEntry(manifest: T3PluginManifest, paths: { repo: string; dataHome: string; configHome?: string }): T3ServerEntry {
   for (const [key, value] of Object.entries(paths)) {
+    if (value === undefined) continue;
     if (!path.isAbsolute(value)) throw new Error(`t3 plugin: ${key} must be an absolute path (got "${value}")`);
   }
   const fill = (s: string) => s.replaceAll("@repo", paths.repo).replaceAll("@dataHome", paths.dataHome);
+  const env = Object.fromEntries(Object.entries(manifest.server.env).map(([k, v]) => [k, fill(v)]));
+  if (paths.configHome) env.XDG_CONFIG_HOME = paths.configHome;
   return {
     command: manifest.server.command,
     args: manifest.server.args.map(fill),
-    env: Object.fromEntries(Object.entries(manifest.server.env).map(([k, v]) => [k, fill(v)])),
+    env,
   };
 }
 

@@ -46,13 +46,19 @@ describe("the T3 plugin manifest", () => {
     for (const skill of manifest.skills) expect(fs.existsSync(path.join(repo, skill, "SKILL.md")), skill).toBe(true);
   });
 
-  it("fills in absolute paths, one data home and no notifications", () => {
+  it("fills in absolute paths, one data home, optional config home and no notifications", () => {
     expect(entry).toEqual({
       command: "npm",
       args: ["--prefix", "/opt/gigradar", "run", "mcp"],
       env: { XDG_DATA_HOME: "/Users/me/.local/share", GIGRADAR_DISABLE_NOTIFICATIONS: "1" },
     });
+    expect(t3ServerEntry(manifest, { repo: "/opt/gigradar", dataHome: "/data", configHome: "/cfg" }).env).toEqual({
+      XDG_DATA_HOME: "/data",
+      XDG_CONFIG_HOME: "/cfg",
+      GIGRADAR_DISABLE_NOTIFICATIONS: "1",
+    });
     expect(() => t3ServerEntry(manifest, { repo: ".", dataHome: "/x" })).toThrow(/absolute/);
+    expect(() => t3ServerEntry(manifest, { repo: "/opt/gigradar", dataHome: "/x", configHome: "rel" })).toThrow(/absolute/);
   });
 });
 
@@ -93,12 +99,28 @@ describe("mergeT3Settings", () => {
 
 describe("t3:install arguments", () => {
   it("is a dry run on T3's default settings file unless told otherwise", () => {
-    const args = parseInstallArgs([]);
-    expect(args.write).toBe(false);
-    expect(args.settings).toBe(defaultT3SettingsPath());
-    expect(args.dataHome).toBe(tmp);
-    expect(parseInstallArgs(["--write", "--settings", "/a/settings.json", "--data-home", "/d"])).toEqual({ write: true, settings: "/a/settings.json", dataHome: "/d" });
-    expect(() => parseInstallArgs(["--settings"])).toThrow(/needs a path/);
-    expect(() => parseInstallArgs(["--force"])).toThrow(/unknown argument/);
+    const prevConfig = process.env.XDG_CONFIG_HOME;
+    delete process.env.XDG_CONFIG_HOME;
+    try {
+      const args = parseInstallArgs([]);
+      expect(args.write).toBe(false);
+      expect(args.settings).toBe(defaultT3SettingsPath());
+      expect(args.dataHome).toBe(tmp);
+      expect(args.configHome).toBeUndefined();
+      expect(parseInstallArgs(["--write", "--settings", "/a/settings.json", "--data-home", "/d", "--config-home", "/c"])).toEqual({
+        write: true,
+        settings: "/a/settings.json",
+        dataHome: "/d",
+        configHome: "/c",
+      });
+      process.env.XDG_CONFIG_HOME = "/env/config";
+      expect(parseInstallArgs([]).configHome).toBe("/env/config");
+      expect(() => parseInstallArgs(["--settings"])).toThrow(/needs a path/);
+      expect(() => parseInstallArgs(["--config-home"])).toThrow(/needs a path/);
+      expect(() => parseInstallArgs(["--force"])).toThrow(/unknown argument/);
+    } finally {
+      if (prevConfig === undefined) delete process.env.XDG_CONFIG_HOME;
+      else process.env.XDG_CONFIG_HOME = prevConfig;
+    }
   });
 });

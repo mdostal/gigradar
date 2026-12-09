@@ -1,4 +1,4 @@
-// `npm run t3:install [-- --write] [--settings <path>] [--data-home <dir>]`
+// `npm run t3:install [-- --write] [--settings <path>] [--data-home <dir>] [--config-home <dir>]`
 //
 // Registers gigradar with T3 Code for every agent T3 runs (PANT-2014): adds
 // the `gigradar` entry from t3/gigradar-plugin.json to T3's settings.json.
@@ -9,16 +9,23 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { currentDataHome, defaultT3SettingsPath, mergeT3Settings, readT3PluginManifest, t3ServerEntry } from "../src/lib/t3/plugin.js";
+import { currentConfigHome, currentDataHome, defaultT3SettingsPath, mergeT3Settings, readT3PluginManifest, t3ServerEntry } from "../src/lib/t3/plugin.js";
 
 export interface InstallArgs {
   write: boolean;
   settings: string;
   dataHome: string;
+  configHome?: string;
 }
 
 export function parseInstallArgs(argv: string[]): InstallArgs {
-  const args: InstallArgs = { write: false, settings: defaultT3SettingsPath(), dataHome: currentDataHome() };
+  const configHome = currentConfigHome();
+  const args: InstallArgs = {
+    write: false,
+    settings: defaultT3SettingsPath(),
+    dataHome: currentDataHome(),
+    ...(configHome ? { configHome } : {}),
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const value = () => {
@@ -29,7 +36,8 @@ export function parseInstallArgs(argv: string[]): InstallArgs {
     if (arg === "--write") args.write = true;
     else if (arg === "--settings") args.settings = value();
     else if (arg === "--data-home") args.dataHome = value();
-    else throw new Error(`unknown argument "${arg}". Usage: t3:install [--write] [--settings <path>] [--data-home <dir>]`);
+    else if (arg === "--config-home") args.configHome = value();
+    else throw new Error(`unknown argument "${arg}". Usage: t3:install [--write] [--settings <path>] [--data-home <dir>] [--config-home <dir>]`);
   }
   return args;
 }
@@ -38,7 +46,7 @@ function main(): void {
   const args = parseInstallArgs(process.argv.slice(2));
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const manifest = readT3PluginManifest(repo);
-  const entry = t3ServerEntry(manifest, { repo, dataHome: args.dataHome });
+  const entry = t3ServerEntry(manifest, { repo, dataHome: args.dataHome, configHome: args.configHome });
   const existing = fs.existsSync(args.settings) ? fs.readFileSync(args.settings, "utf8") : undefined;
   const merged = mergeT3Settings(existing, manifest.name, entry);
 
