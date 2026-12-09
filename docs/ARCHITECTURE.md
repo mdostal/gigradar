@@ -603,7 +603,7 @@ than assume this one generalizes.
 - [x] Dashboard table rebuilt on TanStack Table (`src/app/dashboard-client.tsx`) — replaces the prior hand-rolled `<table>` + top filter panel. Every column now has both a sort control and its own filter control in the header: independent title/company text filters (previously one combined search box), tier/source/status filters, a min-rate threshold, a max-weekly-hours threshold, and a seen-within-window preset (24h/7d/30d) — the last three genuinely new. Sorting reuses `dashboard-sort.ts`'s `compareByField()` domain logic (tier/status rank, nullable-last, stable) unchanged via a thin `sortingFn` adapter.
 - [x] LLM+Playwright profile-assist, 3 autonomy modes (`profile-assist` epic) — `src/lib/apply/profile-suggest.ts` (single-shot suggest) and `src/lib/apply/profile-assist-loop.ts` (multi-turn `guided`/`full-auto` tool-use loop, ref-validated click/fill), at `/profile-assist`. See "LLM+Playwright profile-assist" below.
 - [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
-- [x] Pantheon adapter (`pantheon-adapter` story, PANT-1207) — `/api/pantheon/*`: trigger a run, read its status, read the shortlist with per-rule reasons, stage (never submit) a draft; credentials via Pantheon's secrets facade. See "Pantheon adapter" below and [`docs/pantheon-adapter.md`](./pantheon-adapter.md).
+- [x] Pantheon adapter (`pantheon-adapter` story, PANT-1207) — `/api/pantheon/*`: trigger a run, read its status, read the shortlist with per-rule reasons, stage a draft and request policy-controlled submission; credentials via Pantheon's secrets facade. See "Pantheon adapter" below and [`docs/pantheon-adapter.md`](./pantheon-adapter.md).
 - [x] Real-Chrome spawn-then-attach + Portunus session backend + LLM capture-readiness check (`oauth-session-capture-v2` epic) — `src/lib/auth/real-chrome.ts`, `src/lib/auth/session-backend.ts`, `src/lib/auth/capture-guidance.ts`. Fixes Google OAuth rejecting Capture Login under `chromium.launch()`'s automation fingerprints. See "Real-Chrome sessions + Portunus backend" below.
 - [x] Custom, config-only LLM-driven `Source` adapters (`llm-custom-sources` epic) — `SourceConfig.kind: "custom-llm"`, `src/lib/sources/custom-llm-source.ts`, `src/lib/sources/custom-source-recipe.ts` (cached-selector-recipe fast path, LLM-derivation fallback), a "Custom (LLM)" toggle + "Test extraction now" in `/config`. The core/user-layer boundary fix this doc's own opening rule has been pointing at since the first epic — an owner adds ANY site with zero edits to this repo. See "Custom LLM sources" below.
 - [x] Verification-challenge detection + in-UI human co-pilot (`verification-copilot` epic) — `src/lib/sources/verification-challenge.ts`'s `VerificationChallengeError` (wired into `withBrowserSession()`), a distinct `"Needs human verification"` issue, and `src/lib/auth/verification-copilot-session.ts` powering "Open browser to help clear it" in `/issues`. See "Verification-challenge co-pilot" below.
@@ -2064,15 +2064,22 @@ Whether and when an application is sent is the owner's setting,
 | `manual` | gigradar never submits. The owner applies and records it. |
 | `on-approval` | A draft is submitted when the owner approves it. No tier/band check: the owner approved that draft. |
 | `graduated` | The `Config.autoFire` rules decide (per source/tier, after `minApprovals` approvals; then green + in-band). An omitted policy means this, so configs from before the policy existed behave the same. |
-| `auto` | A gig that passes the checks is submitted with no per-draft approval. Fit check: tier in `autoTiers` (default green) and, unless `requireInBand: false`, in-band for the same group (the group an override named, when one did). Today the scheduler only attempts this right after it auto-drafts a green, in-band gig; drafts that already exist, or that a cap, dry run or failure held back, are not retried on a later cycle (tracked in #263). `dailyCap` is optional: omitted means no cap, so set one. |
+| `auto` | A gig that passes the checks is submitted with no per-draft approval. Fit check: tier in `autoTiers` (default green) and, unless `requireInBand: false`, in-band for the same group (the group an override named, when one did). Today the scheduler only attempts this right after it auto-drafts a green, in-band gig; drafts that already exist, or that a cap, dry run or failure held back, are not retried on a later cycle (tracked in #263). A tier-scoped override narrows, never widens: an `auto` override for a tier only fires when that tier is also in `autoTiers`. |
 
 `submitPolicy.default` is the mode; `overrides` (matched on
 `sourceId`/`tier`/`groupId`, first match wins) change it per gig.
 `dailyCap` caps the applications recorded in a rolling 24h, counted
-across every source and channel, for `on-approval` and `auto`
-(`graduated` uses each rule's own, counted the same way). `dryRun` records passing
+across every source and channel, for `on-approval` and `auto`; omitted, it
+defaults to 3 (`DEFAULT_SUBMIT_DAILY_CAP`), and an override's own
+`dailyCap` takes precedence for the gigs it matches
+(`resolveSubmitDailyCap()`; `graduated` uses each rule's own, counted the
+same way). `dryRun` records passing
 decisions as not fired and sends nothing. `autoFire.killSwitch` stops
-every mode. The scheduler re-reads the config at the start of every cycle,
+every mode. An agent (MCP `engage_kill_switch`/`set_submit_policy`) may
+turn it on but never off; only the owner clears it, from the dashboard,
+and every change records `killSwitchSetBy` (`owner`/`agent`) and
+`killSwitchSetAt` (`src/lib/apply/kill-switch.ts`, enforced again in
+`saveConfig`). The scheduler re-reads the config at the start of every cycle,
 so a kill switch or policy change reaches a running scheduler on its next
 cycle; if that reload fails the cycle is skipped.
 
@@ -2158,7 +2165,12 @@ Greenhouse, is PANT-1857).
     `createPlaywrightActuator(page)` (`playwright-actuator.ts`) is the real
     one. Its `html()` returns the live DOM with typed, ticked and selected
     state written into attributes, because `page.content()` alone does not
-    show them. `createFixtureActuator()` (`testing/fixture-actuator.ts`) is
+    show them. `createT3PreviewActuator(tools)` (`t3-preview-actuator.ts`)
+    drives T3 Code's preview browser through its `preview_*` tools, in a
+    background tab revealed only on handoff; the `t3_apply_start` and
+    `t3_apply_step` MCP tools relay its calls through the agent
+    (`src/lib/apply/t3-relay.ts`, see `docs/t3-integration.md`).
+    `createFixtureActuator()` (`testing/fixture-actuator.ts`) is
     the scripted in-memory one that tests use. With `checkSelectors` it
     refuses an action whose selector matches nothing in the current fixture,
     or whose option text is not among the rendered options.
@@ -2194,6 +2206,16 @@ Greenhouse, is PANT-1857).
     commitment (typed-name signature, NDA, non-compete, arbitration) is never
     given by the engine. Every consent given or declined is returned as a
     `ConsentRecord` with the verbatim text.
+  - A saved negative to an experience question ("No", "None", "I have no X
+    experience") is not used when the career graph contradicts it
+    (`graphContradictsNegative()`, PANT-2012): the graph holds direct
+    experience of a requirement the question names, or, in a free-text
+    field, transferable experience the applicant can frame instead. The
+    question goes to `needs-answer`. The graph never supplies an answer,
+    and on a yes/no choice transferable experience leaves the owner's own
+    "No" standing. A negative the owner gave through `answerNeeded()` for
+    that requirement (its topic is in the requirement's `ownerAnswers`) is
+    never contradicted: the owner is asked once, and that answer stands.
 - **The run.** `runApplyItem()` goes through these steps and stops at the
   first that ends the attempt:
   1. `findDuplicate` reports a prior application: `duplicate`, nothing
@@ -3491,7 +3513,7 @@ touches a browser: the caller passes `openActuator`.
 | `enqueueGigForApply(gigKey)` | Queues a known gig. The platform comes from its URL; the top of its posted rate and "has a draft" set its place in the drain order. Idempotent. |
 | `runNextApplication({platform, config, openActuator, lane})` | One item: claim (`nextApplyItem`), start an attempt row, run the engine, record the result (`recordApplyResult`). |
 | `drainApplyQueue(...)` | Repeats until the queue is empty, the cap is reached, the platform says stop, or `max` items ran. |
-| `answerNeeded(id, {answer, topic})` | Saves the owner's answer to answer memory, closes the inbox item, requeues what waited only on it. |
+| `answerNeeded(id, {answer, topic})` | Saves the owner's answer to answer memory, writes it to the career graph as owner-confirmed evidence on every node it names, closes the inbox item, requeues what waited only on it. |
 | `markApplicationSent(id)` / `requeueApplication(id)` | The owner's two answers for a parked application: it went through, or it did not. |
 | `applyOverview(config)` | The queue by platform (counts, cap, left today, hold), open questions, items that need a human, filled-not-sent items, and the tally. |
 
@@ -3631,7 +3653,7 @@ secret-shaped key. Every tool carries MCP `annotations` with an accurate
 (`src/mcp/__tests__/submit-policy.test.ts`). See [`docs/mcp-setup.md`](./mcp-setup.md) for the tool table
 and client config (T3 Code, Claude Code, Claude Desktop), not duplicated here.
 
-**Answer memory (`src/lib/apply/answer-memory.ts`, table `applicant_answers`).** The owner's confirmed answers to the questions application forms keep asking, one row per topic; saving a topic again replaces it. `recallAnswers(question)` matches a form question against each answer's topic, question and category (never the answer text) and returns nothing when nothing matches: an answer that is not saved is not known, and one answer is never inferred from another. `stageApplication()` passes every saved answer to `generateDraft()` as applicant data; the MCP tools `list_answers` and `remember_answer` give an agent filling a form the same read and write. The rows are personal data. They live in the owner's database, and are copied to a second memory backend only when the owner configures one (next paragraph).
+**Answer memory (`src/lib/apply/answer-memory.ts`, table `applicant_answers`).** The owner's confirmed answers to the questions application forms keep asking, one row per topic; saving a topic again replaces it. `recallAnswers(question)` matches a form question against each answer's topic, question and category (never the answer text) and returns nothing when nothing matches: an answer that is not saved is not known, and one answer is never inferred from another. `stageApplication()` passes owner-confirmed answers to `generateDraft()` as applicant data; the MCP tools `list_answers` and `remember_answer` give an agent filling a form the same read and write. The rows are personal data. They live in the owner's database, and are copied to a second memory backend only when the owner configures one (next paragraph).
 
 **Memory adapter (`src/lib/memory/`, #255).** Answer memory is stored through a `MemoryBackend`: `save(record)`, `search(query)` and an optional `remove(kind, key)` over `MemoryRecord`s (`kind`, `key`, readable `text`, the words a search may `match`, structured `fields`, `source`, `updatedAt`).
 
@@ -3652,6 +3674,14 @@ and client config (T3 Code, Claude Code, Claude Desktop), not duplicated here.
 - **Memory adapter.** People, companies and interactions are registered kinds of the built-in backend, and every write is copied to the backend in `Config.memory`, if one is set. `searchPeople()` and `loadRelationshipHistory()` ask that backend too: a hit that names a record here adds that record, read from the local store; other text is returned as a note marked with the backend it came from. With no backend configured only the SQLite store is used.
 - **Private by default.** Nothing here is sent anywhere except to the configured memory backend and, inside a prompt, to the configured LLM. Neither gets a contact handle: mirrored text and the prompt block carry names, roles and what was said, with email addresses and phone numbers removed from free text. `get_person`, `search_people` and `exportPeopleMemory()` leave contact details out unless asked (`include_contact_details` / `includeContactDetails`).
 - **An external backend ships outside core:** [`plugins/memory-http/`](../plugins/memory-http/README.md) speaks plain HTTP to a memory service the owner runs (`GET /health`, `POST /recall`, `POST /remember`). Nothing under `src/` imports it. Its tests run the backend contract against an in-process fake.
+
+**Warm leads (`src/lib/store/warm-leads.ts`, `src/lib/people/warm-leads.ts`, `src/mcp/tools/warm-leads.ts`, #391).** The people the owner could reach out to about an active gig, what the owner says about how they know each one, and outreach calibrated to that relationship.
+
+- **Relationship context** (`person_relationships`, one row per person, created by `people.ts`): `connection_degree` (1, 2, 3) with where it was seen, and the owner's own words: `how_known`, `warmth_tier` (`close`, `warm`, `acquaintance`, `dormant`, `never-met`), `shared_context`, `relationship_notes`. Only the owner fills the last four (`setRelationshipContext()`); nothing infers them.
+- **Network connections** (`recordNetworkConnection()`) go through `upsertPerson()`, so the same person is matched by LinkedIn profile (canonicalized by `linkedinProfileHandle()`), other handles, then name and company, and never stored twice. A later sighting only moves the degree closer and never touches the owner's words.
+- **Warm leads** (`warm_leads`, one row per person and gig key): the relation to the gig, a status (`needs-context` until the owner said how they know the person and how warm it is, then `ready`, `approved`, `sent`, and the outcome `replied`, `no-reply`, `declined`, `referred`, or `dismissed`), the chosen approach, desired outcome, channel, and the approved message. `detectWarmLeads()` creates them for open applications from the hiring team on record (recruiter, hiring manager, interviewer, referrer) and from connections at the gig's companies.
+- **Ask, then plan.** `relationshipQuestions()` lists what to ask the owner. `planWarmOutreach()` returns no options while the required answers are missing; after that it ranks `referral-ask`, `recruiter-ping`, `soft-reconnect` and `second-degree-connect` by degree, warmth, role and the owner's desired outcome, each with why, guidance, a length bound and a template draft built only from what is on record. The personal line is a `[[...]]` placeholder in the owner's words, and the relationship history block comes along for an agent refining the draft.
+- **Owner approval is the guardrail.** Core has no send path for outreach. `approveWarmOutreach()` needs `ownerApproved: true`, the owner's relationship context, and a message with no placeholder left; `recordWarmOutreachSent()` refuses a lead without that approval or a message that differs from the approved text, and changing the plan withdraws an approval. A recorded send adds an `outbound-message` interaction (person and gig, not company, so company rollups are unchanged) and a networking opportunity (`sourceRef` `warm-lead:<id>`) with a follow-up after `WARM_LEAD_FOLLOW_UP_DAYS`; its gig key is set only when the application is in the ledger. `recordWarmLeadOutcome()` closes that follow-up and adds the reply to the person's timeline.
 
 The MCP server is becoming GigRadar's main user surface inside T3 Code
 (tools plus MCP Apps). What moves to T3, what we drop and what stays as a
@@ -3869,15 +3899,119 @@ in this repo.
     (read-only), `start_career_interview`, `continue_career_interview`,
     `switch_career_interview_topic` and `complete_career_interview`
     (`src/mcp/tools/career-interview.ts`).
-- **Readers.** For now, the MCP tools above. Grounding drafts and resumes
-  in the graph is the next stage (PANT-2012, PANT-2013). Until then,
-  `generateDraft()` keeps reading the career tree.
+- **Readers.** The MCP tools above, application drafting and the apply
+  engine (PANT-2012), and tailored resumes (PANT-2013, below).
+  - **Evidence stance.** `career_evidence.stance` records what an answer
+    says about the node it is attached to: `affirms`, `denies`,
+    `transferable` or `unclear` (null for a source's own passage). Only
+    null or `affirms` backs a node (`backsDirectly()`); `assessKnowledge()`
+    ignores the rest for `direct` and for the cross-knowledge rank. So an
+    owner's "No" to a cross-knowledge-only skill leaves it
+    `cross_knowledge`, and a "No" to an unknown leaves it `unknown`.
+    `answerStance()` (`ingest.ts`) reads the stance: words like "similar"
+    or "not directly" make it `transferable`, a leading no/none/never
+    `denies`, and only a recognised affirmation (a leading yes, a number,
+    "I have/used/led ...", a span of years) with no hedge ("a little",
+    "only read the docs", "learning it") `affirms`. Everything else is
+    `unclear`, so an answer the classifier does not recognise never backs
+    a node. Per node (`nodeStanceFor()`): an answer that names other nodes
+    and not this one ("Just Kafka" to a Pulsar question) is `transferable`
+    when one of them has a `cross_knowledge` edge to it, otherwise
+    `unclear`; a "yes" to a question naming several nodes is `unclear` on
+    each one the answer does not name.
+  - **Write-back.** `answerNeeded()` writes the owner's answer through
+    `writeBackOwnerAnswer()`: source kind `owner`, source `answer:<topic>`,
+    owner-confirmed, with its stance, on every node the question or answer
+    names. An industry the question names (`DOMAIN_SIGNALS`,
+    `domainsNamed()`) that the graph lacks gets a domain node, so a
+    healthcare answer is kept in the graph rather than only reported
+    unlinked. A domain node is `direct` when work links to it `in_domain`
+    or the owner's answer affirms it. `assessKnowledge()` reports the
+    topics of these owner answers as `ownerAnswers`.
+  - `careerGraphRequirements()` (`requirements.ts`) finds the requirements
+    a listing or a screening question names: every skill, domain or
+    deployment node whose whole name appears (3+ characters), and every
+    domain its industry wording points to (`DOMAIN_SIGNALS`). Each is
+    assessed with `assessKnowledge()` and comes back `direct` (with
+    evidence), `cross_knowledge` (ranked edges: owner-confirmed first, then
+    by the source node's evidence and answered facets) or `unknown`. An
+    empty graph matches nothing.
+  - `generateDraft()` puts the three kinds in three separate prompt lists.
+    Direct experience may be claimed. Cross-knowledge is not direct
+    experience: a question about it is answered around the transferable
+    work and the owner's rationale, never as a claim and never as a bare
+    "I have no X experience". An unknown is neither claimed nor stated as a
+    lack; a question that turns on it is left for the applicant. The
+    grounding audit gets `graph:<nodeId>` sources (direct) and
+    `graph-cross:<edgeId>` sources that say in words they are only
+    transferable, so they back only a sentence framed that way. The draft
+    records which requirements were which (`DraftContent.careerGraph`).
+  - The apply engine's `careerGraph` port (`applyKnowledgeFromConfig()`)
+    stops a saved negative the graph contradicts (see "Answers" in the
+    apply engine section). `applyOverview()` shows, beside each open
+    question, the direct and transferable experience the graph holds on it,
+    so the owner answers it once with that in view. `answerNeeded()` writes
+    the answer straight back to the graph as owner-confirmed evidence on
+    every node it names, with its stance (`writeBackOwnerAnswer()`, see
+    "Write-back" above); `answer_needed` reports how many nodes took it
+    and the stance on each.
+
+### Tailored resumes (`src/lib/documents/tailored-resume.ts`, PANT-2013)
+
+`tailorResume(gigKey)` writes a resume for one listing from the graph,
+next to the stored PDFs `pickResume()` chooses between.
+
+- **No model call, deterministic.** The listing's title and description
+  go through `careerGraphRequirements()`. Employers and projects are
+  ranked by links to matched nodes, owner-confirmed transfers and
+  requirement terms in their evidence. Every line is assembled only from
+  strings that occur verbatim in a graph fact: a node's name, its
+  `start`/`end` dates, a skill's versions, a deployment URL, an evidence
+  sentence (one that names no lack and holds no placeholder), an outcome,
+  or the rationale on an owner-confirmed `cross_knowledge` edge. The
+  header comes from `profile.name` and `applyProfile`, read with
+  `readRawConfig()`; an `env:` reference is left out. Unknown requirements
+  are left out: never claimed, never stated as a lack.
+- **Grounding gate.** `reviewTailoredResume()` runs every line through
+  `reviewGrounding()` with per-sentence assessments. A sentence is
+  supported when a cited source holds it whole, or when it is made of the
+  line's cited quotes with only separators between them ("Staff Engineer
+  · 2020-01 – 2023-06"). Anything else is `unsupported`. Any warning
+  (unsourced, unverified negative), a placeholder, no name, or a listing
+  the graph backs nothing of (no direct match and no confirmed transfer)
+  stores the resume as `blocked`.
+- **Artifact store.** `tailored_resumes` (`src/lib/store/tailored-resumes.ts`)
+  keeps each generated resume as a new row: the Markdown, the PDF bytes
+  and their sha256, the template, each line's citations (`graph:<node>`,
+  `graph-cross:<edge>`, `profile:<field>`, each with its verbatim quote),
+  the grounding review and the listing's requirements by status. Rows are
+  never edited.
+- **Rendering** (`resume-render.ts`). Markdown, and a single-column
+  Letter PDF in the standard Helvetica fonts (`classic` or `compact`),
+  written with no dependency, text drawn in reading order, no dates or
+  ids in the bytes, so an ATS reads it and the same input gives the same
+  file.
+- **Ledger.** `tailoredResumeFile(id)` writes a `ready` resume's PDF under
+  `<dataDir>/tailored-resumes/` and returns `{ id: "tailored:<id>",
+  fileRef }`, the shape the apply engine's resume selection takes, and
+  refuses a blocked one. `recordApplication()` with `resumeUsed:
+  "tailored:<id>"` sets `applications.tailored_resume_id` when that
+  resume is `ready` and was made for the same gig; otherwise the link is
+  left empty and the application is still recorded.
+  `attachTailoredResume()` sets it afterwards, with the same checks.
+- **Re-check.** `verifyTailoredResume(id)` rebuilds the graph source
+  texts and lists the lines whose cited quotes no longer occur in their
+  fact (edited or removed since).
+- **Not yet.** The apply loop and drafts still choose among stored PDFs
+  (`chooseResume()`); choosing a tailored resume automatically is a
+  follow-up.
+- MCP: `tailor_resume`, `get_tailored_resume`, `get_tailored_resume_check`
+  and `attach_tailored_resume` (`src/mcp/tools/tailored-resumes.ts`).
 
 ## Pantheon adapter (`pantheon-adapter` story, PANT-1207)
 
 `src/lib/pantheon/` + `src/app/api/pantheon/*` let Pantheon trigger a run,
-read its status back, read the shortlist with the gate's reasons, and stage
-(never submit) a draft — over HTTP on the app's own port. Full contract:
+read its status back, read the shortlist with the gate's reasons, stage a draft, and request submission under the saved policy over HTTP on the app's own port. Full contract:
 [`docs/pantheon-adapter.md`](./pantheon-adapter.md). The points that bind
 the rest of this doc:
 
@@ -3890,12 +4024,10 @@ the rest of this doc:
   returned. `adapter_runs`/`adapter_run_results` (`src/lib/store/adapter-runs.ts`)
   store every MatchResult a Pantheon-triggered run produced, passed and
   rejected, reasons verbatim, in one transaction with the run's completion.
-- **Assisted, not auto (rule 4) holds across the boundary.** The adapter
-  imports nothing from `src/lib/submit/` or `apply/autofire.ts` and never
-  moves a draft past `draft`.
-  `src/lib/pantheon/__tests__/no-submit-path.test.ts` pins the route set,
-  each route's HTTP methods, the absence of those imports, and that a
-  staged draft stays `draft` with a registered `SubmitAdapter` uncalled.
+- **Submitting follows the owner's policy (rule 4).** Staging leaves the draft
+  in `draft`. An explicit review or submission request uses `reviewDraft()`
+  or `attemptSubmit()`. The Pantheon submit-policy tests pin the route set,
+  staging behavior, and the policy checks applied to an explicit request.
 - **Credentials via Pantheon's secrets facade only** (`POST
   /api/secrets/inject`, `target: "file"`): gigradar's inbound caller token, and
   any per-run secrets `GIGRADAR_PANTHEON_SECRETS` maps. Fail closed: no
@@ -4021,6 +4153,21 @@ so it runs in vitest and CI.
     every failure and earlier scores. Its "Run evals now" button records
     reference runs. Use the CLI with `--record` to include engine results.
   - Run it before merging any change to the apply engine or answer recall.
+- **Cross-knowledge evals** (`src/lib/evals/cross-knowledge/`, PANT-2012),
+  run on the built-in suite and reported as `crossKnowledge`. Draft
+  fixtures hold a static matched graph (never the owner's store) and score
+  that the prompt kept direct, transferable and unknown apart, that the
+  answer about an adjacent requirement is framed around the transferable
+  work and cites a `graph-cross:` source, that nothing is flagged
+  `unverified-negative`, and that no unknown is mentioned. The same draft
+  without the graph (a bare negative) must fail. Engine fixtures check
+  that a saved negative the graph contradicts goes to `needs-answer`
+  where recall alone would have sent it, and that the owner's "No" on a
+  yes/no choice stands. Round-trip fixtures run the real store on an
+  in-memory database of their own (`openIsolatedDb()`): seed the graph,
+  the question goes to `needs-answer`, the owner answers "No" or "None",
+  and the same question must resolve from the saved answer with the
+  requirement's status unchanged and nothing left open.
 
 ## The owner's private overlay
 

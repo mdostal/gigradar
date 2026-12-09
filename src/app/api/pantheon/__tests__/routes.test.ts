@@ -40,7 +40,7 @@ import { resetOperatorTokenCache } from "@/lib/pantheon/auth";
 import { GET as getLatestRun, POST as triggerRun } from "../runs/route";
 import { GET as getRun } from "../runs/[id]/route";
 import { GET as getShortlistRoute } from "../shortlist/route";
-import { POST as stageDraftRoute } from "../drafts/route";
+import { PATCH as reviewDraftRoute, POST as stageDraftRoute } from "../drafts/route";
 
 let slowGate: Promise<void> | undefined;
 registerSource({
@@ -145,6 +145,7 @@ describe("/api/pantheon routes", () => {
       await getRun(req("/api/pantheon/runs/x", { token: null }), { params: Promise.resolve({ id: "x" }) }),
       await getShortlistRoute(req("/api/pantheon/shortlist", { token: "wrong" })),
       await stageDraftRoute(req("/api/pantheon/drafts", { method: "POST", token: null, body: "{}" })),
+      await reviewDraftRoute(req("/api/pantheon/drafts", { method: "PATCH", token: null, body: '{"key":"source:1","action":"submit"}' })),
     ]) {
       expect(res.status).toBe(401);
     }

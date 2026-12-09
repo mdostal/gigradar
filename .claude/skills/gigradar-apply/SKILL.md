@@ -37,6 +37,21 @@ during an apply handoff if they take focus. If subagents lack preview
 access, keep their MCP work parallel and let the coordinator handle
 browser steps.
 
+## Let gigradar fill a queued application in T3's browser
+
+For a queued application, `t3_apply_start` with its `platform` runs
+gigradar's own filler in a background preview tab. It returns one
+`preview_*` call at a time: make exactly that call with T3's tool of the
+same name, then pass its result, or its error message, to `t3_apply_step`
+with the `sessionId` and `callId`. Repeat until it returns `done: true`.
+Do not change the arguments, skip a call or make other browser calls in
+that tab meanwhile. The submit policy decides whether the form is sent.
+If the outcome is `needs-human`, the tab has been revealed: tell the user
+what it needs. If it is `filled`, the policy held the send and the tab
+has been revealed for the user's review: tell them it is ready, and do not
+submit it yourself. Otherwise pass the returned `tabId` to the next
+`t3_apply_start` to reuse the background tab.
+
 ## Work one application at a time
 
 1. Use `get_gig` and open its actual HTTP(S) listing in the apply tab.

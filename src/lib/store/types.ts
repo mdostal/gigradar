@@ -169,6 +169,8 @@ export interface StoredInterviewPrep {
 
 /** An `autofire_decisions` row as persisted by the store (store/drafts.ts's recordAutoFireDecision()). */
 export interface StoredAutoFireDecision {
+  allowed: boolean;
+  dailyCap: number | null;
   gigKey: string;
   decidedAt: string;
   fired: boolean;
@@ -234,6 +236,8 @@ export interface StoredAdapterRunResult {
 
 /** One remembered form answer (applicant_answers, schema.ts). */
 export interface StoredApplicantAnswer {
+  /** Null for legacy answers whose author was never recorded. */
+  savedBy: "owner" | "agent" | null;
   /** Short stable slug; saving the same topic again replaces the answer. */
   topic: string;
   /** How forms phrase the question, used for matching. */

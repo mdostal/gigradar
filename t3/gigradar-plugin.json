@@ -1,0 +1,34 @@
+{
+  "$comment": "GigRadar as a T3 Code plugin (PANT-2014). T3 has no plugin format of its own: `npm run t3:install` writes `server` into T3's ~/.t3/userdata/settings.json under mcpServers, which every T3 agent gets (Claude, Codex, Grok Build, OpenCode, and ACP agents such as Kiro and Antigravity). @repo and @dataHome are filled in at install time with absolute paths. The lists below are what the server brings; tests check them against the real server.",
+  "name": "gigradar",
+  "server": {
+    "command": "npm",
+    "args": ["--prefix", "@repo", "run", "mcp"],
+    "env": {
+      "XDG_DATA_HOME": "@dataHome",
+      "GIGRADAR_DISABLE_NOTIFICATIONS": "1"
+    }
+  },
+  "apps": ["open_shortlist", "open_gig", "open_draft"],
+  "knowledgeGraphTools": [
+    "get_career_graph",
+    "search_career_graph",
+    "get_knowledge_assessment",
+    "get_knowledge_gaps",
+    "propose_cross_knowledge",
+    "get_deep_dive_questions",
+    "record_deep_dive_answer",
+    "ingest_career_graph",
+    "get_corpus_status",
+    "upsert_career_node",
+    "link_career_nodes",
+    "suggest_interview_topics",
+    "list_career_interviews",
+    "start_career_interview",
+    "continue_career_interview",
+    "switch_career_interview_topic",
+    "complete_career_interview"
+  ],
+  "browserApplyTools": ["t3_apply_start", "t3_apply_step"],
+  "skills": [".claude/skills/gigradar", ".claude/skills/gigradar-apply", ".claude/skills/gigradar-setup"]
+}

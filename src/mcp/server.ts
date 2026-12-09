@@ -46,9 +46,12 @@ import { registerMemoryTools } from "./tools/memory.js";
 import { registerOpsTools } from "./tools/ops.js";
 import { registerPeopleTools } from "./tools/people.js";
 import { registerNetworkingTools } from "./tools/networking.js";
+import { registerWarmLeadTools } from "./tools/warm-leads.js";
 import { registerProfileTools } from "./tools/profile.js";
 import { registerCareerGraphTools } from "./tools/career-graph.js";
 import { registerCareerInterviewTools } from "./tools/career-interview.js";
+import { registerT3ApplyTools } from "./tools/t3-apply.js";
+import { registerTailoredResumeTools } from "./tools/tailored-resumes.js";
 
 // Registers every built-in source's side-effecting registerSource() call —
 // runRadar() only ever looks sources up by id (getSource()), so without
@@ -99,6 +102,7 @@ export function createServer(): McpServer {
   registerContentTools(server);
   registerApplicationTools(server);
   registerApplyTools(server);
+  registerT3ApplyTools(server);
   registerInterviewTools(server);
   registerSchedulingTools(server);
   registerOpsTools(server);
@@ -107,9 +111,11 @@ export function createServer(): McpServer {
   registerMemoryTools(server);
   registerPeopleTools(server);
   registerNetworkingTools(server);
+  registerWarmLeadTools(server);
   registerProfileTools(server);
   registerCareerGraphTools(server);
   registerCareerInterviewTools(server);
+  registerTailoredResumeTools(server);
   registerApps(server);
   return server;
 }

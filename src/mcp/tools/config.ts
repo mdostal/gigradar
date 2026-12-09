@@ -15,7 +15,7 @@
 // The submit policy is the owner's setting and is fully editable here:
 // set_submit_policy sets the default mode (manual, on-approval, graduated,
 // auto), the overrides, caps, dry run, the graduated rules and the kill
-// switch (on or off). engage_kill_switch is the one-call stop. Resume rule
+// switch (on only; clearing it is owner-only). engage_kill_switch is the one-call stop. Resume rule
 // changes use save_resume_rules; source and resume-file edits are deferred
 // to story 5 (docs/t3-integration.md).
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -30,6 +30,7 @@ import { isRawSecretValue } from "../../lib/config/secret-fields.js";
 import { AutoFireRuleConfigSchema, GroupConfigSchema, NeedsSchema, PrivateFloorSchema, ProfileSchema, SubmitPolicySchema, engagementProfileSchema } from "../../lib/config/schema.js";
 import { describeCron } from "../../lib/schedule/describe-cron.js";
 import { LEGACY_DEFAULT_SUBMIT_MODE } from "../../lib/apply/submit-policy.js";
+import { AGENT_KILL_SWITCH_CLEAR_ERROR, killSwitchPatch } from "../../lib/apply/kill-switch.js";
 import { SOURCE_PRESETS } from "../../lib/sources/source-presets.js";
 import { listSubmitAdapters } from "../../lib/submit/adapter.js";
 import { READ_ONLY, WRITE, WRITE_IDEMPOTENT, runTool } from "../tool-kit.js";
@@ -205,18 +206,17 @@ export function proposeConfigEdit(edits: ConfigSectionEdits): ConfigEditProposal
     : { valid: false, error: preview.error, sections: saved, changes, ...schedule };
 }
 
-function rawAutoFire(): { killSwitch: boolean; rules: unknown[]; rest: Record<string, unknown> } {
+function rawAutoFire(): { killSwitch: boolean; rules: unknown[] } {
   const raw = readRawConfig();
   const rest = typeof raw.autoFire === "object" && raw.autoFire !== null ? (raw.autoFire as Record<string, unknown>) : {};
-  return { killSwitch: rest.killSwitch === true, rules: Array.isArray(rest.rules) ? rest.rules : [], rest };
+  return { killSwitch: rest.killSwitch === true, rules: Array.isArray(rest.rules) ? rest.rules : [] };
 }
 
-/** Stops every automatic submission (killSwitch = true), keeping the policy and rules. set_submit_policy turns it back off. */
+/** Stops every automatic submission (killSwitch = true), keeping the policy and rules. Only the owner turns it back off, from the dashboard. */
 export function engageKillSwitch(): { killSwitch: true; rulesKept: number } {
-  const { rules, rest } = rawAutoFire();
-  const result = saveConfig({ autoFire: { ...rest, rules, killSwitch: true } });
+  const result = saveConfig({}, { autoFirePatch: { ...killSwitchPatch(true, "agent") } });
   if (!result.ok) throw new Error(result.error);
-  return { killSwitch: true, rulesKept: rules.length };
+  return { killSwitch: true, rulesKept: result.data.autoFire?.rules.length ?? 0 };
 }
 
 export interface SubmitPolicyView {
@@ -250,7 +250,7 @@ export const SubmitPolicyEditsSchema = z
       "The whole submit policy; replaces the saved one. `default` is the mode for every gig: manual (never send), on-approval (send when the draft is approved), graduated (the per source/tier rules decide) or auto (send every drafted gig that passes the checks). `overrides` change the mode per sourceId/tier/groupId, first match wins. `dailyCap` caps applications per 24h, counted across every source and channel. `autoTiers` and `requireInBand` tune auto mode. `dryRun` logs decisions and sends nothing.",
     ),
     graduatedRules: z.array(AutoFireRuleConfigSchema).optional().describe("The per source/tier rules for graduated mode; replaces the saved list."),
-    killSwitch: z.boolean().optional().describe("true stops every automatic submission; false lets the policy run again."),
+    killSwitch: z.boolean().optional().describe("true stops every automatic submission. An agent cannot pass false: only the owner turns the kill switch off, from the dashboard."),
   })
   .strict()
   .refine((edits) => Object.keys(edits).length > 0, { message: "pass policy, graduatedRules and/or killSwitch" });
@@ -263,13 +263,16 @@ export function setSubmitPolicy(edits: SubmitPolicyEdits): SubmitPolicyView {
     throw new Error(`set_submit_policy: ${parsed.error.issues.map((i) => `${i.path.join(".") || "edits"}: ${i.message}`).join("; ")}`);
   }
   const { policy, graduatedRules, killSwitch } = parsed.data;
+  if (killSwitch === false) throw new Error(`set_submit_policy: ${AGENT_KILL_SWITCH_CLEAR_ERROR}`);
   const update: Record<string, unknown> = {};
   if (policy !== undefined) update.submitPolicy = policy;
-  if (graduatedRules !== undefined || killSwitch !== undefined) {
-    const current = rawAutoFire();
-    update.autoFire = { ...current.rest, rules: graduatedRules ?? current.rules, killSwitch: killSwitch ?? current.killSwitch };
-  }
-  const result = saveConfig(update);
+  const autoFirePatch = {
+    ...(graduatedRules !== undefined && { rules: graduatedRules }),
+    ...(killSwitch === true && killSwitchPatch(true, "agent")),
+  };
+  const result = saveConfig(update, {
+    autoFirePatch: Object.keys(autoFirePatch).length > 0 ? autoFirePatch : undefined,
+  });
   if (!result.ok) throw new Error(result.error);
   return getSubmitPolicy();
 }
@@ -394,7 +397,7 @@ export function registerConfigTools(server: McpServer): void {
     {
       title: "Set submit policy",
       description:
-        "Set who decides when an application is sent: the default mode (manual, on-approval, graduated or auto), per source/tier/group overrides, daily cap, dry run, the graduated rules, and the kill switch (on or off). This is the user's setting; set it to what they ask for. Read get_submit_policy first and send `policy` complete.",
+        "Set who decides when an application is sent: the default mode (manual, on-approval, graduated or auto), per source/tier/group overrides, daily cap, dry run, the graduated rules, and the kill switch (an agent may turn it on, never off: only the owner clears it, from the dashboard). This is the user's setting; set it to what they ask for. Read get_submit_policy first and send `policy` complete.",
       inputSchema: SubmitPolicyEditsSchema,
       annotations: WRITE_IDEMPOTENT,
     },
@@ -406,7 +409,7 @@ export function registerConfigTools(server: McpServer): void {
     {
       title: "Stop automatic submission (kill switch)",
       description:
-        "Stop every automatic submission at once by engaging the kill switch. Keeps the submit policy and rules as they are. set_submit_policy with killSwitch: false turns it back off.",
+        "Stop every automatic submission at once by engaging the kill switch. Keeps the submit policy and rules as they are. Only the owner can turn it back off, from the dashboard.",
       annotations: WRITE_IDEMPOTENT,
     },
     () => runTool(engageKillSwitch),

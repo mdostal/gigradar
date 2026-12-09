@@ -3,6 +3,7 @@ export { listingIdentity } from "./listing-identity.js";
 import { createHash } from "node:crypto";
 import { jobIdentities, resolveJobUrl } from "../apply/job-url.js";
 import { getDb, withTransaction } from "./db.js";
+import { ensureTailoredResumeSchema, getTailoredResume, tailoredResumeIdFrom } from "./tailored-resumes.js";
 import { ensureGig, getGig, gigKey, setOutcome, setStatus, type DbOption } from "./gigs.js";
 import {
   gigStatusForStage,
@@ -40,6 +41,12 @@ export interface ApplicationDetails {
   atsUrl?: string | null;
   /** The board listing the application came through (LinkedIn, Ladders, Jobgether...), when it was not the ATS itself. */
   boardUrl?: string | null;
+  /**
+   * The tailored resume sent (PANT-2013), when it was one gigradar generated.
+   * Derived from `resumeUsed` when that is `tailored:<id>`. Linked only when
+   * that resume passed the grounding gate and was generated for this gig.
+   */
+  tailoredResumeId?: number | null;
 }
 
 /**
@@ -83,6 +90,7 @@ interface ApplicationRow {
   sent_from: string | null;
   ats_url: string | null;
   board_url: string | null;
+  tailored_resume_id: number | null;
   title: string;
   company: string | null;
   url: string;
@@ -119,6 +127,7 @@ function toApplication(row: ApplicationRow) {
     sentFrom: row.sent_from,
     atsUrl: row.ats_url,
     boardUrl: row.board_url,
+    tailoredResumeId: row.tailored_resume_id ?? null,
     title: row.title,
     company: row.company,
     url: row.url,
@@ -162,16 +171,21 @@ export function recordApplication(
     }
     const sentFrom = normalizeAddress(details.sentFrom);
     const urls = applicationUrls(details.atsUrl, details.boardUrl);
+    const tailoredResumeId = sentTailoredResume(db, details);
     if (existing && (existing.channel !== "unknown" || details.channel === "unknown")) {
       // A retry never rewrites the evidence, but it may supply the address or URLs nobody knew.
       const fill = {
         sent_from: existing.sent_from ?? sentFrom,
         ats_url: existing.ats_url ?? urls.atsUrl,
         board_url: existing.board_url ?? urls.boardUrl,
+        tailored_resume_id: existing.tailored_resume_id ?? tailoredResumeId,
       };
-      if (fill.sent_from === existing.sent_from && fill.ats_url === existing.ats_url && fill.board_url === existing.board_url) return toApplication(existing);
-      db.prepare("UPDATE applications SET sent_from = ?, ats_url = ?, board_url = ? WHERE gig_key = ?")
-        .run(fill.sent_from, fill.ats_url, fill.board_url, details.gigKey);
+      if (
+        fill.sent_from === existing.sent_from && fill.ats_url === existing.ats_url && fill.board_url === existing.board_url &&
+        fill.tailored_resume_id === existing.tailored_resume_id
+      ) return toApplication(existing);
+      db.prepare("UPDATE applications SET sent_from = ?, ats_url = ?, board_url = ?, tailored_resume_id = ? WHERE gig_key = ?")
+        .run(fill.sent_from, fill.ats_url, fill.board_url, fill.tailored_resume_id, details.gigKey);
       return toApplication({ ...existing, ...fill });
     }
 
@@ -185,15 +199,16 @@ export function recordApplication(
     }
 
     const effectiveDate = existing?.submitted_at ?? draft?.submitted_at ?? submittedAt;
-    db.prepare(`INSERT INTO applications (gig_key, channel, resume_used, answers_used, confirmation, submitted_at, date_known, sent_from, cover_letter_used, answer_set_used, ats_url, board_url)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    db.prepare(`INSERT INTO applications (gig_key, channel, resume_used, answers_used, confirmation, submitted_at, date_known, sent_from, cover_letter_used, answer_set_used, ats_url, board_url, tailored_resume_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(gig_key) DO UPDATE SET channel = excluded.channel, resume_used = excluded.resume_used,
         answers_used = excluded.answers_used, confirmation = excluded.confirmation,
         cover_letter_used = coalesce(excluded.cover_letter_used, applications.cover_letter_used),
         answer_set_used = coalesce(excluded.answer_set_used, applications.answer_set_used),
         sent_from = coalesce(excluded.sent_from, applications.sent_from),
         ats_url = coalesce(excluded.ats_url, applications.ats_url),
-        board_url = coalesce(excluded.board_url, applications.board_url)`).run(
+        board_url = coalesce(excluded.board_url, applications.board_url),
+        tailored_resume_id = coalesce(excluded.tailored_resume_id, applications.tailored_resume_id)`).run(
         details.gigKey,
         details.channel,
         details.resumeUsed,
@@ -206,6 +221,7 @@ export function recordApplication(
         details.answerSetUsed?.trim() || null,
         urls.atsUrl,
         urls.boardUrl,
+        tailoredResumeId,
       );
     if (!existing) {
       writeInitialStage(db, details.gigKey, {
@@ -221,6 +237,20 @@ export function recordApplication(
     }
     return toApplication(db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as unknown as ApplicationRow);
   });
+}
+
+/**
+ * The tailored resume an application sent: `tailoredResumeId`, else the id
+ * in a `tailored:<id>` resumeUsed. Null unless that resume exists, passed
+ * the grounding gate and was generated for this gig. Recording the
+ * submission itself is never refused over it.
+ */
+function sentTailoredResume(db: ReturnType<typeof getDb>, details: ApplicationDetails): number | null {
+  const id = details.tailoredResumeId ?? tailoredResumeIdFrom(details.resumeUsed);
+  if (id === null || id === undefined) return null;
+  ensureTailoredResumeSchema(db);
+  const resume = getTailoredResume(id, { db });
+  return resume && resume.status === "ready" && resume.gigKey === details.gigKey ? id : null;
 }
 
 /**

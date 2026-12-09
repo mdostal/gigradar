@@ -65,6 +65,21 @@ export type CareerEdgeRelation = (typeof CAREER_EDGE_RELATIONS)[number];
 export const CAREER_EVIDENCE_KINDS = ["document", "linkedin", "site", "repo", "answer", "owner"] as const;
 export type CareerEvidenceKind = (typeof CAREER_EVIDENCE_KINDS)[number];
 
+/**
+ * What an owner's answer says about the node it names (PANT-2012). Only
+ * evidence with no stance (a source's own passage) or `affirms` backs the
+ * node as direct experience. `denies` (the owner said no), `transferable`
+ * (the owner framed related work) and `unclear` keep the answer on the node
+ * for the record without turning it into a claim of direct experience.
+ */
+export const CAREER_EVIDENCE_STANCES = ["affirms", "denies", "transferable", "unclear"] as const;
+export type CareerEvidenceStance = (typeof CAREER_EVIDENCE_STANCES)[number];
+
+/** True when this evidence backs its node as direct experience. */
+export function backsDirectly(evidence: Pick<CareerEvidence, "stance">): boolean {
+  return evidence.stance === null || evidence.stance === "affirms";
+}
+
 /** What the deep dive asks about. A facet holds the owner's answer, or `skipped` when the owner said it does not apply. */
 export const CAREER_FACETS = [
   "summary",
@@ -149,6 +164,11 @@ export function ensureCareerGraphSchema(db: DatabaseSync): void {
   withTransaction(db, () => {
     for (const statement of CAREER_GRAPH_SCHEMA_STATEMENTS) db.prepare(statement).run();
   });
+  // PANT-2012: added after the table shipped, so an existing store gets it here.
+  const columns = db.prepare("PRAGMA table_info(career_evidence)").all() as Array<{ name: string }>;
+  if (!columns.some((column) => column.name === "stance")) {
+    db.exec("ALTER TABLE career_evidence ADD COLUMN stance TEXT CHECK (stance IS NULL OR stance IN ('affirms','denies','transferable','unclear'))");
+  }
   ready.add(db);
 }
 
@@ -207,6 +227,8 @@ export interface CareerEvidence {
   offset: number | null;
   documentHash: string | null;
   ownerConfirmed: boolean;
+  /** Set on an owner's answer: whether it affirms the node. Null for a source's own passage (see backsDirectly()). */
+  stance: CareerEvidenceStance | null;
   createdAt: string;
 }
 
@@ -226,11 +248,12 @@ export type EvidenceInput = {
   offset?: number | null;
   documentHash?: string | null;
   ownerConfirmed?: boolean;
+  stance?: CareerEvidenceStance | null;
 };
 
 type NodeRow = { id: number; kind: CareerNodeKind; key: string; name: string; summary: string | null; attributes: string; created_at: string; updated_at: string };
 type EdgeRow = { id: number; from_id: number; to_id: number; relation: CareerEdgeRelation; rationale: string | null; created_at: string; updated_at: string };
-type EvidenceRow = { id: number; target: string; source_kind: CareerEvidenceKind; source: string; passage: string; offset: number | null; document_hash: string | null; owner_confirmed: number; created_at: string };
+type EvidenceRow = { id: number; target: string; source_kind: CareerEvidenceKind; source: string; passage: string; offset: number | null; document_hash: string | null; owner_confirmed: number; stance: CareerEvidenceStance | null; created_at: string };
 type VersionRow = { id: number; skill_id: number; version: string; start: string | null; end: string | null; note: string | null };
 type FacetRow = { node_id: number; facet: CareerFacet; status: "answered" | "skipped"; value: string | null; source: string; updated_at: string };
 
@@ -271,6 +294,7 @@ const toEvidence = (row: EvidenceRow): CareerEvidence => ({
   offset: row.offset,
   documentHash: row.document_hash,
   ownerConfirmed: row.owner_confirmed === 1,
+  stance: row.stance ?? null,
   createdAt: row.created_at,
 });
 const toVersion = (row: VersionRow): CareerSkillVersion => ({
@@ -435,7 +459,11 @@ export type EvidenceTarget = { nodeId: number } | { edgeId: number } | { version
 const targetKey = (target: EvidenceTarget) =>
   "nodeId" in target ? `node:${target.nodeId}` : "edgeId" in target ? `edge:${target.edgeId}` : `version:${target.versionId}`;
 
-/** Attaches evidence to a node, edge or skill version. The same source and passage on the same target is stored once. */
+/**
+ * Attaches evidence to a node, edge or skill version. The same source and
+ * passage on the same target is stored once; storing it again with a stance
+ * replaces the stance (the owner's latest reading of their own answer).
+ */
 export function addCareerEvidence(target: EvidenceTarget, input: EvidenceInput, opts: WriteOpts = {}): CareerEvidence {
   const db = open(opts);
   const now = opts.now ?? new Date().toISOString();
@@ -443,10 +471,11 @@ export function addCareerEvidence(target: EvidenceTarget, input: EvidenceInput, 
   if (!passage) throw new Error("Evidence needs a passage");
   const row = db
     .prepare(
-      `INSERT INTO career_evidence (target, source_kind, source, passage, offset, document_hash, owner_confirmed, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO career_evidence (target, source_kind, source, passage, offset, document_hash, owner_confirmed, stance, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(target, source, passage) DO UPDATE SET
-         owner_confirmed = MAX(career_evidence.owner_confirmed, excluded.owner_confirmed)
+         owner_confirmed = MAX(career_evidence.owner_confirmed, excluded.owner_confirmed),
+         stance = COALESCE(excluded.stance, career_evidence.stance)
        RETURNING *`,
     )
     .get(
@@ -457,6 +486,7 @@ export function addCareerEvidence(target: EvidenceTarget, input: EvidenceInput, 
       input.offset ?? null,
       input.documentHash ?? null,
       input.ownerConfirmed || input.sourceKind === "owner" ? 1 : 0,
+      input.stance ?? null,
       now,
     ) as EvidenceRow;
   return toEvidence(row);

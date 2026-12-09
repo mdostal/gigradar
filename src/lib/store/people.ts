@@ -90,6 +90,20 @@ export const PEOPLE_SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_interactions_person ON interactions(person_id, occurred_at)`,
   `CREATE INDEX IF NOT EXISTS idx_interactions_company ON interactions(company_id, occurred_at)`,
   `CREATE INDEX IF NOT EXISTS idx_interactions_gig ON interactions(gig_key, occurred_at)`,
+  // How the owner knows a person (warm leads, #391). One row per person. The
+  // owner's own words (how_known, warmth_tier, shared_context, notes) are
+  // only ever written by setRelationshipContext(); a detected connection
+  // only sets connection_degree.
+  `CREATE TABLE IF NOT EXISTS person_relationships (
+     person_id          INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
+     connection_degree  INTEGER CHECK (connection_degree IS NULL OR connection_degree IN (1, 2, 3)),
+     degree_source      TEXT,                -- where the degree came from: 'linkedin', 'owner', ...
+     how_known          TEXT,
+     warmth_tier        TEXT CHECK (warmth_tier IS NULL OR warmth_tier IN ('close', 'warm', 'acquaintance', 'dormant', 'never-met')),
+     shared_context     TEXT,
+     relationship_notes TEXT,
+     updated_at         TEXT NOT NULL
+   )`,
 ];
 
 const ready = new WeakSet<DatabaseSync>();
@@ -753,4 +767,162 @@ export function gigKeysForCompany(companyId: number, opts: DbOption = {}): strin
   return listGigs({}, { db })
     .filter((gig) => gig.company && companyMemoryKey(gig.company) === company.key)
     .map((gig) => gig.key);
+}
+
+export const WARMTH_TIERS = ["close", "warm", "acquaintance", "dormant", "never-met"] as const;
+export type WarmthTier = (typeof WARMTH_TIERS)[number];
+export type ConnectionDegree = 1 | 2 | 3;
+
+/** How the owner knows a person. Every field is null until someone says it. */
+export interface RelationshipContext {
+  personId: number;
+  /** 1 = a direct connection, 2 = a connection of a connection, 3 = further. */
+  connectionDegree: ConnectionDegree | null;
+  degreeSource: string | null;
+  /** In the owner's words: "worked together at X", "met at a meetup". */
+  howKnown: string | null;
+  warmthTier: WarmthTier | null;
+  /** Something both share that an outreach can mention: a past team, a school, a community. */
+  sharedContext: string | null;
+  relationshipNotes: string | null;
+  updatedAt: string | null;
+}
+
+interface RelationshipRow {
+  person_id: number;
+  connection_degree: number | null;
+  degree_source: string | null;
+  how_known: string | null;
+  warmth_tier: string | null;
+  shared_context: string | null;
+  relationship_notes: string | null;
+  updated_at: string;
+}
+
+function emptyRelationship(personId: number): RelationshipContext {
+  return { personId, connectionDegree: null, degreeSource: null, howKnown: null, warmthTier: null, sharedContext: null, relationshipNotes: null, updatedAt: null };
+}
+
+/** How the owner knows this person; all fields null when nothing is on record. */
+export function getRelationshipContext(personId: number, opts: DbOption = {}): RelationshipContext {
+  const row = open(opts).prepare("SELECT * FROM person_relationships WHERE person_id = ?").get(personId) as unknown as RelationshipRow | undefined;
+  if (!row) return emptyRelationship(personId);
+  return {
+    personId,
+    connectionDegree: row.connection_degree as ConnectionDegree | null,
+    degreeSource: row.degree_source,
+    howKnown: row.how_known,
+    warmthTier: row.warmth_tier as WarmthTier | null,
+    sharedContext: row.shared_context,
+    relationshipNotes: row.relationship_notes,
+    updatedAt: row.updated_at,
+  };
+}
+
+export interface RelationshipContextInput {
+  connectionDegree?: ConnectionDegree | null;
+  degreeSource?: string | null;
+  howKnown?: string | null;
+  warmthTier?: WarmthTier | null;
+  sharedContext?: string | null;
+  relationshipNotes?: string | null;
+}
+
+/** Saves what the owner said about how they know a person. Given values replace stored ones, null clears one, omitted values are kept. */
+export function setRelationshipContext(personId: number, input: RelationshipContextInput, opts: DbOption & { now?: string } = {}): RelationshipContext {
+  const db = open(opts);
+  const now = opts.now ?? new Date().toISOString();
+  if (input.warmthTier && !WARMTH_TIERS.includes(input.warmthTier)) throw new Error(`people memory: "${input.warmthTier}" is not a warmth tier`);
+  if (input.connectionDegree != null && ![1, 2, 3].includes(input.connectionDegree)) throw new Error("people memory: a connection degree is 1, 2 or 3");
+  return withTransaction(db, () => {
+    if (!db.prepare("SELECT 1 FROM people WHERE id = ?").get(personId)) throw new Error(`people memory: no person with id ${personId}`);
+    const current = getRelationshipContext(personId, { db });
+    const pick = <T>(given: T | null | undefined, stored: T | null): T | null => {
+      if (given === undefined) return stored;
+      if (typeof given === "string") return (given.trim() || null) as T | null;
+      return given;
+    };
+    const degree = pick(input.connectionDegree, current.connectionDegree);
+    const next = {
+      degree,
+      degreeSource: input.connectionDegree === undefined ? pick(input.degreeSource, current.degreeSource)
+        : degree === null ? null : (pick(input.degreeSource, null) ?? "owner"),
+      howKnown: pick(input.howKnown, current.howKnown),
+      warmthTier: pick(input.warmthTier, current.warmthTier),
+      sharedContext: pick(input.sharedContext, current.sharedContext),
+      relationshipNotes: pick(input.relationshipNotes, current.relationshipNotes),
+    };
+    db.prepare(
+      `INSERT INTO person_relationships (person_id, connection_degree, degree_source, how_known, warmth_tier, shared_context, relationship_notes, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(person_id) DO UPDATE SET connection_degree = excluded.connection_degree, degree_source = excluded.degree_source,
+         how_known = excluded.how_known, warmth_tier = excluded.warmth_tier, shared_context = excluded.shared_context,
+         relationship_notes = excluded.relationship_notes, updated_at = excluded.updated_at`,
+    ).run(personId, next.degree, next.degreeSource, next.howKnown, next.warmthTier, next.sharedContext, next.relationshipNotes, now);
+    return getRelationshipContext(personId, { db });
+  });
+}
+
+/**
+ * The canonical handle for a LinkedIn profile link ("linkedin.com/in/<slug>"),
+ * so the same profile seen as a full URL, with a query string or without
+ * "www." is one handle. Anything that is not a profile link is returned
+ * trimmed and lower-cased.
+ */
+export function linkedinProfileHandle(value: string): string {
+  const match = /(?:^|\/\/|\.)linkedin\.com\/(?:in|pub)\/([^/?#\s]+)/i.exec(value.trim());
+  return match ? `linkedin.com/in/${decodeURIComponent(match[1]!).toLowerCase()}` : value.trim().toLowerCase();
+}
+
+export interface NetworkConnectionInput {
+  name: string;
+  role?: string;
+  company?: UpsertCompanyInput;
+  /** Their LinkedIn profile link; it identifies the person across captures. */
+  profileUrl?: string;
+  handles?: PersonHandle[];
+  degree: ConnectionDegree;
+  /** Where the connection was seen: "linkedin", a board id, "owner". */
+  source: string;
+  /** An application this person is relevant to, and how (default "contact"). */
+  gigKey?: string;
+  relation?: string;
+}
+
+/**
+ * Saves a connection found on a network (a LinkedIn "people you know at"
+ * list, a hiring-team box) without creating a second row for someone
+ * already on record: the person is matched by profile link, any other
+ * handle, then by name and company, exactly as upsertPerson() does. The
+ * degree only ever moves closer (a 1st-degree tie is never downgraded by a
+ * later 2nd-degree sighting), and the owner's own words are never touched.
+ */
+export function recordNetworkConnection(input: NetworkConnectionInput, opts: DbOption & { now?: string } = {}): { person: StoredPerson; relationship: RelationshipContext; created: boolean } {
+  const db = open(opts);
+  const now = opts.now ?? new Date().toISOString();
+  const source = input.source.trim();
+  if (!source) throw new Error("people memory: a connection needs its source");
+  const handles = [...(input.handles ?? [])];
+  if (input.profileUrl) handles.push({ channel: "linkedin", handle: linkedinProfileHandle(input.profileUrl) });
+  return withTransaction(db, () => {
+    // An earlier save may hold the same profile as a raw link.
+    const raw = input.profileUrl ? findPersonByHandle({ channel: "linkedin", handle: input.profileUrl }, { db }) : undefined;
+    const before = (db.prepare("SELECT max(id) AS id FROM people").get() as { id: number | null }).id ?? 0;
+    const person = upsertPerson(
+      {
+        id: raw?.id,
+        name: input.name,
+        role: input.role,
+        company: input.company,
+        handles,
+        applications: input.gigKey ? [{ gigKey: input.gigKey, relation: input.relation ?? "contact" }] : undefined,
+      },
+      { db, now },
+    );
+    const current = getRelationshipContext(person.id, { db });
+    const relationship = current.connectionDegree !== null && current.connectionDegree <= input.degree
+      ? current
+      : setRelationshipContext(person.id, { connectionDegree: input.degree, degreeSource: source }, { db, now });
+    return { person: getPerson(person.id, { db })!, relationship, created: person.id > before };
+  });
 }
