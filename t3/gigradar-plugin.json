@@ -3,7 +3,7 @@
   "name": "gigradar",
   "server": {
     "command": "npm",
-    "args": ["--prefix", "@repo", "run", "mcp"],
+    "args": ["--silent", "--prefix", "@repo", "run", "mcp"],
     "env": {
       "XDG_DATA_HOME": "@dataHome",
       "GIGRADAR_DISABLE_NOTIFICATIONS": "1"

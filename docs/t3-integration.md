@@ -254,7 +254,7 @@ npm run t3:install -- --write  # merges it in (old file kept as settings.json.gi
 Then run **Restart agent session** in T3. Options: `--settings <path>`
 for another T3 home, `--data-home <dir>` to pin another data location.
 
-The entry runs `npm --prefix <checkout> run mcp` with two variables:
+The entry runs `npm --silent --prefix <checkout> run mcp` (suppressing npm's banner so MCP stdio stays pure JSON-RPC) with two variables (plus `XDG_CONFIG_HOME` when `--config-home` or `XDG_CONFIG_HOME` is set):
 
 - `XDG_DATA_HOME`: an absolute path, by default the parent of today's
   data directory, so every agent, the CLI and the local page read the
