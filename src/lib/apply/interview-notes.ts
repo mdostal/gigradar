@@ -36,8 +36,66 @@ function compact(text: string, limit = 180): string {
   return clean.length <= limit ? clean : `${clean.slice(0, limit - 1).replace(/\s+\S*$/u, "")}…`;
 }
 
+export interface CallOpeners {
+  openingLine: string;
+  thirtySecondBridge: string;
+  closer: string;
+}
+
+function buildOpeners(input: {
+  title: string;
+  company?: string | null;
+  type: RoundType;
+  firstPersonName?: string;
+  topStory?: string;
+  profile?: Pick<Profile, "roles" | "skills">;
+  safe: (text: string) => boolean;
+}): CallOpeners {
+  const { title, company, type, firstPersonName, topStory, profile, safe } = input;
+  const greeting = firstPersonName ? `Thanks for making time, ${firstPersonName}. ` : "Thanks for making time today. ";
+  const org = company?.trim() ? ` at ${company.trim()}` : "";
+  const rolePhrase = `${title}${org}`;
+
+  const openingByType: Record<RoundType, string> = {
+    recruiter: `${greeting}I'm excited to learn more about the ${rolePhrase} scope — happy to give a quick 60-second overview of my background or jump right into what you're looking for.`,
+    "hiring-manager": `${greeting}I've been looking forward to digging into the ${rolePhrase} role — I'd love to hear what the biggest priorities are for the first 90 days so I can focus on the most relevant work.`,
+    technical: `${greeting}Looking forward to working through the technical problems together — feel free to jump right into the architecture or exercise, and I'll talk through constraints and trade-offs as we go.`,
+    panel: `${greeting}Great to meet everyone — I'm happy to tailor my examples to each of your areas on the ${rolePhrase} team.`,
+    "ai-recorded": `Thanks for the opportunity to interview for ${rolePhrase}. I'll keep each answer crisp — starting with the outcome, my direct contribution, and the key trade-off.`,
+    assessment: `Confirming the prompt, constraints, and submission format first before writing code or analysis.`,
+    offer: `${greeting}I'm excited about the ${rolePhrase} opportunity and the team — I'd love to walk through the full package and alignment details together.`,
+    other: `${greeting}Before we dive in, what would make the next 20–30 minutes most useful for you on ${rolePhrase}?`,
+  };
+
+  const closerByType: Record<RoundType, string> = {
+    recruiter: "Before we wrap, what are the next steps in the process, who would I speak with next, and what's your target timeline?",
+    "hiring-manager": "Is there anything in my background you'd like me to go deeper on or clarify before next steps?",
+    technical: "If we had another week on this problem, here's the first thing I'd harden next — any other areas you'd like to probe?",
+    panel: "Thanks everyone — really enjoyed the conversation. What's the best next step from here?",
+    "ai-recorded": "Thanks again for your time — I'm excited about the role and happy to go deeper on any of these examples in the next round.",
+    assessment: "Double-check edge cases, README/notes, and submission link before sending.",
+    offer: "Thanks for walking through the details — I'll review everything carefully and follow up by [date] with any final questions.",
+    other: "Appreciate the time — what's the clearest next step from here, and is it better to follow up async or on a focused follow-up?",
+  };
+
+  const profileSummary = profile
+    ? [...profile.roles.slice(0, 2), ...profile.skills.slice(0, 3)].join(" · ")
+    : "";
+  const bridgeCandidate = topStory && safe(topStory)
+    ? `Most relevant to ${rolePhrase}: ${compact(topStory, 160)}`
+    : profileSummary && safe(profileSummary)
+    ? `My core background spans ${compact(profileSummary, 140)} — directly aligned with ${rolePhrase}.`
+    : `I've focused on hands-on delivery and leadership directly relevant to ${rolePhrase} — happy to walk through the closest example.`;
+
+  return {
+    openingLine: compact(openingByType[type], 220),
+    thirtySecondBridge: compact(bridgeCandidate, 220),
+    closer: compact(closerByType[type], 200),
+  };
+}
+
 export function interviewNotes(input: {
-  gig: Pick<Gig, "title" | "description" | "rate" | "employmentType">;
+  gig: Pick<Gig, "title" | "description" | "rate" | "employmentType"> & { company?: string | null };
   type: RoundType;
   prep: unknown;
   content: ContentItem[];
@@ -45,8 +103,9 @@ export function interviewNotes(input: {
   profile?: Pick<Profile, "roles" | "skills">;
   terms?: ApplicationTerms;
   privateRates?: number[];
+  people?: Array<{ name?: string; title?: string; email?: string }>;
 }) {
-  const { gig, type, content, answers, profile } = input;
+  const { gig, type, content, answers, profile, people } = input;
   const prep = input.prep as { likelyQuestions?: unknown; predictedQuestions?: unknown; questionsToAsk?: unknown } | null;
   const { terms } = input;
   const privateRates = new Set([terms?.hourlyFloor, terms?.annualFloor, ...(input.privateRates ?? [])]);
@@ -98,8 +157,20 @@ export function interviewNotes(input: {
   const unit = rate?.unit ?? (gig.employmentType === "full-time" ? "year" : undefined);
   const ask = unit === "year" ? terms?.annualAsk : unit === "hour" ? terms?.hourlyAsk : undefined;
   const quote = ask !== undefined && !privateRates.has(ask) ? `USD ${format(ask)} per ${unit}` : null;
+  const uniqueStories = [...new Set(stories)].slice(0, 3);
+  const firstPersonName = people?.find((p) => p.name?.trim())?.name?.trim().split(/\s+/u)[0];
+  const openers = buildOpeners({
+    title: gig.title,
+    company: gig.company,
+    type,
+    firstPersonName,
+    topStory: uniqueStories[0],
+    profile,
+    safe,
+  });
   return {
-    stories: [...new Set(stories)].slice(0, 3),
+    openers,
+    stories: uniqueStories,
     questions: rankedQuestions.map(([key, question]) => {
       const background = key === "tell me about yourself" && profile
         ? [...profile.roles.slice(0, 2), ...profile.skills.slice(0, 3)].join(" · ")
@@ -121,3 +192,5 @@ export function interviewNotes(input: {
     tip: TIPS[type],
   };
 }
+
+export type InterviewNotes = ReturnType<typeof interviewNotes>;

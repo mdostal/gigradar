@@ -126,6 +126,8 @@ const EXPECTED = {
   ingest_interview_invite: WRITE_IDEMPOTENT,
   record_interview_debrief: WRITE_IDEMPOTENT,
   generate_round_prep: WRITE,
+  get_call_cheatsheet: READ_ONLY,
+  email_call_cheatsheet: WRITE,
   save_config_section: WRITE,
   propose_config_edit: READ_ONLY,
   ingest_resume: WRITE,
