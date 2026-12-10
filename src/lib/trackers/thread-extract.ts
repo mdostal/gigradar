@@ -80,6 +80,9 @@ export function boardThreadExtractor(selectors: ThreadSelectors): PageExtractor<
   }, selectors);
 }
 
+/** One paint of the inbox. Older threads behind pagination or an inner
+ * scroller are not loaded. That behaviour was not verified on a signed-in
+ * Wellfound or LinkedIn inbox (PANT-2081). */
 export async function readThreadPreviews(page: Page, extractor: PageExtractor<TrackerThread>): Promise<TrackerThread[]> {
   await page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => {});
   return page.evaluate<TrackerThread[]>(extractor.script);

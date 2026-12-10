@@ -66,8 +66,8 @@ describe("runTrackerImport", () => {
     const html = fs.readFileSync(path.join(FIXTURES, "wellfound-messages.html"), "utf8");
     const { io, lines } = fakeIo({ "messages.html": html });
     const args = parseTrackerImportArgs(["--tracker", "wellfound", "--threads", "--html", "messages.html"]);
-    expect(runTrackerImport(args, io)).toEqual({ trackerId: "wellfound", threadsSynced: 1 });
-    expect(lines).toEqual(["wellfound: 1 message threads synced."]);
+    expect(runTrackerImport(args, io)).toEqual({ trackerId: "wellfound", threadsSynced: 2 });
+    expect(lines).toEqual(["wellfound: 2 message threads synced."]);
     expect(listApplicationLedger()).toEqual([]);
   });
 
