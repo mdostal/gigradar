@@ -185,9 +185,10 @@ describe("the same ledger whichever way the rows arrive", () => {
     servePages(WELLFOUND_SYNC_PAGES);
     const fetched = await syncTracker("wellfound", configFor("wellfound"), { now: AT });
     const afterFetch = ledgerState();
-    expect(listApplicationDue().filter((row) => row.kind === "needs-reply")).toMatchObject([
-      { company: "Fern Labs", evidence: "https://wellfound.com/jobs/messages/fern-84" },
-    ]);
+    expect(listApplicationDue().filter((row) => row.kind === "needs-reply")).toEqual(expect.arrayContaining([
+      expect.objectContaining({ company: "Fern Labs", evidence: "https://wellfound.com/jobs/messages/fern-84" }),
+      expect.objectContaining({ company: "Northwind Studio", evidence: "https://wellfound.com/jobs/messages/northwind-19" }),
+    ]));
     expect(fetched.rows).toBe(3);
     expect(fetched.found.map((f) => [f.gigKey, f.gigCreated])).toEqual([["wellfound:4100200-founding-cto", false], ["wellfound:4100201", true]]);
     expect(fetched.moved.map((m) => [m.gigKey, m.to])).toEqual([["mail-digest:d-17", "expired"]]);
@@ -211,7 +212,7 @@ describe("the same ledger whichever way the rows arrive", () => {
     const fromRows = importTrackerRows("wellfound", { rows, takenAt: AT });
     expect(ledgerState()).toEqual(afterFetch);
     const { threadsSynced, ...applicationResult } = fetched;
-    expect(threadsSynced).toBe(1);
+    expect(threadsSynced).toBe(2);
     expect(fromRows).toEqual(applicationResult);
   });
 

@@ -4,7 +4,8 @@ import { parseHTML } from "linkedom";
 import { expect, it } from "vitest";
 import { listApplicationDue } from "../../store/application-due.js";
 import { listInteractions } from "../../store/people.js";
-import { linkedinTracker } from "../linkedin.js";
+import { isOnLinkedInMessages, linkedinTracker } from "../linkedin.js";
+import { VerificationChallengeError } from "../../sources/verification-challenge.js";
 import { reconcileTrackerThreads } from "../reconcile.js";
 import { isOnWellfoundMessages, wellfoundTracker } from "../wellfound.js";
 import { seedApplication, seedGig, useTrackerDb } from "./tracker-test-helpers.js";
@@ -30,23 +31,28 @@ it.each([
 
   const html = fixture(`${tracker.id}-messages`);
   const inbound = threads.parse(html);
-  expect(inbound).toHaveLength(1);
-  expect(inbound[0]).toMatchObject({
+  const primary = inbound.find((thread) => thread.counterpart === counterpart);
+  expect(primary).toMatchObject({
     counterpart, company, excerpt, direction: "inbound", lastMessageAt: "2026-12-01T09:00:00.000Z",
   });
+  expect(inbound.map((thread) => thread.counterpart).sort()).toEqual([counterpart, "Quinn Hale"].sort());
+  expect(inbound.some((thread) => /yesterday|no sender|lee shore/i.test(thread.counterpart))).toBe(false);
   expect(runInNewContext(threads.extractorScript, { document: parseHTML(html).document, URL })).toEqual(inbound);
 
   reconcileTrackerThreads(tracker, inbound, { now: "2026-12-01T09:01:00Z" });
-  expect(dueReplies()).toMatchObject([{ gigKey, company, evidence: inbound[0]!.url }]);
-  expect(listInteractions()).toMatchObject([{ gigKey, personId: expect.any(Number), companyId: expect.any(Number) }]);
+  expect(dueReplies()).toEqual(expect.arrayContaining([expect.objectContaining({ gigKey, company, evidence: primary!.url })]));
+  expect(listInteractions()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ gigKey, personId: expect.any(Number), companyId: expect.any(Number) }),
+  ]));
 
   const outbound = threads.parse(fixture(`${tracker.id}-messages-replied`));
   expect(outbound).toHaveLength(1);
-  expect(outbound[0]).toMatchObject({
-    id: inbound[0]!.id, direction: "outbound", lastMessageAt: "2026-12-01T10:00:00.000Z",
+  expect(outbound.find((thread) => thread.counterpart === counterpart)).toMatchObject({
+    id: primary!.id, direction: "outbound", lastMessageAt: "2026-12-01T10:00:00.000Z",
   });
   reconcileTrackerThreads(tracker, outbound, { now: "2026-12-01T10:01:00Z" });
-  expect(dueReplies()).toHaveLength(0);
+  expect(dueReplies().map((row) => row.evidence)).not.toContain(primary!.url);
+  expect(dueReplies().some((row) => row.company === "Northwind Studio")).toBe(true);
 });
 
 it.each([
@@ -58,4 +64,17 @@ it.each([
 ])("Wellfound inbox auth check: $url -> $signedIn", async ({ url, title, signedIn }) => {
   const page = { url: () => url, title: async () => title, textContent: async () => "Continue with Google" };
   expect(await isOnWellfoundMessages(page)).toBe(signedIn);
+});
+
+it.each([
+  { url: "https://www.linkedin.com/messaging/", signedIn: true },
+  { url: "https://www.linkedin.com/messaging/thread/cedar-42/", signedIn: true },
+  { url: "https://www.linkedin.com/feed/", signedIn: false },
+  { url: "https://www.linkedin.com/uas/login", signedIn: false },
+])("LinkedIn inbox auth check: $url -> $signedIn", ({ url, signedIn }) => {
+  expect(isOnLinkedInMessages({ url: () => url })).toBe(signedIn);
+});
+
+it("LinkedIn inbox auth check throws on a checkpoint", () => {
+  expect(() => isOnLinkedInMessages({ url: () => "https://www.linkedin.com/checkpoint/challenge/" })).toThrow(VerificationChallengeError);
 });

@@ -243,6 +243,20 @@ function checkAddress(page: Page, asked: string): boolean {
 }
 
 /**
+ * Messaging auth. A stale session that leaves `/messaging/` (feed, jobs, home)
+ * must not look signed in: `checkAddress` only rejects login and checkpoint
+ * URLs. Not verified against a live inbox (PANT-2081); the path rule matches
+ * the Wellfound inbox redirect seen on 2026-12-08.
+ */
+export function isOnLinkedInMessages(page: Pick<Page, "url">): boolean {
+  const at = page.url();
+  if (!checkAddress(page as Page, MESSAGES_URL)) return false;
+  const path = new URL(at).pathname.replace(/\/$/, "") || "/";
+  const inbox = new URL(MESSAGES_URL).pathname.replace(/\/$/, "");
+  return path === inbox || path.startsWith(`${inbox}/`);
+}
+
+/**
  * Presses the pager's "Next" when there is one and it is enabled. Returns
  * whether it was pressed.
  *
@@ -424,7 +438,7 @@ const threads: TrackerThreadsPage = {
       cdpUrl,
       allowedOrigins: [...ALLOWED_ORIGINS],
       url: MESSAGES_URL,
-      isAuthenticated: async (page) => checkAddress(page, MESSAGES_URL),
+      isAuthenticated: async (page) => isOnLinkedInMessages(page),
       attended: false,
     }, (page) => readThreadPreviews(page, THREAD_EXTRACTOR));
   },
