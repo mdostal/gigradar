@@ -34,13 +34,13 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Page } from "playwright";
 import type { ApplyProfileConfig, Profile } from "../types.js";
-import { createAnthropicClient } from "../config/llm-client.js";
+import { createAnthropicClient, DEFAULT_ANTHROPIC_MODEL } from "../config/llm-client.js";
 import type { LlmCredential } from "../config/env-store.js";
 import { buildApplicantDataBlock } from "./draft.js";
 
 const MODULE_PREFIX = "gigradar profile-assist-loop";
 
-/** Hard per-session turn cap (design-discussion.md's risk mitigation) — prevents a runaway loop from looping forever or running up unbounded API cost. */
+/** Limits repeated model calls and live browser actions in each assist session. */
 export const MAX_TURNS = 40;
 
 const READ_TOOL = "read";
@@ -479,9 +479,10 @@ export async function advanceLoopTurn(
 
   const client = createAnthropicClient(credential);
   const response = await client.messages.create({
-    model: "claude-opus-5",
-    max_tokens: 2048,
+    model: DEFAULT_ANTHROPIC_MODEL,
+    max_tokens: 2048, // Bounds output cost for a turn that proposes a single tool call.
     tools: backend === "vision" ? LOOP_TOOLS_VISION : LOOP_TOOLS,
+    // Each turn handles one tool call, including any approval or client fulfillment it requires.
     tool_choice: { type: "any", disable_parallel_tool_use: true },
     messages: entry.history,
   });

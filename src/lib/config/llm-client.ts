@@ -58,6 +58,8 @@ import {
   type HeimdallLane,
 } from "./heimdall-router.js";
 
+export const DEFAULT_ANTHROPIC_MODEL = "claude-opus-5";
+
 /**
  * Model IDs are deliberately NOT user-configurable (yet) — every call site
  * already picks a fixed, tested model per provider. Anthropic's stays
@@ -69,7 +71,7 @@ import {
  * API on 2026-11-30 (PANT-1567: no Gemini below 4 outside flash roles).
  */
 const PROVIDER_MODEL_IDS = {
-  anthropic: "claude-opus-5",
+  anthropic: DEFAULT_ANTHROPIC_MODEL,
   openai: "gpt-5.1",
   google: "gemini-4-neon",
 } as const;
