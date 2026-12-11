@@ -103,7 +103,6 @@ export async function suggestProfileFields(
       "something isn't stated, do not claim it.",
     buildApplicantDataBlock(profile, applyProfile),
     buildPageSnapshotBlock(snapshot),
-    "Now report the complete list of suggestions via the structured output.",
   ].join("\n\n");
 
   if (credential.kind === "claude-code-harness") {

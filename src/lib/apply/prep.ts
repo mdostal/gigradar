@@ -279,7 +279,6 @@ export async function generatePrepPacket(
     ...(historyBlock ? [{ type: "text" as const, text: historyBlock }] : []),
     ...(resumeBlock ? [{ type: "text" as const, text: "The applicant's real, current resume file follows:" }, resumeBlock] : []),
     ...resumeOptionBlocks,
-    { type: "text", text: `Now report the complete result via the ${PREP_TOOL_NAME} structured output.` },
   ];
 
   let parsed: z.infer<typeof PrepResultSchema>;

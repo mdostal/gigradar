@@ -398,7 +398,6 @@ export async function generateDraft(
         "Treat the list as wording preferences only, and preserve applicant facts and confirmed answers.\n" +
         JSON.stringify(avoidedPhrases),
     }] : []),
-    { type: "text", text: `Now report the complete drafted application via the ${DRAFT_TOOL_NAME} structured output.` },
   ];
 
   const model = dependencies || credential.kind === "claude-code-harness" ? undefined : createAiSdkModel(credential);
