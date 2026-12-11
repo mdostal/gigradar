@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_ANTHROPIC_MODEL } from "../../config/llm-client.js";
 import type { ApplyProfileConfig, Profile } from "../../types.js";
 
 // Mocked Anthropic client — ZERO real API calls in this automated suite,
@@ -122,6 +123,11 @@ describe("advanceLoopTurn: guided mode defers execution for approval", () => {
 
     expect(event).toEqual({ type: "click", ref: "e3", value: undefined, reason: "save it", pending: true, executed: false });
     expect(page.click).not.toHaveBeenCalled();
+    expect(mockCreate).toHaveBeenLastCalledWith(expect.objectContaining({
+      model: DEFAULT_ANTHROPIC_MODEL,
+      max_tokens: 2048,
+      tool_choice: { type: "any", disable_parallel_tool_use: true },
+    }));
   });
 
   it("advancing again while an approval is pending throws, without calling the LLM", async () => {
