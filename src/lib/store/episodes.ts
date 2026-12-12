@@ -255,6 +255,21 @@ export function setEpisodeCursor(source: string, cursor: string, opts: WriteOpts
     .run(source, cursor, opts.now ?? new Date().toISOString());
 }
 
+/**
+ * Claims `localDay` for the scheduler's daily intake run (kept in
+ * episode_cursors under a reserved key). False when that day, or a later
+ * one, was already claimed.
+ */
+export function claimEpisodeIntakeDay(localDay: string, opts: WriteOpts = {}): boolean {
+  const changes = open(opts)
+    .prepare(
+      "INSERT INTO episode_cursors (source, cursor, updated_at) VALUES ('_intake_day', ?, ?) " +
+        "ON CONFLICT(source) DO UPDATE SET cursor = excluded.cursor, updated_at = excluded.updated_at WHERE episode_cursors.cursor < excluded.cursor",
+    )
+    .run(localDay, opts.now ?? new Date().toISOString()).changes;
+  return Number(changes) === 1;
+}
+
 // ---------------------------------------------------------------------------
 // The consolidation queue
 

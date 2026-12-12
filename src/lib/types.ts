@@ -676,6 +676,33 @@ export interface Config {
    * nothing else changes. See `AccountConfig` below and `src/lib/accounts/`.
    */
   accounts?: AccountConfig[];
+  /**
+   * Episodic intake (PANT-2180, #400): the scheduled Circleback sync and git
+   * commit summaries that feed the consolidation review queue (debrief mail
+   * arrives through the mail sweep). Omitted => no intake job runs. See `EpisodesConfig` below and
+   * `src/lib/episodes/`.
+   */
+  episodes?: EpisodesConfig;
+  /**
+   * Career Growth / Skill-Bridge (PANT-2180): role archetypes the owner
+   * measures their graph against. See `src/lib/career-growth/`.
+   */
+  careerGrowth?: CareerGrowthConfig;
+}
+
+/** Episodic intake settings. Every field is optional; absent means off. */
+export interface EpisodesConfig {
+  /** How the owner appears in meetings and mail, so they are never proposed as a contact. */
+  owner?: { names?: string[]; emails?: string[] };
+  /** Circleback meeting notes. `apiKey` is always an "env:VAR_NAME" reference. */
+  circleback?: { apiKey: string; enabled?: boolean };
+  /** Weekly commit summaries from local repos, filtered by author. */
+  git?: { repos: Array<{ path: string; name?: string }>; authors: string[]; days?: number };
+}
+
+/** Career Growth settings. */
+export interface CareerGrowthConfig {
+  archetypes?: Array<{ name: string; description?: string; requirements: Array<{ name: string; weight?: number }> }>;
 }
 
 /** How an account signs in. A label only; gigradar never signs in with it. */
