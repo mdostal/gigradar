@@ -3747,7 +3747,7 @@ A free-text statement is not turned into a rule automatically: whoever
 saves it (the owner's agent through `save_profile_rule`) picks the rule
 shape, and the statement is kept beside it.
 
-## Career knowledge graph (`src/lib/store/career-graph.ts`, `src/lib/career-graph/`, PANT-2011)
+## Career knowledge graph (`src/lib/experience-graph/`, `src/lib/career-graph/`, PANT-2011, PANT-2178)
 
 The career tree (above) is a per-document extraction. The career
 knowledge graph is the one queryable record every source feeds: what the
@@ -3755,19 +3755,35 @@ owner built, where, with what, in which domains, with what result, and
 what transfers. It lives in `gigs.db` (the owner's data directory), never
 in this repo.
 
+- **Module boundary (Experience Graph, PANT-2178).** The store, schema
+  and freshness live in `src/lib/experience-graph/`. The module takes its
+  database by injection (`configureExperienceGraphStorage({ defaultDb,
+  withTransaction })`, or `opts.db` per call) and imports only node
+  builtins, its own files and the pure `src/lib/store/text-key.ts`.
+  Nothing from `sources/`, `apply/`, `submit/`, `trackers/` or the
+  host's db layer; `__tests__/boundary.test.ts` walks the import graph
+  and fails otherwise. `src/lib/store/career-graph.ts` is gigradar's
+  binding: it plugs in `getDb()`/`withTransaction()` and re-exports the
+  module, so existing importers are unchanged.
 - **Schema** (created on first use by `ensureCareerGraphSchema()`):
   - `career_nodes`: one row per `(kind, key)`. Kinds are `project`,
-    `employer`, `role`, `client`, `skill`, `domain`, `deployment` and
-    `outcome`. The key is the folded name; an employer's or client's key
+    `employer`, `role`, `client`, `skill`, `domain`, `deployment`,
+    `outcome`, and since v2 `education`, `coursework`, `concept`,
+    `methodology`, `certification` and `milestone`. The key is the folded name; an employer's or client's key
     drops the legal suffix. `attributes` is JSON, merged on upsert: a key
     given replaces the value, a key left out or `null` keeps the stored
     one, so a later source with less detail never erases a fact.
   - `career_edges`: typed, one per `(from, to, relation)`. Relations are
     `role_at`, `client_of`, `part_of`, `uses_skill`, `in_domain`,
-    `deployed_as`, `achieved`, `cross_knowledge` and `related_to`. A
-    `cross_knowledge` edge (transferable experience, e.g. POS work to
-    financial services) must carry a rationale; the table refuses one
-    without.
+    `deployed_as`, `achieved`, `cross_knowledge`, `related_to`, and since
+    v2 `prerequisite_of`, `transfers_to`, `practiced_in`, `learned_in`
+    and `evidenced_by` (directions are documented on
+    `CAREER_EDGE_RELATIONS`). A `cross_knowledge` or `transfers_to` edge
+    (transferable experience, e.g. POS work to financial services) must
+    carry a rationale; the table refuses one without. `transfers_to` may
+    also name the ESCO / O*NET concept bridging its ends in `bridge_ref`.
+    Search and `assessKnowledge()` treat both as a transfer, never as
+    direct experience.
   - `career_skill_versions`: a skill's version history (`Java 1.4`,
     `Java 21`, `Spring Boot 1.5`...) with optional start, end and note,
     listed as a timeline.
@@ -3777,6 +3793,38 @@ in this repo.
     confirmed it.
   - `career_facets`: the deep dive's answers per node and facet, or
     `skipped`.
+- **Bi-temporal and mastery fields (v2, PANT-2178).** Nodes and edges
+  carry `valid_from`/`valid_to` (when it was true in the owner's life,
+  partial ISO dates such as `2019` or `2019-05`), `recorded_at`/
+  `invalidated_at` (when the graph started and stopped believing it),
+  `supersedes_id`, `evidence_refs` (JSON list), `confidence` (0..1 or
+  unset) and `confirmation_state` (`inferred`, `proposed`,
+  `owner_confirmed`). Nodes add `fluency_tier` (`exposure`, `working`,
+  `proficient`, `architect`, `rusty`) and `last_practiced_at`. Writes
+  merge like attributes: a value given replaces, null keeps, references
+  are added, the confirmation state only rises and `last_practiced_at`
+  only moves later. Nothing is deleted to correct a fact:
+  `invalidateCareerNode()`, `supersedeCareerNode()` and
+  `invalidateCareerEdge()` stamp `invalidated_at` and keep the row and
+  its evidence. `listCareerNodes`/`listCareerEdges` take `validAt`,
+  `knownAt` and `current`; with none they return every row, as before.
+  Search and assessment read only current rows.
+- **Freshness** (`src/lib/experience-graph/freshness.ts`) is computed on
+  read, never stored: FSRS retrievability `(1 + 19/81 * t / S)^-0.5`
+  from `last_practiced_at` (or `valid_to`), with stability `S` by tier
+  (45 days for exposure or rusty up to 6 years for architect), 0.9 when
+  `t = S`, rusty below 0.7. With no date it is null (unknown), never 0.
+  `getCareerNodeDetail()` returns it; `get_career_graph` lists
+  `freshnessScore`.
+- **Migration.** Widening the kind and relation CHECKs needs a table
+  rebuild. `ensureCareerGraphSchema()` detects a v1 store
+  (`needsExperienceGraphV2()`) and, in one transaction, copies nodes,
+  edges, skill versions and facets into v2 tables keeping every id, drops
+  the old tables children first (so no cascade fires) and renames the new
+  ones. Evidence rows are untouched. It backfills `recorded_at` from
+  `created_at`, valid time from dated `start`/`end` attributes, and
+  `owner_confirmed` where owner-confirmed evidence exists. Running it
+  again changes nothing.
 - **No false negatives.** The graph records only what a source states or
   the owner confirms. A missing field stays unset; ingestion never writes
   "no" or "none". `assessKnowledge()` (MCP `get_knowledge_assessment`)

@@ -44,7 +44,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_profile_tree` | read-only | The imported career tree with your rules applied: date variants, source passages, and what each rule changed. |
 | `search_profile` | read-only | Relevant imported career nodes and their source passages. |
 | `save_profile_rule` | write, idempotent | Save one correction you stated about your career tree (same employer, not an employer, dates, rename, remove). It always wins over the documents. |
-| `get_career_graph` | read-only | The career knowledge graph: counts and nodes, or one node with its evidence, deep-dive answers, skill versions and edges. |
+| `get_career_graph` | read-only | The career knowledge graph: counts and nodes (with valid time, fluency tier, freshness score and confirmation state; filter by `kind` or `validAt`), or one node with its freshness, evidence, deep-dive answers, skill versions and edges. |
 | `search_career_graph` | read-only | Career graph nodes matching a query, with the matching evidence passages. |
 | `get_knowledge_assessment` | read-only | Whether the graph backs a requirement: `direct` (with evidence), `cross_knowledge` (with your transfer rationale) or `unknown` (ask; never a gap). |
 | `propose_cross_knowledge` | read-only | Proposed transferable-experience links from industry signals in your projects, employers and clients. Writes nothing. |
