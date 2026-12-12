@@ -17,6 +17,20 @@
 //   review flagged (`unverified-negative`, `unsourced`, PANT-2010). One
 //   session is active at a time; others are paused and can be resumed.
 //
+// The adaptive interview (PANT-2179) runs over the whole career instead of
+// one topic: it places the owner by career depth (early, mid, staff/exec,
+// detected from the graph or given), plans chapters for it with the pure
+// planner in src/lib/experience-graph/interviewer.ts (coursework first for a
+// new graduate, a company/era sweep then flagship systems, trade-offs,
+// leadership and incidents for a veteran), and in each chapter asks the gap
+// worth most (an ambiguous claim, a missing number, an unlinked transfer, a
+// rusty skill) until the chapter's question budget is spent. Answers come
+// typed or as voice transcripts; "keep going", "skip chapter" and "wrap up"
+// steer it. In a `staged` session (the default) what the agent extracts
+// from an answer is written as `proposed`, one proposal per fact, and only
+// becomes `owner_confirmed` when the owner confirms it; the owner's own
+// words are kept as confirmed evidence at once.
+//
 // The conversation itself (phrasing, reading the owner's answer for
 // structure) belongs to whoever drives it: an agent over MCP passes what it
 // extracted as `extracted`; the CLI asks for it. This module stays
@@ -26,15 +40,25 @@ import { listDrafts } from "../store/drafts.js";
 import { getDb, withTransaction } from "../store/db.js";
 import {
   addCareerEvidence,
+  confirmCareerEvidenceBySource,
+  confirmCareerRows,
+  DEPTH_PACING,
+  detectCareerDepth,
   findCareerEdge,
   findCareerNode,
   getCareerNode,
   linkCareerNodes,
   listAllCareerEvidence,
   listCareerEdges,
+  listCareerEvidence,
   listCareerFacets,
   listCareerNodes,
   listSkillVersions,
+  INTERVIEW_CONTROLS,
+  parseVoiceTranscript,
+  planChapters,
+  probeKey,
+  rankGapProbes,
   removeCareerEdge,
   removeCareerEvidenceBySource,
   removeCareerNode,
@@ -43,26 +67,43 @@ import {
   saveCareerFacet,
   setCareerNodeSummary,
   upsertCareerNode,
+  type CareerDepth,
+  type CareerDepthProfile,
   type CareerEdgeRelation,
   type CareerEvidence,
   type CareerFacet,
   type CareerNode,
   type CareerNodeKind,
+  type CareerTemporalInput,
+  type EvidenceInput,
+  type FluencyTier,
+  type GraphSnapshot,
+  type InterviewControl,
 } from "../store/career-graph.js";
 import {
   addInterviewFocus,
+  addInterviewProposal,
   addInterviewTurn,
   createInterviewSession,
   getActiveInterviewSession,
+  getInterviewProposal,
   getInterviewSession,
+  listInterviewProposals,
   listInterviewSessions,
   listInterviewTurns,
   markInterviewTurnRetracted,
+  setInterviewProgress,
+  setInterviewProposalPayload,
+  setInterviewProposalStatus,
   setInterviewSessionStatus,
   setInterviewTurnMutations,
+  type InterviewConfirmation,
+  type InterviewModality,
   type InterviewMutation,
   type InterviewOrigin,
   type InterviewProbe,
+  type InterviewProposal,
+  type InterviewProposalPayload,
   type InterviewSession,
   type InterviewStatus,
   type InterviewTurn,
@@ -318,6 +359,8 @@ export interface InterviewQuestion {
   facet: CareerFacet | null;
   probe: InterviewProbe;
   text: string;
+  /** Adaptive interviews: the key of the chapter the question belongs to. */
+  chapter?: string | null;
 }
 
 const CHOICE = /\b(chose|choose|chosen|picked|pick|went with|opted|decided|switched|migrated|moved (from|to|off)|replaced|instead of|rather than|adopted|standardi[sz]ed on)\b/i;
@@ -333,14 +376,19 @@ const METRIC_PROBE: Partial<Record<CareerFacet, (n: string) => string>> = {
   decisions: (n) => `What did that decision on ${n} change, measurably? Cost, speed, incidents, delivery time.`,
 };
 
-/** Picks a follow-up on the facet just answered, or null to move on. Each probe is asked once per facet; at most two follow-ups. */
+/**
+ * Picks a follow-up on the facet just answered, or null to move on. Each
+ * probe is asked once per facet; at most `maxFollowUps` follow-ups (two,
+ * unless an adaptive interview's depth paces it otherwise).
+ */
 export function chooseFollowUp(
   node: { name: string },
   facet: CareerFacet,
   answer: string,
   asked: ReadonlySet<InterviewProbe>,
+  maxFollowUps = 2,
 ): { probe: InterviewProbe; text: string } | null {
-  if (asked.size - (asked.has("gap") ? 1 : 0) - (asked.has("confirm") ? 1 : 0) >= 2) return null;
+  if (asked.size - (asked.has("gap") ? 1 : 0) - (asked.has("confirm") ? 1 : 0) >= maxFollowUps) return null;
   if (facet === "dates" || facet === "links" || facet === "summary") return null;
   const n = node.name;
   if (!asked.has("metric") && METRIC_PROBE[facet] && !hasMetric(answer)) return { probe: "metric", text: METRIC_PROBE[facet]!(n) };
@@ -417,6 +465,107 @@ function nextGapQuestion(session: InterviewSession, opts: DbOption): InterviewQu
   return null;
 }
 
+// ---------------------------------------------------------------- adaptive chapters (PANT-2179)
+
+/** The current graph as the adaptive planner (src/lib/experience-graph/interviewer.ts) reads it. */
+export function buildGraphSnapshot(opts: DbOption = {}): GraphSnapshot {
+  const nodes = listCareerNodes({ current: true }, opts);
+  const ids = new Set(nodes.map((node) => node.id));
+  return {
+    nodes: nodes.map((node) => ({
+      id: node.id,
+      kind: node.kind,
+      name: node.name,
+      summary: node.summary,
+      attributes: node.attributes as Record<string, unknown>,
+      validFrom: node.validFrom,
+      validTo: node.validTo,
+      confirmationState: node.confirmationState,
+      fluencyTier: node.fluencyTier,
+      lastPracticedAt: node.lastPracticedAt,
+    })),
+    edges: listCareerEdges({ current: true }, opts)
+      .filter((edge) => ids.has(edge.fromId) && ids.has(edge.toId))
+      .map((edge) => ({ id: edge.id, fromId: edge.fromId, toId: edge.toId, relation: edge.relation, confirmationState: edge.confirmationState })),
+    evidence: listAllCareerEvidence(opts).map((item) => ({
+      target: item.target,
+      sourceKind: item.sourceKind,
+      passage: item.passage,
+      ownerConfirmed: item.ownerConfirmed,
+      stance: item.stance,
+    })),
+    facets: nodes.flatMap((node) => listCareerFacets(node.id, opts).map((facet) => ({ nodeId: facet.nodeId, facet: facet.facet, status: facet.status, value: facet.value }))),
+  };
+}
+
+/** Where an adaptive interview stands: the chapter being asked and how much of its budget is spent. */
+export interface InterviewChapterProgress {
+  key: string;
+  title: string;
+  /** 1-based. */
+  index: number;
+  total: number;
+  asked: number;
+  budget: number;
+}
+
+function chapterProgress(session: InterviewSession): InterviewChapterProgress | null {
+  const chapter = session.chapters[session.chapterIndex];
+  if (!chapter) return null;
+  return { key: chapter.key, title: chapter.title, index: session.chapterIndex + 1, total: session.chapters.length, asked: chapter.asked, budget: chapter.budget };
+}
+
+/** Probe keys (probeKey()) of every question asked this session that is not taken back. */
+function askedKeys(turns: InterviewTurn[]): Set<string> {
+  return new Set(
+    turns
+      .filter((turn) => !turn.retractedAt && turn.role === "interviewer" && turn.nodeId !== null)
+      .map((turn) => probeKey(turn.nodeId!, turn.probe ?? "gap", turn.facet)),
+  );
+}
+
+/**
+ * The next question of an adaptive interview: the best-ranked gap probe of
+ * the current chapter, or its open prompt when the graph holds nothing for
+ * it yet. A chapter ends when its budget is spent or nothing is left to ask
+ * in it; the next pending one opens with its intro. Saves the progress.
+ */
+function nextAdaptiveQuestion(session: InterviewSession, opts: DbOption): InterviewQuestion | null {
+  const profile = session.depthProfile ?? "mid_career";
+  const turns = listInterviewTurns(session.id, opts).filter((turn) => !turn.retractedAt);
+  const asked = askedKeys(turns);
+  const snapshot = buildGraphSnapshot(opts);
+  const chapters = session.chapters.map((chapter) => ({ ...chapter, nodeIds: [...chapter.nodeIds] }));
+  let index = session.chapterIndex;
+  let question: InterviewQuestion | null = null;
+  for (; index < chapters.length; index++) {
+    const chapter = chapters[index]!;
+    if (chapter.status !== "pending") continue;
+    if (chapter.asked < chapter.budget) {
+      const opened = turns.some((turn) => turn.role === "interviewer" && turn.chapter === chapter.key);
+      if (chapter.nodeIds.length) {
+        const best = rankGapProbes(snapshot, { profile, nodeIds: chapter.nodeIds, facets: chapter.facets, asked, leadProbe: chapter.leadProbe })[0];
+        if (best) question = { nodeId: best.nodeId, nodeName: best.nodeName, facet: best.facet, probe: best.probe, text: best.text, chapter: chapter.key };
+      } else if (chapter.openPrompt && !opened) {
+        question = { nodeId: null, nodeName: null, facet: null, probe: "chapter", text: chapter.openPrompt, chapter: chapter.key };
+      }
+      if (question) {
+        if (!opened) question.text = `${chapter.intro} ${question.text}`;
+        chapter.asked++;
+        break;
+      }
+    }
+    chapter.status = "done";
+  }
+  setInterviewProgress(session.id, { chapters, chapterIndex: index }, opts);
+  return question;
+}
+
+/** The next question of any session: the adaptive chapters when it has them, else the next unanswered facet of its focus. */
+function nextQuestion(session: InterviewSession, opts: DbOption): InterviewQuestion | null {
+  return session.chapters.length ? nextAdaptiveQuestion(session, opts) : nextGapQuestion(session, opts);
+}
+
 // ---------------------------------------------------------------- briefs
 
 export interface InterviewBrief {
@@ -486,6 +635,12 @@ export interface InterviewState {
   question: InterviewQuestion | null;
   /** When the topic is covered: what to talk about next. */
   suggestions?: InterviewTopicSuggestion[];
+  /** Adaptive interviews: the career depth found, and why. */
+  depth?: CareerDepth;
+  /** Adaptive interviews: the chapter being asked. */
+  chapter?: InterviewChapterProgress | null;
+  /** Extracted facts still waiting for the owner's confirmation. */
+  pendingProposals?: InterviewProposal[];
 }
 
 export interface StartInterviewInput {
@@ -495,6 +650,16 @@ export interface StartInterviewInput {
   /** A key from suggestInterviewTopics(). */
   suggestionKey?: string;
   origin?: InterviewOrigin;
+  /**
+   * Run the adaptive whole-career interview, its chapters planned for this
+   * career depth; `auto` detects the depth from the graph's dated roles.
+   * Not combined with `nodeId` or `suggestionKey`.
+   */
+  depthProfile?: "auto" | CareerDepthProfile;
+  /** How the owner will answer; set from the answers when not given. */
+  modality?: InterviewModality;
+  /** `staged` (default): extracted facts wait for the owner's confirmation. `immediate`: saved owner-confirmed at once. */
+  confirmation?: InterviewConfirmation;
 }
 
 function resolveTopic(input: StartInterviewInput, opts: DbOption): { topic: string; focus: number[]; reason: string | null; blocker?: InterviewTopicSuggestion["blocker"]; resume?: number } {
@@ -522,7 +687,10 @@ function resolveTopic(input: StartInterviewInput, opts: DbOption): { topic: stri
 
 function postQuestion(session: InterviewSession, question: InterviewQuestion | null, opts: DbOption): void {
   if (!question) return;
-  addInterviewTurn({ sessionId: session.id, role: "interviewer", text: question.text, nodeId: question.nodeId, facet: question.facet, probe: question.probe }, opts);
+  addInterviewTurn(
+    { sessionId: session.id, role: "interviewer", text: question.text, nodeId: question.nodeId, facet: question.facet, probe: question.probe, chapter: question.chapter ?? null },
+    opts,
+  );
 }
 
 function requirementQuestion(topic: string, blocker?: InterviewTopicSuggestion["blocker"]): InterviewQuestion {
@@ -542,14 +710,61 @@ function requirementQuestion(topic: string, blocker?: InterviewTopicSuggestion["
 export function startCareerInterview(input: StartInterviewInput = {}, opts: DbOption = {}): InterviewState {
   const db = opts.db ?? getDb();
   const write = { ...opts, db };
+  if (input.depthProfile) {
+    if (input.nodeId !== undefined || input.suggestionKey) throw new Error("depthProfile runs the whole-career interview: drop nodeId and suggestionKey");
+    return startAdaptiveInterview(input, write);
+  }
   const resolved = resolveTopic(input, write);
   if (resolved.resume !== undefined) return resumeCareerInterview(resolved.resume, write);
   return withTransaction(db, () => {
-    const session = createInterviewSession({ topic: resolved.topic, focusNodeIds: resolved.focus, origin: input.origin ?? "owner", reason: resolved.reason }, write);
+    const session = createInterviewSession(
+      { topic: resolved.topic, focusNodeIds: resolved.focus, origin: input.origin ?? "owner", reason: resolved.reason, modality: input.modality, confirmation: input.confirmation },
+      write,
+    );
     const brief = buildInterviewBrief(session.focusNodeIds, write);
     const question = session.focusNodeIds.length && !resolved.blocker ? nextGapQuestion(session, write) : requirementQuestion(resolved.topic, resolved.blocker);
     postQuestion(session, question, write);
     return { session: getInterviewSession(session.id, write)!, brief, question, suggestions: question ? undefined : suggestInterviewTopics({ ...write, limit: 5 }) };
+  });
+}
+
+/**
+ * The adaptive whole-career interview: places the owner by career depth
+ * (or takes the one given), plans the chapters for it and asks the first
+ * chapter's best question.
+ */
+function startAdaptiveInterview(input: StartInterviewInput, write: DbOption & { db: NonNullable<DbOption["db"]> }): InterviewState {
+  const snapshot = buildGraphSnapshot(write);
+  const detected = detectCareerDepth(snapshot);
+  const profile = input.depthProfile === "auto" || !input.depthProfile ? detected.profile : input.depthProfile;
+  const depth: CareerDepth =
+    profile === detected.profile ? detected : { ...detected, profile, signals: [...detected.signals, `Depth set to ${profile} (the graph reads as ${detected.profile}).`] };
+  const chapters = planChapters(snapshot, profile);
+  return withTransaction(write.db, () => {
+    const session = createInterviewSession(
+      {
+        topic: input.topic?.trim() || `Career interview (${profile.replace(/_/g, " ")})`,
+        focusNodeIds: chapters.flatMap((chapter) => chapter.nodeIds),
+        origin: input.origin ?? "owner",
+        reason: depth.signals.join(" "),
+        depthProfile: profile,
+        chapters,
+        modality: input.modality,
+        confirmation: input.confirmation,
+      },
+      write,
+    );
+    const question = nextAdaptiveQuestion(session, write);
+    postQuestion(session, question, write);
+    const current = getInterviewSession(session.id, write)!;
+    return {
+      session: current,
+      depth,
+      brief: buildInterviewBrief(current.chapters[current.chapterIndex]?.nodeIds ?? [], write),
+      question,
+      chapter: chapterProgress(current),
+      suggestions: question ? undefined : suggestInterviewTopics({ ...write, limit: 5 }),
+    };
   });
 }
 
@@ -566,6 +781,7 @@ const toQuestion = (turn: InterviewTurn, opts: DbOption): InterviewQuestion => (
   facet: turn.facet,
   probe: turn.probe ?? "gap",
   text: turn.text,
+  chapter: turn.chapter,
 });
 
 /** Makes a paused interview the active one (pausing any other) and returns its brief and the question it was waiting on. */
@@ -575,9 +791,18 @@ export function resumeCareerInterview(sessionId: number, opts: DbOption = {}): I
   return withTransaction(db, () => {
     const session = setInterviewSessionStatus(sessionId, "active", write);
     const pending = pendingQuestion(listInterviewTurns(sessionId, write));
-    const question = pending ? toQuestion(pending, write) : nextGapQuestion(session, write);
+    const question = pending ? toQuestion(pending, write) : nextQuestion(session, write);
     if (!pending) postQuestion(session, question, write);
-    return { session, brief: buildInterviewBrief(session.focusNodeIds, write), question, suggestions: question ? undefined : suggestInterviewTopics({ ...write, limit: 5 }) };
+    const current = getInterviewSession(sessionId, write)!;
+    const briefIds = current.chapters.length ? current.chapters[current.chapterIndex]?.nodeIds ?? [] : current.focusNodeIds;
+    return {
+      session: current,
+      brief: buildInterviewBrief(briefIds, write),
+      question,
+      chapter: current.chapters.length ? chapterProgress(current) : undefined,
+      pendingProposals: listInterviewProposals(sessionId, { status: "proposed" }, write),
+      suggestions: question ? undefined : suggestInterviewTopics({ ...write, limit: 5 }),
+    };
   });
 }
 

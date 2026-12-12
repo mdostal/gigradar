@@ -467,7 +467,10 @@ export interface InterviewProposalPayload {
   /** The evidence source every row of this proposal carries: `interview:<session>:turn:<turn>:p<id>`. */
   source: string;
   mutations: InterviewMutation[];
-  summary?: { nodeId: number; text: string };
+  /** A corrected summary, applied on confirmation; `previous` is what it replaced, so a later retraction can put it back. */
+  summary?: { nodeId: number; text: string; previous?: string | null };
+  /** A node the agent added to hold the answer (`attachTo`); rejecting the proposal removes it. */
+  attach?: number;
   update?: { nodeId: number; kind: CareerNodeKind; name: string; lastPracticedAt?: string; fluencyTier?: FluencyTier };
 }
 
