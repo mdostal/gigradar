@@ -28,7 +28,9 @@ All notable changes to this project are documented in this file.
   (`confirm_interview_proposals`, or `decisions` on continue and
   complete). Voice transcripts, pushed to talk or pasted from a memo, are
   cleaned, and "keep going", "skip chapter" and "wrap up" work as spoken
-  or explicit controls. The web page is `/profile/interview`.
+  or explicit controls. The web page is `/profile/interview`; it asks
+  what an answer to a chapter's opening question was about, so an empty
+  graph fills from the page too.
 
 - **A dedicated memory instance for gigradar (PANT-2177, #400).**
   `npm run memory:start` runs gigradar's own Mnemosyne (home

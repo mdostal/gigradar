@@ -4018,12 +4018,17 @@ in this repo.
   - Controls. `control` on a turn: `keep_going`, `skip_chapter` (marks
     the chapter skipped and moves on), or `wrap_up` (completes the
     session and lists what is still pending).
+    A control still works once no question waits: `wrap_up` completes,
+    `keep_going` and `skip_chapter` look for a next question.
   - Surfaces. The MCP interview tools take `depthProfile`, `modality`,
     `confirmation`, `transcript`, `control` and `decisions`. The web page
     `/profile/interview` has a depth picker, push-to-talk through the
     browser's Web Speech API (or a pasted transcript), the three controls,
-    and a confirm/reject checklist. Its Server Actions wrap the same
-    engine.
+    and a confirm/reject checklist. A chapter's opening question has no
+    node yet, so the page asks what the answer is about (kind preselected
+    from the chapter's `attachKind`, now on the chapter progress) and
+    sends it as `attachTo`; that node is staged as a proposal of its own.
+    Its Server Actions wrap the same engine.
 - **Readers.** The MCP tools above, application drafting and the apply
   engine (PANT-2012), and tailored resumes (PANT-2013, below).
   - **Evidence stance.** `career_evidence.stance` records what an answer

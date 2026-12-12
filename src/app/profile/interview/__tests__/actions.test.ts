@@ -25,6 +25,13 @@ describe("interview actions", () => {
     expect(result.ok).toBe(true);
   });
 
+  it("passes attachTo through, so an answer to a question with no node can be saved", async () => {
+    continueMock.mockReturnValue({ question: null, pendingProposals: [] });
+    const input = { sessionId: 4, answer: "I built a hash map in C.", attachTo: { kind: "coursework" as const, name: "Data Structures (CS 201)" } };
+    await continueInterviewAction(input);
+    expect(continueMock).toHaveBeenLastCalledWith(input);
+  });
+
   it("returns an engine error as a message, never a throw", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     decideMock.mockImplementation(() => {

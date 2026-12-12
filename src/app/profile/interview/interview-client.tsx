@@ -218,7 +218,12 @@ export function InterviewClient({ resumable }: { resumable: Resumable[] }) {
       <section className="my-4">
         <label className="block">
           Depth{" "}
-          <select value={depth} onChange={(e) => setDepth(e.target.value as typeof depth)} className="border p-1">
+          <select
+            aria-label="Depth"
+            value={depth}
+            onChange={(e) => setDepth(e.target.value as typeof depth)}
+            className="border p-1"
+          >
             {DEPTHS.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.label}
