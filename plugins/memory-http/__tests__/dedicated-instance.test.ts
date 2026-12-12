@@ -268,8 +268,8 @@ describe("through gigradar's memory adapter", () => {
   it("backfills people, content and owner-confirmed career nodes once, and sends only changes on a re-run", async () => {
     const offline: MemoryConfig = { backend: "local" };
     rememberPerson({ name: "Priya Raman", role: "Technical Recruiter", company: { name: "Harbor Talent", kind: "agency" } }, { db, config: offline });
-    addContent({ title: "Scaling a Go ingest pipeline", kind: "writing", source: "blog", text: "How we moved ingest to Go and cut latency." }, { db });
-    addContent({ title: "Private draft", kind: "note", source: "notes", text: "Not for quoting.", neverQuote: true }, { db });
+    addContent({ title: "Scaling a Go ingest pipeline", kind: "writing", source: "blog", text: "How we moved ingest to Go and cut latency." });
+    addContent({ title: "Private draft", kind: "note", source: "notes", text: "Not for quoting.", neverQuote: true });
     upsertCareerNode({ kind: "skill", name: "Go", summary: "Six years of Go services", confirmationState: "owner_confirmed" }, { db });
     upsertCareerNode({ kind: "skill", name: "Rust", summary: "Guessed from a repo", confirmationState: "inferred" }, { db });
 

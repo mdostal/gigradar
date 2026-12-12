@@ -163,6 +163,10 @@ export function peopleMemoryRecords(opts: DbOption = {}): MemoryRecord[] {
   ].map(redactedRelationshipRecord);
 }
 
+/** Kinds gigradar itself writes to the memory backend: people memory, answers, and the backfill's "content" and "career" (../memory/backfill.ts). */
+const GIGRADAR_MEMORY_KINDS = new Set<string>([PERSON_MEMORY_KIND, INTERACTION_MEMORY_KIND, COMPANY_MEMORY_KIND, "answer", "content", "career"]);
+const isGigradarRecord = (kind: string | null): boolean => kind !== null && GIGRADAR_MEMORY_KINDS.has(kind);
+
 function score(query: string, haystack: string): number {
   const have = new Set(memoryTokens(haystack));
   return memoryTokens(query).filter((t) => have.has(t)).length;
@@ -440,7 +444,7 @@ export async function searchPeople(query: string, opts: Options & ViewOptions & 
         else if (h.kind === INTERACTION_MEMORY_KIND && h.key) personId = getInteraction(Number(h.key), { db })?.personId ?? undefined;
         if (personId !== undefined && getPerson(personId, { db })) {
           if (!ids.includes(personId)) ids.push(personId);
-        } else if (h.kind === null) {
+        } else if (!isGigradarRecord(h.kind)) {
           // Text something else wrote. A record gigradar wrote (an answer, a content item, a career summary) is not a note about a person.
           notes.push({ text: opts.includeContactDetails ? h.text : redactContactDetails(h.text), score: h.score, source: h.source === null || opts.includeContactDetails ? h.source : redactContactDetails(h.source), backend: found.backend });
         }
@@ -524,7 +528,7 @@ export async function loadRelationshipHistory(gigKey: string, opts: Options & { 
     if (found.backend !== "local") {
       for (const h of found.hits) {
         // What gigradar wrote there is either already in `citations`, from the local store, or not about these people.
-        if (h.kind !== null) continue;
+        if (isGigradarRecord(h.kind)) continue;
         notes.push({ id: `M${notes.length + 1}`, text: redactContactDetails(h.text), score: h.score, source: h.source === null ? null : redactContactDetails(h.source), backend: found.backend });
       }
     }
