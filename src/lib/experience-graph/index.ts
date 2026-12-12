@@ -6,4 +6,5 @@
 // src/lib/store/career-graph.ts.
 export * from "./store.js";
 export * from "./freshness.js";
+export * from "./interviewer.js";
 export { configureExperienceGraphStorage, type ExperienceGraphStorage } from "./storage.js";

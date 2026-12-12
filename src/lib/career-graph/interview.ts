@@ -27,6 +27,7 @@ import {
   type CareerNode,
   type CareerNodeKind,
   type CareerEdgeRelation,
+  type CareerTemporalInput,
   type EvidenceInput,
 } from "../store/career-graph.js";
 import type { InterviewMutation } from "../store/career-interviews.js";
@@ -185,24 +186,31 @@ export interface AnswerParts {
  * `evidence`. Returns the counts and every change, marking which rows are
  * new so a live-interview turn can be taken back. Call it inside a
  * transaction: a bad part throws.
+ *
+ * `temporal` stamps the nodes and edges it writes (confirmation state,
+ * provenance refs). With `onlyNew`, rows that already existed are left as
+ * they were, so a staged proposal the owner rejects never raised them.
  */
 export function applyAnswerParts(
   node: CareerNode,
   parts: AnswerParts,
   evidence: EvidenceInput,
   write: DbOption,
+  temporal?: CareerTemporalInput & { onlyNew?: boolean },
 ): { created: DeepDiveAnswerResult["created"]; mutations: InterviewMutation[] } {
   const created = { skills: 0, versions: 0, deployments: 0, domains: 0, outcomes: 0 };
   const mutations: InterviewMutation[] = [];
+  const { onlyNew, ...stamp } = temporal ?? {};
+  const stampFor = (existed: unknown): CareerTemporalInput => (existed && onlyNew ? {} : stamp);
   const addNode = (kind: CareerNodeKind, name: string, extra: { attributes?: CareerNode["attributes"] } = {}) => {
     const existed = findCareerNode(kind, name, write);
-    const saved = upsertCareerNode({ kind, name, ...extra }, write);
+    const saved = upsertCareerNode({ kind, name, ...extra, ...stampFor(existed) }, write);
     mutations.push({ type: "node", id: saved.id, created: !existed, label: `${kind} ${saved.name}` });
     return saved;
   };
   const link = (to: CareerNode, relation: CareerEdgeRelation, rationale?: string) => {
     const existed = findCareerEdge(node.id, to.id, relation, write);
-    const edge = linkCareerNodes({ fromId: node.id, toId: to.id, relation, rationale }, write);
+    const edge = linkCareerNodes({ fromId: node.id, toId: to.id, relation, rationale, ...stampFor(existed) }, write);
     addCareerEvidence({ edgeId: edge.id }, evidence, write);
     mutations.push({ type: "edge", id: edge.id, created: !existed, label: `${node.name} ${relation} ${to.name}${rationale ? ` (${rationale})` : ""}` });
     return edge;

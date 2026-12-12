@@ -122,6 +122,7 @@ describe("createServer: tool registration", () => {
         "check_board_setup",
         "check_submit",
         "complete_career_interview",
+        "confirm_interview_proposals",
         "confirm_rank_bucket",
         "confirm_scheduling_booking",
         "continue_career_interview",

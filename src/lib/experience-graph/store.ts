@@ -771,3 +771,28 @@ export function restoreCareerFacet(nodeId: number, facet: CareerFacet, previous:
 export function setCareerNodeSummary(id: number, summary: string | null, opts: WriteOpts = {}): void {
   open(opts).prepare("UPDATE career_nodes SET summary = ?, updated_at = ? WHERE id = ?").run(summary?.trim() || null, opts.now ?? new Date().toISOString(), id);
 }
+
+/**
+ * The owner confirmed what one source said (e.g. a staged interview
+ * proposal): every evidence row from it becomes owner-confirmed and affirms
+ * its target. Returns how many rows changed.
+ */
+export function confirmCareerEvidenceBySource(source: string, opts: DbOption = {}): number {
+  return Number(open(opts).prepare("UPDATE career_evidence SET owner_confirmed = 1, stance = 'affirms' WHERE source = ?").run(source).changes);
+}
+
+/** Raises the given nodes and edges to `owner_confirmed` (the owner approved them); confirmation never goes down, so this only ever raises. */
+export function confirmCareerRows(input: { nodeIds?: number[]; edgeIds?: number[] }, opts: WriteOpts = {}): void {
+  const db = open(opts);
+  const now = opts.now ?? new Date().toISOString();
+  withTransaction(db, () => {
+    for (const id of new Set(input.nodeIds ?? [])) db.prepare("UPDATE career_nodes SET confirmation_state = 'owner_confirmed', updated_at = ? WHERE id = ?").run(now, id);
+    for (const id of new Set(input.edgeIds ?? [])) db.prepare("UPDATE career_edges SET confirmation_state = 'owner_confirmed', updated_at = ? WHERE id = ?").run(now, id);
+  });
+}
+
+/** One edge by id. */
+export function getCareerEdge(id: number, opts: DbOption = {}): CareerEdge | null {
+  const row = open(opts).prepare("SELECT * FROM career_edges WHERE id = ?").get(id) as EdgeRow | undefined;
+  return row ? toEdge(row) : null;
+}

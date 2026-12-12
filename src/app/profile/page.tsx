@@ -46,6 +46,11 @@ export default async function ProfilePage() {
   return (
     <main className="mx-auto max-w-4xl p-6">
       <h1 className="text-2xl font-semibold">Career profile</h1>
+      <p className="my-2">
+        <a href="/profile/interview" className="underline">
+          Deepen it with a career interview
+        </a>
+      </p>
       {!snapshot && <p>Import career documents with <code>npm run profile:ingest -- /path/to/corpus</code>.</p>}
       {!!snapshot?.failures.length && (
         <details className="my-4">

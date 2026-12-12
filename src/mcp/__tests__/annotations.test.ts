@@ -67,6 +67,7 @@ const EXPECTED = {
   continue_career_interview: WRITE,
   switch_career_interview_topic: WRITE,
   complete_career_interview: WRITE,
+  confirm_interview_proposals: WRITE,
   record_deep_dive_answer: WRITE_IDEMPOTENT,
   tailor_resume: WRITE,
   get_tailored_resume: READ_ONLY,
