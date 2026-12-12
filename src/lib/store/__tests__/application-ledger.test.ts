@@ -8,7 +8,9 @@ import { getGig, listGigs, recordScan, setOutcome, setStatus } from "../gigs.js"
 import {
   importApplications,
   listApplicationLedger,
+  listApplications,
   listStageHistory,
+  parseAnswersUsed,
   recordApplication,
   recordApplicationEvent,
   setApplicationStage,
@@ -176,5 +178,37 @@ describe("backfill for a database from before the ledger", () => {
     // Opening again backfills nothing more.
     closeDb();
     expect(listStageHistory({}, { db: getDb({ path: dbPath }) })).toHaveLength(7);
+  });
+});
+
+describe("legacy answers_used rows (PANT-2178)", () => {
+  it("parses JSON objects, pair lists and key=value lines, and keeps anything else verbatim", () => {
+    expect(parseAnswersUsed(null)).toBeNull();
+    expect(parseAnswersUsed("")).toEqual({});
+    expect(parseAnswersUsed('{"Work authorization":"Yes","Years":5}')).toEqual({ "Work authorization": "Yes", Years: "5" });
+    expect(parseAnswersUsed('[{"label":"Phone","source":"memory:phone"}]')).toEqual({ Phone: "memory:phone" });
+    expect(parseAnswersUsed('[{"question":"Notice","answer":"2 weeks"}]')).toEqual({ Notice: "2 weeks" });
+    expect(parseAnswersUsed("phone=903-555-0100")).toEqual({ phone: "903-555-0100" });
+    expect(parseAnswersUsed("phone=903-555-0100\nemail: owner@mailbox.example; start=asap")).toEqual({ phone: "903-555-0100", email: "owner@mailbox.example", start: "asap" });
+    expect(parseAnswersUsed("sent the usual answers")).toEqual({ "(unparsed)": "sent the usual answers" });
+    expect(parseAnswersUsed("{not json")).toEqual({ "(unparsed)": "{not json" });
+    expect(parseAnswersUsed('"just a string"')).toEqual({ "(unparsed)": '"just a string"' });
+    expect(parseAnswersUsed("[1,2]")).toEqual({ "(unparsed)": "[1,2]" });
+  });
+
+  it("listApplications and the ledger never throw on a malformed row", () => {
+    const good = seed("401");
+    const legacy = seed("402");
+    const garbage = seed("403");
+    record(good);
+    record(legacy);
+    record(garbage);
+    temp.db().prepare("UPDATE applications SET answers_used = ? WHERE gig_key = ?").run("phone=903-555-0100", legacy);
+    temp.db().prepare("UPDATE applications SET answers_used = ? WHERE gig_key = ?").run("{broken", garbage);
+    const byKey = new Map(listApplications({ db: temp.db() }).map((a) => [a.gigKey, a.answersUsed]));
+    expect(byKey.get(good)).toBeNull();
+    expect(byKey.get(legacy)).toEqual({ phone: "903-555-0100" });
+    expect(byKey.get(garbage)).toEqual({ "(unparsed)": "{broken" });
+    expect(() => listApplicationLedger({ db: temp.db() })).not.toThrow();
   });
 });
