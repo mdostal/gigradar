@@ -839,32 +839,62 @@ export function switchCareerInterviewTopic(input: SwitchInterviewInput, opts: Db
 
 // ---------------------------------------------------------------- turns
 
-/** Structured parts the agent read out of the owner's answer. Everything is saved as owner-confirmed, so pass only what the owner said. */
+/**
+ * Structured parts the agent read out of the owner's answer; pass only what
+ * the owner said. In a `staged` session each one becomes a proposal the
+ * owner confirms or rejects; in an `immediate` one it is saved
+ * owner-confirmed at once.
+ */
 export interface InterviewExtraction extends AnswerParts {
   /** The node's corrected one-line summary, when the owner corrected or restated it. */
   summary?: string;
-  /** Other facts the owner stated about the node, one statement each, kept as owner-confirmed evidence. */
+  /** Other facts the owner stated about the node, one statement each, kept as evidence. */
   claims?: string[];
   /** Other projects, employers, clients the answer names, linked to the node (`part_of` from a project to an employer or client, else `related_to`). */
   related?: Array<{ kind: CareerNodeKind; name: string; summary?: string }>;
+  /** When the owner last used this skill (a freshness confirmation), ISO date or year-month. */
+  lastPracticedAt?: string;
+  /** How fluent the owner says they still are in this skill. */
+  fluencyTier?: FluencyTier;
 }
 
 export interface ContinueInterviewInput {
   sessionId: number;
   /** The owner's answer, in their words. */
   answer?: string;
+  /**
+   * The answer as a voice transcript (push-to-talk, or a pasted or uploaded
+   * memo, plain text or WebVTT/SRT): fillers and stutters are dropped, and a
+   * spoken "keep going", "skip this chapter" or "wrap up" is read as a
+   * control. Not combined with `answer`.
+   */
+  transcript?: string;
+  /** Steer the interview: `keep_going` (next question), `skip_chapter` (adaptive: leave this chapter), `wrap_up` (save the answer, then complete). */
+  control?: InterviewControl;
   /** The facet does not apply (or, on a follow-up, move on). Never read as a no. */
   skip?: boolean;
   /** Stop digging on this facet: no follow-up, go to the next gap. */
   moveOn?: boolean;
   /** Save this answer on another node (the owner talked about something else); it joins the session's focus. */
   nodeId?: number;
-  /** For a question with no node yet (a draft blocker): the project, role, employer or client the answer is about. Found or added. */
+  /** For a question with no node yet (a draft blocker, a chapter's opening question): the project, role, employer or client the answer is about. Found or added. */
   attachTo?: { kind: CareerNodeKind; name: string };
   extracted?: InterviewExtraction;
-  /** Take back the owner's last turn first (its graph changes are undone) and re-ask its question; the answer, if any, then answers it. */
+  /** Proposals the owner confirmed (ids, or `all` pending), applied before the answer. */
+  confirm?: "all" | number[];
+  /** Proposals the owner rejected: what they staged is removed. */
+  reject?: number[];
+  /** Take back the owner's last turn first (its graph changes and proposals are undone) and re-ask its question; the answer, if any, then answers it. */
   retractLast?: boolean;
   source?: string;
+}
+
+/** What a confirm/reject decision did. */
+export interface InterviewDecisions {
+  confirmed: InterviewProposal[];
+  rejected: InterviewProposal[];
+  /** Proposals of the session still waiting. */
+  pending: InterviewProposal[];
 }
 
 export interface InterviewTurnResult {
@@ -873,11 +903,25 @@ export interface InterviewTurnResult {
   /** One line per graph change, ready to show: "Saved to graph: ...". */
   savedToGraph: string[];
   mutations: InterviewMutation[];
+  /** Staged sessions: what this answer proposes, each waiting for the owner's confirm or reject. */
+  proposals: InterviewProposal[];
+  /** Every proposal of the session still waiting. */
+  pendingProposals: InterviewProposal[];
+  /** Confirm/reject decisions applied by this call. */
+  decided?: InterviewDecisions;
   /** Numbers in the answer that were not saved as outcomes (the agent can confirm and pass them as `extracted.outcomes`). */
   detected: { metricSentences: string[]; links: string[] };
   /** What the retraction undid, when `retractLast` was set. */
   retracted?: string[];
   question: InterviewQuestion | null;
+  /** Adaptive interviews: the chapter now being asked. */
+  chapter?: InterviewChapterProgress | null;
+  /** The control applied, typed or spoken. */
+  control?: InterviewControl | null;
+  /** Voice answers: how many filler words and stutters were dropped. */
+  voice?: { removed: number };
+  /** Set when `wrap_up` completed the interview. */
+  completed?: CompletedInterview;
   suggestions?: InterviewTopicSuggestion[];
   note?: string;
 }
@@ -909,7 +953,25 @@ function mutationLine(mutation: InterviewMutation): string | null {
   }
 }
 
-/** The turn's graph writes, all under evidence source `interview:<session>:<turn>` so a retraction can remove exactly them. */
+/** How one owner turn writes: the session, the turn, and whether extracted facts are staged as proposals. */
+interface TurnContext {
+  sessionId: number;
+  turnId: number;
+  staged: boolean;
+  /** A node `attachTo` added for this answer; staged, it becomes a proposal of its own. */
+  attached: CareerNode | null;
+}
+
+const provenance = (sessionId: number) => `interview:${sessionId}`;
+
+/**
+ * The turn's graph writes. The owner's own words (the facet answer and its
+ * verbatim evidence) are saved owner-confirmed under evidence source
+ * `interview:<session>:turn:<turn>`, so a retraction removes exactly them.
+ * What the agent extracted is either saved owner-confirmed too
+ * (`immediate`) or staged one proposal per fact (`staged`): its nodes and
+ * edges written as `proposed` under source `...:p<proposal>`.
+ */
 function applyOwnerTurn(
   node: CareerNode,
   facet: CareerFacet | null,
@@ -917,35 +979,60 @@ function applyOwnerTurn(
   input: ContinueInterviewInput,
   answer: string,
   source: string,
+  ctx: TurnContext,
   write: DbOption,
-): { mutations: InterviewMutation[]; detected: InterviewTurnResult["detected"] } {
+): { mutations: InterviewMutation[]; proposals: InterviewProposal[]; detected: InterviewTurnResult["detected"] } {
   const mutations: InterviewMutation[] = [];
+  const proposals: InterviewProposal[] = [];
   const detected = { metricSentences: [] as string[], links: [] as string[] };
   const previousFacet = facet ? listCareerFacets(node.id, write).find((item) => item.facet === facet) ?? null : null;
+
+  // Stages one extracted fact: the proposal row first (its id names the evidence source), then its rows.
+  const propose = (label: string, stage: (evidence: EvidenceInput) => InterviewMutation[], extra: Partial<InterviewProposalPayload> = {}) => {
+    const proposal = addInterviewProposal({ sessionId: ctx.sessionId, turnId: ctx.turnId, label }, write);
+    const proposalSource = `${source}:p${proposal.id}`;
+    const staged = stage({ sourceKind: "answer", source: proposalSource, passage: `${facet ?? "answer"}: ${answer}`, ownerConfirmed: false, stance: "unclear" });
+    const payload: InterviewProposalPayload = { source: proposalSource, mutations: staged, ...extra };
+    setInterviewProposalPayload(proposal.id, payload, write);
+    proposals.push({ ...proposal, payload });
+  };
+  const stamp = ctx.staged
+    ? { confirmationState: "proposed" as const, evidenceRefs: [provenance(ctx.sessionId)], onlyNew: true }
+    : { confirmationState: "owner_confirmed" as const, evidenceRefs: [provenance(ctx.sessionId)] };
+
+  if (ctx.staged && ctx.attached) {
+    const attached = ctx.attached;
+    propose(`add ${attached.kind} ${attached.name}`, () => [], { attach: attached.id });
+  }
 
   if (input.skip || !answer) {
     if (facet && previousFacet?.status !== "answered") {
       saveCareerFacet({ nodeId: node.id, facet, status: "skipped", source }, write);
       mutations.push({ type: "facet", nodeId: node.id, facet, status: "skipped", previous: previousFacet, label: `${node.name}: ${facet}` });
     }
-    return { mutations, detected };
+    return { mutations, proposals, detected };
   }
 
-  const evidence = { sourceKind: "owner" as const, source, passage: `${facet ?? "answer"}${probe !== "gap" && probe !== "confirm" ? ` (${probe})` : ""}: ${answer}`, ownerConfirmed: true };
+  const probeTag = probe !== "gap" && probe !== "confirm" && probe !== "chapter" ? ` (${probe})` : "";
+  const evidence = { sourceKind: "owner" as const, source, passage: `${facet ?? "answer"}${probeTag}: ${answer}`, ownerConfirmed: true };
   if (facet) {
-    const value = previousFacet?.status === "answered" && previousFacet.value && probe !== "gap" && probe !== "confirm" ? `${previousFacet.value}\n${probe}: ${answer}` : answer;
+    const value = previousFacet?.status === "answered" && previousFacet.value && probeTag ? `${previousFacet.value}\n${probe}: ${answer}` : answer;
     saveCareerFacet({ nodeId: node.id, facet, status: "answered", value, source }, write);
-    mutations.push({ type: "facet", nodeId: node.id, facet, status: "answered", previous: previousFacet, label: `${node.name}: ${facet}${probe !== "gap" && probe !== "confirm" ? ` (${probe})` : ""} = "${answer.slice(0, 160)}"` });
+    mutations.push({ type: "facet", nodeId: node.id, facet, status: "answered", previous: previousFacet, label: `${node.name}: ${facet}${probeTag} = "${answer.slice(0, 160)}"` });
   }
   addCareerEvidence({ nodeId: node.id }, evidence, write);
   mutations.push({ type: "evidence", target: `node:${node.id}`, label: `your words kept as confirmed evidence on ${node.name}` });
   const extracted = input.extracted ?? {};
+
   // A confirmation ("yes, that's right") must not replace the crawled summary with its own words:
-  // the summary changes when the agent passes the corrected one, or when there was none.
-  const summary = extracted.summary?.trim() || (facet === "summary" && probe === "gap" && !node.summary ? answer : "");
-  if (summary && summary !== node.summary) {
+  // the summary changes when the agent passes the corrected one, or when there was none (then it is the owner's words, saved as they are).
+  const corrected = extracted.summary?.trim() ?? "";
+  const verbatim = !corrected && facet === "summary" && probe === "gap" && !node.summary ? answer : "";
+  if (corrected && corrected !== node.summary && ctx.staged) {
+    propose(`${node.name} summary: "${corrected.slice(0, 160)}"`, () => [], { summary: { nodeId: node.id, text: corrected } });
+  } else if ((corrected || verbatim) && (corrected || verbatim) !== node.summary) {
     mutations.push({ type: "node", id: node.id, created: false, label: `${node.kind} ${node.name} summary`, previousSummary: node.summary });
-    setCareerNodeSummary(node.id, summary, write);
+    setCareerNodeSummary(node.id, corrected || verbatim, write);
   }
 
   const links = [...(extracted.links ?? [])];
@@ -956,31 +1043,167 @@ function applyOwnerTurn(
   else detected.metricSentences = sentences.filter((sentence) => !(outcomes ?? []).includes(sentence));
   detected.links = links.map((link) => link.url);
 
-  const parts = applyAnswerParts(node, { skills: extracted.skills, domains: extracted.domains, links, outcomes }, evidence, write);
-  mutations.push(...parts.mutations);
-
-  for (const claim of extracted.claims ?? []) {
-    if (!claim.trim()) continue;
-    addCareerEvidence({ nodeId: node.id }, { ...evidence, passage: claim.trim() }, write);
-    mutations.push({ type: "evidence", target: `node:${node.id}`, label: `claim on ${node.name}: "${claim.trim().slice(0, 160)}"` });
-  }
-  for (const item of extracted.related ?? []) {
-    if (!item.name.trim() || item.kind === node.kind && item.name.trim().toLowerCase() === node.name.toLowerCase()) continue;
+  const claimOn = (claim: string, ev: EvidenceInput): InterviewMutation[] => {
+    addCareerEvidence({ nodeId: node.id }, { ...ev, passage: claim }, write);
+    return [{ type: "evidence", target: `node:${node.id}`, label: `claim on ${node.name}: "${claim.slice(0, 160)}"` }];
+  };
+  const relate = (item: { kind: CareerNodeKind; name: string; summary?: string }, ev: EvidenceInput): InterviewMutation[] => {
+    const out: InterviewMutation[] = [];
     const existed = findCareerNode(item.kind, item.name, write);
-    const other = upsertCareerNode({ kind: item.kind, name: item.name, summary: existed ? undefined : item.summary }, write);
-    mutations.push({ type: "node", id: other.id, created: !existed, label: `${other.kind} ${other.name}` });
+    const nodeStamp = existed && ctx.staged ? {} : { confirmationState: stamp.confirmationState, evidenceRefs: stamp.evidenceRefs };
+    const other = upsertCareerNode({ kind: item.kind, name: item.name, summary: existed ? undefined : item.summary, ...nodeStamp }, write);
+    out.push({ type: "node", id: other.id, created: !existed, label: `${other.kind} ${other.name}` });
     const relation: CareerEdgeRelation = node.kind === "project" && (item.kind === "employer" || item.kind === "client") ? "part_of" : "related_to";
     const edgeExisted = findCareerEdge(node.id, other.id, relation, write);
-    const edge = linkCareerNodes({ fromId: node.id, toId: other.id, relation }, write);
-    addCareerEvidence({ edgeId: edge.id }, evidence, write);
-    mutations.push({ type: "edge", id: edge.id, created: !edgeExisted, label: `${node.name} ${relation} ${other.name}` });
+    const edgeStamp = edgeExisted && ctx.staged ? {} : { confirmationState: stamp.confirmationState, evidenceRefs: stamp.evidenceRefs };
+    const edge = linkCareerNodes({ fromId: node.id, toId: other.id, relation, ...edgeStamp }, write);
+    addCareerEvidence({ edgeId: edge.id }, ev, write);
+    out.push({ type: "edge", id: edge.id, created: !edgeExisted, label: `${node.name} ${relation} ${other.name}` });
+    return out;
+  };
+  const claims = (extracted.claims ?? []).map((claim) => claim.trim()).filter(Boolean);
+  const related = (extracted.related ?? []).filter(
+    (item) => item.name.trim() && !(item.kind === node.kind && item.name.trim().toLowerCase() === node.name.toLowerCase()),
+  );
+  const update =
+    node.kind === "skill" && (extracted.lastPracticedAt || extracted.fluencyTier)
+      ? { nodeId: node.id, kind: node.kind, name: node.name, lastPracticedAt: extracted.lastPracticedAt, fluencyTier: extracted.fluencyTier }
+      : null;
+
+  if (!ctx.staged) {
+    mutations.push(...applyAnswerParts(node, { skills: extracted.skills, domains: extracted.domains, links, outcomes }, evidence, write, stamp).mutations);
+    for (const claim of claims) mutations.push(...claimOn(claim, evidence));
+    for (const item of related) mutations.push(...relate(item, evidence));
+    if (update) upsertCareerNode({ kind: update.kind, name: update.name, lastPracticedAt: update.lastPracticedAt, fluencyTier: update.fluencyTier }, write);
+    return { mutations, proposals, detected };
   }
-  return { mutations, detected };
+
+  const part = (parts: AnswerParts) => (ev: EvidenceInput) => applyAnswerParts(node, parts, ev, write, stamp).mutations;
+  for (const skill of extracted.skills ?? []) {
+    if (skill.name.trim()) propose(`${node.name} uses skill ${skill.name}${skill.version ? ` ${skill.version}` : ""}`, part({ skills: [skill] }));
+  }
+  for (const domain of extracted.domains ?? []) {
+    if (!domain.name.trim()) continue;
+    if (domain.transferable && !domain.rationale?.trim()) throw new Error(`A transferable domain (${domain.name}) needs a rationale: why this experience transfers`);
+    propose(
+      domain.transferable ? `${node.name} transfers to ${domain.name} (${domain.rationale})` : `${node.name} in domain ${domain.name}`,
+      part({ domains: [domain] }),
+    );
+  }
+  for (const link of links) {
+    if (!/^https?:\/\//i.test(link.url.trim())) throw new Error(`Not a URL: ${link.url}`);
+    propose(`${node.name} deployed as ${link.url}`, part({ links: [link] }));
+  }
+  for (const outcome of outcomes ?? []) if (outcome.trim()) propose(`${node.name} achieved "${outcome.trim().slice(0, 160)}"`, part({ outcomes: [outcome] }));
+  for (const claim of claims) propose(`claim on ${node.name}: "${claim.slice(0, 160)}"`, (ev) => claimOn(claim, ev));
+  for (const item of related) propose(`${node.name} related to ${item.kind} ${item.name}`, (ev) => relate(item, ev));
+  if (update) {
+    const parts = [update.lastPracticedAt ? `last used ${update.lastPracticedAt}` : "", update.fluencyTier ? `fluency ${update.fluencyTier}` : ""].filter(Boolean);
+    propose(`${node.name}: ${parts.join(", ")}`, () => [], { update });
+  }
+  return { mutations, proposals, detected };
 }
 
-/** Undoes one owner turn: removes what it created and its evidence, and puts back facets and summaries it replaced. */
+/** Confirms a staged proposal: its nodes and edges become owner_confirmed, its evidence affirmed, a held summary or freshness update applied. */
+function confirmProposal(proposal: InterviewProposal, write: DbOption): InterviewProposal {
+  const { payload } = proposal;
+  const nodeIds = payload.mutations.flatMap((mutation) => (mutation.type === "node" ? [mutation.id] : []));
+  if (payload.attach !== undefined) nodeIds.push(payload.attach);
+  const edgeIds = payload.mutations.flatMap((mutation) => (mutation.type === "edge" ? [mutation.id] : []));
+  confirmCareerRows({ nodeIds, edgeIds }, write);
+  confirmCareerEvidenceBySource(payload.source, write);
+  if (payload.summary) {
+    const node = getCareerNode(payload.summary.nodeId, write);
+    if (node) {
+      setCareerNodeSummary(node.id, payload.summary.text, write);
+      setInterviewProposalPayload(proposal.id, { ...payload, summary: { ...payload.summary, previous: node.summary } }, write);
+    }
+  }
+  if (payload.update) {
+    const { kind, name, lastPracticedAt, fluencyTier } = payload.update;
+    upsertCareerNode({ kind, name, lastPracticedAt, fluencyTier, confirmationState: "owner_confirmed" }, write);
+  }
+  return setInterviewProposalStatus(proposal.id, "confirmed", write);
+}
+
+const hasEvidence = (target: { nodeId: number } | { edgeId: number } | { versionId: number }, write: DbOption) => listCareerEvidence(target, write).length > 0;
+
+/**
+ * Rejects a proposal (or takes back a confirmed one): removes its evidence,
+ * and the edges, versions and nodes it created that nothing else backs, and
+ * puts back a summary it replaced. A raised freshness date stays (it only
+ * ever moves later).
+ */
+function discardProposal(proposal: InterviewProposal, write: DbOption): InterviewProposal {
+  const fresh = getInterviewProposal(proposal.id, write) ?? proposal;
+  const { payload } = fresh;
+  removeCareerEvidenceBySource(payload.source, write);
+  for (const mutation of [...payload.mutations].reverse()) {
+    if (!("created" in mutation) || !mutation.created) continue;
+    if (mutation.type === "edge" && !hasEvidence({ edgeId: mutation.id }, write)) removeCareerEdge(mutation.id, write);
+    else if (mutation.type === "version" && !hasEvidence({ versionId: mutation.id }, write)) removeSkillVersion(mutation.id, write);
+    else if (
+      mutation.type === "node" &&
+      listCareerEdges({ nodeId: mutation.id }, write).length === 0 &&
+      listCareerFacets(mutation.id, write).length === 0 &&
+      !hasEvidence({ nodeId: mutation.id }, write)
+    ) {
+      removeCareerNode(mutation.id, write);
+    }
+  }
+  if (payload.attach !== undefined) removeCareerNode(payload.attach, write);
+  if (fresh.status === "confirmed" && payload.summary && payload.summary.previous !== undefined) {
+    setCareerNodeSummary(payload.summary.nodeId, payload.summary.previous, write);
+  }
+  return setInterviewProposalStatus(fresh.id, "rejected", write);
+}
+
+/** Applies the owner's confirm/reject decisions on a session's proposals. Call inside a transaction. */
+function applyDecisions(sessionId: number, confirm: "all" | number[] | undefined, reject: number[] | undefined, write: DbOption): InterviewDecisions {
+  const pending = listInterviewProposals(sessionId, { status: "proposed" }, write);
+  const byId = new Map(pending.map((proposal) => [proposal.id, proposal]));
+  const rejectIds = [...new Set(reject ?? [])];
+  const confirmIds = confirm === "all" ? pending.map((proposal) => proposal.id).filter((id) => !rejectIds.includes(id)) : [...new Set(confirm ?? [])];
+  for (const id of [...confirmIds, ...rejectIds]) {
+    if (byId.has(id)) continue;
+    const proposal = getInterviewProposal(id, write);
+    if (!proposal || proposal.sessionId !== sessionId) throw new Error(`No proposal ${id} in interview ${sessionId}`);
+    throw new Error(`Proposal ${id} is already ${proposal.status}`);
+  }
+  const both = confirmIds.find((id) => rejectIds.includes(id));
+  if (both !== undefined) throw new Error(`Proposal ${both} is both confirmed and rejected`);
+  const confirmed = confirmIds.map((id) => confirmProposal(byId.get(id)!, write));
+  const rejected = rejectIds.map((id) => discardProposal(byId.get(id)!, write));
+  return { confirmed, rejected, pending: listInterviewProposals(sessionId, { status: "proposed" }, write) };
+}
+
+/**
+ * The owner's confirm/reject decisions on an interview's staged proposals
+ * (batch: `confirm: "all"`, or inline: a few ids). Confirmed facts become
+ * owner_confirmed; rejected ones are removed. Defaults to the active interview.
+ */
+export function decideInterviewProposals(
+  input: { sessionId?: number; confirm?: "all" | number[]; reject?: number[] },
+  opts: DbOption = {},
+): InterviewDecisions & { session: InterviewSession } {
+  const db = opts.db ?? getDb();
+  const write = { ...opts, db };
+  const id = input.sessionId ?? getActiveInterviewSession(write)?.id;
+  if (id === undefined) throw new Error("No active interview: give sessionId");
+  const session = getInterviewSession(id, write);
+  if (!session) throw new Error(`No interview session with id ${id}`);
+  if (!input.confirm && !input.reject?.length) throw new Error("Give the proposals to confirm or reject");
+  return withTransaction(db, () => ({ session, ...applyDecisions(id, input.confirm, input.reject, write) }));
+}
+
+/** Undoes one owner turn: discards its proposals, removes what it created and its evidence, and puts back facets and summaries it replaced. */
 function undoTurn(turn: InterviewTurn, write: DbOption): string[] {
   const undone: string[] = [];
+  for (const proposal of listInterviewProposals(turn.sessionId, { turnId: turn.id }, write)) {
+    if (proposal.status === "rejected") continue;
+    discardProposal(proposal, write);
+    undone.push(`withdrew proposal: ${proposal.label}`);
+  }
   removeCareerEvidenceBySource(turnSource(turn.sessionId, turn.id), write);
   for (const mutation of [...turn.mutations].reverse()) {
     if (mutation.type === "facet") {
@@ -1018,21 +1241,36 @@ function probesAsked(turns: InterviewTurn[], nodeId: number, facet: CareerFacet)
   return asked;
 }
 
+const CONTROL_TEXT: Record<InterviewControl, string> = { keep_going: "(keep going)", skip_chapter: "(skip chapter)", wrap_up: "(wrap up)" };
+
 /**
- * Takes the owner's reply to the pending question: saves it to the graph
- * (owner-confirmed) with its structured parts, returns what changed, and
- * asks the next question: a follow-up on the same facet, or the next thin
- * spot. A paused interview is resumed. With `retractLast`, the owner's
- * previous turn is undone first and its question asked again.
+ * Takes the owner's reply to the pending question: saves their words, stages
+ * (or, `immediate`, saves) what was extracted from it, returns what changed,
+ * and asks the next question: a follow-up on the same facet, or the next
+ * gap (in an adaptive interview, of the current chapter). A paused
+ * interview is resumed. Confirm/reject decisions are applied first. With
+ * `retractLast`, the owner's previous turn is undone first and its question
+ * asked again. A `transcript` is a voice answer; `control` (or one spoken
+ * in it) steers the interview.
  */
 export function continueCareerInterview(input: ContinueInterviewInput, opts: DbOption = {}): InterviewTurnResult {
   const db = opts.db ?? getDb();
   const write = { ...opts, db };
+  if (input.transcript !== undefined && input.answer !== undefined) throw new Error("Give the answer or its transcript, not both");
+  if (input.control !== undefined && !(INTERVIEW_CONTROLS as readonly string[]).includes(input.control)) throw new Error(`Unknown control: ${input.control}`);
+  const parsed = input.transcript !== undefined ? parseVoiceTranscript(input.transcript) : null;
+  const control: InterviewControl | null = input.control ?? parsed?.control ?? null;
+  const modality = parsed ? "voice" : "text";
   return withTransaction(db, () => {
     let session = getInterviewSession(input.sessionId, write);
     if (!session) throw new Error(`No interview session with id ${input.sessionId}`);
     if (session.status === "completed") throw new Error(`Interview ${session.id} is completed; start a new one on the topic`);
     if (session.status !== "active") session = setInterviewSessionStatus(session.id, "active", write);
+    const empty = { ownerTurnId: null, savedToGraph: [], mutations: [], proposals: [], detected: { metricSentences: [], links: [] } };
+    const decided = input.confirm || input.reject?.length ? applyDecisions(session.id, input.confirm, input.reject, write) : undefined;
+    const answer = (parsed ? parsed.text : input.answer ?? "").trim();
+    const voice = parsed ? { removed: parsed.removed } : undefined;
+    const answerGiven = Boolean(answer || input.skip || control);
 
     let retracted: string[] | undefined;
     if (input.retractLast) {
@@ -1043,26 +1281,45 @@ export function continueCareerInterview(input: ContinueInterviewInput, opts: DbO
       retracted = undoTurn(lastOwner, write);
       // Retract the questions asked after it too, then ask its question again.
       for (const turn of turns) if (turn.seq > lastOwner.seq) markInterviewTurnRetracted(turn.id, write);
-      if (asked) addInterviewTurn({ sessionId: session.id, role: "interviewer", text: asked.text, nodeId: asked.nodeId, facet: asked.facet, probe: asked.probe }, write);
-      const answerGiven = Boolean(input.answer?.trim() || input.skip);
+      if (asked) {
+        addInterviewTurn(
+          { sessionId: session.id, role: "interviewer", text: asked.text, nodeId: asked.nodeId, facet: asked.facet, probe: asked.probe, chapter: asked.chapter },
+          write,
+        );
+      }
       if (!answerGiven) {
         const question = asked ? toQuestion(asked, write) : null;
-        return { session: getInterviewSession(session.id, write)!, ownerTurnId: null, savedToGraph: [], mutations: [], detected: { metricSentences: [], links: [] }, retracted, question };
+        session = getInterviewSession(session.id, write)!;
+        return { ...empty, session, pendingProposals: listInterviewProposals(session.id, { status: "proposed" }, write), decided, retracted, question, chapter: chapterProgress(session) };
       }
     }
 
     const turns = listInterviewTurns(session.id, write);
     const pending = pendingQuestion(turns);
+    if (!answerGiven && decided) {
+      // Only decisions: the question still waiting stands.
+      session = getInterviewSession(session.id, write)!;
+      return { ...empty, session, pendingProposals: decided.pending, decided, question: pending ? toQuestion(pending, write) : null, chapter: chapterProgress(session), voice };
+    }
     if (!pending) throw new Error(`Interview ${session.id} has no question waiting: start or switch to a topic`);
-    const answer = input.answer?.trim() ?? "";
-    if (!answer && !input.skip) throw new Error("Give the owner's answer, or skip");
+    if (!answerGiven) throw new Error("Give the owner's answer, skip, or a control (keep_going, skip_chapter, wrap_up)");
 
+    const adaptive = session.chapters.length > 0;
+    const staged = session.confirmation === "staged";
     let node: CareerNode | null = null;
+    let attached: CareerNode | null = null;
     if (input.nodeId !== undefined) {
       node = getCareerNode(input.nodeId, write);
       if (!node) throw new Error(`No career node with id ${input.nodeId}`);
     } else if (input.attachTo) {
-      node = upsertCareerNode({ kind: input.attachTo.kind, name: input.attachTo.name }, write);
+      const existed = findCareerNode(input.attachTo.kind, input.attachTo.name, write);
+      node =
+        existed ??
+        upsertCareerNode(
+          { kind: input.attachTo.kind, name: input.attachTo.name, confirmationState: staged ? "proposed" : "owner_confirmed", evidenceRefs: [provenance(session.id)] },
+          write,
+        );
+      if (!existed && staged) attached = node;
     } else if (pending.nodeId !== null) {
       node = getCareerNode(pending.nodeId, write);
     }
@@ -1070,46 +1327,112 @@ export function continueCareerInterview(input: ContinueInterviewInput, opts: DbO
     const facet = sameTarget ? pending.facet : null;
     const probe = sameTarget ? pending.probe ?? "gap" : "gap";
 
-    const ownerTurn = addInterviewTurn({ sessionId: session.id, role: "owner", text: input.skip && !answer ? "(skip)" : answer, nodeId: node?.id ?? null, facet }, write);
+    const priorOwnerTurns = turns.filter((turn) => turn.role === "owner" && !turn.retractedAt).length;
+    if (session.modality !== modality) {
+      session = setInterviewProgress(session.id, { modality: priorOwnerTurns ? "mixed" : modality }, write);
+    }
+    const ownerText = answer || (input.skip ? "(skip)" : control ? CONTROL_TEXT[control] : "");
+    const ownerTurn = addInterviewTurn(
+      { sessionId: session.id, role: "owner", text: ownerText, nodeId: node?.id ?? null, facet, chapter: pending.chapter, modality },
+      write,
+    );
     let mutations: InterviewMutation[] = [];
+    let proposals: InterviewProposal[] = [];
     let detected: InterviewTurnResult["detected"] = { metricSentences: [], links: [] };
     let note: string | undefined;
-    if (node) {
+    const answered = Boolean(answer || input.skip);
+    if (node && answered) {
       if (!session.focusNodeIds.includes(node.id)) session = addInterviewFocus(session.id, [node.id], write);
-      ({ mutations, detected } = applyOwnerTurn(node, facet, probe, input, answer, input.source ?? turnSource(session.id, ownerTurn.id), write));
+      if (adaptive && pending.chapter) {
+        // The node joins the chapter it was talked about in, so the chapter's next gaps include it.
+        const chapters = session.chapters.map((chapter) =>
+          chapter.key === pending.chapter && !chapter.nodeIds.includes(node!.id) ? { ...chapter, nodeIds: [...chapter.nodeIds, node!.id] } : chapter,
+        );
+        session = setInterviewProgress(session.id, { chapters }, write);
+      }
+      const ctx: TurnContext = { sessionId: session.id, turnId: ownerTurn.id, staged, attached };
+      ({ mutations, proposals, detected } = applyOwnerTurn(node, facet, probe, input, answer, input.source ?? turnSource(session.id, ownerTurn.id), ctx, write));
       // Evidence is keyed by the turn, so a retraction removes exactly this turn's.
       if (input.source) note = "Evidence saved under the given source; a retraction of this turn removes only the rows it created.";
       setInterviewTurnMutations(ownerTurn.id, mutations, write);
-    } else if (!input.skip) {
-      note = "Nothing saved to the graph: this question has no node yet. Answer again with `attachTo` (the project, role or employer it was in) or `nodeId`.";
+    } else if (answer && !node) {
+      note = adaptive
+        ? "Kept in the transcript only: this question has no node. To save it to the graph, answer again with `attachTo` (the project, role, course or employer it was about)."
+        : "Nothing saved to the graph: this question has no node yet. Answer again with `attachTo` (the project, role or employer it was in) or `nodeId`.";
     }
 
-    // Next question: follow up on the same facet, or move to the next thin spot.
+    if (control === "wrap_up") {
+      const completed = finishInterview(session.id, undefined, write);
+      return {
+        session: completed.session,
+        ownerTurnId: ownerTurn.id,
+        savedToGraph: savedLines(mutations),
+        mutations,
+        proposals,
+        pendingProposals: completed.pendingProposals,
+        decided,
+        detected,
+        retracted,
+        question: null,
+        chapter: null,
+        control,
+        voice,
+        completed,
+        note: completed.pendingProposals.length ? `Wrapped up. ${completed.pendingProposals.length} proposals still wait for the owner's confirm or reject.` : "Wrapped up.",
+      };
+    }
+    if (control === "skip_chapter" && adaptive) {
+      const chapters = session.chapters.map((chapter, index) => (index === session!.chapterIndex && chapter.status === "pending" ? { ...chapter, status: "skipped" as const } : chapter));
+      session = setInterviewProgress(session.id, { chapters, chapterIndex: Math.min(session.chapterIndex + 1, chapters.length) }, write);
+    }
+
+    // Next question: follow up on the same facet, or move to the next gap.
     let question: InterviewQuestion | null = null;
-    if (node && facet && !input.skip && !input.moveOn && answer) {
+    const moveOn = input.moveOn || control !== null;
+    const chapterIndex = adaptive ? session.chapters.findIndex((chapter) => chapter.key === pending.chapter) : -1;
+    const chapter = chapterIndex >= 0 ? session.chapters[chapterIndex]! : null;
+    const budgetLeft = !adaptive || (chapter !== null && chapter.status === "pending" && chapter.asked < chapter.budget);
+    if (node && facet && !input.skip && !moveOn && answer && budgetLeft) {
       // Judge the follow-up on everything said on the facet so far, not only this reply.
       const saidSoFar = listCareerFacets(node.id, write).find((item) => item.facet === facet)?.value ?? answer;
-      const followUp = chooseFollowUp(node, facet, saidSoFar, probesAsked(turns, node.id, facet));
-      if (followUp) question = { nodeId: node.id, nodeName: node.name, facet, ...followUp };
+      const maxFollowUps = adaptive ? DEPTH_PACING[session.depthProfile ?? "mid_career"].maxFollowUps : 2;
+      const followUp = chooseFollowUp(node, facet, saidSoFar, probesAsked(turns, node.id, facet), maxFollowUps);
+      if (followUp) {
+        question = { nodeId: node.id, nodeName: node.name, facet, ...followUp, chapter: pending.chapter };
+        if (chapter) {
+          const chapters = session.chapters.map((item, index) => (index === chapterIndex ? { ...item, asked: item.asked + 1 } : item));
+          session = setInterviewProgress(session.id, { chapters }, write);
+        }
+      }
     }
-    if (!question && !node && !input.skip) question = toQuestion(pending, write); // the unattached question still stands
-    if (!question) question = nextGapQuestion(session, write);
+    if (!question && !adaptive && !node && answer && !moveOn) question = toQuestion(pending, write); // the unattached question still stands
+    if (!question) question = nextQuestion(session, write);
     postQuestion(session, question, write);
 
-    const savedToGraph = mutations.map(mutationLine).filter((line): line is string => Boolean(line)).map((line) => `Saved to graph: ${line}`);
+    session = getInterviewSession(session.id, write)!;
+    const done = adaptive ? "That covers every chapter. Wrap up, or pick a next topic." : "That covers this topic's thin spots. Complete it, or pick a next topic.";
     return {
-      session: getInterviewSession(session.id, write)!,
+      session,
       ownerTurnId: ownerTurn.id,
-      savedToGraph,
+      savedToGraph: savedLines(mutations),
       mutations,
+      proposals,
+      pendingProposals: listInterviewProposals(session.id, { status: "proposed" }, write),
+      decided,
       detected,
       retracted,
       question,
+      chapter: adaptive ? chapterProgress(session) : undefined,
+      control,
+      voice,
       suggestions: question ? undefined : suggestInterviewTopics({ ...write, limit: 5 }),
-      note: note ?? (question ? undefined : "That covers this topic's thin spots. Complete it, or pick a next topic."),
+      note: note ?? (question ? undefined : done),
     };
   });
 }
+
+const savedLines = (mutations: InterviewMutation[]) =>
+  mutations.map(mutationLine).filter((line): line is string => Boolean(line)).map((line) => `Saved to graph: ${line}`);
 
 // ---------------------------------------------------------------- listing and completion
 
@@ -1118,6 +1441,8 @@ export interface InterviewSummary {
   turns: number;
   ownerTurns: number;
   graphChanges: number;
+  /** Proposals waiting for the owner's confirm or reject. */
+  pendingProposals: number;
   pendingQuestion: string | null;
 }
 
@@ -1129,6 +1454,7 @@ function summarize(session: InterviewSession, opts: DbOption): InterviewSummary 
     turns: turns.length,
     ownerTurns: owner.length,
     graphChanges: owner.reduce((sum, turn) => sum + turn.mutations.length, 0),
+    pendingProposals: listInterviewProposals(session.id, { status: "proposed" }, opts).length,
     pendingQuestion: session.status === "completed" ? null : pendingQuestion(turns)?.text ?? null,
   };
 }
@@ -1138,28 +1464,58 @@ export function listCareerInterviews(filter: { status?: InterviewStatus } = {}, 
   return listInterviewSessions(filter, opts).map((session) => summarize(session, opts));
 }
 
-/** One interview with its full conversation. */
-export function getCareerInterview(sessionId: number, opts: DbOption = {}): InterviewSummary & { conversation: InterviewTurn[] } {
+/** One interview with its full conversation and every proposal it staged. */
+export function getCareerInterview(
+  sessionId: number,
+  opts: DbOption = {},
+): InterviewSummary & { conversation: InterviewTurn[]; proposals: InterviewProposal[] } {
   const session = getInterviewSession(sessionId, opts);
   if (!session) throw new Error(`No interview session with id ${sessionId}`);
-  return { ...summarize(session, opts), conversation: listInterviewTurns(sessionId, opts) };
+  return { ...summarize(session, opts), conversation: listInterviewTurns(sessionId, opts), proposals: listInterviewProposals(sessionId, {}, opts) };
 }
 
-/** Closes an interview with an optional note, and returns everything it saved and what to talk about next. */
-export function completeCareerInterview(
-  input: { sessionId?: number; note?: string },
-  opts: DbOption = {},
-): { session: InterviewSession; savedToGraph: string[]; remainingGaps: CareerGapMap; suggestions: InterviewTopicSuggestion[] } {
-  const id = input.sessionId ?? getActiveInterviewSession(opts)?.id;
-  if (id === undefined) throw new Error("No active interview to complete: give sessionId");
-  const session = setInterviewSessionStatus(id, "completed", { ...opts, note: input.note ?? null });
-  const saved = listInterviewTurns(id, opts)
+export interface CompletedInterview {
+  session: InterviewSession;
+  savedToGraph: string[];
+  /** Proposals the owner confirmed over the interview. */
+  confirmed: string[];
+  /** Proposals still waiting; they stay `proposed` in the graph until decided (decideInterviewProposals). */
+  pendingProposals: InterviewProposal[];
+  remainingGaps: CareerGapMap;
+  suggestions: InterviewTopicSuggestion[];
+}
+
+function finishInterview(id: number, note: string | undefined, write: DbOption): CompletedInterview {
+  const session = setInterviewSessionStatus(id, "completed", { ...write, note: note ?? null });
+  const saved = listInterviewTurns(id, write)
     .filter((turn) => turn.role === "owner" && !turn.retractedAt)
     .flatMap((turn) => turn.mutations.map(mutationLine).filter((line): line is string => Boolean(line)));
   return {
     session,
     savedToGraph: saved,
-    remainingGaps: buildGapMap({ ...opts, nodeIds: session.focusNodeIds }),
-    suggestions: suggestInterviewTopics({ ...opts, limit: 5 }),
+    confirmed: listInterviewProposals(id, { status: "confirmed" }, write).map((proposal) => proposal.label),
+    pendingProposals: listInterviewProposals(id, { status: "proposed" }, write),
+    remainingGaps: buildGapMap({ ...write, nodeIds: session.focusNodeIds }),
+    suggestions: suggestInterviewTopics({ ...write, limit: 5 }),
   };
+}
+
+/**
+ * Closes an interview with an optional note, applying the owner's last
+ * confirm/reject decisions first, and returns everything it saved, what is
+ * still waiting for confirmation, and what to talk about next.
+ */
+export function completeCareerInterview(
+  input: { sessionId?: number; note?: string; confirm?: "all" | number[]; reject?: number[] },
+  opts: DbOption = {},
+): CompletedInterview & { decided?: InterviewDecisions } {
+  const db = opts.db ?? getDb();
+  const write = { ...opts, db };
+  const id = input.sessionId ?? getActiveInterviewSession(write)?.id;
+  if (id === undefined) throw new Error("No active interview to complete: give sessionId");
+  if (!getInterviewSession(id, write)) throw new Error(`No interview session with id ${id}`);
+  return withTransaction(db, () => {
+    const decided = input.confirm || input.reject?.length ? applyDecisions(id, input.confirm, input.reject, write) : undefined;
+    return { ...finishInterview(id, input.note, write), decided };
+  });
 }

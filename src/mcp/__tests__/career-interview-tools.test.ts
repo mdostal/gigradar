@@ -22,7 +22,7 @@ it("runs a multi-turn interview through the tools, with live graph writes, corre
   const topic = topics.find((item) => item.focusNodeIds.includes(project.node.id))!;
   expect(topic.kind).toBe("gap");
 
-  const started = parseJsonResult(await callTool("start_career_interview", { suggestionKey: topic.key, origin: "agent" })) as State;
+  const started = parseJsonResult(await callTool("start_career_interview", { suggestionKey: topic.key, origin: "agent", confirmation: "immediate" })) as State;
   expect(started.session.status).toBe("active");
   expect(started.brief!.text).toContain("Tessellate (project)");
   expect(started.question).toMatchObject({ nodeId: project.node.id });
@@ -50,7 +50,7 @@ it("runs a multi-turn interview through the tools, with live graph writes, corre
     await callTool("continue_career_interview", { sessionId, answer: "It moved shops into payments", extracted: { domains: [{ name: "Payments", transferable: true }] } }),
   );
 
-  const switched = parseJsonResult(await callTool("switch_career_interview_topic", { nodeId: employer.node.id })) as State & { paused: { id: number } };
+  const switched = parseJsonResult(await callTool("switch_career_interview_topic", { nodeId: employer.node.id, confirmation: "immediate" })) as State & { paused: { id: number } };
   expect(switched.paused.id).toBe(sessionId);
   expect(switched.question).toMatchObject({ nodeId: employer.node.id });
 
