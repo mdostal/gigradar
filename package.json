@@ -40,6 +40,8 @@
     "graph:ingest": "NODE_OPTIONS=--experimental-sqlite tsx scripts/graph-ingest.ts",
     "graph:interview": "NODE_OPTIONS=--experimental-sqlite tsx scripts/graph-interview.ts",
     "graph:status": "NODE_OPTIONS=--experimental-sqlite tsx scripts/graph-status.ts",
+    "memory:start": "tsx scripts/memory-instance.ts",
+    "memory:sync": "NODE_OPTIONS=--experimental-sqlite tsx scripts/memory-sync.ts",
     "t3:install": "tsx scripts/t3-install.ts"
   },
   "dependencies": {

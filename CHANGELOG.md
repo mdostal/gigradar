@@ -15,6 +15,17 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **A dedicated memory instance for gigradar (PANT-2177, #400).**
+  `npm run memory:start` runs gigradar's own Mnemosyne (home
+  `<data dir>/mnemosyne`, collection prefix `gigradar_`, port 8488);
+  `plugins/memory-http` finds it through `<home>/instance.json`, follows a
+  restart on another port, sends Bearer tokens (`token`, `writeToken`),
+  refuses ports 8477 and 3000, and falls back to the local store when the
+  instance is stopped. `get_memory_status` and `get_corpus_status` report
+  the endpoint, home and vector mode. `sync_memory` / `npm run memory:sync`
+  backfill people, content and owner-confirmed career nodes once; a re-run
+  sends only changes.
+
 - **Experience Graph v2 (PANT-2178, #400).** The career knowledge graph
   moves into its own module (`src/lib/experience-graph/`) that takes its
   database by injection and imports nothing from the scrapers, the apply

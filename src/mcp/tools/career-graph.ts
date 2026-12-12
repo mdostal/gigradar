@@ -23,6 +23,7 @@ import {
   upsertCareerNode,
   upsertSkillVersion,
 } from "../../lib/store/career-graph.js";
+import { memoryStatus } from "../../lib/memory/index.js";
 import { corpusSourceSummary, listCorpusSources } from "../../lib/store/corpus-sources.js";
 import { READ_ONLY, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, runTool } from "../tool-kit.js";
 
@@ -146,15 +147,16 @@ export function registerCareerGraphTools(server: McpServer) {
     {
       title: "Get career corpus status",
       description:
-        "What the career graph has read: every source the crawler has seen (corpus files, LinkedIn files, pages, feed items, ground-truth rule files, repos) counted by kind and status (ingested, cached, partial, failed, skipped), each problem source with its reason, node and edge counts, and the knowledge gap summary (how many nodes are verified_deep, crawled_thin, inferred_needs_confirmation, unknown). `sources: true` lists every source row.",
+        "What the career graph has read: every source the crawler has seen (corpus files, LinkedIn files, pages, feed items, ground-truth rule files, repos) counted by kind and status (ingested, cached, partial, failed, skipped), each problem source with its reason, node and edge counts, and the knowledge gap summary (how many nodes are verified_deep, crawled_thin, inferred_needs_confirmation, unknown), and `memory`: the memory service backing recall (configured backend, whether it answers, endpoint, home, vector mode, records copied to it). `sources: true` lists every source row.",
       inputSchema: { sources: z.boolean().optional().describe("Also list every source row (default false).") },
       annotations: READ_ONLY,
     },
     ({ sources }) =>
-      runTool(() => ({
+      runTool(async () => ({
         corpus: corpusSourceSummary(),
         graph: careerGraphStats(),
         gaps: computeKnowledgeGaps({ limit: 0 }).summary,
+        memory: await memoryStatus(),
         ...(sources ? { sources: listCorpusSources() } : {}),
       })),
   );

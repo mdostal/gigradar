@@ -6,8 +6,8 @@ import type { AddressInfo } from "node:net";
 
 export interface FakeMemoryService {
   url: string;
-  /** Every request received, in order. */
-  requests: Array<{ method: string; path: string; body: Record<string, unknown> | undefined }>;
+  /** Every request received, in order, with its Authorization header (undefined when none). */
+  requests: Array<{ method: string; path: string; body: Record<string, unknown> | undefined; authorization?: string }>;
   /** Notes held, in the order they were remembered. */
   notes: Array<{ text: string; scope: string; tag: string | undefined }>;
   /** Adds a note as if something other than gigradar had written it. */
@@ -23,7 +23,14 @@ function words(text: string): string[] {
   return text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
 }
 
-export async function startFakeMemoryService(): Promise<FakeMemoryService> {
+export interface FakeMemoryServiceOptions {
+  /** Like MNEMOSYNE_API_TOKEN: every route but /health and /healthz needs it (or the admin token) as a Bearer token. */
+  apiToken?: string;
+  /** Like MNEMOSYNE_ADMIN_TOKEN: POST /remember needs it as a Bearer token. */
+  adminToken?: string;
+}
+
+export async function startFakeMemoryService(options: FakeMemoryServiceOptions = {}): Promise<FakeMemoryService> {
   const requests: FakeMemoryService["requests"] = [];
   const notes: Array<{ text: string; scope: string; tag: string | undefined; source: string }> = [];
   let mode: "ok" | "unhealthy" | "error" | "slow" | "not-json" = "ok";
@@ -35,7 +42,8 @@ export async function startFakeMemoryService(): Promise<FakeMemoryService> {
       const raw = Buffer.concat(chunks).toString("utf8");
       const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : undefined;
       const path = req.url ?? "";
-      requests.push({ method: req.method ?? "", path, body });
+      const authorization = req.headers.authorization;
+      requests.push({ method: req.method ?? "", path, body, ...(authorization === undefined ? {} : { authorization }) });
       const send = (status: number, data: unknown): void => {
         res.writeHead(status, { "content-type": "application/json" });
         res.end(JSON.stringify(data));
@@ -50,6 +58,10 @@ export async function startFakeMemoryService(): Promise<FakeMemoryService> {
       if (req.method === "GET" && path === "/health") {
         return mode === "unhealthy" ? send(503, { ok: false, status: "degraded" }) : send(200, { ok: true, status: "ok" });
       }
+      if (req.method === "GET" && path === "/healthz") return send(200, { alive: true });
+      const bearer = authorization?.startsWith("Bearer ") ? authorization.slice("Bearer ".length) : undefined;
+      if (options.apiToken && bearer !== options.apiToken && bearer !== options.adminToken) return send(401, { error: "unauthorized" });
+      if (options.adminToken && path === "/remember" && bearer !== options.adminToken) return send(403, { error: "write requires the admin token" });
       if (mode === "error") return send(500, { error: "index command errored" });
 
       if (req.method === "POST" && path === "/remember") {

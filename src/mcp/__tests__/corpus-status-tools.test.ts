@@ -21,12 +21,15 @@ it("reports what was read and where the graph is thin", async () => {
     corpus: { total: number; byKind: Record<string, number>; problems: Array<{ source: string; reason: string }> };
     gaps: { nodes: number; byLevel: Record<string, number> };
     sources: unknown[];
+    memory: { configured: string | null; active: string; external: unknown };
   };
   expect(status.corpus.total).toBe(3);
   expect(status.corpus.byKind).toEqual({ document: 2, repo: 1 });
   expect(status.corpus.problems).toEqual([expect.objectContaining({ source: "/corpus/old.md", reason: "extract: usage limit reached" })]);
   expect(status.gaps).toMatchObject({ nodes: 2, byLevel: { crawled_thin: 1, unknown: 1 } });
   expect(status.sources).toHaveLength(3);
+  // No memory service configured: memory lives in the local store only.
+  expect(status.memory).toMatchObject({ configured: null, active: "local", external: null });
 
   const gaps = parseJsonResult(await callTool("get_knowledge_gaps", { kinds: ["project"], topics: ["ledger", "Fortran"] })) as {
     nodes: Array<{ name: string; level: string; missingFacets: string[] }>;

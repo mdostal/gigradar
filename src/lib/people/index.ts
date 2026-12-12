@@ -74,9 +74,10 @@ export function redactContactDetails(text: string): string {
   });
 }
 
-function mirrorRelationshipRecord(record: MemoryRecord, opts: MemoryOptions): void {
+/** A people-memory record as it may leave this machine: contact details removed, no company domain. */
+function redactedRelationshipRecord(record: MemoryRecord): MemoryRecord {
   const clean = (value: string | null): string | null => value === null ? null : redactContactDetails(value);
-  mirrorToMemory({
+  return {
     ...record,
     text: redactContactDetails(record.text),
     match: record.match === undefined ? undefined : redactContactDetails(record.match),
@@ -84,7 +85,11 @@ function mirrorRelationshipRecord(record: MemoryRecord, opts: MemoryOptions): vo
     fields: Object.fromEntries(Object.entries(record.fields)
       .filter(([key]) => key !== "domain")
       .map(([key, value]) => [key, clean(value)])),
-  }, opts);
+  };
+}
+
+function mirrorRelationshipRecord(record: MemoryRecord, opts: MemoryOptions): void {
+  mirrorToMemory(redactedRelationshipRecord(record), opts);
 }
 
 function day(isoDate: string): string {
@@ -144,6 +149,23 @@ function interactionRecord(interaction: StoredInteraction, opts: DbOption): Memo
     updatedAt: interaction.createdAt,
   };
 }
+
+/**
+ * Every person, company and interaction as the records the memory backend
+ * gets when they are saved (contact details removed), for a backfill of a
+ * backend configured after they were.
+ */
+export function peopleMemoryRecords(opts: DbOption = {}): MemoryRecord[] {
+  return [
+    ...listCompanies(opts).map(companyRecord),
+    ...listPeople({}, opts).map(personRecord),
+    ...listInteractions({}, opts).map((interaction) => interactionRecord(interaction, opts)),
+  ].map(redactedRelationshipRecord);
+}
+
+/** Kinds gigradar itself writes to the memory backend: people memory, answers, and the backfill's "content" and "career" (../memory/backfill.ts). */
+const GIGRADAR_MEMORY_KINDS = new Set<string>([PERSON_MEMORY_KIND, INTERACTION_MEMORY_KIND, COMPANY_MEMORY_KIND, "answer", "content", "career"]);
+const isGigradarRecord = (kind: string | null): boolean => kind !== null && GIGRADAR_MEMORY_KINDS.has(kind);
 
 function score(query: string, haystack: string): number {
   const have = new Set(memoryTokens(haystack));
@@ -422,7 +444,8 @@ export async function searchPeople(query: string, opts: Options & ViewOptions & 
         else if (h.kind === INTERACTION_MEMORY_KIND && h.key) personId = getInteraction(Number(h.key), { db })?.personId ?? undefined;
         if (personId !== undefined && getPerson(personId, { db })) {
           if (!ids.includes(personId)) ids.push(personId);
-        } else if (h.kind === null || (h.kind !== PERSON_MEMORY_KIND && h.kind !== INTERACTION_MEMORY_KIND && h.kind !== COMPANY_MEMORY_KIND && h.kind !== "answer")) {
+        } else if (!isGigradarRecord(h.kind)) {
+          // Text something else wrote. A record gigradar wrote (an answer, a content item, a career summary) is not a note about a person.
           notes.push({ text: opts.includeContactDetails ? h.text : redactContactDetails(h.text), score: h.score, source: h.source === null || opts.includeContactDetails ? h.source : redactContactDetails(h.source), backend: found.backend });
         }
       }
@@ -504,8 +527,8 @@ export async function loadRelationshipHistory(gigKey: string, opts: Options & { 
     const found = await searchMemory({ text: redactContactDetails(names.join(" ")), limit: 8 }, { db, config: opts.config, raise: opts.raise });
     if (found.backend !== "local") {
       for (const h of found.hits) {
-        // What this module wrote there is already in `citations`, from the local store.
-        if (h.kind === PERSON_MEMORY_KIND || h.kind === INTERACTION_MEMORY_KIND || h.kind === COMPANY_MEMORY_KIND || h.kind === "answer") continue;
+        // What gigradar wrote there is either already in `citations`, from the local store, or not about these people.
+        if (isGigradarRecord(h.kind)) continue;
         notes.push({ id: `M${notes.length + 1}`, text: redactContactDetails(h.text), score: h.score, source: h.source === null ? null : redactContactDetails(h.source), backend: found.backend });
       }
     }

@@ -56,17 +56,44 @@ export interface MemoryBackend {
   search(query: MemoryQuery): Promise<MemoryHit[]>;
   /** Removes a record, for backends that can. Returns whether one existed. */
   remove?(kind: string, key: string): Promise<boolean>;
+  /** Where the backend writes and whether it answers, for backends that can tell. Never throws; never shows a credential. */
+  status?(): Promise<MemoryBackendStatus>;
+}
+
+/** What a backend reports about itself (memoryStatus(), get_corpus_status). */
+export interface MemoryBackendStatus {
+  /** Whether the backend answered its health check just now. */
+  reachable: boolean;
+  /** Scheme, host and port it talks to, without credentials or path. Null when it has none or does not know yet. */
+  endpoint: string | null;
+  /** The directory holding the backend's state, when it has one gigradar knows. */
+  home: string | null;
+  /** "vector" when semantic recall works, "degraded" when only a fallback search does, null when unknown. */
+  vectorMode: string | null;
+  /** The backend's collection namespace, when it has one. */
+  collectionPrefix: string | null;
+  /** Whether the backend asks for a token, when known. */
+  authRequired: boolean | null;
+  /** Why it is not reachable. Never carries a credential. */
+  detail: string | null;
+}
+
+/** What the core hands a plugin's create() besides its settings. */
+export interface MemoryBackendContext {
+  /** gigradar's data directory (where config.json and the database live). */
+  dataDir?: string;
 }
 
 /**
  * What a plugin registers. `create` receives the `settings` object from
- * `Config.memory`, with top-level "env:VAR_NAME" strings already resolved.
+ * `Config.memory`, with top-level "env:VAR_NAME" strings already resolved,
+ * and a context naming gigradar's data directory.
  * Those values may be secrets: a backend must not log them or put them in
  * an error message.
  */
 export interface MemoryBackendPlugin {
   id: string;
-  create(settings: Readonly<Record<string, unknown>>): MemoryBackend;
+  create(settings: Readonly<Record<string, unknown>>, context?: MemoryBackendContext): MemoryBackend;
 }
 
 /** The built-in backend's id. Selecting it (or selecting nothing) means no second backend. */

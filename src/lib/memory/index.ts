@@ -27,6 +27,7 @@ import { readEnvVar } from "../config/env-store.js";
 import { getConfigPath } from "../config/load.js";
 import { readRawConfig } from "../config/save.js";
 import { raiseIssue, type RaiseIssueInput } from "../notify/issues.js";
+import { getDefaultDataDir } from "../store/path.js";
 import type { MemoryConfig } from "../types.js";
 import {
   LOCAL_MEMORY_BACKEND_ID,
@@ -34,10 +35,12 @@ import {
   registerMemoryBackend,
   type MemoryBackend,
   type MemoryBackendPlugin,
+  type MemoryBackendStatus,
   type MemoryHit,
   type MemoryQuery,
   type MemoryRecord,
 } from "./backend.js";
+import { alreadySynced, forgetSynced, markSynced, syncedCounts } from "./ledger.js";
 import { localMemoryBackend } from "./local-backend.js";
 
 export * from "./backend.js";
@@ -132,7 +135,7 @@ async function resolveBackend(config: MemoryConfig): Promise<Resolved> {
     );
   }
   const { resolved, secrets } = resolveSettings(config.settings, config.backend);
-  const entry: Resolved = { backend: plugin.create(resolved), timeoutMs: config.timeoutMs ?? DEFAULT_MEMORY_TIMEOUT_MS, secrets };
+  const entry: Resolved = { backend: plugin.create(resolved, { dataDir: getDefaultDataDir() }), timeoutMs: config.timeoutMs ?? DEFAULT_MEMORY_TIMEOUT_MS, secrets };
   instances.set(cacheKey, entry);
   return entry;
 }
@@ -204,9 +207,26 @@ export interface MemoryWriteResult {
 
 const pendingWrites = new Set<Promise<unknown>>();
 
+function resolveConfig(opts: Pick<MemoryOptions, "config">): MemoryConfig | null {
+  const config = opts.config === undefined ? configuredMemory() : opts.config;
+  return config && config.backend !== LOCAL_MEMORY_BACKEND_ID ? config : null;
+}
+
+/** Ledger bookkeeping is best effort: a failure to record a copy must not become the caller's failure. */
+function bestEffort(work: () => void): void {
+  try {
+    work();
+  } catch {
+    // ignore
+  }
+}
+
 /** Sends a copy of an already-saved record to the configured second backend. Never throws. */
 export async function copyToMemory(record: MemoryRecord, opts: MemoryOptions = {}): Promise<MemoryWriteResult> {
-  const result = await onExternal("save", opts, (backend) => backend.save(record));
+  const config = resolveConfig(opts);
+  if (!config) return { backend: null, fellBack: false };
+  const result = await onExternal("save", { ...opts, config }, (backend) => backend.save(record));
+  if (result?.ok) bestEffort(() => markSynced(config, record, { db: opts.db }));
   return { backend: result?.id ?? null, fellBack: result ? !result.ok : false };
 }
 
@@ -223,6 +243,8 @@ export function mirrorToMemory(record: MemoryRecord, opts: MemoryOptions = {}): 
 
 /** Same as mirrorToMemory(), for a removal. Backends that cannot remove are skipped. */
 export function mirrorRemovalToMemory(kind: string, key: string, opts: MemoryOptions = {}): void {
+  const config = resolveConfig(opts);
+  if (config) bestEffort(() => forgetSynced(config, kind, key, opts.db));
   const write = onExternal("remove", opts, async (backend) => (backend.remove ? backend.remove(kind, key) : false)).catch(() => undefined);
   pendingWrites.add(write);
   void write.finally(() => pendingWrites.delete(write));
@@ -258,6 +280,104 @@ export async function searchMemory(query: MemoryQuery, opts: MemoryOptions = {})
 export function configuredMemoryBackendId(opts: Pick<MemoryOptions, "config"> = {}): string | null {
   const config = opts.config === undefined ? configuredMemory() : opts.config;
   return config && config.backend !== LOCAL_MEMORY_BACKEND_ID ? config.backend : null;
+}
+
+export interface MemorySyncOptions extends MemoryOptions {
+  /** Send every record again, even those the ledger says the backend already has. */
+  force?: boolean;
+  /** Count what would be sent; send nothing. */
+  dryRun?: boolean;
+}
+
+export interface MemorySyncResult {
+  /** The second backend synced to, or null when none is configured (then nothing is sent). */
+  backend: string | null;
+  /** Records offered. */
+  total: number;
+  /** Records sent and acknowledged (or, on a dry run, that would be sent). */
+  sent: number;
+  /** Records skipped because the backend already has them unchanged. */
+  unchanged: number;
+  /** True when the backend failed: the sync stopped there; re-running it resumes. */
+  stopped: boolean;
+  /** Sent (or to send) per record kind. */
+  byKind: Record<string, number>;
+}
+
+/**
+ * Copies records the local store already holds to the configured second
+ * backend, once: records the ledger shows as sent with the same content are
+ * skipped, so running it again sends nothing new. Stops at the first failure
+ * (one issue is raised, as for any copy) rather than failing every record
+ * against a stopped service. Never throws for a backend failure.
+ */
+export async function syncRecordsToMemory(records: Iterable<MemoryRecord>, opts: MemorySyncOptions = {}): Promise<MemorySyncResult> {
+  const config = resolveConfig(opts);
+  const out: MemorySyncResult = { backend: config?.backend ?? null, total: 0, sent: 0, unchanged: 0, stopped: false, byKind: {} };
+  for (const record of records) {
+    out.total += 1;
+    if (!config || out.stopped) continue;
+    if (!opts.force && alreadySynced(config, record, opts.db)) {
+      out.unchanged += 1;
+      continue;
+    }
+    if (!opts.dryRun) {
+      const result = await copyToMemory(record, { ...opts, config });
+      if (result.fellBack) {
+        out.stopped = true;
+        continue;
+      }
+    }
+    out.sent += 1;
+    out.byKind[record.kind] = (out.byKind[record.kind] ?? 0) + 1;
+  }
+  return out;
+}
+
+export interface MemoryStatus {
+  /** The configured second backend, or null when only the local store is used. */
+  configured: string | null;
+  /** Which backend answers searches right now: the configured one, or "local". */
+  active: string;
+  /** What the configured backend reports about itself; null when none is configured. */
+  external: MemoryBackendStatus | null;
+  /** Records the ledger shows as copied to this backend instance, by kind. */
+  synced: Record<string, number>;
+}
+
+const UNREPORTED: Omit<MemoryBackendStatus, "reachable" | "detail"> = { endpoint: null, home: null, vectorMode: null, collectionPrefix: null, authRequired: null };
+
+/**
+ * Where memory is written and recalled from, for status and diagnostics.
+ * Asks the backend's status() when it has one; never throws and raises no
+ * issue. Never shows a resolved setting: plugins report endpoints without
+ * credentials, and any error text is scrubbed.
+ */
+export async function memoryStatus(opts: Pick<MemoryOptions, "config" | "db"> = {}): Promise<MemoryStatus> {
+  const config = resolveConfig(opts);
+  if (!config) return { configured: null, active: LOCAL_MEMORY_BACKEND_ID, external: null, synced: {} };
+  let synced: Record<string, number> = {};
+  bestEffort(() => {
+    synced = syncedCounts(config, opts.db);
+  });
+  let secrets: string[] = [];
+  let external: MemoryBackendStatus;
+  try {
+    const resolved = await resolveBackend(config);
+    secrets = resolved.secrets;
+    const backend = resolved.backend;
+    if (backend.status) {
+      external = await withTimeout(backend.status(), resolved.timeoutMs, "status");
+      if (external.detail) external = { ...external, detail: scrub(external.detail, secrets) };
+    } else {
+      // No status(): a search that answers is the best evidence it is up.
+      await withTimeout(backend.search({ kind: "status", text: "status", limit: 1 }), resolved.timeoutMs, "status");
+      external = { ...UNREPORTED, reachable: true, detail: null };
+    }
+  } catch (error) {
+    external = { ...UNREPORTED, reachable: false, detail: scrub(error instanceof Error ? error.message : String(error), secrets) };
+  }
+  return { configured: config.backend, active: external.reachable ? config.backend : LOCAL_MEMORY_BACKEND_ID, external, synced };
 }
 
 /** Test seam: forgets created backend instances and loaded plugin modules. */
