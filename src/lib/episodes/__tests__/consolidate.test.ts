@@ -88,11 +88,11 @@ describe("runConsolidation", () => {
     expect(decided.approved).toHaveLength(4);
     const [person] = listPeople({}, { db });
     expect(person).toMatchObject({ name: "Robin Vale", role: "VP Engineering", company: { name: "Acme Robotics" } });
-    const interactions = listInteractions({ personId: person!.id }, { db });
+    const interactions = listInteractions({ personIds: [person!.id] }, { db });
     expect(interactions).toHaveLength(1);
     expect(interactions[0]).toMatchObject({ kind: "call-note", source: "episode:circleback:m1" });
     const story = decided.approved.find((a) => "contentId" in a.result)!;
-    expect(getContent(story.result.contentId as number, { db })).toMatchObject({ text: "We cut costs by 30% moving to Kafka.", useFor: "evidence" });
+    expect(getContent(story.result.contentId as string, { db })).toMatchObject({ text: "We cut costs by 30% moving to Kafka.", useFor: "evidence" });
     const kafka = getCareerNodeDetail(findCareerNode("skill", "Kafka", { db })!.id, { db, now: NOW })!;
     expect(kafka.node.lastPracticedAt?.slice(0, 10)).toBe("2026-12-01");
     expect(kafka.evidence.map((e) => e.source)).toContain("episode:circleback:m1");
@@ -104,7 +104,7 @@ describe("runConsolidation", () => {
     expect(runConsolidation({ owner, db, now: NOW })).toMatchObject({ episodes: 1, staged: 0 });
     expect(listConsolidationProposals({}, { db })).toHaveLength(4);
     expect(listPeople({}, { db })).toHaveLength(1);
-    expect(listInteractions({ personId: person!.id }, { db })).toHaveLength(1);
+    expect(listInteractions({ personIds: [person!.id] }, { db })).toHaveLength(1);
     // Deciding again is reported, never re-applied.
     expect(decideConsolidationProposals({ approve: [decided.approved[0]!.id] }, { db }).errors[0]!.error).toMatch(/already approved/);
   });
@@ -160,7 +160,7 @@ describe("stageAgentProposals", () => {
     expect(stageAgentProposals(episode.id, [{ payload: fact, passage: "hiring in Q1" }], { db })[0]!.created).toBe(false);
     decideConsolidationProposals({ approve: "all" }, { db });
     const [person] = listPeople({}, { db });
-    expect(listInteractions({ personId: person!.id }, { db })).toMatchObject([{ kind: "fact", summary: "Hiring for the platform team in Q1" }]);
+    expect(listInteractions({ personIds: [person!.id] }, { db })).toMatchObject([{ kind: "fact", summary: "Hiring for the platform team in Q1" }]);
   });
 
   it("rejects an unknown edge relation", () => {
