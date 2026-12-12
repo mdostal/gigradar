@@ -4,20 +4,19 @@ import { ContentInputSchema, MAX_CONTENT_BYTES, type ContentItem } from "../cont
 import { getDb } from "./db.js";
 import type { DbOption } from "./gigs.js";
 
-export function addContent(input: z.input<typeof ContentInputSchema>): ContentItem {
+export function addContent(input: z.input<typeof ContentInputSchema>, { db = getDb() }: DbOption = {}): ContentItem {
   const parsed = ContentInputSchema.parse(input);
   if (Buffer.byteLength(parsed.text) > MAX_CONTENT_BYTES) throw new Error("Content exceeds 1 MiB");
   const hash = createHash("sha256").update(parsed.text).digest("hex");
   const id = createHash("sha256").update(JSON.stringify([parsed.source, hash])).digest("hex").slice(0, 24);
   const item: ContentItem = { ...parsed, date: parsed.date ?? new Date().toISOString().slice(0, 10), id, hash };
-  const db = getDb();
   db.prepare("INSERT INTO content_items VALUES (?, ?, ?, ?) ON CONFLICT(source, hash) DO NOTHING")
     .run(id, hash, item.source, JSON.stringify(item));
-  return getContent(id) ?? item;
+  return getContent(id, { db }) ?? item;
 }
 
-export function getContent(id: string): ContentItem | undefined {
-  const row = getDb().prepare("SELECT item_json FROM content_items WHERE id = ?").get(id);
+export function getContent(id: string, { db = getDb() }: DbOption = {}): ContentItem | undefined {
+  const row = db.prepare("SELECT item_json FROM content_items WHERE id = ?").get(id);
   return row && JSON.parse(String(row.item_json)) as ContentItem;
 }
 

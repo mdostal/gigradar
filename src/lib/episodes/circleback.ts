@@ -87,7 +87,7 @@ export function nextLink(header: string | null, baseUrl = DEFAULT_BASE_URL): str
   if (!header) return null;
   for (const part of header.split(",")) {
     const match = /<([^>]+)>\s*;\s*rel="?next"?/i.exec(part);
-    if (match) return new URL(match[1], new URL(baseUrl).origin).toString();
+    if (match?.[1]) return new URL(match[1], new URL(baseUrl).origin).toString();
   }
   return null;
 }

@@ -39,7 +39,7 @@ describe("debrief mail", () => {
     const other = { ...debrief, id: "msg-2", subject: "Lunch?" };
     expect(recordDebriefMail("avery@example.test", [debrief, other], { db })).toBe(1);
     expect(recordDebriefMail("avery@example.test", [debrief], { db })).toBe(0);
-    const [episode] = listEpisodes({}, { db });
+    const episode = listEpisodes({}, { db })[0]!;
     expect(episode).toMatchObject({ source: "mail", externalId: "avery@example.test:msg-1", title: "Debrief: Acme Robotics panel" });
     expect(episode.body).toContain("I reduced latency by 40%.");
     expect(episode.body).not.toContain("old text");
@@ -78,8 +78,8 @@ describe("git commit summaries", () => {
     expect(calls[0]).toEqual({ since: "2026-11-14T00:00:00.000Z", authors: ["avery@example.test"] });
     const episodes = listEpisodes({}, { db });
     expect(episodes.map((e) => e.externalId)).toEqual(["repo:robot-arm:2026-W48", "repo:robot-arm:2026-W49"]);
-    expect(episodes[1].body).toContain("- 2026-12-01 Add Kafka consumer (aaaaaaaa)");
-    expect(episodes[1].metadata).toMatchObject({ commits: 2, extensions: [".ts", ".sql"] });
+    expect(episodes[1]!.body).toContain("- 2026-12-01 Add Kafka consumer (aaaaaaaa)");
+    expect(episodes[1]!.metadata).toMatchObject({ commits: 2, extensions: [".ts", ".sql"] });
     expect(JSON.stringify(episodes)).not.toContain("avery@example.test");
   });
 

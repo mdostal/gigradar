@@ -49,7 +49,7 @@ function fakeApi(pages: CirclebackMeeting[][]) {
     if (transcript) return json([{ speaker: "Robin Vale", text: "Tell me about the migration.", timestamp: 3 }, { speaker: "Avery Owner", text: "We cut costs by 30% moving to Kafka.", timestamp: 9 }]);
     const detail = /^\/api\/meeting\/([^/]+)$/.exec(url.pathname);
     if (detail) {
-      const found = pages.flat().find((m) => String(m.id) === decodeURIComponent(detail[1]));
+      const found = pages.flat().find((m) => String(m.id) === decodeURIComponent(detail[1]!));
       return found ? json(found) : new Response("{}", { status: 404 });
     }
     return new Response("{}", { status: 404 });
@@ -97,8 +97,8 @@ describe("syncCircleback", () => {
     expect(api.auth).toEqual(new Set([`Bearer ${KEY}`]));
     const episodes = listEpisodes({}, { db });
     expect(episodes.map((e) => e.externalId)).toEqual(["m1", "m2"]);
-    expect(episodes[0].participants.map((p) => p.name)).toEqual(["Avery Owner", "Robin Vale"]);
-    expect(episodes[0].body).toContain("We cut costs by 30% moving to Kafka.");
+    expect(episodes[0]!.participants.map((p) => p.name)).toEqual(["Avery Owner", "Robin Vale"]);
+    expect(episodes[0]!.body).toContain("We cut costs by 30% moving to Kafka.");
     const files = fs.readdirSync(path.join(dataDir, "episodes", "circleback")).sort();
     expect(files).toEqual([
       "2026-12-01_intro-call-m1_m1.json",
@@ -130,7 +130,7 @@ describe("syncCircleback", () => {
     expect(result).toMatchObject({ fetched: 2, updated: 1, inserted: 1 });
     const updated = listEpisodes({ pending: true }, { db });
     expect(updated.map((e) => e.externalId).sort()).toEqual(["m0", "m1"]);
-    expect(updated.find((e) => e.externalId === "m1")!.id).toBe(first.id);
+    expect(updated.find((e) => e.externalId === "m1")!.id).toBe(first!.id);
     expect(getEpisodeCursor("circleback", { db })).toBe("2026-12-03T10:00:00Z");
   });
 

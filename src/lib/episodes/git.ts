@@ -46,9 +46,9 @@ export function parseGitLog(output: string): GitCommit[] {
     .map((chunk) => chunk.trim())
     .filter(Boolean)
     .map((chunk) => {
-      const [head, ...rest] = chunk.split("\n");
-      const [sha, date, subject] = head.split(FIELD);
-      return { sha, date, subject: subject ?? "", files: rest.map((line) => line.trim()).filter(Boolean) };
+      const [head = "", ...rest] = chunk.split("\n");
+      const [sha = "", date = "", subject = ""] = head.split(FIELD);
+      return { sha, date, subject, files: rest.map((line) => line.trim()).filter(Boolean) };
     })
     .filter((commit) => commit.sha && commit.date);
 }
@@ -124,7 +124,7 @@ export async function syncGitEpisodes(opts: GitSyncOptions): Promise<GitSyncResu
           {
             source: GIT_SOURCE,
             externalId: `repo:${name}:${week}`,
-            occurredAt: sorted[sorted.length - 1].date,
+            occurredAt: sorted[sorted.length - 1]!.date,
             title: `${name} commits, ${week}`,
             participants: [],
             body,

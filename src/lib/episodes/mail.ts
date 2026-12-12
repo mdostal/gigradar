@@ -25,7 +25,7 @@ export function isDebriefMail(message: Pick<InboxMessage, "subject">, patterns: 
 /** "Robin Vale <robin@acme.test>" → { name, email }. */
 export function parseSender(sender: string): EpisodeParticipant | null {
   const match = /^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/.exec(sender);
-  const email = (match ? match[2] : sender).trim().toLowerCase();
+  const email = (match?.[2] ?? sender).trim().toLowerCase();
   const name = match?.[1]?.trim() || email;
   return email || name ? { name, email: email.includes("@") ? email : null } : null;
 }
