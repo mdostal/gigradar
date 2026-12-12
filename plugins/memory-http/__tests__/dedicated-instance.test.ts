@@ -205,7 +205,8 @@ describe("through gigradar's memory adapter", () => {
   beforeEach(async () => {
     vi.stubEnv("XDG_DATA_HOME", tmpDir);
     vi.stubEnv("GIGRADAR_TEST_MEMORY_TOKEN", "token-for-tests");
-    db = getDb({ path: path.join(tmpDir, "gigs.db") });
+    // addContent() takes no db option: the default store under XDG_DATA_HOME.
+    db = getDb();
     resetMemoryForTests();
     unregisterMemoryBackend("memory-http");
     service = await start({ apiToken: "token-for-tests" });
@@ -224,7 +225,7 @@ describe("through gigradar's memory adapter", () => {
   it("writes and recalls people and call notes through the dedicated instance, and nothing else", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const person = rememberPerson({ name: "Priya Raman", role: "Technical Recruiter", company: { name: "Harbor Talent", kind: "agency" } }, { db, config });
-    rememberInteraction({ personId: person.person.id, kind: "call", summary: "Screening call about a Go platform role", source: "owner", occurredAt: "2026-12-01" }, { db, config });
+    rememberInteraction({ personId: person.person.id, kind: "call-note", summary: "Screening call about a Go platform role", source: "owner", occurredAt: "2026-12-01" }, { db, config });
     await flushMemoryWrites();
     expect(service.notes.map((n) => n.text).join("\n")).toContain("Screening call about a Go platform role");
 
@@ -250,7 +251,7 @@ describe("through gigradar's memory adapter", () => {
     await service.close();
     fs.rmSync(path.join(home, "instance.json"));
 
-    rememberPerson({ name: "Ana Souza", role: "Hiring Manager", company: { name: "Kestrel Labs", kind: "direct" } }, { db, config });
+    rememberPerson({ name: "Ana Souza", role: "Hiring Manager", company: { name: "Kestrel Labs", kind: "company" } }, { db, config });
     await flushMemoryWrites();
     const found = await searchPeople("Ana Souza", { db, config });
     expect(found).toMatchObject({ backend: "local", fellBack: true });
