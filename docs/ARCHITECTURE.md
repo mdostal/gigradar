@@ -2053,6 +2053,23 @@ underlying mechanisms rather than three forked implementations:
   human approval before a mutating action, full-auto doesn't. A hard
   per-session turn cap (`MAX_TURNS = 40`) bounds a runaway loop's cost.
   Same `globalThis`-pinned session-state idiom as `session-capture.ts`.
+  The intentional guardrails on each model call, kept by the PANT-2171
+  harness audit:
+  - `MAX_TURNS` bounds model calls and live browser actions per session.
+    A turn that fails still counts toward it.
+  - `max_tokens: 16000` bounds each turn's cost. Claude Opus 5 thinks by
+    default and the ceiling covers thinking plus the tool call, so it is
+    sized above the tool call alone.
+  - `tool_choice: {type: "any", disable_parallel_tool_use: true}` makes
+    each turn exactly one tool call, which the approval and
+    client-fulfillment states depend on. Claude Opus 5.5, Sonnet 5.5 and
+    Fable 5.1 reject a forced `tool_choice`; moving the loop to one of them
+    means `auto`, a prompt instruction, and a retry when no tool call
+    comes back.
+  - A `refusal` or `max_tokens` stop raises an error and leaves the
+    partial response out of the history, so the turn can be retried.
+  - Ref and coordinate validation, guided-mode approval, and the
+    instruction to fill only values found in the applicant data.
 
 ## Submit policy (`src/lib/apply/submit-policy.ts`, `autofire.ts`, `submit-runner.ts`)
 

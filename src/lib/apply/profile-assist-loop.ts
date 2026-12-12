@@ -34,13 +34,13 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Page } from "playwright";
 import type { ApplyProfileConfig, Profile } from "../types.js";
-import { createAnthropicClient } from "../config/llm-client.js";
+import { createAnthropicClient, DEFAULT_ANTHROPIC_MODEL } from "../config/llm-client.js";
 import type { LlmCredential } from "../config/env-store.js";
 import { buildApplicantDataBlock } from "./draft.js";
 
 const MODULE_PREFIX = "gigradar profile-assist-loop";
 
-/** Hard per-session turn cap (design-discussion.md's risk mitigation) — prevents a runaway loop from looping forever or running up unbounded API cost. */
+/** Limits repeated model calls and live browser actions in each assist session. */
 export const MAX_TURNS = 40;
 
 const READ_TOOL = "read";
@@ -301,8 +301,8 @@ export function clearLoop(sessionId: string): void {
 const DOM_SYSTEM_PROMPT =
   "You are helping fill out a real profile-edit page in a real, live browser, one action at a time. " +
   "Use read() to see the current page (always before your first click/fill, and again whenever the page " +
-  "may have changed). Use click()/fill() only on refs from your MOST RECENT read() result — a stale ref " +
-  "will be rejected. Ground every filled value STRICTLY in the applicant data below — CRITICAL: never " +
+  "may have changed). Use click()/fill() only on refs from your most recent read() result — a stale ref " +
+  "will be rejected. Ground every filled value in the applicant data below only; do not " +
   "invent, embellish, or assume experience, skills, employers, dates, or figures that are not explicitly " +
   "present in it. Use ask_human() when you're stuck or genuinely uncertain, not as a first resort. Call " +
   "done() once you've finished everything you meaningfully can.";
@@ -314,12 +314,12 @@ const DOM_SYSTEM_PROMPT =
  */
 const VISION_SYSTEM_PROMPT =
   "You are helping fill out a real profile-edit page in a real, live browser, one action at a time, by " +
-  "LOOKING AT SCREENSHOTS of it — there is no accessibility-tree access here, only images. Use read_visual() " +
+  "looking at screenshots of it — there is no accessibility-tree access here, only images. Use read_visual() " +
   "to see the current page as a screenshot (always before your first click/fill, and again whenever the page " +
-  "may have changed). Use click_at()/fill_at() with pixel coordinates measured on the MOST RECENT " +
+  "may have changed). Use click_at()/fill_at() with pixel coordinates measured on the most recent " +
   "read_visual() screenshot only — a coordinate from an older screenshot may no longer point at the right " +
   "element if the page has since changed, so re-read_visual() first whenever you're unsure. Ground every " +
-  "filled value STRICTLY in the applicant data below — CRITICAL: never invent, embellish, or assume " +
+  "filled value in the applicant data below only; do not invent, embellish, or assume " +
   "experience, skills, employers, dates, or figures that are not explicitly present in it. Use ask_human() " +
   "when you're stuck or genuinely uncertain, not as a first resort. Call done() once you've finished " +
   "everything you meaningfully can.";
@@ -479,15 +479,25 @@ export async function advanceLoopTurn(
 
   const client = createAnthropicClient(credential);
   const response = await client.messages.create({
-    model: "claude-opus-5",
-    max_tokens: 2048,
+    model: DEFAULT_ANTHROPIC_MODEL,
+    // The model thinks by default, and this ceiling covers thinking plus the tool call. It still bounds each turn's cost.
+    max_tokens: 16000,
     tools: backend === "vision" ? LOOP_TOOLS_VISION : LOOP_TOOLS,
+    // Each turn handles one tool call, including any approval or client fulfillment it requires.
+    // A forced tool_choice is rejected by Claude Opus 5.5, Sonnet 5.5 and Fable 5.1; switch to "auto" before moving to one of them.
     tool_choice: { type: "any", disable_parallel_tool_use: true },
     messages: entry.history,
   });
 
-  entry.history.push({ role: "assistant", content: response.content });
+  // A failed turn still counts toward MAX_TURNS, so retries stay bounded.
   entry.turnCount += 1;
+  if (response.stop_reason === "refusal") {
+    throw new Error(`${MODULE_PREFIX}: the model declined this turn (stop_reason "refusal").`);
+  }
+  if (response.stop_reason === "max_tokens") {
+    throw new Error(`${MODULE_PREFIX}: the turn reached max_tokens before it produced a complete tool call.`);
+  }
+  entry.history.push({ role: "assistant", content: response.content });
 
   const toolUse = response.content.find((block): block is Anthropic.ToolUseBlock => block.type === "tool_use");
   if (!toolUse) {
