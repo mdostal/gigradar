@@ -28,10 +28,16 @@ export function resolveDb(opts: DbOption): DatabaseSync {
   return storage.defaultDb();
 }
 
+// Connections with a transaction opened here. `DatabaseSync.isTransaction`
+// only exists from Node 22.16, and CI pins 22.12, so nesting is tracked here
+// as well; isTransaction still catches a transaction the caller opened itself.
+const open = new WeakSet<DatabaseSync>();
+
 export function inTransaction<T>(db: DatabaseSync, fn: () => T): T {
   if (storage.withTransaction) return storage.withTransaction(db, fn);
-  if ((db as DatabaseSync & { isTransaction?: boolean }).isTransaction) return fn();
+  if (open.has(db) || (db as DatabaseSync & { isTransaction?: boolean }).isTransaction) return fn();
   db.exec("BEGIN IMMEDIATE");
+  open.add(db);
   try {
     const result = fn();
     db.exec("COMMIT");
@@ -39,5 +45,7 @@ export function inTransaction<T>(db: DatabaseSync, fn: () => T): T {
   } catch (e) {
     db.exec("ROLLBACK");
     throw e;
+  } finally {
+    open.delete(db);
   }
 }

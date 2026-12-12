@@ -126,7 +126,7 @@ describe("gap map and topics", () => {
 describe("a live interview", () => {
   it("opens with a grounded brief and a confirm question about what the crawl found", () => {
     const project = seedCrawledProject();
-    const state = startCareerInterview({ nodeId: project.id });
+    const state = startCareerInterview({ nodeId: project.id, confirmation: "immediate" });
     expect(state.session).toMatchObject({ status: "active", focusNodeIds: [project.id], origin: "owner" });
     expect(state.brief!.text).toContain("Tessellate (project)");
     expect(state.brief!.text).toContain("3 repo facts");
@@ -137,7 +137,7 @@ describe("a live interview", () => {
 
   it("saves each answer to the graph as owner-confirmed, returns the diff, and follows up before moving on", () => {
     const project = seedCrawledProject();
-    const { session } = startCareerInterview({ nodeId: project.id });
+    const { session } = startCareerInterview({ nodeId: project.id, confirmation: "immediate" });
 
     const summary = continueCareerInterview({ sessionId: session.id, answer: "Mostly, but it served 40 shops for a local co-op.",
       extracted: { summary: "A POS terminal app for 40 corner shops in Leeds, built for a local co-op." },
@@ -187,7 +187,7 @@ describe("a live interview", () => {
 
   it("takes a turn back: removes what it created, restores what it replaced, and asks again", () => {
     const project = seedCrawledProject();
-    const { session } = startCareerInterview({ nodeId: project.id });
+    const { session } = startCareerInterview({ nodeId: project.id, confirmation: "immediate" });
     continueCareerInterview({ sessionId: session.id, answer: "Right as written." });
     const wrong = continueCareerInterview({
       sessionId: session.id,
@@ -214,7 +214,7 @@ describe("a live interview", () => {
 
   it("retracting a summary confirmation puts the crawled summary back", () => {
     const project = seedCrawledProject();
-    const { session } = startCareerInterview({ nodeId: project.id });
+    const { session } = startCareerInterview({ nodeId: project.id, confirmation: "immediate" });
     continueCareerInterview({ sessionId: session.id, answer: "No, a kiosk app.", extracted: { summary: "A kiosk app." } });
     expect(getCareerNode(project.id)!.summary).toBe("A kiosk app.");
     const undo = continueCareerInterview({ sessionId: session.id, retractLast: true });
@@ -225,7 +225,7 @@ describe("a live interview", () => {
 
   it("a plain confirmation keeps the crawled summary and confirms it", () => {
     const project = seedCrawledProject();
-    const { session } = startCareerInterview({ nodeId: project.id });
+    const { session } = startCareerInterview({ nodeId: project.id, confirmation: "immediate" });
     const result = continueCareerInterview({ sessionId: session.id, answer: "Yes, that's right." });
     expect(getCareerNode(project.id)!.summary).toBe("A POS terminal app for corner shops.");
     expect(result.savedToGraph.some((line) => line.includes("summary updated"))).toBe(false);
@@ -234,7 +234,7 @@ describe("a live interview", () => {
 
   it("a skip stops the question coming back and never writes a negative", () => {
     const project = seedCrawledProject();
-    const { session } = startCareerInterview({ nodeId: project.id });
+    const { session } = startCareerInterview({ nodeId: project.id, confirmation: "immediate" });
     const result = continueCareerInterview({ sessionId: session.id, skip: true });
     expect(result.savedToGraph).toEqual(["Saved to graph: Tessellate: summary (skipped; won't be asked again)"]);
     expect(listCareerEvidence({ nodeId: project.id }).every((item) => !item.ownerConfirmed)).toBe(true);
@@ -250,7 +250,7 @@ describe("a live interview", () => {
       grounding: { evidenceIds: [], voiceIds: [], citations: [], warnings: [{ question: null, sentence: "I have no experience with LangGraph.", reason: "unverified-negative" }] },
     });
     const key = suggestInterviewTopics().find((topic) => topic.kind === "blocker")!.key;
-    const state = startCareerInterview({ suggestionKey: key, origin: "agent" });
+    const state = startCareerInterview({ suggestionKey: key, origin: "agent", confirmation: "immediate" });
     expect(state.question).toMatchObject({ nodeId: null, facet: null });
     expect(state.question!.text).toContain("LangGraph");
 
@@ -279,10 +279,10 @@ describe("switching, pausing and completing", () => {
   it("keeps one active interview, pauses on switch and resumes with the pending question", () => {
     const project = seedCrawledProject();
     const employer = upsertCareerNode({ kind: "employer", name: "Corvid Labs" });
-    const first = startCareerInterview({ nodeId: project.id });
+    const first = startCareerInterview({ nodeId: project.id, confirmation: "immediate" });
     const pendingText = first.question!.text;
 
-    const second = switchCareerInterviewTopic({ nodeId: employer.id });
+    const second = switchCareerInterviewTopic({ nodeId: employer.id, confirmation: "immediate" });
     expect(second.paused!.id).toBe(first.session.id);
     expect(getInterviewSession(first.session.id)!.status).toBe("paused");
     expect(getActiveInterviewSession()!.id).toBe(second.session.id);
@@ -308,7 +308,7 @@ describe("switching, pausing and completing", () => {
 
   it("completes with everything saved and refuses to continue afterwards", () => {
     const project = seedCrawledProject();
-    const { session } = startCareerInterview({ nodeId: project.id });
+    const { session } = startCareerInterview({ nodeId: project.id, confirmation: "immediate" });
     continueCareerInterview({ sessionId: session.id, answer: "Right as written." });
     const done = completeCareerInterview({ sessionId: session.id, note: "Stack next time" });
     expect(done.session).toMatchObject({ status: "completed", note: "Stack next time" });
