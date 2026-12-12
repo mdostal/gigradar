@@ -240,6 +240,24 @@ export function createHttpMemoryBackend(settings = {}, context = {}) {
     } catch (e) {
       // Check health again before the next call.
       healthy = false;
+      // A discovered instance may have restarted on another port. The request
+      // never arrived, so finding it again and retrying once sends nothing twice.
+      if (home && /could not reach/.test(String(e && e.message))) {
+        const before = base.href;
+        try {
+          await ensureHealthy();
+        } catch {
+          throw e;
+        }
+        if (base.href !== before) {
+          try {
+            return await work();
+          } catch (retryError) {
+            healthy = false;
+            throw retryError;
+          }
+        }
+      }
       throw e;
     }
   }
