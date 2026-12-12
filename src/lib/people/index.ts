@@ -422,7 +422,8 @@ export async function searchPeople(query: string, opts: Options & ViewOptions & 
         else if (h.kind === INTERACTION_MEMORY_KIND && h.key) personId = getInteraction(Number(h.key), { db })?.personId ?? undefined;
         if (personId !== undefined && getPerson(personId, { db })) {
           if (!ids.includes(personId)) ids.push(personId);
-        } else if (h.kind === null || (h.kind !== PERSON_MEMORY_KIND && h.kind !== INTERACTION_MEMORY_KIND && h.kind !== COMPANY_MEMORY_KIND && h.kind !== "answer")) {
+        } else if (h.kind === null) {
+          // Text something else wrote. A record gigradar wrote (an answer, a content item, a career summary) is not a note about a person.
           notes.push({ text: opts.includeContactDetails ? h.text : redactContactDetails(h.text), score: h.score, source: h.source === null || opts.includeContactDetails ? h.source : redactContactDetails(h.source), backend: found.backend });
         }
       }
@@ -504,8 +505,8 @@ export async function loadRelationshipHistory(gigKey: string, opts: Options & { 
     const found = await searchMemory({ text: redactContactDetails(names.join(" ")), limit: 8 }, { db, config: opts.config, raise: opts.raise });
     if (found.backend !== "local") {
       for (const h of found.hits) {
-        // What this module wrote there is already in `citations`, from the local store.
-        if (h.kind === PERSON_MEMORY_KIND || h.kind === INTERACTION_MEMORY_KIND || h.kind === COMPANY_MEMORY_KIND || h.kind === "answer") continue;
+        // What gigradar wrote there is either already in `citations`, from the local store, or not about these people.
+        if (h.kind !== null) continue;
         notes.push({ id: `M${notes.length + 1}`, text: redactContactDetails(h.text), score: h.score, source: h.source === null ? null : redactContactDetails(h.source), backend: found.backend });
       }
     }
