@@ -336,7 +336,7 @@ export async function generateDraft(
     {
       type: "text",
       text:
-        "Draft a job application for this person, grounded STRICTLY in the real applicant data provided below" +
+        "Draft a job application for this person, grounded only in the real applicant data provided below" +
         (resumeBlock ? " and their real resume file (attached)" : "") +
         ". " +
         (coverOnly
@@ -345,7 +345,7 @@ export async function generateDraft(
             "one relevant piece of the applicant's history, and what they would do first (as a proposal). " +
             "Use bracketed blanks for missing details. Do not include contact details, pay, or private information."
           : FORMAT_INSTRUCTIONS[format]) +
-        " CRITICAL: never invent, embellish, or assume experience, skills, employers, dates, or figures that are " +
+        " Do not invent, embellish, or assume experience, skills, employers, dates, or figures that are " +
         "not explicitly present in the applicant data/resume below or the confirmed answers and evidence excerpts furnished. " +
         "If something isn't stated, do not claim it. " +
         // PANT-2010: a missing fact is not a fact about the applicant.

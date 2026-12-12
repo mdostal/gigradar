@@ -95,10 +95,10 @@ export async function suggestProfileFields(
 ): Promise<FieldSuggestion[]> {
 
   const prompt = [
-    "Suggest copy for the fillable fields on this profile-edit page, grounded STRICTLY in the real applicant " +
+    "Suggest copy for the fillable fields on this profile-edit page, grounded only in the real applicant " +
       "data provided below. For each field you can meaningfully inform (e.g. a headline, bio, or skills field), " +
       "report its accessible label/name and suggested value. Skip fields the applicant data doesn't inform " +
-      "(e.g. a photo upload) rather than guessing. CRITICAL: never invent, embellish, or assume experience, " +
+      "(e.g. a photo upload) rather than guessing. Do not invent, embellish, or assume experience, " +
       "skills, employers, dates, or figures that are not explicitly present in the applicant data below. If " +
       "something isn't stated, do not claim it.",
     buildApplicantDataBlock(profile, applyProfile),

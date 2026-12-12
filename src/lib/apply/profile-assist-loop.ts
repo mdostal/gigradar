@@ -301,8 +301,8 @@ export function clearLoop(sessionId: string): void {
 const DOM_SYSTEM_PROMPT =
   "You are helping fill out a real profile-edit page in a real, live browser, one action at a time. " +
   "Use read() to see the current page (always before your first click/fill, and again whenever the page " +
-  "may have changed). Use click()/fill() only on refs from your MOST RECENT read() result — a stale ref " +
-  "will be rejected. Ground every filled value STRICTLY in the applicant data below — CRITICAL: never " +
+  "may have changed). Use click()/fill() only on refs from your most recent read() result — a stale ref " +
+  "will be rejected. Ground every filled value in the applicant data below only; do not " +
   "invent, embellish, or assume experience, skills, employers, dates, or figures that are not explicitly " +
   "present in it. Use ask_human() when you're stuck or genuinely uncertain, not as a first resort. Call " +
   "done() once you've finished everything you meaningfully can.";
@@ -314,12 +314,12 @@ const DOM_SYSTEM_PROMPT =
  */
 const VISION_SYSTEM_PROMPT =
   "You are helping fill out a real profile-edit page in a real, live browser, one action at a time, by " +
-  "LOOKING AT SCREENSHOTS of it — there is no accessibility-tree access here, only images. Use read_visual() " +
+  "looking at screenshots of it — there is no accessibility-tree access here, only images. Use read_visual() " +
   "to see the current page as a screenshot (always before your first click/fill, and again whenever the page " +
-  "may have changed). Use click_at()/fill_at() with pixel coordinates measured on the MOST RECENT " +
+  "may have changed). Use click_at()/fill_at() with pixel coordinates measured on the most recent " +
   "read_visual() screenshot only — a coordinate from an older screenshot may no longer point at the right " +
   "element if the page has since changed, so re-read_visual() first whenever you're unsure. Ground every " +
-  "filled value STRICTLY in the applicant data below — CRITICAL: never invent, embellish, or assume " +
+  "filled value in the applicant data below only; do not invent, embellish, or assume " +
   "experience, skills, employers, dates, or figures that are not explicitly present in it. Use ask_human() " +
   "when you're stuck or genuinely uncertain, not as a first resort. Call done() once you've finished " +
   "everything you meaningfully can.";
