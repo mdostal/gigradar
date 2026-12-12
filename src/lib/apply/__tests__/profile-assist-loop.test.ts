@@ -125,7 +125,7 @@ describe("advanceLoopTurn: guided mode defers execution for approval", () => {
     expect(page.click).not.toHaveBeenCalled();
     expect(mockCreate).toHaveBeenLastCalledWith(expect.objectContaining({
       model: DEFAULT_ANTHROPIC_MODEL,
-      max_tokens: 2048,
+      max_tokens: 16000,
       tool_choice: { type: "any", disable_parallel_tool_use: true },
     }));
   });
@@ -229,6 +229,27 @@ describe("turn cap", () => {
     const event = await advanceLoopTurn(SESSION_ID, playwrightAssistPageDriver(page), "full-auto", REAL_PROFILE, REAL_APPLY_PROFILE, { kind: "api-key", provider: "anthropic", value: "fake-key" });
     expect(event).toEqual({ type: "turn_limit_reached" });
     expect(mockCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe("stop_reason handling", () => {
+  it.each([
+    ["refusal", /declined this turn/],
+    ["max_tokens", /reached max_tokens/],
+  ])("throws on stop_reason %s and keeps the partial response out of history", async (stopReason, message) => {
+    const page = createFakePage();
+    mockCreate.mockResolvedValueOnce({ ...toolUseResponse("read", {}), content: [], stop_reason: stopReason });
+
+    await expect(advanceLoopTurn(SESSION_ID, playwrightAssistPageDriver(page), "full-auto", REAL_PROFILE, REAL_APPLY_PROFILE, { kind: "api-key", provider: "anthropic", value: "fake-key" })).rejects.toThrow(message);
+
+    let retryRoles: string[] = [];
+    mockCreate.mockImplementationOnce(async (params: { messages: Array<{ role: string }> }) => {
+      retryRoles = params.messages.map((m) => m.role);
+      return toolUseResponse("read", {});
+    });
+    const event = await advanceLoopTurn(SESSION_ID, playwrightAssistPageDriver(page), "full-auto", REAL_PROFILE, REAL_APPLY_PROFILE, { kind: "api-key", provider: "anthropic", value: "fake-key" });
+    expect(event).toEqual({ type: "read", snapshot: SNAPSHOT_WITH_REFS });
+    expect(retryRoles).toEqual(["user"]);
   });
 });
 
