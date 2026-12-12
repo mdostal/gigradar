@@ -213,6 +213,46 @@ describe("the adaptive interview", () => {
     expect(getCareerNode(skill.id)).toMatchObject({ lastPracticedAt: "2026-03", fluencyTier: "working", confirmationState: "owner_confirmed" });
   });
 
+  it("runs the web page's early-career flow on an empty graph: named answers staged, confirmed, then wrapped up after the last chapter", () => {
+    // Only what /profile/interview sends: an answer or a transcript, attachTo for a question with no node, and controls.
+    const state = startCareerInterview({ depthProfile: "early_career", origin: "owner" });
+    const sessionId = state.session.id;
+    expect(state.question).toMatchObject({ nodeId: null, probe: "chapter", chapter: "coursework" });
+    expect(state.chapter!.attachKind).toBe("coursework");
+
+    const unnamed = continueCareerInterview({ sessionId, answer: "Data structures, mostly." });
+    expect(unnamed.note).toMatch(/attachTo/);
+    expect(unnamed.proposals).toEqual([]);
+
+    const named = continueCareerInterview({
+      sessionId,
+      attachTo: { kind: "coursework", name: "Data Structures (CS 201)" },
+      transcript: "Um, so in Data Structures I built a hash map from scratch in C, uh, it passed every grading test.",
+    });
+    const course = findCareerNode("coursework", "Data Structures (CS 201)")!;
+    expect(course.confirmationState).toBe("proposed");
+    expect(course.evidenceRefs).toContain(`interview:${sessionId}`);
+    expect(named.proposals.map((proposal) => proposal.label)).toEqual(["add coursework Data Structures (CS 201)"]);
+    expect(listCareerEvidence({ nodeId: course.id }).some((item) => item.sourceKind === "owner" && item.ownerConfirmed)).toBe(true);
+
+    decideInterviewProposals({ sessionId, confirm: "all" });
+    expect(getCareerNode(course.id)!.confirmationState).toBe("owner_confirmed");
+
+    // Keep going until every chapter is spent; past the last one, keep going and skip no longer throw.
+    let turn = named;
+    for (let i = 0; i < 40 && turn.question; i++) turn = continueCareerInterview({ sessionId, control: "keep_going" });
+    expect(turn.question).toBeNull();
+    const after = continueCareerInterview({ sessionId, control: "keep_going" });
+    expect(after.question).toBeNull();
+    expect(after.note).toMatch(/Wrap up/);
+    expect(continueCareerInterview({ sessionId, control: "skip_chapter" }).question).toBeNull();
+
+    const wrapped = continueCareerInterview({ sessionId, control: "wrap_up" });
+    expect(wrapped.completed!.session.status).toBe("completed");
+    expect(wrapped.completed!.confirmed).toEqual(["add coursework Data Structures (CS 201)"]);
+    expect(wrapped.note).toBe("Wrapped up.");
+  });
+
   it("refuses to mix the whole-career interview with a topic, and a transcript with an answer", () => {
     seedGraduate();
     expect(() => startCareerInterview({ depthProfile: "auto", nodeId: 1 })).toThrow(/drop nodeId/);
