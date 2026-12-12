@@ -13,8 +13,10 @@ import {
   CAREER_EDGE_RELATIONS,
   CAREER_FACETS,
   CAREER_NODE_KINDS,
+  FLUENCY_TIERS,
   addCareerEvidence,
   careerGraphStats,
+  computeFreshness,
   getCareerNodeDetail,
   linkCareerNodes,
   listCareerNodes,
@@ -26,6 +28,11 @@ import { READ_ONLY, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, runTool } from "../tool-
 
 const kind = z.enum(CAREER_NODE_KINDS);
 const PATHS = (description: string) => z.array(z.string().trim().min(1)).max(100).optional().describe(description);
+const isoDate = (description: string) =>
+  z.string().trim().regex(/^\d{4}(-\d{2}(-\d{2})?)?$/, "an ISO date: 2019, 2019-05 or 2019-05-04").optional().describe(description);
+const VALID_FROM = isoDate("When it became true in the owner's career (2019, 2019-05 or 2019-05-04).");
+const VALID_TO = isoDate("When it stopped being true; leave out while it still is.");
+const EVIDENCE_REFS = z.array(z.string().trim().min(1)).max(20).optional().describe("References backing it (document, URL, ticket); added to the stored ones.");
 const sourceField = z.string().trim().min(1).optional().describe('Where the statement came from, e.g. "owner, 2026-12-07". Defaults to "owner via MCP".');
 
 export function registerCareerGraphTools(server: McpServer) {
@@ -34,18 +41,39 @@ export function registerCareerGraphTools(server: McpServer) {
     {
       title: "Get career knowledge graph",
       description:
-        "Without `nodeId`: node and edge counts and the list of nodes (optionally one `kind`). With `nodeId`: that node with its evidence passages, deep-dive facets, skill versions and every edge with the node on the other end. The graph only holds what a source stated or the owner confirmed; a missing fact is unknown, never a no.",
-      inputSchema: { nodeId: z.number().int().positive().optional(), kind: kind.optional() },
+        "Without `nodeId`: node and edge counts and the list of nodes (optionally one `kind`, optionally only what was true at `validAt`), each with its valid time, fluency tier, freshness score (0..1, null when no practice date is known), confirmation state and whether it was invalidated. With `nodeId`: that node with its freshness, evidence passages, deep-dive facets, skill versions and every edge with the node on the other end. The graph only holds what a source stated or the owner confirmed; a missing fact is unknown, never a no.",
+      inputSchema: {
+        nodeId: z.number().int().positive().optional(),
+        kind: kind.optional(),
+        validAt: isoDate("Only nodes true at this date (valid time)."),
+        includeInvalidated: z.boolean().optional().describe("Also list nodes the graph no longer believes (superseded or retracted). Default false."),
+      },
       annotations: READ_ONLY,
     },
-    ({ nodeId, kind: filter }) =>
+    ({ nodeId, kind: filter, validAt, includeInvalidated }) =>
       runTool(() => {
         if (nodeId !== undefined) {
           const detail = getCareerNodeDetail(nodeId);
           if (!detail) throw new Error(`No career node with id ${nodeId}`);
           return detail;
         }
-        return { stats: careerGraphStats(), nodes: listCareerNodes({ kind: filter }).map(({ id, kind, name, summary }) => ({ id, kind, name, summary })) };
+        const now = new Date();
+        const nodes = listCareerNodes({ kind: filter, validAt, current: !includeInvalidated }).map((node) => ({
+          id: node.id,
+          kind: node.kind,
+          name: node.name,
+          summary: node.summary,
+          validFrom: node.validFrom,
+          validTo: node.validTo,
+          fluencyTier: node.fluencyTier,
+          lastPracticedAt: node.lastPracticedAt,
+          freshnessScore: computeFreshness(node, now).score,
+          confidence: node.confidence,
+          confirmationState: node.confirmationState,
+          invalidatedAt: node.invalidatedAt,
+          supersedesId: node.supersedesId,
+        }));
+        return { stats: careerGraphStats(), nodes };
       }),
   );
   server.registerTool(
@@ -151,11 +179,17 @@ export function registerCareerGraphTools(server: McpServer) {
     {
       title: "Add or update a career graph node",
       description:
-        "Adds a node (or finds the one of the same kind and name) with what the owner stated. Attributes merge; a field left out is kept. `versions` adds skill versions (skills only), e.g. Java 8 2015-2019. The statement is kept as owner-confirmed evidence.",
+        "Adds a node (or finds the one of the same kind and name) with what the owner stated. Kinds include education, coursework, concept, methodology, certification and milestone besides projects, roles, employers and skills. Attributes merge; a field left out is kept. `validFrom`/`validTo` say when it was true, `fluencyTier` how well the owner knows it (exposure, working, proficient, architect, rusty) and `lastPracticedAt` when they last used it (drives the freshness score). `versions` adds skill versions (skills only), e.g. Java 8 2015-2019. The statement is kept as owner-confirmed evidence and the node becomes owner_confirmed.",
       inputSchema: {
         kind,
         name: z.string().trim().min(1),
         summary: z.string().trim().min(1).optional(),
+        validFrom: VALID_FROM,
+        validTo: VALID_TO,
+        fluencyTier: z.enum(FLUENCY_TIERS).optional(),
+        lastPracticedAt: isoDate("When the owner last used it."),
+        confidence: z.number().min(0).max(1).optional(),
+        evidenceRefs: EVIDENCE_REFS,
         attributes: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string())])).optional(),
         versions: z
           .array(z.object({ version: z.string().trim().min(1), start: z.string().optional(), end: z.string().optional(), note: z.string().optional() }))
@@ -166,12 +200,12 @@ export function registerCareerGraphTools(server: McpServer) {
       },
       annotations: WRITE_IDEMPOTENT,
     },
-    ({ kind: nodeKind, name, summary, attributes, versions, statement, source }) =>
+    ({ kind: nodeKind, name, summary, attributes, versions, statement, source, ...temporal }) =>
       runTool(() => {
         const db = getDb();
         return withTransaction(db, () => {
           if (versions?.length && nodeKind !== "skill") throw new Error("Only a skill node takes versions");
-          const node = upsertCareerNode({ kind: nodeKind, name, summary, attributes }, { db });
+          const node = upsertCareerNode({ kind: nodeKind, name, summary, attributes, ...temporal, confirmationState: "owner_confirmed" }, { db });
           const evidence = { sourceKind: "owner" as const, source: source ?? "owner via MCP", passage: statement, ownerConfirmed: true };
           addCareerEvidence({ nodeId: node.id }, evidence, { db });
           const saved = (versions ?? []).map((version) => {
@@ -188,22 +222,27 @@ export function registerCareerGraphTools(server: McpServer) {
     {
       title: "Link two career graph nodes",
       description:
-        "Adds a typed edge between two nodes (by id). Relations: role_at, client_of, part_of (project to employer/client), uses_skill, in_domain, deployed_as, achieved, cross_knowledge (transferable experience; needs the owner's `rationale`), related_to. The statement is kept as owner-confirmed evidence on the edge.",
+        "Adds a typed edge between two nodes (by id), read as `from relation to`. Relations: role_at, client_of, part_of (project to employer/client, coursework to education), uses_skill, in_domain, deployed_as, achieved, cross_knowledge (transferable experience; needs the owner's `rationale`), related_to, prerequisite_of, transfers_to (a skill, concept or methodology that carries over; needs a `rationale`, and `bridgeRef` may name the ESCO or O*NET concept bridging them), practiced_in (skill to project/role), learned_in (skill to education/coursework/project), evidenced_by (node to outcome/milestone/certification). The statement is kept as owner-confirmed evidence on the edge, which becomes owner_confirmed.",
       inputSchema: {
         fromId: z.number().int().positive(),
         toId: z.number().int().positive(),
         relation: z.enum(CAREER_EDGE_RELATIONS),
         rationale: z.string().trim().min(1).optional(),
+        bridgeRef: z.string().trim().min(1).optional().describe("transfers_to: the ESCO / O*NET skill or occupation that bridges the two ends, e.g. an ESCO URI."),
+        validFrom: VALID_FROM,
+        validTo: VALID_TO,
+        confidence: z.number().min(0).max(1).optional(),
+        evidenceRefs: EVIDENCE_REFS,
         statement: z.string().trim().min(1).describe("What the owner said, in their words. Saved as evidence."),
         source: sourceField,
       },
       annotations: WRITE_IDEMPOTENT,
     },
-    ({ fromId, toId, relation, rationale, statement, source }) =>
+    ({ fromId, toId, relation, rationale, statement, source, ...temporal }) =>
       runTool(() => {
         const db = getDb();
         return withTransaction(db, () => {
-          const edge = linkCareerNodes({ fromId, toId, relation, rationale }, { db });
+          const edge = linkCareerNodes({ fromId, toId, relation, rationale, ...temporal, confirmationState: "owner_confirmed" }, { db });
           addCareerEvidence({ edgeId: edge.id }, { sourceKind: "owner", source: source ?? "owner via MCP", passage: statement, ownerConfirmed: true }, { db });
           return edge;
         });

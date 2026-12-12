@@ -525,7 +525,7 @@ export function invalidateCareerEdge(id: number, opts: WriteOpts = {}): CareerEd
   return toEdge(row);
 }
 
-export function listCareerEdges(filter: { nodeId?: number; relation?: CareerEdgeRelation } = {}, opts: DbOption = {}): CareerEdge[] {
+export function listCareerEdges(filter: { nodeId?: number; relation?: CareerEdgeRelation } & TemporalFilter = {}, opts: DbOption = {}): CareerEdge[] {
   const db = open(opts);
   const clauses: string[] = [];
   const params: Array<number | string> = [];
@@ -538,7 +538,9 @@ export function listCareerEdges(filter: { nodeId?: number; relation?: CareerEdge
     params.push(filter.relation);
   }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
-  return (db.prepare(`SELECT * FROM career_edges ${where} ORDER BY id`).all(...params) as unknown as EdgeRow[]).map(toEdge);
+  return (db.prepare(`SELECT * FROM career_edges ${where} ORDER BY id`).all(...params) as unknown as EdgeRow[])
+    .map(toEdge)
+    .filter((edge) => matchesTemporal(edge, filter));
 }
 
 /** Records one version of a skill on its timeline (e.g. Java 1.2 then Java 21). Dates given replace stored ones; null keeps them. */
