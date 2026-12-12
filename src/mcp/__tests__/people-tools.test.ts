@@ -9,7 +9,7 @@ vi.mock("../../lib/apply/prep.js", async (importOriginal) => {
   return { ...actual, generatePrepPacket: mockGeneratePrepPacket };
 });
 
-import { recordApplication, recordScan } from "../../lib/store/index.js";
+import { getDb, recordApplication, recordScan } from "../../lib/store/index.js";
 import { generatePrepPacketFor } from "../tools/drafts.js";
 import { callTool, expectToolError, makeGig, parseJsonResult, useIsolatedGigradarHome } from "./mcp-test-helpers.js";
 
@@ -112,5 +112,17 @@ describe("generate_prep_packet", () => {
     expect(context.relationshipHistory.gigKey).toBe("board:1");
     expect(context.relationshipHistory.people.map((p) => p.name)).toEqual(["Sam Okafor"]);
     expect(context.relationshipHistory.citations).toMatchObject([{ id: "H1", summary: "Cares most about on-call experience" }]);
+  });
+});
+
+describe("legacy answers_used rows (PANT-2178)", () => {
+  it("remember_person and search_people still work when an application holds a key=value answers_used", async () => {
+    recordScan([{ sourceId: "board", gigs: [makeGig({ sourceId: "board", externalId: "7", title: "Staff Engineer", company: "Harbor Talent" })] }]);
+    recordApplication({ gigKey: "board:7", channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: "2026-03-01T09:00:00.000Z" });
+    getDb().prepare("UPDATE applications SET answers_used = ? WHERE gig_key = ?").run("phone=903-555-0100", "board:7");
+    const saved = parseJsonResult(await callTool("remember_person", { ...PRIYA, applications: [{ gigKey: "board:7", relation: "recruiter" }] })) as View;
+    expect(saved.person.name).toBe("Priya Raman");
+    const found = parseJsonResult(await callTool("search_people", { query: "harbor talent" })) as { people: View[] };
+    expect(found.people.map((p) => p.person.name)).toEqual(["Priya Raman"]);
   });
 });

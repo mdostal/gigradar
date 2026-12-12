@@ -15,6 +15,20 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Experience Graph v2 (PANT-2178, #400).** The career knowledge graph
+  moves into its own module (`src/lib/experience-graph/`) that takes its
+  database by injection and imports nothing from the scrapers, the apply
+  loop or the ATS adapters (a test walks the import graph). New node kinds
+  (education, coursework, concept, methodology, certification, milestone)
+  and relations (prerequisite_of, transfers_to with an ESCO/O*NET bridge,
+  practiced_in, learned_in, evidenced_by). Nodes and edges are
+  bi-temporal (valid time and record time, invalidate and supersede
+  instead of delete) and carry a fluency tier, last practice date,
+  confidence and confirmation state; freshness is an FSRS-style score
+  computed on read. The existing MCP career graph tools take and show the
+  new fields. An existing store is migrated in place, keeping every row
+  and id.
+
 - **Warm leads and relationship-calibrated outreach (#391).** GigRadar
   finds the hiring team and 1st/2nd-degree connections behind open
   applications (`detect_warm_leads`, `record_network_connection`, which
@@ -91,6 +105,12 @@ All notable changes to this project are documented in this file.
   keep loading.
 
 ### Fixed
+
+- **Legacy `answers_used` rows no longer crash reads (PANT-2178).** An
+  application whose `answers_used` is not JSON (an older `key=value`
+  format, or a truncated write) is parsed defensively instead of throwing,
+  so `listApplications`, `search_people` and `remember_person` keep
+  working. Text that cannot be read is kept under `(unparsed)`.
 
 - **Answering "No" no longer adds the skill to your experience.** An
   answer from the needs-answer inbox was written into the career graph

@@ -111,6 +111,52 @@ function readCoverLetter(value: string | null): string | false | null {
   return value === "" ? false : value;
 }
 
+/** The key a legacy `answers_used` value that holds no recognisable question/answer pair is kept under, verbatim. */
+export const UNPARSED_ANSWERS_KEY = "(unparsed)";
+
+/**
+ * Reads a stored `answers_used` value and never throws (PANT-2178). It is
+ * normally a JSON object of question to answer, but older rows hold other
+ * shapes: legacy `key=value` lines (`phone=903-...`), a JSON list of
+ * `{label, source}` or `{question, answer}` pairs, or plain text. Pairs are
+ * read as pairs; anything else is kept whole under UNPARSED_ANSWERS_KEY, so
+ * nothing stored is lost and one bad row cannot break a listing.
+ */
+export function parseAnswersUsed(text: string | null): Record<string, string> | null {
+  if (text === null) return null;
+  const trimmed = text.trim();
+  if (!trimmed) return {};
+  let value: unknown;
+  try {
+    value = JSON.parse(trimmed);
+  } catch {
+    value = undefined;
+  }
+  const asText = (v: unknown) => (typeof v === "string" ? v : v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, v]) => [key, asText(v)]));
+  }
+  if (Array.isArray(value)) {
+    const pairs: Array<[string, string]> = [];
+    for (const item of value) {
+      if (!item || typeof item !== "object") return { [UNPARSED_ANSWERS_KEY]: trimmed };
+      const entry = item as Record<string, unknown>;
+      const key = entry.question ?? entry.label;
+      if (typeof key !== "string" || !key.trim()) return { [UNPARSED_ANSWERS_KEY]: trimmed };
+      pairs.push([key, asText(entry.answer ?? entry.value ?? entry.source)]);
+    }
+    return Object.fromEntries(pairs);
+  }
+  if (value === undefined) {
+    const lines = trimmed.split(/\r?\n|;/).map((line) => line.trim()).filter(Boolean);
+    const pairs = lines.map((line) => /^([^=:]+?)\s*[=:]\s*(.*)$/.exec(line));
+    if (pairs.length > 0 && pairs.every((match) => match !== null)) {
+      return Object.fromEntries(pairs.map((match) => [match![1]!.trim(), match![2]!.trim()]));
+    }
+  }
+  return { [UNPARSED_ANSWERS_KEY]: trimmed };
+}
+
 function toApplication(row: ApplicationRow) {
   return {
     gigKey: row.gig_key,
@@ -118,7 +164,7 @@ function toApplication(row: ApplicationRow) {
     resumeUsed: row.resume_used,
     coverLetterUsed: readCoverLetter(row.cover_letter_used),
     answerSetUsed: row.answer_set_used,
-    answersUsed: row.answers_used === null ? null : JSON.parse(row.answers_used) as Record<string, string>,
+    answersUsed: parseAnswersUsed(row.answers_used),
     confirmation: row.confirmation,
     submittedAt: row.submitted_at,
     stage: row.stage as ApplicationStage,

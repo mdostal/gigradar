@@ -84,3 +84,49 @@ it("builds, reads, assesses and deepens the graph through the tools", async () =
   expect(java.versions.map((v) => v.version)).toEqual(["1.4", "21"]);
   expectToolError(await callTool("upsert_career_node", { kind: "project", name: "Other", versions: [{ version: "1" }], statement: "x" }));
 });
+
+it("takes and exposes the v2 fields: valid time, tier, freshness, transfers_to with a bridge (PANT-2178)", async () => {
+  const concept = parseJsonResult(
+    await callTool("upsert_career_node", {
+      kind: "concept",
+      name: "Idempotent message handling",
+      validFrom: "2019-03",
+      fluencyTier: "proficient",
+      lastPracticedAt: "2026-01",
+      evidenceRefs: ["design-doc:queue-retries"],
+      statement: "I designed retry-safe consumers for the order queue",
+    }),
+  ) as { node: { id: number; confirmationState: string; validFrom: string; fluencyTier: string; evidenceRefs: string[] } };
+  expect(concept.node).toMatchObject({ confirmationState: "owner_confirmed", validFrom: "2019-03", fluencyTier: "proficient", evidenceRefs: ["design-doc:queue-retries"] });
+  const course = parseJsonResult(await callTool("upsert_career_node", { kind: "coursework", name: "Distributed Systems", validFrom: "2012", validTo: "2012-12", statement: "Took it in my final year" })) as { node: { id: number } };
+  const domain = parseJsonResult(await callTool("upsert_career_node", { kind: "domain", name: "Payments", statement: "Payments need exactly-once effects" })) as { node: { id: number } };
+
+  parseJsonResult(await callTool("link_career_nodes", { fromId: concept.node.id, toId: course.node.id, relation: "learned_in", statement: "First met it there" }));
+  expect(expectToolError(await callTool("link_career_nodes", { fromId: concept.node.id, toId: domain.node.id, relation: "transfers_to", statement: "x" }))).toMatch(/needs a rationale/);
+  const edge = parseJsonResult(
+    await callTool("link_career_nodes", {
+      fromId: concept.node.id,
+      toId: domain.node.id,
+      relation: "transfers_to",
+      rationale: "Duplicate charges are the same problem as duplicate messages",
+      bridgeRef: "esco:skill/example-transaction-processing",
+      statement: "That is why I can do payments",
+    }),
+  ) as { relation: string; bridgeRef: string; confirmationState: string };
+  expect(edge).toMatchObject({ relation: "transfers_to", bridgeRef: "esco:skill/example-transaction-processing", confirmationState: "owner_confirmed" });
+  expect(expectToolError(await callTool("upsert_career_node", { kind: "skill", name: "Erlang", validFrom: "a while ago", statement: "x" }))).toBeTruthy();
+
+  const list = parseJsonResult(await callTool("get_career_graph", { kind: "concept" })) as { nodes: Array<Record<string, unknown>> };
+  expect(list.nodes).toEqual([
+    expect.objectContaining({ name: "Idempotent message handling", validFrom: "2019-03", fluencyTier: "proficient", lastPracticedAt: "2026-01", confirmationState: "owner_confirmed", invalidatedAt: null, freshnessScore: expect.any(Number) }),
+  ]);
+  const in2012 = parseJsonResult(await callTool("get_career_graph", { validAt: "2012-06" })) as { nodes: Array<{ name: string }> };
+  expect(in2012.nodes.map((node) => node.name)).toEqual(expect.arrayContaining(["Distributed Systems", "Payments"]));
+  expect(in2012.nodes.map((node) => node.name)).not.toContain("Idempotent message handling");
+  const detail = parseJsonResult(await callTool("get_career_graph", { nodeId: concept.node.id })) as { freshness: { basis: string; stabilityDays: number } };
+  expect(detail.freshness).toMatchObject({ basis: "last_practiced_at", stabilityDays: 1095 });
+
+  // A transfers_to edge answers the assessment as a transfer, never as direct experience.
+  const assessment = parseJsonResult(await callTool("get_knowledge_assessment", { requirement: "Payments" })) as { status: string; crossKnowledge: Array<{ rationale: string }> };
+  expect(assessment.crossKnowledge.map((c) => c.rationale)).toEqual(["Duplicate charges are the same problem as duplicate messages"]);
+});

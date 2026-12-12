@@ -14,6 +14,7 @@ import {
   listCareerEdges,
   listCareerFacets,
   listCareerNodes,
+  RATIONALE_RELATIONS,
   type CareerEdge,
   type CareerEvidence,
   type CareerNode,
@@ -65,11 +66,11 @@ export function searchCareerGraph(query: string, opts: DbOption & { limit?: numb
   if (!wanted.length) return [];
   const evidence = evidenceByTarget(opts);
   const edgesByNode = new Map<number, CareerEdge[]>();
-  for (const edge of listCareerEdges({}, opts)) {
+  for (const edge of listCareerEdges({ current: true }, opts)) {
     for (const id of [edge.fromId, edge.toId]) edgesByNode.set(id, [...(edgesByNode.get(id) ?? []), edge]);
   }
   const hits: CareerSearchHit[] = [];
-  for (const node of listCareerNodes({}, opts)) {
+  for (const node of listCareerNodes({ current: true }, opts)) {
     const matchedIn = new Set<CareerSearchHit["matchedIn"][number]>();
     let score = 0;
     const nameTokens = new Set(tokens(node.name));
@@ -148,8 +149,8 @@ export function assessKnowledge(requirement: string, opts: DbOption = {}): Knowl
   const result: KnowledgeAssessment = { requirement, status: "unknown", direct: [], crossKnowledge: [], ownerAnswers: [], note: UNKNOWN_NOTE };
   if (!wanted.length) return result;
   const evidence = evidenceByTarget(opts);
-  const edges = listCareerEdges({}, opts);
-  const matches = listCareerNodes({}, opts).filter((node) => {
+  const edges = listCareerEdges({ current: true }, opts);
+  const matches = listCareerNodes({ current: true }, opts).filter((node) => {
     const nameTokens = new Set(tokens(node.name));
     return wanted.every((word) => nameTokens.has(word));
   });
@@ -162,7 +163,7 @@ export function assessKnowledge(requirement: string, opts: DbOption = {}): Knowl
     }
     // An owner's "no", or an answer framed around related work, stays on the node but never backs it (PANT-2012).
     const own = all.filter(backsDirectly);
-    const plainEdges = edges.filter((edge) => (edge.fromId === node.id || edge.toId === node.id) && edge.relation !== "cross_knowledge");
+    const plainEdges = edges.filter((edge) => (edge.fromId === node.id || edge.toId === node.id) && !RATIONALE_RELATIONS.includes(edge.relation));
     const edgeEvidence = plainEdges.flatMap((edge) => evidence.get(`edge:${edge.id}`) ?? []);
     const answered = listCareerFacets(node.id, opts).some((facet) => facet.status === "answered");
     // A domain node only names an industry; it backs a requirement when some work is linked in_domain to it,
@@ -177,7 +178,7 @@ export function assessKnowledge(requirement: string, opts: DbOption = {}): Knowl
         evidence: [...own, ...edgeEvidence].slice(0, 5).map((item) => ({ source: item.source, passage: item.passage, ownerConfirmed: item.ownerConfirmed })),
       });
     }
-    for (const edge of edges.filter((e) => e.relation === "cross_knowledge" && e.toId === node.id)) {
+    for (const edge of edges.filter((e) => RATIONALE_RELATIONS.includes(e.relation) && e.toId === node.id)) {
       const from = getCareerNode(edge.fromId, opts);
       if (!from) continue;
       const edgeEvidence = evidence.get(`edge:${edge.id}`) ?? [];
@@ -247,8 +248,8 @@ export interface CrossKnowledgeProposal {
  */
 export function proposeCrossKnowledge(opts: DbOption & { nodeId?: number } = {}): CrossKnowledgeProposal[] {
   const evidence = evidenceByTarget(opts);
-  const edges = listCareerEdges({}, opts);
-  const candidates = listCareerNodes({}, opts).filter(
+  const edges = listCareerEdges({ current: true }, opts);
+  const candidates = listCareerNodes({ current: true }, opts).filter(
     (node) => (opts.nodeId === undefined || node.id === opts.nodeId) && (node.kind === "project" || node.kind === "employer" || node.kind === "client"),
   );
   const proposals: CrossKnowledgeProposal[] = [];
