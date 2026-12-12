@@ -4138,6 +4138,71 @@ next to the stored PDFs `pickResume()` chooses between.
 - MCP: `tailor_resume`, `get_tailored_resume`, `get_tailored_resume_check`
   and `attach_tailored_resume` (`src/mcp/tools/tailored-resumes.ts`).
 
+## Episodes, sleep-time consolidation and Skill-Bridge (`src/lib/episodes/`, `src/lib/career-growth/`, PANT-2180)
+
+Episodes are the raw record of what happened: a recorded meeting, an
+interview debrief email, a week of commits. A scheduled intake brings them
+in; a consolidation pass reads them and stages what they suggest for the
+owner's memory in a review queue; nothing reaches people memory, the
+content library or the career graph until the owner approves it. All of it
+is the owner's data and lives in `gigs.db` (plus, for Circleback, markdown
+and JSON copies under `<data dir>/episodes/circleback/`), never in this repo.
+
+- **Store** (`src/lib/store/episodes.ts`, tables created on first use):
+  `episodes` (one row per `(source, external_id)`, with a content hash so a
+  re-read that changes nothing writes nothing, and `consolidated_at`),
+  `episode_cursors` (per-source sync cursor; the `_intake_day` row is the
+  scheduler's once-a-day claim) and `consolidation_proposals` (one row per
+  `(kind, dedupe_key)`, status `proposed` / `approved` / `dismissed`, with
+  the payload approval writes and the provenance it rests on).
+- **Intake adapters.**
+  - *Circleback* (`circleback.ts`): lists meetings updated since the
+    cursor, fetches each meeting and its transcript, upserts the episode
+    and advances the cursor. Idempotent: a re-run, or a `full` repair run,
+    adds no duplicate episodes. The API key is
+    `episodes.circleback.apiKey`, an `env:VAR` reference resolved only in
+    `runEpisodeIntake()`; it is sent in the request header and never
+    logged, returned or written.
+  - *Debrief mail* (`mail.ts`): the mail sweep's `recordInboxMessages()`
+    hands every message to `recordDebriefMail()`; only a message whose
+    subject reads as a debrief or recap is kept, without its quoted reply.
+  - *Git commit summaries* (`git.ts`, optional): for the repos and author
+    addresses in `episodes.git`, one episode per repo and ISO week. The
+    author filter is never stored in an episode.
+- **Running it.** `runEpisodeIntake()` (`intake.ts`) runs every intake the
+  config enables, then consolidation. The scheduler runs it once per local
+  day (`runDailyEpisodeIntake()`, `src/scheduler/episodes.ts`, claimed via
+  `claimEpisodeIntakeDay()`); `npm run episodes:sync` and the MCP tool
+  `sync_episodes` run it on demand. With no `episodes` section, nothing runs.
+- **Consolidation** (`consolidate.ts`). `runConsolidation()` reads each
+  unconsolidated episode with a deterministic extractor (no model): people
+  met (never the owner, named in `episodes.owner` or by `profile.name`),
+  interactions, the owner's own sentences with a number in them as
+  stories, skills the graph already holds as `practice`, and new skills
+  from commit file types. An agent can stage richer candidates with
+  `stageAgentProposals()` (MCP `stage_episode_extraction`); each must quote
+  a passage the episode contains, or it is refused. Every candidate
+  carries provenance: source, episode, date, the verbatim passage, and
+  whether rules or an agent read it.
+- **Review.** `decideConsolidationProposals()` applies the owner's
+  approve / edit / dismiss: edits land first (same kind, re-checked);
+  each approval writes in its own transaction and records what it wrote;
+  dismissals write nothing and keep the candidate from being proposed
+  again; deciding a row twice is reported, never re-applied. The UI is
+  `/profile/review`; the MCP tools are `list_consolidation_proposals` and
+  `decide_consolidation_proposals`.
+- **Skill-Bridge** (`src/lib/career-growth/skill-bridge.ts`). `computeSkillBridge()`
+  diffs a target (job description text, stated requirements, or an
+  archetype from `careerGrowth.archetypes`) against the Experience Graph
+  and sorts each requirement into verified, rusty, bridge (an owner-confirmed
+  `transfers_to` / `cross_knowledge` edge, with framing that never claims
+  direct experience) or delta (`unconfirmed` or `unknown`: absence is never
+  "missing"), each with its evidence, plus a ranked plan (confirm, refresh,
+  prove-transfer, learn). It is deterministic in graph, target and `now`,
+  and extractable: it reads the graph only through
+  `src/lib/experience-graph/` (pinned by its `boundary.test.ts`). Surfaces:
+  `/profile/growth` and the MCP tool `get_skill_bridge`.
+
 ## Pantheon adapter (`pantheon-adapter` story, PANT-1207)
 
 `src/lib/pantheon/` + `src/app/api/pantheon/*` let Pantheon trigger a run,
