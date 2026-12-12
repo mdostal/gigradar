@@ -9,7 +9,7 @@
 // reads the people, content and career stores, which import the adapter.
 import type { DatabaseSync } from "node:sqlite";
 
-import { listCareerEvidence, listCareerNodes, type CareerNode } from "../experience-graph/store.js";
+import { listCareerEvidence, listCareerNodes, type CareerNode } from "../store/career-graph.js";
 import { peopleMemoryRecords } from "../people/index.js";
 import { listContent } from "../store/content.js";
 import type { ContentItem } from "../content/schema.js";
