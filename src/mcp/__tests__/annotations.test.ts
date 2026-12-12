@@ -48,6 +48,8 @@ const EXPECTED = {
   engage_kill_switch: WRITE_IDEMPOTENT,
   set_submit_policy: WRITE_IDEMPOTENT,
   remember_answer: WRITE_IDEMPOTENT,
+  get_memory_status: READ_ONLY,
+  sync_memory: { ...WRITE_OPEN_WORLD, idempotentHint: true },
   save_profile_rule: WRITE_IDEMPOTENT,
   get_career_graph: READ_ONLY,
   search_career_graph: READ_ONLY,
