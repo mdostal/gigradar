@@ -74,9 +74,10 @@ export function redactContactDetails(text: string): string {
   });
 }
 
-function mirrorRelationshipRecord(record: MemoryRecord, opts: MemoryOptions): void {
+/** A people-memory record as it may leave this machine: contact details removed, no company domain. */
+function redactedRelationshipRecord(record: MemoryRecord): MemoryRecord {
   const clean = (value: string | null): string | null => value === null ? null : redactContactDetails(value);
-  mirrorToMemory({
+  return {
     ...record,
     text: redactContactDetails(record.text),
     match: record.match === undefined ? undefined : redactContactDetails(record.match),
@@ -84,7 +85,11 @@ function mirrorRelationshipRecord(record: MemoryRecord, opts: MemoryOptions): vo
     fields: Object.fromEntries(Object.entries(record.fields)
       .filter(([key]) => key !== "domain")
       .map(([key, value]) => [key, clean(value)])),
-  }, opts);
+  };
+}
+
+function mirrorRelationshipRecord(record: MemoryRecord, opts: MemoryOptions): void {
+  mirrorToMemory(redactedRelationshipRecord(record), opts);
 }
 
 function day(isoDate: string): string {
@@ -143,6 +148,19 @@ function interactionRecord(interaction: StoredInteraction, opts: DbOption): Memo
     source: interaction.source,
     updatedAt: interaction.createdAt,
   };
+}
+
+/**
+ * Every person, company and interaction as the records the memory backend
+ * gets when they are saved (contact details removed), for a backfill of a
+ * backend configured after they were.
+ */
+export function peopleMemoryRecords(opts: DbOption = {}): MemoryRecord[] {
+  return [
+    ...listCompanies(opts).map(companyRecord),
+    ...listPeople({}, opts).map(personRecord),
+    ...listInteractions({}, opts).map((interaction) => interactionRecord(interaction, opts)),
+  ].map(redactedRelationshipRecord);
 }
 
 function score(query: string, haystack: string): number {
