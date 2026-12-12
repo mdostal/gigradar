@@ -24,8 +24,9 @@ export default function InterviewPage() {
     <main className="mx-auto max-w-3xl p-6">
       <h1 className="text-2xl font-semibold">Career interview</h1>
       <p className="my-2 text-sm opacity-75">
-        Answer by typing, push-to-talk, or pasting a voice memo transcript. Nothing you say reaches your career graph
-        until you confirm it.
+        Answer by typing, push-to-talk, or pasting a voice memo transcript. Your answers are kept as your own words on
+        what they are about. Anything new the interview adds to your career graph, such as a course, project or link you
+        name, waits below until you confirm it.
       </p>
       <InterviewClient resumable={resumable} />
     </main>

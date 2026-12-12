@@ -20,7 +20,7 @@ import {
   startInterviewAction,
 } from "./actions";
 import type { InterviewChapterProgress, InterviewQuestion } from "@/lib/career-graph/live-interview";
-import type { CareerDepthProfile, InterviewControl } from "@/lib/store/career-graph";
+import type { CareerDepth, CareerDepthProfile, CareerNodeKind, InterviewControl } from "@/lib/store/career-graph";
 import type { InterviewProposal } from "@/lib/store/career-interviews";
 
 type Resumable = { id: number; topic: string; status: string; depthProfile: CareerDepthProfile | null; pendingProposals: number };
@@ -30,6 +30,30 @@ const DEPTHS: { id: "auto" | CareerDepthProfile; label: string }[] = [
   { id: "early_career", label: "Early career (coursework, capstone, internships)" },
   { id: "mid_career", label: "Mid career" },
   { id: "staff_exec", label: "Staff / exec (eras, flagships, tradeoffs, leadership)" },
+];
+
+const DEPTH_NAMES: Record<CareerDepthProfile, string> = { early_career: "early career", mid_career: "mid career", staff_exec: "staff / exec" };
+
+/** What the owner's own words say about the depth the interview runs at, not the detector's reasoning. */
+function depthLine(depth: CareerDepth, chosen: "auto" | CareerDepthProfile): string {
+  const name = DEPTH_NAMES[depth.profile];
+  if (chosen !== "auto") return `Interview depth: ${name}, as you chose.`;
+  if (depth.years === null) return `Interview depth: ${name}. Your graph has no dated roles yet, so this is a guess: start again with a depth to change it.`;
+  return `Interview depth: ${name}, read from your graph (${depth.years} years of dated roles).`;
+}
+
+// What an answer to a question with no node can be about. The chapter's own kind is preselected.
+const ATTACH_KINDS: { id: CareerNodeKind; label: string }[] = [
+  { id: "coursework", label: "Course" },
+  { id: "education", label: "School or degree" },
+  { id: "certification", label: "Certification" },
+  { id: "project", label: "Project" },
+  { id: "role", label: "Role or internship" },
+  { id: "employer", label: "Employer" },
+  { id: "client", label: "Client" },
+  { id: "milestone", label: "Hackathon or milestone" },
+  { id: "skill", label: "Skill or tool" },
+  { id: "domain", label: "Domain" },
 ];
 
 const CONTROLS: { id: InterviewControl; label: string }[] = [
@@ -62,6 +86,8 @@ export function InterviewClient({ resumable }: { resumable: Resumable[] }) {
   const [pending, setPending] = useState<InterviewProposal[]>([]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [answer, setAnswer] = useState("");
+  const [attachName, setAttachName] = useState("");
+  const [attachKind, setAttachKind] = useState<CareerNodeKind>("project");
   const [fromVoice, setFromVoice] = useState(false);
   const [listening, setListening] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -69,6 +95,13 @@ export function InterviewClient({ resumable }: { resumable: Resumable[] }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const recognition = useRef<Recognition | null>(null);
+
+  function showQuestion(next: InterviewQuestion | null, progress: InterviewChapterProgress | null) {
+    setQuestion(next);
+    setChapter(progress);
+    setAttachName("");
+    setAttachKind(progress?.attachKind ?? "project");
+  }
 
   function showPending(list: InterviewProposal[]) {
     setPending(list);
@@ -89,9 +122,8 @@ export function InterviewClient({ resumable }: { resumable: Resumable[] }) {
       () => startInterviewAction({ depthProfile: depth, modality: "text" }),
       (state) => {
         setSessionId(state.session.id);
-        setQuestion(state.question);
-        setChapter(state.chapter ?? null);
-        setDepthNote(state.depth ? `${state.depth.profile.replace("_", " ")}: ${state.depth.signals.join("; ")}` : null);
+        showQuestion(state.question, state.chapter ?? null);
+        setDepthNote(state.depth ? depthLine(state.depth, depth) : null);
         showPending(state.pendingProposals ?? []);
         setDone(false);
       },
@@ -103,8 +135,7 @@ export function InterviewClient({ resumable }: { resumable: Resumable[] }) {
       () => resumeInterviewAction(id),
       (state) => {
         setSessionId(state.session.id);
-        setQuestion(state.question);
-        setChapter(state.chapter ?? null);
+        showQuestion(state.question, state.chapter ?? null);
         showPending(state.pendingProposals ?? []);
         setDone(false);
       },
@@ -114,16 +145,19 @@ export function InterviewClient({ resumable }: { resumable: Resumable[] }) {
   function send(control?: InterviewControl) {
     if (sessionId === null) return;
     const text = answer.trim();
-    const input = { sessionId, control, ...(text ? (fromVoice ? { transcript: text } : { answer: text }) : {}) };
+    const about = attachName.trim();
+    // A question with no node yet (a chapter's opening question) saves to the graph only once the owner names what it was about.
+    const attachTo = text && question && question.nodeId === null && about ? { kind: attachKind, name: about } : undefined;
+    const input = { sessionId, control, attachTo, ...(text ? (fromVoice ? { transcript: text } : { answer: text }) : {}) };
     void run(
       () => continueInterviewAction(input),
       (turn) => {
         setAnswer("");
         setFromVoice(false);
-        setQuestion(turn.question);
-        setChapter(turn.chapter ?? null);
+        showQuestion(turn.question, turn.chapter ?? null);
         showPending(turn.pendingProposals);
-        setNotice(turn.note ?? null);
+        const staged = turn.proposals.length;
+        setNotice(turn.note ?? (staged ? `${staged} new ${staged === 1 ? "fact waits" : "facts wait"} for your confirmation below.` : null));
         if (turn.completed) setDone(true);
       },
     );
@@ -214,7 +248,7 @@ export function InterviewClient({ resumable }: { resumable: Resumable[] }) {
 
   return (
     <section className="my-4">
-      {depthNote && <p className="text-sm opacity-75">Depth {depthNote}</p>}
+      {depthNote && <p className="text-sm opacity-75">{depthNote}</p>}
       {chapter && (
         <p className="text-sm font-medium">
           Chapter {chapter.index} of {chapter.total}: {chapter.title} ({chapter.asked}/{chapter.budget} questions)
@@ -225,9 +259,34 @@ export function InterviewClient({ resumable }: { resumable: Resumable[] }) {
       ) : (
         <p className="my-3">{done ? "This interview is finished." : "No more questions. Wrap up to finish."}</p>
       )}
-      {!done && (
+      {!done && question && (
         <>
+          {question.nodeId === null && (
+            <fieldset className="my-2 flex flex-wrap items-center gap-2 text-sm">
+              <legend className="mb-1">What was this about? Name it to save your answer to your graph.</legend>
+              <select
+                aria-label="Kind"
+                value={attachKind}
+                onChange={(e) => setAttachKind(e.target.value as CareerNodeKind)}
+                className="border p-1"
+              >
+                {ATTACH_KINDS.map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {k.label}
+                  </option>
+                ))}
+              </select>
+              <input
+                aria-label="Name"
+                value={attachName}
+                onChange={(e) => setAttachName(e.target.value)}
+                className="flex-1 border p-1"
+                placeholder="e.g. CS 101 Data Structures, or the hackathon's name"
+              />
+            </fieldset>
+          )}
           <textarea
+            aria-label="Your answer"
             value={answer}
             onChange={(e) => setAnswer(e.target.value)}
             rows={5}
@@ -255,6 +314,15 @@ export function InterviewClient({ resumable }: { resumable: Resumable[] }) {
             </button>
           </div>
         </>
+      )}
+      {!done && !question && (
+        <div className="my-2 flex flex-wrap gap-2">
+          {CONTROLS.map((c) => (
+            <button key={c.id} type="button" onClick={() => send(c.id)} disabled={busy} className="border px-3 py-1">
+              {c.label}
+            </button>
+          ))}
+        </div>
       )}
       {notice && <p className="text-sm">{notice}</p>}
       {error && <p className="text-red-600">{error}</p>}

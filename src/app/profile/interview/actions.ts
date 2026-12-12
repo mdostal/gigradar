@@ -19,7 +19,7 @@ import {
   type InterviewState,
   type InterviewTurnResult,
 } from "@/lib/career-graph/live-interview";
-import type { CareerDepthProfile, InterviewControl } from "@/lib/store/career-graph";
+import type { CareerDepthProfile, CareerNodeKind, InterviewControl } from "@/lib/store/career-graph";
 import type { InterviewModality, InterviewProposal, InterviewSession } from "@/lib/store/career-interviews";
 
 export async function startInterviewAction(input: {
@@ -41,12 +41,17 @@ export async function resumeInterviewAction(sessionId: number): Promise<ActionRe
   }
 }
 
-/** One turn: a typed answer, a voice transcript (its spoken controls are honoured), or a control alone. */
+/**
+ * One turn: a typed answer, a voice transcript (its spoken controls are
+ * honoured), or a control alone. `attachTo` names what an answer to a
+ * question with no node was about; staged, that node is a proposal of its own.
+ */
 export async function continueInterviewAction(input: {
   sessionId: number;
   answer?: string;
   transcript?: string;
   control?: InterviewControl;
+  attachTo?: { kind: CareerNodeKind; name: string };
 }): Promise<ActionResult<InterviewTurnResult>> {
   try {
     return actionOk(continueCareerInterview(input));

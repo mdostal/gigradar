@@ -507,12 +507,22 @@ export interface InterviewChapterProgress {
   total: number;
   asked: number;
   budget: number;
+  /** The node kind an answer to a question with no node usually names: what `attachTo` defaults to. */
+  attachKind: CareerNodeKind | null;
 }
 
 function chapterProgress(session: InterviewSession): InterviewChapterProgress | null {
   const chapter = session.chapters[session.chapterIndex];
   if (!chapter) return null;
-  return { key: chapter.key, title: chapter.title, index: session.chapterIndex + 1, total: session.chapters.length, asked: chapter.asked, budget: chapter.budget };
+  return {
+    key: chapter.key,
+    title: chapter.title,
+    index: session.chapterIndex + 1,
+    total: session.chapters.length,
+    asked: chapter.asked,
+    budget: chapter.budget,
+    attachKind: chapter.attachKind ?? null,
+  };
 }
 
 /** Probe keys (probeKey()) of every question asked this session that is not taken back. */
@@ -1300,6 +1310,43 @@ export function continueCareerInterview(input: ContinueInterviewInput, opts: DbO
       // Only decisions: the question still waiting stands.
       session = getInterviewSession(session.id, write)!;
       return { ...empty, session, pendingProposals: decided.pending, decided, question: pending ? toQuestion(pending, write) : null, chapter: chapterProgress(session), voice };
+    }
+    if (!pending && control && !answer) {
+      // Nothing left to ask: a control still steers. Wrap up finishes; keep going and skip look for a next question.
+      if (control === "wrap_up") {
+        const completed = finishInterview(session.id, undefined, write);
+        const waiting = completed.pendingProposals.length;
+        return {
+          ...empty,
+          session: completed.session,
+          pendingProposals: completed.pendingProposals,
+          decided,
+          retracted,
+          question: null,
+          chapter: null,
+          control,
+          voice,
+          completed,
+          note: waiting ? `Wrapped up. ${waiting} proposals still wait for the owner's confirm or reject.` : "Wrapped up.",
+        };
+      }
+      const question = nextQuestion(session, write);
+      postQuestion(session, question, write);
+      session = getInterviewSession(session.id, write)!;
+      const adaptive = session.chapters.length > 0;
+      return {
+        ...empty,
+        session,
+        pendingProposals: listInterviewProposals(session.id, { status: "proposed" }, write),
+        decided,
+        retracted,
+        question,
+        chapter: adaptive ? chapterProgress(session) : undefined,
+        control,
+        voice,
+        suggestions: question ? undefined : suggestInterviewTopics({ ...write, limit: 5 }),
+        note: question ? undefined : "Nothing left to ask. Wrap up, or pick a next topic.",
+      };
     }
     if (!pending) throw new Error(`Interview ${session.id} has no question waiting: start or switch to a topic`);
     if (!answerGiven) throw new Error("Give the owner's answer, skip, or a control (keep_going, skip_chapter, wrap_up)");
