@@ -15,6 +15,21 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Adaptive voice and text career interview (PANT-2179).** An interview
+  started without a topic runs chapter by chapter, paced to the owner's
+  career depth (`early_career`, `mid_career`, `staff_exec`, detected from
+  the graph or chosen). Early career covers coursework, capstone,
+  internships and concepts. Senior careers sweep each era, then the
+  flagship, tradeoffs, leadership, incidents, transfers and boundaries.
+  Questions go to the highest-value gap first: ambiguous claims, missing
+  numbers, unlinked transferable skills, stale skills. Extracted facts are
+  staged as `proposed` (provenance `interview:<session_id>`) until the
+  owner confirms them, one by one or all at once
+  (`confirm_interview_proposals`, or `decisions` on continue and
+  complete). Voice transcripts, pushed to talk or pasted from a memo, are
+  cleaned, and "keep going", "skip chapter" and "wrap up" work as spoken
+  or explicit controls. The web page is `/profile/interview`.
+
 - **A dedicated memory instance for gigradar (PANT-2177, #400).**
   `npm run memory:start` runs gigradar's own Mnemosyne (home
   `<data dir>/mnemosyne`, collection prefix `gigradar_`, port 8488);

@@ -3948,6 +3948,65 @@ in this repo.
     (read-only), `start_career_interview`, `continue_career_interview`,
     `switch_career_interview_topic` and `complete_career_interview`
     (`src/mcp/tools/career-interview.ts`).
+- **Adaptive interview** (`src/lib/experience-graph/interviewer.ts`,
+  `live-interview.ts`, `/profile/interview`, PANT-2179). Starting an
+  interview with no topic, node or suggestion runs a career-wide interview
+  in chapters, paced to the owner's career depth. It is still
+  deterministic and calls no model.
+  - Depth. `detectCareerDepth()` merges the dated spans of employer, role
+    and client nodes whose title is not an internship or student job.
+    Under 3 years, or no professional role but some education, is
+    `early_career`. 12 years or more, or 8 or more with a staff, principal
+    or director-level title, is `staff_exec`. Everything else is
+    `mid_career`, which is also the stated default when nothing is dated.
+    `depthProfile` overrides the detection. `DEPTH_PACING` sets each
+    profile's target length, questions per chapter and follow-ups per
+    facet: 5 min / 2 / 1 for early career, 20 / 4 / 2 for mid career, and
+    45 / 6 / 3 for staff/exec.
+  - Chapters (`planChapters()`). Early career runs coursework, capstone,
+    internships, concepts. Mid career runs roles, projects, skills,
+    boundaries. Staff/exec runs one era chapter per employer or client,
+    latest first and at most six (`era:<companyId>`, or a single open
+    "Career eras" sweep when there are none), then flagship, tradeoffs,
+    leadership, incidents, transfers and boundaries. A chapter with no
+    nodes and no open prompt is dropped. Plans and
+    per-chapter progress are stored on `interview_sessions`
+    (`depth_profile`, `chapters`, `chapter_index`).
+  - Gap probing (`rankGapProbes()`, Dialogue-KT style). Within a chapter
+    the next question is the most valuable unasked probe (`probeKey()`)
+    on the chapter's nodes. Value comes from `GAP_VALUE`: an ambiguous
+    claim (sources disagree) 5, a missing number 4, an unlinked
+    transferable skill 3, a stale skill with no last-used date 3, an
+    unconfirmed fact 2, a missing facet 1. A chapter with nothing in the
+    graph yet asks its open prompt. A freshness answer can carry
+    `lastPracticedAt` and `fluencyTier`.
+  - Staging. Sessions default to `confirmation: "staged"`. Each fact a
+    turn extracts becomes a row in `interview_proposals`. Its nodes and
+    edges are written as `proposed` with evidence ref
+    `interview:<session_id>`, never raised over a state they already
+    hold. Its evidence has source `interview:<session>:turn:<turn>:p<id>`
+    and kind `answer`, and it is not owner-confirmed. Confirming (`confirm`
+    on continue or complete, or `confirm_interview_proposals`; a list of
+    ids or `"all"`) raises the rows to `owner_confirmed`, confirms the
+    evidence, and applies any staged summary or freshness update.
+    Rejecting removes the evidence, then every row the proposal created
+    that nothing else backs. A proposal is decided once. Undoing a turn
+    withdraws its pending proposals. `confirmation: "immediate"` keeps the
+    old write-through behaviour.
+  - Voice. `parseVoiceTranscript()` cleans a push-to-talk chunk or a
+    pasted memo transcript (SRT/VTT cue numbers, timestamps, speaker
+    labels, filler, repeated words). It reads a trailing "keep going",
+    "skip chapter" or "wrap up" as a control. A session that mixes text
+    and voice is marked `mixed`.
+  - Controls. `control` on a turn: `keep_going`, `skip_chapter` (marks
+    the chapter skipped and moves on), or `wrap_up` (completes the
+    session and lists what is still pending).
+  - Surfaces. The MCP interview tools take `depthProfile`, `modality`,
+    `confirmation`, `transcript`, `control` and `decisions`. The web page
+    `/profile/interview` has a depth picker, push-to-talk through the
+    browser's Web Speech API (or a pasted transcript), the three controls,
+    and a confirm/reject checklist. Its Server Actions wrap the same
+    engine.
 - **Readers.** The MCP tools above, application drafting and the apply
   engine (PANT-2012), and tailored resumes (PANT-2013, below).
   - **Evidence stance.** `career_evidence.stance` records what an answer
