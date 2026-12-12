@@ -498,6 +498,43 @@ export const ConfigObjectSchema = z.object({
       message: "Account ids must be unique",
     })
     .optional(),
+  // Episodic intake (PANT-2180): see types.ts's EpisodesConfig.
+  episodes: z
+    .object({
+      owner: z
+        .object({ names: z.array(z.string().min(1)).optional(), emails: z.array(z.string().min(3)).optional() })
+        .optional(),
+      circleback: z
+        .object({
+          apiKey: z
+            .string()
+            .regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, 'Store a reference such as "env:CIRCLEBACK_API_KEY", never the key'),
+          enabled: z.boolean().optional(),
+        })
+        .optional(),
+      git: z
+        .object({
+          repos: z.array(z.object({ path: z.string().min(1), name: z.string().min(1).optional() })),
+          authors: z.array(z.string().min(1)),
+          days: z.number().int().positive().max(365).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+  // Career Growth (PANT-2180): see types.ts's CareerGrowthConfig.
+  careerGrowth: z
+    .object({
+      archetypes: z
+        .array(
+          z.object({
+            name: z.string().min(1),
+            description: z.string().optional(),
+            requirements: z.array(z.object({ name: z.string().min(1), weight: z.number().int().min(1).max(3).optional() })),
+          }),
+        )
+        .optional(),
+    })
+    .optional(),
 });
 
 export const ConfigSchema = ConfigObjectSchema.superRefine((config, ctx) => {

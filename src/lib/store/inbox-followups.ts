@@ -4,6 +4,7 @@ import { hasEarlyStage, saveAssessmentRequest } from "./assessments.js";
 import { extractDeadlines } from "../inbox/deadlines.js";
 import { saveApplicationDeadline } from "./application-due.js";
 import { recordNetworkingMail } from "../inbox/networking.js";
+import { recordDebriefMail } from "../episodes/mail.js";
 import { extractInboxLead } from "../inbox/leads.js";
 import type { Gig as LeadGig } from "../types.js";
 import { classifyMailOutcome, matchMailOutcome, senderDomain, type MailOutcome } from "../inbox/outcomes.js";
@@ -61,6 +62,8 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
   if (messages.length === 0) return;
   const db = opts.db ?? getDb();
   recordNetworkingMail(mailbox, messages, (threadId) => mailThreadUrl(mailbox, threadId), { db });
+  // Interview debriefs become episodes for the consolidation queue (PANT-2180).
+  recordDebriefMail(mailbox, messages, { db });
   withTransaction(db, () => {
     const gigs = listGigs({}, { db });
     const gigsByKey = new Map(gigs.map((gig) => [gig.key, gig]));

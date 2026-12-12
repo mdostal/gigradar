@@ -47,6 +47,7 @@ import { runDailyApply } from "./daily-apply.js";
 import { runSchedulingReview } from "../lib/scheduling/send.js";
 import { runAssessmentReplies } from "../lib/assessments/replies.js";
 import { runDailyMailSweep } from "./daily-mail.js";
+import { runDailyEpisodeIntake } from "./episodes.js";
 import { runDailyTrackerSync } from "./daily-trackers.js";
 import { startSidecarHealthCheck } from "./sidecar-health.js";
 import { evaluateAutoFire } from "../lib/apply/autofire.js";
@@ -129,6 +130,7 @@ export interface SchedulerOptions {
   runDueWeeklyReviewFn?: typeof runDueWeeklyReview;
   /** Test seam for the once-a-day read of every connected mailbox (#294). */
   runDailyMailSweepFn?: typeof runDailyMailSweep;
+  runDailyEpisodeIntakeFn?: typeof runDailyEpisodeIntake;
   /** PANT-1910: rebuilds the daily brief of each line that is due; returns the rebuilt group ids. Injectable for tests. */
   refreshDailyBriefsFn?: typeof refreshDueDailyBriefs;
 }
@@ -142,6 +144,7 @@ export interface SchedulerHandle {
   getDailyTrackerJob: () => Cron | undefined;
   getWeeklyReviewJob: () => Cron | undefined;
   getDailyMailJob: () => Cron | undefined;
+  getEpisodeIntakeJob: () => Cron | undefined;
   getDailyBriefJob: () => Cron | undefined;
   /** The active BackoffTracker, once activate() has run — undefined while idling. */
   getTracker: () => BackoffTracker | undefined;
@@ -503,6 +506,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   let dailyTrackerJob: Cron | undefined;
   let weeklyReviewJob: Cron | undefined;
   let dailyMailJob: Cron | undefined;
+  let episodeIntakeJob: Cron | undefined;
   let applicationDueJob: Cron | undefined;
   // PANT-1910: rebuilds each line's daily top list when a new part of the
   // owner's day starts (Config.dailyBrief.refreshesPerDay, four at most).
@@ -536,6 +540,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     dailyTrackerJob?.stop();
     weeklyReviewJob?.stop();
     dailyMailJob?.stop();
+    episodeIntakeJob?.stop();
     applicationDueJob?.stop();
     dailyBriefJob?.stop();
     schedulingJob?.stop();
@@ -857,6 +862,27 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     );
   }
 
+  // PANT-2180: Circleback and git episodes are read and consolidated once a
+  // day; the claim lives in the database, so a restart does not re-run it.
+  function activateEpisodeIntake(): void {
+    if (episodeIntakeJob) return;
+    episodeIntakeJob = new Cron(
+      "*/5 * * * *",
+      { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: episode intake failed:", error) },
+      async () => {
+        if (stopped) return;
+        const config = reloadConfigForCycle();
+        if (!config?.episodes) return;
+        const summary = await (options.runDailyEpisodeIntakeFn ?? runDailyEpisodeIntake)({
+          config,
+          timezone: config.profile.timezone,
+          now: new Date(nowFn()).toISOString(),
+        });
+        if (summary) console.log(`gigradar scheduler: episode intake ${JSON.stringify(summary)}`);
+      },
+    );
+  }
+
   function idleTick(): void {
     if (stopped) return;
     try {
@@ -864,6 +890,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
       activateDailyApply(config);
       activateDailyTrackers();
       activateDailyMail();
+      activateEpisodeIntake();
       weeklyReviewJob ??= new Cron(
         "* * * * *",
         { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: weekly account review failed:", error) },
@@ -932,6 +959,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     getDailyTrackerJob: () => dailyTrackerJob,
     getWeeklyReviewJob: () => weeklyReviewJob,
     getDailyMailJob: () => dailyMailJob,
+    getEpisodeIntakeJob: () => episodeIntakeJob,
     getDailyBriefJob: () => dailyBriefJob,
     getTracker: () => tracker,
     getKeepaliveJob: () => keepaliveJob,

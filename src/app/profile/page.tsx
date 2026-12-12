@@ -50,6 +50,14 @@ export default async function ProfilePage() {
         <a href="/profile/interview" className="underline">
           Deepen it with a career interview
         </a>
+        {" · "}
+        <a href="/profile/review" className="underline">
+          Review what episodes added
+        </a>
+        {" · "}
+        <a href="/profile/growth" className="underline">
+          Career growth
+        </a>
       </p>
       {!snapshot && <p>Import career documents with <code>npm run profile:ingest -- /path/to/corpus</code>.</p>}
       {!!snapshot?.failures.length && (
