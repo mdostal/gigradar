@@ -69,3 +69,40 @@ it("runs a multi-turn interview through the tools, with live graph writes, corre
   expect(done.savedToGraph.some((line) => line.includes("uses_skill Gin"))).toBe(true);
   expectToolError(await callTool("continue_career_interview", { sessionId, answer: "more" }));
 });
+
+it("runs the adaptive interview through the tools: depth detection, a voice answer, staged proposals confirmed, wrap-up", async () => {
+  const employer = parseJsonResult(
+    await callTool("upsert_career_node", { kind: "employer", name: "Halyard Systems", validFrom: "2009-03", statement: "I have worked at Halyard Systems since 2009" }),
+  ) as { node: { id: number } };
+
+  const started = parseJsonResult(await callTool("start_career_interview", { depthProfile: "auto" })) as State & {
+    depth: { profile: string };
+    chapter: { key: string };
+    session: { confirmation: string };
+  };
+  expect(started.depth.profile).toBe("staff_exec");
+  expect(started.chapter.key).toBe(`era:${employer.node.id}`);
+  expect(started.session.confirmation).toBe("staged");
+  const sessionId = started.session.id;
+
+  type Proposal = { id: number; label: string; status: string };
+  const voiced = parseJsonResult(
+    await callTool("continue_career_interview", {
+      sessionId,
+      nodeId: employer.node.id,
+      transcript: "Um, I grew the platform group from 3 to 40 engineers.",
+      extracted: { outcomes: ["Grew the platform group from 3 to 40 engineers"] },
+    }),
+  ) as Turn & { proposals: Proposal[]; voice: { removed: number } };
+  expect(voiced.voice.removed).toBeGreaterThan(0);
+  expect(voiced.proposals.map((proposal) => proposal.label)).toEqual(['Halyard Systems achieved "Grew the platform group from 3 to 40 engineers"']);
+
+  const decided = parseJsonResult(await callTool("confirm_interview_proposals", { sessionId, confirm: "all" })) as { confirmed: Proposal[]; pending: Proposal[] };
+  expect(decided.confirmed.map((proposal) => proposal.status)).toEqual(["confirmed"]);
+  expect(decided.pending).toEqual([]);
+  expectToolError(await callTool("confirm_interview_proposals", { sessionId, confirm: [voiced.proposals[0]!.id] }));
+
+  const wrapped = parseJsonResult(await callTool("continue_career_interview", { sessionId, control: "wrap_up" })) as Turn & { completed: { session: { status: string } } };
+  expect(wrapped.completed.session.status).toBe("completed");
+  expect(wrapped.question).toBeNull();
+});
