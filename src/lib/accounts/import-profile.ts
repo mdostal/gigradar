@@ -1,6 +1,7 @@
 import { parseHTML } from "linkedom";
 import { z } from "zod";
 
+import { fetchGoFractionalProfileViaMcp, openConnectedBoardMcpClient } from "../board-mcp/gofractional.js";
 import { readRawConfig } from "../config/save.js";
 import { fetchAndExtractLink } from "../profile-ingestion/extract.js";
 import type { DbOption } from "../store/gigs.js";
@@ -58,13 +59,17 @@ export const ImportProfileInputSchema = z.strictObject({
   pages: z.array(ProfilePageInputSchema).min(1).max(20).optional()
     .describe("Multiple profile tabs or detail pages whose extracted fields merge into one snapshot."),
   fetchWebsite: z.literal(true).optional(),
+  fetchMcp: z.literal(true).optional(),
   merge: z.boolean().optional().describe("When true, merge extracted fields into the latest stored snapshot for the same view."),
   view: ProfileViewSchema.optional().describe("View to use when the capture has no explicit view."),
   url: ProfileUrlSchema.optional().describe("Page address for saved HTML and relative profile links."),
   takenAt: z.iso.datetime({ offset: true }).optional(),
-}).refine(({ snapshot, html, pages, fetchWebsite }) =>
-  [snapshot, html, pages, fetchWebsite].filter((value) => value !== undefined).length === 1,
-{ message: "Provide exactly one of snapshot, html, pages, or fetchWebsite." });
+}).refine(({ snapshot, html, pages, fetchWebsite, fetchMcp }) => {
+  const count = [snapshot, html, pages, fetchWebsite, fetchMcp].filter((value) => value !== undefined).length;
+  // Allow fetchMcp alone or paired with html/pages/snapshot as a fallback when MCP is not connected.
+  if (fetchMcp) return count >= 1 && count <= 2 && !fetchWebsite;
+  return count === 1;
+}, { message: "Provide exactly one of snapshot, html, pages, fetchWebsite, or fetchMcp (with optional fallback)." });
 
 function pruneEmptyFields(fields: ProfileFields): ProfileFields {
   const copy: ProfileFields = { ...fields };
@@ -89,6 +94,26 @@ export async function importProfileSnapshot(
 
   let html = args.html;
   let url = args.url ?? args.snapshot?.url ?? args.pages?.[0]?.url ?? account.profileUrl;
+  let mcpCapture: z.infer<typeof ProfileCaptureSchema> | undefined;
+
+  if (args.fetchMcp) {
+    const mcpClient = await openConnectedBoardMcpClient(account.platform, account.sourceIds?.[0] ?? account.platform, "local");
+    if (mcpClient) {
+      try {
+        if (account.platform === "gofractional") {
+          const fields = await fetchGoFractionalProfileViaMcp(mcpClient);
+          mcpCapture = ProfileCaptureSchema.parse({
+            ...(url ? { url } : {}),
+            views: [{ ...fields, view: args.view ?? "public" }],
+          });
+        }
+      } finally {
+        await mcpClient.close();
+      }
+    } else if (!args.snapshot && !args.html && !args.pages) {
+      throw new Error(`Board MCP is not connected for platform "${account.platform}". Connect it with OAuth or provide html/snapshot.`);
+    }
+  }
   if (args.fetchWebsite) {
     if (account.platform !== "website" || !account.profileUrl || args.url) {
       throw new Error("Website fetch requires a website account with a configured profileUrl.");
@@ -107,7 +132,7 @@ export async function importProfileSnapshot(
 
   let snapshots: ProfileSnapshot[];
 
-  if (args.pages) {
+  if (args.pages && !mcpCapture) {
     const mergedByView = new Map<ProfileView, { url?: string; fields: ProfileFields }>();
     let anyRendered = false;
     for (const page of args.pages) {
@@ -137,7 +162,7 @@ export async function importProfileSnapshot(
     });
   } else {
     let rendered = false;
-    const capture = args.snapshot ?? (() => {
+    const capture = mcpCapture ?? args.snapshot ?? (() => {
       const { document } = parseHTML(html ?? "");
       rendered = looksLikeRenderedPage(document);
       return ProfileCaptureSchema.parse(readProfile(document, url ?? "", selectors));
