@@ -53,3 +53,52 @@ export function diffProfileFields(previous: ProfileFields, current: ProfileField
     return JSON.stringify(before) === JSON.stringify(after) ? [] : [{ field, before, after }];
   });
 }
+
+function mergeUniqueStrings(base?: string[], incoming?: string[]): string[] | undefined {
+  const merged = Array.from(new Set([...(base ?? []), ...(incoming ?? [])]));
+  return merged.length ? merged : undefined;
+}
+
+function mergeEmployment(
+  base?: ProfileFields["employment"],
+  incoming?: ProfileFields["employment"],
+): ProfileFields["employment"] | undefined {
+  const byKey = new Map<string, NonNullable<ProfileFields["employment"]>[number]>();
+  for (const item of [...(base ?? []), ...(incoming ?? [])]) {
+    const key = [item.employer, item.title ?? "", item.start ?? ""].map((s) => s.trim().toLowerCase()).join("|");
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, { ...item });
+    } else {
+      byKey.set(key, {
+        employer: existing.employer || item.employer,
+        title: existing.title ?? item.title,
+        start: existing.start ?? item.start,
+        end: existing.end !== undefined ? existing.end : item.end,
+      });
+    }
+  }
+  const merged = Array.from(byKey.values());
+  return merged.length ? merged : undefined;
+}
+
+/** Merges profile fields read from separate tabs/detail pages into one snapshot. */
+export function mergeProfileFields(base: ProfileFields, incoming: ProfileFields): ProfileFields {
+  const merged: ProfileFields = {
+    headline: incoming.headline ?? base.headline,
+    location: incoming.location ?? base.location,
+    summary: incoming.summary ?? base.summary,
+    titles: mergeUniqueStrings(base.titles, incoming.titles),
+    skills: mergeUniqueStrings(base.skills, incoming.skills),
+    employment: mergeEmployment(base.employment, incoming.employment),
+    rate: incoming.rate ?? base.rate,
+    availability: incoming.availability ?? base.availability,
+    links: mergeUniqueStrings(base.links, incoming.links),
+    testimonialCount: incoming.testimonialCount ?? base.testimonialCount,
+    completenessHints: mergeUniqueStrings(base.completenessHints, incoming.completenessHints),
+  };
+  for (const key of Object.keys(merged) as (keyof ProfileFields)[]) {
+    if (merged[key] === undefined) delete merged[key];
+  }
+  return merged;
+}
