@@ -6,6 +6,7 @@ import type { Gig, SourceConfig } from "../types.js";
 import { registerSource } from "./source.js";
 import { withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
+import { fetchGoFractionalJobsViaMcp, openConnectedBoardMcpClient } from "../board-mcp/gofractional.js";
 import { SOURCE_ORIGINS } from "./origins.js";
 
 /**
@@ -312,6 +313,18 @@ export const gofractionalSource: Source = {
   },
   async fetch(cfg: SourceConfig): Promise<Gig[]> {
     const sessionBackend = sessionBackendFrom(cfg);
+
+    // Prefer GoFractional's official MCP server when OAuth-connected; fall back
+    // to the browser-session reader when not connected.
+    const mcpClient = await openConnectedBoardMcpClient("gofractional", cfg.id, sessionBackend, cfg);
+    if (mcpClient) {
+      try {
+        return await fetchGoFractionalJobsViaMcp(mcpClient);
+      } finally {
+        await mcpClient.close();
+      }
+    }
+
     const sessionStatePath = sessionBackend === "local" ? sessionStatePathFrom(cfg) : undefined;
 
     const cards = await withBrowserSession(

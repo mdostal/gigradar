@@ -26,6 +26,27 @@ export interface PlatformPage {
   confirmed: boolean;
 }
 
+export interface PlatformMcpOAuthConfig {
+  authorizeUrl: string;
+  tokenUrl: string;
+  scope: string;
+  /** Keys into a SourceConfig's settings (resolved via env: references). */
+  clientIdSetting: string;
+  clientSecretSetting: string;
+}
+
+export interface PlatformMcpConfig {
+  /** Official MCP server endpoint URL (HTTPS). */
+  endpoint: string;
+  /** OAuth 2.0 configuration for connecting the board's MCP server once. */
+  oauth: PlatformMcpOAuthConfig;
+  /**
+   * Tool names known to be read-only on this board's MCP server.
+   * Any tool not in this list — including new or unknown tools — is classed as write.
+   */
+  readOnlyTools: readonly string[];
+}
+
 export interface PlatformDescriptor {
   /** Stable id; an account's `platform` field names it. */
   id: string;
@@ -49,6 +70,8 @@ export interface PlatformDescriptor {
   changelogPages?: readonly PlatformPage[];
   /** Sign-in page, when one is known. */
   signInUrl?: string;
+  /** Official MCP server published by the board, when one exists. */
+  mcp?: PlatformMcpConfig;
 }
 
 const page = (label: string, url: string, confirmed: boolean): PlatformPage => ({ label, url, confirmed });
@@ -102,6 +125,23 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     notificationPages: [],
     changelogPages: [page("Go Fractional blog", "https://www.gofractional.com/blog", true)],
     signInUrl: "https://www.gofractional.com/login",
+    mcp: {
+      endpoint: "https://www.gofractional.com/mcp",
+      oauth: {
+        authorizeUrl: "https://www.gofractional.com/oauth/authorize",
+        tokenUrl: "https://www.gofractional.com/oauth/token",
+        scope: "mcp",
+        clientIdSetting: "mcpClientId",
+        clientSecretSetting: "mcpClientSecret",
+      },
+      readOnlyTools: [
+        "search_jobs",
+        "get_job",
+        "list_my_applications",
+        "get_my_profile",
+        "get_profile_refresh_guide",
+      ],
+    },
   },
   {
     id: "ateam",
