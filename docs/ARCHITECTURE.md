@@ -3051,6 +3051,14 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   read or written, `settings.sessionStatePath` is not needed, there is no
   retry tier behind it, and the endpoint never appears in a log line or an
   error.
+- **Reading listings through it.** A `browserPreferred` source with a
+  `pageExtractor` and `settings.cdpUrl` is read by `fetchSourceListings()`
+  (`src/lib/sources/browser-snapshot.ts`): the source's own pages plus the
+  owner's `settings.searchUrls` on the board's own hosts. On an
+  `incremental` source a page that cannot be read (a matches feed that wants
+  a sign-in) does not lose the others; any other source needs every page,
+  because a listing missing from its scan is marked delisted. `ateam` attaches
+  the same way from its own `fetch()`.
 - **Daily sync** (`src/scheduler/daily-trackers.ts`). A dedicated scheduler
   job syncs enabled board trackers on the first eligible tick of the local
   day. `tracker_sync_days` holds the claim across restarts. For browser
