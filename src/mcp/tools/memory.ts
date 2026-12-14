@@ -13,7 +13,7 @@ import { z } from "zod";
 import { recallAnswersFromMemory, rememberAnswer } from "../../lib/apply/answer-memory.js";
 import { MEMORY_SYNC_SOURCES, syncMemory } from "../../lib/memory/backfill.js";
 import { memoryStatus } from "../../lib/memory/index.js";
-import { READ_ONLY, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, runTool } from "../tool-kit.js";
+import { DEFAULT_LIST_LIMIT, READ_ONLY, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, listCursorSchema, listLimitSchema, paginateList, runTool } from "../tool-kit.js";
 
 export function registerMemoryTools(server: McpServer): void {
   server.registerTool(
@@ -21,13 +21,19 @@ export function registerMemoryTools(server: McpServer): void {
     {
       title: "List saved form answers",
       description:
-        "Saved candidates for the questions application forms keep asking (work authorization, citizenship, address, availability, rates, past-project facts). Pass `query` (the form's question, or a few keywords) to get the matching answers, best first; omit it for all of them. Only answers with savedBy=owner are confirmed. If no confirmed answer matches, ask the owner. Never infer one answer from another.",
+        `Saved candidates for the questions application forms keep asking (work authorization, citizenship, address, availability, rates, past-project facts). Pass \`query\` (the form's question, or a few keywords) to get the matching answers, best first; omit it for all of them. Returns { answers, total, nextCursor } (up to ${DEFAULT_LIST_LIMIT} per page by default; pass cursor from nextCursor to page). Only answers with savedBy=owner are confirmed. If no confirmed answer matches, ask the owner. Never infer one answer from another.`,
       inputSchema: {
         query: z.string().optional().describe("A form question or keywords to match. Omit to list every saved answer."),
+        limit: listLimitSchema,
+        cursor: listCursorSchema,
       },
       annotations: READ_ONLY,
     },
-    (args) => runTool(async () => ({ answers: await recallAnswersFromMemory(args.query) })),
+    (args) =>
+      runTool(async () => {
+        const page = paginateList(await recallAnswersFromMemory(args.query), { limit: args.limit, cursor: args.cursor });
+        return { answers: page.items, total: page.total, nextCursor: page.nextCursor };
+      }),
   );
 
   server.registerTool(
