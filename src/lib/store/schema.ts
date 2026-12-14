@@ -828,4 +828,19 @@ CREATE TABLE IF NOT EXISTS daily_action_acks (
   action_key TEXT PRIMARY KEY,
   acked_at   TEXT NOT NULL
 ) STRICT;
+
+-- Running process metadata (PANT-2530). Each long-running process (scheduler,
+-- dashboard, mcp) records the version and commit it loaded at startup, its
+-- start time, its role, and how it was started — never file paths or personal
+-- data — so source health, status summary, and the dashboard can warn when a
+-- process is running stale code or when processes disagree on version.
+CREATE TABLE IF NOT EXISTS process_runtime (
+  role        TEXT PRIMARY KEY CHECK (role IN ('scheduler', 'dashboard', 'mcp')),
+  version     TEXT NOT NULL,
+  commit_sha  TEXT,
+  started_at  TEXT NOT NULL,
+  launch_mode TEXT NOT NULL CHECK (launch_mode IN ('service', 'desktop', 'terminal')),
+  packaged    INTEGER NOT NULL DEFAULT 0 CHECK (packaged IN (0, 1)),
+  updated_at  TEXT NOT NULL
+) STRICT;
 `;

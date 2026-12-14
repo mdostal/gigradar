@@ -236,3 +236,5 @@ export type { NeedsAnswerKeyOptions, RaiseNeedsAnswerInput } from "./needs-answe
 export { foldText, keyTokens } from "./text-key.js";
 export { listConsents, logConsent } from "./consent-log.js";
 export type { ConsentFilter, LogConsentInput } from "./consent-log.js";
+export { getProcessRuntime, listProcessRuntimes, recordProcessRuntime } from "./process-runtime.js";
+export type { ProcessLaunchMode, ProcessRole, RecordProcessRuntimeInput, StoredProcessRuntime } from "./process-runtime.js";
