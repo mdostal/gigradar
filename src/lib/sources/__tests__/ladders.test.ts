@@ -89,7 +89,7 @@ describe("Ladders matches page", () => {
       },
       {
         sourceId: "ladders", externalId: "90000002", title: "VP Engineering", company: "Globex",
-        url: "https://www.theladders.com/job/vp-engineering-globex-omaha-ne_90000002",
+        url: "https://www.theladders.com/job/vp-engineering-globex-denver-co_90000002",
         rate: { unit: "year", min: 250_000 }, remote: false,
       },
     ]);
