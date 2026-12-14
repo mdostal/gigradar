@@ -174,12 +174,13 @@ describe("ZipRecruiter 1-Click", () => {
     expect(zipRecruiterDriver.snapshot(zip["posting-1click"]!, ZIP_URL)).toMatchObject({ state: "form", step: "posting", submit: { selector: '[id="one-click"]' }, questions: [] });
   });
 
-  it("asks the submit decision before the one click, then reads the confirmation", async () => {
+  it("blocks blind 1-Click Apply when no review step or resume verification occurred", async () => {
     const { result, actuator, decideSubmit } = zipReplay();
-    expect(await result).toMatchObject({ status: "submitted", driverId: "ziprecruiter", submitAttempted: true });
-    expect((await result).confirmation).toMatch(/^Application submitted!/);
-    expect(decideSubmit).toHaveBeenCalledOnce();
-    expect(actuator.performed).toEqual([{ type: "click", questionId: "", selector: '[id="one-click"]' }]);
+    const outcome = await result;
+    expect(outcome).toMatchObject({ status: "failed", driverId: "ziprecruiter", submitAttempted: false });
+    expect(outcome.reasons.join(" ")).toMatch(/1-Click Apply/i);
+    expect(decideSubmit).not.toHaveBeenCalled();
+    expect(actuator.performed).toEqual([]);
   });
 
   it("never clicks 1-Click Apply when the submit policy says no", async () => {
@@ -195,6 +196,24 @@ describe("ZipRecruiter 1-Click", () => {
     expect(actuator.performed).toContainEqual(expect.objectContaining({ questionId: "authorized", optionText: "Yes" }));
     expect(actuator.performed).toContainEqual({ type: "check", questionId: "partner-offers", selector: '[id="partner-offers"]', checked: false });
     expect(actuator.performed.at(-1)).toEqual({ type: "click", questionId: "", selector: '[id="submit-application"]' });
+  });
+
+  it("blocks submission when ZipRecruiter's form does not show the chosen resume", async () => {
+    const resume = { id: "example-cv", fileRef: "/fixtures/avery-example.pdf" };
+    const withoutResume = zip.questions!.replace(/<p>Resume:.*?<\/p>/, "");
+    const form = zipRecruiterDriver.snapshot(withoutResume, "https://www.ziprecruiter.com/candidate/apply/1");
+    expect(zipRecruiterDriver.reviewErrors?.(form, resume)).toEqual(
+      expect.arrayContaining([expect.stringMatching(/does not show exactly the chosen resume/i)]),
+    );
+  });
+
+  it("blocks submission when Indeed's review step omits the resume filename", async () => {
+    const resume = { id: "example-cv", fileRef: "/fixtures/avery-example.pdf" };
+    const withoutResume = indeed.review!.replace(/<span[^>]*class="resume-file"[^>]*>.*?<\/span>/, "");
+    const form = indeedDriver.snapshot(withoutResume, "https://smartapply.indeed.com/beta/indeedapply/form/review");
+    expect(indeedDriver.reviewErrors?.(form, resume)).toEqual(
+      expect.arrayContaining([expect.stringMatching(/does not show exactly the chosen resume/i)]),
+    );
   });
 
   it("refuses an off-site posting and never re-applies to one already applied to", async () => {

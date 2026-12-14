@@ -181,6 +181,14 @@ export const ashbyDriver: AtsDriver = {
   },
   snapshot,
   plan,
+  reviewErrors(form, resume) {
+    const expected = resume?.fileRef.split(/[/\\]/).at(-1);
+    const badFileName = Boolean(expected && (/\.enc$/i.test(expected) || /\bgigradar-/i.test(expected)));
+    return [
+      ...(!form.submit ? ["ashby: no submit control found on the form"] : []),
+      ...(badFileName ? ["ashby: refusing to submit with an encrypted or tool-prefixed resume filename"] : []),
+    ];
+  },
   submitAction(form) {
     return form.state === "form" && form.submit ? { type: "click", questionId: "", selector: form.submit.selector } : null;
   },

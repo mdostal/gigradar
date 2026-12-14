@@ -39,7 +39,7 @@ export function saveApplicantDraftEdit(
       if (!revisedPhrases.has(phrase)) recordRemoval.run(gigKey, phrase);
     }
     for (const [question, answer] of Object.entries(edit.answers)) {
-      if (answer.trim() !== answers[question]?.trim()) saveCorrectedDraftAnswer(db, question, answer);
+      if (answer.trim() !== answers[question]?.trim()) saveCorrectedDraftAnswer(db, question, answer, gigKey);
     }
     saveDraft(gigKey, {
       ...draft.content,

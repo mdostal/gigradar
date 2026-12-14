@@ -195,7 +195,7 @@ export function renderResumePdf(resume: ResumeDocument, template: ResumeTemplate
   objects[2] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pages.length} >>`;
   objects[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
   objects[4] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>";
-  objects[5] = `<< /Title ${pdfString(toWinAnsi(resume.name.text))} /Producer (gigradar) >>`;
+  objects[5] = `<< /Title ${pdfString(toWinAnsi(resume.name.text))} >>`;
   pages.forEach((commands, index) => {
     const stream = commands.join("\n");
     objects[pageIds[index]!] =

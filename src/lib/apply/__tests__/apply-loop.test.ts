@@ -866,6 +866,22 @@ describe("second review", () => {
     expect(listConfirmedDraftAnswers(db).map((x) => x.question)).toEqual([AUTH]);
     saveCorrectedDraftAnswer(db, WHY, "A different company entirely.");
     expect(listApplicantAnswers({ db }).filter((x) => x.category === `posting:${a}`).map((x) => x.answer)).toEqual(["For the robots."]);
+    // Posting-specific question without gigKey must NOT pollute global applicant_answers.
+    expect(listConfirmedDraftAnswers(db).map((x) => x.question)).toEqual([AUTH]);
+  });
+
+  it("saveCorrectedDraftAnswer scopes posting-specific answers to posting:<gigKey> when gigKey is supplied", () => {
+    const a = seedGig("4000001");
+    const b = seedGig("4000002", { company: "Other Corp" });
+    saveCorrectedDraftAnswer(db, WHY, "Excited about Example Robotics' telemetry stack.", a);
+    saveCorrectedDraftAnswer(db, WHY, "Excited about Other Corp's logistics platform.", b);
+
+    // Neither answer leaks into global confirmed draft answers.
+    expect(listConfirmedDraftAnswers(db)).toEqual([]);
+    expect(listApplicantAnswers({ db }).map((x) => [x.category, x.answer]).sort()).toEqual([
+      [`posting:${a}`, "Excited about Example Robotics' telemetry stack."],
+      [`posting:${b}`, "Excited about Other Corp's logistics platform."],
+    ]);
   });
 });
 

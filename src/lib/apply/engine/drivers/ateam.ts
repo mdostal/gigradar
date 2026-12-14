@@ -119,6 +119,14 @@ export const ateamDriver: AtsDriver = {
       type: "type", questionId: question.id, selector: question.selector, value,
     }));
   },
+  reviewErrors(snapshot, resume) {
+    const expected = resume?.fileRef.split(/[/\\]/).at(-1);
+    const badFileName = Boolean(expected && (/\.enc$/i.test(expected) || /\bgigradar-/i.test(expected)));
+    return [
+      ...(!snapshot.submit ? ["A.Team: no submit control found on the proposal form"] : []),
+      ...(badFileName ? ["A.Team: refusing to submit with an encrypted or tool-prefixed resume filename"] : []),
+    ];
+  },
   submitAction(snapshot) {
     return snapshot.submit ? { type: "click", questionId: "", selector: snapshot.submit.selector } : null;
   },

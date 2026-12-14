@@ -12,6 +12,7 @@
 import { pathToFileURL } from "node:url";
 import { ConfigSchema } from "../config/schema.js";
 import { readRawConfig } from "../config/save.js";
+import { createResumeFileResolver } from "../documents/resume-temp-file.js";
 import type { Config } from "../types.js";
 import { drainApplyQueue } from "./apply-loop.js";
 import { createPlaywrightActuator, type PageLike } from "./engine/playwright-actuator.js";
@@ -54,6 +55,7 @@ async function main(): Promise<void> {
 
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({ headless: !args.headed });
+  const fileResolver = createResumeFileResolver({ getConfig: readConfig });
   try {
     const context = await browser.newContext();
     const drained = await drainApplyQueue({
@@ -64,7 +66,11 @@ async function main(): Promise<void> {
       lane: `drain-${process.pid}-${Date.now()}`,
       // Headed: pages stay open so a form that was filled but not sent, or
       // one that needs a person, can be finished by hand.
-      openActuator: async () => createPlaywrightActuator((await context.newPage()) as unknown as PageLike, { keepOpen: args.headed }),
+      openActuator: async () =>
+        createPlaywrightActuator((await context.newPage()) as unknown as PageLike, {
+          keepOpen: args.headed,
+          resolveFile: fileResolver.resolveFile,
+        }),
       // A CAPTCHA, Cloudflare check or emailed code is never answered by
       // gigradar (PANT-1867). Headed, the filled page is handed to the
       // person as it stands; headless, the item parks and the issue's
@@ -80,6 +86,7 @@ async function main(): Promise<void> {
       await new Promise<void>((resolve) => browser.on("disconnected", () => resolve()));
     }
   } finally {
+    fileResolver.dispose();
     await browser.close().catch(() => undefined);
   }
 }

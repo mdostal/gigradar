@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
 import { ResumeMismatchError } from "../apply/resume-choice.js";
 import { loadResume } from "../documents/resume-store.js";
+import { buildCleanResumeFileName } from "../documents/resume-temp-file.js";
 import type { ApplyProfileConfig, DraftContent, Gig, ResumeRecord } from "../types.js";
 
 export interface ResumeAttachment {
@@ -50,13 +50,17 @@ export interface SubmitResult {
   answersUsed?: Record<string, string>;
 }
 
-/** Include the content fingerprint so two versions with the same original filename cannot be confused. */
-export function readResumeAttachment(resume: ResumeRecord): ResumeAttachment {
+/** Decrypt the stored resume and assign a clean, natural upload filename. */
+export function readResumeAttachment(resume: ResumeRecord, applicantName?: string): ResumeAttachment {
   const file = loadResume(resume.path);
   if (!file) throw new ResumeMismatchError(`the stored resume "${resume.label}" could not be read`);
-  const fingerprint = createHash("sha256").update(file.data).digest("hex").slice(0, 24);
-  const extension = file.mediaType === "application/pdf" ? "pdf" : "txt";
-  return { ...file, fileName: `gigradar-${fingerprint}.${extension}` };
+  const fileName = buildCleanResumeFileName({
+    applicantName,
+    label: resume.label,
+    mediaType: file.mediaType,
+    fallbackPath: resume.path,
+  });
+  return { ...file, fileName };
 }
 
 export async function submitReviewedApplication(

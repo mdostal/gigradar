@@ -31,6 +31,16 @@ export {
   type RecalledAnswer,
 } from "./answers.js";
 export { runApplyItem, type ApplyDeps, type ApplyItem, type SubmitDecision } from "./run.js";
+export {
+  auditPreSubmit,
+  hasBotOrAiLeak,
+  type ExpectedWorkAuth,
+  type PreSubmitAuditCode,
+  type PreSubmitAuditInput,
+  type PreSubmitAuditIssue,
+  type PreSubmitAuditResult,
+  type PreSubmitAuditSeverity,
+} from "./pre-submit-audit.js";
 export { greenhouseDriver } from "./drivers/greenhouse.js";
 export { registerBuiltinAtsDrivers } from "./register-builtin.js";
 export { smartRecruitersDriver } from "./drivers/smartrecruiters.js";

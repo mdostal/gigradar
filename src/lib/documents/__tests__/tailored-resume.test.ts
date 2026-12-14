@@ -216,6 +216,23 @@ describe("rendering", () => {
     expect(short).toContain("(Shipped release 1 \x97 on time) Tj");
     expect(renderResumePdf(resume(120)).toString("latin1")).toMatch(/\/Count [2-9]/);
     expect(renderResumePdf(resume(120), "compact").length).toBeLessThan(renderResumePdf(resume(120), "classic").length + 1);
+    expect(short.toLowerCase()).not.toContain("gigradar");
+    expect(short).not.toMatch(/\/Producer\s*\(/i);
+  });
+
+  it("tailoredResumeFile writes a clean applicant-derived filename without hash-only basename", () => {
+    seed();
+    const key = gig("clean-name");
+    const { record } = tailorResume(key, { db: temp.db(), header: HEADER });
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "tailored-clean-name-"));
+    try {
+      const { fileRef } = tailoredResumeFile(record.id, { db: temp.db(), dir: outDir });
+      expect(path.basename(fileRef)).toBe("Ada-Example-Resume.pdf");
+      expect(path.basename(fileRef)).not.toMatch(/^resume-\d+-/i);
+      expect(fs.existsSync(fileRef)).toBe(true);
+    } finally {
+      fs.rmSync(outDir, { recursive: true, force: true });
+    }
   });
 });
 

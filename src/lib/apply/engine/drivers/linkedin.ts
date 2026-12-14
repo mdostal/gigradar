@@ -122,8 +122,10 @@ export const linkedInDriver: AtsDriver = {
     const expectedFile = resume?.fileRef.split(/[/\\]/).at(-1);
     const displayed = form.reviewResumes ?? [];
     const follow = form.questions.filter(isFollow);
+    const badFileName = Boolean(expectedFile && (/\.enc$/i.test(expectedFile) || /\bgigradar-/i.test(expectedFile)));
     return [
       ...(!form.submit ? ["LinkedIn: the dialog did not reach a submittable review step"] : []),
+      ...(badFileName ? ["LinkedIn: refusing to submit with an encrypted or tool-prefixed resume filename"] : []),
       ...(!expectedFile || displayed.length !== 1 || displayed[0] !== expectedFile
         ? ["LinkedIn: the review step does not show exactly the chosen resume"] : []),
       ...(follow.length !== 1 || follow[0]?.currentValue === "checked"

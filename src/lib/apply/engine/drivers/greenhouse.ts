@@ -475,6 +475,14 @@ export const greenhouseDriver: AtsDriver = {
   },
   snapshot,
   plan: planFormControls,
+  reviewErrors(snap, resume) {
+    const expected = resume?.fileRef.split(/[/\\]/).at(-1);
+    const badFileName = Boolean(expected && (/\.enc$/i.test(expected) || /\bgigradar-/i.test(expected)));
+    return [
+      ...(!snap.submit ? ["greenhouse: no submit control found on the form"] : []),
+      ...(badFileName ? ["greenhouse: refusing to submit with an encrypted or tool-prefixed resume filename"] : []),
+    ];
+  },
   submitAction(snap) {
     if (snap.state !== "form" || !snap.submit) return null;
     return { type: "click", questionId: "", selector: snap.submit.selector };

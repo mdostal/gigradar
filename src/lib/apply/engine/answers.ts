@@ -161,6 +161,49 @@ function sameAnswer(candidates: RecalledAnswer[]): RecalledAnswer | undefined {
   return candidates.every((c) => c.answer.trim() === first.answer.trim()) ? first : undefined;
 }
 
+const DIRECTIONAL_TOKENS = new Set([
+  "from",
+  "into",
+  "onto",
+  "over",
+  "under",
+  "above",
+  "below",
+  "before",
+  "after",
+  "until",
+  "since",
+  "than",
+  "instead",
+  "rather",
+  "except",
+  "excluding",
+  "without",
+  "versus",
+  "vs",
+  "between",
+]);
+
+function directionalSequence(s: string): string[] {
+  return allTokens(s).filter((t) => t === "to" || !STOP_WORDS.has(t));
+}
+
+function preservesDirectionalOrder(label: string, savedQuestion: string): boolean {
+  const a = directionalSequence(label);
+  const b = directionalSequence(savedQuestion);
+  const hasDirectional =
+    a.some((t) => DIRECTIONAL_TOKENS.has(t)) ||
+    b.some((t) => DIRECTIONAL_TOKENS.has(t)) ||
+    (a.includes("to") && b.includes("to") && (a.includes("from") || b.includes("from")));
+  if (!hasDirectional) return true;
+  const inA = new Set(a);
+  const inB = new Set(b);
+  const sharedA = a.filter((t) => inB.has(t));
+  const sharedB = b.filter((t) => inA.has(t));
+  if (sharedA.length !== sharedB.length) return false;
+  return sharedA.every((t, i) => t === sharedB[i]);
+}
+
 /**
  * The saved answer that IS this question, or undefined.
  * - exact: the saved question equals the label after normalisation;
@@ -169,7 +212,9 @@ function sameAnswer(candidates: RecalledAnswer[]): RecalledAnswer | undefined {
  *   same meaningful words. The check runs both ways: a word the label adds,
  *   or a word of the saved question the label drops ("without sponsorship",
  *   "other than a traffic violation", "in the future"), means it is a
- *   different question. A near miss returns nothing.
+ *   different question. Directional/order-sensitive phrases ("from X to Y"
+ *   vs "from Y to X", "X over Y" vs "Y over X") must also preserve order.
+ *   A near miss returns nothing.
  */
 export function matchSavedAnswer(label: string, candidates: RecalledAnswer[], allowReworded: boolean): RecalledAnswer | undefined {
   const wanted = normalizeText(label);
@@ -186,6 +231,7 @@ export function matchSavedAnswer(label: string, candidates: RecalledAnswer[], al
     const questionTokens = tokens(c.question);
     for (const t of labelTokens) if (!topicTokens.has(t) && !questionTokens.has(t)) return false;
     for (const t of questionTokens) if (!labelTokens.has(t)) return false;
+    if (!preservesDirectionalOrder(label, c.question)) return false;
     return true;
   });
   return sameAnswer(reworded);
@@ -295,12 +341,31 @@ function fileFor(question: FormQuestion, knowledge: ApplyKnowledge): { file: Kno
   return undefined;
 }
 
+const COMPOUND_RATE_OTHER_TOPICS =
+  /\b(?:notice period|start date|availability|available to start|when can you start|earliest start|location|relocat\w*|work authorization|authorized to work|visa|sponsorship|time ?zone|why (?:are you|do you|this role|us|join)|interest(?:ed|s)? (?:you|in)|background|relevant experience|years of experience|portfolio|linkedin|github|referral|cover letter|additional information|anything else|tell us about|briefly describe|walk us through|what excites you|what motivates you)\b/;
+
+function isCompoundRatePrompt(question: FormQuestion, normalizedLabel: string): boolean {
+  if (question.kind === "number") return false;
+  const raw = question.label;
+  if ((raw.match(/\?/g)?.length ?? 0) >= 2) return true;
+  if (/[\r\n]/.test(raw) || /(?:^|\s)[1-9][.)]\s/.test(raw)) return true;
+  if (COMPOUND_RATE_OTHER_TOPICS.test(normalizedLabel)) return true;
+  if (question.kind === "textarea") {
+    if (normalizedLabel.length > 120) return true;
+    if (/\b(?:explain|describe|elaborate|outline)\b/.test(normalizedLabel)) return true;
+    const clauses = raw.split(/[;,]|\band\b/i).map((c) => c.trim()).filter(Boolean);
+    if (clauses.length >= 3) return true;
+  }
+  return false;
+}
+
 /** Recognize explicit outbound pay requests on drivers with generic field readers. */
 function requestedRateUnit(question: FormQuestion): FormQuestion["rateUnit"] {
   if (question.rateUnit) return question.rateUnit;
   if (!["text", "number", "textarea"].includes(question.kind)) return undefined;
   const label = normalizeText(question.label);
   if (/\b(?:current|previous|past|last|history|earned)\b/.test(label)) return undefined;
+  if (isCompoundRatePrompt(question, label)) return undefined;
   if (/\b(?:hourly (?:pay|rate|compensation)|(?:rate|pay) per hour)\b/.test(label)) return "hourly";
   if (/\bsalary\b/.test(label) && /\b(?:desired|expected|expectations?|target|preferred|annual|minimum|lowest)\b/.test(label)) return "annual";
   return undefined;
