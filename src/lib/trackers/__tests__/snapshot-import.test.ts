@@ -118,22 +118,55 @@ describe("page extractors", () => {
     const ateam = getTracker("ateam")!;
     expect(ateam.parse!(fixture("ateam-applied.html"))).toEqual([
       {
-        company: "Juniper Test Labs", title: "Platform Architect", stageLabel: "Not selected",
-        updatedText: "Updated two days ago",
-        jobUrl: "https://platform.a.team/mission/0123456789abcdef01234567",
-        applicationUrl: "https://platform.a.team/mission/0123456789abcdef01234567/application",
+        company: "Juniper Test Labs", title: "Principal Systems Architect", stageLabel: "Proposed",
+        updatedText: "Updated 1 day ago",
+        jobUrl: "https://platform.a.team/mission/67a100000000000000000001/apply/67a200000000000000000001/edit/67a300000000000000000001",
+        applicationUrl: "https://platform.a.team/mission/67a100000000000000000001/apply/67a200000000000000000001/edit/67a300000000000000000001",
+      },
+      {
+        company: "Cedar Test Works", title: "Staff Data Engineer", stageLabel: "Shortlisted",
+        updatedText: "Updated 2 days ago",
+        jobUrl: "https://platform.a.team/mission/67a100000000000000000002/apply/67a200000000000000000002/edit/67a300000000000000000002",
+        applicationUrl: "https://platform.a.team/mission/67a100000000000000000002/apply/67a200000000000000000002/edit/67a300000000000000000002",
+      },
+      {
+        company: "Linden Cloud", title: "AI Platform Lead", stageLabel: "In review",
+        jobUrl: "https://platform.a.team/mission/67a100000000000000000003/apply/67a200000000000000000003/edit/67a300000000000000000003",
+        applicationUrl: "https://platform.a.team/mission/67a100000000000000000003/apply/67a200000000000000000003/edit/67a300000000000000000003",
+      },
+      {
+        company: "Alder Systems", title: "Fractional VP Engineering", stageLabel: "On Hold",
+        jobUrl: "https://platform.a.team/mission/67a100000000000000000004/apply/67a200000000000000000004/edit/67a300000000000000000004",
+        applicationUrl: "https://platform.a.team/mission/67a100000000000000000004/apply/67a200000000000000000004/edit/67a300000000000000000004",
+      },
+      {
+        company: "Birch Data", title: "Cloud Infrastructure Lead", stageLabel: "Role canceled",
+        jobUrl: "https://platform.a.team/mission/67a100000000000000000005/apply/67a200000000000000000005/edit/67a300000000000000000005",
+        applicationUrl: "https://platform.a.team/mission/67a100000000000000000005/apply/67a200000000000000000005/edit/67a300000000000000000005",
+      },
+      {
+        company: "Maple Robotics", title: "Embedded Firmware Architect", stageLabel: "Skills mismatch",
+        jobUrl: "https://platform.a.team/mission/67a100000000000000000006/apply/67a200000000000000000006/edit/67a300000000000000000006",
+        applicationUrl: "https://platform.a.team/mission/67a100000000000000000006/apply/67a200000000000000000006/edit/67a300000000000000000006",
       },
     ]);
     const braintrust = getTracker("braintrust")!;
     expect(braintrust.parse!(fixture("braintrust-open-applications.html"))).toEqual([
       {
-        company: "Hawthorn Test Works", title: "Data Platform Lead", stageLabel: "Interview",
+        company: "Hawthorn Test Works", title: "Data Platform Lead", stageLabel: "Applied",
         updatedText: "Yesterday", jobUrl: "https://app.usebraintrust.com/jobs/1000000207/",
         applicationUrl: "https://app.usebraintrust.com/my-work/applications/test-41",
       },
       {
-        company: "Cedar Test Works", title: "Infrastructure Lead", stageLabel: "Client queue",
+        company: "Cedar Test Works", title: "Infrastructure Lead", stageLabel: "Applied",
         jobUrl: "https://app.usebraintrust.com/jobs/1000000208/",
+      },
+    ]);
+    expect(braintrust.parse!(fixture("braintrust-closed-applications.html"))).toEqual([
+      {
+        company: "Spruce Analytics", title: "Staff ML Engineer", stageLabel: "Closed",
+        updatedText: "2 weeks ago", jobUrl: "https://app.usebraintrust.com/jobs/1000000301/",
+        list: "closed",
       },
     ]);
     expect(braintrust.parse!('<main><h1>Sign in</h1><a href="/jobs/123/">Browse jobs</a></main>')).toEqual([]);
@@ -142,7 +175,7 @@ describe("page extractors", () => {
   it("ship a script for every built-in tracker that stands alone and returns what parse() returns", () => {
     const pages: Record<string, string[]> = {
       ateam: ["ateam-applied.html"],
-      braintrust: ["braintrust-open-applications.html"],
+      braintrust: ["braintrust-open-applications.html", "braintrust-closed-applications.html"],
       indeed: ["indeed-applied.html"],
       ziprecruiter: ["ziprecruiter-applied.html"],
       dice: ["dice-applied.html"],

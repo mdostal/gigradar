@@ -65,7 +65,7 @@ function normalizeTitle(t: string): string {
   return t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-const PROGRESS: Partial<Record<ApplicationStage, number>> = { applied: 0, viewed: 1, assessment: 2, screen: 3, interview: 4, offer: 5 };
+const PROGRESS: Partial<Record<ApplicationStage, number>> = { applied: 0, viewed: 1, assessment: 2, screen: 3, proposed: 4, interview: 5, offer: 6 };
 
 /**
  * Whether what the board shows should replace the stage on record. A
