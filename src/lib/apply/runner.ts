@@ -11,7 +11,7 @@ import { finishInboxLead, isInboxLeadPending, listInboxLeads } from "../store/in
 import { isMailboxSource, sweepMailbox } from "../inbox/mailboxes.js";
 import type { Config, DraftContent, Gig, MatchResult, RankBucketAssignment, SourceConfig } from "../types.js";
 import { resolveLlmCredential, type LlmCredential } from "../config/env-store.js";
-import { getSource, type Source } from "../sources/source.js";
+import { getSource, PartialSourceFetchError, type Source } from "../sources/source.js";
 import { isVerificationChallengeContent, VerificationChallengeError } from "../sources/verification-challenge.js";
 import { customLlmSource } from "../sources/custom-llm-source.js";
 import { gmailDigestSource } from "../sources/gmail-digest-source.js";
@@ -499,6 +499,7 @@ export async function runRadar(
     );
     if (!src) { errors.push({ sourceId: sc.id, message: "no such registered source" }); continue; }
     let gigs: Gig[] = [];
+    let isPartial = false;
     try {
       // scan-pipeline-per-source-timeout story: raced against a 60s
       // deadline (see fetchWithTimeout's own doc comment above) so a
@@ -510,33 +511,44 @@ export async function runRadar(
         sc, config.profile, runOpts.credential,
       );
     } catch (e) {
-      // A source that needs login throws — report it, don't fake zero results.
-      // Crucially: do NOT push a batch for it either, so recordScan can tell
-      // "errored" apart from "ran, found zero" (see store/gigs.ts recordScan doc).
-      // A SourceFetchTimeoutError lands here too (thrown by the deadline
-      // race, not by src.fetch() itself) and is handled identically to a
-      // real thrown error — same errors[] entry shape, same "continue to
-      // the next source" behavior, same downstream backoff.ts treatment —
-      // just with its own distinguishable "timed out after Nms" message.
-      if (e instanceof VerificationChallengeError) {
-        const pageUrls = src.pageExtractor?.pageUrls;
-        const importCall = pageUrls ? `import_source_snapshot({ sourceId: ${JSON.stringify(sc.id)}, listings })` : undefined;
-        const message = pageUrls
-          ? `The scan hit a verification page. Your signed-in browser is likely fine. Open ${pageUrls.join(", ")} in that browser. Get the extractor with npm run sources:import -- --source ${sc.id} --print-extractor, then pass the listings to ${importCall}.`
-          : e.message;
-        errors.push({ sourceId: sc.id, message, needsVerification: true, blockedUrl: e.url,
-          ...(pageUrls && { outcome: "needs-sign-in", pageUrls, importCall }),
-        });
+      if (e instanceof PartialSourceFetchError) {
+        // A paginated source failed on a later page after earlier pages
+        // succeeded: keep the gigs already read (as a non-full scan so
+        // unseen gigs from later pages are never marked delisted) and
+        // still report the source as incomplete in errors[].
+        gigs = e.gigs;
+        isPartial = true;
+        errors.push({ sourceId: sc.id, message: e.message });
       } else {
-        errors.push({ sourceId: sc.id, message: e instanceof Error ? e.message : String(e) });
+        // A source that needs login throws — report it, don't fake zero results.
+        // Crucially: do NOT push a batch for it either, so recordScan can tell
+        // "errored" apart from "ran, found zero" (see store/gigs.ts recordScan doc).
+        // A SourceFetchTimeoutError lands here too (thrown by the deadline
+        // race, not by src.fetch() itself) and is handled identically to a
+        // real thrown error — same errors[] entry shape, same "continue to
+        // the next source" behavior, same downstream backoff.ts treatment —
+        // just with its own distinguishable "timed out after Nms" message.
+        if (e instanceof VerificationChallengeError) {
+          const pageUrls = src.pageExtractor?.pageUrls;
+          const importCall = pageUrls ? `import_source_snapshot({ sourceId: ${JSON.stringify(sc.id)}, listings })` : undefined;
+          const message = pageUrls
+            ? `The scan hit a verification page. Your signed-in browser is likely fine. Open ${pageUrls.join(", ")} in that browser. Get the extractor with npm run sources:import -- --source ${sc.id} --print-extractor, then pass the listings to ${importCall}.`
+            : e.message;
+          errors.push({ sourceId: sc.id, message, needsVerification: true, blockedUrl: e.url,
+            ...(pageUrls && { outcome: "needs-sign-in", pageUrls, importCall }),
+          });
+        } else {
+          errors.push({ sourceId: sc.id, message: e instanceof Error ? e.message : String(e) });
+        }
+        continue;
       }
-      continue;
     }
 
     const evaluated = await evaluateBatch(sc, gigs);
     results.push(...evaluated.matches);
     // Mail digests are incremental and cannot tell us that a posting disappeared.
-    batches.push({ sourceId: sc.id, gigs: evaluated.gigs, isFullScan: runOpts.snapshot === undefined && !src.incremental });
+    // Partial fetches also cannot tell us that postings on unread pages disappeared.
+    batches.push({ sourceId: sc.id, gigs: evaluated.gigs, isFullScan: runOpts.snapshot === undefined && !src.incremental && !isPartial });
   }
 
   // Persist the scan + run delisting detection. Skipped when every enabled

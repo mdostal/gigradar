@@ -2,8 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SourceConfig } from "../../types.js";
+import type { Config, SourceConfig } from "../../types.js";
 import { axialSearchSource } from "../axialsearch.js";
+import { PartialSourceFetchError } from "../source.js";
+import { runRadar } from "../../apply/runner.js";
+import { openIsolatedDb } from "../../store/db.js";
+import { listGigs, recordScan } from "../../store/index.js";
 
 // A recorded, sanitized fixture of real axialsearch.com/jobs responses,
 // captured live while building this adapter (owner's own direction,
@@ -155,5 +159,105 @@ describe("axialSearchSource", () => {
     expect(gigs).toHaveLength(1);
     expect(gigs[0]?.rate).toBeUndefined();
     expect(gigs[0]?.employmentType).toBeUndefined();
+  });
+
+  it("accepts the paginated page-2 title ('AI Transformation Jobs — Page 2 | Axial Search') and collects gigs across pages", async () => {
+    const page2Html =
+      '<!doctype html><html><head><title>AI Transformation Jobs — Page 2 | Axial Search</title></head><body>' +
+      '<a class="jr" href="/jobs/vp-ai-engineering-remote-99"><h3 class="jr-title">VP, AI Engineering</h3><p class="jr-loc-wide">United States</p><div class="jr-salary">$250k – $400k</div><div class="jr-posted">Today</div></a>' +
+      "</body></html>";
+    const page3EmptyHtml =
+      "<!doctype html><html><head><title>AI Transformation Jobs — Page 3 | Axial Search</title></head><body></body></html>";
+
+    const fetchMock = vi.fn(async (url: string | URL) => {
+      const u = String(url);
+      if (u === "https://axialsearch.com/jobs") return htmlResponse(page1Html);
+      if (u === "https://axialsearch.com/jobs?page=2") return htmlResponse(page2Html);
+      if (u === "https://axialsearch.com/jobs?page=3") return htmlResponse(page3EmptyHtml);
+      throw new Error(`unexpected url in test: ${u}`);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const gigs = await axialSearchSource.fetch(cfg, profile);
+    expect(gigs).toHaveLength(4);
+    expect(gigs.map((g) => g.externalId)).toContain("vp-ai-engineering-remote-99");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("still rejects a real interstitial or error page that carries Axial Search in the title", async () => {
+    const cloudflareInterstitial =
+      "<!doctype html><html><head><title>Just a moment...</title></head><body>Checking your browser before accessing axialsearch.com.</body></html>";
+    global.fetch = vi.fn(async () => htmlResponse(cloudflareInterstitial)) as unknown as typeof fetch;
+    await expect(axialSearchSource.fetch(cfg, profile)).rejects.toThrow(/unexpected response shape/);
+
+    const axialErrorPage =
+      "<!doctype html><html><head><title>404 Not Found | Axial Search</title></head><body>Page not found</body></html>";
+    global.fetch = vi.fn(async () => htmlResponse(axialErrorPage)) as unknown as typeof fetch;
+    await expect(axialSearchSource.fetch(cfg, profile)).rejects.toThrow(/unexpected response shape/);
+  });
+
+  it("keeps page-1 gigs and reports the source as incomplete when page 2 fails", async () => {
+    const fetchMock = vi.fn(async (url: string | URL) => {
+      const u = String(url);
+      if (u === "https://axialsearch.com/jobs") return htmlResponse(page1Html);
+      if (u === "https://axialsearch.com/jobs?page=2") return htmlResponse("", false, 503);
+      throw new Error(`unexpected url in test: ${u}`);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    // Adapter-level: throws PartialSourceFetchError carrying the 3 gigs already read from page 1.
+    let caught: unknown;
+    try {
+      await axialSearchSource.fetch(cfg, profile);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(PartialSourceFetchError);
+    const partial = caught as PartialSourceFetchError;
+    expect(partial.message).toMatch(/HTTP 503/);
+    expect(partial.gigs).toHaveLength(3);
+    expect(partial.gigs.map((g) => g.externalId)).toContain("director-ai-strategy-united-states-1");
+
+    // Runner-level: persists page-1 gigs, does not delist previously-seen page-2 gigs,
+    // and reports axialsearch in errors[] (which feeds incompleteSourceIds).
+    const db = openIsolatedDb();
+    recordScan(
+      [
+        {
+          sourceId: "axialsearch",
+          isFullScan: true,
+          gigs: [
+            {
+              sourceId: "axialsearch",
+              externalId: "existing-page2-gig",
+              title: "Existing Page 2 Role",
+              url: "https://axialsearch.com/jobs/existing-page2-gig",
+            },
+          ],
+        },
+      ],
+      { db },
+    );
+
+    const radarConfig: Config = {
+      profile,
+      groups: [],
+      sources: [{ id: "axialsearch", enabled: true }],
+    };
+
+    const run = await runRadar(radarConfig, { db });
+    expect(run.errors).toHaveLength(1);
+    expect(run.errors[0]).toMatchObject({ sourceId: "axialsearch" });
+    expect(run.errors[0]?.message).toMatch(/HTTP 503/);
+    expect(run.results).toHaveLength(3);
+
+    const stored = listGigs({ sourceId: "axialsearch" }, { db });
+    expect(stored.map((g) => g.externalId)).toEqual(
+      expect.arrayContaining(["director-ai-strategy-united-states-1", "fractional-head-of-ai-united-states-2", "director-product-austin-175", "existing-page2-gig"]),
+    );
+    // Previously seen page-2 gig must NOT be marked expired/delisted by a partial scan.
+    const existing = stored.find((g) => g.externalId === "existing-page2-gig");
+    expect(existing?.status).not.toBe("expired");
+    db.close();
   });
 });

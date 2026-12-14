@@ -1,6 +1,6 @@
 import type { Source } from "./source.js";
 import type { Gig, SourceConfig } from "../types.js";
-import { registerSource } from "./source.js";
+import { PartialSourceFetchError, registerSource } from "./source.js";
 
 /**
  * Axial Search (axialsearch.com) — a public, no-login executive-search
@@ -84,6 +84,8 @@ const NAMED_ENTITIES: Record<string, string> = {
   quot: '"',
   apos: "'",
   nbsp: " ",
+  mdash: "—",
+  ndash: "–",
 };
 
 /** Minimal HTML-entity decoder — same shape/duplication convention as this project's other adapters (see fractionus.ts's own doc comment on why each keeps its own small copy). */
@@ -91,7 +93,7 @@ function decodeEntities(s: string): string {
   return s
     .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
     .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
-    .replace(/&(amp|lt|gt|quot|apos|nbsp);/g, (_, name: string) => NAMED_ENTITIES[name] ?? "");
+    .replace(/&(amp|lt|gt|quot|apos|nbsp|mdash|ndash);/g, (_, name: string) => NAMED_ENTITIES[name] ?? "");
 }
 
 /**
@@ -185,6 +187,17 @@ function toPostedAt(postedText: string | undefined, now: Date): string | undefin
   return d.toISOString().slice(0, 10);
 }
 
+const TITLE_TAG_RE = /<title>([^<]*)<\/title>/i;
+// Page 1 uses "AI Transformation Jobs | Axial Search"; page 2+ uses
+// "AI Transformation Jobs — Page N | Axial Search".
+const JOBS_PAGE_TITLE_RE = /^AI Transformation Jobs(?:\s+[—–-]\s+Page\s+\d+)?\s*\|\s*Axial Search$/;
+
+function hasAxialJobsTitle(html: string): boolean {
+  const m = TITLE_TAG_RE.exec(html);
+  if (!m) return false;
+  return JOBS_PAGE_TITLE_RE.test(decodeEntities(m[1]!).trim());
+}
+
 async function fetchJobsPage(page: number): Promise<string> {
   const url = page === 1 ? `${SITE}${JOBS_PATH}` : `${SITE}${JOBS_PATH}?page=${page}`;
   let res: Response;
@@ -200,7 +213,7 @@ async function fetchJobsPage(page: number): Promise<string> {
   // Sanity check this is really Axial's own jobs page and not, say, an
   // error/interstitial page — mirrors this project's other adapters' own
   // shape checks, against this site's own real page <title>.
-  if (!html.includes("<title>AI Transformation Jobs | Axial Search</title>")) {
+  if (!hasAxialJobsTitle(html)) {
     throw new Error(`axialsearch: unexpected response shape from ${url} (jobs-page title not found)`);
   }
   return html;
@@ -223,6 +236,14 @@ function toGig(item: AxialSearchItem, now: Date): Gig {
   };
 }
 
+function dedupeToGigs(items: AxialSearchItem[], now: Date): Gig[] {
+  // Dedup by externalId across pages (defensive, mirrors this project's
+  // other adapters even though live pagination showed zero overlap).
+  const byId = new Map<string, AxialSearchItem>();
+  for (const item of items) byId.set(item.externalId, item);
+  return [...byId.values()].map((item) => toGig(item, now));
+}
+
 export const axialSearchSource: Source = {
   id: "axialsearch",
   label: "Axial Search",
@@ -236,7 +257,17 @@ export const axialSearchSource: Source = {
     const allItems: AxialSearchItem[] = [];
 
     for (let page = 1; page <= MAX_PAGES; page++) {
-      const html = await fetchJobsPage(page);
+      let html: string;
+      try {
+        html = await fetchJobsPage(page);
+      } catch (err) {
+        if (allItems.length > 0) {
+          const message = err instanceof Error ? err.message : String(err);
+          throw new PartialSourceFetchError(message, dedupeToGigs(allItems, now), { cause: err });
+        }
+        throw err;
+      }
+
       const cards = splitJobCards(html);
       if (cards.length === 0) break; // real end-of-results signal — see file-level comment
 
@@ -245,17 +276,16 @@ export const axialSearchSource: Source = {
       // that's a real parsing break (markup drift), not a legitimately
       // empty page (an empty page has zero card markers, handled above).
       if (items.length === 0) {
-        throw new Error(`axialsearch: found ${cards.length} job card(s) on page ${page} but could not parse any of them`);
+        const message = `axialsearch: found ${cards.length} job card(s) on page ${page} but could not parse any of them`;
+        if (allItems.length > 0) {
+          throw new PartialSourceFetchError(message, dedupeToGigs(allItems, now));
+        }
+        throw new Error(message);
       }
       allItems.push(...items);
     }
 
-    // Dedup by externalId across pages (defensive, mirrors this project's
-    // other adapters even though live pagination showed zero overlap).
-    const byId = new Map<string, AxialSearchItem>();
-    for (const item of allItems) byId.set(item.externalId, item);
-
-    return [...byId.values()].map((item) => toGig(item, now));
+    return dedupeToGigs(allItems, now);
   },
 };
 
