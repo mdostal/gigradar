@@ -62,6 +62,22 @@ export interface Source {
   incremental?: boolean;
 }
 
+/**
+ * Thrown by a paginated source when a later page fails after one or more
+ * earlier pages already succeeded. Carries the gigs already read so the
+ * runner can still evaluate and persist them (with `isFullScan: false`,
+ * so unseen gigs from later pages are never marked delisted) while still
+ * reporting the source in `errors` / `incompleteSourceIds`.
+ */
+export class PartialSourceFetchError extends Error {
+  readonly gigs: Gig[];
+  constructor(message: string, gigs: Gig[], options?: ErrorOptions) {
+    super(message, options);
+    this.name = "PartialSourceFetchError";
+    this.gigs = gigs;
+  }
+}
+
 const registry = new Map<string, Source>();
 
 export function registerSource(s: Source): void {
