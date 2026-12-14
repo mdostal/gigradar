@@ -233,6 +233,11 @@ export const KNOWN_SOURCES: readonly { id: string; label: string; auth: "none" |
   { id: "jooble", label: "Jooble", auth: "browser-session" },
   { id: "simplyhired", label: "SimplyHired", auth: "browser-session" },
   { id: "hiringcafe", label: "Hiring Cafe", auth: "browser-session" },
+  // RFP & high-intent forum/board discovery sources (rfp-boards.ts).
+  { id: "hn-builders", label: "Hacker News Builders & RFPs", auth: "none" },
+  { id: "reddit-forhire", label: "Reddit ForHire & Startup Build Requests", auth: "none" },
+  { id: "sam-gov-rfps", label: "SAM.gov Federal RFPs & Sources Sought", auth: "api-key" },
+  { id: "state-rfp-boards", label: "State & Local RFP Procurement Boards", auth: "none" },
 ];
 
 /**

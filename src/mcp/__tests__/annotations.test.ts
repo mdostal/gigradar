@@ -15,6 +15,8 @@ const EXPECTED = {
   get_daily_brief: READ_ONLY,
   get_status_summary: READ_ONLY,
   get_metrics: READ_ONLY,
+  get_fitment_analytics: READ_ONLY,
+  export_fitment_training_data: WRITE_IDEMPOTENT,
   list_inbox_mail: READ_ONLY,
   list_drafts: READ_ONLY,
   list_content: READ_ONLY,
