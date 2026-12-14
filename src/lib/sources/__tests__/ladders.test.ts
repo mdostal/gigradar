@@ -79,6 +79,22 @@ describe("Ladders matches page", () => {
     ]);
   });
 
+  it("reads the live card markup: company without the logo or the row around it, a long-dash range, the remote badge", () => {
+    const gigs = parseLaddersPage(fixture("ladders-recommended-live.html"));
+    expect(gigs.map(({ raw: _raw, ...g }) => g)).toEqual([
+      {
+        sourceId: "ladders", externalId: "90000001", title: "Chief Technology Officer", company: "Acme Widgets",
+        url: "https://www.theladders.com/job/cto-acme-widgets-virtual-travel_90000001",
+        rate: { unit: "year", min: 260_000, max: 300_000 }, remote: true,
+      },
+      {
+        sourceId: "ladders", externalId: "90000002", title: "VP Engineering", company: "Globex",
+        url: "https://www.theladders.com/job/vp-engineering-globex-omaha-ne_90000002",
+        rate: { unit: "year", min: 250_000 }, remote: false,
+      },
+    ]);
+  });
+
   it("is registered as a browser-preferred incremental source with a page extractor", () => {
     expect(getSource("ladders")).toBe(laddersSource);
     expect(laddersSource.browserPreferred).toBe(true);

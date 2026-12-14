@@ -91,7 +91,7 @@ export function parseLaddersPay(text: string | null | undefined): Gig["rate"] | 
 export function laddersRemote(location: string | null | undefined): boolean | undefined {
   if (!location) return undefined;
   if (/\bremote\b/i.test(location)) return true;
-  if (/\b(?:on-?site|in[- ]office)\b/i.test(location)) return false;
+  if (/\b(?:on-?site|in[- ](?:office|person))\b/i.test(location)) return false;
   return undefined;
 }
 // ---------------------------------------------------------------------------

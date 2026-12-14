@@ -1600,9 +1600,9 @@ its `Gig.applyUrl`. The store links listings that share a listing id, so the
 three paths make one gig, not three.
 
 - **The source** (`ladders`, `auth: "browser-session"`,
-  `browserPreferred`, `incremental`). It reads `/jobs/matches` and
-  `/jobs/search-jobs` with a captured session (`settings.sessionStatePath`
-  or the Portunus backend). The card reader is a `pageExtractor`, so the
+  `browserPreferred`, `incremental`). It reads `/recommended` and
+  `/search`, plus the owner's `settings.searchUrls`, with a captured session
+  (`settings.sessionStatePath` or the Portunus backend). The card reader is a `pageExtractor`, so the
   `source-browser-snapshot` path can run it too. Each card gives the title,
   employer, pay range (`parseLaddersPay`: "$150K - $200K", "$180K+",
   "$95/hr"), location and remote flag, and the Ladders job id from the
