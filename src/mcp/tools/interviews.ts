@@ -14,7 +14,7 @@ import { prepareRound } from "../../lib/apply/round-prep.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { parseCalendarInvite } from "../../lib/inbox/interview-invite.js";
 import { ROUND_OUTCOMES, ROUND_TYPES, getInterviewRound, listInterviewRounds } from "../../lib/store/interview-rounds.js";
-import { READ_ONLY, WRITE, WRITE_IDEMPOTENT, gigKeySchema, runTool } from "../tool-kit.js";
+import { DEFAULT_LIST_LIMIT, READ_ONLY, WRITE, WRITE_IDEMPOTENT, gigKeySchema, listCursorSchema, listLimitSchema, paginateList, runTool } from "../tool-kit.js";
 import { draftingInputs } from "./drafts.js";
 
 const roundIdSchema = z.number().int().positive().describe("A round's `id` from list_interview_rounds or list_pipeline.");
@@ -48,10 +48,18 @@ export function registerInterviewTools(server: McpServer): void {
 
   server.registerTool("list_interview_rounds", {
     title: "List interview rounds",
-    description: "The interview rounds on file, for one application or all: type, time with its zone, people, link, outcome, notes, the questions asked and the round's prep packet.",
-    inputSchema: { gigKey: gigKeySchema.optional() },
+    description: `The interview rounds on file, for one application or all: type, time with its zone, people, link, outcome, notes, the questions asked and the round's prep packet. Returns { rounds, total, nextCursor } (up to ${DEFAULT_LIST_LIMIT} per page by default; pass cursor from nextCursor to page).`,
+    inputSchema: {
+      gigKey: gigKeySchema.optional(),
+      limit: listLimitSchema,
+      cursor: listCursorSchema,
+    },
     annotations: READ_ONLY,
-  }, ({ gigKey }) => runTool(() => listInterviewRounds(gigKey ? { gigKey } : {})));
+  }, ({ gigKey, limit, cursor }) =>
+    runTool(() => {
+      const page = paginateList(listInterviewRounds(gigKey ? { gigKey } : {}), { limit, cursor });
+      return { rounds: page.items, total: page.total, nextCursor: page.nextCursor };
+    }));
 
   server.registerTool("save_interview_round", {
     title: "Add or change an interview round",

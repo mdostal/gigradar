@@ -13,7 +13,7 @@ import { reportBrowserApply } from "../../lib/apply/browser-report.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { APPLY_QUEUE_STATES, listApplyAttempts, listApplyQueue, listConsents, listNeedsAnswer } from "../../lib/store/index.js";
 import type { Config } from "../../lib/types.js";
-import { READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
+import { DEFAULT_LIST_LIMIT, READ_ONLY, listCursorSchema, listLimitSchema, paginateList, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
 
 /** Only the queue's own limits are read, straight from the raw document: nothing here resolves a secret. */
 function applyConfig(): Pick<Config, "apply"> {
@@ -90,12 +90,18 @@ export function registerApplyTools(server: McpServer): void {
   server.registerTool("list_needs_answer", {
     title: "List questions waiting on the owner",
     description:
-      "Application questions no saved answer covered, each asked once however many postings ask it, with the gigs waiting on it. Ask the owner; never invent an answer.",
+      `Application questions no saved answer covered, each asked once however many postings ask it, with the gigs waiting on it. Ask the owner; never invent an answer. Returns { items, total, nextCursor } (up to ${DEFAULT_LIST_LIMIT} per page by default; pass cursor from nextCursor to page).`,
     inputSchema: {
       status: z.enum(["open", "answered", "dismissed"]).optional().describe('Default "open".'),
+      limit: listLimitSchema,
+      cursor: listCursorSchema,
     },
     annotations: READ_ONLY,
-  }, ({ status }) => runTool(() => listNeedsAnswer({ status: status ?? "open" })));
+  }, ({ status, limit: max, cursor }) =>
+    runTool(() => {
+      const page = paginateList(listNeedsAnswer({ status: status ?? "open" }), { limit: max, cursor });
+      return { items: page.items, total: page.total, nextCursor: page.nextCursor };
+    }));
 
   server.registerTool("answer_needed", {
     title: "Answer a waiting question",

@@ -12,7 +12,7 @@ import {
   listWarmLeads, recordNetworkConnection, recordWarmLeadOutcome, recordWarmOutreachSent, setRelationshipContext,
   updateWarmLeadPlan, upsertWarmLead, WARM_LEAD_FOLLOW_UP_DAYS, WARM_LEAD_OUTCOMES, WARM_LEAD_STATUSES, WARM_OUTREACH_APPROACHES, WARMTH_TIERS,
 } from "../../lib/store/index.js";
-import { gigKeySchema, READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
+import { DEFAULT_LIST_LIMIT, gigKeySchema, listCursorSchema, listLimitSchema, paginateList, READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
 
 const text = z.string().trim().min(1);
 const date = z.union([z.iso.date(), z.iso.datetime({ offset: true })]);
@@ -82,14 +82,23 @@ export function registerWarmLeadTools(server: McpServer): void {
 
   server.registerTool("list_warm_leads", {
     title: "List warm leads",
-    description: "List warm leads with their person, relationship context, status (needs-context, ready, approved, sent, and the outcome) and plan. Filter by gig, person or status.",
+    description: `List warm leads with their person, relationship context, status (needs-context, ready, approved, sent, and the outcome) and plan. Filter by gig, person or status. Returns { leads, total, nextCursor } (up to ${DEFAULT_LIST_LIMIT} per page by default; pass cursor from nextCursor to page).`,
     inputSchema: {
       gig_key: gigKeySchema.optional(),
       person_id: z.number().int().positive().optional(),
       statuses: z.array(z.enum(WARM_LEAD_STATUSES)).optional(),
+      limit: listLimitSchema,
+      cursor: listCursorSchema,
     },
     annotations: READ_ONLY,
-  }, (args) => runTool(() => listWarmLeads({ gigKey: args.gig_key, personId: args.person_id, statuses: args.statuses })));
+  }, (args) =>
+    runTool(() => {
+      const page = paginateList(
+        listWarmLeads({ gigKey: args.gig_key, personId: args.person_id, statuses: args.statuses }),
+        { limit: args.limit, cursor: args.cursor },
+      );
+      return { leads: page.items, total: page.total, nextCursor: page.nextCursor };
+    }));
 
   server.registerTool("suggest_warm_outreach", {
     title: "Plan warm outreach",

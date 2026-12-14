@@ -3,14 +3,25 @@ import { z } from "zod";
 import { searchContent } from "../../lib/content/retrieval.js";
 import { ContentInputSchema } from "../../lib/content/schema.js";
 import { addContent, listContent } from "../../lib/store/content.js";
-import { READ_ONLY, WRITE_IDEMPOTENT, runTool } from "../tool-kit.js";
+import { DEFAULT_LIST_LIMIT, READ_ONLY, WRITE_IDEMPOTENT, listCursorSchema, listLimitSchema, paginateList, runTool } from "../tool-kit.js";
 
 export function registerContentTools(server: McpServer): void {
   server.registerTool("list_content", {
     title: "List content",
-    description: "List metadata for the applicant's local content library, including item IDs and drafting controls.",
+    description: `List metadata for the applicant's local content library, including item IDs and drafting controls. Returns { items, total, nextCursor } (up to ${DEFAULT_LIST_LIMIT} per page by default; pass cursor from nextCursor to page).`,
+    inputSchema: {
+      limit: listLimitSchema,
+      cursor: listCursorSchema,
+    },
     annotations: READ_ONLY,
-  }, () => runTool(() => listContent().map(({ text: _text, ...item }) => item)));
+  }, ({ limit, cursor }) =>
+    runTool(() => {
+      const page = paginateList(
+        listContent().map(({ text: _text, ...item }) => item),
+        { limit, cursor },
+      );
+      return { items: page.items, total: page.total, nextCursor: page.nextCursor };
+    }));
 
   server.registerTool("add_content", {
     title: "Add content",
