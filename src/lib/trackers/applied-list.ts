@@ -1,39 +1,154 @@
 // Snapshot readers for the candidate-facing A.Team and Braintrust lists.
-// The selectors describe the fixture layouts pending a signed-in check.
-import { pageExtractor } from "./extract.js";
+import { parseHTML } from "linkedom";
+import { TrackerParseFailed } from "./count-gap.js";
 import type { StatusTracker, TrackerRow } from "./tracker.js";
 
 interface AppliedList {
+  id: string;
   listUrl: string;
-  heading: string;
+  headings: readonly string[];
+  requireHeading?: boolean;
+  excludeSections?: readonly string[];
   jobPath: string;
   applicationPath: string;
+  knownStatuses: readonly string[];
+  defaultOpenStageLabel?: string;
+  defaultClosedStageLabel?: string;
+  closedQueryParam?: string;
 }
 
-function extractAppliedList(doc: Document, list: AppliedList): TrackerRow[] {
-  const label = list.heading.toLowerCase();
-  const heading = [...doc.querySelectorAll("h1, h2, h3, [role=heading]")].find(
-    (node) => node.textContent?.trim().toLowerCase() === label,
-  );
-  const tab = [...doc.querySelectorAll('[role=tab][aria-selected=true]')].find(
-    (node) => node.textContent?.trim().toLowerCase() === label,
-  );
-  const panelId = tab?.getAttribute("aria-controls");
-  const scope = (panelId && doc.getElementById(panelId))
-    || heading?.closest("section, [role=tabpanel], main");
-  if (!scope) return [];
+interface AppliedListPage {
+  rows: TrackerRow[];
+  cardCount: number;
+  address: string;
+}
+
+function readAppliedListPage(doc: Document, list: AppliedList, checked = false, forcedList = ""): AppliedListPage {
+  const view = (doc as unknown as { location?: { href?: string } }).location;
+  const address = typeof view?.href === "string" && /^https?:/.test(view.href) ? view.href : "";
+  const lowerHeadings = list.headings.map((h) => h.toLowerCase());
+  const excluded = (list.excludeSections ?? []).map((s) => s.toLowerCase());
+  const knownStatuses = list.knownStatuses.map((s) => s.toLowerCase());
+  const actionText = /^(edit(\s+application)?|invite\s+teammates?|invite|view(\s+(application|job|mission))?|apply(\s+now)?|withdraw|details?|messages?)$/i;
+
+  let isClosed = forcedList === "closed" || forcedList === "history";
+  if (!isClosed && list.closedQueryParam) {
+    if (address.includes(list.closedQueryParam)) {
+      isClosed = true;
+    } else if (doc.body?.getAttribute("data-list") === "closed" || doc.body?.getAttribute("data-list") === "history") {
+      isClosed = true;
+    } else if (doc.querySelector(`a[aria-current="page"][href*="${list.closedQueryParam}"]`)) {
+      isClosed = true;
+    } else {
+      const activeTab = [...doc.querySelectorAll('[role=tab][aria-selected=true]')].find(
+        (node) => /^(closed|past|history)\b/i.test((node.textContent ?? "").trim()),
+      );
+      if (activeTab) isClosed = true;
+    }
+  }
+
+  let scope: ParentNode | null = null;
+  if (lowerHeadings.length > 0) {
+    const tab = [...doc.querySelectorAll('[role=tab][aria-selected=true]')].find(
+      (node) => lowerHeadings.includes((node.textContent ?? "").trim().toLowerCase()),
+    );
+    const panelId = tab?.getAttribute("aria-controls");
+    const heading = [...doc.querySelectorAll("h1, h2, h3, [role=heading]")].find(
+      (node) => lowerHeadings.includes((node.textContent ?? "").trim().toLowerCase()),
+    );
+    scope = (panelId ? doc.getElementById(panelId) : null)
+      || heading?.closest("section, [role=tabpanel], main")
+      || (heading ? doc : null);
+    if (!scope && list.requireHeading) {
+      return { rows: [], cardCount: 0, address };
+    }
+  }
+  if (!scope) scope = doc;
 
   const base = new URL(list.listUrl);
   const jobPath = new RegExp(list.jobPath);
   const applicationPath = new RegExp(list.applicationPath);
-  const rows: TrackerRow[] = [];
-  for (const item of scope.querySelectorAll("article, li, tbody tr, [role=row]")) {
-    if (item.closest("[hidden], [aria-hidden=true], nav")) continue;
-    if (item.querySelector("article, li, tbody tr, [role=row]")) continue;
 
+  // Identify any excluded section containers (e.g. "Recommended missions", "Saved Jobs").
+  const excludedContainers: Element[] = [];
+  if (excluded.length > 0) {
+    for (const el of scope.querySelectorAll("section, [role=tabpanel], div")) {
+      const firstTextEl = el.querySelector("h1, h2, h3, h4, [role=heading], div, p, span");
+      const ownText = el.children.length === 0 ? (el.textContent ?? "").trim().toLowerCase() : "";
+      const headText = firstTextEl && firstTextEl.parentElement === el
+        ? (firstTextEl.textContent ?? "").trim().toLowerCase()
+        : "";
+      if (excluded.includes(headText)) {
+        excludedContainers.push(el);
+      } else if (ownText && excluded.includes(ownText) && el.parentElement && el.parentElement !== scope) {
+        excludedContainers.push(el.parentElement);
+      }
+    }
+  }
+
+  // Collect candidate cards from semantic elements and from job/application links.
+  const cardSet = new Set<Element>();
+  const semanticSelector = 'article, li, tbody tr, [role=row], [role=listitem], [data-testid*="card"], [data-testid*="application"], [class*="mission-card"], [class*="application-card"]';
+  for (const item of scope.querySelectorAll(semanticSelector)) {
+    if (item.closest("[hidden], [aria-hidden=true], nav, header, footer")) continue;
+    if (excludedContainers.some((ex) => ex.contains(item))) continue;
+    if (item.querySelector(semanticSelector)) continue;
+    cardSet.add(item);
+  }
+
+  for (const link of scope.querySelectorAll("a[href]")) {
+    if (link.closest("[hidden], [aria-hidden=true], nav, header, footer")) continue;
+    if (excludedContainers.some((ex) => ex.contains(link))) continue;
+    let url: URL;
+    try {
+      url = new URL(link.getAttribute("href")!, base);
+    } catch {
+      continue;
+    }
+    if (url.origin !== base.origin || url.username || url.password) continue;
+    const jobMatch = jobPath.exec(url.pathname);
+    const appMatch = applicationPath.exec(url.pathname);
+    if (!jobMatch && !appMatch) continue;
+    const myId = jobMatch?.[1] ?? appMatch?.[1] ?? url.pathname;
+
+    if ([...cardSet].some((c) => c.contains(link))) continue;
+
+    // Walk up to find the card container that holds only this mission/job id.
+    let candidate: Element = link.parentElement ?? link;
+    let cur = candidate;
+    while (cur.parentElement && cur.parentElement !== scope && cur.parentElement !== doc.body && cur.parentElement !== doc.documentElement) {
+      const parent = cur.parentElement;
+      const tag = parent.tagName.toLowerCase();
+      if (tag === "main" || tag === "section" || tag === "ul" || tag === "ol" || tag === "tbody" || tag === "table") break;
+      const otherLink = [...parent.querySelectorAll("a[href]")].some((a) => {
+        try {
+          const u = new URL(a.getAttribute("href")!, base);
+          if (u.origin !== base.origin) return false;
+          const jm = jobPath.exec(u.pathname);
+          const am = applicationPath.exec(u.pathname);
+          if (!jm && !am) return false;
+          const oid = jm?.[1] ?? am?.[1] ?? u.pathname;
+          return oid !== myId;
+        } catch {
+          return false;
+        }
+      });
+      if (otherLink) break;
+      candidate = parent;
+      cur = parent;
+    }
+    cardSet.add(candidate);
+  }
+
+  const rows: TrackerRow[] = [];
+  let cardCount = 0;
+
+  for (const item of cardSet) {
     let job: URL | undefined;
     let application: URL | undefined;
     let jobTitle = "";
+    let hasBoardLink = false;
+
     for (const link of item.querySelectorAll("a[href]")) {
       let url: URL;
       try {
@@ -42,48 +157,124 @@ function extractAppliedList(doc: Document, list: AppliedList): TrackerRow[] {
         continue;
       }
       if (url.origin !== base.origin || url.username || url.password) continue;
-      if (!job && jobPath.test(url.pathname)) {
-        job = url;
-        jobTitle = link.textContent?.trim() ?? "";
+      const isJob = jobPath.test(url.pathname);
+      const isApp = applicationPath.test(url.pathname);
+      if (isJob || isApp) hasBoardLink = true;
+      const linkText = (link.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (isJob) {
+        if (!job || (applicationPath.test(job.pathname) && !isApp)) {
+          job = url;
+        }
+        if (!jobTitle && linkText && !actionText.test(linkText)) {
+          jobTitle = linkText;
+        }
       }
-      if (!application && applicationPath.test(url.pathname)) application = url;
+      if (isApp && !application) {
+        application = url;
+        if (!jobTitle && linkText && !actionText.test(linkText)) {
+          jobTitle = linkText;
+        }
+      }
     }
-    const title = item.querySelector("[data-role=title], h2, h3, h4")?.textContent?.trim() || jobTitle;
-    const company = item.querySelector("[data-role=company], .company")?.textContent?.trim() ?? "";
-    const stageLabel = item.querySelector("[data-role=status], .status, [role=status]")?.textContent?.trim() ?? "";
+
+    const explicitCard = item.matches('article, tbody tr, [role=row], [data-testid*="card"], [data-testid*="application"], [class*="mission-card"], [class*="application-card"]');
+    if (hasBoardLink || explicitCard) cardCount += 1;
+
+    const companyEl = item.querySelector("[data-role=company], .company");
+    const company = companyEl?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+
+    const statusEl = item.querySelector("[data-role=status], .status, [role=status]");
+    let stageLabel = statusEl?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+    if (!stageLabel && knownStatuses.length > 0) {
+      for (const el of item.querySelectorAll("span, div, p, td, small, strong")) {
+        if (el.children.length > 0) continue;
+        const txt = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+        if (txt && knownStatuses.includes(txt.toLowerCase())) {
+          stageLabel = txt;
+          break;
+        }
+      }
+    }
+
+    const updatedEl = item.querySelector("[data-role=updated], .updated, time");
+    const updated = updatedEl?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+
+    const headingTitle = item.querySelector("[data-role=title], h2, h3, h4")?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+    let title = (headingTitle && !actionText.test(headingTitle)) ? headingTitle : jobTitle;
+
+    if (!title && (job || application)) {
+      for (const el of item.querySelectorAll("div, p, span, td, strong")) {
+        if (el.children.length > 0) continue;
+        if (el.closest("a, button, time, [data-role=company], .company, [data-role=status], .status, [role=status]")) continue;
+        const txt = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+        if (!txt) continue;
+        if (actionText.test(txt)) continue;
+        if (knownStatuses.includes(txt.toLowerCase())) continue;
+        if (txt === company || txt === updated) continue;
+        if (/^(updated|applied)\b/i.test(txt)) continue;
+        title = txt;
+        break;
+      }
+    }
+
+    if (actionText.test(title)) title = "";
+
+    if (!stageLabel) {
+      if (isClosed && list.defaultClosedStageLabel) stageLabel = list.defaultClosedStageLabel;
+      else if (!isClosed && list.defaultOpenStageLabel) stageLabel = list.defaultOpenStageLabel;
+    }
+
     if (!title || (!job && !application && !(company && stageLabel))) continue;
 
     const row: TrackerRow = { title, company, stageLabel };
-    const updated = item.querySelector("[data-role=updated], .updated, time")?.textContent?.trim();
     if (updated) row.updatedText = updated;
     if (job) row.jobUrl = job.href;
     if (application) row.applicationUrl = application.href;
+    if (isClosed) row.list = "closed";
     rows.push(row);
   }
-  return rows;
+
+  if (checked && cardCount > 0 && rows.length === 0) {
+    const where = address || list.listUrl;
+    throw new Error(`parse-failed: ${where} shows ${cardCount} application cards and none could be read. The page layout changed; nothing was imported.`);
+  }
+
+  return { rows, cardCount, address };
 }
 
-function snapshotTracker(tracker: Pick<StatusTracker, "id" | "label" | "labels">, list: AppliedList): StatusTracker {
-  const extractor = pageExtractor(extractAppliedList, list);
+function snapshotTracker(
+  tracker: Pick<StatusTracker, "id" | "label" | "labels" | "pageUrls">,
+  list: AppliedList,
+): StatusTracker {
   const origin = new URL(list.listUrl).origin;
   const path = new RegExp(list.jobPath);
+  const appPath = new RegExp(list.applicationPath);
   const jobIdFromUrl = (value: string) => {
     try {
       const url = new URL(value);
-      return url.origin === origin ? path.exec(url.pathname)?.[1] : undefined;
+      if (url.origin !== origin) return undefined;
+      return path.exec(url.pathname)?.[1] ?? appPath.exec(url.pathname)?.[1];
     } catch {
       return undefined;
     }
   };
+  const extractorScript = `(${readAppliedListPage.toString()})(document, ${JSON.stringify(list)}, true).rows`;
   return {
     ...tracker,
     auth: "browser-session",
     listUrl: list.listUrl,
-    parse: extractor.parse,
-    extractorScript: extractor.script,
+    parse(html: string, forcedList?: string): TrackerRow[] {
+      const page = readAppliedListPage(parseHTML(html).document as unknown as Document, list, false, forcedList ?? "");
+      if (page.cardCount > 0 && page.rows.length === 0) {
+        const where = page.address || list.listUrl;
+        throw new TrackerParseFailed(where, page.cardCount, `${tracker.id} tracker: ${where} shows ${page.cardCount} application cards and none could be read. The page layout changed.`);
+      }
+      return page.rows;
+    },
+    extractorScript,
     jobIdFromUrl,
     normalizeRow(row) {
-      const jobId = row.jobId ?? (row.jobUrl && jobIdFromUrl(row.jobUrl));
+      const jobId = row.jobId ?? (row.jobUrl && jobIdFromUrl(row.jobUrl)) ?? (row.applicationUrl && jobIdFromUrl(row.applicationUrl));
       return jobId ? { ...row, jobId } : row;
     },
   };
@@ -94,22 +285,49 @@ export const ateamTracker = snapshotTracker({
   label: "A.Team",
   labels: {
     applied: { stage: "applied" },
+    "in review": { stage: "applied" },
     "under review": { stage: "applied" },
     shortlisted: { stage: "screen" },
+    proposed: { stage: "proposed" },
     interview: { stage: "interview" },
+    "on hold": { event: "on-hold" },
+    "role canceled": { stage: "expired" },
+    "role cancelled": { stage: "expired" },
+    "skills mismatch": { stage: "rejected" },
     "not selected": { stage: "rejected" },
     withdrawn: { stage: "withdrawn" },
   },
 }, {
+  id: "ateam",
   listUrl: "https://platform.a.team/mission-control/applied",
-  heading: "Applied Missions",
-  jobPath: "^/mission/([a-f0-9]{24})/?$",
-  applicationPath: "^/mission/[a-f0-9]{24}/application(?:/[a-zA-Z0-9-]+)?/?$",
+  headings: [],
+  requireHeading: false,
+  excludeSections: ["recommended missions", "recommended", "saved missions", "saved"],
+  jobPath: "^/mission/([a-zA-Z0-9-]+)(?:/apply/[a-zA-Z0-9-]+/edit/[a-zA-Z0-9-]+)?/?$",
+  applicationPath: "^/mission/([a-zA-Z0-9-]+)/(?:apply/[a-zA-Z0-9-]+/edit/[a-zA-Z0-9-]+|application(?:/[a-zA-Z0-9-]+)?)/?$",
+  knownStatuses: [
+    "proposed",
+    "shortlisted",
+    "in review",
+    "under review",
+    "on hold",
+    "role canceled",
+    "role cancelled",
+    "skills mismatch",
+    "not selected",
+    "interview",
+    "applied",
+    "withdrawn",
+  ],
 });
 
 export const braintrustTracker = snapshotTracker({
   id: "braintrust",
   label: "Braintrust",
+  pageUrls: [
+    "https://app.usebraintrust.com/my-work/applications",
+    "https://app.usebraintrust.com/my-work/applications?history=1",
+  ],
   labels: {
     submitted: { stage: "applied" },
     applied: { stage: "applied" },
@@ -117,10 +335,18 @@ export const braintrustTracker = snapshotTracker({
     interview: { stage: "interview" },
     rejected: { stage: "rejected" },
     withdrawn: { stage: "withdrawn" },
+    closed: { stage: "expired" },
   },
 }, {
+  id: "braintrust",
   listUrl: "https://app.usebraintrust.com/my-work/applications",
-  heading: "Open Applications",
+  headings: ["My work", "Open Applications"],
+  requireHeading: true,
+  excludeSections: ["saved jobs", "saved"],
   jobPath: "^/jobs/([a-zA-Z0-9-]+)/?$",
-  applicationPath: "^/my-work/applications/[a-zA-Z0-9-]+/?$",
+  applicationPath: "^/my-work/applications/([a-zA-Z0-9-]+)/?$",
+  knownStatuses: ["submitted", "applied", "under review", "interview", "rejected", "withdrawn", "closed"],
+  defaultOpenStageLabel: "Applied",
+  defaultClosedStageLabel: "Closed",
+  closedQueryParam: "history=1",
 });

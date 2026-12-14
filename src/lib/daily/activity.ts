@@ -23,7 +23,7 @@ export interface DailyActivity {
 }
 
 /** A move to one of these is the employer answering. */
-const REPLY_STAGES: ReadonlySet<ApplicationStage> = new Set(["viewed", "assessment", "screen", "interview", "offer"]);
+const REPLY_STAGES: ReadonlySet<ApplicationStage> = new Set(["viewed", "assessment", "screen", "proposed", "interview", "offer"]);
 
 export function listDailyActivity(
   input: { sinceMs: number; gigs: StoredGig[]; inLine: (gigKey: string) => boolean },

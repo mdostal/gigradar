@@ -64,7 +64,7 @@ function latency(times: number[]): Latency {
   return { medianDays: median / DAY, samples: times.length };
 }
 
-const advancedStages = new Set(["assessment", "screen", "interview", "offer"]);
+const advancedStages = new Set(["assessment", "screen", "proposed", "interview", "offer"]);
 type Signal = Exclude<keyof Funnel, "applied">;
 
 function signalsFor(row: StageHistoryEntry): Signal[] {
@@ -77,7 +77,7 @@ function signalsFor(row: StageHistoryEntry): Signal[] {
   if (stage === "viewed") return ["viewed"];
   if (stage === "rejected") return ["responded", "rejected"];
   if (!advancedStages.has(stage)) return [];
-  if (stage === "assessment") return ["responded", "advanced"];
+  if (stage === "assessment" || stage === "proposed") return ["responded", "advanced"];
   return ["responded", "advanced", stage as "screen" | "interview" | "offer"];
 }
 
