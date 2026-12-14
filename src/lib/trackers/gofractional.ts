@@ -4,6 +4,7 @@ import { TrackerCountGap, TrackerParseFailed } from "./count-gap.js";
 import type { SourceConfig } from "../types.js";
 import { withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
+import { fetchGoFractionalApplicationsViaMcp, openConnectedBoardMcpClient } from "../board-mcp/gofractional.js";
 import { SOURCE_ORIGINS } from "../sources/origins.js";
 import { isAuthenticatedGoFractional } from "../sources/gofractional.js";
 import { cdpUrlFrom } from "./extract.js";
@@ -488,6 +489,18 @@ function sessionStatePathFrom(cfg: SourceConfig): string {
 /** Reads the `/work` dashboard with the configured GoFractional session. Throws when the session is not signed in. */
 async function fetchApplications(cfg: SourceConfig): Promise<TrackerRow[]> {
   const sessionBackend = sessionBackendFrom(cfg);
+
+  // Prefer GoFractional's official MCP server when OAuth-connected; fall back
+  // to the browser-session reader when not connected.
+  const mcpClient = await openConnectedBoardMcpClient("gofractional", cfg.id, sessionBackend, cfg);
+  if (mcpClient) {
+    try {
+      return await fetchGoFractionalApplicationsViaMcp(mcpClient);
+    } finally {
+      await mcpClient.close();
+    }
+  }
+
   // settings.cdpUrl: read the page in a browser that is already running
   // and signed in. No stored session is needed then.
   const cdpUrl = cdpUrlFrom(cfg);
