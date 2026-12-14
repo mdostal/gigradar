@@ -145,6 +145,7 @@ describe("createServer: tool registration", () => {
         "get_deep_dive_questions",
         "get_draft",
         "get_episode",
+        "get_funding_opportunity",
         "get_funding_profile",
         "get_gig",
         "get_knowledge_assessment",
@@ -213,6 +214,7 @@ describe("createServer: tool registration", () => {
         "reconcile_statuses",
         "record_application",
         "record_deep_dive_answer",
+        "record_funding_decision",
         "record_interview_debrief",
         "record_network_connection",
         "record_networking_opportunity",
@@ -409,7 +411,7 @@ describe("list_gigs", () => {
     const { client, close } = await connectedClient();
     try {
       const result = await client.callTool({ name: "list_gigs", arguments: { tier: "green" } });
-      const gigs = parseJsonResult(result) as { key: string }[];
+      const { gigs } = parseJsonResult(result) as { gigs: { key: string }[] };
 
       const expected = listGigs().filter((g) => g.tier === "green");
       expect(gigs.map((g) => g.key).sort()).toEqual(expected.map((g) => g.key).sort());
@@ -434,7 +436,7 @@ describe("list_gigs", () => {
     const { client, close } = await connectedClient();
     try {
       const result = await client.callTool({ name: "list_gigs", arguments: { status: "applied" } });
-      const gigs = parseJsonResult(result) as { key: string }[];
+      const { gigs } = parseJsonResult(result) as { gigs: { key: string }[] };
       expect(gigs.map((g) => g.key)).toEqual(["braintrust:2"]);
     } finally {
       await close();
@@ -455,7 +457,7 @@ describe("list_gigs", () => {
     const { client, close } = await connectedClient();
     try {
       const result = await client.callTool({ name: "list_gigs", arguments: { search: "acme" } });
-      const gigs = parseJsonResult(result) as { key: string }[];
+      const { gigs } = parseJsonResult(result) as { gigs: { key: string }[] };
       expect(gigs.map((g) => g.key)).toEqual(["braintrust:1"]);
     } finally {
       await close();
@@ -477,7 +479,7 @@ describe("list_gigs", () => {
     const { client, close } = await connectedClient();
     try {
       const result = await client.callTool({ name: "list_gigs", arguments: { groupId: "cto-search" } });
-      const gigs = parseJsonResult(result) as { key: string }[];
+      const { gigs } = parseJsonResult(result) as { gigs: { key: string }[] };
       expect(gigs.map((g) => g.key).sort()).toEqual(["braintrust:1", "braintrust:3"]);
     } finally {
       await close();
@@ -513,7 +515,7 @@ describe("list_gigs", () => {
     const { client, close } = await connectedClient();
     try {
       const result = await client.callTool({ name: "list_gigs", arguments: { groupId: "B", tier: "green" } });
-      const gigs = parseJsonResult(result) as { key: string }[];
+      const { gigs } = parseJsonResult(result) as { gigs: { key: string }[] };
       expect(gigs.map((g) => g.key)).toEqual(["braintrust:2"]);
     } finally {
       await close();
@@ -534,7 +536,7 @@ describe("list_gigs", () => {
     const { client, close } = await connectedClient();
     try {
       const result = await client.callTool({ name: "list_gigs", arguments: { tier: "green" } });
-      const gigs = parseJsonResult(result) as { key: string }[];
+      const { gigs } = parseJsonResult(result) as { gigs: { key: string }[] };
       expect(gigs.map((g) => g.key)).toEqual(["braintrust:1"]);
     } finally {
       await close();
@@ -554,7 +556,7 @@ describe("get_gig", () => {
     const { client, close } = await connectedClient();
     try {
       const listResult = await client.callTool({ name: "list_gigs", arguments: {} });
-      const gigs = parseJsonResult(listResult) as { key: string }[];
+      const { gigs } = parseJsonResult(listResult) as { gigs: { key: string }[] };
       expect(gigs).toHaveLength(1);
       const key = gigs[0]?.key as string;
 

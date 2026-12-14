@@ -15,6 +15,7 @@ export const APPLICATION_STAGES = [
   "viewed",
   "assessment",
   "screen",
+  "proposed",
   "interview",
   "offer",
   "rejected",
@@ -46,6 +47,7 @@ export function isApplicationStage(value: unknown): value is ApplicationStage {
 export function gigStatusForStage(stage: ApplicationStage): GigStatus {
   switch (stage) {
     case "screen":
+    case "proposed":
     case "interview":
     case "offer":
       return "interview";

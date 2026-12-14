@@ -53,17 +53,19 @@ describe("apply tools", () => {
       raiseNeedsAnswer({ question: QUESTION, kind: "select", options: ["Yes", "No"], gigKey, platform: "greenhouse" });
       completeApplyItem(claimed!.id, { status: "needs-answer", lane: "t" });
 
-      const open = parseJsonResult(await client.callTool({ name: "list_needs_answer", arguments: {} })) as { id: number; question: string }[];
-      expect(open).toMatchObject([{ question: QUESTION, gigs: [{ gigKey }] }]);
+      const open = parseJsonResult(await client.callTool({ name: "list_needs_answer", arguments: {} })) as { items: { id: number; question: string }[]; total: number; nextCursor: string | null };
+      expect(open.items).toMatchObject([{ question: QUESTION, gigs: [{ gigKey }] }]);
+      expect(open.total).toBe(1);
+      expect(open.nextCursor).toBeNull();
       const overview = parseJsonResult(await client.callTool({ name: "get_apply_overview", arguments: {} })) as { platforms: unknown[]; needsAnswer: unknown[] };
       expect(overview.platforms).toMatchObject([{ platform: "greenhouse", parked: 1 }]);
       expect(overview.needsAnswer).toHaveLength(1);
 
-      const raw = await client.callTool({ name: "answer_needed", arguments: { id: open[0]!.id, answer: "no", topic: "visa-sponsorship" } });
+      const raw = await client.callTool({ name: "answer_needed", arguments: { id: open.items[0]!.id, answer: "no", topic: "visa-sponsorship" } });
       expect(JSON.stringify(raw)).not.toMatch(/"answer"/);
       expect(parseJsonResult(raw)).toMatchObject({ status: "answered", topic: "visa-sponsorship", requeued: [{ gigKey, platform: "greenhouse" }] });
       expect(listApplicantAnswers().map((a) => [a.topic, a.answer])).toEqual([["visa-sponsorship", "No"]]);
-      expect(parseJsonResult(await client.callTool({ name: "list_needs_answer", arguments: {} }))).toEqual([]);
+      expect(parseJsonResult(await client.callTool({ name: "list_needs_answer", arguments: {} }))).toEqual({ items: [], total: 0, nextCursor: null });
       expect(parseJsonResult(await client.callTool({ name: "list_apply_queue", arguments: { state: "queued" } }))).toMatchObject([{ gigKey }]);
     } finally {
       await close();
@@ -85,12 +87,12 @@ describe("apply tools", () => {
         questions: [{ label: QUESTION, kind: "select", options: ["Yes", "No"] }],
       };
       expect(parseJsonResult(await report("question", question))).toMatchObject({ replayed: false });
-      const open = parseJsonResult(await client.callTool({ name: "list_needs_answer", arguments: {} })) as { id: number }[];
+      const open = parseJsonResult(await client.callTool({ name: "list_needs_answer", arguments: {} })) as { items: { id: number }[] };
       expect(await overview()).toMatchObject({
         needsAnswer: [{ question: QUESTION, options: ["Yes", "No"], gigs: [{ gigKey, url: expect.stringContaining("/4000001") }] }],
         platforms: [{ platform, parked: 1, reserveSlots: 3 }],
       });
-      await client.callTool({ name: "answer_needed", arguments: { id: open[0]!.id, answer: "Yes" } });
+      await client.callTool({ name: "answer_needed", arguments: { id: open.items[0]!.id, answer: "Yes" } });
       expect(parseJsonResult(await report("question", question))).toMatchObject({ replayed: true });
       expect(await overview()).toMatchObject({ needsAnswer: [], platforms: [{ platform, queued: 1 }] });
 

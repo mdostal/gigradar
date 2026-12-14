@@ -35,7 +35,7 @@ gigs.
 | The user wants | Call |
 | --- | --- |
 | A fresh sweep | `run_scan`, then `open_shortlist` |
-| Today's picks or a filtered list | `list_gigs` (`view: "today"`, or filters), or `open_shortlist` |
+| Today's picks or a filtered list | `list_gigs` (`view: "today"`, or filters; returns `{ gigs, total, nextCursor }` with short rows — pass `cursor: nextCursor` to page and use `get_gig` for full descriptions), or `open_shortlist` |
 | One gig in full | `open_gig`, or `get_gig` for text only |
 | Why a gig passed or was rejected | `explain_gate`. Quote its reasons as they are. |
 | To mark gigs applied, skipped or merged | `update_gig_status`, `bulk_update_gig_status`, `merge_gigs` |
@@ -48,8 +48,22 @@ gigs.
 | To clear or retry a problem | `resolve_issue`, `retry_source`, `get_source_health` |
 | The weekly account review | `get_weekly_review` |
 | To be interviewed about their work, or to back a draft's claim | `suggest_interview_topics`, then `start_career_interview` (see below) |
+| To talk over a grant, loan or other business funding | `list_funding_opportunities`, then `get_funding_opportunity` (see below) |
 
 The full tool table is in `docs/mcp-setup.md`.
+
+## Talking through funding
+
+When the owner asks why or why not to go after a program, answer from
+`get_funding_opportunity`: its terms, missing prerequisites, and the
+recorded reasons for and against. Say which facts are still open
+questions. `suggest_funding_options` ranks what is left; anything in
+`setAside` was parked or passed on, so do not pitch it again unless its
+`revisitWhen` has come true or the owner brings it up.
+
+Record `pursue`, `parked` or `passed` with `record_funding_decision` only
+when the owner said so, and keep their reason. Write up a case they have
+not decided on as `undecided`. Nothing here applies for funding.
 
 ## Live career interview
 

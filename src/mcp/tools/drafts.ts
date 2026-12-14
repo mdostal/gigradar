@@ -48,7 +48,7 @@ import { getInterviewPrep, saveInterviewPrep } from "../../lib/store/prep.js";
 import type { DraftStatus, StoredDraft, StoredGig } from "../../lib/store/types.js";
 import type { Config, MatchResult } from "../../lib/types.js";
 import { getSubmitAdapter } from "../../lib/submit/adapter.js";
-import { DRAFT_KEY_DESCRIPTION, GIG_KEY_DESCRIPTION, READ_ONLY, WRITE, WRITE_OPEN_WORLD, notFound, runTool } from "../tool-kit.js";
+import { DEFAULT_LIST_LIMIT, DRAFT_KEY_DESCRIPTION, GIG_KEY_DESCRIPTION, READ_ONLY, WRITE, WRITE_OPEN_WORLD, listCursorSchema, listLimitSchema, notFound, paginateList, runTool } from "../tool-kit.js";
 
 /** Same wording as src/app/actions.ts's MISSING_API_KEY_ERROR, so the agent can relay the fix verbatim. */
 export const MISSING_API_KEY_ERROR =
@@ -330,13 +330,19 @@ export function registerDraftTools(server: McpServer): void {
     {
       title: "List drafts",
       description:
-        "List application drafts (cover text, answers, status, timestamps), each with a short summary of its gig. Optionally filter by status.",
+        `List application drafts (cover text, answers, status, timestamps), each with a short summary of its gig. Optionally filter by status. Returns { drafts, total, nextCursor } (up to ${DEFAULT_LIST_LIMIT} per page by default; pass cursor from nextCursor to page).`,
       inputSchema: {
         status: z.enum(DRAFT_STATUS_VALUES).optional().describe("Only drafts in this status. Omit for every draft."),
+        limit: listLimitSchema,
+        cursor: listCursorSchema,
       },
       annotations: READ_ONLY,
     },
-    (args) => runTool(() => listDraftsView(args.status)),
+    (args) =>
+      runTool(() => {
+        const page = paginateList(listDraftsView(args.status), { limit: args.limit, cursor: args.cursor });
+        return { drafts: page.items, total: page.total, nextCursor: page.nextCursor };
+      }),
   );
 
   server.registerTool(

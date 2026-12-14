@@ -29,7 +29,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 
 | Tool | Annotations | What it does |
 | --- | --- | --- |
-| `list_gigs` | read-only | List gigs. Filters: `tier`, `status`, `search`, `groupId`, `band`, `hideOutOfBand`, `rankBucket`, `seen` (24h/7d/30d), `sourceId`, `profileId`, `limit`. `view: "today"` also returns the top picks, like `/today`. |
+| `list_gigs` | read-only | List gigs as short rows (`{ gigs, total, nextCursor }`, default 50 per page; pass `cursor` to page, or `includeDescription: true` / `get_gig` for full descriptions). Filters: `tier`, `status`, `search`, `groupId`, `band`, `hideOutOfBand`, `rankBucket`, `seen` (24h/7d/30d), `sourceId`, `profileId`, `limit`, `cursor`, `includeDescription`. `view: "today"` also returns `picks`, like `/today`. |
 | `get_gig` | read-only | One gig by key, with its gate verdict (each rule's outcome and reason) against its primary group. |
 | `explain_gate` | read-only | Why a gig passed or was rejected by a group, rule by rule, in the gate's own words. |
 | `get_status_summary` | read-only | Sources configured and needing attention, profile completeness, last scan. |
@@ -178,6 +178,8 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_funding_profile` | read-only | Read the stored business funding profile, NAICS codes, active project tracks, and match-capital parameters. |
 | `save_funding_profile` | write, idempotent | Create or update the local business funding profile used to evaluate grants, loans, tax credits, and GovCon programs. |
 | `list_funding_opportunities` | read-only | List stored government grants, matching funds, SBA/CDFI loans, tax credits, incubators, and GovCon programs. |
+| `get_funding_opportunity` | read-only | Read one funding program in full: terms, fit score, missing prerequisites, pursuit, and every recorded decision with its reasons. |
+| `record_funding_decision` | write | Record where the owner stands (undecided, pursue, parked, passed) with reasons for and against, open questions, and what would reopen it. Appends to the history. |
 | `upsert_funding_opportunity` | write, idempotent | Add or update a funding opportunity in the local catalog keyed by unique slug. |
 | `suggest_funding_options` | read-only | Rank stored funding opportunities against the business profile, project tracks, goal, and prerequisite readiness. |
 | `list_funding_prereqs` | read-only | List reusable funding readiness prerequisites (registrations, tax/E-Verify, certifications, financial artifacts) and statuses. |

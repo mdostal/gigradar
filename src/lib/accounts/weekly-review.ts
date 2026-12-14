@@ -9,7 +9,7 @@ import type { DbOption } from "../store/gigs.js";
 import { cdpUrlFrom } from "../trackers/extract.js";
 import type { AccountConfig, Config } from "../types.js";
 import { linkedSourceIds } from "./health.js";
-import { importProfileSnapshot } from "./import-profile.js";
+import { importProfileSnapshot, ProfileLayoutChangedError } from "./import-profile.js";
 import { importPlatformCapture, platformWatchPlan } from "./platform-watch.js";
 import { WatchPageUrl, watchPageExtractor, type WatchPageKind } from "./platform-watch-page.js";
 import { getPlatform } from "./platforms.js";
@@ -46,15 +46,39 @@ function publicUrl(value?: string) {
   return url.href;
 }
 
+function resolvePageUrl(template: string, account: AccountConfig): string | undefined {
+  if (template.includes("{handle}")) {
+    if (!account.handle) return undefined;
+    return template.replace(/\{handle\}/g, encodeURIComponent(account.handle));
+  }
+  return template;
+}
+
 function capturePlan(account: AccountConfig, raw: Record<string, unknown>): CapturePage[] {
   const platform = getPlatform(account.platform);
-  const profile = account.profileUrl ?? platform?.profilePages.find(({ confirmed }) => confirmed)?.url
-    ?? account.editUrl ?? platform?.profilePages[0]?.url;
+  const profileCandidates: { url: string; label: string }[] = [];
+  if (account.profileUrl) profileCandidates.push({ url: account.profileUrl, label: "Profile" });
+  for (const p of platform?.profilePages ?? []) {
+    const resolved = resolvePageUrl(p.url, account);
+    if (resolved) profileCandidates.push({ url: resolved, label: p.label });
+  }
+  if (!profileCandidates.length && account.editUrl) {
+    profileCandidates.push({ url: account.editUrl, label: "Edit profile" });
+  }
+  const seenProfileUrls = new Set<string>();
+  const profilePages: CapturePage[] = [];
+  for (const candidate of profileCandidates) {
+    const normalized = publicUrl(candidate.url);
+    if (!normalized || seenProfileUrls.has(normalized)) continue;
+    seenProfileUrls.add(normalized);
+    profilePages.push({ kind: "profile", url: normalized, label: candidate.label });
+  }
+  const primaryProfile = profilePages[0]?.url;
   const pages: CapturePage[] = [
-    ...(profile ? [{ kind: "profile" as const, url: profile, label: "Profile" }] : []),
+    ...profilePages,
     ...platformWatchPlan(account.id, undefined, raw).pages,
   ];
-  if (!platform?.home && profile) pages.push({ kind: "navigation", url: profile, label: "Platform navigation" });
+  if (!platform?.home && primaryProfile) pages.push({ kind: "navigation", url: primaryProfile, label: "Platform navigation" });
   return pages.flatMap((page) => {
     const url = publicUrl(page.url);
     return url ? [{ ...page, url }] : [];
@@ -126,6 +150,7 @@ export async function runWeeklyReview(input: {
     const previousProfiles = latestProfileViews(account.id, account.platform, opts);
     let watchHistory = listWatchCaptures(account, -1, opts);
 
+    const capturedProfilePages: { page: CapturePage; html: string }[] = [];
     for (const page of plan) {
       const profile = page.kind === "profile";
       const imported = profile
@@ -139,10 +164,11 @@ export async function runWeeklyReview(input: {
         const html = cdpUrl ? await captureHtml(page, { account, cdpUrl }) : undefined;
         const kind = page.kind;
         if (kind === "profile") {
-          await importProfileSnapshot({
-            accountId: account.id, takenAt,
-            ...(html === undefined ? { fetchWebsite: true } : { html, url: page.url }),
-          }, opts);
+          if (html === undefined) {
+            await importProfileSnapshot({ accountId: account.id, takenAt, fetchWebsite: true }, opts);
+          } else {
+            capturedProfilePages.push({ page, html });
+          }
         } else {
           if (!html || (kind === "navigation" && !watchPageExtractor(kind, page.url).parse(html).length)) {
             throw new Error("No navigation found.");
@@ -154,7 +180,37 @@ export async function runWeeklyReview(input: {
         const captureBlocked = error instanceof Error && ["BrowserAttachError", "SessionAuthError", "VerificationChallengeError"]
           .some((name) => error.constructor.name === name);
         if (!captureBlocked) review.improvementIdeas.push({
-          accountId: account.id, url: page.url, description: `Check the ${page.label} capture and extractor against a signed-in page.`,
+          accountId: account.id, url: page.url,
+          description: error instanceof ProfileLayoutChangedError
+            ? error.message
+            : `Check the ${page.label} capture and extractor against a signed-in page.`,
+        });
+      }
+    }
+    if (capturedProfilePages.length > 0) {
+      try {
+        if (capturedProfilePages.length === 1) {
+          const only = capturedProfilePages[0]!;
+          await importProfileSnapshot({ accountId: account.id, takenAt, html: only.html, url: only.page.url }, opts);
+        } else {
+          await importProfileSnapshot({
+            accountId: account.id,
+            takenAt,
+            pages: capturedProfilePages.map(({ page, html }) => ({ html, url: page.url })),
+          }, opts);
+        }
+      } catch (error) {
+        for (const { page } of capturedProfilePages) {
+          const imported = previousProfiles.some((view) => view.url === page.url && view.takenAt > since && view.takenAt <= takenAt);
+          if (!imported) manual.push(manualPage(account.id, page));
+        }
+        const firstUrl = capturedProfilePages[0]?.page.url;
+        review.improvementIdeas.push({
+          accountId: account.id,
+          url: firstUrl,
+          description: error instanceof ProfileLayoutChangedError
+            ? error.message
+            : `Check the Profile capture and extractor against a signed-in page.`,
         });
       }
     }

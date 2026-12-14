@@ -238,6 +238,7 @@ export { listConsents, logConsent } from "./consent-log.js";
 export type { ConsentFilter, LogConsentInput } from "./consent-log.js";
 export {
   FUNDING_APP_STAGES,
+  FUNDING_DECISIONS,
   FUNDING_EFFORT_RATINGS,
   FUNDING_GOALS,
   FUNDING_JURISDICTIONS,
@@ -247,10 +248,12 @@ export {
   FUNDING_PREREQ_CATEGORIES,
   FUNDING_PREREQ_STATUSES,
   ensureFundingSchema,
+  getFundingOpportunity,
   getFundingProfile,
   listFundingApplications,
   listFundingOpportunities,
   listFundingPrereqs,
+  recordFundingDecision,
   saveFundingProfile,
   startFundingApplication,
   suggestFundingOptions,
@@ -263,11 +266,14 @@ export type {
   FundingApplicationStage,
   FundingApplicationUpdate,
   FundingChecklistItem,
+  FundingDecision,
+  FundingDecisionInput,
   FundingEffortRating,
   FundingGoal,
   FundingJurisdiction,
   FundingKind,
   FundingOddsRating,
+  FundingOpportunityDetail,
   FundingOpportunityFilter,
   FundingOpportunityInput,
   FundingOpportunityStatus,
@@ -279,8 +285,11 @@ export type {
   FundingSuggestionsResult,
   FundingTrack,
   StoredFundingApplication,
+  StoredFundingDecision,
   StoredFundingOpportunity,
   StoredFundingPrereq,
   StoredFundingProfile,
 } from "./funding.js";
 
+export { getProcessRuntime, listProcessRuntimes, recordProcessRuntime } from "./process-runtime.js";
+export type { ProcessLaunchMode, ProcessRole, RecordProcessRuntimeInput, StoredProcessRuntime } from "./process-runtime.js";

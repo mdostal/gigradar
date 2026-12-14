@@ -4,7 +4,7 @@ import {
   listNetworkingOpportunities, NETWORKING_KINDS, NETWORKING_OUTCOMES, NETWORKING_STATUSES,
   recordNetworkingOpportunity, updateNetworkingOpportunity, weeklyNetworkingSuggestions,
 } from "../../lib/store/networking.js";
-import { gigKeySchema, READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
+import { DEFAULT_LIST_LIMIT, gigKeySchema, listCursorSchema, listLimitSchema, paginateList, READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
 
 const date = z.union([z.iso.date(), z.iso.datetime({ offset: true })]);
 const text = z.string().trim().min(1);
@@ -12,10 +12,17 @@ const text = z.string().trim().min(1);
 export function registerNetworkingTools(server: McpServer): void {
   server.registerTool("list_networking_opportunities", {
     title: "List networking opportunities",
-    description: "List local networking opportunities, linked people, follow-up dates and recorded outcomes.",
-    inputSchema: {},
+    description: `List local networking opportunities, linked people, follow-up dates and recorded outcomes. Returns { opportunities, total, nextCursor } (up to ${DEFAULT_LIST_LIMIT} per page by default; pass cursor from nextCursor to page).`,
+    inputSchema: {
+      limit: listLimitSchema,
+      cursor: listCursorSchema,
+    },
     annotations: READ_ONLY,
-  }, () => runTool(() => listNetworkingOpportunities()));
+  }, ({ limit, cursor }) =>
+    runTool(() => {
+      const page = paginateList(listNetworkingOpportunities(), { limit, cursor });
+      return { opportunities: page.items, total: page.total, nextCursor: page.nextCursor };
+    }));
 
   server.registerTool("record_networking_opportunity", {
     title: "Record a networking opportunity",

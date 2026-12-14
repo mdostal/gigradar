@@ -8,7 +8,7 @@ description: Work through today's GigRadar application queue with the user in T3
 Use the configured GigRadar MCP server and T3's preview browser in the
 current project. Read `get_status_summary` and `get_submit_policy`
 (mode, overrides, daily cap, dry run, kill switch), and take a snapshot
-of the initial queue with `list_gigs(view: "today", status: "new")`. Keep the
+of the initial queue with `list_gigs(view: "today", status: "new")` (it returns `{ picks, gigs, total, nextCursor }` with short rows; pass `cursor: nextCursor` to page through more, and call `get_gig` when you need a full description). Keep the
 stable gig keys. Re-read the gig and draft before opening a form to
 catch applications recorded since the snapshot. Skip applied gigs and
 submitted or in-flight drafts.

@@ -158,6 +158,8 @@ const EXPECTED = {
   get_funding_profile: READ_ONLY,
   save_funding_profile: WRITE_IDEMPOTENT,
   list_funding_opportunities: READ_ONLY,
+  get_funding_opportunity: READ_ONLY,
+  record_funding_decision: WRITE,
   upsert_funding_opportunity: WRITE_IDEMPOTENT,
   suggest_funding_options: READ_ONLY,
   list_funding_prereqs: READ_ONLY,

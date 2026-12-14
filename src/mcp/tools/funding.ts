@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
   FUNDING_APP_STAGES,
+  FUNDING_DECISIONS,
   FUNDING_EFFORT_RATINGS,
   FUNDING_GOALS,
   FUNDING_JURISDICTIONS,
@@ -10,10 +11,12 @@ import {
   FUNDING_OPP_STATUSES,
   FUNDING_PREREQ_CATEGORIES,
   FUNDING_PREREQ_STATUSES,
+  getFundingOpportunity,
   getFundingProfile,
   listFundingApplications,
   listFundingOpportunities,
   listFundingPrereqs,
+  recordFundingDecision,
   saveFundingProfile,
   startFundingApplication,
   suggestFundingOptions,
@@ -21,7 +24,7 @@ import {
   upsertFundingOpportunity,
   upsertFundingPrereq,
 } from "../../lib/store/funding.js";
-import { READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
+import { notFound, READ_ONLY, runTool, WRITE, WRITE_IDEMPOTENT } from "../tool-kit.js";
 
 const text = z.string().trim().min(1);
 const dateStr = z.string().trim().min(4);
@@ -76,7 +79,7 @@ export function registerFundingTools(server: McpServer): void {
 
   server.registerTool("list_funding_opportunities", {
     title: "List funding opportunities",
-    description: "List stored government grants, matching funds, SBA/CDFI loans, tax credits, incubators, and GovCon support programs with optional filters.",
+    description: "List stored government grants, matching funds, SBA/CDFI loans, tax credits, incubators, and GovCon support programs with optional filters. Each row carries the owner's current decision (undecided, pursue, parked, passed) and its reasons.",
     inputSchema: {
       jurisdiction: z.enum(FUNDING_JURISDICTIONS).optional(),
       kind: z.enum(FUNDING_KINDS).optional(),
@@ -87,6 +90,33 @@ export function registerFundingTools(server: McpServer): void {
     },
     annotations: READ_ONLY,
   }, (input) => runTool(() => listFundingOpportunities(input)));
+
+  server.registerTool("get_funding_opportunity", {
+    title: "Get one funding opportunity",
+    description: "Read everything needed to discuss whether to go after one funding program: its terms, match and eligibility facts, fit score, missing prerequisites, pursuit status, and every recorded decision with reasons for, reasons against, open questions and what would reopen it.",
+    inputSchema: { slug: text.describe("The `slug` from list_funding_opportunities.") },
+    annotations: READ_ONLY,
+  }, ({ slug }) => runTool(() => {
+    const detail = getFundingOpportunity(slug);
+    if (!detail) throw notFound("get_funding_opportunity", "funding opportunity", slug);
+    return detail;
+  }));
+
+  server.registerTool("record_funding_decision", {
+    title: "Record a funding decision",
+    description: "Record where the owner stands on a funding program (undecided, pursue, parked = not now, passed = no) with the reasons for and against. Appends to the history. Use undecided when writing up the case before the owner has chosen; record pursue, parked or passed only when the owner said so.",
+    inputSchema: {
+      opportunitySlug: text,
+      decision: z.enum(FUNDING_DECISIONS),
+      summary: text.describe("One or two sentences: why this is the decision."),
+      reasonsFor: z.array(text).optional(),
+      reasonsAgainst: z.array(text).optional(),
+      openQuestions: z.array(text).optional().describe("Facts still missing that could change the decision."),
+      revisitWhen: text.nullable().optional().describe("What would have to change to look at this again."),
+      decidedAt: dateStr.nullable().optional(),
+    },
+    annotations: WRITE,
+  }, (input) => runTool(() => recordFundingDecision(input)));
 
   server.registerTool("upsert_funding_opportunity", {
     title: "Upsert a funding opportunity",
@@ -119,7 +149,7 @@ export function registerFundingTools(server: McpServer): void {
 
   server.registerTool("suggest_funding_options", {
     title: "Suggest best funding options",
-    description: "Evaluate and rank stored grants, loans, tax credits, and GovCon programs against the business funding profile and prerequisite readiness for a given goal or track.",
+    description: "Evaluate and rank stored grants, loans, tax credits, and GovCon programs against the business funding profile and prerequisite readiness for a given goal or track. Programs the owner parked or passed on are not ranked; they come back in setAside with the reason and what would reopen them.",
     inputSchema: {
       goal: z.enum(FUNDING_GOALS).optional(),
       track: text.optional(),

@@ -19,7 +19,7 @@ import { getInterviewPrep } from "../../lib/store/prep.js";
 import type { DraftStatus, GigStatus, StoredGig } from "../../lib/store/types.js";
 import type { MatchBand, RankBucketAssignment, Tier } from "../../lib/types.js";
 import { getDraftView, type DraftView } from "../tools/drafts.js";
-import { gateViewFor, listGigsView, statusSummary, type GateView, type ListGigsArgs } from "../tools/gigs.js";
+import { gateViewFor, queryGigs, statusSummary, type GateView, type ListGigsArgs } from "../tools/gigs.js";
 import { notFound } from "../tool-kit.js";
 
 /** A shortlist table holds at most this many rows; the rest is reported as `truncatedFrom`. */
@@ -121,9 +121,7 @@ export async function shortlistView(args: ShortlistArgs = {}, nowMs: number = Da
     search: args.search,
     rankBucket: args.rankBucket,
   };
-  const result = listGigsView(listArgs, nowMs);
-  const picks = Array.isArray(result) ? [] : result.picks;
-  const gigs = Array.isArray(result) ? result : result.gigs;
+  const { picks, gigs } = queryGigs(listArgs, nowMs);
   const pickKeys = new Set(picks.map((g) => g.key));
   // Today: picks lead, in their ranked order, then everything else as listed.
   const ordered = view === "today" ? [...picks, ...gigs.filter((g) => !pickKeys.has(g.key))] : gigs;

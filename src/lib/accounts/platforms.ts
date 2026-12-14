@@ -1,4 +1,4 @@
-import { PROFILE_SELECTORS, profileExtractorScript } from "./profile-extractors.js";
+import { PROFILE_LAYOUT_CHECKED_AT, PROFILE_SELECTORS, profileExtractorScript } from "./profile-extractors.js";
 
 // Accounts registry (PANT-1941, #349): what gigradar knows about each
 // platform an applicant keeps an account on -- where the profile lives,
@@ -24,6 +24,29 @@ export interface PlatformPage {
   url: string;
   /** True only when gigradar already drives this page or it was checked live. */
   confirmed: boolean;
+  /** ISO date (YYYY-MM-DD) this address was last checked on a signed-in page. */
+  checkedAt?: string;
+}
+
+export interface PlatformMcpOAuthConfig {
+  authorizeUrl: string;
+  tokenUrl: string;
+  scope: string;
+  /** Keys into a SourceConfig's settings (resolved via env: references). */
+  clientIdSetting: string;
+  clientSecretSetting: string;
+}
+
+export interface PlatformMcpConfig {
+  /** Official MCP server endpoint URL (HTTPS). */
+  endpoint: string;
+  /** OAuth 2.0 configuration for connecting the board's MCP server once. */
+  oauth: PlatformMcpOAuthConfig;
+  /**
+   * Tool names known to be read-only on this board's MCP server.
+   * Any tool not in this list — including new or unknown tools — is classed as write.
+   */
+  readOnlyTools: readonly string[];
 }
 
 export interface PlatformDescriptor {
@@ -37,7 +60,7 @@ export interface PlatformDescriptor {
   trackerIds: readonly string[];
   /** Shape of a public profile address, `{handle}` standing for the account's handle. */
   publicProfilePattern?: string;
-  /** Your own profile page and its edit page. */
+  /** Your own profile page and its edit page / detail tabs. */
   profilePages: readonly PlatformPage[];
   /** Talent networks, applications and other programs you join. */
   programPages: readonly PlatformPage[];
@@ -45,26 +68,37 @@ export interface PlatformDescriptor {
   notificationPages: readonly PlatformPage[];
   /** Read-only expression to evaluate on a rendered profile page. Returns JSON. */
   profileExtractorScript?: string;
+  /** ISO date (YYYY-MM-DD) this platform's profile layout was last checked on a signed-in page. */
+  profileLayoutCheckedAt?: string;
   /** Public release notes, announcements, or blog when known. */
   changelogPages?: readonly PlatformPage[];
   /** Sign-in page, when one is known. */
   signInUrl?: string;
+  /** Official MCP server published by the board, when one exists. */
+  mcp?: PlatformMcpConfig;
 }
 
-const page = (label: string, url: string, confirmed: boolean): PlatformPage => ({ label, url, confirmed });
+const page = (label: string, url: string, confirmed: boolean, checkedAt?: string): PlatformPage =>
+  checkedAt ? { label, url, confirmed, checkedAt } : { label, url, confirmed };
 
 /** The boards gigradar ships a source or tracker for, plus LinkedIn. */
 export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   {
     id: "linkedin",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.linkedin),
+    profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.linkedin,
     label: "LinkedIn",
     home: "https://www.linkedin.com/",
     sourceIds: ["linkedin", "linkedin-feed"],
     trackerIds: ["linkedin"],
     publicProfilePattern: "https://www.linkedin.com/in/{handle}",
-    // /in/me redirects to the signed-in member's own profile (checked live).
-    profilePages: [page("Your profile", "https://www.linkedin.com/in/me", true)],
+    // /in/me redirects to the signed-in member's own profile (checked live 2026-12-14).
+    profilePages: [
+      page("Your profile", "https://www.linkedin.com/in/me", true, "2026-12-14"),
+      page("Experience", "https://www.linkedin.com/in/me/details/experience/", true, "2026-12-14"),
+      page("Skills", "https://www.linkedin.com/in/me/details/skills/", true, "2026-12-14"),
+      page("Job-seeking preferences", "https://www.linkedin.com/jobs/preferences/", false, "2026-12-14"),
+    ],
     programPages: [page("Jobs tracker", "https://www.linkedin.com/jobs-tracker/", true)],
     // Answers with a sign-in redirect when signed out (checked live).
     notificationPages: [
@@ -77,11 +111,16 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   {
     id: "wellfound",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.wellfound),
+    profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.wellfound,
     label: "Wellfound",
     home: "https://wellfound.com/",
     sourceIds: ["wellfound"],
     trackerIds: ["wellfound"],
-    profilePages: [page("Edit profile", "https://wellfound.com/profile/edit", false)],
+    profilePages: [
+      page("Edit profile", "https://wellfound.com/profile/edit", true, "2026-12-14"),
+      page("Job-seeking preferences", "https://wellfound.com/profile/edit/preferences", false, "2026-12-14"),
+      page("Account settings", "https://wellfound.com/settings", false, "2026-12-14"),
+    ],
     programPages: [
       page("Applications", "https://wellfound.com/jobs/applications", true),
       page("Archived applications", "https://wellfound.com/jobs/applications/archived", true),
@@ -93,24 +132,53 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   {
     id: "gofractional",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.gofractional),
+    profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.gofractional,
     label: "GoFractional",
     home: "https://www.gofractional.com/",
     sourceIds: ["gofractional"],
     trackerIds: ["gofractional"],
-    profilePages: [page("Edit profile", "https://www.gofractional.com/talent/profile", false)],
+    // Checked live 2026-12-14: /talent/profile redirects to a marketing page; editor lives on app.gofractional.com/profile.
+    profilePages: [
+      page("Edit profile", "https://app.gofractional.com/profile", true, "2026-12-14"),
+      page("Experience", "https://app.gofractional.com/profile/experience", false, "2026-12-14"),
+      page("Preferences", "https://app.gofractional.com/profile/preferences", false, "2026-12-14"),
+    ],
     programPages: [page("Work (applications and engagements)", "https://app.gofractional.com/work", true)],
     notificationPages: [],
     changelogPages: [page("Go Fractional blog", "https://www.gofractional.com/blog", true)],
     signInUrl: "https://www.gofractional.com/login",
+    mcp: {
+      endpoint: "https://www.gofractional.com/mcp",
+      oauth: {
+        authorizeUrl: "https://www.gofractional.com/oauth/authorize",
+        tokenUrl: "https://www.gofractional.com/oauth/token",
+        scope: "mcp",
+        clientIdSetting: "mcpClientId",
+        clientSecretSetting: "mcpClientSecret",
+      },
+      readOnlyTools: [
+        "search_jobs",
+        "get_job",
+        "list_my_applications",
+        "get_my_profile",
+        "get_profile_refresh_guide",
+      ],
+    },
   },
   {
     id: "ateam",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.ateam),
+    profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.ateam,
     label: "A.Team",
     home: "https://platform.a.team/",
     sourceIds: ["ateam"],
     trackerIds: ["ateam"],
-    profilePages: [page("Profile", "https://platform.a.team/profile", false)],
+    publicProfilePattern: "https://platform.a.team/{handle}",
+    // Checked live 2026-12-14: /profile rendered no profile; profiles live at /{handle}.
+    profilePages: [
+      page("Profile", "https://platform.a.team/{handle}", true, "2026-12-14"),
+      page("Account settings", "https://platform.a.team/settings", false, "2026-12-14"),
+    ],
     programPages: [
       page("Mission Control", "https://platform.a.team/mission-control/all", true),
       page("Applied missions", "https://platform.a.team/mission-control/applied", true),
@@ -121,11 +189,17 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   {
     id: "braintrust",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.braintrust),
+    profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.braintrust,
     label: "Braintrust",
     home: "https://app.usebraintrust.com/",
     sourceIds: ["braintrust"],
     trackerIds: ["braintrust"],
-    profilePages: [],
+    // Checked live 2026-12-14.
+    profilePages: [
+      page("Profile", "https://app.usebraintrust.com/profile", true, "2026-12-14"),
+      page("Experience", "https://app.usebraintrust.com/profile/experience", false, "2026-12-14"),
+      page("Preferences", "https://app.usebraintrust.com/profile/preferences", false, "2026-12-14"),
+    ],
     programPages: [page("Applications", "https://app.usebraintrust.com/my-work/applications", true)],
     notificationPages: [],
   },

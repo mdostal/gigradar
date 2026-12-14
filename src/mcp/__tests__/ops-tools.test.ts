@@ -315,12 +315,14 @@ describe("test_custom_source", () => {
 describe("issues", () => {
   it("lists open issues by default and resolves one by id", async () => {
     const id = await raiseIssue({ severity: "warning", source: "test", title: "Needs human verification", message: "m", context: { sourceId: "braintrust" } });
-    const open = parseJsonResult(await callTool("list_issues")) as { id: string }[];
-    expect(open.map((i) => i.id)).toEqual([id]);
+    const open = parseJsonResult(await callTool("list_issues")) as { issues: { id: string }[]; total: number; nextCursor: string | null };
+    expect(open.issues.map((i) => i.id)).toEqual([id]);
+    expect(open.total).toBe(1);
+    expect(open.nextCursor).toBeNull();
 
     expect(parseJsonResult(await callTool("resolve_issue", { id }))).toEqual({ id, resolved: true });
-    expect(parseJsonResult(await callTool("list_issues"))).toEqual([]);
-    expect(parseJsonResult(await callTool("list_issues", { open: false }))).toHaveLength(1);
+    expect(parseJsonResult(await callTool("list_issues"))).toEqual({ issues: [], total: 0, nextCursor: null });
+    expect((parseJsonResult(await callTool("list_issues", { open: false })) as { issues: unknown[] }).issues).toHaveLength(1);
     expectToolError(await callTool("resolve_issue", { id: "missing" }));
   });
 });

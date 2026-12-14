@@ -54,6 +54,14 @@ export const FUNDING_GOALS = [
   "govcon",
 ] as const;
 
+/**
+ * Where the owner stands on an opportunity. `parked` = not now (revisit later),
+ * `passed` = no. Both take it out of `suggestFundingOptions` recommendations
+ * but keep it, and the reasons, readable.
+ */
+export const FUNDING_DECISIONS = ["undecided", "pursue", "parked", "passed"] as const;
+
+export type FundingDecision = (typeof FUNDING_DECISIONS)[number];
 export type FundingJurisdiction = (typeof FUNDING_JURISDICTIONS)[number];
 export type FundingKind = (typeof FUNDING_KINDS)[number];
 export type FundingOpportunityStatus = (typeof FUNDING_OPP_STATUSES)[number];
@@ -151,6 +159,43 @@ export interface StoredFundingOpportunity {
   effortRating: FundingEffortRating | null;
   fitOverride: number | null;
   updatedAt: string;
+  /** The most recently recorded decision, or null when none was recorded. */
+  decision: StoredFundingDecision | null;
+}
+
+export interface FundingDecisionInput {
+  opportunitySlug: string;
+  decision: FundingDecision;
+  /** One or two sentences: why this is the decision. */
+  summary: string;
+  reasonsFor?: string[];
+  reasonsAgainst?: string[];
+  /** Facts still missing that could change the decision. */
+  openQuestions?: string[];
+  /** What would have to change for this to be looked at again. */
+  revisitWhen?: string | null;
+  /** Defaults to now. */
+  decidedAt?: string | null;
+}
+
+export interface StoredFundingDecision {
+  id: number;
+  decision: FundingDecision;
+  summary: string;
+  reasonsFor: string[];
+  reasonsAgainst: string[];
+  openQuestions: string[];
+  revisitWhen: string | null;
+  decidedAt: string;
+}
+
+export interface FundingOpportunityDetail {
+  opportunity: StoredFundingOpportunity;
+  /** Every recorded decision, newest first; the first one is the current one. */
+  decisionHistory: StoredFundingDecision[];
+  /** Score, readiness and match-cash evaluation for this opportunity alone. */
+  evaluation: Omit<FundingRecommendation, "opportunity">;
+  application: StoredFundingApplication | null;
 }
 
 export interface FundingOpportunityFilter {
@@ -254,6 +299,8 @@ export interface FundingSuggestionsResult {
   readyPrereqCount: number;
   totalPrereqCount: number;
   recommendations: FundingRecommendation[];
+  /** Opportunities left out because the owner parked or passed on them, with the reason. */
+  setAside: { slug: string; title: string; decision: FundingDecision; summary: string; revisitWhen: string | null; decidedAt: string }[];
 }
 
 const DEFAULT_PROFILE_ID = "default";
@@ -369,6 +416,19 @@ export function ensureFundingSchema(db: ReturnType<typeof getDb>): void {
       PRIMARY KEY (application_id, person_id)
     );
 
+    CREATE TABLE IF NOT EXISTS funding_decisions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      opportunity_id INTEGER NOT NULL REFERENCES funding_opportunities(id) ON DELETE CASCADE,
+      decision TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      reasons_for_json TEXT NOT NULL DEFAULT '[]',
+      reasons_against_json TEXT NOT NULL DEFAULT '[]',
+      open_questions_json TEXT NOT NULL DEFAULT '[]',
+      revisit_when TEXT,
+      decided_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_funding_decisions_opp ON funding_decisions(opportunity_id, id);
     CREATE INDEX IF NOT EXISTS idx_funding_opps_status ON funding_opportunities(status, jurisdiction, kind);
     CREATE INDEX IF NOT EXISTS idx_funding_apps_stage ON funding_applications(stage, follow_up_at);
   `);
@@ -493,7 +553,36 @@ interface RawOpportunityRow {
   updated_at: string;
 }
 
-function hydrateOpportunity(row: RawOpportunityRow): StoredFundingOpportunity {
+interface RawDecisionRow {
+  id: number;
+  decision: FundingDecision;
+  summary: string;
+  reasons_for_json: string;
+  reasons_against_json: string;
+  open_questions_json: string;
+  revisit_when: string | null;
+  decided_at: string;
+}
+
+// Newest recorded first. Ordered by id, not decided_at: a decision can be
+// backdated, but the last one recorded is always the one that stands.
+function decisionsFor(db: ReturnType<typeof open>, opportunityId: number, limit = -1): StoredFundingDecision[] {
+  const rows = db
+    .prepare("SELECT * FROM funding_decisions WHERE opportunity_id = ? ORDER BY id DESC LIMIT ?")
+    .all(opportunityId, limit) as unknown as RawDecisionRow[];
+  return rows.map((row) => ({
+    id: row.id,
+    decision: row.decision,
+    summary: row.summary,
+    reasonsFor: parseJsonArray<string>(row.reasons_for_json),
+    reasonsAgainst: parseJsonArray<string>(row.reasons_against_json),
+    openQuestions: parseJsonArray<string>(row.open_questions_json),
+    revisitWhen: row.revisit_when,
+    decidedAt: row.decided_at,
+  }));
+}
+
+function hydrateOpportunity(db: ReturnType<typeof open>, row: RawOpportunityRow): StoredFundingOpportunity {
   return {
     id: row.id,
     slug: row.slug,
@@ -518,6 +607,53 @@ function hydrateOpportunity(row: RawOpportunityRow): StoredFundingOpportunity {
     effortRating: row.effort_rating,
     fitOverride: row.fit_override,
     updatedAt: row.updated_at,
+    decision: decisionsFor(db, row.id, 1)[0] ?? null,
+  };
+}
+
+/** Append a decision with its reasons. Earlier decisions stay in the history. */
+export function recordFundingDecision(input: FundingDecisionInput, opts: DbOption = {}): StoredFundingOpportunity {
+  const db = open(opts);
+  const slug = input.opportunitySlug.trim().toLowerCase();
+  const summary = input.summary.trim();
+  if (!summary) throw new Error("Give a summary: why this is the decision.");
+  const row = db
+    .prepare("SELECT * FROM funding_opportunities WHERE slug = ?")
+    .get(slug) as unknown as RawOpportunityRow | undefined;
+  if (!row) throw new Error(`No funding opportunity with slug "${slug}".`);
+
+  db.prepare(`
+    INSERT INTO funding_decisions (
+      opportunity_id, decision, summary, reasons_for_json, reasons_against_json,
+      open_questions_json, revisit_when, decided_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    row.id,
+    input.decision,
+    summary,
+    JSON.stringify(input.reasonsFor ?? []),
+    JSON.stringify(input.reasonsAgainst ?? []),
+    JSON.stringify(input.openQuestions ?? []),
+    input.revisitWhen?.trim() || null,
+    normalizeIsoDate(input.decidedAt) ?? new Date().toISOString(),
+  );
+  return hydrateOpportunity(db, row);
+}
+
+/** Everything needed to discuss one opportunity: facts, score, pursuit, and every decision with its reasons. */
+export function getFundingOpportunity(slug: string, opts: DbOption = {}): FundingOpportunityDetail | null {
+  const db = open(opts);
+  const row = db
+    .prepare("SELECT * FROM funding_opportunities WHERE slug = ?")
+    .get(slug.trim().toLowerCase()) as unknown as RawOpportunityRow | undefined;
+  if (!row) return null;
+  const opportunity = hydrateOpportunity(db, row);
+  const { opportunity: _opportunity, ...evaluation } = createEvaluator(db, "all")(opportunity);
+  return {
+    opportunity,
+    decisionHistory: decisionsFor(db, row.id),
+    evaluation,
+    application: listFundingApplications({}, { db }).find((a) => a.opportunityId === row.id) ?? null,
   };
 }
 
@@ -588,7 +724,7 @@ export function upsertFundingOpportunity(
   const row = db
     .prepare("SELECT * FROM funding_opportunities WHERE slug = ?")
     .get(slug) as unknown as RawOpportunityRow;
-  return hydrateOpportunity(row);
+  return hydrateOpportunity(db, row);
 }
 
 export function listFundingOpportunities(
@@ -619,7 +755,7 @@ export function listFundingOpportunities(
     .prepare(`SELECT * FROM funding_opportunities ${where} ORDER BY COALESCE(fit_override, 0) DESC, COALESCE(max_amount, 0) DESC, title ASC`)
     .all(...params) as unknown as RawOpportunityRow[];
 
-  let items = rows.map(hydrateOpportunity);
+  let items = rows.map((row) => hydrateOpportunity(db, row));
   if (filter.track) {
     const target = filter.track.trim().toLowerCase();
     items = items.filter((o) => o.tracks.some((t) => t.toLowerCase() === target));
@@ -919,38 +1055,24 @@ const EFFORT_SCORE: Record<FundingEffortRating, number> = {
   high: 3,
 };
 
-export function suggestFundingOptions(
-  params: {
-    goal?: FundingGoal;
-    track?: string;
-    jurisdiction?: FundingJurisdiction;
-    includeClosed?: boolean;
-    limit?: number;
-  } = {},
-  opts: DbOption = {},
-): FundingSuggestionsResult {
-  const db = open(opts);
-  const goal: FundingGoal = params.goal ?? "all";
+// Loads the profile, prerequisites and pursuits once and returns the scorer
+// shared by suggestFundingOptions (all opportunities) and
+// getFundingOpportunity (just one).
+function createEvaluator(
+  db: ReturnType<typeof open>,
+  goal: FundingGoal,
+): (opp: StoredFundingOpportunity) => FundingRecommendation {
   const profile = getFundingProfile({ db });
   const prereqs = listFundingPrereqs({ db });
   const prereqByCode = new Map(prereqs.map((p) => [p.code, p]));
   const apps = listFundingApplications({}, { db });
   const appByOppId = new Map(apps.map((a) => [a.opportunityId, a]));
 
-  const opportunities = listFundingOpportunities(
-    {
-      jurisdiction: params.jurisdiction,
-      track: params.track,
-      includeClosed: params.includeClosed ?? false,
-    },
-    { db },
-  );
-
   const profileTrackIds = new Set((profile?.tracks ?? []).map((t) => t.id.toLowerCase()));
   const profileState = profile?.state?.trim().toLowerCase() ?? null;
   const profileCity = profile?.city?.trim().toLowerCase() ?? null;
 
-  const scored: FundingRecommendation[] = opportunities.map((opp) => {
+  return (opp) => {
     const reasons: string[] = [];
     const warnings: string[] = [];
 
@@ -1066,7 +1188,35 @@ export function suggestFundingOptions(
       warnings,
       applicationStage: app?.stage ?? null,
     };
-  });
+  };
+}
+
+export function suggestFundingOptions(
+  params: {
+    goal?: FundingGoal;
+    track?: string;
+    jurisdiction?: FundingJurisdiction;
+    includeClosed?: boolean;
+    limit?: number;
+  } = {},
+  opts: DbOption = {},
+): FundingSuggestionsResult {
+  const db = open(opts);
+  const goal: FundingGoal = params.goal ?? "all";
+  const profile = getFundingProfile({ db });
+  const prereqs = listFundingPrereqs({ db });
+
+  const opportunities = listFundingOpportunities(
+    {
+      jurisdiction: params.jurisdiction,
+      track: params.track,
+      includeClosed: params.includeClosed ?? false,
+    },
+    { db },
+  );
+
+  const isSetAside = (o: StoredFundingOpportunity) => o.decision?.decision === "parked" || o.decision?.decision === "passed";
+  const scored = opportunities.filter((o) => !isSetAside(o)).map(createEvaluator(db, goal));
 
   scored.sort((a, b) => b.fitScore - a.fitScore || (b.opportunity.maxAmount ?? 0) - (a.opportunity.maxAmount ?? 0));
   const limit = params.limit ?? 15;
@@ -1078,5 +1228,13 @@ export function suggestFundingOptions(
     readyPrereqCount: prereqs.filter((p) => p.status === "ready").length,
     totalPrereqCount: prereqs.length,
     recommendations: scored.slice(0, limit),
+    setAside: opportunities.filter(isSetAside).map((o) => ({
+      slug: o.slug,
+      title: o.title,
+      decision: o.decision!.decision,
+      summary: o.decision!.summary,
+      revisitWhen: o.decision!.revisitWhen,
+      decidedAt: o.decision!.decidedAt,
+    })),
   };
 }

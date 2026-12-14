@@ -145,8 +145,11 @@ export const SOURCE_LOGIN_URLS: Record<string, string> = {
  * profile-assist's Full-auto mode against them unsupervised.
  */
 export const SOURCE_PROFILE_URLS: Record<string, string> = {
-  gofractional: "https://www.gofractional.com/talent/profile",
-  ateam: "https://platform.a.team/profile",
+  // Checked live 2026-12-14: /talent/profile redirects to a marketing page; the editor is on app.gofractional.com/profile.
+  gofractional: "https://app.gofractional.com/profile",
+  // Checked live 2026-12-14: /profile rendered no profile; A.Team profiles live at /{handle}.
+  ateam: "https://platform.a.team/{handle}",
+  // Checked live 2026-12-14.
   wellfound: "https://wellfound.com/profile/edit",
   // PANT-1960: a guess, NOT live-verified (no Ladders account was available).
   ladders: "https://www.theladders.com/member/profile",

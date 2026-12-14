@@ -56,8 +56,8 @@ describe("interview tools", () => {
     expect(pipeline).toHaveLength(1);
     expect(pipeline[0]).toMatchObject({ gigKey: KEY, stage: "screen", nextStep: { kind: "attend", at: "2099-03-11T15:00:00.000Z", timeZone: "America/Chicago", label: "Attend the recruiter round with Priya Raman" } });
 
-    expect(parseJsonResult(await callTool("list_interview_rounds", { gigKey: KEY }))).toHaveLength(1);
-    expect(parseJsonResult(await callTool("list_interview_rounds", { gigKey: "exampleboard:none" }))).toEqual([]);
+    expect(parseJsonResult(await callTool("list_interview_rounds", { gigKey: KEY }))).toMatchObject({ rounds: [expect.any(Object)], total: 1, nextCursor: null });
+    expect(parseJsonResult(await callTool("list_interview_rounds", { gigKey: "exampleboard:none" }))).toEqual({ rounds: [], total: 0, nextCursor: null });
   });
 
   it("refuses a time with no zone, a new round with no type, and a round for a gig with no application", async () => {

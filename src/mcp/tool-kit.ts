@@ -111,3 +111,53 @@ export const gigKeySchema = z.string().min(1).describe(GIG_KEY_DESCRIPTION);
 export function notFound(tool: string, what: string, key: string): Error {
   return new Error(`${tool}: no ${what} found with key "${key}"`);
 }
+
+/** Default page size for list_* MCP tools that can grow without bound. */
+export const DEFAULT_LIST_LIMIT = 50;
+
+export const listLimitSchema = z
+  .number()
+  .int()
+  .positive()
+  .optional()
+  .describe(`Maximum number of rows to return (default ${DEFAULT_LIST_LIMIT}).`);
+
+export const listCursorSchema = z
+  .string()
+  .min(1)
+  .optional()
+  .describe("Opaque pagination cursor from a prior call's `nextCursor` to fetch the next page.");
+
+export function encodeCursor(offset: number): string {
+  return Buffer.from(JSON.stringify({ offset }), "utf8").toString("base64url");
+}
+
+export function decodeCursor(cursor: string): number {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+  } catch {
+    throw new Error("Invalid pagination cursor");
+  }
+  const offset = (parsed as { offset?: unknown } | null)?.offset;
+  if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0) {
+    throw new Error("Invalid pagination cursor");
+  }
+  return offset;
+}
+
+export interface PageSlice<T> {
+  items: T[];
+  total: number;
+  nextCursor: string | null;
+}
+
+/** Slice an already stably ordered array into one page with total count and nextCursor. */
+export function paginateList<T>(items: readonly T[], opts: { limit?: number; cursor?: string } = {}): PageSlice<T> {
+  const limit = opts.limit ?? DEFAULT_LIST_LIMIT;
+  const offset = opts.cursor ? decodeCursor(opts.cursor) : 0;
+  const page = items.slice(offset, offset + limit);
+  const nextOffset = offset + page.length;
+  const nextCursor = nextOffset < items.length ? encodeCursor(nextOffset) : null;
+  return { items: page, total: items.length, nextCursor };
+}

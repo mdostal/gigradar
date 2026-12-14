@@ -10,7 +10,9 @@ import "./globals.css";
 import { resolveAppIcon } from "@/lib/app-icons";
 import { readRawConfig } from "@/lib/config/save";
 import { listIssues } from "@/lib/notify/issues";
+import { registerCurrentProcess } from "@/lib/status/code-freshness";
 import { resolveUiTheme } from "@/lib/ui-theme";
+import { CodeFreshnessBanner } from "./code-freshness-banner";
 import { ImportStatus } from "./import-status";
 import { issuesBadgeInfo } from "./issues-badge";
 import { NavHeader } from "./nav-header";
@@ -58,6 +60,7 @@ export function extractGroupSummaries(rawConfig: Record<string, unknown>): { id:
 }
 
 export default function RootLayout({ children }: { children: ReactNode }) {
+  registerCurrentProcess("dashboard");
   const openIssues = listIssues({ open: true });
   const raw = readRawConfig();
   const theme = resolveUiTheme(raw.uiTheme);
@@ -68,6 +71,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     >
       <body className="theme-body min-h-screen antialiased">
         <div className="mx-auto max-w-[88rem] px-6 pt-6">
+          <CodeFreshnessBanner />
           <ImportStatus />
         </div>
         <NavHeader issuesBadge={issuesBadgeInfo(openIssues)} />

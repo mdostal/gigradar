@@ -26,6 +26,7 @@ import { resolveLlmCredential } from "../../lib/config/env-store.js";
 import { loadConfig } from "../../lib/config/load.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { listIssues, resolveIssue, resolveIssuesForSource } from "../../lib/notify/issues.js";
+import { evaluateCodeFreshness } from "../../lib/status/code-freshness.js";
 import { addSource, setSourceEnabled, type AddSourceInput } from "../../lib/sources/add-source.js";
 import { customLlmSource } from "../../lib/sources/custom-llm-source.js";
 import { MATCH_BOARDS, runBoardSetupCheck } from "../../lib/sources/match-board-check.js";
@@ -41,7 +42,7 @@ import { syncTracker } from "../../lib/trackers/reconcile.js";
 import { registerAllTrackers } from "../../lib/trackers/register-all.js";
 import { listTrackers } from "../../lib/trackers/tracker.js";
 import type { Profile, SourceConfig } from "../../lib/types.js";
-import { READ_ONLY, WRITE, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, runTool } from "../tool-kit.js";
+import { DEFAULT_LIST_LIMIT, READ_ONLY, WRITE, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, listCursorSchema, listLimitSchema, paginateList, runTool } from "../tool-kit.js";
 import { redactSecrets } from "./config.js";
 import { MISSING_API_KEY_ERROR } from "./drafts.js";
 
@@ -221,7 +222,11 @@ export async function sourceHealth() {
       openIssues: openIssues.filter((i) => i.context?.sourceId === s.id).length,
     });
   }
-  return { sources, lastScanCycle: getLastScanCycle() ?? null };
+  return {
+    sources,
+    lastScanCycle: getLastScanCycle() ?? null,
+    codeFreshness: evaluateCodeFreshness(),
+  };
 }
 
 export function registerOpsTools(server: McpServer): void {
@@ -389,11 +394,19 @@ export function registerOpsTools(server: McpServer): void {
     "list_issues",
     {
       title: "List issues",
-      description: "List the issues gigradar raised (source fetch failures, logins that need a human, …). Open issues only by default.",
-      inputSchema: { open: z.boolean().optional().describe("true (default) for open issues only, false for every issue.") },
+      description: `List the issues gigradar raised (source fetch failures, logins that need a human, …). Open issues only by default. Returns { issues, total, nextCursor } (up to ${DEFAULT_LIST_LIMIT} per page by default; pass cursor from nextCursor to page).`,
+      inputSchema: {
+        open: z.boolean().optional().describe("true (default) for open issues only, false for every issue."),
+        limit: listLimitSchema,
+        cursor: listCursorSchema,
+      },
       annotations: READ_ONLY,
     },
-    (args) => runTool(() => listIssuesView(args.open ?? true)),
+    (args) =>
+      runTool(() => {
+        const page = paginateList(listIssuesView(args.open ?? true), { limit: args.limit, cursor: args.cursor });
+        return { issues: page.items, total: page.total, nextCursor: page.nextCursor };
+      }),
   );
 
   server.registerTool(

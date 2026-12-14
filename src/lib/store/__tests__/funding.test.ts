@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { getDb, closeDb } from "../db.js";
 import {
+  getFundingOpportunity,
   getFundingProfile,
   listFundingApplications,
   listFundingOpportunities,
   listFundingPrereqs,
+  recordFundingDecision,
   saveFundingProfile,
   startFundingApplication,
   suggestFundingOptions,
@@ -187,5 +189,68 @@ describe("funding store & strategy evaluator", () => {
     expect(updated.stage).toBe("submitted");
     expect(updated.submittedAt).toBeTruthy();
     expect(listFundingApplications({ stage: "submitted" }, { db })).toHaveLength(1);
+  });
+
+  it("keeps each decision with its reasons, and stops ranking what the owner set aside", () => {
+    const db = memoryDb();
+    const loan = { slug: "cdfi-loan", title: "CDFI Loan", agency: "Local CDFI", jurisdiction: "regional", kind: "loan", maxAmount: 50000 } as const;
+    upsertFundingOpportunity(loan, { db });
+    upsertFundingOpportunity({ slug: "state-grant", title: "State Grant", agency: "State", jurisdiction: "state", kind: "grant" }, { db });
+    expect(getFundingOpportunity("cdfi-loan", { db })?.opportunity.decision).toBeNull();
+
+    recordFundingDecision({ opportunitySlug: "cdfi-loan", decision: "undecided", summary: "Could front a grant match." }, { db });
+    expect(suggestFundingOptions({}, { db }).recommendations).toHaveLength(2);
+
+    recordFundingDecision(
+      {
+        opportunitySlug: "CDFI-Loan",
+        decision: "parked",
+        summary: "Debt does not fit this stage.",
+        reasonsFor: ["Could front the cash match"],
+        reasonsAgainst: ["Repaid whether or not the product ships"],
+        openQuestions: ["Interest rate"],
+        revisitWhen: "A grant is approved and only the match is missing",
+        decidedAt: "2026-01-02",
+      },
+      { db },
+    );
+    // Re-saving the program's facts must not lose the decision.
+    upsertFundingOpportunity({ ...loan, maxAmount: 60000 }, { db });
+
+    const detail = getFundingOpportunity("cdfi-loan", { db });
+    expect(detail?.opportunity.maxAmount).toBe(60000);
+    expect(detail?.opportunity.decision).toMatchObject({
+      decision: "parked",
+      reasonsFor: ["Could front the cash match"],
+      reasonsAgainst: ["Repaid whether or not the product ships"],
+      openQuestions: ["Interest rate"],
+      decidedAt: "2026-01-02",
+    });
+    expect(detail?.decisionHistory.map((d) => d.decision)).toEqual(["parked", "undecided"]);
+    expect(detail?.application).toBeNull();
+
+    const result = suggestFundingOptions({}, { db });
+    expect(result.recommendations.map((r) => r.opportunity.slug)).toEqual(["state-grant"]);
+    expect(result.setAside).toEqual([
+      {
+        slug: "cdfi-loan",
+        title: "CDFI Loan",
+        decision: "parked",
+        summary: "Debt does not fit this stage.",
+        revisitWhen: "A grant is approved and only the match is missing",
+        decidedAt: "2026-01-02",
+      },
+    ]);
+
+    recordFundingDecision({ opportunitySlug: "cdfi-loan", decision: "pursue", summary: "Grant approved." }, { db });
+    expect(suggestFundingOptions({}, { db }).setAside).toEqual([]);
+  });
+
+  it("rejects a decision on an unknown program or without a reason", () => {
+    const db = memoryDb();
+    expect(getFundingOpportunity("missing", { db })).toBeNull();
+    expect(() => recordFundingDecision({ opportunitySlug: "missing", decision: "parked", summary: "No" }, { db })).toThrow(/No funding opportunity/);
+    upsertFundingOpportunity({ slug: "x", title: "X", agency: "A", jurisdiction: "state", kind: "grant" }, { db });
+    expect(() => recordFundingDecision({ opportunitySlug: "x", decision: "parked", summary: "  " }, { db })).toThrow(/summary/);
   });
 });
