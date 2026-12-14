@@ -6,20 +6,77 @@ import { fetchAndExtractLink } from "../profile-ingestion/extract.js";
 import type { DbOption } from "../store/gigs.js";
 import { latestProfileViews, recordProfileSnapshots } from "../store/profile-snapshots.js";
 import { readProfile, selectorsForProfile } from "./profile-extractors.js";
-import { diffProfileFields, ProfileCaptureSchema, ProfileUrlSchema, ProfileViewSchema, type ProfileSnapshot } from "./profile-snapshot.js";
+import {
+  diffProfileFields,
+  mergeProfileFields,
+  ProfileCaptureSchema,
+  ProfileUrlSchema,
+  ProfileViewSchema,
+  type ProfileFields,
+  type ProfileSnapshot,
+  type ProfileView,
+} from "./profile-snapshot.js";
 import { parseAccounts } from "./registry.js";
+
+export class ProfileLayoutChangedError extends Error {
+  readonly code = "LAYOUT_CHANGED" as const;
+  readonly platform: string;
+  readonly url?: string;
+
+  constructor(platform: string, url?: string) {
+    const where = url ? ` (${url})` : "";
+    super(`Profile layout changed for ${platform}${where}: the page rendered content, but no usable profile fields were extracted.`);
+    this.name = "ProfileLayoutChangedError";
+    this.platform = platform;
+    this.url = url;
+  }
+}
+
+/** True when parsed HTML clearly rendered a real page (not an empty shell or sign-in wall). */
+export function looksLikeRenderedPage(document: Document): boolean {
+  const roots = [document.body, document.documentElement, document].filter(Boolean) as ParentNode[];
+  const rawText = roots.map((r) => (r as { textContent?: string | null }).textContent ?? "").join(" ");
+  const fallbackText = rawText.trim()
+    ? rawText
+    : Array.from(document.querySelectorAll("main, section, article, h1, h2, p, div, form, label"))
+      .map((el) => el.textContent ?? "")
+      .join(" ");
+  const text = fallbackText.replace(/\s+/g, " ").trim();
+  const hasStructure = Boolean(document.querySelector("main, section, article, h1, h2, form, input, textarea"));
+  return text.length >= 60 || (hasStructure && text.length >= 20);
+}
+
+const ProfilePageInputSchema = z.strictObject({
+  html: z.string().min(1).max(5_000_000),
+  url: ProfileUrlSchema.optional(),
+});
 
 export const ImportProfileInputSchema = z.strictObject({
   accountId: z.string().min(1),
   snapshot: ProfileCaptureSchema.optional(),
   html: z.string().min(1).max(5_000_000).optional(),
+  pages: z.array(ProfilePageInputSchema).min(1).max(20).optional()
+    .describe("Multiple profile tabs or detail pages whose extracted fields merge into one snapshot."),
   fetchWebsite: z.literal(true).optional(),
+  merge: z.boolean().optional().describe("When true, merge extracted fields into the latest stored snapshot for the same view."),
   view: ProfileViewSchema.optional().describe("View to use when the capture has no explicit view."),
   url: ProfileUrlSchema.optional().describe("Page address for saved HTML and relative profile links."),
   takenAt: z.iso.datetime({ offset: true }).optional(),
-}).refine(({ snapshot, html, fetchWebsite }) =>
-  [snapshot, html, fetchWebsite].filter((value) => value !== undefined).length === 1,
-{ message: "Provide exactly one of snapshot, html, or fetchWebsite." });
+}).refine(({ snapshot, html, pages, fetchWebsite }) =>
+  [snapshot, html, pages, fetchWebsite].filter((value) => value !== undefined).length === 1,
+{ message: "Provide exactly one of snapshot, html, pages, or fetchWebsite." });
+
+function pruneEmptyFields(fields: ProfileFields): ProfileFields {
+  const copy: ProfileFields = { ...fields };
+  for (const field of ["titles", "skills", "links", "completenessHints", "employment"] as const) {
+    if (!copy[field]?.length) delete copy[field];
+  }
+  return copy;
+}
+
+function hasUsableField(fields: ProfileFields): boolean {
+  return Object.values(fields).some((value) => value !== undefined);
+}
 
 export async function importProfileSnapshot(
   input: z.input<typeof ImportProfileInputSchema>,
@@ -31,7 +88,7 @@ export async function importProfileSnapshot(
   if (!account) throw new Error("Profile import requires a configured account id.");
 
   let html = args.html;
-  let url = args.url ?? args.snapshot?.url ?? account.profileUrl;
+  let url = args.url ?? args.snapshot?.url ?? args.pages?.[0]?.url ?? account.profileUrl;
   if (args.fetchWebsite) {
     if (account.platform !== "website" || !account.profileUrl || args.url) {
       throw new Error("Website fetch requires a website account with a configured profileUrl.");
@@ -42,22 +99,63 @@ export async function importProfileSnapshot(
     html = result.html;
   }
 
-  const capture = args.snapshot ?? ProfileCaptureSchema.parse(
-    readProfile(parseHTML(html ?? "").document, url ?? "", selectorsForProfile(account.platform)),
-  );
   const takenAt = new Date(args.takenAt ?? Date.now()).toISOString();
-  const snapshots: ProfileSnapshot[] = capture.views.map(({ view, ...fields }) => {
-    // Missing and empty lists have the same meaning in both input formats.
-    for (const field of ["titles", "skills", "links", "completenessHints", "employment"] as const) {
-      if (!fields[field]?.length) delete fields[field];
+  const selectors = selectorsForProfile(account.platform);
+  const existingByView = args.merge
+    ? new Map(latestProfileViews(account.id, account.platform, opts).map((snap) => [snap.view, snap]))
+    : new Map<ProfileView, ProfileSnapshot>();
+
+  let snapshots: ProfileSnapshot[];
+
+  if (args.pages) {
+    const mergedByView = new Map<ProfileView, { url?: string; fields: ProfileFields }>();
+    let anyRendered = false;
+    for (const page of args.pages) {
+      const pageUrl = page.url ?? url ?? "";
+      const { document } = parseHTML(page.html);
+      if (looksLikeRenderedPage(document)) anyRendered = true;
+      const capture = ProfileCaptureSchema.parse(readProfile(document, pageUrl, selectors));
+      for (const { view, ...rawFields } of capture.views) {
+        const cleaned = pruneEmptyFields(rawFields);
+        if (!hasUsableField(cleaned)) continue;
+        const resolvedView = view ?? args.view ?? "public";
+        const prev = mergedByView.get(resolvedView);
+        mergedByView.set(resolvedView, {
+          url: prev?.url ?? (page.url ?? url),
+          fields: prev ? mergeProfileFields(prev.fields, cleaned) : cleaned,
+        });
+      }
     }
-    if (!Object.values(fields).some((value) => value !== undefined)) {
+    if (mergedByView.size === 0) {
+      if (anyRendered) throw new ProfileLayoutChangedError(account.platform, url);
       throw new Error("No profile fields were found. Check that the saved page shows the profile.");
     }
-    return { accountId: account.id, platform: account.platform, takenAt, view: view ?? args.view ?? "public", url, fields };
-  });
-  if (new Set(snapshots.map(({ view }) => view)).size !== snapshots.length) {
-    throw new Error("A capture must contain at most one snapshot per profile view.");
+    snapshots = Array.from(mergedByView.entries()).map(([view, entry]) => {
+      const existing = existingByView.get(view);
+      const fields = existing ? mergeProfileFields(existing.fields, entry.fields) : entry.fields;
+      return { accountId: account.id, platform: account.platform, takenAt, view, url: entry.url, fields };
+    });
+  } else {
+    let rendered = false;
+    const capture = args.snapshot ?? (() => {
+      const { document } = parseHTML(html ?? "");
+      rendered = looksLikeRenderedPage(document);
+      return ProfileCaptureSchema.parse(readProfile(document, url ?? "", selectors));
+    })();
+    snapshots = capture.views.map(({ view, ...rawFields }) => {
+      const cleaned = pruneEmptyFields(rawFields);
+      if (!hasUsableField(cleaned)) {
+        if (rendered) throw new ProfileLayoutChangedError(account.platform, url);
+        throw new Error("No profile fields were found. Check that the saved page shows the profile.");
+      }
+      const resolvedView = view ?? args.view ?? "public";
+      const existing = existingByView.get(resolvedView);
+      const fields = existing ? mergeProfileFields(existing.fields, cleaned) : cleaned;
+      return { accountId: account.id, platform: account.platform, takenAt, view: resolvedView, url, fields };
+    });
+    if (new Set(snapshots.map(({ view }) => view)).size !== snapshots.length) {
+      throw new Error("A capture must contain at most one snapshot per profile view.");
+    }
   }
 
   const imported = recordProfileSnapshots(snapshots, opts);
