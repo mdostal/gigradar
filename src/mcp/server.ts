@@ -53,6 +53,7 @@ import { registerCareerInterviewTools } from "./tools/career-interview.js";
 import { registerEpisodeTools } from "./tools/episodes.js";
 import { registerT3ApplyTools } from "./tools/t3-apply.js";
 import { registerTailoredResumeTools } from "./tools/tailored-resumes.js";
+import { registerFundingTools } from "./tools/funding.js";
 
 // Registers every built-in source's side-effecting registerSource() call —
 // runRadar() only ever looks sources up by id (getSource()), so without
@@ -118,6 +119,7 @@ export function createServer(): McpServer {
   registerCareerInterviewTools(server);
   registerEpisodeTools(server);
   registerTailoredResumeTools(server);
+  registerFundingTools(server);
   registerApps(server);
   return server;
 }

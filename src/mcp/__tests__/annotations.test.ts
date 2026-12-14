@@ -155,6 +155,16 @@ const EXPECTED = {
   mark_scheduling_answered: WRITE_IDEMPOTENT,
   set_scheduling_policy: WRITE_IDEMPOTENT,
   confirm_scheduling_booking: WRITE_IDEMPOTENT,
+  get_funding_profile: READ_ONLY,
+  save_funding_profile: WRITE_IDEMPOTENT,
+  list_funding_opportunities: READ_ONLY,
+  upsert_funding_opportunity: WRITE_IDEMPOTENT,
+  suggest_funding_options: READ_ONLY,
+  list_funding_prereqs: READ_ONLY,
+  upsert_funding_prereq: WRITE_IDEMPOTENT,
+  list_funding_applications: READ_ONLY,
+  start_funding_application: WRITE_IDEMPOTENT,
+  update_funding_application: WRITE_IDEMPOTENT,
 } as const;
 
 /** Tools that discard data: the gig merge, and deleting a stored resume (PANT-1558). */
