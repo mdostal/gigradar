@@ -26,6 +26,7 @@ import { resolveLlmCredential } from "../../lib/config/env-store.js";
 import { loadConfig } from "../../lib/config/load.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { listIssues, resolveIssue, resolveIssuesForSource } from "../../lib/notify/issues.js";
+import { evaluateCodeFreshness } from "../../lib/status/code-freshness.js";
 import { addSource, setSourceEnabled, type AddSourceInput } from "../../lib/sources/add-source.js";
 import { customLlmSource } from "../../lib/sources/custom-llm-source.js";
 import { MATCH_BOARDS, runBoardSetupCheck } from "../../lib/sources/match-board-check.js";
@@ -221,7 +222,11 @@ export async function sourceHealth() {
       openIssues: openIssues.filter((i) => i.context?.sourceId === s.id).length,
     });
   }
-  return { sources, lastScanCycle: getLastScanCycle() ?? null };
+  return {
+    sources,
+    lastScanCycle: getLastScanCycle() ?? null,
+    codeFreshness: evaluateCodeFreshness(),
+  };
 }
 
 export function registerOpsTools(server: McpServer): void {

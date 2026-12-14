@@ -22,6 +22,7 @@ import {
 } from "../../lib/config/raw-config-views.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { readDailyConfig } from "../../lib/daily/settings.js";
+import { evaluateCodeFreshness } from "../../lib/status/code-freshness.js";
 import { listAssessmentHistory } from "../../lib/store/assessments.js";
 import { computeAssessmentAnalytics } from "../../lib/metrics/assessment-analytics.js";
 import {
@@ -265,6 +266,7 @@ export async function statusSummary(groupId?: string) {
       lastT3ScheduledSweepIncompleteSourceIds: scheduled?.incompleteSourceIds ?? null,
     },
     waitingOnMe: listInboxFollowups(gigs, !groupId).map(({ gmailUrl: _gmailUrl, ...followup }) => followup),
+    codeFreshness: evaluateCodeFreshness(),
   };
 }
 

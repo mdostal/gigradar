@@ -60,7 +60,7 @@ export interface StaleSourceIssueNote {
 export interface CodeFreshnessDeps {
   db?: DbOption["db"];
   now?: () => number;
-  env?: NodeJS.ProcessEnv;
+  env?: Record<string, string | undefined>;
   platform?: NodeJS.Platform;
   getCheckoutState?: (opts?: { includeRemote?: boolean }) => CheckoutState;
   checkRemoteBehind?: () => number | null;
@@ -78,7 +78,7 @@ export function resetCodeFreshnessCache(): void {
   loadedProcessByRole.clear();
 }
 
-export function isPackagedBuild(env: NodeJS.ProcessEnv = process.env): boolean {
+export function isPackagedBuild(env: Record<string, string | undefined> = process.env): boolean {
   return (
     env.GIGRADAR_PACKAGED === "1" ||
     env.GIGRADAR_TAURI === "1" ||
@@ -86,7 +86,7 @@ export function isPackagedBuild(env: NodeJS.ProcessEnv = process.env): boolean {
   );
 }
 
-export function detectLaunchMode(env: NodeJS.ProcessEnv = process.env): ProcessLaunchMode {
+export function detectLaunchMode(env: Record<string, string | undefined> = process.env): ProcessLaunchMode {
   if (
     env.GIGRADAR_TAURI === "1" ||
     env.GIGRADAR_DESKTOP === "1" ||
@@ -139,7 +139,7 @@ export function formatRestartStep(
   }
 }
 
-export function readAppVersion(env: NodeJS.ProcessEnv = process.env): string {
+export function readAppVersion(env: Record<string, string | undefined> = process.env): string {
   if (env.GIGRADAR_APP_VERSION && env.GIGRADAR_APP_VERSION.trim()) {
     return env.GIGRADAR_APP_VERSION.trim();
   }
@@ -222,7 +222,7 @@ export function checkGitRemoteBehind(
 }
 
 export function readCheckoutState(
-  opts: { includeRemote?: boolean; env?: NodeJS.ProcessEnv; now?: () => number; checkRemoteBehind?: () => number | null } = {},
+  opts: { includeRemote?: boolean; env?: Record<string, string | undefined>; now?: () => number; checkRemoteBehind?: () => number | null } = {},
 ): CheckoutState {
   const env = opts.env ?? process.env;
   const version = readAppVersion(env);

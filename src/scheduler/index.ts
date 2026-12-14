@@ -62,6 +62,7 @@ import { registerAllTrackers } from "../lib/trackers/register-all.js";
 import { getDraft, gigKey, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
 import { KEEPALIVE_TARGETS, keepAliveSession } from "../lib/auth/session-keepalive.js";
 import { getSubmitAdapter } from "../lib/submit/adapter.js";
+import { formatStaleSourceIssueNote, registerCurrentProcess, type StaleSourceIssueNote } from "../lib/status/code-freshness.js";
 import type { ApplyProfileConfig, Config, Gig, MatchResult, SourceConfig } from "../lib/types.js";
 import { BackoffTracker, DEFAULT_MAX_BACKOFF_MS } from "./backoff.js";
 
@@ -133,6 +134,8 @@ export interface SchedulerOptions {
   runDailyEpisodeIntakeFn?: typeof runDailyEpisodeIntake;
   /** PANT-1910: rebuilds the daily brief of each line that is due; returns the rebuilt group ids. Injectable for tests. */
   refreshDailyBriefsFn?: typeof refreshDueDailyBriefs;
+  /** PANT-2530: injectable stale-code check for source-failure issues. Defaults to formatStaleSourceIssueNote("scheduler"). */
+  staleIssueNoteFn?: () => StaleSourceIssueNote | null;
 }
 
 export interface SchedulerHandle {
@@ -497,6 +500,9 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   const exitFn = options.exitFn ?? ((code: number) => process.exit(code));
   const keepAliveSessionFn = options.keepAliveSessionFn ?? keepAliveSession;
   const keepaliveIntervalCron = options.keepaliveIntervalCron ?? DEFAULT_KEEPALIVE_INTERVAL_CRON;
+  const staleIssueNoteFn = options.staleIssueNoteFn ?? (() => formatStaleSourceIssueNote("scheduler", { now: nowFn }));
+
+  registerCurrentProcess("scheduler", { now: nowFn });
 
   let stopped = false;
   let idleTimer: TimeoutHandle | undefined;
@@ -680,17 +686,20 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
       // generic "Source fetch failed" -- a DIFFERENT (source, title)
       // dedupe key, so the two issue types never collide/mask each other
       // for the same source.
+      const staleNote = result.errors.length > 0 ? staleIssueNoteFn() : null;
       for (const e of result.errors) {
+        const message = staleNote ? `${e.message}\n\n${staleNote.messageSuffix}` : e.message;
         if (e.needsVerification) {
           await raiseIssue({
             severity: "warning",
             source: `runRadar:${e.sourceId}`,
             title: e.outcome === "needs-sign-in" ? "Needs sign-in" : "Needs human verification",
-            message: e.message,
+            message,
             context: {
               sourceId: e.sourceId,
               blockedUrl: e.blockedUrl,
               ...(e.outcome && { outcome: e.outcome, pageUrls: e.pageUrls, importCall: e.importCall }),
+              ...(staleNote ? staleNote.context : {}),
             },
           });
         } else {
@@ -698,8 +707,11 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
             severity: "warning",
             source: `runRadar:${e.sourceId}`,
             title: "Source fetch failed",
-            message: e.message,
-            context: { sourceId: e.sourceId },
+            message,
+            context: {
+              sourceId: e.sourceId,
+              ...(staleNote ? staleNote.context : {}),
+            },
           });
         }
       }
