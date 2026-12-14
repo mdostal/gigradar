@@ -102,6 +102,8 @@ export interface SourcePreset {
   suggestsGmailDigest?: boolean;
   /** platform-aware-application-drafting epic: this platform's real application UX, when known with real confidence -- see DraftFormat's own doc comment (types.ts). Omitted means "no specific knowledge", not "cover-letter" -- sourceConfigFromPreset() only sets SourceConfig.applicationFormat when this is present, so an unset preset still falls back through Source.applicationFormat/the "cover-letter" default the normal way. */
   applicationFormat?: SourceConfig["applicationFormat"];
+  /** True when this preset maps to a registered built-in Source adapter (omits kind: "custom-llm" so runner.ts resolves getSource(id)). */
+  builtin?: boolean;
 }
 
 export const SOURCE_PRESETS: SourcePreset[] = [
@@ -302,6 +304,74 @@ export const SOURCE_PRESETS: SourcePreset[] = [
         "extracted Gig's own url. Mixed seniority, not exclusively fractional/contract -- expect some full-time listings mixed in.",
     },
   },
+  {
+    id: "hn-builders",
+    label: "Hacker News Builders & RFPs",
+    description: "Opt-in built-in feed scanning Hacker News Ask HN / Who is hiring / Freelancer threads via Algolia for high-intent builder, fractional CTO, AI automation, and RFP requests.",
+    builtin: true,
+    applicationFormat: "proposal",
+    settings: {
+      url: "https://news.ycombinator.com/",
+      hint:
+        "Built-in HN Algolia adapter: queries recent Ask HN, Who is hiring, and Freelancer threads for high-intent buyer/hiring/build-request posts while filtering out SEEKING WORK self-promotion.",
+      queries: ["SEEKING FREELANCER", "fractional CTO", "looking for developer AI automation", "RFP software"],
+      lookbackDays: 30,
+    },
+  },
+  {
+    id: "reddit-forhire",
+    label: "Reddit ForHire & Startup Build Requests",
+    description: "Opt-in built-in feed scanning public Reddit JSON endpoints across startup and hiring subreddits for buyer-intent build requests.",
+    builtin: true,
+    applicationFormat: "proposal",
+    settings: {
+      url: "https://www.reddit.com/r/forhire/",
+      hint:
+        "Built-in Reddit JSON adapter: scans configurable subreddits (defaulting to forhire, freelance_forhire, startups, SaaS, AI_Agents, Entrepreneur) for [Hiring] and build-request posts while filtering out [For Hire] and sub-$500 budgets.",
+      subreddits: ["forhire", "freelance_forhire", "startups", "SaaS", "AI_Agents", "Entrepreneur"],
+      minBudgetUsd: 500,
+    },
+  },
+  {
+    id: "sam-gov-rfps",
+    label: "SAM.gov Federal RFPs & Sources Sought",
+    description: "Opt-in built-in feed querying SAM.gov Public Opportunities API for IT, AI, software, and R&D/drone NAICS solicitations and Sources Sought notices (requires SAM_GOV_API_KEY).",
+    builtin: true,
+    applicationFormat: "proposal",
+    settings: {
+      url: "https://sam.gov/content/opportunities",
+      hint:
+        "Built-in SAM.gov API adapter: queries active federal Opportunities across NAICS 541511, 541512, 541519, and 541715. Set SAM_GOV_API_KEY in the environment to enable live fetches.",
+      naicsCodes: ["541511", "541512", "541519", "541715"],
+      noticeTypes: ["r", "k", "o"],
+    },
+  },
+  {
+    id: "state-rfp-boards",
+    label: "State & Local RFP Procurement Boards",
+    description: "Opt-in built-in RSS/HTML procurement parser for state and municipal RFP boards (defaults to Nebraska DAS State Purchasing Bureau & Omaha/Douglas County).",
+    builtin: true,
+    applicationFormat: "proposal",
+    settings: {
+      url: "https://das.nebraska.gov/materiel/bid-opportunities.html",
+      hint:
+        "Built-in state/local procurement RSS & HTML parser: extracts solicitation numbers, titles, agencies, links, and closing deadlines (closesAt) from configured state and municipal bid portals.",
+      feeds: [
+        {
+          id: "nebraska-das",
+          agency: "Nebraska DAS State Purchasing Bureau",
+          url: "https://das.nebraska.gov/materiel/bid-opportunities.html",
+          format: "html",
+        },
+        {
+          id: "omaha-douglas",
+          agency: "City of Omaha / Douglas County Procurement",
+          url: "https://procurement.cityofomaha.org/bids",
+          format: "html",
+        },
+      ],
+    },
+  },
 ];
 
 /**
@@ -325,7 +395,7 @@ export function sourceConfigFromPreset(preset: SourcePreset, existingIds: Iterab
   return {
     id,
     enabled: true,
-    kind: "custom-llm",
+    ...(preset.builtin ? {} : { kind: "custom-llm" as const }),
     settings: preset.settings,
     ...(preset.applicationFormat ? { applicationFormat: preset.applicationFormat } : {}),
   };

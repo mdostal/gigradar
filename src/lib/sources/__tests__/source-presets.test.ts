@@ -22,7 +22,7 @@ import { SOURCE_PRESETS, sourceConfigFromPreset } from "../source-presets.js";
 import { SourceConfigSchema } from "../../config/schema.js";
 
 describe("SOURCE_PRESETS", () => {
-  it("ships exactly the owner-confirmed list of 12 presets", () => {
+  it("ships the curated presets including opt-in RFP and high-intent forum presets", () => {
     expect(SOURCE_PRESETS.map((p) => p.id).sort()).toEqual([
       "ashby",
       "btg",
@@ -30,9 +30,13 @@ describe("SOURCE_PRESETS", () => {
       "contra",
       "greenhouse",
       "gun-io",
+      "hn-builders",
       "indeed",
       "landing-jobs",
+      "reddit-forhire",
+      "sam-gov-rfps",
       "shiny",
+      "state-rfp-boards",
       "welcome-to-the-jungle",
       "workable",
       "zoho-recruit",
@@ -54,7 +58,7 @@ describe("SOURCE_PRESETS", () => {
       });
 
       it("validates against SourceConfigSchema when wrapped as a real SourceConfig", () => {
-        const config = { id: preset.id, enabled: true, kind: "custom-llm", settings: preset.settings };
+        const config = sourceConfigFromPreset(preset, []);
         const result = SourceConfigSchema.safeParse(config);
         expect(result.success).toBe(true);
       });
@@ -87,7 +91,19 @@ describe("SOURCE_PRESETS", () => {
   });
 
   it("every other preset leaves customAuth unset (all public by default)", () => {
-    for (const id of ["welcome-to-the-jungle", "zoho-recruit", "greenhouse", "ashby", "workable", "contra", "landing-jobs"]) {
+    for (const id of [
+      "welcome-to-the-jungle",
+      "zoho-recruit",
+      "greenhouse",
+      "ashby",
+      "workable",
+      "contra",
+      "landing-jobs",
+      "hn-builders",
+      "reddit-forhire",
+      "sam-gov-rfps",
+      "state-rfp-boards",
+    ]) {
       const preset = SOURCE_PRESETS.find((p) => p.id === id)!;
       expect(preset.settings.customAuth, id).toBeUndefined();
     }
@@ -116,6 +132,10 @@ describe("SOURCE_PRESETS", () => {
       workable: true,
       contra: false,
       "landing-jobs": false,
+      "hn-builders": false,
+      "reddit-forhire": false,
+      "sam-gov-rfps": false,
+      "state-rfp-boards": false,
     };
     for (const [id, expected] of Object.entries(digestExpected)) {
       const preset = SOURCE_PRESETS.find((p) => p.id === id)!;
@@ -130,6 +150,15 @@ describe("sourceConfigFromPreset", () => {
   it("produces a SourceConfig with kind: custom-llm and settings matching the preset's settings exactly", () => {
     const config = sourceConfigFromPreset(zoho, []);
     expect(config).toEqual({ id: "zoho-recruit", enabled: true, kind: "custom-llm", settings: zoho.settings });
+  });
+
+  it("omits kind for builtin presets so runner.ts resolves the registered built-in adapter", () => {
+    const hn = SOURCE_PRESETS.find((p) => p.id === "hn-builders")!;
+    const config = sourceConfigFromPreset(hn, []);
+    expect(config.kind).toBeUndefined();
+    expect(config.id).toBe("hn-builders");
+    expect(config.enabled).toBe(true);
+    expect(SourceConfigSchema.safeParse(config).success).toBe(true);
   });
 
   it("uses the preset's own id when it is not already taken", () => {

@@ -42,5 +42,6 @@ export async function registerAllSources(): Promise<void> {
     import("./jobgether.js"),
     import("./job-board-sources.js"),
     import("./free-board-sources.js"),
+    import("./rfp-board-sources.js"),
   ]);
 }

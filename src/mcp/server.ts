@@ -53,6 +53,7 @@ import { registerCareerInterviewTools } from "./tools/career-interview.js";
 import { registerEpisodeTools } from "./tools/episodes.js";
 import { registerT3ApplyTools } from "./tools/t3-apply.js";
 import { registerTailoredResumeTools } from "./tools/tailored-resumes.js";
+import { registerAnalyticsTools } from "./tools/analytics.js";
 
 // Registers every built-in source's side-effecting registerSource() call —
 // runRadar() only ever looks sources up by id (getSource()), so without
@@ -79,6 +80,7 @@ import "../lib/sources/gofractional.js";
 import "../lib/sources/ladders.js";
 import "../lib/sources/job-board-sources.js";
 import "../lib/sources/free-board-sources.js";
+import "../lib/sources/rfp-board-sources.js";
 import "../lib/sources/fractionaljobs.js";
 import "../lib/sources/fractionus.js";
 import "../lib/sources/fractionalfinders.js";
@@ -118,6 +120,7 @@ export function createServer(): McpServer {
   registerCareerInterviewTools(server);
   registerEpisodeTools(server);
   registerTailoredResumeTools(server);
+  registerAnalyticsTools(server);
   registerApps(server);
   return server;
 }

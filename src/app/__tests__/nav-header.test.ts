@@ -22,6 +22,7 @@ describe("NAV_LINKS", () => {
       { href: "/apply", label: "Apply" },
       { href: "/applied", label: "Applied" },
       { href: "/pipeline", label: "Pipeline" },
+      { href: "/analytics", label: "Analytics" },
       { href: "/profile-assist", label: "Profile assist" },
     ]);
   });
