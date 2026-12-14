@@ -175,6 +175,18 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `propose_config_edit` | read-only | Dry run of `save_config_section` with the same arguments: validates the edit and returns every value that would change (`path`, `before`, `after`; floors and secrets masked). Writes nothing; the agent shows the changes and saves only after the user approves. |
 | `save_config_section` | write | Replace whole sections: `profile`, `groups` (needs, role area, rates, rank buckets), `schedule` (cron), and the auto-draft / notify / auto-prep toggles. Validated before anything is written. |
 | `update_account` | write, idempotent | Add an account, replace the one with the same id, or remove one (`removeId`). `signIn.credentialRef` takes only an `env:` reference. Never edits a profile on the platform. |
+| `get_funding_profile` | read-only | Read the stored business funding profile, NAICS codes, active project tracks, and match-capital parameters. |
+| `save_funding_profile` | write, idempotent | Create or update the local business funding profile used to evaluate grants, loans, tax credits, and GovCon programs. |
+| `list_funding_opportunities` | read-only | List stored government grants, matching funds, SBA/CDFI loans, tax credits, incubators, and GovCon programs. |
+| `get_funding_opportunity` | read-only | Read one funding program in full: terms, fit score, missing prerequisites, pursuit, and every recorded decision with its reasons. |
+| `record_funding_decision` | write | Record where the owner stands (undecided, pursue, parked, passed) with reasons for and against, open questions, and what would reopen it. Appends to the history. |
+| `upsert_funding_opportunity` | write, idempotent | Add or update a funding opportunity in the local catalog keyed by unique slug. |
+| `suggest_funding_options` | read-only | Rank stored funding opportunities against the business profile, project tracks, goal, and prerequisite readiness. |
+| `list_funding_prereqs` | read-only | List reusable funding readiness prerequisites (registrations, tax/E-Verify, certifications, financial artifacts) and statuses. |
+| `upsert_funding_prereq` | write, idempotent | Record or update a reusable funding readiness prerequisite keyed by code. |
+| `list_funding_applications` | read-only | List tracked funding pursuits, checklists, follow-up dates, and linked advisor contacts. |
+| `start_funding_application` | write, idempotent | Start or update a funding pursuit, auto-populating prerequisite checklist items and linking advisor/program-officer contacts. |
+| `update_funding_application` | write, idempotent | Advance stage, update checklist items, record draft notes or follow-up dates, and attach advisor contacts to a funding pursuit. |
 
 ### Submitting
 
