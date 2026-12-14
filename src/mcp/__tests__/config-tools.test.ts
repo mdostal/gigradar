@@ -170,9 +170,13 @@ describe("save_resume_rules", () => {
       description: "Build an agentic AI platform.", url: "https://example.test/job",
     }] }]);
     const key = "email-alerts:1";
-    expect(parseJsonResult(await callTool("list_gigs"))).toMatchObject([{
-      key, resumeChoice: { resumeId: "agentic", source: "rule", reason: expect.stringContaining("agentic AI") },
-    }]);
+    expect(parseJsonResult(await callTool("list_gigs"))).toMatchObject({
+      gigs: [{
+        key, resumeChoice: { resumeId: "agentic", source: "rule", reason: expect.stringContaining("agentic AI") },
+      }],
+      total: 1,
+      nextCursor: null,
+    });
     setResumeOverride(key, "engineering");
     expect(parseJsonResult(await callTool("get_gig", { key }))).toMatchObject({
       resumeChoice: { resumeId: "engineering", source: "override" },

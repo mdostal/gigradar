@@ -90,5 +90,5 @@ it("imports a folder past a bad file, serves the tree, and applies a saved rule 
 it("refuses a rule that is not one of the known shapes", async () => {
   const result = await callTool("save_profile_rule", { topic: "x", statement: "Fix it.", rule: { op: "set-dates", name: "Dispatch Engineer" } });
   expect(result.isError).toBe(true);
-  expect(parseJsonResult(await callTool("list_answers"))).toEqual({ answers: [] });
+  expect(parseJsonResult(await callTool("list_answers"))).toEqual({ answers: [], total: 0, nextCursor: null });
 });

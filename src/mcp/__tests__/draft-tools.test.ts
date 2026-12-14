@@ -41,11 +41,13 @@ beforeEach(() => {
 describe("list_drafts / get_draft", () => {
   it("returns drafts with a gig summary, filterable by status", async () => {
     saveDraft(KEY, { coverText: "Hello", answers: { why: "fit" } });
-    const drafts = parseJsonResult(await callTool("list_drafts")) as { gigKey: string; gig: { title: string; company: string } }[];
-    expect(drafts).toHaveLength(1);
-    expect(drafts[0]?.gig).toMatchObject({ title: "Fractional CTO", company: "Acme" });
+    const page = parseJsonResult(await callTool("list_drafts")) as { drafts: { gigKey: string; gig: { title: string; company: string } }[]; total: number; nextCursor: string | null };
+    expect(page.drafts).toHaveLength(1);
+    expect(page.total).toBe(1);
+    expect(page.nextCursor).toBeNull();
+    expect(page.drafts[0]?.gig).toMatchObject({ title: "Fractional CTO", company: "Acme" });
 
-    expect(parseJsonResult(await callTool("list_drafts", { status: "approved" }))).toEqual([]);
+    expect(parseJsonResult(await callTool("list_drafts", { status: "approved" }))).toEqual({ drafts: [], total: 0, nextCursor: null });
 
     const draft = parseJsonResult(await callTool("get_draft", { key: KEY })) as { content: { coverText: string } };
     expect(draft.content.coverText).toBe("Hello");

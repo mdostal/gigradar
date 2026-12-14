@@ -35,7 +35,7 @@ gigs.
 | The user wants | Call |
 | --- | --- |
 | A fresh sweep | `run_scan`, then `open_shortlist` |
-| Today's picks or a filtered list | `list_gigs` (`view: "today"`, or filters), or `open_shortlist` |
+| Today's picks or a filtered list | `list_gigs` (`view: "today"`, or filters; returns `{ gigs, total, nextCursor }` with short rows — pass `cursor: nextCursor` to page and use `get_gig` for full descriptions), or `open_shortlist` |
 | One gig in full | `open_gig`, or `get_gig` for text only |
 | Why a gig passed or was rejected | `explain_gate`. Quote its reasons as they are. |
 | To mark gigs applied, skipped or merged | `update_gig_status`, `bulk_update_gig_status`, `merge_gigs` |

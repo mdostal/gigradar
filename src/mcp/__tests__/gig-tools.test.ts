@@ -32,32 +32,37 @@ function seedGigs(): void {
 describe("list_gigs filters", () => {
   it("filters by band, source, search and limit", async () => {
     seedGigs();
-    const byBand = parseJsonResult(await callTool("list_gigs", { band: "in-band" })) as { key: string }[];
-    expect(byBand.map((g) => g.key).sort()).toEqual(["braintrust:1", "wellfound:9"]);
+    const byBand = parseJsonResult(await callTool("list_gigs", { band: "in-band" })) as { gigs: { key: string }[]; total: number; nextCursor: string | null };
+    expect(byBand.gigs.map((g) => g.key).sort()).toEqual(["braintrust:1", "wellfound:9"]);
+    expect(byBand.total).toBe(2);
+    expect(byBand.nextCursor).toBeNull();
 
-    const bySource = parseJsonResult(await callTool("list_gigs", { sourceId: "wellfound" })) as { key: string }[];
-    expect(bySource.map((g) => g.key)).toEqual(["wellfound:9"]);
+    const bySource = parseJsonResult(await callTool("list_gigs", { sourceId: "wellfound" })) as { gigs: { key: string }[] };
+    expect(bySource.gigs.map((g) => g.key)).toEqual(["wellfound:9"]);
 
-    const bySearch = parseJsonResult(await callTool("list_gigs", { search: "acme" })) as { key: string }[];
-    expect(bySearch.map((g) => g.key)).toEqual(["braintrust:1"]);
+    const bySearch = parseJsonResult(await callTool("list_gigs", { search: "acme" })) as { gigs: { key: string }[] };
+    expect(bySearch.gigs.map((g) => g.key)).toEqual(["braintrust:1"]);
 
-    const limited = parseJsonResult(await callTool("list_gigs", { limit: 2 })) as unknown[];
-    expect(limited).toHaveLength(2);
+    const limited = parseJsonResult(await callTool("list_gigs", { limit: 2 })) as { gigs: unknown[]; total: number; nextCursor: string | null };
+    expect(limited.gigs).toHaveLength(2);
+    expect(limited.total).toBe(4);
+    expect(limited.nextCursor).toEqual(expect.any(String));
   });
 
   it("hideOutOfBand drops out-of-band gigs; the default keeps every gig", async () => {
     seedGigs();
-    const all = parseJsonResult(await callTool("list_gigs")) as unknown[];
-    expect(all).toHaveLength(listGigs().length);
-    const hidden = parseJsonResult(await callTool("list_gigs", { hideOutOfBand: true })) as { key: string }[];
-    expect(hidden.map((g) => g.key)).not.toContain("braintrust:2");
-    expect(hidden).toHaveLength(3);
+    const all = parseJsonResult(await callTool("list_gigs")) as { gigs: unknown[]; total: number };
+    expect(all.gigs).toHaveLength(listGigs().length);
+    expect(all.total).toBe(listGigs().length);
+    const hidden = parseJsonResult(await callTool("list_gigs", { hideOutOfBand: true })) as { gigs: { key: string }[] };
+    expect(hidden.gigs.map((g) => g.key)).not.toContain("braintrust:2");
+    expect(hidden.gigs).toHaveLength(3);
   });
 
   it("seen window filters by first-seen time", async () => {
     seedGigs();
-    expect(parseJsonResult(await callTool("list_gigs", { seen: "24h" }))).toEqual([]);
-    expect(parseJsonResult(await callTool("list_gigs", { seen: "7d" }))).toHaveLength(4);
+    expect(parseJsonResult(await callTool("list_gigs", { seen: "24h" }))).toEqual({ gigs: [], total: 0, nextCursor: null });
+    expect((parseJsonResult(await callTool("list_gigs", { seen: "7d" })) as { gigs: unknown[] }).gigs).toHaveLength(4);
   });
 
   it("view today ranks new gigs by pay before score and before applying the limit", async () => {
@@ -65,9 +70,79 @@ describe("list_gigs filters", () => {
     const today = parseJsonResult(await callTool("list_gigs", { view: "today", hideOutOfBand: false, limit: 1 })) as {
       picks: { key: string }[];
       gigs: { key: string }[];
+      total: number;
+      nextCursor: string | null;
     };
     expect(today.picks.map((g) => g.key)).toEqual(["braintrust:2", "braintrust:1", "wellfound:9"]);
     expect(today.gigs.map((g) => g.key)).toEqual(["braintrust:2"]);
+    expect(today.total).toBe(4);
+    expect(today.nextCursor).toEqual(expect.any(String));
+  });
+
+  it("pages in a stable order with short rows and caps the default response size", async () => {
+    const bigDescription = "Detailed role description. ".repeat(200);
+    const gigs = Array.from({ length: 120 }, (_, i) => ({
+      ...makeGig({
+        sourceId: "braintrust",
+        externalId: String(i + 1).padStart(3, "0"),
+        title: `Role ${i + 1}`,
+        company: `Company ${i + 1}`,
+        description: bigDescription,
+      }),
+      tier: "green" as const,
+      matchBand: "in-band" as const,
+    }));
+    recordScan([{ sourceId: "braintrust", gigs }], { now: "2026-12-14T12:00:00.000Z" });
+
+    // Default response: capped at 50 short rows, no description, well under 50 KB.
+    const defaultRaw = await callTool("list_gigs");
+    const defaultText = ((defaultRaw.content as { text: string }[])[0])!.text;
+    expect(defaultText.length).toBeLessThan(50_000);
+
+    const first = JSON.parse(defaultText) as { gigs: Record<string, unknown>[]; total: number; nextCursor: string | null };
+    expect(first.total).toBe(120);
+    expect(first.gigs).toHaveLength(50);
+    expect(first.nextCursor).toEqual(expect.any(String));
+    expect(first.gigs[0]).not.toHaveProperty("description");
+    expect(first.gigs[0]).toMatchObject({
+      key: "braintrust:001",
+      title: "Role 1",
+      company: "Company 1",
+      sourceId: "braintrust",
+      tier: "green",
+      matchBand: "in-band",
+      status: "new",
+    });
+
+    // Walk all pages with an explicit limit and verify stable, non-overlapping order covering all 120 keys.
+    const seenKeys: string[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const page = parseJsonResult(await callTool("list_gigs", { limit: 35, ...(cursor ? { cursor } : {}) })) as {
+        gigs: { key: string }[];
+        total: number;
+        nextCursor: string | null;
+      };
+      expect(page.total).toBe(120);
+      seenKeys.push(...page.gigs.map((g) => g.key));
+      cursor = page.nextCursor ?? undefined;
+      pages++;
+    } while (cursor);
+
+    expect(pages).toBe(4);
+    expect(seenKeys).toHaveLength(120);
+    expect(new Set(seenKeys).size).toBe(120);
+    expect(seenKeys).toEqual([...seenKeys].sort());
+
+    // Explicit includeDescription: true includes the description.
+    const withDesc = parseJsonResult(await callTool("list_gigs", { limit: 1, includeDescription: true })) as {
+      gigs: { description?: string }[];
+    };
+    expect(withDesc.gigs[0]?.description).toBe(bigDescription);
+
+    // Malformed cursor returns a clean tool error.
+    expectToolError(await callTool("list_gigs", { cursor: "not-a-valid-cursor" }));
   });
 
   it("rejects an unknown band before the handler runs", async () => {
