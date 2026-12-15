@@ -13,16 +13,13 @@ import { NAV_LINKS } from "../nav-header";
 // page (it carries issues, connections, automation, drafts), and the rest
 // are the pages that still have no T3 equivalent.
 describe("NAV_LINKS", () => {
-  it("links only to routes that still exist, the fallback page first", () => {
+  it("links to the 5 consolidated Next-Gen GigRadar surfaces, Today first", () => {
     expect(NAV_LINKS).toEqual([
-      { href: "/", label: "Local page" },
-      { href: "/evals", label: "Evals" },
-      { href: "/profile", label: "Career profile" },
-      { href: "/content", label: "Content" },
-      { href: "/apply", label: "Apply" },
-      { href: "/applied", label: "Applied" },
+      { href: "/", label: "Today" },
       { href: "/pipeline", label: "Pipeline" },
-      { href: "/profile-assist", label: "Profile assist" },
+      { href: "/engagements", label: "Engagements" },
+      { href: "/profile", label: "Profile" },
+      { href: "/settings", label: "Settings" },
     ]);
   });
 

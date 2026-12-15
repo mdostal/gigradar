@@ -27,6 +27,19 @@ const nextConfig = {
   // Next to leave this package as a genuine, unbundled require()/import() at
   // runtime instead, preserving its own import.meta.url-based resolution.
   serverExternalPackages: ["@anthropic-ai/claude-agent-sdk"],
+  async headers() {
+    return [
+      {
+        source: "/(.*)",
+        headers: [
+          {
+            key: "Content-Security-Policy",
+            value: "frame-ancestors 'self' http://shell.pantheon.localhost:8740",
+          },
+        ],
+      },
+    ];
+  },
   experimental: {
     // Default Server Action body limit is 1MB — too small for a real resume
     // PDF upload (resume-link-ui story, profile-overview-ingestion epic).

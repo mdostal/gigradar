@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
+import { headers } from "next/headers";
 import "@fontsource-variable/oxanium";
 import "@fontsource-variable/ibm-plex-sans";
 import "@fontsource-variable/public-sans";
@@ -12,10 +13,13 @@ import { readRawConfig } from "@/lib/config/save";
 import { listIssues } from "@/lib/notify/issues";
 import { registerCurrentProcess } from "@/lib/status/code-freshness";
 import { resolveUiTheme } from "@/lib/ui-theme";
+import { getPluginRegistrySnapshot } from "@/lib/plugins/registry";
+import { listEngagements } from "@/lib/store/engagements";
+import { detectEngagementDrift } from "@/lib/contracts/drift";
+import { AppShell } from "./app-shell";
 import { CodeFreshnessBanner } from "./code-freshness-banner";
 import { ImportStatus } from "./import-status";
 import { issuesBadgeInfo } from "./issues-badge";
-import { NavHeader } from "./nav-header";
 import { UpdateNotifier } from "./update-notifier";
 
 /**
@@ -59,23 +63,72 @@ export function extractGroupSummaries(rawConfig: Record<string, unknown>): { id:
   return result;
 }
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
   registerCurrentProcess("dashboard");
   const openIssues = listIssues({ open: true });
   const raw = readRawConfig();
   const theme = resolveUiTheme(raw.uiTheme);
+  const pluginRegistry = getPluginRegistrySnapshot();
+
+  let retainerAlertCount = 0;
+  try {
+    const activeEngagements = listEngagements();
+    for (const eng of activeEngagements) {
+      if (eng.status === "ended") continue;
+      const report = detectEngagementDrift(eng.id);
+      if (report.driftFlags.length > 0 || report.retainerBurn.alertLevel !== "ok") {
+        retainerAlertCount += 1;
+      }
+    }
+  } catch {
+    // Store may not be initialized yet in fresh environments.
+  }
+
+  const submitPolicy =
+    typeof raw.submitPolicy === "object" && raw.submitPolicy !== null
+      ? (raw.submitPolicy as Record<string, unknown>)
+      : {};
+  const submitMode = typeof submitPolicy.defaultMode === "string" ? submitPolicy.defaultMode : "manual";
+  const dailyCap = typeof submitPolicy.dailyCap === "number" ? submitPolicy.dailyCap : 8;
+
+  let initialEmbedJanus = false;
+  try {
+    const hdrs = await headers();
+    initialEmbedJanus = hdrs.get("x-pantheon-embed")?.toLowerCase() === "janus";
+  } catch {
+    // Outside request context (e.g. static/test).
+  }
+
+  const nowStrip = {
+    openIssuesCount: openIssues.length,
+    retainerAlertCount,
+    appliedToday: 0,
+    dailyCap,
+    submitMode,
+    nextCallLabel: null,
+    activePluginCount: pluginRegistry.activeCount,
+  };
+
   return (
     <html
       lang="en"
       data-theme={theme}
     >
       <body className="theme-body min-h-screen antialiased">
-        <div className="mx-auto max-w-[88rem] px-6 pt-6">
-          <CodeFreshnessBanner />
-          <ImportStatus />
-        </div>
-        <NavHeader issuesBadge={issuesBadgeInfo(openIssues)} />
-        {children}
+        <Suspense fallback={null}>
+          <AppShell
+            issuesBadge={issuesBadgeInfo(openIssues)}
+            nowStrip={nowStrip}
+            pluginRegistry={pluginRegistry}
+            initialEmbedJanus={initialEmbedJanus}
+          >
+            <div className="mx-auto max-w-[88rem] px-4 pt-3">
+              <CodeFreshnessBanner />
+              <ImportStatus />
+            </div>
+            {children}
+          </AppShell>
+        </Suspense>
         <UpdateNotifier />
       </body>
     </html>
