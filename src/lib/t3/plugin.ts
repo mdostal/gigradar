@@ -23,6 +23,7 @@ export interface T3PluginManifest {
   name: string;
   server: { command: string; args: string[]; env: Record<string, string> };
   apps: string[];
+  engagementTools: string[];
   knowledgeGraphTools: string[];
   browserApplyTools: string[];
   skills: string[];
