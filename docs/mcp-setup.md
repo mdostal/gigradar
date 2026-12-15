@@ -169,6 +169,10 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `save_interview_round` | write | Add a round (`gigKey` + `type`) or change one (`roundId`); a time is stored with its IANA zone. |
 | `ingest_interview_invite` | write, idempotent | Create or update a round from a calendar invite's `.ics` text. |
 | `record_interview_debrief` | write, idempotent | How a round went and what was asked; answered questions go to answer memory. |
+| `judge_interview` | write | Score an ingested transcript by episodeId and roundId with the configured model. |
+| `get_interview_evaluation` | read-only | Read an episode’s scorecard and exact owner evidence. |
+| `list_interview_improvements` | read-only | Page through fixes by episode, round or handoff status. |
+| `update_interview_improvement` | write, idempotent | Set a checklist status locally. |
 | `generate_round_prep` | write | Generate and store one round's prep packet, carrying forward earlier rounds (LLM). |
 | `get_call_cheatsheet` | read-only | Build instant call openers, 1-screen cheatsheet, calendar-ready description text, private Google Calendar URL, private `.ics` event, and direct notes/pre-work links for one round. |
 | `email_call_cheatsheet` | write | Email one round's call openers, cheatsheet, and notes/pre-work links strictly to the operator's linked Gmail mailbox. |

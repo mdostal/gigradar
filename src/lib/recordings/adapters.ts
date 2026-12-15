@@ -5,7 +5,7 @@
  * without hardcoding user-specific data or credentials.
  */
 
-export type RecordingProvider = "circleback" | "fathom" | "loom";
+export type RecordingProvider = "circleback" | "fathom" | "loom" | "manual";
 
 export interface RecordingItem {
   id: string;

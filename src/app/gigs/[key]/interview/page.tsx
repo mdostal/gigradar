@@ -1,3 +1,4 @@
+import { roundEvaluations } from "@/lib/store/interview-evaluations";
 import { notFound } from "next/navigation";
 import { InterviewWorkspaceClient } from "./interview-workspace-client";
 import { loadInterviewWorkspaceData } from "./interview-data";
@@ -20,5 +21,5 @@ export default async function InterviewWorkspacePage({ params }: { params: Promi
   const data = loadInterviewWorkspaceData(decodeURIComponent(key));
   if (!data) notFound();
 
-  return <InterviewWorkspaceClient {...data} />;
+  return <InterviewWorkspaceClient {...data} evaluations={data.rounds.flatMap(r => roundEvaluations(r.id))} />;
 }

@@ -98,6 +98,7 @@ describe("syncCircleback", () => {
     const episodes = listEpisodes({}, { db });
     expect(episodes.map((e) => e.externalId)).toEqual(["m1", "m2"]);
     expect(episodes[0]!.participants.map((p) => p.name)).toEqual(["Avery Owner", "Robin Vale"]);
+    expect(episodes[0]!.metadata.transcript).toMatchObject([{ startSec: 3 }, { startSec: 9 }]);
     expect(episodes[0]!.body).toContain("We cut costs by 30% moving to Kafka.");
     const files = fs.readdirSync(path.join(dataDir, "episodes", "circleback")).sort();
     expect(files).toEqual([

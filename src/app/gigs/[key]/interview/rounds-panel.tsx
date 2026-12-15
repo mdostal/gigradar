@@ -1,5 +1,7 @@
 "use client";
 
+import { InterviewScorecard } from "@/app/profile/interview-scorecard";
+
 // The rounds of one application (#298): add or change a round, read one in
 // from a calendar invite, write up how it went and what was asked, and
 // generate the prep packet for that round. Times are entered and shown in
@@ -161,6 +163,7 @@ function RoundPrep({ prep }: { prep: RoundPrepContent }) {
   return (
     <div className="mt-3 flex flex-col gap-3 border-t border-theme-surface-border pt-3">
       <p className="text-sm text-theme-text">{prep.focus}</p>
+      <List title="Top 3 Fixes Before Next Interview" items={prep.topFixes} />
       {prep.carriedForward.length > 0 && (
         <div>
           <h4 className="text-sm font-semibold text-theme-text">From earlier rounds</h4>
@@ -189,9 +192,10 @@ function RoundPrep({ prep }: { prep: RoundPrepContent }) {
   );
 }
 
-export function RoundsPanel({ gigKey, rounds: initialRounds, defaultZone }: {
+export function RoundsPanel({ gigKey, rounds: initialRounds, evaluations = [], defaultZone }: {
   gigKey: string;
   rounds: StoredInterviewRound[];
+  evaluations?: import("@/lib/store/interview-evaluations").Evaluation[];
   /** The profile's time zone when it is a real zone name, else "". */
   defaultZone: string;
 }) {
@@ -287,6 +291,8 @@ export function RoundsPanel({ gigKey, rounds: initialRounds, defaultZone }: {
               {open?.roundId === round.id && open.form === "debrief" && (
                 <DebriefForm round={round} busy={busy} onCancel={() => setOpen(undefined)} onSave={(debrief) => run(() => recordDebriefAction(round.id, debrief))} />
               )}
+              {evaluations.filter(e => e.roundId === round.id).map(e =>
+                <InterviewScorecard key={e.id} evaluation={e} episodeId={e.episodeId} />)}
               {round.notes && <p className="mt-2 whitespace-pre-wrap text-sm text-theme-text">{round.notes}</p>}
               {round.questions.length > 0 && (
                 <div className="mt-2">

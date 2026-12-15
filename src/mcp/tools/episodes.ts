@@ -71,20 +71,25 @@ export function registerEpisodeTools(server: McpServer) {
           .array(z.object({ name: z.string().trim().min(1), email: z.string().trim().optional(), title: z.string().optional(), company: z.string().optional(), owner: z.boolean().optional() }))
           .max(50)
           .optional(),
+        source: z.enum(["manual", "loom", "fathom"]).optional(),
+        transcript: z.array(z.object({
+          speaker: z.string().trim().min(1), text: z.string().min(1),
+          startSec: z.number().nonnegative().optional(), endSec: z.number().nonnegative().optional(),
+        })).min(1).optional().describe("Speaker-labelled transcript for judge_interview. Identify yourself in participants or configure owner names."),
         ownerAuthored: z.boolean().optional(),
       },
       annotations: WRITE_IDEMPOTENT,
     },
-    ({ externalId, title, body, occurredAt, participants, ownerAuthored }) =>
+    ({ externalId, title, body, occurredAt, participants, ownerAuthored, transcript, source }) =>
       runTool(() => {
         const { episode, status } = upsertEpisode({
-          source: "manual",
+          source: source ?? "manual",
           externalId,
           title,
           body,
           occurredAt: new Date(occurredAt).toISOString(),
           participants,
-          metadata: { ownerAuthored: ownerAuthored === true },
+          metadata: { ownerAuthored: ownerAuthored === true, transcript },
         });
         return { status, episode: { id: episode.id, source: episode.source, externalId: episode.externalId, title: episode.title } };
       }),

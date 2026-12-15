@@ -11,6 +11,7 @@ import { NoOutputGeneratedError, Output, type TextPart, generateText } from "ai"
 import { z } from "zod";
 import { createAiSdkModel, generateHarnessObject, toHarnessContentBlocks } from "../config/llm-client.js";
 import type { LlmCredential } from "../config/env-store.js";
+import { listImprovements } from "../store/interview-evaluations.js";
 import { getGig, type DbOption } from "../store/gigs.js";
 import { getInterviewRound, listInterviewRounds, saveRoundPrep } from "../store/interview-rounds.js";
 import type { RoundOutcome, RoundType, StoredInterviewRound } from "../store/interview-rounds.js";
@@ -29,6 +30,16 @@ const RoundPrepSchema = z.object({
   questionsToAsk: z.array(z.string()).describe("Questions for the applicant to ask the people in this round."),
 });
 
+export function topFixes(round: StoredInterviewRound, opts: DbOption = {}) {
+  const rounds = earlierRounds(round, listInterviewRounds({ gigKey: round.gigKey }, opts));
+  const ids = new Set(rounds.map(r => r.id));
+  if (!ids.size) return [];
+  const active = listImprovements({ roundIds: [...ids] }, opts)
+    .filter(item => item.handoffStatus === "new" || item.handoffStatus === "sent_to_suada")
+    .map(item => item.conceptTopic + " — " + (item.correction ?? item.suggestedFix));
+  return [...new Set(active)].slice(0, 3);
+}
+
 /** What one earlier round left behind, as stored. */
 export interface CarriedRound {
   roundId: number;
@@ -41,6 +52,7 @@ export interface CarriedRound {
 }
 
 export interface RoundPrepContent {
+  topFixes?: string[];
   focus: string;
   likelyQuestions: string[];
   talkingPoints: string[];
@@ -180,6 +192,8 @@ export async function prepareRound(
   const gig = getGig(round.gigKey, opts);
   if (!gig) throw new Error(`No gig found with key "${round.gigKey}"`);
   const prep = await generateRoundPrep(gig, round, listInterviewRounds({ gigKey: round.gigKey }, opts), config.profile, config.applyProfile, credential);
+  const fixes = topFixes(round, opts);
+  if (fixes.length) prep.topFixes = fixes;
   saveRoundPrep(roundId, prep, opts);
   return getInterviewRound(roundId, opts) as StoredInterviewRound<RoundPrepContent>;
 }
