@@ -155,6 +155,15 @@ const EXPECTED = {
   mark_scheduling_answered: WRITE_IDEMPOTENT,
   set_scheduling_policy: WRITE_IDEMPOTENT,
   confirm_scheduling_booking: WRITE_IDEMPOTENT,
+  list_engagements: READ_ONLY,
+  get_engagement: READ_ONLY,
+  draft_contract: WRITE,
+  render_contract_pdf: WRITE,
+  send_contract_for_signature: WRITE_OPEN_WORLD,
+  log_engagement_time: WRITE,
+  list_invoices: READ_ONLY,
+  sync_invoices: { ...WRITE_OPEN_WORLD, idempotentHint: true },
+  check_retainer_burn: READ_ONLY,
 } as const;
 
 /** Tools that discard data: the gig merge, and deleting a stored resume (PANT-1558). */
@@ -206,7 +215,7 @@ describe("tool annotations", () => {
 
   it("marks only reads (and dry runs) as read-only and identifies the deleting tools as destructive", () => {
     for (const [name, a] of Object.entries(EXPECTED)) {
-      const reads = /^(list_|get_|explain_|open_|search_|audit_|propose_|suggest_)/.test(name);
+      const reads = /^(list_|get_|explain_|open_|search_|audit_|propose_|suggest_|check_retainer_)/.test(name);
       expect({ name, readOnly: a.readOnlyHint }).toEqual({ name, readOnly: reads });
       expect(a.destructiveHint, name).toBe(DESTRUCTIVE.has(name));
     }
