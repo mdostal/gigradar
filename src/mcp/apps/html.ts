@@ -20,7 +20,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export type AppName = "shortlist" | "gig-detail" | "draft-review" | "weekly-review";
+export type AppName = "shortlist" | "gig-detail" | "draft-review" | "weekly-review" | "now-today" | "engagements";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -69,6 +69,8 @@ const TITLES: Record<AppName, string> = {
   "gig-detail": "GigRadar gig",
   "draft-review": "GigRadar draft review",
   "weekly-review": "GigRadar weekly account review",
+  "now-today": "GigRadar Today & Now strip",
+  engagements: "GigRadar Engagements, Contracts & Invoices",
 };
 
 /** The full HTML document for one app. */

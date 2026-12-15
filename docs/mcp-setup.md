@@ -95,6 +95,8 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `open_shortlist` | read-only | Opens the **Shortlist** app: glance header, Sweep button, filterable table. Same filters as `list_gigs` (`view`, `groupId`, `tier`, `status`, `search`, `rankBucket`). |
 | `open_gig` | read-only | Opens the **Gig detail** app for one gig: JD, per-rule gate reasons, rank bucket, draft, prep packet. |
 | `open_draft` | read-only | Opens the **Draft review** app for a gig's draft: edit, approve or reject, copy-ready text, "I submitted it". |
+| `open_today` | read-only | Opens the **Today / Now** pulse app: Needs-You queue, retainer/invoice alerts, and declarative plugin health. |
+| `open_engagements` | read-only | Opens the **Engagements & Contracts** app: active retainers, hour-cap burn, contracts, invoices, and drift flags. |
 | `update_gig_status` | write, idempotent | Set one gig's pipeline status. |
 | `bulk_update_gig_status` | write, idempotent | Set the pipeline status of multiple gigs. |
 | `confirm_rank_bucket` | write, idempotent | Confirm (or clear) a gig's rank bucket in a group. |

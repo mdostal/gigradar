@@ -21,6 +21,16 @@ import { RESOURCE_MIME_TYPE, registerAppResource, registerAppTool } from "@model
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { getWeeklyReview } from "../../lib/store/weekly-reviews.js";
+import { listIssues } from "../../lib/notify/issues.js";
+import {
+  getRetainerBurn,
+  listContracts,
+  listEngagements,
+  listInvoices,
+  listContractObligations,
+} from "../../lib/store/engagements.js";
+import { detectEngagementDrift } from "../../lib/contracts/drift-detector.js";
+import { getPluginRegistrySnapshot } from "../../lib/plugins/registry.js";
 import { z } from "zod";
 
 import { DRAFT_KEY_DESCRIPTION, GIG_STATUS_VALUES, GIG_TIER_VALUES, READ_ONLY, gigKeySchema, toolError } from "../tool-kit.js";
@@ -32,6 +42,8 @@ export const APP_URIS: Record<AppName, string> = {
   "gig-detail": "ui://gigradar/gig-detail.html",
   "draft-review": "ui://gigradar/draft-review.html",
   "weekly-review": "ui://gigradar/weekly-review.html",
+  "now-today": "ui://gigradar/now-today.html",
+  engagements: "ui://gigradar/engagements.html",
 };
 
 const APP_DESCRIPTIONS: Record<AppName, string> = {
@@ -39,6 +51,8 @@ const APP_DESCRIPTIONS: Record<AppName, string> = {
   "gig-detail": "GigRadar gig detail: job description, per-rule gate reasons, rank bucket, draft and prep packet.",
   "weekly-review": "Dated account changes, profile findings, ranked suggestions and manual capture instructions.",
   "draft-review": "GigRadar draft review: edit, approve or reject, copy-ready text, mark submitted.",
+  "now-today": "GigRadar Now/Today pulse: open issues, retainer/invoice alerts, and plugin health.",
+  engagements: "GigRadar Engagements: active retainers, hour-cap burn, contracts, invoices, and drift flags.",
 };
 
 /** Text for the model plus structuredContent for the app. The text stays short: the app shows the rows. */
@@ -156,6 +170,89 @@ export function registerApps(server: McpServer): void {
         const view = draftReviewView(args.key);
         const what = view.draft ? `Draft for "${view.draft.gig?.title ?? args.key}" is ${view.draft.status}.` : `No draft yet for ${args.key}; the app offers Generate draft.`;
         return appResult(`${what} The user sees it in the app.`, view);
+      }),
+  );
+
+  registerAppTool(
+    server,
+    "open_today",
+    {
+      title: "Open Today pulse",
+      description:
+        "Show the GigRadar Today / Now command strip and daily pulse as an interactive MCP App in T3 Code: open Needs-You issues, active retainer/invoice alerts, and declarative plugin health (Cardea, Recordings, Mnemosyne, Votum, Janus).",
+      inputSchema: {},
+      annotations: READ_ONLY,
+      _meta: { ui: { resourceUri: APP_URIS["now-today"] } },
+    },
+    () =>
+      runAppTool(() => {
+        const openIssues = listIssues({ open: true });
+        const engagements = listEngagements();
+        const now = new Date();
+        const periodYm = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+        const alerts = engagements
+          .filter((e) => e.status !== "ended")
+          .map((e) => ({
+            engagementId: e.id,
+            clientName: e.clientName,
+            findings: detectEngagementDrift(e.id, { periodYm })?.findings ?? [],
+            burn: getRetainerBurn(e.id, periodYm),
+          }))
+          .filter((a) => a.findings.length > 0 || a.burn.warningLevel !== "none");
+        const plugins = getPluginRegistrySnapshot();
+        const view = {
+          generatedAt: now.toISOString(),
+          periodYm,
+          openIssuesCount: openIssues.length,
+          openIssues: openIssues.slice(0, 10),
+          retainerAlertCount: alerts.length,
+          alerts,
+          plugins,
+        };
+        return appResult(
+          `Today pulse: ${openIssues.length} open issue(s), ${alerts.length} retainer/invoice alert(s), ${plugins.activeCount} active plugin(s).`,
+          view,
+        );
+      }),
+  );
+
+  registerAppTool(
+    server,
+    "open_engagements",
+    {
+      title: "Open Engagements & Contracts",
+      description:
+        "Show active client engagements, retainer hour-cap progress bars, contract statuses, invoice sync ledger, obligations, and drift flags as an interactive MCP App in T3 Code.",
+      inputSchema: {
+        status: z.enum(["prospect", "active", "month_to_month", "paused", "ended"]).optional().describe("Optional status filter."),
+        alertsOnly: z.boolean().optional().describe("When true, show only engagements with drift flags or retainer cap warnings."),
+      },
+      annotations: READ_ONLY,
+      _meta: { ui: { resourceUri: APP_URIS.engagements } },
+    },
+    (args) =>
+      runAppTool(() => {
+        const now = new Date();
+        const periodYm = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+        const all = listEngagements(args.status ? { status: args.status } : {});
+        const rows = all
+          .map((engagement) => {
+            const burn = getRetainerBurn(engagement.id, periodYm);
+            const drift = detectEngagementDrift(engagement.id, { periodYm });
+            return {
+              engagement,
+              burn,
+              driftFindings: drift?.findings ?? [],
+              contracts: listContracts({ engagementId: engagement.id }),
+              invoices: listInvoices({ engagementId: engagement.id }),
+              obligations: listContractObligations({ engagementId: engagement.id }),
+            };
+          })
+          .filter((r) => !args.alertsOnly || r.driftFindings.length > 0 || r.burn.warningLevel !== "none");
+        return appResult(
+          `Engagements (${periodYm}): ${rows.length} engagement(s) shown.`,
+          { periodYm, engagements: rows },
+        );
       }),
   );
 }

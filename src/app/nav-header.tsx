@@ -12,19 +12,16 @@ import type { IssuesBadgeInfo } from "./issues-badge";
 
 /** Exported so it's directly assertable in tests without rendering. */
 export const NAV_LINKS = [
-  { href: "/", label: "Local page" },
-  { href: "/evals", label: "Evals" },
-  { href: "/profile", label: "Career profile" },
-  { href: "/content", label: "Content" },
-  { href: "/apply", label: "Apply" },
-  { href: "/applied", label: "Applied" },
+  { href: "/", label: "Today" },
   { href: "/pipeline", label: "Pipeline" },
-  { href: "/profile-assist", label: "Profile assist" },
+  { href: "/engagements", label: "Engagements" },
+  { href: "/profile", label: "Profile" },
+  { href: "/settings", label: "Settings" },
 ] as const;
 
 const BADGE_COLOR_CLASS: Record<IssuesBadgeInfo["color"], string> = {
-  red: "bg-red-600 text-white",
-  amber: "bg-amber-500 text-white",
+  red: "bg-red-700 text-white",
+  amber: "bg-amber-700 text-white",
 };
 
 /**
@@ -36,18 +33,22 @@ const BADGE_COLOR_CLASS: Record<IssuesBadgeInfo["color"], string> = {
 export function NavHeader({ issuesBadge = null }: { issuesBadge?: IssuesBadgeInfo | null }) {
   const pathname = usePathname();
   return (
-    <header className="sticky top-0 z-10 border-b border-brand-border bg-brand-bg/95 backdrop-blur supports-[backdrop-filter]:bg-brand-bg/90">
-      <nav className="mx-auto flex max-w-6xl items-center gap-6 px-6 py-3">
-        <div className="flex flex-wrap items-center gap-1">
+    <header className="sticky top-0 z-20 h-12 border-b border-brand-border bg-brand-bg/95 backdrop-blur supports-[backdrop-filter]:bg-brand-bg/90">
+      <nav
+        aria-label="Primary navigation"
+        className="mx-auto flex h-full max-w-[88rem] items-center justify-between gap-3 px-4"
+      >
+        <div className="flex items-center gap-1 overflow-x-auto">
           {NAV_LINKS.map((link) => {
-            const active = pathname === link.href;
+            const active =
+              link.href === "/" ? pathname === "/" : pathname?.startsWith(link.href);
             return (
               <Link
                 key={link.href}
                 href={link.href}
                 aria-current={active ? "page" : undefined}
                 className={[
-                  "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium transition-colors",
+                  "flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-sm font-medium transition-colors",
                   active
                     ? "bg-brand-accent/15 text-brand-accent ring-1 ring-inset ring-brand-accent/30"
                     : "text-brand-text-dim hover:bg-brand-bg-elevated hover:text-brand-text",

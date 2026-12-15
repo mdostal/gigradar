@@ -41,6 +41,8 @@ const EXPECTED = {
   open_shortlist: READ_ONLY,
   open_gig: READ_ONLY,
   open_draft: READ_ONLY,
+  open_today: READ_ONLY,
+  open_engagements: READ_ONLY,
   update_gig_status: WRITE_IDEMPOTENT,
   bulk_update_gig_status: WRITE_IDEMPOTENT,
   confirm_rank_bucket: WRITE_IDEMPOTENT,
