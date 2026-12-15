@@ -6,7 +6,7 @@ import { ownerTurns, parseJudgment } from "../../lib/episodes/interview-judge.js
 import { getDb, recordApplication, recordScan } from "../../lib/store/index.js";
 import { upsertEpisode } from "../../lib/store/episodes.js";
 import { upsertCareerNode } from "../../lib/store/career-graph.js";
-import type { Evaluation } from "../../lib/store/interview-evaluations.js";
+import { getEvaluation, type Evaluation } from "../../lib/store/interview-evaluations.js";
 import { callTool, expectToolError, makeGig, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
 
 const model = vi.hoisted(() => vi.fn());
@@ -66,6 +66,7 @@ describe("interview judge", () => {
     const result = await invoke("judge_interview", { episodeId, roundId }) as Evaluation;
     expect(model.mock.calls[0]![0].prompt).not.toMatch(/Confidential question|Private notes|Unverified claim/);
     expect(result).toMatchObject({ overallScore: 5, roundId, turns: [{ quote: evidence }] });
+    expect(Object.getPrototypeOf(getEvaluation(episodeId)!.improvements[0]!)).toBe(Object.prototype);
     expect(result.improvements[0]).toMatchObject({ ...miss, destination: "suada", handoffStatus: "new" });
     expect(expectToolError(await callTool("update_interview_improvement", {
       id: result.improvements[1]!.id, handoffStatus: "sent_to_suada",
