@@ -350,6 +350,13 @@ export const SchedulingPolicySchema = z.object({
   autoStages: z.array(z.enum(APPLICATION_STAGES)).optional(),
 }).strict();
 
+export const CalendarWritePolicySchema = z.object({
+  mode: z.enum(["propose", "dry-run", "auto"]).optional(),
+  calendarId: z.string().trim().min(1).optional(),
+  defaultDurationMinutes: z.number().int().min(15).max(240).optional(),
+  autoHandoffToCardea: z.boolean().optional(),
+}).strict();
+
 /** Mirrors `AssessmentPolicy` in src/lib/types.ts (PANT-1966). */
 export const AssessmentPolicySchema = z.object({
   maxMinutes: z.number().int().positive().max(10_080).optional(),
@@ -452,6 +459,7 @@ export const ConfigObjectSchema = z.object({
   autoFire: AutoFireConfigSchema.optional(),
   submitPolicy: SubmitPolicySchema.optional(),
   schedulingPolicy: SchedulingPolicySchema.optional(),
+  calendarWritePolicy: CalendarWritePolicySchema.optional(),
   assessmentPolicy: AssessmentPolicySchema.optional(),
   apply: ApplyConfigSchema.optional(),
   appIcon: z.string().optional(),
