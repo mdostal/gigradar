@@ -23,7 +23,11 @@
   margin: 9mm;
 }
 @media print {
-  :global(body):has(> .sheet) > :not(.sheet) { display: none; }
+  /* Flatten AppShell wrappers so Chromium uses the sheet's named page.
+     Hide sibling navigation and docks at each level, including embedded views. */
+  :global(body) :has(.sheet) { display: contents; }
+  :global(body):has(.sheet) > :not(.sheet):not(:has(.sheet)),
+  :global(body) :has(.sheet) > :not(.sheet):not(:has(.sheet)) { display: none; }
   .sheet {
     page: interview-notes;
     max-width: none;
