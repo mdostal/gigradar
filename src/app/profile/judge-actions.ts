@@ -8,6 +8,7 @@ import { updateImprovement } from "@/lib/store/interview-evaluations";
 function refresh() {
   revalidatePath("/profile");
   revalidatePath("/gigs/[key]/interview", "page");
+  revalidatePath("/gigs/[key]/interview/notes/[roundId]", "page");
   return actionOk(null);
 }
 
