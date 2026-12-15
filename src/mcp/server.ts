@@ -42,6 +42,7 @@ import { registerDraftTools } from "./tools/drafts.js";
 import { registerGigTools } from "./tools/gigs.js";
 import { registerInterviewTools } from "./tools/interviews.js";
 import { registerSchedulingTools } from "./tools/scheduling.js";
+import { registerCalendarPlaceholderTools } from "./tools/calendar-placeholders.js";
 import { registerMemoryTools } from "./tools/memory.js";
 import { registerOpsTools } from "./tools/ops.js";
 import { registerPeopleTools } from "./tools/people.js";
@@ -108,6 +109,7 @@ export function createServer(): McpServer {
   registerT3ApplyTools(server);
   registerInterviewTools(server);
   registerSchedulingTools(server);
+  registerCalendarPlaceholderTools(server);
   registerOpsTools(server);
   registerConfigTools(server);
   registerAccountTools(server);

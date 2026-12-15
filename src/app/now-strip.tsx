@@ -4,6 +4,17 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { PluginId } from "@/lib/plugins/registry";
 
+export interface NowStripPlaceholder {
+  id: string;
+  contactName: string;
+  organization: string | null;
+  windowLabel: string;
+  status: string;
+  signalKind: string;
+  gigKey: string | null;
+  prepContext: string | null;
+}
+
 export interface NowStripData {
   openIssuesCount: number;
   retainerAlertCount: number;
@@ -12,6 +23,7 @@ export interface NowStripData {
   submitMode: string;
   nextCallLabel: string | null;
   activePluginCount: number;
+  placeholders?: NowStripPlaceholder[];
 }
 
 function formatLocalClock(now: Date): string {
@@ -40,6 +52,33 @@ export function NowStrip({
   onToggleDock: (tab?: PluginId) => void;
 }) {
   const [clock, setClock] = useState<string>("--:--");
+  const [placeholders, setPlaceholders] = useState<NowStripPlaceholder[]>(data.placeholders ?? []);
+  const [holdsExpanded, setHoldsExpanded] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPlaceholders(data.placeholders ?? []);
+  }, [data.placeholders]);
+
+  const handlePlaceholderAction = async (id: string, action: "confirm" | "clear" | "hand_to_cardea") => {
+    setBusyId(id);
+    try {
+      const resp = await fetch(`/api/calendar-placeholders/${encodeURIComponent(id)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      if (!resp.ok) return;
+      if (action === "clear") {
+        setPlaceholders((prev) => prev.filter((p) => p.id !== id));
+      } else {
+        const nextStatus = action === "confirm" ? "confirmed" : "handed_to_cardea";
+        setPlaceholders((prev) => prev.map((p) => (p.id === id ? { ...p, status: nextStatus } : p)));
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   useEffect(() => {
     const tick = () => setClock(formatLocalClock(new Date()));
@@ -106,6 +145,20 @@ export function NowStrip({
             <span className="text-theme-text-dim">today · {data.submitMode}</span>
           </Link>
 
+          {placeholders.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setHoldsExpanded((prev) => !prev)}
+              aria-expanded={holdsExpanded}
+              className="inline-flex items-center gap-1.5 rounded border border-theme-warn-border bg-theme-warn-bg px-2 py-0.5 font-medium text-theme-warn-fg hover:opacity-90"
+            >
+              <span>
+                {placeholders.length} hold{placeholders.length === 1 ? "" : "s"}: {placeholders[0]!.contactName} (
+                {placeholders[0]!.windowLabel})
+              </span>
+            </button>
+          )}
+
           {data.openIssuesCount > 0 && (
             <Link
               href="/#needs-you"
@@ -130,6 +183,60 @@ export function NowStrip({
           <span>Assistants ({data.activePluginCount})</span>
         </button>
       </div>
+      {holdsExpanded && placeholders.length > 0 && (
+        <div
+          role="region"
+          aria-label="Unscheduled call placeholders"
+          className="border-t border-theme-surface-border bg-theme-surface-raised px-4 py-2 text-xs"
+        >
+          <div className="mx-auto flex max-w-[88rem] flex-col gap-1.5">
+            {placeholders.map((ph) => (
+              <div
+                key={ph.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded border border-theme-surface-border bg-theme-surface px-2.5 py-1.5"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium text-theme-text">
+                    [GigRadar Hold] {ph.contactName}
+                    {ph.organization ? ` (${ph.organization})` : ""}
+                  </span>
+                  <span className="text-theme-text-dim">{ph.windowLabel}</span>
+                  <span className="rounded bg-theme-surface-raised px-1.5 py-0.5 font-theme-mono text-[10px] uppercase text-theme-text-dim">
+                    {ph.status}
+                  </span>
+                  {ph.prepContext && <span className="text-theme-text-dim">— {ph.prepContext}</span>}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={busyId === ph.id || ph.status === "confirmed"}
+                    onClick={() => handlePlaceholderAction(ph.id, "confirm")}
+                    className="rounded border border-theme-ok-border bg-theme-ok-bg px-2 py-0.5 font-medium text-theme-ok-fg disabled:opacity-50"
+                  >
+                    Confirm
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === ph.id}
+                    onClick={() => handlePlaceholderAction(ph.id, "clear")}
+                    className="rounded border border-theme-surface-border bg-theme-surface-raised px-2 py-0.5 font-medium text-theme-text hover:border-theme-err-border disabled:opacity-50"
+                  >
+                    Clear
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === ph.id || ph.status === "handed_to_cardea"}
+                    onClick={() => handlePlaceholderAction(ph.id, "hand_to_cardea")}
+                    className="rounded border border-theme-info-border bg-theme-info-bg px-2 py-0.5 font-medium text-theme-info-fg disabled:opacity-50"
+                  >
+                    Hand to Cardea
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

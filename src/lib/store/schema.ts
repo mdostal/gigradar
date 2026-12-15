@@ -843,4 +843,74 @@ CREATE TABLE IF NOT EXISTS process_runtime (
   packaged    INTEGER NOT NULL DEFAULT 0 CHECK (packaged IN (0, 1)),
   updated_at  TEXT NOT NULL
 ) STRICT;
+
+-- Unscheduled call/ping calendar placeholders & busy blockers (PANT-2612).
+-- Idempotent, tagged holds created when an external contact, recruiter, or
+-- network bot indicates an upcoming call/message without a formal calendar
+-- invite. Tracks GigRadar-owned external calendar event IDs so undo/reconcile
+-- never modifies or deletes non-GigRadar events.
+CREATE TABLE IF NOT EXISTS calendar_placeholders (
+  id                   TEXT PRIMARY KEY,
+  dedupe_key           TEXT NOT NULL UNIQUE,
+  status               TEXT NOT NULL DEFAULT 'proposed'
+                         CHECK (status IN ('proposed', 'active', 'confirmed', 'reconciled', 'dismissed', 'handed_to_cardea')),
+  contact_name         TEXT NOT NULL,
+  contact_handle       TEXT,
+  organization         TEXT,
+  signal_kind          TEXT NOT NULL CHECK (signal_kind IN ('call', 'message', 'check_in')),
+  window_kind          TEXT NOT NULL CHECK (window_kind IN ('explicit', 'vague')),
+  window_label         TEXT NOT NULL,
+  starts_at            TEXT NOT NULL,
+  ends_at              TEXT NOT NULL,
+  time_zone            TEXT,
+  busy_hold            INTEGER NOT NULL DEFAULT 1 CHECK (busy_hold IN (0, 1)),
+  source_channel       TEXT NOT NULL CHECK (source_channel IN ('mail', 'dm', 'tracker', 'interview', 'manual')),
+  source_thread_id     TEXT,
+  source_message_id    TEXT,
+  source_url           TEXT,
+  gig_key              TEXT,
+  prep_context         TEXT,
+  opener               TEXT,
+  raw_excerpt          TEXT,
+  calendar_id          TEXT,
+  calendar_event_id    TEXT,
+  calendar_html_link   TEXT,
+  gigradar_managed     INTEGER NOT NULL DEFAULT 1 CHECK (gigradar_managed IN (0, 1)),
+  reconciled_event_uid TEXT,
+  cardea_handoff_id    TEXT,
+  created_at           TEXT NOT NULL,
+  updated_at           TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_calendar_placeholders_status ON calendar_placeholders(status);
+CREATE INDEX IF NOT EXISTS idx_calendar_placeholders_starts_at ON calendar_placeholders(starts_at);
+CREATE INDEX IF NOT EXISTS idx_calendar_placeholders_gig_key ON calendar_placeholders(gig_key);
+
+-- Append-only audit log for calendar placeholder detection, dry-runs,
+-- calendar writes, reconciliations, undos, and Cardea handoffs (PANT-2612).
+CREATE TABLE IF NOT EXISTS calendar_placeholder_audit_log (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  placeholder_id TEXT NOT NULL,
+  action         TEXT NOT NULL,
+  dry_run        INTEGER NOT NULL DEFAULT 0 CHECK (dry_run IN (0, 1)),
+  actor          TEXT NOT NULL,
+  detail         TEXT,
+  created_at     TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_calendar_placeholder_audit_pid ON calendar_placeholder_audit_log(placeholder_id);
+
+-- Structured GigRadar <-> Cardea handoff events (PANT-2612 / PANT-2598 / PANT-2553).
+CREATE TABLE IF NOT EXISTS cardea_handoff_events (
+  id             TEXT PRIMARY KEY,
+  placeholder_id TEXT NOT NULL,
+  event_type     TEXT NOT NULL,
+  payload        TEXT NOT NULL,
+  delivery_state TEXT NOT NULL DEFAULT 'queued' CHECK (delivery_state IN ('queued', 'delivered', 'failed')),
+  delivery_error TEXT,
+  created_at     TEXT NOT NULL,
+  delivered_at   TEXT
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_cardea_handoff_events_pid ON cardea_handoff_events(placeholder_id);
 `;

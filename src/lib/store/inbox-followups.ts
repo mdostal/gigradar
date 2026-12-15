@@ -1,4 +1,5 @@
 import { finishSchedulingThread, isSchedulingRequest, recordSchedulingRequest } from "../scheduling/requests.js";
+import { reconcileCalendarInviteSync, recordUnscheduledCallPlaceholderSync } from "../scheduling/calendar-placeholders.js";
 import { extractAssessment } from "../assessments/briefing.js";
 import { hasEarlyStage, saveAssessmentRequest } from "./assessments.js";
 import { extractDeadlines } from "../inbox/deadlines.js";
@@ -145,6 +146,20 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
           gigKey: gig?.key, sourceId, sender: message.sender, receivedAt: message.receivedAt, text,
         }, { db });
       }
+      if (outcome !== "rejection" && !message.calendar) {
+        recordUnscheduledCallPlaceholderSync({
+          channel: "mail",
+          threadId: message.threadId,
+          messageId: message.id,
+          sourceUrl: mailThreadUrl(mailbox, message.threadId),
+          contactHandle: message.sender,
+          subject: message.subject,
+          text,
+          gigKey: gig?.key,
+          organization: gig?.company ?? undefined,
+          receivedAt: message.receivedAt,
+        }, { db });
+      }
       const needsSubject = classification.kind === "waiting-on-me" || (outcome !== "other" && !gig);
       const saved = save.run(mailbox, message.id, message.threadId,
         needsSubject ? message.subject.slice(0, 250) : null,
@@ -160,6 +175,17 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
       // Only for a gig with an application on file, and only the first time
       // the message is recorded, so a re-read never undoes the owner's edits.
       const invite = message.calendar ? parseCalendarInvite(message.calendar, { exclude: [mailbox] }) : undefined;
+      if (invite && invite.startsAt && !invite.cancelled) {
+        reconcileCalendarInviteSync({
+          uid: invite.uid ?? `mail-cal:${message.id}`,
+          startsAt: invite.startsAt,
+          summary: invite.summary ?? message.subject,
+          organizer: message.sender,
+          attendees: invite.people?.map((p) => p.email || p.name).filter((v): v is string => Boolean(v)),
+          gigKey: gig?.key,
+          threadId: message.threadId,
+        }, { db });
+      }
       if (saved.changes && (invite || outcome === "interview")) {
         let roundGig = gig;
         if (!roundGig && invite) {

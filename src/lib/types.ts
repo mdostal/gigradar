@@ -606,6 +606,12 @@ export interface Config {
    */
   submitPolicy?: SubmitPolicyConfig;
   schedulingPolicy?: SchedulingPolicy;
+  calendarWritePolicy?: {
+    mode?: "propose" | "dry-run" | "auto";
+    calendarId?: string;
+    defaultDurationMinutes?: number;
+    autoHandoffToCardea?: boolean;
+  };
   /** Which assessments are worth taking (PANT-1966). Replies are sent only under `schedulingPolicy`. */
   assessmentPolicy?: AssessmentPolicy;
   /**
