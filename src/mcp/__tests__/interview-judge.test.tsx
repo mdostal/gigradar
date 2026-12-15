@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { InterviewScorecard } from "../../app/profile/interview-scorecard.js";
 import { saveConfig } from "../../lib/config/save.js";
-import { parseJudgment } from "../../lib/episodes/interview-judge.js";
+import { ownerTurns, parseJudgment } from "../../lib/episodes/interview-judge.js";
 import { getDb, recordApplication, recordScan } from "../../lib/store/index.js";
+import { upsertEpisode } from "../../lib/store/episodes.js";
 import { upsertCareerNode } from "../../lib/store/career-graph.js";
 import type { Evaluation } from "../../lib/store/interview-evaluations.js";
 import { callTool, expectToolError, makeGig, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
@@ -31,6 +32,17 @@ describe("interview judge", () => {
     expect(() => parseJudgment({ turns: [turn] }, [evidence, evidence], [])).toThrow(/incomplete/);
   });
 
+  it("accepts owner aliases but excludes duplicate and conflicting speaker identities", () => {
+    const owner = { names: ["Ada"], emails: ["owner@example.test"] };
+    const { episode } = upsertEpisode({ source: "loom", externalId: "call", occurredAt: "2026-12-01",
+      title: "Panel", body: "Private", metadata: { transcript: [evidence] },
+      participants: [{ name: "Ada", email: "guest@example.test" }] });
+    expect(ownerTurns(episode, owner)).toEqual([]);
+    const self = { name: "Ada", owner: true };
+    expect(ownerTurns({ ...episode, participants: [self, ...episode.participants] }, owner)).toEqual([]);
+    expect(ownerTurns({ ...episode, participants: [self] }, { names: [], emails: [] })).toEqual([evidence]);
+  });
+
   it("migrates existing episodes, grounds MCP results, persists decisions and refreshes prep", async () => {
     saveConfig(validConfigDoc());
     const gigKey = "exampleboard:lead";
@@ -55,6 +67,9 @@ describe("interview judge", () => {
     expect(model.mock.calls[0]![0].prompt).not.toMatch(/Confidential question|Private notes|Unverified claim/);
     expect(result).toMatchObject({ overallScore: 5, roundId, turns: [{ quote: evidence }] });
     expect(result.improvements[0]).toMatchObject({ ...miss, destination: "suada", handoffStatus: "new" });
+    expect(expectToolError(await callTool("update_interview_improvement", {
+      id: result.improvements[1]!.id, handoffStatus: "sent_to_suada",
+    }))).toContain("local coaching");
     expect(result.improvements[2]?.nodeName).toBe("Atlas");
     expect(await invoke("get_interview_evaluation", { episodeId })).toEqual(result);
     expect(await invoke("list_interview_improvements", { roundId })).toMatchObject({ total: 4 });
