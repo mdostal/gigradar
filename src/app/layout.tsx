@@ -15,7 +15,7 @@ import { registerCurrentProcess } from "@/lib/status/code-freshness";
 import { resolveUiTheme } from "@/lib/ui-theme";
 import { getPluginRegistrySnapshot } from "@/lib/plugins/registry";
 import { listEngagements } from "@/lib/store/engagements";
-import { detectEngagementDrift } from "@/lib/contracts/drift";
+import { detectEngagementDrift } from "@/lib/contracts/drift-detector";
 import { AppShell } from "./app-shell";
 import { CodeFreshnessBanner } from "./code-freshness-banner";
 import { ImportStatus } from "./import-status";
@@ -76,7 +76,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     for (const eng of activeEngagements) {
       if (eng.status === "ended") continue;
       const report = detectEngagementDrift(eng.id);
-      if (report.driftFlags.length > 0 || report.retainerBurn.alertLevel !== "ok") {
+      if (report.findings.length > 0) {
         retainerAlertCount += 1;
       }
     }
