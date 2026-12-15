@@ -143,6 +143,8 @@ const EXPECTED = {
   judge_interview: WRITE,
   get_interview_evaluation: READ_ONLY,
   list_interview_improvements: READ_ONLY,
+  list_learning_signals: READ_ONLY,
+  accept_learning_event: WRITE_IDEMPOTENT,
   update_interview_improvement: WRITE_IDEMPOTENT,
   get_call_cheatsheet: READ_ONLY,
   email_call_cheatsheet: WRITE,

@@ -111,6 +111,7 @@ describe("createServer: tool registration", () => {
     try {
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name).sort()).toEqual([
+        "accept_learning_event",
         "add_content",
         "add_source",
         "answer_needed",
@@ -194,6 +195,7 @@ describe("createServer: tool registration", () => {
         "list_interview_rounds",
         "list_invoices",
         "list_issues",
+        "list_learning_signals",
         "list_needs_answer",
         "list_networking_opportunities",
         "list_pipeline",
