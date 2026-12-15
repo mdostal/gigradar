@@ -104,6 +104,7 @@ export function interviewNotes(input: {
   terms?: ApplicationTerms;
   privateRates?: number[];
   topFixes?: string[];
+  verifiedGaps?: string[];
   people?: Array<{ name?: string; title?: string; email?: string }>;
 }) {
   const { gig, type, content, answers, profile, people } = input;
@@ -170,7 +171,9 @@ export function interviewNotes(input: {
     safe,
   });
   const fixes = safeLines(input.topFixes);
+  const verifiedGaps = safeLines(input.verifiedGaps);
   return {
+    ...(verifiedGaps.length ? { verifiedGaps } : {}),
     ...(fixes.length ? { topFixes: fixes } : {}),
     openers,
     stories: uniqueStories,

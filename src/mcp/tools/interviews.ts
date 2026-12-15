@@ -10,13 +10,13 @@ import { z } from "zod";
 import { emailRoundCallBriefing, loadRoundCallBriefing } from "../../lib/apply/call-briefing-service.js";
 import { addRound, ingestInvite, listPipeline, updateRound } from "../../lib/apply/interview-rounds.js";
 import { recordDebrief } from "../../lib/apply/round-debrief.js";
-import { prepareRound } from "../../lib/apply/round-prep.js";
+import { prepareRound, refreshLearning } from "../../lib/apply/round-prep.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { parseCalendarInvite } from "../../lib/inbox/interview-invite.js";
 import { ROUND_OUTCOMES, ROUND_TYPES, getInterviewRound, listInterviewRounds } from "../../lib/store/interview-rounds.js";
-import { DEFAULT_LIST_LIMIT, READ_ONLY, WRITE, WRITE_IDEMPOTENT, gigKeySchema, listCursorSchema, listLimitSchema, paginateList, runTool } from "../tool-kit.js";
+import { decodeCursor, encodeCursor, DEFAULT_LIST_LIMIT, READ_ONLY, WRITE, WRITE_IDEMPOTENT, gigKeySchema, listCursorSchema, listLimitSchema, paginateList, runTool } from "../tool-kit.js";
 import { judgeInterview } from "../../lib/episodes/interview-judge.js";
-import { getEvaluation, listImprovements, statusSchema, updateImprovement } from "../../lib/store/interview-evaluations.js";
+import { acceptLearning, approval, learningPage, getEvaluation, listImprovements, statusSchema, updateImprovement } from "../../lib/store/interview-evaluations.js";
 import { draftingInputs } from "./drafts.js";
 
 const roundIdSchema = z.number().int().positive().describe("A round's `id` from list_interview_rounds or list_pipeline.");
@@ -64,9 +64,26 @@ export function registerInterviewTools(server: McpServer): void {
     annotations: READ_ONLY,
   }, ({ limit, cursor, ...filter }) => runTool(() => paginateList(listImprovements(filter), { limit, cursor })));
 
+  server.registerTool("list_learning_signals", {
+    title: "Pull approved interview learning signals",
+    description: "Suada SourceItems. Pass next as cursor on the next pull, including after an empty page. External results confer no mastery.",
+    inputSchema: { cursor: listCursorSchema, limit: z.number().int().min(1).max(100).optional() },
+    annotations: READ_ONLY,
+  }, ({ cursor, limit }) => runTool(() => {
+    const page = learningPage(cursor ? decodeCursor(cursor) : 0, limit ?? DEFAULT_LIST_LIMIT);
+    return { items: page.items, next: encodeCursor(page.last) };
+  }));
+
+  server.registerTool("accept_learning_event", {
+    title: "Record a learner-approved Suada result",
+    description: "Only for approved Suada events. Supply the exact gap sourceRef and concept. Mastery requires verifiedAttempts and passing probability.",
+    inputSchema: approval.shape,
+    annotations: WRITE_IDEMPOTENT,
+  }, args => runTool(() => acceptLearning(args)));
+
   server.registerTool("update_interview_improvement", {
     title: "Update interview checklist",
-    description: "Record the local handoff status of an improvement. Sends no data to Suada.",
+    description: "Update an improvement. sent_to_suada exposes stripped learning signals to Suada on its next pull. Only queue with owner approval.",
     inputSchema: { id: z.number().int().positive(), handoffStatus: statusSchema },
     annotations: WRITE_IDEMPOTENT,
   }, ({ id, handoffStatus }) => runTool(() => updateImprovement(id, handoffStatus)));
@@ -90,7 +107,7 @@ export function registerInterviewTools(server: McpServer): void {
   }, ({ gigKey, limit, cursor }) =>
     runTool(() => {
       const page = paginateList(listInterviewRounds(gigKey ? { gigKey } : {}), { limit, cursor });
-      return { rounds: page.items, total: page.total, nextCursor: page.nextCursor };
+      return { rounds: page.items.map(refreshLearning), total: page.total, nextCursor: page.nextCursor };
     }));
 
   server.registerTool("save_interview_round", {

@@ -163,6 +163,7 @@ function RoundPrep({ prep }: { prep: RoundPrepContent }) {
   return (
     <div className="mt-3 flex flex-col gap-3 border-t border-theme-surface-border pt-3">
       <p className="text-sm text-theme-text">{prep.focus}</p>
+      {prep.verifiedGaps?.map(gap => <span key={gap} className="w-fit rounded border px-2 py-1 text-sm">{gap}</span>)}
       <List title="Top 3 Fixes Before Next Interview" items={prep.topFixes} />
       {prep.carriedForward.length > 0 && (
         <div>
