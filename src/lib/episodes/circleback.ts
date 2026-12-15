@@ -274,7 +274,7 @@ export async function syncCircleback(opts: CirclebackSyncOptions): Promise<Circl
             durationSeconds: detail.duration ?? null,
             actionItems: (detail.actionItems ?? []).map((item) => ({ title: item.title ?? "", assignee: item.assignee?.name ?? null, status: item.status ?? null })),
             notes: detail.notes ?? "",
-            transcript: transcript.filter((line) => line.text?.trim()).map((line) => ({ speaker: line.speaker ?? null, text: line.text ?? "" })),
+            transcript: transcript.filter((line) => line.text?.trim()).map((line) => ({ speaker: line.speaker ?? null, text: line.text ?? "", startSec: line.timestamp ?? null })),
           },
           filePath,
         },

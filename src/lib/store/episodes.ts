@@ -152,10 +152,12 @@ const toEpisode = (row: EpisodeRow): Episode => ({
   consolidatedAt: row.consolidated_at,
 });
 
-/** The hash that decides whether a re-synced episode changed: its title, time, participants and body. */
-export function episodeHash(input: Pick<EpisodeInput, "title" | "occurredAt" | "participants" | "body">): string {
+/** The hash that decides whether a re-synced episode changed: its title, time, participants body and transcript evidence. */
+export function episodeHash(input: Pick<EpisodeInput, "title" | "occurredAt" | "participants" | "body" | "metadata">): string {
   return createHash("sha256")
-    .update(JSON.stringify([input.title, input.occurredAt, input.participants ?? [], input.body]))
+    .update(JSON.stringify([input.title, input.occurredAt, input.participants ?? [], input.body,
+      ...(input.metadata?.transcript ? [input.metadata.transcript] : []),
+      ...(input.metadata?.ownerAuthored === true ? [true] : [])]))
     .digest("hex");
 }
 
