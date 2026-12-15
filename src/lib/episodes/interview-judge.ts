@@ -20,9 +20,17 @@ const normalize = (s: string) => s.trim().toLowerCase();
 export function ownerTurns(episode: Episode, owner: ConsolidationOwner): Evidence[] {
   const names = new Set(owner.names.map(normalize).filter(Boolean));
   const emails = owner.emails.map(normalize).filter(Boolean);
+  const seen = new Set<string>();
+  const ambiguous = new Set<string>();
   for (const person of episode.participants) {
-    if (person.owner || (person.email && emails.includes(normalize(person.email)))) names.add(normalize(person.name));
+    const name = normalize(person.name);
+    const email = person.email && normalize(person.email);
+    if (seen.has(name) || person.owner === false) ambiguous.add(name);
+    seen.add(name);
+    if (person.owner || (email && emails.includes(email))) names.add(name);
+    else if (email && emails.length) ambiguous.add(name);
   }
+  for (const name of ambiguous) names.delete(name);
   const lines = episode.metadata.transcript;
   if (lines == null && episode.source === "manual" && episode.metadata.ownerAuthored === true && episode.body.trim()) {
     return [{ speaker: owner.names[0] || "Owner", text: episode.body, startSec: null, endSec: null }];
@@ -92,7 +100,7 @@ ${JSON.stringify({ answers: evidence.map(({ text }, index) => ({ index, text }))
   let raw: unknown;
   try {
     raw = credential.kind === "claude-code-harness"
-      ? await generateHarnessObject(judgmentSchema, prompt)
+      ? await generateHarnessObject(judgmentSchema, prompt, { tools: [], strictMcpConfig: true, settingSources: [] })
       : (await generateText({ model: createAiSdkModel(credential), prompt,
           output: Output.object({ schema: judgmentSchema, name: "interview_judgment" }) })).output;
   } catch {
