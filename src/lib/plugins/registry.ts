@@ -28,7 +28,7 @@ export interface PluginRegistrySnapshot {
   checkedAt: string;
 }
 
-export function getPluginRegistrySnapshot(env: NodeJS.ProcessEnv = process.env): PluginRegistrySnapshot {
+export function getPluginRegistrySnapshot(env: Record<string, string | undefined> = process.env): PluginRegistrySnapshot {
   const cardeaUrl = env.CARDEA_API_URL?.trim();
   const mnemosyneUrl = env.MNEMOSYNE_URL?.trim();
   const votumUrl = env.VOTUM_API_URL?.trim() || env.CONSUS_API_URL?.trim();

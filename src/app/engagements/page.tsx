@@ -3,7 +3,7 @@ import {
   listContracts,
   listEngagements,
   listInvoices,
-  listObligations,
+  listContractObligations,
   listTimeEntries,
 } from "@/lib/store/engagements";
 import { detectEngagementDrift } from "@/lib/contracts/drift-detector";
@@ -27,7 +27,7 @@ export default async function EngagementsPage({
 
   const bundles: EngagementBundle[] = engagements.map((engagement) => {
     const contracts = listContracts({ engagementId: engagement.id });
-    const obligations = listObligations({ engagementId: engagement.id });
+    const obligations = listContractObligations({ engagementId: engagement.id });
     const timeEntries = listTimeEntries({ engagementId: engagement.id, periodYm });
     const invoices = listInvoices({ engagementId: engagement.id });
     const burn = getRetainerBurn(engagement.id, periodYm);
@@ -39,7 +39,7 @@ export default async function EngagementsPage({
       timeEntries,
       invoices,
       burn,
-      driftFindings: drift.findings,
+      driftFindings: drift?.findings ?? [],
       periodYm,
     };
   });

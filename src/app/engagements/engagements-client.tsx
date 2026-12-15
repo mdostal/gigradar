@@ -5,7 +5,7 @@ import type {
   StoredContract,
   StoredEngagement,
   StoredInvoice,
-  StoredObligation,
+  StoredContractObligation,
   StoredTimeEntry,
   RetainerBurnSummary,
   TimeEntryCategory,
@@ -21,7 +21,7 @@ import {
 export interface EngagementBundle {
   engagement: StoredEngagement;
   contracts: StoredContract[];
-  obligations: StoredObligation[];
+  obligations: StoredContractObligation[];
   timeEntries: StoredTimeEntry[];
   invoices: StoredInvoice[];
   burn: RetainerBurnSummary;
@@ -57,7 +57,7 @@ export function EngagementsClient({
 
   const filtered = bundles.filter((b) => {
     if (statusFilter !== "all" && b.engagement.status !== statusFilter) return false;
-    if (alertsOnly && b.driftFindings.length === 0 && !b.burn.warning75 && !b.burn.warning95) {
+    if (alertsOnly && b.driftFindings.length === 0 && b.burn.warningLevel === "none") {
       return false;
     }
     return true;
@@ -142,12 +142,13 @@ export function EngagementsClient({
           <div className="space-y-3 lg:col-span-5">
             {filtered.map((b) => {
               const isSelected = selected?.engagement.id === b.engagement.id;
-              const pct = b.burn.utilizationPct ?? 0;
-              const barColor = b.burn.warning95
-                ? "bg-red-600"
-                : b.burn.warning75
-                  ? "bg-amber-600"
-                  : "bg-emerald-600";
+              const pct = b.burn.percentUsed ?? 0;
+              const barColor =
+                b.burn.warningLevel === "critical_95" || b.burn.warningLevel === "over_cap"
+                  ? "bg-red-600"
+                  : b.burn.warningLevel === "warning_75"
+                    ? "bg-amber-600"
+                    : "bg-emerald-600";
               const latestContract = b.contracts[0];
 
               return (

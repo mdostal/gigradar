@@ -27,7 +27,7 @@ export interface RecordingAdapterStatus {
   envHint: string;
 }
 
-export function getRecordingAdapterStatuses(env: NodeJS.ProcessEnv = process.env): RecordingAdapterStatus[] {
+export function getRecordingAdapterStatuses(env: Record<string, string | undefined> = process.env): RecordingAdapterStatus[] {
   return [
     {
       provider: "circleback",

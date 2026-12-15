@@ -9,7 +9,18 @@
       "GIGRADAR_DISABLE_NOTIFICATIONS": "1"
     }
   },
-  "apps": ["open_shortlist", "open_gig", "open_draft"],
+  "apps": ["open_shortlist", "open_gig", "open_draft", "open_today", "open_engagements"],
+  "engagementTools": [
+    "list_engagements",
+    "get_engagement",
+    "draft_contract",
+    "render_contract_pdf",
+    "send_contract_for_signature",
+    "log_engagement_time",
+    "list_invoices",
+    "sync_invoices",
+    "check_retainer_burn"
+  ],
   "knowledgeGraphTools": [
     "get_career_graph",
     "search_career_graph",

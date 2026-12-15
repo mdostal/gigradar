@@ -2,8 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import {
-  addTimeEntry,
-  updateObligationStatus,
+  logTimeEntry,
+  updateContractObligation,
   type TimeEntryCategory,
   type BillableMode,
   type ObligationStatus,
@@ -23,7 +23,7 @@ export async function logEngagementTimeAction(input: {
     if (!Number.isFinite(input.hours) || input.hours <= 0) {
       return { ok: false, error: "Hours must be greater than 0." };
     }
-    addTimeEntry({
+    logTimeEntry({
       engagementId: input.engagementId,
       periodYm: input.periodYm,
       hours: input.hours,
@@ -44,7 +44,7 @@ export async function toggleObligationStatusAction(
   status: ObligationStatus,
 ): Promise<{ ok: boolean; error?: string }> {
   try {
-    updateObligationStatus(obligationId, status);
+    updateContractObligation(obligationId, { status });
     revalidatePath("/engagements");
     return { ok: true };
   } catch (err) {

@@ -76,7 +76,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     for (const eng of activeEngagements) {
       if (eng.status === "ended") continue;
       const report = detectEngagementDrift(eng.id);
-      if (report.findings.length > 0) {
+      if (report && report.findings.length > 0) {
         retainerAlertCount += 1;
       }
     }
