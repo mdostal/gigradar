@@ -10,7 +10,7 @@ import { z } from "zod";
 import { emailRoundCallBriefing, loadRoundCallBriefing } from "../../lib/apply/call-briefing-service.js";
 import { addRound, ingestInvite, listPipeline, updateRound } from "../../lib/apply/interview-rounds.js";
 import { recordDebrief } from "../../lib/apply/round-debrief.js";
-import { prepareRound } from "../../lib/apply/round-prep.js";
+import { prepareRound, refreshLearning } from "../../lib/apply/round-prep.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { parseCalendarInvite } from "../../lib/inbox/interview-invite.js";
 import { ROUND_OUTCOMES, ROUND_TYPES, getInterviewRound, listInterviewRounds } from "../../lib/store/interview-rounds.js";
@@ -107,7 +107,7 @@ export function registerInterviewTools(server: McpServer): void {
   }, ({ gigKey, limit, cursor }) =>
     runTool(() => {
       const page = paginateList(listInterviewRounds(gigKey ? { gigKey } : {}), { limit, cursor });
-      return { rounds: page.items, total: page.total, nextCursor: page.nextCursor };
+      return { rounds: page.items.map(refreshLearning), total: page.total, nextCursor: page.nextCursor };
     }));
 
   server.registerTool("save_interview_round", {

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { actionErr, actionOk } from "@/lib/actions/result";
 import { judgeInterview } from "@/lib/episodes/interview-judge";
-import { updateImprovement } from "@/lib/store/interview-evaluations";
+import { queueLearning, updateImprovement } from "@/lib/store/interview-evaluations";
 
 function refresh() {
   revalidatePath("/profile");
@@ -25,6 +25,16 @@ export async function checklistAction(id: number, status: "new" | "closed" | "di
   try {
     if (!["new", "closed", "dismissed"].includes(status)) throw new Error("Invalid checklist action.");
     updateImprovement(id, status);
+    return refresh();
+  } catch (error) {
+    return actionErr(error);
+  }
+}
+
+export async function offloadAction(ids: number[], preview: string) {
+  try {
+    if (typeof preview !== "string") throw new Error("Missing preview.");
+    queueLearning(ids, {}, preview);
     return refresh();
   } catch (error) {
     return actionErr(error);

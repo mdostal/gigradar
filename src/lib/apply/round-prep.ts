@@ -30,14 +30,26 @@ const RoundPrepSchema = z.object({
   questionsToAsk: z.array(z.string()).describe("Questions for the applicant to ask the people in this round."),
 });
 
-export function topFixes(round: StoredInterviewRound, opts: DbOption = {}) {
+export function learningSummary(round: StoredInterviewRound, opts: DbOption = {}) {
   const rounds = earlierRounds(round, listInterviewRounds({ gigKey: round.gigKey }, opts));
   const ids = new Set(rounds.map(r => r.id));
-  if (!ids.size) return [];
-  const active = listImprovements({ roundIds: [...ids] }, opts)
+  const items = ids.size ? listImprovements({ roundIds: [...ids] }, opts) : [];
+  const active = items
     .filter(item => item.handoffStatus === "new" || item.handoffStatus === "sent_to_suada")
     .map(item => item.conceptTopic + " — " + (item.correction ?? item.suggestedFix));
-  return [...new Set(active)].slice(0, 3);
+  const topFixes = [...new Set(active)].slice(0, 3);
+  const verifiedGaps = [...new Set(items.filter(item => item.verifiedAt && item.handoffStatus === "closed")
+    .map(item => "Gap Closed (Verified in Suada) · " + item.conceptTopic))];
+  return { ...(topFixes.length && { topFixes }), ...(verifiedGaps.length && { verifiedGaps }) };
+}
+
+// A write-back may arrive after the packet was generated.
+export function refreshLearning(round: StoredInterviewRound) {
+  if (!round.prep || typeof round.prep !== "object") return round;
+  const prep = { ...round.prep } as Partial<RoundPrepContent>;
+  delete prep.topFixes;
+  delete prep.verifiedGaps;
+  return { ...round, prep: { ...prep, ...learningSummary(round) } };
 }
 
 /** What one earlier round left behind, as stored. */
@@ -53,6 +65,7 @@ export interface CarriedRound {
 
 export interface RoundPrepContent {
   topFixes?: string[];
+  verifiedGaps?: string[];
   focus: string;
   likelyQuestions: string[];
   talkingPoints: string[];
@@ -192,8 +205,7 @@ export async function prepareRound(
   const gig = getGig(round.gigKey, opts);
   if (!gig) throw new Error(`No gig found with key "${round.gigKey}"`);
   const prep = await generateRoundPrep(gig, round, listInterviewRounds({ gigKey: round.gigKey }, opts), config.profile, config.applyProfile, credential);
-  const fixes = topFixes(round, opts);
-  if (fixes.length) prep.topFixes = fixes;
+  Object.assign(prep, learningSummary(round, opts));
   saveRoundPrep(roundId, prep, opts);
   return getInterviewRound(roundId, opts) as StoredInterviewRound<RoundPrepContent>;
 }

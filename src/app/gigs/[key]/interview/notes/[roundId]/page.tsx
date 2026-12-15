@@ -1,6 +1,6 @@
 import { InterviewScorecard } from "@/app/profile/interview-scorecard";
 import { roundEvaluations } from "@/lib/store/interview-evaluations";
-import { topFixes } from "@/lib/apply/round-prep";
+import { learningSummary } from "@/lib/apply/round-prep";
 import { headers } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -54,7 +54,7 @@ export default async function InterviewNotesPage({ params }: { params: Promise<{
   const config = ConfigSchema.safeParse(readRawConfig());
   const saved = config.success ? config.data : undefined;
   const notes = interviewNotes({
-    topFixes: topFixes(round),
+    ...learningSummary(round),
     gig, type: round.type, prep: round.prep ?? getInterviewPrep(gigKey)?.content,
     content: listContent(), answers: listConfirmedDraftAnswers(),
     profile: saved?.profile, terms: saved?.applicationTerms,
@@ -115,6 +115,7 @@ export default async function InterviewNotesPage({ params }: { params: Promise<{
           ? ` · ${formatInZone(round.startsAt, round.timeZone)} (${round.timeZone})` : ""}</p>
         {!round.prep && <p className={styles.screenOnly}>Round prep missing. <Link href={href} className="underline">Generate round prep</Link></p>}
       </header>
+      {notes.verifiedGaps?.map(gap => <p key={gap} className="mb-2 font-medium">{gap}</p>)}
       {notes.topFixes && <section className="mb-4">
         <h2>Top 3 Fixes Before Next Interview</h2>
         <ol className="ml-4 list-decimal">{notes.topFixes.map(fix => <li key={fix}>{fix}</li>)}</ol>

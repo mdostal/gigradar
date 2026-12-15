@@ -115,7 +115,7 @@ export function listImprovements(filter: { episodeId?: number; roundId?: number;
   return rows.map(row => ({ ...row }) as Improvement);
 }
 
-export function queueLearning(ids: number[], opts: DbOption = {}) {
+export function queueLearning(ids: number[], opts: DbOption = {}, preview?: string) {
   const db = open(opts);
   return withTransaction(db, () => {
     const requested = new Set(ids);
@@ -125,13 +125,16 @@ export function queueLearning(ids: number[], opts: DbOption = {}) {
       !["new", "sent_to_suada"].includes(i.handoffStatus)))
       throw new Error("Unknown improvement, inactive item or local coaching item cannot be sent to Suada.");
     const turn = db.prepare("SELECT scorecard FROM interview_turn_scores WHERE evaluation_id=? AND turn_index=?");
+    const groups = items.map(item => learningPreview(item,
+      JSON.parse(String(turn.get(item.evaluationId, item.turnIndex)!.scorecard))));
+    if (preview !== undefined && JSON.stringify(groups) !== preview)
+      throw new Error("Learning signals changed. Refresh to review the updated preview.");
     const insert = db.prepare("INSERT INTO interview_learning_signals(item_id,payload,queued_at) VALUES(?,?,?)");
     const now = new Date().toISOString();
-    for (const item of items) {
+    for (const [index, item] of items.entries()) {
       if (item.handoffStatus === "sent_to_suada" &&
           db.prepare("SELECT 1 FROM interview_learning_signals WHERE item_id=?").get(item.id)) continue;
-      const row = turn.get(item.evaluationId, item.turnIndex)!;
-      for (const signal of learningPreview(item, JSON.parse(String(row.scorecard)))) {
+      for (const signal of groups[index]!) {
         insert.run(item.id, JSON.stringify(signal), now);
       }
       db.prepare("UPDATE interview_improvement_items SET handoff_status='sent_to_suada' WHERE id=?").run(item.id);
