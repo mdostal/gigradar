@@ -1,3 +1,4 @@
+import { learningPreview } from "../episodes/learning-signals.js";
 import { z } from "zod";
 import { getDb, withTransaction } from "./db.js";
 import { ensureEpisodeSchema } from "./episodes.js";
@@ -29,6 +30,7 @@ export type ScoredTurn = Omit<Rating, "improvements"> & {
 export type Improvement = ScoredTurn["improvements"][number] & {
   id: number; evaluationId: number; turnIndex: number; conceptTopic: string;
   handoffStatus: z.infer<typeof statusSchema>;
+  observedAt: string; interviews: number; verifiedAt: string | null;
   destination: "suada" | "gigradar";
 };
 export interface Evaluation {
@@ -76,6 +78,14 @@ function open(opts: DbOption) {
       handoff_status TEXT NOT NULL DEFAULT 'new' CHECK(handoff_status IN ('new','dismissed','sent_to_suada','closed')),
       FOREIGN KEY(evaluation_id, turn_index) REFERENCES interview_turn_scores ON DELETE CASCADE
     );
+    CREATE TABLE IF NOT EXISTS interview_learning_signals (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      item_id INTEGER NOT NULL REFERENCES interview_improvement_items(id) ON DELETE CASCADE,
+      payload TEXT NOT NULL CHECK(json_valid(payload)),
+      queued_at TEXT NOT NULL,
+      verified_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS signals_item ON interview_learning_signals(item_id);
     CREATE INDEX IF NOT EXISTS improvements_evaluation ON interview_improvement_items(evaluation_id,turn_index);
   `));
   initialized.add(db);
@@ -86,10 +96,16 @@ function open(opts: DbOption) {
 const current = "interview_evaluations e JOIN episodes p ON p.id=e.episode_id AND p.content_hash=e.content_hash";
 
 export function listImprovements(filter: { episodeId?: number; roundId?: number; roundIds?: number[]; handoffStatus?: Improvement["handoffStatus"] } = {}, opts: DbOption = {}) {
-  const rows = open(opts).prepare(`SELECT i.id, evaluation_id evaluationId, turn_index turnIndex, category, severity,
+  const rows = open(opts).prepare(`WITH recurrence AS (
+    SELECT lower(trim(json_extract(t.scorecard,'$.topic'))) topic,count(DISTINCT e.episode_id) interviews
+    FROM ${current} JOIN interview_turn_scores t ON t.evaluation_id=e.id GROUP BY 1
+  )
+  SELECT i.id, strftime('%Y-%m-%dT%H:%M:%SZ',e.created_at) observedAt, interviews,
+    (SELECT max(verified_at) FROM interview_learning_signals WHERE item_id=i.id) verifiedAt, evaluation_id evaluationId, turn_index turnIndex, category, severity,
     concept_topic conceptTopic, suggested_fix suggestedFix, correction, node_id nodeId, node_name nodeName,
     handoff_status handoffStatus, CASE WHEN category IN ('delivery','framing') THEN 'gigradar' ELSE 'suada' END destination
     FROM ${current} JOIN interview_improvement_items i ON i.evaluation_id=e.id
+    JOIN recurrence ON topic=lower(trim(i.concept_topic))
     WHERE e.episode_id=coalesce(?,e.episode_id) AND e.round_id=coalesce(?,e.round_id)
     AND (? IS NULL OR e.round_id IN (SELECT value FROM json_each(?)))
     AND handoff_status=coalesce(?,handoff_status)
@@ -99,12 +115,84 @@ export function listImprovements(filter: { episodeId?: number; roundId?: number;
   return rows.map(row => ({ ...row }) as Improvement);
 }
 
+export function queueLearning(ids: number[], opts: DbOption = {}) {
+  const db = open(opts);
+  return withTransaction(db, () => {
+    const requested = new Set(ids);
+    const items = listImprovements({}, opts).filter(i => requested.has(i.id));
+    if (!items.length || items.length !== requested.size || items.some(i =>
+      i.destination !== "suada" || i.evaluationId !== items[0]!.evaluationId ||
+      !["new", "sent_to_suada"].includes(i.handoffStatus)))
+      throw new Error("Unknown improvement, inactive item or local coaching item cannot be sent to Suada.");
+    const turn = db.prepare("SELECT scorecard FROM interview_turn_scores WHERE evaluation_id=? AND turn_index=?");
+    const insert = db.prepare("INSERT INTO interview_learning_signals(item_id,payload,queued_at) VALUES(?,?,?)");
+    const now = new Date().toISOString();
+    for (const item of items) {
+      if (item.handoffStatus === "sent_to_suada" &&
+          db.prepare("SELECT 1 FROM interview_learning_signals WHERE item_id=?").get(item.id)) continue;
+      const row = turn.get(item.evaluationId, item.turnIndex)!;
+      for (const signal of learningPreview(item, JSON.parse(String(row.scorecard)))) {
+        insert.run(item.id, JSON.stringify(signal), now);
+      }
+      db.prepare("UPDATE interview_improvement_items SET handoff_status='sent_to_suada' WHERE id=?").run(item.id);
+    }
+  });
+}
+
 export function updateImprovement(id: number, status: Improvement["handoffStatus"], opts: DbOption = {}) {
-  const row = open(opts).prepare(`UPDATE interview_improvement_items SET handoff_status=? WHERE id=?
-    AND (category NOT IN ('delivery','framing') OR ? != 'sent_to_suada') RETURNING id,handoff_status handoffStatus`)
-    .get(statusSchema.parse(status), id, status);
-  if (!row) throw new Error("Unknown improvement or local coaching item cannot be sent to Suada.");
-  return row;
+  const db = open(opts);
+  statusSchema.parse(status);
+  if (status === "sent_to_suada") queueLearning([id], opts);
+  else withTransaction(db, () => {
+    const row = db.prepare("SELECT handoff_status FROM interview_improvement_items WHERE id=?").get(id);
+    if (!row) throw new Error("Unknown improvement.");
+    if (row.handoff_status === status) return;
+    db.prepare("DELETE FROM interview_learning_signals WHERE item_id=?").run(id);
+    db.prepare("UPDATE interview_improvement_items SET handoff_status=? WHERE id=?").run(status, id);
+  });
+  return { id, handoffStatus: status };
+}
+
+const signals = `${current} JOIN interview_improvement_items i ON i.evaluation_id=e.id
+  JOIN interview_learning_signals s ON s.item_id=i.id`;
+
+export function learningPage(after: number, limit: number, opts: DbOption = {}) {
+  const rows = open(opts).prepare(`SELECT seq,payload FROM ${signals}
+    WHERE i.handoff_status='sent_to_suada' AND seq>? ORDER BY seq LIMIT ?`).all(after, limit);
+  return { items: rows.map(r => JSON.parse(String(r.payload))), last: Number(rows.at(-1)?.seq ?? after) };
+}
+
+const base = { concept: z.string().trim().min(1), at: z.iso.datetime({ offset: true }) };
+export const learningEvent = z.discriminatedUnion("type", [
+  z.strictObject({ ...base, type: z.literal("learning.marked"), attempts: z.number().int().positive() }),
+  z.strictObject({ ...base, type: z.literal("learning.mastery.changed"),
+    from: z.number().min(0).max(1), to: z.number().min(0).max(1) }),
+]);
+
+export const approval = z.strictObject({
+  approved: z.literal(true), sourceRef: z.string().regex(/^interview-gap-[1-9]\d*$/),
+  event: learningEvent, verifiedAttempts: z.number().int().positive().optional(),
+});
+
+export function acceptLearning(input: z.infer<typeof approval>, opts: DbOption = {}) {
+  const { event, sourceRef, verifiedAttempts } = approval.parse(input);
+  if (event.type === "learning.mastery.changed" && (!verifiedAttempts || event.to <= event.from || event.to < 0.7))
+    throw new Error("Expected passing mastery gained through Suada attempts.");
+  const db = open(opts);
+  return withTransaction(db, () => {
+    const row = db.prepare(`SELECT i.id, s.seq, queued_at, verified_at FROM ${signals}
+      WHERE i.id=? AND json_extract(payload,'$.sourceRef')=? AND json_extract(payload,'$.subject')=?`)
+      .get(Number(sourceRef.split("-").at(-1)), sourceRef, event.concept);
+    if (!row || Date.parse(event.at) < Date.parse(String(row.queued_at)) || Date.parse(event.at) > Date.now())
+      throw new Error("No matching current Suada gap at that time.");
+    if (!row.verified_at) {
+      const changed = db.prepare(`UPDATE interview_improvement_items SET handoff_status='closed'
+        WHERE id=? AND handoff_status='sent_to_suada'`).run(row.id!);
+      if (!changed.changes) throw new Error("Gap is no longer queued.");
+      db.prepare("UPDATE interview_learning_signals SET verified_at=? WHERE seq=?").run(event.at, row.seq!);
+    }
+    return { sourceRef, handoffStatus: "closed" };
+  });
 }
 
 export function getEvaluation(episodeId: number, opts: DbOption = {}): Evaluation | null {
