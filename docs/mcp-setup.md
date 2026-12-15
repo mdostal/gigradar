@@ -170,6 +170,15 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `generate_round_prep` | write | Generate and store one round's prep packet, carrying forward earlier rounds (LLM). |
 | `get_call_cheatsheet` | read-only | Build instant call openers, 1-screen cheatsheet, calendar-ready description text, private Google Calendar URL, private `.ics` event, and direct notes/pre-work links for one round. |
 | `email_call_cheatsheet` | write | Email one round's call openers, cheatsheet, and notes/pre-work links strictly to the operator's linked Gmail mailbox. |
+| `list_engagements` | read-only | List active and past client engagements, optionally filtered by status or gig key. |
+| `get_engagement` | read-only | Get one engagement with its contracts, obligations, invoices, retainer burn, and drift findings. |
+| `draft_contract` | write | Create a new versioned contract draft (MSA, SOW, retainer continuation, or change order) with optional Markdown and bracket values. |
+| `render_contract_pdf` | write | Compile contract brackets (refusing unresolved brackets), render a signable PDF, and record `renderedPdfPath`. |
+| `send_contract_for_signature` | write, open-world | Dispatch a rendered contract PDF via DocuSeal or the manual fallback and record the e-sign envelope. |
+| `log_engagement_time` | write | Log retainer hours against an engagement for a `YYYY-MM` period and return updated retainer burn. |
+| `list_invoices` | read-only | List invoices in the canonical invoice ledger filtered by engagement, period, status, or provider. |
+| `sync_invoices` | write, open-world | Sync invoices from Stripe or the manual ledger, optionally stage a human-gated monthly draft on `billing_day`, and refresh drift flags. |
+| `check_retainer_burn` | read-only | Check hours logged vs `monthly_hours_cap`, warning level (`ok`/`warning_75`/`critical_95`/`exceeded`), and drift findings. |
 | `ingest_resume` | write | Store a resume or LinkedIn PDF from a local path (a T3 question attachment): encrypted, linked as a resume (needs the apply email, `email` the first time), and roles/skills read from it when an LLM credential is set. Never returns the file's text or stored path. |
 | `remove_resume` | write, idempotent, destructive | Delete one stored resume's file and record. Refused while the resume rules name it. |
 | `propose_config_edit` | read-only | Dry run of `save_config_section` with the same arguments: validates the edit and returns every value that would change (`path`, `before`, `after`; floors and secrets masked). Writes nothing; the agent shows the changes and saves only after the user approves. |

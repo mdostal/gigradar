@@ -50,6 +50,7 @@ import { registerWarmLeadTools } from "./tools/warm-leads.js";
 import { registerProfileTools } from "./tools/profile.js";
 import { registerCareerGraphTools } from "./tools/career-graph.js";
 import { registerCareerInterviewTools } from "./tools/career-interview.js";
+import { registerEngagementTools } from "./tools/engagements.js";
 import { registerEpisodeTools } from "./tools/episodes.js";
 import { registerT3ApplyTools } from "./tools/t3-apply.js";
 import { registerTailoredResumeTools } from "./tools/tailored-resumes.js";
@@ -118,6 +119,7 @@ export function createServer(): McpServer {
   registerCareerGraphTools(server);
   registerCareerInterviewTools(server);
   registerEpisodeTools(server);
+  registerEngagementTools(server);
   registerTailoredResumeTools(server);
   registerApps(server);
   return server;

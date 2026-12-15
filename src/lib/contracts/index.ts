@@ -35,3 +35,65 @@ export type {
   DriftSeverity,
   EngagementDriftReport,
 } from "./drift-detector.js";
+export {
+  DocuSealESignProvider,
+  ManualESignProvider,
+  archiveSignedPdf,
+  defaultContractsArchiveDir,
+  recordManualSignedPdf,
+  sendContractForSignature,
+  syncContractSignatureStatus,
+} from "./esign.js";
+export type {
+  DocuSealOptions,
+  ESignEnvelope,
+  ESignEnvelopeState,
+  ESignEnvelopeStatus,
+  ESignProvider,
+  ESignSigner,
+  FetchLike,
+  SendContractOptions,
+  SendContractResult,
+  SendForSignatureRequest,
+  SyncSignatureOptions,
+  SyncSignatureResult,
+  UploadSignedPdfOptions,
+} from "./esign.js";
+export {
+  ManualBillingProvider,
+  StripeBillingProvider,
+  draftMonthlyInvoiceForEngagement,
+  syncEngagementInvoices,
+} from "./invoice-sync.js";
+export type {
+  BillingProvider,
+  CreateDraftInvoiceRequest,
+  DraftMonthlyInvoiceOptions,
+  DraftMonthlyInvoiceResult,
+  InvoiceLineItem,
+  RemoteInvoice,
+  StripeBillingOptions,
+  SyncInvoicesOptions,
+  SyncInvoicesResult,
+} from "./invoice-sync.js";
+export {
+  GitHubRepoLegalDocSource,
+  GmailThreadLegalDocSource,
+  GoogleDriveLegalDocSource,
+  LocalRepoLegalDocSource,
+  classifyLegalDocument,
+  indexLegalDocuments,
+  isLegalDocumentFilename,
+} from "./legal-doc-indexer.js";
+export type {
+  GitHubRepoSourceOptions,
+  GmailThreadSourceOptions,
+  GoogleDriveSourceOptions,
+  IndexLegalDocumentsOptions,
+  IndexLegalDocumentsResult,
+  IndexedLegalDocument,
+  LegalDocCategory,
+  LegalDocSource,
+  LegalDocSourceKind,
+  LocalRepoSourceOptions,
+} from "./legal-doc-indexer.js";
