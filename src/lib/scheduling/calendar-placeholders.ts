@@ -1235,3 +1235,144 @@ export async function handPlaceholderToCardea(
     event,
   };
 }
+
+/**
+ * Synchronous local-DB helper for `recordInboxMessages` (which runs inside a
+ * synchronous SQLite transaction): detects an unscheduled call/ping signal in
+ * an incoming email and records a deduped `proposed` placeholder if no
+ * matching calendar event/round exists.
+ */
+export function recordUnscheduledCallPlaceholderSync(
+  input: UnscheduledCallSignalInput,
+  { db = getDb(), now = new Date().toISOString() }: DbOption & { now?: string } = {},
+): CalendarPlaceholder | null {
+  const detected = detectUnscheduledCallSignal(input);
+  if (!detected) return null;
+  if (hasMatchingCalendarEvent(detected, [], { db, gigKey: input.gigKey })) return null;
+
+  const dedupeKey = computeDedupeKey(input, detected);
+  const existingRow = db
+    .prepare("SELECT id FROM calendar_placeholders WHERE dedupe_key = ?")
+    .get(dedupeKey) as { id: string } | undefined;
+
+  if (existingRow) {
+    db.prepare(
+      `UPDATE calendar_placeholders SET
+         window_kind = ?, window_label = ?, starts_at = ?, ends_at = ?,
+         gig_key = coalesce(?, gig_key), raw_excerpt = ?, updated_at = ?
+       WHERE id = ?`,
+    ).run(
+      detected.windowKind,
+      detected.windowLabel,
+      detected.startsAt,
+      detected.endsAt,
+      input.gigKey ?? null,
+      detected.rawExcerpt,
+      now,
+      existingRow.id,
+    );
+    return getCalendarPlaceholder(existingRow.id, { db }) ?? null;
+  }
+
+  const placeholderId = `ph-${crypto.randomUUID()}`;
+  db.prepare(
+    `INSERT INTO calendar_placeholders (
+       id, dedupe_key, status, contact_name, contact_handle, organization,
+       signal_kind, window_kind, window_label, starts_at, ends_at, time_zone,
+       busy_hold, source_channel, source_thread_id, source_message_id, source_url,
+       gig_key, prep_context, opener, raw_excerpt, calendar_id, gigradar_managed,
+       created_at, updated_at
+     ) VALUES (?, ?, 'proposed', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'primary', 1, ?, ?)`,
+  ).run(
+    placeholderId,
+    dedupeKey,
+    detected.contactName,
+    detected.contactHandle ?? null,
+    detected.organization ?? null,
+    detected.signalKind,
+    detected.windowKind,
+    detected.windowLabel,
+    detected.startsAt,
+    detected.endsAt,
+    detected.timeZone,
+    input.channel,
+    input.threadId ?? null,
+    input.messageId ?? null,
+    input.sourceUrl ?? null,
+    input.gigKey ?? null,
+    input.prepContext ?? null,
+    input.opener ?? null,
+    detected.rawExcerpt,
+    now,
+    now,
+  );
+  appendAuditLog(placeholderId, "created_from_inbox", {
+    actor: "inbox-sync",
+    detail: `Detected ${detected.signalKind} from ${detected.contactName} (${detected.windowLabel})`,
+    db,
+    now,
+  });
+  return getCalendarPlaceholder(placeholderId, { db }) ?? null;
+}
+
+/**
+ * Synchronous local-DB reconciliation helper for `recordInboxMessages`: when a
+ * formal `.ics` calendar invite arrives, marks matching active placeholders
+ * `reconciled` so duplicates are never left behind.
+ */
+export function reconcileCalendarInviteSync(
+  invite: {
+    uid: string;
+    startsAt: string;
+    endsAt?: string;
+    summary?: string;
+    organizer?: string;
+    attendees?: string[];
+    gigKey?: string;
+    threadId?: string;
+  },
+  { db = getDb(), now = new Date().toISOString() }: DbOption & { now?: string } = {},
+): CalendarPlaceholder[] {
+  const inviteStart = Date.parse(invite.startsAt);
+  if (!Number.isFinite(inviteStart)) return [];
+  const inviteEnd =
+    invite.endsAt && Number.isFinite(Date.parse(invite.endsAt)) ? Date.parse(invite.endsAt) : inviteStart + 45 * 60_000;
+  const windowToleranceMs = 2 * 3_600_000;
+  const haystack = normalizeToken(
+    [invite.summary ?? "", invite.organizer ?? "", ...(invite.attendees ?? [])].join(" "),
+  );
+
+  const candidates = listCalendarPlaceholders({ db, activeOnly: true });
+  const reconciled: CalendarPlaceholder[] = [];
+  for (const ph of candidates) {
+    const phStart = Date.parse(ph.startsAt);
+    const phEnd = Date.parse(ph.endsAt);
+    if (!(inviteStart <= phEnd + windowToleranceMs && inviteEnd >= phStart - windowToleranceMs)) continue;
+    const contactTokens = [ph.contactName, ph.contactHandle, ph.organization]
+      .filter((v): v is string => Boolean(v && v.trim().length >= 2))
+      .map(normalizeToken);
+    const matchesContact = contactTokens.some((tok) => tok && haystack.includes(tok));
+    const matchesGig = Boolean(invite.gigKey && ph.gigKey && invite.gigKey === ph.gigKey);
+    const matchesThread = Boolean(invite.threadId && ph.sourceThreadId && invite.threadId === ph.sourceThreadId);
+    if (!matchesContact && !matchesGig && !matchesThread) continue;
+
+    db.prepare(
+      `UPDATE calendar_placeholders
+       SET status = 'reconciled', reconciled_event_uid = ?, updated_at = ?
+       WHERE id = ?`,
+    ).run(invite.uid, now, ph.id);
+    appendAuditLog(ph.id, "reconciled_from_inbox", {
+      actor: "inbox-sync",
+      detail: `Replaced by formal calendar invite ${invite.uid}`,
+      db,
+      now,
+    });
+    const updated = getCalendarPlaceholder(ph.id, { db })!;
+    if (ph.cardeaHandoffId) {
+      recordCardeaEvent(updated, "gigradar.calendar_placeholder.reconciled", { db, now });
+    }
+    reconciled.push(updated);
+  }
+  return reconciled;
+}
+
