@@ -70,7 +70,7 @@ export function InterviewWorkspaceClient({
   draft,
   profile,
   applyProfile,
-  rounds,
+  rounds, evaluations,
   defaultZone,
 }: {
   gig: StoredGig;
@@ -79,6 +79,7 @@ export function InterviewWorkspaceClient({
   profile: Profile | undefined;
   applyProfile: ApplyProfileConfig | undefined;
   rounds: StoredInterviewRound[];
+  evaluations?: import("@/lib/store/interview-evaluations").Evaluation[];
   defaultZone: string;
 }) {
   const router = useRouter();
@@ -168,7 +169,7 @@ export function InterviewWorkspaceClient({
       )}
 
       {/* The rounds of this application (#298), each with its own prep packet. */}
-      <RoundsPanel gigKey={gig.key} rounds={rounds} defaultZone={defaultZone} />
+      <RoundsPanel evaluations={evaluations} gigKey={gig.key} rounds={rounds} defaultZone={defaultZone} />
 
       {/* Prep packet -- this page's primary action, per the story's own acceptance criteria. */}
       <section className="mt-6 rounded-lg border border-theme-surface-border bg-theme-surface p-4">

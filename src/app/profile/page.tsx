@@ -1,3 +1,8 @@
+import { getRecordingAdapterStatuses, type RecordingItem } from "@/lib/recordings/adapters";
+import { listEpisodes } from "@/lib/store/episodes";
+import { getEvaluation } from "@/lib/store/interview-evaluations";
+import { listInterviewRounds } from "@/lib/store/interview-rounds";
+import { RecordingsInbox } from "./recordings-inbox";
 import { readProfile } from "@/lib/profile-ingestion/profile-store";
 import type { ProfileNode } from "@/lib/profile-ingestion/tree";
 
@@ -41,6 +46,20 @@ function ProfileBranch({ node }: { node: ProfileNode }) {
 }
 
 export default async function ProfilePage() {
+  const recordings = listEpisodes().reverse().flatMap<RecordingItem>(episode => {
+    const { source, metadata } = episode;
+    if (source !== "manual" && source !== "fathom" && source !== "loom" && source !== "circleback") return [];
+    if (source === "manual" && !metadata.transcript && !metadata.ownerAuthored) return [];
+    return [{
+      id: String(episode.id), provider: source, title: episode.title, recordedAt: episode.occurredAt,
+      participants: episode.participants.map(p => p.name),
+      durationMinutes: Math.round(Number(metadata.durationSeconds ?? 0) / 60),
+      url: typeof metadata.url === "string" && /^https?:\/\//i.test(metadata.url) ? metadata.url : undefined,
+    }];
+  });
+  const rounds = listInterviewRounds().map(r => ({
+    id: r.id, label: `#${r.id} · ${r.gigKey} · ${r.type} · ${r.startsAt ?? "Unscheduled"}`,
+  }));
   const snapshot = await readProfile();
   const branches = snapshot ? [...snapshot.tree.people, ...snapshot.tree.employers, ...snapshot.tree.other] : [];
   return (
@@ -59,6 +78,8 @@ export default async function ProfilePage() {
           Career growth
         </a>
       </p>
+      <RecordingsInbox adapters={getRecordingAdapterStatuses()} recordings={recordings} rounds={rounds}
+        evaluations={Object.fromEntries(recordings.map(r => [r.id, getEvaluation(Number(r.id))]))} />
       {!snapshot && <p>Import career documents with <code>npm run profile:ingest -- /path/to/corpus</code>.</p>}
       {!!snapshot?.failures.length && (
         <details className="my-4">

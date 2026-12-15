@@ -1,5 +1,7 @@
 "use client";
 
+import type { Evaluation } from "@/lib/store/interview-evaluations";
+import { InterviewScorecard, type RoundChoice } from "./interview-scorecard";
 import { useState } from "react";
 import {
   filterRecordings,
@@ -10,10 +12,12 @@ import {
 
 export function RecordingsInbox({
   adapters,
-  recordings,
+  recordings, rounds, evaluations,
 }: {
   adapters: RecordingAdapterStatus[];
   recordings: RecordingItem[];
+  rounds: RoundChoice[];
+  evaluations: Record<string, Evaluation | null>;
 }) {
   const [provider, setProvider] = useState<RecordingProvider | "all">("all");
   const [query, setQuery] = useState("");
@@ -28,7 +32,7 @@ export function RecordingsInbox({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold text-theme-text">
-            Recordings Inbox (Circleback · Fathom · Loom)
+            Recordings Inbox (Circleback · Fathom · Loom · Manual)
           </h2>
           <p className="text-xs text-theme-text-dim">
             Link call recordings to engagements for retainer burn tracking or extract experience
@@ -65,6 +69,7 @@ export function RecordingsInbox({
           <option value="all">All platforms</option>
           <option value="circleback">Circleback</option>
           <option value="fathom">Fathom</option>
+          <option value="manual">Manual</option>
           <option value="loom">Loom</option>
         </select>
 
@@ -95,9 +100,10 @@ export function RecordingsInbox({
               <div>
                 <div className="font-medium text-theme-text">{item.title}</div>
                 <div className="text-theme-text-dim">
-                  {item.provider} · {item.durationMinutes}m · {item.recordedAt}
+                  {item.provider} · {item.durationMinutes > 0 && item.durationMinutes + "m · "}{item.recordedAt}
                 </div>
               </div>
+              <InterviewScorecard episodeId={Number(item.id)} rounds={rounds} evaluation={evaluations[item.id] ?? null} />
               {item.url && (
                 <a
                   href={item.url}
