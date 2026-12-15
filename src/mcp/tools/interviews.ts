@@ -15,6 +15,8 @@ import { readRawConfig } from "../../lib/config/save.js";
 import { parseCalendarInvite } from "../../lib/inbox/interview-invite.js";
 import { ROUND_OUTCOMES, ROUND_TYPES, getInterviewRound, listInterviewRounds } from "../../lib/store/interview-rounds.js";
 import { DEFAULT_LIST_LIMIT, READ_ONLY, WRITE, WRITE_IDEMPOTENT, gigKeySchema, listCursorSchema, listLimitSchema, paginateList, runTool } from "../tool-kit.js";
+import { judgeInterview } from "../../lib/episodes/interview-judge.js";
+import { getEvaluation, listImprovements, statusSchema, updateImprovement } from "../../lib/store/interview-evaluations.js";
 import { draftingInputs } from "./drafts.js";
 
 const roundIdSchema = z.number().int().positive().describe("A round's `id` from list_interview_rounds or list_pipeline.");
@@ -39,6 +41,36 @@ function applicantAddresses(): string[] {
 }
 
 export function registerInterviewTools(server: McpServer): void {
+  const episodeId = z.number().int().positive().describe("Recording id from list_episodes.");
+  server.registerTool("judge_interview", {
+    title: "Score an interview",
+    description: "Link a recording to a round and evaluate owner speech using the configured model. Returns the saved evaluation on retry.",
+    inputSchema: { episodeId, roundId: roundIdSchema },
+    annotations: WRITE,
+  }, args => runTool(() => judgeInterview(args.episodeId, args.roundId)));
+
+  server.registerTool("get_interview_evaluation", {
+    title: "Read an interview scorecard",
+    description: "Read the current recording's rubric, owner evidence and coaching checklist.",
+    inputSchema: { episodeId },
+    annotations: READ_ONLY,
+  }, args => runTool(() => getEvaluation(args.episodeId)));
+
+  server.registerTool("list_interview_improvements", {
+    title: "List interview improvements",
+    description: "List coaching items by severity, optionally filtered by recording, round or status.",
+    inputSchema: { episodeId: episodeId.optional(), roundId: roundIdSchema.optional(), handoffStatus: statusSchema.optional(),
+      limit: listLimitSchema, cursor: listCursorSchema },
+    annotations: READ_ONLY,
+  }, ({ limit, cursor, ...filter }) => runTool(() => paginateList(listImprovements(filter), { limit, cursor })));
+
+  server.registerTool("update_interview_improvement", {
+    title: "Update interview checklist",
+    description: "Record the local handoff status of an improvement. Sends no data to Suada.",
+    inputSchema: { id: z.number().int().positive(), handoffStatus: statusSchema },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ id, handoffStatus }) => runTool(() => updateImprovement(id, handoffStatus)));
+
   server.registerTool("list_pipeline", {
     title: "List the interview pipeline",
     description: "Every active conversation (an application at screen, interview or offer, or with a round still open), each with its rounds and its next step and date. The applicant's own steps come first: rounds to attend, rounds to write up, rounds to schedule.",

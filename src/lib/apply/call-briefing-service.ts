@@ -14,6 +14,7 @@ import {
   type CallBriefingInput,
   type CallBriefingLinks,
 } from "./call-briefing.js";
+import { topFixes } from "./round-prep.js";
 import { interviewNotes, type InterviewNotes } from "./interview-notes.js";
 
 export interface LoadedCallBriefing {
@@ -45,6 +46,7 @@ export function loadRoundCallBriefing(
   const parsedConfig = ConfigSchema.safeParse(readRawConfig());
   const saved = parsedConfig.success ? parsedConfig.data : undefined;
   const notes = interviewNotes({
+    topFixes: topFixes(round, opts),
     gig,
     type: round.type,
     prep: round.prep ?? getInterviewPrep(round.gigKey, opts)?.content ?? null,

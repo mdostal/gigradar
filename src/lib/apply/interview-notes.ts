@@ -103,6 +103,7 @@ export function interviewNotes(input: {
   profile?: Pick<Profile, "roles" | "skills">;
   terms?: ApplicationTerms;
   privateRates?: number[];
+  topFixes?: string[];
   people?: Array<{ name?: string; title?: string; email?: string }>;
 }) {
   const { gig, type, content, answers, profile, people } = input;
@@ -168,7 +169,9 @@ export function interviewNotes(input: {
     profile,
     safe,
   });
+  const fixes = safeLines(input.topFixes);
   return {
+    ...(fixes.length ? { topFixes: fixes } : {}),
     openers,
     stories: uniqueStories,
     questions: rankedQuestions.map(([key, question]) => {

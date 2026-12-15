@@ -85,15 +85,16 @@ function open(opts: DbOption) {
 // An edited transcript invalidates its old scorecard without deleting prior decisions.
 const current = "interview_evaluations e JOIN episodes p ON p.id=e.episode_id AND p.content_hash=e.content_hash";
 
-export function listImprovements(filter: { episodeId?: number; roundId?: number; handoffStatus?: Improvement["handoffStatus"] } = {}, opts: DbOption = {}) {
+export function listImprovements(filter: { episodeId?: number; roundId?: number; roundIds?: number[]; handoffStatus?: Improvement["handoffStatus"] } = {}, opts: DbOption = {}) {
   return open(opts).prepare(`SELECT i.id, evaluation_id evaluationId, turn_index turnIndex, category, severity,
     concept_topic conceptTopic, suggested_fix suggestedFix, correction, node_id nodeId, node_name nodeName,
     handoff_status handoffStatus, CASE WHEN category IN ('delivery','framing') THEN 'gigradar' ELSE 'suada' END destination
     FROM ${current} JOIN interview_improvement_items i ON i.evaluation_id=e.id
     WHERE e.episode_id=coalesce(?,e.episode_id) AND e.round_id=coalesce(?,e.round_id)
+    AND (? IS NULL OR e.round_id IN (SELECT value FROM json_each(?)))
     AND handoff_status=coalesce(?,handoff_status)
     ORDER BY CASE severity WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,e.id DESC,i.id`)
-    .all(filter.episodeId ?? null, filter.roundId ?? null, filter.handoffStatus ?? null) as unknown as Improvement[];
+    .all(filter.episodeId ?? null, filter.roundId ?? null, filter.roundIds ? 1 : null, JSON.stringify(filter.roundIds ?? []), filter.handoffStatus ?? null) as unknown as Improvement[];
 }
 
 export function updateImprovement(id: number, status: Improvement["handoffStatus"], opts: DbOption = {}) {
