@@ -165,6 +165,11 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `mark_scheduling_answered` | write, idempotent | Close a request after answering directly. |
 | `set_scheduling_policy` | write, idempotent | Set manual, on-approval or auto with named senders or stages. |
 | `confirm_scheduling_booking` | write, idempotent | Create or update the interview round using a confirmed time with an offset and the meeting URL. |
+| `list_calendar_placeholders` | read-only | List active or historical unscheduled call/message calendar placeholders and busy holds. |
+| `get_calendar_placeholder_audit_log` | read-only | Read the append-only audit log and Cardea handoff events for calendar placeholders. |
+| `detect_unscheduled_call_placeholder` | write, idempotent | Detect an unscheduled call/ping signal, cross-check the calendar, and create a deduped `[GigRadar Hold]` placeholder. |
+| `reconcile_calendar_placeholder` | write, idempotent | Reconcile a formal calendar invite against matching active placeholders without duplicating busy blocks. |
+| `act_on_calendar_placeholder` | write, idempotent | Confirm, clear/undo (GigRadar-managed events only), or hand a calendar placeholder to Cardea. |
 | `list_interview_rounds` | read-only | The interview rounds of one application, or all. |
 | `save_interview_round` | write | Add a round (`gigKey` + `type`) or change one (`roundId`); a time is stored with its IANA zone. |
 | `ingest_interview_invite` | write, idempotent | Create or update a round from a calendar invite's `.ics` text. |

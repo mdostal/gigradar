@@ -413,7 +413,7 @@ export function hasMatchingCalendarEvent(
   const rows = db
     .prepare(
       `SELECT id, gig_key, type, starts_at, external_uid, people FROM interview_rounds
-       WHERE starts_at IS NOT NULL AND cancelled = 0`,
+       WHERE starts_at IS NOT NULL AND (outcome IS NULL OR outcome != 'cancelled')`,
     )
     .all() as {
     id: number;
