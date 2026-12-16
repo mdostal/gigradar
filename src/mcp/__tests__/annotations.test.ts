@@ -44,6 +44,7 @@ const EXPECTED = {
   open_draft: READ_ONLY,
   open_today: READ_ONLY,
   open_engagements: READ_ONLY,
+  open_scoreboard: READ_ONLY,
   update_gig_status: WRITE_IDEMPOTENT,
   bulk_update_gig_status: WRITE_IDEMPOTENT,
   resolve_comp_anomaly: WRITE_IDEMPOTENT,
