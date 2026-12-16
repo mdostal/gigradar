@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import type {
   EntityKind,
+  EntityLabel,
   GhostingCohortStats,
   MarketForensicsReport,
   ScamCategory,
@@ -105,6 +106,56 @@ function triggerDownload(filename: string, content: string, mimeType: string) {
   URL.revokeObjectURL(url);
 }
 
+const UNVERIFIED_META = {
+  label: "Unverified",
+  badgeClass: "border-dashed border-theme-muted-border bg-theme-muted-bg text-theme-muted-fg",
+  barClass: "bg-slate-400",
+};
+
+/** A kind without stored evidence shows as unverified (the name list only suggests it). */
+function labelMeta(label: EntityLabel) {
+  if (label.labelStatus === "unverified") {
+    return {
+      ...UNVERIFIED_META,
+      title: `Name list suggests ${ENTITY_KIND_META[label.entityKind].label}; no evidence stored`,
+    };
+  }
+  return { ...ENTITY_KIND_META[label.entityKind], title: label.labelEvidenceRefs.join(", ") };
+}
+
+const GHOSTING_SEGMENTS: Array<{
+  key: "appliedNoReply" | "expired" | "rejected" | "advanced" | "withdrawn";
+  pctKey: "appliedNoReplyPct" | "expiredPct" | "rejectedPct" | "advancedPct" | "withdrawnPct";
+  label: string;
+  className: string;
+}> = [
+  {
+    key: "appliedNoReply",
+    pctKey: "appliedNoReplyPct",
+    label: "Applied, no reply",
+    className: "bg-slate-500/80 text-white",
+  },
+  {
+    key: "expired",
+    pctKey: "expiredPct",
+    label: "Expired, no reply",
+    className: "bg-amber-500/85 text-slate-950",
+  },
+  { key: "rejected", pctKey: "rejectedPct", label: "Rejected", className: "bg-rose-500/85 text-white" },
+  {
+    key: "advanced",
+    pctKey: "advancedPct",
+    label: "Advanced",
+    className: "bg-emerald-500/90 text-slate-950",
+  },
+  {
+    key: "withdrawn",
+    pctKey: "withdrawnPct",
+    label: "Withdrawn",
+    className: "bg-theme-surface-border-strong text-theme-text",
+  },
+];
+
 function GhostingRow({
   label,
   subtitle,
@@ -122,10 +173,8 @@ function GhostingRow({
           <span className="ml-2 text-xs text-theme-text-dim">{subtitle}</span>
         </div>
         <div className="font-theme-mono text-xs text-theme-text-dim">
-          N={stats.total} &middot;{" "}
-          <span className="font-semibold text-theme-text">
-            {stats.ghostedOrExpiredPct}% silent/expired
-          </span>
+          {stats.noResponse} of {stats.total} &middot;{" "}
+          <span className="font-semibold text-theme-text">{stats.noResponsePct}% no response</span>
         </div>
       </div>
 
@@ -137,52 +186,30 @@ function GhostingRow({
         <div
           className="flex h-7 w-full overflow-hidden rounded-md border border-theme-surface-border bg-theme-surface-raised"
           role="img"
-          aria-label={`${label}: ${stats.silentPct}% silent, ${stats.expiredPct}% expired, ${stats.rejectedPct}% rejected, ${stats.advancedPct}% advanced`}
+          aria-label={`${label}: ${GHOSTING_SEGMENTS.map((seg) => `${stats[seg.pctKey]}% ${seg.label.toLowerCase()}`).join(", ")}`}
         >
-          {stats.silent > 0 && (
-            <div
-              style={{ width: `${stats.silentPct}%` }}
-              className="flex items-center justify-center bg-slate-500/80 text-[11px] font-semibold text-white transition-all"
-              title={`Silent: ${stats.silent} (${stats.silentPct}%)`}
-            >
-              {stats.silentPct >= 10 ? `${stats.silentPct}%` : ""}
-            </div>
-          )}
-          {stats.expired > 0 && (
-            <div
-              style={{ width: `${stats.expiredPct}%` }}
-              className="flex items-center justify-center bg-amber-500/85 text-[11px] font-semibold text-slate-950 transition-all"
-              title={`Expired: ${stats.expired} (${stats.expiredPct}%)`}
-            >
-              {stats.expiredPct >= 10 ? `${stats.expiredPct}%` : ""}
-            </div>
-          )}
-          {stats.rejected > 0 && (
-            <div
-              style={{ width: `${stats.rejectedPct}%` }}
-              className="flex items-center justify-center bg-rose-500/85 text-[11px] font-semibold text-white transition-all"
-              title={`Rejected: ${stats.rejected} (${stats.rejectedPct}%)`}
-            >
-              {stats.rejectedPct >= 10 ? `${stats.rejectedPct}%` : ""}
-            </div>
-          )}
-          {stats.advanced > 0 && (
-            <div
-              style={{ width: `${stats.advancedPct}%` }}
-              className="flex items-center justify-center bg-emerald-500/90 text-[11px] font-semibold text-slate-950 transition-all"
-              title={`Advanced: ${stats.advanced} (${stats.advancedPct}%)`}
-            >
-              {stats.advancedPct >= 10 ? `${stats.advancedPct}%` : ""}
-            </div>
+          {GHOSTING_SEGMENTS.map((seg) =>
+            stats[seg.key] > 0 ? (
+              <div
+                key={seg.key}
+                style={{ width: `${stats[seg.pctKey]}%` }}
+                className={`flex items-center justify-center text-[11px] font-semibold transition-all ${seg.className}`}
+                title={`${seg.label}: ${stats[seg.key]} (${stats[seg.pctKey]}%)`}
+              >
+                {stats[seg.pctKey] >= 10 ? `${stats[seg.pctKey]}%` : ""}
+              </div>
+            ) : null,
           )}
         </div>
       )}
 
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-theme-text-dim">
-        <span>Silent: {stats.silent} ({stats.silentPct}%)</span>
-        <span>Expired: {stats.expired} ({stats.expiredPct}%)</span>
-        <span>Rejected: {stats.rejected} ({stats.rejectedPct}%)</span>
-        <span>Advanced: {stats.advanced} ({stats.advancedPct}%)</span>
+        {GHOSTING_SEGMENTS.map((seg) => (
+          <span key={seg.key}>
+            {seg.label}: {stats[seg.key]} ({stats[seg.pctKey]}%)
+          </span>
+        ))}
+        <span className="text-theme-text-faint">Denominator: {stats.denominator}</span>
       </div>
     </div>
   );
@@ -195,7 +222,8 @@ export function ForensicsView({
 }) {
   const [report, setReport] = useState<MarketForensicsReport>(initialReport);
   const [selectedCategory, setSelectedCategory] = useState<ScamCategory | "all">("all");
-  const [anonymizeExport, setAnonymizeExport] = useState<boolean>(false);
+  // Exports are anonymized unless the owner asks for names (with evidence).
+  const [namedExport, setNamedExport] = useState<boolean>(false);
   const [showIncidentForm, setShowIncidentForm] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -207,7 +235,7 @@ export function ForensicsView({
   const [incSourceChannel, setIncSourceChannel] = useState<ScamSourceChannel>("email");
   const [incFunnelSource, setIncFunnelSource] = useState("");
   const [incFunnelTarget, setIncFunnelTarget] = useState("");
-  const [incSenderEmail, setIncSenderEmail] = useState("");
+  const [incSenderDomain, setIncSenderDomain] = useState("");
   const [incEvidence, setIncEvidence] = useState("");
   const [incUrl, setIncUrl] = useState("");
 
@@ -240,41 +268,30 @@ export function ForensicsView({
     });
   };
 
-  const handleExportJson = () => {
-    const day = report.generatedAt.slice(0, 10);
-    triggerDownload(
-      `gigradar-market-forensics-${day}.json`,
-      JSON.stringify(report, null, 2),
-      "application/json",
-    );
-    setFeedback("Downloaded Freefall JSON snapshot.");
-  };
-
-  const handleExportMarkdown = () => {
+  const handleExport = (format: "json" | "markdown") => {
     setFeedback(null);
     startTransition(async () => {
       try {
-        const qs = new URLSearchParams({
-          format: "markdown",
-          anonymize: anonymizeExport ? "1" : "0",
-        });
+        const qs = new URLSearchParams({ format });
+        if (namedExport) qs.set("named", "1");
         const res = await fetch(`/api/forensics?${qs.toString()}`);
         if (!res.ok) {
-          setFeedback("Failed to export Markdown snapshot.");
+          setFeedback(`Failed to export ${format === "json" ? "JSON" : "Markdown"} snapshot.`);
           return;
         }
-        const md = await res.text();
+        const body = await res.text();
         const day = report.generatedAt.slice(0, 10);
+        const mode = namedExport ? "named" : "anonymized";
         triggerDownload(
-          `gigradar-market-forensics${anonymizeExport ? "-anon" : ""}-${day}.md`,
-          md,
-          "text/markdown; charset=utf-8",
+          `gigradar-market-forensics-${mode}-${day}.${format === "json" ? "json" : "md"}`,
+          body,
+          format === "json" ? "application/json" : "text/markdown; charset=utf-8",
         );
         setFeedback(
-          `Downloaded ${anonymizeExport ? "anonymized " : ""}Freefall Markdown snapshot.`,
+          `Downloaded ${mode} Freefall ${format === "json" ? "JSON" : "Markdown"} snapshot.`,
         );
       } catch (e) {
-        setFeedback(e instanceof Error ? e.message : "Failed to export Markdown snapshot.");
+        setFeedback(e instanceof Error ? e.message : "Failed to export snapshot.");
       }
     });
   };
@@ -296,7 +313,7 @@ export function ForensicsView({
             sourceChannel: incSourceChannel,
             platformFunnelSource: incFunnelSource.trim() || null,
             platformFunnelTarget: incFunnelTarget.trim() || null,
-            senderEmail: incSenderEmail.trim() || null,
+            senderDomain: incSenderDomain.trim() || null,
             evidenceExcerpt: incEvidence.trim() || null,
             url: incUrl.trim() || null,
             verified: true,
@@ -316,7 +333,7 @@ export function ForensicsView({
         setIncSummary("");
         setIncFunnelSource("");
         setIncFunnelTarget("");
-        setIncSenderEmail("");
+        setIncSenderDomain("");
         setIncEvidence("");
         setIncUrl("");
         setShowIncidentForm(false);
@@ -359,11 +376,11 @@ export function ForensicsView({
           <label className="flex cursor-pointer items-center gap-1.5 rounded-md border border-theme-surface-border bg-theme-surface px-2.5 py-1.5 text-xs text-theme-text-dim">
             <input
               type="checkbox"
-              checked={anonymizeExport}
-              onChange={(e) => setAnonymizeExport(e.target.checked)}
+              checked={namedExport}
+              onChange={(e) => setNamedExport(e.target.checked)}
               className="rounded border-theme-surface-border"
             />
-            Anonymize MD
+            Named export (with evidence)
           </label>
           <button
             type="button"
@@ -375,14 +392,15 @@ export function ForensicsView({
           </button>
           <button
             type="button"
-            onClick={handleExportJson}
+            onClick={() => handleExport("json")}
+            disabled={isPending}
             className="rounded-md border border-theme-surface-border bg-theme-surface px-3 py-1.5 text-xs font-medium text-theme-text transition hover:bg-theme-surface-raised"
           >
             Export Freefall (JSON)
           </button>
           <button
             type="button"
-            onClick={handleExportMarkdown}
+            onClick={() => handleExport("markdown")}
             disabled={isPending}
             className="rounded-md border border-theme-surface-border bg-theme-surface px-3 py-1.5 text-xs font-medium text-theme-text transition hover:bg-theme-surface-raised disabled:opacity-50"
           >
@@ -465,14 +483,14 @@ export function ForensicsView({
               </select>
             </div>
             <div>
-              <label htmlFor="inc-email" className="block text-xs text-theme-text-dim">
-                Sender Email (optional)
+              <label htmlFor="inc-domain" className="block text-xs text-theme-text-dim">
+                Sender Domain (optional; no names or addresses)
               </label>
               <input
-                id="inc-email"
-                value={incSenderEmail}
-                onChange={(e) => setIncSenderEmail(e.target.value)}
-                placeholder="recruiter@domain.com"
+                id="inc-domain"
+                value={incSenderDomain}
+                onChange={(e) => setIncSenderDomain(e.target.value)}
+                placeholder="domain.com"
                 className="mt-1 w-full rounded-md border border-theme-surface-border bg-theme-surface-raised px-2.5 py-1.5 text-xs text-theme-text"
               />
             </div>
@@ -654,7 +672,7 @@ export function ForensicsView({
           ) : (
             <div className="mt-4 space-y-3">
               {report.topReposters.map((row) => {
-                const meta = ENTITY_KIND_META[row.entityKind];
+                const meta = labelMeta(row);
                 const barValue = Math.max(row.extraDuplicateUrls, row.reappearedCount);
                 const widthPct = Math.max(6, Math.round((barValue / maxExtraUrls) * 100));
                 return (
@@ -665,6 +683,7 @@ export function ForensicsView({
                           {row.company}
                         </span>
                         <span
+                          title={meta.title}
                           className={`inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-medium ${meta.badgeClass}`}
                         >
                           {meta.label}
@@ -700,46 +719,62 @@ export function ForensicsView({
         <section className="rounded-xl border border-theme-surface-border bg-theme-surface p-5 shadow-sm">
           <div>
             <h2 className="text-base font-semibold text-theme-text">
-              Ghosting Rate Comparison
+              Ghosting: No Response / All Applications
             </h2>
             <p className="text-xs text-theme-text-dim">
-              Application outcomes across reposted/reappeared loops vs. single-posting roles
+              Every application without a reply counts, including listings pulled without a reply;
+              no waiting period. Withdrawn applications are neither ghosting nor a reply.
             </p>
+          </div>
+
+          <div className="mt-4">
+            <GhostingRow
+              label="All applications"
+              subtitle="the headline"
+              stats={report.ghosting}
+            />
           </div>
 
           {/* Legend */}
           <div className="mt-3 flex flex-wrap gap-3 text-xs text-theme-text-dim">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-slate-500/80" />
-              Silent
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-amber-500/85" />
-              Expired
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-rose-500/85" />
-              Rejected
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500/90" />
-              Advanced
-            </span>
+            {GHOSTING_SEGMENTS.map((seg) => (
+              <span key={seg.key} className="inline-flex items-center gap-1.5">
+                <span className={`h-2.5 w-2.5 rounded-sm ${seg.className}`} />
+                {seg.label}
+              </span>
+            ))}
           </div>
 
-          <div className="mt-5 space-y-5">
-            <GhostingRow
-              label="Reposted / Reappeared"
-              subtitle="Multi-URL chains or pulled & reappeared"
-              stats={report.ghostingComparison.repostedOrReappeared}
-            />
+          <h3 className="mt-6 text-xs font-semibold uppercase tracking-wider text-theme-text-dim">
+            By days since applying (breakdown, not a filter)
+          </h3>
+          <div className="mt-3 space-y-4">
+            {report.ghosting.byAgeBand.map((band) => (
+              <GhostingRow
+                key={band.band}
+                label={band.band === "unknown" ? "Unknown date" : `${band.band} days`}
+                subtitle="since applying"
+                stats={band}
+              />
+            ))}
+          </div>
+
+          <h3 className="mt-6 text-xs font-semibold uppercase tracking-wider text-theme-text-dim">
+            By listing behavior (each application in one cohort)
+          </h3>
+          <div className="mt-3 space-y-5">
             <GhostingRow
               label="Same-ID Reappeared"
               subtitle="Exact listing vanished then returned"
               stats={report.ghostingComparison.sameIdReappeared}
             />
             <GhostingRow
-              label="Single-Posting"
+              label="Multi-ID Reposted"
+              subtitle="Role posted under 2+ URLs/IDs"
+              stats={report.ghostingComparison.multiIdReposted}
+            />
+            <GhostingRow
+              label="Single Posting"
               subtitle="One URL, never reappeared"
               stats={report.ghostingComparison.singlePosting}
             />
@@ -800,6 +835,7 @@ export function ForensicsView({
               <thead>
                 <tr className="border-b border-theme-surface-border text-theme-text-dim">
                   <th scope="col" className="py-2 pr-3 font-medium">Platform</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Label</th>
                   <th scope="col" className="px-3 py-2 text-right font-medium">Listings</th>
                   <th scope="col" className="px-3 py-2 text-right font-medium">Apps Sent</th>
                   <th scope="col" className="px-3 py-2 text-right font-medium">Tracked Chains</th>
@@ -814,6 +850,14 @@ export function ForensicsView({
                     className="border-b border-theme-surface-border/60 text-theme-text"
                   >
                     <td className="py-2 pr-3 font-semibold">{p.platform}</td>
+                    <td className="px-3 py-2">
+                      <span
+                        title={labelMeta(p).title}
+                        className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-medium ${labelMeta(p).badgeClass}`}
+                      >
+                        {labelMeta(p).label}
+                      </span>
+                    </td>
                     <td className="px-3 py-2 text-right font-theme-mono">{p.gigCount}</td>
                     <td className="px-3 py-2 text-right font-theme-mono">{p.appCount}</td>
                     <td className="px-3 py-2 text-right font-theme-mono">{p.chainCount}</td>
