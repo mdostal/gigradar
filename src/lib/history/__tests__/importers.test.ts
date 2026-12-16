@@ -210,12 +210,12 @@ describe("importApplicationHistory", () => {
     expect(listApplications({ db })).toHaveLength(1);
   });
 
-  it("a receipt restores the sent date of an application whose date was unknown, never to a later one", () => {
+  it("a receipt restores the sent date of an application whose date was unknown, not one past the window", () => {
     const db = temp.db();
     importApplications([{ url: "https://www.linkedin.com/jobs/view/4100000002/", title: "VP Engineering", company: "Lakeshore Analytics",
       channel: "linkedin-easy-apply", submittedAt: "2026-12-04T18:00:00.000Z", dateKnown: false }], { db });
     const late = mail("r3", "LinkedIn <jobs-noreply@linkedin.com>", "Owner, your application was sent to Lakeshore Analytics",
-      "VP Engineering\nLakeshore Analytics · Remote\nhttps://www.linkedin.com/jobs/view/4100000002/", Date.UTC(2026, 11, 9, 12));
+      "VP Engineering\nLakeshore Analytics · Remote\nhttps://www.linkedin.com/jobs/view/4100000002/", Date.UTC(2027, 1, 9, 12));
     expect(importApplicationHistory({ mail: [{ mailbox: "owner@example.com", messages: [late] }] }, { db })).toMatchObject({ dated: 0 });
     expect(listApplications({ db })[0]).toMatchObject({ dateKnown: false });
 

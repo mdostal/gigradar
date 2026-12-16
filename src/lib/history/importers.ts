@@ -524,8 +524,9 @@ function applyHistory(db: DatabaseSync, row: HistoryApplication, windowDays: num
       sentFrom: row.sentFrom,
       ...splitUrls(row.urls),
     }, { db });
-    // A receipt dates an application only seen as sent (a stamp): never to after it was seen.
-    if (row.dateKnown && row.at && Date.parse(row.at) <= Date.parse(match.submittedAt) &&
+    // A receipt dates an application whose date is a stamp (when it was seen, or a back-computed
+    // "8mo ago"), but not one sent more than the match window after it: that is another application.
+    if (row.dateKnown && row.at && Date.parse(row.at) <= Date.parse(match.submittedAt) + windowDays * 86_400_000 &&
       restoreApplicationDate(match.gigKey, row.at, { db })) fields.push("submittedAt");
     if (row.receipt && linkApplicationReceipt({ gigKey: match.gigKey, ...row.receipt }, { db })) fields.push("receipt");
     return fields.length > 0
