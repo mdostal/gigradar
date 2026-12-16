@@ -13,8 +13,9 @@ export const TAILORED_RESUME_SCHEMA = `CREATE TABLE IF NOT EXISTS tailored_resum
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   gig_key       TEXT NOT NULL,
   template      TEXT NOT NULL,
-  -- 'ready' passed the grounding gate; 'blocked' did not and is never attached to an application.
-  status        TEXT NOT NULL CHECK (status IN ('ready', 'blocked')),
+  -- 'ready' passed the grounding gate; 'blocked' did not; 'sparse' passed it but holds too
+  -- little work to beat a stored resume (PANT-2816). Only 'ready' is ever attached to an application.
+  status        TEXT NOT NULL CHECK (status IN ('ready', 'blocked', 'sparse')),
   markdown      TEXT NOT NULL,
   pdf           BLOB NOT NULL,
   pdf_sha256    TEXT NOT NULL,
@@ -33,13 +34,30 @@ function open(opts: DbOption): DatabaseSync {
   const db = opts.db ?? getDb();
   if (!ready.has(db)) {
     db.exec(TAILORED_RESUME_SCHEMA);
+    allowSparseStatus(db);
     db.exec("CREATE INDEX IF NOT EXISTS idx_tailored_resumes_gig ON tailored_resumes(gig_key, id)");
     ready.add(db);
   }
   return db;
 }
 
-export type TailoredResumeStatus = "ready" | "blocked";
+/**
+ * A table created before PANT-2816 only allows 'ready' and 'blocked'. SQLite
+ * cannot alter a CHECK constraint, so the table is rebuilt once with the
+ * current schema and every row copied over, ids kept.
+ */
+function allowSparseStatus(db: DatabaseSync): void {
+  const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tailored_resumes'").get() as { sql: string } | undefined;
+  if (!row || row.sql.includes("'sparse'")) return;
+  withTransaction(db, () => {
+    db.exec("ALTER TABLE tailored_resumes RENAME TO tailored_resumes_pre_sparse");
+    db.exec(TAILORED_RESUME_SCHEMA);
+    db.exec(`INSERT INTO tailored_resumes (${COLUMNS_WITH_PDF}) SELECT ${COLUMNS_WITH_PDF} FROM tailored_resumes_pre_sparse`);
+    db.exec("DROP TABLE tailored_resumes_pre_sparse");
+  });
+}
+
+export type TailoredResumeStatus = "ready" | "blocked" | "sparse";
 
 export interface TailoredResumeCitation {
   /** The answer key the line was reviewed under (`line:<n>`). */
@@ -78,6 +96,7 @@ type Row = {
 };
 
 const COLUMNS = "id, gig_key, template, status, markdown, pdf_sha256, citations, grounding, requirements, created_at";
+const COLUMNS_WITH_PDF = `${COLUMNS}, pdf`;
 
 const toRecord = (row: Row): TailoredResumeRecord => ({
   id: row.id,
@@ -144,7 +163,7 @@ export function tailoredResumeIdFrom(resumeUsed: string | null | undefined): num
 
 /**
  * Records on the application for `gigKey` which tailored resume was sent.
- * Refuses a blocked resume, a resume generated for another gig, and a gig
+ * Refuses a blocked or sparse resume, a resume generated for another gig, and a gig
  * with no application. Setting the one already recorded changes nothing.
  */
 export function attachTailoredResume(gigKey: string, id: number, opts: DbOption = {}): void {
@@ -153,7 +172,7 @@ export function attachTailoredResume(gigKey: string, id: number, opts: DbOption 
     const resume = getTailoredResume(id, { db });
     if (!resume) throw new Error(`No tailored resume ${id}`);
     if (resume.gigKey !== gigKey) throw new Error(`Tailored resume ${id} was generated for "${resume.gigKey}", not "${gigKey}"`);
-    if (resume.status !== "ready") throw new Error(`Tailored resume ${id} did not pass the grounding gate and cannot be attached`);
+    if (resume.status !== "ready") throw new Error(`Tailored resume ${id} did not pass the grounding gate${resume.status === "sparse" ? " (too sparse to send)" : ""} and cannot be attached`);
     const result = db.prepare("UPDATE applications SET tailored_resume_id = ? WHERE gig_key = ?").run(id, gigKey);
     if (!result.changes) throw new Error(`No application for "${gigKey}"`);
   });
