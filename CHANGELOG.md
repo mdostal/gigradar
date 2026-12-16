@@ -26,6 +26,16 @@ All notable changes to this project are documented in this file.
   that has no per-application record goes to `application_cohorts`
   (`list_application_cohorts`) and never into `applications`.
 
+- **History reconciliation (PANT-2770).** `receiptsOnly`
+  (`--receipts-only`) makes mail add an application only from a receipt;
+  mail rows are learned from `mail` with the message as evidence, and the
+  receipt is filed with the application. A receipt restores the real date
+  of an application whose date is unknown, and the report counts added
+  rows by month and channel. Lookups follow `gig_aliases`, so a merged
+  listing's old URL never makes a second gig. `npm run history:dates`
+  lists shared timestamps (import stamps) and marks the ones the owner
+  names as date unknown.
+
 - **Adaptive voice and text career interview (PANT-2179).** An interview
   started without a topic runs chapter by chapter, paced to the owner's
   career depth (`early_career`, `mid_career`, `staff_exec`, detected from

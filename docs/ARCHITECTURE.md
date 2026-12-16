@@ -2896,6 +2896,31 @@ before gigradar tracked them, from two places, and reports a diff:
   [--linkedin-csv <path>] [--gmail-since YYYY-MM-DD] [--mailbox <id>]...
   [--cohort <file.json>] [--dry-run] [--json]`. MCP:
   `import_application_history` and `list_application_cohorts`.
+- **Receipts only, receipt evidence, dates (PANT-2770).** With
+  `receiptsOnly` (`--receipts-only`), mail adds an application only from a
+  receipt; a rejection or reply about one not on record is reported
+  `unresolved` ("no receipt"). Mail rows are `learned_from = mail` with
+  `mail:<mailbox>:<message id> <subject>` as evidence, and the receipt is
+  filed in `application_confirmation_emails` (once per message). A receipt
+  for an application whose date is unknown restores the sent date
+  (`restoreApplicationDate()`), unless it is more than the match window
+  after the recorded timestamp; the report counts these as `dated` and
+  `addedByMonth` gives the added rows by month and channel, so a dry run
+  shows what a write would add. Matching and gig lookup also go through
+  `gig_aliases`: a listing seen under a URL a merged duplicate had lands
+  on the kept gig.
+- **Date stamps (`date-audit.ts`, PANT-2770).** An import that knows only
+  the day (or computes "Applied 8mo ago" back from the day it read the
+  tracker) stamps many applications with one exact timestamp.
+  `auditApplicationDates()` lists dated applications that share one
+  (`minCluster`, default 5), with their channels and where they were
+  learned. `markApplicationDatesUnknown()` sets `date_known = 0` on the
+  dated applications at the exact timestamps the owner names (dry run
+  available; the timestamp itself stays), so per-day counts and caps stop
+  counting them and a receipt can restore the real date. Which clusters
+  are stamps is the owner's call; the core never guesses. CLI:
+  `npm run history:dates -- [--min-cluster N] [--unmark <timestamp>]...
+  [--dry-run] [--json]`.
 
 ## Interview pipeline (`src/lib/apply/interview-rounds.ts`, `round-debrief.ts`, `round-prep.ts`)
 
