@@ -184,6 +184,35 @@ describe("importApplicationHistory", () => {
     expect(countRecentApplications("2026-12-10T18:00:00.000Z", { db: temp.db() })).toBe(0);
   });
 
+  const rejection = {
+    mailbox: "owner@example.com",
+    messages: [mail("9", "Northwind <no-reply@us.greenhouse-mail.io>", "Update on your application: Northwind Robotics",
+      "Fractional CTO at Northwind Robotics\nUnfortunately we will not be moving forward. https://www.linkedin.com/jobs/view/4100000001/",
+      Date.UTC(2026, 11, 10, 12))],
+  };
+  const cto = () => listApplications({ db: temp.db() }).find((a) => a.title === "Fractional CTO")!;
+  const settled = { submittedAt: "2026-11-24T10:12:00.000Z", dateKnown: true, stage: "rejected" };
+
+  it("gives a rejection-only row the export's date when the export arrives later", () => {
+    expect(importApplicationHistory({ mail: [rejection] }, { db: temp.db() }).added).toBe(1);
+    expect(cto()).toMatchObject({ submittedAt: "2026-12-10T12:00:00.000Z", dateKnown: false, stage: "rejected" });
+    const late = importApplicationHistory({ linkedinCsv: CSV }, { db: temp.db() });
+    expect(late.details[0]).toMatchObject({ result: "enriched", fields: expect.arrayContaining(["resumeUsed", "submittedAt"]) });
+    expect(cto()).toMatchObject(settled);
+    // Now inside the rolling window at its real date (Lakeshore, sent the next day, is not).
+    expect(countRecentApplications("2026-11-24T18:00:00.000Z", { db: temp.db() })).toBe(1);
+    expect(importApplicationHistory({ linkedinCsv: CSV, mail: [rejection] }, { db: temp.db() })).toMatchObject({ added: 0, enriched: 0 });
+  });
+
+  it("moves a recorded application to rejected when its rejection arrives later", () => {
+    importApplicationHistory({ linkedinCsv: CSV }, { db: temp.db() });
+    expect(cto()).toMatchObject({ dateKnown: true, stage: "applied" });
+    const decided = importApplicationHistory({ mail: [rejection] }, { db: temp.db() });
+    expect(decided.details[0]).toMatchObject({ result: "enriched", fields: ["stage"] });
+    expect(cto()).toMatchObject(settled);
+    expect(importApplicationHistory({ mail: [rejection] }, { db: temp.db() })).toMatchObject({ enriched: 0, deduped: 1 });
+  });
+
   it("dry run reports the same diff and writes nothing", () => {
     const dry = importApplicationHistory({
       linkedinCsv: CSV, dryRun: true,
