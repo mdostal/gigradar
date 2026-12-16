@@ -11,7 +11,8 @@ import type { Gig, Tier } from "../types.js";
 import type { DailyBriefSettings } from "./settings.js";
 
 const DAY_MS = 86_400_000;
-const HOURS_PER_YEAR = 40 * 52;
+import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
+export { annualPostedPay } from "../matching/posted-pay.js";
 
 export interface DailyPick {
   gigKey: string;
@@ -19,6 +20,7 @@ export interface DailyPick {
   company?: string;
   url: string;
   sourceId: string;
+  compAnomaly?: Gig["compAnomaly"];
   rate?: Gig["rate"];
   closesAt?: string;
   firstSeen: string;
@@ -31,15 +33,6 @@ export interface DailyPick {
   score: number;
   /** Each 0 to 1, before weighting. */
   parts: { pay: number; fit: number; closing: number };
-}
-
-/** Posted pay as a yearly figure, using a 40-hour week to compare units. Undefined when no rate is posted. */
-export function annualPostedPay(rate: Gig["rate"] | undefined): number | undefined {
-  const amount = rate?.max ?? rate?.min;
-  if (!rate || amount === undefined || !Number.isFinite(amount) || amount <= 0) return undefined;
-  if (rate.unit === "hour") return amount * HOURS_PER_YEAR;
-  if (rate.unit === "month") return amount * 12;
-  return amount;
 }
 
 function lineTier(gig: StoredGig, groupId: string): Tier | null {
@@ -78,17 +71,17 @@ export interface RankDailyPicksInput {
 export function rankDailyPicks({ gigs, groupId, settings, nowMs, newSinceMs }: RankDailyPicksInput): DailyPick[] {
   const carrySinceMs = newSinceMs - settings.carryOverDays * DAY_MS;
   const candidates = gigs.filter((g) => isDailyCandidate(g, groupId, nowMs) && Date.parse(g.firstSeen) >= carrySinceMs);
-  const topPay = Math.max(0, ...candidates.map((g) => annualPostedPay(g.rate) ?? 0));
+  const topPay = Math.max(0, ...candidates.map((g) => effectiveAnnualPostedPay(g) ?? 0));
   const { weights } = settings;
   const weightSum = weights.pay + weights.fit + weights.closing;
   const windowMs = settings.closingWindowDays * DAY_MS;
 
   const picks = candidates.map((gig): DailyPick => {
-    const pay = annualPostedPay(gig.rate);
+    const pay = effectiveAnnualPostedPay(gig);
     const fit = lineFit(gig, groupId);
     const closes = closesAtMs(gig.closesAt);
     const parts = {
-      pay: pay !== undefined && topPay > 0 ? pay / topPay : 0,
+      pay: pay !== null && topPay > 0 ? pay / topPay : 0,
       fit: fit ?? 0,
       // 1 when it closes now, 0 at the edge of the window or with no stated date.
       closing: closes === undefined ? 0 : Math.min(1, Math.max(0, 1 - (closes - nowMs) / windowMs)),
@@ -99,6 +92,7 @@ export function rankDailyPicks({ gigs, groupId, settings, nowMs, newSinceMs }: R
       ...(gig.company ? { company: gig.company } : {}),
       url: gig.url,
       sourceId: gig.sourceId,
+      ...(gig.compAnomaly ? { compAnomaly: gig.compAnomaly } : {}),
       ...(gig.rate ? { rate: gig.rate } : {}),
       ...(gig.closesAt ? { closesAt: gig.closesAt } : {}),
       firstSeen: gig.firstSeen,

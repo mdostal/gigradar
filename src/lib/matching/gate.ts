@@ -94,6 +94,14 @@ export interface GateExplanation {
 /** Structured, per-rule explanation of gate()'s verdict -- see GateRuleCheck. Pure. */
 export function explainGate(gig: Gig, needs: Needs, profile: Profile, roleArea?: RoleAreaConfig): GateExplanation {
   const { pass, rules } = evaluateGate(gig, needs, profile, roleArea);
+  const flag = gig.compAnomaly;
+  if (flag) {
+    const change = [flag.originalRate, flag.correctedRate].filter(Boolean).map(rate => JSON.stringify(rate)).join(" → ");
+    rules.push({
+      id: "comp-anomaly", label: "Compensation warning", outcome: "info", blocking: false,
+      reason: [flag.status, change, flag.reason, flag.evidenceQuote].filter(Boolean).join(" · "),
+    });
+  }
   return { pass, rules };
 }
 
@@ -264,7 +272,7 @@ function notApplicableReason(p: EngagementProfile, type: EngagementType | undefi
 export function effectiveEngagementType(gig: Gig): EngagementType | undefined {
   if (gig.contractToHire === true) return "contract-to-hire";
   if (gig.employmentType) return gig.employmentType;
-  if (gig.rate?.unit === "year") return "full-time";
+  if (gig.compAnomaly?.status !== "flagged-unverified" && gig.rate?.unit === "year") return "full-time";
   return undefined;
 }
 
@@ -293,7 +301,8 @@ export function matchProfiles(
   profiles: EngagementProfile[],
 ): { matched: ProfileMatch[]; applicable: EngagementProfile[]; profileReasons: string[]; profileOutcomes: ProfileOutcome[] } {
   const type = effectiveEngagementType(gig);
-  const applicable = profiles.filter((p) => (type ? p.types.includes(type) : p.rateUnit === "hour"));
+  const applicable = profiles.filter((p) => type ? p.types.includes(type)
+    : gig.compAnomaly?.status === "flagged-unverified" || p.rateUnit === "hour");
 
   const matched: ProfileMatch[] = [];
   const profileReasons: string[] = [];
@@ -401,6 +410,7 @@ export function postedPayCeiling(gig: Gig, unit: EngagementProfile["rateUnit"]):
 /** Convert whatever rate a source gives into `targetUnit` ("hour" or "year"), or null if it can't be compared cleanly. Never cross-converts hour<->year (too speculative — see this project's standing "never fabricate" posture). */
 /** Exported for match-band.ts's reuse — see matchProfiles()'s own export doc comment above. */
 export function normalizeRate(gig: Gig, targetUnit: "hour" | "year"): number | null {
+  if (gig.compAnomaly?.status === "flagged-unverified") return null;
   const r = gig.rate;
   if (!r) return null;
   const val = r.min ?? r.max;

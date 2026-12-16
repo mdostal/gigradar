@@ -6,7 +6,7 @@ import { sameCompanyRole } from "../apply/dedupe.js";
 import { JOB_BOARD_SOURCE_IDS, listingIdsOf as boardListingIdsOf } from "./listing-identity.js";
 import { resolveJobUrl } from "../apply/job-url.js";
 import type { DatabaseSync } from "node:sqlite";
-import type { Gig, RankBucketAssignment } from "../types.js";
+import type { CompAnomaly, Gig, RankBucketAssignment } from "../types.js";
 import { getDb, withTransaction } from "./db.js";
 import { recordUndatedApplication, syncStageFromGigStatus, syncStageFromOutcome, writeStage, type StageChangeMeta, type StageSource } from "./application-stages.js";
 import type { GigFilter, GigStatus, OutcomeReason, ScanSummary, SourceScanBatch, StoredGig } from "./types.js";
@@ -23,6 +23,7 @@ interface GigRow {
   title: string;
   company: string | null;
   url: string;
+  comp_anomaly: string | null;
   rate_min: number | null;
   rate_max: number | null;
   rate_unit: string | null;
@@ -68,6 +69,7 @@ function toStoredGig(row: GigRow): StoredGig {
     title: row.title,
     company: row.company ?? undefined,
     url: row.url,
+    compAnomaly: row.comp_anomaly ? JSON.parse(row.comp_anomaly) : undefined,
     rate: row.rate_unit
       ? {
           min: row.rate_min ?? undefined,
@@ -201,10 +203,14 @@ interface UpsertOneResult {
  */
 function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
   const key = gigKey(gig.sourceId, gig.externalId);
-  const existing = db.prepare("SELECT unavailable_since, matched_rank_buckets FROM gigs WHERE key = ?").get(key) as
-    | { unavailable_since: string | null; matched_rank_buckets: string | null }
+  const existing = db.prepare("SELECT unavailable_since, comp_anomaly, matched_rank_buckets FROM gigs WHERE key = ?").get(key) as
+    | { unavailable_since: string | null; comp_anomaly: string | null; matched_rank_buckets: string | null }
     | undefined;
 
+  const previous: CompAnomaly | undefined = existing?.comp_anomaly ? JSON.parse(existing.comp_anomaly) : undefined;
+  if (previous?.source === "manual") {
+    gig = { ...gig, rate: previous.correctedRate ?? previous.originalRate, compAnomaly: previous };
+  }
   if (!existing) {
     const canonical = linkDuplicateGig(db, key, gig);
     // A mirror scan does not overwrite the primary source's metadata or delisting state.
@@ -237,6 +243,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     title: gig.title,
     company: gig.company ?? null,
     url: gig.url,
+    comp_anomaly: gig.compAnomaly ? JSON.stringify(gig.compAnomaly) : null,
     rate_min: gig.rate?.min ?? null,
     rate_max: gig.rate?.max ?? null,
     rate_unit: gig.rate?.unit ?? null,
@@ -271,12 +278,12 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
   if (!existing) {
     db.prepare(
       `INSERT INTO gigs (
-         key, source_id, external_id, title, company, url, rate_min, rate_max, rate_unit,
+         key, source_id, external_id, title, company, url, comp_anomaly, rate_min, rate_max, rate_unit,
          weekly_hours, remote, contract_to_hire, employment_type, stage, posted_at, description, raw, tier,
          matched_profile_ids, matched_group_ids, matched_group_tiers, ai_flags, match_score, matched_group_scores,
          matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, closes_at, apply_url, board_match_score, board_match_source, paywalled, status, first_seen, last_seen, unavailable_since, reappeared_at
        ) VALUES (
-         :key, :source_id, :external_id, :title, :company, :url, :rate_min, :rate_max, :rate_unit,
+         :key, :source_id, :external_id, :title, :company, :url, :comp_anomaly, :rate_min, :rate_max, :rate_unit,
          :weekly_hours, :remote, :contract_to_hire, :employment_type, :stage, :posted_at, :description, :raw, :tier,
          :matched_profile_ids, :matched_group_ids, :matched_group_tiers, :ai_flags, :match_score, :matched_group_scores,
          :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, :closes_at, :apply_url, :board_match_score, :board_match_source, :paywalled, 'new', :now, :now, NULL, NULL
@@ -292,7 +299,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
   db.prepare(
     `UPDATE gigs SET
        title = :title, company = :company, url = :url,
-       rate_min = :rate_min, rate_max = :rate_max, rate_unit = :rate_unit,
+       comp_anomaly = :comp_anomaly, rate_min = :rate_min, rate_max = :rate_max, rate_unit = :rate_unit,
        weekly_hours = :weekly_hours, remote = :remote, contract_to_hire = :contract_to_hire,
        employment_type = :employment_type,
        stage = :stage, posted_at = :posted_at, description = :description, raw = :raw, tier = :tier,
@@ -324,6 +331,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     title: params.title,
     company: params.company,
     url: params.url,
+    comp_anomaly: params.comp_anomaly,
     rate_min: params.rate_min,
     rate_max: params.rate_max,
     rate_unit: params.rate_unit,

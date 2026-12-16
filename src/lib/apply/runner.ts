@@ -18,12 +18,13 @@ import { gmailDigestSource } from "../sources/gmail-digest-source.js";
 import { registerAllSources } from "../sources/register-all.js";
 import { gate } from "../matching/gate.js";
 import { EMPTY_ROLE_AREA_CONFIG, tier } from "../matching/tiering.js";
+import { COMP_ANOMALY_LLM_CAP, detectCompAnomaly, reconcileCompAnomaly } from "../matching/comp-anomaly.js";
 import { matchGroups } from "../matching/group-match.js";
 import { computeTier } from "../matching/score-tiering.js";
 import { applyAiVerification } from "../matching/ai-verify.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
 import { applyRankBucketAiOverlay, ruleOnlyRankBucketAssignment } from "../matching/rank-bucket-ai-overlay.js";
-import { gigKey, listApplyQueue, listGigs, listGroupScores, recordScan, resolveGigKey, saveDraft } from "../store/index.js";
+import { getGig, gigKey, listApplyQueue, listGigs, listGroupScores, recordScan, resolveGigKey, saveDraft } from "../store/index.js";
 import type { DbOption, RecordScanOptions, SourceScanBatch } from "../store/index.js";
 import { loadConfig } from "../config/load.js";
 import { assertDraftPayEligible, draftPayTerms } from "./pay.js";
@@ -282,6 +283,7 @@ export async function runRadar(
   // rankBucketAiOverlayCallsThisCycle above, for the SAME reasons.
   let aiVerifyCallsThisCycle = 0;
 
+  let compCalls = 0;
   async function evaluateBatch(sc: SourceConfig, gigs: Gig[]) {
     const matches: MatchResult[] = [];
     // multi-group-architecture epic: which of the owner's configured
@@ -321,13 +323,27 @@ export async function runRadar(
     // call returning the same externalId twice) before gating and persisting.
     const seenInBatch = new Set<string>();
     const deduped: Gig[] = [];
-    for (const g of gigs) {
+    for (const input of gigs) {
+      const g = { ...input };
       const key = gigKey(g.sourceId, g.externalId);
       if (seenInBatch.has(key)) continue;
       seenInBatch.add(key);
       // A posting its source shows as closed is never matched or drafted;
       // recordScan only uses it to mark the stored gig unavailable.
       if (g.closed) { deduped.push(g); continue; }
+
+      const prior = getGig(key, storeOpts)?.compAnomaly;
+      if (prior?.source === "manual") {
+        g.compAnomaly = prior;
+        g.rate = prior.correctedRate ?? prior.originalRate;
+      } else {
+        const triggers = detectCompAnomaly(g);
+        if (triggers.length) {
+          const credential = compCalls < COMP_ANOMALY_LLM_CAP ? runOpts.credential : undefined;
+          if (credential) compCalls++;
+          await reconcileCompAnomaly(g, triggers, credential);
+        }
+      }
 
       const gateResult = primaryGroup
         ? gate(g, primaryGroup.needs, config.profile, primaryGroup.roleArea)
