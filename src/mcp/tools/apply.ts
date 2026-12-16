@@ -1,4 +1,5 @@
 import { listCompanyCaps } from "../../lib/apply/company-caps.js";
+import { lockCompanyRoles, planCompanySlots } from "../../lib/apply/company-slots.js";
 import { CompanyApplyCapSchema } from "../../lib/config/schema.js";
 import { clearCompanyHold, setCompanyCap } from "../../lib/store/company-policies.js";
 // The apply loop over MCP: what is queued, what is waiting on the owner,
@@ -45,6 +46,20 @@ export function registerApplyTools(server: McpServer): void {
     description: "Release an employer freeze. The rolling cap is still enforced on claim.",
     inputSchema: { company }, annotations: WRITE_IDEMPOTENT,
   }, ({ company }) => runTool(() => clearCompanyHold(company)));
+
+  server.registerTool("get_company_slot_plan", {
+    title: "Read an employer's slot plan",
+    description:
+      "How gigradar spends one employer's remaining application slots: each open role's fit score, whether it is locked (may be applied to), waitlisted behind better-fitting siblings or holding back for them, and why. Computes the plan without saving it.",
+    inputSchema: { company }, annotations: READ_ONLY,
+  }, ({ company }) => runTool(() => planCompanySlots(company, applyConfig(), { dryRun: true })));
+
+  server.registerTool("lock_company_roles", {
+    title: "Lock roles at an employer",
+    description:
+      "Pin the roles you want at one employer. Pinned roles take the employer's slots at once, with no holdback, and keep them through every rebalance until they close or are ignored; the employer's other open roles are waitlisted. Every gig must be an open role at the same employer. Returns the new plan.",
+    inputSchema: { gigKeys: z.array(z.string().trim().min(1)).min(1).max(20) }, annotations: WRITE_IDEMPOTENT,
+  }, ({ gigKeys }) => runTool(() => lockCompanyRoles(gigKeys, applyConfig())));
 
   server.registerTool("get_apply_overview", {
     title: "Read the apply queue overview",

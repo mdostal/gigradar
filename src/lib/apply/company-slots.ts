@@ -115,7 +115,7 @@ function budgetFor(companyKey: string, config: ConfigSource, opts: Options & { n
   return { source: "default-max-open" as const, remaining: Math.max(0, settings.defaultMaxOpenPerCompany - countOpenApplications(companyKey, opts)) };
 }
 
-function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource, opts: Options & { now: string }): CompanySlotPlan {
+function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource, opts: Options & { now: string; dryRun?: boolean }): CompanySlotPlan {
   const db = opts.db ?? getDb();
   const { now } = opts;
   const settings = companySlotSettings(config);
@@ -123,8 +123,10 @@ function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource
   const scored = scoreRoles(rows, { db });
   const previous = new Map(listCompanyRoleLocks(companyKey, { db }).map((lock) => [lock.gigKey, lock]));
   if (!budget) {
-    clearAutoCompanyRoleLocks(db, companyKey);
-    for (const { row } of scored) syncQueueForSlot(db, row.key, null, now);
+    if (!opts.dryRun) {
+      clearAutoCompanyRoleLocks(db, companyKey);
+      for (const { row } of scored) syncQueueForSlot(db, row.key, null, now);
+    }
     return { companyKey, budgeted: false, budgetSource: null, remainingSlots: null, reservedSlots: 0,
       roles: scored.map(({ row, annualPay, fit, fitScore }, i) => ({
         gigKey: row.key, title: row.title, slotState: "locked", lockSource: previous.get(row.key)?.lockSource ?? "auto",
@@ -181,24 +183,31 @@ function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource
   }
   roles.forEach((role, i) => { role.slotRank = i + 1; });
 
-  releaseCompanyRoleLocks(db, companyKey, new Set(roles.map((role) => role.gigKey)), now);
-  for (const role of roles) {
-    writeCompanyRoleLock(db, { gigKey: role.gigKey, companyKey, slotState: role.slotState, lockSource: role.lockSource,
-      slotRank: role.slotRank, fitScore: role.fitScore, holdbackUntil: role.holdbackUntil, rationale: role.rationale }, now);
-    syncQueueForSlot(db, role.gigKey, { state: role.slotState, holdbackUntil: role.holdbackUntil }, now);
+  if (!opts.dryRun) {
+    releaseCompanyRoleLocks(db, companyKey, new Set(roles.map((role) => role.gigKey)), now);
+    for (const role of roles) {
+      writeCompanyRoleLock(db, { gigKey: role.gigKey, companyKey, slotState: role.slotState, lockSource: role.lockSource,
+        slotRank: role.slotRank, fitScore: role.fitScore, holdbackUntil: role.holdbackUntil, rationale: role.rationale }, now);
+      syncQueueForSlot(db, role.gigKey, { state: role.slotState, holdbackUntil: role.holdbackUntil }, now);
+    }
   }
   return { companyKey, budgeted: true, budgetSource: budget.source, remainingSlots: budget.remaining, reservedSlots: reserved, roles };
 }
 
-/** Ranks one employer's open roles and locks the best that fit its remaining budget. */
-export function planCompanySlots(company: string, config: ConfigSource, opts: Options = {}): CompanySlotPlan {
+/**
+ * Ranks one employer's open roles and locks the best that fit its remaining
+ * budget. `dryRun` returns the same plan without writing locks or touching
+ * the queue (get_company_slot_plan).
+ */
+export function planCompanySlots(company: string, config: ConfigSource, opts: Options & { dryRun?: boolean } = {}): CompanySlotPlan {
   const db = opts.db ?? getDb();
   const now = new Date(opts.now ?? Date.now()).toISOString();
   const companyKey = canonicalCompanyKey(company);
-  return withTransaction(db, () => {
+  const run = () => {
     const rows = listSlotCandidates({ db, companyKeys: new Set([companyKey]) }).get(companyKey) ?? [];
-    return plan(companyKey, rows, config, { db, now });
-  });
+    return plan(companyKey, rows, config, { db, now, dryRun: opts.dryRun });
+  };
+  return opts.dryRun ? run() : withTransaction(db, run);
 }
 
 /** Re-plans every employer with open roles or existing locks. Unbudgeted employers come back with `budgeted: false`. */
