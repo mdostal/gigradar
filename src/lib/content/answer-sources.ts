@@ -1,7 +1,7 @@
 import { PROFILE_RULE_CATEGORY } from "../profile-ingestion/overrides.js";
 import type { DatabaseSync } from "node:sqlite";
-import { rememberAnswer } from "../apply/answer-memory.js";
-import { answerQuestionKey } from "../apply/answer-question.js";
+import { normalizeTopic, rememberAnswer } from "../apply/answer-memory.js";
+import { answerQuestionKey, isPostingCategory, isPostingQuestion, postingCategory } from "../apply/answer-question.js";
 import { getDb } from "../store/db.js";
 import { listApplicantAnswers } from "../store/answers.js";
 
@@ -17,7 +17,7 @@ export interface ConfirmedDraftAnswer {
  * the owner before an answer is reused in a draft. `id` is the
  * answer's topic slug.
  */
-const isPostingAnswer = (a: { category?: string | null }): boolean => a.category?.startsWith("posting:") === true;
+const isPostingAnswer = (a: { category?: string | null }): boolean => isPostingCategory(a.category);
 
 export function listConfirmedDraftAnswers(db: DatabaseSync = getDb()): ConfirmedDraftAnswer[] {
   // An answer written for one posting (category "posting:<gigKey>") is not a standing fact: it never feeds another gig's draft.
@@ -28,15 +28,44 @@ export function listConfirmedDraftAnswers(db: DatabaseSync = getDb()): Confirmed
 }
 
 /**
- * Saves the owner's correction of a draft answer into answer memory. An
- * answer already saved for the same question (ignoring case, spacing and a
- * trailing "?") is replaced in place under its own topic; otherwise the
- * question becomes a new topic.
+ * Saves the owner's correction of a draft answer into answer memory.
+ * Posting-specific questions ("Why do you want to work here?", cover-letter
+ * prompts, etc.) are scoped to `posting:<gigKey>` so they never pollute
+ * global `applicant_answers` across unrelated companies; when no `gigKey`
+ * is provided, a posting-specific question is not saved globally.
  */
-export function saveCorrectedDraftAnswer(db: DatabaseSync, question: string, answer: string): void {
+export function saveCorrectedDraftAnswer(db: DatabaseSync, question: string, answer: string, gigKey?: string): void {
   const key = answerQuestionKey(question);
   if (!key || !answer.trim()) return;
-  const existing = listApplicantAnswers({ db }).find((a) => !isPostingAnswer(a) && answerQuestionKey(a.question) === key);
+  const all = listApplicantAnswers({ db });
+  if (isPostingQuestion("text", question)) {
+    if (!gigKey) return;
+    const category = postingCategory(gigKey);
+    const existing = all.find((a) => a.category === category && answerQuestionKey(a.question) === key);
+    let topic = existing?.topic;
+    if (!topic) {
+      const base = normalizeTopic(`${question} ${gigKey}`).slice(0, 120);
+      topic = base;
+      const sameScoped = (candidate: string) => {
+        const held = all.find((a) => a.topic === candidate);
+        return !held || (held.category === category && answerQuestionKey(held.question) === key);
+      };
+      for (let n = 2; !sameScoped(topic); n += 1) topic = `${base}-v${n}`;
+    }
+    rememberAnswer(
+      {
+        topic,
+        question,
+        answer,
+        category,
+        source: "owner (draft edit)",
+        savedBy: "owner",
+      },
+      { db },
+    );
+    return;
+  }
+  const existing = all.find((a) => !isPostingAnswer(a) && answerQuestionKey(a.question) === key);
   rememberAnswer(
     {
       topic: existing?.topic ?? question,

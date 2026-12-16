@@ -194,6 +194,14 @@ export const leverDriver: AtsDriver = {
     }
     return actions;
   },
+  reviewErrors(form, resume) {
+    const expected = resume?.fileRef.split(/[/\\]/).at(-1);
+    const badFileName = Boolean(expected && (/\.enc$/i.test(expected) || /\bgigradar-/i.test(expected)));
+    return [
+      ...(!form.submit ? ["lever: no submit control found on the form"] : []),
+      ...(badFileName ? ["lever: refusing to submit with an encrypted or tool-prefixed resume filename"] : []),
+    ];
+  },
   submitAction(form) {
     return form.state === "form" && form.submit ? { type: "click", questionId: "", selector: form.submit.selector } : null;
   },

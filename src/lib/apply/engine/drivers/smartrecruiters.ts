@@ -98,6 +98,14 @@ export const smartRecruitersDriver: AtsDriver = {
       return { ...action, type: "type-digits" };
     });
   },
+  reviewErrors(snapshot, resume) {
+    const expected = resume?.fileRef.split(/[/\\]/).at(-1);
+    const badFileName = Boolean(expected && (/\.enc$/i.test(expected) || /\bgigradar-/i.test(expected)));
+    return [
+      ...(!snapshot.submit ? ["smartrecruiters: no submit control found on the form"] : []),
+      ...(badFileName ? ["smartrecruiters: refusing to submit with an encrypted or tool-prefixed resume filename"] : []),
+    ];
+  },
   submitAction(snapshot) {
     if (snapshot.state !== "form" || !snapshot.submit) return null;
     return { type: "click", questionId: "", selector: snapshot.submit.selector };

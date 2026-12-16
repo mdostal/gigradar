@@ -2,6 +2,7 @@ import { Cron } from "croner";
 import type { Browser, BrowserContext } from "playwright";
 import { drainApplyQueue, type ApplyLoopOptions } from "../lib/apply/apply-loop.js";
 import { createPlaywrightActuator, type PageLike } from "../lib/apply/engine/playwright-actuator.js";
+import { createResumeFileResolver } from "../lib/documents/resume-temp-file.js";
 import { raiseIssue } from "../lib/notify/issues.js";
 import { getDb, listApplyQueue } from "../lib/store/index.js";
 import type { Config } from "../lib/types.js";
@@ -31,6 +32,7 @@ export async function runDailyApply(options: DailyApplyOptions): Promise<void> {
   const policyRetryAt = () => midnight.nextRun(new Date(now()))!.toISOString();
   let browser: Browser | undefined;
   let context: Promise<BrowserContext> | undefined;
+  const fileResolver = createResumeFileResolver({ getConfig: options.config });
   const openActuator: ApplyLoopOptions["openActuator"] = options.openActuator ?? (async () => {
     context ??= (async () => {
       const { chromium } = await import("playwright");
@@ -38,7 +40,7 @@ export async function runDailyApply(options: DailyApplyOptions): Promise<void> {
       return browser.newContext();
     })();
     const page = await (await context).newPage();
-    return createPlaywrightActuator(page as unknown as PageLike);
+    return createPlaywrightActuator(page as unknown as PageLike, { resolveFile: fileResolver.resolveFile });
   });
 
   const summary = { submitted: 0, needsAnswer: 0, needsHuman: 0, deferred: 0 };
@@ -64,6 +66,7 @@ export async function runDailyApply(options: DailyApplyOptions): Promise<void> {
     throw error;
   } finally {
     midnight.stop();
+    fileResolver.dispose();
     await browser?.close().catch(() => undefined);
     const startingIds = new Set(initial.map(({ id }) => id));
     summary.deferred = waiting().filter(({ id }) => startingIds.has(id)).length;

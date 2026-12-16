@@ -207,6 +207,14 @@ export const workableDriver: AtsDriver = {
   },
   snapshot,
   plan,
+  reviewErrors(snap, resume) {
+    const expected = resume?.fileRef.split(/[/\\]/).at(-1);
+    const badFileName = Boolean(expected && (/\.enc$/i.test(expected) || /\bgigradar-/i.test(expected)));
+    return [
+      ...(!snap.submit ? ["workable: no submit control found on the form"] : []),
+      ...(badFileName ? ["workable: refusing to submit with an encrypted or tool-prefixed resume filename"] : []),
+    ];
+  },
   submitAction(snap) {
     return snap.state === "form" && snap.submit ? { type: "click", questionId: "", selector: snap.submit.selector } : null;
   },

@@ -308,6 +308,58 @@ describe("the 4 default checks (design-discussion.md §3.4)", () => {
     expect(checkDraftContentSanity({ coverText: cover, answers: { "Sponsorship?": "I do not require visa sponsorship." } })).toBe(true);
   });
 
+  it("checkDraftContentSanity blocks unsourced and verbatim grounding warnings", () => {
+    const cover = "Dear hiring team, I have led platform reliability and observability migrations across high-throughput teams.";
+    expect(draftContentProblems({
+      coverText: cover,
+      answers: {},
+      grounding: {
+        evidenceIds: [],
+        voiceIds: [],
+        citations: [],
+        warnings: [{ question: null, sentence: "I grew revenue 10x.", reason: "unsourced" }],
+      },
+    })).toEqual(expect.arrayContaining([expect.stringMatching(/unsourced/i)]));
+
+    expect(draftContentProblems({
+      coverText: cover,
+      answers: {},
+      grounding: {
+        evidenceIds: [],
+        voiceIds: [],
+        citations: [],
+        warnings: [{ question: null, sentence: "Copied sentence.", reason: "verbatim" }],
+      },
+    })).toEqual(expect.arrayContaining([expect.stringMatching(/verbatim/i)]));
+
+    expect(checkDraftContentSanity({
+      coverText: cover,
+      answers: {},
+      grounding: { evidenceIds: [], voiceIds: [], citations: [], warnings: [] },
+    })).toBe(true);
+  });
+
+  it("checkDraftContentSanity inspects content.answers for refusals, meta-commentary, placeholders, and AI-isms", () => {
+    const cover = "Dear hiring team, I have led platform reliability and observability migrations across high-throughput teams.";
+    expect(checkDraftContentSanity({ coverText: cover, answers: { "Why us?": "As an AI language model, I cannot answer this." } })).toBe(false);
+    expect(checkDraftContentSanity({ coverText: cover, answers: { "Why us?": "Here is a cover letter for the team." } })).toBe(false);
+    expect(checkDraftContentSanity({ coverText: cover, answers: { "Why us?": "I am thrilled to delve into this tapestry of innovation." } })).toBe(false);
+    expect(checkDraftContentSanity({ coverText: cover, answers: { "Notes": "Owner's words: mention stories.md" } })).toBe(false);
+  });
+
+  it("checkDraftContentSanity allows empty coverText for format === 'form-fields' when answers are populated and clean", () => {
+    expect(checkDraftContentSanity({
+      format: "form-fields",
+      coverText: "",
+      answers: {
+        "Why this role?": "I led the distributed tracing migration and enjoy hands-on architecture work.",
+        "Work authorization?": "Yes, authorized to work in the United States.",
+      },
+    })).toBe(true);
+    // Still rejects format === 'form-fields' if both coverText and answers are empty.
+    expect(checkDraftContentSanity({ format: "form-fields", coverText: "", answers: {} })).toBe(false);
+  });
+
   it("checkNotPaywalled passes a free gig, and a paywalled one only with an employer ATS link (PANT-1965)", () => {
     expect(checkNotPaywalled({})).toBe(true);
     expect(checkNotPaywalled({ paywalled: true })).toBe(false);

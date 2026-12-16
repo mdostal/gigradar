@@ -196,4 +196,10 @@ export interface ApplyResult {
   submitAttempted: boolean;
   /** The form offered to sign in to the ATS to reuse a saved profile (from `FormSnapshot.profileReuse`). */
   profileReuse?: { portal: string; detail?: string };
+  /** Structured outcome of the independent secondary pre-submit audit gate, when run. */
+  preSubmitAudit?: {
+    passed: boolean;
+    blockers: Array<{ severity: "blocker" | "warning"; code: string; fieldId?: string; fieldLabel?: string; message: string }>;
+    warnings: Array<{ severity: "blocker" | "warning"; code: string; fieldId?: string; fieldLabel?: string; message: string }>;
+  };
 }

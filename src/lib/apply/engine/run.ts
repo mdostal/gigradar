@@ -17,6 +17,7 @@
 // That needs `actuator.html()` to show live form state (see
 // playwright-actuator.ts) and the driver to report it as `currentValue`.
 import { resolveAnswers, type ApplyKnowledge } from "./answers.js";
+import { auditPreSubmit, type ExpectedWorkAuth } from "./pre-submit-audit.js";
 import type {
   ApplyResult,
   ApplyResultStatus,
@@ -207,6 +208,50 @@ function fillErrors(filled: ResolvedAnswer[], after: FormSnapshot): string[] {
   return errors;
 }
 
+function deriveExpectedWorkAuth(knowledge: ApplyKnowledge): ExpectedWorkAuth | undefined {
+  let authorized: boolean | undefined;
+  let requiresSponsorship: boolean | undefined;
+  const parseYesNo = (raw: string): boolean | undefined => {
+    const clean = raw.trim().toLowerCase();
+    if (/^(?:yes|y|true|authorized)\b/.test(clean)) return true;
+    if (/^(?:no|n|false|not authorized)\b/.test(clean)) return false;
+    return undefined;
+  };
+  try {
+    for (const c of knowledge.recall("Are you legally authorized to work in the United States?")) {
+      if (/\b(?:legally\s+)?(?:authori[sz]ed|eligible)\s+to\s+work\b/i.test(c.question) && !/\bwithout\b.*\bsponsor/i.test(c.question)) {
+        const parsed = parseYesNo(c.answer);
+        if (parsed !== undefined) {
+          if (authorized !== undefined && authorized !== parsed) {
+            authorized = undefined;
+            break;
+          }
+          authorized = parsed;
+        }
+      }
+    }
+    for (const c of knowledge.recall("Will you now or in the future require visa sponsorship?")) {
+      if (/\b(?:require|need)s?\b.*\bsponsor(?:ed|ship)\b/i.test(c.question) && !/\bwithout\b.*\bsponsor/i.test(c.question)) {
+        const parsed = parseYesNo(c.answer);
+        if (parsed !== undefined) {
+          if (requiresSponsorship !== undefined && requiresSponsorship !== parsed) {
+            requiresSponsorship = undefined;
+            break;
+          }
+          requiresSponsorship = parsed;
+        }
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  if (authorized === undefined && requiresSponsorship === undefined) return undefined;
+  return {
+    ...(authorized !== undefined ? { authorized } : {}),
+    ...(requiresSponsorship !== undefined ? { requiresSponsorship } : {}),
+  };
+}
+
 export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<ApplyResult> {
   const result: ApplyResult = { status: "failed", reasons: [], answersUsed: [], unanswered: [], consents: [], submitAttempted: false };
   const finish = (status: ApplyResultStatus, reasons: string[]): ApplyResult => {
@@ -284,6 +329,8 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
     const sleep = deps.settle?.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
     const visitedSteps = new Set<string>();
+    const priorSnapshots: FormSnapshot[] = [];
+    const allAppliedAnswers: ResolvedAnswer[] = [];
     for (let advances = 0; ; advances++) {
       if (form.step !== undefined) visitedSteps.add(form.step);
       const fillFailure = await fillQuestions();
@@ -291,6 +338,7 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
       if (!form.advance) break;
       if (advances === MAX_ADVANCES) return finish("failed", ["too many form steps"]);
 
+      priorSnapshots.push(form);
       const { selector } = form.advance;
       const previous = form;
       let clickError: string | undefined;
@@ -324,6 +372,31 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
 
     const reviewErrors = [...form.errors, ...(selectedDriver.reviewErrors?.(form, knowledge.resumes?.resume) ?? [])];
     if (reviewErrors.length > 0) return finish("failed", reviewErrors.map(fromPage));
+
+    const expectedWorkAuth = deriveExpectedWorkAuth(knowledge);
+    const runPreSubmitAudit = (currentForm: FormSnapshot): ApplyResult | undefined => {
+      const audit = auditPreSubmit({
+        snapshot: currentForm,
+        priorSnapshots,
+        appliedAnswers: allAppliedAnswers,
+        target: { company: item.company, role: item.role, url: item.url },
+        resume: knowledge.resumes?.resume,
+        resumeUploaded: result.resumeUsed !== undefined,
+        expectedWorkAuth,
+      });
+      result.preSubmitAudit = {
+        passed: audit.passed,
+        blockers: audit.blockers,
+        warnings: audit.warnings,
+      };
+      if (!audit.passed) {
+        return finish("failed", audit.blockers.map((issue) => issue.message));
+      }
+      return undefined;
+    };
+
+    const auditFailure = runPreSubmitAudit(form);
+    if (auditFailure) return auditFailure;
 
     async function fillQuestions(): Promise<ApplyResult | undefined> {
       const appliedAnswers: ResolvedAnswer[] = [];
@@ -372,6 +445,7 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
         const unmatched = withoutValues(resolution.resolved.filter((a) => missed.has(a.question.id)).map((a) => a.question));
         result.unanswered.push(...unmatched);
         appliedAnswers.push(...applied);
+        allAppliedAnswers.push(...applied);
         result.answersUsed.push(...applied.map((a) => ({ questionId: a.question.id, label: a.question.label, source: a.source })));
         const resume = applied.find((a) => a.question.kind === "file" && a.source.startsWith("resume:"));
         if (resume) result.resumeUsed = resume.source.slice("resume:".length);
@@ -412,6 +486,8 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
       const errors = [...rechecked.errors, ...selectedDriver.reviewErrors(rechecked, knowledge.resumes?.resume)];
       if (errors.length > 0) return finish("failed", errors.map(fromPage));
       form = rechecked;
+      const recheckedAuditFailure = runPreSubmitAudit(form);
+      if (recheckedAuditFailure) return recheckedAuditFailure;
     }
     const submit = selectedDriver.submitAction(form);
     if (!submit) return finish("failed", ["no submit control found on the form"]);

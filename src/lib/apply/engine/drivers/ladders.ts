@@ -171,9 +171,17 @@ export const laddersDriver: AtsDriver = {
   reviewErrors(form: LaddersSnapshot, resume) {
     const expected = resume?.fileRef.split(/[/\\]/).at(-1);
     const shown = form.reviewResumes ?? [];
+    const hasResumeInput = form.questions.some((q) => q.kind === "file" && /\b(?:resume|cv|curriculum vitae)\b/i.test(q.label));
+    const badFileName = Boolean(expected && (/\.enc$/i.test(expected) || /\bgigradar-/i.test(expected)));
+    const missingOrWrongResume =
+      Boolean(expected) &&
+      (shown.length > 0
+        ? shown.length !== 1 || shown[0] !== expected
+        : !hasResumeInput);
     return [
       ...(!form.submit ? ["Ladders: the application did not reach a submittable step"] : []),
-      ...(shown.length > 0 && (shown.length !== 1 || shown[0] !== expected) ? ["Ladders: the review step does not show exactly the chosen resume"] : []),
+      ...(badFileName ? ["Ladders: refusing to submit with an encrypted or tool-prefixed resume filename"] : []),
+      ...(missingOrWrongResume ? ["Ladders: the review step does not show exactly the chosen resume"] : []),
       ...form.questions.filter((q) => q.kind === "consent" && MARKETING_OPT_IN.test(q.label) && q.currentValue === "checked")
         .map((q) => `Ladders: the marketing opt-in "${q.label}" is still ticked`),
     ];

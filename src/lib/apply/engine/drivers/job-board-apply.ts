@@ -142,9 +142,20 @@ export function boardApplyDriver(spec: BoardApplySpec): AtsDriver {
     reviewErrors(form: BoardSnapshot, resume) {
       const expected = resume?.fileRef.split(/[/\\]/).at(-1);
       const shown = form.reviewResumes ?? [];
+      const hasResumeInput = form.questions.some((q) => q.kind === "file" && /\b(?:resume|cv|curriculum vitae)\b/i.test(q.label));
+      const isBlindOneClick = Boolean(spec.oneClick && form.step === "posting" && form.questions.length === 0 && shown.length === 0);
+      const badFileName = Boolean(expected && (/\.enc$/i.test(expected) || /\bgigradar-/i.test(expected)));
+      const missingOrWrongResume =
+        Boolean(expected) &&
+        !isBlindOneClick &&
+        (shown.length > 0
+          ? shown.length !== 1 || shown[0] !== expected
+          : !hasResumeInput);
       return [
         ...(!form.submit ? [`${spec.label}: the application did not reach a submittable step`] : []),
-        ...(shown.length > 0 && expected && (shown.length !== 1 || shown[0] !== expected) ? [`${spec.label}: the review step does not show exactly the chosen resume`] : []),
+        ...(isBlindOneClick ? [`${spec.label}: refusing blind 1-Click Apply without a review step or resume verification`] : []),
+        ...(badFileName ? [`${spec.label}: refusing to submit with an encrypted or tool-prefixed resume filename`] : []),
+        ...(missingOrWrongResume ? [`${spec.label}: the review step does not show exactly the chosen resume`] : []),
         ...form.questions.filter((q) => q.kind === "consent" && MARKETING_OPT_IN.test(q.label) && q.currentValue === "checked")
           .map((q) => `${spec.label}: the opt-in "${q.label}" is still ticked`),
       ];

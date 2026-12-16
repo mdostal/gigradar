@@ -55,6 +55,7 @@ import {
   type ResumeSection,
   type ResumeTemplate,
 } from "./resume-render.js";
+import { buildCleanResumeFileName } from "./resume-temp-file.js";
 
 /** The owner's own header facts, from config (`profile.name`, `applyProfile`). */
 export interface ResumeHeader {
@@ -476,10 +477,13 @@ export function tailoredResumeFile(id: number, opts: DbOption & { dir?: string }
   const record = getTailoredResume(id, opts);
   if (!record) throw new Error(`No tailored resume ${id}`);
   if (record.status !== "ready") throw new Error(`Tailored resume ${id} did not pass the grounding gate and cannot be sent`);
-  const dir = opts.dir ?? path.join(getDefaultDataDir(), "tailored-resumes");
-  const file = path.join(dir, `resume-${id}-${record.pdfSha256.slice(0, 12)}.pdf`);
+  const baseDir = opts.dir ?? path.join(getDefaultDataDir(), "tailored-resumes");
+  const versionDir = path.join(baseDir, `${id}-${record.pdfSha256.slice(0, 12)}`);
+  const nameMatch = /^#\s+(.+)$/m.exec(record.markdown);
+  const fileName = buildCleanResumeFileName({ applicantName: nameMatch?.[1], mediaType: "application/pdf" });
+  const file = path.join(versionDir, fileName);
   if (!existsSync(file)) {
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(versionDir, { recursive: true });
     writeFileSync(file, getTailoredResumePdf(id, opts)!);
   }
   return { id: `tailored:${id}`, fileRef: file };

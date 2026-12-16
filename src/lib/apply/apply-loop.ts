@@ -22,9 +22,10 @@
 // - an item whose earlier attempt was interrupted is never re-opened unchecked;
 // - every attempt has a row in the result log from the moment it starts.
 import { normalizeTopic, recallAnswers, rememberAnswer, type ApplicantAnswer } from "./answer-memory.js";
-import { answerQuestionKey } from "./answer-question.js";
+import { answerQuestionKey, isPostingCategory, isPostingQuestion, postingCategory } from "./answer-question.js";
 import { evaluateAutoFire } from "./autofire.js";
 import { chooseResume } from "./resume-choice.js";
+import { materializeResumeTempFile, type MaterializedResumeFile } from "../documents/resume-temp-file.js";
 import { findDuplicateApplication } from "./dedupe.js";
 import { applyTargetUrl, splitJobUrls } from "./job-url.js";
 import { sentFromAddress } from "./sent-from.js";
@@ -105,21 +106,7 @@ export type ApplyLoopStep =
 
 const nowIso = (opts: { now?: () => string }): string => opts.now?.() ?? new Date().toISOString();
 
-/**
- * Whether an answer to this question is about one posting rather than a
- * standing fact about the owner: any long free-text prompt, and a short
- * one that asks about this company, role or team ("Why do you want to work
- * here?"). Choice questions are always standing facts.
- */
-export function isPostingQuestion(kind: string, label: string): boolean {
-  if (kind === "textarea") return true;
-  if (kind !== "text") return false;
-  return /\bwhy\b|\bcover letter\b|\b(interest(ed|s)?|excites?|appeals?|attract(s|ed)?)\b.*\b(us|our|this|here|role|position|company|team)\b|\babout (us|this (role|position|job|company))\b/i.test(label);
-}
-
-/** Category that marks a saved answer as written for one posting only. */
-export const postingCategory = (gigKey: string): string => `posting:${gigKey}`;
-const isPostingCategory = (category: string | null | undefined): boolean => category?.startsWith("posting:") === true;
+export { isPostingQuestion, postingCategory } from "./answer-question.js";
 
 /**
  * What the engine may put on a form for one gig: the contact details the
@@ -318,11 +305,23 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     ).catch(() => undefined);
     return finish(stopped("needs-human", `resume check failed: ${resumeChoice.reason}`));
   }
+  let materializedResume: MaterializedResumeFile | undefined;
+  if (resume) {
+    try {
+      materializedResume = materializeResumeTempFile(resume.path, {
+        applicantName: config.profile?.name,
+        label: resume.label,
+      });
+    } catch (e) {
+      return finish(stopped("failed", `could not prepare resume "${resume.label}" for upload: ${e instanceof Error ? e.message : String(e)}`));
+    }
+  }
   let duplicateQueueId: number | null = null;
   let actuator: FormActuator;
   try {
     actuator = await opts.openActuator(item);
   } catch (e) {
+    materializedResume?.dispose();
     return finish(stopped("failed", `could not open a browser for this item: ${e instanceof Error ? e.message : String(e)}`));
   }
 
@@ -334,7 +333,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
       url: item.url,
       company: item.company ?? undefined,
       role: item.role,
-      ...(resume ? { resume: { id: resume.id, fileRef: resume.path } } : {}),
+      ...(resume ? { resume: { id: resume.id, fileRef: materializedResume?.path ?? resume.path } } : {}),
     },
     {
       resolveDriver: resolveAtsDriver,
@@ -379,6 +378,8 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     await actuator.close().catch(() => undefined);
     // Where it stopped is unknown, so it is treated as possibly sent.
     return finish({ ...stopped("failed", `the apply run stopped unexpectedly: ${e instanceof Error ? e.message : String(e)}`), submitAttempted: true });
+  } finally {
+    materializedResume?.dispose();
   }
 
   if (result.status === "filled" && opts.policyRetryAt) {

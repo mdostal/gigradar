@@ -117,7 +117,13 @@ export async function attemptSubmit(key: string, config: Config, applyProfile: A
     const problem = stored.length === 0 ? undefined : resumeSubmitProblem(choice, latest.content.resumeId);
     if (problem) throw new Error(problem);
     const resume = stored.find((record) => record.id === choice.resumeId);
-    const result = await submitReviewedApplication(adapter, gig, latest.content, applyProfile, resume ? readResumeAttachment(resume) : null);
+    const result = await submitReviewedApplication(
+      adapter,
+      gig,
+      latest.content,
+      applyProfile,
+      resume ? readResumeAttachment(resume, config.profile?.name) : null,
+    );
     submitted = true;
     recordApplication(
       {

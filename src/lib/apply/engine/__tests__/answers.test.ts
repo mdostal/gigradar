@@ -313,6 +313,49 @@ describe("matchSavedAnswer", () => {
     expect(matchSavedAnswer("", SAVED, true)).toBeUndefined();
     expect(matchSavedAnswer("Anything", [{ topic: "", question: "Something else", answer: "x" }], true)).toBeUndefined();
   });
+
+  it.each([
+    ["Have you migrated from Python to Rust?", "Have you migrated from Rust to Python?"],
+    ["Do you prefer React over Vue?", "Do you prefer Vue over React?"],
+    ["Would you choose Postgres rather than MySQL?", "Would you choose MySQL rather than Postgres?"],
+    ["Have you transitioned from IC to Manager?", "Have you transitioned from Manager to IC?"],
+  ])("rejects directional / order-sensitive collisions: %j vs %j", (savedQuestion, label) => {
+    const saved = [{ topic: "directional", question: savedQuestion, answer: "Yes" }];
+    expect(matchSavedAnswer(label, saved, true)).toBeUndefined();
+    expect(matchSavedAnswer(savedQuestion, saved, true)?.answer).toBe("Yes");
+  });
+});
+
+describe("resolveAnswers: requestedRateUnit does not hijack compound multi-part prompts", () => {
+  const withRates = knowledge({ recall: () => [], rateAsks: { hourly: 185, annual: 220000 } });
+
+  it("fills single-topic salary and hourly rate fields from rateAsks", () => {
+    const { resolved, unanswered } = resolveAnswers(
+      [
+        q({ label: "Desired annual salary", kind: "text" }),
+        q({ label: "Expected hourly rate", kind: "number" }),
+      ],
+      withRates,
+    );
+    expect(unanswered).toEqual([]);
+    expect(resolved.map((r) => [r.value, r.source])).toEqual([
+      ["220000", "config:annualAsk"],
+      ["185", "config:hourlyAsk"],
+    ]);
+  });
+
+  it.each([
+    "Please share your desired salary, notice period, and location.",
+    "What are your salary expectations? When can you start?",
+    "1. Expected salary\n2. Availability\n3. Time zone",
+    "Tell us about your relevant experience and desired annual salary.",
+    "Please explain your salary expectations and compensation philosophy for this role.",
+  ])("does not hijack compound textarea prompt: %j", (label) => {
+    const { resolved, unanswered } = resolveAnswers([q({ label, kind: "textarea" })], withRates);
+    expect(resolved).toEqual([]);
+    expect(unanswered).toHaveLength(1);
+    expect(unanswered[0]?.rateUnit).toBeUndefined();
+  });
 });
 
 describe("resolveAnswers: the career graph stops a saved negative it contradicts (PANT-2012)", () => {

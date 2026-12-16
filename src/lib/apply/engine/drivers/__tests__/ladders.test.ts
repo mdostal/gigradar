@@ -191,4 +191,12 @@ describe("Ladders apply driver", () => {
     expect(actuator.performed).toEqual([]);
     expect(decideSubmit).not.toHaveBeenCalled();
   });
+
+  it("blocks submission when the review step omits the resume filename", () => {
+    const withoutResume = pages.review.replace(/<span[^>]*class="resume-file"[^>]*>.*?<\/span>/, "");
+    const form = laddersDriver.snapshot(withoutResume, URL_POSTING);
+    expect(laddersDriver.reviewErrors?.(form, { id: "example-cv", fileRef: "/fixtures/avery-example.docx" })).toEqual(
+      expect.arrayContaining([expect.stringMatching(/does not show exactly the chosen resume/i)]),
+    );
+  });
 });

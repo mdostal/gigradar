@@ -29,6 +29,7 @@ import { createT3PreviewActuator, revealOnHandOff, type T3PreviewActuator } from
 import { createPreviewRelay, type PreviewRelay, type RelayEvent } from "../../lib/apply/t3-relay.js";
 import { ConfigSchema } from "../../lib/config/schema.js";
 import { readRawConfig } from "../../lib/config/save.js";
+import { createResumeFileResolver } from "../../lib/documents/resume-temp-file.js";
 import type { Config } from "../../lib/types.js";
 import { runTool, WRITE_OPEN_WORLD } from "../tool-kit.js";
 
@@ -154,25 +155,35 @@ export function registerT3ApplyTools(server: McpServer): void {
       let actuator: T3PreviewActuator | undefined;
       let handedOff = false;
       const relay = createPreviewRelay(async (tools): Promise<RunEnd> => {
-        const step = await runNextApplication({
-          platform,
-          config: readConfig,
-          lane: `t3-${process.pid}-${Date.now()}`,
-          openActuator: () => (actuator = createT3PreviewActuator(tools, { tabId, profileId })),
-          // The CAPTCHA, sign-in or code is the user's to answer: show them the tab, as filled.
-          handOff: async () => (handedOff = actuator ? await revealOnHandOff(actuator)() : false),
-        });
-        const end: RunEnd = { step, tabId: actuator?.tabId, revealed: handedOff };
-        // The final review: the policy held a filled form back, so the owner sees it as filled.
-        if (step.ran && step.result.status === "filled" && actuator?.tabId) {
-          try {
-            await actuator.reveal();
-            end.revealed = true;
-          } catch (e) {
-            end.revealError = e instanceof Error ? e.message : String(e);
+        const fileResolver = createResumeFileResolver({ getConfig: readConfig });
+        try {
+          const step = await runNextApplication({
+            platform,
+            config: readConfig,
+            lane: `t3-${process.pid}-${Date.now()}`,
+            openActuator: () =>
+              (actuator = createT3PreviewActuator(tools, {
+                tabId,
+                profileId,
+                resolveFile: fileResolver.resolveFile,
+              })),
+            // The CAPTCHA, sign-in or code is the user's to answer: show them the tab, as filled.
+            handOff: async () => (handedOff = actuator ? await revealOnHandOff(actuator)() : false),
+          });
+          const end: RunEnd = { step, tabId: actuator?.tabId, revealed: handedOff };
+          // The final review: the policy held a filled form back, so the owner sees it as filled.
+          if (step.ran && step.result.status === "filled" && actuator?.tabId) {
+            try {
+              await actuator.reveal();
+              end.revealed = true;
+            } catch (e) {
+              end.revealError = e instanceof Error ? e.message : String(e);
+            }
           }
+          return end;
+        } finally {
+          fileResolver.dispose();
         }
-        return end;
       });
       const sessionId = randomUUID();
       const session: Session = { relay, idle: undefined };
