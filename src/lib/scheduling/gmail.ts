@@ -1,3 +1,4 @@
+import { gmailMime } from "../outbound/mime.js";
 import { getValidAccessToken, loadTokenSet } from "../auth/oauth2.js";
 import { GMAIL_SEND_PROVIDER, GMAIL_SEND_SCOPE } from "../auth/oauth-providers/gmail.js";
 import { resolveOAuthClientCredentials } from "../auth/oauth-credentials.js";
@@ -30,7 +31,20 @@ export function mailboxAddress(value: string): string | undefined {
   return addressPattern.test(email) ? email.toLowerCase() : undefined;
 }
 
-export async function prepareGmailDelivery(source: SourceConfig, request: GmailReplyTarget, original: GmailMessage, signal: AbortSignal) {
+export async function prepareGmailDelivery(source: SourceConfig, request: GmailReplyTarget, original: GmailMessage, signal: AbortSignal, asciiOnlyDomains?: string[]) {
+  const header = (name: string) => original.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
+  const to = mailboxAddress(header("from"));
+  const messageId = header("message-id").trim();
+  const subject = header("subject").replace(/[\r\n]/g, " ");
+  if (!to || to !== mailboxAddress(request.sender) || !addressPattern.test(request.account) ||
+      !/^<[^<>\s]+>$/.test(messageId) || !request.draft) {
+    throw new Error("Gmail did not provide the headers required to reply in this thread.");
+  }
+  const references = header("references").match(/<[^<>\s]+>/g)?.slice(-10) ?? [];
+  const raw = gmailMime({
+    from: request.account, recipient: to, subject, body: request.draft, asciiOnlyDomains,
+    threadHeaders: [`In-Reply-To: ${messageId}`, `References: ${[...references, messageId].join("\r\n ")}`],
+  });
   const provider = GMAIL_SEND_PROVIDER;
   const backend = sessionBackendFrom(source);
   const stored = await loadTokenSet(provider, source.id, backend);
@@ -43,34 +57,6 @@ export async function prepareGmailDelivery(source: SourceConfig, request: GmailR
   if (!identity.ok) throw new Error("Gmail sending consent needs to be renewed.");
   const { email, verified_email } = await identity.json() as { email?: string; verified_email?: boolean };
   if (!verified_email || email?.toLowerCase() !== request.account) throw new Error("The Gmail send consent belongs to another mailbox.");
-  const header = (name: string) => original.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
-  const to = mailboxAddress(header("from"));
-  const messageId = header("message-id").trim();
-  const subject = header("subject").replace(/[\r\n]/g, " ");
-  if (!to || to !== mailboxAddress(request.sender) || !addressPattern.test(request.account) ||
-      !/^<[^<>\s]+>$/.test(messageId) || !request.draft) {
-    throw new Error("Gmail did not provide the headers required to reply in this thread.");
-  }
-  // Fold encoded words without splitting multibyte characters.
-  const words: string[] = [];
-  let chunk = "";
-  for (const character of subject) {
-    if (Buffer.byteLength(chunk + character) > 42) {
-      words.push(chunk);
-      chunk = "";
-    }
-    chunk += character;
-  }
-  if (chunk) words.push(chunk);
-  const encodedSubject = words.map((word) => `=?UTF-8?B?${Buffer.from(word).toString("base64")}?=`).join("\r\n ");
-  const references = header("references").match(/<[^<>\s]+>/g)?.slice(-10) ?? [];
-  const raw = Buffer.from([
-    `From: ${request.account}`, `To: ${to}`, `Subject: ${encodedSubject}`,
-    `In-Reply-To: ${messageId}`, `References: ${[...references, messageId].join("\r\n ")}`,
-    "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8",
-    "Content-Transfer-Encoding: base64", "",
-    Buffer.from(request.draft).toString("base64").match(/.{1,76}/g)?.join("\r\n") ?? "",
-  ].join("\r\n")).toString("base64url");
   return async () => {
     const response = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
       method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },

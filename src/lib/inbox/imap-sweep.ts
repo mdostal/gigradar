@@ -19,6 +19,7 @@ import { parseMail } from "./mime.js";
 // The Gmail sweep's FOLLOWUP_QUERY, as ASCII words an IMAP server can search for.
 const KEYWORDS = [
   "application", "interview", "schedule", "scheduling", "assessment", "coding test", "take-home", "one-way", "onboarding", "availability",
+  "maximum", "limit", "timeframe", "cooldown",
   "resume", "CV", "project", "mission", "opportunity", "role", "recruiter", "job posting", "please reply", ...ASSESSMENT_MAIL_KEYWORDS, ...NETWORKING_MAIL_KEYWORDS,
 ];
 /** Messages read in one sweep, newest first; the rest wait for the next one. */

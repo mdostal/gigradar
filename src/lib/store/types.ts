@@ -35,7 +35,7 @@ export type GigStatus = "new" | "applied" | "interview" | "archived" | "ignored"
  *   at all — set automatically by recordScan() when a "new" gig goes
  *   unavailableSince. This is the "we missed it" bucket.
  */
-export type OutcomeReason = "rejected" | "withdrawn" | "expired_unapplied";
+export type OutcomeReason = import("../inbox/classify.js").ClosureReason | "rejected" | "withdrawn" | "expired_unapplied";
 
 /**
  * A Gig as persisted by the store: every field from `Gig` (../types.ts) plus
@@ -48,6 +48,7 @@ export interface StoredGig extends Gig {
   status: GigStatus;
   /** See `OutcomeReason`'s own doc comment. Null while not (yet) known/applicable. */
   outcomeReason: OutcomeReason | null;
+  outcomeSource?: "email" | Exclude<import("./application-stages.js").StageSource, "mail"> | null;
   /**
    * Freeform, human-readable context for `outcomeReason` — wherever
    * possible, the platform's OWN raw status-label text (e.g. "Passed",
@@ -285,7 +286,7 @@ export const APPLY_ATTEMPT_STATUSES = [
 export type ApplyAttemptStatus = (typeof APPLY_ATTEMPT_STATUSES)[number];
 
 /** What `apply_queue.last_status` can hold: an attempt's terminal status, or the queue-only `duplicate-pending`. */
-export type ApplyQueueLastStatus = ApplyAttemptStatus | "duplicate-pending";
+export type ApplyQueueLastStatus = ApplyAttemptStatus | "duplicate-pending" | "company-cap-hold";
 
 /** One `apply_queue` row: one gig on one platform waiting to be applied to. */
 export interface StoredApplyQueueItem {

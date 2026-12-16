@@ -1,3 +1,4 @@
+import { evaluateCompanyCap } from "../../lib/apply/company-caps.js";
 import { editedGrounding } from "../../lib/content/review.js";
 // Draft and prep-packet tools (PANT-1556): stage a draft, edit it, approve
 // or reject it, record that the human submitted it themselves, and the
@@ -38,6 +39,8 @@ import { stageApplication } from "../../lib/apply/runner.js";
 import { reviewDraft } from "../../lib/apply/review.js";
 import { attemptSubmit, type SubmitOutcome } from "../../lib/apply/submit-runner.js";
 import { resolveLlmCredential } from "../../lib/config/env-store.js";
+import { checkApplication } from "../../lib/outbound/application.js";
+import { outboundSettings } from "../../lib/outbound/settings.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { ConfigSchema } from "../../lib/config/schema.js";
 import { raiseIssue } from "../../lib/notify/issues.js";
@@ -150,12 +153,12 @@ export function updateDraftContent(key: string, edits: { coverText?: string; ans
   const coverText = edits.coverText ?? draft.content.coverText;
   const answers = { ...draft.content.answers, ...(edits.answers ?? {}) };
   const changed = coverText !== draft.content.coverText || JSON.stringify(answers) !== JSON.stringify(draft.content.answers);
-  saveDraft(key, {
+  saveDraft(key, checkApplication({
     ...draft.content,
     coverText,
     answers,
     ...(changed && draft.content.grounding ? { grounding: editedGrounding() } : {}),
-  });
+  }, getGig(key), outboundSettings()));
   return withGig(requireDraft("update_draft_content", key));
 }
 
@@ -207,6 +210,7 @@ export interface CheckSubmitInput {
 }
 
 export interface CheckSubmitResult {
+  companyCap?: ReturnType<typeof evaluateCompanyCap>;
   allowed: boolean;
   mode: string | null;
   dryRun: boolean;
@@ -257,9 +261,13 @@ export function checkSubmit(input: CheckSubmitInput | string): CheckSubmitResult
     }).key;
   }
   const gig = requireGig("check_submit", key!);
-  const decision = evaluateAutoFire(gig.key, policyConfig("check_submit"), { channel: "agent" });
+  const config = policyConfig("check_submit");
+  const companyCap = evaluateCompanyCap(gig.company ?? check.company, config, { excludeGigKey: gig.key });
+  const decision = evaluateAutoFire(gig.key, config, { channel: "agent" });
+  if (companyCap.reason && !decision.reasons.includes(companyCap.reason)) reasons.push(companyCap.reason);
   return {
-    allowed: decision.fired && !check.alreadyApplied,
+    companyCap,
+    allowed: companyCap.allowed && decision.fired && !check.alreadyApplied,
     mode: decision.mode ?? null,
     dryRun: decision.dryRun === true,
     reasons: [...reasons, ...decision.reasons],

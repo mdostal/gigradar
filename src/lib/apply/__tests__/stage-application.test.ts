@@ -150,13 +150,14 @@ describe("stageApplication: successful draft generation and persistence (AC7)", 
     const gig = makeGig({ sourceId: "braintrust", externalId: "1", company: "Acme" });
     seedGig(gig);
     const config = makeConfig(REAL_APPLY_PROFILE);
+    config.outbound = { asciiOnlyDomains: ["relay.test"] };
     config.applicationTerms = { hourlyAsk: 140, hourlyFloor: 87, annualFloor: 163_000, availableWeeklyHours: 30 };
     const content: DraftContent = { coverText: "Dear Acme team...", answers: { "Why?": "Great fit." } };
     mockGenerateDraft.mockResolvedValueOnce(content);
 
     const result = await stageApplication(makeMatchResult(gig, "green"), config, { kind: "api-key", provider: "anthropic", value: "fake-api-key" }, { db });
 
-    expect(mockGenerateDraft).toHaveBeenCalledWith(gig, config.profile, config.applyProfile, { kind: "api-key", provider: "anthropic", value: "fake-api-key" }, "cover-letter", null, { hourlyAsk: 140, annualAsk: undefined, availableWeeklyHours: 30 }, {}, [], []);
+    expect(mockGenerateDraft).toHaveBeenCalledWith(gig, config.profile, config.applyProfile, { kind: "api-key", provider: "anthropic", value: "fake-api-key" }, "cover-letter", null, { hourlyAsk: 140, annualAsk: undefined, availableWeeklyHours: 30 }, {}, [], [], undefined, undefined, config.outbound);
     expect(result).toEqual({ gig, content, status: "draft" });
 
     const stored = getDraft(`${gig.sourceId}:${gig.externalId}`, { db });
@@ -180,7 +181,7 @@ describe("stageApplication: successful draft generation and persistence (AC7)", 
     await stageApplication(makeMatchResult(nextGig, "green"), config, credential, { db });
     expect(mockGenerateDraft).toHaveBeenCalledWith(
       nextGig, config.profile, config.applyProfile, credential, "cover-letter", null, undefined, {},
-      [{ id: expect.any(String), question: "Availability?", answer: "Tuesdays" }], ["i move mountains"],
+      [{ id: expect.any(String), question: "Availability?", answer: "Tuesdays" }], ["i move mountains"], undefined, undefined, undefined,
     );
   });
 

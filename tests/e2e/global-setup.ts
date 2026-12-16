@@ -47,7 +47,15 @@ export default async function globalSetup(): Promise<void> {
       sourceId: "braintrust",
       gigs: [
         { sourceId: "braintrust", externalId: "e2e-1", title: "Fractional CTO at Acme", company: "Acme Robotics", url: "https://example.test/e2e-1", tier: "green" },
-        { sourceId: "braintrust", externalId: "e2e-2", title: "Fractional CTO at Northwind", company: "Northwind Labs", url: "https://example.test/e2e-2", tier: "yellow" },
+        { sourceId: "braintrust", externalId: "e2e-2", title: "Fractional CTO at Northwind", company: "Northwind Labs", url: "https://example.test/e2e-2", tier: "yellow",
+          rate: { min: 97000, max: 115000, unit: "year" },
+          compAnomaly: {
+            status: "unit-corrected", source: "llm", triggers: ["hourly-over-1000"],
+            originalRate: { min: 97000, max: 115000, unit: "hour" },
+            correctedRate: { min: 97000, max: 115000, unit: "year" },
+            checkedAt: new Date().toISOString(), reason: "Annual salary",
+          },
+        },
         // gate-reasons-in-dashboard story: two gigs that genuinely fail the seeded config's gate
         // (rate below p1's $150/hr floor + not remote; contract-to-hire, which p1 doesn't accept)
         // -- see gate-reasons.spec.ts.

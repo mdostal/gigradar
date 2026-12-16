@@ -16,6 +16,7 @@
 // re-reads the form and checks that each answered question holds its answer.
 // That needs `actuator.html()` to show live form state (see
 // playwright-actuator.ts) and the driver to report it as `currentValue`.
+import { formProfile, verifyOutboundDraft } from "../../outbound/sanitize.js";
 import { resolveAnswers, type ApplyKnowledge } from "./answers.js";
 import type {
   ApplyResult,
@@ -45,6 +46,7 @@ export interface SubmitDecision {
 type MaybePromise<T> = T | Promise<T>;
 
 export interface ApplyDeps {
+  asciiOnlyDomains?: string[];
   resolveDriver(url: string, html?: string): AtsDriver | undefined;
   /** Allow an already-rendered board dialog to identify its ATS from the initial HTML. */
   discoverDriverOnPage?: boolean;
@@ -325,6 +327,12 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
     const reviewErrors = [...form.errors, ...(selectedDriver.reviewErrors?.(form, knowledge.resumes?.resume) ?? [])];
     if (reviewErrors.length > 0) return finish("failed", reviewErrors.map(fromPage));
 
+    // Include the original posting, redirects and embedded forms. A later
+    // step can change hosts. Never rewrite choice labels, files or consents.
+    function destination(snapshot: FormSnapshot) {
+      return formProfile(selectedDriver.id, [item.url, initialUrl, snapshot.url], deps.asciiOnlyDomains);
+    }
+
     async function fillQuestions(): Promise<ApplyResult | undefined> {
       const appliedAnswers: ResolvedAnswer[] = [];
       // Fill in rounds: a form can reveal new (conditional) questions once earlier ones are answered.
@@ -341,6 +349,13 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
           const source = `rule:${selectedDriver.id}:decline-optional-consent`;
           resolution.resolved.push({ question, value: "unchecked", source });
           resolution.consents.push({ questionId: question.id, text: question.label, decision: "declined", source });
+        }
+        const platform = destination(form);
+        for (const answer of resolution.resolved) {
+          if (answer.question.kind !== "textarea" && answer.question.kind !== "text") continue;
+          const checked = verifyOutboundDraft({ body: answer.value, platform });
+          if (checked.warnings.length) return finish("needs-human", checked.warnings);
+          answer.value = checked.body;
         }
         answers.push(...resolution.resolved);
         result.unanswered.push(...withoutValues(resolution.unanswered));
@@ -412,6 +427,12 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
       const errors = [...rechecked.errors, ...selectedDriver.reviewErrors(rechecked, knowledge.resumes?.resume)];
       if (errors.length > 0) return finish("failed", errors.map(fromPage));
       form = rechecked;
+    }
+    for (const field of form.questions) {
+      if (!field.currentValue || (field.kind !== "text" && field.kind !== "textarea")) continue;
+      const checked = verifyOutboundDraft({ body: field.currentValue, platform: destination(form) });
+      if (checked.warnings.length) return finish("needs-human", checked.warnings);
+      if (checked.sanitizedChanges.length) return finish("needs-human", ["Review unnormalized form text before submission"]);
     }
     const submit = selectedDriver.submitAction(form);
     if (!submit) return finish("failed", ["no submit control found on the form"]);

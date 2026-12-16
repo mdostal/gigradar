@@ -88,6 +88,22 @@ function setup(actuatorOptions: Partial<FixtureActuatorOptions> = {}, over: Part
 }
 
 describe("runApplyItem", () => {
+  it("blocks corrupted answers before typing or submitting", async () => {
+    const { actuator, deps } = setup({}, { knowledge: { ...knowledge, profile: { ...knowledge.profile, firstName: "{{name}}" } } });
+    expect(await runApplyItem(ITEM, deps)).toMatchObject({ status: "needs-human", reasons: ["unfilled placeholder"] });
+    expect(actuator.performed).toEqual([]);
+  });
+
+  it("normalizes text for a configured ATS before filling", async () => {
+    const names = held(QUESTIONS, { first: "Jean-Luc" });
+    const { actuator, deps } = setup({
+      states: { form: FORM, filled: page({ state: "form", questions: names }), confirmation: CONFIRMATION },
+    }, { asciiOnlyDomains: ["example.com"],
+      knowledge: { ...knowledge, profile: { ...knowledge.profile, firstName: "Jean–Luc" } } });
+    expect((await runApplyItem(ITEM, deps)).status).toBe("submitted");
+    expect(actuator.performed[0]).toMatchObject({ value: "Jean-Luc" });
+  });
+
   it("fills, submits and reports the observed confirmation", async () => {
     const consents = vi.fn();
     const starts = vi.fn();

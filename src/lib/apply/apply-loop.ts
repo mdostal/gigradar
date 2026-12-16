@@ -1,3 +1,5 @@
+import { evaluateCompanyCap } from "./company-caps.js";
+import { activeCompanyHolds, deferForCompany } from "../store/company-policies.js";
 // The apply loop: the queue, the engine and the stores wired together.
 //
 //   enqueueGigForApply()  a gig goes into the persistent queue
@@ -36,6 +38,7 @@ import {
   type ApplyResult,
   type FormActuator,
 } from "./engine/index.js";
+import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { configuredAsk, postedAsk, privatePayPriority } from "./pay.js";
 import { nextApplyItem, platformDailyCap, platformForUrl, recordApplyResult, remainingToday } from "./queue.js";
 import { resolveSubmitMode } from "./submit-policy.js";
@@ -49,8 +52,8 @@ import {
   extendApplyLease,
   getDraft,
   getDb,
-  getGig,
   getApplyItem,
+  getGig,
   getPlatformHold,
   markApplyItemSent,
   requeueApplyItem,
@@ -155,6 +158,20 @@ export function applyKnowledgeFromConfig(config: Config, opts: DbOption & { gigK
   };
 }
 
+export class CompanyCapBlocked extends Error {
+  constructor(readonly snapshot: ReturnType<typeof evaluateCompanyCap>) {
+    super(snapshot.reason ?? "Company cap reached");
+  }
+}
+
+type EnqueueOptions = DbOption & {
+  now?: string;
+  platform?: string;
+  url?: string;
+  config?: Pick<Config, "apply">;
+  allowDeferredOnCap?: boolean;
+};
+
 /**
  * Puts a known gig on the apply queue. The platform comes from the gig's
  * URL; pay and "has a draft" set its place in the drain order. Enqueueing a
@@ -162,23 +179,35 @@ export function applyKnowledgeFromConfig(config: Config, opts: DbOption & { gigK
  */
 export function enqueueGigForApply(
   gigKey: string,
-  opts: DbOption & { now?: string; platform?: string; url?: string } = {},
+  opts: EnqueueOptions = {},
 ): { item: StoredApplyQueueItem; created: boolean } {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => enqueueKnownGig(gigKey, { ...opts, db }));
+}
+
+function enqueueKnownGig(gigKey: string, opts: EnqueueOptions) {
   const gig = getGig(gigKey, { db: opts.db });
   if (!gig) throw new Error(`apply queue: no gig with key "${gigKey}"`);
   const url = opts.url ?? applyTargetUrl(gig);
-  return enqueueApplication(
+  const cap = evaluateCompanyCap(gig.company, opts.config ?? {}, opts);
+  if (!cap.allowed && !opts.allowDeferredOnCap) throw new CompanyCapBlocked(cap);
+  const result = enqueueApplication(
     {
       gigKey,
       platform: opts.platform ?? platformForUrl(url),
       url,
       company: gig.company ?? null,
       role: gig.title,
-      payTop: gig.rate?.max ?? null,
+      payTop: effectiveAnnualPostedPay(gig),
       hasDraft: getDraft(gigKey, { db: opts.db }) !== undefined,
     },
     { db: opts.db, now: opts.now },
   );
+  if (cap.nextAvailableAt) {
+    deferForCompany(result.item.id, cap.nextAvailableAt, opts);
+    result.item = getApplyItem(result.item.id, opts)!;
+  }
+  return result;
 }
 
 /** Records a question from either runner in the owner's shared inbox. */
@@ -337,6 +366,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     },
     {
       resolveDriver: resolveAtsDriver,
+      asciiOnlyDomains: config.outbound?.asciiOnlyDomains,
       discoverDriverOnPage,
       actuator,
       knowledge: applyKnowledgeFromConfig(config, { db, gigKey: item.gigKey }),
@@ -675,6 +705,7 @@ export function applyOverview(config: Pick<Config, "apply">, opts: DbOption & { 
   }));
   const openQuestionGigs = new Set(needsAnswer.flatMap((n) => n.gigs.map((g) => `${g.gigKey}\u0000${g.platform}`)));
   return {
+    companyHolds: activeCompanyHolds(opts),
     platforms: [...platforms.values()].sort((a, b) => a.platform.localeCompare(b.platform)),
     needsAnswer,
     needsHuman: parked.filter((i) => i.lastStatus === "needs-human"),

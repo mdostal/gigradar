@@ -221,7 +221,7 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
     const duplicates: SkippedDuplicate[] = [];
     while (duplicates.length < MAX_DUPLICATES_PER_CALL) {
       // With the cap used up, only an item that may already have been sent is handed out, to be verified.
-      const item = claimNextApplyItem({ platform, lane: input.lane, leaseMs: input.leaseMs, now, needsCheckOnly: capReached !== null, priority }, { db });
+      const item = claimNextApplyItem({ config, platform, lane: input.lane, leaseMs: input.leaseMs, now, needsCheckOnly: capReached !== null, priority }, { db });
       if (!item) break;
       const duplicateOf = findDuplicateApplication({ gigKey: item.gigKey, company: item.company, role: item.role, queueId: item.id }, { db, now });
       if (!duplicateOf) return { item, reason: null, recovered, duplicates };

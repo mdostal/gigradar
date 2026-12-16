@@ -126,6 +126,10 @@ function parseCompany(company: string): ParsedCompany {
   return { name: tokens.join(" "), families: [...families].sort() };
 }
 
+export function canonicalCompanyKey(name?: string | null): string {
+  return parseCompany(name ?? "").name;
+}
+
 const isArrangement = (segment: string[]): boolean =>
   segment.some((w) => ARRANGEMENT_WORDS.has(plain(w))) &&
   segment.every((w) => ARRANGEMENT_WORDS.has(plain(w)) || REGION_WORDS.has(plain(w)) || FILLER_WORDS.has(plain(w)));
@@ -235,7 +239,7 @@ function parseRole(role: string): ParsedRole {
  * "- APAC"), and any other trailer ("- Platform").
  */
 export function companyRoleKey(company: string | null | undefined, role: string | null | undefined): string | null {
-  const c = parseCompany(company ?? "").name;
+  const c = canonicalCompanyKey(company);
   const r = parseRole(role ?? "").title;
   return c && r ? `${c}|${r}` : null;
 }

@@ -69,7 +69,7 @@ export async function saveLetterSettingsAction(formData: FormData): Promise<void
   revalidatePath("/apply");
 }
 
-export async function draftCoverLetterAction(id: number): Promise<{ text?: string; error?: string }> {
+export async function draftCoverLetterAction(id: number): Promise<{ text?: string; error?: string; warnings?: string[] }> {
   const item = getApplyItem(id);
   if (!item || item.state === "done") return { error: "This application is no longer in the queue." };
 
@@ -91,13 +91,16 @@ export async function draftCoverLetterAction(id: number): Promise<{ text?: strin
       "cover-letter", resume.id, undefined, config.content ?? {}, listConfirmedDraftAnswers(),
       listAvoidedDraftPhrases(), undefined,
       { recipient: choice === "short note" ? settings.recipient || "[Recipient name]" : undefined },
+      config.outbound,
     );
     if (!draft.grounding) return { error: "The draft could not be checked against your saved evidence." };
     const unverified = new Set(draft.grounding.warnings.filter(({ reason }) => UNVERIFIED_CLAIM_REASONS.has(reason)).map(({ sentence }) => sentence));
     const text = reviewSentences({ coverText: draft.coverText, answers: {} })
       .map(({ sentence }) => unverified.has(sentence) ? "[Add a verified detail.]" : sentence)
       .join(" ");
-    return text ? { text } : { error: "The provider returned an empty letter. Try drafting again." };
+    const warnings = [...draft.warnings ?? []];
+    if (draft.sanitizedChanges?.length) warnings.push("Text normalized for delivery. Review the wording before use.");
+    return text ? { text, warnings } : { error: "The provider returned an empty letter. Try drafting again." };
   } catch {
     return { error: "Could not draft the letter. Check your drafting provider and try again." };
   }

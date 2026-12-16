@@ -1,3 +1,4 @@
+import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 // Pure, directly-unit-testable filter logic for the dashboard's per-column
 // TanStack Table filters (dashboard-client.tsx) — split out the same way
 // dashboard-sort.ts's compareByField() is, for the same reason (no React
@@ -211,23 +212,10 @@ export function passesRankBucketFilter(assignment: RankBucketAssignment | undefi
   return assignment?.bucket === filter;
 }
 
-const HOURS_PER_YEAR = 40 * 52;
-
-function annualizedPostedPay(gig: StoredGig): number {
-  const rate = gig.rate;
-  const amount = rate?.max ?? rate?.min;
-  if (!rate || amount === undefined || !Number.isFinite(amount) || amount <= 0) {
-    return Number.NEGATIVE_INFINITY;
-  }
-  if (rate.unit === "hour") return amount * HOURS_PER_YEAR;
-  if (rate.unit === "month") return amount * 12;
-  return amount;
-}
-
 /** Highest posted rate first, using a 40-hour week to compare pay units. */
 export function comparePicksRank(a: StoredGig, b: StoredGig): number {
-  const payA = annualizedPostedPay(a);
-  const payB = annualizedPostedPay(b);
+  const payA = effectiveAnnualPostedPay(a) ?? Number.NEGATIVE_INFINITY;
+  const payB = effectiveAnnualPostedPay(b) ?? Number.NEGATIVE_INFINITY;
   if (payA !== payB) return payB - payA;
   const scoreA = a.matchScore ?? Number.NEGATIVE_INFINITY;
   const scoreB = b.matchScore ?? Number.NEGATIVE_INFINITY;

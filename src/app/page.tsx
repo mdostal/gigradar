@@ -163,6 +163,7 @@ export default async function FallbackPage() {
                 <a href={gig.url} target="_blank" rel="noopener noreferrer" className="min-w-0 flex-1 truncate font-medium text-theme-text hover:underline">
                   {gig.title}
                 </a>
+                {gig.compAnomaly && <span className="rounded border px-2 text-xs" title={gig.compAnomaly.reason}>⚠ Pay {gig.compAnomaly.status}</span>}
                 <span className="truncate text-theme-text-dim">{gig.company ?? ""}</span>
                 <span className="font-theme-mono text-xs text-theme-text-dim">{gig.sourceId}</span>
                 <span className="font-theme-mono text-xs text-theme-text-dim">{gig.status}</span>

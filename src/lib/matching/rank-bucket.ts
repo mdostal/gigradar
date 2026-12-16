@@ -29,6 +29,7 @@ export interface RankBucketResult {
 
 /** Same rate-extraction convention as gate.ts's normalizeRate(): prefers `min`, falls back to `max`, no unit conversion. */
 function extractRate(gig: Gig): number | null {
+  if (gig.compAnomaly?.status === "flagged-unverified") return null;
   const r = gig.rate;
   if (!r) return null;
   return r.min ?? r.max ?? null;

@@ -40,6 +40,7 @@ export interface ShortlistRow {
   boardMatchScore: number | null;
   /** The board that gave `boardMatchScore` (differs from `sourceId` for a merged listing). */
   boardMatchSource: string | null;
+  compAnomaly?: StoredGig["compAnomaly"];
   rate: StoredGig["rate"] | null;
   weeklyHours: number | null;
   remote: boolean | null;
@@ -100,6 +101,7 @@ function toRow(g: StoredGig, groupId: string | undefined, rankGroupId: string | 
     matchScore: (groupId ? g.matchedGroupScores?.[groupId] : undefined) ?? g.matchScore ?? null,
     boardMatchScore: g.boardMatchScore ?? null,
     boardMatchSource: g.boardMatchScore !== undefined ? g.boardMatchSource ?? g.sourceId : null,
+    ...(g.compAnomaly ? { compAnomaly: g.compAnomaly } : {}),
     rate: g.rate ?? null,
     weeklyHours: g.weeklyHours ?? null,
     remote: g.remote ?? null,

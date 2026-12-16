@@ -42,7 +42,7 @@ export async function sendSchedulingReply(id: number, intent: SendIntent, opts: 
     markSchedulingAnswered(id, { db });
     return "answered";
   }
-  const deliver = await (opts.prepareDelivery ?? prepareGmailDelivery)(source, request, thread.original, signal);
+  const deliver = await (opts.prepareDelivery ?? prepareGmailDelivery)(source, request, thread.original, signal, config().outbound?.asciiOnlyDomains);
   const attemptedAt = new Date().toISOString();
   const logId = withTransaction(db, () => {
     if (!allowed() || hasSchedulingReply(request, { db })) return;

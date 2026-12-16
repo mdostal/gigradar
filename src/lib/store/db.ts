@@ -103,6 +103,7 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   db.exec("PRAGMA foreign_keys = ON");
   execWithBusyRetry(db, SCHEMA_SQL, busyTimeoutMs);
   ensureColumn(db, "inbox_followups", "mail_outcome", "TEXT");
+  ensureColumn(db, "inbox_followups", "closure_checked", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "inbox_followups", "sender_domain", "TEXT");
   ensureColumn(db, "inbox_followups", "sender", "TEXT");
   ensureColumn(db, "inbox_followups", "sweep_checked", "INTEGER NOT NULL DEFAULT 0");
@@ -117,6 +118,7 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "gigs", "employment_type", "TEXT");
   ensureColumn(db, "gigs", "matched_profile_ids", "TEXT");
   ensureColumn(db, "gigs", "outcome_reason", "TEXT");
+  ensureColumn(db, "gigs", "outcome_source", "TEXT");
   ensureColumn(db, "gigs", "outcome_note", "TEXT");
   ensureColumn(db, "gigs", "matched_group_ids", "TEXT");
   ensureColumn(db, "gigs", "matched_group_tiers", "TEXT");
@@ -131,6 +133,7 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "gigs", "match_band", "TEXT");
   // rank-buckets epic, rank-bucket-ai-overlay story: same additive,
   // nullable-column pattern as matched_group_bands/match_band above.
+  ensureColumn(db, "gigs", "comp_anomaly", "TEXT");
   ensureColumn(db, "gigs", "matched_rank_buckets", "TEXT");
   ensureColumn(db, "gigs", "rank_bucket", "TEXT");
   // new-domain-group-live-verification story: same additive, nullable-

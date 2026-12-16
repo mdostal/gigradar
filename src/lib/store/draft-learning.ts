@@ -1,3 +1,6 @@
+import { checkApplication } from "../outbound/application.js";
+import { outboundSettings } from "../outbound/settings.js";
+import { getGig } from "./gigs.js";
 import { saveCorrectedDraftAnswer } from "../content/answer-sources.js";
 import { applicationWording, editedApplicationWording, editedGrounding } from "../content/review.js";
 import type { DraftContent } from "../types.js";
@@ -29,7 +32,9 @@ export function saveApplicantDraftEdit(
 
     const { coverText, answers } = draft.content;
     const changed = edit.coverText !== coverText || JSON.stringify(edit.answers) !== JSON.stringify(answers);
-    if (!changed) return;
+    if (!changed && !draft.content.warnings) return;
+    const checked = checkApplication(edit, getGig(gigKey, { db }), outboundSettings());
+    edit = checked;
 
     const original = draft.content.originalWording ?? { coverText, answers };
     const revisedPhrases = phrases(applicationWording(edit));
@@ -43,8 +48,8 @@ export function saveApplicantDraftEdit(
     }
     saveDraft(gigKey, {
       ...draft.content,
-      coverText: edit.coverText,
-      answers: edit.answers,
+      warnings: undefined, sanitizedChanges: undefined,
+      ...checked,
       originalWording: original,
       ...(draft.content.grounding ? { grounding: editedGrounding() } : {}),
     }, { db, now: draft.generatedAt });

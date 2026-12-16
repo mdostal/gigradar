@@ -94,6 +94,14 @@ export interface GateExplanation {
 /** Structured, per-rule explanation of gate()'s verdict -- see GateRuleCheck. Pure. */
 export function explainGate(gig: Gig, needs: Needs, profile: Profile, roleArea?: RoleAreaConfig): GateExplanation {
   const { pass, rules } = evaluateGate(gig, needs, profile, roleArea);
+  const flag = gig.compAnomaly;
+  if (flag) {
+    const change = [flag.originalRate, flag.correctedRate].filter(Boolean).map(rate => JSON.stringify(rate)).join(" → ");
+    rules.push({
+      id: "comp-anomaly", label: "Compensation warning", outcome: "info", blocking: false,
+      reason: [flag.status, change, flag.reason, flag.evidenceQuote].filter(Boolean).join(" · "),
+    });
+  }
   return { pass, rules };
 }
 
@@ -147,7 +155,9 @@ function evaluateGate(
     if (!o) {
       rule(id, p.label, "skipped", notApplicableReason(p, type), false);
     } else if (o.kind === "rate-unpublished") {
-      rule(id, p.label, "pass", "rate not published — passing, confirm on the call", false);
+      rule(id, p.label, "pass", gig.compAnomaly?.status === "flagged-unverified"
+        ? "rate unverified — passing, confirm on the call"
+        : "rate not published — passing, confirm on the call", false);
     } else if (o.kind === "below-floor") {
       rule(id, p.label, "fail", `${p.privateFloor === undefined ? `${money(o.rate, p)} is below your ${money(p.minRate, p)} floor` : "posted pay is below your private floor"}`, !anyCleared);
     } else if (o.kind === "over-hours-cap") {
@@ -237,6 +247,7 @@ function money(n: number, p: EngagementProfile): string {
 
 function engagementTypePassReason(type: EngagementType | undefined, applicable: EngagementProfile[]): string {
   const labels = applicable.map((p) => p.label).join(", ");
+  if (!type && applicable.some(p => p.rateUnit === "year")) return `Pay unit unverified — checked against ${labels}`;
   return type ? `${type} is accepted by: ${labels}` : `engagement type not stated — checked against your hourly profiles: ${labels}`;
 }
 
@@ -264,7 +275,7 @@ function notApplicableReason(p: EngagementProfile, type: EngagementType | undefi
 export function effectiveEngagementType(gig: Gig): EngagementType | undefined {
   if (gig.contractToHire === true) return "contract-to-hire";
   if (gig.employmentType) return gig.employmentType;
-  if (gig.rate?.unit === "year") return "full-time";
+  if (gig.compAnomaly?.status !== "flagged-unverified" && gig.rate?.unit === "year") return "full-time";
   return undefined;
 }
 
@@ -293,7 +304,8 @@ export function matchProfiles(
   profiles: EngagementProfile[],
 ): { matched: ProfileMatch[]; applicable: EngagementProfile[]; profileReasons: string[]; profileOutcomes: ProfileOutcome[] } {
   const type = effectiveEngagementType(gig);
-  const applicable = profiles.filter((p) => (type ? p.types.includes(type) : p.rateUnit === "hour"));
+  const applicable = profiles.filter((p) => type ? p.types.includes(type)
+    : gig.compAnomaly?.status === "flagged-unverified" || p.rateUnit === "hour");
 
   const matched: ProfileMatch[] = [];
   const profileReasons: string[] = [];
@@ -401,6 +413,7 @@ export function postedPayCeiling(gig: Gig, unit: EngagementProfile["rateUnit"]):
 /** Convert whatever rate a source gives into `targetUnit` ("hour" or "year"), or null if it can't be compared cleanly. Never cross-converts hour<->year (too speculative — see this project's standing "never fabricate" posture). */
 /** Exported for match-band.ts's reuse — see matchProfiles()'s own export doc comment above. */
 export function normalizeRate(gig: Gig, targetUnit: "hour" | "year"): number | null {
+  if (gig.compAnomaly?.status === "flagged-unverified") return null;
   const r = gig.rate;
   if (!r) return null;
   const val = r.min ?? r.max;

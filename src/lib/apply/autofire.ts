@@ -1,3 +1,5 @@
+import { evaluateCompanyCap } from "./company-caps.js";
+import { applicationProblems } from "../outbound/application.js";
 // Trust math + the full auto-fire decision tree for the
 // graduated-auto-fire-trust epic. See
 // .pHive/epics/graduated-auto-fire-trust/docs/design-discussion.md §3.1/§3.3
@@ -331,6 +333,8 @@ export function evaluateAutoFire(
   // Step 1: which mode does the owner's policy give this gig?
   const resolved = resolveSubmitMode(gig, config);
   mode = resolved.mode;
+  const company = evaluateCompanyCap(gig.company, config, { db: opts.db, now, excludeGigKey: gigKey });
+  if (company.reason) return stop([company.reason]);
   if (mode === "manual") {
     return stop([`submit policy is "manual" for this gig (${resolved.from === "override" ? "override" : "policy default"}): nothing is sent automatically`]);
   }
@@ -394,7 +398,7 @@ export function evaluateAutoFire(
     if (draft.status === "rejected" || draft.status === "submitting" || draft.status === "submitted") {
       failedChecks.push(`draft is "${draft.status}"`);
     }
-    const problems = draftContentProblems(draft.content);
+    const problems = [...new Set([...draftContentProblems(draft.content), ...applicationProblems(draft.content, gig, config.outbound)])];
     if (problems.length > 0) {
       failedChecks.push(`draft content sanity check failed (${problems.join("; ")})`);
     }

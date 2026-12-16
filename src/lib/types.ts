@@ -597,6 +597,7 @@ export interface Config {
     killSwitchSetAt?: string;
     rules: AutoFireRuleConfig[];
   };
+  outbound?: { asciiOnlyDomains?: string[] };
   /**
    * The owner's submit policy: who decides when an application is actually
    * sent. See `SubmitPolicyConfig` below and `src/lib/apply/submit-policy.ts`.
@@ -859,7 +860,17 @@ export interface PlatformRateLimit {
  * that decides whether an application is sent at all, this paces the ones
  * that are.
  */
+export interface CompanyApplyCap {
+  maxApplications: number;
+  windowDays: number;
+  cooldownDays?: number;
+  note?: string;
+  sourceUrl?: string;
+}
+
 export interface ApplyConfig {
+  companyCaps?: Record<string, CompanyApplyCap>;
+  useBuiltInCompanyCaps?: boolean;
   /** Local daily drain time (HH:mm in profile.timezone). Omit to disable. */
   dailyDrainTime?: string;
   /**
@@ -893,6 +904,20 @@ export interface AutoFireDecision {
   dryRun?: boolean;
 }
 
+export type Rate = { min?: number; max?: number; unit: "hour" | "month" | "year" };
+
+export interface CompAnomaly {
+  status: "unit-corrected" | "confirmed-extreme" | "flagged-unverified" | "owner-confirmed";
+  triggers: ("hourly-over-1000" | "annual-under-20000" | "monthly-out-of-range" | "text-unit-mismatch")[];
+  originalRate: Rate;
+  correctedRate?: Rate;
+  confidence?: "high" | "medium" | "low";
+  evidenceQuote?: string;
+  reason: string;
+  checkedAt: string;
+  source: "heuristic" | "llm" | "manual";
+}
+
 /** A normalized gig, whatever source it came from. */
 export interface Gig {
   /** Current resume selection when returned by a resume-aware scan or read surface. */
@@ -902,7 +927,8 @@ export interface Gig {
   title: string;
   company?: string;
   url: string;                // the REAL listing url, never a search page
-  rate?: { min?: number; max?: number; unit: "hour" | "month" | "year" };
+  rate?: Rate;
+  compAnomaly?: CompAnomaly;
   weeklyHours?: number;
   remote?: boolean;
   contractToHire?: boolean;
@@ -1067,6 +1093,8 @@ export interface Gig {
  * JSON-stringified in `application_drafts.content` (`src/lib/store/`).
  */
 export interface DraftContent {
+  warnings?: string[];
+  sanitizedChanges?: import("./outbound/sanitize.js").Replacement[];
   /** Original generated wording, captured on the first applicant edit. */
   originalWording?: Pick<DraftContent, "coverText" | "answers">;
   grounding?: DraftGrounding;
