@@ -306,7 +306,18 @@ export interface HistoryMailOptions {
 
 const RECEIPT_SUBJECT = /\byour application (?:was|has been) (?:sent|submitted|received)\b|\bapplication (?:sent|submitted|received)\b|\b(?:thank you|thanks) for (?:applying|your application|your interest)\b|\bwe(?:'ve| have)? received your application\b/i;
 const LINKEDIN_SENT = /\byour application was sent to\s+(.+?)\s*[.!]?\s*$/i;
-const APPLIED_TO = /\b(?:application|applying) (?:to|at|with)\s+(.+?)\s*[.!]?\s*$/i;
+const APPLIED_TO = /\b(?:application|applying) (?:to|at|with)\s+(.+?)\s*[.!]?\s*$|\byour application:\s*(.+?)\s*[.!]?\s*$/i;
+const ROLE_AT = /^(.{2,100}?)\s+(?:at|@)\s+(.{2,80}?)\s*[.!]?$/i;
+
+/** A `Title at Company` line of the message, for the company when one is known. */
+function roleLine(body: string, company: string | null): { title: string; company: string } | undefined {
+  for (const line of body.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+    const match = ROLE_AT.exec(line);
+    if (!match || /\b(?:your application|thank|unfortunately|we|you)\b/i.test(match[1]!)) continue;
+    if (!company || match[2]!.toLowerCase() === company.toLowerCase()) return { title: match[1]!, company: match[2]! };
+  }
+  return undefined;
+}
 
 /** The title LinkedIn's receipt shows above a `Company · Location` line. */
 function linkedInTitle(body: string, company: string): string | null {
@@ -317,10 +328,16 @@ function linkedInTitle(body: string, company: string): string | null {
   return title && title.length <= 120 && !/\byour application\b/i.test(title) ? title : null;
 }
 
+/**
+ * The job URLs in a message: ATS jobs and LinkedIn job views. LinkedIn's
+ * mail links `/comm/jobs/view/<id>` with tracking; that is kept as the plain
+ * `/jobs/view/<id>/` it redirects to.
+ */
 function jobUrlsIn(text: string): string[] {
   const urls = new Set<string>();
   for (const [raw] of text.matchAll(/https?:\/\/[^\s<>"')\]]+/g)) {
-    const url = raw.replace(/[.,;]+$/, "");
+    const linkedIn = /^https?:\/\/(?:www\.)?linkedin\.com\/(?:comm\/)?jobs\/view\/(?:[^/?#]*-)?(\d+)/i.exec(raw);
+    const url = linkedIn ? `https://www.linkedin.com/jobs/view/${linkedIn[1]}/` : raw.replace(/[.,;]+$/, "");
     const resolved = resolveJobUrl(url);
     if (resolved && (resolved.ats || resolved.identities.some((id) => id.startsWith("linkedin:")))) urls.add(url);
   }
@@ -359,7 +376,14 @@ export function classifyHistoryMail(message: InboxMessage, opts: HistoryMailOpti
     title = linkedInTitle(message.body, company) ?? title;
     return { kind: "receipt", platform: "linkedin", company, title, urls };
   }
-  if (!company) company = APPLIED_TO.exec(subject)?.[1]?.trim() || null;
+  if (!company) {
+    const applied = APPLIED_TO.exec(subject);
+    company = (applied?.[1] ?? applied?.[2])?.trim() || null;
+  }
+  if (!title) {
+    const line = roleLine(body, company);
+    if (line) ({ title, company } = line);
+  }
 
   const outcome = classifyMailOutcome(message);
   const found = { platform: platform?.platform ?? "email", company, title, urls };
