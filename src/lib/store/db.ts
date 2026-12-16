@@ -17,7 +17,7 @@ import path from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { getDefaultDbPath } from "./path.js";
 import { backfillStageHistory, repairUndatedMailRejections } from "./application-stages.js";
-import { SCHEMA_SQL, TRACKER_RUNS_SQL } from "./schema.js";
+import { MARKET_FORENSICS_SCHEMA_SQL, SCHEMA_SQL, TRACKER_RUNS_SQL } from "./schema.js";
 
 // `node:sqlite` is loaded via createRequire (not a static `import`) so a
 // missing --experimental-sqlite flag surfaces as our own explainable error
@@ -158,7 +158,13 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureApplyQueueColumns(db);
   ensureApplicationLedger(db);
   ensureTrackerRunOutcomes(db);
+  ensureMarketForensicsTables(db, busyTimeoutMs);
   return db;
+}
+
+/** Ensures Market Forensics tables and indexes exist idempotently on pre-existing DBs. */
+function ensureMarketForensicsTables(db: DatabaseSyncType, busyTimeoutMs: number): void {
+  execWithBusyRetry(db, MARKET_FORENSICS_SCHEMA_SQL, busyTimeoutMs);
 }
 
 /** Expand the CHECK constraint on databases that predate partial or parse-failed runs (the newest outcome). */
