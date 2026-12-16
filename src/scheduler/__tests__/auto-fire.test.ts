@@ -101,6 +101,8 @@ function makeConfig(overrides: Partial<Config> = {}): Config {
     ],
     sources: [],
     autoDraftOnScan: true,
+    // The research gate (PANT-2754) has its own tests: off here.
+    researchGate: { applicationsMode: "off" },
     applyProfile: {
       email: "me@example.test",
       resumes: [{ ...saveResume(Buffer.from("fixture resume"), "text/plain", RESUME_ID), label: "Fixture", uploadedAt: "2026-01-01" }],

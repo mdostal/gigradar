@@ -61,7 +61,8 @@ function seed(externalId: string, gig: Partial<Gig> = {}, sourceId = SOURCE): st
 }
 
 function cfg(submitPolicy?: SubmitPolicyConfig, extra: Partial<Config> = {}): Config {
-  return { submitPolicy, ...extra } as Config;
+  // The research gate (PANT-2754) has its own tests: off here.
+  return { submitPolicy, researchGate: { applicationsMode: "off" }, ...extra } as Config;
 }
 
 describe("resolveSubmitMode", () => {

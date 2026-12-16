@@ -84,6 +84,8 @@ function config(submitPolicy: Config["submitPolicy"], extra: Partial<Config> = {
     },
     applicationTerms: { hourlyAsk: 140, hourlyFloor: 0, annualFloor: 0, annualAsk: 185_000, availableWeeklyHours: 30 },
     submitPolicy,
+    // The research gate (PANT-2754) has its own tests: off here.
+    researchGate: { applicationsMode: "off" },
     ...extra,
   } as unknown as Config;
 }

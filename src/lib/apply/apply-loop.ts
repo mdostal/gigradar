@@ -25,6 +25,7 @@ import { activeCompanyHolds, deferForCompany } from "../store/company-policies.j
 // - every attempt has a row in the result log from the moment it starts.
 import { normalizeTopic, recallAnswers, rememberAnswer, type ApplicantAnswer } from "./answer-memory.js";
 import { answerQuestionKey } from "./answer-question.js";
+import { checkApplicationResearchGate, ensureApplicationResearch, type ResearchGateResult } from "../research/public-info.js";
 import { evaluateAutoFire } from "./autofire.js";
 import { chooseResume } from "./resume-choice.js";
 import { readRawConfig } from "../config/save.js";
@@ -109,6 +110,8 @@ export interface ApplyLoopOptions extends DbOption {
   tailoredResumeDir?: string;
   /** Passed through to the engine (tests shorten the post-submit wait). */
   settle?: { attempts?: number; delayMs?: number; sleep?(ms: number): Promise<void> };
+  /** The public research gate (PANT-2754). Default: ensureApplicationResearch(). */
+  research?(gigKey: string, config: Config, opts: DbOption & { now?: string }): Promise<ResearchGateResult>;
 }
 
 export type ApplyLoopStep =
@@ -174,12 +177,24 @@ export class CompanyCapBlocked extends Error {
   }
 }
 
+export class ResearchGateBlocked extends Error {
+  constructor(readonly gate: ResearchGateResult) {
+    super(`Public research required before applying: ${gate.nextStep ?? gate.missing.join(", ")}`);
+  }
+}
+
 type EnqueueOptions = DbOption & {
   now?: string;
   platform?: string;
   url?: string;
-  config?: Pick<Config, "apply">;
+  config?: Pick<Config, "apply" | "researchGate">;
   allowDeferredOnCap?: boolean;
+  /**
+   * Refuse (ResearchGateBlocked) when the research gate is "required" and the
+   * gig has no fresh dossier (PANT-2754). Set by an owner/agent enqueue; the
+   * scan's own enqueue leaves it unset, as the loop researches before it opens the form.
+   */
+  requireResearch?: boolean;
 };
 
 /**
@@ -201,6 +216,10 @@ function enqueueKnownGig(gigKey: string, opts: EnqueueOptions) {
   const url = opts.url ?? applyTargetUrl(gig);
   const cap = evaluateCompanyCap(gig.company, opts.config ?? {}, opts);
   if (!cap.allowed && !opts.allowDeferredOnCap) throw new CompanyCapBlocked(cap);
+  if (opts.requireResearch) {
+    const research = checkApplicationResearchGate(gigKey, opts.config, opts);
+    if (!research.allowed) throw new ResearchGateBlocked(research);
+  }
   const result = enqueueApplication(
     {
       gigKey,
@@ -331,6 +350,12 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   } else if (resolveSubmitMode(gig, config).mode === "manual") {
     return finish(stopped("blocked", 'submit policy is "manual" for this gig: gigradar does not apply for it'));
   }
+
+  // PANT-2754: read the live listing and the employer's public pages before
+  // opening the form. Under "required" a missing, stale or login-walled
+  // dossier stops here; under "advisory" it is only noted.
+  const research = await (opts.research ?? ensureApplicationResearch)(item.gigKey, config, { db, now: nowIso(opts) });
+  if (!research.allowed) return finish(stopped("blocked", `research gate (required): ${research.nextStep ?? `missing ${research.missing.join(", ")}`}`));
 
   // LinkedIn Easy Apply can already contain a third-party application dialog
   // when the actuator opens the job view. Require an ATS match in that view.

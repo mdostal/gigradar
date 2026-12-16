@@ -673,6 +673,12 @@ export interface Config {
    */
   apply?: ApplyConfig;
   /**
+   * The public research gate (PANT-2754): research the employer/listing or
+   * funding program from public pages before applying. See
+   * `ResearchGateConfig` below. Omitted => both modes "required".
+   */
+  researchGate?: ResearchGateConfig;
+  /**
    * Which app-icon option (favicon + in-app header mark) to render — an id
    * from `APP_ICONS` in src/lib/app-icons.ts. Omitted (or an id that no
    * longer exists) falls back to `DEFAULT_APP_ICON_ID` there, never an
@@ -917,6 +923,20 @@ export interface CompanyApplyCap {
   cooldownDays?: number;
   note?: string;
   sourceUrl?: string;
+}
+
+export type ResearchGateMode = "off" | "advisory" | "required";
+
+/** Mirrors `ResearchGateConfigSchema` in src/lib/config/schema.ts. */
+export interface ResearchGateConfig {
+  /** Gig applications: "required" blocks a send without a fresh dossier, "advisory" only warns. Default "required". */
+  applicationsMode?: ResearchGateMode;
+  /** Funding drafting/partner outreach/submission. Default "required". */
+  fundingOutreachMode?: ResearchGateMode;
+  /** How long a company/funding dossier stays fresh, 1-720. Default 168. Gig dossiers last at most 24h. */
+  cacheTtlHours?: number;
+  /** Same-origin links followed from the seed pages, 0-10. Default 4. */
+  maxFollowLinks?: number;
 }
 
 export interface ApplyConfig {

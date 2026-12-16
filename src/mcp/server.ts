@@ -47,6 +47,7 @@ import { registerMemoryTools } from "./tools/memory.js";
 import { registerOpsTools } from "./tools/ops.js";
 import { registerPeopleTools } from "./tools/people.js";
 import { registerNetworkingTools } from "./tools/networking.js";
+import { registerResearchTools } from "./tools/research.js";
 import { registerWarmLeadTools } from "./tools/warm-leads.js";
 import { registerProfileTools } from "./tools/profile.js";
 import { registerCareerGraphTools } from "./tools/career-graph.js";
@@ -107,6 +108,7 @@ export function createServer(): McpServer {
   registerContentTools(server);
   registerApplicationTools(server);
   registerApplyTools(server);
+  registerResearchTools(server);
   registerT3ApplyTools(server);
   registerInterviewTools(server);
   registerSchedulingTools(server);

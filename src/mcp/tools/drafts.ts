@@ -36,6 +36,7 @@ import { gigForApplicationUrls } from "../../lib/store/applications.js";
 import { generatePrepPacket } from "../../lib/apply/prep.js";
 import { loadRelationshipHistory } from "../../lib/people/index.js";
 import { stageApplication } from "../../lib/apply/runner.js";
+import { ensureApplicationResearch, researchPromptBlock } from "../../lib/research/public-info.js";
 import { reviewDraft } from "../../lib/apply/review.js";
 import { attemptSubmit, type SubmitOutcome } from "../../lib/apply/submit-runner.js";
 import { resolveLlmCredential } from "../../lib/config/env-store.js";
@@ -129,6 +130,9 @@ export async function generateDraft(key: string, resumeId?: string): Promise<Dra
     tier: gig.tier,
     matchedProfiles: gig.matchedProfileIds ?? [],
   };
+  // PANT-2754: read the live listing and employer pages first when there is
+  // no fresh research; stageApplication() puts what was found in the prompt.
+  await ensureApplicationResearch(key, config);
   await stageApplication(matchResult, config, credential, {}, resumeId);
   return withGig(requireDraft("generate_draft", key));
 }
@@ -327,7 +331,10 @@ export async function generatePrepPacketFor(key: string, resumeId?: string) {
   const { credential, config } = draftingInputs("a prep packet");
   // People and company memory (#301): load who we dealt with before generating.
   const relationshipHistory = await loadRelationshipHistory(key);
-  const content = await generatePrepPacket(gig, config.profile, config.applyProfile, credential, resumeId, { relationshipHistory });
+  // Public research on the listing and employer (PANT-2754), as untrusted data.
+  await ensureApplicationResearch(key, config);
+  const publicResearch = researchPromptBlock(key);
+  const content = await generatePrepPacket(gig, config.profile, config.applyProfile, credential, resumeId, { relationshipHistory, publicResearch });
   saveInterviewPrep(key, content);
   return getPrepPacket(key);
 }

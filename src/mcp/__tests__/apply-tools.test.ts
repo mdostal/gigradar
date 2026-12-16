@@ -21,6 +21,7 @@ function seed(): string {
 
 describe("apply tools", () => {
   it("enqueue_application queues a gig once and list_apply_queue shows it", async () => {
+    saveConfig(validConfigDoc() as never);
     const gigKey = seed();
     const { client, close } = await connectedClient();
     try {
@@ -44,7 +45,39 @@ describe("apply tools", () => {
     }
   });
 
+  it("enqueue_application under the default research gate: a listing it could not read queues nothing (PANT-2754)", async () => {
+    // No researchGate in config: "required". Tests read no live page, so the read fails.
+    saveConfig(validConfigDoc({ researchGate: undefined }) as never);
+    const gigKey = seed();
+    const { client, close } = await connectedClient();
+    try {
+      const blocked = parseJsonResult(await client.callTool({ name: "enqueue_application", arguments: { gigKey } }));
+      expect(blocked).toMatchObject({ blocked: true, research: { allowed: false, mode: "required", status: "failed", dossier: { facts: [] } } });
+      expect(parseJsonResult(await client.callTool({ name: "list_apply_queue", arguments: {} }))).toEqual([]);
+
+      const bypass = parseJsonResult(await client.callTool({ name: "bypass_research_gate", arguments: { subjectKind: "gig", subjectKey: gigKey, reason: "Read the posting myself; it is open." } }));
+      expect(bypass).toMatchObject({ allowed: true, status: "bypassed", dossier: { bypassReason: "Read the posting myself; it is open." } });
+      expect(parseJsonResult(await client.callTool({ name: "enqueue_application", arguments: { gigKey } }))).toMatchObject({ created: true });
+    } finally {
+      await close();
+    }
+  });
+
+  it("enqueue_application under an advisory research gate queues the gig and passes the warning on", async () => {
+    saveConfig(validConfigDoc({ researchGate: { applicationsMode: "advisory" } }) as never);
+    const gigKey = seed();
+    const { client, close } = await connectedClient();
+    try {
+      const queued = parseJsonResult(await client.callTool({ name: "enqueue_application", arguments: { gigKey } })) as { created: boolean; researchWarnings: string[] };
+      expect(queued.created).toBe(true);
+      expect(queued.researchWarnings.join(" ")).toMatch(/research/i);
+    } finally {
+      await close();
+    }
+  });
+
   it("answer_needed saves the answer, closes the item, requeues the waiting gig and does not echo the answer", async () => {
+    saveConfig(validConfigDoc() as never);
     const gigKey = seed();
     const { client, close } = await connectedClient();
     try {

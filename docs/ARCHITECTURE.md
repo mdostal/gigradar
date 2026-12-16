@@ -3753,6 +3753,31 @@ enqueues matches automatically, the browser the runner opens has no saved
 sign-in session, and the runner has only been exercised against saved
 fixtures, not a live site.
 
+## Public research gate (`src/lib/research/public-info.ts`, PANT-2754)
+
+Before gigradar applies to a gig, or drafts, reaches out or submits for a
+funding program, it reads the public pages about it through the SSRF-safe
+`fetchAndExtractLink()`. It keeps a sourced dossier in
+`public_research_dossiers` (`src/lib/store/research.ts`).
+
+- `Config.researchGate` sets each lane to `off`, `advisory` or `required`.
+  Both lanes default to `required`.
+- A login wall or a failed fetch is recorded with no facts.
+- Published caps become `company_apply_policies` rows with source
+  `research`.
+
+Where it is enforced:
+
+- `checkApplicationResearchGate()` runs inside `evaluateAutoFire()`, so every
+  submit mode is covered.
+- `ensureApplicationResearch()` researches before enqueue, the apply loop,
+  `attemptSubmit()`, drafts and prep. Drafts and prep get the facts as an
+  untrusted prompt block.
+- `assertFundingResearchGate()` guards the funding stages.
+- Recording an application is never gated.
+
+See [research-gate.md](research-gate.md).
+
 ## Agent integration: MCP server (`agent-integration` epic)
 
 `src/mcp/server.ts` (`npm run mcp`) exposes gigradar over the Model Context

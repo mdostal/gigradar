@@ -1,9 +1,10 @@
 // Warm leads (#391): the connections and hiring-team contacts behind an
 // active gig, what the owner says about how they know each one, and
-// outreach options calibrated to that relationship. None of these tools
-// sends a message or a connection request: the owner approves one exact
-// message (approve_warm_outreach), sends it themselves or has the agent
-// send it by its own means, and record_warm_outreach_sent records that.
+// outreach options calibrated to that relationship, with the public research
+// check for the gig behind it (PANT-2754). None of these tools sends a
+// message or a connection request: the owner approves one exact message
+// (approve_warm_outreach), sends it themselves or has the agent send it by
+// its own means, and record_warm_outreach_sent records that.
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
@@ -12,6 +13,7 @@ import {
   listWarmLeads, recordNetworkConnection, recordWarmLeadOutcome, recordWarmOutreachSent, setRelationshipContext,
   updateWarmLeadPlan, upsertWarmLead, WARM_LEAD_FOLLOW_UP_DAYS, WARM_LEAD_OUTCOMES, WARM_LEAD_STATUSES, WARM_OUTREACH_APPROACHES, WARMTH_TIERS,
 } from "../../lib/store/index.js";
+import { researchCheckFor } from "./research.js";
 import { DEFAULT_LIST_LIMIT, gigKeySchema, listCursorSchema, listLimitSchema, paginateList, READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
 
 const text = z.string().trim().min(1);
@@ -102,10 +104,13 @@ export function registerWarmLeadTools(server: McpServer): void {
 
   server.registerTool("suggest_warm_outreach", {
     title: "Plan warm outreach",
-    description: `Outreach options for one warm lead, calibrated to how the owner knows the person: a referral ask, a note to the hiring team, a soft reconnect, or a short 2nd-degree connection note, best fit first, each with why, writing guidance and a starting draft. While the owner has not said how they know the person and how warm it is, it returns only the questions to ask (then set_relationship_context). Drafts mark the personal line as [[...]] for the owner's own words; show the options to the owner. ${NO_SEND}`,
+    description: `Outreach options for one warm lead, calibrated to how the owner knows the person: a referral ask, a note to the hiring team, a soft reconnect, or a short 2nd-degree connection note, best fit first, each with why, writing guidance and a starting draft. While the owner has not said how they know the person and how warm it is, it returns only the questions to ask (then set_relationship_context). Drafts mark the personal line as [[...]] for the owner's own words; show the options to the owner. research is the public research check for the gig behind the lead (research_public_info reads it); cite only its facts about the employer. ${NO_SEND}`,
     inputSchema: { id: z.number().int().positive() },
     annotations: READ_ONLY,
-  }, ({ id }) => runTool(() => planWarmOutreach(id)));
+  }, ({ id }) => runTool(async () => {
+    const plan = await planWarmOutreach(id);
+    return { ...plan, research: researchCheckFor(plan.lead.gigKey) };
+  }));
 
   server.registerTool("update_warm_lead", {
     title: "Update a warm lead",
@@ -142,7 +147,10 @@ export function registerWarmLeadTools(server: McpServer): void {
       owner_approved: z.literal(true).describe("True only when the owner explicitly approved this exact message."),
     },
     annotations: WRITE_IDEMPOTENT,
-  }, (args) => runTool(() => approveWarmOutreach(args.id, { message: args.message, approach: args.approach, channel: args.channel, ownerApproved: args.owner_approved })));
+  }, (args) => runTool(() => {
+    const lead = approveWarmOutreach(args.id, { message: args.message, approach: args.approach, channel: args.channel, ownerApproved: args.owner_approved });
+    return { ...lead, research: researchCheckFor(lead.gigKey) };
+  }));
 
   server.registerTool("record_warm_outreach_sent", {
     title: "Record warm outreach sent",

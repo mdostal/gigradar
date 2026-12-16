@@ -11,17 +11,19 @@ import { clearCompanyHold, setCompanyCap } from "../../lib/store/company-policie
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
-import { answerNeeded, applyOverview, CompanyCapBlocked, enqueueGigForApply } from "../../lib/apply/apply-loop.js";
+import { answerNeeded, applyOverview, CompanyCapBlocked, enqueueGigForApply, ResearchGateBlocked } from "../../lib/apply/apply-loop.js";
+import { ensureApplicationResearch } from "../../lib/research/public-info.js";
 import { reportBrowserApply } from "../../lib/apply/browser-report.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { APPLY_QUEUE_STATES, listApplyAttempts, listApplyQueue, listConsents, listNeedsAnswer } from "../../lib/store/index.js";
 import type { Config } from "../../lib/types.js";
-import { DEFAULT_LIST_LIMIT, READ_ONLY, listCursorSchema, listLimitSchema, paginateList, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
+import { DEFAULT_LIST_LIMIT, READ_ONLY, listCursorSchema, listLimitSchema, paginateList, runTool, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD } from "../tool-kit.js";
+import { researchSummary } from "./research.js";
 
-/** Only the queue's own limits are read, straight from the raw document: nothing here resolves a secret. */
-function applyConfig(): Pick<Config, "apply"> {
-  const raw = readRawConfig() as { apply?: Config["apply"] } | undefined;
-  return { apply: raw?.apply };
+/** Only the queue's own limits and the research gate are read, straight from the raw document: nothing here resolves a secret. */
+function applyConfig(): Pick<Config, "apply" | "researchGate"> {
+  const raw = readRawConfig() as { apply?: Config["apply"]; researchGate?: Config["researchGate"] } | undefined;
+  return { apply: raw?.apply, researchGate: raw?.researchGate };
 }
 
 const limit = z.number().int().min(1).max(500).optional().describe("Most rows to return. Default 100.");
@@ -71,17 +73,21 @@ export function registerApplyTools(server: McpServer): void {
   server.registerTool("enqueue_application", {
     title: "Queue a gig for applying",
     description:
-      "Put a known gig on the apply queue. The platform is read from the gig's URL. Queuing the same gig twice changes nothing. This sends nothing: the runner fills the form later and the submit policy decides whether it is sent.",
+      "Put a known gig on the apply queue. The platform is read from the gig's URL. Queuing the same gig twice changes nothing. This sends nothing: the runner fills the form later and the submit policy decides whether it is sent. First reads the live listing and the employer's public pages when there is no fresh research (researchGate); under \"required\" a login-walled or failed read returns { blocked: true, research } with the next step.",
     inputSchema: {
       gigKey: z.string().trim().min(1),
       allowDeferredOnCap: z.boolean().optional().describe("Queue for later if the employer is capped."),
     },
-    annotations: WRITE_IDEMPOTENT,
-  }, ({ gigKey, allowDeferredOnCap }) => runTool(() => {
+    annotations: WRITE_OPEN_WORLD,
+  }, ({ gigKey, allowDeferredOnCap }) => runTool(async () => {
+    const config = applyConfig();
+    const research = await ensureApplicationResearch(gigKey, config);
     try {
-      return enqueueGigForApply(gigKey, { config: applyConfig(), allowDeferredOnCap });
+      const queued = enqueueGigForApply(gigKey, { config, allowDeferredOnCap, requireResearch: true });
+      return research.warnings.length ? { ...queued, researchWarnings: research.warnings } : queued;
     } catch (error) {
       if (error instanceof CompanyCapBlocked) return { blocked: true, ...error.snapshot };
+      if (error instanceof ResearchGateBlocked) return { blocked: true, research: researchSummary(error.gate) };
       throw error;
     }
   }));
