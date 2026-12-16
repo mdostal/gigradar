@@ -37,6 +37,16 @@ export function researchSummary(gate: ResearchGateResult) {
   return { ...decision, dossier };
 }
 
+/**
+ * Whether the gig behind an outreach has fresh public research, without the
+ * dossier itself: what warm-lead outreach shows next to its plan. It informs,
+ * it never refuses: a warm note is not an application.
+ */
+export function researchCheckFor(gigKey: string) {
+  const { dossier, ...decision } = checkApplicationResearchGate(gigKey, researchConfig());
+  return { ...decision, fetchedAt: dossier?.fetchedAt ?? null, facts: dossier?.facts ?? [] };
+}
+
 /** The key a subject is stored under: a gig key as given, a company by its canonical name. */
 function subjectKeyOf(kind: ResearchSubjectKind, key: string): string {
   if (kind === "company") return canonicalCompanyKey(key) || key;
