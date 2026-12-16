@@ -1,3 +1,4 @@
+import { evaluateCompanyCap } from "../../lib/apply/company-caps.js";
 import { editedGrounding } from "../../lib/content/review.js";
 // Draft and prep-packet tools (PANT-1556): stage a draft, edit it, approve
 // or reject it, record that the human submitted it themselves, and the
@@ -209,6 +210,7 @@ export interface CheckSubmitInput {
 }
 
 export interface CheckSubmitResult {
+  companyCap?: ReturnType<typeof evaluateCompanyCap>;
   allowed: boolean;
   mode: string | null;
   dryRun: boolean;
@@ -259,9 +261,13 @@ export function checkSubmit(input: CheckSubmitInput | string): CheckSubmitResult
     }).key;
   }
   const gig = requireGig("check_submit", key!);
-  const decision = evaluateAutoFire(gig.key, policyConfig("check_submit"), { channel: "agent" });
+  const config = policyConfig("check_submit");
+  const companyCap = evaluateCompanyCap(gig.company ?? check.company, config, { excludeGigKey: gig.key });
+  const decision = evaluateAutoFire(gig.key, config, { channel: "agent" });
+  if (companyCap.reason && !decision.reasons.includes(companyCap.reason)) reasons.push(companyCap.reason);
   return {
-    allowed: decision.fired && !check.alreadyApplied,
+    companyCap,
+    allowed: companyCap.allowed && decision.fired && !check.alreadyApplied,
     mode: decision.mode ?? null,
     dryRun: decision.dryRun === true,
     reasons: [...reasons, ...decision.reasons],

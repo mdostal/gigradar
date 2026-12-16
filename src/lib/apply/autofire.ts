@@ -1,3 +1,4 @@
+import { evaluateCompanyCap } from "./company-caps.js";
 import { applicationProblems } from "../outbound/application.js";
 // Trust math + the full auto-fire decision tree for the
 // graduated-auto-fire-trust epic. See
@@ -408,6 +409,8 @@ export function evaluateAutoFire(
   if (!checkNotPaywalled(gig)) {
     failedChecks.push("paywall check failed: the board requires payment to apply and no employer ATS link is known");
   }
+  const company = evaluateCompanyCap(gig.company, config, { db: opts.db, now, excludeGigKey: gigKey });
+  if (company.reason) failedChecks.push(company.reason);
   // The daily cap counts observed submissions from every source and channel
   // in the trailing 24h, in every mode.
   if (cap !== undefined && countRecentApplications(now, { db: opts.db }) >= cap) {

@@ -1,3 +1,5 @@
+import { evaluateCompanyCap } from "../apply/company-caps.js";
+import type { Config } from "../types.js";
 import { listingIdentity } from "./listing-identity.js";
 export { listingIdentity } from "./listing-identity.js";
 import { createHash } from "node:crypto";
@@ -666,9 +668,11 @@ export function matchApplicationConfirmation(email: ConfirmationEmail, opts: DbO
 }
 
 /** Reserve capacity before sending so overlapping scheduler runs cannot use the same slot. */
-export function reserveApplicationSubmission(gigKey: string, dailyCap: number, opts: DbOption = {}): boolean {
+export function reserveApplicationSubmission(gigKey: string, dailyCap: number, opts: DbOption & { config?: Pick<Config, "apply"> } = {}): boolean {
   const db = opts.db ?? getDb();
   return withTransaction(db, () => {
+    const gig = getGig(gigKey, { db });
+    if (!evaluateCompanyCap(gig?.company, opts.config ?? {}, { db, excludeGigKey: gigKey }).allowed) return false;
     const pending = db.prepare("SELECT COUNT(*) AS total FROM application_drafts WHERE status = 'submitting'")
       .get() as { total: number };
     if (countRecentApplications(new Date().toISOString(), { db }) + pending.total >= dailyCap) return false;
