@@ -457,6 +457,7 @@ export const ConfigObjectSchema = z.object({
   // dashboard-redesign story: see types.ts's Config.autoPrepOnApply doc comment.
   autoPrepOnApply: z.boolean().optional(),
   autoFire: AutoFireConfigSchema.optional(),
+  outbound: z.object({ asciiOnlyDomains: z.array(z.string().trim().regex(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i)).optional() }).optional(),
   submitPolicy: SubmitPolicySchema.optional(),
   schedulingPolicy: SchedulingPolicySchema.optional(),
   calendarWritePolicy: CalendarWritePolicySchema.optional(),

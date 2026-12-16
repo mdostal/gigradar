@@ -604,6 +604,7 @@ export interface Config {
    * above and nothing else (the behaviour before this field existed).
    * `autoFire.killSwitch` still stops every mode.
    */
+  outbound?: { asciiOnlyDomains?: string[] };
   submitPolicy?: SubmitPolicyConfig;
   schedulingPolicy?: SchedulingPolicy;
   calendarWritePolicy?: {
