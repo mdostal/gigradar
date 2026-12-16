@@ -1,12 +1,17 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
+  LABELED_ENTITY_KINDS,
+  LABEL_EVIDENCE_KINDS,
   SCAM_CATEGORIES,
   SCAM_SOURCE_CHANNELS,
+  buildForensicsExport,
   getMarketForensicsReport,
+  listEntityEvidence,
   listRepostChains,
   listScamIncidents,
   rebuildRepostChains,
+  recordEntityEvidence,
   recordScamIncident,
   toMarkdownReport,
 } from "../../lib/store/market-forensics.js";
@@ -25,16 +30,16 @@ export function registerForensicsTools(server: McpServer): void {
     {
       title: "Get market forensics report",
       description:
-        "Read the analytics-only Market Forensics report: pulled/reappeared KPIs, top repeat-reposting companies, ghosting rate cohort comparison, platform-harvester funnels, and verified scam taxonomy. Strictly analytics-only; never blocks applying. Optionally returns a Freefall-ready Markdown snapshot.",
+        "Export the analytics-only Market Forensics report for publication: pulled/reappeared KPIs, the ghosting headline (no response / all applications, with age bands and non-overlapping cohorts), top repeat-reposting entities, platform-harvester funnels, and the scam taxonomy. Anonymized by default (entities become 'Entity #n'; no names, domains, summaries or URLs). Pass named: true for real names, each named row carrying its evidence reference. An entity kind without stored evidence reads 'unverified'. Strictly analytics-only; never blocks applying.",
       inputSchema: {
         format: z
           .enum(["json", "markdown"])
           .optional()
-          .describe("Output format: 'json' (default) or 'markdown' (includes Freefall export Markdown)."),
-        anonymize: z
+          .describe("Output format: 'json' (default) or 'markdown' (Freefall-ready Markdown)."),
+        named: z
           .boolean()
           .optional()
-          .describe("When format is 'markdown', replace company/entity names with anonymized labels."),
+          .describe("Export real entity names with their evidence references. Default false: anonymized."),
         topLimit: z
           .number()
           .int()
@@ -45,20 +50,20 @@ export function registerForensicsTools(server: McpServer): void {
       },
       annotations: READ_ONLY,
     },
-    ({ format, anonymize, topLimit }) =>
+    ({ format, named, topLimit }) =>
       runTool(() => {
         const report = getMarketForensicsReport({ topLimit });
         if (format === "markdown") {
           return {
             format: "markdown",
-            anonymize: anonymize === true,
+            mode: named === true ? "named" : "anonymized",
             generatedAt: report.generatedAt,
             analyticsOnly: report.analyticsOnly,
             kpis: report.kpis,
-            markdown: toMarkdownReport(report, { anonymize }),
+            markdown: toMarkdownReport(report, { named }),
           };
         }
-        return report;
+        return buildForensicsExport(report, { named });
       }),
   );
 
@@ -145,9 +150,18 @@ export function registerForensicsTools(server: McpServer): void {
           .optional()
           .describe("ISO date or timestamp when the incident occurred (defaults to now)."),
         category: z.enum(SCAM_CATEGORIES).describe("Scam or market-weirdness taxonomy category."),
-        entityName: z.string().min(1).max(256).describe("Primary company, platform, or agency name."),
-        senderName: z.string().max(256).optional(),
-        senderEmail: z.string().max(256).optional(),
+        entityName: z
+          .string()
+          .min(1)
+          .max(256)
+          .describe(
+            "The company, platform, agency or sender domain the incident is about; never a person. An email address is reduced to its domain.",
+          ),
+        senderEmail: z
+          .string()
+          .max(256)
+          .optional()
+          .describe("Used only to derive senderDomain; the address itself is not stored."),
         senderDomain: z.string().max(256).optional(),
         platformFunnelSource: z
           .string()
@@ -161,7 +175,11 @@ export function registerForensicsTools(server: McpServer): void {
           .describe("Downstream platform-harvester target (e.g. micro1, Mercor)."),
         gigKey: z.string().max(256).optional(),
         url: z.string().max(2048).optional(),
-        summary: z.string().min(1).max(2000).describe("Concise factual summary of the incident."),
+        summary: z
+          .string()
+          .min(1)
+          .max(2000)
+          .describe("Concise factual summary; name no individual (email addresses are redacted)."),
         evidenceExcerpt: z.string().max(4000).optional(),
         sourceChannel: z.enum(SCAM_SOURCE_CHANNELS).optional().describe("Default: email."),
         verified: z.boolean().optional().describe("Whether this incident is verified (default: true)."),
@@ -172,5 +190,42 @@ export function registerForensicsTools(server: McpServer): void {
       runTool(() => ({
         incident: recordScamIncident(args),
       })),
+  );
+
+  server.registerTool(
+    "record_entity_evidence",
+    {
+      title: "Record evidence for an entity label",
+      description:
+        "Store the evidence that an entity is a staffing_agency, aggregator or platform_harvester: a receipt message id, one or more listing URLs, or a repost chain key of the same company. Only a label with stored evidence is exported as that kind; one that only the built-in name list suggests reads 'unverified'. Idempotent per reference. Returns the entity's evidence on file.",
+      inputSchema: {
+        company: z.string().min(1).max(256).describe("The entity (company, platform, agency) being labeled."),
+        entityKind: z.enum(LABELED_ENTITY_KINDS).describe("The label the evidence supports."),
+        evidenceKind: z
+          .enum(LABEL_EVIDENCE_KINDS)
+          .describe("receipt_message (message id), listing_url (http(s) URL) or chain (repost chain key)."),
+        evidenceRef: z
+          .string()
+          .min(1)
+          .max(2048)
+          .optional()
+          .describe("The message id, listing URL or chain key."),
+        urls: z
+          .array(z.string().min(1).max(2048))
+          .max(50)
+          .optional()
+          .describe("Several listing URLs at once (evidenceKind listing_url)."),
+        note: z.string().max(1000).optional().describe("What the evidence shows; name no individual."),
+      },
+      annotations: WRITE_IDEMPOTENT,
+    },
+    (args) =>
+      runTool(() => {
+        const recorded = recordEntityEvidence(args);
+        return {
+          recorded,
+          evidence: listEntityEvidence({ company: args.company }),
+        };
+      }),
   );
 }
