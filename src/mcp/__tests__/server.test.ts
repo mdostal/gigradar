@@ -130,6 +130,7 @@ describe("createServer: tool registration", () => {
         "confirm_scheduling_booking",
         "continue_career_interview",
         "decide_consolidation_proposals",
+        "delete_workboard_widget",
         "detect_unscheduled_call_placeholder",
         "detect_warm_leads",
         "draft_contract",
@@ -212,6 +213,9 @@ describe("createServer: tool registration", () => {
         "list_sources",
         "list_trackers",
         "list_warm_leads",
+        "list_workboard_events",
+        "list_workboard_items",
+        "list_workboard_widgets",
         "log_engagement_time",
         "mark_draft_submitted",
         "mark_scheduling_answered",
@@ -223,6 +227,7 @@ describe("createServer: tool registration", () => {
         "open_today",
         "propose_config_edit",
         "propose_cross_knowledge",
+        "publish_workboard_widget",
         "reconcile_calendar_placeholder",
         "reconcile_statuses",
         "record_application",
@@ -278,7 +283,9 @@ describe("createServer: tool registration", () => {
         "update_interview_improvement",
         "update_networking_opportunity",
         "update_warm_lead",
+        "update_workboard_item_status",
         "upsert_career_node",
+        "upsert_workboard_item",
       ]);
     } finally {
       await close();

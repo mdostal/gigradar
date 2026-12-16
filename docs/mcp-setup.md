@@ -197,6 +197,13 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `propose_config_edit` | read-only | Dry run of `save_config_section` with the same arguments: validates the edit and returns every value that would change (`path`, `before`, `after`; floors and secrets masked). Writes nothing; the agent shows the changes and saves only after the user approves. |
 | `save_config_section` | write | Replace whole sections: `profile`, `groups` (needs, role area, rates, rank buckets), `schedule` (cron), and the auto-draft / notify / auto-prep toggles. Validated before anything is written. |
 | `update_account` | write, idempotent | Add an account, replace the one with the same id, or remove one (`removeId`). `signIn.credentialRef` takes only an `env:` reference. Never edits a profile on the platform. |
+| `upsert_workboard_item` | write, idempotent | Create or update a structured workboard task, approval draft, follow-up, grant, infra item, or shipped-log entry by `slug`, recording a `workboard_events` audit row. |
+| `list_workboard_items` | read-only | List workboard items ordered by priority and recency, optionally filtered by `status`, `category`, `owner`, `priority`, `search`, or `limit`. |
+| `update_workboard_item_status` | write, idempotent | Transition a workboard item (`slug` or `id`) to `open`, `in_progress`, `waiting`, `approved`, `sent`, `done`, or `skipped` with an optional audit note. |
+| `publish_workboard_widget` | write, idempotent | Publish or update an interactive structured widget (`checklist`, `email-draft`, `calendar-strip`, `metric-grid`, `collapsible-doc`) or a sandboxed AI-authored `custom-html` mini-tool by `slug`. |
+| `list_workboard_widgets` | read-only | List published workboard widgets and custom AI components, ordered by pinned state and sort order. |
+| `delete_workboard_widget` | write, idempotent, destructive | Permanently delete a published workboard widget by `slug` or `id` and record an audit event. |
+| `list_workboard_events` | read-only | Read the append-only "what was done" activity log from `workboard_events`, newest first. |
 
 ### Submitting
 
