@@ -55,7 +55,8 @@ CREATE TABLE IF NOT EXISTS gigs (
   matched_group_scores TEXT,            -- JSON-stringified Record<groupId, number> -- every in-scope group's OWN score, independent of pass/fail; nullable; see db.ts's ensureColumn()
   status            TEXT NOT NULL DEFAULT 'new'
                       CHECK (status IN ('new', 'applied', 'interview', 'archived', 'ignored')),
-  outcome_reason    TEXT,               -- 'rejected' | 'withdrawn' | 'expired_unapplied', nullable; see types.ts's OutcomeReason and db.ts's ensureColumn() for the ALTER TABLE path this needs on a pre-existing DB
+  outcome_reason    TEXT,
+  outcome_source    TEXT,
   outcome_note      TEXT,               -- freeform, usually the platform's own raw status-label text; nullable
   first_seen        TEXT NOT NULL,      -- ISO datetime, set once, never overwritten
   last_seen         TEXT NOT NULL,      -- ISO datetime, bumped every scan the gig appears in
@@ -119,6 +120,7 @@ CREATE TABLE IF NOT EXISTS inbox_followups (
   kind TEXT NOT NULL,
   action TEXT,
   mail_outcome TEXT,
+  closure_checked INTEGER NOT NULL DEFAULT 0,
   sender_domain TEXT,
   gig_key TEXT REFERENCES gigs(key) ON DELETE SET NULL,
   PRIMARY KEY (mailbox, message_id)

@@ -13,6 +13,10 @@ export const STATUS_LABEL: Record<GigStatus, string> = {
 /** Short labels that sit next to STATUS_LABEL's "Archived" (e.g. "Archived (Rejected)"). */
 export const OUTCOME_LABEL: Record<OutcomeReason, string> = {
   rejected: "Rejected",
+  "client-pulled": "Pulled by client",
+  "scope-removed": "Role removed",
+  "archived-inactive": "Archived for inactivity",
+  filled: "Position filled",
   withdrawn: "Withdrawn/closed",
   expired_unapplied: "Missed — closed before we applied",
 };

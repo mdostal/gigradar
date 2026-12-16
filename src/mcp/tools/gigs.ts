@@ -42,6 +42,8 @@ import {
   computeDiscoveredByDay,
   computeDraftFunnel,
   computeOutcomeCounts,
+  reportingHistory,
+  platformPullRates,
   computeRunRate,
   computeStageCounts,
   computeStagesReached,
@@ -381,7 +383,7 @@ function loadMetricsView(range: MetricsDateRange = "30d", nowMs: number = Date.n
   const rangedGigs = filterGigsByRange(gigs, range, nowMs);
   const rangedDrafts = filterDraftsByRange(drafts, range, nowMs);
   const rangedApplications = filterApplicationsByRange(applications, range, nowMs);
-  const history = listStageHistory();
+  const history = reportingHistory(gigs, listStageHistory());
   const rangedHistory = filterHistoryByRange(history, range, nowMs);
   const notes = feedbackTexts(gigs, applications, history, range, nowMs);
   const raw = readRawConfig();
@@ -395,7 +397,8 @@ function loadMetricsView(range: MetricsDateRange = "30d", nowMs: number = Date.n
     draftsInRange: rangedDrafts.length,
     applicationsInRange: rangedApplications.length,
     statusCounts: computeStatusCounts(rangedGigs),
-    outcomeCounts: computeOutcomeCounts(rangedGigs, applications, rangedHistory),
+    outcomeCounts: computeOutcomeCounts(rangedGigs, applications, rangedHistory, gigs),
+    platformPullRates: platformPullRates(gigs, rangedApplications, history),
     stageCounts: computeStageCounts(rangedApplications),
     stagesReached: computeStagesReached(rangedHistory),
     submissions: computeSubmissionBreakdown(rangedApplications),
@@ -589,7 +592,7 @@ export function registerGigTools(server: McpServer): void {
     {
       title: "Metrics",
       description:
-        "The numbers the /metrics page shows: gig counts by status and outcome, applications by current stage and by stage reached (from the stage history), submissions by channel, source and resume, the draft funnel, the submission run rate, and per-day submissions (every recorded application) and newly discovered gigs over the last 30 days. Includes application funnels, response and rejection timing by dimension, weekly movement, and heuristic feedback reasons.",
+        "The numbers the /metrics page shows: gig counts by status and outcome, applications by current stage and by stage reached (from the stage history), submissions by channel, source and resume, the draft funnel, the submission run rate, and per-day submissions (every recorded application) and newly discovered gigs over the last 30 days. Includes platform pull rates for submissions in range and those reaching screen, proposed or interview, application funnels, response and rejection timing by dimension, weekly movement, and heuristic feedback reasons.",
       inputSchema: {
         range: z.enum(METRICS_RANGE_VALUES).optional().describe("Date range for the status/outcome/funnel counts. Defaults to \"30d\"."),
         analyzeFeedback: z.boolean().optional().describe("Send stored rejection notes and any supplied feedback text to the configured LLM for stated-reason themes."),

@@ -1,13 +1,14 @@
 import { sameCompanyRole, type CompanyRole } from "../apply/dedupe.js";
-import { classifyInboxMessage, currentMessageText, isInboxConfirmation, type InboxMessage } from "./classify.js";
+import { classifyInboxMessage, currentMessageBody, currentMessageText, isInboxConfirmation, type InboxMessage } from "./classify.js";
 
-export type MailOutcome = "confirmation" | "rejection" | "interview" | "assessment" | "offer";
+export type MailOutcome = "closed" | "confirmation" | "rejection" | "interview" | "assessment" | "offer";
 export type MailOutcomeClassification = MailOutcome | "other";
 
 export function classifyMailOutcome(message: InboxMessage): MailOutcomeClassification {
   const classification = classifyInboxMessage(message).kind;
+  if (classification === "closed") return "closed";
   const text = currentMessageText(message);
-  if (classification === "decline" || /\b(?:you were|you have) not (?:been )?selected\b|\bposition has been filled\b/i.test(text)) {
+  if (classification === "decline" || /\b(?:you were|you have) not (?:been )?selected\b/i.test(text)) {
     return "rejection";
   }
   if (/\b(?:pleased|delighted|excited) to offer you (?:the |a |our )?(?:position|role|job)\b|\b(?:attached|enclosed) (?:is|find) your (?:formal |written )?offer (?:letter|of employment)\b/i.test(text)) {
@@ -40,6 +41,12 @@ function listingDomain(url: string): string | undefined {
 // Extract a complete company and role from an explicit identity line. Free-text
 // substring matches can confuse Engineer with Senior Engineer or C++ with C#.
 function namedRoles(message: InboxMessage): CompanyRole[] {
+  const update = message.subject.trim().match(/^Update on your application:\s*(.+)$/i);
+  if (update) {
+    const body = currentMessageBody(message).replace(/\s+/g, " ");
+    const matches = body.matchAll(/\bthe ((?:(?!\bthe )[^,!?]){1,120}?) role you applied for has been removed\b/gi);
+    return Array.from(matches, (match) => ({ company: update[1]!, role: match[1]! }));
+  }
   const subject = namedRole(message.subject);
   if (subject) return [subject];
 
@@ -55,6 +62,7 @@ function namedRoles(message: InboxMessage): CompanyRole[] {
 function namedRole(line: string): CompanyRole | undefined {
   const identity = line.trim()
     .replace(/^(?:(?:re|fw|fwd):\s*)+/i, "")
+    .replace(/^(?:update on|intro request update\s*-)\s+/i, "")
     .replace(/^(?:interview (?:invitation|request)|application (?:update|confirmation)):\s*/i, "")
     .replace(/^(?:(?:we (?:have )?received )?(?:your )?application (?:for|to)|(?:thank you|thanks) for applying (?:for|to)|your)\s+/i, "");
   const match = identity.match(/^(.+?)(?: application)?\s+(?:at|@)\s+(.+?)[.!]?$/i);
