@@ -142,6 +142,9 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `list_application_due` | read-only | List application deadlines, replies needed, applications awaiting a response and networking follow-ups, ordered by time. |
 | `get_daily_brief` | read-only | The daily brief per line of work (config group), or one line with `groupId`: the top new opportunities ranked by pay, fit and closing date, the actions due from the owner, and what happened since yesterday. Stores nothing; the scheduler builds the top list. |
 | `get_apply_tally` | read-only | Count application attempts by UTC day, platform and status, optionally after a timestamp. |
+| `list_company_caps` | read-only | Show effective employer limits and their sources. |
+| `set_company_cap` | write, idempotent | Save an employer rolling limit below explicit config in priority. |
+| `clear_company_hold` | write, idempotent | Release the employer freeze while preserving rolling limits. |
 | `get_apply_overview` | read-only | The apply loop at a glance: per-platform queue counts, daily cap, what is left today, any hold, open questions, items that need you, filled-not-sent forms, and the tally. |
 | `list_apply_queue` | read-only | Queued applications in run order, filterable by state, platform or gig. |
 | `enqueue_application` | write, idempotent | Put a known gig on the apply queue. Sends nothing; the runner fills the form later and the submit policy decides the send. |

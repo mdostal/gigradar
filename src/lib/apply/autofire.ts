@@ -333,6 +333,8 @@ export function evaluateAutoFire(
   // Step 1: which mode does the owner's policy give this gig?
   const resolved = resolveSubmitMode(gig, config);
   mode = resolved.mode;
+  const company = evaluateCompanyCap(gig.company, config, { db: opts.db, now, excludeGigKey: gigKey });
+  if (company.reason) return stop([company.reason]);
   if (mode === "manual") {
     return stop([`submit policy is "manual" for this gig (${resolved.from === "override" ? "override" : "policy default"}): nothing is sent automatically`]);
   }
@@ -409,8 +411,6 @@ export function evaluateAutoFire(
   if (!checkNotPaywalled(gig)) {
     failedChecks.push("paywall check failed: the board requires payment to apply and no employer ATS link is known");
   }
-  const company = evaluateCompanyCap(gig.company, config, { db: opts.db, now, excludeGigKey: gigKey });
-  if (company.reason) failedChecks.push(company.reason);
   // The daily cap counts observed submissions from every source and channel
   // in the trailing 24h, in every mode.
   if (cap !== undefined && countRecentApplications(now, { db: opts.db }) >= cap) {
