@@ -725,6 +725,27 @@ CREATE TABLE IF NOT EXISTS company_apply_holds (
   evidence TEXT, created_at TEXT NOT NULL
 );
 
+-- Application volume known only as a window and an estimate (#442): a blast
+-- service that applied on the owner's behalf, a board whose forms send no
+-- receipt. Never an \`applications\` row and never joined to one, so caps,
+-- duplicate checks and per-day metrics count only verified applications.
+-- One row per cohort_key; written by application-cohorts.ts.
+CREATE TABLE IF NOT EXISTS application_cohorts (
+  cohort_key             TEXT PRIMARY KEY,
+  label                  TEXT NOT NULL,
+  platform               TEXT NOT NULL,
+  start_date             TEXT NOT NULL,   -- YYYY-MM-DD
+  end_date               TEXT NOT NULL,   -- YYYY-MM-DD, inclusive
+  verified_relayed_count INTEGER NOT NULL DEFAULT 0 CHECK (verified_relayed_count >= 0),
+  estimated_min          INTEGER CHECK (estimated_min >= 0),
+  estimated_max          INTEGER CHECK (estimated_max >= 0),
+  evidence_notes         TEXT,
+  created_at             TEXT NOT NULL,
+  updated_at             TEXT NOT NULL,
+  CHECK (end_date >= start_date),
+  CHECK (estimated_min IS NULL OR estimated_max IS NULL OR estimated_min <= estimated_max)
+) STRICT;
+
 -- A platform that said "no more for now". While until is in the future
 -- nothing on the platform is claimable, including items enqueued after the
 -- hold was set. One row per platform; written by deferPlatform().
