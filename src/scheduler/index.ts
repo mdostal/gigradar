@@ -39,6 +39,7 @@ import { refreshContentSources } from "../lib/content/ingest.js";
 // here (matches electron-wrapper's own "terminal-launched, not a packaged
 // installer/service" scope discipline).
 import { runDueWeeklyReview } from "./weekly-review.js";
+import { writeCurrentOutcomeWeeks } from "../lib/metrics/outcome-trend.js";
 import { Cron } from "croner";
 import { runDailyApplicationDue } from "./application-due.js";
 import { refreshDueDailyBriefs } from "../lib/daily/index.js";
@@ -134,6 +135,8 @@ export interface SchedulerOptions {
   runDailyEpisodeIntakeFn?: typeof runDailyEpisodeIntake;
   /** PANT-1910: rebuilds the daily brief of each line that is due; returns the rebuilt group ids. Injectable for tests. */
   refreshDailyBriefsFn?: typeof refreshDueDailyBriefs;
+  /** PANT-2769: writes this week's and last week's outcome snapshots. Injectable for tests. */
+  writeOutcomeWeeksFn?: (nowMs: number) => unknown;
   /** PANT-2530: injectable stale-code check for source-failure issues. Defaults to formatStaleSourceIssueNote("scheduler"). */
   staleIssueNoteFn?: () => StaleSourceIssueNote | null;
 }
@@ -149,6 +152,7 @@ export interface SchedulerHandle {
   getDailyMailJob: () => Cron | undefined;
   getEpisodeIntakeJob: () => Cron | undefined;
   getDailyBriefJob: () => Cron | undefined;
+  getOutcomeTrendJob: () => Cron | undefined;
   /** The active BackoffTracker, once activate() has run — undefined while idling. */
   getTracker: () => BackoffTracker | undefined;
   /** The active keepalive Cron job, once activate() has run — undefined while idling. */
@@ -518,6 +522,9 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   // owner's day starts (Config.dailyBrief.refreshesPerDay, four at most).
   let schedulingJob: Cron | undefined;
   let dailyBriefJob: Cron | undefined;
+  // PANT-2769: keeps the current week's outcome snapshot (and last week's,
+  // for events recorded late) up to date, hourly.
+  let outcomeTrendJob: Cron | undefined;
   let tracker: BackoffTracker | undefined;
   // real-chrome-leak-proof-cleanup story (2026-09-15, owner's own real,
   // live-reproduced incident). REAL ROOT CAUSE, half of it: GoFractional's
@@ -549,6 +556,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     episodeIntakeJob?.stop();
     applicationDueJob?.stop();
     dailyBriefJob?.stop();
+    outcomeTrendJob?.stop();
     schedulingJob?.stop();
   }
 
@@ -948,6 +956,13 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
           if (rebuilt.length) console.log(`gigradar scheduler: daily brief rebuilt for ${rebuilt.join(", ")}`);
         },
       );
+      outcomeTrendJob ??= new Cron(
+        "7 * * * *",
+        { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: outcome trend snapshot failed:", error) },
+        () => {
+          if (!stopped) (options.writeOutcomeWeeksFn ?? writeCurrentOutcomeWeeks)(nowFn());
+        },
+      );
       if (!config.schedule) {
         console.log(
           `gigradar scheduler: Config.schedule is unset — idling, rechecking in ${idleRecheckMs}ms. Set a cron expression in /config to start scheduled scans.`,
@@ -973,6 +988,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     getDailyMailJob: () => dailyMailJob,
     getEpisodeIntakeJob: () => episodeIntakeJob,
     getDailyBriefJob: () => dailyBriefJob,
+    getOutcomeTrendJob: () => outcomeTrendJob,
     getTracker: () => tracker,
     getKeepaliveJob: () => keepaliveJob,
     getKeepaliveTracker: () => keepaliveTracker,

@@ -130,6 +130,21 @@ it("rebuilds the daily brief on its own minute job, without a scan schedule, and
   expect(refreshDailyBriefsFn).toHaveBeenCalledTimes(1);
 });
 
+it("writes the weekly outcome snapshots on its own hourly job, without a scan schedule, and stops it", async () => {
+  const now = Date.parse("2026-12-16T18:07:00Z");
+  const writeOutcomeWeeksFn = vi.fn(() => []);
+  const handle = start({ loadConfigFn: () => makeConfig(), now: () => now, writeOutcomeWeeksFn });
+  expect(handle.getJob()).toBeUndefined();
+  const job = handle.getOutcomeTrendJob()!;
+  expect(job.getPattern()).toBe("7 * * * *");
+  await job.trigger();
+  expect(writeOutcomeWeeksFn).toHaveBeenCalledWith(now);
+  handle.stop();
+  expect(job.isStopped()).toBe(true);
+  await job.trigger();
+  expect(writeOutcomeWeeksFn).toHaveBeenCalledTimes(1);
+});
+
 it("runs tracker sync independently of scans and stops its cron job", async () => {
   let now = Date.parse("2026-12-04T08:00:00Z");
   const config = makeConfig({ profile: { ...makeConfig().profile, timezone: "America/Los_Angeles" } });

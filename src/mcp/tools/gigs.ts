@@ -59,6 +59,7 @@ import {
 import { computeApplicationAnalytics } from "../../lib/metrics/application-analytics.js";
 import { analyticsMinimum, withApplicationDimensions } from "../../lib/metrics/application-dimensions.js";
 import { loadScoreboard } from "../../lib/metrics/scoreboard.js";
+import { listOutcomeWeeks } from "../../lib/metrics/outcome-trend.js";
 import { countFeedbackReasons, feedbackTexts } from "../../lib/metrics/feedback.js";
 import { analyzeFeedback, MAX_FEEDBACK_LENGTH } from "../../lib/metrics/feedback-analysis.js";
 import { probeDashboard } from "../../lib/status/dashboard-health.js";
@@ -616,9 +617,13 @@ export function registerGigTools(server: McpServer): void {
         "One scoreboard of the job search, counted from the store. Done: applications in range, by channel group (LinkedIn, direct ATS, Wellfound, fractional boards, other boards, unknown), per day and per week; undated rows (date_known = 0) count in the total but not in the per-day and per-week series, and their count is given. In flight (always current): apply queue by state, applications waiting on a reply by age band, open needs-answer items. Outcomes: applications that ever reached assessment, screen, interview, proposal or offer (distinct, from the stage history), current stage counts, no-response (ghosting) count and rate over all applications, reply rate and median days to first reply, each by channel group.",
       inputSchema: {
         range: z.enum(METRICS_RANGE_VALUES).optional().describe("Date range for the done and outcome counts. Defaults to \"all\"."),
+        trend: z.boolean().optional().describe("Also return `weeklyTrend`: the stored weekly outcome snapshots, oldest first (one row per ISO week: sent, replied, screen, interview, assessment, proposed, offer, rejected, expired, pulled, and the same per channel group in byGroup). Not limited by range."),
       },
       annotations: READ_ONLY,
     },
-    (args) => runTool(() => loadScoreboard(args.range ?? "all")),
+    (args) => runTool(() => {
+      const scoreboard = loadScoreboard(args.range ?? "all");
+      return args.trend ? { ...scoreboard, weeklyTrend: listOutcomeWeeks() } : scoreboard;
+    }),
   );
 }

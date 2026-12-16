@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openIsolatedDb } from "@/lib/store/db";
+import { parseOutcomeRebuildArgs } from "./outcome-trend-cli";
 import { isoWeekOf, listOutcomeWeeks, rebuildOutcomeWeeks, weekStartOf, writeCurrentOutcomeWeeks } from "./outcome-trend";
 
 // Wednesday of ISO week 2026-W51 (Mon 12-14 .. Sun 12-20).
@@ -149,5 +150,14 @@ describe("writeCurrentOutcomeWeeks", () => {
     db.prepare("UPDATE outcome_weekly_snapshots SET sent = 99").run();
     expect(writeCurrentOutcomeWeeks(NOW, { db }).map((w) => w.week)).toEqual(["2026-W50", "2026-W51"]);
     expect(listOutcomeWeeks({ db }).map((w) => w.sent)).toEqual([99, 99, 1, 0]);
+  });
+});
+
+describe("parseOutcomeRebuildArgs", () => {
+  it("takes nothing or --from with a date", () => {
+    expect(parseOutcomeRebuildArgs([])).toEqual({});
+    expect(parseOutcomeRebuildArgs(["--from", "2026-12-01"])).toEqual({ from: "2026-12-01" });
+    expect(() => parseOutcomeRebuildArgs(["--from"])).toThrow(/Usage/);
+    expect(() => parseOutcomeRebuildArgs(["--from", "last week"])).toThrow(/Usage/);
   });
 });
