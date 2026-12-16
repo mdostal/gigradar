@@ -36,6 +36,7 @@ import {
   type ApplyResult,
   type FormActuator,
 } from "./engine/index.js";
+import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { configuredAsk, postedAsk, privatePayPriority } from "./pay.js";
 import { nextApplyItem, platformDailyCap, platformForUrl, recordApplyResult, remainingToday } from "./queue.js";
 import { resolveSubmitMode } from "./submit-policy.js";
@@ -174,7 +175,7 @@ export function enqueueGigForApply(
       url,
       company: gig.company ?? null,
       role: gig.title,
-      payTop: gig.rate?.max ?? null,
+      payTop: effectiveAnnualPostedPay(gig),
       hasDraft: getDraft(gigKey, { db: opts.db }) !== undefined,
     },
     { db: opts.db, now: opts.now },

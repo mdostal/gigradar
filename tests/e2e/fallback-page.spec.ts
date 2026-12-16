@@ -51,6 +51,7 @@ test("the read-only gig list links each seeded gig to its listing and to a T3 pr
   const gigs = page.locator("section#gigs");
   const row = gigs.getByRole("listitem").filter({ hasText: "Fractional CTO at Northwind" });
   await expect(row.getByText("Northwind Labs")).toBeVisible();
+  await expect(row.getByText("⚠ Pay unit-corrected")).toBeVisible();
   await expect(row.getByRole("link", { name: "Fractional CTO at Northwind", exact: true })).toHaveAttribute("href", "https://example.test/e2e-2");
   // Read-only: no status control, no bulk action, nothing to submit from the list.
   await expect(gigs.getByRole("button")).toHaveCount(0);
