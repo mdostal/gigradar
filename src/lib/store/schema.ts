@@ -929,4 +929,27 @@ CREATE TABLE IF NOT EXISTS cardea_handoff_events (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_cardea_handoff_events_pid ON cardea_handoff_events(placeholder_id);
+
+-- One row per ISO week of application outcomes (PANT-2769), computed from
+-- applications and application_stage_history by
+-- src/lib/metrics/outcome-trend.ts. Derived data only: a rebuild replaces
+-- the rows it covers with the same values from the same store, so no
+-- column records when a row was written. \`week\` is the ISO week
+-- ('2026-W51'), \`week_start\` its Monday (UTC). \`by_group\` is the same
+-- counts per channel group, as JSON.
+CREATE TABLE IF NOT EXISTS outcome_weekly_snapshots (
+  week        TEXT PRIMARY KEY,
+  week_start  TEXT NOT NULL,
+  sent        INTEGER NOT NULL,
+  replied     INTEGER NOT NULL,
+  screen      INTEGER NOT NULL,
+  interview   INTEGER NOT NULL,
+  assessment  INTEGER NOT NULL,
+  proposed    INTEGER NOT NULL,
+  offer       INTEGER NOT NULL,
+  rejected    INTEGER NOT NULL,
+  expired     INTEGER NOT NULL,
+  pulled      INTEGER NOT NULL,
+  by_group    TEXT NOT NULL
+) STRICT;
 `;
