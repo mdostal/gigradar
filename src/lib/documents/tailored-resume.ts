@@ -238,6 +238,47 @@ const latest = (node: CareerNode) => {
   return end || start;
 };
 
+// Words that say nothing about the role family a title belongs to.
+const TITLE_NOISE = new Set("a an and the of for in at to with on remote hybrid onsite contract contractor fractional freelance interim part full time sr senior jr junior mid level i ii iii iv us usa".split(" "));
+// Abbreviations a listing and a career title may each spell either way.
+const TITLE_ALIASES: Array<[RegExp, string]> = [
+  [/\bfdes?\b/g, "forward deployed engineer"],
+  [/\bcto\b/g, "chief technology officer"],
+  [/\bvp\b/g, "vice president"],
+  [/\bml\b/g, "machine learning"],
+  [/\bai\b/g, "artificial intelligence"],
+];
+function titleWords(title: string): Set<string> {
+  let text = keyTokens(foldText(title)).join(" ");
+  for (const [pattern, expansion] of TITLE_ALIASES) text = text.replace(pattern, expansion);
+  return new Set(text.split(" ").filter((word) => word && !TITLE_NOISE.has(word)));
+}
+const shared = (a: Set<string>, b: Set<string>) => [...a].filter((word) => b.has(word)).length;
+
+/**
+ * The headline for a listing (PANT-2813): the configured headline while it
+ * shares a word with the listing title; otherwise the career title from the
+ * graph that shares the most (the latest on a tie), quoted as held; otherwise
+ * the configured headline as written. A headline is never made up.
+ */
+function alignedHeadline(b: Builder, listingTitle: string, configured: string | undefined, roles: CareerNode[]): ResumeLine[] {
+  const wanted = titleWords(listingTitle);
+  const text = configured?.trim();
+  if (text && shared(titleWords(text), wanted) > 0) return headlineLine(b, text);
+  const best = roles
+    .filter((role) => isResumeSafe(role.name))
+    .map((role) => ({ role, score: shared(titleWords(role.name), wanted) }))
+    .filter(({ score }) => score > 0)
+    .sort((x, y) => y.score - x.score || latest(y.role).localeCompare(latest(x.role)) || x.role.id - y.role.id)[0];
+  if (best) return [{ text: best.role.name, citations: [{ id: b.cite(best.role), quote: best.role.name }] }];
+  return text ? headlineLine(b, text) : [];
+}
+
+function headlineLine(b: Builder, text: string): ResumeLine[] {
+  b.sources.set("profile:headline", text);
+  return [{ text, citations: [{ id: "profile:headline", quote: text }] }];
+}
+
 /** Builds the resume document for a listing, and the requirements it was matched against. */
 export function composeTailoredResume(
   listing: { title: string; description?: string | null },
@@ -357,7 +398,7 @@ export function composeTailoredResume(
     ...(header.links ?? []).flatMap((link, index) => profileLine(`links.${index}`, link)),
   ];
   return {
-    resume: { name, header: [...profileLine("headline", header.headline), ...contact], sections },
+    resume: { name, header: [...alignedHeadline(b, listing.title, header.headline, nodes.filter(({ kind }) => kind === "role")), ...contact], sections },
     sources: b.sources,
     requirements,
   };
