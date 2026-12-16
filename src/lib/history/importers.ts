@@ -28,8 +28,10 @@ import {
   enrichApplication,
   findRecordedApplication,
   importApplications,
+  setApplicationStage,
   type ApplicationEnrichment,
 } from "../store/applications.js";
+import type { ApplicationStage } from "../store/application-stages.js";
 import { getDb, withTransaction } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 
@@ -95,6 +97,8 @@ export interface HistoryApplication {
   answersUsed: Record<string, string> | null;
   sentFrom: string | null;
   stage?: "rejected";
+  /** What backs the stage: `mail:<message id>`. */
+  evidence?: string;
 }
 
 export interface LinkedInCsvResult {
@@ -422,6 +426,7 @@ function mailApplication(mailbox: string, message: InboxMessage, mail: HistoryMa
     answersUsed: null,
     sentFrom: mailbox,
     stage: mail.kind === "rejection" ? "rejected" : undefined,
+    evidence: `mail:${message.id}`,
   };
 }
 
@@ -433,8 +438,8 @@ export interface HistoryImportDetail {
   ref: string;
   result: HistoryImportResult;
   gigKey?: string;
-  /** For `enriched`: the fields that were filled. */
-  fields?: (keyof ApplicationEnrichment)[];
+  /** For `enriched`: the fields that were filled, and `stage` when a rejection moved it. */
+  fields?: (keyof ApplicationEnrichment | "stage")[];
   /** For `deduped`: what it repeats; for `noise` and `unresolved`: why. */
   reason?: string;
 }
@@ -471,6 +476,9 @@ export interface HistoryImportInput extends HistoryMailOptions {
 
 const DRY_RUN = "history_import";
 
+/** Stages a rejection found in the mail does not overwrite. */
+const DECIDED_STAGES: ReadonlySet<ApplicationStage> = new Set(["offer", "rejected", "withdrawn"]);
+
 /** Runs `fn` so that a throw undoes only its own writes. */
 function savepoint<T>(db: DatabaseSync, name: string, fn: () => T): T {
   db.exec(`SAVEPOINT ${name}`);
@@ -488,12 +496,18 @@ function savepoint<T>(db: DatabaseSync, name: string, fn: () => T): T {
 function applyHistory(db: DatabaseSync, row: HistoryApplication, windowDays: number): HistoryImportDetail {
   const match = findRecordedApplication({ urls: row.urls, company: row.company, title: row.title, at: row.at }, { db, windowDays });
   if (match) {
-    const fields = enrichApplication(match.gigKey, {
+    const fields: NonNullable<HistoryImportDetail["fields"]> = enrichApplication(match.gigKey, {
       resumeUsed: row.resumeUsed,
       answersUsed: row.answersUsed,
       sentFrom: row.sentFrom,
+      submittedAt: row.dateKnown ? row.at : null,
       ...splitUrls(row.urls),
     }, { db });
+    // A rejection decides an open application, in whatever order the histories arrive.
+    if (row.stage === "rejected" && !DECIDED_STAGES.has(match.stage)) {
+      setApplicationStage(match.gigKey, "rejected", { source: "mail", at: row.at ?? undefined, evidence: row.evidence ?? null }, { db });
+      fields.push("stage");
+    }
     return fields.length > 0
       ? { ref: row.ref, result: "enriched", gigKey: match.gigKey, fields }
       : { ref: row.ref, result: "deduped", gigKey: match.gigKey, reason: `already on record (matched by ${match.by})` };
