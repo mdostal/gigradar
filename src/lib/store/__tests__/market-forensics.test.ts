@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { openIsolatedDb } from "../db.js";
 import {
+  buildForensicsExport,
   classifyEntityKind,
   ensureMarketForensicsSchema,
+  listEntityEvidence,
   getMarketForensicsReport,
   isNoiseCompany,
   isPlaceholderTitle,
   listRepostChains,
   listScamIncidents,
   rebuildRepostChains,
+  recordEntityEvidence,
   recordScamIncident,
   toMarkdownReport,
 } from "../market-forensics.js";
@@ -339,7 +342,7 @@ describe("market forensics store", () => {
     }
   });
 
-  it("computes ghosting comparison math, harvester funnels, scam CRUD, and markdown exports", () => {
+  it("computes the ghosting headline, harvester funnels, scam CRUD, and anonymized/named exports", () => {
     const db = openIsolatedDb(":memory:");
     try {
       // Cohort 1: Multi-URL reposted (2 apps: 1 silent, 1 expired) + Same-ID reappeared (2 apps: 1 silent, 1 rejected)
@@ -410,6 +413,16 @@ describe("market forensics store", () => {
         firstSeen: "2026-10-02T00:00:00.000Z",
         lastSeen: "2026-10-04T00:00:00.000Z",
       });
+      seedGig(db, {
+        key: "wf:w1",
+        sourceId: "wellfound",
+        externalId: "w1",
+        title: "Fractional CPO",
+        company: "QuietCorp",
+        url: "https://wellfound.com/jobs/w1",
+        firstSeen: "2026-10-20T00:00:00.000Z",
+        lastSeen: "2026-10-30T00:00:00.000Z",
+      });
 
       seedApp(db, "li:r1", "linkedin", "2026-09-02T00:00:00.000Z", "applied");
       seedApp(db, "li:r2", "linkedin", "2026-09-16T00:00:00.000Z", "expired");
@@ -417,6 +430,7 @@ describe("market forensics store", () => {
       seedApp(db, "li:re2", "linkedin", "2026-09-04T00:00:00.000Z", "rejected");
       seedApp(db, "wf:s1", "wellfound", "2026-10-02T00:00:00.000Z", "interview");
       seedApp(db, "wf:s2", "mercor", "2026-10-03T00:00:00.000Z", "rejected");
+      seedApp(db, "wf:w1", "wellfound", "2026-10-28T00:00:00.000Z", "withdrawn");
 
       rebuildRepostChains({ db });
 
@@ -427,7 +441,6 @@ describe("market forensics store", () => {
           occurredAt: "2026-10-15T12:00:00.000Z",
           category: "platform_harvest",
           entityName: "micro1",
-          senderName: "Alex Recruiter",
           senderEmail: "alex@crewlia.example",
           platformFunnelSource: "Crewlia",
           platformFunnelTarget: "micro1",
@@ -439,6 +452,9 @@ describe("market forensics store", () => {
         { db },
       );
       expect(inc1.senderDomain).toBe("crewlia.example");
+      // The subject is the company or the sender domain, never a person.
+      expect(JSON.stringify(inc1)).not.toContain("alex");
+      expect(JSON.stringify(db.prepare(`SELECT * FROM scam_incidents`).all())).not.toContain("alex");
 
       // Idempotent update on same id
       const inc1Updated = recordScamIncident(
@@ -487,76 +503,277 @@ describe("market forensics store", () => {
       expect(listScamIncidents({ category: "platform_harvest" }, { db })).toHaveLength(2);
       expect(listScamIncidents({ entityName: "mercor" }, { db })).toHaveLength(1);
 
+      // Evidence: Mercor is backed by a stored receipt; micro1, Begun and
+      // Crewlia carry the platform label only from the name list.
+      recordEntityEvidence(
+        {
+          company: "Mercor",
+          entityKind: "platform_harvester",
+          evidenceKind: "receipt_message",
+          evidenceRef: "msg-0001",
+        },
+        { db },
+      );
+      // GhostLoop Labs' repost chain backs a staffing-agency label.
+      const ghostChain = listRepostChains({}, { db }).find((c) => c.company === "GhostLoop Labs");
+      expect(ghostChain).toBeDefined();
+      recordEntityEvidence(
+        {
+          company: "GhostLoop Labs",
+          entityKind: "staffing_agency",
+          evidenceKind: "chain",
+          evidenceRef: ghostChain!.chainKey,
+        },
+        { db },
+      );
+
       const report = getMarketForensicsReport({ db, now: "2026-11-01T00:00:00.000Z" });
       expect(report.analyticsOnly).toBe(true);
-      expect(report.kpis.totalGigs).toBe(6);
+      expect(report.kpis.totalGigs).toBe(7);
       expect(report.kpis.unavailableCount).toBe(3);
-      expect(report.kpis.unavailablePct).toBe(50);
       expect(report.kpis.reappearedCount).toBe(2);
-      expect(report.kpis.reappearedPct).toBe(33.3);
       expect(report.kpis.multiUrlRoleCount).toBe(1);
       expect(report.kpis.totalScamIncidents).toBe(3);
       expect(report.kpis.platformHarvesterGigs).toBe(1);
       expect(report.kpis.platformHarvesterApps).toBe(1);
+      expect(report.kpis.verifiedPlatformHarvesterGigs).toBe(1);
+      expect(report.kpis.verifiedPlatformHarvesterApps).toBe(1);
 
-      // Ghosting cohort math
-      expect(report.ghostingComparison.repostedOrReappeared).toEqual({
-        total: 4,
-        silent: 2,
+      // Ghosting headline: no response / all applications, no maturity window.
+      // applied(1) + ghosted(1) no reply, 1 expired, 2 rejected, 1 advanced, 1 withdrawn.
+      expect(report.ghosting).toMatchObject({
+        denominator: "all applications",
+        total: 7,
+        noResponse: 3,
+        appliedNoReply: 2,
         expired: 1,
-        rejected: 1,
-        advanced: 0,
-        silentPct: 50,
-        expiredPct: 25,
-        rejectedPct: 25,
-        advancedPct: 0,
-        ghostedOrExpiredPct: 75,
-      });
-      expect(report.ghostingComparison.sameIdReappeared).toEqual({
-        total: 2,
-        silent: 1,
-        expired: 0,
-        rejected: 1,
-        advanced: 0,
-        silentPct: 50,
-        expiredPct: 0,
-        rejectedPct: 50,
-        advancedPct: 0,
-        ghostedOrExpiredPct: 50,
-      });
-      expect(report.ghostingComparison.singlePosting).toEqual({
-        total: 2,
-        silent: 0,
-        expired: 0,
-        rejected: 1,
+        rejected: 2,
         advanced: 1,
-        silentPct: 0,
-        expiredPct: 0,
-        rejectedPct: 50,
-        advancedPct: 50,
-        ghostedOrExpiredPct: 0,
+        withdrawn: 1,
+        noResponsePct: 42.9,
       });
+      // Withdrawn is neither ghosting nor a reply.
+      const g = report.ghosting;
+      expect(g.noResponse + g.rejected + g.advanced + g.withdrawn).toBe(g.total);
 
-      // Funnels & top reposters
-      expect(report.topReposters[0]?.company).toBe("GhostLoop Labs");
-      expect(report.topReposters[0]?.extraDuplicateUrls).toBe(1);
+      // Age bands are a breakdown of the same applications and add up to the headline.
+      expect(report.ghosting.byAgeBand.map((b) => [b.band, b.total])).toEqual([
+        ["0-7", 1],
+        ["8-14", 0],
+        ["15-30", 2],
+        ["over 30", 4],
+      ]);
+      const bandSum = (k: "total" | "noResponse" | "rejected" | "advanced" | "withdrawn") =>
+        report.ghosting.byAgeBand.reduce((n, b) => n + b[k], 0);
+      expect(bandSum("total")).toBe(g.total);
+      expect(bandSum("noResponse")).toBe(g.noResponse);
+      expect(bandSum("rejected")).toBe(g.rejected);
+      expect(bandSum("withdrawn")).toBe(g.withdrawn);
+
+      // Cohorts don't overlap: each application sits in exactly one.
+      const { sameIdReappeared, multiIdReposted, singlePosting } = report.ghostingComparison;
+      expect(sameIdReappeared).toMatchObject({ total: 2, noResponse: 1, rejected: 1, noResponsePct: 50 });
+      expect(multiIdReposted).toMatchObject({
+        total: 2,
+        appliedNoReply: 1,
+        expired: 1,
+        noResponse: 2,
+        noResponsePct: 100,
+      });
+      expect(singlePosting).toMatchObject({ total: 3, advanced: 1, rejected: 1, withdrawn: 1, noResponse: 0 });
+      expect(sameIdReappeared.total + multiIdReposted.total + singlePosting.total).toBe(g.total);
+      expect(sameIdReappeared.noResponse + multiIdReposted.noResponse + singlePosting.noResponse).toBe(
+        g.noResponse,
+      );
+
+      // Labels: verified only with stored evidence.
+      expect(report.topReposters[0]).toMatchObject({
+        company: "GhostLoop Labs",
+        extraDuplicateUrls: 1,
+        entityKind: "staffing_agency",
+        labelStatus: "verified",
+        labelEvidenceRefs: [`chain:${ghostChain!.chainKey}`],
+      });
+      const platform = (name: string) =>
+        report.platformHarvesterFunnels.platforms.find((p) => p.platform === name);
+      expect(platform("Mercor")).toMatchObject({ labelStatus: "verified", labelEvidenceRefs: ["msg:msg-0001"] });
+      expect(platform("micro1")).toMatchObject({ labelStatus: "unverified", labelEvidenceRefs: [] });
       expect(report.platformHarvesterFunnels.funnels.map((f) => `${f.source} -> ${f.target}`)).toEqual(
         expect.arrayContaining(["Crewlia -> micro1", "Begun -> Mercor"]),
       );
 
-      // Named vs anonymized Markdown export
-      const namedMd = toMarkdownReport(report, { anonymize: false });
+      // Named export: every named row carries its evidence; no evidence -> "unverified".
+      const namedJson = buildForensicsExport(report, { named: true });
+      expect(namedJson.mode).toBe("named");
+      const namedPlatform = (name: string) => namedJson.platforms.find((p) => p.entity === name);
+      expect(namedPlatform("Mercor")).toMatchObject({
+        kind: "Platform Harvester",
+        evidence: ["msg:msg-0001"],
+      });
+      expect(namedPlatform("micro1")).toMatchObject({ kind: "unverified", evidence: [] });
+      for (const row of [
+        ...namedJson.topReposters,
+        ...namedJson.platforms,
+        ...namedJson.funnels,
+        ...namedJson.scamTaxonomy.incidents,
+      ]) {
+        expect(row.evidence).toBeDefined();
+      }
+      expect(namedJson.funnels.every((f) => (f.evidence ?? []).length > 0)).toBe(true);
+
+      const namedMd = toMarkdownReport(report, { named: true });
+      expect(namedMd).toContain("Named Export (with evidence)");
       expect(namedMd).toContain("GhostLoop Labs");
       expect(namedMd).toContain("Crewlia -> micro1");
       expect(namedMd).toContain("crewlia.example");
       expect(namedMd).toContain("Analytics-Only (Non-Blocking)");
+      expect(namedMd).toMatch(/\| micro1 \| unverified \|.*\| none \|$/m);
+      expect(namedMd).toMatch(/\| Mercor \| Platform Harvester \|.*\| msg:msg-0001 \|$/m);
+      expect(namedMd).toContain("**3 of 7 applications (42.9%) got no response**");
 
-      const anonMd = toMarkdownReport(report, { anonymize: true });
-      expect(anonMd).not.toContain("GhostLoop Labs");
-      expect(anonMd).not.toContain("crewlia.example");
-      expect(anonMd).toContain("Employer #1");
-      expect(anonMd).toContain("Platform Harvester #1");
-      expect(anonMd).toContain("75%");
+      // Anonymized is the default and names nobody from the fixture.
+      const fixtureNames = [
+        "GhostLoop",
+        "Boomerang",
+        "SolidStartup",
+        "QuietCorp",
+        "Mercor",
+        "micro1",
+        "Crewlia",
+        "Begun",
+        "Ladders",
+        "Alex",
+        "crewlia.example",
+        "msg-0001",
+      ];
+      const anonJson = JSON.stringify(buildForensicsExport(report));
+      const anonMd = toMarkdownReport(report);
+      for (const text of [anonJson, anonMd]) {
+        const lower = text.toLowerCase();
+        for (const name of fixtureNames) expect(lower).not.toContain(name.toLowerCase());
+      }
+      expect(buildForensicsExport(report).mode).toBe("anonymized");
+      expect(buildForensicsExport(report).topChains).toBeUndefined();
+      expect(anonMd).toContain("Anonymized Export");
+      expect(anonMd).toContain("Entity #1");
+      expect(anonMd).toContain("| unverified |");
+      expect(anonMd).toContain("42.9%");
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rejects label evidence that doesn't hold up", () => {
+    const db = openIsolatedDb(":memory:");
+    try {
+      seedGig(db, {
+        key: "li:x1",
+        sourceId: "linkedin",
+        externalId: "x1",
+        title: "Fractional CTO",
+        company: "Acme Staffing",
+        url: "https://linkedin.com/jobs/view/x1",
+        firstSeen: "2026-10-01T00:00:00.000Z",
+        lastSeen: "2026-10-02T00:00:00.000Z",
+      });
+      seedGig(db, {
+        key: "li:x2",
+        sourceId: "linkedin",
+        externalId: "x2",
+        title: "Fractional CTO",
+        company: "Acme Staffing",
+        url: "https://linkedin.com/jobs/view/x2",
+        firstSeen: "2026-10-05T00:00:00.000Z",
+        lastSeen: "2026-10-06T00:00:00.000Z",
+      });
+      rebuildRepostChains({ db });
+      const chainKey = listRepostChains({}, { db })[0]!.chainKey;
+
+      const base = { company: "Acme Staffing", entityKind: "staffing_agency" as const };
+      expect(() =>
+        recordEntityEvidence({ ...base, evidenceKind: "receipt_message", evidenceRef: "  " }, { db }),
+      ).toThrow(/evidence reference is required/);
+      expect(() =>
+        recordEntityEvidence({ ...base, evidenceKind: "listing_url", urls: ["ftp://x.example/1"] }, { db }),
+      ).toThrow(/http/);
+      expect(() =>
+        recordEntityEvidence({ ...base, evidenceKind: "receipt_message", urls: ["https://x.example"] }, { db }),
+      ).toThrow(/listing_url/);
+      expect(() =>
+        recordEntityEvidence({ ...base, evidenceKind: "chain", evidenceRef: "nope::nope" }, { db }),
+      ).toThrow(/no repost chain/);
+      expect(() =>
+        recordEntityEvidence(
+          { company: "Other Co", entityKind: "aggregator", evidenceKind: "chain", evidenceRef: chainKey },
+          { db },
+        ),
+      ).toThrow(/another company/);
+
+      const stored = recordEntityEvidence(
+        {
+          ...base,
+          evidenceKind: "listing_url",
+          urls: ["https://linkedin.com/jobs/view/x1", "https://linkedin.com/jobs/view/x2"],
+        },
+        { db },
+      );
+      expect(stored).toHaveLength(2);
+      // Idempotent per (company, kind, reference).
+      recordEntityEvidence(
+        { ...base, evidenceKind: "listing_url", urls: ["https://linkedin.com/jobs/view/x1"] },
+        { db },
+      );
+      expect(listEntityEvidence({ company: "Acme Staffing" }, { db })).toHaveLength(2);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("drops the sender name/email columns and redacts addresses in older stores", () => {
+    const db = openIsolatedDb(":memory:");
+    try {
+      db.exec(`DROP TABLE scam_incidents`);
+      db.exec(`CREATE TABLE scam_incidents (
+        id TEXT PRIMARY KEY,
+        occurred_at TEXT NOT NULL,
+        category TEXT NOT NULL,
+        entity_name TEXT NOT NULL,
+        sender_name TEXT,
+        sender_email TEXT,
+        sender_domain TEXT,
+        platform_funnel_source TEXT,
+        platform_funnel_target TEXT,
+        gig_key TEXT,
+        url TEXT,
+        summary TEXT NOT NULL,
+        evidence_excerpt TEXT,
+        source_channel TEXT NOT NULL DEFAULT 'manual',
+        verified INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`);
+      db.prepare(
+        `INSERT INTO scam_incidents (id, occurred_at, category, entity_name, sender_name, sender_email,
+          sender_domain, summary, evidence_excerpt, created_at, updated_at)
+         VALUES ('old-1', '2026-10-01T00:00:00.000Z', 'impersonation', 'pat@shady.example', 'Pat Person',
+          'pat@shady.example', 'shady.example', 'Mail from pat@shady.example', 'reply to pat@shady.example',
+          '2026-10-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z')`,
+      ).run();
+
+      ensureMarketForensicsSchema(db);
+
+      const cols = (db.prepare(`PRAGMA table_info(scam_incidents)`).all() as Array<{ name: string }>).map(
+        (c) => c.name,
+      );
+      expect(cols).not.toContain("sender_name");
+      expect(cols).not.toContain("sender_email");
+      const dump = JSON.stringify(db.prepare(`SELECT * FROM scam_incidents`).all());
+      expect(dump).not.toContain("Pat Person");
+      expect(dump).not.toContain("pat@");
+      expect(listScamIncidents({}, { db })[0]).toMatchObject({
+        entityName: "shady.example",
+        senderDomain: "shady.example",
+      });
     } finally {
       db.close();
     }
