@@ -108,7 +108,7 @@ approve.
 
 ## Inbox sweep
 
-Each scheduled radar scan checks enabled Gmail digest connections for application-related messages, including messages from outside the configured digest sender list. It searches the last 120 days and skips messages already linked or dismissed as pitches. It uses the existing Gmail read-only permission and works locally without sending follow-up email text to an LLM.
+Each scheduled radar scan checks enabled Gmail digest connections for application-related messages, including messages from outside the configured digest sender list. A mailbox's first read searches back to your oldest application (at least 120 days); after a read that worked, each scan searches only since that read, at least 14 and at most 30 days, so Gmail's rate limit is not tripped. It skips messages already linked or dismissed as pitches, and messages it already read in the last day. It reads at most four messages at once and waits and retries when Gmail answers with a rate limit (403 `rateLimitExceeded` or 429). A full-history backfill is available to code through `sweepMailbox(source, swept, { fullHistory: true })`. It uses the existing Gmail read-only permission and works locally without sending follow-up email text to an LLM.
 
 Call MCP `get_status_summary` for the requested actions (`waitingOnMe`). Matches use the gig's company and role title, or a previously linked Gmail thread. Ambiguous or unmatched messages can still appear with an action, but they leave gig status alone. A matching confirmation can mark a gig applied, and a matching decline can archive it as rejected. Personal Gmail messages asking for a CV are filtered out.
 
