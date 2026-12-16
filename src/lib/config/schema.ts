@@ -320,10 +320,21 @@ export const CompanyApplyCapSchema = z.object({
   sourceUrl: z.url({ protocol: /^https?$/ }).optional(),
 }).strict();
 
+/** Mirrors `CompanySlotBudgetConfig` in src/lib/types.ts (#434). */
+export const CompanySlotBudgetConfigSchema = z.object({
+  enabled: z.boolean().optional(),
+  holdbackHours: z.number().min(0).max(168).optional(),
+  reserveBestFitSlots: z.number().int().min(0).max(10).optional(),
+  immediateReleaseFitScore: z.number().min(0).max(1).optional(),
+  defaultMaxOpenPerCompany: z.number().int().min(1).max(20).optional(),
+  autoPromoteWaitlisted: z.boolean().optional(),
+}).strict();
+
 export const ApplyConfigSchema = z
   .object({
     companyCaps: z.record(z.string().trim().min(1), CompanyApplyCapSchema).optional(),
     useBuiltInCompanyCaps: z.boolean().optional(),
+    companySlots: CompanySlotBudgetConfigSchema.optional(),
     rateLimits: z.record(z.string().min(1), z.object({ perDay: z.number().int().min(0) }).strict()).optional(),
     maxAttempts: z.number().int().min(1).optional(),
     dailyDrainTime: z.string().regex(/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/).optional(),

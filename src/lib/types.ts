@@ -868,9 +868,30 @@ export interface CompanyApplyCap {
   sourceUrl?: string;
 }
 
+/**
+ * How sibling roles at one employer share its remaining budget (#434).
+ * Every field is optional; the defaults live in src/lib/apply/company-slots.ts.
+ */
+export interface CompanySlotBudgetConfig {
+  /** Off => every role is claimable as before. Default true. */
+  enabled?: boolean;
+  /** Hours a newly seen role at a capped employer waits so siblings from the same scan cycle can compete. Default 12. */
+  holdbackHours?: number;
+  /** Slots kept free for a better-fitting arrival while roles are still in their holdback window. Default 1. */
+  reserveBestFitSlots?: number;
+  /** A role at or above this fit (0-1) may use a reserved slot straight away. Default 0.85. */
+  immediateReleaseFitScore?: number;
+  /** A budget of open applications for employers with no cap. Omitted => uncapped employers are not budgeted. */
+  defaultMaxOpenPerCompany?: number;
+  /** Lock the next best waitlisted sibling when a locked role closes or is ignored. Default true. */
+  autoPromoteWaitlisted?: boolean;
+}
+
 export interface ApplyConfig {
   companyCaps?: Record<string, CompanyApplyCap>;
   useBuiltInCompanyCaps?: boolean;
+  /** Best-fit role locking at capped employers (#434). */
+  companySlots?: CompanySlotBudgetConfig;
   /** Local daily drain time (HH:mm in profile.timezone). Omit to disable. */
   dailyDrainTime?: string;
   /**

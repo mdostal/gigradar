@@ -725,6 +725,23 @@ CREATE TABLE IF NOT EXISTS company_apply_holds (
   evidence TEXT, created_at TEXT NOT NULL
 );
 
+-- Which sibling roles at a budgeted employer may spend its remaining slots
+-- (#434). Written only by src/lib/apply/company-slots.ts. 'locked' roles may
+-- be claimed once holdback_until has passed; 'waitlisted' ones wait behind
+-- them and are never evicted; 'released' rows left the running.
+CREATE TABLE IF NOT EXISTS company_role_locks (
+  gig_key        TEXT PRIMARY KEY REFERENCES gigs(key) ON DELETE CASCADE,
+  company_key    TEXT NOT NULL,
+  slot_state     TEXT NOT NULL CHECK (slot_state IN ('locked', 'waitlisted', 'released')),
+  lock_source    TEXT NOT NULL CHECK (lock_source IN ('auto', 'manual')),
+  slot_rank      INTEGER NOT NULL,
+  fit_score      REAL NOT NULL,
+  holdback_until TEXT,
+  rationale      TEXT,
+  updated_at     TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_company_role_locks_company ON company_role_locks(company_key, slot_state, slot_rank);
+
 -- A platform that said "no more for now". While until is in the future
 -- nothing on the platform is claimable, including items enqueued after the
 -- hold was set. One row per platform; written by deferPlatform().
