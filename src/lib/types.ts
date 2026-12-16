@@ -481,7 +481,7 @@ export interface ApplicationTerms {
  * The owner's own company lists for the Market Forensics report
  * (src/lib/store/market-forensics.ts). Empty by default: the core labels
  * no company. Names match whole company names (case, punctuation and legal
- * suffix aside), never substrings, so "Ethos" does not label "Ethos Life".
+ * suffix aside), never substrings, so "Acme" does not label "Acme Life".
  */
 export interface MarketForensicsConfig {
   /** Talent-pool / platform-harvester brands. */

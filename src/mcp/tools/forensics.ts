@@ -43,7 +43,7 @@ export function registerForensicsTools(server: McpServer): void {
         format: z
           .enum(["json", "markdown"])
           .optional()
-          .describe("Output format: 'json' (default) or 'markdown' (includes Freefall export Markdown)."),
+          .describe("Output format: 'json' (default) or 'markdown' (a Markdown snapshot)."),
         anonymize: z
           .boolean()
           .optional()
