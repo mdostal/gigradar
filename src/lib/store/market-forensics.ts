@@ -337,8 +337,45 @@ export function repostChainKey(
   };
 }
 
+const PERSONAL_INCIDENT_COLUMNS = ["sender_name", "sender_email"] as const;
+
+const EMAIL_RE = /[a-z0-9._%+-]+@([a-z0-9-]+(?:\.[a-z0-9-]+)+)/gi;
+
+/** Replaces the local part of every email address with `[redacted]`, keeping the domain. */
+export function redactEmails(text: string): string {
+  return text.replace(EMAIL_RE, (_m, domain: string) => `[redacted]@${domain.toLowerCase()}`);
+}
+
 export function ensureMarketForensicsSchema(db: DatabaseSync): void {
   db.exec(MARKET_FORENSICS_SCHEMA_SQL);
+  // A store created before scam_incidents stopped holding people still has
+  // the sender name/address columns: drop them, and redact any address left
+  // in the free text.
+  const cols = (db.prepare(`PRAGMA table_info(scam_incidents)`).all() as Array<{ name: string }>).map(
+    (c) => c.name,
+  );
+  const stale = PERSONAL_INCIDENT_COLUMNS.filter((c) => cols.includes(c));
+  if (stale.length === 0) return;
+  withTransaction(db, () => {
+    for (const col of stale) db.exec(`ALTER TABLE scam_incidents DROP COLUMN ${col}`);
+    const rows = db
+      .prepare(
+        `SELECT id, entity_name, summary, evidence_excerpt FROM scam_incidents
+         WHERE entity_name LIKE '%@%' OR summary LIKE '%@%' OR evidence_excerpt LIKE '%@%'`,
+      )
+      .all() as Array<{ id: string; entity_name: string; summary: string; evidence_excerpt: string | null }>;
+    const update = db.prepare(
+      `UPDATE scam_incidents SET entity_name = ?, summary = ?, evidence_excerpt = ? WHERE id = ?`,
+    );
+    for (const r of rows) {
+      update.run(
+        incidentSubject(r.entity_name),
+        redactEmails(r.summary),
+        r.evidence_excerpt === null ? null : redactEmails(r.evidence_excerpt),
+        r.id,
+      );
+    }
+  });
 }
 
 export interface StoredRepostChainMember {
@@ -407,9 +444,8 @@ export interface StoredScamIncident {
   id: string;
   occurredAt: string;
   category: ScamCategory;
+  /** The company, platform or sender domain the incident is about; never a person. */
   entityName: string;
-  senderName: string | null;
-  senderEmail: string | null;
   senderDomain: string | null;
   platformFunnelSource: string | null;
   platformFunnelTarget: string | null;
@@ -426,8 +462,9 @@ export interface RecordScamIncidentInput {
   id?: string;
   occurredAt?: string;
   category: ScamCategory;
+  /** A company, platform or domain. An email address here is reduced to its domain. */
   entityName: string;
-  senderName?: string | null;
+  /** Used only to derive `senderDomain`; the address itself is never stored. */
   senderEmail?: string | null;
   senderDomain?: string | null;
   platformFunnelSource?: string | null;
@@ -1237,8 +1274,6 @@ interface ScamIncidentRow {
   occurred_at: string;
   category: ScamCategory;
   entity_name: string;
-  sender_name: string | null;
-  sender_email: string | null;
   sender_domain: string | null;
   platform_funnel_source: string | null;
   platform_funnel_target: string | null;
@@ -1257,8 +1292,6 @@ function mapIncidentRow(r: ScamIncidentRow): StoredScamIncident {
     occurredAt: r.occurred_at,
     category: r.category,
     entityName: r.entity_name,
-    senderName: r.sender_name,
-    senderEmail: r.sender_email,
     senderDomain: r.sender_domain,
     platformFunnelSource: r.platform_funnel_source,
     platformFunnelTarget: r.platform_funnel_target,
@@ -1279,15 +1312,26 @@ function extractDomain(email: string | null | undefined): string | null {
   return email.slice(at + 1).trim().toLowerCase() || null;
 }
 
-function deriveIncidentId(input: RecordScamIncidentInput, occurredAt: string): string {
+/** The subject of an incident: an email address (or a "Name <address>") becomes its domain. */
+function incidentSubject(entityName: string): string {
+  const trimmed = entityName.trim();
+  const match = /[a-z0-9._%+-]+@([a-z0-9-]+(?:\.[a-z0-9-]+)+)/i.exec(trimmed);
+  return match ? match[1]!.toLowerCase() : trimmed;
+}
+
+function deriveIncidentId(
+  input: RecordScamIncidentInput,
+  entityName: string,
+  occurredAt: string,
+): string {
   const hash = crypto
     .createHash("sha256")
     .update(
       JSON.stringify([
         input.category,
-        foldText(input.entityName.trim()),
+        foldText(entityName),
         occurredAt.slice(0, 10),
-        (input.url ?? input.senderEmail ?? input.summary.slice(0, 80)).trim().toLowerCase(),
+        (input.url ?? input.summary.slice(0, 80)).trim().toLowerCase(),
       ]),
     )
     .digest("hex")
@@ -1307,30 +1351,33 @@ export function recordScamIncident(
   if (!(SCAM_SOURCE_CHANNELS as readonly string[]).includes(sourceChannel)) {
     throw new Error(`Invalid scam incident sourceChannel "${sourceChannel}"`);
   }
-  const entityName = input.entityName.trim();
+  // The subject is the company or sender domain, never a person: no sender
+  // name or address is stored, and addresses in free text are redacted.
+  const entityName = incidentSubject(input.entityName);
   if (!entityName) throw new Error("recordScamIncident: entityName is required");
-  const summary = input.summary.trim();
+  const summary = redactEmails(input.summary.trim());
   if (!summary) throw new Error("recordScamIncident: summary is required");
 
   const nowIso = opts?.now ?? new Date().toISOString();
   const occurredAt = input.occurredAt?.trim() || nowIso;
-  const id = input.id?.trim() || deriveIncidentId(input, occurredAt);
-  const senderEmail = input.senderEmail?.trim() || null;
-  const senderDomain = input.senderDomain?.trim().toLowerCase() || extractDomain(senderEmail);
+  const id = input.id?.trim() || deriveIncidentId(input, entityName, occurredAt);
+  const rawDomain = input.senderDomain?.trim();
+  const senderDomain = rawDomain
+    ? rawDomain.replace(/^.*@/, "").toLowerCase() || null
+    : extractDomain(input.senderEmail?.trim() || null);
+  const evidenceExcerpt = input.evidenceExcerpt?.trim() ? redactEmails(input.evidenceExcerpt.trim()) : null;
   const verifiedInt = input.verified === false ? 0 : 1;
 
   db.prepare(
     `INSERT INTO scam_incidents (
-      id, occurred_at, category, entity_name, sender_name, sender_email, sender_domain,
+      id, occurred_at, category, entity_name, sender_domain,
       platform_funnel_source, platform_funnel_target, gig_key, url, summary,
       evidence_excerpt, source_channel, verified, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       occurred_at = excluded.occurred_at,
       category = excluded.category,
       entity_name = excluded.entity_name,
-      sender_name = excluded.sender_name,
-      sender_email = excluded.sender_email,
       sender_domain = excluded.sender_domain,
       platform_funnel_source = excluded.platform_funnel_source,
       platform_funnel_target = excluded.platform_funnel_target,
@@ -1345,15 +1392,13 @@ export function recordScamIncident(
     occurredAt,
     input.category,
     entityName,
-    input.senderName?.trim() || null,
-    senderEmail,
     senderDomain,
     input.platformFunnelSource?.trim() || null,
     input.platformFunnelTarget?.trim() || null,
     input.gigKey?.trim() || null,
     input.url?.trim() || null,
     summary,
-    input.evidenceExcerpt?.trim() || null,
+    evidenceExcerpt,
     sourceChannel,
     verifiedInt,
     nowIso,
