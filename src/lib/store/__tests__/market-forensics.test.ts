@@ -440,9 +440,9 @@ describe("item 5: ghosting cohorts and pulls", () => {
     withDb((db) => {
       seedLedger(db);
       const { ghosting } = getMarketForensicsReport({ db, now: NOW });
-      // 11 applications: silent A1 A2 A7 m1 r1 r2 = 6, expired A3 = 1, rejected 1, positive 1, withdrawn 1
-      expect(ghosting.all).toMatchObject({ total: 11, silent: 6, expired: 1, noResponse: 7, rejected: 1, positive: 1, withdrawn: 1 });
-      expect(ghosting.all.noResponsePct).toBe(63.6);
+      // 10 applications: silent A1 A2 A7 m1 r1 r2 = 6, expired A3 = 1, rejected 1, positive 1, withdrawn 1
+      expect(ghosting.all).toMatchObject({ total: 10, silent: 6, expired: 1, noResponse: 7, rejected: 1, positive: 1, withdrawn: 1 });
+      expect(ghosting.all.noResponsePct).toBe(70);
       // A 4-day-old application with no reply is already counted.
       expect(ghosting.ageBands["0-7"]).toBe(1);
     });
@@ -464,7 +464,7 @@ describe("item 5: ghosting cohorts and pulls", () => {
       expect(c.sameIdRelist).toMatchObject({ total: 1, noResponse: 1, reapplied: 1 });
       expect(c.sameIdRelistUndated).toMatchObject({ total: 1, noResponse: 1 });
       expect(c.multiIdRepost).toMatchObject({ total: 1, noResponse: 1 });
-      expect(c.singlePosting.total).toBe(8);
+      expect(c.singlePosting).toMatchObject({ total: 7, expired: 1, withdrawn: 1 });
       expect(c.sameIdRelist.total + c.sameIdRelistUndated.total + c.multiIdRepost.total + c.singlePosting.total).toBe(
         ghosting.all.total,
       );
@@ -483,6 +483,7 @@ describe("item 5: ghosting cohorts and pulls", () => {
       const gigs = listGigs({}, { db });
       const expected = platformPullRates(gigs, listApplicationLedger({ db }), reportingHistory(gigs, listStageHistory({}, { db })));
       const { pulls } = getMarketForensicsReport({ db, now: NOW });
+      expect(pulls.pulls).toBe(1);
       expect(pulls.pulls).toBe(expected.reduce((s, r) => s + r.pulls, 0));
       expect(pulls.applications).toBe(expected.reduce((s, r) => s + r.applications, 0));
       expect(pulls.byPlatform.map((r) => [r.platform, r.applications, r.pulls]).sort()).toEqual(
@@ -495,7 +496,7 @@ describe("item 5: ghosting cohorts and pulls", () => {
     withDb((db) => {
       seedLedger(db);
       const md = toMarkdownReport(getMarketForensicsReport({ db, now: NOW }));
-      expect(md).toContain("No response: 7 of 11 (63.6%) applications.");
+      expect(md).toContain("No response: 7 of 10 (70%) applications.");
       expect(md).toContain("| Withdrawn (not ghosting, not a reply) | 1 |");
     });
   });

@@ -446,8 +446,10 @@ function classifyApplicationOutcome(
 ): Outcome {
   if ((stage && POSITIVE_STAGES.has(stage)) || gigStatus === "interview") return "positive";
   if (stage === "rejected" || outcomeReason === "rejected") return "rejected";
-  if (stage === "withdrawn" || outcomeReason === "withdrawn") return "withdrawn";
+  if (stage === "withdrawn") return "withdrawn";
+  // The expired stage stores outcome "withdrawn" on the gig (outcomeForStage()), so the stage decides first.
   if (stage === "expired") return "expired";
+  if (outcomeReason === "withdrawn") return "withdrawn";
   return "silent";
 }
 
