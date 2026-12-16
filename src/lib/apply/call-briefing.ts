@@ -1,3 +1,4 @@
+import { gmailMime } from "../outbound/mime.js";
 import { getValidAccessToken, loadTokenSet } from "../auth/oauth2.js";
 import { GMAIL_SEND_PROVIDER, GMAIL_SEND_SCOPE } from "../auth/oauth-providers/gmail.js";
 import { resolveOAuthClientCredentials } from "../auth/oauth-credentials.js";
@@ -64,7 +65,7 @@ export function formatCallBriefing(input: CallBriefingInput): string {
   const headerOrg = input.company?.trim() ? `${input.company.trim()} — ` : "";
   const when = input.startsAt && input.timeZone
     ? `${formatInZone(input.startsAt, input.timeZone)} (${input.timeZone})`
-    : input.startsAt ?? "Time TBD";
+    : input.startsAt ?? "Time not yet scheduled";
 
   const lines: string[] = [
     `${headerOrg}${input.title} (${label})`,
@@ -273,21 +274,6 @@ export async function patchGoogleCalendarEventDescription(opts: {
   return { eventId: updated.id ?? opts.eventId, htmlLink: updated.htmlLink };
 }
 
-function encodeUtf8Subject(subject: string): string {
-  const clean = subject.replace(/[\r\n]+/gu, " ").trim();
-  const words: string[] = [];
-  let chunk = "";
-  for (const ch of clean) {
-    if (Buffer.byteLength(chunk + ch) > 42) {
-      words.push(chunk);
-      chunk = "";
-    }
-    chunk += ch;
-  }
-  if (chunk) words.push(chunk);
-  return words.map((word) => `=?UTF-8?B?${Buffer.from(word).toString("base64")}?=`).join("\r\n ");
-}
-
 /**
  * Emails the call opener + cheatsheet + direct links to notes/pre-work
  * strictly to the operator's own verified Gmail mailbox via GigRadar's
@@ -296,6 +282,7 @@ function encodeUtf8Subject(subject: string): string {
 export async function sendSelfCallBriefingEmail(opts: {
   source: SourceConfig;
   briefing: CallBriefingInput;
+  asciiOnlyDomains?: string[];
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
 }): Promise<{ deliveredTo: string; messageId: string }> {
@@ -321,16 +308,7 @@ export async function sendSelfCallBriefingEmail(opts: {
   const subject = `[Call Cheatsheet] ${org}${opts.briefing.title} (${ROUND_TYPE_LABELS[opts.briefing.type]})`;
   const body = formatCallBriefing(opts.briefing);
 
-  const raw = Buffer.from([
-    `From: ${email}`,
-    `To: ${email}`,
-    `Subject: ${encodeUtf8Subject(subject)}`,
-    "MIME-Version: 1.0",
-    "Content-Type: text/plain; charset=UTF-8",
-    "Content-Transfer-Encoding: base64",
-    "",
-    Buffer.from(body).toString("base64").match(/.{1,76}/gu)?.join("\r\n") ?? "",
-  ].join("\r\n")).toString("base64url");
+  const raw = gmailMime({ from: email, recipient: email, subject, body, asciiOnlyDomains: opts.asciiOnlyDomains });
 
   const response = await doFetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
     method: "POST",

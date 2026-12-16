@@ -1,3 +1,4 @@
+import { applicationProblems } from "../outbound/application.js";
 // Trust math + the full auto-fire decision tree for the
 // graduated-auto-fire-trust epic. See
 // .pHive/epics/graduated-auto-fire-trust/docs/design-discussion.md §3.1/§3.3
@@ -394,7 +395,7 @@ export function evaluateAutoFire(
     if (draft.status === "rejected" || draft.status === "submitting" || draft.status === "submitted") {
       failedChecks.push(`draft is "${draft.status}"`);
     }
-    const problems = draftContentProblems(draft.content);
+    const problems = [...new Set([...draftContentProblems(draft.content), ...applicationProblems(draft.content, gig, config.outbound)])];
     if (problems.length > 0) {
       failedChecks.push(`draft content sanity check failed (${problems.join("; ")})`);
     }

@@ -1,3 +1,5 @@
+import { outboundProfile, requireSafeOutbound, verifyOutboundDraft, type Replacement } from "../outbound/sanitize.js";
+import { outboundSettings } from "../outbound/settings.js";
 // Warm leads (#391), the layer above src/lib/store/warm-leads.ts: finding
 // the people the owner could reach out to about an active gig, asking the
 // owner how they know each one, and turning that into outreach options
@@ -138,6 +140,8 @@ export interface OutreachOption {
   maxLength: number;
   /** A starting draft. [[...]] marks a line the owner writes in their own words; it must be replaced before approval. */
   draft: string;
+  warnings: string[];
+  sanitizedChanges: Replacement[];
 }
 
 export interface WarmOutreachPlan {
@@ -235,6 +239,14 @@ function draftFor(approach: WarmOutreachApproach, lead: WarmLead, application: {
   }
 }
 
+function outreachDestination(lead: WarmLead, channel: string, opts: DbOption) {
+  const person = getPerson(lead.personId, opts);
+  const settings = outboundSettings();
+  const addresses = person?.handles.filter(h => h.channel === channel || (!channel && h.channel === "email")) ?? [];
+  const strict = addresses.some(({ handle }) => outboundProfile({ recipient: handle, ...settings }) === "ascii-strict");
+  return { ...settings, platform: strict ? "ascii-strict" : channel, recipient: channel };
+}
+
 /**
  * Outreach options for one warm lead, calibrated to how the owner knows the
  * person. While the owner has not said how they know them (and how warm it
@@ -250,19 +262,26 @@ export async function planWarmOutreach(leadId: number, opts: DbOption & { config
   if (lead.status === "needs-context") return { ...base, ready: false, options: [] };
   const applied = listApplications(opts).some((application) => application.gigKey === lead.gigKey);
   const via = lead.viaPersonId === null ? undefined : getPerson(lead.viaPersonId, opts)?.name;
-  const options = chooseApproaches(lead, lead.relationship).map(({ approach, why }) => ({
-    approach,
-    label: LABELS[approach],
-    why,
-    guidance: guidanceFor(approach, lead.relationship, lead.desiredOutcome),
-    maxLength: MAX_LENGTH[approach],
-    draft: draftFor(approach, lead, leadView.application, applied, via),
-  }));
+  const destination = outreachDestination(lead, lead.channel ?? "", opts);
+  const options = chooseApproaches(lead, lead.relationship).map(({ approach, why }) => {
+    const checked = verifyOutboundDraft({ ...destination, body: draftFor(approach, lead, leadView.application, applied, via) });
+    return {
+      approach, label: LABELS[approach], why,
+      guidance: guidanceFor(approach, lead.relationship, lead.desiredOutcome),
+      maxLength: MAX_LENGTH[approach],
+      draft: checked.body, warnings: checked.warnings, sanitizedChanges: checked.sanitizedChanges,
+    };
+  });
   return { ...base, ready: true, options };
 }
 
 /** Records the owner's approval of one exact message; refuses a draft whose [[...]] placeholders were not replaced. */
 export function approveWarmOutreach(leadId: number, approval: WarmOutreachApproval, opts: DbOption & { now?: string } = {}): WarmLead {
   if (PLACEHOLDER.test(approval.message)) throw new Error("warm leads: replace every [[...]] placeholder with the owner's own words before approving");
+  const lead = getWarmLead(leadId, opts);
+  if (!lead) throw new Error(`warm leads: no warm lead with id ${leadId}`);
+  const checked = verifyOutboundDraft({ ...outreachDestination(lead, approval.channel, opts), body: approval.message });
+  requireSafeOutbound(checked.warnings);
+  if (checked.sanitizedChanges.length) throw new Error("warm leads: normalize the message and review the exact wording before approval");
   return approveInStore(leadId, approval, opts);
 }

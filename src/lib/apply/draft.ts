@@ -1,3 +1,4 @@
+import { checkApplication } from "../outbound/application.js";
 // LLM-drafted per-gig applications — assisted-apply-drafting epic,
 // draft-generation-foundation story; migrated to the Vercel AI SDK by the
 // llm-provider-harness epic (multi-provider api-key mode — see
@@ -254,6 +255,7 @@ export async function generateDraft(
   avoidedPhrases: readonly string[] = [],
   dependencies?: DraftDependencies,
   coverOnly?: { recipient?: string },
+  outbound?: Config["outbound"],
 ): Promise<DraftContent> {
   const matches = searchProfile(dependencies ? await dependencies.readProfile?.() ?? null : await readProfile(), `${gig.title} ${gig.description ?? ""}`, 8);
   const profileEvidence = matches.flatMap(({ node }) => node.evidence.slice(0, 3));
@@ -421,7 +423,7 @@ export async function generateDraft(
     throw e;
   }
 
-  const draft: DraftContent = { ...result, format, resumeId: resumeFile ? selectedResume?.id : undefined, ...provenance };
+  const draft = checkApplication({ ...result, format, resumeId: resumeFile ? selectedResume?.id : undefined, ...provenance }, gig, outbound);
   if (!context) return draft;
   const sentences = reviewSentences(draft);
   let assessments: z.infer<typeof GroundingSchema>["assessments"] = [];

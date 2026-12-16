@@ -597,6 +597,7 @@ export interface Config {
     killSwitchSetAt?: string;
     rules: AutoFireRuleConfig[];
   };
+  outbound?: { asciiOnlyDomains?: string[] };
   /**
    * The owner's submit policy: who decides when an application is actually
    * sent. See `SubmitPolicyConfig` below and `src/lib/apply/submit-policy.ts`.
@@ -1082,6 +1083,8 @@ export interface Gig {
  * JSON-stringified in `application_drafts.content` (`src/lib/store/`).
  */
 export interface DraftContent {
+  warnings?: string[];
+  sanitizedChanges?: import("./outbound/sanitize.js").Replacement[];
   /** Original generated wording, captured on the first applicant edit. */
   originalWording?: Pick<DraftContent, "coverText" | "answers">;
   grounding?: DraftGrounding;

@@ -711,6 +711,7 @@ export async function stageApplication(
   const generated = await generateDraft(
     r.gig, config.profile, config.applyProfile, credential, format, choice.resumeId ?? null,
     draftPayTerms(r.gig, config), config.content ?? {}, confirmedAnswers, listAvoidedDraftPhrases(storeOpts.db),
+    undefined, undefined, config.outbound,
   );
   const content = choice.resumeId ? {
     ...generated,

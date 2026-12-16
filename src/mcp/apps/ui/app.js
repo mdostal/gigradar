@@ -536,7 +536,10 @@
 
   function saveEdits() {
     var key = state.draft.gigKey;
-    return callTool("update_draft_content", { key: key, coverText: state.draftEdits.coverText, answers: state.draftEdits.answers }).then(function () {
+    return callTool("update_draft_content", { key: key, coverText: state.draftEdits.coverText, answers: state.draftEdits.answers }).then(function (saved) {
+      if (saved.content && saved.content.sanitizedChanges) {
+        return loadDraft(key).then(function () { throw new Error("Text normalized. Review the saved wording before approval."); });
+      }
       tellModel("the user edited the draft for gig " + key + ".");
     });
   }
@@ -586,6 +589,8 @@
     var head = h("header", { class: "detail-head" },
       h("h1", null, gig.title || v.gigKey),
       h("p", { class: "muted" }, [gig.company, gig.sourceId, "drafted " + fmtDate(d.generatedAt)].filter(Boolean).join(" · ")),
+      d.content.warnings ? h("p", { class: "warn" }, d.content.warnings.join(", ")) : null,
+      d.content.sanitizedChanges ? h("p", { class: "muted" }, "Text normalized for delivery. Review the saved wording.") : null,
       h("div", { class: "badges" }, badge(d.status, statusKind), d.content.applicationShape ? badge(d.content.applicationShape) : null),
       h("div", { class: "row-actions" },
         gig.url ? button("Open job page ↗", function () { openExternal(gig.url); }, { kind: "ghost" }) : null,
@@ -602,7 +607,7 @@
             h("textarea", { rows: "4", value: e.answers[q], oninput: function (ev) { e.answers[q] = ev.target.value; updateDirty(); } }));
         }),
         h("div", { class: "row-actions" },
-          h("button", { type: "button", id: "save-edits", class: "btn", disabled: !!state.busy || !draftDirty(), onclick: function () { act("Saving edits", function () { return saveEdits().then(function () { return loadDraft(v.gigKey); }); }); } }, "Save edits"),
+          h("button", { type: "button", id: "save-edits", class: "btn", disabled: !!state.busy || (!draftDirty() && !d.content.warnings), onclick: function () { act("Saving edits", function () { return saveEdits().then(function () { return loadDraft(v.gigKey); }); }); } }, "Save edits"),
           button("Approve", function () { review("approved"); }, { kind: "primary", title: "Approve (saves your edits first). Sends the application only if your submit policy is on-approval." }),
           button("Reject", function () { review("rejected"); }, { kind: "danger" })),
         h("p", { class: "muted small" }, "Approving marks the draft ready. If your submit policy for this gig is on-approval, approving also sends it; otherwise you send it on the job site yourself."));

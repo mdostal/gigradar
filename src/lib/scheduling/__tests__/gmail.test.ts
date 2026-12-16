@@ -58,6 +58,7 @@ describe("Gmail scheduling transport", () => {
     expect(posted).toMatchObject({ method: "POST", headers: { Authorization: "Bearer write-token" } });
     const body = JSON.parse(posted.body);
     expect(body.threadId).toBe("thread");
+    expect(Buffer.from(body.raw, "base64url").toString()).toContain('charset="UTF-8"\r\nContent-Transfer-Encoding: base64');
     expect(Buffer.from(body.raw, "base64url").toString()).toContain("In-Reply-To: <first@example.test>");
   });
 
@@ -75,4 +76,33 @@ describe("Gmail scheduling transport", () => {
     await expect(prepareGmailDelivery(source, request, original, AbortSignal.timeout(1000))).rejects.toThrow("another mailbox");
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+});
+
+it.each(["founder@remail.wellfound.com", "person@relay.test"])("sends pure 7bit including quoted history to %s", async sender => {
+  vi.mocked(loadTokenSet).mockResolvedValue({ accessToken: "token", refreshToken: "refresh", expiresAt: 1, scope: GMAIL_SEND_SCOPE });
+  vi.mocked(resolveOAuthClientCredentials).mockReturnValue({ clientId: "client", clientSecret: "invented" });
+  vi.mocked(getValidAccessToken).mockResolvedValue("token");
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ email: request.account, verified_email: true }))
+    .mockResolvedValueOnce(Response.json({ id: "sent" }));
+  vi.stubGlobal("fetch", fetch);
+  const headers = [{ name: "From", value: sender }, { name: "Message-ID", value: "<first@example.test>" },
+    { name: "Subject", value: "Re: “Meet” — Thu" }];
+  const draft = "I’m free—thanks…\nOn Thu at 1:20\u202fAM:\n> “Hello”";
+  const send = await prepareGmailDelivery(source, { ...request, sender, draft }, { id: "first", payload: { headers } },
+    AbortSignal.timeout(1000), ["relay.test"]);
+  await send();
+  const raw = Buffer.from(JSON.parse(fetch.mock.calls[1]![1].body).raw, "base64url").toString();
+  expect(raw).not.toMatch(/[^\t\r\n -~]|\?{3}/);
+  expect(raw).toContain('Subject: Re: "Meet" -- Thu');
+  expect(raw).toContain('charset="us-ascii"\r\nContent-Transfer-Encoding: 7bit');
+  expect(raw.split("\r\n\r\n")[1]).toBe("I'm free--thanks...\r\nOn Thu at 1:20 AM:\r\n> \"Hello\"");
+});
+
+it.each(["{{name}}", "â€”", "�", "a\u200bb", "café"])("blocks %j before Gmail access", async draft => {
+  const sender = "a@remail.wellfound.com";
+  const headers = [{ name: "From", value: sender }, { name: "Message-ID", value: "<first@example.test>" }];
+  vi.stubGlobal("fetch", vi.fn());
+  await expect(prepareGmailDelivery(source, { ...request, sender, draft }, { id: "first", payload: { headers } },
+    AbortSignal.timeout(1000))).rejects.toThrow("Outbound verification failed");
+  expect(fetch).not.toHaveBeenCalled();
 });

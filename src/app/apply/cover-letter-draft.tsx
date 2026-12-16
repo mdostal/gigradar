@@ -11,6 +11,7 @@ export function CoverLetterDraft({ id, choice }: { id: number; choice: "write" |
         {pending ? "Drafting…" : choice === "write" ? "Draft cover letter" : "Draft short note"}
       </button>
       {result?.error && <p role="alert" className="text-sm">{result.error}</p>}
+      {result?.warnings?.map(warning => <p key={warning} role="alert" className="text-sm">{warning}</p>)}
       {result?.text && <div aria-live="polite">
         <label htmlFor={`letter-${id}`} className="block text-sm">Draft for review</label>
         <textarea key={result.text} id={`letter-${id}`} defaultValue={result.text} rows={5}

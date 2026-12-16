@@ -1,3 +1,4 @@
+import { verifyOutboundDraft } from "../outbound/sanitize.js";
 import { getDb } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import { guessRoundType } from "../inbox/interview-invite.js";
@@ -120,7 +121,9 @@ export function prepareSchedulingRequests(config: Config, opts: DbOption = {}, n
       db.prepare("UPDATE scheduling_requests SET state = 'pending', draft = NULL WHERE id = ? AND state = 'drafted'").run(request.id);
       continue;
     }
-    const draft = buildSchedulingDraft(config.applyProfile, request.meetingType, now);
+    const body = buildSchedulingDraft(config.applyProfile, request.meetingType, now);
+    const checked = body && verifyOutboundDraft({ body, recipient: request.sender, ...config.outbound });
+    const draft = checked && !checked.warnings.length ? checked.body : null;
     db.prepare("UPDATE scheduling_requests SET state = ?, draft = ? WHERE id = ? AND state IN ('pending', 'drafted')")
       .run(draft ? "drafted" : "pending", draft, request.id);
   }
