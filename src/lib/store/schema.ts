@@ -404,6 +404,16 @@ CREATE TABLE IF NOT EXISTS mailbox_runs (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_mailbox_runs_source ON mailbox_runs(source_id, id);
 
+-- The Gmail sweep's memory of messages it already read (#454): a message
+-- read within the last day is not fetched again, so a noisy newsletter is
+-- not re-read on every scan. Ids only, never mail text.
+CREATE TABLE IF NOT EXISTS mailbox_seen_ids (
+  mailbox TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  seen_at TEXT NOT NULL,
+  PRIMARY KEY (mailbox, message_id)
+) STRICT;
+
 -- Receipt filing (#295): every message gigradar moved out of an inbox, or
 -- would move in a dry run. One row per message; \`message_id\` is the id
 -- the sweep knows the message by (\`inbox_followups.message_id\`).

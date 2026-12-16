@@ -4,6 +4,7 @@ import {
 } from "../sources/gmail-digest-source.js";
 import { linkedInboxMessageIds, recordInboxMessages } from "../store/inbox-followups.js";
 import { getDb } from "../store/db.js";
+import { lastOkMailboxRunAt, markMessagesSeen, seenMessageIdsSince } from "../store/mailbox-runs.js";
 import type { DbOption } from "../store/gigs.js";
 import type { SourceConfig } from "../types.js";
 import { recordInboxInteractions } from "../people/inbox.js";
@@ -80,11 +81,65 @@ export async function readCalendarInvite(
   return /BEGIN:VCALENDAR/i.test(text) ? text : undefined;
 }
 
+const DAY_MS = 86_400_000;
+/** The shortest and longest window a recurring sweep reads (#454). */
+const RECURRING_MIN_DAYS = 14;
+const RECURRING_MAX_DAYS = 30;
+/** How many message reads one mailbox has in flight at once. */
+const FETCH_CONCURRENCY = 4;
+/** A message read this recently is not fetched again. */
+const SEEN_TTL_MS = DAY_MS;
+
+export interface GmailSweepOptions extends DbOption {
+  now?: number;
+  /** Read every message back to the oldest application, not just the recent window (#454). */
+  fullHistory?: boolean;
+}
+
+/**
+ * How many days back a sweep of `sourceId` reads (#454). The first sweep
+ * of a mailbox, and an explicit `fullHistory` backfill, reach back to the
+ * oldest application (at least 120 days). Once the mailbox has been read
+ * without error, a recurring sweep reads since that read less two days,
+ * at least 14 and at most 30 days: re-reading the whole history on every
+ * scan tripped Gmail's rate limit.
+ */
+export function gmailLookbackDays(sourceId: string, opts: GmailSweepOptions = {}): number {
+  const db = opts.db ?? getDb();
+  const now = opts.now ?? Date.now();
+  const lastOk = opts.fullHistory ? undefined : lastOkMailboxRunAt(sourceId, { db });
+  if (lastOk) {
+    const sinceDays = Math.ceil((now - Date.parse(lastOk)) / DAY_MS) + 2;
+    return Math.min(RECURRING_MAX_DAYS, Math.max(RECURRING_MIN_DAYS, sinceDays));
+  }
+  const { earliest } = db.prepare("SELECT min(submitted_at) AS earliest FROM applications").get() as { earliest: string | null };
+  const days = earliest ? Math.ceil((now - Date.parse(earliest)) / DAY_MS) + 1 : 120;
+  return Math.max(120, days);
+}
+
+/** Runs `task` over `items`, at most `limit` at a time; results keep the items' order. */
+async function mapLimited<T, R>(items: T[], limit: number, task: (item: T) => Promise<R>): Promise<PromiseSettledResult<R>[]> {
+  const results: PromiseSettledResult<R>[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      try {
+        results[index] = { status: "fulfilled", value: await task(items[index]!) };
+      } catch (reason) {
+        results[index] = { status: "rejected", reason };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
 /** Reads new application mail from one connected Gmail mailbox; resolves to its address. */
 export async function sweepGmailFollowups(
   source: SourceConfig,
   sweptMailboxes: Set<string>,
-  opts: DbOption = {},
+  opts: GmailSweepOptions = {},
 ): Promise<string> {
   const accessToken = await getGmailAccessToken(source);
   const signal = AbortSignal.timeout(30_000);
@@ -93,26 +148,42 @@ export async function sweepGmailFollowups(
   if (!mailbox) throw new Error("Gmail follow-ups could not identify the connected mailbox.");
   if (sweptMailboxes.has(mailbox)) return mailbox;
 
-  const seen = linkedInboxMessageIds(mailbox, opts);
-  const collected: InboxMessage[] = [];
   const db = opts.db ?? getDb();
-  const { earliest } = db.prepare("SELECT min(submitted_at) AS earliest FROM applications").get() as { earliest: string | null };
-  const days = earliest ? Math.ceil((Date.now() - Date.parse(earliest)) / 86_400_000) + 1 : 120;
-  const query = new URLSearchParams({ q: `newer_than:${Math.max(120, days)}d ${FOLLOWUP_QUERY}`, maxResults: "100" });
+  const now = opts.now ?? Date.now();
+  const seen = linkedInboxMessageIds(mailbox, opts);
+  // A full backfill re-reads everything; a recurring sweep skips what it read in the last day.
+  const recentlyRead = opts.fullHistory ? new Set<string>() : seenMessageIdsSince(mailbox, new Date(now - SEEN_TTL_MS).toISOString(), { db });
+  const collected: InboxMessage[] = [];
+  const read: string[] = [];
+  const query = new URLSearchParams({ q: `newer_than:${gmailLookbackDays(source.id, { ...opts, db, now })}d ${FOLLOWUP_QUERY}`, maxResults: "100" });
+  const readOne = async (id: string): Promise<InboxMessage | undefined> => {
+    const raw = await gmailApiFetch(`/messages/${encodeURIComponent(id)}?format=full`, accessToken, signal) as GmailMessage;
+    const message = parseMessage(raw);
+    if (!message) return undefined;
+    const calendar = await readCalendarInvite(raw, (attachmentId) => gmailApiFetch(
+      `/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`, accessToken, signal,
+    ) as Promise<{ data?: string }>);
+    return calendar ? { ...message, calendar } : message;
+  };
   try {
     do {
       const page = await gmailApiFetch(`/messages?${query}`, accessToken, signal) as GmailMessagesListResponse;
-      for (const { id } of page.messages ?? []) {
-        if (seen.has(id)) continue;
+      const ids = (page.messages ?? []).map(({ id }) => id).filter((id) => {
+        if (seen.has(id) || recentlyRead.has(id)) return false;
         seen.add(id);
-        const raw = await gmailApiFetch(`/messages/${encodeURIComponent(id)}?format=full`, accessToken, signal) as GmailMessage;
-        const message = parseMessage(raw);
-        if (!message) continue;
-        const calendar = await readCalendarInvite(raw, (attachmentId) => gmailApiFetch(
-          `/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`, accessToken, signal,
-        ) as Promise<{ data?: string }>);
-        collected.push(calendar ? { ...message, calendar } : message);
-      }
+        return true;
+      });
+      const results = await mapLimited(ids, FETCH_CONCURRENCY, readOne);
+      let failure: unknown;
+      results.forEach((result, index) => {
+        if (result.status === "rejected") {
+          failure ??= result.reason;
+          return;
+        }
+        read.push(ids[index]!);
+        if (result.value) collected.push(result.value);
+      });
+      if (failure !== undefined) throw failure;
       if (!page.nextPageToken) break;
       query.set("pageToken", page.nextPageToken);
     } while (!signal.aborted);
@@ -120,6 +191,7 @@ export async function sweepGmailFollowups(
   } finally {
     // Preserve completed reads if Gmail times out partway through a page.
     recordInboxMessages(mailbox, collected, opts, source.id);
+    markMessagesSeen(mailbox, read, new Date(now).toISOString(), { db });
     // People memory (#301): attach each message to its sender and company.
     // A failure here must not lose the sweep that was just recorded.
     try {
