@@ -54,7 +54,6 @@ import {
   getDb,
   getApplyItem,
   getGig,
-  getApplyItem,
   getPlatformHold,
   markApplyItemSent,
   requeueApplyItem,

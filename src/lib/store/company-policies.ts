@@ -72,3 +72,30 @@ export function clearCompanyHold(company: string, opts: Options = {}) {
     return { companyKey: key };
   });
 }
+
+// Called inside the inbox transaction. A later sweep can contain an older notice.
+export function freezeCompany(company: string, notice: { maxApplications?: number; windowDays?: number; cooldownDays?: number },
+  evidence: string, receivedAt: number, opts: DbOption = {}) {
+  const db = opts.db ?? getDb();
+  const key = canonicalCompanyKey(company);
+  if (!key) return;
+  const now = new Date(receivedAt).toISOString();
+  const { maxApplications, windowDays, cooldownDays } = notice;
+  if (maxApplications && windowDays) {
+    setCompanyCap(company, { maxApplications, windowDays, cooldownDays, note: evidence }, "email-detected", { db, now });
+  }
+  const days = Math.max(cooldownDays || 0, windowDays || (cooldownDays ? 0 : 30));
+  // Every dated submission through receipt expires no later than receipt + window.
+  const until = new Date(receivedAt + days * DAY_MS).toISOString();
+  db.prepare("INSERT INTO company_apply_holds (company_key,company_name,hold_until,reason,source,evidence,created_at) " +
+    "VALUES (?,?,?,'Application limit notice','email-cap',?,?) ON CONFLICT(company_key) DO UPDATE SET " +
+    "hold_until=excluded.hold_until,reason=excluded.reason,source=excluded.source,evidence=excluded.evidence,created_at=excluded.created_at " +
+    "WHERE excluded.hold_until > hold_until").run(key, company, until, evidence, now);
+  const hold = activeCompanyHolds({ db, now }, key)[0]!;
+  const queued = db.prepare("SELECT q.id,COALESCE(g.company,q.company) AS company FROM apply_queue q " +
+    "LEFT JOIN gigs g ON g.key=q.gig_key WHERE q.state IN ('queued','deferred')").all();
+  for (const row of queued) {
+    if (canonicalCompanyKey(String(row.company ?? "")) === key) deferForCompany(Number(row.id), hold.holdUntil, { db, now });
+  }
+  return hold;
+}
