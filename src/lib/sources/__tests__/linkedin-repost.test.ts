@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Profile, SourceConfig } from "../../types.js";
 import { boardListingId } from "../../store/listing-identity.js";
 import { linkedinSource } from "../linkedin.js";
-import { enrichLaddersReposts, industryHintFrom, isLaddersRepost, parseLinkedInPosting } from "../linkedin-repost.js";
+import { enrichLaddersReposts, enrichLinkedInDescriptions, industryHintFrom, isLaddersRepost, parseLinkedInPosting } from "../linkedin-repost.js";
 
 const fixturesDir = fileURLToPath(new URL("./fixtures", import.meta.url));
 const fixture = (name: string) => fs.readFileSync(path.join(fixturesDir, name), "utf8");
@@ -84,5 +84,26 @@ describe("linkedinSource with Ladders reposts", () => {
     expect(await enrichLaddersReposts([gig], (g) => g.externalId, failing)).toEqual([gig]);
     const throwing = vi.fn(async () => { throw new Error("offline"); }) as unknown as typeof fetch;
     expect(await enrichLaddersReposts([gig], (g) => g.externalId, throwing)).toEqual([gig]);
+  });
+});
+
+describe("enrichLinkedInDescriptions (PANT-2813)", () => {
+  const gig = (externalId: string, description?: string) =>
+    ({ sourceId: "linkedin-feed", externalId, title: "Staff Engineer", url: `https://www.linkedin.com/jobs/view/${externalId}/`, ...(description ? { description } : {}) });
+
+  it("reads the full description of a gig that came without one, within the budget", async () => {
+    const fetchImpl = vi.fn(async () => response(fixture("linkedin-posting-ladders-closed.html"))) as unknown as typeof fetch;
+    const out = await enrichLinkedInDescriptions([gig("101"), gig("202", "Already read."), gig("303")], (g) => g.externalId, 1, fetchImpl);
+    expect(vi.mocked(fetchImpl).mock.calls.map(([url]) => String(url))).toEqual(["https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/101"]);
+    expect(out[0]).toMatchObject({ externalId: "101", description: expect.stringContaining("Pay $180K - $210K."), closed: true });
+    expect(out[1]).toEqual(gig("202", "Already read."));
+    expect(out[2]).toEqual(gig("303"));
+  });
+
+  it("leaves a gig as it was when its posting page fails to load", async () => {
+    const failing = vi.fn(async () => response("", false)) as unknown as typeof fetch;
+    expect(await enrichLinkedInDescriptions([gig("101")], (g) => g.externalId, 5, failing)).toEqual([gig("101")]);
+    const throwing = vi.fn(async () => { throw new Error("offline"); }) as unknown as typeof fetch;
+    expect(await enrichLinkedInDescriptions([gig("101")], (g) => g.externalId, 5, throwing)).toEqual([gig("101")]);
   });
 });

@@ -55,6 +55,7 @@ import {
   type ResumeSection,
   type ResumeTemplate,
 } from "./resume-render.js";
+import { csvProseCells, isResumeSafe, resumeHygieneIssues } from "./resume-hygiene.js";
 
 /** The owner's own header facts, from config (`profile.name`, `applyProfile`). */
 export interface ResumeHeader {
@@ -129,11 +130,15 @@ function deploymentUrl(node: CareerNode): string | null {
   return /^https?:\/\//i.test(url) ? url : null;
 }
 
-/** Evidence that backs the node as direct experience, owner answers last. */
+/**
+ * Evidence that backs the node as direct experience, owner answers last.
+ * A raw CSV export row is read as its prose cells (resume-hygiene.ts).
+ */
 function directEvidence(node: CareerNode, opts: DbOption) {
   return listCareerEvidence({ nodeId: node.id }, opts)
     .filter(backsDirectly)
-    .sort((a, b) => Number(a.source.startsWith("answer:")) - Number(b.source.startsWith("answer:")) || a.id - b.id);
+    .sort((a, b) => Number(a.source.startsWith("answer:")) - Number(b.source.startsWith("answer:")) || a.id - b.id)
+    .flatMap((evidence) => csvProseCells(evidence.passage).map((passage) => ({ ...evidence, passage })));
 }
 
 /**
@@ -173,10 +178,11 @@ function graphSourceText(id: string, opts: DbOption): string | undefined {
   return undefined;
 }
 
-/** A sentence a resume may carry: short enough for a bullet, no lack of anything, no placeholder. */
+/** A sentence a resume may carry: short enough for a bullet, no lack of anything, no placeholder, nothing resumeHygieneIssues() rejects. */
 function usableSentence(sentence: string): boolean {
   return sentence.length >= MIN_SENTENCE && sentence.length <= MAX_SENTENCE &&
-    !isSelfDisqualifyingNegativeClaim(sentence) && !hasUnresolvedPlaceholder(sentence) && !/[:;,]$/.test(sentence);
+    !isSelfDisqualifyingNegativeClaim(sentence) && !hasUnresolvedPlaceholder(sentence) && !/[:;,]$/.test(sentence) &&
+    isResumeSafe(sentence);
 }
 
 interface Builder {
@@ -209,12 +215,15 @@ function nameLine(b: Builder, node: CareerNode): ResumeLine {
 /**
  * The evidence sentences of `node` that best speak to the listing: those
  * naming the most requirements first, in evidence order. With none naming a
- * requirement, `fallback` sentences from the top of the evidence.
+ * requirement, `fallback` sentences from the top of the evidence. The
+ * owner's answers are never bullets: they are stored as question and
+ * answer, and back the graph rather than speak for it.
  */
 function bestSentences(b: Builder, node: CareerNode, terms: string[], limit: number, fallback: number, opts: DbOption): ResumeLine[] {
   const id = b.cite(node);
   const seen = new Set<string>();
   const ranked = directEvidence(node, opts)
+    .filter(({ source }) => !source.startsWith("answer:"))
     .flatMap(({ passage }) => splitSentences(passage))
     .filter((sentence) => usableSentence(sentence) && !seen.has(sentence) && !!seen.add(sentence))
     .map((sentence, order) => ({ sentence, order, hits: terms.filter((term) => padded(sentence).includes(term)).length }));
@@ -228,6 +237,47 @@ const latest = (node: CareerNode) => {
   const start = typeof node.attributes.start === "string" ? node.attributes.start : "";
   return end || start;
 };
+
+// Words that say nothing about the role family a title belongs to.
+const TITLE_NOISE = new Set("a an and the of for in at to with on remote hybrid onsite contract contractor fractional freelance interim part full time sr senior jr junior mid level i ii iii iv us usa".split(" "));
+// Abbreviations a listing and a career title may each spell either way.
+const TITLE_ALIASES: Array<[RegExp, string]> = [
+  [/\bfdes?\b/g, "forward deployed engineer"],
+  [/\bcto\b/g, "chief technology officer"],
+  [/\bvp\b/g, "vice president"],
+  [/\bml\b/g, "machine learning"],
+  [/\bai\b/g, "artificial intelligence"],
+];
+function titleWords(title: string): Set<string> {
+  let text = keyTokens(foldText(title)).join(" ");
+  for (const [pattern, expansion] of TITLE_ALIASES) text = text.replace(pattern, expansion);
+  return new Set(text.split(" ").filter((word) => word && !TITLE_NOISE.has(word)));
+}
+const shared = (a: Set<string>, b: Set<string>) => [...a].filter((word) => b.has(word)).length;
+
+/**
+ * The headline for a listing (PANT-2813): the configured headline while it
+ * shares a word with the listing title; otherwise the career title from the
+ * graph that shares the most (the latest on a tie), quoted as held; otherwise
+ * the configured headline as written. A headline is never made up.
+ */
+function alignedHeadline(b: Builder, listingTitle: string, configured: string | undefined, roles: CareerNode[]): ResumeLine[] {
+  const wanted = titleWords(listingTitle);
+  const text = configured?.trim();
+  if (text && shared(titleWords(text), wanted) > 0) return headlineLine(b, text);
+  const best = roles
+    .filter((role) => isResumeSafe(role.name))
+    .map((role) => ({ role, score: shared(titleWords(role.name), wanted) }))
+    .filter(({ score }) => score > 0)
+    .sort((x, y) => y.score - x.score || latest(y.role).localeCompare(latest(x.role)) || x.role.id - y.role.id)[0];
+  if (best) return [{ text: best.role.name, citations: [{ id: b.cite(best.role), quote: best.role.name }] }];
+  return text ? headlineLine(b, text) : [];
+}
+
+function headlineLine(b: Builder, text: string): ResumeLine[] {
+  b.sources.set("profile:headline", text);
+  return [{ text, citations: [{ id: "profile:headline", quote: text }] }];
+}
 
 /** Builds the resume document for a listing, and the requirements it was matched against. */
 export function composeTailoredResume(
@@ -258,7 +308,7 @@ export function composeTailoredResume(
   };
   const rank = (kind: CareerNode["kind"]) =>
     nodes
-      .filter((node) => node.kind === kind)
+      .filter((node) => node.kind === kind && isResumeSafe(node.name))
       .map((node) => ({ node, score: relevance(node) }))
       .sort((a, b) => b.score - a.score || latest(b.node).localeCompare(latest(a.node)) || a.node.id - b.node.id);
 
@@ -270,7 +320,7 @@ export function composeTailoredResume(
     lines: plain
       .filter((e) => e.relation === "role_at" && e.toId === node.id)
       .map((e) => byId.get(e.fromId))
-      .filter((role): role is CareerNode => !!role)
+      .filter((role): role is CareerNode => !!role && isResumeSafe(role.name))
       .sort((x, y) => latest(y).localeCompare(latest(x)) || x.id - y.id)
       .map((role) => nameLine(b, role)),
     bullets: bestSentences(b, node, terms, 2, 0, opts),
@@ -283,7 +333,7 @@ export function composeTailoredResume(
     const linked = (relation: CareerEdge["relation"]) =>
       out.filter((e) => e.relation === relation).map((e) => byId.get(e.toId)).filter((n): n is CareerNode => !!n).sort((x, y) => x.id - y.id);
     const outcomes = linked("achieved")
-      .filter((outcome) => outcome.name.trim().length >= 3 && !isSelfDisqualifyingNegativeClaim(outcome.name) && !hasUnresolvedPlaceholder(outcome.name))
+      .filter((outcome) => outcome.name.trim().length >= 3 && !isSelfDisqualifyingNegativeClaim(outcome.name) && !hasUnresolvedPlaceholder(outcome.name) && isResumeSafe(outcome.name))
       .map((outcome): ResumeLine => ({ text: outcome.name, citations: [{ id: b.cite(outcome), quote: outcome.name }] }));
     const live = linked("deployed_as").flatMap((deployment): ResumeLine[] => {
       const url = deploymentUrl(deployment);
@@ -301,7 +351,7 @@ export function composeTailoredResume(
   const skillIds = [...new Set([...direct.flatMap((r) => r.direct.filter(({ kind }) => kind === "skill").map(({ nodeId }) => nodeId)), ...used])];
   const skills = skillIds
     .map((id) => byId.get(id))
-    .filter((node): node is CareerNode => !!node && node.kind === "skill")
+    .filter((node): node is CareerNode => !!node && node.kind === "skill" && isResumeSafe(node.name))
     .slice(0, MAX_SKILLS)
     .map((node): ResumeLine => {
       const id = b.cite(node);
@@ -313,7 +363,7 @@ export function composeTailoredResume(
     });
   const domains = direct
     .flatMap((r) => r.direct.filter(({ kind }) => kind === "domain").map(({ nodeId }) => byId.get(nodeId)))
-    .filter((node): node is CareerNode => !!node)
+    .filter((node): node is CareerNode => !!node && isResumeSafe(node.name))
     .filter((node, index, all) => all.findIndex(({ id }) => id === node.id) === index)
     .map((node): ResumeLine => ({ text: node.name, citations: [{ id: b.cite(node), quote: node.name }] }));
   const skillEntries: ResumeEntry[] = [];
@@ -331,7 +381,7 @@ export function composeTailoredResume(
       const claim = `${from} transfers to ${to}.`;
       return { text: `${claim} ${rationale.trim()}`, citations: [{ id, quote: claim }, { id, quote: rationale.trim() }] };
     })
-    .filter(({ text }) => splitSentences(text).every((s) => !isSelfDisqualifyingNegativeClaim(s) && !hasUnresolvedPlaceholder(s)));
+    .filter(({ text }) => isResumeSafe(text) && splitSentences(text).every((s) => !isSelfDisqualifyingNegativeClaim(s) && !hasUnresolvedPlaceholder(s)));
   if (transfers.length) sections.push({ title: "Transferable experience", entries: [{ lines: [], bullets: transfers }] });
 
   const profileLine = (key: string, value: string | undefined): ResumeLine[] => {
@@ -348,7 +398,7 @@ export function composeTailoredResume(
     ...(header.links ?? []).flatMap((link, index) => profileLine(`links.${index}`, link)),
   ];
   return {
-    resume: { name, header: [...profileLine("headline", header.headline), ...contact], sections },
+    resume: { name, header: [...alignedHeadline(b, listing.title, header.headline, nodes.filter(({ kind }) => kind === "role")), ...contact], sections },
     sources: b.sources,
     requirements,
   };
@@ -382,6 +432,7 @@ export function reviewTailoredResume(resume: ResumeDocument, sources: Map<string
   lines.forEach((line, n) => {
     answers[`line:${n}`] = line.text;
     if (hasUnresolvedPlaceholder(line.text)) problems.push(`placeholder: ${line.text}`);
+    for (const { code, message } of resumeHygieneIssues(line.text)) problems.push(`hygiene:${code}: "${line.text}" ${message}`);
     for (const sentence of splitSentences(line.text)) {
       const whole = line.citations.filter(({ id }) => sources.get(id)?.includes(sentence));
       if (whole.length) {

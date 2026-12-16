@@ -216,6 +216,12 @@ export const ApplyProfileConfigSchema = z.object({
   defaultResumeId: z.string().optional(),
   /** career-documents epic, persisted-links story: portfolio/GitHub/personal-site links, generalizing linkedInUrl (kept unchanged). */
   links: z.array(z.string()).optional(),
+  /** PANT-2813: tailored resumes in the apply loop, see `ResumeTailoringConfig` in types.ts. */
+  tailoring: z.object({
+    enabled: z.boolean(),
+    minDescriptionChars: z.number().int().min(0).optional(),
+    template: z.enum(["classic", "compact"]).optional(),
+  }).optional(),
 });
 
 /** Mirrors `SourceConfig` in src/lib/types.ts. `settings` is intentionally opaque — never raw secrets. `kind` absent (every hand-written adapter) is today's behavior, byte-identical (llm-custom-sources epic). */
