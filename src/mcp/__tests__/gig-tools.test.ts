@@ -314,14 +314,18 @@ it("reports corrected decisions and advanced platform pulls in both MCP reports"
   setOutcome("braintrust:2", "scope-removed", null, { learnedFrom: "mail", at });
   setOutcome("braintrust:3", "filled", null, { learnedFrom: "mail", at });
   setOutcome("wellfound:9", "rejected", null, { learnedFrom: "mail", at });
+  recordScan([{ sourceId: "catalant", gigs: [makeGig({ sourceId: "catalant", externalId: "4", title: "Consultant" })] }]);
+  recordApplication({ gigKey: "catalant:4", submittedAt: at, channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null });
+  setOutcome("catalant:4", "archived-inactive", null, { learnedFrom: "mail", at });
   const metrics = parseJsonResult(await callTool("get_metrics", { range: "all" }));
   expect(metrics).toMatchObject({ stagesReached: { rejected: 1 } });
   const weekly = parseJsonResult(await callTool("get_weekly_review", { week: "2026-11-02" }));
   for (const report of [metrics, weekly]) {
     expect(report).toMatchObject({
-      outcomeCounts: { rejected: 1, client_pulled: 1, scope_removed: 1, filled: 1, withdrawn: 0 },
+      outcomeCounts: { rejected: 1, client_pulled: 1, scope_removed: 1, archived_inactive: 1, filled: 1, withdrawn: 0 },
       platformPullRates: expect.arrayContaining([
         expect.objectContaining({ platform: "braintrust", applications: 3, pulls: 2, pullRate: 2 / 3, advancedPullRate: 1 }),
+        expect.objectContaining({ platform: "catalant", pullRate: 1 }),
         expect.objectContaining({ platform: "wellfound", pullRate: 0, advancedPullRate: null }),
       ]),
     });

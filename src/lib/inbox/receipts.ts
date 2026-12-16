@@ -65,7 +65,7 @@ export function classifyReceipt(message: InboxMessage): ReceiptVerdict {
   if (classifyMailOutcome(message) !== "confirmation") doubts.add("not-a-confirmation");
   const kind = classifyInboxMessage(message).kind;
   if (kind === "waiting-on-me") doubts.add("asks-for-something");
-  else if (kind === "decline") doubts.add("decision");
+  else if (kind === "decline" || kind === "closed") doubts.add("decision");
   else if (kind !== "confirmation") doubts.add("not-a-confirmation");
 
   if (REQUEST.test(text)) doubts.add("asks-for-something");

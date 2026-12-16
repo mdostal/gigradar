@@ -44,7 +44,7 @@ function namedRoles(message: InboxMessage): CompanyRole[] {
   const update = message.subject.trim().match(/^Update on your application:\s*(.+)$/i);
   if (update) {
     const body = currentMessageBody(message).replace(/\s+/g, " ");
-    const matches = body.matchAll(/\bthe ([^,!?]{1,120}?) role you applied for has been removed\b/gi);
+    const matches = body.matchAll(/\bthe ((?:(?!\bthe )[^,!?]){1,120}?) role you applied for has been removed\b/gi);
     return Array.from(matches, (match) => ({ company: update[1]!, role: match[1]! }));
   }
   const subject = namedRole(message.subject);
