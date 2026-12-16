@@ -148,3 +148,39 @@ export async function enrichLaddersReposts(
   }
   return out;
 }
+
+/** How many listings a scan reads the full description of, unless the source config says otherwise (`settings.descriptionDetails`). */
+export const MAX_DESCRIPTION_DETAILS = 25;
+
+/**
+ * PANT-2813: the full job description for each gig among `gigs` that came
+ * without one, read from LinkedIn's public posting page (at most `limit`
+ * per call; 0 reads none). A tailored resume needs the description to
+ * tailor to. A page that fails to load, or holds no description, leaves its
+ * gig as it was; a page that says the posting is closed marks it closed.
+ */
+export async function enrichLinkedInDescriptions(
+  gigs: Gig[],
+  jobIdOf: (gig: Gig) => string | undefined,
+  limit = MAX_DESCRIPTION_DETAILS,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Gig[]> {
+  let budget = limit;
+  const out: Gig[] = [];
+  for (const gig of gigs) {
+    const jobId = gig.description?.trim() ? undefined : jobIdOf(gig);
+    if (!jobId || !/^\d+$/.test(jobId) || budget <= 0) {
+      out.push(gig);
+      continue;
+    }
+    budget--;
+    try {
+      const res = await fetchImpl(`${LINKEDIN_POSTING_URL}${jobId}`, { headers: { accept: "text/html" } });
+      const posting: Partial<LinkedInPosting> = res.ok ? parseLinkedInPosting(await res.text()) : {};
+      out.push({ ...gig, ...(posting.description && { description: posting.description }), ...(posting.closed && { closed: true }) });
+    } catch {
+      out.push(gig);
+    }
+  }
+  return out;
+}
