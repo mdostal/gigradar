@@ -138,6 +138,15 @@ describe("call-briefing", () => {
     expect(calls[1]?.body).toContain("CALL OPENERS");
   });
 
+  it("refuses a damaged briefing before the send request", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(Response.json({ email: "owner@example.com", verified_email: true }));
+    await expect(sendSelfCallBriefingEmail({
+      source: { id: "gmail-main", kind: "gmail-digest", enabled: true },
+      briefing: { ...sampleInput(), title: "Role â€” details" }, fetchImpl,
+    })).rejects.toThrow("mojibake");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it("emails the call cheatsheet strictly to the verified operator mailbox", async () => {
     const sentPayloads: string[] = [];
     const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {

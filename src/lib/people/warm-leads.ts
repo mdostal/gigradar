@@ -246,7 +246,7 @@ function draftFor(approach: WarmOutreachApproach, lead: WarmLead, application: {
  * nothing.
  */
 function outreachDestination(lead: WarmLead, channel: string, opts: DbOption) {
-  const person = getPerson(lead.viaPersonId ?? lead.personId, opts);
+  const person = getPerson(lead.personId, opts);
   const settings = outboundSettings();
   const addresses = person?.handles.filter(h => h.channel === channel || (!channel && h.channel === "email")) ?? [];
   const strict = addresses.some(({ handle }) => outboundProfile({ recipient: handle, ...settings }) === "ascii-strict");

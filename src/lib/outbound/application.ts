@@ -1,15 +1,12 @@
 import type { Config, DraftContent, Gig } from "../types.js";
-import { outboundProfile, verifyOutboundDraft, type Replacement } from "./sanitize.js";
+import { formProfile, verifyOutboundDraft, type Replacement } from "./sanitize.js";
 
 export function checkApplication(content: DraftContent, gig?: Gig, outbound?: Config["outbound"]) {
-  const hosts = [gig?.url, gig?.applyUrl].map(url => {
-    try { return url ? new URL(url).hostname : ""; } catch { return ""; }
-  });
-  const strict = hosts.some(recipient => outboundProfile({ recipient, platform: gig?.sourceId, ...outbound }) === "ascii-strict");
+  const platform = formProfile(gig?.sourceId, [gig?.url, gig?.applyUrl], outbound?.asciiOnlyDomains);
   const warnings = new Set<string>();
   const sanitizedChanges: Replacement[] = [];
   function check(body: string) {
-    const result = verifyOutboundDraft({ body, platform: strict ? "ascii-strict" : undefined });
+    const result = verifyOutboundDraft({ body, platform });
     result.warnings.forEach(issue => warnings.add(issue));
     sanitizedChanges.push(...result.sanitizedChanges);
     return result.body;

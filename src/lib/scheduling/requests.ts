@@ -1,3 +1,4 @@
+import { verifyOutboundDraft } from "../outbound/sanitize.js";
 import { getDb } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import { guessRoundType } from "../inbox/interview-invite.js";
@@ -106,8 +107,6 @@ export function buildSchedulingDraft(profile: ApplyProfileConfig | undefined, ty
     : null;
   return offer ? `Hi,\n\nThanks for reaching out. I'd be happy to meet. ${offer}\n\nBest` : null;
 }
-
-import { verifyOutboundDraft } from "../outbound/sanitize.js";
 
 export function prepareSchedulingRequests(config: Config, opts: DbOption = {}, now = Date.now(), checkedMail: ReadonlySet<number> = new Set()): void {
   const db = opts.db ?? getDb();

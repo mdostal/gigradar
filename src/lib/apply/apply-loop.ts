@@ -338,6 +338,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     },
     {
       resolveDriver: resolveAtsDriver,
+      asciiOnlyDomains: config.outbound?.asciiOnlyDomains,
       discoverDriverOnPage,
       actuator,
       knowledge: applyKnowledgeFromConfig(config, { db, gigKey: item.gigKey }),

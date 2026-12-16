@@ -20,6 +20,14 @@ export function outboundProfile({ recipient = "", platform = "", asciiOnlyDomain
   return "utf8-clean";
 }
 
+export function formProfile(platform: string | undefined, urls: (string | undefined)[], asciiOnlyDomains?: string[]): OutboundProfile {
+  const strict = urls.some(url => {
+    const recipient = url && URL.canParse(url) ? new URL(url).hostname : "";
+    return outboundProfile({ recipient, platform, asciiOnlyDomains }) === "ascii-strict";
+  });
+  return strict ? "ascii-strict" : "utf8-clean";
+}
+
 const punctuation: Record<string, string> = {
   "—": "--", "–": "-", "‘": "'", "’": "'", "“": '"', "”": '"', "…": "...", "•": "-",
 };

@@ -65,7 +65,7 @@ export function formatCallBriefing(input: CallBriefingInput): string {
   const headerOrg = input.company?.trim() ? `${input.company.trim()} — ` : "";
   const when = input.startsAt && input.timeZone
     ? `${formatInZone(input.startsAt, input.timeZone)} (${input.timeZone})`
-    : input.startsAt ?? "Time TBD";
+    : input.startsAt ?? "Time not yet scheduled";
 
   const lines: string[] = [
     `${headerOrg}${input.title} (${label})`,

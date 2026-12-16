@@ -69,6 +69,8 @@ describe("planWarmOutreach", () => {
     expect(referral!.draft).toContain("[[personal line, in your words: the Lumen platform rewrite]]");
 
     expect(() => approveWarmOutreach(lead.id, { message: referral!.draft, approach: "referral-ask", channel: "linkedin-message", ownerApproved: true }, opts)).toThrow(/placeholder/);
+    expect(referral!.warnings).toContain("unfilled placeholder");
+    expect(() => approveWarmOutreach(lead.id, { message: "Hi â€” Ada", approach: "referral-ask", channel: "email", ownerApproved: true }, opts)).toThrow(/mojibake/);
     const message = referral!.draft.replace(/\[\[[^\]]*\]\]/, "Still think about the Lumen rewrite often.");
     expect(approveWarmOutreach(lead.id, { message, approach: "referral-ask", channel: "linkedin-message", ownerApproved: true }, opts)).toMatchObject({ status: "approved" });
     expect(getWarmLead(lead.id, opts)?.sentAt).toBeNull();
