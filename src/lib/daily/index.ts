@@ -13,6 +13,7 @@ import type { GigStatus, StoredGig } from "../store/types.js";
 import { lineResolver, listDailyActions, type DailyAction } from "./actions.js";
 import { listDailyActivity, type DailyActivity } from "./activity.js";
 import { rankDailyPicks, type DailyPick } from "./brief.js";
+import { companySlotMarks } from "../apply/company-slots.js";
 import { localDay, localDayStartMs, previousDay, readDailyConfig, refreshSlot, type WorkLine } from "./settings.js";
 
 export type { DailyAction, DailyActionKind } from "./actions.js";
@@ -59,8 +60,8 @@ function clock(config: unknown, now: Date) {
   return { lines, timezone, settings, dueRules, assessmentPolicy, day, newSinceMs, slot: refreshSlot(now, timezone, settings.refreshesPerDay) };
 }
 
-function buildPicks(gigs: StoredGig[], groupId: string, c: ReturnType<typeof clock>, now: Date): DailyPick[] {
-  return rankDailyPicks({ gigs, groupId, settings: c.settings, nowMs: now.getTime(), newSinceMs: c.newSinceMs });
+function buildPicks(gigs: StoredGig[], groupId: string, c: ReturnType<typeof clock>, now: Date, opts: DbOption = {}): DailyPick[] {
+  return rankDailyPicks({ gigs, groupId, settings: c.settings, nowMs: now.getTime(), newSinceMs: c.newSinceMs, companySlots: companySlotMarks(opts) });
 }
 
 /**
@@ -78,7 +79,7 @@ export function readDailyBrief(config: unknown, groupId: string, opts: DailyBrie
   const gigs = listGigs({}, db);
   const byKey = new Map(gigs.map((g) => [g.key, g]));
   const stored = getDailyBrief<DailyPick[]>(c.day, groupId, db);
-  const picks = stored?.content ?? buildPicks(gigs, groupId, c, now);
+  const picks = stored?.content ?? buildPicks(gigs, groupId, c, now, db);
   const linesOf = lineResolver(gigs, c.lines);
 
   const raw = config as Pick<import("../types.js").Config, "schedulingPolicy" | "autoFire"> | null | undefined;
@@ -119,7 +120,7 @@ export function refreshDueDailyBriefs(config: unknown, opts: DailyBriefOptions =
   if (due.length === 0) return [];
   const gigs = listGigs({}, { db: opts.db });
   for (const line of due) {
-    saveDailyBrief({ localDay: c.day, groupId: line.id, slot: c.slot, builtAt: now.toISOString(), content: buildPicks(gigs, line.id, c, now) }, { db: opts.db });
+    saveDailyBrief({ localDay: c.day, groupId: line.id, slot: c.slot, builtAt: now.toISOString(), content: buildPicks(gigs, line.id, c, now, { db: opts.db }) }, { db: opts.db });
   }
   return due.map((l) => l.id);
 }

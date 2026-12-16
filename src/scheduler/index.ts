@@ -745,6 +745,10 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
           `gigradar scheduler: stale-gig maintenance — ${retiered} re-tiered, ${rebanded} re-banded, ${archived} archived (expired_unapplied).`,
         );
       }
+      // company-slot budgeting (#434): after this cycle's new, closed and
+      // archived roles, re-rank siblings at budgeted employers so a closed
+      // locked role hands its slot to the best waitlisted one.
+      rebalanceAllCompanySlots(config);
       const summary = {
         finishedAt: new Date(nowFn()).toISOString(),
         found: result.results.length,

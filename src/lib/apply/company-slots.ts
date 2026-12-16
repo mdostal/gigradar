@@ -17,6 +17,7 @@ import {
   clearAutoCompanyRoleLocks,
   countOpenApplications,
   getCompanyRoleLock,
+  listActiveCompanyRoleLocks,
   listCompanyRoleLocks,
   listLockedCompanyKeys,
   listSlotCandidates,
@@ -280,4 +281,27 @@ export function lockCompanyRoles(gigKeys: string[], config: ConfigSource, opts: 
     }
     return plan(companyKey, rows, config, { db, now });
   });
+}
+
+/** What the daily brief shows about one role's slot. */
+export interface CompanySlotMark {
+  slotState: "locked" | "waitlisted";
+  /** Waitlisted siblings behind the employer's locked roles. */
+  waitlistedSiblings: number;
+}
+
+/**
+ * The last stored plan, per role, for read-only surfaces (the daily brief).
+ * Reads company_role_locks as the last claim or rebalance left it; plans nothing.
+ */
+export function companySlotMarks(opts: DbOption = {}): Map<string, CompanySlotMark> {
+  const locks = listActiveCompanyRoleLocks(opts);
+  const waitlisted = new Map<string, number>();
+  for (const lock of locks) {
+    if (lock.slotState === "waitlisted") waitlisted.set(lock.companyKey, (waitlisted.get(lock.companyKey) ?? 0) + 1);
+  }
+  return new Map(locks.map((lock) => [lock.gigKey, {
+    slotState: lock.slotState === "locked" ? "locked" : "waitlisted",
+    waitlistedSiblings: waitlisted.get(lock.companyKey) ?? 0,
+  }]));
 }

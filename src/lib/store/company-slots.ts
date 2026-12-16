@@ -48,6 +48,12 @@ export function listCompanyRoleLocks(companyKey: string, opts: DbOption = {}): C
     .all(companyKey).map(toLock);
 }
 
+/** Every lock row still in the running (locked or waitlisted), across employers. */
+export function listActiveCompanyRoleLocks(opts: DbOption = {}): CompanyRoleLock[] {
+  return (opts.db ?? getDb()).prepare("SELECT * FROM company_role_locks WHERE slot_state <> 'released' ORDER BY company_key, slot_rank")
+    .all().map(toLock);
+}
+
 export function getCompanyRoleLock(gigKey: string, opts: DbOption = {}): CompanyRoleLock | undefined {
   const row = (opts.db ?? getDb()).prepare("SELECT * FROM company_role_locks WHERE gig_key = ?").get(gigKey);
   return row ? toLock(row) : undefined;
@@ -121,13 +127,6 @@ export function releaseCompanyRoleLocks(db: DatabaseSync, companyKey: string, ke
 /** Drops an employer's auto rows (it is no longer budgeted); manual pins stay for when it is again. */
 export function clearAutoCompanyRoleLocks(db: DatabaseSync, companyKey: string) {
   db.prepare("DELETE FROM company_role_locks WHERE company_key = ? AND lock_source = 'auto'").run(companyKey);
-}
-
-/** Releases a role that left the running (ignored, archived, unavailable) so the next plan promotes a sibling. */
-export function releaseCompanyRoleLock(gigKey: string, opts: DbOption & { now?: string } = {}) {
-  (opts.db ?? getDb()).prepare(
-    "UPDATE company_role_locks SET slot_state = 'released', holdback_until = NULL, updated_at = ? WHERE gig_key = ? AND slot_state <> 'released'",
-  ).run(opts.now ?? new Date().toISOString(), gigKey);
 }
 
 /**
