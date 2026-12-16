@@ -41,7 +41,8 @@ export function cleanMailBody(raw: string): { body: string; assessmentDomains: s
   return { body, assessmentDomains, networkingLinks };
 }
 
-function parseMessage(message: GmailMessage): InboxMessage | undefined {
+/** A Gmail API message as the classifiers read it; undefined when it has no date or thread. */
+export function parseGmailMessage(message: GmailMessage): InboxMessage | undefined {
   const receivedAt = Number(message.internalDate);
   if (!Number.isSafeInteger(receivedAt) || receivedAt <= 0 || !message.threadId) return undefined;
   if (message.labelIds?.includes("SENT")) {
@@ -158,7 +159,7 @@ export async function sweepGmailFollowups(
   const query = new URLSearchParams({ q: `newer_than:${gmailLookbackDays(source.id, { ...opts, db, now })}d ${FOLLOWUP_QUERY}`, maxResults: "100" });
   const readOne = async (id: string): Promise<InboxMessage | undefined> => {
     const raw = await gmailApiFetch(`/messages/${encodeURIComponent(id)}?format=full`, accessToken, signal) as GmailMessage;
-    const message = parseMessage(raw);
+    const message = parseGmailMessage(raw);
     if (!message) return undefined;
     const calendar = await readCalendarInvite(raw, (attachmentId) => gmailApiFetch(
       `/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`, accessToken, signal,

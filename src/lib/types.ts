@@ -493,6 +493,21 @@ export interface ApplicationTerms {
 }
 
 /**
+ * The owner's additions to the history import's mail rules
+ * (`historyMailOptions()` in `src/lib/history/importers.ts`).
+ */
+export interface HistoryImportConfig {
+  /**
+   * More senders read as a board, ATS or relay. A domain with a dot matches
+   * it and its subdomains; one without a dot matches that label in any
+   * domain. A `relay` forwards employers' replies to applications it made.
+   */
+  mailPlatforms?: { platform: string; domains: string[]; relay?: boolean }[];
+  /** More noise: regular expressions (case-insensitive) tested on the sender and subject; a match is skipped. */
+  noisePatterns?: string[];
+}
+
+/**
  * The owner's own company lists for the Market Forensics report
  * (src/lib/store/market-forensics.ts). Empty by default: the core labels
  * no company. Names match whole company names (case, punctuation and legal
@@ -629,6 +644,11 @@ export interface Config {
     rules: AutoFireRuleConfig[];
   };
   outbound?: { asciiOnlyDomains?: string[] };
+  /**
+   * The history import's mail rules (#442, `src/lib/history/`). Both lists
+   * add to the built-in ones; see `HistoryImportConfig`.
+   */
+  historyImport?: HistoryImportConfig;
   /**
    * The owner's submit policy: who decides when an application is actually
    * sent. See `SubmitPolicyConfig` below and `src/lib/apply/submit-policy.ts`.
