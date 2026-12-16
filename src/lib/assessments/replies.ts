@@ -80,7 +80,7 @@ export async function sendAssessmentReply(requestId: string, intent: AssessmentS
       .run(request.source, request.key);
     return "answered";
   }
-  const deliver = await (opts.prepareDelivery ?? prepareGmailDelivery)(source, to, thread.original, signal);
+  const deliver = await (opts.prepareDelivery ?? prepareGmailDelivery)(source, to, thread.original, signal, config().outbound?.asciiOnlyDomains);
   const attemptedAt = new Date().toISOString();
   const claimed = withTransaction(db, () => {
     if (!allowed()) return false;

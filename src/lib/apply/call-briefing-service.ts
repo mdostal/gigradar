@@ -113,6 +113,7 @@ export async function emailRoundCallBriefing(
   const sent = await sendSelfCallBriefingEmail({
     source,
     briefing: loaded.input,
+    asciiOnlyDomains: parsedConfig.data.outbound?.asciiOnlyDomains,
     signal: opts.signal,
   });
   return { ...sent, notesUrl: loaded.links.notesUrl };
