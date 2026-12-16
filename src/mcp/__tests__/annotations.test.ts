@@ -178,10 +178,17 @@ const EXPECTED = {
   list_invoices: READ_ONLY,
   sync_invoices: { ...WRITE_OPEN_WORLD, idempotentHint: true },
   check_retainer_burn: READ_ONLY,
+  upsert_workboard_item: WRITE_IDEMPOTENT,
+  list_workboard_items: READ_ONLY,
+  update_workboard_item_status: WRITE_IDEMPOTENT,
+  publish_workboard_widget: WRITE_IDEMPOTENT,
+  list_workboard_widgets: READ_ONLY,
+  delete_workboard_widget: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  list_workboard_events: READ_ONLY,
 } as const;
 
-/** Tools that discard data: the gig merge, and deleting a stored resume (PANT-1558). */
-const DESTRUCTIVE = new Set(["merge_gigs", "remove_resume"]);
+/** Tools that discard data: the gig merge, deleting a stored resume (PANT-1558), and deleting a workboard widget. */
+const DESTRUCTIVE = new Set(["merge_gigs", "remove_resume", "delete_workboard_widget"]);
 
 describe("tool annotations", () => {
   it("every tool carries its expected annotations, title and description", async () => {

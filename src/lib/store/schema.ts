@@ -915,3 +915,72 @@ CREATE TABLE IF NOT EXISTS cardea_handoff_events (
 
 CREATE INDEX IF NOT EXISTS idx_cardea_handoff_events_pid ON cardea_handoff_events(placeholder_id);
 `;
+
+/**
+ * Workboard & AI Custom Component Canvas schema.
+ * Executed idempotently during openConnection() so existing databases gain
+ * workboard_items, workboard_widgets, and workboard_events without a manual
+ * migration step.
+ */
+export const WORKBOARD_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS workboard_items (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  slug          TEXT NOT NULL UNIQUE,
+  title         TEXT NOT NULL,
+  summary       TEXT NOT NULL DEFAULT '',
+  details_md    TEXT NOT NULL DEFAULT '',
+  category      TEXT NOT NULL DEFAULT 'action'
+                  CHECK (category IN ('action', 'draft', 'follow_up', 'grant', 'infra', 'completed')),
+  priority      TEXT NOT NULL DEFAULT 'normal'
+                  CHECK (priority IN ('urgent', 'high', 'normal', 'low')),
+  status        TEXT NOT NULL DEFAULT 'open'
+                  CHECK (status IN ('open', 'in_progress', 'waiting', 'approved', 'sent', 'done', 'skipped')),
+  owner         TEXT NOT NULL DEFAULT 'mathew'
+                  CHECK (owner IN ('mathew', 'assistant', 'agent')),
+  source_label  TEXT,
+  source_url    TEXT,
+  metadata_json TEXT,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  completed_at  TEXT
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_workboard_items_status_priority
+  ON workboard_items(status, priority);
+
+CREATE TABLE IF NOT EXISTS workboard_widgets (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  slug         TEXT NOT NULL UNIQUE,
+  title        TEXT NOT NULL,
+  description  TEXT NOT NULL DEFAULT '',
+  widget_type  TEXT NOT NULL
+                 CHECK (widget_type IN ('checklist', 'email-draft', 'calendar-strip', 'metric-grid', 'collapsible-doc', 'custom-html')),
+  tab_group    TEXT NOT NULL DEFAULT 'custom'
+                 CHECK (tab_group IN ('queue', 'drafts', 'custom', 'completed')),
+  payload_json TEXT,
+  html_content TEXT,
+  height_px    INTEGER NOT NULL DEFAULT 420,
+  pinned       INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+  sort_order   INTEGER NOT NULL DEFAULT 100,
+  created_by   TEXT NOT NULL DEFAULT 'agent',
+  created_at   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_workboard_widgets_tab_sort
+  ON workboard_widgets(tab_group, sort_order);
+
+CREATE TABLE IF NOT EXISTS workboard_events (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  item_id    INTEGER REFERENCES workboard_items(id) ON DELETE SET NULL,
+  widget_id  INTEGER REFERENCES workboard_widgets(id) ON DELETE SET NULL,
+  actor      TEXT NOT NULL DEFAULT 'agent',
+  action     TEXT NOT NULL,
+  note       TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_workboard_events_created_at
+  ON workboard_events(created_at DESC);
+`;
+

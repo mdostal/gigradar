@@ -17,7 +17,7 @@ import path from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { getDefaultDbPath } from "./path.js";
 import { backfillStageHistory, repairUndatedMailRejections } from "./application-stages.js";
-import { SCHEMA_SQL, TRACKER_RUNS_SQL } from "./schema.js";
+import { SCHEMA_SQL, TRACKER_RUNS_SQL, WORKBOARD_SCHEMA_SQL } from "./schema.js";
 
 // `node:sqlite` is loaded via createRequire (not a static `import`) so a
 // missing --experimental-sqlite flag surfaces as our own explainable error
@@ -102,6 +102,7 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   execWithBusyRetry(db, "PRAGMA journal_mode = WAL", busyTimeoutMs);
   db.exec("PRAGMA foreign_keys = ON");
   execWithBusyRetry(db, SCHEMA_SQL, busyTimeoutMs);
+  execWithBusyRetry(db, WORKBOARD_SCHEMA_SQL, busyTimeoutMs);
   ensureColumn(db, "inbox_followups", "mail_outcome", "TEXT");
   ensureColumn(db, "inbox_followups", "sender_domain", "TEXT");
   ensureColumn(db, "inbox_followups", "sender", "TEXT");

@@ -55,6 +55,7 @@ import { registerEngagementTools } from "./tools/engagements.js";
 import { registerEpisodeTools } from "./tools/episodes.js";
 import { registerT3ApplyTools } from "./tools/t3-apply.js";
 import { registerTailoredResumeTools } from "./tools/tailored-resumes.js";
+import { registerWorkboardTools } from "./tools/workboard.js";
 import { registerCurrentProcess } from "../lib/status/code-freshness.js";
 
 // Registers every built-in source's side-effecting registerSource() call —
@@ -123,6 +124,7 @@ export function createServer(): McpServer {
   registerEpisodeTools(server);
   registerEngagementTools(server);
   registerTailoredResumeTools(server);
+  registerWorkboardTools(server);
   registerApps(server);
   return server;
 }
