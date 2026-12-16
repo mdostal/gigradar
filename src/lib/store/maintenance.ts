@@ -35,10 +35,11 @@
 // needs no score population at all (match-band.ts's computeMatchBand()
 // is a pure per-gig rate check) — so it's always safe to recompute here,
 // even for a group whose tier this pass otherwise skips.
+import { detectCompAnomaly, flagCompAnomaly } from "../matching/comp-detection.js";
 import { computeMatchBand, resolveNearBandTolerancePct } from "../matching/match-band.js";
 import { tier as classifyTier } from "../matching/tiering.js";
 import type { Config, Gig, GroupConfig, MatchBand } from "../types.js";
-import { type DbOption, listGigs, setMatchBand, setOutcome, setStatus, setTier } from "./gigs.js";
+import { type DbOption, listGigs, setCompAnomaly, setMatchBand, setOutcome, setStatus, setTier } from "./gigs.js";
 
 /** Real, tunable defaults — stated explicitly here, not buried. */
 export const RETIER_AFTER_DAYS = 3;
@@ -71,6 +72,7 @@ function resolveScopedGroups(gig: Gig, config: Config): GroupConfig[] {
  * has no such restriction).
  */
 export function runStaleGigMaintenance(config: Config, opts: DbOption & { now?: number } = {}): StaleGigMaintenanceResult {
+  backfillCompAnomalies(config, opts);
   const now = opts.now ?? Date.now();
   const gigs = listGigs({ status: "new" }, opts);
 
@@ -115,4 +117,17 @@ export function runStaleGigMaintenance(config: Config, opts: DbOption & { now?: 
   }
 
   return { retiered, rebanded, archived };
+}
+
+/** Offline sweep. Live scans can subsequently verify these provisional flags. */
+export function backfillCompAnomalies(config: Config, opts: DbOption = {}) {
+  let flagged = 0;
+  for (const gig of listGigs({ status: "new" }, opts)) {
+    if (gig.compAnomaly || !gig.rate) continue;
+    const triggers = detectCompAnomaly(gig);
+    if (!triggers.length) continue;
+    setCompAnomaly(gig.key, flagCompAnomaly(gig.rate, triggers), { ...opts, config });
+    flagged++;
+  }
+  return flagged;
 }

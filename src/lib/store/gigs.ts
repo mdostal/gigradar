@@ -6,7 +6,9 @@ import { sameCompanyRole } from "../apply/dedupe.js";
 import { JOB_BOARD_SOURCE_IDS, listingIdsOf as boardListingIdsOf } from "./listing-identity.js";
 import { resolveJobUrl } from "../apply/job-url.js";
 import type { DatabaseSync } from "node:sqlite";
-import type { CompAnomaly, Gig, RankBucketAssignment } from "../types.js";
+import { matchGroups } from "../matching/group-match.js";
+import { assignRankBucket } from "../matching/rank-bucket.js";
+import type { Config, CompAnomaly, Gig, RankBucketAssignment } from "../types.js";
 import { getDb, withTransaction } from "./db.js";
 import { recordUndatedApplication, syncStageFromGigStatus, syncStageFromOutcome, writeStage, type StageChangeMeta, type StageSource } from "./application-stages.js";
 import type { GigFilter, GigStatus, OutcomeReason, ScanSummary, SourceScanBatch, StoredGig } from "./types.js";
@@ -815,5 +817,44 @@ export function setRankBucket(key: string, groupId: string, assignment: RankBuck
       matched_rank_buckets: JSON.stringify(current),
       key,
     });
+  });
+}
+
+/** Update compensation and dependent scores atomically without marking a gig seen.
+ * Queue claims read the current rate directly via privatePayPriority. */
+export function setCompAnomaly(key: string, flag: CompAnomaly, opts: DbOption & { config: Config }) {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    const gig = getGig(key, { db });
+    if (!gig) throw new Error("Unknown gig");
+    if (flag.source !== "manual" && gig.compAnomaly) return gig.compAnomaly;
+    gig.compAnomaly = flag;
+    gig.rate = flag.correctedRate ?? flag.originalRate;
+    const { sources, groups, profile } = opts.config;
+    const ids = sources.find(s => s.id === gig.sourceId)?.groupIds;
+    const scoped = groups.filter(g => !ids || ids.includes(g.id));
+    const populations: Record<string, number[]> = {};
+    const buckets = { ...gig.matchedRankBuckets };
+    for (const group of scoped) {
+      if (group.tierScoring?.kind === "percentile") populations[group.id] = listGroupScores(group.id, { db });
+      if (group.rankBuckets?.length && buckets[group.id]?.source !== "manual") {
+        const { bucket } = assignRankBucket(gig, group.rankBuckets);
+        buckets[group.id] = { bucket, source: "rule", confirmed: true };
+      }
+    }
+    const result = matchGroups(gig, scoped, profile, populations);
+    const primary = scoped[0]?.id;
+    const matched = result.matchedGroupIds.filter(id => gig.aiFlags?.[id]?.confirmed !== false);
+    db.prepare(`UPDATE gigs SET comp_anomaly=?, rate_min=?, rate_max=?, rate_unit=?,
+      matched_group_ids=?, matched_group_tiers=?, matched_group_scores=?, matched_group_bands=?,
+      matched_group_profile_ids=?, matched_rank_buckets=?, tier=?, match_score=?, match_band=?,
+      matched_profile_ids=?, rank_bucket=? WHERE key=?`).run(
+      JSON.stringify(flag), gig.rate.min ?? null, gig.rate.max ?? null, gig.rate.unit,
+      JSON.stringify(matched), JSON.stringify(result.groupTiers), JSON.stringify(result.groupScores),
+      JSON.stringify(result.groupBands), JSON.stringify(result.groupProfileIds), JSON.stringify(buckets),
+      result.groupTiers[primary] ?? null, result.groupScores[primary] ?? null, result.groupBands[primary] ?? null,
+      JSON.stringify(result.groupProfileIds[primary] ?? []), JSON.stringify(buckets[primary]) ?? null, key,
+    );
+    return flag;
   });
 }

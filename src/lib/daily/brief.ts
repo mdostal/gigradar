@@ -10,9 +10,10 @@ import type { StoredGig } from "../store/types.js";
 import type { Gig, Tier } from "../types.js";
 import type { DailyBriefSettings } from "./settings.js";
 
-const DAY_MS = 86_400_000;
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 export { annualPostedPay } from "../matching/posted-pay.js";
+
+const DAY_MS = 86_400_000;
 
 export interface DailyPick {
   gigKey: string;
