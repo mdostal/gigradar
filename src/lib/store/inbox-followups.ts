@@ -53,7 +53,7 @@ export function linkedInboxMessageIds(mailbox: string, opts: DbOption = {}): Set
   const db = opts.db ?? getDb();
   const rows = db.prepare(`
     SELECT message_id FROM inbox_followups
-    WHERE mailbox = ? AND (kind = 'sent' OR (sweep_checked = 1 AND assessment_checked = 1 AND mail_outcome IS NOT NULL
+    WHERE mailbox = ? AND (kind = 'sent' OR (closure_checked = 1 AND sweep_checked = 1 AND assessment_checked = 1 AND mail_outcome IS NOT NULL
       AND (gig_key IS NOT NULL OR (mail_outcome = 'other' AND kind = 'pitch-or-scam'))))
   `).all(mailbox) as { message_id: string }[];
   return new Set(rows.map((row) => row.message_id));
@@ -83,10 +83,12 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         gig_key = excluded.gig_key, subject = excluded.subject, kind = excluded.kind,
         action = excluded.action, mail_outcome = excluded.mail_outcome, sender_domain = excluded.sender_domain
       WHERE inbox_followups.mail_outcome IS NULL
+        OR (excluded.mail_outcome = 'closed' AND inbox_followups.mail_outcome <> 'closed'
+          AND excluded.gig_key IS NOT NULL AND inbox_followups.gig_key = excluded.gig_key)
         OR (inbox_followups.gig_key IS NULL AND excluded.gig_key IS NOT NULL)
     `);
     const saveReceipt = db.prepare("UPDATE inbox_followups SET receipt = ? WHERE mailbox = ? AND message_id = ?");
-    const markAssessmentChecked = db.prepare("UPDATE inbox_followups SET assessment_checked = 1 WHERE mailbox = ? AND message_id = ? AND assessment_checked = 0");
+    const markChecked = db.prepare("UPDATE inbox_followups SET assessment_checked = 1, closure_checked = 1 WHERE mailbox = ? AND message_id = ?");
     const saveSent = db.prepare(`
       INSERT INTO inbox_followups (mailbox, message_id, thread_id, received_at, kind)
       VALUES (?, ?, ?, ?, 'sent') ON CONFLICT(mailbox, message_id) DO NOTHING
@@ -97,13 +99,14 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
     `);
     const newerDecision = db.prepare(`
       SELECT 1 FROM inbox_followups
-      WHERE gig_key = ? AND mail_outcome IN ('rejection', 'interview', 'offer')
+      WHERE gig_key = ? AND mail_outcome IN ('closed', 'rejection', 'interview', 'offer')
         AND (received_at, mail_outcome = 'rejection', message_id, mailbox) > (?, ?, ?, ?)
       LIMIT 1
     `);
     const application = db.prepare("SELECT 1 FROM applications WHERE gig_key = ?");
     const gigStatus = db.prepare(`
-      SELECT g.status, g.outcome_reason, g.outcome_note, a.submitted_at, a.date_known, a.stage,
+      SELECT g.status, g.outcome_source, g.outcome_reason, g.outcome_note, a.submitted_at, a.date_known, a.stage,
+        (SELECT h.evidence FROM application_stage_history h WHERE h.gig_key = g.key AND h.kind = 'stage' ORDER BY h.id DESC LIMIT 1) AS stage_evidence,
         (SELECT h.learned_from FROM application_stage_history h WHERE h.gig_key = g.key AND h.kind = 'stage' ORDER BY h.id DESC LIMIT 1) AS stage_source
       FROM gigs g LEFT JOIN applications a ON a.gig_key = g.key WHERE g.key = ?
     `);
@@ -118,9 +121,10 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
       const classifiedOutcome = classifyMailOutcome(message);
       const domain = senderDomain(message.sender);
       const text = currentMessageText(message);
-      const deadlines = classifiedOutcome === "rejection" ? [] : extractDeadlines(text, message.receivedAt);
+      const terminal = classifiedOutcome === "rejection" || classifiedOutcome === "closed";
+      const deadlines = terminal ? [] : extractDeadlines(text, message.receivedAt);
       const assessmentContext = { relativeTo: message.receivedAt, domains: [...(message.assessmentDomains ?? []), ...(domain ? [domain] : [])] };
-      const request = classifiedOutcome === "rejection" ? undefined : extractAssessment(text, assessmentContext);
+      const request = terminal ? undefined : extractAssessment(text, assessmentContext);
       const outcome = classifiedOutcome === "other" && request ? "assessment" : classifiedOutcome;
       const at = new Date(message.receivedAt).toISOString();
       let gig: Gig | undefined;
@@ -140,13 +144,13 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
           }
         }
       }
-      if (sourceId && outcome !== "rejection" && !message.calendar && isSchedulingRequest(text)) {
+      if (sourceId && !terminal && !message.calendar && isSchedulingRequest(text)) {
         recordSchedulingRequest({
           channel: "mail", account: mailbox, threadId: message.threadId, messageId: message.id,
           gigKey: gig?.key, sourceId, sender: message.sender, receivedAt: message.receivedAt, text,
         }, { db });
       }
-      if (outcome !== "rejection" && !message.calendar) {
+      if (!terminal && !message.calendar) {
         recordUnscheduledCallPlaceholderSync({
           channel: "mail",
           threadId: message.threadId,
@@ -218,7 +222,7 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
           mail: { sourceId, account: mailbox, threadId: message.threadId, messageId: message.id, sender: message.sender, receivedAt: message.receivedAt },
         }, { db });
       }
-      markAssessmentChecked.run(mailbox, message.id);
+      markChecked.run(mailbox, message.id);
       // Receipt filing (#295): the body is not kept, so whether this is only a receipt is decided now.
       saveReceipt.run(Number(classifyReceipt(message).receipt), mailbox, message.id);
       if (!gig) continue;
@@ -240,7 +244,7 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
       }
       const scanExpiry = (current?.stage === "expired" && current.stage_source === "scan") ||
         (typeof current?.outcome_note === "string" && current.outcome_note.startsWith("Listing disappeared from "));
-      if (current?.status === "ignored" || (current?.outcome_reason === "withdrawn" && !(scanExpiry && outcome === "rejection"))) continue;
+      if (current?.status === "ignored" || (current?.outcome_reason === "withdrawn" && !(scanExpiry && terminal))) continue;
       if (beforeSubmission) continue;
 
       if (outcome === "confirmation") {
@@ -254,6 +258,22 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
           if (current?.stage && (outcome === "offer" || ["applied", "viewed", "assessment", "ghosted"].includes(String(current.stage)))) {
             setApplicationStage(gig.key, outcome, { source: "mail", evidence: learned.evidence, at }, { db });
           }
+          continue;
+        }
+        if (outcome === "closed" && classification.kind === "closed") {
+          // Legacy rows have no outcome_source. Require the original label in
+          // history, or a reclassification of this exact message.
+          if (current?.outcome_source === "manual") continue;
+          if (current?.stage === "rejected") {
+            const coarse = current.stage_source === "tracker" && /^not selected(?: \(|$)/i.test(String(current.stage_evidence));
+            const sameMail = current.stage_source === "mail" && current.stage_evidence === learned.evidence;
+            if ((!coarse && !sameMail) || db.prepare(
+              "SELECT 1 FROM inbox_followups WHERE gig_key = ? AND mail_outcome = 'rejection' LIMIT 1",
+            ).get(gig.key)) continue;
+          }
+          if (!current?.stage) recordUndatedApplication(db, gig.key, { source: "mail", evidence: learned.evidence, at });
+          setStatus(gig.key, "archived", learned);
+          setOutcome(gig.key, classification.reason, learned.evidence, learned);
           continue;
         }
         if (outcome === "rejection" && !current?.stage) {
@@ -285,7 +305,7 @@ export function listInboxFollowups(gigs: Gig[], includeUnlinked = true, opts: Db
 
   return rows.flatMap((row) => {
     const gig = row.gig_key ? byKey.get(row.gig_key) : undefined;
-    if ((row.gig_key && !gig) || (!row.gig_key && !includeUnlinked) || gig?.outcomeReason === "rejected") return [];
+    if ((row.gig_key && !gig) || (!row.gig_key && !includeUnlinked) || gig?.outcomeReason === "rejected" || (gig?.status === "archived" && gig.outcomeSource === "email")) return [];
     return [{
       subject: row.subject,
       sender: row.sender,
@@ -303,7 +323,7 @@ export function listMailOutcomeHistory(gigKey: string, opts: DbOption = {}) {
   const db = opts.db ?? getDb();
   return db.prepare(`
     SELECT message_id AS messageId, mail_outcome AS outcome, received_at AS receivedAt
-    FROM inbox_followups WHERE gig_key = ? AND mail_outcome IN ('confirmation', 'rejection', 'interview', 'assessment', 'offer')
+    FROM inbox_followups WHERE gig_key = ? AND mail_outcome IN ('confirmation', 'closed', 'rejection', 'interview', 'assessment', 'offer')
     ORDER BY received_at, message_id, mailbox
   `).all(gigKey) as { messageId: string; outcome: MailOutcome; receivedAt: number }[];
 }
@@ -316,7 +336,7 @@ export function listInboxOutcomes(opts: DbOption = {}, unmatchedOnly = false) {
   const db = opts.db ?? getDb();
   const rows = db.prepare(`
     SELECT mailbox, message_id, thread_id, subject, mail_outcome, sender_domain, received_at, gig_key
-    FROM inbox_followups WHERE (? = 0 OR gig_key IS NULL) AND mail_outcome IN ('confirmation', 'rejection', 'interview', 'assessment', 'offer')
+    FROM inbox_followups WHERE (? = 0 OR gig_key IS NULL) AND mail_outcome IN ('confirmation', 'closed', 'rejection', 'interview', 'assessment', 'offer')
     ORDER BY received_at DESC, message_id DESC, mailbox
   `).all(Number(unmatchedOnly)) as {
     gig_key: string | null; mailbox: string; message_id: string; thread_id: string; subject: string | null;
