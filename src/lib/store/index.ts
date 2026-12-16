@@ -152,7 +152,10 @@ export type {
 } from "./types.js";
 
 export {
+  HISTORY_MATCH_WINDOW_DAYS,
   countRecentApplications,
+  enrichApplication,
+  findRecordedApplication,
   importApplications,
   listApplicationLedger,
   listApplications,
@@ -162,7 +165,23 @@ export {
   setApplicationStage,
   setApplicationThread,
 } from "./applications.js";
-export type { ApplicationLedgerEntry, ImportedApplication, ImportedApplicationResult, StageHistoryEntry } from "./applications.js";
+export type {
+  ApplicationEnrichment,
+  ApplicationLedgerEntry,
+  ImportedApplication,
+  ImportedApplicationResult,
+  RecordedApplicationMatch,
+  StageHistoryEntry,
+} from "./applications.js";
+// Estimated, unconfirmed application volume (#442), kept apart from `applications`.
+export {
+  deleteApplicationCohort,
+  getApplicationCohort,
+  listApplicationCohorts,
+  upsertApplicationCohort,
+  validateApplicationCohort,
+} from "./application-cohorts.js";
+export type { ApplicationCohort, ApplicationCohortInput } from "./application-cohorts.js";
 export { APPLICATION_STAGES, STAGE_SOURCES, gigStatusForStage, isApplicationStage, outcomeForStage } from "./application-stages.js";
 export type { ApplicationStage, StageChange, StageChangeMeta, StageSource } from "./application-stages.js";
 
