@@ -201,6 +201,11 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `propose_config_edit` | read-only | Dry run of `save_config_section` with the same arguments: validates the edit and returns every value that would change (`path`, `before`, `after`; floors and secrets masked). Writes nothing; the agent shows the changes and saves only after the user approves. |
 | `save_config_section` | write | Replace whole sections: `profile`, `groups` (needs, role area, rates, rank buckets), `schedule` (cron), and the auto-draft / notify / auto-prep toggles. Validated before anything is written. |
 | `update_account` | write, idempotent | Add an account, replace the one with the same id, or remove one (`removeId`). `signIn.credentialRef` takes only an `env:` reference. Never edits a profile on the platform. |
+| `get_market_forensics` | read-only | Export the analytics-only Market Forensics snapshot (JSON or Markdown): pulled/reappeared KPIs, the ghosting headline (no response / all applications, with an age-band breakdown and non-overlapping cohorts), top repeat-reposting entities, platform-harvester funnels, scam taxonomy. Anonymized by default (entities become `Entity #n`); `named: true` exports real names with the evidence reference beside every row. A staffing-agency, aggregator or platform-harvester kind without stored evidence reads "unverified". |
+| `sync_repost_chains` | write, idempotent | Rebuild cross-ID repost chains into `repost_chains` and `repost_chain_members` in strictly analytics-only mode (`analytics_only = 1`), preserving notes and manual/email-imported members. |
+| `list_scam_incidents` | read-only | List logged scam, platform-harvesting, impersonation, and ghost-repost incidents with filters and pagination. |
+| `record_scam_incident` | write, idempotent | Create or idempotently update a scam, platform-harvester funnel, or market-weirdness incident in `scam_incidents`. The subject is a company or sender domain: no person's name or email address is stored. |
+| `record_entity_evidence` | write, idempotent | Store the evidence (receipt message id, listing URLs, or repost chain id) that lets an entity be labeled staffing agency, aggregator or platform harvester. |
 
 ### Submitting
 
