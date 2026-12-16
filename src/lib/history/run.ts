@@ -81,6 +81,8 @@ export interface HistoryImportArgs {
   /** Path of a JSON file holding a cohort or a list of them. */
   cohortPath?: string;
   dryRun?: boolean;
+  /** Mail records a new application only from a receipt (see HistoryImportInput.receiptsOnly). */
+  receiptsOnly?: boolean;
 }
 
 export interface HistoryImportRun {
@@ -144,6 +146,6 @@ export async function runApplicationHistoryImport(args: HistoryImportArgs, deps:
     }
   }
 
-  const report = importApplicationHistory({ linkedinCsv, mail, cohorts, dryRun: args.dryRun }, opts);
+  const report = importApplicationHistory({ linkedinCsv, mail, cohorts, dryRun: args.dryRun, receiptsOnly: args.receiptsOnly }, opts);
   return { report, mailboxesRead, mailboxErrors };
 }

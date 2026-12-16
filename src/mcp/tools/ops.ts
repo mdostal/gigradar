@@ -256,6 +256,7 @@ export function registerOpsTools(server: McpServer): void {
         gmailSince: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Read Gmail mail received since this date (YYYY-MM-DD)."),
         mailboxes: z.array(z.string().trim().min(1)).optional().describe("Only these Gmail mailbox source ids; default every enabled one."),
         dryRun: z.boolean().optional().describe("Report what would change and write nothing."),
+        receiptsOnly: z.boolean().optional().describe("Mail records a new application only from a receipt; a rejection or reply alone is reported unresolved."),
         upsertCohort: z.object({
           cohortKey: z.string().trim().min(1).max(100),
           label: z.string().trim().min(1).max(200),

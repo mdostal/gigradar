@@ -6,7 +6,7 @@ import {
   listApplicationCohorts,
   upsertApplicationCohort,
 } from "../../store/application-cohorts.js";
-import { UNPARSED_ANSWERS_KEY, countRecentApplications, importApplications, listApplications } from "../../store/applications.js";
+import { UNPARSED_ANSWERS_KEY, countRecentApplications, importApplications, listApplications, listStageHistory } from "../../store/applications.js";
 import { countCompanyRollingApplications } from "../../store/company-policies.js";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import {
@@ -168,7 +168,9 @@ describe("importApplicationHistory", () => {
         ],
       }],
     }, { db: temp.db() });
-    expect(report).toMatchObject({ added: 0, deduped: 1, skippedNoise: 1, unresolved: 2 });
+    // The LinkedIn receipt adds nothing new but is filed as the CSV row's evidence.
+    expect(report).toMatchObject({ added: 0, enriched: 1, deduped: 0, skippedNoise: 1, unresolved: 2 });
+    expect(report.details.find((d) => d.ref.endsWith(" 1"))).toMatchObject({ result: "enriched", fields: ["receipt"] });
     // The Lever rejection has a URL but no title, so it is reported, not invented.
     expect(report.details.find((d) => d.ref.endsWith(" 3"))).toMatchObject({ result: "unresolved", reason: "no job title" });
     expect(report.details.find((d) => d.ref.endsWith(" 4"))).toMatchObject({ result: "unresolved", reason: "no job URL to record it under" });
@@ -182,6 +184,48 @@ describe("importApplicationHistory", () => {
     const harbor = listApplications({ db: temp.db() }).find((a) => a.company === "Harbor Labs")!;
     expect(harbor).toMatchObject({ dateKnown: false, stage: "rejected", sentFrom: "owner@example.com" });
     expect(countRecentApplications("2026-12-10T18:00:00.000Z", { db: temp.db() })).toBe(0);
+  });
+
+  it("with receiptsOnly, records from receipts only, with the receipt as evidence, and counts by month and channel", () => {
+    const db = temp.db();
+    const receipt = mail("r1", "LinkedIn <jobs-noreply@linkedin.com>", "Owner, your application was sent to Lakeshore Analytics",
+      "VP Engineering\nLakeshore Analytics · Remote\nhttps://www.linkedin.com/jobs/view/4100000002/", Date.UTC(2026, 3, 8, 15));
+    const rejection = mail("r2", "Harbor <no-reply@hire.lever.co>", "Update on your application: Harbor Labs",
+      "Platform Lead at Harbor Labs\nUnfortunately we will not be moving forward. https://jobs.lever.co/harbor/2b7f6f0e-1111-2222-3333-444455556666",
+      Date.UTC(2026, 4, 2, 12));
+    const input = { mail: [{ mailbox: "owner@example.com", messages: [receipt, rejection] }], receiptsOnly: true };
+
+    const dry = importApplicationHistory({ ...input, dryRun: true }, { db });
+    expect(dry).toMatchObject({ added: 1, unresolved: 1, addedByMonth: { "2026-04": { linkedin: 1 } } });
+    expect(dry.details.find((d) => d.ref.endsWith(" r2"))).toMatchObject({ result: "unresolved", reason: expect.stringMatching(/^no receipt/) });
+    expect(listApplications({ db })).toHaveLength(0);
+
+    expect(importApplicationHistory(input, { db })).toMatchObject({ added: 1, unresolved: 1 });
+    const [app] = listApplications({ db });
+    expect(app).toMatchObject({ company: "Lakeshore Analytics", dateKnown: true, submittedAt: "2026-04-08T15:00:00.000Z" });
+    expect(listStageHistory({ gigKey: app!.gigKey }, { db })[0]).toMatchObject({ learnedFrom: "mail", evidence: expect.stringMatching(/^mail:owner@example.com:r1 /) });
+    expect(db.prepare("SELECT gig_key, message_id FROM application_confirmation_emails").all()).toEqual([{ gig_key: app!.gigKey, message_id: "r1" }]);
+
+    expect(importApplicationHistory(input, { db })).toMatchObject({ added: 0, enriched: 0, deduped: 1, unresolved: 1, addedByMonth: {} });
+    expect(listApplications({ db })).toHaveLength(1);
+  });
+
+  it("a receipt restores the sent date of an application whose date was unknown, never to a later one", () => {
+    const db = temp.db();
+    importApplications([{ url: "https://www.linkedin.com/jobs/view/4100000002/", title: "VP Engineering", company: "Lakeshore Analytics",
+      channel: "linkedin-easy-apply", submittedAt: "2026-12-04T18:00:00.000Z", dateKnown: false }], { db });
+    const late = mail("r3", "LinkedIn <jobs-noreply@linkedin.com>", "Owner, your application was sent to Lakeshore Analytics",
+      "VP Engineering\nLakeshore Analytics · Remote\nhttps://www.linkedin.com/jobs/view/4100000002/", Date.UTC(2026, 11, 9, 12));
+    expect(importApplicationHistory({ mail: [{ mailbox: "owner@example.com", messages: [late] }] }, { db })).toMatchObject({ dated: 0 });
+    expect(listApplications({ db })[0]).toMatchObject({ dateKnown: false });
+
+    const real = { ...late, id: "r4", receivedAt: Date.UTC(2026, 3, 8, 15) };
+    const report = importApplicationHistory({ mail: [{ mailbox: "owner@example.com", messages: [real] }] }, { db });
+    expect(report).toMatchObject({ added: 0, enriched: 1, dated: 1 });
+    expect(report.details[0]).toMatchObject({ fields: ["submittedAt", "receipt"] });
+    expect(listApplications({ db })[0]).toMatchObject({ dateKnown: true, submittedAt: "2026-04-08T15:00:00.000Z" });
+    expect(listStageHistory({ gigKey: listApplications({ db })[0]!.gigKey }, { db })[0]).toMatchObject({ at: "2026-04-08T15:00:00.000Z" });
+    expect(importApplicationHistory({ mail: [{ mailbox: "owner@example.com", messages: [real] }] }, { db })).toMatchObject({ enriched: 0, deduped: 1, dated: 0 });
   });
 
   it("dry run reports the same diff and writes nothing", () => {

@@ -157,11 +157,13 @@ export {
   enrichApplication,
   findRecordedApplication,
   importApplications,
+  linkApplicationReceipt,
   listApplicationLedger,
   listApplications,
   listStageHistory,
   recordApplication,
   recordApplicationEvent,
+  restoreApplicationDate,
   setApplicationStage,
   setApplicationThread,
 } from "./applications.js";

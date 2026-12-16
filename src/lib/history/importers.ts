@@ -28,8 +28,11 @@ import {
   enrichApplication,
   findRecordedApplication,
   importApplications,
+  linkApplicationReceipt,
+  restoreApplicationDate,
   type ApplicationEnrichment,
 } from "../store/applications.js";
+import type { StageSource } from "../store/application-stages.js";
 import { getDb, withTransaction } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 
@@ -95,6 +98,12 @@ export interface HistoryApplication {
   answersUsed: Record<string, string> | null;
   sentFrom: string | null;
   stage?: "rejected";
+  /** Where it was learned, for its first history row (`mail` for mail; default `import`). */
+  learnedFrom?: StageSource;
+  /** What proves it, for its first history row (default its URL). */
+  evidence?: string;
+  /** The receipt email, filed as the application's evidence. */
+  receipt?: { mailbox: string; messageId: string; subject: string; receivedAt: number };
 }
 
 export interface LinkedInCsvResult {
@@ -409,6 +418,7 @@ export interface HistoryMailbox {
 /** The history one message adds, or undefined when it adds none. */
 function mailApplication(mailbox: string, message: InboxMessage, mail: HistoryMailClassification): HistoryApplication | undefined {
   if (mail.kind !== "receipt" && mail.kind !== "rejection" && mail.kind !== "reply") return undefined;
+  const subject = message.subject.trim().slice(0, 200);
   return {
     ref: `mail ${mailbox} ${message.id}`,
     company: mail.company,
@@ -422,6 +432,9 @@ function mailApplication(mailbox: string, message: InboxMessage, mail: HistoryMa
     answersUsed: null,
     sentFrom: mailbox,
     stage: mail.kind === "rejection" ? "rejected" : undefined,
+    learnedFrom: "mail",
+    evidence: `mail:${mailbox}:${message.id} ${subject}`.trim(),
+    receipt: mail.kind === "receipt" ? { mailbox, messageId: message.id, subject, receivedAt: message.receivedAt } : undefined,
   };
 }
 
@@ -433,8 +446,15 @@ export interface HistoryImportDetail {
   ref: string;
   result: HistoryImportResult;
   gigKey?: string;
-  /** For `enriched`: the fields that were filled. */
-  fields?: (keyof ApplicationEnrichment)[];
+  /**
+   * For `enriched`: what was filled. `submittedAt` is the sent date a
+   * receipt restored to an application whose date was unknown; `receipt`
+   * is the receipt filed as its evidence.
+   */
+  fields?: (keyof ApplicationEnrichment | "submittedAt" | "receipt")[];
+  /** For `added`: the channel and the month it was sent (`YYYY-MM`, `undated` when unknown). */
+  channel?: string;
+  month?: string;
   /** For `deduped`: what it repeats; for `noise` and `unresolved`: why. */
   reason?: string;
 }
@@ -445,6 +465,10 @@ export interface HistoryImportReport {
   added: number;
   /** Applications on record that had empty fields filled. */
   enriched: number;
+  /** Of those, applications whose unknown date a receipt restored. */
+  dated: number;
+  /** `added` by the month it was sent (`YYYY-MM`, or `undated`) and channel: the count to check before a write. */
+  addedByMonth: Record<string, Record<string, number>>;
   /** Rows that repeat an application on record (or another row) and add nothing. */
   deduped: number;
   /** Mail set aside as insurance, loans, surveys or welcome mail. */
@@ -467,6 +491,12 @@ export interface HistoryImportInput extends HistoryMailOptions {
   /** Report what would change and change nothing. */
   dryRun?: boolean;
   windowDays?: number;
+  /**
+   * Mail records a new application only from a receipt. A rejection or a
+   * reply about an application not on record is reported as unresolved
+   * ("no receipt"); it still fills the fields of one that is.
+   */
+  receiptsOnly?: boolean;
 }
 
 const DRY_RUN = "history_import";
@@ -485,18 +515,25 @@ function savepoint<T>(db: DatabaseSync, name: string, fn: () => T): T {
   }
 }
 
-function applyHistory(db: DatabaseSync, row: HistoryApplication, windowDays: number): HistoryImportDetail {
+function applyHistory(db: DatabaseSync, row: HistoryApplication, windowDays: number, receiptsOnly: boolean): HistoryImportDetail {
   const match = findRecordedApplication({ urls: row.urls, company: row.company, title: row.title, at: row.at }, { db, windowDays });
   if (match) {
-    const fields = enrichApplication(match.gigKey, {
+    const fields: NonNullable<HistoryImportDetail["fields"]> = enrichApplication(match.gigKey, {
       resumeUsed: row.resumeUsed,
       answersUsed: row.answersUsed,
       sentFrom: row.sentFrom,
       ...splitUrls(row.urls),
     }, { db });
+    // A receipt dates an application only seen as sent (a stamp): never to after it was seen.
+    if (row.dateKnown && row.at && Date.parse(row.at) <= Date.parse(match.submittedAt) &&
+      restoreApplicationDate(match.gigKey, row.at, { db })) fields.push("submittedAt");
+    if (row.receipt && linkApplicationReceipt({ gigKey: match.gigKey, ...row.receipt }, { db })) fields.push("receipt");
     return fields.length > 0
       ? { ref: row.ref, result: "enriched", gigKey: match.gigKey, fields }
       : { ref: row.ref, result: "deduped", gigKey: match.gigKey, reason: `already on record (matched by ${match.by})` };
+  }
+  if (receiptsOnly && row.learnedFrom === "mail" && !row.receipt) {
+    return { ref: row.ref, result: "unresolved", reason: "no receipt: only a receipt records a new application" };
   }
   const url = row.urls[0];
   if (!url || !row.title) {
@@ -515,9 +552,13 @@ function applyHistory(db: DatabaseSync, row: HistoryApplication, windowDays: num
       sentFrom: row.sentFrom,
       stage: row.stage,
       stageAt: row.at ?? undefined,
+      learnedFrom: row.learnedFrom,
+      evidence: row.evidence,
     }], { db }));
+    if (row.receipt) linkApplicationReceipt({ gigKey: imported!.gigKey, ...row.receipt }, { db });
+    const month = row.at && row.dateKnown ? row.at.slice(0, 7) : "undated";
     return imported!.recorded
-      ? { ref: row.ref, result: "added", gigKey: imported!.gigKey }
+      ? { ref: row.ref, result: "added", gigKey: imported!.gigKey, channel: row.channel, month }
       : { ref: row.ref, result: "deduped", gigKey: imported!.gigKey, reason: "already on record (matched by gig)" };
   } catch (e) {
     return { ref: row.ref, result: "unresolved", reason: e instanceof Error ? e.message : String(e) };
@@ -547,20 +588,26 @@ export function importApplicationHistory(input: HistoryImportInput, opts: DbOpti
   const db = opts.db ?? getDb();
   const windowDays = input.windowDays ?? HISTORY_MATCH_WINDOW_DAYS;
   const report: HistoryImportReport = {
-    dryRun: input.dryRun === true, added: 0, enriched: 0, deduped: 0, skippedNoise: 0, unresolved: 0,
+    dryRun: input.dryRun === true, added: 0, enriched: 0, dated: 0, addedByMonth: {}, deduped: 0, skippedNoise: 0, unresolved: 0,
     ignoredMail: 0, relayed: {}, cohortsUpserted: 0, details: [],
   };
   const note = (detail: HistoryImportDetail) => {
     report.details.push(detail);
     if (detail.result === "noise") report.skippedNoise++;
     else report[detail.result]++;
+    if (detail.fields?.includes("submittedAt")) report.dated++;
+    if (detail.result === "added") {
+      const month = (report.addedByMonth[detail.month ?? "undated"] ??= {});
+      month[detail.channel ?? "unknown"] = (month[detail.channel ?? "unknown"] ?? 0) + 1;
+    }
   };
+  const receiptsOnly = input.receiptsOnly === true;
   const relays = new Set((input.platforms ?? DEFAULT_MAIL_PLATFORMS).filter((p) => p.relay).map((p) => p.platform));
 
   const run = () => {
     if (input.linkedinCsv !== undefined) {
       const csv = parseLinkedInApplicationsCsv(input.linkedinCsv, { windowDays });
-      for (const row of csv.applications) note(applyHistory(db, row, windowDays));
+      for (const row of csv.applications) note(applyHistory(db, row, windowDays, receiptsOnly));
       for (const dup of csv.duplicates) note({ ref: dup.ref, result: "deduped", reason: `same job as ${dup.sameAs}` });
       for (const bad of csv.skipped) note({ ref: bad.ref, result: "unresolved", reason: bad.reason });
     }
@@ -578,7 +625,7 @@ export function importApplicationHistory(input: HistoryImportInput, opts: DbOpti
         continue;
       }
       if (mail.platform && relays.has(mail.platform)) report.relayed[mail.platform] = (report.relayed[mail.platform] ?? 0) + 1;
-      note(applyHistory(db, row, windowDays));
+      note(applyHistory(db, row, windowDays, receiptsOnly));
     }
     for (const cohort of input.cohorts ?? []) {
       if (upsertApplicationCohort(cohort, { db }).changed) report.cohortsUpserted++;

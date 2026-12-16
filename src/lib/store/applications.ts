@@ -205,17 +205,9 @@ export function recordApplication(
     let existing = db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as
       | ApplicationRow
       | undefined;
-    // A source can supply the actual date on a later import. Replace the
-    // observation timestamp while retaining every subsequent stage change.
+    // A source can supply the actual date on a later import.
     if (existing?.date_known === 0 && details.submittedAt && details.dateKnown !== false) {
-      db.prepare(`UPDATE applications SET submitted_at = ?, date_known = 1,
-        stage_updated_at = CASE WHEN stage = 'applied' AND stage_updated_at = ?
-          THEN ? ELSE stage_updated_at END WHERE gig_key = ?`)
-        .run(submittedAt, existing.submitted_at, submittedAt, details.gigKey);
-      db.prepare(`UPDATE application_stage_history SET at = ?
-        WHERE gig_key = ? AND kind = 'stage' AND from_stage IS NULL`).run(submittedAt, details.gigKey);
-      db.prepare("UPDATE application_drafts SET submitted_at = ? WHERE gig_key = ? AND status = 'submitted'")
-        .run(submittedAt, details.gigKey);
+      restoreApplicationDate(details.gigKey, submittedAt, { db });
       existing = db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as unknown as ApplicationRow;
     }
     const sentFrom = normalizeAddress(details.sentFrom);
@@ -286,6 +278,47 @@ export function recordApplication(
     }
     return toApplication(db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as unknown as ApplicationRow);
   });
+}
+
+/**
+ * Gives an application whose date is unknown (`date_known = 0`) the date it
+ * was actually sent, from a source that knows it (a receipt, an export):
+ * replaces the observation timestamp in the application, its first history
+ * row and its submitted draft, and keeps every later stage change. False,
+ * changing nothing, when there is no such application or its date is known.
+ */
+export function restoreApplicationDate(gigKey: string, submittedAt: string, opts: DbOption = {}): boolean {
+  const db = opts.db ?? getDb();
+  const at = new Date(submittedAt).toISOString();
+  return withTransaction(db, () => {
+    const row = db.prepare("SELECT submitted_at, date_known FROM applications WHERE gig_key = ?").get(gigKey) as
+      { submitted_at: string; date_known: number } | undefined;
+    if (!row || row.date_known !== 0) return false;
+    db.prepare(`UPDATE applications SET submitted_at = ?, date_known = 1,
+      stage_updated_at = CASE WHEN stage = 'applied' AND stage_updated_at = ?
+        THEN ? ELSE stage_updated_at END WHERE gig_key = ?`)
+      .run(at, row.submitted_at, at, gigKey);
+    db.prepare(`UPDATE application_stage_history SET at = ?
+      WHERE gig_key = ? AND kind = 'stage' AND from_stage IS NULL`).run(at, gigKey);
+    db.prepare("UPDATE application_drafts SET submitted_at = ? WHERE gig_key = ? AND status = 'submitted'").run(at, gigKey);
+    return true;
+  });
+}
+
+/**
+ * Files a receipt email as the evidence of a recorded application
+ * (`application_confirmation_emails`). One message is filed once: false,
+ * changing nothing, when it already is (under any application).
+ */
+export function linkApplicationReceipt(
+  receipt: { gigKey: string; mailbox: string; messageId: string; subject: string; receivedAt: string | number },
+  opts: DbOption = {},
+): boolean {
+  const db = opts.db ?? getDb();
+  const result = db.prepare(`INSERT INTO application_confirmation_emails (mailbox, message_id, gig_key, subject, received_at)
+    VALUES (?, ?, ?, ?, ?) ON CONFLICT(mailbox, message_id) DO NOTHING`)
+    .run(receipt.mailbox, receipt.messageId, receipt.gigKey, receipt.subject, new Date(receipt.receivedAt).toISOString());
+  return Number(result.changes) === 1;
 }
 
 /**
@@ -474,6 +507,10 @@ export interface ImportedApplication {
   stage?: ApplicationStage;
   /** When it reached that stage, when known. */
   stageAt?: string;
+  /** Where the history came from, for the first history row. Defaults to `import`. */
+  learnedFrom?: StageSource;
+  /** What proves it, for the first history row. Defaults to `url`. */
+  evidence?: string;
 }
 
 export interface ImportedApplicationResult {
@@ -528,10 +565,10 @@ export function importApplications(rows: readonly ImportedApplication[], opts: D
         sentFrom: row.sentFrom ?? null,
         atsUrl: urls.atsUrl,
         boardUrl: urls.boardUrl,
-      }, { db, learnedFrom: "import", evidence: row.url });
+      }, { db, learnedFrom: row.learnedFrom ?? "import", evidence: row.evidence ?? row.url });
       let stage = application.stage;
       if (recorded && row.stage && row.stage !== "applied") {
-        stage = setApplicationStage(key, row.stage, { source: "import", at: row.stageAt, evidence: row.url }, { db }).to;
+        stage = setApplicationStage(key, row.stage, { source: row.learnedFrom ?? "import", at: row.stageAt, evidence: row.evidence ?? row.url }, { db }).to;
       }
       return { gigKey: key, gigCreated, recorded, stage };
     });
