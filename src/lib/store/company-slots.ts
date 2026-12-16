@@ -92,6 +92,20 @@ export function listSlotCandidates(opts: DbOption & { companyKeys?: ReadonlySet<
   return byCompany;
 }
 
+/**
+ * Roles at one employer being applied to right now (a running attempt, or
+ * one awaiting a check) with no application recorded yet. They are not
+ * candidates, since the cap already counts them as reserved, but they keep
+ * their lock row and may go on spending the slot they were claimed with.
+ */
+export function listInFlightSlotKeys(companyKey: string, opts: DbOption = {}): string[] {
+  return (opts.db ?? getDb()).prepare(
+    `SELECT DISTINCT g.key, g.company FROM gigs g JOIN apply_queue r ON r.gig_key = g.key
+     WHERE (r.state = 'running' OR r.needs_check = 1) AND g.company IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.gig_key = g.key)`,
+  ).all().filter((row) => canonicalCompanyKey(String(row.company)) === companyKey).map((row) => String(row.key));
+}
+
 /** Applications still open (applied or interviewing, listing up) at one employer; the budget for uncapped employers. */
 export function countOpenApplications(companyKey: string, opts: DbOption = {}): number {
   return (opts.db ?? getDb()).prepare(
@@ -116,7 +130,10 @@ export function writeCompanyRoleLock(db: DatabaseSync, lock: Omit<CompanyRoleLoc
     lock.holdbackUntil, lock.rationale, now);
 }
 
-/** Releases one employer's rows for roles no longer in `keep`. Manual pins are released too: the role left the running. */
+/**
+ * Releases one employer's rows for roles no longer in `keep`. Manual pins are
+ * released too: the role left the running. Callers keep in-flight roles.
+ */
 export function releaseCompanyRoleLocks(db: DatabaseSync, companyKey: string, keep: ReadonlySet<string>, now: string) {
   const stmt = db.prepare("UPDATE company_role_locks SET slot_state = 'released', holdback_until = NULL, updated_at = ? WHERE gig_key = ?");
   for (const lock of listCompanyRoleLocks(companyKey, { db })) {

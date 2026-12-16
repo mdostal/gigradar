@@ -19,6 +19,7 @@ import {
   getCompanyRoleLock,
   listActiveCompanyRoleLocks,
   listCompanyRoleLocks,
+  listInFlightSlotKeys,
   listLockedCompanyKeys,
   listSlotCandidates,
   releaseCompanyRoleLocks,
@@ -78,6 +79,8 @@ export interface CompanySlotPlan {
   remainingSlots: number | null;
   reservedSlots: number;
   roles: SlotRole[];
+  /** Roles being applied to right now: they already hold a slot (the cap counts them) and are not re-ranked. */
+  inFlightGigKeys: string[];
 }
 
 const TIER_SCORE: Record<string, number> = { green: 1, yellow: 0.5, red: 0 };
@@ -122,12 +125,13 @@ function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource
   const budget = budgetFor(companyKey, config, { ...opts, db });
   const scored = scoreRoles(rows, { db });
   const previous = new Map(listCompanyRoleLocks(companyKey, { db }).map((lock) => [lock.gigKey, lock]));
+  const inFlight = listInFlightSlotKeys(companyKey, { db });
   if (!budget) {
     if (!opts.dryRun) {
       clearAutoCompanyRoleLocks(db, companyKey);
       for (const { row } of scored) syncQueueForSlot(db, row.key, null, now);
     }
-    return { companyKey, budgeted: false, budgetSource: null, remainingSlots: null, reservedSlots: 0,
+    return { companyKey, budgeted: false, budgetSource: null, remainingSlots: null, reservedSlots: 0, inFlightGigKeys: inFlight,
       roles: scored.map(({ row, annualPay, fit, fitScore }, i) => ({
         gigKey: row.key, title: row.title, slotState: "locked", lockSource: previous.get(row.key)?.lockSource ?? "auto",
         slotRank: i + 1, fitScore, fit, annualPay, holdbackUntil: null, rationale: "Employer has no budget: every role may go",
@@ -140,8 +144,10 @@ function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource
   };
   const pinned = scored.filter(({ row }) => isPinned(row.key));
   const rest = scored.filter(({ row }) => !isPinned(row.key));
+  // A pinned role being applied to right now still counts as a pin.
+  const pinCount = pinned.length + inFlight.filter(isPinned).length;
   // The owner's pins replace the ranking: unpinned siblings wait until every pin has closed.
-  const autoBudget = pinned.length > 0 ? 0 : budget.remaining;
+  const autoBudget = pinCount > 0 ? 0 : budget.remaining;
   const reserved = Math.min(settings.reserveBestFitSlots, autoBudget);
   const free = autoBudget - reserved;
   const holdbackEnd = (firstSeen: string) => new Date(Date.parse(firstSeen) + settings.holdbackHours * 3_600_000).toISOString();
@@ -149,6 +155,8 @@ function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource
   const roles: SlotRole[] = [];
   let locked = 0;
   let reserveUsed = 0;
+  // Better-fitting roles still inside their holdback: each keeps a reserved slot from the roles ranked below it.
+  let reserveWaiting = 0;
   for (const entry of pinned) {
     roles.push({ gigKey: entry.row.key, title: entry.row.title, slotState: "locked", lockSource: "manual", slotRank: 0,
       fitScore: entry.fitScore, fit: entry.fit, annualPay: entry.annualPay, holdbackUntil: null, rationale: "Locked by the owner" });
@@ -166,14 +174,17 @@ function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource
       locked += 1;
       slotState = "locked";
       rationale = `Rank ${locked} of ${budget.remaining} remaining slot(s)`;
-    } else if (reserveUsed < reserved && (entry.fitScore >= settings.immediateReleaseFitScore || until <= now)) {
+    } else if (reserveUsed + reserveWaiting < reserved && (entry.fitScore >= settings.immediateReleaseFitScore || until <= now)) {
       reserveUsed += 1;
       slotState = "locked";
       rationale = entry.fitScore >= settings.immediateReleaseFitScore
         ? `Fit ${entry.fitScore} clears ${settings.immediateReleaseFitScore}: uses a reserved slot`
         : "Reserved slot released: no better-fitting sibling arrived within the holdback window";
+    } else if (reserveUsed + reserveWaiting < reserved) {
+      reserveWaiting += 1;
+      rationale = `Next for a reserved slot once its holdback ends at ${until}, if no better-fitting sibling arrives`;
     } else {
-      rationale = pinned.length > 0 ? "The owner locked other roles at this employer"
+      rationale = pinCount > 0 ? "The owner locked other roles at this employer"
         : budget.remaining === 0 ? "No slots remaining at this employer"
         : reserveUsed < reserved ? "Slot reserved for a better-fitting sibling during the holdback window"
         : "A better-fitting sibling holds the slot";
@@ -184,14 +195,16 @@ function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource
   roles.forEach((role, i) => { role.slotRank = i + 1; });
 
   if (!opts.dryRun) {
-    releaseCompanyRoleLocks(db, companyKey, new Set(roles.map((role) => role.gigKey)), now);
+    // An in-flight role keeps its row (an owner pin included) for when its attempt ends without a submission.
+    releaseCompanyRoleLocks(db, companyKey, new Set([...roles.map((role) => role.gigKey), ...inFlight]), now);
     for (const role of roles) {
       writeCompanyRoleLock(db, { gigKey: role.gigKey, companyKey, slotState: role.slotState, lockSource: role.lockSource,
         slotRank: role.slotRank, fitScore: role.fitScore, holdbackUntil: role.holdbackUntil, rationale: role.rationale }, now);
       syncQueueForSlot(db, role.gigKey, { state: role.slotState, holdbackUntil: role.holdbackUntil }, now);
     }
   }
-  return { companyKey, budgeted: true, budgetSource: budget.source, remainingSlots: budget.remaining, reservedSlots: reserved, roles };
+  return { companyKey, budgeted: true, budgetSource: budget.source, remainingSlots: budget.remaining, reservedSlots: reserved, roles,
+    inFlightGigKeys: inFlight };
 }
 
 /**
@@ -249,6 +262,8 @@ export function checkCompanySlot(gigKey: string, company: string | null | undefi
   if (!slotPlan.budgeted) return open;
   const role = slotPlan.roles.find((r) => r.gigKey === gigKey);
   if (!role) {
+    // Claimed already: the cap counts it as reserved, so the slot it was claimed with is its own.
+    if (slotPlan.inFlightGigKeys.includes(gigKey)) return { ...open, slotState: "locked" };
     return { ...open, allowed: false, reason: `Not an open role at ${companyKey}: it holds no company slot` };
   }
   const base = { companyKey, slotState: role.slotState, holdbackUntil: role.holdbackUntil };

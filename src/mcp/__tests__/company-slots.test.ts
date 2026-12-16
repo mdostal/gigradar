@@ -143,3 +143,60 @@ it("leaves employers with no budget alone and can be switched off", () => {
   const { roles: capped, config } = sixRoles({ enabled: false });
   expect(capped.every((key) => checkCompanySlot(key, "Coinbase", config).allowed)).toBe(true);
 });
+
+it("lets a claimed role through the slot gate it was claimed with, so auto-fire can send it", async () => {
+  const { roles, config } = sixRoles({ reserveBestFitSlots: 0, holdbackHours: 0 });
+  saveConfig(validConfigDoc({ apply: config.apply, submitPolicy: { default: "auto" } }) as never);
+  for (const key of roles.slice(0, 3)) enqueueGigForApply(key, { config });
+  const claimed = nextApplyItem({ platform: "greenhouse", config }).item!.gigKey;
+  expect(roles.slice(0, 2)).toContain(claimed);
+  expect(checkCompanySlot(claimed, "Coinbase", config)).toMatchObject({ allowed: true, reason: null });
+  const { client, close } = await connectedClient();
+  try {
+    const check = await client.callTool({ name: "check_submit", arguments: { key: claimed } });
+    expect(JSON.stringify(check.content)).not.toMatch(/holds no company slot/);
+  } finally { await close(); }
+  // A role never claimed and no longer open still holds no slot.
+  setStatus(roles[5]!, "ignored");
+  expect(checkCompanySlot(roles[5]!, "Coinbase", config).allowed).toBe(false);
+});
+
+it("keeps an owner pin while the pinned role is being applied to and after it returns to the queue", () => {
+  const { roles, config } = sixRoles({});
+  for (const key of roles) enqueueGigForApply(key, { config });
+  const pin = roles[5]!;
+  lockCompanyRoles([pin], config);
+  expect(nextApplyItem({ platform: "greenhouse", config }).item?.gigKey).toBe(pin);
+  const lockRow = () => getDb().prepare("SELECT slot_state, lock_source FROM company_role_locks WHERE gig_key = ?").get(pin);
+
+  const [during] = rebalanceAllCompanySlots(config);
+  expect(lockRow()).toMatchObject({ slot_state: "locked", lock_source: "manual" });
+  // The running pin still keeps unpinned siblings waiting.
+  expect(during!.roles.every((r) => r.slotState === "waitlisted")).toBe(true);
+  expect(during!.inFlightGigKeys).toEqual([pin]);
+
+  // The attempt ended without a submission: the item is back on the queue, still pinned.
+  getDb().prepare("UPDATE apply_queue SET state = 'queued' WHERE gig_key = ? AND state = 'running'").run(pin);
+  const [after] = rebalanceAllCompanySlots(config);
+  expect(lockRow()).toMatchObject({ slot_state: "locked", lock_source: "manual" });
+  expect(after!.roles.filter((r) => r.slotState === "locked").map((r) => r.gigKey)).toEqual([pin]);
+});
+
+it("keeps the reserved slot for a better-fitting role in its holdback instead of giving it to an older, worse one", () => {
+  const { roles, config } = sixRoles({});
+  for (const key of roles) setStatus(key, "ignored");
+  recordApplication({ ...details, gigKey: seed("sent3", 0.5), submittedAt: new Date().toISOString() });
+  const fresh = seed("fresh", 0.8);
+  const old = seed("old", 0.3);
+  getDb().prepare("UPDATE gigs SET first_seen = ? WHERE key = ?").run(new Date(Date.now() - 48 * 3_600_000).toISOString(), old);
+
+  const plan = planCompanySlots("Coinbase", config);
+  expect(plan).toMatchObject({ remainingSlots: 1, reservedSlots: 1 });
+  expect(states(plan)).toEqual({ [fresh]: "waitlisted", [old]: "waitlisted" });
+  expect(plan.roles.find((r) => r.gigKey === fresh)!.rationale).toMatch(/Next for a reserved slot/);
+  expect(checkCompanySlot(old, "Coinbase", config).allowed).toBe(false);
+
+  // Once the fresh role's holdback passes with no better sibling, the slot is its.
+  const later = new Date(Date.now() + 13 * 3_600_000).toISOString();
+  expect(states(planCompanySlots("Coinbase", config, { now: later }))).toEqual({ [fresh]: "locked", [old]: "waitlisted" });
+});
