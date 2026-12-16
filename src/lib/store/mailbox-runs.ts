@@ -57,6 +57,26 @@ export function latestMailboxRuns(opts: DbOption = {}): MailboxHealth[] {
   return last.map((r) => ({ sourceId: r.source_id, last: toRun(r), lastOk: okById.get(r.source_id) ?? null }));
 }
 
+/** When `sourceId`'s mailbox was last read without error; undefined when it never was. */
+export function lastOkMailboxRunAt(sourceId: string, opts: DbOption = {}): string | undefined {
+  const row = (opts.db ?? getDb()).prepare("SELECT ran_at FROM mailbox_runs WHERE source_id = ? AND outcome = 'ok' ORDER BY id DESC LIMIT 1").get(sourceId) as { ran_at: string } | undefined;
+  return row?.ran_at;
+}
+
+/** The ids of `mailbox`'s messages read at or after `sinceIso` (#454). */
+export function seenMessageIdsSince(mailbox: string, sinceIso: string, opts: DbOption = {}): Set<string> {
+  const rows = (opts.db ?? getDb()).prepare("SELECT message_id FROM mailbox_seen_ids WHERE mailbox = ? AND seen_at >= ?").all(mailbox, sinceIso) as { message_id: string }[];
+  return new Set(rows.map((row) => row.message_id));
+}
+
+/** Records that `ids` were read from `mailbox` at `seenAt`, and forgets reads older than 60 days. */
+export function markMessagesSeen(mailbox: string, ids: string[], seenAt: string, opts: DbOption = {}): void {
+  const db = opts.db ?? getDb();
+  const upsert = db.prepare("INSERT INTO mailbox_seen_ids (mailbox, message_id, seen_at) VALUES (?, ?, ?) ON CONFLICT (mailbox, message_id) DO UPDATE SET seen_at = excluded.seen_at");
+  for (const id of ids) upsert.run(mailbox, id, seenAt);
+  db.prepare("DELETE FROM mailbox_seen_ids WHERE mailbox = ? AND seen_at < ?").run(mailbox, new Date(Date.parse(seenAt) - 60 * 86_400_000).toISOString());
+}
+
 /** Claims `localDay` for the scheduler's daily mail sweep. False when it was already claimed. */
 export function claimMailSweepDay(localDay: string, opts: DbOption = {}): boolean {
   return Number((opts.db ?? getDb()).prepare("INSERT OR IGNORE INTO mail_sweep_days (local_day) VALUES (?)").run(localDay).changes) === 1;
