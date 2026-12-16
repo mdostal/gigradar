@@ -164,6 +164,14 @@ export class CompanyCapBlocked extends Error {
   }
 }
 
+type EnqueueOptions = DbOption & {
+  now?: string;
+  platform?: string;
+  url?: string;
+  config?: Pick<Config, "apply">;
+  allowDeferredOnCap?: boolean;
+};
+
 /**
  * Puts a known gig on the apply queue. The platform comes from the gig's
  * URL; pay and "has a draft" set its place in the drain order. Enqueueing a
@@ -171,8 +179,13 @@ export class CompanyCapBlocked extends Error {
  */
 export function enqueueGigForApply(
   gigKey: string,
-  opts: DbOption & { now?: string; platform?: string; url?: string; config?: Pick<Config, "apply">; allowDeferredOnCap?: boolean } = {},
+  opts: EnqueueOptions = {},
 ): { item: StoredApplyQueueItem; created: boolean } {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => enqueueKnownGig(gigKey, { ...opts, db }));
+}
+
+function enqueueKnownGig(gigKey: string, opts: EnqueueOptions) {
   const gig = getGig(gigKey, { db: opts.db });
   if (!gig) throw new Error(`apply queue: no gig with key "${gigKey}"`);
   const url = opts.url ?? applyTargetUrl(gig);

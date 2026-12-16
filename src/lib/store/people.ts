@@ -114,6 +114,13 @@ export function ensurePeopleSchema(db: DatabaseSync): void {
   if (ready.has(db)) return;
   withTransaction(db, () => {
     for (const statement of PEOPLE_SCHEMA_STATEMENTS) db.prepare(statement).run();
+    // Upgrade legacy keys in place so relationships keep their IDs. Never merge
+    // two existing company records if their new keys collide.
+    const rekey = db.prepare("UPDATE OR IGNORE companies SET key=? WHERE id=?");
+    for (const row of db.prepare("SELECT id,key,name FROM companies").all()) {
+      const key = canonicalCompanyKey(String(row.name));
+      if (key && row.key !== key) rekey.run(key, row.id!);
+    }
   });
   ready.add(db);
 }

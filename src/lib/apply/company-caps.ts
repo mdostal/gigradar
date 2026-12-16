@@ -45,7 +45,7 @@ export function evaluateCompanyCap(company: string | null | undefined, config: C
     // Over budget after an import or policy change? Several submissions may need to expire.
     const release = count.timestamps[used - cap.maxApplications];
     // Reservations have no guaranteed expiry. Recheck shortly without granting a slot.
-    const retry = release ? Date.parse(release) + cap.windowDays * DAY_MS : Date.parse(now) + 60_000;
+    const retry = release && !count.inFlight ? Date.parse(release) + cap.windowDays * DAY_MS : Date.parse(now) + 60_000;
     nextAvailableAt = new Date(Math.max(retry, nextAvailableAt ? Date.parse(nextAvailableAt) : 0)).toISOString();
   }
   const reason = activeHold ? `Company hold for ${companyKey}: ${activeHold.reason}`

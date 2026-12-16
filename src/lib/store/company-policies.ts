@@ -54,9 +54,11 @@ export function countCompanyRollingApplications(companyKey: string, windowDays: 
 }
 
 export function deferForCompany(id: number, until: string, opts: Options = {}) {
+  const now = opts.now ?? new Date().toISOString();
   (opts.db ?? getDb()).prepare(`UPDATE apply_queue SET state='deferred', not_before=?,
     last_status='company-cap-hold', updated_at=? WHERE id=? AND state IN ('queued','deferred')
-    AND (not_before IS NULL OR not_before < ?)`).run(until, opts.now ?? new Date().toISOString(), id, until);
+    AND (not_before IS NULL OR not_before <= ? OR (last_status='company-cap-hold' AND not_before < ?))`)
+    .run(until, now, id, now, until);
 }
 
 export function clearCompanyHold(company: string, opts: Options = {}) {

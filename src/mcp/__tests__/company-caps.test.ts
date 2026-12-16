@@ -107,3 +107,15 @@ it("serializes competing connections for the final slot and counts one gig only 
     }
   } finally { rival.close(); }
 });
+
+it("counts parked and uncertain jobs independently and ignores undated records", () => {
+  const keys = ["10", "11", "12", "13"].map(id => seed(id));
+  const db = getDb();
+  for (const key of keys.slice(0, 3)) enqueueGigForApply(key);
+  db.prepare("UPDATE apply_queue SET state='parked',last_status='filled' WHERE gig_key=?").run(keys[0]!);
+  db.prepare("UPDATE apply_queue SET needs_check=1 WHERE gig_key=?").run(keys[1]!);
+  db.prepare("UPDATE apply_queue SET state='running' WHERE gig_key=?").run(keys[2]!);
+  recordApplication({ ...details, gigKey: keys[3]!, submittedAt: new Date().toISOString() });
+  db.exec("UPDATE applications SET date_known=0");
+  expect(evaluateCompanyCap("Coinbase", {})).toMatchObject({ used: 3, remaining: 1 });
+});
