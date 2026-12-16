@@ -74,7 +74,10 @@ const PROGRESS: Partial<Record<ApplicationStage, number>> = { applied: 0, viewed
  * (mail said interview, the board still says viewed), and "expired" or
  * "ghosted" never replaces an explicit decision.
  */
-export function shouldMoveStage(current: ApplicationStage, next: ApplicationStage): boolean {
+export function shouldMoveStage(current: ApplicationStage, next: ApplicationStage, gig?: Pick<StoredGig, "outcomeSource" | "outcomeReason">): boolean {
+  // A board can replay progress labels before its final badge in the same row.
+  if (current === "expired" && (gig?.outcomeSource === "email" || gig?.outcomeSource === "manual") &&
+      gig.outcomeReason && gig.outcomeReason !== "withdrawn") return false;
   if (next === current || next === "applied") return false;
   const from = PROGRESS[current];
   const to = PROGRESS[next];
@@ -330,7 +333,7 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
           if (recordApplicationEvent(gigKey, means.event, { ...meta, evidence: labelEvidence }, { db })) {
             result.events.push({ gigKey, event: means.event });
           }
-        } else if (shouldMoveStage(stage, means.stage)) {
+        } else if (shouldMoveStage(stage, means.stage, match?.gig)) {
           setApplicationStage(gigKey, means.stage, { ...meta, evidence: labelEvidence }, { db });
           stage = means.stage;
           movedBy = label.trim();

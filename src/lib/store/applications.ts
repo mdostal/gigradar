@@ -321,7 +321,7 @@ export function setApplicationStage(
       const status = gigStatusForStage(stage);
       if (gig.status !== status) setStatus(gigKey, status, { db });
       const outcome = outcomeForStage(stage);
-      if (gig.outcomeReason !== outcome) setOutcome(gigKey, outcome, outcome ? meta.evidence ?? null : null, { db });
+      if (gig.outcomeReason !== outcome) setOutcome(gigKey, outcome, outcome ? meta.evidence ?? null : null, { db, learnedFrom: meta.source });
     }
     return change;
   });

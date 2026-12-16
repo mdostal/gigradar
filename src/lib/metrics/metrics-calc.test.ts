@@ -65,7 +65,7 @@ describe("computeOutcomeCounts", () => {
       makeGig({ key: "4", status: "archived", outcomeReason: null }),
       makeGig({ key: "5", status: "ignored", outcomeReason: null }),
     ];
-    expect(computeOutcomeCounts(gigs)).toEqual({ rejected: 2, withdrawn: 1, expired_unapplied: 0 });
+    expect(computeOutcomeCounts(gigs)).toEqual({ client_pulled: 0, scope_removed: 0, archived_inactive: 0, filled: 0, rejected: 2, withdrawn: 1, expired_unapplied: 0 });
   });
 });
 
@@ -223,7 +223,7 @@ describe("ledger rollups", () => {
       makeGig({ key: "legacy:9", status: "archived", outcomeReason: "rejected" }),
       makeGig({ key: "x:1", status: "archived", outcomeReason: "expired_unapplied" }),
     ];
-    expect(computeOutcomeCounts(gigs, applications, history)).toEqual({ rejected: 2, withdrawn: 0, expired_unapplied: 1 });
+    expect(computeOutcomeCounts(gigs, applications, history)).toEqual({ client_pulled: 0, scope_removed: 0, archived_inactive: 0, filled: 0, rejected: 2, withdrawn: 0, expired_unapplied: 1 });
     // An application in the ledger is never counted twice (history + gig status).
     const archived = [makeGig({ key: "a:1", status: "archived", outcomeReason: "rejected" })];
     expect(computeOutcomeCounts(archived, applications, history).rejected).toBe(1);

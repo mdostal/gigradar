@@ -15,6 +15,7 @@ export interface InboxMessage {
 
 export type InboxClassification =
   | { kind: "waiting-on-me"; action: string }
+  | { kind: "closed"; reason: ClosureReason; action: null }
   | { kind: "decline" | "confirmation" | "pitch-or-scam"; action: null };
 
 export function isInboxConfirmation(text: string): boolean {
@@ -42,11 +43,25 @@ export function currentMessageText(message: InboxMessage): string {
   return `${message.subject}\n${currentMessageBody(message)}`.replace(/\s+/g, " ");
 }
 
+export type ClosureReason = "client-pulled" | "scope-removed" | "archived-inactive" | "filled";
+
+function closureReason(text: string): ClosureReason | undefined {
+  if (/\brole (?:you applied for )?has been removed\b/i.test(text)) return "scope-removed";
+  if (/\b(?:archived due to (?:a )?lack of activity|no client activity)\b/i.test(text)) return "archived-inactive";
+  if (/\b(?:(?:position|role) has been filled|member was hired to this client)\b/i.test(text)) return "filled";
+  if (/\b(?:role|position|job|mission)(?: [^.!?]{1,90})? is (?:unfortunately )?no longer available\b/i.test(text) ||
+      /\b(?:we (?:have )?closed the (?:position|role)|(?:position|role) has been closed|search is on pause|put a pause on this role)\b/i.test(text)) {
+    return "client-pulled";
+  }
+}
+
 export function classifyInboxMessage(message: InboxMessage): InboxClassification {
   const text = currentMessageText(message);
   if (/@(?:gmail|googlemail)\.com(?=[>\s,]|$)/i.test(message.sender) && CV_REQUEST.test(text)) {
     return { kind: "pitch-or-scam", action: null };
   }
+  const reason = closureReason(text);
+  if (reason) return { kind: "closed", reason, action: null };
   if (/\b(?:not|unable to|won't|will not) (?:be (?:able to )?)?(?:move|moving|proceed|proceeding|advance|advancing) forward\b|\b(?:decided|chosen) to (?:pursue|move forward with) other candidates\b|\byour application (?:was|has been|is) (?:unsuccessful|declined|rejected)\b/i.test(text)) {
     return { kind: "decline", action: null };
   }

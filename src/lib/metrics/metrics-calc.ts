@@ -51,38 +51,79 @@ export function computeStatusCounts(gigs: readonly StoredGig[]): Record<GigStatu
   return counts;
 }
 
-/**
- * "Failed" (the owner's own word) broken down by its real, specific
- * reason -- rejected / withdrawn / missed-before-applying -- never
- * collapsed into one generic bucket.
- *
- * For a recorded application the count comes from its stage history
- * (#288): an application counts as rejected once a history row says it
- * was, whatever its gig's status reads today, and `withdrawn` covers both
- * the `withdrawn` and `expired` stages. Pass the history already narrowed
- * to the range you are reporting. A gig with no application row (marked by
- * hand before applications were recorded) still counts from its own
- * archived status and outcomeReason, as before. `expired_unapplied` is
- * never an application outcome and always comes from the gigs.
- */
+const outcomeKeys = {
+  rejected: "rejected", withdrawn: "withdrawn", expired_unapplied: "expired_unapplied",
+  "client-pulled": "client_pulled", "scope-removed": "scope_removed",
+  "archived-inactive": "archived_inactive", filled: "filled",
+} as const satisfies Record<OutcomeReason, string>;
+
+function closureReasons(gigs: readonly StoredGig[]) {
+  const reasons = new Map<string, OutcomeReason>();
+  for (const { key, outcomeReason: reason } of gigs) {
+    if (reason && reason !== "rejected" && reason !== "withdrawn" && reason !== "expired_unapplied") {
+      reasons.set(key, reason);
+    }
+  }
+  return reasons;
+}
+
+/** Keep the raw audit trail intact while excluding superseded decisions from funnels and timing. */
+export function reportingHistory<T extends MetricsStageChange>(gigs: readonly StoredGig[], history: readonly T[]): T[] {
+  const closed = closureReasons(gigs);
+  return history.filter(h => h.kind !== "stage" || h.toStage !== "rejected" || !closed.has(h.gigKey));
+}
+
+/** Count dated decisions even for gigs discovered before the reporting window.
+ * Only legacy outcomes without a ledger entry use the discovery window. */
 export function computeOutcomeCounts(
   gigs: readonly StoredGig[],
   applications: readonly Pick<MetricsApplication, "gigKey">[] = [],
   history: readonly MetricsStageChange[] = [],
-): Record<OutcomeReason, number> {
-  const counts: Record<OutcomeReason, number> = { rejected: 0, withdrawn: 0, expired_unapplied: 0 };
+  allGigs = gigs,
+) {
+  const counts = { rejected: 0, withdrawn: 0, expired_unapplied: 0, client_pulled: 0, scope_removed: 0, archived_inactive: 0, filled: 0 };
   const inLedger = new Set(applications.map((a) => a.gigKey));
   for (const g of gigs) {
     if (g.status !== "archived" || !g.outcomeReason) continue;
     if (g.outcomeReason !== "expired_unapplied" && inLedger.has(g.key)) continue;
-    counts[g.outcomeReason]++;
+    counts[outcomeKeys[g.outcomeReason]]++;
   }
-  const reached = computeStagesReached(history);
-  counts.rejected += reached.rejected;
-  counts.withdrawn += new Set(
-    history.filter((h) => h.kind === "stage" && (h.toStage === "withdrawn" || h.toStage === "expired")).map((h) => h.gigKey),
-  ).size;
+  const closed = closureReasons(allGigs);
+  const rejected = new Set<string>();
+  const expired = new Set<string>();
+  for (const h of history) {
+    if (h.kind !== "stage") continue;
+    if (h.toStage === "rejected" && !closed.has(h.gigKey)) rejected.add(h.gigKey);
+    if (h.toStage === "expired" || h.toStage === "withdrawn") expired.add(h.gigKey);
+  }
+  counts.rejected += rejected.size;
+  for (const key of expired) counts[outcomeKeys[closed.get(key) ?? "withdrawn"]]++;
   return counts;
+}
+
+/** Current outcomes for the submission cohort. Rates are fractions, null for an empty denominator. */
+export function platformPullRates(
+  gigs: readonly StoredGig[], applications: readonly MetricsApplication[], history: readonly MetricsStageChange[],
+) {
+  const closed = closureReasons(gigs);
+  const advanced = new Set(history.filter(h => h.kind === "stage" && ["screen", "proposed", "interview"].includes(h.toStage)).map(h => h.gigKey));
+  const groups = new Map<string, { applications: number; pulls: number; advanced: number; advancedPulls: number }>();
+  for (const app of applications) {
+    const group = groups.get(app.sourceId) ?? { applications: 0, pulls: 0, advanced: 0, advancedPulls: 0 };
+    const reason = closed.get(app.gigKey);
+    const pull = Number(reason !== undefined && reason !== "filled");
+    group.applications++;
+    group.pulls += pull;
+    if (advanced.has(app.gigKey)) {
+      group.advanced++;
+      group.advancedPulls += pull;
+    }
+    groups.set(app.sourceId, group);
+  }
+  return Array.from(groups, ([platform, group]) => ({
+    platform, ...group, pullRate: group.pulls / group.applications,
+    advancedPullRate: group.advanced ? group.advancedPulls / group.advanced : null,
+  }));
 }
 
 function emptyStageCounts(): Record<ApplicationStage, number> {

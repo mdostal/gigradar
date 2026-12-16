@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { InboxMessage } from "../classify.js";
+import { classifyInboxMessage, type InboxMessage } from "../classify.js";
 import { classifyMailOutcome, matchMailOutcome } from "../outcomes.js";
 
 const message = (fields: Partial<InboxMessage>): InboxMessage => ({
@@ -40,5 +40,25 @@ describe("mail outcomes", () => {
     expect(matchMailOutcome(mail, [gig, { ...gig, url: "https://example.test/jobs/2" }])).toBeUndefined();
     expect(matchMailOutcome(message({ body: `Thanks.\n> ${mail.subject}` }), [gig])).toBeUndefined();
     expect(matchMailOutcome(message({ body: `We received your application for Senior C++ Engineer at Example Labs.` }), [gig])).toBe(gig);
+  });
+});
+
+describe("board closures", () => {
+  it.each([
+    ["Update on Engineer at Example", "Unfortunately, this role is no longer available.", "client-pulled"],
+    ["Update on your application: Example", "The company changed the scope of this mission, and the Engineer role you applied for has been removed.", "scope-removed"],
+    ["Engineer at Example", "We have closed the position and will not move forward.", "client-pulled"],
+    ["Engineer at Example", "Archived due to lack of activity", "archived-inactive"],
+    ["Intro Request Update - Engineer @ Example", "The position has been filled.", "filled"],
+  ])("%s / %s", (subject, body, reason) => {
+    const mail = message({ subject, body });
+    const gig = { title: "Engineer", company: "Example", url: "https://example.test/job" };
+    expect(classifyMailOutcome(mail)).toBe("closed");
+    expect(classifyInboxMessage(mail)).toMatchObject({ kind: "closed", reason });
+    expect(matchMailOutcome(mail, [gig])).toBe(gig);
+  });
+
+  it("ignores quoted closure language", () => {
+    expect(classifyMailOutcome(message({ body: "Your application was unsuccessful.\n> The position has been filled." }))).toBe("rejection");
   });
 });
