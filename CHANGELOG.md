@@ -15,6 +15,17 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Best-fit role locking for capped employers (#434).** An employer's
+  remaining application slots go to its best-fitting open roles (match,
+  tier, pay against siblings). The rest are waitlisted, not dropped, and the
+  best one is promoted when a locked role closes or is ignored.
+  `apply.companySlots` sets the holdback window, reserved best-fit slots,
+  the fit that releases a reserve at once, and an optional open-application
+  budget for uncapped employers. The queue claim, `graduated`/`auto`
+  auto-fire and auto-draft skip waitlisted roles; the daily brief notes
+  "+N waitlisted siblings at <Company>". New MCP tools:
+  `get_company_slot_plan` (read-only) and `lock_company_roles`.
+
 - **Adaptive voice and text career interview (PANT-2179).** An interview
   started without a topic runs chapter by chapter, paced to the owner's
   career depth (`early_career`, `mid_career`, `staff_exec`, detected from
