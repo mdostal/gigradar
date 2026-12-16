@@ -320,6 +320,19 @@ export const CompanyApplyCapSchema = z.object({
   sourceUrl: z.url({ protocol: /^https?$/ }).optional(),
 }).strict();
 
+/**
+ * Mirrors `ResearchGateConfig` in src/lib/types.ts (PANT-2754): whether
+ * public research on the employer/listing (or funding program) must exist
+ * before applying. See src/lib/research/public-info.ts.
+ */
+export const RESEARCH_GATE_MODES = ["off", "advisory", "required"] as const;
+export const ResearchGateConfigSchema = z.object({
+  applicationsMode: z.enum(RESEARCH_GATE_MODES).default("required"),
+  fundingOutreachMode: z.enum(RESEARCH_GATE_MODES).default("required"),
+  cacheTtlHours: z.number().int().min(1).max(720).default(168),
+  maxFollowLinks: z.number().int().min(0).max(10).default(4),
+}).strict();
+
 export const ApplyConfigSchema = z
   .object({
     companyCaps: z.record(z.string().trim().min(1), CompanyApplyCapSchema).optional(),
@@ -473,6 +486,7 @@ export const ConfigObjectSchema = z.object({
   calendarWritePolicy: CalendarWritePolicySchema.optional(),
   assessmentPolicy: AssessmentPolicySchema.optional(),
   apply: ApplyConfigSchema.optional(),
+  researchGate: ResearchGateConfigSchema.optional(),
   appIcon: z.string().optional(),
   // ui-theme-system epic: see types.ts's Config.uiTheme doc comment.
   uiTheme: z.enum(["radar", "editorial", "terminal", "signal-deck", "signal-desk"]).optional(),
