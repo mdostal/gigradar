@@ -324,6 +324,41 @@ export async function researchEmployerAndGig(gigKey: string, opts: ResearchOptio
   return { dossier, companyDossier, capsSaved };
 }
 
+/**
+ * Reads an employer's or agency's public pages (careers, FAQ, policy)
+ * without a particular gig. A company's published cap is saved as a
+ * research-sourced policy, as for a gig.
+ */
+export async function researchOrganization(subjectKind: "company" | "agency", name: string, urls: string[], opts: ResearchOptions = {}): Promise<ResearchRun> {
+  const now = opts.now ?? new Date().toISOString();
+  const settings = resolveResearchGate(opts.config);
+  const key = subjectKind === "company" ? canonicalCompanyKey(name) : name.trim().toLowerCase();
+  if (!key) throw new Error("Missing organization name.");
+  const seeds = seedsOf(undefined, urls);
+  if (!seeds.length) throw new Error(`Give at least one public http(s) URL for "${name}".`);
+  const result = await crawl(seeds, settings.maxFollowLinks, opts.fetchPage ?? fetchAndExtractLink);
+  const status = outcome(result, seeds[0]!);
+  const { facts, warnings } = status === "blocked-login" || status === "failed"
+    ? { facts: [], warnings: [] }
+    : await extract(result.pages, subjectKind, extractEmployerFacts, opts.extractFacts);
+  const capsSaved: ResearchRun["capsSaved"] = [];
+  const capFact = facts.find((f) => f.kind === "company-cap");
+  if (subjectKind === "company" && capFact) {
+    const cooldown = facts.find((f) => f.kind === "company-cooldown");
+    const cap: CompanyApplyCap = {
+      ...(JSON.parse(capFact.value) as { maxApplications: number; windowDays: number }),
+      ...(cooldown ? { cooldownDays: Number(cooldown.value) } : {}),
+      note: capFact.evidence?.slice(0, 500), sourceUrl: capFact.sourceUrl,
+    };
+    capsSaved.push({ companyKey: setCompanyCap(name, cap, "research", { db: opts.db, now }).companyKey, cap });
+  }
+  const dossier = saveResearchDossier({
+    subjectKind, subjectKey: key, status, seedUrls: seeds, fetchedUrls: result.fetchedUrls,
+    facts, warnings: [...result.warnings, ...warnings], fetchedAt: now, expiresAt: expiry(now, settings.cacheTtlHours),
+  }, opts);
+  return { dossier, capsSaved };
+}
+
 export interface FundingResearchInput {
   slug: string;
   sourceUrl: string;
@@ -489,7 +524,8 @@ export function bypassResearchGate(subjectKind: ResearchSubjectKind, subjectKey:
   return saveResearchDossier({
     subjectKind, subjectKey, status: "bypassed", bypassReason: why,
     seedUrls: previous?.seedUrls, fetchedUrls: previous?.fetchedUrls, facts: previous?.facts,
-    warnings: previous ? [...previous.warnings, `Previous research status: ${previous.status} (${previous.fetchedAt}).`] : [],
+    warnings: !previous ? [] : previous.status === "bypassed" ? previous.warnings
+      : [...previous.warnings, `Previous research status: ${previous.status} (${previous.fetchedAt}).`],
     fetchedAt: now, expiresAt: expiry(now, resolveResearchGate(opts.config).cacheTtlHours),
   }, opts);
 }

@@ -1,3 +1,4 @@
+import { checkApplicationResearchGate } from "../research/public-info.js";
 import { evaluateCompanyCap } from "./company-caps.js";
 import { applicationProblems } from "../outbound/application.js";
 // Trust math + the full auto-fire decision tree for the
@@ -341,6 +342,13 @@ export function evaluateAutoFire(
 
   const draft = getDraft(gigKey, { db: opts.db });
   const failedChecks: string[] = [];
+  // PANT-2754: public research on the listing/employer. "required" holds the
+  // send without a fresh dossier; "advisory" only notes it on the decision.
+  const research = checkApplicationResearchGate(gigKey, config, { db: opts.db, now });
+  const researchNotes = research.allowed ? research.warnings.slice(0, 2).map((w) => `research: ${w}`) : [];
+  if (!research.allowed) {
+    failedChecks.push(`research gate (required): ${research.nextStep ?? `missing ${research.missing.join(", ")}`}`);
+  }
   let rule: AutoFireRuleConfig | undefined;
   let cap: number | undefined;
 
@@ -429,7 +437,7 @@ export function evaluateAutoFire(
   // (submit-runner.ts's attemptSubmit(), or an agent on channel "agent")
   // carries out the submission and the markDraftSubmitting/Submitted/Failed
   // sequence.
-  const reasons = mode === "graduated" ? ["all checks passed"] : [`all checks passed (submit policy: ${mode})`];
+  const reasons = [mode === "graduated" ? "all checks passed" : `all checks passed (submit policy: ${mode})`, ...researchNotes];
   const decision: AutoFireDecision = { gigKey, decidedAt: now, fired: true, reasons, ruleSnapshot: rule, mode };
   const auditDecision = channel === "agent"
     ? { ...decision, fired: false, allowed: true, dailyCap: cap }
