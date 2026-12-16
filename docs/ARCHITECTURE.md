@@ -2869,7 +2869,7 @@ route or nav item.
   (`platformHarvesters`, `aggregators`, `staffingAgencies`), empty by
   default; the core names no company. Entries match whole company names by
   `canonicalCompanyKey()` (case, punctuation and legal suffix aside), never
-  substrings, so "Ethos" does not label "Ethos Life". A list entry counts
+  substrings, so "Acme" does not label "Acme Life". A list entry counts
   as known; a platform seen only in `platform_harvest` incidents is shown
   as verified only when one of them is.
 - **Repost chains** (`repost_chains`, `repost_chain_members`, rebuilt by
