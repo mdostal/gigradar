@@ -309,3 +309,107 @@ describe("the headline (PANT-2813)", () => {
     expect(headline("Pastry chef", { name: "Ada Example" })).toBeUndefined();
   });
 });
+
+describe("rich resumes (PANT-2816)", () => {
+  const OWNER = { name: "Ada Example", headline: "Fractional CTO & Founder" };
+  const LISTING = "You will build retrieval systems in Python and PyTorch for clinical teams.";
+  const BASE = {
+    id: "resume-ai",
+    text: [
+      "EXPERIENCE",
+      "Contoso Health — Principal AI Architect, 2023 – Present",
+      "• Designed the retrieval pipeline behind the clinical support assistant in Python.",
+      "• Cut model serving cost by 60% with batched PyTorch inference.",
+      "• Led a team of six engineers across two time zones.",
+      "Northwind Robotics — Staff Engineer, 2019 – 2023",
+      "• Built the alerting service that cut alert latency from 40s to 3s.",
+      "",
+      "SKILLS",
+      "• Python, PyTorch, Kafka",
+    ].join("\n"),
+  };
+
+  function graph() {
+    const db = temp.db();
+    const contoso = upsertCareerNode({ kind: "employer", name: "Contoso Health", attributes: { start: "2023-07" } }, { db });
+    const northwind = upsertCareerNode({ kind: "employer", name: "Northwind Robotics", attributes: { start: "2019-03", end: "2023-06" } }, { db });
+    const fabrikam = upsertCareerNode({ kind: "employer", name: "Fabrikam Consulting", attributes: { start: "2015-01", end: "2019-02" } }, { db });
+    const architect = upsertCareerNode({ kind: "role", name: "Principal AI Architect", attributes: { start: "2023-07" } }, { db });
+    const python = upsertCareerNode({ kind: "skill", name: "Python" }, { db });
+    const pytorch = upsertCareerNode({ kind: "skill", name: "PyTorch" }, { db });
+    const assistant = upsertCareerNode({ kind: "project", name: "Clinical Assistant" }, { db });
+    const coins = upsertCareerNode({ kind: "project", name: "coin-finder-desktop" }, { db });
+    linkCareerNodes({ fromId: architect.id, toId: contoso.id, relation: "role_at" }, { db });
+    linkCareerNodes({ fromId: assistant.id, toId: contoso.id, relation: "part_of" }, { db });
+    for (const skill of [python, pytorch]) linkCareerNodes({ fromId: assistant.id, toId: skill.id, relation: "uses_skill" }, { db });
+    linkCareerNodes({ fromId: coins.id, toId: python.id, relation: "uses_skill" }, { db });
+    addCareerEvidence({ nodeId: contoso.id }, { sourceKind: "document", source: "linkedin", passage: "Stack: Python, PyTorch, Postgres" }, { db });
+    addCareerEvidence({ nodeId: northwind.id }, { sourceKind: "document", source: "resume.pdf", passage: "Led the Kafka migration for the Northwind fleet telemetry platform." }, { db });
+    addCareerEvidence({ nodeId: fabrikam.id }, { sourceKind: "answer", source: "interview", passage: "Did small consulting work for a few startups as well." }, { db });
+    addCareerEvidence({ nodeId: fabrikam.id }, { sourceKind: "document", source: "notes", passage: "Did small consulting work for a few startups as well." }, { db });
+    addCareerEvidence({ nodeId: assistant.id }, {
+      sourceKind: "repo",
+      source: "repo:clinical-assistant",
+      passage: "> Indexes clinical notes with Python and PyTorch embeddings.\n> Choose your vault folder on first launch.",
+    }, { db });
+    addCareerEvidence({ nodeId: coins.id }, { sourceKind: "repo", source: "repo:coin-finder-desktop", passage: "A desktop app in Python that finds rare coin listings." }, { db });
+    return { contoso, architect };
+  }
+
+  it("puts the base resume's bullets first, cited to it, and is ready", () => {
+    graph();
+    const key = gig("r9", LISTING, "Principal AI Engineer");
+    const { record } = tailorResume(key, { db: temp.db(), header: OWNER, baseResume: BASE });
+
+    expect(record.status).toBe("ready");
+    expect(record.grounding.problems).toEqual([]);
+    const contoso = record.markdown.slice(record.markdown.indexOf("### Contoso Health"), record.markdown.indexOf("### Northwind Robotics"));
+    expect(contoso.split("\n").filter((line) => line.startsWith("- "))).toEqual([
+      "- Designed the retrieval pipeline behind the clinical support assistant in Python.",
+      "- Cut model serving cost by 60% with batched PyTorch inference.",
+      "- Led a team of six engineers across two time zones.",
+      "- Stack: Python, PyTorch, Postgres",
+    ]);
+    expect(record.markdown).toContain("- Built the alerting service that cut alert latency from 40s to 3s.");
+    expect(record.markdown).toContain("- Led the Kafka migration for the Northwind fleet telemetry platform.");
+    const cited = (text: string) => record.citations.find((c) => c.text === text)?.ids;
+    expect(cited("Cut model serving cost by 60% with batched PyTorch inference.")).toEqual(["resume:resume-ai"]);
+
+    const check = verifyTailoredResume(record.id, { db: temp.db() });
+    expect(check).toMatchObject({ current: true, stale: [] });
+    expect(check.unchecked).toContain("resume:resume-ai");
+  });
+
+  it("leaves out an employer with nothing to show, a casual aside and an off-listing project", () => {
+    graph();
+    const { record } = tailorResume(gig("r9", LISTING, "Principal AI Engineer"), { db: temp.db(), header: OWNER, baseResume: BASE });
+    expect(record.markdown).not.toMatch(/Fabrikam|consulting work/);
+    expect(record.markdown).not.toMatch(/coin-finder|rare coin/);
+    expect(record.markdown).toContain("### Clinical Assistant");
+    expect(record.markdown).toContain("- Indexes clinical notes with Python and PyTorch embeddings.");
+    expect(record.markdown).not.toMatch(/^- >|vault folder/m);
+    // No heading without a bullet under it.
+    const lines = record.markdown.split("\n");
+    lines.forEach((line, index) => {
+      if (!line.startsWith("### ")) return;
+      const next = lines.slice(index + 1).find((l) => l.startsWith("### ") || l.startsWith("## ") || l.startsWith("- "));
+      expect(next?.startsWith("- "), `${line} has no bullets`).toBe(true);
+    });
+  });
+
+  it("is sparse without the base resume, and says why", () => {
+    graph();
+    const { record } = tailorResume(gig("r9", LISTING, "Principal AI Engineer"), { db: temp.db(), header: OWNER });
+    expect(record.status).toBe("sparse");
+    expect(record.grounding.sparse).toMatch(/of the 3 most recent employers carry 2 or more accomplishment bullets; 2 are needed/);
+    expect(() => tailoredResumeFile(record.id, { db: temp.db() })).toThrow(/too sparse/);
+  });
+
+  it("heads the resume with the career title that fits the listing, unless the headline is static", () => {
+    const { architect } = graph();
+    const headline = (header: Parameters<typeof composeTailoredResume>[1]) =>
+      composeTailoredResume({ title: "Principal AI Engineer", description: LISTING }, header, { db: temp.db(), baseResume: BASE }).resume.header[0];
+    expect(headline(OWNER)).toEqual({ text: "Principal AI Architect", citations: [{ id: `graph:${architect.id}`, quote: "Principal AI Architect" }] });
+    expect(headline({ ...OWNER, headlineMode: "static" })?.text).toBe("Fractional CTO & Founder");
+  });
+});
