@@ -24,7 +24,7 @@ import { computeTier } from "../matching/score-tiering.js";
 import { applyAiVerification } from "../matching/ai-verify.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
 import { applyRankBucketAiOverlay, ruleOnlyRankBucketAssignment } from "../matching/rank-bucket-ai-overlay.js";
-import { getGig, gigKey, listApplyQueue, listGigs, listGroupScores, recordScan, resolveGigKey, saveDraft } from "../store/index.js";
+import { getCompAnomaly, gigKey, listApplyQueue, listGigs, listGroupScores, recordScan, resolveGigKey, saveDraft } from "../store/index.js";
 import type { DbOption, RecordScanOptions, SourceScanBatch } from "../store/index.js";
 import { loadConfig } from "../config/load.js";
 import { assertDraftPayEligible, draftPayTerms } from "./pay.js";
@@ -332,7 +332,9 @@ export async function runRadar(
       // recordScan only uses it to mark the stored gig unavailable.
       if (g.closed) { deduped.push(g); continue; }
 
-      const prior = getGig(key, storeOpts)?.compAnomaly;
+      // Only the owner tool can confer manual status, never the incoming source.
+      delete g.compAnomaly;
+      const prior = getCompAnomaly(key, storeOpts);
       if (prior?.source === "manual") {
         g.compAnomaly = prior;
         g.rate = prior.correctedRate ?? prior.originalRate;

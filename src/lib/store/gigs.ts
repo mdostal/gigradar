@@ -823,6 +823,12 @@ export function setRankBucket(key: string, groupId: string, assignment: RankBuck
   });
 }
 
+/** A scan only needs the prior decision, not the previous raw listing. */
+export function getCompAnomaly(key: string, opts: DbOption = {}): CompAnomaly | undefined {
+  const row = (opts.db ?? getDb()).prepare("SELECT comp_anomaly FROM gigs WHERE key = ?").get(key);
+  return typeof row?.comp_anomaly === "string" ? JSON.parse(row.comp_anomaly) : undefined;
+}
+
 /** Update compensation and dependent scores atomically without marking a gig seen.
  * Queue claims read the current rate directly via privatePayPriority. */
 export function setCompAnomaly(key: string, flag: CompAnomaly, opts: DbOption & { config: Config }) {

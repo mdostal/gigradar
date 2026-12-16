@@ -893,7 +893,6 @@ export interface AutoFireDecision {
   dryRun?: boolean;
 }
 
-/** A normalized gig, whatever source it came from. */
 export type Rate = { min?: number; max?: number; unit: "hour" | "month" | "year" };
 
 export interface CompAnomaly {
@@ -908,6 +907,7 @@ export interface CompAnomaly {
   source: "heuristic" | "llm" | "manual";
 }
 
+/** A normalized gig, whatever source it came from. */
 export interface Gig {
   /** Current resume selection when returned by a resume-aware scan or read surface. */
   resumeChoice?: ResumeChoice;

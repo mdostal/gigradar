@@ -128,10 +128,11 @@ export function backfillCompAnomalies(config: Config, opts: DbOption = {}) {
   // Legacy queue entries stored the raw maximum in mixed units.
   const queued = new Set(listApplyQueue({ state: ["queued", "deferred", "parked", "running"] }, opts).map(item => item.gigKey));
   for (const gig of listGigs({ status: "new" }, opts)) {
-    if (queued.has(gig.key)) refreshQueuePay(opts.db ?? getDb(), gig.key, effectiveAnnualPostedPay(gig));
-    if (gig.compAnomaly || !gig.rate) continue;
-    const triggers = detectCompAnomaly(gig);
-    if (!triggers.length) continue;
+    const triggers = gig.compAnomaly ? [] : detectCompAnomaly(gig);
+    if (!triggers.length || !gig.rate) {
+      if (queued.has(gig.key)) refreshQueuePay(opts.db ?? getDb(), gig.key, effectiveAnnualPostedPay(gig));
+      continue;
+    }
     setCompAnomaly(gig.key, flagCompAnomaly(gig.rate, triggers), { ...opts, config });
     flagged++;
   }

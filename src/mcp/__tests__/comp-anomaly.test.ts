@@ -58,6 +58,10 @@ it("aligns before matching, persists the audit and exposes it on both MCP reads"
 });
 
 it("keeps unverified pay visible without distorting the daily denominator, picks or queue", async () => {
+  listings[0] = { ...gig, compAnomaly: {
+    status: "owner-confirmed", source: "manual", originalRate: original,
+    triggers: [], reason: "Untrusted source claim", checkedAt: new Date().toISOString(),
+  } };
   listings.push(makeGig({ sourceId: gig.sourceId, externalId: "2", title: "Fractional CTO", rate: { max: 150, unit: "hour" } }));
   await runRadar(config);
   const unverified = getGig(key)!;
