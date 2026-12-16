@@ -397,6 +397,30 @@ describe("rich resumes (PANT-2816)", () => {
     });
   });
 
+  it("never puts another employer's or a project's bullets under an employer (review on PR #456)", () => {
+    graph();
+    const text = [
+      "Contoso Health — Principal AI Architect, 2023 – Present",
+      "• Designed the retrieval pipeline behind the clinical support assistant in Python.",
+      "Acme Rockets — Avionics Lead, 2021 – 2023",
+      "• Shipped the guidance firmware in Python and PyTorch used on forty orbital launches.",
+      "• Grew the avionics team from three to eleven engineers.",
+      "Northwind Robotics — Staff Engineer, 2019 – 2021",
+      "• Built the alerting service that cut alert latency from 40s to 3s.",
+      "",
+      "SELECTED PROJECTS",
+      "• coin-finder-desktop: a Python wallet recovery tool for lost cryptocurrency keys.",
+      "CORE COMPETENCIES",
+      "• Python, PyTorch, Kafka, TypeScript, Postgres",
+    ].join("\n");
+    const { record } = tailorResume(gig("r9", LISTING, "Principal AI Engineer"), { db: temp.db(), header: OWNER, baseResume: { id: "resume-ai", text } });
+    expect(record.markdown).not.toMatch(/guidance firmware|avionics|coin-finder|wallet recovery|Kafka, TypeScript, Postgres/);
+    const contoso = record.markdown.slice(record.markdown.indexOf("### Contoso Health"), record.markdown.indexOf("### Northwind Robotics"));
+    expect(contoso).toContain("- Designed the retrieval pipeline behind the clinical support assistant in Python.");
+    // Contoso keeps one accomplishment only, so the resume is too thin to send.
+    expect(record.status).toBe("sparse");
+  });
+
   it("is sparse without the base resume, and says why", () => {
     graph();
     const { record } = tailorResume(gig("r9", LISTING, "Principal AI Engineer"), { db: temp.db(), header: OWNER });

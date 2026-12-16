@@ -4206,7 +4206,13 @@ next to the stored PDFs `pickResume()` chooses between.
   `chooseResume()` picks for the listing (`loadBaseResume()`,
   `documents/base-resume.ts`; PDF text via `extractPdfText()`, never an
   error). Under each employer, the bullets the base resume lists for it
-  (`employerBullets()`) come first, those naming a requirement ahead, cited
+  come first. `employerBullets()` takes the bullets after a line naming
+  the employer (a trailing LLC/Inc. is ignored on either side; up to two
+  heading lines such as role and dates may come before the first bullet)
+  and stops at the next line that is not a bullet or the wrapped rest of
+  one, so another employer or any heading ends the block: a lost bullet
+  only makes the resume sparse, a misplaced one would be a false claim.
+  They come with those naming a requirement ahead, cited
   `resume:<id>`; then the graph evidence on the employer and its roles.
   At most four bullets, accomplishments ahead of a bare `Stack:` line, and
   an employer with no accomplishment is left out rather than printed as a
@@ -4247,7 +4253,7 @@ next to the stored PDFs `pickResume()` chooses between.
 - **Richness gate (PANT-2816).** A resume that passes the gate but where
   fewer than two of the three most recent employers (or the only one) carry
   two or more accomplishment bullets (`isSubstantiveBullet()`: 20+
-  characters, not a tool list) is stored as `sparse`, with the reason in
+  characters, not a `Stack:` line or a bare comma-separated list) is stored as `sparse`, with the reason in
   `grounding.sparse`, and is never sent: a thin resume loses to the stored
   base PDF. A table made before `sparse` existed is rebuilt once to allow it.
 - **Artifact store.** `tailored_resumes` (`src/lib/store/tailored-resumes.ts`)

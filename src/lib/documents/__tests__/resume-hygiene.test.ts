@@ -70,5 +70,7 @@ describe("bullet quality (PANT-2816)", () => {
     expect(isSubstantiveBullet("Stack: TypeScript, Kafka, Postgres, Terraform")).toBe(false);
     expect(isSubstantiveBullet("Tools: Docker")).toBe(false);
     expect(isSubstantiveBullet("Shipped v2.")).toBe(false);
+    expect(isSubstantiveBullet("Python, PyTorch, Kafka, TypeScript, Postgres")).toBe(false);
+    expect(isSubstantiveBullet("Designed the ingest, the alerting service, and the on-call runbooks for the fleet.")).toBe(true);
   });
 });

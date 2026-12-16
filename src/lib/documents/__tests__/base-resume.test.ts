@@ -58,6 +58,63 @@ describe("employerBullets", () => {
     ]);
   });
 
+  // Review on PR #456: a bullet under the wrong employer is a false claim; a lost one only falls back to the stored resume.
+  it("ends a block at an employer the graph does not hold", () => {
+    const text = [
+      "Contoso Health — Principal AI Architect, 2023 – Present",
+      "• Designed the retrieval pipeline behind the clinical support assistant.",
+      "Acme Rockets — Avionics Lead, 2021 – 2023",
+      "• Shipped the guidance firmware used on forty orbital launches.",
+      "• Grew the avionics team from three to eleven engineers.",
+      "Northwind Robotics — Staff Engineer, 2019 – 2021",
+      "• Led the Kafka migration for the fleet telemetry platform.",
+    ].join("\n");
+    expect(employerBullets(text, "Contoso Health", employers)).toEqual(["Designed the retrieval pipeline behind the clinical support assistant."]);
+    expect(employerBullets(text, "Northwind Robotics", employers)).toEqual(["Led the Kafka migration for the fleet telemetry platform."]);
+  });
+
+  it("ends a block at a heading it does not know", () => {
+    const text = [
+      "Northwind Robotics — Staff Engineer, 2019 – 2023",
+      "• Led the Kafka migration for the fleet telemetry platform.",
+      "",
+      "SELECTED PROJECTS",
+      "• coin-finder-desktop: a Python wallet recovery tool for lost cryptocurrency keys.",
+      "Core competencies:",
+      "• Python, PyTorch, Kafka, TypeScript, Postgres",
+    ].join("\n");
+    expect(employerBullets(text, "Northwind Robotics", employers)).toEqual(["Led the Kafka migration for the fleet telemetry platform."]);
+  });
+
+  it("matches an employer whose legal suffix one side leaves off", () => {
+    const text = [
+      "Contoso Health Inc.",
+      "• Designed the retrieval pipeline behind the clinical support assistant.",
+      "Two Car Garage",
+      "Founder, 2016 – 2019",
+      "• Built a booking app used by forty local garages.",
+    ].join("\n");
+    const graph = ["Contoso Health", "Two Car Garage LLC"];
+    expect(employerBullets(text, "Two Car Garage LLC", graph)).toEqual(["Built a booking app used by forty local garages."]);
+    expect(employerBullets(text, "Contoso Health", graph)).toEqual(["Designed the retrieval pipeline behind the clinical support assistant."]);
+  });
+
+  it("does not start or end a block on the second line of a wrapped bullet", () => {
+    const text = [
+      "Contoso Health — Principal AI Architect, 2023 – Present",
+      "• Migrated the clinical data platform off the stack inherited from",
+      "Northwind Robotics, cutting hosting cost by 30%.",
+      "• Designed the retrieval pipeline behind the clinical support assistant.",
+      "Northwind Robotics — Staff Engineer, 2019 – 2023",
+      "• Led the Kafka migration for the fleet telemetry platform.",
+    ].join("\n");
+    expect(employerBullets(text, "Contoso Health", employers)).toEqual([
+      "Migrated the clinical data platform off the stack inherited from Northwind Robotics, cutting hosting cost by 30%.",
+      "Designed the retrieval pipeline behind the clinical support assistant.",
+    ]);
+    expect(employerBullets(text, "Northwind Robotics", employers)).toEqual(["Led the Kafka migration for the fleet telemetry platform."]);
+  });
+
   it("gives nothing for an employer the resume does not name", () => {
     expect(employerBullets(RESUME, "Fabrikam", employers)).toEqual([]);
     expect(employerBullets(RESUME, "", employers)).toEqual([]);
