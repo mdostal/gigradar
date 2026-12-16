@@ -893,6 +893,20 @@ export interface AutoFireDecision {
   dryRun?: boolean;
 }
 
+export type Rate = { min?: number; max?: number; unit: "hour" | "month" | "year" };
+
+export interface CompAnomaly {
+  status: "unit-corrected" | "confirmed-extreme" | "flagged-unverified" | "owner-confirmed";
+  triggers: ("hourly-over-1000" | "annual-under-20000" | "monthly-out-of-range" | "text-unit-mismatch")[];
+  originalRate: Rate;
+  correctedRate?: Rate;
+  confidence?: "high" | "medium" | "low";
+  evidenceQuote?: string;
+  reason: string;
+  checkedAt: string;
+  source: "heuristic" | "llm" | "manual";
+}
+
 /** A normalized gig, whatever source it came from. */
 export interface Gig {
   /** Current resume selection when returned by a resume-aware scan or read surface. */
@@ -902,7 +916,8 @@ export interface Gig {
   title: string;
   company?: string;
   url: string;                // the REAL listing url, never a search page
-  rate?: { min?: number; max?: number; unit: "hour" | "month" | "year" };
+  rate?: Rate;
+  compAnomaly?: CompAnomaly;
   weeklyHours?: number;
   remote?: boolean;
   contractToHire?: boolean;

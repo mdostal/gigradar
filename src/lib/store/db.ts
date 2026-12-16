@@ -133,6 +133,7 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "gigs", "match_band", "TEXT");
   // rank-buckets epic, rank-bucket-ai-overlay story: same additive,
   // nullable-column pattern as matched_group_bands/match_band above.
+  ensureColumn(db, "gigs", "comp_anomaly", "TEXT");
   ensureColumn(db, "gigs", "matched_rank_buckets", "TEXT");
   ensureColumn(db, "gigs", "rank_bucket", "TEXT");
   // new-domain-group-live-verification story: same additive, nullable-

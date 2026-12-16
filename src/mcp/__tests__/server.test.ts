@@ -237,6 +237,7 @@ describe("createServer: tool registration", () => {
         "render_contract_pdf",
         "report_browser_apply",
         "reserve_networking_suggestions",
+        "resolve_comp_anomaly",
         "resolve_issue",
         "retry_source",
         "review_scheduling_requests",
