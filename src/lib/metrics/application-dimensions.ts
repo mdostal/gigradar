@@ -3,7 +3,7 @@ import { effectiveEngagementType } from "../matching/gate.js";
 import type { ApplicationLedgerEntry, StoredGig } from "../store/index.js";
 import { DEFAULT_MIN_APPLICATIONS, type AnalyticsApplication } from "./application-analytics.js";
 
-const ATS = new Set(["greenhouse", "lever", "ashby", "workable", "smartrecruiters", "workday", "icims", "jobvite", "bamboohr"]);
+export const ATS_PLATFORMS: ReadonlySet<string> = new Set(["greenhouse", "lever", "ashby", "workable", "smartrecruiters", "workday", "icims", "jobvite", "bamboohr"]);
 const PLATFORM_LABELS: Record<string, string> = {
   "linkedin-easy-apply": "LinkedIn Easy Apply",
   ashby: "Ashby",
@@ -30,7 +30,7 @@ function platformLabel(id: string): string {
 
 function applicationPlatform(channel: string, source: string, platform?: string): string {
   if (!GENERIC_CHANNELS.has(channel)) return platformLabel(channel);
-  if (platform && ATS.has(platform)) return platformLabel(platform);
+  if (platform && ATS_PLATFORMS.has(platform)) return platformLabel(platform);
   if (platform && /(^|\.)indeed\.[a-z.]+$/.test(platform)) return platformLabel("indeed");
   if (source && source !== "import" && source !== "unknown") return platformLabel(source);
   return "Unknown";
@@ -82,7 +82,7 @@ export function withApplicationDimensions(
     const gig = gigsByKey.get(app.gigKey);
     const channel = app.channel.trim().toLowerCase();
     const platform = gig ? platformForUrl(gig.url) : undefined;
-    const ats = [channel, platform].find((candidate) => candidate !== undefined && ATS.has(candidate));
+    const ats = [channel, platform].find((candidate) => candidate !== undefined && ATS_PLATFORMS.has(candidate));
     const engagement = gig && effectiveEngagementType(gig);
     const family = ROLE_FAMILIES.find(([, pattern]) => gig && pattern.test(gig.title))?.[0];
     const groups = [...new Set(gig?.matchedGroupIds ?? [])];
