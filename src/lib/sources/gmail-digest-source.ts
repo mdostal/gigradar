@@ -124,12 +124,58 @@ function gmailCredentialsFrom(cfg: SourceConfig): { clientId: string; clientSecr
   return { clientId, clientSecret };
 }
 
-export async function gmailApiFetch(path: string, accessToken: string, signal?: AbortSignal): Promise<unknown> {
-  const res = await fetch(`${GMAIL_API_BASE}${path}`, { headers: { Authorization: `Bearer ${accessToken}` }, signal });
-  if (!res.ok) {
-    throw new Error(`${MODULE_PREFIX}: Gmail API request failed (${res.status}).`);
+export interface GmailRetryOptions {
+  /** Retries after a rate-limit answer before giving up. Default 4. */
+  retries?: number;
+  /** The first wait; each retry doubles it, plus jitter. Default 1000 ms. */
+  baseDelayMs?: number;
+}
+
+/**
+ * True for Gmail's "slow down" answers (#454): a 429, or a 403 whose reason
+ * is a rate limit. A 403 for anything else (a missing scope, a disabled
+ * API) is not retried.
+ */
+async function isRateLimited(res: Response): Promise<boolean> {
+  if (res.status === 429) return true;
+  if (res.status !== 403) return false;
+  const text = await res.text().catch(() => "");
+  return /rateLimitExceeded|userRateLimitExceeded|quotaExceeded|RESOURCE_EXHAUSTED/i.test(text);
+}
+
+function waitFor(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal!.reason);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * A Gmail API read. A rate-limit answer (429, or 403 rateLimitExceeded) is
+ * retried with exponential backoff, honouring Retry-After, until `signal`
+ * aborts (#454). The error carries the status only, never the response.
+ */
+export async function gmailApiFetch(path: string, accessToken: string, signal?: AbortSignal, retry: GmailRetryOptions = {}): Promise<unknown> {
+  const retries = retry.retries ?? 4;
+  const baseDelayMs = retry.baseDelayMs ?? 1000;
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(`${GMAIL_API_BASE}${path}`, { headers: { Authorization: `Bearer ${accessToken}` }, signal });
+    if (res.ok) return res.json();
+    if (attempt >= retries || !(await isRateLimited(res))) {
+      throw new Error(`${MODULE_PREFIX}: Gmail API request failed (${res.status}).`);
+    }
+    const retryAfterMs = Number(res.headers.get("retry-after")) * 1000;
+    const backoffMs = baseDelayMs * 2 ** attempt * (1 + Math.random() / 2);
+    await waitFor(Number.isFinite(retryAfterMs) && retryAfterMs > 0 ? Math.min(retryAfterMs, 30_000) : backoffMs, signal);
   }
-  return res.json();
 }
 
 /**
