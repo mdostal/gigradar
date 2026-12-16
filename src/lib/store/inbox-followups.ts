@@ -1,3 +1,6 @@
+import { capEmployer, detectApplicationCapEmail } from "../inbox/cap-detect.js";
+import { freezeCompany } from "./company-policies.js";
+import { raiseIssue } from "../notify/issues.js";
 import { finishSchedulingThread, isSchedulingRequest, recordSchedulingRequest } from "../scheduling/requests.js";
 import { reconcileCalendarInviteSync, recordUnscheduledCallPlaceholderSync } from "../scheduling/calendar-placeholders.js";
 import { extractAssessment } from "../assessments/briefing.js";
@@ -169,6 +172,17 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         needsSubject ? message.subject.slice(0, 250) : null,
         message.receivedAt, classification.kind, classification.action, gig?.key ?? null, outcome,
         outcome === "other" && deadlines.length === 0 && !request ? null : domain ?? null);
+      const notice = saved.changes && detectApplicationCapEmail(message);
+      if (notice) {
+        const company = gig?.company || matchGig(message, gigs)?.company || capEmployer(message);
+        const hold = company && freezeCompany(company, notice, JSON.stringify([mailbox, message.id]), message.receivedAt, { db });
+        if (hold) {
+          void raiseIssue({
+            source: 'company-cap:' + hold.companyKey, severity: "warning", title: "Employer application limit",
+            message: hold.companyName + " applications paused until " + hold.holdUntil,
+          }, { db, now: at }).catch(error => console.error("Company limit warning failed", error));
+        }
+      }
       if (sourceId !== undefined) {
         const lead = outcome === "other" ? extractInboxLead(message, sourceId) : undefined;
         saveSweepFields.run(classification.kind === "waiting-on-me" ? message.sender.slice(0, 250) : null,

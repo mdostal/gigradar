@@ -1,3 +1,4 @@
+import { evaluateCompanyCap } from "./company-caps.js";
 import { applicationProblems } from "../outbound/application.js";
 // Trust math + the full auto-fire decision tree for the
 // graduated-auto-fire-trust epic. See
@@ -332,6 +333,8 @@ export function evaluateAutoFire(
   // Step 1: which mode does the owner's policy give this gig?
   const resolved = resolveSubmitMode(gig, config);
   mode = resolved.mode;
+  const company = evaluateCompanyCap(gig.company, config, { db: opts.db, now, excludeGigKey: gigKey });
+  if (company.reason) return stop([company.reason]);
   if (mode === "manual") {
     return stop([`submit policy is "manual" for this gig (${resolved.from === "override" ? "override" : "policy default"}): nothing is sent automatically`]);
   }

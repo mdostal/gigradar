@@ -51,7 +51,7 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
         throw new Error("The queue item changed after this observation. Check its current state before reporting again.");
       }
       const item = existing ?? enqueueGigForApply(input.gigKey, {
-        db, now, platform: input.platform, url: input.postingUrl,
+        db, now, allowDeferredOnCap: true, platform: input.platform, url: input.postingUrl,
       }).item;
       const lane = "browser-agent";
       const claimed = claimApplyItemForReport(item.id, lane, { db, now });

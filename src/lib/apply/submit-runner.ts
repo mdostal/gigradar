@@ -99,12 +99,12 @@ export async function attemptSubmit(key: string, config: Config, applyProfile: A
   if (prior.length > 0) {
     return { status: "not-submitted", mode: decision.mode, dryRun: false, reasons: prior };
   }
-  if (!reserveApplicationSubmission(key, cap ?? Number.POSITIVE_INFINITY)) {
+  if (!reserveApplicationSubmission(key, cap ?? Number.POSITIVE_INFINITY, { config })) {
     return {
       status: "not-submitted",
       mode: decision.mode,
       dryRun: false,
-      reasons: ["could not reserve a submission slot: the daily cap was reached, or this application is already in flight or recorded"],
+      reasons: ["could not reserve a submission slot: a daily or company cap was reached, or this application is already in flight or recorded"],
     };
   }
   let submitted = false;

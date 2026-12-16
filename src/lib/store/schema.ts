@@ -712,6 +712,19 @@ CREATE INDEX IF NOT EXISTS idx_apply_queue_gig_key ON apply_queue(gig_key);
 -- never be applying to the same gig at once.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_apply_queue_one_running_per_gig ON apply_queue(gig_key) WHERE state = 'running';
 
+CREATE TABLE IF NOT EXISTS company_apply_policies (
+  company_key TEXT PRIMARY KEY, company_name TEXT NOT NULL,
+  max_applications INTEGER NOT NULL CHECK(max_applications > 0),
+  window_days INTEGER NOT NULL CHECK(window_days > 0), cooldown_days INTEGER,
+  source TEXT NOT NULL CHECK(source IN ('manual','email-detected','research')),
+  evidence TEXT, source_url TEXT, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS company_apply_holds (
+  company_key TEXT PRIMARY KEY, company_name TEXT NOT NULL, hold_until TEXT NOT NULL,
+  reason TEXT NOT NULL, source TEXT NOT NULL CHECK(source IN ('email-cap','cap-reached','manual')),
+  evidence TEXT, created_at TEXT NOT NULL
+);
+
 -- A platform that said "no more for now". While until is in the future
 -- nothing on the platform is claimable, including items enqueued after the
 -- hold was set. One row per platform; written by deferPlatform().

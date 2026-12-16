@@ -1,3 +1,6 @@
+import { listCompanyCaps } from "../../lib/apply/company-caps.js";
+import { CompanyApplyCapSchema } from "../../lib/config/schema.js";
+import { clearCompanyHold, setCompanyCap } from "../../lib/store/company-policies.js";
 // The apply loop over MCP: what is queued, what is waiting on the owner,
 // what happened, and reporting from browser agents. Running the queue is not here: that needs a browser and lives
 // in the runner (`npm run apply:drain`), where the submit policy decides
@@ -8,7 +11,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
-import { answerNeeded, applyOverview, enqueueGigForApply } from "../../lib/apply/apply-loop.js";
+import { answerNeeded, applyOverview, CompanyCapBlocked, enqueueGigForApply } from "../../lib/apply/apply-loop.js";
 import { reportBrowserApply } from "../../lib/apply/browser-report.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { APPLY_QUEUE_STATES, listApplyAttempts, listApplyQueue, listConsents, listNeedsAnswer } from "../../lib/store/index.js";
@@ -24,6 +27,25 @@ function applyConfig(): Pick<Config, "apply"> {
 const limit = z.number().int().min(1).max(500).optional().describe("Most rows to return. Default 100.");
 
 export function registerApplyTools(server: McpServer): void {
+  const company = z.string().trim().min(1);
+  server.registerTool("list_company_caps", {
+    title: "List employer application limits",
+    description: "Effective rolling limits by canonical employer name, including overrides and presets.",
+    inputSchema: {}, annotations: READ_ONLY,
+  }, () => runTool(() => Object.fromEntries(listCompanyCaps(applyConfig()))));
+
+  server.registerTool("set_company_cap", {
+    title: "Set an employer application limit",
+    description: "Save a manual rolling limit. Explicit config overrides it. Existing holds remain active.",
+    inputSchema: { company, ...CompanyApplyCapSchema.shape }, annotations: WRITE_IDEMPOTENT,
+  }, ({ company, ...cap }) => runTool(() => setCompanyCap(company, cap, "manual")));
+
+  server.registerTool("clear_company_hold", {
+    title: "Clear an employer hold",
+    description: "Release an employer freeze. The rolling cap is still enforced on claim.",
+    inputSchema: { company }, annotations: WRITE_IDEMPOTENT,
+  }, ({ company }) => runTool(() => clearCompanyHold(company)));
+
   server.registerTool("get_apply_overview", {
     title: "Read the apply queue overview",
     description:
@@ -52,9 +74,17 @@ export function registerApplyTools(server: McpServer): void {
       "Put a known gig on the apply queue. The platform is read from the gig's URL. Queuing the same gig twice changes nothing. This sends nothing: the runner fills the form later and the submit policy decides whether it is sent.",
     inputSchema: {
       gigKey: z.string().trim().min(1),
+      allowDeferredOnCap: z.boolean().optional().describe("Queue for later if the employer is capped."),
     },
     annotations: WRITE_IDEMPOTENT,
-  }, ({ gigKey }) => runTool(() => enqueueGigForApply(gigKey)));
+  }, ({ gigKey, allowDeferredOnCap }) => runTool(() => {
+    try {
+      return enqueueGigForApply(gigKey, { config: applyConfig(), allowDeferredOnCap });
+    } catch (error) {
+      if (error instanceof CompanyCapBlocked) return { blocked: true, ...error.snapshot };
+      throw error;
+    }
+  }));
 
   const reserveSlots = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
   const posting = {

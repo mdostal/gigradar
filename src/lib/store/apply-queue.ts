@@ -1,3 +1,6 @@
+import { evaluateCompanyCap } from "../apply/company-caps.js";
+import type { Config } from "../types.js";
+import { deferForCompany } from "./company-policies.js";
 // Persistence for the apply queue (PANT-1863): one row per gig per
 // platform waiting to be applied to. The only place that writes raw SQL
 // against apply_queue and apply_platform_holds (schema.ts). What may be
@@ -214,6 +217,7 @@ export function listApplyQueue(filter: ApplyQueueFilter = {}, opts: DbOption = {
 }
 
 export interface ClaimApplyItemInput {
+  config?: Pick<Config, "apply">;
   /** Claim only from this platform. Omitted: any platform. */
   platform?: string;
   /** Who is claiming; stored as the lease owner. */
@@ -266,20 +270,26 @@ export function claimNextApplyItem(input: ClaimApplyItemInput = {}, opts: DbOpti
     }
     const candidates = db
       .prepare(
-        `SELECT q.id, q.gig_key, q.needs_check FROM apply_queue q
+        `SELECT q.id, q.gig_key, q.needs_check, COALESCE(g.company,q.company) AS company
+         FROM apply_queue q LEFT JOIN (SELECT key,company FROM gigs) g ON g.key=q.gig_key
          WHERE q.state IN ('queued', 'deferred') AND (q.not_before IS NULL OR q.not_before <= ?)
            AND NOT EXISTS (SELECT 1 FROM apply_platform_holds h WHERE h.platform = q.platform AND h.until > ?)
            AND NOT EXISTS (SELECT 1 FROM apply_queue r WHERE r.gig_key = q.gig_key AND r.state = 'running')${platformClause}
-         ORDER BY ${DRAIN_ORDER}${input.priority ? "" : " LIMIT 1"}`,
+         ORDER BY ${DRAIN_ORDER}`,
       )
-      .all(...params) as { id: number; gig_key: string; needs_check: number }[];
+      .all(...params) as { id: number; gig_key: string; needs_check: number; company: string | null }[];
     const priority = input.priority;
-    const next = priority
+    const ordered = priority
       ? candidates.map((row) => ({ row, rank: priority(row.gig_key, row.needs_check === 1) }))
-        .sort((a, b) => b.rank - a.rank)[0]?.row
-      : candidates[0];
-    if (!next) return null;
-    return claimApplyItem(db, next.id, input.lane, now, leaseExpiresAt);
+        .sort((a, b) => b.rank - a.rank).map(({ row }) => row)
+      : candidates;
+    // Under the same write lock as the claim. A skipped employer consumes no attempt.
+    for (const row of ordered) {
+      const cap = evaluateCompanyCap(row.company, input.config ?? {}, { db, now, excludeGigKey: row.gig_key });
+      if (cap.allowed) return claimApplyItem(db, row.id, input.lane, now, leaseExpiresAt);
+      deferForCompany(row.id, cap.nextAvailableAt!, { db, now });
+    }
+    return null;
   });
 }
 

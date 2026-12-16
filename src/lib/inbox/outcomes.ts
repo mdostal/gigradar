@@ -40,7 +40,7 @@ function listingDomain(url: string): string | undefined {
 
 // Extract a complete company and role from an explicit identity line. Free-text
 // substring matches can confuse Engineer with Senior Engineer or C++ with C#.
-function namedRoles(message: InboxMessage): CompanyRole[] {
+export function namedRoles(message: InboxMessage): CompanyRole[] {
   const update = message.subject.trim().match(/^Update on your application:\s*(.+)$/i);
   if (update) {
     const body = currentMessageBody(message).replace(/\s+/g, " ");

@@ -618,7 +618,7 @@ export async function runRadar(
           return false;
         }
         if (!finishInboxLead(lead, "queued", opts)) return false;
-        enqueueGigForApply(stored.key, opts);
+        enqueueGigForApply(stored.key, { ...opts, config, allowDeferredOnCap: true });
         return true;
       });
       if (queued) {
