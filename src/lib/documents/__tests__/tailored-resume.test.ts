@@ -38,6 +38,7 @@ function seed() {
   linkCareerNodes({ fromId: project.id, toId: outcome.id, relation: "achieved" }, { db });
   upsertSkillVersion({ skillId: kafka.id, version: "3.6" }, { db });
   addCareerEvidence({ nodeId: employer.id }, { sourceKind: "document", source: "resume.pdf", passage: "Led the Kafka migration for the Northwind fleet telemetry platform." }, { db });
+  addCareerEvidence({ nodeId: employer.id }, { sourceKind: "document", source: "resume.pdf", passage: "Owned the TypeScript consumer services behind the telemetry platform." }, { db });
   addCareerEvidence({ nodeId: project.id }, {
     sourceKind: "repo",
     source: "repo:fleet-telemetry",

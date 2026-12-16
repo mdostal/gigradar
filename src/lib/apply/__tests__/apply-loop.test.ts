@@ -240,6 +240,7 @@ describe("runNextApplication", () => {
       linkCareerNodes({ fromId: project.id, toId: employer.id, relation: "part_of" }, { db });
       linkCareerNodes({ fromId: project.id, toId: kafka.id, relation: "uses_skill" }, { db });
       addCareerEvidence({ nodeId: employer.id }, { sourceKind: "document", source: "resume.pdf", passage: "Led the Kafka migration for the Northwind fleet telemetry platform." }, { db });
+      addCareerEvidence({ nodeId: employer.id }, { sourceKind: "document", source: "resume.pdf", passage: "Owned the TypeScript consumer services behind the telemetry platform." }, { db });
       addCareerEvidence({ nodeId: project.id }, { sourceKind: "repo", source: "repo:fleet-telemetry", passage: "Built the Fleet Telemetry ingest on Kafka." }, { db });
       addCareerEvidence({ nodeId: kafka.id }, { sourceKind: "document", source: "resume.pdf", passage: "Ran Kafka event pipelines." }, { db });
     }
