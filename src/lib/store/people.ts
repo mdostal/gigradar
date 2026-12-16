@@ -1,3 +1,4 @@
+import { canonicalCompanyKey } from "../apply/dedupe.js";
 // People and company memory (#301): who the owner dealt with, at which
 // company or agency, about which application, and what was said.
 //
@@ -195,20 +196,7 @@ export interface StoredInteraction {
   createdAt: string;
 }
 
-const LEGAL_SUFFIXES = new Set(["inc", "incorporated", "llc", "llp", "lp", "corp", "corporation", "ltd", "limited", "plc", "gmbh", "co", "company"]);
-
-/**
- * The key two spellings of one company share: case, accents, punctuation, a
- * leading "the" and trailing legal suffixes ignored. Deliberately no looser
- * than that: two names that differ in any other word are two companies.
- */
-export function companyMemoryKey(name: string): string {
-  const words = keyTokens(foldText(name));
-  if (words[0] === "the" && words.length > 1) words.shift();
-  while (words.length > 1 && LEGAL_SUFFIXES.has(words[words.length - 1]!)) words.pop();
-  if (words.length > 1 && words[words.length - 1] === "and") words.pop();
-  return words.join(" ");
-}
+export const companyMemoryKey = canonicalCompanyKey;
 
 function nameKey(name: string): string {
   return keyTokens(foldText(name)).join(" ");

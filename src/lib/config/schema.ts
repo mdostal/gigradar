@@ -312,8 +312,18 @@ export const SubmitPolicySchema = z
  * (src/lib/apply/queue.ts). `rateLimits` is keyed by platform id; `perDay: 0`
  * switches a platform off. Omitted => the built-in defaults.
  */
+export const CompanyApplyCapSchema = z.object({
+  maxApplications: z.number().int().positive(),
+  windowDays: z.number().int().positive().max(3650),
+  cooldownDays: z.number().int().positive().max(3650).optional(),
+  note: z.string().optional(),
+  sourceUrl: z.url({ protocol: /^https?$/ }).optional(),
+}).strict();
+
 export const ApplyConfigSchema = z
   .object({
+    companyCaps: z.record(z.string().trim().min(1), CompanyApplyCapSchema).optional(),
+    useBuiltInCompanyCaps: z.boolean().optional(),
     rateLimits: z.record(z.string().min(1), z.object({ perDay: z.number().int().min(0) }).strict()).optional(),
     maxAttempts: z.number().int().min(1).optional(),
     dailyDrainTime: z.string().regex(/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/).optional(),

@@ -860,7 +860,17 @@ export interface PlatformRateLimit {
  * that decides whether an application is sent at all, this paces the ones
  * that are.
  */
+export interface CompanyApplyCap {
+  maxApplications: number;
+  windowDays: number;
+  cooldownDays?: number;
+  note?: string;
+  sourceUrl?: string;
+}
+
 export interface ApplyConfig {
+  companyCaps?: Record<string, CompanyApplyCap>;
+  useBuiltInCompanyCaps?: boolean;
   /** Local daily drain time (HH:mm in profile.timezone). Omit to disable. */
   dailyDrainTime?: string;
   /**
