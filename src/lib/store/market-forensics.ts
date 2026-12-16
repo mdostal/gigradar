@@ -494,14 +494,33 @@ export interface ForensicsKpis {
   multiUrlRoleCount: number;
   totalRepostChains: number;
   totalScamIncidents: number;
+  /** Listings/apps of entities labeled platform_harvester, with or without evidence. */
   platformHarvesterGigs: number;
   platformHarvesterApps: number;
+  /** The subset of the above whose label is backed by stored evidence. */
+  verifiedPlatformHarvesterGigs: number;
+  verifiedPlatformHarvesterApps: number;
 }
 
-export interface TopReposterRow {
+/**
+ * How an entity's kind was established. `verified`: a stored evidence
+ * reference backs the label. `unverified`: only the hard-coded name list says
+ * so. `none`: a plain employer, nothing to back.
+ */
+export type EntityLabelStatus = "verified" | "unverified" | "none";
+
+export interface EntityLabel {
+  entityKind: EntityKind;
+  labelStatus: EntityLabelStatus;
+  /** Evidence references (`msg:`, `url:`, `chain:`) backing a verified label. */
+  labelEvidenceRefs: string[];
+}
+
+export interface TopReposterRow extends EntityLabel {
   company: string;
   normCompany: string;
-  entityKind: EntityKind;
+  /** The repost chains this row aggregates: its evidence in a named export. */
+  chainKeys: string[];
   roleCount: number;
   extraDuplicateUrls: number;
   totalDistinctUrls: number;
@@ -511,26 +530,64 @@ export interface TopReposterRow {
   rejectionCount: number;
 }
 
+/**
+ * Outcome of one application. Every application without a reply is ghosting,
+ * from the moment it has no reply: `applied_no_reply` (still applied/viewed)
+ * and `expired` (the listing was pulled without a reply) together make
+ * `noResponse`. `withdrawn` is neither ghosting nor a reply.
+ */
+export type ApplicationOutcome = "applied_no_reply" | "expired" | "rejected" | "advanced" | "withdrawn";
+
+/** Counts over one set of applications; every percentage is over `total`. */
 export interface GhostingCohortStats {
+  /** What the percentages divide by, stated for the export. */
+  denominator: string;
   total: number;
-  silent: number;
+  /** appliedNoReply + expired: the ghosting count. */
+  noResponse: number;
+  appliedNoReply: number;
   expired: number;
   rejected: number;
   advanced: number;
-  silentPct: number;
+  withdrawn: number;
+  noResponsePct: number;
+  appliedNoReplyPct: number;
   expiredPct: number;
   rejectedPct: number;
   advancedPct: number;
-  ghostedOrExpiredPct: number;
+  withdrawnPct: number;
 }
 
+export const GHOSTING_AGE_BANDS = ["0-7", "8-14", "15-30", "over 30", "unknown"] as const;
+export type GhostingAgeBand = (typeof GHOSTING_AGE_BANDS)[number];
+
+export interface GhostingAgeBandStats extends GhostingCohortStats {
+  /** Days since the application was submitted. */
+  band: GhostingAgeBand;
+}
+
+/**
+ * The ghosting headline: no response / all applications. The age bands are a
+ * breakdown of the same applications, never a filter on the headline; they
+ * add up to `total`.
+ */
+export interface GhostingHeadline extends GhostingCohortStats {
+  byAgeBand: GhostingAgeBandStats[];
+}
+
+/**
+ * Non-overlapping cohorts by how the listing behaved, so their totals add up
+ * to the application count. Precedence: the same listing id came back
+ * (`sameIdReappeared`), else the role was posted under several ids
+ * (`multiIdReposted`), else `singlePosting`.
+ */
 export interface GhostingComparison {
-  repostedOrReappeared: GhostingCohortStats;
   sameIdReappeared: GhostingCohortStats;
+  multiIdReposted: GhostingCohortStats;
   singlePosting: GhostingCohortStats;
 }
 
-export interface PlatformHarvesterEntry {
+export interface PlatformHarvesterEntry extends EntityLabel {
   platform: string;
   normCompany: string;
   gigCount: number;
@@ -543,6 +600,8 @@ export interface PlatformHarvesterEntry {
 export interface PlatformFunnelPair {
   source: string;
   target: string;
+  /** The incidents that show this funnel: its evidence in a named export. */
+  incidentIds: string[];
   incidentCount: number;
   latestOccurredAt: string;
 }
@@ -568,6 +627,7 @@ export interface MarketForensicsReport {
   analyticsOnly: true;
   kpis: ForensicsKpis;
   topReposters: TopReposterRow[];
+  ghosting: GhostingHeadline;
   ghostingComparison: GhostingComparison;
   platformHarvesterFunnels: PlatformHarvesterFunnels;
   scamTaxonomy: ScamTaxonomy;
@@ -600,16 +660,17 @@ const RESPONSE_STAGES = new Set([
   "rejected",
 ]);
 
-function classifyApplicationOutcome(
+export function classifyApplicationOutcome(
   stage: string | null | undefined,
   gigStatus: string | null | undefined,
   outcomeReason: string | null | undefined,
-): "silent" | "expired" | "rejected" | "advanced" {
+): ApplicationOutcome {
   if (stage && ADVANCED_STAGES.has(stage)) return "advanced";
   if (gigStatus === "interview") return "advanced";
   if (stage === "rejected" || outcomeReason === "rejected") return "rejected";
-  if (stage === "expired" || stage === "withdrawn") return "expired";
-  return "silent";
+  if (stage === "withdrawn") return "withdrawn";
+  if (stage === "expired") return "expired";
+  return "applied_no_reply";
 }
 
 interface RawMember {
@@ -1447,25 +1508,277 @@ export function listScamIncidents(
   return rows.map(mapIncidentRow);
 }
 
-function buildCohortStats(counts: {
-  silent: number;
-  expired: number;
-  rejected: number;
-  advanced: number;
-}): GhostingCohortStats {
-  const total = counts.silent + counts.expired + counts.rejected + counts.advanced;
+// ---------------------------------------------------------------------------
+// Entity label evidence. A staffing_agency / aggregator / platform_harvester
+// label goes into an export as fact only with a stored reference to the
+// receipt that shows it; a label that only the name lists above produce is
+// "unverified".
+// ---------------------------------------------------------------------------
+
+export const LABEL_EVIDENCE_KINDS = ["receipt_message", "listing_url", "chain"] as const;
+export type LabelEvidenceKind = (typeof LABEL_EVIDENCE_KINDS)[number];
+export const LABELED_ENTITY_KINDS = ["staffing_agency", "aggregator", "platform_harvester"] as const;
+export type LabeledEntityKind = (typeof LABELED_ENTITY_KINDS)[number];
+
+export interface StoredEntityEvidence {
+  id: number;
+  company: string;
+  normCompany: string;
+  entityKind: LabeledEntityKind;
+  evidenceKind: LabelEvidenceKind;
+  evidenceRef: string;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface RecordEntityEvidenceInput {
+  company: string;
+  entityKind: LabeledEntityKind;
+  evidenceKind: LabelEvidenceKind;
+  /** The receipt message id, the listing URL, or the repost chain key. */
+  evidenceRef?: string;
+  /** Several listing URLs at once (evidenceKind `listing_url`); one row each. */
+  urls?: string[];
+  note?: string | null;
+}
+
+interface EntityEvidenceRow {
+  id: number;
+  norm_company: string;
+  company: string;
+  entity_kind: LabeledEntityKind;
+  evidence_kind: LabelEvidenceKind;
+  evidence_ref: string;
+  note: string | null;
+  created_at: string;
+}
+
+function mapEvidenceRow(r: EntityEvidenceRow): StoredEntityEvidence {
   return {
+    id: r.id,
+    company: r.company,
+    normCompany: r.norm_company,
+    entityKind: r.entity_kind,
+    evidenceKind: r.evidence_kind,
+    evidenceRef: r.evidence_ref,
+    note: r.note,
+    createdAt: r.created_at,
+  };
+}
+
+/** The key evidence is filed under; matches how platform rows group names. */
+export function entityNormKey(company: string | null | undefined): string {
+  if (!company) return "";
+  return normalizeCompany(company) || foldText(company).trim();
+}
+
+/** `msg:<id>`, `url:<url>` or `chain:<key>`: how a reference prints in an export. */
+export function formatEvidenceRef(e: Pick<StoredEntityEvidence, "evidenceKind" | "evidenceRef">): string {
+  const prefix = e.evidenceKind === "receipt_message" ? "msg" : e.evidenceKind === "listing_url" ? "url" : "chain";
+  return `${prefix}:${e.evidenceRef}`;
+}
+
+/**
+ * Stores the evidence that backs an entity's label. The reference is checked:
+ * a message id must be non-empty, a URL must be http(s), and a chain must
+ * exist for the same company. Idempotent per (company, kind, reference).
+ */
+export function recordEntityEvidence(
+  input: RecordEntityEvidenceInput,
+  opts?: DbOption & { now?: string },
+): StoredEntityEvidence[] {
+  const db = dbOf(opts);
+  const company = input.company.trim();
+  const norm = entityNormKey(company);
+  if (!norm) throw new Error("recordEntityEvidence: company is required");
+  if (!(LABELED_ENTITY_KINDS as readonly string[]).includes(input.entityKind)) {
+    throw new Error(`recordEntityEvidence: entityKind must be one of ${LABELED_ENTITY_KINDS.join(", ")}`);
+  }
+  if (!(LABEL_EVIDENCE_KINDS as readonly string[]).includes(input.evidenceKind)) {
+    throw new Error(`recordEntityEvidence: evidenceKind must be one of ${LABEL_EVIDENCE_KINDS.join(", ")}`);
+  }
+
+  const refs = [
+    ...(input.evidenceRef !== undefined ? [input.evidenceRef] : []),
+    ...(input.urls ?? []),
+  ]
+    .map((r) => r.trim())
+    .filter((r) => r.length > 0);
+  if (refs.length === 0) throw new Error("recordEntityEvidence: an evidence reference is required");
+  if (input.urls && input.urls.length > 0 && input.evidenceKind !== "listing_url") {
+    throw new Error("recordEntityEvidence: urls go with evidenceKind listing_url");
+  }
+
+  for (const ref of refs) {
+    if (input.evidenceKind === "listing_url") {
+      let url: URL;
+      try {
+        url = new URL(ref);
+      } catch {
+        throw new Error(`recordEntityEvidence: not a URL: ${ref}`);
+      }
+      if (url.protocol !== "http:" && url.protocol !== "https:") {
+        throw new Error(`recordEntityEvidence: listing URL must be http(s): ${ref}`);
+      }
+    } else if (input.evidenceKind === "chain") {
+      const chain = db
+        .prepare(`SELECT norm_company FROM repost_chains WHERE chain_key = ?`)
+        .get(ref) as { norm_company: string } | undefined;
+      if (!chain) throw new Error(`recordEntityEvidence: no repost chain ${ref}`);
+      if (chain.norm_company !== normalizeCompany(company)) {
+        throw new Error(`recordEntityEvidence: chain ${ref} belongs to another company`);
+      }
+    }
+  }
+
+  const createdAt = opts?.now ?? new Date().toISOString();
+  const note = input.note?.trim() || null;
+  const upsert = db.prepare(
+    `INSERT INTO entity_label_evidence
+       (norm_company, company, entity_kind, evidence_kind, evidence_ref, note, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(norm_company, entity_kind, evidence_kind, evidence_ref) DO UPDATE SET
+       company = excluded.company,
+       note = COALESCE(excluded.note, entity_label_evidence.note)`,
+  );
+  const select = db.prepare(
+    `SELECT * FROM entity_label_evidence
+     WHERE norm_company = ? AND entity_kind = ? AND evidence_kind = ? AND evidence_ref = ?`,
+  );
+  return withTransaction(db, () =>
+    refs.map((ref) => {
+      upsert.run(norm, company, input.entityKind, input.evidenceKind, ref, note, createdAt);
+      return mapEvidenceRow(
+        select.get(norm, input.entityKind, input.evidenceKind, ref) as unknown as EntityEvidenceRow,
+      );
+    }),
+  );
+}
+
+export function listEntityEvidence(
+  filter: { company?: string; entityKind?: LabeledEntityKind } = {},
+  opts?: DbOption,
+): StoredEntityEvidence[] {
+  const db = dbOf(opts);
+  const where: string[] = [];
+  const params: string[] = [];
+  if (filter.company) {
+    where.push("norm_company = ?");
+    params.push(entityNormKey(filter.company));
+  }
+  if (filter.entityKind) {
+    where.push("entity_kind = ?");
+    params.push(filter.entityKind);
+  }
+  const rows = db
+    .prepare(
+      `SELECT * FROM entity_label_evidence
+       ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
+       ORDER BY norm_company ASC, entity_kind ASC, id ASC`,
+    )
+    .all(...params) as unknown as EntityEvidenceRow[];
+  return rows.map(mapEvidenceRow);
+}
+
+export function deleteEntityEvidence(id: number, opts?: DbOption): boolean {
+  const db = dbOf(opts);
+  return Number(db.prepare(`DELETE FROM entity_label_evidence WHERE id = ?`).run(id).changes) > 0;
+}
+
+type EvidenceIndex = Map<string, StoredEntityEvidence[]>;
+
+function loadEvidenceIndex(db: DatabaseSync): EvidenceIndex {
+  const index: EvidenceIndex = new Map();
+  const rows = db
+    .prepare(`SELECT * FROM entity_label_evidence ORDER BY id ASC`)
+    .all() as unknown as EntityEvidenceRow[];
+  for (const r of rows) {
+    const list = index.get(r.norm_company) ?? [];
+    list.push(mapEvidenceRow(r));
+    index.set(r.norm_company, list);
+  }
+  return index;
+}
+
+/**
+ * The label an entity carries in a report. Stored evidence decides the kind
+ * (the name list's suggestion wins a tie, then the order of
+ * LABELED_ENTITY_KINDS reversed); without evidence a name-list label is
+ * `unverified` and a plain employer is `none`.
+ */
+export function resolveEntityLabel(
+  company: string | null | undefined,
+  evidence: EvidenceIndex,
+): EntityLabel {
+  const suggested = classifyEntityKind(company);
+  const rows = evidence.get(entityNormKey(company)) ?? [];
+  if (rows.length > 0) {
+    const counts = new Map<LabeledEntityKind, number>();
+    for (const r of rows) counts.set(r.entityKind, (counts.get(r.entityKind) ?? 0) + 1);
+    const kind = [...LABELED_ENTITY_KINDS]
+      .reverse()
+      .filter((k) => (counts.get(k) ?? 0) > 0)
+      .sort(
+        (a, b) =>
+          Number(b === suggested) - Number(a === suggested) ||
+          (counts.get(b) ?? 0) - (counts.get(a) ?? 0),
+      )[0]!;
+    return {
+      entityKind: kind,
+      labelStatus: "verified",
+      labelEvidenceRefs: rows.filter((r) => r.entityKind === kind).map(formatEvidenceRef),
+    };
+  }
+  return {
+    entityKind: suggested,
+    labelStatus: suggested === "employer" ? "none" : "unverified",
+    labelEvidenceRefs: [],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Ghosting: no response / all applications.
+// ---------------------------------------------------------------------------
+
+type OutcomeCounts = Record<ApplicationOutcome, number>;
+
+function emptyOutcomeCounts(): OutcomeCounts {
+  return { applied_no_reply: 0, expired: 0, rejected: 0, advanced: 0, withdrawn: 0 };
+}
+
+function buildCohortStats(counts: OutcomeCounts, denominator: string): GhostingCohortStats {
+  const total =
+    counts.applied_no_reply + counts.expired + counts.rejected + counts.advanced + counts.withdrawn;
+  const noResponse = counts.applied_no_reply + counts.expired;
+  return {
+    denominator,
     total,
-    silent: counts.silent,
+    noResponse,
+    appliedNoReply: counts.applied_no_reply,
     expired: counts.expired,
     rejected: counts.rejected,
     advanced: counts.advanced,
-    silentPct: pct(counts.silent, total),
+    withdrawn: counts.withdrawn,
+    noResponsePct: pct(noResponse, total),
+    appliedNoReplyPct: pct(counts.applied_no_reply, total),
     expiredPct: pct(counts.expired, total),
     rejectedPct: pct(counts.rejected, total),
     advancedPct: pct(counts.advanced, total),
-    ghostedOrExpiredPct: pct(counts.silent + counts.expired, total),
+    withdrawnPct: pct(counts.withdrawn, total),
   };
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Age band of an application, in whole days since it was submitted. */
+export function ghostingAgeBand(submittedAt: string | null | undefined, nowMs: number): GhostingAgeBand {
+  const ms = parseMs(submittedAt);
+  if (ms === null) return "unknown";
+  const days = Math.max(0, Math.floor((nowMs - ms) / DAY_MS));
+  if (days <= 7) return "0-7";
+  if (days <= 14) return "8-14";
+  if (days <= 30) return "15-30";
+  return "over 30";
 }
 
 export function getMarketForensicsReport(
@@ -1474,6 +1787,20 @@ export function getMarketForensicsReport(
   const db = dbOf(opts);
   const generatedAt = opts?.now ?? new Date().toISOString();
   const topLimit = opts?.topLimit ?? 15;
+  const nowMs = parseMs(generatedAt) ?? Date.now();
+
+  // Labels come from stored evidence; the name lists only suggest.
+  const evidence = loadEvidenceIndex(db);
+  const labelCache = new Map<string, EntityLabel>();
+  const labelOf = (company: string | null | undefined): EntityLabel => {
+    const key = entityNormKey(company);
+    let label = labelCache.get(key);
+    if (!label) {
+      label = resolveEntityLabel(company, evidence);
+      labelCache.set(key, label);
+    }
+    return label;
+  };
 
   // 1. Core gig metrics + harvester gig count
   const gigsRows = db
@@ -1495,27 +1822,24 @@ export function getMarketForensicsReport(
   let unavailableCount = 0;
   let reappearedCount = 0;
   let platformHarvesterGigs = 0;
+  let verifiedPlatformHarvesterGigs = 0;
 
-  const platformStatsMap = new Map<
-    string,
-    {
-      platform: string;
-      normCompany: string;
-      gigCount: number;
-      appCount: number;
-      incidentCount: number;
-      chainCount: number;
-      reappearedCount: number;
-    }
-  >();
+  const platformStatsMap = new Map<string, PlatformHarvesterEntry>();
 
+  // An entity in the platform table is a platform harvester: verified when
+  // evidence says so, otherwise (name list or incident category) unverified.
   const ensurePlatformEntry = (name: string) => {
-    const norm = normalizeCompany(name) || foldText(name).trim();
+    const norm = entityNormKey(name);
     let entry = platformStatsMap.get(norm);
     if (!entry) {
+      const label = labelOf(name);
+      const verified = label.labelStatus === "verified" && label.entityKind === "platform_harvester";
       entry = {
         platform: name.trim(),
         normCompany: norm,
+        entityKind: "platform_harvester",
+        labelStatus: verified ? "verified" : "unverified",
+        labelEvidenceRefs: verified ? label.labelEvidenceRefs : [],
         gigCount: 0,
         appCount: 0,
         incidentCount: 0,
@@ -1530,8 +1854,10 @@ export function getMarketForensicsReport(
   for (const g of gigsRows) {
     if (g.unavailable_since !== null) unavailableCount += 1;
     if (g.reappeared_at !== null) reappearedCount += 1;
-    if (classifyEntityKind(g.company) === "platform_harvester" && g.company) {
+    const label = labelOf(g.company);
+    if (label.entityKind === "platform_harvester" && g.company) {
       platformHarvesterGigs += 1;
+      if (label.labelStatus === "verified") verifiedPlatformHarvesterGigs += 1;
       const entry = ensurePlatformEntry(g.company);
       entry.gigCount += 1;
       if (g.reappeared_at !== null) entry.reappearedCount += 1;
@@ -1553,7 +1879,7 @@ export function getMarketForensicsReport(
   const chainByKey = new Map<string, ChainRow>();
   for (const c of allChainRows) {
     chainByKey.set(c.chain_key, c);
-    if (c.entity_kind === "platform_harvester") {
+    if (labelOf(c.company).entityKind === "platform_harvester") {
       const entry = ensurePlatformEntry(c.company);
       entry.chainCount += 1;
     }
@@ -1585,7 +1911,8 @@ export function getMarketForensicsReport(
       row = {
         company: c.company,
         normCompany: c.norm_company,
-        entityKind: c.entity_kind,
+        ...labelOf(c.company),
+        chainKeys: [],
         roleCount: 0,
         extraDuplicateUrls: 0,
         totalDistinctUrls: 0,
@@ -1596,6 +1923,7 @@ export function getMarketForensicsReport(
       };
       byCompany.set(c.norm_company, row);
     }
+    row.chainKeys.push(c.chain_key);
     row.roleCount += 1;
     row.extraDuplicateUrls += extra;
     row.totalDistinctUrls += c.distinct_url_count;
@@ -1615,59 +1943,76 @@ export function getMarketForensicsReport(
     )
     .slice(0, topLimit);
 
-  // 4. Applications -> ghostingComparison + platformHarvesterApps
+  // 4. Applications -> ghosting headline, cohorts + platformHarvesterApps.
+  // LEFT JOIN: an application whose listing row is gone still counts.
   const appRows = db
     .prepare(
-      `SELECT a.gig_key, a.stage, g.company, g.title, g.status, g.outcome_reason, g.reappeared_at
+      `SELECT a.gig_key, a.stage, a.submitted_at, g.company, g.title, g.status,
+              g.outcome_reason, g.reappeared_at
        FROM applications a
-       JOIN gigs g ON g.key = a.gig_key`,
+       LEFT JOIN gigs g ON g.key = a.gig_key`,
     )
     .all() as Array<{
     gig_key: string;
     stage: string;
+    submitted_at: string | null;
     company: string | null;
-    title: string;
-    status: string;
+    title: string | null;
+    status: string | null;
     outcome_reason: string | null;
     reappeared_at: string | null;
   }>;
 
   let platformHarvesterApps = 0;
-  const cohortReposted = { silent: 0, expired: 0, rejected: 0, advanced: 0 };
-  const cohortSameId = { silent: 0, expired: 0, rejected: 0, advanced: 0 };
-  const cohortSingle = { silent: 0, expired: 0, rejected: 0, advanced: 0 };
+  let verifiedPlatformHarvesterApps = 0;
+  const headlineCounts = emptyOutcomeCounts();
+  const bandCounts = new Map<GhostingAgeBand, OutcomeCounts>(
+    GHOSTING_AGE_BANDS.map((b) => [b, emptyOutcomeCounts()]),
+  );
+  const cohortSameId = emptyOutcomeCounts();
+  const cohortMultiId = emptyOutcomeCounts();
+  const cohortSingle = emptyOutcomeCounts();
 
   for (const app of appRows) {
-    if (classifyEntityKind(app.company) === "platform_harvester" && app.company) {
+    const label = labelOf(app.company);
+    if (label.entityKind === "platform_harvester" && app.company) {
       platformHarvesterApps += 1;
+      if (label.labelStatus === "verified") verifiedPlatformHarvesterApps += 1;
       const entry = ensurePlatformEntry(app.company);
       entry.appCount += 1;
     }
 
     const outcome = classifyApplicationOutcome(app.stage, app.status, app.outcome_reason);
-    const sameIdReappeared = app.reappeared_at !== null;
-    let inMultiOrReappearedChain = gigInRepostChain.has(app.gig_key) || sameIdReappeared;
+    headlineCounts[outcome] += 1;
+    bandCounts.get(ghostingAgeBand(app.submitted_at, nowMs))![outcome] += 1;
 
+    let multiId = gigInRepostChain.has(app.gig_key);
     // Also match via chain_key even if sync hasn't linked this exact member yet
-    if (!inMultiOrReappearedChain) {
+    if (!multiId) {
       const k = repostChainKey(app.company, app.title);
       if (k) {
         const chain = chainByKey.get(k.chainKey);
         if (chain && (chain.distinct_url_count >= 2 || chain.reappeared_count >= 1)) {
-          inMultiOrReappearedChain = true;
+          multiId = true;
         }
       }
     }
 
-    if (sameIdReappeared) {
-      cohortSameId[outcome] += 1;
-    }
-    if (inMultiOrReappearedChain) {
-      cohortReposted[outcome] += 1;
-    } else {
-      cohortSingle[outcome] += 1;
-    }
+    // Exactly one cohort per application, so the cohorts add up.
+    if (app.reappeared_at) cohortSameId[outcome] += 1;
+    else if (multiId) cohortMultiId[outcome] += 1;
+    else cohortSingle[outcome] += 1;
   }
+
+  const ghosting: GhostingHeadline = {
+    ...buildCohortStats(headlineCounts, "all applications"),
+    byAgeBand: GHOSTING_AGE_BANDS.filter(
+      (b) => b !== "unknown" || Object.values(bandCounts.get(b)!).some((n) => n > 0),
+    ).map((band) => ({
+      band,
+      ...buildCohortStats(bandCounts.get(band)!, `applications submitted ${band === "unknown" ? "at an unknown date" : `${band} days ago`}`),
+    })),
+  };
 
   // 5. Scam incidents -> taxonomy + harvester funnel pairs
   const allIncidents = db
@@ -1693,7 +2038,7 @@ export function getMarketForensicsReport(
 
     if (
       inc.category === "platform_harvest" ||
-      classifyEntityKind(inc.entity_name) === "platform_harvester"
+      labelOf(inc.entity_name).entityKind === "platform_harvester"
     ) {
       const entry = ensurePlatformEntry(inc.entity_name);
       entry.incidentCount += 1;
@@ -1709,10 +2054,12 @@ export function getMarketForensicsReport(
           funnelMap.set(pairKey, {
             source: src,
             target: dst,
+            incidentIds: [inc.id],
             incidentCount: 1,
             latestOccurredAt: inc.occurred_at,
           });
         } else {
+          existingPair.incidentIds.push(inc.id);
           existingPair.incidentCount += 1;
           if (inc.occurred_at > existingPair.latestOccurredAt) {
             existingPair.latestOccurredAt = inc.occurred_at;
@@ -1761,12 +2108,15 @@ export function getMarketForensicsReport(
       totalScamIncidents,
       platformHarvesterGigs,
       platformHarvesterApps,
+      verifiedPlatformHarvesterGigs,
+      verifiedPlatformHarvesterApps,
     },
     topReposters,
+    ghosting,
     ghostingComparison: {
-      repostedOrReappeared: buildCohortStats(cohortReposted),
-      sameIdReappeared: buildCohortStats(cohortSameId),
-      singlePosting: buildCohortStats(cohortSingle),
+      sameIdReappeared: buildCohortStats(cohortSameId, "applications to a listing whose id came back"),
+      multiIdReposted: buildCohortStats(cohortMultiId, "applications to a role posted under several ids"),
+      singlePosting: buildCohortStats(cohortSingle, "applications to a single posting"),
     },
     platformHarvesterFunnels: {
       platforms,
@@ -1799,89 +2149,318 @@ const SCAM_CATEGORY_LABELS: Record<ScamCategory, string> = {
   aggregator_mislabel: "Aggregator Mislabel",
 };
 
+// ---------------------------------------------------------------------------
+// Export. Anonymized by default: entities become "Entity #n" and nothing that
+// names a company or a person (summaries, excerpts, domains, URLs, chain
+// titles, evidence references) leaves. The named export needs `named: true`
+// and carries the evidence reference beside every named row.
+// ---------------------------------------------------------------------------
+
+export type ForensicsExportMode = "anonymized" | "named";
+
+export interface ForensicsExportOptions {
+  /** Export real entity names with their evidence. Off by default. */
+  named?: boolean;
+}
+
+/** The kind column: the kind when evidence backs it, else "unverified". */
+export type ExportedKind = string;
+
+export interface ExportedReposterRow {
+  entity: string;
+  kind: ExportedKind;
+  labelStatus: EntityLabelStatus;
+  roles: number;
+  extraDuplicateUrls: number;
+  reappeared: number;
+  applications: number;
+  interviews: number;
+  rejections: number;
+  /** Named export only: label evidence plus the repost chains counted here. */
+  evidence?: string[];
+}
+
+export interface ExportedPlatformRow {
+  entity: string;
+  kind: ExportedKind;
+  labelStatus: EntityLabelStatus;
+  gigs: number;
+  applications: number;
+  chains: number;
+  reappeared: number;
+  incidents: number;
+  /** Named export only: the label evidence; empty when unverified. */
+  evidence?: string[];
+}
+
+export interface ExportedFunnelRow {
+  source: string;
+  target: string;
+  incidents: number;
+  latest: string;
+  /** Named export only: the incidents that show the funnel. */
+  evidence?: string[];
+}
+
+export interface ExportedIncidentRow {
+  date: string;
+  category: ScamCategory;
+  entity: string;
+  funnel: { source: string; target: string } | null;
+  /** Named export only. */
+  senderDomain?: string | null;
+  summary?: string;
+  evidence?: string[];
+}
+
+export interface ExportedChainRow {
+  chainKey: string;
+  entity: string;
+  title: string;
+  distinctUrls: number;
+  reappeared: number;
+  applications: number;
+  evidence: string[];
+}
+
+export interface ForensicsExport {
+  title: string;
+  generatedAt: string;
+  analyticsOnly: true;
+  mode: ForensicsExportMode;
+  kpis: ForensicsKpis;
+  ghosting: GhostingHeadline;
+  ghostingComparison: GhostingComparison;
+  topReposters: ExportedReposterRow[];
+  platforms: ExportedPlatformRow[];
+  funnels: ExportedFunnelRow[];
+  scamTaxonomy: { byCategory: ScamCategoryCount[]; incidents: ExportedIncidentRow[] };
+  /** Named export only: the chains are listing titles of real companies. */
+  topChains?: ExportedChainRow[];
+}
+
+function exportedKind(label: EntityLabel): ExportedKind {
+  if (label.labelStatus === "unverified") return "unverified";
+  return ENTITY_KIND_LABELS[label.entityKind];
+}
+
+function uniq(values: string[]): string[] {
+  return [...new Set(values)];
+}
+
+/** The one model behind both the JSON and the Markdown export. */
+export function buildForensicsExport(
+  report: MarketForensicsReport,
+  opts: ForensicsExportOptions = {},
+): ForensicsExport {
+  const named = opts.named === true;
+  const aliases = new Map<string, string>();
+  const entity = (name: string): string => {
+    if (named) return name;
+    const key = entityNormKey(name) || name;
+    let alias = aliases.get(key);
+    if (!alias) {
+      alias = `Entity #${aliases.size + 1}`;
+      aliases.set(key, alias);
+    }
+    return alias;
+  };
+  const withEvidence = <T extends object>(row: T, evidence: string[]): T & { evidence?: string[] } =>
+    named ? { ...row, evidence } : row;
+
+  const out: ForensicsExport = {
+    title: "GigRadar Market Forensics Snapshot",
+    generatedAt: report.generatedAt,
+    analyticsOnly: true,
+    mode: named ? "named" : "anonymized",
+    kpis: report.kpis,
+    ghosting: report.ghosting,
+    ghostingComparison: report.ghostingComparison,
+    topReposters: report.topReposters.map((r) =>
+      withEvidence(
+        {
+          entity: entity(r.company),
+          kind: exportedKind(r),
+          labelStatus: r.labelStatus,
+          roles: r.roleCount,
+          extraDuplicateUrls: r.extraDuplicateUrls,
+          reappeared: r.reappearedCount,
+          applications: r.applicationsCount,
+          interviews: r.interviewCount,
+          rejections: r.rejectionCount,
+        },
+        uniq([...r.labelEvidenceRefs, ...r.chainKeys.map((k) => `chain:${k}`)]),
+      ),
+    ),
+    platforms: report.platformHarvesterFunnels.platforms.map((p) =>
+      withEvidence(
+        {
+          entity: entity(p.platform),
+          kind: exportedKind(p),
+          labelStatus: p.labelStatus,
+          gigs: p.gigCount,
+          applications: p.appCount,
+          chains: p.chainCount,
+          reappeared: p.reappearedCount,
+          incidents: p.incidentCount,
+        },
+        p.labelEvidenceRefs,
+      ),
+    ),
+    funnels: report.platformHarvesterFunnels.funnels.map((f) =>
+      withEvidence(
+        {
+          source: entity(f.source),
+          target: entity(f.target),
+          incidents: f.incidentCount,
+          latest: f.latestOccurredAt.slice(0, 10),
+        },
+        f.incidentIds.map((id) => `incident:${id}`),
+      ),
+    ),
+    scamTaxonomy: {
+      byCategory: report.scamTaxonomy.byCategory,
+      incidents: report.scamTaxonomy.recentIncidents.map((inc) => {
+        const row: ExportedIncidentRow = {
+          date: inc.occurredAt.slice(0, 10),
+          category: inc.category,
+          entity: entity(inc.entityName),
+          funnel:
+            inc.platformFunnelSource && inc.platformFunnelTarget
+              ? { source: entity(inc.platformFunnelSource), target: entity(inc.platformFunnelTarget) }
+              : null,
+        };
+        if (!named) return row;
+        return {
+          ...row,
+          senderDomain: inc.senderDomain,
+          summary: inc.summary,
+          evidence: [`incident:${inc.id}`, ...(inc.url ? [inc.url] : [])],
+        };
+      }),
+    },
+  };
+  if (named) {
+    out.topChains = report.topChains.map((c) => ({
+      chainKey: c.chainKey,
+      entity: c.company,
+      title: c.title,
+      distinctUrls: c.distinctUrlCount,
+      reappeared: c.reappearedCount,
+      applications: c.applicationsCount,
+      evidence: [`chain:${c.chainKey}`],
+    }));
+  }
+  return out;
+}
+
+function cell(text: string): string {
+  return text.replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " ");
+}
+
+function evidenceCell(evidence: string[] | undefined): string {
+  return evidence && evidence.length > 0 ? cell(evidence.join(", ")) : "none";
+}
+
+function countPct(n: number, p: number): string {
+  return `${n} (${p}%)`;
+}
+
+const GHOSTING_TABLE_HEADER = [
+  "| Applications | No response | Applied, no reply | Expired (pulled, no reply) | Rejected | Advanced | Withdrawn |",
+  "| ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+];
+
+function ghostingCells(c: GhostingCohortStats): string {
+  return `${c.total} | ${countPct(c.noResponse, c.noResponsePct)} | ${countPct(c.appliedNoReply, c.appliedNoReplyPct)} | ${countPct(c.expired, c.expiredPct)} | ${countPct(c.rejected, c.rejectedPct)} | ${countPct(c.advanced, c.advancedPct)} | ${countPct(c.withdrawn, c.withdrawnPct)}`;
+}
+
 /**
- * Generates a clean Freefall-ready Markdown market forensics report.
- * Pass `{ anonymize: true }` to replace company/entity/sender identifiers
- * with deterministic anonymized labels while keeping all quantitative metrics.
+ * Renders the export as Markdown. Anonymized unless `{ named: true }`; the
+ * named form adds an Evidence column to every row that names an entity.
  */
 export function toMarkdownReport(
   report: MarketForensicsReport,
-  opts: { anonymize?: boolean } = {},
+  opts: ForensicsExportOptions = {},
 ): string {
-  const anonymize = opts.anonymize === true;
-  const anonNames = new Map<string, string>();
-  const kindCounters: Record<EntityKind, number> = {
-    employer: 0,
-    staffing_agency: 0,
-    aggregator: 0,
-    platform_harvester: 0,
-  };
-
-  const labelEntity = (name: string, kind?: EntityKind): string => {
-    if (!anonymize) return name;
-    const key = foldText(name).trim() || name;
-    const existing = anonNames.get(key);
-    if (existing) return existing;
-    const resolvedKind = kind ?? classifyEntityKind(name);
-    kindCounters[resolvedKind] += 1;
-    const label = `${ENTITY_KIND_LABELS[resolvedKind]} #${kindCounters[resolvedKind]}`;
-    anonNames.set(key, label);
-    return label;
-  };
+  const x = buildForensicsExport(report, opts);
+  const named = x.mode === "named";
+  const ev = (evidence: string[] | undefined) => (named ? ` ${evidenceCell(evidence)} |` : "");
+  const evHead = named ? " Evidence |" : "";
+  const evRule = named ? " --- |" : "";
 
   const lines: string[] = [];
-  lines.push("# GigRadar Market Forensics Snapshot");
+  lines.push(`# ${x.title}`);
   lines.push("");
   lines.push(
-    `> Generated: ${report.generatedAt} | Mode: Analytics-Only (Non-Blocking) | Scope: ${anonymize ? "Anonymized Public Export" : "Named Forensics Export"}`,
+    `> Generated: ${x.generatedAt} | Mode: Analytics-Only (Non-Blocking) | Scope: ${named ? "Named Export (with evidence)" : "Anonymized Export"}`,
   );
   lines.push("");
+  lines.push(
+    named
+      ? "_Entity kinds are shown only where a stored evidence reference backs them; a kind that only GigRadar's name list suggests reads \"unverified\"._"
+      : "_Entities are anonymized. A kind is shown only where a stored evidence reference backs it; a kind that only GigRadar's name list suggests reads \"unverified\"._",
+  );
+  lines.push("");
+
   lines.push("## Executive KPIs");
   lines.push("");
   lines.push("| Metric | Value |");
   lines.push("| --- | --- |");
-  lines.push(`| Total Tracked Listings | ${report.kpis.totalGigs} |`);
+  lines.push(`| Total Tracked Listings | ${x.kpis.totalGigs} |`);
+  lines.push(`| Listings Pulled (Unavailable) | ${countPct(x.kpis.unavailableCount, x.kpis.unavailablePct)} of all listings |`);
+  lines.push(`| Pulled & Reappeared | ${countPct(x.kpis.reappearedCount, x.kpis.reappearedPct)} of all listings |`);
   lines.push(
-    `| Listings Pulled (Unavailable) | ${report.kpis.unavailableCount} (${report.kpis.unavailablePct}%) |`,
+    `| Multi-ID Reposted Roles | ${x.kpis.multiUrlRoleCount} (across ${x.kpis.totalRepostChains} tracked chains) |`,
   );
   lines.push(
-    `| Pulled & Reappeared | ${report.kpis.reappearedCount} (${report.kpis.reappearedPct}%) |`,
+    `| Platform-Harvester Listings / Apps | ${x.kpis.platformHarvesterGigs} gigs / ${x.kpis.platformHarvesterApps} apps (evidence-backed: ${x.kpis.verifiedPlatformHarvesterGigs} / ${x.kpis.verifiedPlatformHarvesterApps}) |`,
   );
-  lines.push(
-    `| Multi-ID Reposted Roles | ${report.kpis.multiUrlRoleCount} (across ${report.kpis.totalRepostChains} tracked chains) |`,
-  );
-  lines.push(
-    `| Platform-Harvester Listings / Apps | ${report.kpis.platformHarvesterGigs} gigs / ${report.kpis.platformHarvesterApps} apps |`,
-  );
-  lines.push(`| Verified & Logged Scam Incidents | ${report.kpis.totalScamIncidents} |`);
+  lines.push(`| Logged Scam Incidents | ${x.kpis.totalScamIncidents} |`);
   lines.push("");
 
-  lines.push("## Ghosting Rate Comparison (Application Outcomes)");
+  const g = x.ghosting;
+  lines.push("## Ghosting: No Response / All Applications");
   lines.push("");
-  lines.push("| Cohort | N | Silent | Expired | Rejected | Advanced | Ghosted + Expired |");
-  lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
+  lines.push(
+    `**${g.noResponse} of ${g.total} applications (${g.noResponsePct}%) got no response**: ${g.appliedNoReply} applied with no reply plus ${g.expired} whose listing was pulled without a reply. Denominator: all ${g.total} applications. An application counts as ghosted from the moment it has no reply; there is no waiting period. Replies: ${g.rejected} rejections, ${g.advanced} advanced. Withdrawn by the applicant: ${g.withdrawn} (counted as neither ghosting nor a reply).`,
+  );
+  lines.push("");
+  lines.push("### Breakdown by Days Since Applying");
+  lines.push("");
+  lines.push("_A breakdown of the same applications, not a filter on the headline; the rows add up to the total._");
+  lines.push("");
+  lines.push(`| Days since applying ${GHOSTING_TABLE_HEADER[0]}`);
+  lines.push(`| --- ${GHOSTING_TABLE_HEADER[1]}`);
+  for (const b of g.byAgeBand) lines.push(`| ${b.band} | ${ghostingCells(b)} |`);
+  lines.push(`| **All** | ${ghostingCells(g)} |`);
+  lines.push("");
+  lines.push("### By Listing Behavior");
+  lines.push("");
+  lines.push(
+    "_Each application sits in exactly one cohort (same id came back, else posted under several ids, else a single posting), so the cohorts add up to the total. Percentages are over the cohort's own applications._",
+  );
+  lines.push("");
+  lines.push(`| Cohort ${GHOSTING_TABLE_HEADER[0]}`);
+  lines.push(`| --- ${GHOSTING_TABLE_HEADER[1]}`);
   const cohorts: Array<[string, GhostingCohortStats]> = [
-    ["Reposted / Reappeared", report.ghostingComparison.repostedOrReappeared],
-    ["Same-ID Reappeared", report.ghostingComparison.sameIdReappeared],
-    ["Single-Posting", report.ghostingComparison.singlePosting],
+    ["Same-ID Reappeared", x.ghostingComparison.sameIdReappeared],
+    ["Multi-ID Reposted", x.ghostingComparison.multiIdReposted],
+    ["Single Posting", x.ghostingComparison.singlePosting],
   ];
-  for (const [label, c] of cohorts) {
-    lines.push(
-      `| ${label} | ${c.total} | ${c.silent} (${c.silentPct}%) | ${c.expired} (${c.expiredPct}%) | ${c.rejected} (${c.rejectedPct}%) | ${c.advanced} (${c.advancedPct}%) | ${c.ghostedOrExpiredPct}% |`,
-    );
-  }
+  for (const [label, c] of cohorts) lines.push(`| ${label} | ${ghostingCells(c)} |`);
   lines.push("");
 
   lines.push("## Top Repeat-Reposting Entities");
   lines.push("");
-  if (report.topReposters.length === 0) {
+  if (x.topReposters.length === 0) {
     lines.push("_No repeat-reposting chains detected yet._");
   } else {
-    lines.push("| Entity | Kind | Roles | Extra Duplicate URLs | Reappeared | Apps | Interviews |");
-    lines.push("| --- | --- | ---: | ---: | ---: | ---: | ---: |");
-    for (const r of report.topReposters) {
+    lines.push(`| Entity | Kind | Roles | Extra Duplicate URLs | Reappeared | Apps | Interviews |${evHead}`);
+    lines.push(`| --- | --- | ---: | ---: | ---: | ---: | ---: |${evRule}`);
+    for (const r of x.topReposters) {
       lines.push(
-        `| ${labelEntity(r.company, r.entityKind)} | ${ENTITY_KIND_LABELS[r.entityKind]} | ${r.roleCount} | +${r.extraDuplicateUrls} | ${r.reappearedCount} | ${r.applicationsCount} | ${r.interviewCount} |`,
+        `| ${cell(r.entity)} | ${r.kind} | ${r.roles} | +${r.extraDuplicateUrls} | ${r.reappeared} | ${r.applications} | ${r.interviews} |${ev(r.evidence)}`,
       );
     }
   }
@@ -1889,24 +2468,24 @@ export function toMarkdownReport(
 
   lines.push("## Platform-Harvester & Talent-Pool Funnels");
   lines.push("");
-  if (report.platformHarvesterFunnels.funnels.length > 0) {
+  if (x.funnels.length > 0) {
     lines.push("### Observed Bait-and-Switch Funnels");
     lines.push("");
-    for (const f of report.platformHarvesterFunnels.funnels) {
-      lines.push(
-        `- **${labelEntity(f.source, "platform_harvester")} -> ${labelEntity(f.target, "platform_harvester")}**: ${f.incidentCount} incident${f.incidentCount === 1 ? "" : "s"} (latest: ${f.latestOccurredAt.slice(0, 10)})`,
-      );
+    lines.push(`| Source | Target | Incidents | Latest |${evHead}`);
+    lines.push(`| --- | --- | ---: | --- |${evRule}`);
+    for (const f of x.funnels) {
+      lines.push(`| ${cell(f.source)} | ${cell(f.target)} | ${f.incidents} | ${f.latest} |${ev(f.evidence)}`);
     }
     lines.push("");
   }
-  if (report.platformHarvesterFunnels.platforms.length === 0) {
+  if (x.platforms.length === 0) {
     lines.push("_No platform-harvester activity recorded yet._");
   } else {
-    lines.push("| Platform | Gigs | Apps | Chains | Reappeared | Incidents |");
-    lines.push("| --- | ---: | ---: | ---: | ---: | ---: |");
-    for (const p of report.platformHarvesterFunnels.platforms) {
+    lines.push(`| Platform | Kind | Gigs | Apps | Chains | Reappeared | Incidents |${evHead}`);
+    lines.push(`| --- | --- | ---: | ---: | ---: | ---: | ---: |${evRule}`);
+    for (const p of x.platforms) {
       lines.push(
-        `| ${labelEntity(p.platform, "platform_harvester")} | ${p.gigCount} | ${p.appCount} | ${p.chainCount} | ${p.reappearedCount} | ${p.incidentCount} |`,
+        `| ${cell(p.entity)} | ${p.kind} | ${p.gigs} | ${p.applications} | ${p.chains} | ${p.reappeared} | ${p.incidents} |${ev(p.evidence)}`,
       );
     }
   }
@@ -1916,28 +2495,38 @@ export function toMarkdownReport(
   lines.push("");
   lines.push("| Category | Total | Verified |");
   lines.push("| --- | ---: | ---: |");
-  for (const c of report.scamTaxonomy.byCategory) {
+  for (const c of x.scamTaxonomy.byCategory) {
     if (c.count === 0) continue;
     lines.push(`| ${SCAM_CATEGORY_LABELS[c.category]} (\`${c.category}\`) | ${c.count} | ${c.verifiedCount} |`);
   }
-  if (report.scamTaxonomy.byCategory.every((c) => c.count === 0)) {
+  if (x.scamTaxonomy.byCategory.every((c) => c.count === 0)) {
     lines.push("| _No incidents logged yet_ | 0 | 0 |");
   }
   lines.push("");
 
-  if (report.scamTaxonomy.recentIncidents.length > 0) {
+  if (x.scamTaxonomy.incidents.length > 0) {
     lines.push("### Verified Incident Receipts");
     lines.push("");
-    for (const inc of report.scamTaxonomy.recentIncidents) {
-      const entity = labelEntity(inc.entityName);
-      const funnel =
-        inc.platformFunnelSource && inc.platformFunnelTarget
-          ? ` [${labelEntity(inc.platformFunnelSource, "platform_harvester")} -> ${labelEntity(inc.platformFunnelTarget, "platform_harvester")}]`
-          : "";
-      const senderNote =
-        !anonymize && inc.senderDomain ? ` (domain: \`${inc.senderDomain}\`)` : "";
+    lines.push(`| Date | Category | Entity | Funnel |${named ? " Sender Domain | Summary | Evidence |" : ""}`);
+    lines.push(`| --- | --- | --- | --- |${named ? " --- | --- | --- |" : ""}`);
+    for (const inc of x.scamTaxonomy.incidents) {
+      const funnel = inc.funnel ? `${cell(inc.funnel.source)} -> ${cell(inc.funnel.target)}` : "";
+      const namedCells = named
+        ? ` ${inc.senderDomain ? `\`${inc.senderDomain}\`` : ""} | ${cell(inc.summary ?? "")} | ${evidenceCell(inc.evidence)} |`
+        : "";
+      lines.push(`| ${inc.date} | \`${inc.category}\` | ${cell(inc.entity)} | ${funnel} |${namedCells}`);
+    }
+    lines.push("");
+  }
+
+  if (named && x.topChains && x.topChains.length > 0) {
+    lines.push("## Top Repost Chains");
+    lines.push("");
+    lines.push("| Entity | Role | Distinct URLs | Reappeared | Apps | Evidence |");
+    lines.push("| --- | --- | ---: | ---: | ---: | --- |");
+    for (const c of x.topChains) {
       lines.push(
-        `- **${inc.occurredAt.slice(0, 10)}** | \`${inc.category}\` | **${entity}**${funnel}${senderNote}: ${inc.summary}`,
+        `| ${cell(c.entity)} | ${cell(c.title)} | ${c.distinctUrls} | ${c.reappeared} | ${c.applications} | ${evidenceCell(c.evidence)} |`,
       );
     }
     lines.push("");
