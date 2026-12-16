@@ -22,7 +22,10 @@ All notable changes to this project are documented in this file.
   loans, surveys and welcome mail is skipped. Rows are deduped by job URL,
   or by company and role within 45 days. A row that is already recorded is
   only enriched: a missing resume, answers, URL or `sent_from` is filled
-  in. Re-runs add nothing, and a dry run writes nothing. Estimated volume
+  in, a rejection-only row gets its real date, and a later rejection moves
+  an open application to `rejected`. Re-runs add nothing, and a dry run
+  writes nothing. The owner adds mail senders and noise patterns in
+  `historyImport` in config.json. Estimated volume
   that has no per-application record goes to `application_cohorts`
   (`list_application_cohorts`) and never into `applications`.
 

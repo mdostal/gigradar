@@ -2870,8 +2870,10 @@ before gigradar tracked them, from two places, and reports a diff:
   `rejection`, `reply`, `noise` or `other`. Platforms
   (`DEFAULT_MAIL_PLATFORMS`: LinkedIn, the ATSs, Wellfound, the fractional
   boards, ApplyBlast as a relay) and noise patterns (insurance, loans,
-  surveys, welcome/onboarding mail; checked first) are options, so an
-  owner can extend them without editing the core. Only job URLs from an
+  surveys, welcome/onboarding mail; checked first) are options. The owner
+  adds to both in `config.historyImport` (`mailPlatforms`: platform,
+  domains, `relay`; `noisePatterns`: case-insensitive regular expressions),
+  which `historyMailOptions()` merges, their platforms first. Only job URLs from an
   ATS or LinkedIn are kept; nothing else is made into a URL. A row with no
   URL or no title is reported `unresolved`, never stored. A rejection with
   no receipt is stored with `date_known = 0`, so the rolling rate limits
@@ -2880,7 +2882,11 @@ before gigradar tracked them, from two places, and reports a diff:
   application by job URL (url, `ats_url`, `board_url`), then by company
   and role within `HISTORY_MATCH_WINDOW_DAYS` (45) when exactly one
   application fits. A match is only enriched: `enrichApplication()` fills
-  columns that are still NULL and returns the ones it filled. New rows go
+  columns that are still NULL and returns the ones it filled, and gives an
+  application stored with `date_known = 0` the date a later receipt or the
+  export knows. A rejection that matches an open application moves it to
+  `rejected` (not one at `offer`, `rejected` or `withdrawn`), so the ledger
+  ends the same whichever history is imported first. New rows go
   through `importApplications()`, one savepoint each. The import runs in
   one transaction; `dryRun` rolls it back. Running it again adds nothing.
 - **Cohorts.** `application_cohorts` holds estimated volume that has no
