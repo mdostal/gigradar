@@ -3,6 +3,8 @@ import type { Config } from "../types.js";
 import { listingIdentity } from "./listing-identity.js";
 export { listingIdentity } from "./listing-identity.js";
 import { createHash } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { sameCompanyRole } from "../apply/dedupe.js";
 import { jobIdentities, resolveJobUrl } from "../apply/job-url.js";
 import { getDb, withTransaction } from "./db.js";
 import { ensureTailoredResumeSchema, getTailoredResume, tailoredResumeIdFrom } from "./tailored-resumes.js";
@@ -207,14 +209,7 @@ export function recordApplication(
     // A source can supply the actual date on a later import. Replace the
     // observation timestamp while retaining every subsequent stage change.
     if (existing?.date_known === 0 && details.submittedAt && details.dateKnown !== false) {
-      db.prepare(`UPDATE applications SET submitted_at = ?, date_known = 1,
-        stage_updated_at = CASE WHEN stage = 'applied' AND stage_updated_at = ?
-          THEN ? ELSE stage_updated_at END WHERE gig_key = ?`)
-        .run(submittedAt, existing.submitted_at, submittedAt, details.gigKey);
-      db.prepare(`UPDATE application_stage_history SET at = ?
-        WHERE gig_key = ? AND kind = 'stage' AND from_stage IS NULL`).run(submittedAt, details.gigKey);
-      db.prepare("UPDATE application_drafts SET submitted_at = ? WHERE gig_key = ? AND status = 'submitted'")
-        .run(submittedAt, details.gigKey);
+      setKnownSubmissionDate(db, existing, submittedAt);
       existing = db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as unknown as ApplicationRow;
     }
     const sentFrom = normalizeAddress(details.sentFrom);
@@ -299,6 +294,23 @@ function sentTailoredResume(db: ReturnType<typeof getDb>, details: ApplicationDe
   ensureTailoredResumeSchema(db);
   const resume = getTailoredResume(id, { db });
   return resume && resume.status === "ready" && resume.gigKey === details.gigKey ? id : null;
+}
+
+/**
+ * Gives an application stored with `date_known = 0` the date it was really
+ * sent: the row, its first stage-history row and a submitted draft move to
+ * `submittedAt`, and an `applied` stage dated at the old observation moves
+ * with them. Later stage changes keep their dates.
+ */
+function setKnownSubmissionDate(db: DatabaseSync, existing: ApplicationRow, submittedAt: string): void {
+  db.prepare(`UPDATE applications SET submitted_at = ?, date_known = 1,
+    stage_updated_at = CASE WHEN stage = 'applied' AND stage_updated_at = ?
+      THEN ? ELSE stage_updated_at END WHERE gig_key = ?`)
+    .run(submittedAt, existing.submitted_at, submittedAt, existing.gig_key);
+  db.prepare(`UPDATE application_stage_history SET at = ?
+    WHERE gig_key = ? AND kind = 'stage' AND from_stage IS NULL`).run(submittedAt, existing.gig_key);
+  db.prepare("UPDATE application_drafts SET submitted_at = ? WHERE gig_key = ? AND status = 'submitted'")
+    .run(submittedAt, existing.gig_key);
 }
 
 /**
@@ -454,7 +466,18 @@ export interface ImportedApplication {
   boardUrl?: string | null;
   /** Omit when the source does not supply a submission date. */
   submittedAt?: string;
+  /**
+   * False when `submittedAt` is only when the application was seen (a
+   * rejection that proves it was sent by then), not when it was sent. Such a
+   * row is left out of per-day counts, rolling caps and the daily cap.
+   * Defaults to whether `submittedAt` was given.
+   */
+  dateKnown?: boolean;
   resumeUsed?: string | null;
+  /** Questions mapped to the answers actually sent, when the history has them. */
+  answersUsed?: Record<string, string> | null;
+  /** The address the application was sent from, when the history has it. */
+  sentFrom?: string | null;
   coverLetterUsed?: string | false | null;
   answerSetUsed?: string | null;
   confirmation?: string | null;
@@ -509,10 +532,11 @@ export function importApplications(rows: readonly ImportedApplication[], opts: D
         resumeUsed: row.resumeUsed ?? null,
         coverLetterUsed: row.coverLetterUsed,
         answerSetUsed: row.answerSetUsed,
-        answersUsed: null,
+        answersUsed: row.answersUsed ?? null,
         confirmation: row.confirmation ?? null,
         submittedAt: row.submittedAt,
-        dateKnown: row.submittedAt !== undefined,
+        dateKnown: row.submittedAt !== undefined && row.dateKnown !== false,
+        sentFrom: row.sentFrom ?? null,
         atsUrl: urls.atsUrl,
         boardUrl: urls.boardUrl,
       }, { db, learnedFrom: "import", evidence: row.url });
@@ -524,6 +548,97 @@ export function importApplications(rows: readonly ImportedApplication[], opts: D
     });
   });
 }
+
+/** What an import may add to an application already on record: only fields nobody filled. */
+export interface ApplicationEnrichment {
+  resumeUsed?: string | null;
+  answersUsed?: Record<string, string> | null;
+  sentFrom?: string | null;
+  atsUrl?: string | null;
+  boardUrl?: string | null;
+  confirmation?: string | null;
+  /** When it was really sent. Replaces the date of an application stored with `date_known = 0`; a known date is never changed. */
+  submittedAt?: string | null;
+}
+
+/**
+ * Fills the empty fields of a recorded application from a later import
+ * (#442): the resume, the answers, the address it went out from, the ATS
+ * and board URLs, the confirmation, and the real date of an application
+ * stored with `date_known = 0`. A field that already holds a value is
+ * never changed, so importing the same history again changes nothing.
+ * Returns the fields that were filled; empty when none was (or when there is
+ * no application for `gigKey`).
+ */
+export function enrichApplication(gigKey: string, fill: ApplicationEnrichment, opts: DbOption = {}): (keyof ApplicationEnrichment)[] {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    const row = db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(gigKey) as ApplicationRow | undefined;
+    if (!row) return [];
+    const urls = applicationUrls(fill.atsUrl, fill.boardUrl);
+    const answers = fill.answersUsed && Object.keys(fill.answersUsed).length > 0 ? JSON.stringify(fill.answersUsed) : null;
+    const wanted: [keyof ApplicationEnrichment, string, string | null, string | null][] = [
+      ["resumeUsed", "resume_used", row.resume_used, fill.resumeUsed?.trim() || null],
+      ["answersUsed", "answers_used", row.answers_used, answers],
+      ["sentFrom", "sent_from", row.sent_from, normalizeAddress(fill.sentFrom)],
+      ["atsUrl", "ats_url", row.ats_url, urls.atsUrl],
+      ["boardUrl", "board_url", row.board_url, urls.boardUrl],
+      ["confirmation", "confirmation", row.confirmation, fill.confirmation?.trim() || null],
+    ];
+    const filled = wanted.filter(([, , current, value]) => current === null && value !== null);
+    for (const [, column, , value] of filled) {
+      db.prepare(`UPDATE applications SET ${column} = ? WHERE gig_key = ? AND ${column} IS NULL`).run(value, gigKey);
+    }
+    const fields = filled.map(([field]) => field);
+    if (row.date_known === 0 && fill.submittedAt && !Number.isNaN(Date.parse(fill.submittedAt))) {
+      setKnownSubmissionDate(db, row, new Date(fill.submittedAt).toISOString());
+      fields.push("submittedAt");
+    }
+    return fields;
+  });
+}
+
+/** An application on record that a historical row names, and how it was found. */
+export interface RecordedApplicationMatch {
+  gigKey: string;
+  by: "url" | "company-role";
+  submittedAt: string;
+  stage: ApplicationStage;
+}
+
+/**
+ * The recorded application a row from another history names, or undefined:
+ * the same job by any of `urls` (the gig's URL, its ATS or board URL; any
+ * age), else the same employer and title (`sameCompanyRole()`) sent within
+ * `windowDays` of `at`. Company and title alone match only when `at` is
+ * known and exactly one application fits, so a role applied to twice is
+ * never folded into the wrong one. Reads only.
+ */
+export function findRecordedApplication(
+  input: { urls?: readonly (string | null | undefined)[]; company?: string | null; title?: string | null; at?: string | null },
+  opts: DbOption & { windowDays?: number } = {},
+): RecordedApplicationMatch | undefined {
+  const db = opts.db ?? getDb();
+  const rows = db.prepare(`${APPLICATION_QUERY} ORDER BY submitted_at, gig_key`).all() as unknown as ApplicationRow[];
+  const wanted = jobIdentities(...(input.urls ?? []).filter((u): u is string => Boolean(u)));
+  if (wanted.size > 0) {
+    const byUrl = rows.find((row) => [...jobIdentities(row.url, row.ats_url, row.board_url)].some((id) => wanted.has(id)));
+    if (byUrl) return recordedMatch(byUrl, "url");
+  }
+  const at = input.at ? Date.parse(input.at) : Number.NaN;
+  if (!input.company?.trim() || !input.title?.trim() || Number.isNaN(at)) return undefined;
+  const windowMs = (opts.windowDays ?? HISTORY_MATCH_WINDOW_DAYS) * 86_400_000;
+  const near = rows.filter((row) => Math.abs(Date.parse(row.submitted_at) - at) <= windowMs &&
+    sameCompanyRole({ company: input.company, role: input.title }, { company: row.company, role: row.title }));
+  return near.length === 1 ? recordedMatch(near[0]!, "company-role") : undefined;
+}
+
+function recordedMatch(row: ApplicationRow, by: RecordedApplicationMatch["by"]): RecordedApplicationMatch {
+  return { gigKey: row.gig_key, by, submittedAt: row.submitted_at, stage: row.stage as ApplicationStage };
+}
+
+/** How far apart two records of one application may be dated (#442): an export's date and a receipt's, or a re-import. */
+export const HISTORY_MATCH_WINDOW_DAYS = 45;
 
 /** Stored gigs by the listing identity of their URL (the first gig wins). */
 function gigsByListing(db: NonNullable<DbOption["db"]>): Map<string, string> {

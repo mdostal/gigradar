@@ -6,6 +6,7 @@ import { readRawConfig } from "../../lib/config/save.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { applyTally } from "../../lib/store/apply-attempts.js";
+import { listApplicationCohorts } from "../../lib/store/application-cohorts.js";
 import { APPLICATION_STAGES } from "../../lib/store/application-stages.js";
 import { gigForApplicationUrls, importApplications, recordApplication } from "../../lib/store/applications.js";
 import { readDailyBrief, readDailyBriefs } from "../../lib/daily/index.js";
@@ -100,6 +101,13 @@ export function registerApplicationTools(server: McpServer): void {
     },
     annotations: WRITE_IDEMPOTENT,
   }, ({ applications }) => runTool(() => importApplications(applications)));
+
+  server.registerTool("list_application_cohorts", {
+    title: "List estimated application cohorts",
+    description: "Read the estimated, unconfirmed application volume (#442): windows such as a blast service's run, with the platform, the dates, how many applications something on record proves (verifiedRelayedCount) and the estimated range. These are never applications: caps, duplicate checks and metrics leave them out. Store one with import_application_history's upsertCohort.",
+    inputSchema: {},
+    annotations: READ_ONLY,
+  }, () => runTool(() => listApplicationCohorts()));
 
   server.registerTool("set_application_stage", {
     title: "Record an application stage after the fact",

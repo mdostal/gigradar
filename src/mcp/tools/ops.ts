@@ -3,8 +3,8 @@
 // without saving it, add a source or turn one on or off (PANT-1558), the
 // issues list, and source health.
 //
-// Secret boundary: run_scan, reconcile_statuses, retry_source, import_source_snapshot and a live
-// check_board_setup run the
+// Secret boundary: run_scan, reconcile_statuses, retry_source, import_source_snapshot, a live
+// check_board_setup and import_application_history with gmailSince (#442, to read the mailboxes) run the
 // real pipeline, so they call loadConfig(), the resolving
 // reader, exactly like the dashboard's Sweep / Reconcile / Retry actions.
 // Their results are counts, gig keys and src/lib-authored error messages,
@@ -23,6 +23,7 @@ import { importSourceSnapshot, runRadar } from "../../lib/apply/runner.js";
 import { KEEPALIVE_TARGETS, keepAliveSession } from "../../lib/auth/session-keepalive.js";
 import { checkSessionReadiness, type SessionReadiness } from "../../lib/auth/session-readiness.js";
 import { resolveLlmCredential } from "../../lib/config/env-store.js";
+import { runApplicationHistoryImport } from "../../lib/history/run.js";
 import { loadConfig } from "../../lib/config/load.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { listIssues, resolveIssue, resolveIssuesForSource } from "../../lib/notify/issues.js";
@@ -242,6 +243,39 @@ export function registerOpsTools(server: McpServer): void {
       annotations: WRITE_OPEN_WORLD,
     },
     (args) => runTool(() => runScan(args.trigger)),
+  );
+
+  server.registerTool(
+    "import_application_history",
+    {
+      title: "Import application history",
+      description:
+        "Import applications sent before gigradar recorded them (#442): a LinkedIn data export's Jobs/Job Applications.csv (resume and screening answers kept), and with gmailSince the receipts and rejections in every enabled Gmail mailbox since that date (LinkedIn, ATS and board receipts, relayed employer replies, rejection-only proof; insurance, loan, survey and welcome mail skipped). Each row is added, fills only the empty fields of the application already on record, or is counted as a duplicate, so re-running it changes nothing. A row with no job URL or title is reported as unresolved, never invented. upsertCohort stores estimated volume in application_cohorts, never as applications. Returns the diff report (added, enriched, deduped, skippedNoise, unresolved) and the mailboxes read, never a secret. Reads Gmail over the network only with gmailSince; dryRun writes nothing.",
+      inputSchema: {
+        linkedinCsvPath: z.string().trim().min(1).optional().describe("Local path of the export's Jobs/Job Applications.csv."),
+        gmailSince: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Read Gmail mail received since this date (YYYY-MM-DD)."),
+        mailboxes: z.array(z.string().trim().min(1)).optional().describe("Only these Gmail mailbox source ids; default every enabled one."),
+        dryRun: z.boolean().optional().describe("Report what would change and write nothing."),
+        upsertCohort: z.object({
+          cohortKey: z.string().trim().min(1).max(100),
+          label: z.string().trim().min(1).max(200),
+          platform: z.string().trim().min(1).max(100),
+          startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+          endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+          verifiedRelayedCount: z.number().int().min(0).optional(),
+          estimatedMin: z.number().int().min(0).nullable().optional(),
+          estimatedMax: z.number().int().min(0).nullable().optional(),
+          evidenceNotes: z.string().trim().max(2000).nullable().optional().describe("What the estimate rests on. Never a secret."),
+        }).optional().describe("An estimated, unconfirmed cohort (such as a blast service's window) to store or replace by cohortKey."),
+      },
+      annotations: { ...WRITE_OPEN_WORLD, idempotentHint: true },
+    },
+    (args) => runTool(async () => {
+      const run = await runApplicationHistoryImport(args, { loadConfig });
+      // The full detail list can be thousands of rows; the counts and the rows that need a look are what an agent acts on.
+      const details = run.report.details.filter((d) => d.result !== "deduped" && d.result !== "noise");
+      return { ...run, report: { ...run.report, details: details.slice(0, 200), detailsOmitted: Math.max(0, details.length - 200) } };
+    }),
   );
 
   server.registerTool(

@@ -2854,6 +2854,55 @@ the application's stage.
   gig with an outcome and no application row (marked by hand before
   applications were recorded) still counts from its own status.
 
+### Historical import and cohorts (`src/lib/history/`, `application-cohorts.ts`, PANT-2811)
+
+`importApplicationHistory()` (`importers.ts`) brings in applications sent
+before gigradar tracked them, from two places, and reports a diff:
+`added`, `enriched`, `deduped`, `skippedNoise`, `unresolved`.
+
+- **LinkedIn export.** `parseLinkedInApplicationsCsv()` reads a data
+  export's `Jobs/Job Applications.csv` (Application Date, Contact Email,
+  Company Name, Job Title, Job Url, Resume Name, Question And Answers).
+  Rows are deduped inside the file by job id, then by company and title
+  within 45 days; the resume and answers are kept as `resume_used` and
+  `answers_used`.
+- **Mail.** `classifyHistoryMail()` sorts a message into `receipt`,
+  `rejection`, `reply`, `noise` or `other`. Platforms
+  (`DEFAULT_MAIL_PLATFORMS`: LinkedIn, the ATSs, Wellfound, the fractional
+  boards, ApplyBlast as a relay) and noise patterns (insurance, loans,
+  surveys, welcome/onboarding mail; checked first) are options. The owner
+  adds to both in `config.historyImport` (`mailPlatforms`: platform,
+  domains, `relay`; `noisePatterns`: case-insensitive regular expressions),
+  which `historyMailOptions()` merges, their platforms first. Only job URLs from an
+  ATS or LinkedIn are kept; nothing else is made into a URL. A row with no
+  URL or no title is reported `unresolved`, never stored. A rejection with
+  no receipt is stored with `date_known = 0`, so the rolling rate limits
+  (`countRecentApplications()`) do not count it. `sent_from` is the mailbox it came in.
+- **Matching.** `findRecordedApplication()` matches a row to a stored
+  application by job URL (url, `ats_url`, `board_url`), then by company
+  and role within `HISTORY_MATCH_WINDOW_DAYS` (45) when exactly one
+  application fits. A match is only enriched: `enrichApplication()` fills
+  columns that are still NULL and returns the ones it filled, and gives an
+  application stored with `date_known = 0` the date a later receipt or the
+  export knows. A rejection that matches an open application moves it to
+  `rejected` (not one at `offer`, `rejected` or `withdrawn`), so the ledger
+  ends the same whichever history is imported first. New rows go
+  through `importApplications()`, one savepoint each. The import runs in
+  one transaction; `dryRun` rolls it back. Running it again adds nothing.
+- **Cohorts.** `application_cohorts` holds estimated volume that has no
+  per-application record (for example applications relayed through a
+  service): key, label, platform, date range, verified relayed count,
+  estimated min/max and evidence notes. They live only in this table and
+  are never written to `applications`, so no metric or rate limit counts
+  them.
+- **Running it.** `runApplicationHistoryImport()` (`run.ts`) reads the
+  files and the enabled Gmail mailboxes (`gmailSince`), and resolves the
+  config only when it reads mail; it returns mailboxes by source id and
+  address, nothing from the config. CLI: `npm run history:import --
+  [--linkedin-csv <path>] [--gmail-since YYYY-MM-DD] [--mailbox <id>]...
+  [--cohort <file.json>] [--dry-run] [--json]`. MCP:
+  `import_application_history` and `list_application_cohorts`.
+
 ## Market Forensics (`src/lib/store/market-forensics.ts`, `src/mcp/tools/forensics.ts`)
 
 An analytics-only report over the store: how often applications go
