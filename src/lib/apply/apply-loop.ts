@@ -29,6 +29,7 @@ import { evaluateAutoFire } from "./autofire.js";
 import { chooseResume } from "./resume-choice.js";
 import { readRawConfig } from "../config/save.js";
 import { resumeHeaderFromConfig, tailorResume, tailoredResumeFile, type ResumeHeader } from "../documents/tailored-resume.js";
+import { loadBaseResume } from "../documents/base-resume.js";
 import { findDuplicateApplication } from "./dedupe.js";
 import { applyTargetUrl, splitJobUrls } from "./job-url.js";
 import { sentFromAddress } from "./sent-from.js";
@@ -75,7 +76,7 @@ import {
   type StoredNeedsAnswer,
 } from "../store/index.js";
 import { getResumeOverride } from "../store/resume-overrides.js";
-import type { Config } from "../types.js";
+import type { Config, Gig } from "../types.js";
 
 export interface ApplyLoopOptions extends DbOption {
   platform: string;
@@ -345,7 +346,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   // tailored to the listing goes first when it passes the grounding gate.
   const storedResumes = config.applyProfile?.resumes ?? [];
   const override = getResumeOverride(item.gigKey, { db });
-  const tailored = override ? null : tailoredResumeFor(item.gigKey, gig.description, config, opts);
+  const tailored = override ? null : await tailoredResumeFor(item.gigKey, gig, config, opts);
   const resumeChoice = chooseResume(gig, config.applyProfile, override);
   const stored = storedResumes.find((record) => record.id === resumeChoice.resumeId);
   const resume = tailored ?? (stored ? { id: stored.id, fileRef: stored.path } : undefined);
@@ -463,17 +464,20 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
 /**
  * The tailored resume file to upload for this gig (PANT-2813), or null to
  * use the stored resume choice: tailoring is off, the description is too
- * short to tailor to, or the resume did not pass the grounding gate. A
- * failure to tailor never stops the application.
+ * short to tailor to, or the resume did not pass the grounding gate or the
+ * richness gate (`sparse`, PANT-2816). The stored resume the rules choose
+ * gives each employer's bullets first. A failure to tailor never stops the
+ * application.
  */
-function tailoredResumeFor(gigKey: string, description: string | null | undefined, config: Config, opts: ApplyLoopOptions): { id: string; fileRef: string } | null {
+async function tailoredResumeFor(gigKey: string, gig: Pick<Gig, "title" | "description">, config: Config, opts: ApplyLoopOptions): Promise<{ id: string; fileRef: string } | null> {
   const tailoring = config.applyProfile?.tailoring;
   if (!tailoring?.enabled) return null;
-  if ((description ?? "").trim().length < (tailoring.minDescriptionChars ?? 200)) return null;
+  if ((gig.description ?? "").trim().length < (tailoring.minDescriptionChars ?? 200)) return null;
   try {
     const db = opts.db ?? getDb();
     const header = opts.resumeHeader ? opts.resumeHeader() : resumeHeaderFromConfig(readRawConfig());
-    const { record } = tailorResume(gigKey, { db, header, template: tailoring.template, now: nowIso(opts) });
+    const baseResume = await loadBaseResume(gig, config.applyProfile);
+    const { record } = tailorResume(gigKey, { db, header, template: tailoring.template, now: nowIso(opts), baseResume });
     if (record.status !== "ready") return null;
     return tailoredResumeFile(record.id, { db, ...(opts.tailoredResumeDir ? { dir: opts.tailoredResumeDir } : {}) });
   } catch {
