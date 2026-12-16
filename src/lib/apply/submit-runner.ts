@@ -10,6 +10,7 @@ import { requireSafeOutbound } from "../outbound/sanitize.js";
 // also raise an issue (src/lib/notify/issues.ts). Has no config-resolving
 // read of its own; the caller passes the Config it already has.
 import { raiseIssue } from "../notify/issues.js";
+import { ensureApplicationResearch } from "../research/public-info.js";
 import { getDraft, getGig, markDraftFailed, recordApplication } from "../store/index.js";
 import { getResumeOverride } from "../store/resume-overrides.js";
 import { reserveApplicationSubmission } from "../store/applications.js";
@@ -29,6 +30,7 @@ export type SubmitOutcome =
 export interface AttemptSubmitDeps {
   evaluateAutoFireFn?: typeof evaluateAutoFire;
   getSubmitAdapterFn?: typeof getSubmitAdapter;
+  ensureResearchFn?: typeof ensureApplicationResearch;
   /** Prefix for the log lines, so the scheduler's own lines stay recognisable. */
   logPrefix?: string;
 }
@@ -40,6 +42,10 @@ export async function attemptSubmit(key: string, config: Config, applyProfile: A
 
   let decision: ReturnType<typeof evaluateAutoFire>;
   try {
+    // PANT-2754: read the live listing first when there is no fresh research,
+    // so the policy below judges today's dossier. A failed read is a dossier
+    // too; the gate inside evaluateAutoFire() decides what it means.
+    await (deps.ensureResearchFn ?? ensureApplicationResearch)(key, config);
     decision = evaluateAutoFireFn(key, config);
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);

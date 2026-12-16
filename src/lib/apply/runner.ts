@@ -28,6 +28,7 @@ import { getCompAnomaly, gigKey, listApplyQueue, listGigs, listGroupScores, reco
 import type { DbOption, RecordScanOptions, SourceScanBatch } from "../store/index.js";
 import { loadConfig } from "../config/load.js";
 import { assertDraftPayEligible, draftPayTerms } from "./pay.js";
+import { researchPromptBlock } from "../research/public-info.js";
 import { generateDraft, resolveApplicationFormat } from "./draft.js";
 
 /**
@@ -712,6 +713,8 @@ export async function stageApplication(
     r.gig, config.profile, config.applyProfile, credential, format, choice.resumeId ?? null,
     draftPayTerms(r.gig, config), config.content ?? {}, confirmedAnswers, listAvoidedDraftPhrases(storeOpts.db),
     undefined, undefined, config.outbound,
+    // What public research there is (PANT-2754). Read-only: drafting itself fetches nothing.
+    researchPromptBlock(key, storeOpts),
   );
   const content = choice.resumeId ? {
     ...generated,
