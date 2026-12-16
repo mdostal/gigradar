@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { employerBullets, loadBaseResume, resumeBullets } from "../base-resume.js";
 import { saveResume } from "../resume-store.js";
 
+const NOW = "2026-12-01T00:00:00.000Z";
 const RESUME = [
   "Ada Example",
   "Principal AI Engineer",
@@ -78,7 +79,7 @@ describe("loadBaseResume", () => {
     const ai = saveResume(Buffer.from(RESUME), "text/plain", "resume-ai");
     const other = saveResume(Buffer.from("Other resume"), "text/plain", "resume-other");
     const profile = {
-      resumes: [{ id: "resume-other", label: "Other", path: other.path }, { id: "resume-ai", label: "AI", path: ai.path }],
+      resumes: [{ id: "resume-other", label: "Other", path: other.path, uploadedAt: NOW }, { id: "resume-ai", label: "AI", path: ai.path, uploadedAt: NOW }],
       resumeRules: [{ pattern: "\\bAI\\b", resumeId: "resume-ai" }],
       defaultResumeId: "resume-other",
     };
@@ -88,6 +89,6 @@ describe("loadBaseResume", () => {
 
   it("gives null, never an error, when nothing is chosen or the file is gone", async () => {
     expect(await loadBaseResume({ title: "Engineer", description: "" }, undefined)).toBeNull();
-    expect(await loadBaseResume({ title: "Engineer", description: "" }, { resumes: [{ id: "gone", label: "Gone", path: path.join(tmpDir, "gone.enc") }] })).toBeNull();
+    expect(await loadBaseResume({ title: "Engineer", description: "" }, { resumes: [{ id: "gone", label: "Gone", path: path.join(tmpDir, "gone.enc"), uploadedAt: NOW }] })).toBeNull();
   });
 });
