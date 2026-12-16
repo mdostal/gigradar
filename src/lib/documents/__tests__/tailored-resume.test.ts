@@ -10,7 +10,7 @@ import { recordApplication } from "../../store/applications.js";
 import { attachTailoredResume, getTailoredResumePdf, listTailoredResumes } from "../../store/tailored-resumes.js";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import { renderResumeMarkdown, renderResumePdf, type ResumeDocument } from "../resume-render.js";
-import { resumeHeaderFromConfig, reviewTailoredResume, tailorResume, tailoredResumeFile, verifyTailoredResume } from "../tailored-resume.js";
+import { composeTailoredResume, resumeHeaderFromConfig, reviewTailoredResume, tailorResume, tailoredResumeFile, verifyTailoredResume } from "../tailored-resume.js";
 
 const temp = useTempDb("tailored-resume");
 const HEADER = { name: "Ada Example", headline: "Platform engineer", email: "ada@example.com", links: ["https://ada.example.com"] };
@@ -226,5 +226,85 @@ describe("resumeHeaderFromConfig", () => {
       applyProfile: { email: "ada@example.com", phone: "env:APPLY_PHONE", headline: "Platform engineer", linkedInUrl: "" },
     })).toEqual({ name: "Ada Example", headline: "Platform engineer", email: "ada@example.com", phone: undefined, linkedInUrl: undefined });
     expect(resumeHeaderFromConfig(undefined).name).toBe("");
+  });
+});
+
+describe("resume hygiene (PANT-2813)", () => {
+  it("reads a raw CSV export row as its prose and keeps owner answers off the resume", () => {
+    const ids = seed();
+    const db = temp.db();
+    addCareerEvidence({ nodeId: ids.employer.id }, {
+      sourceKind: "document",
+      source: "linkedin:Positions.csv",
+      passage: 'Northwind Robotics,Staff Engineer,"Moved the telemetry fleet onto Kafka with TypeScript consumers.","Austin, TX",Mar 2019,Jun 2023',
+    }, { db });
+    addCareerEvidence({ nodeId: ids.kafka.id }, {
+      sourceKind: "answer",
+      source: "answer:kafka-scale",
+      passage: "Has the owner run Kafka at scale?\nOwner-confirmed: has not worked with Kafka Streams. No to all.",
+      ownerConfirmed: true,
+    }, { db });
+    const { record } = tailorResume(gig(), { db, header: HEADER });
+
+    expect(record.status).toBe("ready");
+    expect(record.markdown).toContain("Moved the telemetry fleet onto Kafka with TypeScript consumers.");
+    expect(record.markdown).not.toMatch(/","|Austin, TX|Mar 2019,/);
+    expect(record.markdown).not.toMatch(/\?|Owner-confirmed|has not worked|No to all/i);
+  });
+
+  it("blocks a resume whose lines hold a CSV fragment or an owner note", () => {
+    const doc: ResumeDocument = {
+      name: { text: "Ada Example", citations: [{ id: "profile:name", quote: "Ada Example" }] },
+      header: [],
+      sections: [{ title: "Experience", entries: [{ lines: [], bullets: [
+        { text: 'Stack: Swift, Core ML","Austin, TX",Jan 2025', citations: [{ id: "graph:1", quote: 'Stack: Swift, Core ML","Austin, TX",Jan 2025' }] },
+        { text: "Owner-confirmed Kafka work.", citations: [{ id: "graph:1", quote: "Owner-confirmed Kafka work." }] },
+      ] }] }],
+    };
+    const sources = new Map([["profile:name", "Ada Example"], ["graph:1", 'Stack: Swift, Core ML","Austin, TX",Jan 2025 Owner-confirmed Kafka work.']]);
+    const review = reviewTailoredResume(doc, sources);
+    const problems = review.grounding.problems;
+    expect(review.blocked).toBe(true);
+    expect(problems.some((p) => p.startsWith("hygiene:csv-artifact"))).toBe(true);
+    expect(problems.some((p) => p.startsWith("hygiene:owner-note"))).toBe(true);
+  });
+});
+
+describe("the headline (PANT-2813)", () => {
+  const OWNER = { name: "Ada Example", headline: "Fractional CTO & Founder" };
+  function roles() {
+    const db = temp.db();
+    const held = [
+      { name: "Solutions Architect", start: "2015-02", end: "2020-11" },
+      { name: "Forward Deployed Engineer", start: "2021-01", end: "2022-06" },
+      { name: "Director of Engineering", start: "2022-07", end: "2024-03" },
+      { name: "Fractional CTO", start: "2024-04", end: "" },
+    ].map(({ name, start, end }) => upsertCareerNode({ kind: "role", name, attributes: { start, end } }, { db }));
+    upsertCareerNode({ kind: "role", name: "Architect?\nhas not worked", attributes: { start: "2026-01" } }, { db });
+    return held;
+  }
+  const headline = (title: string, header: { name: string; headline?: string } = OWNER) =>
+    composeTailoredResume({ title }, header, { db: temp.db() }).resume.header[0];
+
+  it.each([
+    ["Forward Deployed Engineer (FDE)", "Forward Deployed Engineer"],
+    ["Senior AI Architect", "Solutions Architect"],
+    ["Director, Platform Engineering", "Director of Engineering"],
+  ])("takes the career title that fits %s", (title, expected) => {
+    const held = roles();
+    const line = headline(title);
+    expect(line?.text).toBe(expected);
+    expect(line?.citations).toEqual([{ id: `graph:${held.find(({ name }) => name === expected)!.id}`, quote: expected }]);
+  });
+
+  it("keeps the configured headline when it already fits the listing (CTO)", () => {
+    roles();
+    expect(headline("Fractional CTO")).toEqual({ text: "Fractional CTO & Founder", citations: [{ id: "profile:headline", quote: "Fractional CTO & Founder" }] });
+  });
+
+  it("falls back to the configured headline when no career title fits, and invents none", () => {
+    roles();
+    expect(headline("Pastry chef")?.text).toBe("Fractional CTO & Founder");
+    expect(headline("Pastry chef", { name: "Ada Example" })).toBeUndefined();
   });
 });

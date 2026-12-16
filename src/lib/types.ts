@@ -282,6 +282,21 @@ export interface ApplyProfileConfig {
   defaultResumeId?: string;
   /** career-documents epic, persisted-links story: portfolio/GitHub/personal-site links -- generalizes linkedInUrl (kept unchanged) into a real list. Read by buildApplicantDataBlock() so every LLM call site (generateDraft, generatePrepPacket) picks it up automatically. */
   links?: string[];
+  /**
+   * PANT-2813: send a resume tailored to the listing from the career graph
+   * (documents/tailored-resume.ts) when the apply loop runs. Off unless
+   * `enabled`. Only for a gig whose description has at least
+   * `minDescriptionChars` (default 200) and no per-gig resume pick; a
+   * tailored resume that does not pass the grounding gate falls back to the
+   * stored resume choice.
+   */
+  tailoring?: ResumeTailoringConfig;
+}
+
+export interface ResumeTailoringConfig {
+  enabled: boolean;
+  minDescriptionChars?: number;
+  template?: "classic" | "compact";
 }
 
 /** A source the user has enabled (a job platform / board / feed). */
@@ -477,8 +492,24 @@ export interface ApplicationTerms {
   availableWeeklyHours: number;
 }
 
+/**
+ * The owner's own company lists for the Market Forensics report
+ * (src/lib/store/market-forensics.ts). Empty by default: the core labels
+ * no company. Names match whole company names (case, punctuation and legal
+ * suffix aside), never substrings, so "Acme" does not label "Acme Life".
+ */
+export interface MarketForensicsConfig {
+  /** Talent-pool / platform-harvester brands. */
+  platformHarvesters?: string[];
+  /** Job aggregators that relist other employers' roles. */
+  aggregators?: string[];
+  /** Staffing agencies; their roles are left out of the repost ranking. */
+  staffingAgencies?: string[];
+}
+
 export interface Config {
   applicationAnalytics?: { minimumApplications: number };
+  marketForensics?: MarketForensicsConfig;
   content?: ContentConfig;
   /** Optional application compensation and availability preferences in USD. */
   applicationTerms?: ApplicationTerms;

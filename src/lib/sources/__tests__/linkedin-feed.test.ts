@@ -1,9 +1,18 @@
 import { parseHTML } from "linkedom";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { withBrowserSession } from "../../auth/browser-session.js";
 import { linkedinFeedSource } from "../linkedin-feed.js";
 
 vi.mock("../../auth/browser-session.js", () => ({ withBrowserSession: vi.fn() }));
+afterEach(() => { vi.unstubAllGlobals(); });
+
+// A LinkedIn public posting page (invented) for every job id but 303, whose page fails.
+const postingFetch = vi.fn(async (url: string) => {
+  const id = url.split("/").at(-1);
+  return id === "303"
+    ? ({ ok: false, status: 500, text: async () => "" } as unknown as Response)
+    : ({ ok: true, status: 200, text: async () => `<div class="show-more-less-html__markup"><p>Full description of job ${id}.</p></div>` } as unknown as Response);
+});
 
 it("reads all three Portunus feeds and deduplicates LinkedIn job IDs", async () => {
   const pages = new Map([
@@ -26,6 +35,7 @@ it("reads all three Portunus feeds and deduplicates LinkedIn job IDs", async () 
     };
     return callback(page as unknown as Parameters<typeof callback>[0]);
   });
+  vi.stubGlobal("fetch", postingFetch);
   const gigs = await linkedinFeedSource.fetch({ id: "linkedin-feed", enabled: true, settings: { searchKeywords: "platform" } },
     { name: "Fixture User", roles: [], skills: [], timezone: "UTC" });
   expect(goto.mock.calls.map(([url]) => new URL(url).search)).toEqual(["?keywords=platform&f_AL=true", "?filter=jobs"]);
@@ -34,4 +44,6 @@ it("reads all three Portunus feeds and deduplicates LinkedIn job IDs", async () 
     { externalId: "202", title: "Staff Engineer", company: undefined, raw: { feed: "easy-apply" } },
     { externalId: "303", title: "Platform Lead", company: undefined, raw: { feed: "alerts" } },
   ]);
+  // PANT-2813: the full description is read from each posting's public page; a page that fails leaves none.
+  expect(gigs.map(({ description }) => description)).toEqual(["Full description of job 101.", "Full description of job 202.", undefined]);
 });

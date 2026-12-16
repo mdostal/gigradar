@@ -308,7 +308,10 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
        comp_anomaly = :comp_anomaly, rate_min = :rate_min, rate_max = :rate_max, rate_unit = :rate_unit,
        weekly_hours = :weekly_hours, remote = :remote, contract_to_hire = :contract_to_hire,
        employment_type = :employment_type,
-       stage = :stage, posted_at = :posted_at, description = :description, raw = :raw, tier = :tier,
+       stage = :stage, posted_at = :posted_at,
+       -- A scan that lists the gig without its description (a feed card) keeps the one already read (PANT-2813).
+       description = CASE WHEN coalesce(trim(:description), '') = '' THEN description ELSE :description END,
+       raw = :raw, tier = :tier,
        matched_profile_ids = :matched_profile_ids,
        matched_group_ids = :matched_group_ids,
        matched_group_tiers = :matched_group_tiers,

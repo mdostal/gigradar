@@ -40,7 +40,7 @@ export const LINKEDIN_FILES: Record<string, LinkedInSpec> = {
 function csvRecords(text: string): string[] {
   return text.match(/(?:"(?:[^"]|"")*"|[^"\r\n])+/g) ?? [];
 }
-function csvCells(record: string): string[] {
+export function csvCells(record: string): string[] {
   return Array.from((record + ",").matchAll(/(?:"((?:[^"]|"")*)"|([^",]*)),/g), ([, quoted, plain]) => quoted?.replaceAll('""', '"').trim() ?? plain?.trim() ?? "");
 }
 

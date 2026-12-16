@@ -2854,6 +2854,57 @@ the application's stage.
   gig with an outcome and no application row (marked by hand before
   applications were recorded) still counts from its own status.
 
+## Market Forensics (`src/lib/store/market-forensics.ts`, `src/mcp/tools/forensics.ts`)
+
+An analytics-only report over the store: how often applications go
+unanswered, which roles are reposted, and a ledger of scam and
+market-weirdness incidents. It never gates applying: nothing in
+`check_submit`, the apply loop or the queue reads it. The surface is four
+MCP tools (`get_market_forensics`, `sync_repost_chains`,
+`list_scam_incidents`, `record_scam_incident`); there is no page, `/api`
+route or nav item.
+
+- **Owner lists.** Which companies are platform harvesters, aggregators or
+  staffing agencies is the owner's call, in `Config.marketForensics`
+  (`platformHarvesters`, `aggregators`, `staffingAgencies`), empty by
+  default; the core names no company. Entries match whole company names by
+  `canonicalCompanyKey()` (case, punctuation and legal suffix aside), never
+  substrings, so "Acme" does not label "Acme Life". A list entry counts
+  as known; a platform seen only in `platform_harvest` incidents is shown
+  as verified only when one of them is.
+- **Repost chains** (`repost_chains`, `repost_chain_members`, rebuilt by
+  `sync_repost_chains`). A chain is one role under the cross-channel
+  dedupe key: gigs grouped by `companyRoleKey()` and split so members are
+  pairwise `sameCompanyRole()`. One member per gig; a merged gig's
+  `gig_aliases` URLs are not members. `same_board_repost_count` counts,
+  per board, the listing ids beyond the first: copies of the role on two
+  boards are not reposts. A chain is kept when it has a same-board repost,
+  a same-id relist, an owner-listed harvester, or a manual member. The
+  repeat-reposter ranking leaves out staffing agencies, whose one name
+  covers many clients' roles.
+- **Ghosting.** An application with no reply counts as ghosted from the day
+  it is sent, including when the listing was pulled without a reply (stage
+  `expired`). Replies are rejections and positive stages; withdrawn is
+  neither. The headline is no response / all applications. Age bands
+  (0-7, 8-14, 15-30, over 30 days) break the no-response count down by
+  time since sending and never filter it; rows with `date_known = 0` are
+  counted apart from the bands. Cohorts are disjoint and add up to all
+  applications: same-id relist (applied, then the listing came back under
+  the same id; with the count re-applied afterwards), same-id relist with
+  an unknown application date, role under 2+ listing ids on one board,
+  single posting. Every rate prints its numerator and denominator.
+- **Pulls** are `platformPullRates()` from `metrics-calc.ts`, the numbers
+  `/metrics` shows, so the two agree.
+- **Incidents** (`scam_incidents`). `verified` defaults to 0 and can be set
+  only with an `evidence_excerpt` or `url`, given or already stored.
+  Re-recording an id fills in given fields and keeps the rest; a verified
+  incident stays verified. No person's name or email address is stored: a
+  sender is kept by domain.
+- **Anonymized export** (`anonymize`, JSON and Markdown alike,
+  `anonymizeReport()`) replaces company, platform and role names with
+  labels and exports incidents as category counts only: no summaries,
+  excerpts, URLs, domains, chain members or notes.
+
 ## Interview pipeline (`src/lib/apply/interview-rounds.ts`, `round-debrief.ts`, `round-prep.ts`)
 
 An application that reaches a conversation has **rounds**. A round belongs
@@ -4102,6 +4153,22 @@ next to the stored PDFs `pickResume()` chooses between.
   header comes from `profile.name` and `applyProfile`, read with
   `readRawConfig()`; an `env:` reference is left out. Unknown requirements
   are left out: never claimed, never stated as a lack.
+- **Headline (PANT-2813).** The configured `applyProfile.headline` is kept
+  while it shares a word with the listing title (abbreviations such as
+  FDE, CTO and VP read both ways). Otherwise the headline is the career
+  title (`role` node) that shares the most words with the listing, the
+  latest on a tie, cited like any other line; with none, the configured
+  headline. A headline is never written from scratch.
+- **Hygiene (`resume-hygiene.ts`, PANT-2813).** Evidence passages are kept
+  verbatim, so they include raw LinkedIn export rows and owner answers.
+  A raw CSV row is read as its prose cells (`csvProseCells()`); owner
+  answer evidence (`answer:` sources) never becomes a bullet; and every
+  line passes `resumeHygieneIssues()`, which flags `csv-artifact`,
+  `question`, `owner-note`, `negative-disclaimer` and `broken-sentence`.
+  Composition skips such text; the review turns any that remains into a
+  `hygiene:<code>` problem, which blocks the resume. Sentences are split
+  by `splitSentences()` (`content/retrieval.ts`), which does not cut "Sr.",
+  "Inc.", ".NET", "Node.js" or a version number.
 - **Grounding gate.** `reviewTailoredResume()` runs every line through
   `reviewGrounding()` with per-sentence assessments. A sentence is
   supported when a cited source holds it whole, or when it is made of the
@@ -4132,9 +4199,15 @@ next to the stored PDFs `pickResume()` chooses between.
 - **Re-check.** `verifyTailoredResume(id)` rebuilds the graph source
   texts and lists the lines whose cited quotes no longer occur in their
   fact (edited or removed since).
-- **Not yet.** The apply loop and drafts still choose among stored PDFs
-  (`chooseResume()`); choosing a tailored resume automatically is a
-  follow-up.
+- **Apply loop (PANT-2813).** Off by default. With
+  `applyProfile.tailoring.enabled`, `runNextApplication()` tailors a
+  resume for a gig with no per-gig pick and a description of at least
+  `minDescriptionChars` (default 200), and uploads `tailored:<id>` when it
+  is `ready`. A blocked resume, or any failure to tailor, falls back to
+  `chooseResume()`. The application row records the channel, the
+  `resume_used` sent (the engine's, else the file the run attached) and,
+  for a tailored one, `tailored_resume_id`. Drafts still choose among
+  stored PDFs.
 - MCP: `tailor_resume`, `get_tailored_resume`, `get_tailored_resume_check`
   and `attach_tailored_resume` (`src/mcp/tools/tailored-resumes.ts`).
 
