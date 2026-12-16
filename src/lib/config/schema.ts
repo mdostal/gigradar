@@ -436,8 +436,19 @@ export const AccountConfigSchema = z
   .strict();
 
 /** ConfigSchema without its cross-field checks, for `.pick()`/`.shape` (zod refuses those on a refined schema). */
+/** Mirrors `MarketForensicsConfig` in src/lib/types.ts: the owner's company lists, empty by default. */
+const ForensicsCompanyListSchema = z.array(z.string().trim().min(1).max(256)).max(500).optional();
+export const MarketForensicsConfigSchema = z
+  .object({
+    platformHarvesters: ForensicsCompanyListSchema,
+    aggregators: ForensicsCompanyListSchema,
+    staffingAgencies: ForensicsCompanyListSchema,
+  })
+  .strict();
+
 export const ConfigObjectSchema = z.object({
   applicationAnalytics: z.object({ minimumApplications: z.number().int().positive() }).optional(),
+  marketForensics: MarketForensicsConfigSchema.optional(),
   profile: ProfileSchema,
   sources: z.array(SourceConfigSchema),
   // multi-group-architecture epic: replaces the old flat needs/roleArea
