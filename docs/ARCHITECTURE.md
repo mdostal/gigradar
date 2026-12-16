@@ -4145,6 +4145,22 @@ next to the stored PDFs `pickResume()` chooses between.
   header comes from `profile.name` and `applyProfile`, read with
   `readRawConfig()`; an `env:` reference is left out. Unknown requirements
   are left out: never claimed, never stated as a lack.
+- **Headline (PANT-2813).** The configured `applyProfile.headline` is kept
+  while it shares a word with the listing title (abbreviations such as
+  FDE, CTO and VP read both ways). Otherwise the headline is the career
+  title (`role` node) that shares the most words with the listing, the
+  latest on a tie, cited like any other line; with none, the configured
+  headline. A headline is never written from scratch.
+- **Hygiene (`resume-hygiene.ts`, PANT-2813).** Evidence passages are kept
+  verbatim, so they include raw LinkedIn export rows and owner answers.
+  A raw CSV row is read as its prose cells (`csvProseCells()`); owner
+  answer evidence (`answer:` sources) never becomes a bullet; and every
+  line passes `resumeHygieneIssues()`, which flags `csv-artifact`,
+  `question`, `owner-note`, `negative-disclaimer` and `broken-sentence`.
+  Composition skips such text; the review turns any that remains into a
+  `hygiene:<code>` problem, which blocks the resume. Sentences are split
+  by `splitSentences()` (`content/retrieval.ts`), which does not cut "Sr.",
+  "Inc.", ".NET", "Node.js" or a version number.
 - **Grounding gate.** `reviewTailoredResume()` runs every line through
   `reviewGrounding()` with per-sentence assessments. A sentence is
   supported when a cited source holds it whole, or when it is made of the
@@ -4175,9 +4191,15 @@ next to the stored PDFs `pickResume()` chooses between.
 - **Re-check.** `verifyTailoredResume(id)` rebuilds the graph source
   texts and lists the lines whose cited quotes no longer occur in their
   fact (edited or removed since).
-- **Not yet.** The apply loop and drafts still choose among stored PDFs
-  (`chooseResume()`); choosing a tailored resume automatically is a
-  follow-up.
+- **Apply loop (PANT-2813).** Off by default. With
+  `applyProfile.tailoring.enabled`, `runNextApplication()` tailors a
+  resume for a gig with no per-gig pick and a description of at least
+  `minDescriptionChars` (default 200), and uploads `tailored:<id>` when it
+  is `ready`. A blocked resume, or any failure to tailor, falls back to
+  `chooseResume()`. The application row records the channel, the
+  `resume_used` sent (the engine's, else the file the run attached) and,
+  for a tailored one, `tailored_resume_id`. Drafts still choose among
+  stored PDFs.
 - MCP: `tailor_resume`, `get_tailored_resume`, `get_tailored_resume_check`
   and `attach_tailored_resume` (`src/mcp/tools/tailored-resumes.ts`).
 

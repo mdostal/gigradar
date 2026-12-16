@@ -1,4 +1,4 @@
-import { enrichLaddersReposts } from "./linkedin-repost.js";
+import { enrichLaddersReposts, enrichLinkedInDescriptions, MAX_DESCRIPTION_DETAILS } from "./linkedin-repost.js";
 import { withBrowserSession } from "../auth/browser-session.js";
 import type { Gig } from "../types.js";
 import { registerSource, type Source } from "./source.js";
@@ -64,7 +64,11 @@ export const linkedinFeedSource: Source = {
         if (gigs.size === 0) throw new Error("linkedin-feed: no recognizable job cards across the signed-in feeds");
         // PANT-1960: Ladders reposts are enriched from LinkedIn's public
         // posting page (linkedin-repost.ts), the same as the guest source.
-        return enrichLaddersReposts([...gigs.values()], (gig) => gig.externalId);
+        const reposts = await enrichLaddersReposts([...gigs.values()], (gig) => gig.externalId);
+        // PANT-2813: the feeds' cards carry no description; read it from
+        // the same public posting page, so a resume can be tailored to it.
+        const details = Number(cfg.settings?.descriptionDetails ?? MAX_DESCRIPTION_DETAILS);
+        return enrichLinkedInDescriptions(reposts, (gig) => gig.externalId, Number.isFinite(details) ? details : MAX_DESCRIPTION_DETAILS);
       },
     );
   },

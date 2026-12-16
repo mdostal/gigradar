@@ -24,6 +24,7 @@ import { nextApplyItem } from "../queue.js";
 import { createFixtureActuator } from "../engine/testing/fixture-actuator.js";
 import { applyKnowledgeFromConfig } from "../apply-loop.js";
 import { addCareerEvidence, linkCareerNodes, listAllCareerEvidence, upsertCareerNode } from "../../store/career-graph.js";
+import { listTailoredResumes } from "../../store/tailored-resumes.js";
 import type { FillAction, FormQuestion } from "../engine/types.js";
 import { resolveAnswers } from "../engine/answers.js";
 import { assessKnowledge } from "../../career-graph/query.js";
@@ -88,7 +89,7 @@ function config(submitPolicy: Config["submitPolicy"], extra: Partial<Config> = {
 }
 
 const seeded: Gig[] = [];
-function seedGig(id: string, opts: { draft?: boolean; company?: string; title?: string; url?: string } = {}): string {
+function seedGig(id: string, opts: { draft?: boolean; company?: string; title?: string; url?: string; description?: string } = {}): string {
   const gig: Gig = {
     sourceId: SOURCE,
     externalId: id,
@@ -97,6 +98,7 @@ function seedGig(id: string, opts: { draft?: boolean; company?: string; title?: 
     url: opts.url ?? `https://job-boards.greenhouse.io/examplerobotics/jobs/${id}`,
     tier: "green",
     matchBand: "in-band",
+    ...(opts.description ? { description: opts.description } : {}),
   };
   seeded.push(gig);
   recordScan([{ sourceId: SOURCE, gigs: [...seeded] }], { db, now: "2026-03-01T00:00:00.000Z" });
@@ -215,6 +217,74 @@ describe("runNextApplication", () => {
       expect(getApplyItem(item.id, { db })).toMatchObject({ lastStatus: "needs-human" });
       expect(listApplications({ db })).toEqual([]);
       expect(listIssues({}, { db }).map((issue) => issue.title)).toContain("Application needs a resume choice");
+    });
+  });
+
+  describe("tailored resumes (PANT-2813)", () => {
+    const LISTING = "You will run Kafka event pipelines and TypeScript services for our robot fleet. " +
+      "The platform team owns ingest, alerting and the telemetry store, and works closely with the hardware, firmware and data teams every day.";
+    const tailoring = (extra: Record<string, unknown> = {}): Config => {
+      const cfg = config({ default: "auto" });
+      cfg.applyProfile = { ...cfg.applyProfile!, tailoring: { enabled: true, ...extra } };
+      return cfg;
+    };
+    const tailoredOpts = (cfg: Config) => ({
+      ...loop(cfg).opts,
+      resumeHeader: () => ({ name: "Alex Rivera", headline: "Platform engineer", email: "alex@example.com" }),
+      tailoredResumeDir: path.join(tmpDir, "tailored"),
+    });
+    function careerGraph(): void {
+      const employer = upsertCareerNode({ kind: "employer", name: "Northwind Robotics", attributes: { start: "2019-03", end: "2023-06" } }, { db });
+      const project = upsertCareerNode({ kind: "project", name: "Fleet Telemetry" }, { db });
+      const kafka = upsertCareerNode({ kind: "skill", name: "Kafka" }, { db });
+      linkCareerNodes({ fromId: project.id, toId: employer.id, relation: "part_of" }, { db });
+      linkCareerNodes({ fromId: project.id, toId: kafka.id, relation: "uses_skill" }, { db });
+      addCareerEvidence({ nodeId: employer.id }, { sourceKind: "document", source: "resume.pdf", passage: "Led the Kafka migration for the Northwind fleet telemetry platform." }, { db });
+      addCareerEvidence({ nodeId: project.id }, { sourceKind: "repo", source: "repo:fleet-telemetry", passage: "Built the Fleet Telemetry ingest on Kafka." }, { db });
+      addCareerEvidence({ nodeId: kafka.id }, { sourceKind: "document", source: "resume.pdf", passage: "Ran Kafka event pipelines." }, { db });
+    }
+
+    it("uploads a ready tailored resume and records it on the application", async () => {
+      careerGraph();
+      const key = seedGig("4000001", { description: LISTING });
+      remember();
+      enqueueGigForApply(key, { db, now: NOW });
+
+      const step = await runNextApplication(tailoredOpts(tailoring()));
+
+      const [tailored] = listTailoredResumes(key, { db });
+      expect(tailored).toMatchObject({ status: "ready" });
+      expect(step).toMatchObject({ ran: true, result: { status: "submitted", resumeUsed: `tailored:${tailored!.id}` } });
+      expect(listApplications({ db })).toMatchObject([{ gigKey: key, channel: "greenhouse", resumeUsed: `tailored:${tailored!.id}`, tailoredResumeId: tailored!.id }]);
+    });
+
+    it("falls back to the stored resume when the tailored one does not pass the gate", async () => {
+      const key = seedGig("4000001", { description: LISTING });
+      remember();
+      enqueueGigForApply(key, { db, now: NOW });
+
+      const step = await runNextApplication(tailoredOpts(tailoring()));
+
+      expect(listTailoredResumes(key, { db })).toMatchObject([{ status: "blocked" }]);
+      expect(step).toMatchObject({ ran: true, result: { status: "submitted", resumeUsed: "resume-platform" } });
+      expect(listApplications({ db })).toMatchObject([{ gigKey: key, channel: "greenhouse", resumeUsed: "resume-platform", tailoredResumeId: null }]);
+    });
+
+    it("does not tailor to a short description, with tailoring off, or over the owner's pick", async () => {
+      careerGraph();
+      const short = seedGig("4000001", { description: "Kafka engineer.", company: "Contoso Robotics" });
+      const off = seedGig("4000002", { description: LISTING, company: "Fabrikam Robotics" });
+      const picked = seedGig("4000003", { description: LISTING, company: "Tailspin Robotics" });
+      setResumeOverride(picked, "resume-platform", { db });
+      remember();
+      for (const key of [short, off, picked]) enqueueGigForApply(key, { db, now: NOW });
+
+      await runNextApplication(tailoredOpts(tailoring()));
+      await runNextApplication(tailoredOpts(config({ default: "auto" })));
+      await runNextApplication(tailoredOpts(tailoring()));
+
+      for (const key of [short, off, picked]) expect(listTailoredResumes(key, { db })).toEqual([]);
+      expect(listApplications({ db }).map(({ resumeUsed }) => resumeUsed)).toEqual(["resume-platform", "resume-platform", "resume-platform"]);
     });
   });
 

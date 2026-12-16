@@ -145,6 +145,18 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **Tailored resumes are clean and role-aligned, and the apply loop can
+  send them (PANT-2813, #444).** The sentence splitter no longer cuts
+  "Sr. Architect" or ".NET". A hygiene gate keeps raw CSV export rows,
+  questions, owner notes and negative disclaimers off the resume and
+  blocks one that still holds them. The headline follows the listing's
+  role family from verified career titles. `applyProfile.tailoring`
+  (opt-in) makes the apply loop upload a ready tailored resume, falling
+  back to the stored choice, and record `resume_used`, the channel and
+  `tailored_resume_id`. LinkedIn signed-in feed gigs keep their full
+  description (`settings.descriptionDetails`, default 25 per scan), and a
+  rescan without a description no longer erases the stored one.
+
 - **Legacy `answers_used` rows no longer crash reads (PANT-2178).** An
   application whose `answers_used` is not JSON (an older `key=value`
   format, or a truncated write) is parsed defensively instead of throwing,

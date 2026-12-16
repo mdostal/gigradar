@@ -27,6 +27,8 @@ import { normalizeTopic, recallAnswers, rememberAnswer, type ApplicantAnswer } f
 import { answerQuestionKey } from "./answer-question.js";
 import { evaluateAutoFire } from "./autofire.js";
 import { chooseResume } from "./resume-choice.js";
+import { readRawConfig } from "../config/save.js";
+import { resumeHeaderFromConfig, tailorResume, tailoredResumeFile, type ResumeHeader } from "../documents/tailored-resume.js";
 import { findDuplicateApplication } from "./dedupe.js";
 import { applyTargetUrl, splitJobUrls } from "./job-url.js";
 import { sentFromAddress } from "./sent-from.js";
@@ -97,6 +99,14 @@ export interface ApplyLoopOptions extends DbOption {
    * A headless runner leaves this unset: nobody can take over its page.
    */
   handOff?(item: StoredApplyQueueItem, verification: NonNullable<ApplyResult["humanVerification"]>, actuator: FormActuator): boolean | Promise<boolean>;
+  /**
+   * The header of a tailored resume (`applyProfile.tailoring`). Defaults to
+   * the unresolved config document (readRawConfig()): an `env:` value is
+   * left off the resume, never resolved onto it.
+   */
+  resumeHeader?: () => ResumeHeader;
+  /** Where tailored resume PDFs are written for upload. Defaults to the data dir. */
+  tailoredResumeDir?: string;
   /** Passed through to the engine (tests shorten the post-submit wait). */
   settle?: { attempts?: number; delayMs?: number; sleep?(ms: number): Promise<void> };
 }
@@ -331,9 +341,14 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   // matching rule, else the default (resume-choice.ts). With resumes stored
   // but none chosen, nothing opens: a site would otherwise send whichever
   // file it used last. The driver then checks the review step shows it.
+  // With `applyProfile.tailoring` on and no pick for this gig, a resume
+  // tailored to the listing goes first when it passes the grounding gate.
   const storedResumes = config.applyProfile?.resumes ?? [];
-  const resumeChoice = chooseResume(gig, config.applyProfile, getResumeOverride(item.gigKey, { db }));
-  const resume = storedResumes.find((record) => record.id === resumeChoice.resumeId);
+  const override = getResumeOverride(item.gigKey, { db });
+  const tailored = override ? null : tailoredResumeFor(item.gigKey, gig.description, config, opts);
+  const resumeChoice = chooseResume(gig, config.applyProfile, override);
+  const stored = storedResumes.find((record) => record.id === resumeChoice.resumeId);
+  const resume = tailored ?? (stored ? { id: stored.id, fileRef: stored.path } : undefined);
   if (storedResumes.length > 0 && !resume) {
     await raiseIssue(
       {
@@ -362,7 +377,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
       url: item.url,
       company: item.company ?? undefined,
       role: item.role,
-      ...(resume ? { resume: { id: resume.id, fileRef: resume.path } } : {}),
+      ...(resume ? { resume } : {}),
     },
     {
       resolveDriver: resolveAtsDriver,
@@ -417,7 +432,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     try {
       const coverLetter = result.answersUsed?.find(({ source }) => source.startsWith("cover-letter:"));
       recordApplication(
-        { gigKey: item.gigKey, channel: platform, resumeUsed: result.resumeUsed ?? null,
+        { gigKey: item.gigKey, channel: platform, resumeUsed: result.resumeUsed ?? resume?.id ?? null,
           coverLetterUsed: coverLetter?.source.slice("cover-letter:".length), answersUsed: null, confirmation: result.confirmation ?? null, submittedAt: nowIso(opts), sentFrom: sentFromAddress(config, gig.sourceId),
           // The ATS job and the board listing, so a later check finds this application from either (#367).
           ...splitJobUrls(result.landedUrl, item.url, gig.url) },
@@ -443,6 +458,27 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     ).catch(() => undefined);
   }
   return finish(result, result.status === "duplicate" ? duplicateQueueId : undefined);
+}
+
+/**
+ * The tailored resume file to upload for this gig (PANT-2813), or null to
+ * use the stored resume choice: tailoring is off, the description is too
+ * short to tailor to, or the resume did not pass the grounding gate. A
+ * failure to tailor never stops the application.
+ */
+function tailoredResumeFor(gigKey: string, description: string | null | undefined, config: Config, opts: ApplyLoopOptions): { id: string; fileRef: string } | null {
+  const tailoring = config.applyProfile?.tailoring;
+  if (!tailoring?.enabled) return null;
+  if ((description ?? "").trim().length < (tailoring.minDescriptionChars ?? 200)) return null;
+  try {
+    const db = opts.db ?? getDb();
+    const header = opts.resumeHeader ? opts.resumeHeader() : resumeHeaderFromConfig(readRawConfig());
+    const { record } = tailorResume(gigKey, { db, header, template: tailoring.template, now: nowIso(opts) });
+    if (record.status !== "ready") return null;
+    return tailoredResumeFile(record.id, { db, ...(opts.tailoredResumeDir ? { dir: opts.tailoredResumeDir } : {}) });
+  } catch {
+    return null;
+  }
 }
 
 /** Title of the issue raised when an application stops on a challenge for a person. */
