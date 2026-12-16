@@ -4,6 +4,7 @@ import type { StoredGig } from "@/lib/store";
 export const FALLBACK_GIG_LIMIT = 50;
 
 export interface FallbackGigRow {
+  compAnomaly?: StoredGig["compAnomaly"];
   key: string;
   title: string;
   company?: string;
@@ -28,6 +29,7 @@ export function fallbackGigRows(gigs: readonly StoredGig[], limit = FALLBACK_GIG
   open.sort((a, b) => (a.tier === b.tier ? 0 : a.tier === "green" ? -1 : 1));
   return {
     rows: open.slice(0, limit).map((g) => ({
+      ...(g.compAnomaly ? { compAnomaly: g.compAnomaly } : {}),
       key: g.key,
       title: g.title,
       company: g.company,

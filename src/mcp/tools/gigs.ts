@@ -20,6 +20,7 @@ import {
   resolveHideOutOfBandDefault,
   resolvePrimaryGroupId,
 } from "../../lib/config/raw-config-views.js";
+import { ConfigSchema } from "../../lib/config/schema.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { readDailyConfig } from "../../lib/daily/settings.js";
 import { evaluateCodeFreshness } from "../../lib/status/code-freshness.js";
@@ -63,10 +64,10 @@ import { listDrafts } from "../../lib/store/drafts.js";
 import { chooseResume, type ResumeChoice } from "../../lib/apply/resume-choice.js";
 import { readResumeProfile } from "../../lib/config/resume-rules.js";
 import { getResumeOverride, listResumeOverrides } from "../../lib/store/resume-overrides.js";
-import { getGig, listGigs, setRankBucket, setStatus } from "../../lib/store/gigs.js";
+import { getGig, listGigs, setCompAnomaly, setRankBucket, setStatus } from "../../lib/store/gigs.js";
 import { getLastScanCycle } from "../../lib/store/scan-cycles.js";
 import type { GigFilter, GigStatus, StoredGig } from "../../lib/store/types.js";
-import type { MatchBand, RankBucketAssignment, Tier } from "../../lib/types.js";
+import type { Config, MatchBand, Rate, RankBucketAssignment, Tier } from "../../lib/types.js";
 import {
   DEFAULT_LIST_LIMIT,
   GIG_STATUS_VALUES,
@@ -92,6 +93,7 @@ const TODAY_PICKS_COUNT = 4;
 const METRICS_GRAPH_WINDOW_DAYS = 30;
 
 export interface ListGigsArgs {
+  flaggedCompOnly?: boolean;
   tier?: Tier;
   status?: GigStatus;
   search?: string;
@@ -123,6 +125,7 @@ export interface GigListRow {
   lastSeen: string;
   postedAt?: string;
   url: string;
+  compAnomaly?: StoredGig["compAnomaly"];
   rate?: StoredGig["rate"];
   matchScore?: number;
   resumeChoice: ResumeChoice;
@@ -158,6 +161,7 @@ export function queryGigs(args: ListGigsArgs, nowMs: number = Date.now()): { gig
   const term = args.search?.trim().toLowerCase();
 
   const matches = (g: StoredGig): boolean => {
+    if (args.flaggedCompOnly && !g.compAnomaly) return false;
     if (args.tier && resolveDisplayTier(g, args.groupId) !== args.tier) return false;
     if (!passesBandFilter(resolveDisplayBand(g, args.groupId), args.band ?? "all", hideOutOfBand)) return false;
     if (args.rankBucket && !passesRankBucketFilter(resolveDisplayRankBucket(g, rankBucketGroupId), args.rankBucket)) return false;
@@ -202,6 +206,7 @@ function toShortRow(
     lastSeen: gig.lastSeen,
     ...(gig.postedAt !== undefined ? { postedAt: gig.postedAt } : {}),
     url: gig.url,
+    ...(gig.compAnomaly ? { compAnomaly: gig.compAnomaly } : {}),
     ...(gig.rate !== undefined ? { rate: gig.rate } : {}),
     ...(((groupId ? gig.matchedGroupScores?.[groupId] : undefined) ?? gig.matchScore) !== undefined
       ? { matchScore: (groupId ? gig.matchedGroupScores?.[groupId] : undefined) ?? gig.matchScore }
@@ -409,6 +414,26 @@ export function metricsView(range?: MetricsDateRange, nowMs?: number) {
 
 const groupIdSchema = z.string().optional();
 
+export function resolveCompAnomaly(key: string, override: Rate | null) {
+  const prior = requireGig("resolve_comp_anomaly", key).compAnomaly;
+  if (!prior) throw new Error("No compensation anomaly for this gig");
+  if (override && (override.min == null && override.max == null ||
+      override.min != null && override.max != null && override.min > override.max)) {
+    throw new Error("Supply a nonempty ordered pay range");
+  }
+  const parsed = ConfigSchema.safeParse(readRawConfig());
+  if (!parsed.success) throw new Error("Finish config setup before rescoring compensation");
+  const same = prior.source === "manual" && (override
+    ? prior.correctedRate?.unit === override.unit && prior.correctedRate.min === override.min && prior.correctedRate.max === override.max
+    : !prior.correctedRate);
+  if (same) return prior;
+  return setCompAnomaly(key, {
+    ...prior, source: "manual", status: override ? "unit-corrected" : "owner-confirmed",
+    correctedRate: override ?? undefined, checkedAt: new Date().toISOString(),
+    reason: override ? "Owner supplied pay" : "Owner confirmed original pay",
+  }, { config: parsed.data as Config });
+}
+
 export function registerGigTools(server: McpServer): void {
   server.registerTool(
     "list_gigs",
@@ -422,6 +447,7 @@ export function registerGigTools(server: McpServer): void {
         search: z.string().optional().describe("Case-insensitive substring search over the gig's title and company. Omit for no text filter."),
         groupId: groupIdSchema.describe("Filter to gigs matching this GroupConfig.id, and scope tier/band/profile/rank bucket to that group. Omit to include every group."),
         band: z.enum(MATCH_BAND_VALUES).optional().describe("Rate-band filter: exactly this band. Omit for every band (subject to hideOutOfBand)."),
+        flaggedCompOnly: z.boolean().optional().describe("Only gigs with a compensation warning or correction."),
         hideOutOfBand: z
           .boolean()
           .optional()
@@ -494,6 +520,23 @@ export function registerGigTools(server: McpServer): void {
       annotations: WRITE_IDEMPOTENT,
     },
     (args) => runTool(() => bulkUpdateGigStatus(args.keys, args.status)),
+  );
+
+  server.registerTool(
+    "resolve_comp_anomaly",
+    {
+      title: "Resolve compensation warning",
+      description: "Confirm the original posted pay with override=null or supply a corrected range. Persists across scans and refreshes matching.",
+      inputSchema: {
+        key: gigKeySchema,
+        override: z.object({
+          min: z.number().positive().optional(), max: z.number().positive().optional(),
+          unit: z.enum(["hour", "month", "year"]),
+        }).nullable(),
+      },
+      annotations: WRITE_IDEMPOTENT,
+    },
+    ({ key, override }) => runTool(() => resolveCompAnomaly(key, override)),
   );
 
   server.registerTool(

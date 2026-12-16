@@ -99,6 +99,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `open_engagements` | read-only | Opens the **Engagements & Contracts** app: active retainers, hour-cap burn, contracts, invoices, and drift flags. |
 | `update_gig_status` | write, idempotent | Set one gig's pipeline status. |
 | `bulk_update_gig_status` | write, idempotent | Set the pipeline status of multiple gigs. |
+| `resolve_comp_anomaly` | write, idempotent | Set `override` to null to confirm original pay or supply a corrected range and unit. Find warnings with `list_gigs` and `flaggedCompOnly`. |
 | `confirm_rank_bucket` | write, idempotent | Confirm (or clear) a gig's rank bucket in a group. |
 | `resolve_issue` | write, idempotent | Mark an issue resolved. |
 | `get_submit_policy` | read-only | The submit policy: default mode, overrides, cap, dry run, graduated rules, kill switch, and which sources gigradar can submit to itself. |
