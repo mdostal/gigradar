@@ -7,7 +7,7 @@ import { sameCompanyRole } from "../apply/dedupe.js";
 import { jobIdentities, resolveJobUrl } from "../apply/job-url.js";
 import { getDb, withTransaction } from "./db.js";
 import { ensureTailoredResumeSchema, getTailoredResume, tailoredResumeIdFrom } from "./tailored-resumes.js";
-import { ensureGig, getGig, gigKey, setOutcome, setStatus, type DbOption } from "./gigs.js";
+import { ensureGig, getGig, gigKey, resolveGigKey, setOutcome, setStatus, type DbOption } from "./gigs.js";
 import {
   gigStatusForStage,
   isApplicationStage,
@@ -602,7 +602,9 @@ export function findRecordedApplication(
   const rows = db.prepare(`${APPLICATION_QUERY} ORDER BY submitted_at, gig_key`).all() as unknown as ApplicationRow[];
   const wanted = jobIdentities(...(input.urls ?? []).filter((u): u is string => Boolean(u)));
   if (wanted.size > 0) {
-    const byUrl = rows.find((row) => [...jobIdentities(row.url, row.ats_url, row.board_url)].some((id) => wanted.has(id)));
+    const aliases = aliasUrlsByGig(db);
+    const byUrl = rows.find((row) =>
+      [...jobIdentities(row.url, row.ats_url, row.board_url, ...(aliases.get(row.gig_key) ?? []))].some((id) => wanted.has(id)));
     if (byUrl) return { gigKey: byUrl.gig_key, by: "url", submittedAt: byUrl.submitted_at };
   }
   const at = input.at ? Date.parse(input.at) : Number.NaN;
@@ -616,12 +618,34 @@ export function findRecordedApplication(
 /** How far apart two records of one application may be dated (#442): an export's date and a receipt's, or a re-import. */
 export const HISTORY_MATCH_WINDOW_DAYS = 45;
 
-/** Stored gigs by the listing identity of their URL (the first gig wins). */
+/**
+ * The URLs a gig was also listed under (`gig_aliases`, written when a
+ * duplicate gig was merged into it), by the gig they now name.
+ */
+function aliasUrlsByGig(db: NonNullable<DbOption["db"]>): Map<string, string[]> {
+  const byGig = new Map<string, string[]>();
+  for (const a of db.prepare("SELECT gig_key, url FROM gig_aliases ORDER BY alias_key").all() as unknown as { gig_key: string; url: string }[]) {
+    byGig.set(a.gig_key, [...(byGig.get(a.gig_key) ?? []), a.url]);
+  }
+  return byGig;
+}
+
+/**
+ * Stored gigs by the listing identity of their URL (the first gig wins),
+ * then by the URLs merged duplicates had (`gig_aliases`), so a listing seen
+ * again under a merged-away URL lands on the gig it was merged into.
+ */
 function gigsByListing(db: NonNullable<DbOption["db"]>): Map<string, string> {
   const byUrl = new Map<string, string>();
   for (const g of db.prepare("SELECT key, url FROM gigs ORDER BY key").all() as unknown as { key: string; url: string }[]) {
     const identity = listingIdentity(g.url);
     if (identity && !byUrl.has(identity)) byUrl.set(identity, g.key);
+  }
+  for (const [key, urls] of aliasUrlsByGig(db)) {
+    for (const url of urls) {
+      const identity = listingIdentity(url);
+      if (identity && !byUrl.has(identity)) byUrl.set(identity, key);
+    }
   }
   return byUrl;
 }
@@ -641,7 +665,7 @@ function gigForListing(
   const identity = listingIdentity(row.url);
   if (!identity) throw new Error(`"url" must be the real http(s) listing or application URL`);
   let key = row.sourceId !== undefined && row.externalId !== undefined
-    ? gigKey(row.sourceId, row.externalId)
+    ? resolveGigKey(gigKey(row.sourceId, row.externalId), { db })
     : [row.url, ...alsoUrls].map((u) => (u ? byUrl.get(listingIdentity(u) ?? "") : undefined)).find(Boolean);
   if (key && getGig(key, { db })) return { key, created: false };
   const sourceId = row.sourceId ?? "import";
@@ -674,7 +698,9 @@ export function gigForApplicationUrls(
     const recorded = db.prepare("SELECT gig_key, ats_url, board_url FROM applications ORDER BY submitted_at, gig_key").all() as unknown as {
       gig_key: string; ats_url: string | null; board_url: string | null;
     }[];
-    const found = gigs.find((g) => names(g.url))?.key ?? recorded.find((a) => names(a.ats_url, a.board_url))?.gig_key;
+    const aliases = aliasUrlsByGig(db);
+    const found = gigs.find((g) => names(g.url))?.key ?? recorded.find((a) => names(a.ats_url, a.board_url))?.gig_key ??
+      [...aliases].find(([, aliasUrls]) => names(...aliasUrls))?.[0];
     if (found) return { key: found, created: false };
     const byUrl = gigsByListing(db);
     if (!input.title?.trim()) throw new Error("no stored gig matches that URL; give the job \"title\" (and \"company\") so one can be recorded");

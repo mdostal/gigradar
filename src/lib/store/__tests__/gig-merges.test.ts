@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { mergeGigs, undoGigMerge } from "../gig-merges.js";
 import {
-  ensureGig, getDraft, getPerson, listApplicationLedger, listGigs, listStageHistory,
+  ensureGig, findRecordedApplication, getDraft, getPerson, importApplications, listApplicationLedger, listGigs, listStageHistory,
   recordApplication, recordScan, saveDraft, setApplicationStage, upsertPerson,
 } from "../index.js";
 import { getResumeOverride, setResumeOverride } from "../resume-overrides.js";
@@ -196,4 +196,20 @@ it("keeps existing tracker history when upgrading a database with partial runs t
     lastOk: { id: 5, outcome: "ok" },
     last: { id: 7, outcome: "parse-failed" },
   }]);
+});
+
+it("finds the kept gig and its application under a merged-away URL", () => {
+  const db = temp.db();
+  const keep = seed("board", "first", "https://jobs.example.test/one");
+  const duplicate = seed("mirror", "second", "https://mirror.example.test/two");
+  apply(keep);
+  mergeGigs(keep, duplicate, { db });
+
+  expect(findRecordedApplication({ urls: ["https://mirror.example.test/two"] }, { db })).toMatchObject({ gigKey: keep, by: "url" });
+  const [row] = importApplications([{ url: "https://mirror.example.test/two", title: "Platform Engineer", channel: "manual", submittedAt: at(5) }], { db });
+  expect(row).toMatchObject({ gigKey: keep, gigCreated: false, recorded: false });
+  const [byId] = importApplications([{ url: "https://elsewhere.example.test/x", title: "Platform Engineer", channel: "manual", sourceId: "mirror", externalId: "second" }], { db });
+  expect(byId).toMatchObject({ gigKey: keep, gigCreated: false });
+  expect(listGigs({}, { db })).toHaveLength(1);
+  expect(listApplicationLedger({ db })).toHaveLength(1);
 });
