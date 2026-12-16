@@ -22,7 +22,7 @@ describe("outbound text", () => {
     expect(verifyOutboundDraft({ body: "Café", platform: "legacy-ats" }).warnings).toContain("non-ASCII text");
   });
 
-  it.each(["�", "â€”", "â€™", "Ã©", "???", "a\u200db", "\ufeff", "{{name}}", "[INSERT intro]", "TBD",
+  it.each(["�", "â€”", "â€™", "Ã©", "???", "a\u200db", "\ufeff", "{{name}}", "[INSERT intro]", "[Recipient name]", "TBD",
     "=?UTF-8?B?bad", "=?UTF-8?Q?=GG", "Content-Transfer-Encoding: base64", "=E2=80=94"])("flags %j in either field", bad => {
     expect(verifyOutboundDraft({ body: bad }).warnings.length).toBeGreaterThan(0);
     expect(verifyOutboundDraft({ body: "Hi", subject: bad }).warnings.length).toBeGreaterThan(0);

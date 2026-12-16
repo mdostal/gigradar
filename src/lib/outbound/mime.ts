@@ -29,7 +29,7 @@ export function gmailMime(input: {
     : Buffer.from(checked.body).toString("base64").match(/.{1,76}/g)?.join("\r\n") ?? "";
   const mime = [
     `From: ${input.from}`, `To: ${input.recipient}`, `Subject: ${subject}`,
-    ...input.threadHeaders ?? [],
+    ...(input.threadHeaders ?? []),
     "MIME-Version: 1.0", `Content-Type: text/plain; charset="${checked.charset}"`,
     `Content-Transfer-Encoding: ${checked.transferEncoding}`, "", body,
   ].join("\r\n");

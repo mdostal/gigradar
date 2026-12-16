@@ -1,4 +1,3 @@
-import { formProfile, verifyOutboundDraft } from "../../outbound/sanitize.js";
 // The apply run loop (PANT-1839): one application, start to finish, through
 // injected ports. This file imports no store and no browser: the caller
 // supplies the driver lookup, the actuator, the applicant's knowledge, the
@@ -17,6 +16,7 @@ import { formProfile, verifyOutboundDraft } from "../../outbound/sanitize.js";
 // re-reads the form and checks that each answered question holds its answer.
 // That needs `actuator.html()` to show live form state (see
 // playwright-actuator.ts) and the driver to report it as `currentValue`.
+import { formProfile, verifyOutboundDraft } from "../../outbound/sanitize.js";
 import { resolveAnswers, type ApplyKnowledge } from "./answers.js";
 import type {
   ApplyResult,

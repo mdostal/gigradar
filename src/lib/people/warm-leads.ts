@@ -239,12 +239,6 @@ function draftFor(approach: WarmOutreachApproach, lead: WarmLead, application: {
   }
 }
 
-/**
- * Outreach options for one warm lead, calibrated to how the owner knows the
- * person. While the owner has not said how they know them (and how warm it
- * is) there are no options, only the questions to ask. Reads only; sends
- * nothing.
- */
 function outreachDestination(lead: WarmLead, channel: string, opts: DbOption) {
   const person = getPerson(lead.personId, opts);
   const settings = outboundSettings();
@@ -253,6 +247,12 @@ function outreachDestination(lead: WarmLead, channel: string, opts: DbOption) {
   return { ...settings, platform: strict ? "ascii-strict" : channel, recipient: channel };
 }
 
+/**
+ * Outreach options for one warm lead, calibrated to how the owner knows the
+ * person. While the owner has not said how they know them (and how warm it
+ * is) there are no options, only the questions to ask. Reads only; sends
+ * nothing.
+ */
 export async function planWarmOutreach(leadId: number, opts: DbOption & { config?: MemoryConfig | null } = {}): Promise<WarmOutreachPlan> {
   const lead = getWarmLead(leadId, opts);
   if (!lead) throw new Error(`warm leads: no warm lead with id ${leadId}`);

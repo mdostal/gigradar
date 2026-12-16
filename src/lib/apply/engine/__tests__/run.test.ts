@@ -95,9 +95,12 @@ describe("runApplyItem", () => {
   });
 
   it("normalizes text for a configured ATS before filling", async () => {
-    const { actuator, deps } = setup({}, { asciiOnlyDomains: ["example.com"],
+    const names = held(QUESTIONS, { first: "Jean-Luc" });
+    const { actuator, deps } = setup({
+      states: { form: FORM, filled: page({ state: "form", questions: names }), confirmation: CONFIRMATION },
+    }, { asciiOnlyDomains: ["example.com"],
       knowledge: { ...knowledge, profile: { ...knowledge.profile, firstName: "Jean–Luc" } } });
-    await runApplyItem(ITEM, deps);
+    expect((await runApplyItem(ITEM, deps)).status).toBe("submitted");
     expect(actuator.performed[0]).toMatchObject({ value: "Jean-Luc" });
   });
 

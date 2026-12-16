@@ -37,9 +37,9 @@ function violations(text: string): string[] {
   const issues: string[] = [];
   if (/[\ufffd\p{Cs}]/u.test(text)) issues.push("replacement character or invalid Unicode");
   if (/â[€\x80]|Ã[\x80-\xbf]|Â[\x80-\xbf]|ðŸ|ï»¿|\?{3}/u.test(text)) issues.push("possible mojibake");
-  if (/\{\{[^}]*\}\}|\[\[|\[insert\b|\bTBD\b/i.test(text)) issues.push("unfilled placeholder");
+  if (/\{\{[^}]*\}\}|\[\[|\[(?:insert\b|recipient name\]|company name\]|add a verified detail\.?\])|\bTBD\b/i.test(text)) issues.push("unfilled placeholder");
   // Inputs are plain text. Only the transport may construct encoded words or transfer headers.
-  if (/=\?[^?\s]+\?[bq]\?|^content-transfer-encoding\s*:|=E2=80=/im.test(text)) issues.push("unexpected MIME encoding");
+  if (/=\?[^?\s]+\?[bq]\?|^[ \t]*content-transfer-encoding\s*:|=(?:E[0-9A-F]|C[2-9A-F]|F[0-4])=[0-9a-f]{2}=/im.test(text)) issues.push("unexpected MIME encoding");
   return issues;
 }
 

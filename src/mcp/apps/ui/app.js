@@ -607,7 +607,7 @@
             h("textarea", { rows: "4", value: e.answers[q], oninput: function (ev) { e.answers[q] = ev.target.value; updateDirty(); } }));
         }),
         h("div", { class: "row-actions" },
-          h("button", { type: "button", id: "save-edits", class: "btn", disabled: !!state.busy || !draftDirty(), onclick: function () { act("Saving edits", function () { return saveEdits().then(function () { return loadDraft(v.gigKey); }); }); } }, "Save edits"),
+          h("button", { type: "button", id: "save-edits", class: "btn", disabled: !!state.busy || (!draftDirty() && !d.content.warnings), onclick: function () { act("Saving edits", function () { return saveEdits().then(function () { return loadDraft(v.gigKey); }); }); } }, "Save edits"),
           button("Approve", function () { review("approved"); }, { kind: "primary", title: "Approve (saves your edits first). Sends the application only if your submit policy is on-approval." }),
           button("Reject", function () { review("rejected"); }, { kind: "danger" })),
         h("p", { class: "muted small" }, "Approving marks the draft ready. If your submit policy for this gig is on-approval, approving also sends it; otherwise you send it on the job site yourself."));

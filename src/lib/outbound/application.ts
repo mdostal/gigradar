@@ -24,7 +24,7 @@ export function checkApplication(content: DraftContent, gig?: Gig, outbound?: Co
 /** Never silently change already reviewed text. Recompute for older drafts and changed settings. */
 export function applicationProblems(content: DraftContent, gig?: Gig, outbound?: Config["outbound"]) {
   const checked = checkApplication(content, gig, outbound);
-  const issues = new Set([...content.warnings ?? [], ...checked.warnings ?? []]);
+  const issues = new Set([...(content.warnings ?? []), ...(checked.warnings ?? [])]);
   if (checked.sanitizedChanges) issues.add("save and review normalized text before approval");
   return [...issues];
 }
