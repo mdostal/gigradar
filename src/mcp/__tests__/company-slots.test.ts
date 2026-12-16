@@ -104,7 +104,7 @@ it("promotes the best waitlisted sibling when a locked role is ignored or closes
 
 it("applies owner locks at once and keeps them through every rebalance", async () => {
   const { roles, config } = sixRoles({});
-  saveConfig(validConfigDoc({ apply: config.apply }) as never);
+  saveConfig(validConfigDoc({ apply: config.apply, submitPolicy: { default: "auto" } }) as never);
   const { client, close } = await connectedClient();
   const call = async (name: string, args: Record<string, unknown>) =>
     parseJsonResult(await client.callTool({ name, arguments: args })) as ReturnType<typeof planCompanySlots>;
@@ -118,6 +118,9 @@ it("applies owner locks at once and keeps them through every rebalance", async (
     expect(plan.roles.filter((r) => r.slotState === "locked").map((r) => r.gigKey)).toEqual(pinned);
     expect(plan.roles.find((r) => r.gigKey === roles[0])).toMatchObject({ slotState: "waitlisted" });
     expect(checkCompanySlot(roles[4]!, "Coinbase", config)).toMatchObject({ allowed: true, holdbackUntil: null });
+    // Auto-fire refuses the waitlisted best match.
+    const check = await client.callTool({ name: "check_submit", arguments: { key: roles[0]! } });
+    expect(JSON.stringify(check.content)).toMatch(/Waitlisted behind 2/);
 
     const [again] = rebalanceAllCompanySlots(config);
     expect(states(again!)).toEqual(states(plan));
