@@ -20,6 +20,9 @@
 import { RESOURCE_MIME_TYPE, registerAppResource, registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { computeOutcomeCounts, platformPullRates } from "../../lib/metrics/metrics-calc.js";
+import { listApplicationLedger, listStageHistory } from "../../lib/store/applications.js";
+import { listGigs } from "../../lib/store/gigs.js";
 import { getWeeklyReview } from "../../lib/store/weekly-reviews.js";
 import { listIssues } from "../../lib/notify/issues.js";
 import {
@@ -95,7 +98,8 @@ export function registerApps(server: McpServer): void {
       _meta: { ui: { resourceUri: APP_URIS["weekly-review"] } },
     },
     ({ week }) => runAppTool(() => {
-      const view = getWeeklyReview(week);
+      const saved = getWeeklyReview(week);
+      const view = { ...saved, ...weeklyOutcomes(week ?? saved.review?.slot) };
       return {
         ...appResult(view.review ? `Account review for the week of ${view.review.slot}.` : "No review for the requested week.", view),
         content: [{ type: "text", text: JSON.stringify(view) }],
@@ -255,4 +259,17 @@ export function registerApps(server: McpServer): void {
         );
       }),
   );
+}
+
+/** Decisions during the selected UTC week and current outcomes of that week's submissions. */
+export function weeklyOutcomes(slot?: string) {
+  const start = slot ? Date.parse(slot) : Date.now() - 7 * 86_400_000;
+  const inWeek = (date: string) => Date.parse(date) >= start && Date.parse(date) < start + 7 * 86_400_000;
+  const gigs = listGigs();
+  const applications = listApplicationLedger();
+  const history = listStageHistory();
+  return {
+    outcomeCounts: computeOutcomeCounts(gigs.filter(g => inWeek(g.firstSeen)), applications, history.filter(h => inWeek(h.at)), gigs),
+    platformPullRates: platformPullRates(gigs, applications.filter(a => a.dateKnown && inWeek(a.submittedAt)), history),
+  };
 }
