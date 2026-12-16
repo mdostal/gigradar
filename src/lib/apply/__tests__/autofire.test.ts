@@ -9,6 +9,7 @@ import { countRecentApplications, recordApplication } from "../../store/applicat
 import { recordScan } from "../../store/gigs.js";
 import { saveDraft, setDraftStatus } from "../../store/drafts.js";
 import { setStatus } from "../../store/gigs.js";
+import { saveResearchDossier } from "../../store/research.js";
 import { listAutoFireDecisions } from "../../store/drafts.js";
 import { registerSubmitAdapter } from "../../submit/adapter.js";
 import {
@@ -585,6 +586,27 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     const persisted = listAutoFireDecisions(gigKey, { db });
     // `mode` is returned to the caller but has no column of its own.
     expect(persisted[0]).toEqual({ ...decision, mode: undefined, allowed: false, dailyCap: null });
+  });
+
+  it("research gate (PANT-2754): required holds without public research, advisory fires with a warning", () => {
+    seedApprovedDraft(ADAPTER_ID, "rg-a", "green");
+    seedApprovedDraft(ADAPTER_ID, "rg-b", "green");
+    seedApprovedDraft(ADAPTER_ID, "rg-c", "green");
+    const gigKey = seedReadyGig(ADAPTER_ID, "rg-1");
+    saveDraft(gigKey, GOOD_CONTENT, { db, now: "2026-01-01T00:00:00.000Z" });
+    const rule = { sourceId: ADAPTER_ID, tier: "green" as const, enabled: true, minApprovals: 3, dailyCap: 3 };
+    const now = "2026-01-02T00:00:00.000Z";
+
+    const required = evaluateAutoFire(gigKey, { autoFire: { rules: [rule] } } as Config, { db, now });
+    expect(required.fired).toBe(false);
+    expect(required.reasons.some((r) => r.startsWith("research gate (required)"))).toBe(true);
+
+    const advisory = evaluateAutoFire(gigKey, { researchGate: { applicationsMode: "advisory" }, autoFire: { rules: [rule] } } as Config, { db, now });
+    expect(advisory.fired).toBe(true);
+    expect(advisory.reasons.some((r) => r.startsWith("research: Research gate (advisory)"))).toBe(true);
+
+    saveResearchDossier({ subjectKind: "gig", subjectKey: gigKey, status: "verified", fetchedAt: now, expiresAt: "2026-01-02T12:00:00.000Z" }, { db });
+    expect(evaluateAutoFire(gigKey, { autoFire: { rules: [rule] } } as Config, { db, now }).fired).toBe(true);
   });
 
   it("every evaluateAutoFire() call persists exactly one autofire_decisions row, whatever the outcome", () => {

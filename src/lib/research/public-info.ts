@@ -181,7 +181,7 @@ export function extractEmployerFacts(page: { url: string; text: string }): Resea
   const facts: ResearchFact[] = [];
   const cap = CAP.exec(text);
   if (cap) {
-    const days = (cap[3] ? count(cap[3]) : 1) * (UNIT_DAYS[cap[4]!.toLowerCase()] ?? 1);
+    const days = (cap[2] ? count(cap[2]) : 1) * (UNIT_DAYS[cap[3]!.toLowerCase()] ?? 1);
     facts.push(fact("company-cap", JSON.stringify({ maxApplications: count(cap[1]!), windowDays: days }), url, text, cap.index, cap[0].length));
   }
   const cooldown = COOLDOWN.exec(text);
