@@ -35,6 +35,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_status_summary` | read-only | Sources configured and needing attention, profile completeness, last scan. |
 | `list_inbox_mail` | read-only | What the mail sweep found: application outcomes read from mail and recruiter leads, newest first. No mail link or mailbox address. |
 | `get_metrics` | read-only | The metrics rollups: status and outcome counts, the draft funnel, daily discovered and submitted series, and assessment invites by kind and policy verdict. |
+| `get_scoreboard` | read-only | The applications scoreboard: done (by channel group, per day and per week, undated rows counted separately), in flight (apply queue by state, waiting on a reply by age band, open needs-answer items) and outcomes (ever reached screen/assessment/interview/proposal/offer, current stages, no-response rate, reply rate and median days to first reply by channel group). `range` takes 7d/30d/90d/all (default all). |
 | `list_content` | read-only | List applicant library metadata. |
 | `search_content` | read-only | Search enabled applicant library excerpts. |
 | `add_content` | write, idempotent | Save applicant-provided writing in the user data directory. |
@@ -97,6 +98,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `open_draft` | read-only | Opens the **Draft review** app for a gig's draft: edit, approve or reject, copy-ready text, "I submitted it". |
 | `open_today` | read-only | Opens the **Today / Now** pulse app: Needs-You queue, retainer/invoice alerts, and declarative plugin health. |
 | `open_engagements` | read-only | Opens the **Engagements & Contracts** app: active retainers, hour-cap burn, contracts, invoices, and drift flags. |
+| `open_scoreboard` | read-only | Opens the **Scoreboard** app: the `get_scoreboard` numbers (no-response headline, done by channel and day, in flight, outcomes). `range` takes 7d/30d/90d/all (default all). |
 | `update_gig_status` | write, idempotent | Set one gig's pipeline status. |
 | `bulk_update_gig_status` | write, idempotent | Set the pipeline status of multiple gigs. |
 | `resolve_comp_anomaly` | write, idempotent | Set `override` to null to confirm original pay or supply a corrected range and unit. Find warnings with `list_gigs` and `flaggedCompOnly`. |
@@ -374,6 +376,7 @@ server (`src/mcp/apps/`); the agent opens one by calling its `open_*` tool.
 | Shortlist | `open_shortlist` | See counts by tier, new gigs, open issues and the last scan; **Sweep now** (`run_scan`); switch Today/All; filter by group, tier, status, rank bucket and text; change a row's status (`update_gig_status`); tick rows and mark them **Applied elsewhere** (`bulk_update_gig_status`); confirm a rank bucket (`confirm_rank_bucket`); open a gig. |
 | Gig detail | `open_gig`, or a row in Shortlist | Read the JD and every gate rule with its pass/fail reason; set status and rank bucket; **Generate draft** (`generate_draft`); the prep packet tab (`generate_prep_packet`); open the job page outside the app. |
 | Draft review | `open_draft`, or Gig detail | Edit cover text and answers while the draft is `draft` (`update_draft_content`); **Approve** or **Reject** (`set_draft_status`); copy the ready text; open the job page; **I submitted it** (`mark_draft_submitted`). |
+| Scoreboard | `open_scoreboard` | Read the no-response headline, applications per channel group, day and week, the apply queue and replies awaited by age, and outcomes by channel group; switch the range (`get_scoreboard`, read-only). |
 
 - **Every write asks first.** App buttons call the tools in the table
   above. The `open_*` tools are read-only (the apps re-call them to refresh);

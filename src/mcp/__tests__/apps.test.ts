@@ -71,6 +71,7 @@ describe("app resources", () => {
       expect(meta("open_gig")).toBe(APP_URIS["gig-detail"]);
       expect(meta("open_draft")).toBe(APP_URIS["draft-review"]);
       expect(meta("get_weekly_review")).toBe(APP_URIS["weekly-review"]);
+      expect(meta("open_scoreboard")).toBe(APP_URIS.scoreboard);
     } finally {
       await close();
     }

@@ -24,6 +24,7 @@ import { computeOutcomeCounts, platformPullRates } from "../../lib/metrics/metri
 import { listApplicationLedger, listStageHistory } from "../../lib/store/applications.js";
 import { listGigs } from "../../lib/store/gigs.js";
 import { getWeeklyReview } from "../../lib/store/weekly-reviews.js";
+import { loadScoreboard } from "../../lib/metrics/scoreboard.js";
 import { listIssues } from "../../lib/notify/issues.js";
 import {
   getRetainerBurn,
@@ -39,6 +40,7 @@ import { z } from "zod";
 import { DRAFT_KEY_DESCRIPTION, GIG_STATUS_VALUES, GIG_TIER_VALUES, READ_ONLY, gigKeySchema, toolError } from "../tool-kit.js";
 import { appHtml, type AppName } from "./html.js";
 import { draftReviewView, gigDetailView, shortlistView } from "./views.js";
+import { METRICS_RANGE_VALUES } from "../tools/gigs.js";
 
 export const APP_URIS: Record<AppName, string> = {
   shortlist: "ui://gigradar/shortlist.html",
@@ -47,6 +49,7 @@ export const APP_URIS: Record<AppName, string> = {
   "weekly-review": "ui://gigradar/weekly-review.html",
   "now-today": "ui://gigradar/now-today.html",
   engagements: "ui://gigradar/engagements.html",
+  scoreboard: "ui://gigradar/scoreboard.html",
 };
 
 const APP_DESCRIPTIONS: Record<AppName, string> = {
@@ -56,6 +59,7 @@ const APP_DESCRIPTIONS: Record<AppName, string> = {
   "draft-review": "GigRadar draft review: edit, approve or reject, copy-ready text, mark submitted.",
   "now-today": "GigRadar Now/Today pulse: open issues, retainer/invoice alerts, and plugin health.",
   engagements: "GigRadar Engagements: active retainers, hour-cap burn, contracts, invoices, and drift flags.",
+  scoreboard: "GigRadar applications scoreboard: done by channel and day, what is in flight, and outcomes (no-response rate, reply rate, stages reached).",
 };
 
 /** Text for the model plus structuredContent for the app. The text stays short: the app shows the rows. */
@@ -104,6 +108,30 @@ export function registerApps(server: McpServer): void {
         ...appResult(view.review ? `Account review for the week of ${view.review.slot}.` : "No review for the requested week.", view),
         content: [{ type: "text", text: JSON.stringify(view) }],
       };
+    }),
+  );
+
+  registerAppTool(
+    server,
+    "open_scoreboard",
+    {
+      title: "Open applications scoreboard",
+      description:
+        "Show the applications scoreboard as an app in the thread: no-response headline, applications by channel group per day and week, the apply queue and replies awaited by age, and outcomes (stages ever reached, reply rate, median days to first reply) by channel group. Same numbers as get_scoreboard; use that when you only need the data yourself.",
+      inputSchema: {
+        range: z.enum(METRICS_RANGE_VALUES).optional().describe("Date range for the done and outcome counts. Defaults to \"all\"."),
+      },
+      annotations: READ_ONLY,
+      _meta: { ui: { resourceUri: APP_URIS.scoreboard } },
+    },
+    (args) => runAppTool(() => {
+      const board = loadScoreboard(args.range ?? "all");
+      const r = board.outcomes.response;
+      return appResult(
+        `Scoreboard (${board.range}): ${board.done.total} applications, ${r.noResponse} with no response, ${r.replied} replied, ` +
+          `${board.outcomes.everPastApplied} ever past applied, ${board.inFlight.queue.queued} queued.`,
+        board,
+      );
     }),
   );
 

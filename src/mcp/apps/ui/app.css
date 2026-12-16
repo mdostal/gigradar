@@ -125,6 +125,15 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; color: var(-
 .field { display: block; margin-bottom: 10px; }
 .field > span { display: block; font-weight: 600; margin-bottom: 4px; }
 
+/* Scoreboard */
+.headline { font-size: 15px; margin: 8px 0 12px; }
+table.score { width: 100%; border-collapse: collapse; margin: 8px 0; }
+.score th { text-align: left; font-size: 12px; font-weight: 600; color: var(--gr-text-2); border-bottom: 1px solid var(--gr-border); padding: 4px 6px; }
+.score td { border-bottom: 1px solid var(--gr-border); padding: 4px 6px; }
+.score .num { text-align: right; font-variant-numeric: tabular-nums; }
+.bars { display: flex; align-items: flex-end; gap: 1px; height: 64px; margin: 8px 0; }
+.bar { flex: 1 1 0; min-width: 1px; background: var(--gr-accent); border-radius: 1px 1px 0 0; }
+
 /* Phone: the table turns into stacked cards; touch targets grow. */
 @media (max-width: 600px) {
   .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
