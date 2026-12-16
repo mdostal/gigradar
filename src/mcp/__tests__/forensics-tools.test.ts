@@ -77,26 +77,58 @@ describe("market forensics MCP tools", () => {
       expect(listed.total).toBe(1);
       expect(listed.incidents[0]?.id).toBe("mcp-inc-1");
 
-      const report = (await callJson(client, "get_market_forensics", {})) as {
+      // Default export is anonymized: no company names leave.
+      const anon = (await callJson(client, "get_market_forensics", {})) as {
+        mode: string;
         analyticsOnly: boolean;
         kpis: { multiUrlRoleCount: number; totalScamIncidents: number };
-        platformHarvesterFunnels: { funnels: Array<{ source: string; target: string }> };
+        funnels: Array<{ source: string; target: string; evidence?: string[] }>;
       };
-      expect(report.analyticsOnly).toBe(true);
-      expect(report.kpis.multiUrlRoleCount).toBe(1);
-      expect(report.kpis.totalScamIncidents).toBe(1);
-      expect(report.platformHarvesterFunnels.funnels[0]).toMatchObject({
+      expect(anon.mode).toBe("anonymized");
+      expect(anon.analyticsOnly).toBe(true);
+      expect(anon.kpis.multiUrlRoleCount).toBe(1);
+      expect(anon.kpis.totalScamIncidents).toBe(1);
+      expect(anon.funnels[0]).toEqual({
+        // Mercor already got its alias from the reposter table.
+        source: "Entity #2",
+        target: "Entity #1",
+        incidents: 1,
+        latest: "2026-12-10",
+      });
+      expect(JSON.stringify(anon).toLowerCase()).not.toMatch(/mercor|begun/);
+
+      const evidence = (await callJson(client, "record_entity_evidence", {
+        company: "Mercor",
+        entityKind: "platform_harvester",
+        evidenceKind: "chain",
+        evidenceRef: "mercor::staff ai engineer",
+      })) as { recorded: unknown[]; evidence: Array<{ evidenceRef: string }> };
+      expect(evidence.recorded).toHaveLength(1);
+
+      const named = (await callJson(client, "get_market_forensics", { named: true })) as {
+        mode: string;
+        funnels: Array<{ source: string; target: string; evidence: string[] }>;
+        platforms: Array<{ entity: string; kind: string; evidence: string[] }>;
+      };
+      expect(named.mode).toBe("named");
+      expect(named.funnels[0]).toMatchObject({
         source: "Begun",
         target: "Mercor",
+        evidence: ["incident:mcp-inc-1"],
+      });
+      expect(named.platforms.find((p) => p.entity === "Mercor")).toMatchObject({
+        kind: "Platform Harvester",
+        evidence: ["chain:mercor::staff ai engineer"],
       });
 
       const mdReport = (await callJson(client, "get_market_forensics", {
         format: "markdown",
-        anonymize: true,
-      })) as { format: string; markdown: string };
+      })) as { format: string; mode: string; markdown: string };
       expect(mdReport.format).toBe("markdown");
+      expect(mdReport.mode).toBe("anonymized");
       expect(mdReport.markdown).toContain("# GigRadar Market Forensics Snapshot");
-      expect(mdReport.markdown).toContain("Platform Harvester #1");
+      expect(mdReport.markdown).toContain("Entity #1");
+      expect(mdReport.markdown.toLowerCase()).not.toMatch(/mercor|begun/);
     } finally {
       await close();
     }
