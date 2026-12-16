@@ -1,15 +1,28 @@
-// Market Forensics (analytics-only cross-ID repost chain tracker, platform-harvester
-// trap analytics, scam/fraud incident ledger, and Freefall export).
+// Market Forensics: analytics over the store. Repost chains (the same role
+// under several listing ids on one board), same-id relists (a listing pulled
+// after an application and back under the same id), ghosting cohorts, the
+// owner's harvester / aggregator / staffing-agency lists, and a ledger of
+// scam and market-weirdness incidents.
 //
 // CRITICAL PRODUCT INVARIANT:
 // This module is STRICTLY ANALYTICS-ONLY (`analytics_only = 1`). It must NEVER
 // gate, block, or reject re-applying in check_submit, apply-loop.ts, or queue.ts.
+//
+// Core/user boundary: no company is named here. Which companies are
+// harvesters, aggregators or staffing agencies is the owner's list
+// (`Config.marketForensics`), empty by default, matched on whole company
+// names (canonicalCompanyKey()), never substrings.
 import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { canonicalCompanyKey, companyRoleKey, sameCompanyRole } from "../apply/dedupe.js";
+import { platformPullRates, reportingHistory } from "../metrics/metrics-calc.js";
+import type { MarketForensicsConfig } from "../types.js";
+import type { ApplicationStage } from "./application-stages.js";
+import { listApplicationLedger, listStageHistory } from "./applications.js";
 import { getDb, withTransaction } from "./db.js";
-import type { DbOption } from "./gigs.js";
+import { listGigs, type DbOption } from "./gigs.js";
 import { MARKET_FORENSICS_SCHEMA_SQL } from "./schema.js";
-import { foldText, keyTokens } from "./text-key.js";
+import { foldText } from "./text-key.js";
 
 export const ENTITY_KINDS = [
   "employer",
@@ -41,158 +54,30 @@ export const SCAM_SOURCE_CHANNELS = [
 ] as const;
 export type ScamSourceChannel = (typeof SCAM_SOURCE_CHANNELS)[number];
 
-const PLATFORM_HARVESTER_PATTERNS = [
-  "micro1",
-  "begun",
-  "ethos",
-  "mercor",
-  "jobgether",
-  "crewlia",
-  "alignerr",
-  "mindrift",
-  "outlier",
-  "crossing hurdles",
-  "turing",
-  "toptal",
-  "braintrust",
-  "scale ai",
-  "dataannotation",
-  "data annotation",
-] as const;
+/** Options every forensics read and rebuild takes: the store plus the owner's company lists. */
+export type ForensicsOptions = DbOption & { lists?: MarketForensicsConfig };
 
-const AGGREGATOR_PATTERNS = [
-  "ladders",
-  "theladders",
-  "the ladders",
-  "fractionaljobs",
-  "fractional jobs",
-  "fractionus",
-  "gofractional",
-  "go fractional",
-  "indeed",
-  "ziprecruiter",
-  "talent.com",
-] as const;
-
-const STAFFING_AGENCY_PATTERNS = [
-  "cybercoders",
-  "futuretech",
-  "future tech",
-  "harnham",
-  "jobot",
-  "eliassen",
-  "robert half",
-  "korn ferry",
-  "xoriant",
-  "randstad",
-  "insight global",
-  "tek systems",
-  "teksystems",
-  "acceler8",
-  "method recruitment",
-  "hireventra",
-] as const;
-
-function escapeRegex(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function keySet(names: readonly string[] | undefined): Set<string> {
+  return new Set((names ?? []).map((n) => canonicalCompanyKey(n)).filter((k) => k.length > 0));
 }
-
-function compilePatternRegexes(patterns: readonly string[]): RegExp[] {
-  return patterns.map((p) => {
-    const escaped = escapeRegex(p).replace(/\s+/g, "[\\s._-]+");
-    return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, "i");
-  });
-}
-
-const HARVESTER_REGEXES = compilePatternRegexes(PLATFORM_HARVESTER_PATTERNS);
-const AGGREGATOR_REGEXES = compilePatternRegexes(AGGREGATOR_PATTERNS);
-const STAFFING_REGEXES = compilePatternRegexes(STAFFING_AGENCY_PATTERNS);
 
 /**
- * Classifies a company/entity string into one of the four Market Forensics
- * entity kinds. Precedence: platform_harvester -> aggregator -> staffing_agency -> employer.
+ * Which of the owner's lists a company is on, by whole name (case,
+ * punctuation and legal suffix aside). Precedence when a name is on several:
+ * platform_harvester, aggregator, staffing_agency. Not on any list:
+ * employer. With no lists (the default) everything is an employer.
  */
-export function classifyEntityKind(company: string | null | undefined): EntityKind {
-  if (!company) return "employer";
-  const folded = foldText(company).trim();
-  if (!folded) return "employer";
-  if (HARVESTER_REGEXES.some((re) => re.test(folded))) return "platform_harvester";
-  if (AGGREGATOR_REGEXES.some((re) => re.test(folded))) return "aggregator";
-  if (STAFFING_REGEXES.some((re) => re.test(folded))) return "staffing_agency";
+export function classifyEntityKind(
+  company: string | null | undefined,
+  lists: MarketForensicsConfig = {},
+): EntityKind {
+  const key = canonicalCompanyKey(company);
+  if (!key) return "employer";
+  if (keySet(lists.platformHarvesters).has(key)) return "platform_harvester";
+  if (keySet(lists.aggregators).has(key)) return "aggregator";
+  if (keySet(lists.staffingAgencies).has(key)) return "staffing_agency";
   return "employer";
 }
-
-const LEGAL_SUFFIXES = new Set([
-  "inc",
-  "incorporated",
-  "llc",
-  "llp",
-  "lp",
-  "corp",
-  "corporation",
-  "ltd",
-  "limited",
-  "plc",
-  "pty",
-  "gmbh",
-  "co",
-  "company",
-]);
-
-const COMPANY_BRACKET_NOISE =
-  /^(yc\b|y combinator\b|formerly\b|fka\b|f\.k\.a\b|aka\b|a\.k\.a\b|previously\b|now part of\b|part of\b|acquired\b|nasdaq\b|nyse\b|we are hiring\b|we're hiring\b|hiring\b)/i;
-
-const TITLE_ARRANGEMENT_WORDS = new Set([
-  "remote",
-  "remotely",
-  "wfh",
-  "hybrid",
-  "onsite",
-  "on-site",
-  "contract",
-  "fulltime",
-  "parttime",
-]);
-
-const TITLE_REGION_WORDS = new Set([
-  "us",
-  "usa",
-  "uk",
-  "eu",
-  "emea",
-  "apac",
-  "latam",
-  "amer",
-  "americas",
-  "canada",
-  "europe",
-  "asia",
-  "worldwide",
-  "global",
-  "anywhere",
-  "international",
-]);
-
-const TITLE_FILLER_WORDS = new Set([
-  "or",
-  "and",
-  "in",
-  "only",
-  "based",
-  "within",
-  "the",
-  "fully",
-  "100",
-  "first",
-  "friendly",
-]);
-
-const TITLE_ABBREVIATIONS: Record<string, string> = {
-  sr: "senior",
-  snr: "senior",
-  jr: "junior",
-  jnr: "junior",
-};
 
 const NOISE_COMPANIES = new Set([
   "united states",
@@ -227,118 +112,51 @@ const PLACEHOLDER_TITLE_PATTERNS = [
   /^\(not shown.*\)$/i,
 ];
 
-export function normalizeCompany(company: string | null | undefined): string {
-  if (!company) return "";
-  const folded = foldText(company)
-    .replace(/&/g, " and ")
-    .replace(/\(([^)]*)\)|\[([^\]]*)\]|\{([^}]*)\}/g, (_m, a?: string, b?: string, c?: string) => {
-      const inner = (a ?? b ?? c ?? "").trim();
-      return COMPANY_BRACKET_NOISE.test(inner) ? " " : ` ${inner} `;
-    });
-  let tokens = keyTokens(folded);
-  if (tokens.length > 1 && tokens[0] === "the") tokens = tokens.slice(1);
-  while (tokens.length > 1 && LEGAL_SUFFIXES.has(tokens[tokens.length - 1]!.replace(/\./g, ""))) {
-    tokens = tokens.slice(0, -1);
-  }
-  if (tokens.length > 1 && tokens[tokens.length - 1] === "and") {
-    tokens = tokens.slice(0, -1);
-  }
-  return tokens.join(" ").trim();
-}
-
-export function normalizeTitle(title: string | null | undefined): string {
-  if (!title) return "";
-  const folded = foldText(title)
-    .replace(/&/g, " and ")
-    .replace(/\bfull[\s-]?time\b/g, "fulltime")
-    .replace(/\bpart[\s-]?time\b/g, "parttime")
-    .replace(/\bon[\s-]?site\b/g, "onsite")
-    .replace(/\bwork(?:ing)? from home\b/g, "wfh")
-    .replace(/\bunited states(?: of america)?\b/g, "us")
-    .replace(/\bunited kingdom\b/g, "uk");
-
-  const segments = folded
-    .split(/[()[\]{}]|\s+-\s+|\s*[–—|]\s*|\s*,\s*|\s+@\s+|\s+\/\s+/)
-    .map((seg) =>
-      keyTokens(seg).map((w) => TITLE_ABBREVIATIONS[w.replace(/\./g, "")] ?? w),
-    )
-    .filter((seg) => seg.length > 0);
-
-  const kept: string[][] = [];
-  let prevWasArrangement = false;
-  for (const seg of segments) {
-    const plainWords = seg.map((w) => w.replace(/\./g, ""));
-    const isArrangement =
-      plainWords.some((w) => TITLE_ARRANGEMENT_WORDS.has(w)) &&
-      plainWords.every(
-        (w) =>
-          TITLE_ARRANGEMENT_WORDS.has(w) ||
-          TITLE_REGION_WORDS.has(w) ||
-          TITLE_FILLER_WORDS.has(w),
-      );
-    const isRegionAfterArrangement: boolean =
-      !isArrangement &&
-      prevWasArrangement &&
-      plainWords.some((w) => TITLE_REGION_WORDS.has(w)) &&
-      plainWords.every((w) => TITLE_REGION_WORDS.has(w) || TITLE_FILLER_WORDS.has(w));
-    if (!isArrangement && !isRegionAfterArrangement) {
-      kept.push(seg);
-    }
-    prevWasArrangement = isArrangement || (prevWasArrangement && isRegionAfterArrangement);
-  }
-
-  let tokens = (kept.length > 0 ? kept : segments).flat();
-  let runStart = tokens.length;
-  while (runStart > 1) {
-    const w = tokens[runStart - 1]!.replace(/\./g, "");
-    if (!TITLE_ARRANGEMENT_WORDS.has(w) && !TITLE_REGION_WORDS.has(w)) break;
-    runStart -= 1;
-  }
-  const markerIdx = tokens.findIndex(
-    (w, i) => i >= runStart && TITLE_ARRANGEMENT_WORDS.has(w.replace(/\./g, "")),
-  );
-  if (markerIdx > 0) {
-    tokens = tokens.slice(0, markerIdx);
-  }
-  return tokens.join(" ").trim();
-}
-
+/** A company field that names no company (a location, a paywall placeholder, "Confidential"). */
 export function isNoiseCompany(company: string | null | undefined): boolean {
   if (!company) return true;
   const raw = foldText(company).trim();
   if (!raw) return true;
-  if (raw.includes("ladders premium locked") || raw.includes("premium locked")) return true;
-  const norm = normalizeCompany(company);
-  if (!norm) return true;
-  return NOISE_COMPANIES.has(norm) || NOISE_COMPANIES.has(raw);
+  if (raw.includes("premium locked")) return true;
+  const key = canonicalCompanyKey(company);
+  return !key || NOISE_COMPANIES.has(key) || NOISE_COMPANIES.has(raw);
 }
 
+/** A title field that names no role. */
 export function isPlaceholderTitle(title: string | null | undefined): boolean {
   if (!title) return true;
   const trimmed = title.trim();
   if (!trimmed) return true;
-  if (PLACEHOLDER_TITLE_PATTERNS.some((re) => re.test(trimmed))) return true;
-  const norm = normalizeTitle(trimmed);
-  return norm.length === 0;
+  return PLACEHOLDER_TITLE_PATTERNS.some((re) => re.test(trimmed));
 }
 
+/**
+ * The grouping key of a repost chain: companyRoleKey() from the
+ * cross-channel dedupe, so a chain and an apply-time duplicate mean the
+ * same thing. Null for noise companies and placeholder titles. Equal keys
+ * are not enough to be one role; rebuildRepostChains() also requires
+ * sameCompanyRole() within a chain.
+ */
 export function repostChainKey(
   company: string | null | undefined,
   title: string | null | undefined,
-): { chainKey: string; normCompany: string; normTitle: string } | null {
+): string | null {
   if (isNoiseCompany(company) || isPlaceholderTitle(title)) return null;
-  const normCompany = normalizeCompany(company);
-  const normTitle = normalizeTitle(title);
-  if (!normCompany || !normTitle) return null;
-  return {
-    chainKey: `${normCompany}::${normTitle}`,
-    normCompany,
-    normTitle,
-  };
+  return companyRoleKey(company, title);
 }
 
 export function ensureMarketForensicsSchema(db: DatabaseSync): void {
   db.exec(MARKET_FORENSICS_SCHEMA_SQL);
+  // Tables created by an earlier build of this branch lack the column.
+  const cols = db.prepare("PRAGMA table_info(repost_chains)").all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === "same_board_repost_count")) {
+    db.exec("ALTER TABLE repost_chains ADD COLUMN same_board_repost_count INTEGER NOT NULL DEFAULT 0");
+  }
+  // ...and may still hold a person's name and address: drop them.
+  const incidentCols = db.prepare("PRAGMA table_info(scam_incidents)").all() as Array<{ name: string }>;
+  for (const col of ["sender_name", "sender_email"]) {
+    if (incidentCols.some((c) => c.name === col)) db.exec(`ALTER TABLE scam_incidents DROP COLUMN ${col}`);
+  }
 }
 
 export interface StoredRepostChainMember {
@@ -365,8 +183,16 @@ export interface StoredRepostChain {
   title: string;
   normTitle: string;
   entityKind: EntityKind;
+  /** Gigs (and manual members) in the chain. */
   listingCount: number;
   distinctUrlCount: number;
+  /**
+   * Extra listing ids for this role on the same board: per source, distinct
+   * listing ids minus one, summed. Copies of the role on two boards, and the
+   * alias URLs of a merged gig, are not reposts and do not count.
+   */
+  sameBoardRepostCount: number;
+  /** Listings that were pulled and came back under the same id. */
   reappearedCount: number;
   unavailableCount: number;
   applicationsCount: number;
@@ -387,7 +213,7 @@ export interface StoredRepostChain {
 export interface RepostChainFilter {
   entityKind?: EntityKind;
   company?: string;
-  minDistinctUrls?: number;
+  minSameBoardReposts?: number;
   reappearedOnly?: boolean;
   includeMembers?: boolean;
   limit?: number;
@@ -403,13 +229,15 @@ export interface RebuildRepostChainsResult {
   updatedAt: string;
 }
 
+/**
+ * One ledger entry. No person's name or email is stored: only the sender's
+ * domain, which says which organisation, not which person.
+ */
 export interface StoredScamIncident {
   id: string;
   occurredAt: string;
   category: ScamCategory;
   entityName: string;
-  senderName: string | null;
-  senderEmail: string | null;
   senderDomain: string | null;
   platformFunnelSource: string | null;
   platformFunnelTarget: string | null;
@@ -418,6 +246,7 @@ export interface StoredScamIncident {
   summary: string;
   evidenceExcerpt: string | null;
   sourceChannel: ScamSourceChannel;
+  /** Only ever true with a stored evidence reference (an excerpt or a URL). */
   verified: boolean;
   createdAt: string;
 }
@@ -427,7 +256,7 @@ export interface RecordScamIncidentInput {
   occurredAt?: string;
   category: ScamCategory;
   entityName: string;
-  senderName?: string | null;
+  /** Used only to derive the domain; the address itself is never stored. */
   senderEmail?: string | null;
   senderDomain?: string | null;
   platformFunnelSource?: string | null;
@@ -437,6 +266,7 @@ export interface RecordScamIncidentInput {
   summary: string;
   evidenceExcerpt?: string | null;
   sourceChannel?: ScamSourceChannel;
+  /** Default false. True requires an evidence excerpt or a URL (given now or already stored). */
   verified?: boolean;
 }
 
@@ -450,13 +280,17 @@ export interface ScamIncidentFilter {
 
 export interface ForensicsKpis {
   totalGigs: number;
+  /** Listings currently pulled from their board. */
   unavailableCount: number;
   unavailablePct: number;
+  /** Listings that were pulled and came back under the same id. */
   reappearedCount: number;
   reappearedPct: number;
-  multiUrlRoleCount: number;
+  /** Roles under two or more listing ids on one board. */
+  multiIdRoleCount: number;
   totalRepostChains: number;
   totalScamIncidents: number;
+  verifiedScamIncidents: number;
   platformHarvesterGigs: number;
   platformHarvesterApps: number;
 }
@@ -466,36 +300,79 @@ export interface TopReposterRow {
   normCompany: string;
   entityKind: EntityKind;
   roleCount: number;
-  extraDuplicateUrls: number;
-  totalDistinctUrls: number;
+  sameBoardReposts: number;
   reappearedCount: number;
   applicationsCount: number;
   interviewCount: number;
   rejectionCount: number;
 }
 
-export interface GhostingCohortStats {
+/**
+ * Outcomes of a set of applications. Every application falls in exactly one
+ * of noResponse (silent + expired), rejected, positive, withdrawn.
+ */
+export interface OutcomeBreakdown {
   total: number;
+  /** No reply: still applied / viewed / ghosted (silent) or the listing was pulled without a reply (expired). */
+  noResponse: number;
   silent: number;
   expired: number;
   rejected: number;
-  advanced: number;
-  silentPct: number;
-  expiredPct: number;
-  rejectedPct: number;
-  advancedPct: number;
-  ghostedOrExpiredPct: number;
+  /** Assessment, screen, proposed, interview, offer. */
+  positive: number;
+  /** Withdrawn by the applicant: neither ghosting nor a reply. */
+  withdrawn: number;
+  /** noResponse / total, percent. */
+  noResponsePct: number;
 }
 
-export interface GhostingComparison {
-  repostedOrReappeared: GhostingCohortStats;
-  sameIdReappeared: GhostingCohortStats;
-  singlePosting: GhostingCohortStats;
+/** No-response applications by days since submission; undated rows (date_known = 0) are left out of the bands. */
+export interface AgeBands {
+  "0-7": number;
+  "8-14": number;
+  "15-30": number;
+  "over-30": number;
+  /** Dated no-response applications: the denominator of the bands. */
+  dated: number;
+  /** No-response applications whose submission date is unknown. */
+  undated: number;
+}
+
+export interface GhostingReport {
+  definition: string;
+  /** All applications: the headline. */
+  all: OutcomeBreakdown;
+  ageBands: AgeBands;
+  /**
+   * Disjoint cohorts by listing pattern; their totals add up to all.total.
+   * - sameIdRelist: applied, then the listing was pulled and came back under the same id.
+   * - sameIdRelistUndated: the listing came back under the same id, but the application date is unknown, so the order is not.
+   * - multiIdRepost: the role is under 2+ listing ids on one board (not in a relist cohort).
+   * - singlePosting: everything else.
+   */
+  cohorts: {
+    sameIdRelist: OutcomeBreakdown & { reapplied: number };
+    sameIdRelistUndated: OutcomeBreakdown;
+    multiIdRepost: OutcomeBreakdown;
+    singlePosting: OutcomeBreakdown;
+  };
+}
+
+/** Pulled applications per board, from `platformPullRates()` (the numbers /metrics shows). */
+export interface PullReconciliation {
+  definition: string;
+  applications: number;
+  pulls: number;
+  pullRatePct: number;
+  byPlatform: Array<{ platform: string; applications: number; pulls: number; pullRatePct: number }>;
 }
 
 export interface PlatformHarvesterEntry {
   platform: string;
   normCompany: string;
+  /** owner_list: on the owner's list; otherwise known only from incidents, verified or not. */
+  basis: "owner_list" | "verified_incident" | "unverified_incident";
+  verified: boolean;
   gigCount: number;
   appCount: number;
   incidentCount: number;
@@ -507,6 +384,7 @@ export interface PlatformFunnelPair {
   source: string;
   target: string;
   incidentCount: number;
+  verifiedCount: number;
   latestOccurredAt: string;
 }
 
@@ -523,15 +401,18 @@ export interface ScamCategoryCount {
 
 export interface ScamTaxonomy {
   byCategory: ScamCategoryCount[];
+  /** Verified incidents only. Empty in an anonymized export. */
   recentIncidents: StoredScamIncident[];
 }
 
 export interface MarketForensicsReport {
   generatedAt: string;
   analyticsOnly: true;
+  anonymized: boolean;
   kpis: ForensicsKpis;
+  ghosting: GhostingReport;
+  pulls: PullReconciliation;
   topReposters: TopReposterRow[];
-  ghostingComparison: GhostingComparison;
   platformHarvesterFunnels: PlatformHarvesterFunnels;
   scamTaxonomy: ScamTaxonomy;
   topChains: StoredRepostChain[];
@@ -552,26 +433,21 @@ function pct(part: number, total: number): number {
   return round1((part / total) * 100);
 }
 
-const ADVANCED_STAGES = new Set(["assessment", "screen", "proposed", "interview", "offer"]);
+const POSITIVE_STAGES = new Set(["assessment", "screen", "proposed", "interview", "offer"]);
 const INTERVIEW_STAGES = new Set(["screen", "proposed", "interview", "offer"]);
-const RESPONSE_STAGES = new Set([
-  "assessment",
-  "screen",
-  "proposed",
-  "interview",
-  "offer",
-  "rejected",
-]);
 
+type Outcome = "silent" | "expired" | "rejected" | "positive" | "withdrawn";
+
+/** One application's outcome under the founder's definition (12/16): no reply, including a pulled listing, is ghosting. */
 function classifyApplicationOutcome(
   stage: string | null | undefined,
   gigStatus: string | null | undefined,
   outcomeReason: string | null | undefined,
-): "silent" | "expired" | "rejected" | "advanced" {
-  if (stage && ADVANCED_STAGES.has(stage)) return "advanced";
-  if (gigStatus === "interview") return "advanced";
+): Outcome {
+  if ((stage && POSITIVE_STAGES.has(stage)) || gigStatus === "interview") return "positive";
   if (stage === "rejected" || outcomeReason === "rejected") return "rejected";
-  if (stage === "expired" || stage === "withdrawn") return "expired";
+  if (stage === "withdrawn" || outcomeReason === "withdrawn") return "withdrawn";
+  if (stage === "expired") return "expired";
   return "silent";
 }
 
@@ -580,6 +456,7 @@ interface RawMember {
   sourceId: string;
   externalId: string | null;
   url: string;
+  company: string;
   title: string;
   firstSeenAt: string;
   lastSeenAt: string | null;
@@ -594,13 +471,11 @@ interface RawMember {
   isManualPreserved: boolean;
 }
 
-interface GroupAccumulator {
+interface Cluster {
   chainKey: string;
   company: string;
-  normCompany: string;
   title: string;
-  normTitle: string;
-  membersByUrl: Map<string, RawMember>;
+  members: RawMember[];
   hasManualMember: boolean;
 }
 
@@ -623,7 +498,6 @@ function computeAvgDaysBetweenReposts(members: RawMember[]): number | null {
     }
   }
 
-  // Fallback for single-URL chains that went unavailable and reappeared.
   const reappearGaps: number[] = [];
   for (const m of members) {
     const reappearedMs = parseMs(m.reappearedAt);
@@ -639,48 +513,73 @@ function computeAvgDaysBetweenReposts(members: RawMember[]): number | null {
   return null;
 }
 
+/** Per board, distinct listing ids minus one, summed over boards. */
+function sameBoardReposts(members: RawMember[]): number {
+  const idsBySource = new Map<string, Set<string>>();
+  for (const m of members) {
+    if (m.isManualPreserved) continue;
+    const ids = idsBySource.get(m.sourceId) ?? new Set<string>();
+    ids.add(m.externalId ?? m.url);
+    idsBySource.set(m.sourceId, ids);
+  }
+  let extra = 0;
+  for (const ids of idsBySource.values()) extra += Math.max(0, ids.size - 1);
+  return extra;
+}
+
 /**
- * Scans `gigs` + `applications` (plus `gig_aliases` and historical `apply_queue`
- * duplicate evictions), groups by `(norm_company, norm_title)`, and upserts
- * `repost_chains` and `repost_chain_members`.
+ * Splits postings that share companyRoleKey() into chains whose members are
+ * pairwise sameCompanyRole() ("(Remote - EMEA)" and "(Remote - APAC)" are two
+ * roles). Greedy, in first-seen order, so the split is stable across runs.
+ */
+function clusterByRole(key: string, members: RawMember[]): Cluster[] {
+  const clusters: Cluster[] = [];
+  for (const m of members) {
+    const role = { company: m.company, role: m.title };
+    const home = clusters.find((c) =>
+      c.members.every((o) => sameCompanyRole(role, { company: o.company, role: o.title })),
+    );
+    if (home) {
+      home.members.push(m);
+      if (m.isManualPreserved) home.hasManualMember = true;
+    } else {
+      clusters.push({
+        chainKey: clusters.length === 0 ? key : `${key}#${clusters.length + 1}`,
+        company: m.company,
+        title: m.title,
+        members: [m],
+        hasManualMember: m.isManualPreserved,
+      });
+    }
+  }
+  return clusters;
+}
+
+/**
+ * Scans `gigs` + `applications` (plus historical `apply_queue` duplicate
+ * evictions), groups postings into chains by companyRoleKey() and
+ * sameCompanyRole(), and upserts `repost_chains` and `repost_chain_members`.
+ * Merged alias URLs of one gig are the same role, not reposts, and are not
+ * members. A chain is kept when it has a same-board repost, a same-id
+ * relist, an owner-listed harvester, or a manual member.
  *
- * Strictly analytics-only (`analytics_only = 1`). Preserves existing `notes` and
- * manual/email-imported members (`gig_key IS NULL`).
+ * Strictly analytics-only (`analytics_only = 1`). Preserves existing `notes`
+ * and manual/email-imported members (`gig_key IS NULL`).
  */
 export function rebuildRepostChains(
-  opts?: DbOption & { now?: string },
+  opts?: ForensicsOptions & { now?: string },
 ): RebuildRepostChainsResult {
   const db = dbOf(opts);
   const nowIso = opts?.now ?? new Date().toISOString();
+  const lists = opts?.lists ?? {};
 
   return withTransaction(db, () => {
     const existingChainRows = db
-      .prepare(`SELECT chain_key, company, norm_company, title, norm_title, notes FROM repost_chains`)
-      .all() as Array<{
-      chain_key: string;
-      company: string;
-      norm_company: string;
-      title: string;
-      norm_title: string;
-      notes: string | null;
-    }>;
+      .prepare(`SELECT chain_key, company, title, notes FROM repost_chains`)
+      .all() as Array<{ chain_key: string; company: string; title: string; notes: string | null }>;
+    const existingChain = new Map(existingChainRows.map((r) => [r.chain_key, r]));
 
-    const existingNotes = new Map<string, string | null>();
-    const existingChainMeta = new Map<
-      string,
-      { company: string; normCompany: string; title: string; normTitle: string }
-    >();
-    for (const row of existingChainRows) {
-      existingNotes.set(row.chain_key, row.notes);
-      existingChainMeta.set(row.chain_key, {
-        company: row.company,
-        normCompany: row.norm_company,
-        title: row.title,
-        normTitle: row.norm_title,
-      });
-    }
-
-    // Preserve manual / email-imported members (gig_key IS NULL)
+    // Preserve manual / email-imported members (gig_key IS NULL) under their chain.
     const manualMembers = db
       .prepare(
         `SELECT chain_key, source_id, external_id, url, title, first_seen_at, last_seen_at,
@@ -703,80 +602,17 @@ export function rebuildRepostChains(
       evicted_reason: string | null;
     }>;
 
-    const groups = new Map<string, GroupAccumulator>();
-
-    for (const m of manualMembers) {
-      const meta = existingChainMeta.get(m.chain_key);
-      if (!meta) continue;
-      let acc = groups.get(m.chain_key);
-      if (!acc) {
-        acc = {
-          chainKey: m.chain_key,
-          company: meta.company,
-          normCompany: meta.normCompany,
-          title: meta.title,
-          normTitle: meta.normTitle,
-          membersByUrl: new Map(),
-          hasManualMember: true,
-        };
-        groups.set(m.chain_key, acc);
-      } else {
-        acc.hasManualMember = true;
-      }
-      const trimmedUrl = m.url.trim();
-      acc.membersByUrl.set(trimmedUrl, {
-        gigKey: null,
-        sourceId: m.source_id,
-        externalId: m.external_id,
-        url: trimmedUrl,
-        title: m.title,
-        firstSeenAt: m.first_seen_at,
-        lastSeenAt: m.last_seen_at,
-        unavailableSince: m.unavailable_since,
-        reappearedAt: m.reappeared_at,
-        appliedAt: m.applied_at,
-        applicationStage: m.application_stage,
-        evictedReason: m.evicted_reason,
-        gigStatus: null,
-        outcomeReason: null,
-        hasInboundReply: false,
-        isManualPreserved: true,
-      });
-    }
-
-    // Collect historical duplicate evictions observed in apply_queue (purely read-only observation)
     const evictedByGigKey = new Map<string, string>();
     try {
       const queueRows = db
         .prepare(
-          `SELECT gig_key, last_status, duplicate_of
-           FROM apply_queue
+          `SELECT gig_key FROM apply_queue
            WHERE duplicate_of IS NOT NULL OR last_status = 'duplicate'`,
         )
-        .all() as Array<{ gig_key: string; last_status: string | null; duplicate_of: number | null }>;
-      for (const q of queueRows) {
-        evictedByGigKey.set(q.gig_key, "apply_queue_duplicate");
-      }
+        .all() as Array<{ gig_key: string }>;
+      for (const q of queueRows) evictedByGigKey.set(q.gig_key, "apply_queue_duplicate");
     } catch {
       // apply_queue might not exist in minimal unit-test schemas
-    }
-
-    // Collect merged aliases per gig_key
-    const aliasesByGigKey = new Map<
-      string,
-      Array<{ sourceId: string; externalId: string; url: string }>
-    >();
-    try {
-      const aliasRows = db
-        .prepare(`SELECT gig_key, source_id, external_id, url FROM gig_aliases`)
-        .all() as Array<{ gig_key: string; source_id: string; external_id: string; url: string }>;
-      for (const a of aliasRows) {
-        const list = aliasesByGigKey.get(a.gig_key) ?? [];
-        list.push({ sourceId: a.source_id, externalId: a.external_id, url: a.url });
-        aliasesByGigKey.set(a.gig_key, list);
-      }
-    } catch {
-      // gig_aliases optional in minimal test DBs
     }
 
     const gigRows = db
@@ -808,96 +644,79 @@ export function rebuildRepostChains(
       last_inbound_message_at: string | null;
     }>;
 
+    const byKey = new Map<string, RawMember[]>();
     let skippedNoiseCount = 0;
-
     for (const g of gigRows) {
-      const keyInfo = repostChainKey(g.company, g.title);
-      if (!keyInfo) {
+      const key = repostChainKey(g.company, g.title);
+      if (!key) {
         skippedNoiseCount += 1;
         continue;
       }
-
-      let acc = groups.get(keyInfo.chainKey);
-      if (!acc) {
-        acc = {
-          chainKey: keyInfo.chainKey,
-          company: g.company!.trim(),
-          normCompany: keyInfo.normCompany,
-          title: g.title.trim(),
-          normTitle: keyInfo.normTitle,
-          membersByUrl: new Map(),
-          hasManualMember: false,
-        };
-        groups.set(keyInfo.chainKey, acc);
-      }
-
-      const trimmedUrl = g.url.trim();
-      const existing = acc.membersByUrl.get(trimmedUrl);
-      const member: RawMember = {
+      const list = byKey.get(key) ?? [];
+      list.push({
         gigKey: g.key,
         sourceId: g.source_id,
         externalId: g.external_id,
-        url: trimmedUrl,
+        url: g.url.trim(),
+        company: g.company!.trim(),
         title: g.title.trim(),
-        firstSeenAt: existing && existing.firstSeenAt < g.first_seen ? existing.firstSeenAt : g.first_seen,
-        lastSeenAt:
-          existing?.lastSeenAt && existing.lastSeenAt > g.last_seen
-            ? existing.lastSeenAt
-            : g.last_seen,
-        unavailableSince: g.unavailable_since ?? existing?.unavailableSince ?? null,
-        reappearedAt: g.reappeared_at ?? existing?.reappearedAt ?? null,
-        appliedAt: g.applied_at ?? existing?.appliedAt ?? null,
-        applicationStage: g.application_stage ?? existing?.applicationStage ?? null,
-        evictedReason: evictedByGigKey.get(g.key) ?? existing?.evictedReason ?? null,
+        firstSeenAt: g.first_seen,
+        lastSeenAt: g.last_seen,
+        unavailableSince: g.unavailable_since,
+        reappearedAt: g.reappeared_at,
+        appliedAt: g.applied_at,
+        applicationStage: g.application_stage,
+        evictedReason: evictedByGigKey.get(g.key) ?? null,
         gigStatus: g.status,
         outcomeReason: g.outcome_reason,
-        hasInboundReply: Boolean(g.last_inbound_message_at) || Boolean(existing?.hasInboundReply),
+        hasInboundReply: Boolean(g.last_inbound_message_at),
         isManualPreserved: false,
-      };
-      acc.membersByUrl.set(trimmedUrl, member);
+      });
+      byKey.set(key, list);
+    }
 
-      // Include distinct merged alias URLs for this gig
-      const aliases = aliasesByGigKey.get(g.key);
-      if (aliases) {
-        for (const alias of aliases) {
-          const aliasUrl = alias.url.trim();
-          if (!aliasUrl || acc.membersByUrl.has(aliasUrl)) continue;
-          acc.membersByUrl.set(aliasUrl, {
-            gigKey: g.key,
-            sourceId: alias.sourceId,
-            externalId: alias.externalId,
-            url: aliasUrl,
-            title: g.title.trim(),
-            firstSeenAt: g.first_seen,
-            lastSeenAt: g.last_seen,
-            unavailableSince: null,
-            reappearedAt: null,
-            appliedAt: null,
-            applicationStage: null,
-            evictedReason: "merged_alias",
-            gigStatus: null,
-            outcomeReason: null,
-            hasInboundReply: false,
-            isManualPreserved: false,
-          });
-        }
+    const clusters = new Map<string, Cluster>();
+    for (const [key, members] of byKey) {
+      for (const c of clusterByRole(key, members)) clusters.set(c.chainKey, c);
+    }
+    for (const m of manualMembers) {
+      const meta = existingChain.get(m.chain_key);
+      if (!meta) continue;
+      let c = clusters.get(m.chain_key);
+      if (!c) {
+        c = { chainKey: m.chain_key, company: meta.company, title: meta.title, members: [], hasManualMember: true };
+        clusters.set(m.chain_key, c);
       }
+      c.hasManualMember = true;
+      c.members.push({
+        gigKey: null,
+        sourceId: m.source_id,
+        externalId: m.external_id,
+        url: m.url.trim(),
+        company: c.company,
+        title: m.title,
+        firstSeenAt: m.first_seen_at,
+        lastSeenAt: m.last_seen_at,
+        unavailableSince: m.unavailable_since,
+        reappearedAt: m.reappeared_at,
+        appliedAt: m.applied_at,
+        applicationStage: m.application_stage,
+        evictedReason: m.evicted_reason,
+        gigStatus: null,
+        outcomeReason: null,
+        hasInboundReply: false,
+        isManualPreserved: true,
+      });
     }
 
     const upsertChainStmt = db.prepare(`
       INSERT INTO repost_chains (
         chain_key, company, norm_company, title, norm_title, entity_kind,
-        listing_count, distinct_url_count, reappeared_count, unavailable_count,
+        listing_count, distinct_url_count, same_board_repost_count, reappeared_count, unavailable_count,
         applications_count, response_count, interview_count, rejection_count,
         evicted_duplicate_count, first_seen_at, last_seen_at, days_span,
         avg_days_between_reposts, analytics_only, notes, updated_at
-      ) VALUES (
-        ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?,
-        ?, ?, ?, ?,
-        ?, ?, ?, ?,
-        ?, 1, ?, ?
-      )
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
       ON CONFLICT(chain_key) DO UPDATE SET
         company = excluded.company,
         norm_company = excluded.norm_company,
@@ -906,6 +725,7 @@ export function rebuildRepostChains(
         entity_kind = excluded.entity_kind,
         listing_count = excluded.listing_count,
         distinct_url_count = excluded.distinct_url_count,
+        same_board_repost_count = excluded.same_board_repost_count,
         reappeared_count = excluded.reappeared_count,
         unavailable_count = excluded.unavailable_count,
         applications_count = excluded.applications_count,
@@ -929,94 +749,85 @@ export function rebuildRepostChains(
         applied_at, application_stage, evicted_reason
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(chain_key, url) DO UPDATE SET
-        gig_key = COALESCE(excluded.gig_key, repost_chain_members.gig_key),
+        gig_key = excluded.gig_key,
         source_id = excluded.source_id,
-        external_id = COALESCE(excluded.external_id, repost_chain_members.external_id),
+        external_id = excluded.external_id,
         title = excluded.title,
-        first_seen_at = CASE
-          WHEN excluded.first_seen_at < repost_chain_members.first_seen_at THEN excluded.first_seen_at
-          ELSE repost_chain_members.first_seen_at
-        END,
-        last_seen_at = COALESCE(excluded.last_seen_at, repost_chain_members.last_seen_at),
-        unavailable_since = COALESCE(excluded.unavailable_since, repost_chain_members.unavailable_since),
-        reappeared_at = COALESCE(excluded.reappeared_at, repost_chain_members.reappeared_at),
-        applied_at = COALESCE(excluded.applied_at, repost_chain_members.applied_at),
-        application_stage = COALESCE(excluded.application_stage, repost_chain_members.application_stage),
-        evicted_reason = COALESCE(excluded.evicted_reason, repost_chain_members.evicted_reason)
+        first_seen_at = excluded.first_seen_at,
+        last_seen_at = excluded.last_seen_at,
+        unavailable_since = excluded.unavailable_since,
+        reappeared_at = excluded.reappeared_at,
+        applied_at = excluded.applied_at,
+        application_stage = excluded.application_stage,
+        evicted_reason = excluded.evicted_reason
+      WHERE repost_chain_members.gig_key IS NOT NULL
     `);
+    const gigBackedStmt = db.prepare(
+      `SELECT id, url FROM repost_chain_members WHERE chain_key = ? AND gig_key IS NOT NULL`,
+    );
+    const deleteMemberStmt = db.prepare(`DELETE FROM repost_chain_members WHERE id = ?`);
 
     const qualifyingChainKeys = new Set<string>();
     let chainsUpserted = 0;
     let membersUpserted = 0;
 
-    for (const acc of groups.values()) {
-      const members = [...acc.membersByUrl.values()];
+    for (const c of clusters.values()) {
+      const members = c.members;
       if (members.length === 0) continue;
 
-      const entityKind = classifyEntityKind(acc.company);
-      const distinctUrlCount = members.length;
+      const entityKind = classifyEntityKind(c.company, lists);
+      const repostCount = sameBoardReposts(members);
       const reappearedCount = members.filter((m) => m.reappearedAt !== null).length;
       const unavailableCount = members.filter((m) => m.unavailableSince !== null).length;
 
       const qualifies =
-        distinctUrlCount >= 2 ||
+        repostCount >= 1 ||
         reappearedCount >= 1 ||
         entityKind === "platform_harvester" ||
-        acc.hasManualMember;
-
+        c.hasManualMember;
       if (!qualifies) continue;
+      qualifyingChainKeys.add(c.chainKey);
 
-      qualifyingChainKeys.add(acc.chainKey);
-
-      const applicationsCount = members.filter((m) => m.appliedAt !== null).length;
-      const responseCount = members.filter(
+      const applied = members.filter((m) => m.appliedAt !== null);
+      const responseCount = applied.filter(
         (m) =>
-          m.appliedAt !== null &&
-          ((m.applicationStage !== null && RESPONSE_STAGES.has(m.applicationStage)) ||
-            m.gigStatus === "interview" ||
-            m.outcomeReason === "rejected" ||
-            m.hasInboundReply),
+          classifyApplicationOutcome(m.applicationStage, m.gigStatus, m.outcomeReason) === "positive" ||
+          classifyApplicationOutcome(m.applicationStage, m.gigStatus, m.outcomeReason) === "rejected" ||
+          m.hasInboundReply,
       ).length;
-      const interviewCount = members.filter(
+      const interviewCount = applied.filter(
         (m) =>
-          m.appliedAt !== null &&
-          ((m.applicationStage !== null && INTERVIEW_STAGES.has(m.applicationStage)) ||
-            m.gigStatus === "interview"),
+          (m.applicationStage !== null && INTERVIEW_STAGES.has(m.applicationStage)) ||
+          m.gigStatus === "interview",
       ).length;
-      const rejectionCount = members.filter(
-        (m) =>
-          m.appliedAt !== null &&
-          (m.applicationStage === "rejected" || m.outcomeReason === "rejected"),
+      const rejectionCount = applied.filter(
+        (m) => m.applicationStage === "rejected" || m.outcomeReason === "rejected",
       ).length;
-      const evictedDuplicateCount = members.filter(
-        (m) => m.evictedReason !== null && m.evictedReason.length > 0,
-      ).length;
+      const evictedDuplicateCount = members.filter((m) => m.evictedReason).length;
 
-      const firstSeenCandidates = members.map((m) => m.firstSeenAt).sort();
-      const lastSeenCandidates = members.map((m) => m.lastSeenAt ?? m.firstSeenAt).sort();
-      const firstSeenAt = firstSeenCandidates[0] ?? nowIso;
-      const lastSeenAt = lastSeenCandidates[lastSeenCandidates.length - 1] ?? firstSeenAt;
-
+      const firstSeenAt = members.map((m) => m.firstSeenAt).sort()[0] ?? nowIso;
+      const lastSeenAt =
+        members.map((m) => m.lastSeenAt ?? m.firstSeenAt).sort().at(-1) ?? firstSeenAt;
       const firstMs = parseMs(firstSeenAt);
       const lastMs = parseMs(lastSeenAt);
       const daysSpan =
         firstMs !== null && lastMs !== null && lastMs >= firstMs
           ? Math.floor((lastMs - firstMs) / 86_400_000)
           : 0;
-      const avgDaysBetweenReposts = computeAvgDaysBetweenReposts(members);
 
       upsertChainStmt.run(
-        acc.chainKey,
-        acc.company,
-        acc.normCompany,
-        acc.title,
-        acc.normTitle,
+        c.chainKey,
+        c.company,
+        canonicalCompanyKey(c.company),
+        c.title,
+        c.chainKey.split("|").slice(1).join("|").replace(/#\d+$/, ""),
         entityKind,
         members.length,
-        distinctUrlCount,
+        new Set(members.map((m) => m.url)).size,
+        repostCount,
         reappearedCount,
         unavailableCount,
-        applicationsCount,
+        applied.length,
         responseCount,
         interviewCount,
         rejectionCount,
@@ -1024,8 +835,8 @@ export function rebuildRepostChains(
         firstSeenAt,
         lastSeenAt,
         daysSpan,
-        avgDaysBetweenReposts,
-        existingNotes.get(acc.chainKey) ?? null,
+        computeAvgDaysBetweenReposts(members),
+        existingChain.get(c.chainKey)?.notes ?? null,
         nowIso,
       );
       chainsUpserted += 1;
@@ -1035,7 +846,7 @@ export function rebuildRepostChains(
         if (m.isManualPreserved) continue;
         activeGigUrls.add(m.url);
         upsertMemberStmt.run(
-          acc.chainKey,
+          c.chainKey,
           m.gigKey,
           m.sourceId,
           m.externalId,
@@ -1052,32 +863,24 @@ export function rebuildRepostChains(
         membersUpserted += 1;
       }
 
-      // Prune stale gig-backed members that no longer exist in this chain (never prune gig_key IS NULL)
-      const currentGigBacked = db
-        .prepare(
-          `SELECT id, url FROM repost_chain_members WHERE chain_key = ? AND gig_key IS NOT NULL`,
-        )
-        .all(acc.chainKey) as Array<{ id: number; url: string }>;
-      const deleteMemberStmt = db.prepare(`DELETE FROM repost_chain_members WHERE id = ?`);
-      for (const row of currentGigBacked) {
-        if (!activeGigUrls.has(row.url)) {
-          deleteMemberStmt.run(row.id);
-        }
+      // Prune stale gig-backed members (never gig_key IS NULL).
+      for (const row of gigBackedStmt.all(c.chainKey) as Array<{ id: number; url: string }>) {
+        if (!activeGigUrls.has(row.url)) deleteMemberStmt.run(row.id);
       }
     }
 
-    // Remove auto-generated chains that no longer qualify and carry neither notes nor manual members
+    // Remove chains that no longer qualify and carry neither notes nor manual members.
     let chainsRemoved = 0;
     const deleteChainStmt = db.prepare(`DELETE FROM repost_chains WHERE chain_key = ?`);
+    const deleteChainMembersStmt = db.prepare(`DELETE FROM repost_chain_members WHERE chain_key = ?`);
+    const manualCountStmt = db.prepare(
+      `SELECT COUNT(*) AS cnt FROM repost_chain_members WHERE chain_key = ? AND gig_key IS NULL`,
+    );
     for (const row of existingChainRows) {
       if (qualifyingChainKeys.has(row.chain_key)) continue;
       if (row.notes && row.notes.trim().length > 0) continue;
-      const manualCount = db
-        .prepare(
-          `SELECT COUNT(*) AS cnt FROM repost_chain_members WHERE chain_key = ? AND gig_key IS NULL`,
-        )
-        .get(row.chain_key) as { cnt: number };
-      if (manualCount.cnt > 0) continue;
+      if ((manualCountStmt.get(row.chain_key) as { cnt: number }).cnt > 0) continue;
+      deleteChainMembersStmt.run(row.chain_key);
       deleteChainStmt.run(row.chain_key);
       chainsRemoved += 1;
     }
@@ -1103,6 +906,7 @@ interface ChainRow {
   entity_kind: EntityKind;
   listing_count: number;
   distinct_url_count: number;
+  same_board_repost_count: number;
   reappeared_count: number;
   unavailable_count: number;
   applications_count: number;
@@ -1165,6 +969,7 @@ function mapChainRow(r: ChainRow, members?: StoredRepostChainMember[]): StoredRe
     entityKind: r.entity_kind,
     listingCount: r.listing_count,
     distinctUrlCount: r.distinct_url_count,
+    sameBoardRepostCount: r.same_board_repost_count,
     reappearedCount: r.reappeared_count,
     unavailableCount: r.unavailable_count,
     applicationsCount: r.applications_count,
@@ -1184,6 +989,8 @@ function mapChainRow(r: ChainRow, members?: StoredRepostChainMember[]): StoredRe
   return mapped;
 }
 
+const CHAIN_ORDER = "same_board_repost_count DESC, reappeared_count DESC, last_seen_at DESC, chain_key ASC";
+
 export function listRepostChains(
   filter: RepostChainFilter = {},
   opts?: DbOption,
@@ -1201,22 +1008,21 @@ export function listRepostChains(
     where.push("(LOWER(company) LIKE ? OR norm_company LIKE ?)");
     params.push(q, q);
   }
-  if (typeof filter.minDistinctUrls === "number") {
-    where.push("distinct_url_count >= ?");
-    params.push(filter.minDistinctUrls);
+  if (typeof filter.minSameBoardReposts === "number") {
+    where.push("same_board_repost_count >= ?");
+    params.push(filter.minSameBoardReposts);
   }
   if (filter.reappearedOnly) {
     where.push("reappeared_count >= 1");
   }
 
-  const limit = filter.limit ?? 50;
   const sql = `
     SELECT * FROM repost_chains
     ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
-    ORDER BY distinct_url_count DESC, reappeared_count DESC, last_seen_at DESC, chain_key ASC
+    ORDER BY ${CHAIN_ORDER}
     LIMIT ?
   `;
-  params.push(limit);
+  params.push(filter.limit ?? 50);
 
   const rows = db.prepare(sql).all(...params) as unknown as ChainRow[];
   if (!filter.includeMembers || rows.length === 0) {
@@ -1237,8 +1043,6 @@ interface ScamIncidentRow {
   occurred_at: string;
   category: ScamCategory;
   entity_name: string;
-  sender_name: string | null;
-  sender_email: string | null;
   sender_domain: string | null;
   platform_funnel_source: string | null;
   platform_funnel_target: string | null;
@@ -1257,8 +1061,6 @@ function mapIncidentRow(r: ScamIncidentRow): StoredScamIncident {
     occurredAt: r.occurred_at,
     category: r.category,
     entityName: r.entity_name,
-    senderName: r.sender_name,
-    senderEmail: r.sender_email,
     senderDomain: r.sender_domain,
     platformFunnelSource: r.platform_funnel_source,
     platformFunnelTarget: r.platform_funnel_target,
@@ -1279,7 +1081,7 @@ function extractDomain(email: string | null | undefined): string | null {
   return email.slice(at + 1).trim().toLowerCase() || null;
 }
 
-function deriveIncidentId(input: RecordScamIncidentInput, occurredAt: string): string {
+function deriveIncidentId(input: RecordScamIncidentInput, occurredAt: string, senderDomain: string | null): string {
   const hash = crypto
     .createHash("sha256")
     .update(
@@ -1287,7 +1089,7 @@ function deriveIncidentId(input: RecordScamIncidentInput, occurredAt: string): s
         input.category,
         foldText(input.entityName.trim()),
         occurredAt.slice(0, 10),
-        (input.url ?? input.senderEmail ?? input.summary.slice(0, 80)).trim().toLowerCase(),
+        (input.url ?? senderDomain ?? input.summary.slice(0, 80)).trim().toLowerCase(),
       ]),
     )
     .digest("hex")
@@ -1295,6 +1097,18 @@ function deriveIncidentId(input: RecordScamIncidentInput, occurredAt: string): s
   return `inc_${hash}`;
 }
 
+const INCIDENT_COLUMNS = `id, occurred_at, category, entity_name, sender_domain,
+  platform_funnel_source, platform_funnel_target, gig_key, url, summary,
+  evidence_excerpt, source_channel, verified, created_at`;
+
+/**
+ * Creates or updates an incident. Unverified unless `verified: true` is
+ * asked for AND an evidence excerpt or URL is given or already stored;
+ * asking without one throws. Re-recording an id fills in what is given and
+ * keeps what is not: an omitted field never nulls a stored one, and a
+ * verified incident stays verified. A sender's email address is reduced to
+ * its domain; no name or address is stored.
+ */
 export function recordScamIncident(
   input: RecordScamIncidentInput,
   opts?: DbOption & { now?: string },
@@ -1303,8 +1117,8 @@ export function recordScamIncident(
   if (!(SCAM_CATEGORIES as readonly string[]).includes(input.category)) {
     throw new Error(`Invalid scam incident category "${input.category}"`);
   }
-  const sourceChannel = input.sourceChannel ?? "email";
-  if (!(SCAM_SOURCE_CHANNELS as readonly string[]).includes(sourceChannel)) {
+  const sourceChannel = input.sourceChannel ?? null;
+  if (sourceChannel !== null && !(SCAM_SOURCE_CHANNELS as readonly string[]).includes(sourceChannel)) {
     throw new Error(`Invalid scam incident sourceChannel "${sourceChannel}"`);
   }
   const entityName = input.entityName.trim();
@@ -1313,56 +1127,64 @@ export function recordScamIncident(
   if (!summary) throw new Error("recordScamIncident: summary is required");
 
   const nowIso = opts?.now ?? new Date().toISOString();
-  const occurredAt = input.occurredAt?.trim() || nowIso;
-  const id = input.id?.trim() || deriveIncidentId(input, occurredAt);
-  const senderEmail = input.senderEmail?.trim() || null;
-  const senderDomain = input.senderDomain?.trim().toLowerCase() || extractDomain(senderEmail);
-  const verifiedInt = input.verified === false ? 0 : 1;
+  const occurredAtInput = input.occurredAt?.trim() || null;
+  const senderDomain =
+    input.senderDomain?.trim().toLowerCase() || extractDomain(input.senderEmail?.trim()) || null;
+  const id = input.id?.trim() || deriveIncidentId(input, occurredAtInput ?? nowIso, senderDomain);
+  const url = input.url?.trim() || null;
+  const evidenceExcerpt = input.evidenceExcerpt?.trim() || null;
 
-  db.prepare(
-    `INSERT INTO scam_incidents (
-      id, occurred_at, category, entity_name, sender_name, sender_email, sender_domain,
-      platform_funnel_source, platform_funnel_target, gig_key, url, summary,
-      evidence_excerpt, source_channel, verified, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET
-      occurred_at = excluded.occurred_at,
-      category = excluded.category,
-      entity_name = excluded.entity_name,
-      sender_name = excluded.sender_name,
-      sender_email = excluded.sender_email,
-      sender_domain = excluded.sender_domain,
-      platform_funnel_source = excluded.platform_funnel_source,
-      platform_funnel_target = excluded.platform_funnel_target,
-      gig_key = excluded.gig_key,
-      url = excluded.url,
-      summary = excluded.summary,
-      evidence_excerpt = excluded.evidence_excerpt,
-      source_channel = excluded.source_channel,
-      verified = excluded.verified`,
-  ).run(
-    id,
-    occurredAt,
-    input.category,
-    entityName,
-    input.senderName?.trim() || null,
-    senderEmail,
-    senderDomain,
-    input.platformFunnelSource?.trim() || null,
-    input.platformFunnelTarget?.trim() || null,
-    input.gigKey?.trim() || null,
-    input.url?.trim() || null,
-    summary,
-    input.evidenceExcerpt?.trim() || null,
-    sourceChannel,
-    verifiedInt,
-    nowIso,
-  );
+  return withTransaction(db, () => {
+    const existing = db.prepare(`SELECT * FROM scam_incidents WHERE id = ?`).get(id) as
+      | ScamIncidentRow
+      | undefined;
+    const hasEvidence = Boolean(url ?? evidenceExcerpt ?? existing?.url ?? existing?.evidence_excerpt);
+    if (input.verified === true && !hasEvidence) {
+      throw new Error(
+        "recordScamIncident: verified requires an evidenceExcerpt or url (none given or stored)",
+      );
+    }
+    const verified = existing?.verified === 1 || input.verified === true ? 1 : 0;
 
-  const saved = db
-    .prepare(`SELECT * FROM scam_incidents WHERE id = ?`)
-    .get(id) as unknown as ScamIncidentRow;
-  return mapIncidentRow(saved);
+    db.prepare(
+      `INSERT INTO scam_incidents (${INCIDENT_COLUMNS})
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         occurred_at = COALESCE(?, scam_incidents.occurred_at),
+         category = excluded.category,
+         entity_name = excluded.entity_name,
+         sender_domain = COALESCE(excluded.sender_domain, scam_incidents.sender_domain),
+         platform_funnel_source = COALESCE(excluded.platform_funnel_source, scam_incidents.platform_funnel_source),
+         platform_funnel_target = COALESCE(excluded.platform_funnel_target, scam_incidents.platform_funnel_target),
+         gig_key = COALESCE(excluded.gig_key, scam_incidents.gig_key),
+         url = COALESCE(excluded.url, scam_incidents.url),
+         summary = excluded.summary,
+         evidence_excerpt = COALESCE(excluded.evidence_excerpt, scam_incidents.evidence_excerpt),
+         source_channel = COALESCE(?, scam_incidents.source_channel),
+         verified = excluded.verified`,
+    ).run(
+      id,
+      occurredAtInput ?? nowIso,
+      input.category,
+      entityName,
+      senderDomain,
+      input.platformFunnelSource?.trim() || null,
+      input.platformFunnelTarget?.trim() || null,
+      input.gigKey?.trim() || null,
+      url,
+      summary,
+      evidenceExcerpt,
+      sourceChannel ?? "email",
+      verified,
+      nowIso,
+      occurredAtInput,
+      sourceChannel,
+    );
+
+    return mapIncidentRow(
+      db.prepare(`SELECT * FROM scam_incidents WHERE id = ?`).get(id) as unknown as ScamIncidentRow,
+    );
+  });
 }
 
 export function listScamIncidents(
@@ -1389,88 +1211,80 @@ export function listScamIncidents(
     where.push("verified = 1");
   }
 
-  const limit = filter.limit ?? 50;
   const sql = `
-    SELECT * FROM scam_incidents
+    SELECT ${INCIDENT_COLUMNS} FROM scam_incidents
     ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
     ORDER BY occurred_at DESC, created_at DESC, id ASC
     LIMIT ?
   `;
-  params.push(limit);
+  params.push(filter.limit ?? 50);
 
   const rows = db.prepare(sql).all(...params) as unknown as ScamIncidentRow[];
   return rows.map(mapIncidentRow);
 }
 
-function buildCohortStats(counts: {
-  silent: number;
-  expired: number;
-  rejected: number;
-  advanced: number;
-}): GhostingCohortStats {
-  const total = counts.silent + counts.expired + counts.rejected + counts.advanced;
+type OutcomeCounts = Record<Outcome, number>;
+const emptyCounts = (): OutcomeCounts => ({ silent: 0, expired: 0, rejected: 0, positive: 0, withdrawn: 0 });
+
+function breakdown(c: OutcomeCounts): OutcomeBreakdown {
+  const total = c.silent + c.expired + c.rejected + c.positive + c.withdrawn;
+  const noResponse = c.silent + c.expired;
   return {
     total,
-    silent: counts.silent,
-    expired: counts.expired,
-    rejected: counts.rejected,
-    advanced: counts.advanced,
-    silentPct: pct(counts.silent, total),
-    expiredPct: pct(counts.expired, total),
-    rejectedPct: pct(counts.rejected, total),
-    advancedPct: pct(counts.advanced, total),
-    ghostedOrExpiredPct: pct(counts.silent + counts.expired, total),
+    noResponse,
+    silent: c.silent,
+    expired: c.expired,
+    rejected: c.rejected,
+    positive: c.positive,
+    withdrawn: c.withdrawn,
+    noResponsePct: pct(noResponse, total),
   };
 }
 
+export const GHOSTING_DEFINITION =
+  "An application with no reply counts as ghosted, from the day it was sent, including when the listing was pulled without a reply (stage expired). Replies are rejections and positive stages (assessment, screen, proposed, interview, offer). Withdrawn applications are neither. Headline = no response / all applications; age bands are a breakdown, not a filter.";
+
+export const PULL_DEFINITION =
+  "An application whose listing the employer closed without a decision (outcome client-pulled, scope-removed or archived-inactive), as counted by platformPullRates() for /metrics. The expired stage (the listing disappeared after applying) is reported under ghosting, not here.";
+
+const DAY_MS = 86_400_000;
+
+function ageBand(days: number): keyof Omit<AgeBands, "dated" | "undated"> {
+  if (days <= 7) return "0-7";
+  if (days <= 14) return "8-14";
+  if (days <= 30) return "15-30";
+  return "over-30";
+}
+
 export function getMarketForensicsReport(
-  opts?: DbOption & { topLimit?: number; now?: string },
+  opts?: ForensicsOptions & { topLimit?: number; now?: string },
 ): MarketForensicsReport {
   const db = dbOf(opts);
   const generatedAt = opts?.now ?? new Date().toISOString();
+  const nowMs = Date.parse(generatedAt);
   const topLimit = opts?.topLimit ?? 15;
+  const lists = opts?.lists ?? {};
 
-  // 1. Core gig metrics + harvester gig count
+  // 1. Listings
   const gigsRows = db
-    .prepare(
-      `SELECT key, company, title, status, outcome_reason, unavailable_since, reappeared_at
-       FROM gigs`,
-    )
+    .prepare(`SELECT key, company, unavailable_since, reappeared_at FROM gigs`)
     .all() as Array<{
     key: string;
     company: string | null;
-    title: string;
-    status: string;
-    outcome_reason: string | null;
     unavailable_since: string | null;
     reappeared_at: string | null;
   }>;
 
-  const totalGigs = gigsRows.length;
-  let unavailableCount = 0;
-  let reappearedCount = 0;
-  let platformHarvesterGigs = 0;
-
-  const platformStatsMap = new Map<
-    string,
-    {
-      platform: string;
-      normCompany: string;
-      gigCount: number;
-      appCount: number;
-      incidentCount: number;
-      chainCount: number;
-      reappearedCount: number;
-    }
-  >();
-
-  const ensurePlatformEntry = (name: string) => {
-    const norm = normalizeCompany(name) || foldText(name).trim();
+  const platformStatsMap = new Map<string, PlatformHarvesterEntry>();
+  const ensurePlatformEntry = (name: string, basis: PlatformHarvesterEntry["basis"]) => {
+    const norm = canonicalCompanyKey(name) || foldText(name).trim();
     let entry = platformStatsMap.get(norm);
     if (!entry) {
       entry = {
         platform: name.trim(),
         normCompany: norm,
+        basis,
+        verified: basis !== "unverified_incident",
         gigCount: 0,
         appCount: 0,
         incidentCount: 0,
@@ -1478,72 +1292,64 @@ export function getMarketForensicsReport(
         reappearedCount: 0,
       };
       platformStatsMap.set(norm, entry);
+    } else if (basis !== "unverified_incident" && entry.basis === "unverified_incident") {
+      entry.basis = basis;
+      entry.verified = true;
     }
     return entry;
   };
+  const isHarvester = (company: string | null) =>
+    company !== null && classifyEntityKind(company, lists) === "platform_harvester";
 
+  let unavailableCount = 0;
+  let reappearedCount = 0;
+  let platformHarvesterGigs = 0;
   for (const g of gigsRows) {
     if (g.unavailable_since !== null) unavailableCount += 1;
     if (g.reappeared_at !== null) reappearedCount += 1;
-    if (classifyEntityKind(g.company) === "platform_harvester" && g.company) {
+    if (isHarvester(g.company)) {
       platformHarvesterGigs += 1;
-      const entry = ensurePlatformEntry(g.company);
+      const entry = ensurePlatformEntry(g.company!, "owner_list");
       entry.gigCount += 1;
       if (g.reappeared_at !== null) entry.reappearedCount += 1;
     }
   }
 
-  // 2. Chains data
+  // 2. Chains (as last synced)
   const allChainRows = db
-    .prepare(
-      `SELECT * FROM repost_chains
-       ORDER BY distinct_url_count DESC, reappeared_count DESC, last_seen_at DESC, chain_key ASC`,
-    )
+    .prepare(`SELECT * FROM repost_chains ORDER BY ${CHAIN_ORDER}`)
     .all() as unknown as ChainRow[];
-
-  const totalRepostChains = allChainRows.length;
-  const multiUrlRoleCount = allChainRows.filter((c) => c.distinct_url_count >= 2).length;
-
-  // Map chain_key -> chain info & gig_key -> chain info for ghosting cohorts
-  const chainByKey = new Map<string, ChainRow>();
+  const multiIdRoleCount = allChainRows.filter((c) => c.same_board_repost_count >= 1).length;
   for (const c of allChainRows) {
-    chainByKey.set(c.chain_key, c);
-    if (c.entity_kind === "platform_harvester") {
-      const entry = ensurePlatformEntry(c.company);
-      entry.chainCount += 1;
-    }
+    if (isHarvester(c.company)) ensurePlatformEntry(c.company, "owner_list").chainCount += 1;
   }
 
-  const memberGigChainRows = db
+  const gigInMultiIdChain = new Set<string>();
+  for (const r of db
     .prepare(
-      `SELECT m.gig_key, c.distinct_url_count, c.reappeared_count
-       FROM repost_chain_members m
+      `SELECT m.gig_key FROM repost_chain_members m
        JOIN repost_chains c ON c.chain_key = m.chain_key
-       WHERE m.gig_key IS NOT NULL`,
+       WHERE m.gig_key IS NOT NULL AND c.same_board_repost_count >= 1`,
     )
-    .all() as Array<{ gig_key: string; distinct_url_count: number; reappeared_count: number }>;
-
-  const gigInRepostChain = new Set<string>();
-  for (const r of memberGigChainRows) {
-    if (r.distinct_url_count >= 2 || r.reappeared_count >= 1) {
-      gigInRepostChain.add(r.gig_key);
-    }
+    .all() as Array<{ gig_key: string }>) {
+    gigInMultiIdChain.add(r.gig_key);
   }
 
-  // 3. Top repeat-reposting companies (ranked by extra duplicate URLs = sum(distinct_url_count - 1))
+  // 3. Repeat reposters: same-board reposts and same-id relists; staffing agencies left out
+  // (one agency name covers many clients, so its "reposts" are different roles).
   const byCompany = new Map<string, TopReposterRow>();
   for (const c of allChainRows) {
-    const extra = Math.max(0, c.distinct_url_count - 1);
-    if (extra <= 0 && c.reappeared_count <= 0) continue;
+    const kind = classifyEntityKind(c.company, lists);
+    if (kind === "staffing_agency") continue;
+    if (c.same_board_repost_count <= 0 && c.reappeared_count <= 0) continue;
     let row = byCompany.get(c.norm_company);
     if (!row) {
       row = {
         company: c.company,
         normCompany: c.norm_company,
-        entityKind: c.entity_kind,
+        entityKind: kind,
         roleCount: 0,
-        extraDuplicateUrls: 0,
-        totalDistinctUrls: 0,
+        sameBoardReposts: 0,
         reappearedCount: 0,
         applicationsCount: 0,
         interviewCount: 0,
@@ -1552,186 +1358,201 @@ export function getMarketForensicsReport(
       byCompany.set(c.norm_company, row);
     }
     row.roleCount += 1;
-    row.extraDuplicateUrls += extra;
-    row.totalDistinctUrls += c.distinct_url_count;
+    row.sameBoardReposts += c.same_board_repost_count;
     row.reappearedCount += c.reappeared_count;
     row.applicationsCount += c.applications_count;
     row.interviewCount += c.interview_count;
     row.rejectionCount += c.rejection_count;
   }
-
   const topReposters = [...byCompany.values()]
     .sort(
       (a, b) =>
-        b.extraDuplicateUrls - a.extraDuplicateUrls ||
+        b.sameBoardReposts - a.sameBoardReposts ||
         b.reappearedCount - a.reappearedCount ||
         b.roleCount - a.roleCount ||
         a.company.localeCompare(b.company),
     )
     .slice(0, topLimit);
 
-  // 4. Applications -> ghostingComparison + platformHarvesterApps
+  // 4. Applications -> ghosting
   const appRows = db
     .prepare(
-      `SELECT a.gig_key, a.stage, g.company, g.title, g.status, g.outcome_reason, g.reappeared_at
+      `SELECT a.gig_key, a.stage, a.submitted_at, a.date_known,
+              g.company, g.status, g.outcome_reason, g.reappeared_at
        FROM applications a
        JOIN gigs g ON g.key = a.gig_key`,
     )
     .all() as Array<{
     gig_key: string;
-    stage: string;
+    stage: ApplicationStage;
+    submitted_at: string;
+    date_known: number;
     company: string | null;
-    title: string;
     status: string;
     outcome_reason: string | null;
     reappeared_at: string | null;
   }>;
+  const reappliedAt = new Map<string, string[]>();
+  for (const h of db
+    .prepare(`SELECT gig_key, at FROM application_stage_history WHERE kind = 'stage' AND to_stage = 'applied'`)
+    .all() as Array<{ gig_key: string; at: string }>) {
+    const list = reappliedAt.get(h.gig_key) ?? [];
+    list.push(h.at);
+    reappliedAt.set(h.gig_key, list);
+  }
 
   let platformHarvesterApps = 0;
-  const cohortReposted = { silent: 0, expired: 0, rejected: 0, advanced: 0 };
-  const cohortSameId = { silent: 0, expired: 0, rejected: 0, advanced: 0 };
-  const cohortSingle = { silent: 0, expired: 0, rejected: 0, advanced: 0 };
+  const all = emptyCounts();
+  const relist = emptyCounts();
+  let reapplied = 0;
+  const relistUndated = emptyCounts();
+  const multiId = emptyCounts();
+  const single = emptyCounts();
+  const bands: AgeBands = { "0-7": 0, "8-14": 0, "15-30": 0, "over-30": 0, dated: 0, undated: 0 };
 
   for (const app of appRows) {
-    if (classifyEntityKind(app.company) === "platform_harvester" && app.company) {
+    if (isHarvester(app.company)) {
       platformHarvesterApps += 1;
-      const entry = ensurePlatformEntry(app.company);
-      entry.appCount += 1;
+      ensurePlatformEntry(app.company!, "owner_list").appCount += 1;
     }
-
     const outcome = classifyApplicationOutcome(app.stage, app.status, app.outcome_reason);
-    const sameIdReappeared = app.reappeared_at !== null;
-    let inMultiOrReappearedChain = gigInRepostChain.has(app.gig_key) || sameIdReappeared;
+    all[outcome] += 1;
+    const dated = app.date_known !== 0;
 
-    // Also match via chain_key even if sync hasn't linked this exact member yet
-    if (!inMultiOrReappearedChain) {
-      const k = repostChainKey(app.company, app.title);
-      if (k) {
-        const chain = chainByKey.get(k.chainKey);
-        if (chain && (chain.distinct_url_count >= 2 || chain.reappeared_count >= 1)) {
-          inMultiOrReappearedChain = true;
-        }
+    if (outcome === "silent" || outcome === "expired") {
+      const submittedMs = parseMs(app.submitted_at);
+      if (dated && submittedMs !== null && Number.isFinite(nowMs)) {
+        bands[ageBand(Math.max(0, Math.floor((nowMs - submittedMs) / DAY_MS)))] += 1;
+        bands.dated += 1;
+      } else {
+        bands.undated += 1;
       }
     }
 
-    if (sameIdReappeared) {
-      cohortSameId[outcome] += 1;
-    }
-    if (inMultiOrReappearedChain) {
-      cohortReposted[outcome] += 1;
+    if (app.reappeared_at !== null && !dated) {
+      relistUndated[outcome] += 1;
+    } else if (app.reappeared_at !== null && app.reappeared_at > app.submitted_at) {
+      relist[outcome] += 1;
+      if ((reappliedAt.get(app.gig_key) ?? []).some((at) => at > app.reappeared_at!)) reapplied += 1;
+    } else if (gigInMultiIdChain.has(app.gig_key)) {
+      multiId[outcome] += 1;
     } else {
-      cohortSingle[outcome] += 1;
+      single[outcome] += 1;
     }
   }
 
-  // 5. Scam incidents -> taxonomy + harvester funnel pairs
+  // 5. Pulled applications: the same function /metrics uses, so the numbers agree.
+  const pullRows = platformPullRates(
+    listGigs({}, { db }),
+    listApplicationLedger({ db }),
+    reportingHistory(listGigs({}, { db }), listStageHistory({}, { db })),
+  );
+  const pullApps = pullRows.reduce((s, r) => s + r.applications, 0);
+  const pullCount = pullRows.reduce((s, r) => s + r.pulls, 0);
+
+  // 6. Incidents
   const allIncidents = db
-    .prepare(
-      `SELECT * FROM scam_incidents ORDER BY occurred_at DESC, created_at DESC, id ASC`,
-    )
+    .prepare(`SELECT ${INCIDENT_COLUMNS} FROM scam_incidents ORDER BY occurred_at DESC, created_at DESC, id ASC`)
     .all() as unknown as ScamIncidentRow[];
-
-  const totalScamIncidents = allIncidents.length;
-  const catCounts = new Map<ScamCategory, { count: number; verifiedCount: number }>();
-  for (const cat of SCAM_CATEGORIES) {
-    catCounts.set(cat, { count: 0, verifiedCount: 0 });
-  }
-
+  const catCounts = new Map<ScamCategory, { count: number; verifiedCount: number }>(
+    SCAM_CATEGORIES.map((cat) => [cat, { count: 0, verifiedCount: 0 }]),
+  );
   const funnelMap = new Map<string, PlatformFunnelPair>();
-
   for (const inc of allIncidents) {
-    const bucket = catCounts.get(inc.category);
-    if (bucket) {
-      bucket.count += 1;
-      if (inc.verified === 1) bucket.verifiedCount += 1;
+    const bucket = catCounts.get(inc.category)!;
+    bucket.count += 1;
+    if (inc.verified === 1) bucket.verifiedCount += 1;
+
+    if (isHarvester(inc.entity_name)) {
+      ensurePlatformEntry(inc.entity_name, "owner_list").incidentCount += 1;
+    } else if (inc.category === "platform_harvest") {
+      ensurePlatformEntry(inc.entity_name, inc.verified === 1 ? "verified_incident" : "unverified_incident")
+        .incidentCount += 1;
     }
 
-    if (
-      inc.category === "platform_harvest" ||
-      classifyEntityKind(inc.entity_name) === "platform_harvester"
-    ) {
-      const entry = ensurePlatformEntry(inc.entity_name);
-      entry.incidentCount += 1;
-    }
-
-    if (inc.platform_funnel_source && inc.platform_funnel_target) {
-      const src = inc.platform_funnel_source.trim();
-      const dst = inc.platform_funnel_target.trim();
-      if (src && dst) {
-        const pairKey = `${foldText(src)}->${foldText(dst)}`;
-        const existingPair = funnelMap.get(pairKey);
-        if (!existingPair) {
-          funnelMap.set(pairKey, {
-            source: src,
-            target: dst,
-            incidentCount: 1,
-            latestOccurredAt: inc.occurred_at,
-          });
-        } else {
-          existingPair.incidentCount += 1;
-          if (inc.occurred_at > existingPair.latestOccurredAt) {
-            existingPair.latestOccurredAt = inc.occurred_at;
-          }
-        }
-      }
+    const src = inc.platform_funnel_source?.trim();
+    const dst = inc.platform_funnel_target?.trim();
+    if (src && dst) {
+      const pairKey = `${foldText(src)}->${foldText(dst)}`;
+      const pair = funnelMap.get(pairKey) ?? {
+        source: src,
+        target: dst,
+        incidentCount: 0,
+        verifiedCount: 0,
+        latestOccurredAt: inc.occurred_at,
+      };
+      pair.incidentCount += 1;
+      if (inc.verified === 1) pair.verifiedCount += 1;
+      if (inc.occurred_at > pair.latestOccurredAt) pair.latestOccurredAt = inc.occurred_at;
+      funnelMap.set(pairKey, pair);
     }
   }
 
-  const byCategory: ScamCategoryCount[] = SCAM_CATEGORIES.map((category) => {
-    const c = catCounts.get(category)!;
-    return { category, count: c.count, verifiedCount: c.verifiedCount };
-  }).sort((a, b) => b.count - a.count || a.category.localeCompare(b.category));
-
-  const recentIncidents = allIncidents
-    .filter((i) => i.verified === 1)
-    .slice(0, 25)
-    .map(mapIncidentRow);
-
-  const platforms = [...platformStatsMap.values()].sort(
-    (a, b) =>
-      b.appCount +
-      b.incidentCount +
-      b.gigCount -
-      (a.appCount + a.incidentCount + a.gigCount) || a.platform.localeCompare(b.platform),
+  const byCategory = SCAM_CATEGORIES.map((category) => ({ category, ...catCounts.get(category)! })).sort(
+    (a, b) => b.count - a.count || a.category.localeCompare(b.category),
   );
-
-  const funnels = [...funnelMap.values()].sort(
-    (a, b) =>
-      b.incidentCount - a.incidentCount || b.latestOccurredAt.localeCompare(a.latestOccurredAt),
-  );
-
-  const topChains = allChainRows.slice(0, 20).map((r) => mapChainRow(r));
 
   return {
     generatedAt,
     analyticsOnly: true,
+    anonymized: false,
     kpis: {
-      totalGigs,
+      totalGigs: gigsRows.length,
       unavailableCount,
-      unavailablePct: pct(unavailableCount, totalGigs),
+      unavailablePct: pct(unavailableCount, gigsRows.length),
       reappearedCount,
-      reappearedPct: pct(reappearedCount, totalGigs),
-      multiUrlRoleCount,
-      totalRepostChains,
-      totalScamIncidents,
+      reappearedPct: pct(reappearedCount, gigsRows.length),
+      multiIdRoleCount,
+      totalRepostChains: allChainRows.length,
+      totalScamIncidents: allIncidents.length,
+      verifiedScamIncidents: allIncidents.filter((i) => i.verified === 1).length,
       platformHarvesterGigs,
       platformHarvesterApps,
     },
-    topReposters,
-    ghostingComparison: {
-      repostedOrReappeared: buildCohortStats(cohortReposted),
-      sameIdReappeared: buildCohortStats(cohortSameId),
-      singlePosting: buildCohortStats(cohortSingle),
+    ghosting: {
+      definition: GHOSTING_DEFINITION,
+      all: breakdown(all),
+      ageBands: bands,
+      cohorts: {
+        sameIdRelist: { ...breakdown(relist), reapplied },
+        sameIdRelistUndated: breakdown(relistUndated),
+        multiIdRepost: breakdown(multiId),
+        singlePosting: breakdown(single),
+      },
     },
+    pulls: {
+      definition: PULL_DEFINITION,
+      applications: pullApps,
+      pulls: pullCount,
+      pullRatePct: pct(pullCount, pullApps),
+      byPlatform: pullRows
+        .map((r) => ({
+          platform: r.platform,
+          applications: r.applications,
+          pulls: r.pulls,
+          pullRatePct: pct(r.pulls, r.applications),
+        }))
+        .sort((a, b) => b.applications - a.applications || a.platform.localeCompare(b.platform)),
+    },
+    topReposters,
     platformHarvesterFunnels: {
-      platforms,
-      funnels,
+      platforms: [...platformStatsMap.values()].sort(
+        (a, b) =>
+          b.appCount + b.incidentCount + b.gigCount - (a.appCount + a.incidentCount + a.gigCount) ||
+          a.platform.localeCompare(b.platform),
+      ),
+      funnels: [...funnelMap.values()].sort(
+        (a, b) => b.incidentCount - a.incidentCount || b.latestOccurredAt.localeCompare(a.latestOccurredAt),
+      ),
     },
     scamTaxonomy: {
       byCategory,
-      recentIncidents,
+      recentIncidents: allIncidents
+        .filter((i) => i.verified === 1)
+        .slice(0, 25)
+        .map(mapIncidentRow),
     },
-    topChains,
+    topChains: allChainRows.slice(0, 20).map((r) => mapChainRow(r)),
   };
 }
 
@@ -1755,119 +1576,189 @@ const SCAM_CATEGORY_LABELS: Record<ScamCategory, string> = {
 };
 
 /**
- * Generates a clean Freefall-ready Markdown market forensics report.
- * Pass `{ anonymize: true }` to replace company/entity/sender identifiers
- * with deterministic anonymized labels while keeping all quantitative metrics.
+ * The report with every company, platform and role name replaced by a
+ * stable label ("Platform Harvester #1"), and no free text: incidents are
+ * exported as category counts only (no summaries, excerpts, URLs, domains
+ * or gig keys), chains without titles, notes or members. Used for both the
+ * JSON and the Markdown export.
  */
-export function toMarkdownReport(
-  report: MarketForensicsReport,
-  opts: { anonymize?: boolean } = {},
-): string {
-  const anonymize = opts.anonymize === true;
-  const anonNames = new Map<string, string>();
-  const kindCounters: Record<EntityKind, number> = {
-    employer: 0,
-    staffing_agency: 0,
-    aggregator: 0,
-    platform_harvester: 0,
+export function anonymizeReport(report: MarketForensicsReport): MarketForensicsReport {
+  const labels = new Map<string, string>();
+  const counters: Record<EntityKind, number> = { employer: 0, staffing_agency: 0, aggregator: 0, platform_harvester: 0 };
+  const label = (name: string, kind: EntityKind): string => {
+    const key = canonicalCompanyKey(name) || foldText(name).trim() || name;
+    const existing = labels.get(key);
+    if (existing) return existing;
+    counters[kind] += 1;
+    const out = `${ENTITY_KIND_LABELS[kind]} #${counters[kind]}`;
+    labels.set(key, out);
+    return out;
   };
 
-  const labelEntity = (name: string, kind?: EntityKind): string => {
-    if (!anonymize) return name;
-    const key = foldText(name).trim() || name;
-    const existing = anonNames.get(key);
-    if (existing) return existing;
-    const resolvedKind = kind ?? classifyEntityKind(name);
-    kindCounters[resolvedKind] += 1;
-    const label = `${ENTITY_KIND_LABELS[resolvedKind]} #${kindCounters[resolvedKind]}`;
-    anonNames.set(key, label);
-    return label;
+  return {
+    ...report,
+    anonymized: true,
+    topReposters: report.topReposters.map((r) => {
+      const name = label(r.company, r.entityKind);
+      return { ...r, company: name, normCompany: name };
+    }),
+    platformHarvesterFunnels: {
+      platforms: report.platformHarvesterFunnels.platforms.map((p) => {
+        const name = label(p.platform, "platform_harvester");
+        return { ...p, platform: name, normCompany: name };
+      }),
+      funnels: report.platformHarvesterFunnels.funnels.map((f) => ({
+        ...f,
+        source: label(f.source, "platform_harvester"),
+        target: label(f.target, "platform_harvester"),
+      })),
+    },
+    scamTaxonomy: { byCategory: report.scamTaxonomy.byCategory, recentIncidents: [] },
+    topChains: report.topChains.map((c, i) => {
+      const name = label(c.company, c.entityKind);
+      const role = `Role #${i + 1}`;
+      return {
+        ...c,
+        chainKey: `${name}|${role}`,
+        company: name,
+        normCompany: name,
+        title: role,
+        normTitle: role,
+        notes: null,
+        members: undefined,
+      };
+    }),
   };
+}
+
+function nOf(part: number, total: number): string {
+  return `${part} of ${total} (${pct(part, total)}%)`;
+}
+
+/**
+ * Markdown snapshot of the report. With `{ anonymize: true }` it renders
+ * anonymizeReport(): labels instead of names, incident category counts
+ * only. Every percentage is printed with its numerator and denominator.
+ */
+export function toMarkdownReport(
+  input: MarketForensicsReport,
+  opts: { anonymize?: boolean } = {},
+): string {
+  const report = opts.anonymize === true && !input.anonymized ? anonymizeReport(input) : input;
+  const anonymize = report.anonymized;
+  const k = report.kpis;
+  const g = report.ghosting;
 
   const lines: string[] = [];
   lines.push("# GigRadar Market Forensics Snapshot");
   lines.push("");
   lines.push(
-    `> Generated: ${report.generatedAt} | Mode: Analytics-Only (Non-Blocking) | Scope: ${anonymize ? "Anonymized Public Export" : "Named Forensics Export"}`,
+    `> Generated: ${report.generatedAt} | Mode: Analytics-Only (Non-Blocking) | Scope: ${anonymize ? "Anonymized Export (category counts only)" : "Named Export"}`,
   );
-  lines.push("");
-  lines.push("## Executive KPIs");
-  lines.push("");
-  lines.push("| Metric | Value |");
-  lines.push("| --- | --- |");
-  lines.push(`| Total Tracked Listings | ${report.kpis.totalGigs} |`);
-  lines.push(
-    `| Listings Pulled (Unavailable) | ${report.kpis.unavailableCount} (${report.kpis.unavailablePct}%) |`,
-  );
-  lines.push(
-    `| Pulled & Reappeared | ${report.kpis.reappearedCount} (${report.kpis.reappearedPct}%) |`,
-  );
-  lines.push(
-    `| Multi-ID Reposted Roles | ${report.kpis.multiUrlRoleCount} (across ${report.kpis.totalRepostChains} tracked chains) |`,
-  );
-  lines.push(
-    `| Platform-Harvester Listings / Apps | ${report.kpis.platformHarvesterGigs} gigs / ${report.kpis.platformHarvesterApps} apps |`,
-  );
-  lines.push(`| Verified & Logged Scam Incidents | ${report.kpis.totalScamIncidents} |`);
   lines.push("");
 
-  lines.push("## Ghosting Rate Comparison (Application Outcomes)");
+  lines.push("## Ghosting");
   lines.push("");
-  lines.push("| Cohort | N | Silent | Expired | Rejected | Advanced | Ghosted + Expired |");
-  lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
-  const cohorts: Array<[string, GhostingCohortStats]> = [
-    ["Reposted / Reappeared", report.ghostingComparison.repostedOrReappeared],
-    ["Same-ID Reappeared", report.ghostingComparison.sameIdReappeared],
-    ["Single-Posting", report.ghostingComparison.singlePosting],
-  ];
-  for (const [label, c] of cohorts) {
-    lines.push(
-      `| ${label} | ${c.total} | ${c.silent} (${c.silentPct}%) | ${c.expired} (${c.expiredPct}%) | ${c.rejected} (${c.rejectedPct}%) | ${c.advanced} (${c.advancedPct}%) | ${c.ghostedOrExpiredPct}% |`,
-    );
+  lines.push(`_${g.definition}_`);
+  lines.push("");
+  lines.push(`**No response: ${nOf(g.all.noResponse, g.all.total)} applications.**`);
+  lines.push("");
+  lines.push("| Outcome | Applications | Share of all |");
+  lines.push("| --- | ---: | ---: |");
+  lines.push(`| No reply, listing still up (silent) | ${g.all.silent} | ${nOf(g.all.silent, g.all.total)} |`);
+  lines.push(`| No reply, listing pulled (expired) | ${g.all.expired} | ${nOf(g.all.expired, g.all.total)} |`);
+  lines.push(`| Rejected | ${g.all.rejected} | ${nOf(g.all.rejected, g.all.total)} |`);
+  lines.push(`| Positive reply | ${g.all.positive} | ${nOf(g.all.positive, g.all.total)} |`);
+  lines.push(`| Withdrawn (not ghosting, not a reply) | ${g.all.withdrawn} | ${nOf(g.all.withdrawn, g.all.total)} |`);
+  lines.push("");
+  lines.push(
+    `Age of no-response applications (days since sent; ${g.ageBands.undated} with an unknown send date left out):`,
+  );
+  lines.push("");
+  lines.push("| Age | No response |");
+  lines.push("| --- | ---: |");
+  for (const band of ["0-7", "8-14", "15-30", "over-30"] as const) {
+    lines.push(`| ${band} days | ${nOf(g.ageBands[band], g.ageBands.dated)} |`);
   }
   lines.push("");
 
-  lines.push("## Top Repeat-Reposting Entities");
+  lines.push("### Cohorts by listing pattern (disjoint; totals add up to all applications)");
+  lines.push("");
+  lines.push("| Cohort | N | No response | Silent | Expired | Rejected | Positive | Withdrawn |");
+  lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+  const cohorts: Array<[string, OutcomeBreakdown]> = [
+    ["Applied, then pulled and back under the same id", g.cohorts.sameIdRelist],
+    ["Same id back, application date unknown", g.cohorts.sameIdRelistUndated],
+    ["Role under 2+ listing ids on one board", g.cohorts.multiIdRepost],
+    ["Single posting", g.cohorts.singlePosting],
+  ];
+  for (const [name, c] of cohorts) {
+    lines.push(
+      `| ${name} | ${c.total} | ${nOf(c.noResponse, c.total)} | ${c.silent} | ${c.expired} | ${c.rejected} | ${c.positive} | ${c.withdrawn} |`,
+    );
+  }
+  lines.push("");
+  lines.push(
+    `Re-applied after the same-id relist: ${nOf(g.cohorts.sameIdRelist.reapplied, g.cohorts.sameIdRelist.total)}.`,
+  );
+  lines.push("");
+
+  lines.push("## Listings and pulls");
+  lines.push("");
+  lines.push("| Metric | Value |");
+  lines.push("| --- | --- |");
+  lines.push(`| Tracked listings | ${k.totalGigs} |`);
+  lines.push(`| Listings pulled now | ${nOf(k.unavailableCount, k.totalGigs)} |`);
+  lines.push(`| Listings pulled and back under the same id | ${nOf(k.reappearedCount, k.totalGigs)} |`);
+  lines.push(`| Roles under 2+ listing ids on one board | ${k.multiIdRoleCount} (of ${k.totalRepostChains} tracked chains) |`);
+  lines.push(`| Applications pulled by the employer | ${nOf(report.pulls.pulls, report.pulls.applications)} |`);
+  lines.push(`| Owner-listed harvester listings / applications | ${k.platformHarvesterGigs} / ${k.platformHarvesterApps} |`);
+  lines.push(`| Incidents logged (verified) | ${k.totalScamIncidents} (${k.verifiedScamIncidents}) |`);
+  lines.push("");
+  lines.push(`_Pulled: ${report.pulls.definition}_`);
+  lines.push("");
+
+  lines.push("## Top repeat-reposting companies (staffing agencies excluded)");
   lines.push("");
   if (report.topReposters.length === 0) {
     lines.push("_No repeat-reposting chains detected yet._");
   } else {
-    lines.push("| Entity | Kind | Roles | Extra Duplicate URLs | Reappeared | Apps | Interviews |");
+    lines.push("| Company | Kind | Roles | Same-board reposts | Same-id relists | Apps | Interviews |");
     lines.push("| --- | --- | ---: | ---: | ---: | ---: | ---: |");
     for (const r of report.topReposters) {
       lines.push(
-        `| ${labelEntity(r.company, r.entityKind)} | ${ENTITY_KIND_LABELS[r.entityKind]} | ${r.roleCount} | +${r.extraDuplicateUrls} | ${r.reappearedCount} | ${r.applicationsCount} | ${r.interviewCount} |`,
+        `| ${r.company} | ${ENTITY_KIND_LABELS[r.entityKind]} | ${r.roleCount} | ${r.sameBoardReposts} | ${r.reappearedCount} | ${r.applicationsCount} | ${r.interviewCount} |`,
       );
     }
   }
   lines.push("");
 
-  lines.push("## Platform-Harvester & Talent-Pool Funnels");
+  lines.push("## Platform harvesters and talent-pool funnels");
+  lines.push("");
+  const platforms = report.platformHarvesterFunnels.platforms;
+  if (platforms.length === 0) {
+    lines.push("_No platform-harvester activity recorded (the list is the owner's, in config)._");
+  } else {
+    lines.push("| Platform | Basis | Gigs | Apps | Chains | Same-id relists | Incidents |");
+    lines.push("| --- | --- | ---: | ---: | ---: | ---: | ---: |");
+    for (const p of platforms) {
+      const basis = p.basis === "owner_list" ? "owner's list" : p.verified ? "verified incident" : "unverified";
+      lines.push(
+        `| ${p.platform} | ${basis} | ${p.gigCount} | ${p.appCount} | ${p.chainCount} | ${p.reappearedCount} | ${p.incidentCount} |`,
+      );
+    }
+  }
   lines.push("");
   if (report.platformHarvesterFunnels.funnels.length > 0) {
-    lines.push("### Observed Bait-and-Switch Funnels");
-    lines.push("");
+    lines.push("| Funnel | Incidents | Verified |");
+    lines.push("| --- | ---: | ---: |");
     for (const f of report.platformHarvesterFunnels.funnels) {
-      lines.push(
-        `- **${labelEntity(f.source, "platform_harvester")} -> ${labelEntity(f.target, "platform_harvester")}**: ${f.incidentCount} incident${f.incidentCount === 1 ? "" : "s"} (latest: ${f.latestOccurredAt.slice(0, 10)})`,
-      );
+      lines.push(`| ${f.source} -> ${f.target} | ${f.incidentCount} | ${f.verifiedCount} |`);
     }
     lines.push("");
   }
-  if (report.platformHarvesterFunnels.platforms.length === 0) {
-    lines.push("_No platform-harvester activity recorded yet._");
-  } else {
-    lines.push("| Platform | Gigs | Apps | Chains | Reappeared | Incidents |");
-    lines.push("| --- | ---: | ---: | ---: | ---: | ---: |");
-    for (const p of report.platformHarvesterFunnels.platforms) {
-      lines.push(
-        `| ${labelEntity(p.platform, "platform_harvester")} | ${p.gigCount} | ${p.appCount} | ${p.chainCount} | ${p.reappearedCount} | ${p.incidentCount} |`,
-      );
-    }
-  }
-  lines.push("");
 
-  lines.push("## Fraud, Scam & Market Weirdness Taxonomy");
+  lines.push("## Incident taxonomy");
   lines.push("");
   lines.push("| Category | Total | Verified |");
   lines.push("| --- | ---: | ---: |");
@@ -1880,19 +1771,17 @@ export function toMarkdownReport(
   }
   lines.push("");
 
-  if (report.scamTaxonomy.recentIncidents.length > 0) {
-    lines.push("### Verified Incident Receipts");
+  if (!anonymize && report.scamTaxonomy.recentIncidents.length > 0) {
+    lines.push("### Verified incidents (each with a stored evidence reference)");
     lines.push("");
     for (const inc of report.scamTaxonomy.recentIncidents) {
-      const entity = labelEntity(inc.entityName);
       const funnel =
         inc.platformFunnelSource && inc.platformFunnelTarget
-          ? ` [${labelEntity(inc.platformFunnelSource, "platform_harvester")} -> ${labelEntity(inc.platformFunnelTarget, "platform_harvester")}]`
+          ? ` [${inc.platformFunnelSource} -> ${inc.platformFunnelTarget}]`
           : "";
-      const senderNote =
-        !anonymize && inc.senderDomain ? ` (domain: \`${inc.senderDomain}\`)` : "";
+      const domain = inc.senderDomain ? ` (domain: \`${inc.senderDomain}\`)` : "";
       lines.push(
-        `- **${inc.occurredAt.slice(0, 10)}** | \`${inc.category}\` | **${entity}**${funnel}${senderNote}: ${inc.summary}`,
+        `- **${inc.occurredAt.slice(0, 10)}** | \`${inc.category}\` | **${inc.entityName}**${funnel}${domain}: ${inc.summary}`,
       );
     }
     lines.push("");

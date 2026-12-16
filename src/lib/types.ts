@@ -477,8 +477,24 @@ export interface ApplicationTerms {
   availableWeeklyHours: number;
 }
 
+/**
+ * The owner's own company lists for the Market Forensics report
+ * (src/lib/store/market-forensics.ts). Empty by default: the core labels
+ * no company. Names match whole company names (case, punctuation and legal
+ * suffix aside), never substrings, so "Ethos" does not label "Ethos Life".
+ */
+export interface MarketForensicsConfig {
+  /** Talent-pool / platform-harvester brands. */
+  platformHarvesters?: string[];
+  /** Job aggregators that relist other employers' roles. */
+  aggregators?: string[];
+  /** Staffing agencies; their roles are left out of the repost ranking. */
+  staffingAgencies?: string[];
+}
+
 export interface Config {
   applicationAnalytics?: { minimumApplications: number };
+  marketForensics?: MarketForensicsConfig;
   content?: ContentConfig;
   /** Optional application compensation and availability preferences in USD. */
   applicationTerms?: ApplicationTerms;

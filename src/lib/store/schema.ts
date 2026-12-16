@@ -17,7 +17,8 @@ CREATE INDEX IF NOT EXISTS idx_tracker_runs_tracker ON tracker_runs(tracker_id, 
 `;
 
 export const MARKET_FORENSICS_SCHEMA_SQL = `
--- Market Forensics (analytics-only cross-ID repost chain tracker + scam incident ledger).
+-- Market Forensics (analytics-only repost chain tracker + scam incident ledger).
+-- No person's name or email is stored; verified = 1 only with an evidence excerpt or URL.
 -- Strictly analytics_only = 1: never gates or blocks re-applying.
 CREATE TABLE IF NOT EXISTS repost_chains (
   chain_key TEXT PRIMARY KEY,
@@ -29,6 +30,7 @@ CREATE TABLE IF NOT EXISTS repost_chains (
     CHECK (entity_kind IN ('employer', 'staffing_agency', 'aggregator', 'platform_harvester')),
   listing_count INTEGER NOT NULL DEFAULT 1,
   distinct_url_count INTEGER NOT NULL DEFAULT 1,
+  same_board_repost_count INTEGER NOT NULL DEFAULT 0,
   reappeared_count INTEGER NOT NULL DEFAULT 0,
   unavailable_count INTEGER NOT NULL DEFAULT 0,
   applications_count INTEGER NOT NULL DEFAULT 0,
@@ -85,8 +87,6 @@ CREATE TABLE IF NOT EXISTS scam_incidents (
     'aggregator_mislabel'
   )),
   entity_name TEXT NOT NULL,
-  sender_name TEXT,
-  sender_email TEXT,
   sender_domain TEXT,
   platform_funnel_source TEXT,
   platform_funnel_target TEXT,
@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS scam_incidents (
   evidence_excerpt TEXT,
   source_channel TEXT NOT NULL DEFAULT 'email'
     CHECK (source_channel IN ('email', 'linkedin', 'board', 'manual', 'scan')),
-  verified INTEGER NOT NULL DEFAULT 1 CHECK (verified IN (0, 1)),
+  verified INTEGER NOT NULL DEFAULT 0 CHECK (verified IN (0, 1)),
   created_at TEXT NOT NULL
 ) STRICT;
 
