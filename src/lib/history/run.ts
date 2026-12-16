@@ -5,7 +5,8 @@
 // Mail is read only when `gmailSince` is given; only then is the config
 // resolved (loadConfig(), for the mailboxes' OAuth clients). Nothing from it
 // is returned or printed: the result names mailboxes by source id and
-// address, and a failed read reports the Gmail API status only.
+// address, and a failed read reports the Gmail API status only. The
+// owner adds mail platforms and noise patterns in `config.historyImport`.
 import fs from "node:fs";
 import { parseGmailMessage } from "../inbox/gmail-sweep.js";
 import { isMailboxSource } from "../inbox/mailboxes.js";
@@ -16,8 +17,10 @@ import type { Config, SourceConfig } from "../types.js";
 import type { InboxMessage } from "../inbox/classify.js";
 import {
   DEFAULT_MAIL_PLATFORMS,
+  historyMailOptions,
   importApplicationHistory,
   type HistoryImportReport,
+  type HistoryMailOptions,
   type HistoryMailbox,
   type MailPlatform,
 } from "./importers.js";
@@ -95,7 +98,7 @@ export interface HistoryRunDeps {
   readFile?: (path: string) => string;
   /** Resolves the config; called only when mail is read. */
   loadConfig?: () => Config;
-  readMailbox?: (source: SourceConfig, since: string) => Promise<HistoryMailbox>;
+  readMailbox?: (source: SourceConfig, since: string, opts: GmailHistoryOptions) => Promise<HistoryMailbox>;
 }
 
 function sinceDate(value: string): string {
@@ -122,9 +125,12 @@ export async function runApplicationHistoryImport(args: HistoryImportArgs, deps:
   const mail: HistoryMailbox[] = [];
   const mailboxesRead: HistoryImportRun["mailboxesRead"] = [];
   const mailboxErrors: HistoryImportRun["mailboxErrors"] = [];
+  let mailOptions: HistoryMailOptions = {};
   if (args.gmailSince) {
     const since = sinceDate(args.gmailSince);
     const config = (deps.loadConfig ?? (await import("../config/load.js")).loadConfig)();
+    // The owner's platforms and noise patterns (config.historyImport) add to the built-in ones.
+    mailOptions = historyMailOptions(config.historyImport);
     const sources = config.sources.filter((s) => s.enabled && s.kind === "gmail-digest" && isMailboxSource(s) &&
       (!args.mailboxes?.length || args.mailboxes.includes(s.id)));
     if (args.mailboxes?.length) {
@@ -132,10 +138,10 @@ export async function runApplicationHistoryImport(args: HistoryImportArgs, deps:
         mailboxErrors.push({ sourceId: id, error: "no enabled Gmail mailbox source with this id" });
       }
     }
-    const read = deps.readMailbox ?? ((source: SourceConfig, day: string) => readGmailHistory(source, day));
+    const read = deps.readMailbox ?? readGmailHistory;
     for (const source of sources) {
       try {
-        const box = await read(source, since);
+        const box = await read(source, since, { platforms: mailOptions.platforms });
         mail.push(box);
         mailboxesRead.push({ sourceId: source.id, mailbox: box.mailbox, messages: box.messages.length });
       } catch (e) {
@@ -144,6 +150,6 @@ export async function runApplicationHistoryImport(args: HistoryImportArgs, deps:
     }
   }
 
-  const report = importApplicationHistory({ linkedinCsv, mail, cohorts, dryRun: args.dryRun }, opts);
+  const report = importApplicationHistory({ linkedinCsv, mail, cohorts, dryRun: args.dryRun, ...mailOptions }, opts);
   return { report, mailboxesRead, mailboxErrors };
 }

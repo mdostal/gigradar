@@ -34,6 +34,7 @@ import {
 import type { ApplicationStage } from "../store/application-stages.js";
 import { getDb, withTransaction } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
+import type { HistoryImportConfig } from "../types.js";
 
 // ---------------------------------------------------------------- CSV ----
 
@@ -306,6 +307,18 @@ export interface HistoryMailClassification {
 export interface HistoryMailOptions {
   platforms?: readonly MailPlatform[];
   noise?: readonly RegExp[];
+}
+
+/**
+ * The mail rules with the owner's additions from `Config.historyImport`:
+ * their platforms first (so a domain they name wins), then the built-in
+ * ones; the built-in noise, then theirs (case-insensitive).
+ */
+export function historyMailOptions(extra: HistoryImportConfig | undefined): Required<HistoryMailOptions> {
+  return {
+    platforms: [...(extra?.mailPlatforms ?? []), ...DEFAULT_MAIL_PLATFORMS],
+    noise: [...DEFAULT_NOISE_PATTERNS, ...(extra?.noisePatterns ?? []).map((source) => new RegExp(source, "i"))],
+  };
 }
 
 const RECEIPT_SUBJECT = /\byour application (?:was|has been) (?:sent|submitted|received)\b|\bapplication (?:sent|submitted|received)\b|\b(?:thank you|thanks) for (?:applying|your application|your interest)\b|\bwe(?:'ve| have)? received your application\b/i;
