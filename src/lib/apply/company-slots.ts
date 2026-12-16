@@ -200,14 +200,14 @@ export function planCompanySlots(company: string, config: ConfigSource, opts: Op
   });
 }
 
-/** Re-plans every employer with open roles or existing locks. Returns only budgeted employers. */
+/** Re-plans every employer with open roles or existing locks. Unbudgeted employers come back with `budgeted: false`. */
 export function rebalanceAllCompanySlots(config: ConfigSource, opts: Options = {}): CompanySlotPlan[] {
   const db = opts.db ?? getDb();
   const now = new Date(opts.now ?? Date.now()).toISOString();
   return withTransaction(db, () => {
     const candidates = listSlotCandidates({ db });
     const keys = new Set([...candidates.keys(), ...listLockedCompanyKeys({ db })]);
-    return [...keys].sort().map((key) => plan(key, candidates.get(key) ?? [], config, { db, now })).filter((p) => p.budgeted);
+    return [...keys].sort().map((key) => plan(key, candidates.get(key) ?? [], config, { db, now }));
   });
 }
 

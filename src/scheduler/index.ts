@@ -51,6 +51,7 @@ import { runDailyEpisodeIntake } from "./episodes.js";
 import { runDailyTrackerSync } from "./daily-trackers.js";
 import { startSidecarHealthCheck } from "./sidecar-health.js";
 import { evaluateAutoFire } from "../lib/apply/autofire.js";
+import { checkCompanySlot, rebalanceAllCompanySlots, type CompanySlotPlan } from "../lib/apply/company-slots.js";
 import { attemptSubmit } from "../lib/apply/submit-runner.js";
 import { runRadar, stageApplication } from "../lib/apply/runner.js";
 import { loadConfig } from "../lib/config/load.js";
@@ -371,8 +372,14 @@ export async function runAutoDraft(
   // to isGreenInBandForAnyGroup() so a gig that's a real green+in-band
   // match for a non-primary group is no longer silently skipped. See that
   // function's own doc comment above.
+  //
+  // company-slot budgeting (#434): at an employer with few slots left, only
+  // the best-fit sibling roles (locked, holdback or not: drafting spends
+  // nothing) get an LLM draft; the rest wait on the waitlist.
+  const plans = new Map<string, CompanySlotPlan>(rebalanceAllCompanySlots(config).map((p) => [p.companyKey, p]));
   const eligible = passed
     .filter((r) => isGreenInBandForAnyGroup(r.gig) && getDraftFn(gigKey(r.gig.sourceId, r.gig.externalId)) === undefined)
+    .filter((r) => checkCompanySlot(gigKey(r.gig.sourceId, r.gig.externalId), r.gig.company, config, { plans, allowHoldback: true }).allowed)
     .slice(0, AUTO_DRAFT_CAP);
 
   for (const r of eligible) {

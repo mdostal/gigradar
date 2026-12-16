@@ -1,4 +1,5 @@
 import { evaluateCompanyCap } from "./company-caps.js";
+import { checkCompanySlot } from "./company-slots.js";
 import { applicationProblems } from "../outbound/application.js";
 // Trust math + the full auto-fire decision tree for the
 // graduated-auto-fire-trust epic. See
@@ -335,6 +336,12 @@ export function evaluateAutoFire(
   mode = resolved.mode;
   const company = evaluateCompanyCap(gig.company, config, { db: opts.db, now, excludeGigKey: gigKey });
   if (company.reason) return stop([company.reason]);
+  // At a budgeted employer only a locked best-fit role fires by itself (#434).
+  // An on-approval draft was the owner's own pick, so it is not second-guessed.
+  if (mode === "graduated" || mode === "auto") {
+    const slot = checkCompanySlot(gigKey, gig.company, config, { db: opts.db, now });
+    if (slot.reason) return stop([slot.reason]);
+  }
   if (mode === "manual") {
     return stop([`submit policy is "manual" for this gig (${resolved.from === "override" ? "override" : "policy default"}): nothing is sent automatically`]);
   }
