@@ -91,6 +91,7 @@ export async function draftCoverLetterAction(id: number): Promise<{ text?: strin
       "cover-letter", resume.id, undefined, config.content ?? {}, listConfirmedDraftAnswers(),
       listAvoidedDraftPhrases(), undefined,
       { recipient: choice === "short note" ? settings.recipient || "[Recipient name]" : undefined },
+      config.outbound,
     );
     if (!draft.grounding) return { error: "The draft could not be checked against your saved evidence." };
     const unverified = new Set(draft.grounding.warnings.filter(({ reason }) => UNVERIFIED_CLAIM_REASONS.has(reason)).map(({ sentence }) => sentence));

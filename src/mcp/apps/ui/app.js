@@ -536,7 +536,10 @@
 
   function saveEdits() {
     var key = state.draft.gigKey;
-    return callTool("update_draft_content", { key: key, coverText: state.draftEdits.coverText, answers: state.draftEdits.answers }).then(function () {
+    return callTool("update_draft_content", { key: key, coverText: state.draftEdits.coverText, answers: state.draftEdits.answers }).then(function (saved) {
+      if (saved.content && saved.content.sanitizedChanges) {
+        return loadDraft(key).then(function () { throw new Error("Text normalized. Review the saved wording before approval."); });
+      }
       tellModel("the user edited the draft for gig " + key + ".");
     });
   }
@@ -586,6 +589,8 @@
     var head = h("header", { class: "detail-head" },
       h("h1", null, gig.title || v.gigKey),
       h("p", { class: "muted" }, [gig.company, gig.sourceId, "drafted " + fmtDate(d.generatedAt)].filter(Boolean).join(" · ")),
+      d.content.warnings ? h("p", { class: "warn" }, d.content.warnings.join(", ")) : null,
+      d.content.sanitizedChanges ? h("p", { class: "muted" }, "Text normalized for delivery. Review the saved wording.") : null,
       h("div", { class: "badges" }, badge(d.status, statusKind), d.content.applicationShape ? badge(d.content.applicationShape) : null),
       h("div", { class: "row-actions" },
         gig.url ? button("Open job page ↗", function () { openExternal(gig.url); }, { kind: "ghost" }) : null,

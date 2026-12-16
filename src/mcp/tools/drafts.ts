@@ -38,6 +38,8 @@ import { stageApplication } from "../../lib/apply/runner.js";
 import { reviewDraft } from "../../lib/apply/review.js";
 import { attemptSubmit, type SubmitOutcome } from "../../lib/apply/submit-runner.js";
 import { resolveLlmCredential } from "../../lib/config/env-store.js";
+import { checkApplication } from "../../lib/outbound/application.js";
+import { outboundSettings } from "../../lib/outbound/settings.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { ConfigSchema } from "../../lib/config/schema.js";
 import { raiseIssue } from "../../lib/notify/issues.js";
@@ -150,12 +152,12 @@ export function updateDraftContent(key: string, edits: { coverText?: string; ans
   const coverText = edits.coverText ?? draft.content.coverText;
   const answers = { ...draft.content.answers, ...(edits.answers ?? {}) };
   const changed = coverText !== draft.content.coverText || JSON.stringify(answers) !== JSON.stringify(draft.content.answers);
-  saveDraft(key, {
+  saveDraft(key, checkApplication({
     ...draft.content,
     coverText,
     answers,
     ...(changed && draft.content.grounding ? { grounding: editedGrounding() } : {}),
-  });
+  }, getGig(key), outboundSettings()));
   return withGig(requireDraft("update_draft_content", key));
 }
 

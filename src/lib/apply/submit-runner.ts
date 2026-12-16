@@ -1,3 +1,5 @@
+import { applicationProblems } from "../outbound/application.js";
+import { requireSafeOutbound } from "../outbound/sanitize.js";
 // Carries out one submission through a SubmitAdapter, after asking
 // evaluateAutoFire() (autofire.ts) whether the owner's submit policy
 // allows it. One shared implementation for every trigger: the scheduler
@@ -112,6 +114,7 @@ export async function attemptSubmit(key: string, config: Config, applyProfile: A
     // the adapter's review screen must show exactly that file, or no file
     // at all when no resume is stored.
     const latest = getDraft(key) ?? draft;
+    requireSafeOutbound(applicationProblems(latest.content, gig, config.outbound));
     const stored = applyProfile.resumes ?? [];
     const choice = chooseResume(gig, applyProfile, getResumeOverride(key));
     const problem = stored.length === 0 ? undefined : resumeSubmitProblem(choice, latest.content.resumeId);

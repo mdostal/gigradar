@@ -1,3 +1,5 @@
+import { applicationProblems } from "../outbound/application.js";
+import { requireSafeOutbound } from "../outbound/sanitize.js";
 // Approving or rejecting a draft, for every surface (the dashboard's
 // /drafts page and the MCP server's set_draft_status). One implementation
 // so the "on-approval" submit mode behaves the same wherever the owner
@@ -22,26 +24,28 @@ import { attemptSubmit, type SubmitOutcome } from "./submit-runner.js";
  * missing draft or one that is already submitted or in flight.
  */
 export async function reviewDraft(gigKey: string, status: "approved" | "rejected"): Promise<SubmitOutcome | undefined> {
+  const invalidConfig: SubmitOutcome = {
+    status: "not-submitted", mode: undefined, dryRun: false,
+    reasons: ["Draft approved, but the submit configuration could not be read or validated. Check /config."],
+  };
+  const parsed = (() => {
+    if (status !== "approved") return;
+    try { return ConfigSchema.safeParse(readRawConfig()); }
+    catch { return undefined; }
+  })();
   const db = getDb();
   withTransaction(db, () => {
     const draft = getDraft(gigKey, { db });
     if (draft && (draft.status === "submitted" || draft.status === "submitting")) {
       throw new Error(`draft "${gigKey}" is already "${draft.status}" and can't be re-reviewed`);
     }
+    if (draft && status === "approved") {
+      requireSafeOutbound(applicationProblems(draft.content, getGig(gigKey, { db }), parsed?.success ? parsed.data.outbound : undefined));
+    }
     setDraftStatus(gigKey, status, { db });
   });
   if (status !== "approved") return undefined;
-  const invalidConfig: SubmitOutcome = {
-    status: "not-submitted", mode: undefined, dryRun: false,
-    reasons: ["Draft approved, but the submit configuration could not be read or validated. Check /config."],
-  };
-  let parsed: ReturnType<typeof ConfigSchema.safeParse>;
-  try {
-    parsed = ConfigSchema.safeParse(readRawConfig());
-  } catch {
-    return invalidConfig;
-  }
-  if (!parsed.success) return invalidConfig;
+  if (!parsed?.success) return invalidConfig;
   const gig = getGig(gigKey);
   if (!gig) return undefined;
   const config = parsed.data as Config;
