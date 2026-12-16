@@ -103,6 +103,7 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   db.exec("PRAGMA foreign_keys = ON");
   execWithBusyRetry(db, SCHEMA_SQL, busyTimeoutMs);
   ensureColumn(db, "inbox_followups", "mail_outcome", "TEXT");
+  ensureColumn(db, "inbox_followups", "closure_checked", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "inbox_followups", "sender_domain", "TEXT");
   ensureColumn(db, "inbox_followups", "sender", "TEXT");
   ensureColumn(db, "inbox_followups", "sweep_checked", "INTEGER NOT NULL DEFAULT 0");
@@ -117,6 +118,7 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "gigs", "employment_type", "TEXT");
   ensureColumn(db, "gigs", "matched_profile_ids", "TEXT");
   ensureColumn(db, "gigs", "outcome_reason", "TEXT");
+  ensureColumn(db, "gigs", "outcome_source", "TEXT");
   ensureColumn(db, "gigs", "outcome_note", "TEXT");
   ensureColumn(db, "gigs", "matched_group_ids", "TEXT");
   ensureColumn(db, "gigs", "matched_group_tiers", "TEXT");

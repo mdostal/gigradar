@@ -157,10 +157,10 @@ export function syncStageFromGigStatus(db: DatabaseSync, gigKey: string, status:
 
 /** A gig's outcome was set directly. Same rule as `syncStageFromGigStatus()`. */
 export function syncStageFromOutcome(db: DatabaseSync, gigKey: string, reason: OutcomeReason | null, meta: StageChangeMeta): void {
-  if (reason !== "rejected" && reason !== "withdrawn") return;
+  if (!reason || reason === "expired_unapplied") return;
   const stage = currentStage(db, gigKey);
   if (stage === undefined || outcomeForStage(stage) === reason) return;
-  writeStage(db, gigKey, reason, meta);
+  writeStage(db, gigKey, reason === "rejected" || reason === "withdrawn" ? reason : "expired", meta);
 }
 
 interface BackfillRow {
@@ -232,7 +232,7 @@ export function repairUndatedMailRejections(db: DatabaseSync): void {
       AND f.mail_outcome = 'rejection' AND f.received_at < unixepoch(a.submitted_at, 'subsec') * 1000
       AND NOT EXISTS (
         SELECT 1 FROM inbox_followups newer WHERE newer.gig_key = a.gig_key
-          AND newer.mail_outcome IN ('rejection', 'interview', 'offer', 'assessment')
+          AND newer.mail_outcome IN ('closed', 'rejection', 'interview', 'offer', 'assessment')
           AND (newer.received_at, newer.mail_outcome = 'rejection', newer.message_id, newer.mailbox)
             > (f.received_at, 1, f.message_id, f.mailbox)
       )
@@ -244,7 +244,7 @@ export function repairUndatedMailRejections(db: DatabaseSync): void {
       )
   `).all() as { gig_key: string; message_id: string; received_at: number }[];
   const archive = db.prepare(`UPDATE gigs
-    SET status = 'archived', outcome_reason = 'rejected', outcome_note = 'Decline received in Gmail'
+    SET status = 'archived', outcome_source = 'email', outcome_reason = 'rejected', outcome_note = 'Decline received in Gmail'
     WHERE key = ?`);
   for (const row of rows) {
     writeStage(db, row.gig_key, "rejected", {

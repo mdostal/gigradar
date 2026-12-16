@@ -119,8 +119,8 @@ export function mergeGigs(keepKey: string, duplicateKey: string, opts: DbOption 
     if (secondary && (!primary || String(secondary.stage_updated_at ?? "") > String(primary.stage_updated_at ?? ""))) {
       if (primary) db.prepare("UPDATE applications SET stage = ?, stage_updated_at = ? WHERE gig_key = ?")
         .run(secondary.stage!, secondary.stage_updated_at ?? null, keepKey);
-      db.prepare("UPDATE gigs SET status = ?, outcome_reason = ?, outcome_note = ? WHERE key = ?")
-        .run(duplicate.status!, duplicate.outcome_reason ?? null, duplicate.outcome_note ?? null, keepKey);
+      db.prepare("UPDATE gigs SET status = ?, outcome_source = ?, outcome_reason = ?, outcome_note = ? WHERE key = ?")
+        .run(duplicate.status!, duplicate.outcome_source ?? null, duplicate.outcome_reason ?? null, duplicate.outcome_note ?? null, keepKey);
     }
 
     for (const { discarded, kept } of collisions) {

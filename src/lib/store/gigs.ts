@@ -53,6 +53,7 @@ interface GigRow {
   board_match_source: string | null;
   status: string;
   outcome_reason: string | null;
+  outcome_source: StoredGig["outcomeSource"];
   outcome_note: string | null;
   first_seen: string;
   last_seen: string;
@@ -101,6 +102,7 @@ function toStoredGig(row: GigRow): StoredGig {
     boardMatchScore: row.board_match_score ?? undefined,
     ...(row.board_match_score !== null && { boardMatchSource: row.board_match_source ?? row.source_id }),
     status: row.status as GigStatus,
+    outcomeSource: row.outcome_source ?? null,
     outcomeReason: (row.outcome_reason as OutcomeReason | null) ?? null,
     outcomeNote: row.outcome_note ?? null,
     firstSeen: row.first_seen,
@@ -399,7 +401,7 @@ function flagUnavailableForSource(
   const flagged: string[] = [];
   const flagOnlyStmt = db.prepare("UPDATE gigs SET unavailable_since = :now WHERE key = :key");
   const flagAndArchiveStmt = db.prepare(
-    `UPDATE gigs SET unavailable_since = :now, status = 'archived', outcome_reason = :outcome_reason, outcome_note = :outcome_note WHERE key = :key`,
+    `UPDATE gigs SET unavailable_since = :now, status = 'archived', outcome_source = 'scan', outcome_reason = :outcome_reason, outcome_note = :outcome_note WHERE key = :key`,
   );
   for (const row of stillAvailable) {
     if (seenKeys.has(row.key)) continue;
@@ -467,7 +469,7 @@ function flagClosedGig(db: DatabaseSync, gig: Gig, now: string, closeApplication
   flagOneUnavailable(db, row, now, closeApplications, `was marked closed on ${gig.sourceId}`, {
     flagOnlyStmt: db.prepare("UPDATE gigs SET unavailable_since = :now WHERE key = :key"),
     flagAndArchiveStmt: db.prepare(
-      `UPDATE gigs SET unavailable_since = :now, status = 'archived', outcome_reason = :outcome_reason, outcome_note = :outcome_note WHERE key = :key`,
+      `UPDATE gigs SET unavailable_since = :now, status = 'archived', outcome_source = 'scan', outcome_reason = :outcome_reason, outcome_note = :outcome_note WHERE key = :key`,
     ),
   });
   return row.key;
@@ -716,8 +718,11 @@ export function setOutcome(key: string, reason: OutcomeReason | null, note: stri
   const db = opts.db ?? getDb();
   withTransaction(db, () => {
     const result = db
-      .prepare("UPDATE gigs SET outcome_reason = :outcome_reason, outcome_note = :outcome_note WHERE key = :key")
-      .run({ outcome_reason: reason, outcome_note: note, key });
+      .prepare("UPDATE gigs SET outcome_source = :source, outcome_reason = :outcome_reason, outcome_note = :outcome_note WHERE key = :key")
+      .run({
+        source: reason === null ? null : opts.learnedFrom === "mail" ? "email" : opts.learnedFrom ?? "manual",
+        outcome_reason: reason, outcome_note: note, key,
+      });
     if (Number(result.changes) === 0) {
       throw new Error(`gigradar store: setOutcome: no gig with key "${key}"`);
     }
