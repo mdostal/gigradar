@@ -157,6 +157,8 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `list_consents` | read-only | Every consent a form asked for, verbatim, with the decision and its source. |
 | `record_application` | write, idempotent | Record a sent application with channel, resume, answers, confirmation, optionally the address it went out from (`sentFrom`), and the `atsUrl` and `boardUrl` it was made on, so a later check matches on either. Give the `gigKey`, or the URLs (plus `title` and `company` for a job gigradar has not stored). Never refused for an earlier application. View it under Applied. |
 | `import_applications` | write, idempotent | Record up to 500 applications made elsewhere, without a scan: `url`, `title`, `channel`, `submittedAt`, optional `company`, `atsUrl`, `boardUrl`, `resumeUsed`, `stage`. A legacy tab-separated log imports from the command line with `npm run apply:import-log -- <file.tsv>`. Matched to a stored gig by source id + external id, then URL; otherwise stored under the `import` source. An application already recorded is left as it is. |
+| `import_application_history` | write, open-world | Import application history (#442): `linkedinCsvPath` (a LinkedIn export's `Jobs/Job Applications.csv`, resume and answers kept) and/or `gmailSince` (receipts and rejection-only proof in every enabled Gmail mailbox since that date; noise such as insurance, loans, surveys and welcome mail skipped). Matches what is on record and fills only empty fields; re-running changes nothing. `upsertCohort` stores estimated volume in `application_cohorts`, never as applications. `dryRun` writes nothing. Returns added, enriched, deduped, skippedNoise, unresolved. Also `npm run history:import`. Resolves config only with `gmailSince`. |
+| `list_application_cohorts` | read-only | Estimated, unconfirmed application cohorts (platform, window, verified relayed count, estimated range). Never counted as applications. |
 | `set_application_stage` | write, idempotent | Record a stage after the fact for an existing application: `gigKey`, `stage` (any ledger stage, or `assessment-declined`), optional `at` and `note`. `withdrawn` and `assessment-declined` also mark the gig's assessment invites declined. |
 | `mark_draft_submitted` | write | Record a submission made outside gigradar's submit adapters (by you, or by the agent after `check_submit`), with optional `channel`, `atsUrl` and `boardUrl`. Sends nothing itself. |
 | `generate_prep_packet` | write | Generate and store an interview prep packet (LLM). |
@@ -255,8 +257,9 @@ count above the authorized cap, `mark_draft_submitted` raises an issue.
 What no tool can do, by design:
 
 - **Return a resolved secret.** Only the pipeline tools (`run_scan`,
-  `reconcile_statuses`, `retry_source`) resolve config; every other tool
-  reads the raw document.
+  `reconcile_statuses`, `retry_source`) and `import_application_history`
+  with `gmailSince` (to sign in to the mailboxes) resolve config; every
+  other tool reads the raw document.
 - **Edit the apply profile, source settings or the LLM key.** Use the
   local page (`/`) for those.
 
