@@ -26,6 +26,7 @@
     "scheduler": "NODE_OPTIONS=--experimental-sqlite tsx src/scheduler/index.ts",
     "apply:drain": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/drain-cli.ts",
     "apply:check": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/check-cli.ts",
+    "outcomes:rebuild": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/metrics/outcome-trend-cli.ts",
     "apply:import-log": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/import-log-cli.ts",
     "sources:import": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/sources/import-cli.ts",
     "sources:board-check": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/sources/board-check-cli.ts",

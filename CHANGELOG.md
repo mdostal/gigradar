@@ -15,6 +15,16 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Weekly outcome trend (PANT-2769).** `outcome_weekly_snapshots` keeps
+  one row per ISO week: applications sent, replies, screens, interviews,
+  assessments, proposals, offers, rejections, expired and pulled listings,
+  also per channel group, computed from `applications` and
+  `application_stage_history`. An event lands in the week of its own `at`,
+  however late it was recorded. The scheduler rewrites the current and
+  previous week hourly; `npm run outcomes:rebuild [-- --from <date>]`
+  rebuilds past weeks and gives identical rows on every run.
+  `get_scoreboard` returns the series as `weeklyTrend` with `trend: true`.
+
 - **Adaptive voice and text career interview (PANT-2179).** An interview
   started without a topic runs chapter by chapter, paced to the owner's
   career depth (`early_career`, `mid_career`, `staff_exec`, detected from

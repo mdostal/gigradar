@@ -695,11 +695,113 @@
           })) : null));
   }
 
+  // ---------- scoreboard ----------
+
+  var SCORE_RANGES = ["7d", "30d", "90d", "all"];
+  var AGE_LABELS = { "0-7": "0–7 days", "8-14": "8–14 days", "15-30": "15–30 days", "over-30": "Over 30 days", undated: "Undated" };
+
+  function fmtPct(rate) {
+    return rate === null || rate === undefined ? "—" : (Math.round(rate * 1000) / 10) + "%";
+  }
+
+  function stat(label, n) {
+    return h("div", { class: "tile" }, h("span", { class: "tile-n" }, String(n)), h("span", { class: "tile-l" }, label));
+  }
+
+  /** A small table: header row plus rows of cells (strings or numbers). */
+  function scoreTable(head, rows) {
+    return h("table", { class: "score" },
+      h("thead", {}, h("tr", {}, head.map(function (c, i) { return h("th", { class: i ? "num" : null }, c); }))),
+      h("tbody", {}, rows.map(function (r) {
+        return h("tr", {}, r.map(function (c, i) { return h("td", { class: i ? "num" : null }, c === null || c === undefined ? "—" : String(c)); }));
+      })));
+  }
+
+  /** Bars for a dense series of { date, total } buckets; heights are set through style properties, not markup. */
+  function bars(buckets, label) {
+    var max = buckets.reduce(function (m, b) { return Math.max(m, b.total); }, 0) || 1;
+    return h("div", { class: "bars", role: "img", "aria-label": label },
+      buckets.map(function (b) {
+        var bar = h("span", { class: "bar", title: b.date + ": " + b.total });
+        bar.style.height = Math.round((b.total / max) * 100) + "%";
+        return bar;
+      }));
+  }
+
+  function renderScoreboard() {
+    var data = state.scoreboard;
+    if (!data) return h("p", { class: "muted" }, "Loading scoreboard…");
+    var done = data.done, flight = data.inFlight, out = data.outcomes, resp = out.response;
+    var label = function (id) { return (data.groups.find(function (g) { return g.id === id; }) || { label: id }).label; };
+    var seg = h("div", { class: "seg", role: "group", "aria-label": "Date range" }, SCORE_RANGES.map(function (r) {
+      return h("button", {
+        type: "button", class: "seg-btn" + (data.range === r ? " active" : ""), disabled: !!state.busy,
+        onclick: function () {
+          act("Loading scoreboard", function () {
+            return callTool("get_scoreboard", { range: r }).then(function (next) { state.scoreboard = next; });
+          });
+        },
+      }, r === "all" ? "All time" : r);
+    }));
+    var recentWeeks = done.byWeek.slice(-8).reverse();
+    return h("section", {},
+      h("h1", {}, "Applications scoreboard"),
+      h("div", { class: "controls" }, seg),
+      h("p", { class: "headline" },
+        h("strong", {}, fmtPct(resp.noResponseRate) + " no response"),
+        " · " + resp.noResponse + " of " + resp.total + " applications got no reply (ghosted, expired listings included). " +
+          resp.replied + " replied, " + resp.withdrawn + " withdrawn."),
+      h("article", { class: "card" },
+        h("h2", {}, "Done"),
+        h("div", { class: "tiles" },
+          stat("Applications", done.total),
+          stat("Undated", done.undated),
+          done.undatedNotInRange ? stat("Undated, not in range", done.undatedNotInRange) : null),
+        done.byDay.length ? bars(done.byDay, "Applications per day") : null,
+        done.undated ? h("p", { class: "muted" }, done.undated + " undated application(s) count in the total but not in the daily chart.") : null,
+        scoreTable(["Channel", "Applications"], data.groups.map(function (g) { return [g.label, done.byGroup[g.id]]; })),
+        recentWeeks.length ? h("details", {},
+          h("summary", {}, "Per week"),
+          scoreTable(["Week of"].concat(data.groups.map(function (g) { return g.label; })).concat(["Total"]),
+            recentWeeks.map(function (w) {
+              return [w.date].concat(data.groups.map(function (g) { return w.byGroup[g.id]; })).concat([w.total]);
+            }))) : null),
+      h("article", { class: "card" },
+        h("h2", {}, "In flight"),
+        h("div", { class: "tiles" },
+          stat("Queued", flight.queue.queued),
+          stat("Running", flight.queue.running),
+          stat("Parked", flight.queue.parked),
+          stat("Deferred", flight.queue.deferred),
+          stat("Open questions", flight.openNeedsAnswer)),
+        h("p", {}, flight.waitingOnReply.total + " application(s) waiting on a reply, by age:"),
+        scoreTable(["Age", "Waiting"], Object.keys(AGE_LABELS).map(function (a) { return [AGE_LABELS[a], flight.waitingOnReply.byAge[a]]; }))),
+      h("article", { class: "card" },
+        h("h2", {}, "Outcomes"),
+        h("div", { class: "tiles" },
+          stat("Ever past applied", out.everPastApplied),
+          stat("Reply rate", fmtPct(out.replyRate)),
+          stat("Median days to reply", out.medianDaysToFirstReply === null ? "—" : out.medianDaysToFirstReply)),
+        scoreTable(["Ever reached", "Applications"], Object.keys(out.everReached).map(function (s) { return [s, out.everReached[s]]; })),
+        scoreTable(["Channel", "Applications", "Replied", "Reply rate", "Median days", "Past applied"],
+          out.byGroup.map(function (g) {
+            return [label(g.group), g.applications, g.replied, fmtPct(g.replyRate), g.medianDaysToFirstReply, g.everPastApplied];
+          })),
+        h("details", {},
+          h("summary", {}, "No response by age (breakdown, not a filter)"),
+          scoreTable(["Age", "No response"], Object.keys(AGE_LABELS).map(function (a) { return [AGE_LABELS[a], resp.noResponseByAge[a]]; }))),
+        h("details", {},
+          h("summary", {}, "Current stage"),
+          scoreTable(["Stage", "Applications"], Object.keys(out.currentStages).map(function (s) { return [s, out.currentStages[s]]; })))),
+      h("p", { class: "muted" }, "Counted from the store at " + data.generatedAt + "."));
+  }
+
   // ---------- render ----------
 
   function render() {
     var screen;
     if (state.screen === "weekly-review") screen = renderWeeklyReview();
+    else if (state.screen === "scoreboard") screen = renderScoreboard();
     else if (state.screen === "gig") screen = renderGig();
     else if (state.screen === "draft") screen = renderDraft();
     else screen = renderShortlist();
@@ -745,6 +847,7 @@
     var data = result.structuredContent;
     if (!data) return;
     if (startScreen === "weekly-review") { state.screen = "weekly-review"; state.weeklyReview = data; }
+    else if (startScreen === "scoreboard") { state.screen = "scoreboard"; state.scoreboard = data; }
     else if (startScreen === "gig-detail") { state.screen = "gig"; state.gig = data; }
     else if (startScreen === "draft-review") { state.screen = "draft"; setDraft(data); }
     else {
@@ -765,6 +868,7 @@
   app.onteardown = function () { return {}; };
 
   if (startScreen === "weekly-review") state.screen = "weekly-review";
+  else if (startScreen === "scoreboard") state.screen = "scoreboard";
   else if (startScreen === "gig-detail") state.screen = "gig";
   else if (startScreen === "draft-review") state.screen = "draft";
   render();

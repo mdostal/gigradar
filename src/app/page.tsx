@@ -5,6 +5,7 @@ import { readEnvVar } from "@/lib/config/env-store";
 import { readRawConfig } from "@/lib/config/save";
 import { GMAIL_CLIENT_ID_VAR, GMAIL_CLIENT_SECRET_VAR } from "@/lib/inbox/mailbox-setup";
 import { receiptFilingOverview } from "@/lib/inbox/receipt-filing";
+import { loadScoreboard } from "@/lib/metrics/scoreboard";
 import { listIssues } from "@/lib/notify/issues";
 import { SOURCE_ORIGINS } from "@/lib/sources/origins";
 import { getGig, listDrafts, listGigs } from "@/lib/store";
@@ -14,6 +15,7 @@ import { MailClient } from "./config/mail-client";
 import { TauriVersionReadout } from "./config/tauri-version-readout";
 import { formatCopyReadyDraft } from "./drafts/drafts-filter";
 import { ApprovedDrafts, type ApprovedDraftItem } from "./fallback/approved-drafts";
+import { ScoreboardSection } from "./fallback/scoreboard-section";
 import { fallbackGigRows } from "./fallback/gig-rows";
 import { IssuesClient } from "./issues/issues-client";
 import { OpenInT3Link } from "./open-in-t3-link";
@@ -57,6 +59,7 @@ export default async function FallbackPage() {
   const data = await loadConfigPageData();
   const openIssues = listIssues({ open: true });
   const resolvedIssues = listIssues({ open: false });
+  const scoreboard = loadScoreboard();
   const { rows: gigRows, total: gigTotal } = fallbackGigRows(listGigs({ unavailable: false }));
   const approved: ApprovedDraftItem[] = listDrafts({ status: "approved" }).flatMap((draft) => {
     const gig = getGig(draft.gigKey);
@@ -79,7 +82,7 @@ export default async function FallbackPage() {
         <h1 className="font-theme-heading text-2xl font-bold tracking-tight text-theme-text">gigradar local page</h1>
         <p className="text-sm text-theme-text-dim">
           Day to day, use gigradar from T3 Code or any MCP client (see docs/mcp-setup.md). This page is the local fallback:
-          connections, what needs you, the auto-fire rules and kill switch, the LLM key, and a read-only list of gigs and
+          connections, what needs you, the scoreboard, the auto-fire rules and kill switch, the LLM key, and a read-only list of gigs and
           approved drafts. {data.subtitle}
         </p>
         <TauriVersionReadout />
@@ -97,6 +100,17 @@ export default async function FallbackPage() {
           {openIssues.length === 0 ? "Nothing needs attention right now." : `${openIssues.length} open issue${openIssues.length === 1 ? "" : "s"}.`}
         </p>
         <IssuesClient open={openIssues} resolved={resolvedIssues} captureEligibleSourceIds={captureEligibleSourceIds()} />
+      </section>
+
+      <section id="scoreboard" aria-labelledby="scoreboard-heading">
+        <h2 id="scoreboard-heading" className={sectionHeading}>
+          Scoreboard
+        </h2>
+        <p className="text-sm text-theme-text-dim">
+          All applications to date, counted from the store. The full scoreboard (per day and week, by channel, age bands)
+          opens in T3 with open_scoreboard.
+        </p>
+        <ScoreboardSection board={scoreboard} />
       </section>
 
       <section id="settings" aria-labelledby="settings-heading">
