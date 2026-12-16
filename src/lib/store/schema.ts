@@ -84,9 +84,11 @@ CREATE TABLE IF NOT EXISTS scam_incidents (
     'unnamed_mandate_blast',
     'aggregator_mislabel'
   )),
+  -- The subject is a company or a sender domain, never a person: no
+  -- sender name or address is stored (market-forensics.ts drops both and
+  -- keeps only the domain; ensureMarketForensicsSchema() drops the columns
+  -- from a store created before this rule).
   entity_name TEXT NOT NULL,
-  sender_name TEXT,
-  sender_email TEXT,
   sender_domain TEXT,
   platform_funnel_source TEXT,
   platform_funnel_target TEXT,
@@ -103,6 +105,26 @@ CREATE TABLE IF NOT EXISTS scam_incidents (
 CREATE INDEX IF NOT EXISTS idx_scam_incidents_category ON scam_incidents(category);
 CREATE INDEX IF NOT EXISTS idx_scam_incidents_entity ON scam_incidents(entity_name);
 CREATE INDEX IF NOT EXISTS idx_scam_incidents_occurred ON scam_incidents(occurred_at DESC);
+
+-- Evidence behind a non-employer label. An entity is shown as a
+-- staffing_agency, aggregator or platform_harvester only with a row here; a
+-- label that comes from the built-in name lists alone is "unverified".
+-- evidence_ref is a receipt message id, one listing URL, or a chain_key.
+CREATE TABLE IF NOT EXISTS entity_label_evidence (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  norm_company TEXT NOT NULL,
+  company TEXT NOT NULL,
+  entity_kind TEXT NOT NULL
+    CHECK (entity_kind IN ('staffing_agency', 'aggregator', 'platform_harvester')),
+  evidence_kind TEXT NOT NULL
+    CHECK (evidence_kind IN ('receipt_message', 'listing_url', 'chain')),
+  evidence_ref TEXT NOT NULL,
+  note TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE(norm_company, entity_kind, evidence_kind, evidence_ref)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_entity_label_evidence_company ON entity_label_evidence(norm_company);
 `;
 
 export const SCHEMA_SQL = `
