@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { saveConfig } from "../../lib/config/save.js";
 import { recordInboxMessages } from "../../lib/store/inbox-followups.js";
-import { getGig, importApplications, listGigs, recordApplication, recordScan, saveDraft, setDraftStatus, setOutcome } from "../../lib/store/index.js";
+import { getGig, importApplications, listGigs, recordApplication, recordScan, saveDraft, setDraftStatus, setApplicationStage, setOutcome } from "../../lib/store/index.js";
 import { callTool, expectToolError, makeGig, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
 
 useIsolatedGigradarHome();
@@ -300,4 +300,30 @@ describe("list_inbox_mail", () => {
     const unmatched = parseJsonResult(await callTool("list_inbox_mail", { unmatchedOnly: true })) as { outcomes: unknown[] };
     expect(unmatched.outcomes).toHaveLength(1);
   });
+});
+
+it("reports corrected decisions and advanced platform pulls in both MCP reports", async () => {
+  seedGigs();
+  const at = "2026-11-03T10:00:00.000Z";
+  for (const gigKey of ["braintrust:1", "braintrust:2", "braintrust:3", "wellfound:9"]) {
+    recordApplication({ gigKey, submittedAt: at, channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null });
+  }
+  setApplicationStage("braintrust:1", "proposed", { source: "tracker", at });
+  setApplicationStage("braintrust:1", "rejected", { source: "tracker", evidence: "Not selected", at });
+  setOutcome("braintrust:1", "client-pulled", null, { learnedFrom: "mail", at });
+  setOutcome("braintrust:2", "scope-removed", null, { learnedFrom: "mail", at });
+  setOutcome("braintrust:3", "filled", null, { learnedFrom: "mail", at });
+  setOutcome("wellfound:9", "rejected", null, { learnedFrom: "mail", at });
+  const metrics = parseJsonResult(await callTool("get_metrics", { range: "all" }));
+  expect(metrics).toMatchObject({ stagesReached: { rejected: 1 } });
+  const weekly = parseJsonResult(await callTool("get_weekly_review", { week: "2026-11-02" }));
+  for (const report of [metrics, weekly]) {
+    expect(report).toMatchObject({
+      outcomeCounts: { rejected: 1, client_pulled: 1, scope_removed: 1, filled: 1, withdrawn: 0 },
+      platformPullRates: expect.arrayContaining([
+        expect.objectContaining({ platform: "braintrust", applications: 3, pulls: 2, pullRate: 2 / 3, advancedPullRate: 1 }),
+        expect.objectContaining({ platform: "wellfound", pullRate: 0, advancedPullRate: null }),
+      ]),
+    });
+  }
 });
