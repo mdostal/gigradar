@@ -48,7 +48,7 @@ function open(opts: DbOption): DatabaseSync {
  */
 function allowSparseStatus(db: DatabaseSync): void {
   const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tailored_resumes'").get() as { sql: string } | undefined;
-  if (!row || row.sql.includes("'sparse'")) return;
+  if (!row || /status IN \([^)]*'sparse'/.test(row.sql)) return;
   withTransaction(db, () => {
     db.exec("ALTER TABLE tailored_resumes RENAME TO tailored_resumes_pre_sparse");
     db.exec(TAILORED_RESUME_SCHEMA);

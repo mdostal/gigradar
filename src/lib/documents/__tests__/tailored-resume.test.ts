@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { addCareerEvidence, linkCareerNodes, removeCareerNode, upsertCareerNode, upsertSkillVersion } from "../../store/career-graph.js";
 import { recordScan } from "../../store/gigs.js";
 import { recordApplication } from "../../store/applications.js";
-import { attachTailoredResume, getTailoredResumePdf, listTailoredResumes } from "../../store/tailored-resumes.js";
+import { TAILORED_RESUME_SCHEMA, attachTailoredResume, getTailoredResume, getTailoredResumePdf, listTailoredResumes, saveTailoredResume } from "../../store/tailored-resumes.js";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import { renderResumeMarkdown, renderResumePdf, type ResumeDocument } from "../resume-render.js";
 import { composeTailoredResume, resumeHeaderFromConfig, reviewTailoredResume, tailorResume, tailoredResumeFile, verifyTailoredResume } from "../tailored-resume.js";
@@ -411,5 +411,23 @@ describe("rich resumes (PANT-2816)", () => {
       composeTailoredResume({ title: "Principal AI Engineer", description: LISTING }, header, { db: temp.db(), baseResume: BASE }).resume.header[0];
     expect(headline(OWNER)).toEqual({ text: "Principal AI Architect", citations: [{ id: `graph:${architect.id}`, quote: "Principal AI Architect" }] });
     expect(headline({ ...OWNER, headlineMode: "static" })?.text).toBe("Fractional CTO & Founder");
+  });
+});
+
+describe("the tailored resume store (PANT-2816)", () => {
+  it("rebuilds a table made before 'sparse' existed, keeping its rows and ids", () => {
+    const db = temp.db();
+    db.exec(TAILORED_RESUME_SCHEMA.replace(", 'sparse'", ""));
+    db.prepare(`INSERT INTO tailored_resumes (id, gig_key, template, status, markdown, pdf, pdf_sha256, citations, grounding, requirements, created_at)
+      VALUES (7, 'exampleboard:old', 'classic', 'ready', '# Old', x'25504446', 'sha', '[]', '{"problems":[],"warnings":[]}', '{}', '2026-01-01T00:00:00.000Z')`).run();
+    expect(() => db.prepare("UPDATE tailored_resumes SET status = 'sparse' WHERE id = 7").run()).toThrow(/CHECK/);
+
+    expect(getTailoredResume(7, { db })).toMatchObject({ id: 7, gigKey: "exampleboard:old", status: "ready", markdown: "# Old" });
+    const sparse = saveTailoredResume({
+      gigKey: "exampleboard:new", template: "classic", status: "sparse", markdown: "# New", pdf: Buffer.from("%PDF"),
+      citations: [], grounding: { problems: [], warnings: [], sparse: "too little" } as never, requirements: {} as never,
+    }, { db });
+    expect(sparse).toMatchObject({ id: 8, status: "sparse" });
+    expect(getTailoredResumePdf(7, { db })!.toString("latin1")).toBe("%PDF");
   });
 });
