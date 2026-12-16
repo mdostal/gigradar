@@ -35,6 +35,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_status_summary` | read-only | Sources configured and needing attention, profile completeness, last scan. |
 | `list_inbox_mail` | read-only | What the mail sweep found: application outcomes read from mail and recruiter leads, newest first. No mail link or mailbox address. |
 | `get_metrics` | read-only | The metrics rollups: status and outcome counts, the draft funnel, daily discovered and submitted series, and assessment invites by kind and policy verdict. |
+| `get_scoreboard` | read-only | The applications scoreboard: done (by channel group, per day and per week, undated rows counted separately), in flight (apply queue by state, waiting on a reply by age band, open needs-answer items) and outcomes (ever reached screen/assessment/interview/proposal/offer, current stages, no-response rate, reply rate and median days to first reply by channel group). `range` takes 7d/30d/90d/all (default all). |
 | `list_content` | read-only | List applicant library metadata. |
 | `search_content` | read-only | Search enabled applicant library excerpts. |
 | `add_content` | write, idempotent | Save applicant-provided writing in the user data directory. |
