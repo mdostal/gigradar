@@ -102,6 +102,8 @@ describe("staging a draft through the adapter stops at `draft`", () => {
     ],
     sources: [{ id: "pantheon-no-submit-source", enabled: true }],
     applyProfile: { email: "test@example.com" },
+    // The research gate (PANT-2754) has its own tests: off here.
+    researchGate: { applicationsMode: "off" },
   };
 
   beforeEach(() => {

@@ -204,12 +204,12 @@ function enqueueKnownGig(gigKey: string, opts: EnqueueOptions) {
   const gig = getGig(gigKey, { db: opts.db });
   if (!gig) throw new Error(`apply queue: no gig with key "${gigKey}"`);
   const url = opts.url ?? applyTargetUrl(gig);
+  const cap = evaluateCompanyCap(gig.company, opts.config ?? {}, opts);
+  if (!cap.allowed && !opts.allowDeferredOnCap) throw new CompanyCapBlocked(cap);
   if (opts.requireResearch) {
     const research = checkApplicationResearchGate(gigKey, opts.config, opts);
     if (!research.allowed) throw new ResearchGateBlocked(research);
   }
-  const cap = evaluateCompanyCap(gig.company, opts.config ?? {}, opts);
-  if (!cap.allowed && !opts.allowDeferredOnCap) throw new CompanyCapBlocked(cap);
   const result = enqueueApplication(
     {
       gigKey,

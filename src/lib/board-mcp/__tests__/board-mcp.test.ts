@@ -488,6 +488,7 @@ describe("board-mcp (PANT-2531 / #413)", () => {
       const approvedConfig = {
         sources: [{ id: "gofractional", enabled: true }],
         submitPolicy: { default: "on-approval" },
+        researchGate: { applicationsMode: "off" },
       } as unknown as Config;
 
       const outcome = await attemptSubmit(gigKey, approvedConfig, applyProfile, {
