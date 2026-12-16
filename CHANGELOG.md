@@ -25,6 +25,19 @@ All notable changes to this project are documented in this file.
   auto-fire and auto-draft skip waitlisted roles; the daily brief notes
   "+N waitlisted siblings at <Company>". New MCP tools:
   `get_company_slot_plan` (read-only) and `lock_company_roles`.
+- **Historical application import and cohorts (PANT-2811, #442).**
+  `import_application_history` (and `npm run history:import`) imports a
+  LinkedIn data export's `Job Applications.csv` and the receipts and
+  rejections in the owner's Gmail mailboxes. Noise such as insurance,
+  loans, surveys and welcome mail is skipped. Rows are deduped by job URL,
+  or by company and role within 45 days. A row that is already recorded is
+  only enriched: a missing resume, answers, URL or `sent_from` is filled
+  in, a rejection-only row gets its real date, and a later rejection moves
+  an open application to `rejected`. Re-runs add nothing, and a dry run
+  writes nothing. The owner adds mail senders and noise patterns in
+  `historyImport` in config.json. Estimated volume
+  that has no per-application record goes to `application_cohorts`
+  (`list_application_cohorts`) and never into `applications`.
 
 - **Adaptive voice and text career interview (PANT-2179).** An interview
   started without a topic runs chapter by chapter, paced to the owner's

@@ -131,6 +131,8 @@ const EXPECTED = {
   answer_needed: WRITE_IDEMPOTENT,
   record_application: WRITE_IDEMPOTENT,
   import_applications: WRITE_IDEMPOTENT,
+  import_application_history: { ...WRITE_OPEN_WORLD, idempotentHint: true },
+  list_application_cohorts: READ_ONLY,
   set_application_stage: WRITE_IDEMPOTENT,
   import_tracker_rows: WRITE_IDEMPOTENT,
   import_profile_snapshot: WRITE_OPEN_WORLD,

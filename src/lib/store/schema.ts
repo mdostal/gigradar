@@ -404,6 +404,16 @@ CREATE TABLE IF NOT EXISTS mailbox_runs (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_mailbox_runs_source ON mailbox_runs(source_id, id);
 
+-- The Gmail sweep's memory of messages it already read (#454): a message
+-- read within the last day is not fetched again, so a noisy newsletter is
+-- not re-read on every scan. Ids only, never mail text.
+CREATE TABLE IF NOT EXISTS mailbox_seen_ids (
+  mailbox TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  seen_at TEXT NOT NULL,
+  PRIMARY KEY (mailbox, message_id)
+) STRICT;
+
 -- Receipt filing (#295): every message gigradar moved out of an inbox, or
 -- would move in a dry run. One row per message; \`message_id\` is the id
 -- the sweep knows the message by (\`inbox_followups.message_id\`).
@@ -830,6 +840,27 @@ CREATE TABLE IF NOT EXISTS company_role_locks (
   updated_at     TEXT NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_company_role_locks_company ON company_role_locks(company_key, slot_state, slot_rank);
+
+-- Application volume known only as a window and an estimate (#442): a blast
+-- service that applied on the owner's behalf, a board whose forms send no
+-- receipt. Never an \`applications\` row and never joined to one, so caps,
+-- duplicate checks and per-day metrics count only verified applications.
+-- One row per cohort_key; written by application-cohorts.ts.
+CREATE TABLE IF NOT EXISTS application_cohorts (
+  cohort_key             TEXT PRIMARY KEY,
+  label                  TEXT NOT NULL,
+  platform               TEXT NOT NULL,
+  start_date             TEXT NOT NULL,   -- YYYY-MM-DD
+  end_date               TEXT NOT NULL,   -- YYYY-MM-DD, inclusive
+  verified_relayed_count INTEGER NOT NULL DEFAULT 0 CHECK (verified_relayed_count >= 0),
+  estimated_min          INTEGER CHECK (estimated_min >= 0),
+  estimated_max          INTEGER CHECK (estimated_max >= 0),
+  evidence_notes         TEXT,
+  created_at             TEXT NOT NULL,
+  updated_at             TEXT NOT NULL,
+  CHECK (end_date >= start_date),
+  CHECK (estimated_min IS NULL OR estimated_max IS NULL OR estimated_min <= estimated_max)
+) STRICT;
 
 -- A platform that said "no more for now". While until is in the future
 -- nothing on the platform is claimable, including items enqueued after the

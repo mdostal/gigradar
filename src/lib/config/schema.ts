@@ -496,6 +496,14 @@ export const ConfigObjectSchema = z.object({
   autoPrepOnApply: z.boolean().optional(),
   autoFire: AutoFireConfigSchema.optional(),
   outbound: z.object({ asciiOnlyDomains: z.array(z.string().trim().regex(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i)).optional() }).optional(),
+  historyImport: z.object({
+    mailPlatforms: z.array(z.object({
+      platform: z.string().trim().min(1),
+      domains: z.array(z.string().trim().toLowerCase().regex(/^[a-z0-9-]+(\.[a-z0-9-]+)*$/)).min(1),
+      relay: z.boolean().optional(),
+    }).strict()).optional(),
+    noisePatterns: z.array(z.string().min(1).refine(isValidRegex, "must be a valid regular expression")).optional(),
+  }).strict().optional(),
   submitPolicy: SubmitPolicySchema.optional(),
   schedulingPolicy: SchedulingPolicySchema.optional(),
   calendarWritePolicy: CalendarWritePolicySchema.optional(),
