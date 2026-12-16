@@ -68,8 +68,8 @@ export interface TailoredResumeCitation {
   quotes: Array<{ id: string; quote: string }>;
 }
 
-/** The grounding review, plus what blocked the resume outside it (no name, nothing matched, a placeholder). */
-export type TailoredResumeGrounding = DraftGrounding & { problems: string[] };
+/** The grounding review, plus what blocked the resume outside it (no name, nothing matched, a placeholder) and, for a `sparse` one, why. */
+export type TailoredResumeGrounding = DraftGrounding & { problems: string[]; sparse?: string };
 
 export interface TailoredResumeRequirements {
   direct: string[];

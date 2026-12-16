@@ -206,6 +206,8 @@ export const ApplyProfileConfigSchema = z.object({
   phone: z.string().optional(),
   linkedInUrl: z.string().optional(),
   headline: z.string().optional(),
+  /** PANT-2816: `static` keeps `headline` on every tailored resume; `aligned` (the default) lets a career title that fits the listing better replace it. */
+  headlineMode: z.enum(["static", "aligned"]).optional(),
   bio: z.string().optional(),
   rateAnchor: z.number().optional(),
   /** resume-store-multi-resume-and-tailoring story: replaces the old single `resumePath` field with a keyed/versioned list -- see ResumeRecord's own doc comment in types.ts. A pre-existing config.json with the old flat `resumePath` field is migrated into a one-entry list on read (config/load.ts's migrateApplyProfileResumes()) before this schema ever sees it. */

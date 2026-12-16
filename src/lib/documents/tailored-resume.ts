@@ -7,13 +7,18 @@
 // strings that occur verbatim in a graph fact: a node's name, its dates, a
 // skill's versions, a deployment's URL, a sentence of a node's evidence, or
 // the owner's rationale on a cross-knowledge edge. Header lines come from
-// the owner's profile.
+// the owner's profile. Experience bullets come first from the owner's own
+// base resume, the one the resume rules pick for the listing (PANT-2816),
+// quoted as written; the graph's evidence fills in after them.
 //
 // Every line then goes through the same grounding review as a draft
 // (reviewGrounding()). A resume with any unsourced sentence, any
 // self-disqualifying negative or any placeholder is stored as `blocked`
 // and is never attached to an application. Unknowns (requirements the
 // graph holds nothing on) are left out: never claimed, never stated as a lack.
+// A resume that passes the review but holds too little work (fewer than two
+// recent employers with two accomplishment bullets each) is stored as
+// `sparse` and is not sent either: the stored base resume goes instead.
 import { mkdirSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import {
@@ -55,7 +60,8 @@ import {
   type ResumeSection,
   type ResumeTemplate,
 } from "./resume-render.js";
-import { csvProseCells, isResumeSafe, resumeHygieneIssues } from "./resume-hygiene.js";
+import { csvProseCells, isCasualAside, isResumeSafe, isSubstantiveBullet, resumeHygieneIssues, stripBlockquote } from "./resume-hygiene.js";
+import { employerBullets, type BaseResume } from "./base-resume.js";
 
 /** The owner's own header facts, from config (`profile.name`, `applyProfile`). */
 export interface ResumeHeader {
@@ -65,6 +71,8 @@ export interface ResumeHeader {
   phone?: string;
   linkedInUrl?: string;
   links?: string[];
+  /** `static` always opens on `headline`; otherwise a career title that fits the listing better replaces it (PANT-2816). */
+  headlineMode?: "static" | "aligned";
 }
 
 /**
@@ -82,6 +90,7 @@ export function resumeHeaderFromConfig(raw: unknown): ResumeHeader {
     email: plain(apply.email),
     phone: plain(apply.phone),
     linkedInUrl: plain(apply.linkedInUrl),
+    ...(apply.headlineMode === "static" ? { headlineMode: "static" as const } : {}),
   };
 }
 
@@ -89,6 +98,8 @@ export interface TailorResumeOptions extends DbOption {
   header: ResumeHeader;
   template?: ResumeTemplate;
   now?: string;
+  /** The stored resume the rules pick for this listing (loadBaseResume()), whose bullets go first. */
+  baseResume?: BaseResume | null;
 }
 
 export interface TailoredResumeResult {
@@ -99,6 +110,14 @@ export interface TailoredResumeResult {
 const MAX_EMPLOYERS = 6;
 const MAX_PROJECTS = 6;
 const MAX_BULLETS = 3;
+const MAX_EXPERIENCE_BULLETS = 4;
+// The richness gate (PANT-2816): of the most recent employers, at least this many need this many accomplishment bullets.
+const RECENT_EMPLOYERS = 3;
+const RICH_EMPLOYERS = 2;
+const RICH_BULLETS = 2;
+// A project is relevant when its evidence names this many of the listing's requirements and it scores near the best project.
+const PROJECT_TERMS = 2;
+const PROJECT_SCORE_SHARE = 0.4;
 const MAX_SKILLS = 16;
 const MAX_SENTENCE = 280;
 const MIN_SENTENCE = 20;
@@ -178,11 +197,11 @@ function graphSourceText(id: string, opts: DbOption): string | undefined {
   return undefined;
 }
 
-/** A sentence a resume may carry: short enough for a bullet, no lack of anything, no placeholder, nothing resumeHygieneIssues() rejects. */
+/** A sentence a resume may carry: short enough for a bullet, no lack of anything, no placeholder, no casual aside, nothing resumeHygieneIssues() rejects. */
 function usableSentence(sentence: string): boolean {
   return sentence.length >= MIN_SENTENCE && sentence.length <= MAX_SENTENCE &&
     !isSelfDisqualifyingNegativeClaim(sentence) && !hasUnresolvedPlaceholder(sentence) && !/[:;,]$/.test(sentence) &&
-    isResumeSafe(sentence);
+    !isCasualAside(sentence) && isResumeSafe(sentence);
 }
 
 interface Builder {
@@ -213,24 +232,35 @@ function nameLine(b: Builder, node: CareerNode): ResumeLine {
 }
 
 /**
- * The evidence sentences of `node` that best speak to the listing: those
- * naming the most requirements first, in evidence order. With none naming a
- * requirement, `fallback` sentences from the top of the evidence. The
- * owner's answers are never bullets: they are stored as question and
- * answer, and back the graph rather than speak for it.
+ * The evidence sentences of `nodes` that best speak to the listing: those
+ * naming the most requirements first, in evidence order. With fewer than
+ * `fallback` naming a requirement, the rest of the evidence, in order, fills
+ * the list up to `fallback`. The owner's answers are never bullets: they
+ * are stored as question and answer, and back the graph rather than speak
+ * for it. A README blockquote
+ * marker (`> `) is dropped from the front of a sentence; the rest is quoted.
  */
-function bestSentences(b: Builder, node: CareerNode, terms: string[], limit: number, fallback: number, opts: DbOption): ResumeLine[] {
-  const id = b.cite(node);
+function bestSentences(b: Builder, nodes: CareerNode[], terms: string[], limit: number, fallback: number, opts: DbOption): ResumeLine[] {
   const seen = new Set<string>();
-  const ranked = directEvidence(node, opts)
-    .filter(({ source }) => !source.startsWith("answer:"))
-    .flatMap(({ passage }) => splitSentences(passage))
-    .filter((sentence) => usableSentence(sentence) && !seen.has(sentence) && !!seen.add(sentence))
-    .map((sentence, order) => ({ sentence, order, hits: terms.filter((term) => padded(sentence).includes(term)).length }));
-  const relevant = ranked.filter(({ hits }) => hits > 0).sort((a, b) => b.hits - a.hits || a.order - b.order);
-  const chosen = relevant.length ? relevant.slice(0, limit) : ranked.slice(0, fallback);
-  return chosen.map(({ sentence }) => ({ text: sentence, citations: [{ id, quote: sentence }] }));
+  const ranked = nodes
+    .flatMap((node) => directEvidence(node, opts)
+      .filter(({ source }) => !source.startsWith("answer:"))
+      .flatMap(({ passage }) => splitSentences(passage).map((sentence) => ({ node, sentence: stripBlockquote(sentence) }))))
+    .filter(({ sentence }) => usableSentence(sentence) && !seen.has(sentence) && !!seen.add(sentence))
+    .map((item, order) => ({ ...item, order, hits: termHits(item.sentence, terms).length }));
+  const relevant = ranked.filter(({ hits }) => hits > 0).sort((a, b) => b.hits - a.hits || a.order - b.order).slice(0, limit);
+  const chosen = [...relevant, ...ranked.filter(({ hits }) => hits === 0).slice(0, Math.max(0, fallback - relevant.length))];
+  return chosen.map(({ node, sentence }) => ({ text: sentence, citations: [{ id: b.cite(node), quote: sentence }] }));
 }
+
+const termHits = (text: string, terms: string[]) => terms.filter((term) => padded(text).includes(term));
+
+/** The same claim, whatever its case, spacing or closing stop. */
+const sameClaim = (a: string, b: string) => {
+  const x = padded(a);
+  const y = padded(b);
+  return x.includes(y) || y.includes(x);
+};
 
 const latest = (node: CareerNode) => {
   const end = typeof node.attributes.end === "string" ? node.attributes.end : "";
@@ -256,19 +286,21 @@ function titleWords(title: string): Set<string> {
 const shared = (a: Set<string>, b: Set<string>) => [...a].filter((word) => b.has(word)).length;
 
 /**
- * The headline for a listing (PANT-2813): the configured headline while it
- * shares a word with the listing title; otherwise the career title from the
- * graph that shares the most (the latest on a tie), quoted as held; otherwise
- * the configured headline as written. A headline is never made up.
+ * The headline for a listing (PANT-2813, PANT-2816): the career title from
+ * the graph that shares the most words with the listing title (the latest on
+ * a tie), quoted as held, unless the configured headline shares as many;
+ * otherwise the configured headline as written. With `headlineMode: "static"`
+ * the configured headline always stands. A headline is never made up.
  */
-function alignedHeadline(b: Builder, listingTitle: string, configured: string | undefined, roles: CareerNode[]): ResumeLine[] {
+function alignedHeadline(b: Builder, listingTitle: string, configured: string | undefined, roles: CareerNode[], mode?: ResumeHeader["headlineMode"]): ResumeLine[] {
   const wanted = titleWords(listingTitle);
   const text = configured?.trim();
-  if (text && shared(titleWords(text), wanted) > 0) return headlineLine(b, text);
+  if (text && mode === "static") return headlineLine(b, text);
+  const own = text ? shared(titleWords(text), wanted) : 0;
   const best = roles
     .filter((role) => isResumeSafe(role.name))
     .map((role) => ({ role, score: shared(titleWords(role.name), wanted) }))
-    .filter(({ score }) => score > 0)
+    .filter(({ score }) => score > own)
     .sort((x, y) => y.score - x.score || latest(y.role).localeCompare(latest(x.role)) || x.role.id - y.role.id)[0];
   if (best) return [{ text: best.role.name, citations: [{ id: b.cite(best.role), quote: best.role.name }] }];
   return text ? headlineLine(b, text) : [];
@@ -283,8 +315,8 @@ function headlineLine(b: Builder, text: string): ResumeLine[] {
 export function composeTailoredResume(
   listing: { title: string; description?: string | null },
   header: ResumeHeader,
-  opts: DbOption = {},
-): { resume: ResumeDocument; sources: Map<string, string>; requirements: RequirementEvidence[] } {
+  opts: DbOption & { baseResume?: BaseResume | null } = {},
+): { resume: ResumeDocument; sources: Map<string, string>; requirements: RequirementEvidence[]; richness: ResumeRichness } {
   const requirements = careerGraphRequirements([listing.title, listing.description ?? ""], { ...opts, limit: 40 });
   const b = builder(opts);
   const nodes = listCareerNodes({}, opts);
@@ -314,21 +346,52 @@ export function composeTailoredResume(
 
   const sections: ResumeSection[] = [];
 
-  // Experience: employers, the roles held at each, and their evidence that names a requirement.
-  const experience: ResumeEntry[] = rank("employer").slice(0, MAX_EMPLOYERS).map(({ node }) => ({
-    title: nameLine(b, node),
-    lines: plain
+  // Experience: employers, the roles held at each, and their accomplishments: the
+  // base resume's bullets for the employer first (those naming a requirement
+  // ahead), then the evidence on the employer and its roles. An employer with
+  // no accomplishment to show is left out rather than printed as a bare heading.
+  const employers = nodes.filter((node) => node.kind === "employer" && isResumeSafe(node.name));
+  const base = opts.baseResume?.text.trim() ? opts.baseResume : null;
+  const baseId = base ? `resume:${base.id}` : "";
+  const baseUsed: string[] = [];
+  const baseLines = (employer: CareerNode): ResumeLine[] => {
+    if (!base) return [];
+    const others = employers.filter(({ id }) => id !== employer.id).map(({ name }) => name);
+    return employerBullets(base.text, employer.name, others)
+      .map(stripBlockquote)
+      .filter(usableSentence)
+      .map((text, order) => ({ text, order, hits: termHits(text, terms).length }))
+      .sort((x, y) => y.hits - x.hits || x.order - y.order)
+      .map(({ text }) => ({ text, citations: [{ id: baseId, quote: text }] }));
+  };
+  const experience: ResumeEntry[] = rank("employer").slice(0, MAX_EMPLOYERS).flatMap(({ node }) => {
+    const roles = plain
       .filter((e) => e.relation === "role_at" && e.toId === node.id)
       .map((e) => byId.get(e.fromId))
       .filter((role): role is CareerNode => !!role && isResumeSafe(role.name))
-      .sort((x, y) => latest(y).localeCompare(latest(x)) || x.id - y.id)
-      .map((role) => nameLine(b, role)),
-    bullets: bestSentences(b, node, terms, 2, 0, opts),
-  }));
+      .sort((x, y) => latest(y).localeCompare(latest(x)) || x.id - y.id);
+    const bullets: ResumeLine[] = [];
+    for (const line of [...baseLines(node), ...bestSentences(b, [node, ...roles], terms, MAX_EXPERIENCE_BULLETS, RICH_BULLETS, opts)]) {
+      if (bullets.length < MAX_EXPERIENCE_BULLETS && !bullets.some(({ text }) => sameClaim(text, line.text))) bullets.push(line);
+    }
+    // Accomplishments ahead of a bare list of tools; an employer with none is dropped.
+    const ordered = [...bullets.filter(({ text }) => isSubstantiveBullet(text)), ...bullets.filter(({ text }) => !isSubstantiveBullet(text))];
+    if (!ordered.some(({ text }) => isSubstantiveBullet(text))) return [];
+    for (const { citations } of ordered) if (citations[0]?.id === baseId) baseUsed.push(citations[0].quote);
+    return [{ title: nameLine(b, node), lines: roles.map((role) => nameLine(b, role)), bullets: ordered }];
+  });
+  if (baseUsed.length) b.sources.set(baseId, baseUsed.join("\n"));
   if (experience.length) sections.push({ title: "Experience", entries: experience });
 
   // Projects that touch the listing: their strongest evidence, what they achieved, and where they run.
-  const projects: ResumeEntry[] = rank("project").filter(({ score }) => score > 0).slice(0, MAX_PROJECTS).map(({ node }) => {
+  // Only a project whose evidence names several of the listing's requirements,
+  // and that scores near the best one, is kept: never one that only shares a tool.
+  const rankedProjects = rank("project").filter(({ score }) => score > 0);
+  const topProject = rankedProjects[0]?.score ?? 0;
+  const projects: ResumeEntry[] = rankedProjects.flatMap(({ node, score }) => {
+    if (score < topProject * PROJECT_SCORE_SHARE) return [];
+    const said = bestSentences(b, [node], terms, MAX_BULLETS, 0, opts);
+    if (new Set(said.flatMap(({ text }) => termHits(text, terms))).size < PROJECT_TERMS) return [];
     const out = plain.filter((e) => e.fromId === node.id);
     const linked = (relation: CareerEdge["relation"]) =>
       out.filter((e) => e.relation === relation).map((e) => byId.get(e.toId)).filter((n): n is CareerNode => !!n).sort((x, y) => x.id - y.id);
@@ -339,8 +402,8 @@ export function composeTailoredResume(
       const url = deploymentUrl(deployment);
       return url ? [{ text: `Live: ${url}`, citations: [{ id: b.cite(deployment), quote: `Live: ${url}` }] }] : [];
     });
-    return { title: nameLine(b, node), lines: [], bullets: [...bestSentences(b, node, terms, MAX_BULLETS, 1, opts), ...outcomes, ...live] };
-  });
+    return [{ title: nameLine(b, node), lines: [], bullets: [...said, ...outcomes, ...live] }];
+  }).slice(0, MAX_PROJECTS);
   if (projects.length) sections.push({ title: "Projects", entries: projects });
 
   // Skills: the listing's matched skills first, then the rest the chosen work used, with versions.
@@ -397,11 +460,32 @@ export function composeTailoredResume(
     ...profileLine("linkedInUrl", header.linkedInUrl),
     ...(header.links ?? []).flatMap((link, index) => profileLine(`links.${index}`, link)),
   ];
+  // The richness gate: the most recent employers the graph knows, and how many of them carry enough accomplishments.
+  const recent = [...employers].sort((x, y) => latest(y).localeCompare(latest(x)) || x.id - y.id).slice(0, RECENT_EMPLOYERS);
+  const rich = experience.filter((entry) => entry.bullets.filter(({ text }) => isSubstantiveBullet(text)).length >= RICH_BULLETS)
+    .map((entry) => entry.title!.citations[0]!.id);
+  const richRecent = recent.filter((node) => rich.includes(`graph:${node.id}`)).map(({ name }) => name);
+  const needed = Math.min(RICH_EMPLOYERS, employers.length || RICH_EMPLOYERS);
+  const richness: ResumeRichness = {
+    recentEmployers: recent.map(({ name }) => name),
+    richEmployers: richRecent,
+    sparse: richRecent.length < needed
+      ? `${richRecent.length} of the ${recent.length} most recent employers carry ${RICH_BULLETS} or more accomplishment bullets; ${needed} are needed`
+      : null,
+  };
   return {
-    resume: { name, header: [...alignedHeadline(b, listing.title, header.headline, nodes.filter(({ kind }) => kind === "role")), ...contact], sections },
+    resume: { name, header: [...alignedHeadline(b, listing.title, header.headline, nodes.filter(({ kind }) => kind === "role"), header.headlineMode), ...contact], sections },
     sources: b.sources,
     requirements,
+    richness,
   };
+}
+
+/** How much work the resume shows (PANT-2816). `sparse` says why it is too little to send, or is null. */
+export interface ResumeRichness {
+  recentEmployers: string[];
+  richEmployers: string[];
+  sparse: string | null;
 }
 
 /** Every line of the resume in reading order. Section and group headings are layout, not claims. */
@@ -463,7 +547,9 @@ export function reviewTailoredResume(resume: ResumeDocument, sources: Map<string
  * Generates, gates and stores a resume tailored to the stored gig `gigKey`.
  * A resume that fails the grounding review is still stored (as `blocked`,
  * with the warnings) so the owner can see why, but it can never be attached
- * to an application or written out for upload.
+ * to an application or written out for upload. One that passes it but fails
+ * the richness gate is stored as `sparse`, with the reason, and is not sent
+ * either.
  */
 export function tailorResume(gigKey: string, opts: TailorResumeOptions): TailoredResumeResult {
   const db = opts.db ?? getDb();
@@ -472,7 +558,7 @@ export function tailorResume(gigKey: string, opts: TailorResumeOptions): Tailore
   if (!gig) throw new Error(`No gig "${gigKey}"`);
   const template = opts.template ?? "classic";
   if (!RESUME_TEMPLATES.includes(template)) throw new Error(`Unknown resume template "${template}"`);
-  const { resume, sources, requirements } = composeTailoredResume(gig, opts.header, { db });
+  const { resume, sources, requirements, richness } = composeTailoredResume(gig, opts.header, { db, baseResume: opts.baseResume });
   const backed = requirements.some((r) => r.direct.length > 0 || r.crossKnowledge.some((c) => c.ownerConfirmed));
   const review = reviewTailoredResume(resume, sources, backed);
   const pdf = renderResumePdf(resume, template);
@@ -480,11 +566,11 @@ export function tailorResume(gigKey: string, opts: TailorResumeOptions): Tailore
     {
       gigKey: key,
       template,
-      status: review.blocked ? "blocked" : "ready",
+      status: review.blocked ? "blocked" : richness.sparse ? "sparse" : "ready",
       markdown: renderResumeMarkdown(resume),
       pdf,
       citations: review.citations,
-      grounding: review.grounding,
+      grounding: { ...review.grounding, ...(richness.sparse ? { sparse: richness.sparse } : {}) },
       requirements: careerGraphSummary(requirements),
     },
     { db, now: opts.now },
@@ -496,7 +582,7 @@ export function tailorResume(gigKey: string, opts: TailorResumeOptions): Tailore
  * Re-checks a stored resume against the graph as it is now: every quote
  * cited to a graph node or cross-knowledge edge must still occur in that
  * fact. `stale` lists the lines whose facts changed or were removed;
- * profile lines are not graph facts and are listed under `unchecked`.
+ * profile and base resume lines are not graph facts and are listed under `unchecked`.
  */
 export function verifyTailoredResume(id: number, opts: DbOption = {}) {
   const record = getTailoredResume(id, opts);
@@ -506,7 +592,7 @@ export function verifyTailoredResume(id: number, opts: DbOption = {}) {
   const unchecked = new Set<string>();
   for (const citation of record.citations) {
     for (const { id: source, quote } of citation.quotes) {
-      if (source.startsWith("profile:")) {
+      if (source.startsWith("profile:") || source.startsWith("resume:")) {
         unchecked.add(source);
         continue;
       }
@@ -521,12 +607,12 @@ export function verifyTailoredResume(id: number, opts: DbOption = {}) {
  * Writes a ready resume's PDF under the data directory for upload and
  * returns it the way the apply engine takes a resume (`{ id, fileRef }`),
  * with id `tailored:<id>` so the application records exactly which one was
- * sent. Refuses a blocked resume.
+ * sent. Refuses a blocked or sparse resume.
  */
 export function tailoredResumeFile(id: number, opts: DbOption & { dir?: string } = {}): { id: string; fileRef: string } {
   const record = getTailoredResume(id, opts);
   if (!record) throw new Error(`No tailored resume ${id}`);
-  if (record.status !== "ready") throw new Error(`Tailored resume ${id} did not pass the grounding gate and cannot be sent`);
+  if (record.status !== "ready") throw new Error(`Tailored resume ${id} did not pass the grounding gate${record.status === "sparse" ? " (too sparse to send)" : ""} and cannot be sent`);
   const dir = opts.dir ?? path.join(getDefaultDataDir(), "tailored-resumes");
   const file = path.join(dir, `resume-${id}-${record.pdfSha256.slice(0, 12)}.pdf`);
   if (!existsSync(file)) {
