@@ -6,6 +6,8 @@ import { sameCompanyRole } from "../apply/dedupe.js";
 import { JOB_BOARD_SOURCE_IDS, listingIdsOf as boardListingIdsOf } from "./listing-identity.js";
 import { resolveJobUrl } from "../apply/job-url.js";
 import type { DatabaseSync } from "node:sqlite";
+import { refreshQueuePay } from "./apply-queue.js";
+import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { matchGroups } from "../matching/group-match.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
 import type { Config, CompAnomaly, Gig, RankBucketAssignment } from "../types.js";
@@ -367,6 +369,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     was_unavailable: wasUnavailable ? 1 : 0,
   });
 
+  refreshQueuePay(db, key, effectiveAnnualPostedPay(gig));
   return { key, inserted: false, reappeared: wasUnavailable };
 }
 
@@ -844,6 +847,8 @@ export function setCompAnomaly(key: string, flag: CompAnomaly, opts: DbOption & 
     }
     const result = matchGroups(gig, scoped, profile, populations);
     const primary = scoped[0]?.id ?? "";
+    const flatTier = result.groupTiers[primary];
+    const downgraded = flatTier === "green" && gig.aiFlags?.[primary]?.confirmed === false;
     const matched = result.matchedGroupIds.filter(id => gig.aiFlags?.[id]?.confirmed !== false);
     db.prepare(`UPDATE gigs SET comp_anomaly=?, rate_min=?, rate_max=?, rate_unit=?,
       matched_group_ids=?, matched_group_tiers=?, matched_group_scores=?, matched_group_bands=?,
@@ -852,9 +857,10 @@ export function setCompAnomaly(key: string, flag: CompAnomaly, opts: DbOption & 
       JSON.stringify(flag), gig.rate.min ?? null, gig.rate.max ?? null, gig.rate.unit,
       JSON.stringify(matched), JSON.stringify(result.groupTiers), JSON.stringify(result.groupScores),
       JSON.stringify(result.groupBands), JSON.stringify(result.groupProfileIds), JSON.stringify(buckets),
-      result.groupTiers[primary] ?? null, result.groupScores[primary] ?? null, result.groupBands[primary] ?? null,
+      downgraded ? "yellow" : flatTier ?? null, result.groupScores[primary] ?? null, result.groupBands[primary] ?? null,
       JSON.stringify(result.groupProfileIds[primary] ?? []), JSON.stringify(buckets[primary]) ?? null, key,
     );
+    refreshQueuePay(db, key, effectiveAnnualPostedPay(gig));
     return flag;
   });
 }

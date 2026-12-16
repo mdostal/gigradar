@@ -35,6 +35,9 @@
 // needs no score population at all (match-band.ts's computeMatchBand()
 // is a pure per-gig rate check) — so it's always safe to recompute here,
 // even for a group whose tier this pass otherwise skips.
+import { getDb } from "./db.js";
+import { listApplyQueue, refreshQueuePay } from "./apply-queue.js";
+import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { detectCompAnomaly, flagCompAnomaly } from "../matching/comp-detection.js";
 import { computeMatchBand, resolveNearBandTolerancePct } from "../matching/match-band.js";
 import { tier as classifyTier } from "../matching/tiering.js";
@@ -122,7 +125,10 @@ export function runStaleGigMaintenance(config: Config, opts: DbOption & { now?: 
 /** Offline sweep. Live scans can subsequently verify these provisional flags. */
 export function backfillCompAnomalies(config: Config, opts: DbOption = {}) {
   let flagged = 0;
+  // Legacy queue entries stored the raw maximum in mixed units.
+  const queued = new Set(listApplyQueue({ state: ["queued", "deferred", "parked", "running"] }, opts).map(item => item.gigKey));
   for (const gig of listGigs({ status: "new" }, opts)) {
+    if (queued.has(gig.key)) refreshQueuePay(opts.db ?? getDb(), gig.key, effectiveAnnualPostedPay(gig));
     if (gig.compAnomaly || !gig.rate) continue;
     const triggers = detectCompAnomaly(gig);
     if (!triggers.length) continue;

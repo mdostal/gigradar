@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import { enqueueGigForApply } from "../../lib/apply/apply-loop.js";
 import { runRadar } from "../../lib/apply/runner.js";
 import { privatePayPriority, postedAsk } from "../../lib/apply/pay.js";
 import { rankDailyPicks } from "../../lib/daily/brief.js";
@@ -7,7 +8,7 @@ import { comparePicksRank } from "../../lib/gigs/display-filter.js";
 import { detectCompAnomaly, reconcileCompAnomaly } from "../../lib/matching/comp-anomaly.js";
 import { explainGate } from "../../lib/matching/gate.js";
 import { registerSource } from "../../lib/sources/source.js";
-import { backfillCompAnomalies, getGig, recordScan } from "../../lib/store/index.js";
+import { backfillCompAnomalies, getGig, listApplyQueue, recordScan } from "../../lib/store/index.js";
 import type { Config, Gig } from "../../lib/types.js";
 import { callTool, makeGig, parseJsonResult, useIsolatedGigradarHome, validConfigDoc, writeHandEditedConfig } from "./mcp-test-helpers.js";
 
@@ -65,6 +66,8 @@ it("keeps unverified pay visible without distorting the daily denominator, picks
   expect(comparePicksRank(normal, unverified)).toBeLessThan(0);
   expect(privatePayPriority(unverified, config)).toBe(0);
   expect(privatePayPriority(normal, config)).toBe(1);
+  expect(enqueueGigForApply(key).item.payTop).toBeNull();
+  expect(enqueueGigForApply(normal.key).item.payTop).toBe(312000);
   expect(postedAsk(unverified, "hour")).toBeUndefined();
   const picks = rankDailyPicks({ gigs: [normal, unverified], groupId: "g1", settings: DEFAULT_DAILY_BRIEF_SETTINGS,
     nowMs: Date.now(), newSinceMs: Date.now() - 60000 });
@@ -95,11 +98,14 @@ it("falls back on timeout", async () => {
 
 it("backfills once, accepts manual corrections across scans and restores original pay on confirmation", async () => {
   recordScan([{ sourceId: gig.sourceId, gigs: [gig], isFullScan: false }]);
+  enqueueGigForApply(key);
   expect(backfillCompAnomalies(config)).toBe(1);
+  expect(listApplyQueue()[0]?.payTop).toBeNull();
   expect(backfillCompAnomalies(config)).toBe(0);
   const resolve = async (override: typeof corrected | null) => parseJsonResult(await callTool("resolve_comp_anomaly", { key, override }));
   const manual = await resolve(corrected);
   expect(await resolve(corrected)).toEqual(manual);
+  expect(listApplyQueue()[0]?.payTop).toBe(115000);
   expect(getGig(key)?.matchedProfileIds).toEqual(["salary"]);
   await runRadar(config, {}, { credential });
   expect(judge).not.toHaveBeenCalled();

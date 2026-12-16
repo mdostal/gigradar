@@ -155,7 +155,9 @@ function evaluateGate(
     if (!o) {
       rule(id, p.label, "skipped", notApplicableReason(p, type), false);
     } else if (o.kind === "rate-unpublished") {
-      rule(id, p.label, "pass", "rate not published — passing, confirm on the call", false);
+      rule(id, p.label, "pass", gig.compAnomaly?.status === "flagged-unverified"
+        ? "rate unverified — passing, confirm on the call"
+        : "rate not published — passing, confirm on the call", false);
     } else if (o.kind === "below-floor") {
       rule(id, p.label, "fail", `${p.privateFloor === undefined ? `${money(o.rate, p)} is below your ${money(p.minRate, p)} floor` : "posted pay is below your private floor"}`, !anyCleared);
     } else if (o.kind === "over-hours-cap") {
@@ -245,6 +247,7 @@ function money(n: number, p: EngagementProfile): string {
 
 function engagementTypePassReason(type: EngagementType | undefined, applicable: EngagementProfile[]): string {
   const labels = applicable.map((p) => p.label).join(", ");
+  if (!type && applicable.some(p => p.rateUnit === "year")) return `Pay unit unverified — checked against ${labels}`;
   return type ? `${type} is accepted by: ${labels}` : `engagement type not stated — checked against your hourly profiles: ${labels}`;
 }
 

@@ -37,6 +37,12 @@ const DAY_MS = 86_400_000;
 /** The order a platform's queue is drained in: a draft first, then highest pay, then oldest. */
 const DRAIN_ORDER = "has_draft DESC, pay_top DESC NULLS LAST, created_at ASC, id ASC";
 
+/** Refresh the pay sort key without changing a claim, lease or retry time. */
+export function refreshQueuePay(db: DatabaseSync, key: string, annualPay: number | null) {
+  db.prepare("UPDATE apply_queue SET pay_top = ? WHERE gig_key = ? AND state <> 'done' AND pay_top IS NOT ?")
+    .run(annualPay, key, annualPay);
+}
+
 interface ApplyQueueRow {
   id: number;
   gig_key: string;
