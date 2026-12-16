@@ -12,6 +12,16 @@ All notable changes to this project are documented in this file.
   off; clearing it is owner-only, from the dashboard, and the config records
   who set it and when. A tier-scoped `auto` override still needs the tier in
   `autoTiers`.
+- **Rich tailored resumes (PANT-2816, #453).** `tailorResume` puts the
+  bullets of the stored resume the resume rules pick first under each
+  employer (cited `resume:<id>`). It strips README blockquote markers and
+  Markdown, and drops casual asides. It never prints an employer or project
+  with no bullets, and keeps only projects whose evidence names two or
+  more of the listing's requirements. A career title that fits the listing
+  replaces the configured headline unless `applyProfile.headlineMode` is
+  `"static"`. A resume whose recent employers carry too few
+  accomplishments is stored `sparse`, and the apply loop sends the stored
+  resume instead.
 
 ### Added
 

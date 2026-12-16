@@ -260,6 +260,8 @@ export interface ApplyProfileConfig {
   phone?: string;
   linkedInUrl?: string;
   headline?: string;
+  /** PANT-2816: `static` keeps `headline` on every tailored resume; `aligned` (the default) lets a career title from the graph that fits the listing better replace it. */
+  headlineMode?: "static" | "aligned";
   bio?: string;
   /** The single number to anchor when a form asks for a rate. */
   rateAnchor?: number;

@@ -25,6 +25,7 @@ import { createFixtureActuator } from "../engine/testing/fixture-actuator.js";
 import { applyKnowledgeFromConfig } from "../apply-loop.js";
 import { addCareerEvidence, linkCareerNodes, listAllCareerEvidence, upsertCareerNode } from "../../store/career-graph.js";
 import { listTailoredResumes } from "../../store/tailored-resumes.js";
+import { saveResume } from "../../documents/resume-store.js";
 import type { FillAction, FormQuestion } from "../engine/types.js";
 import { resolveAnswers } from "../engine/answers.js";
 import { assessKnowledge } from "../../career-graph/query.js";
@@ -242,6 +243,7 @@ describe("runNextApplication", () => {
       linkCareerNodes({ fromId: project.id, toId: employer.id, relation: "part_of" }, { db });
       linkCareerNodes({ fromId: project.id, toId: kafka.id, relation: "uses_skill" }, { db });
       addCareerEvidence({ nodeId: employer.id }, { sourceKind: "document", source: "resume.pdf", passage: "Led the Kafka migration for the Northwind fleet telemetry platform." }, { db });
+      addCareerEvidence({ nodeId: employer.id }, { sourceKind: "document", source: "resume.pdf", passage: "Owned the TypeScript consumer services behind the telemetry platform." }, { db });
       addCareerEvidence({ nodeId: project.id }, { sourceKind: "repo", source: "repo:fleet-telemetry", passage: "Built the Fleet Telemetry ingest on Kafka." }, { db });
       addCareerEvidence({ nodeId: kafka.id }, { sourceKind: "document", source: "resume.pdf", passage: "Ran Kafka event pipelines." }, { db });
     }
@@ -270,6 +272,35 @@ describe("runNextApplication", () => {
       expect(listTailoredResumes(key, { db })).toMatchObject([{ status: "blocked" }]);
       expect(step).toMatchObject({ ran: true, result: { status: "submitted", resumeUsed: "resume-platform" } });
       expect(listApplications({ db })).toMatchObject([{ gigKey: key, channel: "greenhouse", resumeUsed: "resume-platform", tailoredResumeId: null }]);
+    });
+
+    it("falls back to the stored resume when the tailored one is too sparse, and tailors from the base resume's bullets (PANT-2816)", async () => {
+      const employer = upsertCareerNode({ kind: "employer", name: "Northwind Robotics", attributes: { start: "2019-03", end: "2023-06" } }, { db });
+      const kafka = upsertCareerNode({ kind: "skill", name: "Kafka" }, { db });
+      linkCareerNodes({ fromId: employer.id, toId: kafka.id, relation: "uses_skill" }, { db });
+      addCareerEvidence({ nodeId: employer.id }, { sourceKind: "document", source: "resume.pdf", passage: "Led the Kafka migration for the Northwind fleet telemetry platform." }, { db });
+      const thin = seedGig("4000001", { description: LISTING });
+      remember();
+      enqueueGigForApply(thin, { db, now: NOW });
+
+      const step = await runNextApplication(tailoredOpts(tailoring()));
+
+      expect(listTailoredResumes(thin, { db })).toMatchObject([{ status: "sparse" }]);
+      expect(step).toMatchObject({ ran: true, result: { status: "submitted", resumeUsed: "resume-platform" } });
+
+      // The same graph, with the stored base resume's bullets for Northwind, is rich enough to send.
+      const base = saveResume(Buffer.from("Northwind Robotics — Staff Engineer\n• Built the alerting service that cut alert latency from 40s to 3s.\n"), "text/plain", "resume-base");
+      const cfg = tailoring();
+      cfg.applyProfile = { ...cfg.applyProfile!, resumes: [{ id: "resume-base", label: "Base", path: base.path, uploadedAt: NOW }], defaultResumeId: "resume-base" };
+      const rich = seedGig("4000002", { description: LISTING, company: "Fabrikam Robotics" });
+      enqueueGigForApply(rich, { db, now: NOW });
+
+      const second = await runNextApplication(tailoredOpts(cfg));
+
+      const [tailored] = listTailoredResumes(rich, { db });
+      expect(tailored).toMatchObject({ status: "ready" });
+      expect(tailored!.markdown).toContain("- Built the alerting service that cut alert latency from 40s to 3s.");
+      expect(second).toMatchObject({ ran: true, result: { status: "submitted", resumeUsed: `tailored:${tailored!.id}` } });
     });
 
     it("does not tailor to a short description, with tailoring off, or over the owner's pick", async () => {
