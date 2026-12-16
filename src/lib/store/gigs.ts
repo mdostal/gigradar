@@ -843,7 +843,7 @@ export function setCompAnomaly(key: string, flag: CompAnomaly, opts: DbOption & 
       }
     }
     const result = matchGroups(gig, scoped, profile, populations);
-    const primary = scoped[0]?.id;
+    const primary = scoped[0]?.id ?? "";
     const matched = result.matchedGroupIds.filter(id => gig.aiFlags?.[id]?.confirmed !== false);
     db.prepare(`UPDATE gigs SET comp_anomaly=?, rate_min=?, rate_max=?, rate_unit=?,
       matched_group_ids=?, matched_group_tiers=?, matched_group_scores=?, matched_group_bands=?,

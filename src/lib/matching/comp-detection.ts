@@ -16,9 +16,9 @@ export function detectCompAnomaly(gig: Gig): Triggers {
   if (rate.unit === "month" && (amount < 500 || amount > 50000)) triggers.push("monthly-out-of-range");
   const text = listing(gig);
   if (
-    (rate.unit !== "year" && /(?:\b(?:per year|annual(?:ly)?|yearly|base salary)|\/(?:yr|year))\b/i.test(text)) ||
+    (rate.unit !== "year" && /(?:\b(?:per year|annually|annual (?:salary|pay|compensation)|yearly|base salary)|\/(?:yr|year))\b/i.test(text)) ||
     (rate.unit !== "hour" && /(?:\b(?:per hour|hourly)|\/(?:hr|hour))\b/i.test(text)) ||
-    (rate.unit !== "month" && /(?:\b(?:per month|monthly)|\/(?:mo|month))\b/i.test(text))
+    (rate.unit !== "month" && /(?:\b(?:per month|monthly (?:salary|pay|compensation|rate))|\/(?:mo|month))\b/i.test(text))
   ) triggers.push("text-unit-mismatch");
   return triggers;
 }

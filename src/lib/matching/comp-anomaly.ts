@@ -4,9 +4,10 @@ import type { LlmCredential } from "../config/env-store.js";
 import { createAiSdkModel, generateHarnessObject, raceWithTimeout } from "../config/llm-client.js";
 import type { CompAnomaly, Gig } from "../types.js";
 
-export const COMP_ANOMALY_LLM_CAP = 20;
 import { flagCompAnomaly, listing } from "./comp-detection.js";
 export { detectCompAnomaly } from "./comp-detection.js";
+
+export const COMP_ANOMALY_LLM_CAP = 20;
 type Triggers = CompAnomaly["triggers"];
 
 const verdictSchema = z.object({
