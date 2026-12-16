@@ -51,3 +51,7 @@ process.env.XDG_CONFIG_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-te
 // osascript) on the machine running it. src/lib/notify/desktop.ts honours
 // this; tests of the sending path itself unset it for their own duration.
 process.env.GIGRADAR_DISABLE_NOTIFICATIONS = "1";
+
+// PANT-2754: no test may read a live page through the public research gate
+// (src/lib/research/public-info.ts). Its tests inject their own fetcher.
+process.env.GIGRADAR_DISABLE_RESEARCH_FETCH = "1";

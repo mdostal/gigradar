@@ -95,6 +95,16 @@ function normalizeUrl(raw: string): string | undefined {
   }
 }
 
+/**
+ * The default fetcher: fetchAndExtractLink(), unless GIGRADAR_DISABLE_RESEARCH_FETCH
+ * is set (vitest.setup.ts sets it, so no test reaches the network by way of
+ * the gate). Then every page reads as a failed fetch.
+ */
+const defaultFetchPage: PageFetcher = (url, crawlLinks) =>
+  process.env.GIGRADAR_DISABLE_RESEARCH_FETCH
+    ? Promise.resolve({ warning: `Public research fetching is disabled here (GIGRADAR_DISABLE_RESEARCH_FETCH): ${url} was not read.` })
+    : fetchAndExtractLink(url, crawlLinks);
+
 async function crawl(seeds: string[], maxFollowLinks: number, fetchPage: PageFetcher): Promise<Crawl> {
   const out: Crawl = { pages: [], fetchedUrls: [], warnings: [], loginWalled: false, failedSeeds: [] };
   const seen = new Set<string>();
@@ -272,7 +282,7 @@ export async function researchEmployerAndGig(gigKey: string, opts: ResearchOptio
   const settings = resolveResearchGate(opts.config);
   const seeds = seedsOf(gig.url, opts.extraUrls);
   if (!seeds.length) throw new Error(`Gig "${gigKey}" has no public http(s) URL to research.`);
-  const result = await crawl(seeds, settings.maxFollowLinks, opts.fetchPage ?? fetchAndExtractLink);
+  const result = await crawl(seeds, settings.maxFollowLinks, opts.fetchPage ?? defaultFetchPage);
   const primary = seeds[0]!;
   const status = outcome(result, primary);
   const { facts, warnings } = status === "blocked-login" || status === "failed"
@@ -336,7 +346,7 @@ export async function researchOrganization(subjectKind: "company" | "agency", na
   if (!key) throw new Error("Missing organization name.");
   const seeds = seedsOf(undefined, urls);
   if (!seeds.length) throw new Error(`Give at least one public http(s) URL for "${name}".`);
-  const result = await crawl(seeds, settings.maxFollowLinks, opts.fetchPage ?? fetchAndExtractLink);
+  const result = await crawl(seeds, settings.maxFollowLinks, opts.fetchPage ?? defaultFetchPage);
   const status = outcome(result, seeds[0]!);
   const { facts, warnings } = status === "blocked-login" || status === "failed"
     ? { facts: [], warnings: [] }
@@ -378,7 +388,7 @@ export async function researchFundingOpportunity(input: FundingResearchInput, op
   const settings = resolveResearchGate(opts.config);
   const seeds = seedsOf(input.sourceUrl, input.extraUrls);
   if (!seeds.length) throw new Error(`Funding opportunity "${input.slug}" has no public http(s) URL to research.`);
-  const result = await crawl(seeds, settings.maxFollowLinks, opts.fetchPage ?? fetchAndExtractLink);
+  const result = await crawl(seeds, settings.maxFollowLinks, opts.fetchPage ?? defaultFetchPage);
   const primary = seeds[0]!;
   let status = outcome(result, primary);
   const { facts, warnings } = status === "blocked-login" || status === "failed"
