@@ -73,5 +73,14 @@ export const isCasualAside = (sentence: string): boolean => CASUAL.test(sentence
 // A bare list of tools ("Stack: TypeScript, Kafka") is a fact, not an accomplishment.
 const LIST_LINE = /^(?:(?:tech(?:nical)?\s+)?stack|tech(?:nolog(?:y|ies))?|tools?|skills?|languages?|frameworks?|environment)\s*:/i;
 
+// A bare list ("Python, PyTorch, Kafka, Postgres"): three or more items of at most three words each.
+function isBareList(text: string): boolean {
+  const items = text.replace(/[.]$/, "").split(/\s*[,;|·•]\s*/).filter(Boolean);
+  return items.length >= 3 && items.every((item) => item.split(/\s+/).length <= 3);
+}
+
 /** True when `bullet` states work done, not a list of tools: what the richness gate counts. */
-export const isSubstantiveBullet = (bullet: string): boolean => bullet.trim().length >= 20 && !LIST_LINE.test(bullet.trim());
+export const isSubstantiveBullet = (bullet: string): boolean => {
+  const text = bullet.trim();
+  return text.length >= 20 && !LIST_LINE.test(text) && !isBareList(text);
+};
