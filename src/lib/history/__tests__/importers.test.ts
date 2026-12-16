@@ -9,14 +9,19 @@ import {
 import { UNPARSED_ANSWERS_KEY, countRecentApplications, importApplications, listApplications } from "../../store/applications.js";
 import { countCompanyRollingApplications } from "../../store/company-policies.js";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
+import type { Config } from "../../types.js";
 import {
+  DEFAULT_MAIL_PLATFORMS,
   classifyHistoryMail,
+  historyMailOptions,
   importApplicationHistory,
+  type MailPlatform,
   parseCsv,
   parseLinkedInAnswers,
   parseLinkedInApplicationsCsv,
   parseLinkedInDate,
 } from "../importers.js";
+import { runApplicationHistoryImport } from "../run.js";
 
 const HEADER = "Application Date,Contact Email,Company Name,Job Title,Job Url,Resume Name,Question And Answers";
 const CSV = [
@@ -256,5 +261,40 @@ describe("application cohorts", () => {
     upsertApplicationCohort(cohort, { db: temp.db() });
     expect(listApplications({ db: temp.db() })).toHaveLength(0);
     expect(countCompanyRollingApplications("applyblast", 365, "2026-08-20T00:00:00.000Z", { db: temp.db() }).used).toBe(0);
+  });
+});
+
+describe("runApplicationHistoryImport", () => {
+  const temp = useTempDb("history-run");
+
+  it("reads the owner's mail platforms and noise patterns from config.historyImport", async () => {
+    const config = {
+      sources: [{ id: "main-mail", kind: "gmail-digest", enabled: true, settings: {} }],
+      historyImport: {
+        mailPlatforms: [{ platform: "contra", domains: ["contra.com"] }],
+        noisePatterns: ["\\bweekly digest\\b"],
+      },
+    } as unknown as Config;
+    let platformsSeen: readonly MailPlatform[] | undefined;
+    const run = await runApplicationHistoryImport({ gmailSince: "2026-11-01" }, {
+      loadConfig: () => config,
+      readMailbox: async (_source, _since, opts) => {
+        platformsSeen = opts.platforms;
+        return {
+          mailbox: "owner@example.com",
+          messages: [
+            mail("c1", "Contra <hello@contra.com>", "Weekly digest: new roles", "Roles for you."),
+            mail("c2", "Contra <hello@contra.com>", "Thank you for applying to Juniper Labs",
+              "Fractional CTO at Juniper Labs\nWe received your application."),
+          ],
+        };
+      },
+    }, { db: temp.db() });
+    expect(platformsSeen?.[0]).toMatchObject({ platform: "contra" });
+    expect(run.mailboxesRead).toEqual([{ sourceId: "main-mail", mailbox: "owner@example.com", messages: 2 }]);
+    expect(run.report).toMatchObject({ skippedNoise: 1, unresolved: 1 });
+    expect(classifyHistoryMail(mail("c2", "Contra <hello@contra.com>", "Thank you for applying to Juniper Labs", ""),
+      historyMailOptions(config.historyImport))).toMatchObject({ kind: "receipt", platform: "contra" });
+    expect(historyMailOptions(undefined).platforms).toEqual(DEFAULT_MAIL_PLATFORMS);
   });
 });
