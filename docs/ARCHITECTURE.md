@@ -2854,6 +2854,57 @@ the application's stage.
   gig with an outcome and no application row (marked by hand before
   applications were recorded) still counts from its own status.
 
+## Market Forensics (`src/lib/store/market-forensics.ts`, `src/mcp/tools/forensics.ts`)
+
+An analytics-only report over the store: how often applications go
+unanswered, which roles are reposted, and a ledger of scam and
+market-weirdness incidents. It never gates applying: nothing in
+`check_submit`, the apply loop or the queue reads it. The surface is four
+MCP tools (`get_market_forensics`, `sync_repost_chains`,
+`list_scam_incidents`, `record_scam_incident`); there is no page, `/api`
+route or nav item.
+
+- **Owner lists.** Which companies are platform harvesters, aggregators or
+  staffing agencies is the owner's call, in `Config.marketForensics`
+  (`platformHarvesters`, `aggregators`, `staffingAgencies`), empty by
+  default; the core names no company. Entries match whole company names by
+  `canonicalCompanyKey()` (case, punctuation and legal suffix aside), never
+  substrings, so "Ethos" does not label "Ethos Life". A list entry counts
+  as known; a platform seen only in `platform_harvest` incidents is shown
+  as verified only when one of them is.
+- **Repost chains** (`repost_chains`, `repost_chain_members`, rebuilt by
+  `sync_repost_chains`). A chain is one role under the cross-channel
+  dedupe key: gigs grouped by `companyRoleKey()` and split so members are
+  pairwise `sameCompanyRole()`. One member per gig; a merged gig's
+  `gig_aliases` URLs are not members. `same_board_repost_count` counts,
+  per board, the listing ids beyond the first: copies of the role on two
+  boards are not reposts. A chain is kept when it has a same-board repost,
+  a same-id relist, an owner-listed harvester, or a manual member. The
+  repeat-reposter ranking leaves out staffing agencies, whose one name
+  covers many clients' roles.
+- **Ghosting.** An application with no reply counts as ghosted from the day
+  it is sent, including when the listing was pulled without a reply (stage
+  `expired`). Replies are rejections and positive stages; withdrawn is
+  neither. The headline is no response / all applications. Age bands
+  (0-7, 8-14, 15-30, over 30 days) break the no-response count down by
+  time since sending and never filter it; rows with `date_known = 0` are
+  counted apart from the bands. Cohorts are disjoint and add up to all
+  applications: same-id relist (applied, then the listing came back under
+  the same id; with the count re-applied afterwards), same-id relist with
+  an unknown application date, role under 2+ listing ids on one board,
+  single posting. Every rate prints its numerator and denominator.
+- **Pulls** are `platformPullRates()` from `metrics-calc.ts`, the numbers
+  `/metrics` shows, so the two agree.
+- **Incidents** (`scam_incidents`). `verified` defaults to 0 and can be set
+  only with an `evidence_excerpt` or `url`, given or already stored.
+  Re-recording an id fills in given fields and keeps the rest; a verified
+  incident stays verified. No person's name or email address is stored: a
+  sender is kept by domain.
+- **Anonymized export** (`anonymize`, JSON and Markdown alike,
+  `anonymizeReport()`) replaces company, platform and role names with
+  labels and exports incidents as category counts only: no summaries,
+  excerpts, URLs, domains, chain members or notes.
+
 ## Interview pipeline (`src/lib/apply/interview-rounds.ts`, `round-debrief.ts`, `round-prep.ts`)
 
 An application that reaches a conversation has **rounds**. A round belongs

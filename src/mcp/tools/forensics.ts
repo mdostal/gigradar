@@ -1,7 +1,11 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { readRawConfig } from "../../lib/config/save.js";
+import { MarketForensicsConfigSchema } from "../../lib/config/schema.js";
+import type { MarketForensicsConfig } from "../../lib/types.js";
 import {
   SCAM_CATEGORIES,
+  anonymizeReport,
   SCAM_SOURCE_CHANNELS,
   getMarketForensicsReport,
   listRepostChains,
@@ -19,13 +23,22 @@ import {
   runTool,
 } from "../tool-kit.js";
 
+/** The owner's harvester / aggregator / staffing-agency lists, from the raw config. Empty when unset or invalid. */
+function ownerLists(): MarketForensicsConfig {
+  try {
+    return MarketForensicsConfigSchema.safeParse(readRawConfig()?.marketForensics).data ?? {};
+  } catch {
+    return {};
+  }
+}
+
 export function registerForensicsTools(server: McpServer): void {
   server.registerTool(
     "get_market_forensics",
     {
       title: "Get market forensics report",
       description:
-        "Read the analytics-only Market Forensics report: pulled/reappeared KPIs, top repeat-reposting companies, ghosting rate cohort comparison, platform-harvester funnels, and verified scam taxonomy. Strictly analytics-only; never blocks applying. Optionally returns a Freefall-ready Markdown snapshot.",
+        "Read the analytics-only Market Forensics report: ghosting (no response / all applications, with disjoint cohorts by listing pattern including same-id relists, and age bands), pulled applications (as /metrics counts them), repeat reposters (staffing agencies excluded), the owner's platform-harvester list (config marketForensics) and incident category counts. Every rate carries its numerator and denominator. Strictly analytics-only; never blocks applying. Optionally a Markdown snapshot; anonymize applies to both formats.",
       inputSchema: {
         format: z
           .enum(["json", "markdown"])
@@ -34,7 +47,7 @@ export function registerForensicsTools(server: McpServer): void {
         anonymize: z
           .boolean()
           .optional()
-          .describe("When format is 'markdown', replace company/entity names with anonymized labels."),
+          .describe("Replace company, platform and role names with labels and export incidents as category counts only (no summaries, evidence, URLs or domains). Applies to JSON and Markdown."),
         topLimit: z
           .number()
           .int()
@@ -47,7 +60,8 @@ export function registerForensicsTools(server: McpServer): void {
     },
     ({ format, anonymize, topLimit }) =>
       runTool(() => {
-        const report = getMarketForensicsReport({ topLimit });
+        const full = getMarketForensicsReport({ topLimit, lists: ownerLists() });
+        const report = anonymize === true ? anonymizeReport(full) : full;
         if (format === "markdown") {
           return {
             format: "markdown",
@@ -55,7 +69,7 @@ export function registerForensicsTools(server: McpServer): void {
             generatedAt: report.generatedAt,
             analyticsOnly: report.analyticsOnly,
             kpis: report.kpis,
-            markdown: toMarkdownReport(report, { anonymize }),
+            markdown: toMarkdownReport(report),
           };
         }
         return report;
@@ -67,7 +81,7 @@ export function registerForensicsTools(server: McpServer): void {
     {
       title: "Sync analytics-only repost chains",
       description:
-        "Idempotently rebuild cross-ID repost chains from tracked gigs and applications into repost_chains and repost_chain_members. Strictly analytics-only (analytics_only = 1); preserves existing notes and manual/email-imported members and never blocks applying.",
+        "Idempotently rebuild repost chains from tracked gigs and applications into repost_chains and repost_chain_members. A chain is one role (the cross-channel dedupe key); it counts extra listing ids on the same board and same-id relists, never copies on two boards or a merged gig's alias URLs. Strictly analytics-only (analytics_only = 1); preserves existing notes and manual/email-imported members and never blocks applying.",
       inputSchema: {
         includeTopChains: z
           .boolean()
@@ -78,7 +92,7 @@ export function registerForensicsTools(server: McpServer): void {
     },
     ({ includeTopChains }) =>
       runTool(() => {
-        const result = rebuildRepostChains();
+        const result = rebuildRepostChains({ lists: ownerLists() });
         if (includeTopChains) {
           return {
             ...result,
@@ -131,7 +145,7 @@ export function registerForensicsTools(server: McpServer): void {
     {
       title: "Record a scam or talent-pool trap incident",
       description:
-        "Create or idempotently update an incident in the Market Forensics scam_incidents ledger (e.g. platform_harvest funnel like Crewlia -> micro1, ghost_repost_loop, impersonation, fabricated_company, pay_to_play, confidential_mode_phish).",
+        "Create or update an incident in the Market Forensics scam_incidents ledger (platform_harvest funnel from an outreach brand to a talent platform, ghost_repost_loop, impersonation, fabricated_company, pay_to_play, confidential_mode_phish, ...). Unverified unless verified is true AND an evidenceExcerpt or url is given or already stored. Re-recording an id keeps every stored field that is not given again. No person's name or email address is stored: a sender is recorded by domain only.",
       inputSchema: {
         id: z
           .string()
@@ -146,25 +160,23 @@ export function registerForensicsTools(server: McpServer): void {
           .describe("ISO date or timestamp when the incident occurred (defaults to now)."),
         category: z.enum(SCAM_CATEGORIES).describe("Scam or market-weirdness taxonomy category."),
         entityName: z.string().min(1).max(256).describe("Primary company, platform, or agency name."),
-        senderName: z.string().max(256).optional(),
-        senderEmail: z.string().max(256).optional(),
-        senderDomain: z.string().max(256).optional(),
+        senderDomain: z.string().max(256).optional().describe("The sender's domain (an organisation, not a person)."),
         platformFunnelSource: z
           .string()
           .max(256)
           .optional()
-          .describe("Upstream bait/outreach brand in a funnel (e.g. Crewlia, Begun)."),
+          .describe("Upstream outreach brand in a funnel (the name the message came under)."),
         platformFunnelTarget: z
           .string()
           .max(256)
           .optional()
-          .describe("Downstream platform-harvester target (e.g. micro1, Mercor)."),
+          .describe("Downstream platform the funnel leads to."),
         gigKey: z.string().max(256).optional(),
-        url: z.string().max(2048).optional(),
+        url: z.string().max(2048).optional().describe("Link to the evidence (listing, message, page)."),
         summary: z.string().min(1).max(2000).describe("Concise factual summary of the incident."),
-        evidenceExcerpt: z.string().max(4000).optional(),
+        evidenceExcerpt: z.string().max(4000).optional().describe("Quoted evidence. Do not include a person's name or email address."),
         sourceChannel: z.enum(SCAM_SOURCE_CHANNELS).optional().describe("Default: email."),
-        verified: z.boolean().optional().describe("Whether this incident is verified (default: true)."),
+        verified: z.boolean().optional().describe("Mark verified (default false). Requires an evidenceExcerpt or url, given now or already stored."),
       },
       annotations: WRITE_IDEMPOTENT,
     },
