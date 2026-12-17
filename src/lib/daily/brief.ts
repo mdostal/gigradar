@@ -9,6 +9,7 @@ import { closesAtMs } from "../sources/closes-at.js";
 import type { StoredGig } from "../store/types.js";
 import type { Gig, Tier } from "../types.js";
 import type { DailyBriefSettings } from "./settings.js";
+import type { CompanySlotMark } from "../apply/company-slots.js";
 
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 export { annualPostedPay } from "../matching/posted-pay.js";
@@ -34,6 +35,8 @@ export interface DailyPick {
   score: number;
   /** Each 0 to 1, before weighting. */
   parts: { pay: number; fit: number; closing: number };
+  /** At a budgeted employer (#434): e.g. "+3 waitlisted siblings at Coinbase". */
+  companySlotNote?: string;
 }
 
 function lineTier(gig: StoredGig, groupId: string): Tier | null {
@@ -62,6 +65,12 @@ export interface RankDailyPicksInput {
   nowMs: number;
   /** Gigs first seen at or after this are "new" today. */
   newSinceMs: number;
+  /**
+   * Company slot plan per gig key (companySlotMarks()). A waitlisted role
+   * is left out: its employer's locked best-fit role stands for it, with
+   * the number waiting behind it.
+   */
+  companySlots?: ReadonlyMap<string, CompanySlotMark>;
 }
 
 /**
@@ -69,9 +78,10 @@ export interface RankDailyPicksInput {
  * there are fewer than `settings.size`) still-new ones from the last
  * `carryOverDays`, marked as carried over.
  */
-export function rankDailyPicks({ gigs, groupId, settings, nowMs, newSinceMs }: RankDailyPicksInput): DailyPick[] {
+export function rankDailyPicks({ gigs, groupId, settings, nowMs, newSinceMs, companySlots }: RankDailyPicksInput): DailyPick[] {
   const carrySinceMs = newSinceMs - settings.carryOverDays * DAY_MS;
-  const candidates = gigs.filter((g) => isDailyCandidate(g, groupId, nowMs) && Date.parse(g.firstSeen) >= carrySinceMs);
+  const candidates = gigs.filter((g) => isDailyCandidate(g, groupId, nowMs) && Date.parse(g.firstSeen) >= carrySinceMs
+    && companySlots?.get(g.key)?.slotState !== "waitlisted");
   const topPay = Math.max(0, ...candidates.map((g) => effectiveAnnualPostedPay(g) ?? 0));
   const { weights } = settings;
   const weightSum = weights.pay + weights.fit + weights.closing;
@@ -81,6 +91,7 @@ export function rankDailyPicks({ gigs, groupId, settings, nowMs, newSinceMs }: R
     const pay = effectiveAnnualPostedPay(gig);
     const fit = lineFit(gig, groupId);
     const closes = closesAtMs(gig.closesAt);
+    const slot = companySlots?.get(gig.key);
     const parts = {
       pay: pay !== null && topPay > 0 ? pay / topPay : 0,
       fit: fit ?? 0,
@@ -102,6 +113,9 @@ export function rankDailyPicks({ gigs, groupId, settings, nowMs, newSinceMs }: R
       carriedOver: Date.parse(gig.firstSeen) < newSinceMs,
       score: (weights.pay * parts.pay + weights.fit * parts.fit + weights.closing * parts.closing) / weightSum,
       parts,
+      ...(slot && slot.waitlistedSiblings > 0
+        ? { companySlotNote: `+${slot.waitlistedSiblings} waitlisted sibling${slot.waitlistedSiblings === 1 ? "" : "s"} at ${gig.company ?? "this employer"}` }
+        : {}),
     };
   });
 

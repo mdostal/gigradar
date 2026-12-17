@@ -117,6 +117,8 @@ const EXPECTED = {
   list_company_caps: READ_ONLY,
   set_company_cap: WRITE_IDEMPOTENT,
   clear_company_hold: WRITE_IDEMPOTENT,
+  get_company_slot_plan: READ_ONLY,
+  lock_company_roles: WRITE_IDEMPOTENT,
   get_apply_overview: READ_ONLY,
   list_apply_queue: READ_ONLY,
   list_needs_answer: READ_ONLY,

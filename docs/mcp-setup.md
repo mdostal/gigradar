@@ -145,6 +145,8 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `list_company_caps` | read-only | Show effective employer limits and their sources. |
 | `set_company_cap` | write, idempotent | Save an employer rolling limit below explicit config in priority. |
 | `clear_company_hold` | write, idempotent | Release the employer freeze while preserving rolling limits. |
+| `get_company_slot_plan` | read-only | Show how an employer's remaining slots are spent: locked, waitlisted and held-back roles with fit scores and reasons. |
+| `lock_company_roles` | write, idempotent | Pin the roles you want at one employer; they take its slots at once and survive rebalancing, siblings are waitlisted. |
 | `get_apply_overview` | read-only | The apply loop at a glance: per-platform queue counts, daily cap, what is left today, any hold, open questions, items that need you, filled-not-sent forms, and the tally. |
 | `list_apply_queue` | read-only | Queued applications in run order, filterable by state, platform or gig. |
 | `enqueue_application` | write, open-world | Put a known gig on the apply queue. Sends nothing; the runner fills the form later and the submit policy decides the send. Reads the live listing and employer pages first when there is no fresh public research; under `researchGate.applicationsMode: "required"` a failed or login-walled read returns `{ blocked: true, research }` with the next step. See [Research gate](research-gate.md). |

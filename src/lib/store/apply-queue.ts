@@ -1,4 +1,5 @@
 import { evaluateCompanyCap } from "../apply/company-caps.js";
+import { checkCompanySlot, type CompanySlotPlan } from "../apply/company-slots.js";
 import type { Config } from "../types.js";
 import { deferForCompany } from "./company-policies.js";
 // Persistence for the apply queue (PANT-1863): one row per gig per
@@ -284,10 +285,18 @@ export function claimNextApplyItem(input: ClaimApplyItemInput = {}, opts: DbOpti
         .sort((a, b) => b.rank - a.rank).map(({ row }) => row)
       : candidates;
     // Under the same write lock as the claim. A skipped employer consumes no attempt.
+    const plans = new Map<string, CompanySlotPlan>();
     for (const row of ordered) {
       const cap = evaluateCompanyCap(row.company, input.config ?? {}, { db, now, excludeGigKey: row.gig_key });
-      if (cap.allowed) return claimApplyItem(db, row.id, input.lane, now, leaseExpiresAt);
-      deferForCompany(row.id, cap.nextAvailableAt!, { db, now });
+      if (!cap.allowed) {
+        deferForCompany(row.id, cap.nextAvailableAt!, { db, now });
+        continue;
+      }
+      // A waitlisted or held-back role waits for its employer's best-fit siblings (#434).
+      // A row that may already have been sent is handed out to be checked, whatever its slot.
+      if (row.needs_check === 1 || checkCompanySlot(row.gig_key, row.company, input.config ?? {}, { db, now, plans }).allowed) {
+        return claimApplyItem(db, row.id, input.lane, now, leaseExpiresAt);
+      }
     }
     return null;
   });

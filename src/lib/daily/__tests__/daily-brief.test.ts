@@ -62,6 +62,20 @@ describe("ranking", () => {
     expect(picks[2]?.parts.pay).toBeCloseTo(104_000 / 200_000);
   });
 
+  it("shows an employer's locked roles with their waitlisted siblings, and leaves the waitlisted out (#434)", () => {
+    const picks = rankDailyPicks({
+      gigs: [gig("best", { company: "Coinbase" }), gig("next", { company: "Coinbase" }), gig("solo", { company: "Other" })],
+      groupId: "jobs", settings: DEFAULT_DAILY_BRIEF_SETTINGS, nowMs: NOW.getTime(), newSinceMs: Date.parse("2026-03-09T04:00:00Z"),
+      companySlots: new Map([
+        ["board:best", { slotState: "locked", waitlistedSiblings: 3 }],
+        ["board:next", { slotState: "waitlisted", waitlistedSiblings: 3 }],
+      ]),
+    });
+    expect(picks.map((p) => p.gigKey).sort()).toEqual(["board:best", "board:solo"]);
+    expect(picks.find((p) => p.gigKey === "board:best")?.companySlotNote).toBe("+3 waitlisted siblings at Coinbase");
+    expect(picks.find((p) => p.gigKey === "board:solo")?.companySlotNote).toBeUndefined();
+  });
+
   it("ranks a listing that closes soon above an equal one that does not", () => {
     const same = { rate: { min: 100, unit: "hour" as const }, matchedGroupScores: { jobs: 0.7 } };
     const picks = rank([gig("open", same), gig("later", { ...same, closesAt: "2026-03-20" }), gig("soon", { ...same, closesAt: "2026-03-11T12:00:00.000Z" })]);
