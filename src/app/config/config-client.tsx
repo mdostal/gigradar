@@ -2196,7 +2196,7 @@ export function ConfigClient({
             // eslint-disable-next-line react/no-array-index-key
             <details
               key={i}
-              open={source.id.trim().length === 0 || sourcesWithOpenIssues.has(source.id)}
+              open={source.id.trim().length === 0}
               className="group rounded-md border border-theme-surface-border open:bg-theme-surface"
             >
               <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 rounded-md px-3 py-2 transition-colors hover:bg-theme-surface-raised [&::-webkit-details-marker]:hidden">

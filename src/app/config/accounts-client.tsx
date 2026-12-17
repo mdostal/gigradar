@@ -201,8 +201,17 @@ export function AccountOffersBanner({ offers, onCreated }: { offers: readonly Ac
       router.refresh();
     });
   return (
-    <div className="rounded-md border border-theme-tier-yellow/40 bg-theme-tier-yellow/10 p-3 text-sm text-theme-text">
-      <ul className="space-y-1">
+    <details
+      open={offers.length <= 2}
+      className="group rounded-md border border-theme-tier-yellow/40 bg-theme-tier-yellow/10 p-3 text-sm text-theme-text"
+    >
+      <summary className="flex cursor-pointer list-none items-center gap-2 font-medium [&::-webkit-details-marker]:hidden">
+        <span aria-hidden="true" className="inline-block transition-transform duration-200 group-open:rotate-90 motion-reduce:transition-none">
+          ›
+        </span>
+        {offers.length} board{offers.length === 1 ? "" : "s"} you read from have no account entry
+      </summary>
+      <ul className="mt-2 space-y-1">
         {offers.map((o) => (
           <li key={o.platform} className="flex flex-wrap items-center gap-2">
             <span>
@@ -218,7 +227,7 @@ export function AccountOffersBanner({ offers, onCreated }: { offers: readonly Ac
         ))}
       </ul>
       {error && <p className="mt-2 text-theme-tier-red">{error}</p>}
-    </div>
+    </details>
   );
 }
 

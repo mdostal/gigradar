@@ -10,6 +10,8 @@ import {
   type RecordingProvider,
 } from "@/lib/recordings/adapters";
 
+const FIRST_RECORDINGS = 5;
+
 export function RecordingsInbox({
   adapters,
   recordings, rounds, evaluations,
@@ -21,8 +23,12 @@ export function RecordingsInbox({
 }) {
   const [provider, setProvider] = useState<RecordingProvider | "all">("all");
   const [query, setQuery] = useState("");
+  const [showAll, setShowAll] = useState(false);
 
   const filtered = filterRecordings(recordings, { provider, query });
+  // Newest first; the rest stay one click away unless a filter is narrowing the list.
+  const narrowing = provider !== "all" || query.trim().length > 0;
+  const visible = showAll || narrowing ? filtered : filtered.slice(0, FIRST_RECORDINGS);
 
   return (
     <section
@@ -92,7 +98,7 @@ export function RecordingsInbox({
         </p>
       ) : (
         <ul className="space-y-2">
-          {filtered.map((item) => (
+          {visible.map((item) => (
             <li
               key={item.id}
               className="flex flex-wrap items-center justify-between gap-2 rounded border border-theme-surface-border bg-theme-surface-raised p-3 text-xs"
@@ -117,6 +123,15 @@ export function RecordingsInbox({
             </li>
           ))}
         </ul>
+      )}
+      {visible.length < filtered.length && (
+        <button
+          type="button"
+          onClick={() => setShowAll(true)}
+          className="rounded-md px-2 py-1 text-xs font-medium text-theme-accent hover:underline"
+        >
+          Show all {filtered.length} recordings
+        </button>
       )}
     </section>
   );
