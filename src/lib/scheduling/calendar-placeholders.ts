@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
-import { getDb } from "../store/db.js";
+import { hasNewsletterFooter, isAutomatedSender, senderDisplayName } from "../inbox/automated-sender.js";
+import { getDb, withTransaction } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import type { Config } from "../types.js";
 
@@ -52,6 +53,8 @@ export interface UnscheduledCallSignalInput {
   receivedAt?: number | string;
   timeZone?: string;
   hasCalendarInvite?: boolean;
+  /** The mail came through a list (it has a `List-Unsubscribe` header). */
+  mailingList?: boolean;
 }
 
 export interface DetectedCallSignal {
@@ -226,7 +229,10 @@ function extractContactName(input: UnscheduledCallSignalInput, combined: string)
   if (subjMatch?.[1]) return subjMatch[1].trim();
   if (input.contactHandle?.trim()) {
     const handle = input.contactHandle.trim();
-    const beforeAt = handle.includes("@") ? handle.split("@")[0] : handle;
+    const displayName = senderDisplayName(handle);
+    if (displayName) return displayName;
+    const address = handle.replace(/^<|>$/g, "");
+    const beforeAt = address.includes("@") ? address.split("@")[0] : address;
     if (beforeAt) return beforeAt;
   }
   return "External Contact";
@@ -234,13 +240,17 @@ function extractContactName(input: UnscheduledCallSignalInput, combined: string)
 
 /**
  * Scans incoming email/DM/tracker/interview text for an upcoming or promised
- * call, message, or check-in that has no formal calendar invite.
+ * call, message, or check-in that has no formal calendar invite. Mail no
+ * person wrote (a no-reply or notification address, a mailing list, a
+ * newsletter) is never a signal (#464).
  */
 export function detectUnscheduledCallSignal(
   input: UnscheduledCallSignalInput,
   defaultDurationMinutes = 30,
 ): DetectedCallSignal | null {
   if (input.hasCalendarInvite) return null;
+  if (input.mailingList || isAutomatedSender(input.contactHandle)) return null;
+  if (input.channel === "mail" && hasNewsletterFooter(input.text)) return null;
   const combined = `${input.subject ?? ""} ${input.text}`.replace(/\s+/g, " ").trim();
   if (!combined) return null;
 
@@ -631,8 +641,29 @@ export function getCalendarPlaceholder(id: string, { db = getDb() }: DbOption = 
   return row ? mapPlaceholderRow(row) : undefined;
 }
 
+function hasEnded(ph: Pick<CalendarPlaceholder, "endsAt">, nowMs: number): boolean {
+  return Date.parse(ph.endsAt) < nowMs;
+}
+
+/**
+ * Why a `proposed` hold is not worth showing: its window is over, or its
+ * sender is automated. Undefined for a hold the owner or a calendar has
+ * already acted on, and for a live one.
+ */
+function staleReason(ph: CalendarPlaceholder, nowMs: number): "expired" | "automated" | undefined {
+  if (ph.status !== "proposed") return undefined;
+  if (hasEnded(ph, nowMs)) return "expired";
+  return isAutomatedSender(ph.contactHandle) ? "automated" : undefined;
+}
+
+/**
+ * Placeholders, soonest first. `activeOnly` gives the holds that still mean
+ * something at `now`: open, not over, and not proposed from an automated
+ * sender's mail (#464). `includeExpired` keeps the ones that are over or
+ * automated, for matching a late calendar invite against them.
+ */
 export function listCalendarPlaceholders(
-  opts: DbOption & { activeOnly?: boolean; gigKey?: string; limit?: number } = {},
+  opts: DbOption & { activeOnly?: boolean; includeExpired?: boolean; gigKey?: string; limit?: number; now?: string } = {},
 ): CalendarPlaceholder[] {
   const db = opts.db ?? getDb();
   const clauses: string[] = [];
@@ -645,11 +676,67 @@ export function listCalendarPlaceholders(
     params.push(opts.gigKey);
   }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
-  const limit = opts.limit ? `LIMIT ${Math.max(1, Math.min(200, Math.floor(opts.limit)))}` : "";
   const rows = db
-    .prepare(`SELECT * FROM calendar_placeholders ${where} ORDER BY starts_at ASC, created_at DESC ${limit}`)
+    .prepare(`SELECT * FROM calendar_placeholders ${where} ORDER BY starts_at ASC, created_at DESC`)
     .all(...params) as Record<string, unknown>[];
-  return rows.map(mapPlaceholderRow);
+  const nowMs = opts.now ? Date.parse(opts.now) : Date.now();
+  let placeholders = rows.map(mapPlaceholderRow);
+  if (opts.activeOnly && !opts.includeExpired) {
+    placeholders = placeholders.filter((ph) => !hasEnded(ph, nowMs) && !staleReason(ph, nowMs));
+  }
+  return opts.limit ? placeholders.slice(0, Math.max(1, Math.min(200, Math.floor(opts.limit)))) : placeholders;
+}
+
+export interface StaleHoldCounts {
+  /** `proposed` holds whose window is over. */
+  expired: number;
+  /** `proposed` holds still ahead that came from an automated sender. */
+  automated: number;
+}
+
+function staleHolds(db: ReturnType<typeof getDb>, now: string) {
+  const rows = db.prepare("SELECT * FROM calendar_placeholders WHERE status = 'proposed'").all() as Record<string, unknown>[];
+  return rows.map(mapPlaceholderRow).flatMap((placeholder) => {
+    const reason = staleReason(placeholder, Date.parse(now));
+    return reason ? [{ placeholder, reason }] : [];
+  });
+}
+
+function countHolds(holds: { reason: "expired" | "automated" }[]): StaleHoldCounts {
+  const expired = holds.filter(({ reason }) => reason === "expired").length;
+  return { expired, automated: holds.length - expired };
+}
+
+/** How many holds dismissStaleCalendarPlaceholders() would clear. */
+export function countStaleCalendarPlaceholders(
+  { db = getDb(), now = new Date().toISOString() }: DbOption & { now?: string } = {},
+): StaleHoldCounts {
+  return countHolds(staleHolds(db, now));
+}
+
+/**
+ * Dismisses every `proposed` hold that is over or came from an automated
+ * sender, with one audit row each (#464). Only `proposed` rows: they were
+ * never written to a calendar, so nothing outside gigradar changes, and a
+ * hold the owner confirmed or handed to Cardea is never touched.
+ */
+export function dismissStaleCalendarPlaceholders(
+  { db = getDb(), now = new Date().toISOString(), actor = "owner" }: DbOption & { now?: string; actor?: string } = {},
+): StaleHoldCounts {
+  return withTransaction(db, () => {
+    const holds = staleHolds(db, now);
+    const dismiss = db.prepare("UPDATE calendar_placeholders SET status = 'dismissed', updated_at = ? WHERE id = ?");
+    for (const { placeholder, reason } of holds) {
+      dismiss.run(now, placeholder.id);
+      appendAuditLog(placeholder.id, "dismissed", {
+        actor,
+        detail: reason === "expired" ? "Stale hold: its window is over" : "Proposed from an automated sender's mail",
+        db,
+        now,
+      });
+    }
+    return countHolds(holds);
+  });
 }
 
 export function listCalendarPlaceholderAuditLog(
@@ -715,6 +802,7 @@ export interface CreatePlaceholderOptions extends DbOption {
 
 export type CreatePlaceholderResult =
   | { action: "ignored_no_signal" }
+  | { action: "ignored_past_window"; endsAt: string }
   | { action: "skipped_existing_event"; matchedEvent: CalendarEventSummary }
   | {
       action: "created" | "updated" | "dry_run";
@@ -743,6 +831,8 @@ export async function createOrUpdateCalendarPlaceholder(
   if (matched) return { action: "skipped_existing_event", matchedEvent: matched };
 
   const now = opts.now ?? new Date().toISOString();
+  // Mail read days late can promise a call that is already over.
+  if (hasEnded(detected, Date.parse(now))) return { action: "ignored_past_window", endsAt: detected.endsAt };
   const dedupeKey = computeDedupeKey(input, detected);
   const existingRow = db
     .prepare("SELECT * FROM calendar_placeholders WHERE dedupe_key = ?")
@@ -982,7 +1072,7 @@ export async function reconcileCalendarInvite(
     [invite.summary ?? "", invite.organizer ?? "", ...(invite.attendees ?? [])].join(" "),
   );
 
-  const candidates = listCalendarPlaceholders({ db, activeOnly: true });
+  const candidates = listCalendarPlaceholders({ db, activeOnly: true, includeExpired: true });
   const reconciled: CalendarPlaceholder[] = [];
 
   for (const ph of candidates) {
@@ -1247,7 +1337,7 @@ export function recordUnscheduledCallPlaceholderSync(
   { db = getDb(), now = new Date().toISOString() }: DbOption & { now?: string } = {},
 ): CalendarPlaceholder | null {
   const detected = detectUnscheduledCallSignal(input);
-  if (!detected) return null;
+  if (!detected || hasEnded(detected, Date.parse(now))) return null;
   if (hasMatchingCalendarEvent(detected, [], { db, gigKey: input.gigKey })) return null;
 
   const dedupeKey = computeDedupeKey(input, detected);
@@ -1342,7 +1432,7 @@ export function reconcileCalendarInviteSync(
     [invite.summary ?? "", invite.organizer ?? "", ...(invite.attendees ?? [])].join(" "),
   );
 
-  const candidates = listCalendarPlaceholders({ db, activeOnly: true });
+  const candidates = listCalendarPlaceholders({ db, activeOnly: true, includeExpired: true });
   const reconciled: CalendarPlaceholder[] = [];
   for (const ph of candidates) {
     const phStart = Date.parse(ph.startsAt);

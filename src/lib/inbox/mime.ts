@@ -12,6 +12,8 @@ export interface ParsedMail {
   /** Message ids this one answers, oldest first (References, then In-Reply-To). */
   references: string[];
   date: number | undefined;
+  /** It has a List-Unsubscribe header. */
+  mailingList: boolean;
   /** The first text/plain part, decoded. */
   text: string | undefined;
   /** The first text/html part, decoded. */
@@ -122,6 +124,7 @@ export function parseMail(raw: Buffer): ParsedMail {
     messageId: messageIds(headers.get("message-id"))[0],
     references: [...new Set([...messageIds(headers.get("references")), ...messageIds(headers.get("in-reply-to"))])],
     date: Number.isFinite(date) ? date : undefined,
+    mailingList: Boolean(headers.get("list-unsubscribe")),
     ...found,
   };
 }

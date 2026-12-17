@@ -1,3 +1,4 @@
+import { submitPolicySummary } from "@/lib/apply/submit-policy";
 import { readRawConfig } from "@/lib/config/save";
 import { resolveUiTheme } from "@/lib/ui-theme";
 import { SettingsClient, type SettingsSummary } from "./settings-client";
@@ -23,10 +24,11 @@ export default function SettingsPage() {
       ? Object.keys(raw.sources as Record<string, unknown>)
       : [];
 
+  const policy = submitPolicySummary(raw);
   const summary: SettingsSummary = {
     uiTheme: resolveUiTheme(raw.uiTheme),
-    submitMode: typeof submitPolicy.defaultMode === "string" ? submitPolicy.defaultMode : "manual",
-    dailyCap: typeof submitPolicy.dailyCap === "number" ? submitPolicy.dailyCap : 8,
+    submitMode: policy.mode,
+    dailyCap: policy.dailyCap,
     dryRun: Boolean(submitPolicy.dryRun),
     killSwitch: Boolean(autoFire.killSwitch),
     scheduleCron: typeof schedule.cron === "string" ? schedule.cron : "Not scheduled",

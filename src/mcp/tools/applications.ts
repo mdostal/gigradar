@@ -45,10 +45,10 @@ export function registerApplicationTools(server: McpServer): void {
   }));
 
   server.registerTool("get_apply_tally", {
-    title: "Read application attempt counts",
-    description: "Count local application attempts by UTC day, platform and status.",
+    title: "Read application counts",
+    description: "Count applications by UTC day, platform and status. `submitted` counts every application sent on a known date, whether an apply attempt logged it or it was recorded directly, each gig once a day; the other statuses count attempts.",
     inputSchema: {
-      sinceIso: z.iso.datetime({ offset: true }).optional().describe("Only count attempts after this timestamp."),
+      sinceIso: z.iso.datetime({ offset: true }).optional().describe("Only count what happened after this timestamp."),
     },
     annotations: READ_ONLY,
   }, ({ sinceIso }) => runTool(() => applyTally({ sinceIso, byDay: true })));

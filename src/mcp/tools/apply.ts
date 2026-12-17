@@ -21,10 +21,10 @@ import type { Config } from "../../lib/types.js";
 import { DEFAULT_LIST_LIMIT, READ_ONLY, listCursorSchema, listLimitSchema, paginateList, runTool, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD } from "../tool-kit.js";
 import { researchSummary } from "./research.js";
 
-/** Only the queue's own limits and the research gate are read, straight from the raw document: nothing here resolves a secret. */
-function applyConfig(): Pick<Config, "apply" | "researchGate"> {
-  const raw = readRawConfig() as { apply?: Config["apply"]; researchGate?: Config["researchGate"] } | undefined;
-  return { apply: raw?.apply, researchGate: raw?.researchGate };
+/** Only the queue's own limits, the resume tailoring setting and the research gate are read, straight from the raw document: nothing here resolves a secret. */
+function applyConfig(): Pick<Config, "apply" | "applyProfile" | "researchGate"> {
+  const raw = readRawConfig() as Partial<Pick<Config, "apply" | "applyProfile" | "researchGate">> | undefined;
+  return { apply: raw?.apply, applyProfile: raw?.applyProfile, researchGate: raw?.researchGate };
 }
 
 const limit = z.number().int().min(1).max(500).optional().describe("Most rows to return. Default 100.");
@@ -66,7 +66,7 @@ export function registerApplyTools(server: McpServer): void {
   server.registerTool("get_apply_overview", {
     title: "Read the apply queue overview",
     description:
-      "The apply loop at a glance: per platform the queued, running, parked, deferred and done counts with the daily cap, what is left today and any hold; the open questions waiting on the owner; applications that need a human (captcha, sign-in, code); forms filled but not sent; and the attempt tally.",
+      "The apply loop at a glance: per platform the queued, running, parked, deferred and done counts with the daily cap, what is left today and any hold; the open questions waiting on the owner; applications that need a human (captcha, sign-in, code); forms filled but not sent; applications sent today (UTC); and the tally. `tailorResumePerApplication` true means every application is to carry a resume tailored to its listing: when you apply in a browser yourself, call tailor_resume for the gig, upload its file if it is ready, and record it (resumeUsed, or attach_tailored_resume).",
     inputSchema: {
       sinceIso: z.iso.datetime({ offset: true }).optional().describe("Only count attempts after this timestamp in the tally."),
     },

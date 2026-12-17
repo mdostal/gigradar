@@ -1,4 +1,4 @@
-import type { ApplyProfileConfig, Gig, ResumeRecord, ResumeRule } from "../types.js";
+import type { ApplyProfileConfig, Config, Gig, ResumeRecord, ResumeRule } from "../types.js";
 
 /** Where a resume choice came from. `none` means no resume could be chosen and nothing may be submitted. */
 export type ResumeChoiceSource = "override" | "rule" | "default" | "only-resume" | "none";
@@ -19,6 +19,15 @@ export interface ResumeChoice {
 export interface ResumeOverride {
   resumeId: string;
   note?: string | null;
+}
+
+/**
+ * Whether an application gets a resume tailored to its listing: what this
+ * run asked for, else `apply.tailorResumePerApplication`, else
+ * `applyProfile.tailoring.enabled`.
+ */
+export function tailorsResumePerApplication(config: Pick<Config, "apply" | "applyProfile">, requested?: boolean): boolean {
+  return requested ?? config.apply?.tailorResumePerApplication ?? config.applyProfile?.tailoring?.enabled ?? false;
 }
 
 type ResumeProfile = Pick<ApplyProfileConfig, "resumes" | "resumeRules" | "defaultResumeId"> | undefined;

@@ -1,0 +1,133 @@
+// Workday career sites (<tenant>.wdN.myworkdayjobs.com/<site>) as a source
+// (#463). The page is a JavaScript app with nothing to read in its HTML, but
+// it loads its openings from a public JSON endpoint ("CXS") on the same host
+// that needs no sign-in: POST /wday/cxs/<tenant>/<site>/jobs. customLlmSource
+// uses this for any custom source whose url is a Workday site, so such a
+// board needs no browser, no LLM credential and no recipe.
+import { z } from "zod";
+import type { Gig } from "../types.js";
+import { PartialSourceFetchError } from "./source.js";
+
+const MODULE_PREFIX = "gigradar workday-cxs";
+const WORKDAY_HOST = /^([a-z0-9-]+)\.wd\d+\.myworkdayjobs\.com$/;
+const LOCALE = /^[a-z]{2}(?:-[a-z]{2})?$/i;
+/** The endpoint refuses a larger page. */
+const PAGE_SIZE = 20;
+/** A site with more openings than this must be narrowed with the site's own filters. */
+const MAX_OPENINGS = 1000;
+const REQUEST_TIMEOUT_MS = 15_000;
+/** Below runner.ts's SOURCE_FETCH_TIMEOUT_MS, so a slow board still hands over the pages it read. */
+const BOARD_TIMEOUT_MS = 50_000;
+
+export interface WorkdayBoard {
+  origin: string;
+  tenant: string;
+  site: string;
+  /** The site's own search box (`?q=`). */
+  searchText: string;
+  /** The site's own filters, as its URL carries them (`?timeType=<id>&locations=<id>`). */
+  appliedFacets: Record<string, string[]>;
+}
+
+/** The Workday career site a URL points at, or undefined for any other page. */
+export function workdayBoardFromUrl(value: string): WorkdayBoard | undefined {
+  const url = URL.parse(value);
+  if (url?.protocol !== "https:") return undefined;
+  const tenant = WORKDAY_HOST.exec(url.hostname)?.[1];
+  if (!tenant) return undefined;
+  const path = url.pathname.split("/").filter(Boolean);
+  const site = path[0] === "wday" ? (path[1] === "cxs" ? path[3] : undefined) : path.find((part, index) => index > 0 || !LOCALE.test(part));
+  if (!site || !/^[\w-]+$/.test(site)) return undefined;
+  const appliedFacets: Record<string, string[]> = {};
+  for (const [name, id] of url.searchParams) {
+    // A facet value is a Workday id (32 hex digits); anything else, such as utm_source, is not a filter.
+    if (/^[0-9a-f]{32}$/i.test(id)) (appliedFacets[name] ??= []).push(id);
+  }
+  return { origin: url.origin, tenant, site, searchText: url.searchParams.get("q") ?? "", appliedFacets };
+}
+
+const PageSchema = z.object({
+  total: z.number().int().min(0),
+  jobPostings: z.array(z.object({
+    title: z.string().nullish(),
+    externalPath: z.string().nullish(),
+    locationsText: z.string().nullish(),
+    postedOn: z.string().nullish(),
+    timeType: z.string().nullish(),
+    remoteType: z.string().nullish(),
+  })),
+});
+type Posting = z.infer<typeof PageSchema>["jobPostings"][number];
+
+/** "Posted Today", "Posted Yesterday" and "Posted 3 Days Ago" as a date. "Posted 30+ Days Ago" names no day. */
+function postedDate(postedOn: string, now: number): string | undefined {
+  const days = /\btoday\b/i.test(postedOn) ? 0 : /\byesterday\b/i.test(postedOn) ? 1 : Number(/\b(\d+) days? ago\b/i.exec(postedOn)?.[1] ?? NaN);
+  return Number.isNaN(days) ? undefined : new Date(now - days * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** One opening, or undefined for a row with no title or page (Workday lists a few such placeholders). */
+function toGig(sourceId: string, board: WorkdayBoard, posting: Posting, now: number): Gig | undefined {
+  const title = posting.title?.trim();
+  const path = posting.externalPath;
+  if (!title || !path || !/^\/[^/]/.test(path)) return undefined;
+  const facts = [posting.timeType, posting.locationsText, posting.remoteType].map((fact) => fact?.trim()).filter(Boolean);
+  const postedAt = posting.postedOn ? postedDate(posting.postedOn, now) : undefined;
+  return {
+    sourceId,
+    // The requisition id the page's address ends in: it stays the same when the title or location is edited.
+    externalId: /_([A-Za-z0-9-]+)$/.exec(path)?.[1] ?? path,
+    title,
+    url: `${board.origin}/${board.site}${path}`,
+    ...(facts.length > 0 && { description: facts.join(" · ") }),
+    ...(/^full[- ]time$/i.test(posting.timeType?.trim() ?? "") && { employmentType: "full-time" as const }),
+    ...(/\bremote\b/i.test(`${posting.remoteType ?? ""} ${posting.locationsText ?? ""}`) && { remote: true }),
+    ...(postedAt && { postedAt }),
+  };
+}
+
+async function fetchPage(board: WorkdayBoard, offset: number, signal: AbortSignal): Promise<z.infer<typeof PageSchema>> {
+  const res = await fetch(`${board.origin}/wday/cxs/${board.tenant}/${board.site}/jobs`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ appliedFacets: board.appliedFacets, limit: PAGE_SIZE, offset, searchText: board.searchText }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+  });
+  if (!res.ok) throw new Error(`${MODULE_PREFIX}: ${board.tenant}/${board.site} answered HTTP ${res.status}.`);
+  const page = PageSchema.safeParse(await res.json().catch(() => undefined));
+  if (!page.success) throw new Error(`${MODULE_PREFIX}: ${board.tenant}/${board.site} did not answer with a list of openings.`);
+  return page.data;
+}
+
+/**
+ * Every opening on a Workday career site, with the search and filters its
+ * URL carries. Throws when the first page cannot be read, and a
+ * PartialSourceFetchError carrying what was read when a later one cannot or
+ * the site has more than 1000 openings, so that unread openings are never
+ * taken for closed ones.
+ */
+export async function fetchWorkdayOpenings(sourceId: string, board: WorkdayBoard, now: number = Date.now()): Promise<Gig[]> {
+  const signal = AbortSignal.timeout(BOARD_TIMEOUT_MS);
+  const gigs: Gig[] = [];
+  const partial = (why: string, cause?: unknown) => new PartialSourceFetchError(`${MODULE_PREFIX}: ${why}`, gigs, { cause });
+
+  const first = await fetchPage(board, 0, signal);
+  // Some tenants give the total on the first page only.
+  const { total } = first;
+  let read = 0;
+  for (let page = first; ; ) {
+    read += page.jobPostings.length;
+    gigs.push(...page.jobPostings.flatMap((posting) => toGig(sourceId, board, posting, now) ?? []));
+    if (read >= total) break;
+    if (page.jobPostings.length === 0) throw partial(`${board.tenant}/${board.site} listed ${read} of its ${total} openings.`);
+    if (read >= MAX_OPENINGS) {
+      throw partial(`read the first ${read} of ${total} openings. Filter the list on the site and use that address as the source's url.`);
+    }
+    try {
+      page = await fetchPage(board, read, signal);
+    } catch (e) {
+      throw partial(`read ${read} of ${total} openings, then stopped: ${e instanceof Error ? e.message : String(e)}`, e);
+    }
+  }
+  if (total > 0 && gigs.length === 0) throw new Error(`${MODULE_PREFIX}: none of the ${total} openings had a title and a page.`);
+  return gigs;
+}

@@ -47,7 +47,7 @@ export interface MailboxSweepResult {
 }
 
 export type SweepOptions = ImapOptions & Pick<FilingOptions, "gmailAccess"> & {
-  /** Gmail only: read back to the oldest application instead of the recent window (#454). */
+  /** Gmail only: re-read back to the oldest application instead of the recent window (#454). */
   fullHistory?: boolean;
   sweepGmail?: typeof sweepGmailFollowups;
   sweepImap?: typeof sweepImapFollowups;

@@ -4,6 +4,7 @@ import { readRawConfig } from "../../lib/config/save.js";
 import {
   confirmCalendarPlaceholder,
   createOrUpdateCalendarPlaceholder,
+  dismissStaleCalendarPlaceholders,
   handPlaceholderToCardea,
   listCalendarPlaceholderAuditLog,
   listCalendarPlaceholders,
@@ -20,7 +21,7 @@ export function registerCalendarPlaceholderTools(server: McpServer): void {
     {
       title: "List calendar placeholders",
       description:
-        "List unscheduled call/message calendar placeholders and busy holds, including proposed, active, confirmed, and Cardea-delegated holds.",
+        "List unscheduled call/message calendar placeholders and busy holds. By default only the live ones: proposed, active, confirmed or Cardea-delegated, not over yet, and not proposed from an automated sender. Set activeOnly to false for every stored placeholder.",
       inputSchema: {
         activeOnly: z.boolean().optional(),
         gigKey: z.string().min(1).optional(),
@@ -58,7 +59,7 @@ export function registerCalendarPlaceholderTools(server: McpServer): void {
     {
       title: "Detect and record an unscheduled call placeholder",
       description:
-        "Scan incoming email, DM, tracker, or interview text for an expected call or message without a formal calendar invite, cross-check the calendar, and create a deduped [GigRadar Hold] placeholder.",
+        "Scan incoming email, DM, tracker, or interview text for an expected call or message without a formal calendar invite, cross-check the calendar, and create a deduped [GigRadar Hold] placeholder. Mail from a no-reply, notification or newsletter sender is ignored, and so is a call window that is already over.",
       inputSchema: {
         text: z.string().min(1).max(16_384),
         subject: z.string().max(500).optional(),
@@ -145,5 +146,17 @@ export function registerCalendarPlaceholderTools(server: McpServer): void {
         }
         return handPlaceholderToCardea(id, { actor: "mcp" });
       }),
+  );
+
+  server.registerTool(
+    "dismiss_stale_calendar_placeholders",
+    {
+      title: "Dismiss stale and newsletter calendar holds",
+      description:
+        "Dismiss every proposed hold whose window is over or that came from an automated sender, and return how many of each. Confirmed, calendar-synced and Cardea-delegated holds are never touched, and no external calendar is written.",
+      inputSchema: {},
+      annotations: WRITE_IDEMPOTENT,
+    },
+    () => runTool(() => ({ dismissed: dismissStaleCalendarPlaceholders({ actor: "mcp" }) })),
   );
 }

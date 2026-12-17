@@ -1,13 +1,14 @@
-// #454: recurring Gmail sweeps read a bounded window, skip messages read
-// in the last day, and retry Gmail's rate-limit answers instead of
-// failing the mailbox. Gmail's REST API is mocked; no live network.
+// #454, #463: a Gmail sweep reads a bounded window since the mailbox's last
+// complete read, spends what is left of its time on older mail, skips
+// messages read in the last day, and retries Gmail's rate-limit answers.
+// Gmail's REST API is mocked; no live network.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeDb, getDb } from "../../store/index.js";
-import { recordMailboxRun } from "../../store/mailbox-runs.js";
+import { getMailboxCursor, mailWindowDays, saveMailboxCursor } from "../../store/mailbox-runs.js";
 import { gmailApiFetch } from "../../sources/gmail-digest-source.js";
 import type { SourceConfig } from "../../types.js";
 
@@ -16,7 +17,7 @@ vi.mock("../../auth/oauth2.js", () => ({
   getValidAccessToken: (...args: unknown[]) => getValidAccessTokenMock(...args),
 }));
 
-import { gmailLookbackDays, sweepGmailFollowups } from "../gmail-sweep.js";
+import { gmailHistoryDays, sweepGmailFollowups } from "../gmail-sweep.js";
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-12-16T12:00:00Z");
@@ -52,35 +53,26 @@ function addApplication(submittedAt: string): void {
   db.exec("PRAGMA foreign_keys = ON");
 }
 
-describe("gmailLookbackDays()", () => {
-  it("reads back to the oldest application on a mailbox's first sweep", () => {
-    addApplication(new Date(NOW - 280 * DAY).toISOString());
-    expect(gmailLookbackDays(SOURCE.id, { db, now: NOW })).toBe(281);
+const MAILBOX = "owner@example.test";
+const iso = (ms: number) => new Date(ms).toISOString();
+
+describe("mailWindowDays()", () => {
+  it("is 3 days for an account never read, or read recently", () => {
+    expect(mailWindowDays(undefined, NOW)).toBe(3);
+    expect(mailWindowDays({ readThrough: iso(NOW - 15 * 60_000) }, NOW)).toBe(3);
   });
 
-  it("reads at least 120 days on a first sweep with no applications", () => {
-    expect(gmailLookbackDays(SOURCE.id, { db, now: NOW })).toBe(120);
+  it("covers the gap since the last complete read, at most 30 days", () => {
+    expect(mailWindowDays({ readThrough: iso(NOW - 20 * DAY) }, NOW)).toBe(21);
+    expect(mailWindowDays({ readThrough: iso(NOW - 90 * DAY) }, NOW)).toBe(30);
   });
+});
 
-  it("reads 14 days once the mailbox was read without error recently", () => {
-    addApplication(new Date(NOW - 280 * DAY).toISOString());
-    recordMailboxRun({ sourceId: SOURCE.id, outcome: "ok", ranAt: new Date(NOW - 15 * 60_000).toISOString() }, { db });
-    expect(gmailLookbackDays(SOURCE.id, { db, now: NOW })).toBe(14);
-  });
-
-  it("covers the gap since the last good read, at most 30 days", () => {
-    recordMailboxRun({ sourceId: SOURCE.id, outcome: "ok", ranAt: new Date(NOW - 20 * DAY).toISOString() }, { db });
-    expect(gmailLookbackDays(SOURCE.id, { db, now: NOW })).toBe(22);
-    recordMailboxRun({ sourceId: "other", outcome: "ok", ranAt: new Date(NOW - 90 * DAY).toISOString() }, { db });
-    expect(gmailLookbackDays("other", { db, now: NOW })).toBe(30);
-  });
-
-  it("ignores failed reads and is overridden by an explicit full-history backfill", () => {
-    addApplication(new Date(NOW - 200 * DAY).toISOString());
-    recordMailboxRun({ sourceId: SOURCE.id, outcome: "failed", error: "x", ranAt: new Date(NOW - DAY).toISOString() }, { db });
-    expect(gmailLookbackDays(SOURCE.id, { db, now: NOW })).toBe(201);
-    recordMailboxRun({ sourceId: SOURCE.id, outcome: "ok", ranAt: new Date(NOW - DAY).toISOString() }, { db });
-    expect(gmailLookbackDays(SOURCE.id, { db, now: NOW, fullHistory: true })).toBe(201);
+describe("gmailHistoryDays()", () => {
+  it("reaches the oldest application, and at least 120 days", () => {
+    expect(gmailHistoryDays({ db, now: NOW })).toBe(120);
+    addApplication(iso(NOW - 280 * DAY));
+    expect(gmailHistoryDays({ db, now: NOW })).toBe(281);
   });
 });
 
@@ -111,20 +103,96 @@ function fakeGmail(ids: string[], { undated = false } = {}) {
 
 const messageReads = (fetchMock: ReturnType<typeof vi.fn>) =>
   fetchMock.mock.calls.map(([url]) => String(url)).filter((u) => /\/messages\/[^/?]+\?format=full/.test(u));
-const listQuery = (fetchMock: ReturnType<typeof vi.fn>) =>
-  fetchMock.mock.calls.map(([url]) => new URL(String(url)).searchParams.get("q")).find((q) => q?.startsWith("newer_than:"));
+/** The window of each list request, in order. */
+const windows = (fetchMock: ReturnType<typeof vi.fn>) =>
+  fetchMock.mock.calls.flatMap(([url]) => /^newer_than:(\d+)d /.exec(new URL(String(url)).searchParams.get("q") ?? "")?.[1] ?? []).map(Number);
 
-describe("sweepGmailFollowups() (#454)", () => {
-  it("asks Gmail for the bounded window on a recurring sweep", async () => {
-    addApplication(new Date(NOW - 280 * DAY).toISOString());
-    recordMailboxRun({ sourceId: SOURCE.id, outcome: "ok", ranAt: new Date(NOW - 15 * 60_000).toISOString() }, { db });
-    const fetchMock = fakeGmail([]);
+describe("sweepGmailFollowups() (#454, #463)", () => {
+  it("reads new mail first, then the history once, then only new mail", async () => {
+    addApplication(iso(NOW - 280 * DAY));
+    const first = fakeGmail([]);
     await sweepGmailFollowups(SOURCE, new Set(), { db, now: NOW });
-    expect(listQuery(fetchMock)).toMatch(/^newer_than:14d /);
+    expect(windows(first)).toEqual([3, 281]);
+    expect(getMailboxCursor(MAILBOX, "followups", { db })).toEqual({ readThrough: iso(NOW), historyReadAt: iso(NOW) });
+
+    const recurring = fakeGmail([]);
+    await sweepGmailFollowups(SOURCE, new Set(), { db, now: NOW + 5 * DAY });
+    expect(windows(recurring)).toEqual([6]);
 
     const backfill = fakeGmail([]);
-    await sweepGmailFollowups(SOURCE, new Set(), { db, now: NOW, fullHistory: true });
-    expect(listQuery(backfill)).toMatch(/^newer_than:281d /);
+    await sweepGmailFollowups(SOURCE, new Set(), { db, now: NOW + 5 * DAY, fullHistory: true });
+    expect(windows(backfill)).toEqual([286]);
+  });
+
+  it("keeps a cursor per mailbox", async () => {
+    saveMailboxCursor("someone-else@example.test", "followups", { readThrough: iso(NOW - 10 * DAY), historyReadAt: iso(NOW) }, { db });
+    saveMailboxCursor(MAILBOX, "followups", { readThrough: iso(NOW - 5 * DAY), historyReadAt: iso(NOW) }, { db });
+    const fetchMock = fakeGmail([]);
+    await sweepGmailFollowups(SOURCE, new Set(), { db, now: NOW });
+    expect(windows(fetchMock)).toEqual([6]);
+    expect(getMailboxCursor("someone-else@example.test", "followups", { db })?.readThrough).toBe(iso(NOW - 10 * DAY));
+  });
+
+  it("reads the history again after a gap longer than the widest window", async () => {
+    saveMailboxCursor(MAILBOX, "followups", { readThrough: iso(NOW - 45 * DAY), historyReadAt: iso(NOW - 45 * DAY) }, { db });
+    const fetchMock = fakeGmail([]);
+    await sweepGmailFollowups(SOURCE, new Set(), { db, now: NOW });
+    expect(windows(fetchMock)).toEqual([30, 120]);
+  });
+
+  /** Gmail with one new message and five old ones; reading `old-2` or later fails while `limited()` is true. */
+  function gmailWithHistory(limited: () => boolean) {
+    const fetchMock = fakeGmail([]);
+    const plain = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string | URL) => {
+      const parsed = new URL(String(url));
+      const days = /^newer_than:(\d+)d /.exec(parsed.searchParams.get("q") ?? "")?.[1];
+      if (days) {
+        const ids = days === "3" ? ["new-1"] : ["new-1", "old-0", "old-1", "old-2", "old-3", "old-4"];
+        return Response.json({ messages: ids.map((id) => ({ id, threadId: `t-${id}` })) });
+      }
+      if (limited() && /\/messages\/old-[2-4]/.test(parsed.pathname)) return new Response("{}", { status: 403 });
+      return plain(url);
+    });
+    return fetchMock;
+  }
+  const idsRead = (fetchMock: ReturnType<typeof vi.fn>) => messageReads(fetchMock).map((u) => new URL(u).pathname.split("/").at(-1)!);
+
+  it("succeeds on the new mail when the history cannot be finished, and resumes the history next time", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let limited = true;
+    const first = gmailWithHistory(() => limited);
+    await expect(sweepGmailFollowups(SOURCE, new Set(), { db, now: NOW })).resolves.toBe(MAILBOX);
+    expect(idsRead(first)[0]).toBe("new-1");
+    expect(getMailboxCursor(MAILBOX, "followups", { db })).toEqual({ readThrough: iso(NOW), historyReadAt: null });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("older mail"));
+
+    limited = false;
+    const second = gmailWithHistory(() => limited);
+    await sweepGmailFollowups(SOURCE, new Set(), { db, now: NOW + 2 * 60 * 60_000 });
+    const resumed = idsRead(second);
+    expect(resumed).toEqual(expect.arrayContaining(["old-2", "old-3", "old-4"]));
+    expect(resumed).not.toContain("new-1");
+    expect(resumed).not.toContain("old-0");
+    expect(getMailboxCursor(MAILBOX, "followups", { db })?.historyReadAt).toBe(iso(NOW + 2 * 60 * 60_000));
+    warn.mockRestore();
+  });
+
+  it("fails, and leaves the cursor, when the new mail itself cannot be read", async () => {
+    const fetchMock = fakeGmail(["n-1"]);
+    const plain = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string | URL) => (/\/messages\/n-1/.test(String(url)) ? new Response("{}", { status: 403 }) : plain(url)));
+    await expect(sweepGmailFollowups(SOURCE, new Set(), { db, now: NOW })).rejects.toThrow("(403)");
+    expect(getMailboxCursor(MAILBOX, "followups", { db })).toBeUndefined();
+  });
+
+  it("starts no further reads after one fails", async () => {
+    const ids = Array.from({ length: 40 }, (_, i) => `m-${i}`);
+    const fetchMock = fakeGmail(ids);
+    const plain = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string | URL) => (/\/messages\/m-/.test(String(url)) ? new Response("{}", { status: 403 }) : plain(url)));
+    await expect(sweepGmailFollowups(SOURCE, new Set(), { db, now: NOW })).rejects.toThrow("(403)");
+    expect(messageReads(fetchMock)).toHaveLength(4);
   });
 
   it("does not fetch a message again within a day of reading it, unless backfilling", async () => {

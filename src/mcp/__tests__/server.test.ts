@@ -134,6 +134,7 @@ describe("createServer: tool registration", () => {
         "decide_consolidation_proposals",
         "detect_unscheduled_call_placeholder",
         "detect_warm_leads",
+        "dismiss_stale_calendar_placeholders",
         "draft_contract",
         "email_call_cheatsheet",
         "engage_kill_switch",
@@ -388,6 +389,24 @@ describe("get_apply_tally", () => {
       expect(parseJsonResult(await client.callTool({
         name: "get_apply_tally", arguments: { sinceIso: "2026-12-04T00:00:00Z" },
       }))).toEqual([{ day: "2026-12-04", platform: "lever", status: "submitted", count: 1 }]);
+    } finally {
+      await close();
+    }
+  });
+
+  it("counts applications recorded without an attempt, and agrees with the overview's count for today (#463)", async () => {
+    recordScan([{ sourceId: "test", gigs: ["a", "b", "c"].map((externalId) => makeGig({ sourceId: "test", externalId, title: `Role ${externalId}` })) }]);
+    const now = new Date().toISOString();
+    for (const id of ["a", "b"]) {
+      recordApplication({ gigKey: `test:${id}`, channel: "linkedin-easy-apply", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: now });
+    }
+    recordApplication({ gigKey: "test:c", channel: "tracker:linkedin", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: now, dateKnown: false });
+
+    const { client, close } = await connectedClient();
+    try {
+      expect(parseJsonResult(await client.callTool({ name: "get_apply_tally", arguments: {} })))
+        .toEqual([{ day: now.slice(0, 10), platform: "linkedin-easy-apply", status: "submitted", count: 2 }]);
+      expect(parseJsonResult(await client.callTool({ name: "get_apply_overview", arguments: {} }))).toMatchObject({ submittedToday: 2 });
     } finally {
       await close();
     }
