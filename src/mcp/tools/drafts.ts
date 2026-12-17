@@ -1,4 +1,6 @@
 import { evaluateCompanyCap } from "../../lib/apply/company-caps.js";
+import { evaluateScamAlertGate, getCounterpartyVerificationForGig } from "../../lib/forensics/counterparty-vet.js";
+import type { ScamAlertSummary } from "../../lib/types.js";
 import { editedGrounding } from "../../lib/content/review.js";
 // Draft and prep-packet tools (PANT-1556): stage a draft, edit it, approve
 // or reject it, record that the human submitted it themselves, and the
@@ -227,6 +229,10 @@ export interface CheckSubmitResult {
   priorApplications: PriorApplication[];
   /** What the URL resolved to: the employer ATS job, the board it came through. Null when no URL was given. */
   resolved: ResolvedJobUrl | null;
+  /** Non-blocking advisory warnings (e.g. scam alert in warn mode). */
+  warnings?: string[];
+  /** Counterparty scam alert summary when flagged and not dismissed. */
+  scamAlert?: ScamAlertSummary;
 }
 
 /**
@@ -269,9 +275,21 @@ export function checkSubmit(input: CheckSubmitInput | string): CheckSubmitResult
   const companyCap = evaluateCompanyCap(gig.company ?? check.company, config, { excludeGigKey: gig.key });
   const decision = evaluateAutoFire(gig.key, config, { channel: "agent" });
   if (companyCap.reason && !decision.reasons.includes(companyCap.reason)) reasons.push(companyCap.reason);
+
+  const verification = getCounterpartyVerificationForGig(gig);
+  const scamGate = evaluateScamAlertGate(verification, config);
+  const warnings: string[] = [];
+  if (scamGate.blocked && scamGate.reason) {
+    reasons.push(scamGate.reason);
+  } else if (scamGate.warning) {
+    warnings.push(
+      `Scam alert (${scamGate.warning.verdict}, score ${scamGate.warning.riskScore}): ${scamGate.warning.signals.map((s) => s.label).join("; ")}`,
+    );
+  }
+
   return {
     companyCap,
-    allowed: companyCap.allowed && decision.fired && !check.alreadyApplied,
+    allowed: companyCap.allowed && decision.fired && !check.alreadyApplied && !scamGate.blocked,
     mode: decision.mode ?? null,
     dryRun: decision.dryRun === true,
     reasons: [...reasons, ...decision.reasons],
@@ -280,6 +298,8 @@ export function checkSubmit(input: CheckSubmitInput | string): CheckSubmitResult
     alreadyApplied: check.alreadyApplied,
     priorApplications: check.priorApplications,
     resolved: check.resolved,
+    ...(warnings.length > 0 ? { warnings } : {}),
+    ...(scamGate.warning ? { scamAlert: scamGate.warning } : {}),
   };
 }
 

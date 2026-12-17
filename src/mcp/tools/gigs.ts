@@ -1,4 +1,6 @@
 import { listInboxFollowups, listInboxLeads, listInboxOutcomes, listMailOutcomeHistory } from "../../lib/store/inbox-followups.js";
+import { evaluateScamAlertGate, getCounterpartyVerificationForGig } from "../../lib/forensics/counterparty-vet.js";
+import type { ScamAlertSummary } from "../../lib/types.js";
 import { listApplicationLedger, listStageHistory } from "../../lib/store/applications.js";
 // Gig tools (PANT-1556): list and filter, inspect, explain the gate's
 // verdict, change status (one or many), confirm a rank bucket, and the
@@ -128,6 +130,7 @@ export interface GigListRow {
   postedAt?: string;
   url: string;
   compAnomaly?: StoredGig["compAnomaly"];
+  scamAlert?: ScamAlertSummary;
   rate?: StoredGig["rate"];
   matchScore?: number;
   resumeChoice: ResumeChoice;
@@ -196,6 +199,7 @@ function toShortRow(
   resumeChoice: ResumeChoice,
   includeDescription: boolean,
 ): GigListRow {
+  const scamAlert = evaluateScamAlertGate(getCounterpartyVerificationForGig(gig)).warning ?? undefined;
   const row: GigListRow = {
     key: gig.key,
     title: gig.title,
@@ -209,6 +213,7 @@ function toShortRow(
     ...(gig.postedAt !== undefined ? { postedAt: gig.postedAt } : {}),
     url: gig.url,
     ...(gig.compAnomaly ? { compAnomaly: gig.compAnomaly } : {}),
+    ...(scamAlert ? { scamAlert } : {}),
     ...(gig.rate !== undefined ? { rate: gig.rate } : {}),
     ...(((groupId ? gig.matchedGroupScores?.[groupId] : undefined) ?? gig.matchScore) !== undefined
       ? { matchScore: (groupId ? gig.matchedGroupScores?.[groupId] : undefined) ?? gig.matchScore }
@@ -272,13 +277,15 @@ function requireGig(tool: string, key: string): StoredGig {
   return gig;
 }
 
-export function getGigView(key: string): GigWithResume & { gate: GateView | null; mailOutcomeHistory: ReturnType<typeof listMailOutcomeHistory> } {
+export function getGigView(key: string): GigWithResume & { gate: GateView | null; mailOutcomeHistory: ReturnType<typeof listMailOutcomeHistory>; scamAlert?: ScamAlertSummary } {
   const gig = requireGig("get_gig", key);
+  const scamAlert = evaluateScamAlertGate(getCounterpartyVerificationForGig(gig)).warning ?? undefined;
   return {
     ...gig,
     gate: gateViewFor(gig),
     mailOutcomeHistory: listMailOutcomeHistory(key),
     resumeChoice: chooseResume(gig, readResumeProfile(), getResumeOverride(key)),
+    ...(scamAlert ? { scamAlert } : {}),
   };
 }
 

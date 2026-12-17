@@ -7,7 +7,8 @@
 // read here, so they cannot appear in the brief.
 import { closesAtMs } from "../sources/closes-at.js";
 import type { StoredGig } from "../store/types.js";
-import type { Gig, Tier } from "../types.js";
+import type { Gig, ScamAlertSummary, Tier } from "../types.js";
+import { evaluateScamAlertGate, getCounterpartyVerificationForGig } from "../forensics/counterparty-vet.js";
 import type { DailyBriefSettings } from "./settings.js";
 
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
@@ -22,6 +23,7 @@ export interface DailyPick {
   url: string;
   sourceId: string;
   compAnomaly?: Gig["compAnomaly"];
+  scamAlert?: ScamAlertSummary;
   rate?: Gig["rate"];
   closesAt?: string;
   firstSeen: string;
@@ -87,6 +89,7 @@ export function rankDailyPicks({ gigs, groupId, settings, nowMs, newSinceMs }: R
       // 1 when it closes now, 0 at the edge of the window or with no stated date.
       closing: closes === undefined ? 0 : Math.min(1, Math.max(0, 1 - (closes - nowMs) / windowMs)),
     };
+    const scamAlert = evaluateScamAlertGate(getCounterpartyVerificationForGig(gig)).warning ?? undefined;
     return {
       gigKey: gig.key,
       title: gig.title,
@@ -94,6 +97,7 @@ export function rankDailyPicks({ gigs, groupId, settings, nowMs, newSinceMs }: R
       url: gig.url,
       sourceId: gig.sourceId,
       ...(gig.compAnomaly ? { compAnomaly: gig.compAnomaly } : {}),
+      ...(scamAlert ? { scamAlert } : {}),
       ...(gig.rate ? { rate: gig.rate } : {}),
       ...(gig.closesAt ? { closesAt: gig.closesAt } : {}),
       firstSeen: gig.firstSeen,
