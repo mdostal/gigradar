@@ -88,8 +88,8 @@ function tabButtonClass(active: boolean, enabled: boolean): string {
     !enabled
       ? "cursor-not-allowed border-theme-surface-border bg-theme-surface-raised text-theme-text-dim"
       : active
-        ? "border-brand-accent bg-brand-accent/10 text-brand-accent"
-        : "border-theme-surface-border-strong bg-white text-theme-text hover:bg-theme-surface-raised",
+        ? "border-brand-accent bg-brand-accent/10 text-theme-text"
+        : "border-theme-surface-border-strong bg-theme-surface text-theme-text hover:bg-theme-surface-raised",
   ].join(" ");
 }
 
@@ -255,7 +255,7 @@ function EmbeddedManualAssist({ sourceId, sources, onSourceIdChange, gigKey }: {
 
   if (state.status === "idle" || state.status === "starting" || state.status === "error") {
     return (
-      <div className="rounded-lg border border-theme-surface-border bg-white p-4 shadow-sm">
+      <div className="rounded-lg border border-theme-surface-border bg-theme-surface p-4 shadow-sm">
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1 text-sm text-theme-text">
             Source
@@ -291,14 +291,14 @@ function EmbeddedManualAssist({ sourceId, sources, onSourceIdChange, gigKey }: {
   }
 
   return (
-    <div className="rounded-lg border border-theme-surface-border bg-white p-4 shadow-sm">
+    <div className="rounded-lg border border-theme-surface-border bg-theme-surface p-4 shadow-sm">
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm text-theme-text-dim">Sign in / navigate below if needed, then use the suggestions below or refresh them any time.</p>
         <button
           type="button"
           onClick={() => void handleDone()}
           disabled={state.status === "ending"}
-          className="whitespace-nowrap rounded-md border border-theme-surface-border-strong bg-white px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised disabled:opacity-50"
+          className="whitespace-nowrap rounded-md border border-theme-surface-border-strong bg-theme-surface px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised disabled:opacity-50"
         >
           {state.status === "ending" ? "Closing…" : "Done"}
         </button>
@@ -310,7 +310,7 @@ function EmbeddedManualAssist({ sourceId, sources, onSourceIdChange, gigKey }: {
           type="button"
           onClick={() => void handleRefreshSuggestions()}
           disabled={suggest.status === "loading"}
-          className="rounded-md border border-theme-surface-border-strong bg-white px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised disabled:opacity-50"
+          className="rounded-md border border-theme-surface-border-strong bg-theme-surface px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised disabled:opacity-50"
         >
           {suggest.status === "loading" ? "Thinking…" : "Refresh suggestions"}
         </button>
@@ -875,7 +875,7 @@ export function ProfileAssistClient({
       type="button"
       onClick={handleDone}
       disabled={session.status === "ending"}
-      className="whitespace-nowrap rounded-md border border-theme-surface-border-strong bg-white px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised disabled:opacity-50"
+      className="whitespace-nowrap rounded-md border border-theme-surface-border-strong bg-theme-surface px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised disabled:opacity-50"
     >
       {session.status === "ending" ? "Closing…" : "Done"}
     </button>
@@ -921,7 +921,7 @@ export function ProfileAssistClient({
         (isTauri() ? (
           <EmbeddedManualAssist sourceId={sourceId} sources={sources} onSourceIdChange={setSourceId} gigKey={gigContext?.key} />
         ) : (
-          <div className="rounded-lg border border-theme-surface-border bg-white p-4 shadow-sm">
+          <div className="rounded-lg border border-theme-surface-border bg-theme-surface p-4 shadow-sm">
             {session.status === "idle" || session.status === "starting" || session.status === "error" ? (
               startForm
             ) : (
@@ -939,7 +939,7 @@ export function ProfileAssistClient({
                     type="button"
                     onClick={handleRefreshSuggestions}
                     disabled={suggest.status === "loading" || session.status !== "active"}
-                    className="rounded-md border border-theme-surface-border-strong bg-white px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised disabled:opacity-50"
+                    className="rounded-md border border-theme-surface-border-strong bg-theme-surface px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised disabled:opacity-50"
                   >
                     {suggest.status === "loading" ? "Thinking…" : "Refresh suggestions"}
                   </button>
@@ -971,7 +971,7 @@ export function ProfileAssistClient({
         ))}
 
       {(tab === "guided" || tab === "full-auto") && (
-        <div className="rounded-lg border border-theme-surface-border bg-white p-4 shadow-sm">
+        <div className="rounded-lg border border-theme-surface-border bg-theme-surface p-4 shadow-sm">
           {session.status === "idle" || session.status === "starting" || session.status === "error" ? (
             startForm
           ) : session.status === "active" && session.isEmbedded ? (
@@ -1027,7 +1027,7 @@ export function ProfileAssistClient({
                     <button
                       type="button"
                       onClick={() => handleApproval(false, false)}
-                      className="rounded-md border border-theme-surface-border-strong bg-white px-3 py-1 text-sm font-medium text-theme-text hover:bg-theme-surface-raised"
+                      className="rounded-md border border-theme-surface-border-strong bg-theme-surface px-3 py-1 text-sm font-medium text-theme-text hover:bg-theme-surface-raised"
                     >
                       Reject
                     </button>
@@ -1075,7 +1075,7 @@ export function ProfileAssistClient({
                     <button
                       type="button"
                       onClick={handleToggleAgentEngaged}
-                      className="whitespace-nowrap rounded-md border border-theme-surface-border-strong bg-white px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised"
+                      className="whitespace-nowrap rounded-md border border-theme-surface-border-strong bg-theme-surface px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised"
                     >
                       {agentEngaged ? "Pause agent" : "Let agent drive"}
                     </button>
@@ -1088,7 +1088,7 @@ export function ProfileAssistClient({
                       setAgentEngaged(next !== "embedded");
                       if (next === "embedded" && session.status === "active") void refreshScreenshot(session.sessionId);
                     }}
-                    className="whitespace-nowrap rounded-md border border-theme-surface-border-strong bg-white px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised"
+                    className="whitespace-nowrap rounded-md border border-theme-surface-border-strong bg-theme-surface px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised"
                   >
                     {viewMode === "embedded" ? "Switch to native window" : "Switch to embedded view"}
                   </button>
@@ -1103,7 +1103,7 @@ export function ProfileAssistClient({
                       type="button"
                       onClick={() => session.status === "active" && void refreshScreenshot(session.sessionId)}
                       disabled={screenshot.status === "loading" || session.status !== "active"}
-                      className="self-start rounded-md border border-theme-surface-border-strong bg-white px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised disabled:opacity-50"
+                      className="self-start rounded-md border border-theme-surface-border-strong bg-theme-surface px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised disabled:opacity-50"
                     >
                       {screenshot.status === "loading" ? "Refreshing…" : "Refresh"}
                     </button>
@@ -1140,7 +1140,7 @@ export function ProfileAssistClient({
                         type="button"
                         onClick={() => void handleEmbeddedType()}
                         disabled={!humanTypeText || session.status !== "active"}
-                        className="whitespace-nowrap rounded-md border border-theme-surface-border-strong bg-white px-3 py-1 text-sm font-medium text-theme-text hover:bg-theme-surface-raised disabled:opacity-50"
+                        className="whitespace-nowrap rounded-md border border-theme-surface-border-strong bg-theme-surface px-3 py-1 text-sm font-medium text-theme-text hover:bg-theme-surface-raised disabled:opacity-50"
                       >
                         Type
                       </button>
@@ -1188,7 +1188,7 @@ export function ProfileAssistClient({
                     <button
                       type="button"
                       onClick={() => handleApproval(false, false)}
-                      className="rounded-md border border-theme-surface-border-strong bg-white px-3 py-1 text-sm font-medium text-theme-text hover:bg-theme-surface-raised"
+                      className="rounded-md border border-theme-surface-border-strong bg-theme-surface px-3 py-1 text-sm font-medium text-theme-text hover:bg-theme-surface-raised"
                     >
                       Reject
                     </button>
