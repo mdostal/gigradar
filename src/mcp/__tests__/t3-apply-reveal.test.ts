@@ -17,7 +17,7 @@ vi.mock("../../lib/apply/apply-loop.js", async (importOriginal) => ({
     await actuator.open("https://job-boards.greenhouse.io/example/jobs/1");
     if (run.status === "needs-human") await opts.handOff?.(item, run.humanVerification as never, actuator);
     return {
-      ran: true, item, attemptId: 1, ignored: false, deferredUntil: null,
+      ran: true, item, attemptId: 1, ignored: false, deferredUntil: null, resumeTailoring: { requested: false, tailoredResumeId: null, reason: null },
       result: { status: run.status, reasons: [], unanswered: [], submitAttempted: false, humanVerification: run.humanVerification } as never,
     };
   },

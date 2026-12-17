@@ -179,6 +179,7 @@ const EXPECTED = {
   detect_unscheduled_call_placeholder: WRITE_IDEMPOTENT,
   reconcile_calendar_placeholder: WRITE_IDEMPOTENT,
   act_on_calendar_placeholder: WRITE_IDEMPOTENT,
+  dismiss_stale_calendar_placeholders: WRITE_IDEMPOTENT,
   list_engagements: READ_ONLY,
   get_engagement: READ_ONLY,
   draft_contract: WRITE,

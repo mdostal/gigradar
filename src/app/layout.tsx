@@ -16,11 +16,11 @@ import { resolveUiTheme } from "@/lib/ui-theme";
 import { getPluginRegistrySnapshot } from "@/lib/plugins/registry";
 import { listEngagements } from "@/lib/store/engagements";
 import { detectEngagementDrift } from "@/lib/contracts/drift-detector";
-import { listCalendarPlaceholders } from "@/lib/scheduling/calendar-placeholders";
 import { AppShell } from "./app-shell";
 import { CodeFreshnessBanner } from "./code-freshness-banner";
 import { ImportStatus } from "./import-status";
 import { issuesBadgeInfo } from "./issues-badge";
+import { readTodayStrip } from "./today-strip";
 import { UpdateNotifier } from "./update-notifier";
 
 /**
@@ -85,13 +85,6 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     // Store may not be initialized yet in fresh environments.
   }
 
-  const submitPolicy =
-    typeof raw.submitPolicy === "object" && raw.submitPolicy !== null
-      ? (raw.submitPolicy as Record<string, unknown>)
-      : {};
-  const submitMode = typeof submitPolicy.defaultMode === "string" ? submitPolicy.defaultMode : "manual";
-  const dailyCap = typeof submitPolicy.dailyCap === "number" ? submitPolicy.dailyCap : 8;
-
   let initialEmbedJanus = false;
   try {
     const hdrs = await headers();
@@ -100,40 +93,11 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     // Outside request context (e.g. static/test).
   }
 
-  let placeholders: {
-    id: string;
-    contactName: string;
-    organization: string | null;
-    windowLabel: string;
-    status: string;
-    signalKind: string;
-    gigKey: string | null;
-    prepContext: string | null;
-  }[] = [];
-  try {
-    placeholders = listCalendarPlaceholders({ activeOnly: true, limit: 5 }).map((p) => ({
-      id: p.id,
-      contactName: p.contactName,
-      organization: p.organization,
-      windowLabel: p.windowLabel,
-      status: p.status,
-      signalKind: p.signalKind,
-      gigKey: p.gigKey,
-      prepContext: p.prepContext,
-    }));
-  } catch {
-    // Store may not be initialized yet in fresh environments.
-  }
-
   const nowStrip = {
     openIssuesCount: openIssues.length,
     retainerAlertCount,
-    appliedToday: 0,
-    dailyCap,
-    submitMode,
-    nextCallLabel: placeholders[0] ? `${placeholders[0].contactName} (${placeholders[0].windowLabel})` : null,
     activePluginCount: pluginRegistry.activeCount,
-    placeholders,
+    ...readTodayStrip(raw),
   };
 
   return (

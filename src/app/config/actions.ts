@@ -17,6 +17,7 @@ import { newResumeId, saveResume } from "@/lib/documents/resume-store";
 import { removeStoredResume } from "@/lib/documents/resume-ingest";
 import { extractProfile } from "@/lib/profile-ingestion/extract";
 import { customLlmSource } from "@/lib/sources/custom-llm-source";
+import { workdayBoardFromUrl } from "@/lib/sources/workday-cxs";
 import { GOOGLE_SSO_LOGIN_URL, GOOGLE_SSO_ORIGINS, SOURCES_OFFERING_GOOGLE_SSO, resolveAllowedOrigins, resolveLoginUrl } from "@/lib/sources/origins";
 import { readSessionViaPortunus, PORTUNUS_SESSION_ACCOUNT } from "@/lib/auth/session-backend";
 import type { ActionResult } from "@/lib/actions/result";
@@ -433,7 +434,8 @@ export async function testCustomSourceExtractionAction(
   allowedOrigins?: string[],
 ): Promise<ActionResult<{ count: number; titles: string[] }>> {
   const credential = resolveLlmCredential();
-  if (!credential) {
+  // A public Workday career site is read without an LLM.
+  if (!credential && (customAuth === "browser-session" || !workdayBoardFromUrl(url))) {
     return actionErr(new Error(MISSING_CREDENTIAL_ERROR));
   }
   if (!sourceId) {

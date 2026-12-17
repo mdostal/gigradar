@@ -77,6 +77,8 @@ function outcomeOf({ step, tabId, revealed, revealError }: RunEnd) {
     unanswered: result.unanswered.map((q) => q.label),
     humanVerification: result.humanVerification ?? null,
     submitAttempted: result.submitAttempted,
+    resumeUsed: result.resumeUsed ?? null,
+    resumeTailoring: step.resumeTailoring,
     deferredUntil: step.deferredUntil,
   };
 }
@@ -141,14 +143,15 @@ export function registerT3ApplyTools(server: McpServer): void {
   server.registerTool("t3_apply_start", {
     title: "Apply to the next queued gig in T3's browser",
     description:
-      "Runs the next queued application for a platform in T3's preview browser, in a background tab the user does not see (shadow focus). Returns the first preview_* call for you to make in T3; hand each result to t3_apply_step. The submit policy decides whether the form is sent; the kill switch, daily cap and dry run apply. On a CAPTCHA, sign-in or emailed code the tab is revealed to the user. Only for an agent running inside T3 Code.",
+      "Runs the next queued application for a platform in T3's preview browser, in a background tab the user does not see (shadow focus). Returns the first preview_* call for you to make in T3; hand each result to t3_apply_step. The submit policy decides whether the form is sent; the kill switch, daily cap and dry run apply. With per-application resumes on, the run tailors a resume to the listing, uploads it and records it on the application itself (no tailor_resume or attach_tailored_resume call is needed), and sends the stored resume when the tailored one is not ready; `outcome.resumeTailoring` says which. On a CAPTCHA, sign-in or emailed code the tab is revealed to the user. Only for an agent running inside T3 Code.",
     inputSchema: {
       platform: z.string().trim().min(1).describe('Apply queue platform, e.g. "greenhouse".'),
       tabId: z.string().trim().min(1).optional().describe("Fill in this T3 preview tab instead of opening a new background one."),
       profileId: z.string().trim().min(1).optional().describe("T3 browser profile for a new tab (its logins are used). Default: the user's default profile."),
+      tailorResumePerApplication: z.boolean().optional().describe("Tailor a resume to the listing for this run, or false to send the stored one. Default: the config's apply.tailorResumePerApplication."),
     },
     annotations: WRITE_OPEN_WORLD,
-  }, ({ platform, tabId, profileId }) =>
+  }, ({ platform, tabId, profileId, tailorResumePerApplication }) =>
     runTool(async () => {
       if (sessions.size >= MAX_SESSIONS) throw new Error(`${MAX_SESSIONS} T3 apply runs are already in progress: finish one first`);
       let actuator: T3PreviewActuator | undefined;
@@ -157,6 +160,7 @@ export function registerT3ApplyTools(server: McpServer): void {
         const step = await runNextApplication({
           platform,
           config: readConfig,
+          tailorResumePerApplication,
           lane: `t3-${process.pid}-${Date.now()}`,
           openActuator: () => (actuator = createT3PreviewActuator(tools, { tabId, profileId })),
           // The CAPTCHA, sign-in or code is the user's to answer: show them the tab, as filled.

@@ -290,7 +290,8 @@ export interface ApplyProfileConfig {
    * `enabled`. Only for a gig whose description has at least
    * `minDescriptionChars` (default 200) and no per-gig resume pick; a
    * tailored resume that does not pass the grounding gate falls back to the
-   * stored resume choice.
+   * stored resume choice. `apply.tailorResumePerApplication`, when set, wins
+   * over `enabled`; the other two fields apply either way.
    */
   tailoring?: ResumeTailoringConfig;
 }
@@ -1040,6 +1041,12 @@ export interface ApplyConfig {
   rateLimits?: Record<string, PlatformRateLimit>;
   /** How many times a queue item is tried before a `failed` result parks it. Omitted => 3. */
   maxAttempts?: number;
+  /**
+   * Whether each application goes out with a resume tailored to its listing
+   * (#463). Omitted => `applyProfile.tailoring.enabled`, else false. Either
+   * way the stored resume choice is sent when a tailored one is not ready.
+   */
+  tailorResumePerApplication?: boolean;
 }
 
 /**

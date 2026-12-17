@@ -1,5 +1,5 @@
 // apply_attempts (PANT-1868): the result log a crashed run is recovered from.
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   applyTally,
   countAttemptsSince,
@@ -9,6 +9,7 @@ import {
   markInterruptedAttempts,
   platformSubmissionTimes,
   startApplyAttempt,
+  submissionsOnDay,
 } from "../apply-attempts.js";
 import { recordApplication } from "../applications.js";
 import { claimNextApplyItem, completeApplyItem, enqueueApplication } from "../apply-queue.js";
@@ -186,6 +187,71 @@ describe("countAttemptsSince / applyTally / listApplyAttempts", () => {
       { day: "2026-03-02", platform: "lever", status: "submitted", count: 1 },
       { day: "2026-03-03", platform: "greenhouse", status: "submitted", count: 1 },
     ]);
+  });
+
+  describe("applications recorded without an attempt (#463)", () => {
+    beforeEach(() => {
+      const gigs = ["1", "2", "3", "4"].map((externalId) => ({ sourceId: "src", externalId, title: `Role ${externalId}`, url: `https://example.test/${externalId}` }));
+      recordScan([{ sourceId: "src", gigs }], { db: t.db(), now: at(-60) });
+    });
+    const record = (id: string, submittedAt: string, extra: { channel?: string; dateKnown?: boolean } = {}) =>
+      recordApplication(
+        { gigKey: `src:${id}`, channel: extra.channel ?? "linkedin-easy-apply", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt, dateKnown: extra.dateKnown },
+        { db: t.db() },
+      );
+    const sentOn = (day: string) => applyTally({ byDay: true }, { db: t.db() })
+      .filter((row) => row.day === day && row.status === "submitted").reduce((sum, row) => sum + row.count, 0);
+
+    it("counts them by channel and day when there is no attempt at all", () => {
+      record("1", at(0));
+      record("2", at(1));
+      record("3", at(2), { channel: "tracker:linkedin" });
+      record("4", at(24 * 60));
+
+      expect(applyTally({ byDay: true }, { db: t.db() })).toEqual([
+        { day: "2026-03-02", platform: "linkedin-easy-apply", status: "submitted", count: 2 },
+        { day: "2026-03-02", platform: "tracker:linkedin", status: "submitted", count: 1 },
+        { day: "2026-03-03", platform: "linkedin-easy-apply", status: "submitted", count: 1 },
+      ]);
+      expect(submissionsOnDay(at(0), { db: t.db() })).toBe(3);
+      expect(submissionsOnDay(at(24 * 60), { db: t.db() })).toBe(1);
+      expect(applyTally({ sinceIso: at(12 * 60) }, { db: t.db() })).toEqual([{ platform: "linkedin-easy-apply", status: "submitted", count: 1 }]);
+    });
+
+    it("counts a gig with both an attempt and an application once, under the attempt's platform", () => {
+      submitted("1", 0);
+      record("1", at(0));
+      record("2", at(5));
+      expect(applyTally({ byDay: true }, { db: t.db() })).toEqual([
+        { day: "2026-03-02", platform: "greenhouse", status: "submitted", count: 1 },
+        { day: "2026-03-02", platform: "linkedin-easy-apply", status: "submitted", count: 1 },
+      ]);
+      expect(submissionsOnDay(at(0), { db: t.db() })).toBe(2);
+    });
+
+    it("counts two submitted attempts at one gig on one day once", () => {
+      submitted("1", 0);
+      submitted("1", 10, "lever");
+      expect(sentOn("2026-03-02")).toBe(1);
+      expect(submissionsOnDay(at(0), { db: t.db() })).toBe(1);
+    });
+
+    it("leaves out an application whose send date is not known", () => {
+      record("1", at(0), { dateKnown: false });
+      expect(applyTally({ byDay: true }, { db: t.db() })).toEqual([]);
+      expect(submissionsOnDay(at(0), { db: t.db() })).toBe(0);
+    });
+
+    it("gives the same number for today as the tally, whatever the mix", () => {
+      submitted("1", 0);
+      submitted("2", 10, "lever");
+      finishApplyAttempt(start("3", 20), { status: "failed" }, { db: t.db(), now: at(21) });
+      record("2", at(10));
+      record("3", at(30));
+      record("4", at(40), { channel: "tracker:linkedin" });
+      expect(submissionsOnDay(at(0), { db: t.db() })).toBe(4);
+      expect(sentOn("2026-03-02")).toBe(4);
+    });
   });
 
   it("lists attempts newest first, filtered", () => {

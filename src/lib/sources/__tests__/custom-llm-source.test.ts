@@ -59,6 +59,31 @@ function setUpFakeBrowser() {
   return { browser, page };
 }
 
+describe("a Workday career site (#463)", () => {
+  const url = "https://acme.wd5.myworkdayjobs.com/en-US/Careers";
+  const job = { title: "Adjunct Instructor", externalPath: "/job/Main-Campus/Adjunct-Instructor_JR1" };
+
+  it("is read from Workday's endpoint with no credential, browser or recipe", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ total: 1, jobPostings: [job] }));
+    const gigs = await customLlmSource.fetch(customSourceCfg({ url }), PROFILE);
+    expect(gigs).toMatchObject([{ sourceId: "monster", title: "Adjunct Instructor" }]);
+    expect(String(fetchMock.mock.calls[0]![0])).toBe("https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/Careers/jobs");
+    expect(launchMock).not.toHaveBeenCalled();
+    expect(readRecipeMock).not.toHaveBeenCalled();
+    expect(deriveRecipeAndExtractMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
+
+  it("uses the signed-in browser instead when the source is set to", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    withBrowserSessionMock.mockResolvedValue(FAKE_GIGS);
+    const cfg = customSourceCfg({ url, customAuth: "browser-session", sessionStatePath: "/x.json", allowedOrigins: ["myworkdayjobs.com"] });
+    await expect(customLlmSource.fetch(cfg, PROFILE, FAKE_CREDENTIAL)).resolves.toEqual(FAKE_GIGS);
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
+});
+
 beforeEach(() => {
   launchMock.mockReset();
   readRecipeMock.mockReset();

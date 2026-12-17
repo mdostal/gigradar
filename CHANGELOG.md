@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Calendar holds from newsletters and past dates (#464).** Automated
+  senders and list mail no longer become calendar placeholders. A proposed
+  hold whose time is over is not listed as active and is never the "Next
+  call"; confirmed interviews and holds come before proposed ones. The
+  Today strip and the MCP tool `dismiss_stale_calendar_placeholders`
+  dismiss all stale holds at once.
+- **One count of today's applications (#463).** `/`, `/apply`, `/applied`
+  and `get_apply_tally` count each gig once across `applications` and
+  `apply_attempts`, by UTC day.
+- **Gmail reads that timed out (#463).** Mail sweeps and digest scans read
+  since the last complete read (3 to 30 days), a few emails at a time, keep
+  what they read when time runs out, and read older history only with the
+  time a scan has left over.
+
 ### Changed
 
 - **Conservative submit-policy defaults (PANT-1879).** The submit daily cap
@@ -25,6 +41,13 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Workday career sites as a source (#463).** A custom source whose URL is
+  a `myworkdayjobs.com` site is read from its public JSON endpoint, with no
+  browser, sign-in or LLM credential.
+- **`apply.tailorResumePerApplication` (#463).** Tailors a resume for each
+  application, with a toggle on `/apply` and a per-run choice in
+  `t3_apply_start`. The stored resume is sent when a tailored one is not
+  ready.
 - **Non-blocking Scam Alert, Counterparty Verification & Visual Warning System (PANT-2895).**
   Added `src/lib/forensics/counterparty-vet.ts` with deterministic ledger
   cross-matching, 7-day SQLite-cached RDAP domain age & registrant country

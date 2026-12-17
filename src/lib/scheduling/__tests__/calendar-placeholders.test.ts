@@ -1,12 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import { recordInboxMessages } from "../../store/inbox-followups.js";
 import {
   CARDEA_HANDOFF_SCHEMA_VERSION,
   GIGRADAR_HOLD_PREFIX,
   confirmCalendarPlaceholder,
+  countStaleCalendarPlaceholders,
   createOrUpdateCalendarPlaceholder,
   detectUnscheduledCallSignal,
+  dismissStaleCalendarPlaceholders,
   handPlaceholderToCardea,
   listCalendarPlaceholderAuditLog,
   listCalendarPlaceholders,
@@ -49,6 +51,8 @@ function createFakeCalendarAdapter() {
   };
   return { adapter, events };
 }
+
+afterEach(() => vi.useRealTimers());
 
 describe("calendar-placeholders", () => {
   it("detects vague windows like 'Boardy will call this afternoon' and explicit times without invites", () => {
@@ -309,6 +313,7 @@ describe("calendar-placeholders", () => {
   it("integrates with recordInboxMessages to detect unscheduled calls and reconcile formal .ics invites", () => {
     const db = temp.db();
     const t0 = Date.parse(REF_TIME);
+    vi.useFakeTimers({ now: t0, toFake: ["Date"] });
 
     recordInboxMessages(
       "me@example.com",
@@ -362,5 +367,113 @@ describe("calendar-placeholders", () => {
     const all = listCalendarPlaceholders({ db, activeOnly: false });
     expect(all[0]!.status).toBe("reconciled");
     expect(all[0]!.reconciledEventUid).toBe("boardy-real-1@calendar.example");
+  });
+});
+
+const PROMISE = "We'll call you tomorrow at 3pm about your plan.";
+
+describe("mail no person wrote (#464)", () => {
+  it.each([
+    "Lydia from Claude Code <no-reply-abc123@email.claude.com>",
+    "noreply@company.example",
+    "Jobs <jobs-noreply@company.example>",
+    "do-not-reply@company.example",
+    "donotreply@company.example",
+    "Product News <hello@updates.company.example>",
+    "Team <team@email.claude.com>",
+    "agent-7@agentmail.to",
+    "newsletter@company.example",
+  ])("ignores %s", (contactHandle) => {
+    expect(detectUnscheduledCallSignal({ channel: "mail", contactHandle, text: PROMISE, receivedAt: REF_TIME })).toBeNull();
+  });
+
+  it("ignores list mail and newsletter bodies from an ordinary address", () => {
+    const mail = { channel: "mail" as const, contactHandle: "Dana <dana@company.example>", receivedAt: REF_TIME };
+    expect(detectUnscheduledCallSignal({ ...mail, text: PROMISE, mailingList: true })).toBeNull();
+    expect(detectUnscheduledCallSignal({ ...mail, text: `${PROMISE} View this email in your browser.` })).toBeNull();
+    expect(detectUnscheduledCallSignal({ ...mail, text: `${PROMISE} Unsubscribe` })).toBeNull();
+  });
+
+  it("still detects a person, and names them from the display name", () => {
+    for (const contactHandle of ["Dana Whitfield <dana@company.example>", '"Dana Whitfield" <dana@company.example>']) {
+      expect(detectUnscheduledCallSignal({ channel: "mail", contactHandle, text: PROMISE, receivedAt: REF_TIME })?.contactName).toBe("Dana Whitfield");
+    }
+    expect(detectUnscheduledCallSignal({ channel: "mail", contactHandle: "dana@company.example", text: PROMISE, receivedAt: REF_TIME })?.contactName).toBe("dana");
+  });
+
+  it("records no hold from a swept newsletter", () => {
+    const db = temp.db();
+    vi.useFakeTimers({ now: Date.parse(REF_TIME), toFake: ["Date"] });
+    const message = { threadId: "t", receivedAt: Date.parse(REF_TIME), subject: "This week", body: PROMISE };
+    recordInboxMessages("me@example.com", [
+      { ...message, id: "1", threadId: "t1", sender: "Weekly <hi@company.example>", mailingList: true },
+      { ...message, id: "2", threadId: "t2", sender: "Claude <no-reply@email.claude.com>" },
+    ], { db });
+    expect(listCalendarPlaceholders({ db })).toEqual([]);
+  });
+});
+
+describe("holds whose time has passed (#464)", () => {
+  const LATER = "2026-12-17T10:00:00.000Z";
+  async function hold(threadId: string, receivedAt = REF_TIME) {
+    const created = await createOrUpdateCalendarPlaceholder(
+      { channel: "mail", threadId, contactHandle: "Dana <dana@company.example>", text: "I'll call you at 3pm today.", receivedAt },
+      { db: temp.db(), now: receivedAt },
+    );
+    if (created.action !== "created") throw new Error(`expected created, got ${created.action}`);
+    return created.placeholder;
+  }
+
+  it("leaves the active list once the window is over, and stays in the full list", async () => {
+    const db = temp.db();
+    await hold("old");
+    const today = await hold("today", LATER);
+    expect(listCalendarPlaceholders({ db, activeOnly: true, now: LATER }).map((p) => p.id)).toEqual([today.id]);
+    expect(listCalendarPlaceholders({ db, activeOnly: true, limit: 1, now: LATER }).map((p) => p.id)).toEqual([today.id]);
+    expect(listCalendarPlaceholders({ db })).toHaveLength(2);
+  });
+
+  it("is never created from mail read after the window ended", async () => {
+    const db = temp.db();
+    const result = await createOrUpdateCalendarPlaceholder(
+      { channel: "mail", threadId: "late", contactName: "Dana", text: "I'll call you at 3pm today.", receivedAt: REF_TIME },
+      { db, now: LATER },
+    );
+    expect(result).toEqual({ action: "ignored_past_window", endsAt: "2026-12-15T15:30:00.000Z" });
+    vi.useFakeTimers({ now: Date.parse(LATER), toFake: ["Date"] });
+    recordInboxMessages("me@example.com", [
+      { id: "1", threadId: "t1", receivedAt: Date.parse(REF_TIME), sender: "Dana <dana@company.example>", subject: "Call", body: "I'll call you at 3pm today." },
+    ], { db });
+    expect(listCalendarPlaceholders({ db })).toEqual([]);
+  });
+
+  it("is still matched by a calendar invite that arrives late", async () => {
+    const db = temp.db();
+    await hold("thread-late");
+    const reconciled = await reconcileCalendarInvite(
+      { uid: "late@calendar.example", startsAt: "2026-12-15T15:00:00.000Z", threadId: "thread-late" },
+      { db, now: LATER },
+    );
+    expect(reconciled).toMatchObject([{ status: "reconciled" }]);
+  });
+
+  it("dismisses every stale or automated proposal at once, and nothing the owner acted on", async () => {
+    const db = temp.db();
+    const old = await hold("old");
+    const confirmed = await hold("confirmed");
+    await confirmCalendarPlaceholder(confirmed.id, { db, now: REF_TIME });
+    const live = await hold("live", LATER);
+    // A newsletter hold stored before senders were checked.
+    const newsletter = await hold("newsletter", LATER);
+    db.prepare("UPDATE calendar_placeholders SET contact_handle = 'News <no-reply@email.claude.com>' WHERE id = ?").run(newsletter.id);
+
+    expect(listCalendarPlaceholders({ db, activeOnly: true, now: LATER }).map((p) => p.id)).toEqual([live.id]);
+    expect(countStaleCalendarPlaceholders({ db, now: LATER })).toEqual({ expired: 1, automated: 1 });
+    expect(dismissStaleCalendarPlaceholders({ db, now: LATER, actor: "test" })).toEqual({ expired: 1, automated: 1 });
+
+    const status = Object.fromEntries(listCalendarPlaceholders({ db }).map((p) => [p.id, p.status]));
+    expect(status).toEqual({ [old.id]: "dismissed", [newsletter.id]: "dismissed", [confirmed.id]: "confirmed", [live.id]: "proposed" });
+    expect(listCalendarPlaceholderAuditLog(old.id, { db })[0]).toMatchObject({ action: "dismissed", actor: "test" });
+    expect(dismissStaleCalendarPlaceholders({ db, now: LATER })).toEqual({ expired: 0, automated: 0 });
   });
 });

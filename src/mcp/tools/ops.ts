@@ -33,6 +33,7 @@ import { customLlmSource } from "../../lib/sources/custom-llm-source.js";
 import { MATCH_BOARDS, runBoardSetupCheck } from "../../lib/sources/match-board-check.js";
 import { KNOWN_SOURCES } from "../../lib/sources/origins.js";
 import { registerAllSources } from "../../lib/sources/register-all.js";
+import { workdayBoardFromUrl } from "../../lib/sources/workday-cxs.js";
 import { mergeGigs, undoGigMerge } from "../../lib/store/gig-merges.js";
 import { getLastScanCycle, recordScanCycle } from "../../lib/store/scan-cycles.js";
 import { latestTrackerRuns } from "../../lib/store/tracker-runs.js";
@@ -118,10 +119,10 @@ export async function retrySource(sourceId: string): Promise<{ ok: true; foundCo
   return { ok: true, foundCount: result.results.length, resolvedIssues };
 }
 
-/** /config's "Test extraction": fetch a custom-LLM source once, persisting nothing. */
+/** /config's "Test extraction": fetch a custom source once, persisting nothing. A Workday career site needs no LLM credential. */
 export async function testCustomSource(url: string, hint?: string): Promise<{ count: number; titles: string[] }> {
   const credential = resolveLlmCredential();
-  if (!credential) throw new Error(MISSING_API_KEY_ERROR);
+  if (!credential && !workdayBoardFromUrl(url)) throw new Error(MISSING_API_KEY_ERROR);
   const testProfile: Profile = { name: "", roles: [], skills: [], timezone: "UTC" };
   const cfg: SourceConfig = {
     id: "mcp-test-custom-source",
@@ -414,7 +415,7 @@ export function registerOpsTools(server: McpServer): void {
     {
       title: "Test a custom source",
       description:
-        "Try extracting gigs from a job-board URL with the LLM custom-source extractor, without saving the source or any gig. Returns how many gigs it found and up to 5 titles. Needs an Anthropic API key set in /config.",
+        "Try extracting gigs from a job-board URL with the custom-source extractor, without saving the source or any gig. Returns how many gigs it found and up to 5 titles. A Workday career site (<tenant>.wdN.myworkdayjobs.com) is read from its public JSON endpoint; any other page needs an LLM credential set in /config.",
       inputSchema: {
         url: z.string().url().describe("The job-board page to extract from."),
         hint: z.string().optional().describe("Optional extraction hint (e.g. which section lists the roles)."),

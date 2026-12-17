@@ -3,6 +3,7 @@
 // only: never mail text, never a config value.
 import { getDb } from "./db.js";
 import type { DbOption } from "./gigs.js";
+import type { Gig } from "../types.js";
 
 export type MailboxRunOutcome = "ok" | "needs-sign-in" | "failed";
 
@@ -57,12 +58,6 @@ export function latestMailboxRuns(opts: DbOption = {}): MailboxHealth[] {
   return last.map((r) => ({ sourceId: r.source_id, last: toRun(r), lastOk: okById.get(r.source_id) ?? null }));
 }
 
-/** When `sourceId`'s mailbox was last read without error; undefined when it never was. */
-export function lastOkMailboxRunAt(sourceId: string, opts: DbOption = {}): string | undefined {
-  const row = (opts.db ?? getDb()).prepare("SELECT ran_at FROM mailbox_runs WHERE source_id = ? AND outcome = 'ok' ORDER BY id DESC LIMIT 1").get(sourceId) as { ran_at: string } | undefined;
-  return row?.ran_at;
-}
-
 /** The ids of `mailbox`'s messages read at or after `sinceIso` (#454). */
 export function seenMessageIdsSince(mailbox: string, sinceIso: string, opts: DbOption = {}): Set<string> {
   const rows = (opts.db ?? getDb()).prepare("SELECT message_id FROM mailbox_seen_ids WHERE mailbox = ? AND seen_at >= ?").all(mailbox, sinceIso) as { message_id: string }[];
@@ -75,6 +70,62 @@ export function markMessagesSeen(mailbox: string, ids: string[], seenAt: string,
   const upsert = db.prepare("INSERT INTO mailbox_seen_ids (mailbox, message_id, seen_at) VALUES (?, ?, ?) ON CONFLICT (mailbox, message_id) DO UPDATE SET seen_at = excluded.seen_at");
   for (const id of ids) upsert.run(mailbox, id, seenAt);
   db.prepare("DELETE FROM mailbox_seen_ids WHERE mailbox = ? AND seen_at < ?").run(mailbox, new Date(Date.parse(seenAt) - 60 * 86_400_000).toISOString());
+}
+
+export type MailPass = "followups" | "digest";
+
+export interface MailboxCursor {
+  /** When the last complete pass started: mail up to then has been read. */
+  readThrough: string;
+  /** When the whole history was read; null while some of it may be unread. */
+  historyReadAt: string | null;
+}
+
+export function getMailboxCursor(account: string, pass: MailPass, opts: DbOption = {}): MailboxCursor | undefined {
+  const row = (opts.db ?? getDb()).prepare("SELECT read_through, history_read_at FROM mailbox_cursors WHERE account = ? AND pass = ?")
+    .get(account, pass) as { read_through: string; history_read_at: string | null } | undefined;
+  return row && { readThrough: row.read_through, historyReadAt: row.history_read_at };
+}
+
+/** Records a complete pass. An omitted `historyReadAt` keeps the stored one; null clears it. */
+export function saveMailboxCursor(
+  account: string, pass: MailPass, cursor: { readThrough: string; historyReadAt?: string | null }, opts: DbOption = {},
+): void {
+  const history = cursor.historyReadAt === undefined ? getMailboxCursor(account, pass, opts)?.historyReadAt ?? null : cursor.historyReadAt;
+  (opts.db ?? getDb()).prepare(`INSERT INTO mailbox_cursors (account, pass, read_through, history_read_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT (account, pass) DO UPDATE SET read_through = excluded.read_through, history_read_at = excluded.history_read_at`)
+    .run(account, pass, cursor.readThrough, history);
+}
+
+const DAY_MS = 86_400_000;
+/** The shortest and longest window a recurring Gmail pass asks for. */
+const MIN_WINDOW_DAYS = 3;
+export const MAX_WINDOW_DAYS = 30;
+
+/**
+ * How many days back a recurring pass reads: since the last complete pass
+ * plus a day of overlap, at least 3 and at most 30. An account never read
+ * before gets the shortest window.
+ */
+export function mailWindowDays(cursor: Pick<MailboxCursor, "readThrough"> | undefined, now: number): number {
+  if (!cursor) return MIN_WINDOW_DAYS;
+  const days = Math.ceil((now - Date.parse(cursor.readThrough)) / DAY_MS) + 1;
+  return Math.min(MAX_WINDOW_DAYS, Math.max(MIN_WINDOW_DAYS, days));
+}
+
+/** The listings already found in a source's digest email; undefined when it has not been read. */
+export function getDigestListings(sourceId: string, messageId: string, opts: DbOption = {}): Gig[] | undefined {
+  const row = (opts.db ?? getDb()).prepare("SELECT gigs FROM digest_listings WHERE source_id = ? AND message_id = ?")
+    .get(sourceId, messageId) as { gigs: string } | undefined;
+  return row && (JSON.parse(row.gigs) as Gig[]);
+}
+
+/** Keeps the listings found in a digest email, and forgets emails read more than 60 days ago. */
+export function saveDigestListings(sourceId: string, messageId: string, gigs: Gig[], readAt: string, opts: DbOption = {}): void {
+  const db = opts.db ?? getDb();
+  db.prepare("INSERT OR REPLACE INTO digest_listings (source_id, message_id, gigs, read_at) VALUES (?, ?, ?, ?)")
+    .run(sourceId, messageId, JSON.stringify(gigs), readAt);
+  db.prepare("DELETE FROM digest_listings WHERE read_at < ?").run(new Date(Date.parse(readAt) - 60 * DAY_MS).toISOString());
 }
 
 /** Claims `localDay` for the scheduler's daily mail sweep. False when it was already claimed. */

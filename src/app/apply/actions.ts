@@ -10,10 +10,12 @@ import { dismissNeedsAnswer, getApplyItem } from "@/lib/store";
 import { coverLetterSettingsSchema, recommendCoverLetter } from "@/lib/apply/cover-letter";
 import { generateDraft } from "@/lib/apply/draft";
 import { resolveLlmCredential } from "@/lib/config/env-store";
+import { readRawConfig, saveConfig } from "@/lib/config/save";
 import { listConfirmedDraftAnswers } from "@/lib/content/answer-sources";
 import { reviewSentences, UNVERIFIED_CLAIM_REASONS } from "@/lib/content/review";
 import { listCoverLetterSettings, saveCoverLetterSettings } from "@/lib/store/cover-letters";
 import { listAvoidedDraftPhrases } from "@/lib/store/draft-learning";
+import type { Config } from "@/lib/types";
 import { coverLetterPosting, coverLetterResume, coverLetterSettings, readCoverLetterConfig } from "./cover-letter-context";
 
 function positiveInt(value: FormDataEntryValue | null, what: string): number {
@@ -53,6 +55,14 @@ export async function markSentAction(formData: FormData): Promise<void> {
   markApplicationSent(positiveInt(formData.get("id"), "apply queue"));
   revalidatePath("/apply");
   revalidatePath("/applied");
+}
+
+/** Turns per-application resume tailoring on or off (`apply.tailorResumePerApplication`). */
+export async function setResumeTailoringAction(formData: FormData): Promise<void> {
+  const apply = (readRawConfig() as { apply?: Config["apply"] }).apply;
+  const saved = saveConfig({ apply: { ...apply, tailorResumePerApplication: formData.get("enabled") === "true" } });
+  if (!saved.ok) throw new Error(saved.error);
+  revalidatePath("/apply");
 }
 
 export async function saveLetterSettingsAction(formData: FormData): Promise<void> {

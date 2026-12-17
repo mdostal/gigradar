@@ -262,6 +262,50 @@ describe("runNextApplication", () => {
       expect(listApplications({ db })).toMatchObject([{ gigKey: key, channel: "greenhouse", resumeUsed: `tailored:${tailored!.id}`, tailoredResumeId: tailored!.id }]);
     });
 
+    it("follows apply.tailorResumePerApplication over applyProfile.tailoring, and a run's own choice over both (#463)", async () => {
+      careerGraph();
+      remember();
+      const run = async (id: string, cfg: Config, choice?: boolean) => {
+        const key = seedGig(id, { description: LISTING, company: `Company ${id}` });
+        enqueueGigForApply(key, { db, now: NOW });
+        const step = await runNextApplication({ ...tailoredOpts(cfg), tailorResumePerApplication: choice });
+        if (!step.ran) throw new Error("expected a run");
+        return { tailoring: step.resumeTailoring, resumeUsed: step.result.resumeUsed, stored: listTailoredResumes(key, { db }) };
+      };
+      const toggled = (on: boolean, base = config({ default: "auto" })): Config => ({ ...base, apply: { ...base.apply, tailorResumePerApplication: on } });
+
+      const on = await run("4000001", toggled(true));
+      expect(on.tailoring).toEqual({ requested: true, tailoredResumeId: on.stored[0]!.id, reason: null });
+      expect(on.resumeUsed).toBe(`tailored:${on.stored[0]!.id}`);
+
+      const off = await run("4000002", toggled(false, tailoring()));
+      expect(off).toEqual({ tailoring: { requested: false, tailoredResumeId: null, reason: null }, resumeUsed: "resume-platform", stored: [] });
+
+      const asked = await run("4000003", config({ default: "auto" }), true);
+      expect(asked.tailoring).toMatchObject({ requested: true, tailoredResumeId: asked.stored[0]!.id });
+
+      const declined = await run("4000004", toggled(true), false);
+      expect(declined).toMatchObject({ tailoring: { requested: false }, resumeUsed: "resume-platform", stored: [] });
+    });
+
+    it("says why a requested tailored resume was not used", async () => {
+      careerGraph();
+      remember();
+      const short = seedGig("4000001", { description: "Kafka engineer.", company: "Contoso Robotics" });
+      const picked = seedGig("4000002", { description: LISTING, company: "Tailspin Robotics" });
+      setResumeOverride(picked, "resume-platform", { db });
+      for (const key of [short, picked]) enqueueGigForApply(key, { db, now: NOW });
+      const reasons = [];
+      for (let i = 0; i < 2; i += 1) {
+        const step = await runNextApplication(tailoredOpts(tailoring()));
+        if (step.ran) reasons.push([step.item.gigKey, step.result.resumeUsed, step.resumeTailoring.reason]);
+      }
+      expect(reasons.sort()).toEqual([
+        [short, "resume-platform", "the listing's description is too short to tailor to"],
+        [picked, "resume-platform", "you picked a resume for this gig"],
+      ].sort());
+    });
+
     it("falls back to the stored resume when the tailored one does not pass the gate", async () => {
       const key = seedGig("4000001", { description: LISTING });
       remember();

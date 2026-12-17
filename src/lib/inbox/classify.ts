@@ -10,6 +10,8 @@ export interface InboxMessage {
   /** The text of the message's calendar invite (an iCalendar part or .ics attachment), when it has one. */
   calendar?: string;
   sent?: boolean;
+  /** It has a `List-Unsubscribe` header: a newsletter, a notification or another list mail. */
+  mailingList?: boolean;
   assessmentDomains?: string[];
 }
 

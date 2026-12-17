@@ -248,6 +248,7 @@ export {
   markInterruptedAttempts,
   platformSubmissionTimes,
   startApplyAttempt,
+  submissionsOnDay,
 } from "./apply-attempts.js";
 export type { ApplyAttemptFilter, ApplyTallyRow, FinishApplyAttemptInput, StartApplyAttemptInput } from "./apply-attempts.js";
 export { dismissNeedsAnswer, listNeedsAnswer, needsAnswerKey, raiseNeedsAnswer, resolveNeedsAnswer } from "./needs-answer.js";
