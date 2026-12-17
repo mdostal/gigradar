@@ -206,6 +206,8 @@ export const ApplyProfileConfigSchema = z.object({
   phone: z.string().optional(),
   linkedInUrl: z.string().optional(),
   headline: z.string().optional(),
+  /** PANT-2816: `static` keeps `headline` on every tailored resume; `aligned` (the default) lets a career title that fits the listing better replace it. */
+  headlineMode: z.enum(["static", "aligned"]).optional(),
   bio: z.string().optional(),
   rateAnchor: z.number().optional(),
   /** resume-store-multi-resume-and-tailoring story: replaces the old single `resumePath` field with a keyed/versioned list -- see ResumeRecord's own doc comment in types.ts. A pre-existing config.json with the old flat `resumePath` field is migrated into a one-entry list on read (config/load.ts's migrateApplyProfileResumes()) before this schema ever sees it. */
@@ -334,6 +336,19 @@ export const CompanySlotBudgetConfigSchema = z.object({
   immediateReleaseFitScore: z.number().min(0).max(1).optional(),
   defaultMaxOpenPerCompany: z.number().int().min(1).max(20).optional(),
   autoPromoteWaitlisted: z.boolean().optional(),
+}).strict();
+
+/**
+ * Mirrors `ResearchGateConfig` in src/lib/types.ts (PANT-2754): whether
+ * public research on the employer/listing (or funding program) must exist
+ * before applying. See src/lib/research/public-info.ts.
+ */
+export const RESEARCH_GATE_MODES = ["off", "advisory", "required"] as const;
+export const ResearchGateConfigSchema = z.object({
+  applicationsMode: z.enum(RESEARCH_GATE_MODES).default("required"),
+  fundingOutreachMode: z.enum(RESEARCH_GATE_MODES).default("required"),
+  cacheTtlHours: z.number().int().min(1).max(720).default(168),
+  maxFollowLinks: z.number().int().min(0).max(10).default(4),
 }).strict();
 
 export const ApplyConfigSchema = z
@@ -509,6 +524,7 @@ export const ConfigObjectSchema = z.object({
   calendarWritePolicy: CalendarWritePolicySchema.optional(),
   assessmentPolicy: AssessmentPolicySchema.optional(),
   apply: ApplyConfigSchema.optional(),
+  researchGate: ResearchGateConfigSchema.optional(),
   appIcon: z.string().optional(),
   // ui-theme-system epic: see types.ts's Config.uiTheme doc comment.
   uiTheme: z.enum(["radar", "editorial", "terminal", "signal-deck", "signal-desk"]).optional(),

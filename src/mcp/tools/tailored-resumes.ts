@@ -5,10 +5,13 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import { readResumeProfile } from "../../lib/config/resume-rules.js";
 import { readRawConfig } from "../../lib/config/save.js";
+import { loadBaseResume } from "../../lib/documents/base-resume.js";
 import { RESUME_TEMPLATES } from "../../lib/documents/resume-render.js";
 import { resumeHeaderFromConfig, tailorResume, tailoredResumeFile, verifyTailoredResume } from "../../lib/documents/tailored-resume.js";
-import { resolveGigKey } from "../../lib/store/gigs.js";
+import { getGig, resolveGigKey } from "../../lib/store/gigs.js";
+import { getResumeOverride } from "../../lib/store/resume-overrides.js";
 import { attachTailoredResume, getTailoredResume, listTailoredResumes, type TailoredResumeRecord } from "../../lib/store/tailored-resumes.js";
 import { GIG_KEY_DESCRIPTION, READ_ONLY, WRITE, WRITE_IDEMPOTENT, runTool } from "../tool-kit.js";
 
@@ -25,14 +28,21 @@ export function registerTailoredResumeTools(server: McpServer) {
     {
       title: "Tailor a resume to a gig",
       description:
-        "Writes a resume for one gig from the career knowledge graph: the projects, roles, stack versions, outcomes, live deployments and owner-confirmed transferable experience that back the listing's requirements, every line cited to the graph facts it is built from. No model call; the same graph and listing give the same bytes. Every line goes through the grounding review: an unsourced sentence, a volunteered lack or a placeholder stores it as `blocked` (with the warnings) and it can never be sent. A `ready` one comes back with `file`: upload `file.fileRef` and record the application with `resumeUsed` set to `file.id` (`tailored:<id>`). Requirements the graph knows nothing about are listed under `requirements.unknown` and left out of the resume. Stores a new resume each call.",
+        "Writes a resume for one gig from the career knowledge graph: the projects, roles, stack versions, outcomes, live deployments and owner-confirmed transferable experience that back the listing's requirements, every line cited to the graph facts it is built from. Each employer's bullets come first from the stored resume the resume rules (or this gig's pick) choose, quoted as written, then from the graph. No model call; the same graph and listing give the same bytes. Every line goes through the grounding review: an unsourced sentence, a volunteered lack or a placeholder stores it as `blocked` (with the warnings) and it can never be sent. One that passes but shows too little work (fewer than two recent employers with two accomplishment bullets) is stored as `sparse` (reason in `grounding.sparse`) and is not sent either: send the stored resume instead. A `ready` one comes back with `file`: upload `file.fileRef` and record the application with `resumeUsed` set to `file.id` (`tailored:<id>`). Requirements the graph knows nothing about are listed under `requirements.unknown` and left out of the resume. Stores a new resume each call.",
       inputSchema: {
         key: z.string().min(1).describe(GIG_KEY_DESCRIPTION),
         template: z.enum(RESUME_TEMPLATES).optional().describe('PDF layout: "classic" (default) or "compact".'),
       },
       annotations: WRITE,
     },
-    ({ key, template }) => runTool(() => view(tailorResume(key, { header: resumeHeaderFromConfig(readRawConfig()), template }).record)),
+    ({ key, template }) =>
+      runTool(async () => {
+        const raw = readRawConfig();
+        const gigKey = resolveGigKey(key);
+        const gig = getGig(gigKey);
+        const baseResume = gig ? await loadBaseResume(gig, readResumeProfile(raw), getResumeOverride(gigKey)) : null;
+        return view(tailorResume(gigKey, { header: resumeHeaderFromConfig(raw), template, baseResume }).record);
+      }),
   );
   server.registerTool(
     "get_tailored_resume",
@@ -59,7 +69,7 @@ export function registerTailoredResumeTools(server: McpServer) {
     {
       title: "Re-check a tailored resume against the graph",
       description:
-        "Checks a stored tailored resume against the career graph as it is now: `stale` lists the lines whose cited facts were edited or removed since it was generated (regenerate before sending it). Profile lines are listed under `unchecked`. Writes nothing.",
+        "Checks a stored tailored resume against the career graph as it is now: `stale` lists the lines whose cited facts were edited or removed since it was generated (regenerate before sending it). Profile and stored-resume lines are listed under `unchecked`. Writes nothing.",
       inputSchema: { id },
       annotations: READ_ONLY,
     },
@@ -70,7 +80,7 @@ export function registerTailoredResumeTools(server: McpServer) {
     {
       title: "Record which tailored resume was sent",
       description:
-        "Records on a gig's application which tailored resume was sent, when the application was recorded without `resumeUsed: tailored:<id>`. Refuses a blocked resume and one generated for another gig.",
+        "Records on a gig's application which tailored resume was sent, when the application was recorded without `resumeUsed: tailored:<id>`. Refuses a blocked or sparse resume and one generated for another gig.",
       inputSchema: { key: z.string().min(1).describe(GIG_KEY_DESCRIPTION), id },
       annotations: WRITE_IDEMPOTENT,
     },

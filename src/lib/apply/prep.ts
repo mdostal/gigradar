@@ -151,6 +151,8 @@ export interface PrepPacketContent {
 export interface PrepContext {
   /** From loadRelationshipHistory(gig.key) in src/lib/people/. */
   relationshipHistory?: RelationshipHistory;
+  /** The untrusted public research block for this gig (PANT-2754, researchPromptBlock()). */
+  publicResearch?: string;
 }
 
 /**
@@ -275,7 +277,7 @@ export async function generatePrepPacket(
         "actually stated, not an assumption about what a listing like this usually asks.",
     },
     { type: "text", text: buildApplicantDataBlock(profile, applyProfile ?? { email: "" }) },
-    { type: "text", text: buildGigDataBlock(gig) },
+    { type: "text", text: buildGigDataBlock(gig, context.publicResearch) },
     ...(historyBlock ? [{ type: "text" as const, text: historyBlock }] : []),
     ...(resumeBlock ? [{ type: "text" as const, text: "The applicant's real, current resume file follows:" }, resumeBlock] : []),
     ...resumeOptionBlocks,

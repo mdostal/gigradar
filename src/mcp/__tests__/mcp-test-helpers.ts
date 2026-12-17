@@ -81,6 +81,9 @@ export function validConfigDoc(overrides: Record<string, unknown> = {}): Record<
       },
     ],
     sources: [],
+    // The public research gate (PANT-2754) defaults to "required"; these
+    // fixtures test other things. Its own tests turn it back on.
+    researchGate: { applicationsMode: "off", fundingOutreachMode: "off" },
     ...overrides,
   };
 }

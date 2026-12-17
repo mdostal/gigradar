@@ -9,6 +9,7 @@ import { countRecentApplications, recordApplication } from "../../store/applicat
 import { recordScan } from "../../store/gigs.js";
 import { saveDraft, setDraftStatus } from "../../store/drafts.js";
 import { setStatus } from "../../store/gigs.js";
+import { saveResearchDossier } from "../../store/research.js";
 import { listAutoFireDecisions } from "../../store/drafts.js";
 import { registerSubmitAdapter } from "../../submit/adapter.js";
 import {
@@ -24,6 +25,9 @@ import {
   findAutoFireRule,
   isGraduated,
 } from "../autofire.js";
+
+// The research gate (PANT-2754) is tested in src/lib/research/__tests__: off for the tests that fire.
+const GATE_OFF = { applicationsMode: "off" } as const;
 
 let tmpDir: string;
 let db: DatabaseSync;
@@ -571,7 +575,7 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     const gigKey = seedReadyGig(ADAPTER_ID, "ok-1");
     saveDraft(gigKey, GOOD_CONTENT, { db, now: "2026-01-01T00:00:00.000Z" });
     const rule = { sourceId: ADAPTER_ID, tier: "green" as const, enabled: true, minApprovals: 3, dailyCap: 3 };
-    const config: Config = { autoFire: { rules: [rule] } } as Config;
+    const config: Config = { researchGate: GATE_OFF, autoFire: { rules: [rule] } } as Config;
 
     const decision = evaluateAutoFire(gigKey, config, { db, now: "2026-01-02T00:00:00.000Z" });
 
@@ -582,6 +586,27 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     const persisted = listAutoFireDecisions(gigKey, { db });
     // `mode` is returned to the caller but has no column of its own.
     expect(persisted[0]).toEqual({ ...decision, mode: undefined, allowed: false, dailyCap: null });
+  });
+
+  it("research gate (PANT-2754): required holds without public research, advisory fires with a warning", () => {
+    seedApprovedDraft(ADAPTER_ID, "rg-a", "green");
+    seedApprovedDraft(ADAPTER_ID, "rg-b", "green");
+    seedApprovedDraft(ADAPTER_ID, "rg-c", "green");
+    const gigKey = seedReadyGig(ADAPTER_ID, "rg-1");
+    saveDraft(gigKey, GOOD_CONTENT, { db, now: "2026-01-01T00:00:00.000Z" });
+    const rule = { sourceId: ADAPTER_ID, tier: "green" as const, enabled: true, minApprovals: 3, dailyCap: 3 };
+    const now = "2026-01-02T00:00:00.000Z";
+
+    const required = evaluateAutoFire(gigKey, { autoFire: { rules: [rule] } } as Config, { db, now });
+    expect(required.fired).toBe(false);
+    expect(required.reasons.some((r) => r.startsWith("research gate (required)"))).toBe(true);
+
+    const advisory = evaluateAutoFire(gigKey, { researchGate: { applicationsMode: "advisory" }, autoFire: { rules: [rule] } } as Config, { db, now });
+    expect(advisory.fired).toBe(true);
+    expect(advisory.reasons.some((r) => r.startsWith("research: Research gate (advisory)"))).toBe(true);
+
+    saveResearchDossier({ subjectKind: "gig", subjectKey: gigKey, status: "verified", fetchedAt: now, expiresAt: "2026-01-02T12:00:00.000Z" }, { db });
+    expect(evaluateAutoFire(gigKey, { autoFire: { rules: [rule] } } as Config, { db, now }).fired).toBe(true);
   });
 
   it("every evaluateAutoFire() call persists exactly one autofire_decisions row, whatever the outcome", () => {
@@ -633,7 +658,7 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
       seedApprovedDraftForGroups(MULTI_GROUP_ADAPTER_ID, "reg-c", { "group-a": "green" }, { flatTier: "green" });
 
       const rule = { sourceId: MULTI_GROUP_ADAPTER_ID, tier: "green" as const, enabled: true, minApprovals: 3, dailyCap: 3 };
-      const config: Config = { groups: TWO_GROUPS, autoFire: { rules: [rule] } } as Config;
+      const config: Config = { researchGate: GATE_OFF, groups: TWO_GROUPS, autoFire: { rules: [rule] } } as Config;
 
       // Only green for group-b -- an unscoped rule must still fire (mirrors
       // isGreenForAnyGroup()'s "any in-scope group" principle).
@@ -646,7 +671,7 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
 
     it("a NEW rule with an explicit groupId only fires for gigs green-tier under THAT group -- never a different group's green match, even the same sourceId+tier", () => {
       const scopedRule = { sourceId: MULTI_GROUP_ADAPTER_ID, tier: "green" as const, groupId: "group-b", enabled: true, minApprovals: 1, dailyCap: 3 };
-      const config: Config = { groups: TWO_GROUPS, autoFire: { rules: [scopedRule] } } as Config;
+      const config: Config = { researchGate: GATE_OFF, groups: TWO_GROUPS, autoFire: { rules: [scopedRule] } } as Config;
 
       seedApprovedDraftForGroups(MULTI_GROUP_ADAPTER_ID, "grad", { "group-b": "green" }); // graduates the group-b rule (minApprovals: 1)
 
@@ -666,7 +691,7 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     it("precedence: a DISABLED rule on an earlier-declared group never blocks a LATER group's enabled, graduated rule from firing (avoids a real under-fire regression)", () => {
       const disabledOnA = { sourceId: MULTI_GROUP_ADAPTER_ID, tier: "green" as const, groupId: "group-a", enabled: false, minApprovals: 1, dailyCap: 3 };
       const enabledOnB = { sourceId: MULTI_GROUP_ADAPTER_ID, tier: "green" as const, groupId: "group-b", enabled: true, minApprovals: 1, dailyCap: 3 };
-      const config: Config = { groups: TWO_GROUPS, autoFire: { rules: [disabledOnA, enabledOnB] } } as Config;
+      const config: Config = { researchGate: GATE_OFF, groups: TWO_GROUPS, autoFire: { rules: [disabledOnA, enabledOnB] } } as Config;
 
       seedApprovedDraftForGroups(MULTI_GROUP_ADAPTER_ID, "grad-b", { "group-b": "green" }); // graduates group-b's rule
 
@@ -681,7 +706,7 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     it("precedence: when MULTIPLE groups each have an enabled, applicable rule, the FIRST group in config.groups' own declared order wins, deterministically", () => {
       const ruleOnA = { sourceId: MULTI_GROUP_ADAPTER_ID, tier: "green" as const, groupId: "group-a", enabled: true, minApprovals: 1, dailyCap: 3 };
       const ruleOnB = { sourceId: MULTI_GROUP_ADAPTER_ID, tier: "green" as const, groupId: "group-b", enabled: true, minApprovals: 1, dailyCap: 3 };
-      const config: Config = { groups: TWO_GROUPS, autoFire: { rules: [ruleOnA, ruleOnB] } } as Config;
+      const config: Config = { researchGate: GATE_OFF, groups: TWO_GROUPS, autoFire: { rules: [ruleOnA, ruleOnB] } } as Config;
 
       seedApprovedDraftForGroups(MULTI_GROUP_ADAPTER_ID, "grad-a", { "group-a": "green" });
       seedApprovedDraftForGroups(MULTI_GROUP_ADAPTER_ID, "grad-b2", { "group-b": "green" });

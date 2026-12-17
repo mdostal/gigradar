@@ -25,10 +25,12 @@ import { activeCompanyHolds, deferForCompany } from "../store/company-policies.j
 // - every attempt has a row in the result log from the moment it starts.
 import { normalizeTopic, recallAnswers, rememberAnswer, type ApplicantAnswer } from "./answer-memory.js";
 import { answerQuestionKey } from "./answer-question.js";
+import { checkApplicationResearchGate, ensureApplicationResearch, type ResearchGateResult } from "../research/public-info.js";
 import { evaluateAutoFire } from "./autofire.js";
 import { chooseResume } from "./resume-choice.js";
 import { readRawConfig } from "../config/save.js";
 import { resumeHeaderFromConfig, tailorResume, tailoredResumeFile, type ResumeHeader } from "../documents/tailored-resume.js";
+import { loadBaseResume } from "../documents/base-resume.js";
 import { findDuplicateApplication } from "./dedupe.js";
 import { applyTargetUrl, splitJobUrls } from "./job-url.js";
 import { sentFromAddress } from "./sent-from.js";
@@ -75,7 +77,7 @@ import {
   type StoredNeedsAnswer,
 } from "../store/index.js";
 import { getResumeOverride } from "../store/resume-overrides.js";
-import type { Config } from "../types.js";
+import type { Config, Gig } from "../types.js";
 
 export interface ApplyLoopOptions extends DbOption {
   platform: string;
@@ -109,6 +111,8 @@ export interface ApplyLoopOptions extends DbOption {
   tailoredResumeDir?: string;
   /** Passed through to the engine (tests shorten the post-submit wait). */
   settle?: { attempts?: number; delayMs?: number; sleep?(ms: number): Promise<void> };
+  /** The public research gate (PANT-2754). Default: ensureApplicationResearch(). */
+  research?(gigKey: string, config: Config, opts: DbOption & { now?: string }): Promise<ResearchGateResult>;
 }
 
 export type ApplyLoopStep =
@@ -174,12 +178,24 @@ export class CompanyCapBlocked extends Error {
   }
 }
 
+export class ResearchGateBlocked extends Error {
+  constructor(readonly gate: ResearchGateResult) {
+    super(`Public research required before applying: ${gate.nextStep ?? gate.missing.join(", ")}`);
+  }
+}
+
 type EnqueueOptions = DbOption & {
   now?: string;
   platform?: string;
   url?: string;
-  config?: Pick<Config, "apply">;
+  config?: Pick<Config, "apply" | "researchGate">;
   allowDeferredOnCap?: boolean;
+  /**
+   * Refuse (ResearchGateBlocked) when the research gate is "required" and the
+   * gig has no fresh dossier (PANT-2754). Set by an owner/agent enqueue; the
+   * scan's own enqueue leaves it unset, as the loop researches before it opens the form.
+   */
+  requireResearch?: boolean;
 };
 
 /**
@@ -201,6 +217,10 @@ function enqueueKnownGig(gigKey: string, opts: EnqueueOptions) {
   const url = opts.url ?? applyTargetUrl(gig);
   const cap = evaluateCompanyCap(gig.company, opts.config ?? {}, opts);
   if (!cap.allowed && !opts.allowDeferredOnCap) throw new CompanyCapBlocked(cap);
+  if (opts.requireResearch) {
+    const research = checkApplicationResearchGate(gigKey, opts.config, opts);
+    if (!research.allowed) throw new ResearchGateBlocked(research);
+  }
   const result = enqueueApplication(
     {
       gigKey,
@@ -332,6 +352,12 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     return finish(stopped("blocked", 'submit policy is "manual" for this gig: gigradar does not apply for it'));
   }
 
+  // PANT-2754: read the live listing and the employer's public pages before
+  // opening the form. Under "required" a missing, stale or login-walled
+  // dossier stops here; under "advisory" it is only noted.
+  const research = await (opts.research ?? ensureApplicationResearch)(item.gigKey, config, { db, now: nowIso(opts) });
+  if (!research.allowed) return finish(stopped("blocked", `research gate (required): ${research.nextStep ?? `missing ${research.missing.join(", ")}`}`));
+
   // LinkedIn Easy Apply can already contain a third-party application dialog
   // when the actuator opens the job view. Require an ATS match in that view.
   const discoverDriverOnPage = /^https?:\/\/(?:www\.)?linkedin\.com\/jobs\//i.test(item.url);
@@ -345,7 +371,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   // tailored to the listing goes first when it passes the grounding gate.
   const storedResumes = config.applyProfile?.resumes ?? [];
   const override = getResumeOverride(item.gigKey, { db });
-  const tailored = override ? null : tailoredResumeFor(item.gigKey, gig.description, config, opts);
+  const tailored = override ? null : await tailoredResumeFor(item.gigKey, gig, config, opts);
   const resumeChoice = chooseResume(gig, config.applyProfile, override);
   const stored = storedResumes.find((record) => record.id === resumeChoice.resumeId);
   const resume = tailored ?? (stored ? { id: stored.id, fileRef: stored.path } : undefined);
@@ -463,17 +489,20 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
 /**
  * The tailored resume file to upload for this gig (PANT-2813), or null to
  * use the stored resume choice: tailoring is off, the description is too
- * short to tailor to, or the resume did not pass the grounding gate. A
- * failure to tailor never stops the application.
+ * short to tailor to, or the resume did not pass the grounding gate or the
+ * richness gate (`sparse`, PANT-2816). The stored resume the rules choose
+ * gives each employer's bullets first. A failure to tailor never stops the
+ * application.
  */
-function tailoredResumeFor(gigKey: string, description: string | null | undefined, config: Config, opts: ApplyLoopOptions): { id: string; fileRef: string } | null {
+async function tailoredResumeFor(gigKey: string, gig: Pick<Gig, "title" | "description">, config: Config, opts: ApplyLoopOptions): Promise<{ id: string; fileRef: string } | null> {
   const tailoring = config.applyProfile?.tailoring;
   if (!tailoring?.enabled) return null;
-  if ((description ?? "").trim().length < (tailoring.minDescriptionChars ?? 200)) return null;
+  if ((gig.description ?? "").trim().length < (tailoring.minDescriptionChars ?? 200)) return null;
   try {
     const db = opts.db ?? getDb();
     const header = opts.resumeHeader ? opts.resumeHeader() : resumeHeaderFromConfig(readRawConfig());
-    const { record } = tailorResume(gigKey, { db, header, template: tailoring.template, now: nowIso(opts) });
+    const baseResume = await loadBaseResume(gig, config.applyProfile);
+    const { record } = tailorResume(gigKey, { db, header, template: tailoring.template, now: nowIso(opts), baseResume });
     if (record.status !== "ready") return null;
     return tailoredResumeFile(record.id, { db, ...(opts.tailoredResumeDir ? { dir: opts.tailoredResumeDir } : {}) });
   } catch {

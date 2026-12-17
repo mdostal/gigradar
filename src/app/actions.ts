@@ -15,6 +15,7 @@ import { ConfigSchema } from "@/lib/config/schema";
 import { registerAllSources } from "@/lib/sources/register-all";
 import { syncTracker, type TrackerSyncResult } from "@/lib/trackers/reconcile";
 import { registerAllTrackers } from "@/lib/trackers/register-all";
+import { ensureApplicationResearch, researchPromptBlock } from "@/lib/research/public-info";
 import type { MatchResult, RankBucketAssignment } from "@/lib/types";
 
 /**
@@ -208,6 +209,8 @@ export async function generateDraftAction(key: string, resumeId?: string): Promi
   };
 
   try {
+    // Public research on the listing and employer first (PANT-2754).
+    await ensureApplicationResearch(gig.key, parsedConfig.data);
     await stageApplication(matchResult, parsedConfig.data, credential, {}, resumeId);
   } catch (e) {
     return actionErr(e);
@@ -268,7 +271,9 @@ async function runPrepPacketGeneration(key: string, resumeId?: string): Promise<
     // of `resumeId`.
     // People and company memory (#301): load who we dealt with before generating.
     const relationshipHistory = await loadRelationshipHistory(gig.key);
-    content = await generatePrepPacket(gig, parsedConfig.data.profile, parsedConfig.data.applyProfile, credential, resumeId, { relationshipHistory });
+    await ensureApplicationResearch(gig.key, parsedConfig.data);
+    const publicResearch = researchPromptBlock(gig.key);
+    content = await generatePrepPacket(gig, parsedConfig.data.profile, parsedConfig.data.applyProfile, credential, resumeId, { relationshipHistory, publicResearch });
   } catch (e) {
     return actionErr(e);
   }

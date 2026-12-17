@@ -260,6 +260,8 @@ export interface ApplyProfileConfig {
   phone?: string;
   linkedInUrl?: string;
   headline?: string;
+  /** PANT-2816: `static` keeps `headline` on every tailored resume; `aligned` (the default) lets a career title from the graph that fits the listing better replace it. */
+  headlineMode?: "static" | "aligned";
   bio?: string;
   /** The single number to anchor when a form asks for a rate. */
   rateAnchor?: number;
@@ -673,6 +675,12 @@ export interface Config {
    */
   apply?: ApplyConfig;
   /**
+   * The public research gate (PANT-2754): research the employer/listing or
+   * funding program from public pages before applying. See
+   * `ResearchGateConfig` below. Omitted => both modes "required".
+   */
+  researchGate?: ResearchGateConfig;
+  /**
    * Which app-icon option (favicon + in-app header mark) to render — an id
    * from `APP_ICONS` in src/lib/app-icons.ts. Omitted (or an id that no
    * longer exists) falls back to `DEFAULT_APP_ICON_ID` there, never an
@@ -936,6 +944,20 @@ export interface CompanySlotBudgetConfig {
   defaultMaxOpenPerCompany?: number;
   /** Lock the next best waitlisted sibling when a locked role closes or is ignored. Default true. */
   autoPromoteWaitlisted?: boolean;
+}
+
+export type ResearchGateMode = "off" | "advisory" | "required";
+
+/** Mirrors `ResearchGateConfigSchema` in src/lib/config/schema.ts. */
+export interface ResearchGateConfig {
+  /** Gig applications: "required" blocks a send without a fresh dossier, "advisory" only warns. Default "required". */
+  applicationsMode?: ResearchGateMode;
+  /** Funding drafting/partner outreach/submission. Default "required". */
+  fundingOutreachMode?: ResearchGateMode;
+  /** How long a company/funding dossier stays fresh, 1-720. Default 168. Gig dossiers last at most 24h. */
+  cacheTtlHours?: number;
+  /** Same-origin links followed from the seed pages, 0-10. Default 4. */
+  maxFollowLinks?: number;
 }
 
 export interface ApplyConfig {

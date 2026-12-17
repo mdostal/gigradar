@@ -3753,6 +3753,31 @@ enqueues matches automatically, the browser the runner opens has no saved
 sign-in session, and the runner has only been exercised against saved
 fixtures, not a live site.
 
+## Public research gate (`src/lib/research/public-info.ts`, PANT-2754)
+
+Before gigradar applies to a gig, or drafts, reaches out or submits for a
+funding program, it reads the public pages about it through the SSRF-safe
+`fetchAndExtractLink()`. It keeps a sourced dossier in
+`public_research_dossiers` (`src/lib/store/research.ts`).
+
+- `Config.researchGate` sets each lane to `off`, `advisory` or `required`.
+  Both lanes default to `required`.
+- A login wall or a failed fetch is recorded with no facts.
+- Published caps become `company_apply_policies` rows with source
+  `research`.
+
+Where it is enforced:
+
+- `checkApplicationResearchGate()` runs inside `evaluateAutoFire()`, so every
+  submit mode is covered.
+- `ensureApplicationResearch()` researches before enqueue, the apply loop,
+  `attemptSubmit()`, drafts and prep. Drafts and prep get the facts as an
+  untrusted prompt block.
+- `assertFundingResearchGate()` guards the funding stages.
+- Recording an application is never gated.
+
+See [research-gate.md](research-gate.md).
+
 ## Agent integration: MCP server (`agent-integration` epic)
 
 `src/mcp/server.ts` (`npm run mcp`) exposes gigradar over the Model Context
@@ -4202,18 +4227,42 @@ next to the stored PDFs `pickResume()` chooses between.
   header comes from `profile.name` and `applyProfile`, read with
   `readRawConfig()`; an `env:` reference is left out. Unknown requirements
   are left out: never claimed, never stated as a lack.
-- **Headline (PANT-2813).** The configured `applyProfile.headline` is kept
-  while it shares a word with the listing title (abbreviations such as
-  FDE, CTO and VP read both ways). Otherwise the headline is the career
-  title (`role` node) that shares the most words with the listing, the
-  latest on a tie, cited like any other line; with none, the configured
-  headline. A headline is never written from scratch.
+- **Base resume first (PANT-2816).** The caller loads the stored resume
+  `chooseResume()` picks for the listing (`loadBaseResume()`,
+  `documents/base-resume.ts`; PDF text via `extractPdfText()`, never an
+  error). Under each employer, the bullets the base resume lists for it
+  come first. `employerBullets()` takes the bullets after a line naming
+  the employer (a trailing LLC/Inc. is ignored on either side; up to two
+  heading lines such as role and dates may come before the first bullet)
+  and stops at the next line that is not a bullet or the wrapped rest of
+  one, so another employer or any heading ends the block: a lost bullet
+  only makes the resume sparse, a misplaced one would be a false claim.
+  They come with those naming a requirement ahead, cited
+  `resume:<id>`; then the graph evidence on the employer and its roles.
+  At most four bullets, accomplishments ahead of a bare `Stack:` line, and
+  an employer with no accomplishment is left out rather than printed as a
+  bare heading. `verifyTailoredResume()` lists `resume:` sources as
+  unchecked, like `profile:` ones.
+- **Projects (PANT-2816).** A project is kept only when it scores at least
+  40% of the best project and its evidence sentences name two or more of
+  the listing's requirements, so one that only shares a tool is dropped.
+- **Headline (PANT-2813, PANT-2816).** With `applyProfile.headlineMode:
+  "static"` the configured `applyProfile.headline` always stands.
+  Otherwise the career title (`role` node) that shares the most words with
+  the listing title (abbreviations such as FDE, CTO, VP and AI read both
+  ways), the latest on a tie, replaces it when it shares more words than
+  the configured headline does, cited like any other line; else the
+  configured headline. A headline is never written from scratch.
 - **Hygiene (`resume-hygiene.ts`, PANT-2813).** Evidence passages are kept
   verbatim, so they include raw LinkedIn export rows and owner answers.
   A raw CSV row is read as its prose cells (`csvProseCells()`); owner
   answer evidence (`answer:` sources) never becomes a bullet; and every
   line passes `resumeHygieneIssues()`, which flags `csv-artifact`,
-  `question`, `owner-note`, `negative-disclaimer` and `broken-sentence`.
+  `question`, `owner-note`, `negative-disclaimer`, `broken-sentence` and
+  `markdown-artifact` (README headings, images, links, fences). A leading
+  blockquote marker (`> `) is stripped from an evidence sentence, and a
+  casual aside ("Did small consulting work ... as well.") is never a
+  bullet (`isCasualAside()`).
   Composition skips such text; the review turns any that remains into a
   `hygiene:<code>` problem, which blocks the resume. Sentences are split
   by `splitSentences()` (`content/retrieval.ts`), which does not cut "Sr.",
@@ -4226,6 +4275,12 @@ next to the stored PDFs `pickResume()` chooses between.
   (unsourced, unverified negative), a placeholder, no name, or a listing
   the graph backs nothing of (no direct match and no confirmed transfer)
   stores the resume as `blocked`.
+- **Richness gate (PANT-2816).** A resume that passes the gate but where
+  fewer than two of the three most recent employers (or the only one) carry
+  two or more accomplishment bullets (`isSubstantiveBullet()`: 20+
+  characters, not a `Stack:` line or a bare comma-separated list) is stored as `sparse`, with the reason in
+  `grounding.sparse`, and is never sent: a thin resume loses to the stored
+  base PDF. A table made before `sparse` existed is rebuilt once to allow it.
 - **Artifact store.** `tailored_resumes` (`src/lib/store/tailored-resumes.ts`)
   keeps each generated resume as a new row: the Markdown, the PDF bytes
   and their sha256, the template, each line's citations (`graph:<node>`,
@@ -4240,7 +4295,7 @@ next to the stored PDFs `pickResume()` chooses between.
 - **Ledger.** `tailoredResumeFile(id)` writes a `ready` resume's PDF under
   `<dataDir>/tailored-resumes/` and returns `{ id: "tailored:<id>",
   fileRef }`, the shape the apply engine's resume selection takes, and
-  refuses a blocked one. `recordApplication()` with `resumeUsed:
+  refuses a blocked or sparse one. `recordApplication()` with `resumeUsed:
   "tailored:<id>"` sets `applications.tailored_resume_id` when that
   resume is `ready` and was made for the same gig; otherwise the link is
   left empty and the application is still recorded.
@@ -4252,7 +4307,8 @@ next to the stored PDFs `pickResume()` chooses between.
   `applyProfile.tailoring.enabled`, `runNextApplication()` tailors a
   resume for a gig with no per-gig pick and a description of at least
   `minDescriptionChars` (default 200), and uploads `tailored:<id>` when it
-  is `ready`. A blocked resume, or any failure to tailor, falls back to
+  is `ready`, passing the base resume `chooseResume()` picks. A blocked
+  or sparse resume, or any failure to tailor, falls back to
   `chooseResume()`. The application row records the channel, the
   `resume_used` sent (the engine's, else the file the run attached) and,
   for a tailored one, `tailored_resume_id`. Drafts still choose among
