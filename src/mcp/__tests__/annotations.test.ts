@@ -192,6 +192,8 @@ const EXPECTED = {
   sync_repost_chains: WRITE_IDEMPOTENT,
   list_scam_incidents: READ_ONLY,
   record_scam_incident: WRITE_IDEMPOTENT,
+  verify_counterparty: WRITE_OPEN_WORLD,
+  set_scam_alert_disposition: WRITE_IDEMPOTENT,
   get_analytics_scoreboard: READ_ONLY,
 } as const;
 

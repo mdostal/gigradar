@@ -20,6 +20,11 @@ import {
   resolveResearchGate,
   type ResearchGateResult,
 } from "../../lib/research/public-info.js";
+import {
+  evaluateScamAlertGate,
+  getCounterpartyVerification,
+  getCounterpartyVerificationForGig,
+} from "../../lib/forensics/counterparty-vet.js";
 import { getGig } from "../../lib/store/gigs.js";
 import { RESEARCH_SUBJECT_KINDS, type ResearchSubjectKind } from "../../lib/store/research.js";
 import type { Config } from "../../lib/types.js";
@@ -104,7 +109,19 @@ export function registerResearchTools(server: McpServer): void {
       "The saved public research for a subject (status, pages read, facts with their evidence, warnings, any bypass reason, expiry) and whether the research gate lets an application or outreach through now, with the next step when it does not.",
     inputSchema: { subjectKind, subjectKey },
     annotations: READ_ONLY,
-  }, ({ subjectKind: kind, subjectKey: key }) => runTool(() => researchSummary(gateFor(kind, key, researchConfig()))));
+  }, ({ subjectKind: kind, subjectKey: key }) => runTool(() => {
+    const raw = readRawConfig() as { researchGate?: Config["researchGate"]; scamAlerts?: Config["scamAlerts"] } | undefined;
+    const summary = researchSummary(gateFor(kind, key, { researchGate: raw?.researchGate }));
+    const gig = kind === "gig" ? getGig(key) : undefined;
+    const verification = gig
+      ? getCounterpartyVerificationForGig(gig)
+      : getCounterpartyVerification(subjectKeyOf(kind, key));
+    const scamGate = evaluateScamAlertGate(verification, { scamAlerts: raw?.scamAlerts });
+    return {
+      ...summary,
+      ...(scamGate.warning ? { scamAlert: scamGate.warning } : {}),
+    };
+  }));
 
   server.registerTool("bypass_research_gate", {
     title: "Go ahead without public research",

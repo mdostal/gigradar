@@ -20,6 +20,8 @@ import { inviteFromMail, parseCalendarInvite } from "../inbox/interview-invite.j
 import { ingestInvite } from "../apply/interview-rounds.js";
 import { getDb, withTransaction } from "./db.js";
 import { listGigs, setOutcome, setStatus, type DbOption } from "./gigs.js";
+import { toScamAlertSummary, verifyCounterpartySync } from "../forensics/counterparty-vet.js";
+import type { ScamAlertSummary } from "../types.js";
 
 type Gig = ReturnType<typeof listGigs>[number];
 
@@ -91,6 +93,7 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         OR (inbox_followups.gig_key IS NULL AND excluded.gig_key IS NOT NULL)
     `);
     const saveReceipt = db.prepare("UPDATE inbox_followups SET receipt = ? WHERE mailbox = ? AND message_id = ?");
+    const saveScamAlert = db.prepare("UPDATE inbox_followups SET scam_alert_json = ? WHERE mailbox = ? AND message_id = ?");
     const markChecked = db.prepare("UPDATE inbox_followups SET assessment_checked = 1, closure_checked = 1 WHERE mailbox = ? AND message_id = ?");
     const saveSent = db.prepare(`
       INSERT INTO inbox_followups (mailbox, message_id, thread_id, received_at, kind)
@@ -236,6 +239,24 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
           mail: { sourceId, account: mailbox, threadId: message.threadId, messageId: message.id, sender: message.sender, receivedAt: message.receivedAt },
         }, { db });
       }
+      try {
+        const verification = verifyCounterpartySync(
+          {
+            sender: message.sender,
+            subject: message.subject,
+            body: message.body,
+          },
+          { db },
+        );
+        if (
+          (verification.verdict === "caution" || verification.verdict === "high_risk") &&
+          verification.userDisposition !== "dismissed"
+        ) {
+          saveScamAlert.run(JSON.stringify(toScamAlertSummary(verification)), mailbox, message.id);
+        }
+      } catch {
+        // Scam alert checks must never crash an inbox sweep.
+      }
       markChecked.run(mailbox, message.id);
       // Receipt filing (#295): the body is not kept, so whether this is only a receipt is decided now.
       saveReceipt.run(Number(classifyReceipt(message).receipt), mailbox, message.id);
@@ -349,22 +370,26 @@ export function listUnmatchedMailOutcomes(opts: DbOption = {}) {
 export function listInboxOutcomes(opts: DbOption = {}, unmatchedOnly = false) {
   const db = opts.db ?? getDb();
   const rows = db.prepare(`
-    SELECT mailbox, message_id, thread_id, subject, mail_outcome, sender_domain, received_at, gig_key
+    SELECT mailbox, message_id, thread_id, subject, mail_outcome, sender_domain, received_at, gig_key, scam_alert_json
     FROM inbox_followups WHERE (? = 0 OR gig_key IS NULL) AND mail_outcome IN ('confirmation', 'closed', 'rejection', 'interview', 'assessment', 'offer')
     ORDER BY received_at DESC, message_id DESC, mailbox
   `).all(Number(unmatchedOnly)) as {
     gig_key: string | null; mailbox: string; message_id: string; thread_id: string; subject: string | null;
-    mail_outcome: MailOutcome; sender_domain: string | null; received_at: number;
+    mail_outcome: MailOutcome; sender_domain: string | null; received_at: number; scam_alert_json: string | null;
   }[];
-  return rows.map((row) => ({
-    id: JSON.stringify([row.mailbox, row.message_id]),
-    subject: row.subject,
-    outcome: row.mail_outcome,
-    senderDomain: row.sender_domain,
-    gigKey: row.gig_key,
-    receivedAt: new Date(row.received_at).toISOString(),
-    gmailUrl: mailThreadUrl(row.mailbox, row.thread_id),
-  }));
+  return rows.map((row) => {
+    const scamAlert = row.scam_alert_json ? (JSON.parse(row.scam_alert_json) as ScamAlertSummary) : undefined;
+    return {
+      id: JSON.stringify([row.mailbox, row.message_id]),
+      subject: row.subject,
+      outcome: row.mail_outcome,
+      senderDomain: row.sender_domain,
+      gigKey: row.gig_key,
+      receivedAt: new Date(row.received_at).toISOString(),
+      gmailUrl: mailThreadUrl(row.mailbox, row.thread_id),
+      ...(scamAlert ? { scamAlert } : {}),
+    };
+  });
 }
 
 

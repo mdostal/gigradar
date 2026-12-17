@@ -29,7 +29,8 @@ import {
   type ResearchStatus,
   type ResearchSubjectKind,
 } from "../store/research.js";
-import type { CompanyApplyCap, Config, ResearchGateConfig, ResearchGateMode } from "../types.js";
+import type { CompanyApplyCap, Config, CounterpartyVerification, ResearchGateConfig, ResearchGateMode } from "../types.js";
+import { evaluateScamAlertGate, verifyCounterparty } from "../forensics/counterparty-vet.js";
 
 const HOUR_MS = 3_600_000;
 /** A listing can close any day: a gig dossier is never trusted for longer than this. */
@@ -56,7 +57,7 @@ export type FactExtractor = (page: { url: string; text: string }, subjectKind: R
 
 export interface ResearchOptions extends DbOption {
   now?: string;
-  config?: Pick<Config, "researchGate">;
+  config?: Pick<Config, "researchGate" | "scamAlerts">;
   /** Extra public pages to start from, e.g. the employer's careers or FAQ page. */
   extraUrls?: string[];
   fetchPage?: PageFetcher;
@@ -69,6 +70,8 @@ export interface ResearchRun {
   companyDossier?: ResearchDossier;
   /** Caps found on public pages and saved as research-sourced company policies. */
   capsSaved: { companyKey: string; cap: CompanyApplyCap }[];
+  /** Counterparty verification result (non-blocking by default, PANT-2895). */
+  counterpartyVerification?: CounterpartyVerification;
 }
 
 // --- Fetching ---------------------------------------------------------------
@@ -300,6 +303,26 @@ export async function researchEmployerAndGig(gigKey: string, opts: ResearchOptio
     allWarnings.push("The live listing says it is closed or filled.");
   }
 
+  let counterpartyVerification: CounterpartyVerification | undefined;
+  try {
+    counterpartyVerification = await verifyCounterparty(
+      {
+        url: gig.applyUrl ?? gig.url,
+        entityName: gig.company,
+        pageText: result.pages.map((p) => p.text).join("\n"),
+      },
+      { db: opts.db, now, config: opts.config },
+    );
+    const scamGate = evaluateScamAlertGate(counterpartyVerification, opts.config);
+    if (scamGate.warning) {
+      allWarnings.push(
+        `Scam alert (${scamGate.warning.verdict}, score ${scamGate.warning.riskScore}): ${scamGate.warning.signals.map((s) => s.label).join("; ")}`,
+      );
+    }
+  } catch {
+    // Counterparty verification must never crash a research run.
+  }
+
   const dossier = saveResearchDossier({
     subjectKind: "gig", subjectKey: gigKey, status, seedUrls: seeds, fetchedUrls: result.fetchedUrls,
     facts, warnings: allWarnings, fetchedAt: now,
@@ -331,7 +354,7 @@ export async function researchEmployerAndGig(gigKey: string, opts: ResearchOptio
       facts: companyFacts, warnings: result.warnings, fetchedAt: now, expiresAt: expiry(now, settings.cacheTtlHours),
     }, opts);
   }
-  return { dossier, companyDossier, capsSaved };
+  return { dossier, companyDossier, capsSaved, ...(counterpartyVerification ? { counterpartyVerification } : {}) };
 }
 
 /**
@@ -362,11 +385,31 @@ export async function researchOrganization(subjectKind: "company" | "agency", na
     };
     capsSaved.push({ companyKey: setCompanyCap(name, cap, "research", { db: opts.db, now }).companyKey, cap });
   }
+  const orgWarnings = [...result.warnings, ...warnings];
+  let counterpartyVerification: CounterpartyVerification | undefined;
+  try {
+    counterpartyVerification = await verifyCounterparty(
+      {
+        url: seeds[0],
+        entityName: name,
+        pageText: result.pages.map((p) => p.text).join("\n"),
+      },
+      { db: opts.db, now, config: opts.config },
+    );
+    const scamGate = evaluateScamAlertGate(counterpartyVerification, opts.config);
+    if (scamGate.warning) {
+      orgWarnings.push(
+        `Scam alert (${scamGate.warning.verdict}, score ${scamGate.warning.riskScore}): ${scamGate.warning.signals.map((s) => s.label).join("; ")}`,
+      );
+    }
+  } catch {
+    // Counterparty verification must never crash a research run.
+  }
   const dossier = saveResearchDossier({
     subjectKind, subjectKey: key, status, seedUrls: seeds, fetchedUrls: result.fetchedUrls,
-    facts, warnings: [...result.warnings, ...warnings], fetchedAt: now, expiresAt: expiry(now, settings.cacheTtlHours),
+    facts, warnings: orgWarnings, fetchedAt: now, expiresAt: expiry(now, settings.cacheTtlHours),
   }, opts);
-  return { dossier, capsSaved };
+  return { dossier, capsSaved, ...(counterpartyVerification ? { counterpartyVerification } : {}) };
 }
 
 export interface FundingResearchInput {

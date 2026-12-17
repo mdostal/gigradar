@@ -61,7 +61,7 @@ function clock(config: unknown, now: Date) {
 }
 
 function buildPicks(gigs: StoredGig[], groupId: string, c: ReturnType<typeof clock>, now: Date, opts: DbOption = {}): DailyPick[] {
-  return rankDailyPicks({ gigs, groupId, settings: c.settings, nowMs: now.getTime(), newSinceMs: c.newSinceMs, companySlots: companySlotMarks(opts) });
+  return rankDailyPicks({ gigs, groupId, settings: c.settings, nowMs: now.getTime(), newSinceMs: c.newSinceMs, dbOption: opts, companySlots: companySlotMarks(opts) });
 }
 
 /**

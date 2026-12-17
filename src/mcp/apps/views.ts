@@ -17,7 +17,8 @@ import { getGig, listGigs } from "../../lib/store/gigs.js";
 import { listIssues } from "../../lib/notify/issues.js";
 import { getInterviewPrep } from "../../lib/store/prep.js";
 import type { DraftStatus, GigStatus, StoredGig } from "../../lib/store/types.js";
-import type { MatchBand, RankBucketAssignment, Tier } from "../../lib/types.js";
+import type { MatchBand, RankBucketAssignment, ScamAlertSummary, Tier } from "../../lib/types.js";
+import { evaluateScamAlertGate, getCounterpartyVerificationForGig } from "../../lib/forensics/counterparty-vet.js";
 import { getDraftView, type DraftView } from "../tools/drafts.js";
 import { gateViewFor, queryGigs, statusSummary, type GateView, type ListGigsArgs } from "../tools/gigs.js";
 import { notFound } from "../tool-kit.js";
@@ -41,6 +42,7 @@ export interface ShortlistRow {
   /** The board that gave `boardMatchScore` (differs from `sourceId` for a merged listing). */
   boardMatchSource: string | null;
   compAnomaly?: StoredGig["compAnomaly"];
+  scamAlert?: ScamAlertSummary;
   rate: StoredGig["rate"] | null;
   weeklyHours: number | null;
   remote: boolean | null;
@@ -88,6 +90,7 @@ function configGroups(raw: Record<string, unknown>): { id: string; label: string
 }
 
 function toRow(g: StoredGig, groupId: string | undefined, rankGroupId: string | undefined, drafts: Map<string, DraftStatus>, picks: Set<string>): ShortlistRow {
+  const scamAlert = evaluateScamAlertGate(getCounterpartyVerificationForGig(g)).warning ?? undefined;
   return {
     key: g.key,
     title: g.title,
@@ -102,6 +105,7 @@ function toRow(g: StoredGig, groupId: string | undefined, rankGroupId: string | 
     boardMatchScore: g.boardMatchScore ?? null,
     boardMatchSource: g.boardMatchScore !== undefined ? g.boardMatchSource ?? g.sourceId : null,
     ...(g.compAnomaly ? { compAnomaly: g.compAnomaly } : {}),
+    ...(scamAlert ? { scamAlert } : {}),
     rate: g.rate ?? null,
     weeklyHours: g.weeklyHours ?? null,
     remote: g.remote ?? null,
