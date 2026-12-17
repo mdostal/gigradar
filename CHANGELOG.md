@@ -25,6 +25,17 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Non-blocking Scam Alert, Counterparty Verification & Visual Warning System (PANT-2895).**
+  Added `src/lib/forensics/counterparty-vet.ts` with deterministic ledger
+  cross-matching, 7-day SQLite-cached RDAP domain age & registrant country
+  checks, link/template mismatch and virtual-bank-address detection, and
+  inbound outreach heuristics (consumer-email executive pitches, coaching
+  JD-bait, multi-sender blast rings, 5.1.1 bounces). Wired advisory warnings
+  into the public research gate, inbox sweeps, `check_submit`,
+  `get_daily_brief`, `list_gigs`, `get_gig`, `get_research_dossier`, and the
+  dashboard/MCP Apps UI, plus `verify_counterparty` and
+  `set_scam_alert_disposition` MCP tools and `config.scamAlerts` (default
+  `mode: "warn"`, never blocking unless explicitly opted in).
 - **Historical application import and cohorts (PANT-2811, #442).**
   `import_application_history` (and `npm run history:import`) imports a
   LinkedIn data export's `Job Applications.csv` and the receipts and

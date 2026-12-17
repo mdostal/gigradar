@@ -164,6 +164,20 @@ export default async function FallbackPage() {
                   {gig.title}
                 </a>
                 {gig.compAnomaly && <span className="rounded border px-2 text-xs" title={gig.compAnomaly.reason}>⚠ Pay {gig.compAnomaly.status}</span>}
+                {gig.scamAlert && (
+                  <span
+                    className={`rounded border px-2 text-xs ${gig.scamAlert.userDisposition === "dismissed" ? "opacity-60" : ""}`}
+                    title={gig.scamAlert.signals.map((s) => `${s.label}: ${s.detail}`).join(" | ")}
+                  >
+                    {gig.scamAlert.userDisposition === "dismissed"
+                      ? "Dismissed"
+                      : gig.scamAlert.verdict === "high_risk"
+                        ? "🔴 Scam Alert"
+                        : gig.scamAlert.verdict === "caution"
+                          ? "🟡 Caution / Verify"
+                          : "🟢 Verified"}
+                  </span>
+                )}
                 <span className="truncate text-theme-text-dim">{gig.company ?? ""}</span>
                 <span className="font-theme-mono text-xs text-theme-text-dim">{gig.sourceId}</span>
                 <span className="font-theme-mono text-xs text-theme-text-dim">{gig.status}</span>

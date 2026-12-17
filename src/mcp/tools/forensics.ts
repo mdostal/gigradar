@@ -17,11 +17,20 @@ import {
 import {
   READ_ONLY,
   WRITE_IDEMPOTENT,
+  WRITE_OPEN_WORLD,
   listCursorSchema,
   listLimitSchema,
   paginateList,
   runTool,
 } from "../tool-kit.js";
+import {
+  evaluateScamAlertGate,
+  setCounterpartyDisposition,
+  verifyCounterparty,
+} from "../../lib/forensics/counterparty-vet.js";
+import { getGig } from "../../lib/store/gigs.js";
+import { getDb } from "../../lib/store/db.js";
+import type { Config } from "../../lib/types.js";
 
 /** The owner's harvester / aggregator / staffing-agency lists, from the raw config. Empty when unset or invalid. */
 function ownerLists(): MarketForensicsConfig {
@@ -184,5 +193,90 @@ export function registerForensicsTools(server: McpServer): void {
       runTool(() => ({
         incident: recordScamIncident(args),
       })),
+  );
+
+  server.registerTool(
+    "verify_counterparty",
+    {
+      title: "Verify counterparty domain, gig, or inbox message",
+      description:
+        "Run (or refresh) deterministic counterparty verification on a domain, URL, gig key, or inbox message ID: checks scam_incidents ledger, cached RDAP domain age & registrant country, link/template mismatches, virtual fintech bank addresses, and outreach heuristics. Advisory by default — never blocks unless the user explicitly opted in.",
+      inputSchema: {
+        domain: z.string().trim().max(256).optional().describe("Domain to verify (e.g. example.com)."),
+        url: z.string().trim().max(2048).optional().describe("URL to verify."),
+        entityName: z.string().trim().max(256).optional().describe("Company or recruiting agency name."),
+        gigKey: z.string().trim().max(256).optional().describe("Gig key to verify from the store."),
+        inboxMessageId: z.string().trim().max(256).optional().describe("Inbox message ID from inbox_followups."),
+        sender: z.string().trim().max(256).optional().describe("Optional sender email/header."),
+        subject: z.string().trim().max(500).optional().describe("Optional email subject."),
+        body: z.string().max(20_000).optional().describe("Optional email or page body text."),
+        forceRefresh: z.boolean().optional().describe("Bypass 7-day RDAP cache and re-check live."),
+      },
+      annotations: WRITE_OPEN_WORLD,
+    },
+    (args) =>
+      runTool(async () => {
+        const raw = readRawConfig() as { scamAlerts?: Config["scamAlerts"] } | undefined;
+        let domain = args.domain;
+        let url = args.url;
+        let entityName = args.entityName;
+        let sender = args.sender;
+        let subject = args.subject;
+        let body = args.body;
+
+        if (args.gigKey) {
+          const gig = getGig(args.gigKey);
+          if (!gig) throw new Error(`verify_counterparty: no gig found with key "${args.gigKey}"`);
+          url = url ?? gig.applyUrl ?? gig.url;
+          entityName = entityName ?? gig.company ?? undefined;
+          body = body ?? gig.description ?? undefined;
+        }
+        if (args.inboxMessageId) {
+          const row = getDb()
+            .prepare(`SELECT sender, sender_domain, subject FROM inbox_followups WHERE message_id = ? LIMIT 1`)
+            .get(args.inboxMessageId) as { sender: string | null; sender_domain: string | null; subject: string | null } | undefined;
+          if (!row) throw new Error(`verify_counterparty: no inbox message found with id "${args.inboxMessageId}"`);
+          sender = sender ?? row.sender ?? undefined;
+          domain = domain ?? row.sender_domain ?? undefined;
+          subject = subject ?? row.subject ?? undefined;
+        }
+        if (!domain && !url && !entityName && !sender) {
+          throw new Error("verify_counterparty: provide at least one of domain, url, entityName, gigKey, inboxMessageId, or sender");
+        }
+
+        const verification = await verifyCounterparty(
+          { domain, url, entityName, sender, subject, body, forceRefresh: args.forceRefresh },
+          { config: { scamAlerts: raw?.scamAlerts } },
+        );
+        const gate = evaluateScamAlertGate(verification, { scamAlerts: raw?.scamAlerts });
+        return {
+          verification,
+          gate,
+        };
+      }),
+  );
+
+  server.registerTool(
+    "set_scam_alert_disposition",
+    {
+      title: "Set user disposition on a counterparty scam alert",
+      description:
+        "Set the owner's disposition on a counterparty verification: 'dismissed' (Proceed Anyway — suppresses the warning badge), 'blocked' (Opt-in Block — gates submissions for this domain/entity), 'clear' (reset disposition), or 'record_scam' (also records a verified scam_incidents ledger entry by domain/entity without storing personal names or emails).",
+      inputSchema: {
+        keyOrDomain: z.string().trim().min(1).max(256).describe("Counterparty entity_key, domain, or entity name."),
+        action: z.enum(["dismissed", "blocked", "clear", "record_scam"]).describe("Disposition action to apply."),
+        note: z.string().trim().max(1000).optional().describe("Optional note explaining the decision."),
+        entityName: z.string().trim().max(256).optional(),
+        domain: z.string().trim().max(256).optional(),
+        category: z.enum(SCAM_CATEGORIES).optional().describe("Used when action is 'record_scam' (default: impersonation)."),
+        summary: z.string().trim().max(2000).optional().describe("Used when action is 'record_scam'."),
+        evidenceExcerpt: z.string().trim().max(4000).optional().describe("Used when action is 'record_scam'."),
+        url: z.string().trim().max(2048).optional(),
+        sourceChannel: z.enum(SCAM_SOURCE_CHANNELS).optional(),
+      },
+      annotations: WRITE_IDEMPOTENT,
+    },
+    ({ keyOrDomain, action, ...rest }) =>
+      runTool(() => setCounterpartyDisposition(keyOrDomain, action, rest)),
   );
 }

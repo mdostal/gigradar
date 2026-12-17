@@ -266,6 +266,7 @@ describe("createServer: tool registration", () => {
         "set_company_cap",
         "set_draft_status",
         "set_relationship_context",
+        "set_scam_alert_disposition",
         "set_scheduling_policy",
         "set_source_enabled",
         "set_submit_policy",
@@ -292,6 +293,7 @@ describe("createServer: tool registration", () => {
         "update_networking_opportunity",
         "update_warm_lead",
         "upsert_career_node",
+        "verify_counterparty",
       ]);
     } finally {
       await close();
