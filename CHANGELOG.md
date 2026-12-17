@@ -20,7 +20,7 @@ All notable changes to this project are documented in this file.
   AA, and Settings links the less-used tools (/content, /profile-assist,
   /evals).
 - **Motion and keyboard.** Routes enter with a short rise, buttons have a
-  spring press, the slower routes show skeletons, and `g` then a letter
+  spring press, and `g` then a letter
   jumps between pages (`?` lists the shortcuts, `/` focuses a page's filter).
   All motion is off under `prefers-reduced-motion`.
 - **Faster pages.** Session readiness checks (one Portunus-backed source took

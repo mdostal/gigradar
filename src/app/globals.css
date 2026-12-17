@@ -195,10 +195,6 @@
   from { opacity: 0; transform: scale(0.96); }
   to { opacity: 1; transform: none; }
 }
-@keyframes shimmer {
-  from { background-position: 150% 0; }
-  to { background-position: -50% 0; }
-}
 
 @layer base {
   /* Every route enters with a short rise; template.tsx remounts it per navigation. */
@@ -216,12 +212,6 @@
 
   details[open] > :not(summary) { animation: pop-in 160ms var(--ease-out-quart) both; transform-origin: top center; }
 
-  .skeleton {
-    border-radius: 0.5rem;
-    background: linear-gradient(90deg, var(--surface-bg-raised) 25%, var(--surface-bg) 50%, var(--surface-bg-raised) 75%);
-    background-size: 200% 100%;
-    animation: shimmer 1.4s linear infinite;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
