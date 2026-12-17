@@ -286,7 +286,7 @@ export const APPLY_ATTEMPT_STATUSES = [
 export type ApplyAttemptStatus = (typeof APPLY_ATTEMPT_STATUSES)[number];
 
 /** What `apply_queue.last_status` can hold: an attempt's terminal status, or the queue-only `duplicate-pending`. */
-export type ApplyQueueLastStatus = ApplyAttemptStatus | "duplicate-pending" | "company-cap-hold";
+export type ApplyQueueLastStatus = ApplyAttemptStatus | "duplicate-pending" | "company-cap-hold" | "company-slot-waitlisted" | "company-slot-holdback";
 
 /** One `apply_queue` row: one gig on one platform waiting to be applied to. */
 export interface StoredApplyQueueItem {

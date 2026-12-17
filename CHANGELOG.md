@@ -36,6 +36,16 @@ All notable changes to this project are documented in this file.
   dashboard/MCP Apps UI, plus `verify_counterparty` and
   `set_scam_alert_disposition` MCP tools and `config.scamAlerts` (default
   `mode: "warn"`, never blocking unless explicitly opted in).
+- **Best-fit role locking for capped employers (#434).** An employer's
+  remaining application slots go to its best-fitting open roles (match,
+  tier, pay against siblings). The rest are waitlisted, not dropped, and the
+  best one is promoted when a locked role closes or is ignored.
+  `apply.companySlots` sets the holdback window, reserved best-fit slots,
+  the fit that releases a reserve at once, and an optional open-application
+  budget for uncapped employers. The queue claim, `graduated`/`auto`
+  auto-fire and auto-draft skip waitlisted roles; the daily brief notes
+  "+N waitlisted siblings at <Company>". New MCP tools:
+  `get_company_slot_plan` (read-only) and `lock_company_roles`.
 - **Historical application import and cohorts (PANT-2811, #442).**
   `import_application_history` (and `npm run history:import`) imports a
   LinkedIn data export's `Job Applications.csv` and the receipts and

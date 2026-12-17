@@ -145,6 +145,8 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `list_company_caps` | read-only | Show effective employer limits and their sources. |
 | `set_company_cap` | write, idempotent | Save an employer rolling limit below explicit config in priority. |
 | `clear_company_hold` | write, idempotent | Release the employer freeze while preserving rolling limits. |
+| `get_company_slot_plan` | read-only | Show how an employer's remaining slots are spent: locked, waitlisted and held-back roles with fit scores and reasons. |
+| `lock_company_roles` | write, idempotent | Pin the roles you want at one employer; they take its slots at once and survive rebalancing, siblings are waitlisted. |
 | `get_apply_overview` | read-only | The apply loop at a glance: per-platform queue counts, daily cap, what is left today, any hold, open questions, items that need you, filled-not-sent forms, and the tally. |
 | `list_apply_queue` | read-only | Queued applications in run order, filterable by state, platform or gig. |
 | `enqueue_application` | write, open-world | Put a known gig on the apply queue. Sends nothing; the runner fills the form later and the submit policy decides the send. Reads the live listing and employer pages first when there is no fresh public research; under `researchGate.applicationsMode: "required"` a failed or login-walled read returns `{ blocked: true, research }` with the next step. See [Research gate](research-gate.md). |
@@ -212,6 +214,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `record_scam_incident` | write, idempotent | Create or update an incident in `scam_incidents`. Unverified by default; `verified: true` needs an evidence excerpt or URL. Re-recording an id keeps stored fields that are not given again. Stores a sender's domain only, never a person's name or email address. |
 | `verify_counterparty` | write | Run (or refresh) deterministic counterparty verification on a domain, URL, gig key, or inbox message ID (ledger cross-match, 7-day cached RDAP domain age & registrant country, link/template mismatches, virtual fintech bank addresses, outreach heuristics). Advisory by default. |
 | `set_scam_alert_disposition` | write, idempotent | Set user disposition on a counterparty verification: `dismissed` (Proceed Anyway), `blocked` (Opt-in Block), `clear`, or `record_scam` (also records a verified `scam_incidents` row by domain/entity). |
+| `get_analytics_scoreboard` | read-only | Compute the T3-native long-term analytics scoreboard from `gigs.db`: monthly all-time and rolling daily velocity stacked by platform family, separate `estimatedCohorts` overlay, channel mix drift alerts (last 7d vs prior 7-30d and `apply_queue`), response-lag adjusted (`>=10d` mature vs `<10d` in-flight) conversion attribution by resume, tailoring, role track, and channel, plus deterministic diagnostic recommendations. |
 
 ### Submitting
 

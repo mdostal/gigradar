@@ -117,6 +117,8 @@ const EXPECTED = {
   list_company_caps: READ_ONLY,
   set_company_cap: WRITE_IDEMPOTENT,
   clear_company_hold: WRITE_IDEMPOTENT,
+  get_company_slot_plan: READ_ONLY,
+  lock_company_roles: WRITE_IDEMPOTENT,
   get_apply_overview: READ_ONLY,
   list_apply_queue: READ_ONLY,
   list_needs_answer: READ_ONLY,
@@ -192,6 +194,7 @@ const EXPECTED = {
   record_scam_incident: WRITE_IDEMPOTENT,
   verify_counterparty: WRITE_OPEN_WORLD,
   set_scam_alert_disposition: WRITE_IDEMPOTENT,
+  get_analytics_scoreboard: READ_ONLY,
 } as const;
 
 /** Tools that discard data: the gig merge, and deleting a stored resume (PANT-1558). */

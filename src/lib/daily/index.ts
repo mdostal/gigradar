@@ -13,6 +13,7 @@ import type { GigStatus, StoredGig } from "../store/types.js";
 import { lineResolver, listDailyActions, type DailyAction } from "./actions.js";
 import { listDailyActivity, type DailyActivity } from "./activity.js";
 import { rankDailyPicks, type DailyPick } from "./brief.js";
+import { companySlotMarks } from "../apply/company-slots.js";
 import { localDay, localDayStartMs, previousDay, readDailyConfig, refreshSlot, type WorkLine } from "./settings.js";
 
 export type { DailyAction, DailyActionKind } from "./actions.js";
@@ -59,8 +60,8 @@ function clock(config: unknown, now: Date) {
   return { lines, timezone, settings, dueRules, assessmentPolicy, day, newSinceMs, slot: refreshSlot(now, timezone, settings.refreshesPerDay) };
 }
 
-function buildPicks(gigs: StoredGig[], groupId: string, c: ReturnType<typeof clock>, now: Date, db?: DbOption): DailyPick[] {
-  return rankDailyPicks({ gigs, groupId, settings: c.settings, nowMs: now.getTime(), newSinceMs: c.newSinceMs, dbOption: db });
+function buildPicks(gigs: StoredGig[], groupId: string, c: ReturnType<typeof clock>, now: Date, opts: DbOption = {}): DailyPick[] {
+  return rankDailyPicks({ gigs, groupId, settings: c.settings, nowMs: now.getTime(), newSinceMs: c.newSinceMs, dbOption: opts, companySlots: companySlotMarks(opts) });
 }
 
 /**
