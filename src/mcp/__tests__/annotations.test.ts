@@ -192,6 +192,7 @@ const EXPECTED = {
   sync_repost_chains: WRITE_IDEMPOTENT,
   list_scam_incidents: READ_ONLY,
   record_scam_incident: WRITE_IDEMPOTENT,
+  get_analytics_scoreboard: READ_ONLY,
 } as const;
 
 /** Tools that discard data: the gig merge, and deleting a stored resume (PANT-1558). */

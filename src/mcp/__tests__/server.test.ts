@@ -142,6 +142,7 @@ describe("createServer: tool registration", () => {
         "generate_draft",
         "generate_prep_packet",
         "generate_round_prep",
+        "get_analytics_scoreboard",
         "get_apply_overview",
         "get_apply_tally",
         "get_calendar_placeholder_audit_log",

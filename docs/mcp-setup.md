@@ -212,6 +212,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `sync_repost_chains` | write, idempotent | Rebuild repost chains into `repost_chains` and `repost_chain_members` (analytics-only, `analytics_only = 1`). One chain is one role by the cross-channel dedupe key (`companyRoleKey()`/`sameCompanyRole()`); it counts extra listing ids on one board and same-id relists, not copies on two boards or a merged gig's alias URLs. Preserves notes and manual/email-imported members. |
 | `list_scam_incidents` | read-only | List logged scam, platform-harvesting, impersonation, and ghost-repost incidents with filters and pagination. |
 | `record_scam_incident` | write, idempotent | Create or update an incident in `scam_incidents`. Unverified by default; `verified: true` needs an evidence excerpt or URL. Re-recording an id keeps stored fields that are not given again. Stores a sender's domain only, never a person's name or email address. |
+| `get_analytics_scoreboard` | read-only | Compute the T3-native long-term analytics scoreboard from `gigs.db`: monthly all-time and rolling daily velocity stacked by platform family, separate `estimatedCohorts` overlay, channel mix drift alerts (last 7d vs prior 7-30d and `apply_queue`), response-lag adjusted (`>=10d` mature vs `<10d` in-flight) conversion attribution by resume, tailoring, role track, and channel, plus deterministic diagnostic recommendations. |
 
 ### Submitting
 
