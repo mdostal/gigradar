@@ -341,6 +341,16 @@ export const ResearchGateConfigSchema = z.object({
   maxFollowLinks: z.number().int().min(0).max(10).default(4),
 }).strict();
 
+export const SCAM_ALERTS_MODES = ["warn", "block-confirmed"] as const;
+export const ScamAlertsConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  mode: z.enum(SCAM_ALERTS_MODES).default("warn"),
+  rdapEnabled: z.boolean().default(true),
+  rdapTimeoutMs: z.number().int().min(200).max(30_000).default(4000),
+  youngDomainDays: z.number().int().min(1).max(3650).default(180),
+  highRiskDomainDays: z.number().int().min(1).max(3650).default(90),
+}).strict();
+
 export const ApplyConfigSchema = z
   .object({
     companyCaps: z.record(z.string().trim().min(1), CompanyApplyCapSchema).optional(),
@@ -514,6 +524,7 @@ export const ConfigObjectSchema = z.object({
   assessmentPolicy: AssessmentPolicySchema.optional(),
   apply: ApplyConfigSchema.optional(),
   researchGate: ResearchGateConfigSchema.optional(),
+  scamAlerts: ScamAlertsConfigSchema.optional(),
   appIcon: z.string().optional(),
   // ui-theme-system epic: see types.ts's Config.uiTheme doc comment.
   uiTheme: z.enum(["radar", "editorial", "terminal", "signal-deck", "signal-desk"]).optional(),

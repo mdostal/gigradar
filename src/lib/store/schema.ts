@@ -103,6 +103,25 @@ CREATE TABLE IF NOT EXISTS scam_incidents (
 CREATE INDEX IF NOT EXISTS idx_scam_incidents_category ON scam_incidents(category);
 CREATE INDEX IF NOT EXISTS idx_scam_incidents_entity ON scam_incidents(entity_name);
 CREATE INDEX IF NOT EXISTS idx_scam_incidents_occurred ON scam_incidents(occurred_at DESC);
+
+CREATE TABLE IF NOT EXISTS counterparty_verifications (
+  entity_key TEXT PRIMARY KEY,
+  domain TEXT,
+  entity_name TEXT,
+  verdict TEXT NOT NULL DEFAULT 'unknown'
+    CHECK (verdict IN ('verified', 'caution', 'high_risk', 'unknown')),
+  risk_score INTEGER NOT NULL DEFAULT 0,
+  signals_json TEXT NOT NULL DEFAULT '[]',
+  rdap_created_at TEXT,
+  rdap_country TEXT,
+  checked_at TEXT NOT NULL,
+  user_disposition TEXT CHECK (user_disposition IS NULL OR user_disposition IN ('dismissed', 'blocked')),
+  disposition_note TEXT,
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_counterparty_verifications_domain ON counterparty_verifications(domain);
+CREATE INDEX IF NOT EXISTS idx_counterparty_verifications_verdict ON counterparty_verifications(verdict);
 `;
 
 export const SCHEMA_SQL = `
