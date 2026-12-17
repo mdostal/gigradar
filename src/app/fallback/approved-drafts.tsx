@@ -25,7 +25,12 @@ export function ApprovedDrafts({ items }: { items: ApprovedDraftItem[] }) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   if (items.length === 0) {
-    return <p className="mt-3 text-sm text-theme-text-dim">No approved drafts waiting to be submitted.</p>;
+    return (
+      <p className="mt-3 text-sm text-theme-text-dim">
+        No approved drafts waiting. Ask your assistant to show drafts for review (
+        <code className="font-theme-mono text-theme-text">list_drafts</code>); each one you approve lands here, ready to copy.
+      </p>
+    );
   }
 
   function markSubmitted(gigKey: string) {
@@ -48,7 +53,7 @@ export function ApprovedDrafts({ items }: { items: ApprovedDraftItem[] }) {
   return (
     <div className="mt-3 flex flex-col gap-3">
       {error && (
-        <div role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800">
+        <div role="alert" className="rounded-md border border-theme-err-border bg-theme-err-bg p-3 text-sm text-theme-err-fg">
           {error}
         </div>
       )}
@@ -76,7 +81,7 @@ export function ApprovedDrafts({ items }: { items: ApprovedDraftItem[] }) {
               type="button"
               disabled={isPending}
               onClick={() => markSubmitted(item.gigKey)}
-              className="rounded-md border border-brand-accent bg-brand-accent px-3 py-1.5 text-sm font-medium text-brand-bg hover:bg-brand-accent/90 disabled:opacity-50"
+              className="rounded-md border border-brand-accent bg-brand-accent px-3 py-1.5 text-sm font-medium text-theme-accent-ink hover:bg-brand-accent/90 disabled:opacity-50"
             >
               Mark submitted
             </button>

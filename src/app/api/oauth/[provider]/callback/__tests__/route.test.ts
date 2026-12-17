@@ -59,12 +59,13 @@ describe("GET /api/oauth/[provider]/callback", () => {
     expect(exchangeCodeForTokensMock).not.toHaveBeenCalled();
   });
 
-  it("redirects to /config with a short error code when code/state are missing", async () => {
+  it("redirects to Settings with a short error code when code/state are missing", async () => {
     const res = await GET(makeRequest("/api/oauth/gmail/callback"), { params: Promise.resolve({ provider: "gmail" }) });
 
     expect(res.status).toBe(307);
     const location = res.headers.get("location")!;
-    expect(location).toContain("/?");
+    expect(location).toContain("/settings?");
+    expect(location).toMatch(/#mail$/);
     expect(location).toContain("gmailError=missing-params");
     expect(exchangeCodeForTokensMock).not.toHaveBeenCalled();
   });

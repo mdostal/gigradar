@@ -19,9 +19,9 @@ import { detectEngagementDrift } from "@/lib/contracts/drift-detector";
 import { listCalendarPlaceholders } from "@/lib/scheduling/calendar-placeholders";
 import { AppShell } from "./app-shell";
 import { CodeFreshnessBanner } from "./code-freshness-banner";
-import { ImportStatus } from "./import-status";
 import { issuesBadgeInfo } from "./issues-badge";
 import { UpdateNotifier } from "./update-notifier";
+import { DEFAULT_SUBMIT_DAILY_CAP } from "@/lib/apply/submit-policy";
 
 /**
  * Dynamic (not a static `export const metadata`) so the favicon reflects
@@ -90,7 +90,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       ? (raw.submitPolicy as Record<string, unknown>)
       : {};
   const submitMode = typeof submitPolicy.defaultMode === "string" ? submitPolicy.defaultMode : "manual";
-  const dailyCap = typeof submitPolicy.dailyCap === "number" ? submitPolicy.dailyCap : 8;
+  const dailyCap = typeof submitPolicy.dailyCap === "number" ? submitPolicy.dailyCap : DEFAULT_SUBMIT_DAILY_CAP;
 
   let initialEmbedJanus = false;
   try {
@@ -149,9 +149,8 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             pluginRegistry={pluginRegistry}
             initialEmbedJanus={initialEmbedJanus}
           >
-            <div className="mx-auto max-w-[88rem] px-4 pt-3">
+            <div className="mx-auto max-w-6xl px-4 pt-3 empty:hidden">
               <CodeFreshnessBanner />
-              <ImportStatus />
             </div>
             {children}
           </AppShell>

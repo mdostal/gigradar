@@ -1,16 +1,11 @@
+import Link from "next/link";
 import { Suspense } from "react";
-import { GMAIL_PROVIDER, GMAIL_SEND_PROVIDER } from "@/lib/auth/oauth-providers/gmail";
-import { redirectUriFor } from "@/lib/auth/oauth2";
-import { readEnvVar } from "@/lib/config/env-store";
 import { readRawConfig } from "@/lib/config/save";
-import { GMAIL_CLIENT_ID_VAR, GMAIL_CLIENT_SECRET_VAR } from "@/lib/inbox/mailbox-setup";
-import { receiptFilingOverview } from "@/lib/inbox/receipt-filing";
 import { listIssues } from "@/lib/notify/issues";
 import { SOURCE_ORIGINS } from "@/lib/sources/origins";
 import { getGig, listDrafts, listGigs } from "@/lib/store";
 import { ConfigClient } from "./config/config-client";
 import { loadConfigPageData } from "./config/config-data";
-import { MailClient } from "./config/mail-client";
 import { TauriVersionReadout } from "./config/tauri-version-readout";
 import { formatCopyReadyDraft } from "./drafts/drafts-filter";
 import { ApprovedDrafts, type ApprovedDraftItem } from "./fallback/approved-drafts";
@@ -20,7 +15,8 @@ import { OpenInT3Link } from "./open-in-t3-link";
 import { SessionAlerts } from "./session-alerts";
 
 // The minimal local fallback page (PANT-1559, docs/t3-integration.md "The
-// minimal local fallback page"). T3 Code plus the MCP server is the main
+// minimal local fallback page"), shown as "Today". Action first (needs you,
+// ready to send, gigs), setup collapsed below. T3 Code plus the MCP server is the main
 // surface; this one page is what still runs with no T3 and no network:
 // connections (capture login, Gmail, Google), what needs you, the auto-fire
 // rules and kill switch, the LLM key, and a read-only list of gigs and
@@ -53,6 +49,57 @@ function captureEligibleSourceIds(): string[] {
 
 const sectionHeading = "font-theme-heading text-xl font-semibold tracking-tight text-theme-text";
 
+/** Gigs shown before "Show more": enough to triage at a glance, without a 50-row wall. */
+const VISIBLE_GIGS = 12;
+
+const TIER_STYLE: Record<string, string> = {
+  green: "border-theme-ok-border bg-theme-ok-bg text-theme-ok-fg",
+  yellow: "border-theme-warn-border bg-theme-warn-bg text-theme-warn-fg",
+  red: "border-theme-err-border bg-theme-err-bg text-theme-err-fg",
+};
+
+function GigList({ gigs }: { gigs: ReturnType<typeof fallbackGigRows>["rows"] }) {
+  return (
+    <ul className="mt-3 divide-y divide-theme-surface-border rounded-xl border border-theme-surface-border bg-theme-surface">
+      {gigs.map((gig) => (
+        <li key={gig.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-sm transition-colors hover:bg-theme-surface-raised">
+          <span
+            className={`inline-flex w-16 shrink-0 justify-center rounded-md border px-1.5 py-0.5 font-theme-mono text-[11px] font-semibold uppercase tracking-wide ${TIER_STYLE[gig.tier] ?? "border-theme-surface-border text-theme-text-dim"}`}
+          >
+            {gig.tier}
+          </span>
+          <a href={gig.url} target="_blank" rel="noopener noreferrer" className="min-w-0 flex-1 font-medium text-theme-text hover:underline max-sm:line-clamp-2 max-sm:basis-[calc(100%-5rem)] sm:truncate">
+            {gig.title}
+          </a>
+          {gig.compAnomaly && (
+            <span className="rounded border border-theme-warn-border px-2 text-xs text-theme-warn-fg" title={gig.compAnomaly.reason}>
+              ⚠ Pay {gig.compAnomaly.status}
+            </span>
+          )}
+          {gig.scamAlert && (
+            <span
+              className={`rounded border px-2 text-xs ${gig.scamAlert.userDisposition === "dismissed" ? "border-theme-surface-border text-theme-text-dim" : gig.scamAlert.verdict === "high_risk" ? "border-theme-err-border text-theme-err-fg" : gig.scamAlert.verdict === "caution" ? "border-theme-warn-border text-theme-warn-fg" : "border-theme-ok-border text-theme-ok-fg"}`}
+              title={gig.scamAlert.signals.map((s) => `${s.label}: ${s.detail}`).join(" | ")}
+            >
+              {gig.scamAlert.userDisposition === "dismissed"
+                ? "Dismissed"
+                : gig.scamAlert.verdict === "high_risk"
+                  ? "▲ Scam alert"
+                  : gig.scamAlert.verdict === "caution"
+                    ? "● Caution, verify"
+                    : "✓ Verified"}
+            </span>
+          )}
+          <span className="truncate text-theme-text-dim">{gig.company ?? ""}</span>
+          <span className="font-theme-mono text-xs text-theme-text-dim">{gig.sourceId}</span>
+          <span className="font-theme-mono text-xs text-theme-text-dim">{gig.status}</span>
+          <OpenInT3Link kind="gig" itemKey={gig.key} label={gig.title} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export default async function FallbackPage() {
   const data = await loadConfigPageData();
   const openIssues = listIssues({ open: true });
@@ -73,119 +120,154 @@ export default async function FallbackPage() {
     ];
   });
 
+  const greenCount = gigRows.filter((g) => g.tier === "green").length;
+  const visibleGigs = gigRows.slice(0, VISIBLE_GIGS);
+  const moreGigs = gigRows.slice(VISIBLE_GIGS);
+  const summary: { href: string; label: string; value: string; hint: string; tone: "alert" | "calm" }[] = [
+    {
+      href: "#needs-you",
+      label: "Needs you",
+      value: String(openIssues.length),
+      hint: openIssues.length === 0 ? "All clear" : `open issue${openIssues.length === 1 ? "" : "s"}`,
+      tone: openIssues.length > 0 ? "alert" : "calm",
+    },
+    {
+      href: "#approved-drafts",
+      label: "Ready to send",
+      value: String(approved.length),
+      hint: approved.length === 1 ? "approved draft" : "approved drafts",
+      tone: "calm",
+    },
+    {
+      href: "#gigs",
+      label: "Open gigs",
+      value: String(gigTotal),
+      hint: `${greenCount} green in view`,
+      tone: "calm",
+    },
+    { href: "/settings", label: "Settings", value: "", hint: "Sources, logins, LLM key, Gmail", tone: "calm" },
+  ];
+
   return (
-    <main className="mx-auto flex max-w-5xl flex-col gap-10 p-6">
-      <header>
-        <h1 className="font-theme-heading text-2xl font-bold tracking-tight text-theme-text">gigradar local page</h1>
-        <p className="text-sm text-theme-text-dim">
-          Day to day, use gigradar from T3 Code or any MCP client (see docs/mcp-setup.md). This page is the local fallback:
-          connections, what needs you, the auto-fire rules and kill switch, the LLM key, and a read-only list of gigs and
-          approved drafts. {data.subtitle}
-        </p>
-        <TauriVersionReadout />
+    <main className="mx-auto flex max-w-6xl flex-col gap-10 p-4 sm:p-6">
+      <header className="flex flex-col gap-4">
+        <div>
+          <h1 className="font-theme-heading text-3xl font-bold tracking-tight text-theme-text">Today</h1>
+          <p className="mt-1 max-w-[68ch] text-sm text-theme-text-dim">
+            What needs you, what is ready to send, and what the radar found. Day to day, drive it from T3 Code or any MCP
+            client (
+            <a className="underline hover:text-theme-text" href="https://github.com/mdostal/gigradar/blob/main/docs/mcp-setup.md">
+              setup guide
+            </a>
+            ). {data.subtitle}
+          </p>
+          <TauriVersionReadout />
+        </div>
+        <nav aria-label="Today at a glance">
+          <ul className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            {summary.map((item) => (
+              <li key={item.href}>
+                <a
+                  href={item.href}
+                  className={`flex h-full min-h-20 flex-col justify-between gap-1 rounded-xl border bg-theme-surface p-3 transition-[border-color,transform] duration-150 ease-out hover:border-theme-surface-border-strong active:scale-[0.98] motion-reduce:transition-none ${
+                    item.tone === "alert" ? "border-theme-warn-border" : "border-theme-surface-border"
+                  }`}
+                >
+                  <span className="text-xs font-medium uppercase tracking-wide text-theme-text-dim">{item.label}</span>
+                  <span className="flex items-baseline gap-2">
+                    {item.value && (
+                      <span className="font-theme-heading text-2xl font-bold tabular-nums text-theme-text">{item.value}</span>
+                    )}
+                    <span className="text-xs text-theme-text-dim">{item.hint}</span>
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
       </header>
 
       <Suspense fallback={null}>
         <SessionAlerts />
       </Suspense>
 
-      <section id="needs-you" aria-labelledby="needs-you-heading">
+      <section id="needs-you" aria-labelledby="needs-you-heading" className="scroll-mt-28">
         <h2 id="needs-you-heading" className={sectionHeading}>
           Needs you
         </h2>
         <p className="text-sm text-theme-text-dim">
-          {openIssues.length === 0 ? "Nothing needs attention right now." : `${openIssues.length} open issue${openIssues.length === 1 ? "" : "s"}.`}
+          {openIssues.length === 0 ? "Nothing needs attention right now." : `${openIssues.length} open issue${openIssues.length === 1 ? "" : "s"}, newest first.`}
         </p>
         <IssuesClient open={openIssues} resolved={resolvedIssues} captureEligibleSourceIds={captureEligibleSourceIds()} />
       </section>
 
-      <section id="settings" aria-labelledby="settings-heading">
-        <h2 id="settings-heading" className={sectionHeading}>
-          Connections, automation and LLM key
-        </h2>
-        <p className="text-sm text-theme-text-dim">
-          Everything else in the config (profile, needs, groups, schedule, submit policy) is edited from T3 through the MCP
-          tools, or directly in config.json. Saving here keeps those values as they are.
-        </p>
-        <ConfigClient
-          initial={data.initial}
-          portunusAvailable={data.portunusAvailable}
-          sessionReadiness={data.sessionReadiness}
-          sourcesWithOpenIssues={data.sourcesWithOpenIssues}
-          trackerSourceIds={data.trackerSourceIds}
-          accountOffers={data.accountOffers}
-          sections={["connections", "automation", "llm"]}
-        />
-      </section>
-
-      <section id="mail" aria-labelledby="mail-heading">
-        <h2 id="mail-heading" className={sectionHeading}>
-          Gmail
-        </h2>
-        <MailClient
-          setup={{
-            coverage: data.mail,
-            redirectUri: redirectUriFor(GMAIL_PROVIDER),
-            sendRedirectUri: redirectUriFor(GMAIL_SEND_PROVIDER),
-            schedulingPolicy: data.initial.schedulingPolicy,
-            port: process.env.PORT ?? "3000",
-            gmailClientSaved: !!readEnvVar(GMAIL_CLIENT_ID_VAR) && !!readEnvVar(GMAIL_CLIENT_SECRET_VAR),
-            filing: receiptFilingOverview(data.initial.sources),
-          }}
-        />
-      </section>
-
-      <section id="approved-drafts" aria-labelledby="approved-drafts-heading">
+      <section id="approved-drafts" aria-labelledby="approved-drafts-heading" className="scroll-mt-28">
         <h2 id="approved-drafts-heading" className={sectionHeading}>
-          Approved drafts
+          Ready to send
         </h2>
         <p className="text-sm text-theme-text-dim">
-          Drafts are written, edited and approved from T3. Copy an approved one into the real application form, then mark it
-          submitted here.
+          Approved drafts. Copy one into the real application form, then mark it submitted. Drafts are written and approved
+          from T3.
         </p>
         <ApprovedDrafts items={approved} />
       </section>
 
-      <section id="gigs" aria-labelledby="gigs-heading">
+      <section id="gigs" aria-labelledby="gigs-heading" className="scroll-mt-28">
         <h2 id="gigs-heading" className={sectionHeading}>
           Gigs
         </h2>
         <p className="text-sm text-theme-text-dim">
           {gigTotal === 0
             ? "No open green or yellow gigs yet. Run a sweep from T3 (run_scan) or wait for the scheduler."
-            : `Read-only: ${gigRows.length} of ${gigTotal} open green and yellow gig${gigTotal === 1 ? "" : "s"}, green first. Filter, explain and act on them from T3.`}
+            : `${gigTotal} open green and yellow gig${gigTotal === 1 ? "" : "s"}, green first. Filter, explain and act on them from T3.`}
         </p>
-        {gigRows.length > 0 && (
-          <ul className="mt-3 divide-y divide-theme-surface-border rounded-lg border border-theme-surface-border bg-theme-surface">
-            {gigRows.map((gig) => (
-              <li key={gig.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
-                <span className="w-14 shrink-0 font-theme-mono text-xs uppercase text-theme-text-dim">{gig.tier}</span>
-                <a href={gig.url} target="_blank" rel="noopener noreferrer" className="min-w-0 flex-1 truncate font-medium text-theme-text hover:underline">
-                  {gig.title}
-                </a>
-                {gig.compAnomaly && <span className="rounded border px-2 text-xs" title={gig.compAnomaly.reason}>⚠ Pay {gig.compAnomaly.status}</span>}
-                {gig.scamAlert && (
-                  <span
-                    className={`rounded border px-2 text-xs ${gig.scamAlert.userDisposition === "dismissed" ? "opacity-60" : ""}`}
-                    title={gig.scamAlert.signals.map((s) => `${s.label}: ${s.detail}`).join(" | ")}
-                  >
-                    {gig.scamAlert.userDisposition === "dismissed"
-                      ? "Dismissed"
-                      : gig.scamAlert.verdict === "high_risk"
-                        ? "🔴 Scam Alert"
-                        : gig.scamAlert.verdict === "caution"
-                          ? "🟡 Caution / Verify"
-                          : "🟢 Verified"}
-                  </span>
-                )}
-                <span className="truncate text-theme-text-dim">{gig.company ?? ""}</span>
-                <span className="font-theme-mono text-xs text-theme-text-dim">{gig.sourceId}</span>
-                <span className="font-theme-mono text-xs text-theme-text-dim">{gig.status}</span>
-                <OpenInT3Link kind="gig" itemKey={gig.key} label={gig.title} />
-              </li>
-            ))}
-          </ul>
+        {visibleGigs.length > 0 && <GigList gigs={visibleGigs} />}
+        {moreGigs.length > 0 && (
+          <details className="group mt-2">
+            <summary className="inline-flex min-h-11 cursor-pointer list-none items-center rounded-lg px-3 text-sm font-medium text-theme-accent hover:underline [&::-webkit-details-marker]:hidden">
+              <span className="group-open:hidden">Show {moreGigs.length} more</span>
+              <span className="hidden group-open:inline">Show fewer</span>
+            </summary>
+            <GigList gigs={moreGigs} />
+          </details>
         )}
+      </section>
+
+      <section id="setup" aria-labelledby="setup-heading" className="flex scroll-mt-28 flex-col gap-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 id="setup-heading" className={sectionHeading}>
+              Sending safety
+            </h2>
+            <p className="text-sm text-theme-text-dim">
+              The kill switch, submit policy and auto-send rules. Sources, logins, the LLM key and Gmail are in{" "}
+              <Link className="underline hover:text-theme-text" href="/settings">
+                Settings
+              </Link>
+              .
+            </p>
+          </div>
+          <Link
+            href="/settings"
+            className="rounded-md border border-theme-surface-border-strong bg-theme-surface-raised px-3 py-1.5 text-sm font-medium text-theme-text hover:border-theme-accent"
+          >
+            Open Settings
+          </Link>
+        </div>
+        <section id="settings" aria-labelledby="settings-heading" className="scroll-mt-28 rounded-xl border border-theme-surface-border bg-theme-surface p-4">
+          <h3 id="settings-heading" className="font-theme-heading text-lg font-semibold tracking-tight text-theme-text">
+            Automation and kill switch
+          </h3>
+          <ConfigClient
+            initial={data.initial}
+            portunusAvailable={data.portunusAvailable}
+            sessionReadiness={data.sessionReadiness}
+            sourcesWithOpenIssues={data.sourcesWithOpenIssues}
+            trackerSourceIds={data.trackerSourceIds}
+            accountOffers={data.accountOffers}
+            sections={["automation"]}
+          />
+        </section>
       </section>
     </main>
   );

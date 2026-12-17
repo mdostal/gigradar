@@ -5,7 +5,7 @@ import { ContentForm } from "./content-form";
 
 export const dynamic = "force-dynamic";
 
-const field = "block w-full rounded border border-slate-300 p-2 text-sm";
+const field = "block w-full rounded border border-theme-surface-border-strong p-2 text-sm";
 
 export default function ContentPage() {
   const items = listContent();
@@ -20,23 +20,23 @@ export default function ContentPage() {
   }
 
   return (
-    <main className="mx-auto max-w-6xl space-y-6 p-6">
+    <main className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
       <header>
         <h1 className="text-2xl font-bold tracking-tight">Content</h1>
-        <p className="mt-2 text-sm text-slate-600">
+        <p className="mt-2 text-sm text-theme-text-dim">
           Your library stays in your local data directory. At draft time, gigradar sends selected excerpts and style
           statistics to your configured LLM provider. Add only material you want to use in applications.
         </p>
       </header>
       <section aria-label="Add content" className="grid gap-4 md:grid-cols-3">
-        <div className="rounded-md border border-slate-200 p-4">
+        <div className="rounded-md border border-theme-surface-border p-4">
           <h2 className="mb-3 font-semibold">Paste writing</h2>
           <ContentForm action="paste" label="Save text">
             <label className="w-full text-sm">Title<input name="title" className={field} maxLength={200} required /></label>
             <label className="w-full text-sm">Text<textarea name="text" rows={4} className={field} required /></label>
           </ContentForm>
         </div>
-        <div className="rounded-md border border-slate-200 p-4">
+        <div className="rounded-md border border-theme-surface-border p-4">
           <h2 className="mb-3 font-semibold">Upload a document</h2>
           <ContentForm action="upload" label="Upload">
             <label className="w-full text-sm">File up to 1 MiB
@@ -44,7 +44,7 @@ export default function ContentPage() {
             </label>
           </ContentForm>
         </div>
-        <div className="rounded-md border border-slate-200 p-4">
+        <div className="rounded-md border border-theme-surface-border p-4">
           <h2 className="mb-3 font-semibold">Import a site</h2>
           <ContentForm action="crawl" label="Crawl site">
             <label className="w-full text-sm">Public page or sitemap URL
@@ -56,23 +56,23 @@ export default function ContentPage() {
       <ContentForm action="refresh" label="Refresh configured folders and URLs" />
       <section className="space-y-2" aria-labelledby="avoid-phrases">
         <h2 id="avoid-phrases" className="font-semibold">Phrases to avoid</h2>
-        <p className="text-sm text-slate-600">Drafts try to avoid three-word phrases you removed from at least two applications.</p>
+        <p className="text-sm text-theme-text-dim">Drafts try to avoid three-word phrases you removed from at least two applications.</p>
         {avoidedPhrases.length > 0 ? (
           <ul className="list-disc pl-5 text-sm">
             {avoidedPhrases.map((phrase) => <li key={phrase}>{phrase}</li>)}
           </ul>
-        ) : <p className="text-sm text-slate-600">No repeated removals yet.</p>}
+        ) : <p className="text-sm text-theme-text-dim">No repeated removals yet.</p>}
       </section>
       <section className="space-y-3" aria-label="Library items">
-        {items.length === 0 && <p className="text-sm text-slate-600">Your library is empty.</p>}
+        {items.length === 0 && <p className="text-sm text-theme-text-dim">Your library is empty.</p>}
         {items.map((item) => (
-          <article id={item.id} key={item.id} className="rounded-md border border-slate-200 p-4">
+          <article id={item.id} key={item.id} className="rounded-md border border-theme-surface-border p-4">
             <h2 className="break-words font-semibold">{item.title}</h2>
-            <p className="break-words text-sm text-slate-600">{item.kind} · {item.date} · {item.source}</p>
-            <p className="mb-3 text-sm text-slate-600">Drafts using this item · {usage.get(item.id) ?? 0}</p>
+            <p className="break-words text-sm text-theme-text-dim">{item.kind} · {item.date} · {item.source}</p>
+            <p className="mb-3 text-sm text-theme-text-dim">Drafts using this item · {usage.get(item.id) ?? 0}</p>
             <details className="mb-3 text-sm">
               <summary className="cursor-pointer">Preview text</summary>
-              <p className="mt-2 whitespace-pre-wrap break-words text-slate-700">{item.text.slice(0, 1500)}{item.text.length > 1500 ? "…" : ""}</p>
+              <p className="mt-2 whitespace-pre-wrap break-words text-theme-text">{item.text.slice(0, 1500)}{item.text.length > 1500 ? "…" : ""}</p>
             </details>
             <ContentForm action="edit" label="Save controls">
               <input type="hidden" name="id" value={item.id} />

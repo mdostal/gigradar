@@ -1,39 +1,117 @@
+// Settings: sources and logins, the LLM key and Gmail. The kill switch and
+// submit policy stay on Today, next to what they guard.
+import Link from "next/link";
+import { GMAIL_PROVIDER, GMAIL_SEND_PROVIDER } from "@/lib/auth/oauth-providers/gmail";
+import { redirectUriFor } from "@/lib/auth/oauth2";
+import { DEFAULT_SUBMIT_DAILY_CAP } from "@/lib/apply/submit-policy";
+import { readEnvVar } from "@/lib/config/env-store";
 import { readRawConfig } from "@/lib/config/save";
+import { GMAIL_CLIENT_ID_VAR, GMAIL_CLIENT_SECRET_VAR } from "@/lib/inbox/mailbox-setup";
+import { receiptFilingOverview } from "@/lib/inbox/receipt-filing";
 import { resolveUiTheme } from "@/lib/ui-theme";
-import { SettingsClient, type SettingsSummary } from "./settings-client";
+import { ConfigClient } from "@/app/config/config-client";
+import { loadConfigPageData } from "@/app/config/config-data";
+import { MailClient } from "@/app/config/mail-client";
+import { HashDetails } from "@/app/fallback/hash-details";
 
 export const dynamic = "force-dynamic";
 
-export default function SettingsPage() {
+const MORE_TOOLS = [
+  { href: "/content", label: "Content library", hint: "Reusable answers, bios and writing samples" },
+  { href: "/profile-assist", label: "Profile assist", hint: "Draft profile text for each board" },
+  { href: "/evals", label: "Apply-quality evals", hint: "How well drafts and answers score" },
+];
+
+function record(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+export default async function SettingsPage() {
+  const data = await loadConfigPageData();
   const raw = readRawConfig();
-  const submitPolicy =
-    typeof raw.submitPolicy === "object" && raw.submitPolicy !== null
-      ? (raw.submitPolicy as Record<string, unknown>)
-      : {};
-  const autoFire =
-    typeof raw.autoFire === "object" && raw.autoFire !== null
-      ? (raw.autoFire as Record<string, unknown>)
-      : {};
-  const schedule =
-    typeof raw.schedule === "object" && raw.schedule !== null
-      ? (raw.schedule as Record<string, unknown>)
-      : {};
-  const sources =
-    typeof raw.sources === "object" && raw.sources !== null
-      ? Object.keys(raw.sources as Record<string, unknown>)
-      : [];
+  const submitPolicy = record(raw.submitPolicy);
+  const killSwitch = Boolean(record(raw.autoFire).killSwitch);
+  const schedule = record(raw.schedule);
+  const glance = [
+    { label: "Submit mode", value: typeof submitPolicy.defaultMode === "string" ? submitPolicy.defaultMode : "manual" },
+    { label: "Daily cap", value: String(typeof submitPolicy.dailyCap === "number" ? submitPolicy.dailyCap : DEFAULT_SUBMIT_DAILY_CAP) },
+    { label: "Kill switch", value: killSwitch ? "▲ On: sending halted" : "Off", tone: killSwitch ? "text-theme-err-fg" : "text-theme-text" },
+    { label: "Schedule", value: typeof schedule.cron === "string" ? schedule.cron : "Not scheduled" },
+    { label: "Theme", value: resolveUiTheme(raw.uiTheme) },
+  ];
 
-  const summary: SettingsSummary = {
-    uiTheme: resolveUiTheme(raw.uiTheme),
-    submitMode: typeof submitPolicy.defaultMode === "string" ? submitPolicy.defaultMode : "manual",
-    dailyCap: typeof submitPolicy.dailyCap === "number" ? submitPolicy.dailyCap : 8,
-    dryRun: Boolean(submitPolicy.dryRun),
-    killSwitch: Boolean(autoFire.killSwitch),
-    scheduleCron: typeof schedule.cron === "string" ? schedule.cron : "Not scheduled",
-    timezone: typeof schedule.timezone === "string" ? schedule.timezone : "Local",
-    sourceIds: sources,
-    hasConfig: Object.keys(raw).length > 0,
-  };
+  return (
+    <main className="mx-auto flex max-w-6xl flex-col gap-8 p-4 sm:p-6">
+      <header>
+        <h1 className="font-theme-heading text-2xl font-bold tracking-tight text-theme-text">Settings</h1>
+        <p className="mt-1 max-w-[68ch] text-sm text-theme-text-dim">
+          Sources and logins, the LLM key and Gmail. Secrets are stored as <code className="font-theme-mono">env:</code>{" "}
+          references, never shown back. The kill switch and submit policy are on{" "}
+          <Link className="underline hover:text-theme-text" href="/#settings">
+            Today
+          </Link>
+          .
+        </p>
+        <dl className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+          {glance.map((item) => (
+            <div key={item.label} className="rounded-lg border border-theme-surface-border bg-theme-surface px-3 py-2">
+              <dt className="text-xs text-theme-text-dim">{item.label}</dt>
+              <dd className={`mt-0.5 truncate font-theme-mono text-sm font-semibold ${item.tone ?? "text-theme-text"}`}>{item.value}</dd>
+            </div>
+          ))}
+        </dl>
+      </header>
 
-  return <SettingsClient summary={summary} />;
+      <section id="connections" aria-labelledby="connections-heading" className="scroll-mt-28">
+        <h2 id="connections-heading" className="font-theme-heading text-xl font-semibold tracking-tight text-theme-text">
+          Sources, logins and LLM key
+        </h2>
+        <p className="text-sm text-theme-text-dim">Open a source to edit it. Sources with an open issue start open.</p>
+        <ConfigClient
+          initial={data.initial}
+          portunusAvailable={data.portunusAvailable}
+          sessionReadiness={data.sessionReadiness}
+          sourcesWithOpenIssues={data.sourcesWithOpenIssues}
+          trackerSourceIds={data.trackerSourceIds}
+          accountOffers={data.accountOffers}
+          sections={["connections", "llm"]}
+        />
+      </section>
+
+      <section id="mail" aria-label="Gmail" className="scroll-mt-28">
+        <HashDetails id="mail-setup" openOn={["mail"]} summary="Gmail" hint="Mailboxes, receipts, sending">
+          <MailClient
+            setup={{
+              coverage: data.mail,
+              redirectUri: redirectUriFor(GMAIL_PROVIDER),
+              sendRedirectUri: redirectUriFor(GMAIL_SEND_PROVIDER),
+              schedulingPolicy: data.initial.schedulingPolicy,
+              port: process.env.PORT ?? "3000",
+              gmailClientSaved: !!readEnvVar(GMAIL_CLIENT_ID_VAR) && !!readEnvVar(GMAIL_CLIENT_SECRET_VAR),
+              filing: receiptFilingOverview(data.initial.sources),
+            }}
+          />
+        </HashDetails>
+      </section>
+
+      <section aria-labelledby="more-tools-heading">
+        <h2 id="more-tools-heading" className="font-theme-heading text-lg font-semibold text-theme-text">
+          More tools
+        </h2>
+        <ul className="mt-3 grid gap-3 sm:grid-cols-3">
+          {MORE_TOOLS.map((tool) => (
+            <li key={tool.href}>
+              <Link
+                href={tool.href}
+                className="flex h-full min-h-20 flex-col gap-1 rounded-xl border border-theme-surface-border bg-theme-surface p-3 hover:border-theme-surface-border-strong"
+              >
+                <span className="font-medium text-theme-text">{tool.label}</span>
+                <span className="text-xs text-theme-text-dim">{tool.hint}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </main>
+  );
 }

@@ -17,6 +17,7 @@ import {
   logEngagementTimeAction,
   toggleObligationStatusAction,
 } from "./actions";
+import { t3PromptLink } from "@/lib/t3/prompt-link";
 
 export interface EngagementBundle {
   engagement: StoredEngagement;
@@ -89,10 +90,10 @@ export function EngagementsClient({
   };
 
   return (
-    <main className="mx-auto max-w-[88rem] space-y-6 px-4 py-6">
+    <main className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-theme-text">
+          <h1 className="font-theme-heading text-2xl font-bold tracking-tight text-theme-text">
             Engagements, Contracts &amp; Invoices
           </h1>
           <p className="text-sm text-theme-text-dim">
@@ -106,6 +107,7 @@ export function EngagementsClient({
           </label>
           <select
             id="engagement-status-filter"
+            data-shortcut-filter
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             className="rounded border border-theme-surface-border bg-theme-surface px-2.5 py-1.5 text-xs text-theme-text"
@@ -130,12 +132,46 @@ export function EngagementsClient({
       </div>
 
       {filtered.length === 0 ? (
-        <section className="rounded-lg border border-theme-surface-border bg-theme-surface p-6 text-sm text-theme-text-dim">
-          No engagements match the current filter. Create or import an engagement via MCP
-          (<code className="font-theme-mono text-theme-text">draft_contract</code> /{" "}
-          <code className="font-theme-mono text-theme-text">list_engagements</code>) to manage
-          contracts, retainer caps, and invoices here.
-        </section>
+        bundles.length > 0 ? (
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-theme-surface-border bg-theme-surface p-6 text-sm text-theme-text-dim">
+            <p>
+              None of your {bundles.length} engagement{bundles.length === 1 ? "" : "s"} match these filters.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setStatusFilter("all");
+                setAlertsOnly(false);
+              }}
+              className="rounded-md border border-theme-surface-border-strong bg-theme-surface-raised px-3 py-1.5 font-medium text-theme-text hover:border-theme-accent"
+            >
+              Show all engagements
+            </button>
+          </section>
+        ) : (
+          <section aria-labelledby="engagements-empty" className="rounded-lg border border-dashed border-theme-surface-border-strong bg-theme-surface p-6 text-sm text-theme-text-dim">
+            <h2 id="engagements-empty" className="font-theme-heading text-base font-semibold text-theme-text">
+              No engagements yet
+            </h2>
+            <p className="mt-1 max-w-prose">
+              When a gig turns into paid work, track it here: the contract, the monthly hour cap,
+              time you log and the invoices you send. Gigradar warns you at 75% and 95% of the cap.
+            </p>
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <a
+                href={t3PromptLink("Use gigradar's draft_contract tool to set up a new engagement. Ask me for the client, the rate, the monthly hour cap and the start date first.")}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-md bg-brand-accent px-3 py-1.5 font-medium text-theme-accent-ink hover:opacity-90"
+              >
+                Set up an engagement in T3
+              </a>
+              <span className="text-xs">
+                or ask any MCP client to run <code className="font-theme-mono text-theme-text">draft_contract</code>
+              </span>
+            </div>
+          </section>
+        )
       ) : (
         <div className="grid gap-6 lg:grid-cols-12">
           {/* Engagement Cards */}

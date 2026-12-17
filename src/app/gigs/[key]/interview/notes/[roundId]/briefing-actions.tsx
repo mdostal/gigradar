@@ -92,7 +92,7 @@ export function BriefingActions({
       {status && (
         <span
           role="status"
-          className={status.kind === "error" ? "text-xs text-red-600" : "text-xs text-emerald-700"}
+          className={status.kind === "error" ? "text-xs text-theme-tier-red" : "text-xs text-theme-ok-fg"}
         >
           {status.message}
         </span>

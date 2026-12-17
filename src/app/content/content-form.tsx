@@ -11,10 +11,10 @@ export function ContentForm({ action, children, label }: { action: string; child
     }}>
       <input type="hidden" name="action" value={action} />
       {children}
-      <button type="submit" disabled={pending} className="rounded border border-slate-300 px-3 py-1 text-sm disabled:opacity-50">
+      <button type="submit" disabled={pending} className="rounded border border-theme-surface-border-strong px-3 py-1 text-sm disabled:opacity-50">
         {pending ? "Working…" : label}
       </button>
-      {message && <span role="status" className="text-sm text-slate-700">{message}</span>}
+      {message && <span role="status" className="text-sm text-theme-text">{message}</span>}
     </form>
   );
 }

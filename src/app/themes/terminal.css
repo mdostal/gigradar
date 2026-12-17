@@ -15,9 +15,9 @@
   --surface-border-strong: #a89d80;
   --text-primary: #221d15;
   --text-secondary: #5c5442;
-  --text-faint: #8a7f68;
-  --accent: #9a5a1c;
-  --accent-ink: #7c4712;
+  --text-faint: #635b4b;
+  --accent: #864e18;
+  --accent-ink: #ffffff;
   --accent-dim: rgba(154, 90, 28, 0.14);
 
   --font-heading: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", "Fira Code", Menlo, Consolas, "Liberation Mono", monospace;
@@ -34,9 +34,9 @@
     --surface-border-strong: #4a4230;
     --text-primary: #ece4d1;
     --text-secondary: #a89c82;
-    --text-faint: #6b6250;
+    --text-faint: #8a8375;
     --accent: #dd9a44;
-    --accent-ink: #f0b268;
+    --accent-ink: #06110d;
     --accent-dim: rgba(221, 154, 68, 0.14);
   }
 }
@@ -49,8 +49,8 @@
   --surface-border-strong: #4a4230;
   --text-primary: #ece4d1;
   --text-secondary: #a89c82;
-  --text-faint: #6b6250;
+  --text-faint: #8a8375;
   --accent: #dd9a44;
-  --accent-ink: #f0b268;
+  --accent-ink: #06110d;
   --accent-dim: rgba(221, 154, 68, 0.14);
 }

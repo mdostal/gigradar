@@ -1,3 +1,4 @@
+import { PIPELINE_LINKS, SubNav } from "@/app/sub-nav";
 import { applyTally, listApplications } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -17,8 +18,9 @@ export default function AppliedPage() {
   const tally = applyTally({ byDay: true }).reverse();
 
   return (
-    <main className="mx-auto max-w-6xl p-6">
-      <h1 className="text-2xl font-bold tracking-tight">Applied</h1>
+    <main className="mx-auto max-w-6xl p-4 sm:p-6">
+      <h1 className="font-theme-heading text-2xl font-bold tracking-tight text-theme-text">Pipeline</h1>
+      <SubNav label="Pipeline views" links={PIPELINE_LINKS} />
       <section className="mt-6" aria-labelledby="apply-attempts-heading">
         <h2 id="apply-attempts-heading" className="text-lg font-semibold">Application attempts</h2>
         {tally.length === 0 ? <p className="mt-2 text-brand-text-dim">No attempts recorded yet.</p> : (

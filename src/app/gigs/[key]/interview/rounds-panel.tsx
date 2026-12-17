@@ -92,7 +92,7 @@ function RoundForm({ round, defaultZone, busy, onSave, onCancel }: {
       <label className={LABEL}>
         Time zone the time is in
         <input className={INPUT} value={zone} onChange={(e) => setZone(e.target.value)} placeholder="America/Chicago" aria-invalid={!zoneOk} />
-        {!zoneOk && <span className="text-red-600">Use a zone name such as America/Chicago.</span>}
+        {!zoneOk && <span className="text-theme-tier-red">Use a zone name such as America/Chicago.</span>}
       </label>
       <label className={`${LABEL} sm:col-span-2`}>
         With whom (one per line: Name &lt;email&gt;, title)
@@ -240,7 +240,7 @@ export function RoundsPanel({ gigKey, rounds: initialRounds, evaluations = [], d
           <button type="button" className={BUTTON} disabled={busy} onClick={() => setOpen({ form: "round", roundId: null })}>Add a round</button>
         </div>
       </div>
-      {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
+      {error && <p role="alert" className="mt-2 text-sm text-theme-tier-red">{error}</p>}
       {open?.form === "round" && open.roundId === null && (
         <RoundForm round={undefined} defaultZone={defaultZone} busy={busy} onCancel={() => setOpen(undefined)} onSave={(form) => run(() => saveRoundAction(gigKey, null, form))} />
       )}

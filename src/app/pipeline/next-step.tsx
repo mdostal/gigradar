@@ -13,12 +13,12 @@ export function NextStep({ entry }: { entry: PipelineEntry }) {
   return (
     <>
       <p>{entry.nextStep.label}</p>
-      <div className="flex flex-wrap items-baseline gap-x-3">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 [&_a]:inline-block [&_a]:py-1 pointer-fine:[&_a]:py-0">
         {link && <a href={link} target="_blank" rel="noreferrer" className="underline">Open scheduled step</a>}
         {round
           ? <Link href={interviewNotesHref(entry.gigKey, round.id)} className="underline">Notes sheet</Link>
           : <Link href={workspace} className="underline">Open workspace</Link>}
-        {!round?.prep && <span>Prep missing</span>}
+        {!round?.prep && <span className="text-theme-warn-fg">▲ Prep missing</span>}
       </div>
     </>
   );

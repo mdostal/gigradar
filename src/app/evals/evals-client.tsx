@@ -9,7 +9,7 @@ const buttonClass =
   "rounded-md border border-theme-surface-border bg-theme-surface px-3 py-1.5 text-xs font-medium text-theme-text transition-colors hover:bg-theme-surface-raised disabled:opacity-50";
 
 function scoreClass(percent: number): string {
-  return percent === 100 ? "text-green-700" : "text-red-700";
+  return percent === 100 ? "text-theme-ok-fg" : "text-theme-err-fg";
 }
 
 export function EvalsClient({ suites }: { suites: SuiteView[] }) {
@@ -41,7 +41,7 @@ export function EvalsClient({ suites }: { suites: SuiteView[] }) {
             {isPending ? "Running…" : "Run evals now"}
           </button>
           {message && (
-            <p role={message.ok ? "status" : "alert"} className={`text-xs ${message.ok ? "text-green-700" : "text-red-700"}`}>
+            <p role={message.ok ? "status" : "alert"} className={`text-xs ${message.ok ? "text-theme-ok-fg" : "text-theme-err-fg"}`}>
               {message.text}
             </p>
           )}
@@ -104,7 +104,7 @@ export function EvalsClient({ suites }: { suites: SuiteView[] }) {
               {s.checks.map((c) => (
                 <tr key={c.id} className="border-t border-theme-surface-border">
                   <td className="py-1 text-theme-text">{c.label}</td>
-                  <td className={`py-1 text-right ${c.passed === c.total ? "text-green-700" : "text-red-700"}`}>
+                  <td className={`py-1 text-right ${c.passed === c.total ? "text-theme-ok-fg" : "text-theme-err-fg"}`}>
                     {c.passed}/{c.total}
                   </td>
                 </tr>
@@ -113,7 +113,7 @@ export function EvalsClient({ suites }: { suites: SuiteView[] }) {
           </table>
           {s.failures.length > 0 && (
             <div className="mt-3">
-              <h3 className="text-sm font-semibold text-red-700">Failures</h3>
+              <h3 className="text-sm font-semibold text-theme-err-fg">Failures</h3>
               <ul className="mt-1 space-y-1 text-xs text-theme-text">
                 {s.failures.map((f, i) => (
                   <li key={i}>

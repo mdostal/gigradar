@@ -61,8 +61,8 @@ export default async function ProfileAssistPage({
 
   return (
     <main className="mx-auto max-w-4xl p-6">
-      <h1 className="text-2xl font-bold tracking-tight text-slate-900">Profile assist</h1>
-      <p className="text-sm text-slate-500">
+      <h1 className="text-2xl font-bold tracking-tight text-theme-text">Profile assist</h1>
+      <p className="text-sm text-theme-text-dim">
         LLM-assisted help filling out your profile on a job platform — a real browser window opens on your own
         desktop, you stay in control the whole time.
       </p>

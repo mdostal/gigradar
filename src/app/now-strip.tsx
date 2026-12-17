@@ -93,10 +93,10 @@ export function NowStrip({
       aria-label="Now and Today command strip"
       className="border-b border-theme-surface-border bg-theme-surface text-theme-text"
     >
-      <div className="mx-auto flex min-h-[40px] max-w-[88rem] flex-wrap items-center justify-between gap-2 px-4 py-1.5 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="mx-auto flex min-h-[40px] max-w-6xl items-center justify-between gap-2 px-4 py-1.5 text-xs">
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto [scrollbar-width:none] max-sm:[mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)] sm:flex-wrap [&>*]:shrink-0">
           <span
-            className="inline-flex items-center rounded border border-theme-surface-border bg-theme-surface-raised px-2 py-0.5 font-theme-mono font-medium text-theme-text"
+            className="hidden items-center rounded border border-theme-surface-border bg-theme-surface-raised px-2 py-0.5 font-theme-mono font-medium text-theme-text sm:inline-flex"
             aria-label="Current local time"
           >
             {clock}
@@ -135,7 +135,8 @@ export function NowStrip({
           </Link>
 
           <Link
-            href="/pipeline?tab=apply"
+            href="/apply"
+            aria-label={`Apply queue: ${data.appliedToday} of ${data.dailyCap} sent today, ${data.submitMode} mode`}
             className="inline-flex items-center gap-1 rounded border border-theme-surface-border bg-theme-surface-raised px-2 py-0.5 text-theme-text"
             title={`Submit policy: ${data.submitMode}`}
           >
@@ -162,7 +163,7 @@ export function NowStrip({
           {data.openIssuesCount > 0 && (
             <Link
               href="/#needs-you"
-              className="inline-flex items-center gap-1 rounded border border-theme-err-border bg-theme-err-bg px-2 py-0.5 font-medium text-theme-err-fg"
+              className="inline-flex items-center gap-1 rounded border border-theme-err-border bg-theme-err-bg px-2 py-0.5 font-medium text-theme-err-fg max-sm:order-first"
             >
               {data.openIssuesCount} needs you
             </Link>
@@ -174,7 +175,7 @@ export function NowStrip({
           onClick={() => onToggleDock()}
           aria-expanded={dockOpen}
           aria-controls="gigradar-assistants-dock"
-          className="inline-flex items-center gap-1.5 rounded border border-theme-surface-border-strong bg-theme-surface-raised px-2.5 py-0.5 font-medium text-theme-text hover:border-theme-accent"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded border border-theme-surface-border-strong bg-theme-surface-raised px-2.5 py-0.5 font-medium text-theme-text hover:border-theme-accent"
         >
           <span
             className="inline-block h-2 w-2 rounded-full bg-theme-status-connected"
@@ -189,7 +190,7 @@ export function NowStrip({
           aria-label="Unscheduled call placeholders"
           className="border-t border-theme-surface-border bg-theme-surface-raised px-4 py-2 text-xs"
         >
-          <div className="mx-auto flex max-w-[88rem] flex-col gap-1.5">
+          <div className="mx-auto flex max-w-6xl flex-col gap-1.5">
             {placeholders.map((ph) => (
               <div
                 key={ph.id}

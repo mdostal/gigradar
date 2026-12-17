@@ -1,0 +1,64 @@
+"use client";
+
+import type { ReactNode } from "react";
+import { useEffect, useRef } from "react";
+
+/**
+ * A <details> section that opens itself when the URL hash points at it (a
+ * jump link such as "#mail"), so collapsing a heavy section never hides it
+ * from a link. Closed by default unless `defaultOpen`.
+ */
+export function HashDetails({
+  id,
+  summary,
+  hint,
+  defaultOpen = false,
+  openOn = [],
+  children,
+}: {
+  id: string;
+  /** Other hash ids that should open this section too (e.g. its wrapping section's id). */
+  openOn?: string[];
+  summary: ReactNode;
+  hint?: ReactNode;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const openIfTargeted = () => {
+      const hash = decodeURIComponent(window.location.hash.slice(1));
+      if (!hash || !ref.current) return;
+      const target = hash === id || openOn.includes(hash) ? ref.current : document.getElementById(hash);
+      if (target && ref.current.contains(target)) {
+        ref.current.open = true;
+        if (target !== ref.current) requestAnimationFrame(() => target.scrollIntoView({ block: "start" }));
+      }
+    };
+    openIfTargeted();
+    window.addEventListener("hashchange", openIfTargeted);
+    return () => window.removeEventListener("hashchange", openIfTargeted);
+  }, [id, openOn.join(" ")]);
+
+  return (
+    <details
+      ref={ref}
+      id={id}
+      open={defaultOpen}
+      className="group scroll-mt-28 rounded-xl border border-theme-surface-border bg-theme-surface open:bg-theme-page-bg"
+    >
+      <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 rounded-xl px-4 py-3 outline-offset-2 transition-colors hover:bg-theme-surface-raised [&::-webkit-details-marker]:hidden">
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 16 16"
+          className="h-4 w-4 shrink-0 text-theme-text-dim transition-transform duration-200 ease-out group-open:rotate-90 motion-reduce:transition-none"
+        >
+          <path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <span className="font-theme-heading text-lg font-semibold tracking-tight text-theme-text">{summary}</span>
+        {hint && <span className="ml-auto truncate text-sm text-theme-text-dim">{hint}</span>}
+      </summary>
+      <div className="px-4 pb-5 pt-1">{children}</div>
+    </details>
+  );
+}

@@ -7,7 +7,7 @@ export function CodeFreshnessBanner() {
   return (
     <div
       role="status"
-      className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-sm text-theme-text"
+      className="mb-3 rounded-md border border-theme-warn-border bg-amber-500/10 px-4 py-2.5 text-sm text-theme-text"
     >
       <p className="font-medium">Stale or mismatched gigradar process detected</p>
       <ul className="mt-1 list-disc space-y-1 pl-5 text-xs">
