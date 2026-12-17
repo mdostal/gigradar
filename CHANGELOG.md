@@ -8,7 +8,10 @@ All notable changes to this project are documented in this file.
 
 - **Local app UI overhaul (Ariadne 3-pass + 30-persona panel).** Today leads
   with an at-a-glance strip (needs you, ready to send, open gigs, settings)
-  and keeps only sending safety (kill switch, submit policy, auto-send rules).
+  and keeps only sending safety (kill switch, submit policy, auto-send rules),
+  collapsed to a one-line summary of mode, daily cap and kill switch (open
+  by default while the kill switch is on). The stale-process warning is now
+  a one-line banner that expands to the restart steps.
   Sources, logins, the LLM key and Gmail moved to a real Settings page, and
   the Gmail OAuth callback now lands on `/settings#mail`. Repeated issues
   (for example several "Source fetch failed") collapse into one group with a

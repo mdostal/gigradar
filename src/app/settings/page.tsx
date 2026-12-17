@@ -33,7 +33,7 @@ export default async function SettingsPage() {
   const killSwitch = Boolean(record(raw.autoFire).killSwitch);
   const schedule = record(raw.schedule);
   const glance = [
-    { label: "Submit mode", value: typeof submitPolicy.defaultMode === "string" ? submitPolicy.defaultMode : "manual" },
+    { label: "Submit mode", value: typeof submitPolicy.default === "string" ? submitPolicy.default : "graduated" },
     { label: "Daily cap", value: String(typeof submitPolicy.dailyCap === "number" ? submitPolicy.dailyCap : DEFAULT_SUBMIT_DAILY_CAP) },
     { label: "Kill switch", value: killSwitch ? "▲ On: sending halted" : "Off", tone: killSwitch ? "text-theme-err-fg" : "text-theme-text" },
     { label: "Schedule", value: typeof schedule.cron === "string" ? schedule.cron : "Not scheduled" },

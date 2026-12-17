@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { DEFAULT_SUBMIT_DAILY_CAP } from "@/lib/apply/submit-policy";
 import { readRawConfig } from "@/lib/config/save";
 import { listIssues } from "@/lib/notify/issues";
 import { SOURCE_ORIGINS } from "@/lib/sources/origins";
@@ -12,6 +13,7 @@ import { ApprovedDrafts, type ApprovedDraftItem } from "./fallback/approved-draf
 import { fallbackGigRows } from "./fallback/gig-rows";
 import { IssuesClient } from "./issues/issues-client";
 import { OpenInT3Link } from "./open-in-t3-link";
+import { HashDetails } from "./fallback/hash-details";
 import { SessionAlerts } from "./session-alerts";
 
 // The minimal local fallback page (PANT-1559, docs/t3-integration.md "The
@@ -100,8 +102,21 @@ function GigList({ gigs }: { gigs: ReturnType<typeof fallbackGigRows>["rows"] })
   );
 }
 
+/** The submit mode, daily cap and kill switch, read raw for the collapsed safety summary. */
+function sendingSafety(): { mode: string; dailyCap: number; killSwitch: boolean } {
+  const raw = readRawConfig();
+  const policy = typeof raw.submitPolicy === "object" && raw.submitPolicy !== null ? (raw.submitPolicy as Record<string, unknown>) : {};
+  const autoFire = typeof raw.autoFire === "object" && raw.autoFire !== null ? (raw.autoFire as Record<string, unknown>) : {};
+  return {
+    mode: typeof policy.default === "string" ? policy.default : "graduated",
+    dailyCap: typeof policy.dailyCap === "number" ? policy.dailyCap : DEFAULT_SUBMIT_DAILY_CAP,
+    killSwitch: autoFire.killSwitch === true,
+  };
+}
+
 export default async function FallbackPage() {
   const data = await loadConfigPageData();
+  const safety = sendingSafety();
   const openIssues = listIssues({ open: true });
   const resolvedIssues = listIssues({ open: false });
   const { rows: gigRows, total: gigTotal } = fallbackGigRows(listGigs({ unavailable: false }));
@@ -254,19 +269,31 @@ export default async function FallbackPage() {
             Open Settings
           </Link>
         </div>
-        <section id="settings" aria-labelledby="settings-heading" className="scroll-mt-28 rounded-xl border border-theme-surface-border bg-theme-surface p-4">
-          <h3 id="settings-heading" className="font-theme-heading text-lg font-semibold tracking-tight text-theme-text">
-            Automation and kill switch
-          </h3>
-          <ConfigClient
-            initial={data.initial}
-            portunusAvailable={data.portunusAvailable}
-            sessionReadiness={data.sessionReadiness}
-            sourcesWithOpenIssues={data.sourcesWithOpenIssues}
-            trackerSourceIds={data.trackerSourceIds}
-            accountOffers={data.accountOffers}
-            sections={["automation"]}
-          />
+        <section id="settings" aria-labelledby="settings-heading" className="scroll-mt-28">
+          <HashDetails
+            id="sending-safety-controls"
+            openOn={["settings"]}
+            defaultOpen={safety.killSwitch}
+            summary={<span id="settings-heading">Automation and kill switch</span>}
+            hint={
+              <>
+                {safety.mode} · cap {safety.dailyCap} ·{" "}
+                <span className={safety.killSwitch ? "font-semibold text-theme-err-fg" : undefined}>
+                  kill switch {safety.killSwitch ? "ON" : "off"}
+                </span>
+              </>
+            }
+          >
+            <ConfigClient
+              initial={data.initial}
+              portunusAvailable={data.portunusAvailable}
+              sessionReadiness={data.sessionReadiness}
+              sourcesWithOpenIssues={data.sourcesWithOpenIssues}
+              trackerSourceIds={data.trackerSourceIds}
+              accountOffers={data.accountOffers}
+              sections={["automation"]}
+            />
+          </HashDetails>
         </section>
       </section>
     </main>
