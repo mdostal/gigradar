@@ -4,6 +4,7 @@ import type { Gig, SourceConfig } from "../types.js";
 import { registerSource } from "./source.js";
 import { withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
+import { cdpUrlFrom } from "../trackers/extract.js";
 import { SOURCE_ORIGINS } from "./origins.js";
 
 /**
@@ -324,13 +325,14 @@ export const ateamSource: Source = {
   // story's own "leave it if it can't be determined" allowance.
   async fetch(cfg: SourceConfig): Promise<Gig[]> {
     const sessionBackend = sessionBackendFrom(cfg);
-    const sessionStatePath = sessionBackend === "local" ? sessionStatePathFrom(cfg) : undefined;
+    const cdpUrl = cdpUrlFrom(cfg);
+    const sessionStatePath = !cdpUrl && sessionBackend === "local" ? sessionStatePathFrom(cfg) : undefined;
 
     const listings = await withBrowserSession(
       {
         sourceId: "ateam",
-        storageStatePathSetting: sessionStatePath,
-        sessionBackend,
+        // An attached signed-in browser needs no stored session.
+        ...(cdpUrl ? { cdpUrl } : { storageStatePathSetting: sessionStatePath, sessionBackend }),
         allowedOrigins: [...ALLOWED_ORIGINS],
         url: MISSION_CONTROL_URL,
         isAuthenticated: isAuthenticatedATeam,

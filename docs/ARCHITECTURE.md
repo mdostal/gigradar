@@ -1600,9 +1600,9 @@ its `Gig.applyUrl`. The store links listings that share a listing id, so the
 three paths make one gig, not three.
 
 - **The source** (`ladders`, `auth: "browser-session"`,
-  `browserPreferred`, `incremental`). It reads `/jobs/matches` and
-  `/jobs/search-jobs` with a captured session (`settings.sessionStatePath`
-  or the Portunus backend). The card reader is a `pageExtractor`, so the
+  `browserPreferred`, `incremental`). It reads `/recommended` and
+  `/search`, plus the owner's `settings.searchUrls`, with a captured session
+  (`settings.sessionStatePath` or the Portunus backend). The card reader is a `pageExtractor`, so the
   `source-browser-snapshot` path can run it too. Each card gives the title,
   employer, pay range (`parseLaddersPay`: "$150K - $200K", "$180K+",
   "$95/hr"), location and remote flag, and the Ladders job id from the
@@ -3151,6 +3151,14 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
   read or written, `settings.sessionStatePath` is not needed, there is no
   retry tier behind it, and the endpoint never appears in a log line or an
   error.
+- **Reading listings through it.** A `browserPreferred` source with a
+  `pageExtractor` and `settings.cdpUrl` is read by `fetchSourceListings()`
+  (`src/lib/sources/browser-snapshot.ts`): the source's own pages plus the
+  owner's `settings.searchUrls` on the board's own hosts. On an
+  `incremental` source a page that cannot be read (a matches feed that wants
+  a sign-in) does not lose the others; any other source needs every page,
+  because a listing missing from its scan is marked delisted. `ateam` attaches
+  the same way from its own `fetch()`.
 - **Daily sync** (`src/scheduler/daily-trackers.ts`). A dedicated scheduler
   job syncs enabled board trackers on the first eligible tick of the local
   day. `tracker_sync_days` holds the claim across restarts. For browser

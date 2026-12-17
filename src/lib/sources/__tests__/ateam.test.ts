@@ -285,6 +285,16 @@ describe("ateamSource", () => {
     expect(withBrowserSessionMock).not.toHaveBeenCalled();
   });
 
+  it("reads through an attached browser (settings.cdpUrl) with no stored session", async () => {
+    stubWithBrowserSession(createFakePage());
+    await ateamSource.fetch({ id: "ateam", enabled: true, settings: { cdpUrl: "http://127.0.0.1:9222" } }, { name: "t", roles: [], skills: [], timezone: "UTC" });
+
+    const options = withBrowserSessionMock.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(options.cdpUrl).toBe("http://127.0.0.1:9222");
+    expect(options).not.toHaveProperty("storageStatePathSetting");
+    expect(options).not.toHaveProperty("sessionBackend");
+  });
+
   it("is registered with auth: browser-session", () => {
     expect(ateamSource.id).toBe("ateam");
     expect(ateamSource.auth).toBe("browser-session");

@@ -128,5 +128,7 @@ describe("mailCoverage", () => {
       // Its mailbox is configured but needs sign-in, so it is not being read either.
       { address: "old@example.test", applications: 1 },
     ]);
+    // Plain objects: the dashboard passes these to a client component, which rejects node:sqlite's null-prototype rows.
+    for (const row of mailCoverage(sources, { db }).unreadAddresses) expect(Object.getPrototypeOf(row)).toBe(Object.prototype);
   });
 });

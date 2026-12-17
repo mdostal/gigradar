@@ -26,6 +26,7 @@ import {
   zipRecruiterReader,
 } from "../job-boards.js";
 import { builtinSignedInSource, diceSource, glassdoorSource, indeedSource, zipRecruiterSource } from "../job-board-sources.js";
+import { laddersSource } from "../ladders.js";
 import { wellfoundSource } from "../wellfound.js";
 import { getSource } from "../source.js";
 
@@ -128,7 +129,7 @@ describe("job board source registration", () => {
   });
 
   it("every board's page script stands alone under the tsx runtime (no keepNames helper inside)", () => {
-    for (const source of [indeedSource, zipRecruiterSource, diceSource, glassdoorSource, builtinSignedInSource, wellfoundSource]) {
+    for (const source of [indeedSource, zipRecruiterSource, diceSource, glassdoorSource, builtinSignedInSource, wellfoundSource, laddersSource]) {
       const script = source.pageExtractor!.script;
       expect(script, source.id).not.toMatch(/__name|__vite|import\(|require\(/);
       // The one wrap esbuild always adds is for the outer `const rows`; any more is a named helper inside.

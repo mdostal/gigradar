@@ -3,6 +3,7 @@ import type { Page } from "playwright";
 import { withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import type { Gig, SourceConfig } from "../types.js";
+import { boardSearchUrls } from "./job-boards.js";
 import { SOURCE_ORIGINS } from "./origins.js";
 import { pageExtractor } from "./page-extractor.js";
 import { registerSource, type Source } from "./source.js";
@@ -14,13 +15,11 @@ import { registerSource, type Source } from "./source.js";
  * job id, which store/listing-identity.ts reads as `ladders:<id>`, so the
  * three paths merge into one gig instead of three.
  *
- * NOT LIVE-VERIFIED: no Ladders session was available while this was
- * built. The job URL shape (`/job/<slug>_<digits>`), the page URLs and the
- * card markup the extractor reads are assumptions written against invented
- * fixtures (src/lib/sources/__tests__/fixtures/ladders-*.html). Confirm
- * them against a live page before relying on this source; a card the
- * extractor cannot read is dropped and zero cards throws, so drift shows up
- * as a scan error, never as a silent empty result.
+ * LIVE CHECK, 2026-12-14, signed in: `/recommended` and
+ * `/search?keywords=...` list the cards read below (`/jobs/matches` is a 404
+ * now, and `/search` without a session redirects to the login page). A card
+ * the extractor cannot read is dropped and zero cards throws, so drift shows
+ * up as a scan error, never as a silent empty result.
  */
 
 import {
@@ -45,8 +44,8 @@ export {
   unwrapLaddersUrl,
   type LaddersEmailKind,
 } from "./ladders-parse.js";
-const MATCHES_URL = `${LADDERS_ORIGIN}/jobs/matches`;
-const SEARCH_URL = `${LADDERS_ORIGIN}/jobs/search-jobs`;
+const MATCHES_URL = `${LADDERS_ORIGIN}/recommended`;
+const SEARCH_URL = `${LADDERS_ORIGIN}/search`;
 const ALLOWED_ORIGINS = SOURCE_ORIGINS["ladders"]!;
 
 
@@ -63,48 +62,54 @@ export interface LaddersRawCard {
  * Reads every job card on a Ladders matches or search page. A card is the
  * smallest element around a `/job/<slug>_<id>` link that holds no other
  * job link. Links to paid services (resume writing, "boost", discounts) do
- * not match that path and are never read as listings.
+ * not match that path and are never read as listings. Declares no named
+ * helper functions: the runtime's keepNames build wraps those in a helper
+ * the page does not have (see match-board.ts).
  */
 const extractor = pageExtractor((doc): LaddersRawCard[] => {
-  const JOB_PATH = /^\/job\/[^/?#]*_\d{4,}\/?$/;
-  const pathOf = (anchor: Element): string | undefined => {
-    const href = anchor.getAttribute("href") ?? "";
+  const pathOf = new Map<Element, string>();
+  for (const anchor of doc.querySelectorAll("a[href]")) {
     try {
-      const url = new URL(href, "https://www.theladders.com");
-      if (url.hostname !== "theladders.com" && !url.hostname.endsWith(".theladders.com")) return undefined;
-      return JOB_PATH.test(url.pathname) ? url.pathname.replace(/\/$/, "") : undefined;
+      const url = new URL(anchor.getAttribute("href") ?? "", "https://www.theladders.com");
+      if (url.hostname !== "theladders.com" && !url.hostname.endsWith(".theladders.com")) continue;
+      if (/^\/job\/[^/?#]*_\d{4,}\/?$/.test(url.pathname)) pathOf.set(anchor, url.pathname.replace(/\/$/, ""));
     } catch {
-      return undefined;
+      // Not a URL: not a listing link.
     }
-  };
-  const text = (el: Element | null | undefined): string | null => {
-    const value = (el?.textContent ?? "").replace(/\s+/g, " ").trim();
-    return value.length > 0 ? value : null;
-  };
+  }
   const seen = new Set<string>();
   const cards: LaddersRawCard[] = [];
-  for (const anchor of doc.querySelectorAll("a[href]")) {
-    const path = pathOf(anchor);
-    if (!path || seen.has(path)) continue;
+  for (const [anchor, path] of pathOf) {
+    if (seen.has(path)) continue;
     let card: Element = anchor;
     for (let i = 0; i < 10 && card.parentElement; i++) {
       const parent: Element = card.parentElement;
-      if ([...parent.querySelectorAll("a[href]")].some((other) => { const p = pathOf(other); return p !== undefined && p !== path; })) break;
+      if ([...parent.querySelectorAll("a[href]")].some((other) => pathOf.has(other) && pathOf.get(other) !== path)) break;
       card = parent;
-      if (card.matches("article, li, [data-job-id], [class*='job-card']")) break;
+      if (card.matches("article, li, [data-job-id], .job-card, [class*='jobCard__']")) break;
     }
-    const title = text(card.querySelector("h2, h3, h4, [class*='title']")) ?? text(anchor);
-    if (!title) continue;
+    // Company before the logo and the row that wraps company, pay and place, whose class names also say "company".
+    const [title, company, pay, location, workplace] = [
+      ["h2, h3, h4, [class*='title']"],
+      ["[class*='jobCompany_']", "[class*='company']:not([class*='logo']):not([class*='Container']), [class*='employer']"],
+      ["[class*='salary'], [class*='jobSalary'], [class*='pay'], [class*='compensation']"],
+      ["[class*='location']"],
+      ["[data-testid='remote-flag-badge'], [class*='remoteFlag']"],
+    ].map((selectors) => selectors
+      .map((selector) => (card.querySelector(selector)?.textContent ?? "").replace(/\s+/g, " ").trim())
+      .find((value) => value.length > 0) ?? null);
+    const name = title || (anchor.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (!name) continue;
     seen.add(path);
-    const payEl = card.querySelector("[class*='salary'], [class*='pay'], [class*='compensation']");
-    const payMatch = /\$\s?\d[\d,.]*\s?[kKmM]?(?:\s?\+)?(?:\s*(?:-|–|to)\s*\$\s?\d[\d,.]*\s?[kKmM]?)?(?:\s*(?:\/|per)\s*(?:hr|hour|yr|year))?/.exec(card.textContent ?? "");
+    const cardText = card.textContent ?? "";
+    const payMatch = /\$\s?\d[\d,.]*\s?[kKmM]?(?:\s?\+)?(?:\s*(?:-|–|—|to)\s*\$\s?\d[\d,.]*\s?[kKmM]?)?(?:\s*(?:\/|per)\s*(?:hr|hour|yr|year))?/.exec(cardText);
     cards.push({
       href: path,
-      title,
-      company: text(card.querySelector("[class*='company'], [class*='employer']")),
-      pay: text(payEl) ?? (payMatch ? payMatch[0] : null),
-      location: text(card.querySelector("[class*='location']")),
-      closed: /\b(?:no longer accepting applications|not currently accepting applications|this job (?:is|has) (?:closed|expired)|job (?:is )?closed|position (?:has been )?filled)\b/i.test(card.textContent ?? ""),
+      title: name,
+      company: company ?? null,
+      pay: pay ?? (payMatch ? payMatch[0] : null),
+      location: [workplace, location].filter(Boolean).join(", ") || null,
+      closed: /\b(?:no longer accepting applications|not currently accepting applications|this job (?:is|has) (?:closed|expired)|job (?:is )?closed|position (?:has been )?filled)\b/i.test(cardText),
     });
   }
   return cards;
@@ -195,7 +200,7 @@ export const laddersSource: Source = {
       },
       async (page) => {
         const all: unknown[] = [];
-        for (const [index, url] of [MATCHES_URL, SEARCH_URL].entries()) {
+        for (const [index, url] of [...new Set([MATCHES_URL, SEARCH_URL, ...boardSearchUrls(cfg, "theladders.com")])].entries()) {
           if (index > 0) await page.goto(url, { waitUntil: "domcontentloaded", timeout: 10_000 });
           if (!isLaddersHost(new URL(page.url()).hostname)) throw new Error(`ladders: unexpected redirect away from ${url}`);
           all.push(...await page.evaluate<unknown[]>(extractor.script));
