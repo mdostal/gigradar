@@ -246,7 +246,7 @@ export function InterviewClient({ resumable }: { resumable: Resumable[] }) {
             ))}
           </ul>
         )}
-        {error && <p className="text-red-600">{error}</p>}
+        {error && <p className="text-theme-tier-red">{error}</p>}
       </section>
     );
   }
@@ -330,7 +330,7 @@ export function InterviewClient({ resumable }: { resumable: Resumable[] }) {
         </div>
       )}
       {notice && <p className="text-sm">{notice}</p>}
-      {error && <p className="text-red-600">{error}</p>}
+      {error && <p className="text-theme-tier-red">{error}</p>}
       {pending.length > 0 && (
         <div className="my-4 border-t pt-2">
           <h2 className="font-semibold">Waiting for your confirmation</h2>

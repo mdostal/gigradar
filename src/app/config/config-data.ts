@@ -12,7 +12,8 @@ import { activeTrackers } from "@/lib/accounts/registry";
 // this mirrors.
 import { cache } from "react";
 import { isPortunusAvailable } from "@/lib/auth/session-backend";
-import { checkSessionReadiness, type SessionReadiness } from "@/lib/auth/session-readiness";
+import type { SessionReadiness } from "@/lib/auth/session-readiness";
+import { pageReadiness } from "./readiness-cache";
 import { ConfigSchema } from "@/lib/config/schema";
 import { readRawConfig } from "@/lib/config/save";
 import { mailCoverage, type MailCoverage } from "@/lib/inbox/mailboxes";
@@ -100,7 +101,7 @@ export const loadConfigPageData = cache(async function loadConfigPageData(): Pro
   // oversight.
   const sessionReadiness: Record<string, SessionReadiness> = {};
   for (const source of initial.sources) {
-    sessionReadiness[source.id] = await checkSessionReadiness(source);
+    sessionReadiness[source.id] = await pageReadiness(source);
   }
 
   // A "Connected" badge shows a lighter secondary note when its source has

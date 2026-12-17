@@ -1,5 +1,6 @@
 "use server";
 
+import { forgetPageReadiness } from "./readiness-cache";
 import { revalidatePath } from "next/cache";
 import { actionErr, actionOk } from "@/lib/actions/result";
 import { approvedCount } from "@/lib/apply/autofire";
@@ -60,6 +61,7 @@ function rawSourceConfigFor(rawSources: unknown, sourceId: string): SourceConfig
  * load.ts's resolving reader.
  */
 export async function saveConfigAction(edits: ConfigEdits, autoFirePatch?: Record<string, unknown>): Promise<ActionResult<Config>> {
+  forgetPageReadiness();
   // The dashboard is the owner's surface: a kill switch change made here is
   // stamped with owner provenance, the only provenance allowed to clear it.
   const patch = autoFirePatch && typeof autoFirePatch.killSwitch === "boolean"
@@ -249,6 +251,7 @@ export async function finishCaptureAction(
   captureId: string,
   sourceId: string,
 ): Promise<ActionResult<{ backend: "local"; path: string } | { backend: "portunus" }>> {
+  forgetPageReadiness();
   const raw = readRawConfig();
   const sessionBackend = rawSessionBackendFor(raw.sources, sourceId);
 
@@ -316,6 +319,7 @@ export async function finishEmbeddedCaptureAction(
   sourceId: string,
   rawSession: RawEmbeddedStorageState,
 ): Promise<ActionResult<{ backend: "local"; path: string } | { backend: "portunus" }>> {
+  forgetPageReadiness();
   const raw = readRawConfig();
   const cfg = rawSourceConfigFor(raw.sources, sourceId);
   const sessionBackend = rawSessionBackendFor(raw.sources, sourceId);
@@ -944,6 +948,7 @@ export async function startGoogleCaptureAction(): Promise<ActionResult<{ capture
  * checks Portunus).
  */
 export async function finishGoogleCaptureAction(captureId: string): Promise<ActionResult<null>> {
+  forgetPageReadiness();
   try {
     await finishCapture(captureId, "portunus");
     return actionOk(null);

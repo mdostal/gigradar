@@ -114,7 +114,7 @@ export default async function GrowthPage({ searchParams }: { searchParams: Promi
           Compare with job description
         </button>
       </form>
-      {problem && <p className="text-red-600">{problem}</p>}
+      {problem && <p className="text-theme-tier-red">{problem}</p>}
       {report && <Report report={report} />}
     </main>
   );

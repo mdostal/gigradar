@@ -59,7 +59,7 @@ function Candidate({
         <div className="my-2">
           <input aria-label="Label" value={label} onChange={(e) => setLabel(e.target.value)} className="w-full border p-1" />
           <textarea aria-label="Payload" value={payload} onChange={(e) => setPayload(e.target.value)} rows={8} className="my-1 w-full border p-1 font-mono text-sm" />
-          {problem && <p className="text-sm text-red-600">{problem}</p>}
+          {problem && <p className="text-sm text-theme-tier-red">{problem}</p>}
         </div>
       )}
       <div className="flex gap-2">

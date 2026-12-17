@@ -1,4 +1,4 @@
-import { inspectSession } from "@/lib/auth/session-readiness";
+import { pageSessionInspection } from "./config/readiness-cache";
 import { SourceConfigSchema } from "@/lib/config/schema";
 import { readRawConfig } from "@/lib/config/save";
 import { t3PromptLink } from "@/lib/t3/prompt-link";
@@ -30,7 +30,7 @@ export async function SessionAlerts() {
     const result = SourceConfigSchema.safeParse(rawSource);
     if (!result.success || !result.data.enabled) continue;
     const source = result.data;
-    const { readiness, cookieExpiry, vaultExpiry } = await inspectSession(source);
+    const { readiness, cookieExpiry, vaultExpiry } = await pageSessionInspection(source);
     const expiry = Math.min(cookieExpiry ?? Infinity, vaultExpiry ?? Infinity);
     const needsLogin = readiness === "needs-login" || expiry <= now;
     if (!needsLogin && expiry > now + WARNING_WINDOW_MS) continue;
@@ -43,7 +43,7 @@ export async function SessionAlerts() {
         {loginUrl && SOURCES_OFFERING_GOOGLE_SSO.includes(source.id) && (
           <a className="underline" href={loginUrl} target="_blank" rel="noreferrer">Sign in with Google in your browser</a>
         )}
-        <a className="underline" href="/#settings">Manage connection</a>
+        <a className="underline" href="/settings#connections">Manage connection</a>
       </li>,
     );
   }
