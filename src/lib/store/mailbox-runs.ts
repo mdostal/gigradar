@@ -82,9 +82,9 @@ export function claimMailSweepDay(localDay: string, opts: DbOption = {}): boolea
   return Number((opts.db ?? getDb()).prepare("INSERT OR IGNORE INTO mail_sweep_days (local_day) VALUES (?)").run(localDay).changes) === 1;
 }
 
-/** How many applications were sent from each recorded address, most first. Applications with no recorded address are left out. */
+/** How many applications were sent from each recorded address, most first. Applications with no recorded address are left out. Rows are copied into plain objects: node:sqlite rows have a null prototype, which React refuses to pass to Client Components. */
 export function applicationsBySentFrom(opts: DbOption = {}): { address: string; applications: number }[] {
   return (opts.db ?? getDb()).prepare(
     "SELECT sent_from AS address, count(*) AS applications FROM applications WHERE sent_from IS NOT NULL GROUP BY sent_from ORDER BY applications DESC, sent_from",
-  ).all() as unknown as { address: string; applications: number }[];
+  ).all().map((row) => ({ address: String(row.address), applications: Number(row.applications) }));
 }
