@@ -6,6 +6,7 @@
 // Pay is the POSTED rate only. The owner's private floors and asks are not
 // read here, so they cannot appear in the brief.
 import { closesAtMs } from "../sources/closes-at.js";
+import type { DbOption } from "../store/gigs.js";
 import type { StoredGig } from "../store/types.js";
 import type { Gig, ScamAlertSummary, Tier } from "../types.js";
 import { evaluateScamAlertGate, getCounterpartyVerificationForGig } from "../forensics/counterparty-vet.js";
@@ -64,6 +65,8 @@ export interface RankDailyPicksInput {
   nowMs: number;
   /** Gigs first seen at or after this are "new" today. */
   newSinceMs: number;
+  /** Optional database handle for looking up cached counterparty verifications. */
+  dbOption?: DbOption;
 }
 
 /**
@@ -71,7 +74,7 @@ export interface RankDailyPicksInput {
  * there are fewer than `settings.size`) still-new ones from the last
  * `carryOverDays`, marked as carried over.
  */
-export function rankDailyPicks({ gigs, groupId, settings, nowMs, newSinceMs }: RankDailyPicksInput): DailyPick[] {
+export function rankDailyPicks({ gigs, groupId, settings, nowMs, newSinceMs, dbOption }: RankDailyPicksInput): DailyPick[] {
   const carrySinceMs = newSinceMs - settings.carryOverDays * DAY_MS;
   const candidates = gigs.filter((g) => isDailyCandidate(g, groupId, nowMs) && Date.parse(g.firstSeen) >= carrySinceMs);
   const topPay = Math.max(0, ...candidates.map((g) => effectiveAnnualPostedPay(g) ?? 0));
@@ -89,7 +92,9 @@ export function rankDailyPicks({ gigs, groupId, settings, nowMs, newSinceMs }: R
       // 1 when it closes now, 0 at the edge of the window or with no stated date.
       closing: closes === undefined ? 0 : Math.min(1, Math.max(0, 1 - (closes - nowMs) / windowMs)),
     };
-    const scamAlert = evaluateScamAlertGate(getCounterpartyVerificationForGig(gig)).warning ?? undefined;
+    const scamAlert = dbOption
+      ? (evaluateScamAlertGate(getCounterpartyVerificationForGig(gig, dbOption)).warning ?? undefined)
+      : undefined;
     return {
       gigKey: gig.key,
       title: gig.title,
