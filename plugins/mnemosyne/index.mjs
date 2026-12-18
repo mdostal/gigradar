@@ -40,6 +40,12 @@ export const memoryBackend = {
         return !!kind && Object.hasOwn(layers, kind) && !!layers[kind].scope &&
           !!settings[layers[kind].service + "Url"];
       },
+      async status() {
+        const active = Object.keys(layers).filter(kind => this.accepts(kind));
+        if (!active.length) throw new Error("No layer services configured");
+        const statuses = await Promise.all(active.map(kind => client(kind).status()));
+        return statuses.find(status => !status.reachable) ?? statuses[0];
+      },
       async save(record) {
         const policy = Object.hasOwn(layers, record.kind) && layers[record.kind].write;
         if (!policy || (policy === "verified" && record.fields.verified !== "true") ||

@@ -60,7 +60,7 @@ export interface MemoryOptions {
 }
 
 /** Reads `memory` from the raw (unresolved) config document. A missing or unreadable config means no second backend. */
-function configuredMemory(): MemoryConfig | null {
+export function configuredMemory(): MemoryConfig | null {
   try {
     if (!fs.existsSync(getConfigPath())) return null;
     const section = readRawConfig().memory;

@@ -43,6 +43,7 @@
     "graph:status": "NODE_OPTIONS=--experimental-sqlite tsx scripts/graph-status.ts",
     "episodes:sync": "NODE_OPTIONS=--experimental-sqlite tsx scripts/episodes-sync.ts",
     "memory:start": "tsx scripts/memory-instance.ts",
+    "memory:layer": "NODE_OPTIONS=--experimental-sqlite tsx scripts/memory-layer.ts",
     "memory:sync": "NODE_OPTIONS=--experimental-sqlite tsx scripts/memory-sync.ts",
     "t3:install": "tsx scripts/t3-install.ts"
   },
