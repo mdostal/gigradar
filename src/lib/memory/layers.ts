@@ -4,7 +4,7 @@ import path from "node:path";
 import { getDefaultDataDir } from "../store/path.js";
 import { memoryBackfillRecords } from "./backfill.js";
 import {
-  configuredMemory, copyToMemory, memoryTokens, searchMemory,
+  configuredMemoryBackendId, copyToMemory, memoryTokens, searchMemory,
   type MemoryOptions, type MemoryRecord, type MemorySearchResult, type MemoryWriteResult,
 } from "./index.js";
 
@@ -13,17 +13,14 @@ type NoteKind = typeof noteKinds[number];
 type Layer = NoteKind | "career";
 
 export interface MemoryPluginAdapter {
-  readonly id: "local-markdown-sqlite" | "mnemosyne";
+  readonly id: string;
   remember(kind: NoteKind, text: string, verified?: boolean): Promise<MemoryWriteResult>;
   recall(kind: Layer, text: string): Promise<MemorySearchResult>;
   schedulingRules(text: string): Promise<MemorySearchResult>;
 }
 
 export function layerMemory(opts: MemoryOptions & { dataDir?: string } = {}): MemoryPluginAdapter {
-  const selected = opts.config === undefined ? configuredMemory() : opts.config;
-  // Never offer layer notes to a legacy backend without scope enforcement.
-  const config = selected?.backend === "mnemosyne" ? selected : null;
-  const options = { ...opts, config };
+  const options = { ...opts, requireLayers: true };
   const root = path.join(opts.dataDir ?? getDefaultDataDir(), "memory");
 
   function records(kind: Layer | "calendar-rules"): MemoryRecord[] {
@@ -56,7 +53,7 @@ export function layerMemory(opts: MemoryOptions & { dataDir?: string } = {}): Me
   }
 
   return {
-    id: config ? "mnemosyne" : "local-markdown-sqlite",
+    id: configuredMemoryBackendId(opts) ?? "local-markdown-sqlite",
     async remember(kind, text, verified = false) {
       if (!noteKinds.includes(kind) || !text.trim()) throw new Error("A writable layer and note are required");
       if (kind === "scam-forensics" && verified !== true) throw new Error("Only verified incidents may be shared");

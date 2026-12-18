@@ -52,6 +52,8 @@ const ENV_REF_PREFIX = "env:";
 const ISSUE_TITLE = "Memory backend unavailable, using the local store";
 
 export interface MemoryOptions {
+  /** Layer-specific callers must never send notes to an unscoped legacy plugin. */
+  requireLayers?: boolean;
   db?: DatabaseSync;
   /** The `Config.memory` section to use. Default: read from the raw config.json. `null` means none. */
   config?: MemoryConfig | null;
@@ -60,7 +62,7 @@ export interface MemoryOptions {
 }
 
 /** Reads `memory` from the raw (unresolved) config document. A missing or unreadable config means no second backend. */
-export function configuredMemory(): MemoryConfig | null {
+function configuredMemory(): MemoryConfig | null {
   try {
     if (!fs.existsSync(getConfigPath())) return null;
     const section = readRawConfig().memory;
@@ -189,6 +191,7 @@ async function onExternal<T>(what: string, opts: MemoryOptions, work: (backend: 
   let secrets: string[] = [];
   try {
     const resolved = await resolveBackend(config);
+    if (opts.requireLayers && !resolved.backend.accepts) return undefined;
     if (resolved.backend.accepts && !resolved.backend.accepts(kind)) return undefined;
     secrets = resolved.secrets;
     const value = await withTimeout(work(resolved.backend), resolved.timeoutMs, what);

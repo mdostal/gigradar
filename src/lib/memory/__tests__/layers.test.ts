@@ -6,7 +6,7 @@ import { closeDb, getDb } from "../../store/db.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { intakeClientOptions } from "../../../../plugins/mnemosyne/cardea.mjs";
 import { layerMemory } from "../layers.js";
-import { copyToMemory, memoryStatus, resetMemoryForTests, syncRecordsToMemory } from "../index.js";
+import { registerMemoryBackend, unregisterMemoryBackend, copyToMemory, memoryStatus, resetMemoryForTests, syncRecordsToMemory } from "../index.js";
 import { contractRecord } from "../testing/contract.js";
 
 const config = {
@@ -114,4 +114,21 @@ it("does not count a redirected scope as a successful write", async () => {
   const memory = layerMemory({ db, dataDir, config, raise });
   expect((await memory.remember("company-positioning", "audit")).fellBack).toBe(true);
   expect((await layerMemory({ db, dataDir, config: null }).recall("company-positioning", "audit")).hits).toHaveLength(1);
+});
+
+it("does not send layer notes or scheduling queries to a legacy plugin", async () => {
+  const save = vi.fn();
+  const search = vi.fn();
+  const id = "legacy-unscoped";
+  registerMemoryBackend({ id, create: () => ({ id, save, search }) });
+  try {
+    const memory = layerMemory({ dataDir, db, config: { backend: id }, raise });
+    expect((await memory.remember("company-positioning", "audit")).backend).toBeNull();
+    expect((await memory.recall("company-positioning", "audit")).hits).toHaveLength(1);
+    await memory.schedulingRules("Monday");
+    expect(search).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  } finally {
+    unregisterMemoryBackend(id);
+  }
 });

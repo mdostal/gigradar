@@ -51,7 +51,8 @@ export interface MemoryHit {
 export interface MemoryBackend {
   /** The id `Config.memory.backend` selects. */
   readonly id: string;
-  /** Unsupported kinds stay local, including unscoped queries. */
+  /** Opt into isolated layers. Enforce purpose and scope in save/search.
+   * Unsupported kinds stay local, including unscoped queries. */
   accepts?(kind: string | undefined): boolean;
   /** Stores a record. Throws on failure; never reports a write that did not happen. */
   save(record: MemoryRecord): Promise<void>;
