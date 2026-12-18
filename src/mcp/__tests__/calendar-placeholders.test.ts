@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { connectedClient, useIsolatedGigradarHome } from "./mcp-test-helpers.js";
 
 useIsolatedGigradarHome();
@@ -10,8 +10,30 @@ async function callJson(client: Awaited<ReturnType<typeof connectedClient>>["cli
   return JSON.parse(text);
 }
 
+afterEach(() => vi.useRealTimers());
+
 describe("calendar placeholder MCP tools", () => {
+  it("ignores newsletters, hides holds that are over, and dismisses them in one call", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-15T10:00:00.000Z"), toFake: ["Date"] });
+    const { client, close } = await connectedClient();
+    try {
+      const text = "I'll call you at 3pm today.";
+      expect(await callJson(client, "detect_unscheduled_call_placeholder", { text, channel: "mail", contactHandle: "no-reply@email.claude.com" }))
+        .toEqual({ action: "ignored_no_signal" });
+      expect(await callJson(client, "detect_unscheduled_call_placeholder", { text, channel: "mail", contactHandle: "Dana <dana@company.example>" }))
+        .toMatchObject({ action: "created" });
+
+      vi.setSystemTime(Date.parse("2026-12-17T10:00:00.000Z"));
+      expect(await callJson(client, "list_calendar_placeholders", {})).toEqual({ placeholders: [] });
+      expect(await callJson(client, "dismiss_stale_calendar_placeholders", {})).toEqual({ dismissed: { expired: 1, automated: 0 } });
+      expect(await callJson(client, "list_calendar_placeholders", { activeOnly: false })).toMatchObject({ placeholders: [{ status: "dismissed" }] });
+    } finally {
+      await close();
+    }
+  });
+
   it("detects, lists, confirms, delegates to Cardea, reconciles, and audits placeholders", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-15T10:00:00.000Z"), toFake: ["Date"] });
     const { client, close } = await connectedClient();
     try {
       const detected = (await callJson(client, "detect_unscheduled_call_placeholder", {

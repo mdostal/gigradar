@@ -11,11 +11,11 @@ useIsolatedGigradarHome();
 
 type Step = { sessionId: string; done: boolean; call?: { callId: number; tool: string; args: Record<string, unknown> }; outcome?: Record<string, unknown> };
 
-function seed(): string {
-  recordScan([{ sourceId: "example-board", gigs: [
-    makeGig({ sourceId: "example-board", externalId: "4000001", title: "Staff Platform Engineer", company: "Example Robotics", url: "https://job-boards.greenhouse.io/examplerobotics/jobs/4000001" }),
+function seed(externalId = "4000001", company = "Example Robotics"): string {
+  recordScan([{ sourceId: "example-board", isFullScan: false, gigs: [
+    makeGig({ sourceId: "example-board", externalId, title: "Staff Platform Engineer", company, url: `https://job-boards.greenhouse.io/${company.toLowerCase().replace(/ /g, "")}/jobs/${externalId}` }),
   ] }]);
-  return "example-board:4000001";
+  return `example-board:${externalId}`;
 }
 
 describe("t3 apply tools", () => {
@@ -29,6 +29,30 @@ describe("t3 apply tools", () => {
       saveConfig(validConfigDoc({ autoFire: { killSwitch: true, rules: [] } }) as never);
       const stopped = parseJsonResult(await client.callTool({ name: "t3_apply_start", arguments: { platform: "greenhouse" } })) as Step;
       expect(stopped).toMatchObject({ done: true, outcome: { ran: false, reason: "kill-switch" } });
+    } finally {
+      await close();
+    }
+  });
+
+  it("reports per-application resume tailoring from the config, or as this run asked (#463)", async () => {
+    const onApproval = { submitPolicy: { default: "on-approval" } };
+    const { client, close } = await connectedClient();
+    const outcomeOf = async (args: Record<string, unknown>) => {
+      let step = parseJsonResult(await client.callTool({ name: "t3_apply_start", arguments: { platform: "greenhouse", ...args } })) as Step;
+      for (let i = 0; !step.done && i < 10; i += 1) {
+        step = parseJsonResult(await client.callTool({ name: "t3_apply_step", arguments: { sessionId: step.sessionId, callId: step.call!.callId, error: "net::ERR_FAILED" } })) as Step;
+      }
+      return step.outcome;
+    };
+    try {
+      saveConfig(validConfigDoc({ ...onApproval, apply: { tailorResumePerApplication: true } }) as never);
+      const gigKey = seed();
+      expect(parseJsonResult(await client.callTool({ name: "get_apply_overview", arguments: {} }))).toMatchObject({ tailorResumePerApplication: true });
+      await client.callTool({ name: "enqueue_application", arguments: { gigKey } });
+      // The listing here has no description, so the stored resume is kept and the reason given.
+      expect(await outcomeOf({})).toMatchObject({ ran: true, resumeTailoring: { requested: true, tailoredResumeId: null, reason: expect.stringMatching(/too short/) } });
+      await client.callTool({ name: "enqueue_application", arguments: { gigKey: seed("4000002", "Example Optics") } });
+      expect(await outcomeOf({ tailorResumePerApplication: false })).toMatchObject({ ran: true, resumeTailoring: { requested: false } });
     } finally {
       await close();
     }
@@ -54,7 +78,7 @@ describe("t3 apply tools", () => {
       let last = parseJsonResult(await step({ callId: 2, error: "net::ERR_NAME_NOT_RESOLVED" })) as Step;
       // The engine may close or reveal the tab first; answer whatever else it asks until the run ends.
       for (let i = 0; !last.done && i < 10; i += 1) last = parseJsonResult(await step({ callId: last.call!.callId, result: {} })) as Step;
-      expect(last).toMatchObject({ done: true, outcome: { ran: true, gigKey, submitAttempted: false } });
+      expect(last).toMatchObject({ done: true, outcome: { ran: true, gigKey, submitAttempted: false, resumeUsed: null, resumeTailoring: { requested: false } } });
       expect(String((last.outcome as { reasons: string[] }).reasons.join(" "))).toMatch(/ERR_NAME_NOT_RESOLVED/);
       expect(listApplyAttempts({ gigKey })).toHaveLength(1);
 

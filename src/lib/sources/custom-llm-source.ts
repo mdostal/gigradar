@@ -49,6 +49,12 @@
 // (the tool schema, no-fabricated-data discipline, prompt-injection
 // delimiting) lives in custom-source-recipe.ts — this file is just the
 // cache-then-fallback orchestration plus the Source/auth wiring.
+//
+// WORKDAY CAREER SITES SKIP ALL OF IT (#463): a `settings.url` on
+// <tenant>.wdN.myworkdayjobs.com is read from Workday's own public JSON
+// endpoint (workday-cxs.ts), with no browser, LLM call or credential.
+// `customAuth: "browser-session"` opts a site out of that: its openings are
+// behind a sign-in the public endpoint does not have.
 import { chromium, type Page } from "playwright";
 import type { Source } from "./source.js";
 import type { Gig, Profile, SourceConfig } from "../types.js";
@@ -56,6 +62,7 @@ import { deriveRecipeAndExtract, extractWithRecipe, followPagination, readRecipe
 import { withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { resolveAllowedOrigins } from "./origins.js";
+import { fetchWorkdayOpenings, workdayBoardFromUrl } from "./workday-cxs.js";
 import type { LlmCredential } from "../config/env-store.js";
 
 const MODULE_PREFIX = "gigradar custom-llm-source";
@@ -179,6 +186,9 @@ export const customLlmSource: Source = {
         (page) => extractViaRecipeOrDerive(page, cfg, hint, credential),
       );
     }
+
+    const workday = workdayBoardFromUrl(url);
+    if (workday) return fetchWorkdayOpenings(cfg.id, workday);
 
     const browser = await chromium.launch({ headless: true });
     try {

@@ -65,6 +65,7 @@ export function careerMemoryRecord(node: CareerNode, opts: { db?: DatabaseSync }
     match: `${node.name} ${node.kind} ${node.summary ?? ""}`,
     fields: {
       nodeKind: node.kind,
+      confirmationState: node.confirmationState,
       name: node.name,
       validFrom: node.validFrom,
       validTo: node.validTo,

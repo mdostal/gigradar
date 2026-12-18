@@ -433,6 +433,31 @@ CREATE TABLE IF NOT EXISTS mailbox_seen_ids (
   PRIMARY KEY (mailbox, message_id)
 ) STRICT;
 
+-- How far each recurring Gmail pass has read one account (#463), so the
+-- next pass asks only for newer mail. \`account\` is the mailbox address for
+-- the follow-up sweep and the source id for the digest pass.
+-- \`read_through\` is when the last complete pass started; a pass that
+-- failed partway does not move it. \`history_read_at\` is when the
+-- follow-up sweep finished reading back to the oldest application.
+CREATE TABLE IF NOT EXISTS mailbox_cursors (
+  account TEXT NOT NULL,
+  pass TEXT NOT NULL CHECK (pass IN ('followups', 'digest')),
+  read_through TEXT NOT NULL,
+  history_read_at TEXT,
+  PRIMARY KEY (account, pass)
+) STRICT;
+
+-- The listings found in one digest email (#463). An email never changes, so
+-- it is read and sent to the LLM once; a later scan takes the same listings
+-- from here. JSON of Gig[], before the source's title filter.
+CREATE TABLE IF NOT EXISTS digest_listings (
+  source_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  gigs TEXT NOT NULL,
+  read_at TEXT NOT NULL,
+  PRIMARY KEY (source_id, message_id)
+) STRICT;
+
 -- Receipt filing (#295): every message gigradar moved out of an inbox, or
 -- would move in a dry run. One row per message; \`message_id\` is the id
 -- the sweep knows the message by (\`inbox_followups.message_id\`).
@@ -1085,6 +1110,31 @@ CREATE TABLE IF NOT EXISTS cardea_handoff_events (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_cardea_handoff_events_pid ON cardea_handoff_events(placeholder_id);
+CREATE TABLE IF NOT EXISTS funnel_batches (
+  id TEXT PRIMARY KEY,
+  plugin TEXT NOT NULL,
+  opportunity TEXT NOT NULL,
+  target TEXT NOT NULL,
+  approved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  dispatch TEXT,
+  dispatch_approved_at TEXT,
+  sent_at TEXT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS funnel_outcomes (
+  batch_id TEXT NOT NULL REFERENCES funnel_batches(id),
+  event_id TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  synced_at TEXT,
+  PRIMARY KEY(batch_id, event_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS funnel_cursors (
+  plugin TEXT PRIMARY KEY,
+  cursor TEXT NOT NULL
+) STRICT;
+
 ${MARKET_FORENSICS_SCHEMA_SQL}
 `;
 

@@ -1870,6 +1870,14 @@ read-only.
 
 ## Custom LLM sources (`llm-custom-sources` epic)
 
+**Workday sites skip all of this (#463).** A custom source whose `url` is
+`https://<tenant>.wdN.myworkdayjobs.com/<site>` is read from the site's
+public JSON endpoint (`POST /wday/cxs/<tenant>/<site>/jobs`,
+`src/lib/sources/workday-cxs.ts`): no browser, LLM credential, recipe or
+sign-in. The search text and filters in the URL are kept. At most 1000
+openings are read; a page that fails after others were read throws a
+`PartialSourceFetchError`. `customAuth: "browser-session"` opts out.
+
 The biggest fix to this repo's core/user-layer boundary rule since it was
 written: an owner can point gigradar at **any** job site — Monster, a niche
 board, gun.io, anything — purely through `config.json`, with `kind:
@@ -2638,9 +2646,14 @@ across all channels.
   `empty`, else the claimed item. With the cap used up it still hands out
   an item flagged `needsCheck`, and only such an item: checking it adds no
   application the cap has not already counted.
-- **Daily tally.** `applyTally({byDay: true})` gives attempt counts by UTC
-  day, platform and status; the Applied page and the read-only MCP tool
-  `get_apply_tally` show it.
+- **Daily tally.** `applyTally({byDay: true})` gives counts by UTC day,
+  platform and status; the Applied page and the read-only MCP tool
+  `get_apply_tally` show it. `submitted` counts each gig once a day across
+  `apply_attempts` and `applications`, since an application sent in a
+  browser or imported from a tracker has no attempt row (#463). One with
+  no known send date (`date_known = 0`) is not counted.
+  `submissionsOnDay()` is the same count for one day, and is what the
+  Today strip, `/apply`, `/applied` and `get_apply_overview` show.
 - **`recordApplyResult()`** finishes the attempt and completes the queue
   item in one transaction. On `rate-limited` it also calls
   `deferPlatform()`, which writes the platform's hold: nothing on that
@@ -3380,6 +3393,15 @@ Replies to applications are read from the owner's mailboxes. A mailbox is a
   (`gmail-sweep.ts` or `imap-sweep.ts`) and hands the messages to the same
   `recordInboxMessages()`. Callers loop over the enabled mailboxes; one
   failing does not stop the others.
+- **Incremental reads (#463).** `mailbox_cursors` holds, per mailbox and
+  pass, how far mail was last read completely. A Gmail sweep reads from
+  there, 3 to 30 days back (`mailWindowDays()`), and only that read decides
+  success; older history is then read once with the time left, resuming on
+  the next sweep. The digest source keeps its own cursor and each email's
+  extracted listings (`digest_listings`), so an email costs one LLM call
+  ever. It stops itself at 50 seconds, before the runner's 60-second
+  deadline, and hands over what it read as a `PartialSourceFetchError`.
+  Both read a few emails at a time (`mapLimited()`).
 - **Health.** Each read writes a `mailbox_runs` row (outcome, the
   mailbox's address, message count, error text with no secret in it).
   `mailCoverage(sources)` turns the latest runs into a `MailboxStatus` per
@@ -3632,7 +3654,7 @@ touches a browser: the caller passes `openActuator`.
 | `drainApplyQueue(...)` | Repeats until the queue is empty, the cap is reached, the platform says stop, or `max` items ran. |
 | `answerNeeded(id, {answer, topic})` | Saves the owner's answer to answer memory, writes it to the career graph as owner-confirmed evidence on every node it names, closes the inbox item, requeues what waited only on it. |
 | `markApplicationSent(id)` / `requeueApplication(id)` | The owner's two answers for a parked application: it went through, or it did not. |
-| `applyOverview(config)` | The queue by platform (counts, cap, left today, hold), open questions, items that need a human, filled-not-sent items, and the tally. |
+| `applyOverview(config)` | The queue by platform (counts, cap, left today, hold), open questions, items that need a human, filled-not-sent items, applications sent today (UTC), whether each gets a tailored resume, and the tally. |
 
 The engine's ports are bound like this:
 
@@ -3798,6 +3820,8 @@ and client config (T3 Code, Claude Code, Claude Desktop), not duplicated here.
 **Answer memory (`src/lib/apply/answer-memory.ts`, table `applicant_answers`).** The owner's confirmed answers to the questions application forms keep asking, one row per topic; saving a topic again replaces it. `recallAnswers(question)` matches a form question against each answer's topic, question and category (never the answer text) and returns nothing when nothing matches: an answer that is not saved is not known, and one answer is never inferred from another. `stageApplication()` passes owner-confirmed answers to `generateDraft()` as applicant data; the MCP tools `list_answers` and `remember_answer` give an agent filling a form the same read and write. The rows are personal data. They live in the owner's database, and are copied to a second memory backend only when the owner configures one (next paragraph).
 
 **Memory adapter (`src/lib/memory/`, #255).** Answer memory is stored through a `MemoryBackend`: `save(record)`, `search(query)` and an optional `remove(kind, key)` over `MemoryRecord`s (`kind`, `key`, readable `text`, the words a search may `match`, structured `fields`, `source`, `updatedAt`).
+
+[Layered memory](PANT-2984.md) adds a Markdown and SQLite facade. Plugins opt in with `accepts(kind)` and must enforce scope and purpose on every read and write. Other plugins receive no layered operations. A rejected kind stays local and never enters the sync ledger.
 
 - **The built-in backend is the SQLite store** (`local-backend.ts`). It is the default and is always written first. Each kind of record is kept by the module that owns its table, which registers a `LocalMemoryKind`; `answer-memory.ts` registers `answer` over `applicant_answers`.
 - **A second backend is a plugin chosen in config.** `Config.memory` is `{ backend, plugin?, settings?, timeoutMs? }`. `backend` is the id a `MemoryBackendPlugin` (`{ id, create(settings) }`) registered with `registerMemoryBackend()`. `plugin` is the path of a module that exports one (`memoryBackend`, `memoryBackends` or a default export); it is imported on first use, so a backend needs no core edit. The core names no backend other than `local`. Omitting `memory`, or `backend: "local"`, changes nothing.
@@ -4304,15 +4328,18 @@ next to the stored PDFs `pickResume()` chooses between.
   texts and lists the lines whose cited quotes no longer occur in their
   fact (edited or removed since).
 - **Apply loop (PANT-2813).** Off by default. With
-  `applyProfile.tailoring.enabled`, `runNextApplication()` tailors a
+  `apply.tailorResumePerApplication` (the toggle on `/apply`; when it is
+  unset, `applyProfile.tailoring.enabled`), or when one run asks for it
+  (`t3_apply_start`), `runNextApplication()` tailors a
   resume for a gig with no per-gig pick and a description of at least
   `minDescriptionChars` (default 200), and uploads `tailored:<id>` when it
   is `ready`, passing the base resume `chooseResume()` picks. A blocked
   or sparse resume, or any failure to tailor, falls back to
   `chooseResume()`. The application row records the channel, the
   `resume_used` sent (the engine's, else the file the run attached) and,
-  for a tailored one, `tailored_resume_id`. Drafts still choose among
-  stored PDFs.
+  for a tailored one, `tailored_resume_id`. The step's `resumeTailoring`
+  says whether a tailored resume was asked for, which one was used, or why
+  none was. Drafts still choose among stored PDFs.
 - MCP: `tailor_resume`, `get_tailored_resume`, `get_tailored_resume_check`
   and `attach_tailored_resume` (`src/mcp/tools/tailored-resumes.ts`).
 

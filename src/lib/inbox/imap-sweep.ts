@@ -87,6 +87,7 @@ async function readNew(session: ImapSession, seen: Set<string>, sinceMs: number)
         threadId: mail.references[0] ?? mail.messageId ?? id,
         receivedAt, sender: mail.from, subject: mail.subject, cc: mail.cc, body, assessmentDomains, networkingLinks,
         ...(calendar ? { calendar } : {}),
+        ...(mail.mailingList ? { mailingList: true } : {}),
       });
     }
   }

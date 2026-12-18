@@ -24,6 +24,8 @@ export interface NowStripData {
   nextCallLabel: string | null;
   activePluginCount: number;
   placeholders?: NowStripPlaceholder[];
+  /** Proposed holds that are over or came from an automated sender; not in `placeholders`. */
+  staleHoldCount?: number;
 }
 
 function formatLocalClock(now: Date): string {
@@ -55,10 +57,32 @@ export function NowStrip({
   const [placeholders, setPlaceholders] = useState<NowStripPlaceholder[]>(data.placeholders ?? []);
   const [holdsExpanded, setHoldsExpanded] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [staleHoldCount, setStaleHoldCount] = useState(data.staleHoldCount ?? 0);
+  const [dismissing, setDismissing] = useState<"idle" | "busy" | "failed">("idle");
 
   useEffect(() => {
     setPlaceholders(data.placeholders ?? []);
   }, [data.placeholders]);
+
+  useEffect(() => {
+    setStaleHoldCount(data.staleHoldCount ?? 0);
+  }, [data.staleHoldCount]);
+
+  const dismissStaleHolds = async () => {
+    setDismissing("busy");
+    try {
+      const resp = await fetch("/api/calendar-placeholders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "dismiss_stale" }),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      setStaleHoldCount(0);
+      setDismissing("idle");
+    } catch {
+      setDismissing("failed");
+    }
+  };
 
   const handlePlaceholderAction = async (id: string, action: "confirm" | "clear" | "hand_to_cardea") => {
     setBusyId(id);
@@ -157,6 +181,20 @@ export function NowStrip({
                 {placeholders.length} hold{placeholders.length === 1 ? "" : "s"}: {placeholders[0]!.contactName} (
                 {placeholders[0]!.windowLabel})
               </span>
+            </button>
+          )}
+
+          {staleHoldCount > 0 && (
+            <button
+              type="button"
+              disabled={dismissing === "busy"}
+              onClick={dismissStaleHolds}
+              title="Proposed holds whose time has passed, or that came from a newsletter or no-reply sender"
+              className="inline-flex items-center gap-1 rounded border border-theme-surface-border bg-theme-surface-raised px-2 py-0.5 text-theme-text-dim hover:text-theme-text disabled:opacity-50"
+            >
+              {dismissing === "failed"
+                ? "Could not dismiss holds. Try again"
+                : `Dismiss ${staleHoldCount} stale/newsletter hold${staleHoldCount === 1 ? "" : "s"}`}
             </button>
           )}
 

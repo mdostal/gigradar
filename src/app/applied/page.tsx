@@ -1,5 +1,5 @@
 import { PIPELINE_LINKS, SubNav } from "@/app/sub-nav";
-import { applyTally, listApplications } from "@/lib/store";
+import { applyTally, listApplications, submissionsOnDay } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
@@ -16,14 +16,18 @@ function timestamp(value: string) {
 export default function AppliedPage() {
   const applications = listApplications();
   const tally = applyTally({ byDay: true }).reverse();
+  const sentToday = submissionsOnDay(new Date().toISOString());
 
   return (
     <main className="mx-auto max-w-6xl p-4 sm:p-6">
       <h1 className="font-theme-heading text-2xl font-bold tracking-tight text-theme-text">Pipeline</h1>
       <SubNav label="Pipeline views" links={PIPELINE_LINKS} />
+      <p className="mt-2 text-sm text-theme-text">
+        <strong className="tabular-nums">{sentToday}</strong> sent today (UTC)
+      </p>
       <section className="mt-6" aria-labelledby="apply-attempts-heading">
-        <h2 id="apply-attempts-heading" className="text-lg font-semibold">Application attempts</h2>
-        {tally.length === 0 ? <p className="mt-2 text-brand-text-dim">No attempts recorded yet.</p> : (
+        <h2 id="apply-attempts-heading" className="text-lg font-semibold">Applications and attempts by day</h2>
+        {tally.length === 0 ? <p className="mt-2 text-brand-text-dim">Nothing recorded yet.</p> : (
           <div className="mt-2 overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead>
@@ -31,7 +35,7 @@ export default function AppliedPage() {
                   <th scope="col" className="p-2">Day (UTC)</th>
                   <th scope="col" className="p-2">Platform</th>
                   <th scope="col" className="p-2">Status</th>
-                  <th scope="col" className="p-2 text-right">Attempts</th>
+                  <th scope="col" className="p-2 text-right">Count</th>
                 </tr>
               </thead>
               <tbody>

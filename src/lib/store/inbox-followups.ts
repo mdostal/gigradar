@@ -168,6 +168,7 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
           gigKey: gig?.key,
           organization: gig?.company ?? undefined,
           receivedAt: message.receivedAt,
+          mailingList: message.mailingList,
         }, { db });
       }
       const needsSubject = classification.kind === "waiting-on-me" || (outcome !== "other" && !gig);

@@ -60,6 +60,8 @@ Day to day you drive gigradar from a [T3 Code](docs/t3-integration.md) thread (o
 
 Want gigradar's data queryable from Claude Desktop/Claude Code as well as T3? It ships an MCP server (`npm run mcp`) exposing `list_gigs`/`get_gig`/`update_gig_status`/`get_status_summary`/`run_scan` over stdio — see [`docs/mcp-setup.md`](docs/mcp-setup.md) for copy-pasteable client config.
 
+[Layered memory](docs/PANT-2984.md) covers standalone Markdown notes, optional Mnemosyne sync, Cardea intake search and offline retrieval comparisons.
+
 ## Add a source (the whole extension story)
 
 ```ts

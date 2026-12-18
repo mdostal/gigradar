@@ -309,6 +309,21 @@ export function platformSubmissionTimes(platform: string, sinceIso: string, opts
   return rows.map((r) => r.t);
 }
 
+/**
+ * Every application known to be sent, as (gig_key, platform, t): each
+ * attempt that ended `submitted`, plus each recorded application
+ * (`applications`) with no such attempt, whose platform is its `channel`.
+ * Most applications are recorded directly, without an attempt (#463). An
+ * application with no known send date (`date_known = 0`) is left out: its
+ * stored time is when gigradar first saw it.
+ */
+const SUBMISSIONS = `
+  SELECT gig_key, platform, ${ATTEMPT_TIME} AS t FROM apply_attempts WHERE status = 'submitted'
+  UNION ALL
+  SELECT gig_key, channel AS platform, submitted_at AS t FROM applications a
+    WHERE date_known = 1
+      AND NOT EXISTS (SELECT 1 FROM apply_attempts s WHERE s.gig_key = a.gig_key AND s.status = 'submitted')`;
+
 export interface ApplyTallyRow {
   /** UTC date (YYYY-MM-DD) the attempts ended on. Only present with `byDay`. */
   day?: string;
@@ -318,21 +333,41 @@ export interface ApplyTallyRow {
 }
 
 /**
- * Attempt counts by platform and status (and by UTC day with `byDay`),
- * optionally only those after `sinceIso`. Sorted by day, platform, status.
+ * Counts by platform and status (and by UTC day with `byDay`), optionally
+ * only after `sinceIso`. Sorted by day, platform, status. `submitted`
+ * counts applications sent, recorded with or without an attempt, each gig
+ * once (once per day with `byDay`, under the platform it was first sent
+ * on); every other status counts attempts.
  */
 export function applyTally(filter: { sinceIso?: string; byDay?: boolean } = {}, opts: DbOption = {}): ApplyTallyRow[] {
   const db = opts.db ?? getDb();
-  const day = `substr(${ATTEMPT_TIME}, 1, 10)`;
-  const where = filter.sinceIso === undefined ? "" : `WHERE ${ATTEMPT_TIME} > ?`;
-  const group = filter.byDay ? `${day}, platform, status` : "platform, status";
+  const since = filter.sinceIso === undefined ? [] : [iso(filter.sinceIso)];
+  const after = since.length ? "WHERE t > ?" : "";
+  const group = filter.byDay ? "day, platform, status" : "platform, status";
   const rows = db
     .prepare(
-      `SELECT ${filter.byDay ? `${day} AS day, ` : ""}platform, status, COUNT(*) AS count
-       FROM apply_attempts ${where} GROUP BY ${group} ORDER BY ${group}`,
+      `SELECT ${filter.byDay ? "substr(t, 1, 10) AS day, " : ""}platform, status, COUNT(*) AS count FROM (
+         SELECT * FROM (SELECT platform, status, ${ATTEMPT_TIME} AS t FROM apply_attempts WHERE status <> 'submitted') ${after}
+         UNION ALL
+         SELECT platform, 'submitted' AS status, MIN(t) AS t FROM (${SUBMISSIONS}) ${after}
+           GROUP BY gig_key${filter.byDay ? ", substr(t, 1, 10)" : ""}
+       ) GROUP BY ${group} ORDER BY ${group}`,
     )
-    .all(...(filter.sinceIso === undefined ? [] : [iso(filter.sinceIso)])) as unknown as ApplyTallyRow[];
+    .all(...since, ...since) as unknown as ApplyTallyRow[];
   return rows.map((r) => ({ ...(filter.byDay ? { day: r.day } : {}), platform: r.platform, status: r.status, count: r.count }));
+}
+
+/**
+ * Applications sent on the UTC day `at` falls in, each gig once: the sum of
+ * applyTally({ byDay: true })'s `submitted` rows for that day. The one
+ * number behind every "sent today".
+ */
+export function submissionsOnDay(at: string | undefined, opts: DbOption = {}): number {
+  const db = opts.db ?? getDb();
+  const row = db
+    .prepare(`SELECT COUNT(DISTINCT gig_key) AS total FROM (${SUBMISSIONS}) WHERE substr(t, 1, 10) = ?`)
+    .get(iso(at).slice(0, 10)) as { total: number };
+  return row.total;
 }
 
 export interface ApplyAttemptFilter {

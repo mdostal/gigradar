@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { GMAIL_PROVIDER, GMAIL_SEND_PROVIDER } from "@/lib/auth/oauth-providers/gmail";
 import { redirectUriFor } from "@/lib/auth/oauth2";
-import { DEFAULT_SUBMIT_DAILY_CAP } from "@/lib/apply/submit-policy";
+import { submitPolicySummary } from "@/lib/apply/submit-policy";
 import { readEnvVar } from "@/lib/config/env-store";
 import { readRawConfig } from "@/lib/config/save";
 import { GMAIL_CLIENT_ID_VAR, GMAIL_CLIENT_SECRET_VAR } from "@/lib/inbox/mailbox-setup";
@@ -29,12 +29,12 @@ function record(value: unknown): Record<string, unknown> {
 export default async function SettingsPage() {
   const data = await loadConfigPageData();
   const raw = readRawConfig();
-  const submitPolicy = record(raw.submitPolicy);
+  const policy = submitPolicySummary(raw);
   const killSwitch = Boolean(record(raw.autoFire).killSwitch);
   const schedule = record(raw.schedule);
   const glance = [
-    { label: "Submit mode", value: typeof submitPolicy.default === "string" ? submitPolicy.default : "graduated" },
-    { label: "Daily cap", value: String(typeof submitPolicy.dailyCap === "number" ? submitPolicy.dailyCap : DEFAULT_SUBMIT_DAILY_CAP) },
+    { label: "Submit mode", value: policy.mode },
+    { label: "Daily cap", value: String(policy.dailyCap) },
     { label: "Kill switch", value: killSwitch ? "▲ On: sending halted" : "Off", tone: killSwitch ? "text-theme-err-fg" : "text-theme-text" },
     { label: "Schedule", value: typeof schedule.cron === "string" ? schedule.cron : "Not scheduled" },
     { label: "Theme", value: resolveUiTheme(raw.uiTheme) },

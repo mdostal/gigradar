@@ -26,6 +26,20 @@ export function resolveSubmitDailyCap(policy: SubmitPolicyConfig | undefined, ov
   return override?.dailyCap ?? policy?.dailyCap ?? DEFAULT_SUBMIT_DAILY_CAP;
 }
 
+/**
+ * The policy's default mode and daily cap, as the dashboard names them.
+ * Reads the raw (unresolved, possibly malformed) config document.
+ */
+export function submitPolicySummary(raw: Record<string, unknown>): { mode: string; dailyCap: number } {
+  const policy = typeof raw.submitPolicy === "object" && raw.submitPolicy !== null
+    ? (raw.submitPolicy as Record<string, unknown>)
+    : {};
+  return {
+    mode: typeof policy.default === "string" ? policy.default : LEGACY_DEFAULT_SUBMIT_MODE,
+    dailyCap: typeof policy.dailyCap === "number" ? policy.dailyCap : DEFAULT_SUBMIT_DAILY_CAP,
+  };
+}
+
 export interface ResolvedSubmitMode {
   mode: SubmitMode;
   /** Where the mode came from, for the decision's reasons. */

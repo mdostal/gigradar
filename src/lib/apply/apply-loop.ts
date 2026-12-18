@@ -27,7 +27,7 @@ import { normalizeTopic, recallAnswers, rememberAnswer, type ApplicantAnswer } f
 import { answerQuestionKey } from "./answer-question.js";
 import { checkApplicationResearchGate, ensureApplicationResearch, type ResearchGateResult } from "../research/public-info.js";
 import { evaluateAutoFire } from "./autofire.js";
-import { chooseResume } from "./resume-choice.js";
+import { chooseResume, tailorsResumePerApplication } from "./resume-choice.js";
 import { readRawConfig } from "../config/save.js";
 import { resumeHeaderFromConfig, tailorResume, tailoredResumeFile, type ResumeHeader } from "../documents/tailored-resume.js";
 import { loadBaseResume } from "../documents/base-resume.js";
@@ -71,6 +71,7 @@ import {
   requeueAnswered,
   resolveNeedsAnswer,
   startApplyAttempt,
+  submissionsOnDay,
   withTransaction,
   type DbOption,
   type StoredApplyQueueItem,
@@ -101,6 +102,8 @@ export interface ApplyLoopOptions extends DbOption {
    * A headless runner leaves this unset: nobody can take over its page.
    */
   handOff?(item: StoredApplyQueueItem, verification: NonNullable<ApplyResult["humanVerification"]>, actuator: FormActuator): boolean | Promise<boolean>;
+  /** Tailor a resume to each listing in this run, or do not, whatever the config says (tailorsResumePerApplication()). */
+  tailorResumePerApplication?: boolean;
   /**
    * The header of a tailored resume (`applyProfile.tailoring`). Defaults to
    * the unresolved config document (readRawConfig()): an `env:` value is
@@ -117,7 +120,17 @@ export interface ApplyLoopOptions extends DbOption {
 
 export type ApplyLoopStep =
   | { ran: false; reason: "kill-switch" | "cap-reached" | "deferred" | "in-flight" | "empty"; detail: string; availableAt: string | null }
-  | { ran: true; item: StoredApplyQueueItem; attemptId: number; result: ApplyResult; ignored: boolean; deferredUntil: string | null };
+  | { ran: true; item: StoredApplyQueueItem; attemptId: number; result: ApplyResult; ignored: boolean; deferredUntil: string | null; resumeTailoring: ResumeTailoringOutcome };
+
+/** What became of the per-application resume in one run. */
+export interface ResumeTailoringOutcome {
+  /** Whether this run was to tailor a resume to the listing. */
+  requested: boolean;
+  /** The tailored resume given to the form; null when the stored resume choice was used, or the run stopped first. */
+  tailoredResumeId: number | null;
+  /** Why a requested resume was not used; null when it was, or none was requested. */
+  reason: string | null;
+}
 
 const nowIso = (opts: { now?: () => string }): string => opts.now?.() ?? new Date().toISOString();
 
@@ -275,6 +288,11 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     { db, now: nowIso(opts) },
   );
 
+  let resumeTailoring: ResumeTailoringOutcome = {
+    requested: tailorsResumePerApplication(config, opts.tailorResumePerApplication),
+    tailoredResumeId: null,
+    reason: null,
+  };
   const finish = async (reported: ApplyResult, duplicateOf?: number | null): Promise<ApplyLoopStep> => {
     // The submit control was clicked and no confirmation was seen: the
     // application may or may not have gone through. Retrying could send it
@@ -309,7 +327,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
       },
       { db, now: nowIso(opts), config },
     );
-    return { ran: true, item: recorded.item, attemptId, result, ignored: recorded.ignored, deferredUntil: recorded.deferredUntil };
+    return { ran: true, item: recorded.item, attemptId, result, ignored: recorded.ignored, deferredUntil: recorded.deferredUntil, resumeTailoring };
   };
   const raiseCheckIssue = (): Promise<unknown> =>
     raiseIssue(
@@ -367,11 +385,18 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   // matching rule, else the default (resume-choice.ts). With resumes stored
   // but none chosen, nothing opens: a site would otherwise send whichever
   // file it used last. The driver then checks the review step shows it.
-  // With `applyProfile.tailoring` on and no pick for this gig, a resume
+  // With per-application tailoring on and no pick for this gig, a resume
   // tailored to the listing goes first when it passes the grounding gate.
   const storedResumes = config.applyProfile?.resumes ?? [];
   const override = getResumeOverride(item.gigKey, { db });
-  const tailored = override ? null : await tailoredResumeFor(item.gigKey, gig, config, opts);
+  let tailored: { id: string; fileRef: string } | null = null;
+  if (resumeTailoring.requested) {
+    const outcome = override
+      ? { file: null, recordId: null, reason: "you picked a resume for this gig" }
+      : await tailoredResumeFor(item.gigKey, gig, config, opts);
+    tailored = outcome.file;
+    resumeTailoring = { requested: true, tailoredResumeId: outcome.recordId, reason: outcome.reason };
+  }
   const resumeChoice = chooseResume(gig, config.applyProfile, override);
   const stored = storedResumes.find((record) => record.id === resumeChoice.resumeId);
   const resume = tailored ?? (stored ? { id: stored.id, fileRef: stored.path } : undefined);
@@ -487,26 +512,29 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
 }
 
 /**
- * The tailored resume file to upload for this gig (PANT-2813), or null to
- * use the stored resume choice: tailoring is off, the description is too
- * short to tailor to, or the resume did not pass the grounding gate or the
- * richness gate (`sparse`, PANT-2816). The stored resume the rules choose
- * gives each employer's bullets first. A failure to tailor never stops the
+ * The tailored resume file to upload for this gig (PANT-2813), or why the
+ * stored resume choice is used instead: the description is too short to
+ * tailor to, or the resume did not pass the grounding gate or the richness
+ * gate (`sparse`, PANT-2816). The stored resume the rules choose gives each
+ * employer's bullets first. A failure to tailor never stops the
  * application.
  */
-async function tailoredResumeFor(gigKey: string, gig: Pick<Gig, "title" | "description">, config: Config, opts: ApplyLoopOptions): Promise<{ id: string; fileRef: string } | null> {
+async function tailoredResumeFor(gigKey: string, gig: Pick<Gig, "title" | "description">, config: Config, opts: ApplyLoopOptions): Promise<
+  { file: { id: string; fileRef: string }; recordId: number; reason: null } | { file: null; recordId: null; reason: string }
+> {
+  const useStored = (reason: string) => ({ file: null, recordId: null, reason });
   const tailoring = config.applyProfile?.tailoring;
-  if (!tailoring?.enabled) return null;
-  if ((gig.description ?? "").trim().length < (tailoring.minDescriptionChars ?? 200)) return null;
+  if ((gig.description ?? "").trim().length < (tailoring?.minDescriptionChars ?? 200)) return useStored("the listing's description is too short to tailor to");
   try {
     const db = opts.db ?? getDb();
     const header = opts.resumeHeader ? opts.resumeHeader() : resumeHeaderFromConfig(readRawConfig());
     const baseResume = await loadBaseResume(gig, config.applyProfile);
-    const { record } = tailorResume(gigKey, { db, header, template: tailoring.template, now: nowIso(opts), baseResume });
-    if (record.status !== "ready") return null;
-    return tailoredResumeFile(record.id, { db, ...(opts.tailoredResumeDir ? { dir: opts.tailoredResumeDir } : {}) });
-  } catch {
-    return null;
+    const { record } = tailorResume(gigKey, { db, header, template: tailoring?.template, now: nowIso(opts), baseResume });
+    if (record.status !== "ready") return useStored(`tailored resume ${record.id} is ${record.status}`);
+    const file = tailoredResumeFile(record.id, { db, ...(opts.tailoredResumeDir ? { dir: opts.tailoredResumeDir } : {}) });
+    return { file, recordId: record.id, reason: null };
+  } catch (e) {
+    return useStored(`tailoring failed: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 
@@ -733,7 +761,7 @@ function careerGraphContext(question: string, opts: DbOption) {
 }
 
 /** Everything the dashboard and the MCP overview show: the queue by platform, what waits on the owner, and the tally. */
-export function applyOverview(config: Pick<Config, "apply">, opts: DbOption & { now?: string; sinceIso?: string } = {}) {
+export function applyOverview(config: Pick<Config, "apply" | "applyProfile">, opts: DbOption & { now?: string; sinceIso?: string } = {}) {
   const now = opts.now ?? new Date().toISOString();
   const queue = listApplyQueue({}, { db: opts.db });
   const platforms = new Map<string, ApplyPlatformOverview>();
@@ -785,6 +813,10 @@ export function applyOverview(config: Pick<Config, "apply">, opts: DbOption & { 
         i.lastStatus !== "filled" &&
         !(i.lastStatus === "needs-answer" && openQuestionGigs.has(`${i.gigKey}\u0000${i.platform}`)),
     ),
+    /** Whether each application is to go out with a resume tailored to its listing. */
+    tailorResumePerApplication: tailorsResumePerApplication(config),
+    /** Applications sent this UTC day, on any platform, however they were recorded. */
+    submittedToday: submissionsOnDay(now, { db: opts.db }),
     tally: applyTally({ sinceIso: opts.sinceIso }, { db: opts.db }),
   };
 }

@@ -8,7 +8,7 @@ import { applyOverview } from "@/lib/apply/apply-loop";
 import { readRawConfig } from "@/lib/config/save";
 import { listApplyAttempts, listApplyQueue, type StoredApplyQueueItem } from "@/lib/store";
 import type { Config } from "@/lib/types";
-import { answerNeededAction, dismissNeededAction, markSentAction, requeueApplyItemAction, saveLetterSettingsAction } from "./actions";
+import { answerNeededAction, dismissNeededAction, markSentAction, requeueApplyItemAction, saveLetterSettingsAction, setResumeTailoringAction } from "./actions";
 
 import { coverLetterChoices, coverLetterForms, defaultCoverLetterSettings, recommendCoverLetter } from "@/lib/apply/cover-letter";
 import { listCoverLetterSettings } from "@/lib/store/cover-letters";
@@ -22,9 +22,10 @@ const when = (value: string) => <time dateTime={value}>{dateTime.format(new Date
 
 const BUTTON = "rounded border border-brand-border px-3 py-1 text-sm hover:bg-brand-surface";
 
-function applyLimits(): Pick<Config, "apply"> {
+function applyLimits(): Pick<Config, "apply" | "applyProfile"> {
   try {
-    return { apply: (readRawConfig() as { apply?: Config["apply"] } | undefined)?.apply };
+    const raw = readRawConfig() as Partial<Pick<Config, "apply" | "applyProfile">> | undefined;
+    return { apply: raw?.apply, applyProfile: raw?.applyProfile };
   } catch {
     // No config yet: the built-in limits apply.
     return {};
@@ -86,6 +87,17 @@ export default async function ApplyPage() {
       <p className="mt-1 text-brand-text-dim">
         The apply queue. Whether a filled form is sent follows your submit policy; a captcha, sign-in or code always comes to you.
       </p>
+      <p className="mt-2 text-sm">
+        <strong className="tabular-nums">{overview.submittedToday}</strong> sent today (UTC)
+      </p>
+      <form action={setResumeTailoringAction} className="mt-3 flex flex-wrap items-center gap-3 text-sm">
+        <input type="hidden" name="enabled" value={overview.tailorResumePerApplication ? "false" : "true"} />
+        <span>
+          Resume for each application: <strong>{overview.tailorResumePerApplication ? "tailored to the listing" : "your stored resume"}</strong>
+          {overview.tailorResumePerApplication && <span className="text-brand-text-dim"> (your stored resume when a tailored one is not ready)</span>}
+        </span>
+        <button type="submit" className={BUTTON}>{overview.tailorResumePerApplication ? "Use stored resumes" : "Tailor each resume"}</button>
+      </form>
 
       <section className="mt-6" aria-labelledby="apply-queue-heading">
         <h2 id="apply-queue-heading" className="text-lg font-semibold">Queue by platform</h2>

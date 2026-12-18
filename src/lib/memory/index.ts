@@ -52,6 +52,8 @@ const ENV_REF_PREFIX = "env:";
 const ISSUE_TITLE = "Memory backend unavailable, using the local store";
 
 export interface MemoryOptions {
+  /** Layer-specific callers must never send notes to an unscoped legacy plugin. */
+  requireLayers?: boolean;
   db?: DatabaseSync;
   /** The `Config.memory` section to use. Default: read from the raw config.json. `null` means none. */
   config?: MemoryConfig | null;
@@ -183,12 +185,14 @@ async function reportFailure(config: MemoryConfig, what: string, error: unknown,
  * when none is configured, and `{ok: false}` (after raising an issue) when
  * it is configured but could not be used.
  */
-async function onExternal<T>(what: string, opts: MemoryOptions, work: (backend: MemoryBackend) => Promise<T>): Promise<{ ok: true; id: string; value: T } | { ok: false; id: string } | undefined> {
+async function onExternal<T>(what: string, opts: MemoryOptions, work: (backend: MemoryBackend) => Promise<T>, kind?: string): Promise<{ ok: true; id: string; value: T } | { ok: false; id: string } | undefined> {
   const config = opts.config === undefined ? configuredMemory() : opts.config;
   if (!config || config.backend === LOCAL_MEMORY_BACKEND_ID) return undefined;
   let secrets: string[] = [];
   try {
     const resolved = await resolveBackend(config);
+    if (opts.requireLayers && !resolved.backend.accepts) return undefined;
+    if (resolved.backend.accepts && !resolved.backend.accepts(kind)) return undefined;
     secrets = resolved.secrets;
     const value = await withTimeout(work(resolved.backend), resolved.timeoutMs, what);
     return { ok: true, id: config.backend, value };
@@ -225,7 +229,7 @@ function bestEffort(work: () => void): void {
 export async function copyToMemory(record: MemoryRecord, opts: MemoryOptions = {}): Promise<MemoryWriteResult> {
   const config = resolveConfig(opts);
   if (!config) return { backend: null, fellBack: false };
-  const result = await onExternal("save", { ...opts, config }, (backend) => backend.save(record));
+  const result = await onExternal("save", { ...opts, config }, (backend) => backend.save(record), record.kind);
   if (result?.ok) bestEffort(() => markSynced(config, record, { db: opts.db }));
   return { backend: result?.id ?? null, fellBack: result ? !result.ok : false };
 }
@@ -245,7 +249,7 @@ export function mirrorToMemory(record: MemoryRecord, opts: MemoryOptions = {}): 
 export function mirrorRemovalToMemory(kind: string, key: string, opts: MemoryOptions = {}): void {
   const config = resolveConfig(opts);
   if (config) bestEffort(() => forgetSynced(config, kind, key, opts.db));
-  const write = onExternal("remove", opts, async (backend) => (backend.remove ? backend.remove(kind, key) : false)).catch(() => undefined);
+  const write = onExternal("remove", opts, async (backend) => (backend.remove ? backend.remove(kind, key) : false), kind).catch(() => undefined);
   pendingWrites.add(write);
   void write.finally(() => pendingWrites.delete(write));
 }
@@ -270,10 +274,10 @@ export interface MemorySearchResult {
 }
 
 /** Searches the configured second backend, or the local store when there is none or it fails. Never throws for a backend failure. */
-export async function searchMemory(query: MemoryQuery, opts: MemoryOptions = {}): Promise<MemorySearchResult> {
-  const result = await onExternal("search", opts, (backend) => backend.search(query));
+export async function searchMemory(query: MemoryQuery, opts: MemoryOptions = {}, local = () => localMemoryBackend({ db: opts.db }).searchSync(query)): Promise<MemorySearchResult> {
+  const result = await onExternal("search", opts, (backend) => backend.search(query), query.kind);
   if (result?.ok) return { hits: result.value, backend: result.id, fellBack: false };
-  return { hits: localMemoryBackend({ db: opts.db }).searchSync(query), backend: LOCAL_MEMORY_BACKEND_ID, fellBack: !!result };
+  return { hits: local(), backend: LOCAL_MEMORY_BACKEND_ID, fellBack: !!result };
 }
 
 /** The id of the configured second backend, or null. Reads config only; loads nothing. */
@@ -321,8 +325,16 @@ export async function syncRecordsToMemory(records: Iterable<MemoryRecord>, opts:
       out.unchanged += 1;
       continue;
     }
-    if (!opts.dryRun) {
+    if (opts.dryRun) {
+      const eligible = await onExternal("preview", { ...opts, config }, async () => true, record.kind);
+      if (!eligible) continue;
+      if (!eligible.ok) {
+        out.stopped = true;
+        continue;
+      }
+    } else {
       const result = await copyToMemory(record, { ...opts, config });
+      if (!result.backend) continue;
       if (result.fellBack) {
         out.stopped = true;
         continue;

@@ -133,7 +133,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `merge_gigs` | write, idempotent, destructive | Merge `duplicateKey` into `keepKey`. Returns the local snapshot ID. If both gigs have a draft, the kept gig's active draft takes precedence and undo restores the other draft. |
 | `undo_gig_merge` | write, idempotent | Undo a merge by ID. Refuses to overwrite subsequent edits to records touched by the merge. |
 | `retry_source` | write, open-world | Re-fetch one source and resolve its issues if it now works. |
-| `test_custom_source` | write, open-world | Try a custom LLM source URL once and show what it would extract. Persists nothing. |
+| `test_custom_source` | write, open-world | Try a custom source URL once and show what it would extract. Persists nothing. A Workday career site (`<tenant>.wdN.myworkdayjobs.com/<site>`) needs no LLM credential. |
 | `generate_draft` | write | Stage a draft (LLM) for a gig, optionally with a `resumeId`. |
 | `update_draft_content` | write | Edit a draft's cover text and answers. Only while it is a `draft`. |
 | `set_draft_status` | write, open-world | Approve or reject a draft. Under the `on-approval` mode, approving submits it (when the source has a submit adapter). |
@@ -141,20 +141,20 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `check_submit` | write | Ask whether an agent that fills the form itself may send this one: give the gig `key`, or the job `url` from any channel (a LinkedIn post or repost, a board listing or out-link, the employer's ATS page) with `company` and `title`. Reports `alreadyApplied` and the `priorApplications` that matched: the same ATS job or listing at any age, or the same employer and normalised title within 90 days, including imported and tracker-recorded applications. Allowed only when the policy fires and nothing matched. Records the decision; reserves nothing. |
 | `list_application_due` | read-only | List application deadlines, replies needed, applications awaiting a response and networking follow-ups, ordered by time. |
 | `get_daily_brief` | read-only | The daily brief per line of work (config group), or one line with `groupId`: the top new opportunities ranked by pay, fit and closing date, the actions due from the owner, and what happened since yesterday. Stores nothing; the scheduler builds the top list. |
-| `get_apply_tally` | read-only | Count application attempts by UTC day, platform and status, optionally after a timestamp. |
+| `get_apply_tally` | read-only | Count applications by UTC day, platform and status, optionally after a timestamp. `submitted` counts each gig once a day, from the attempt log and the recorded applications together, so one recorded without an attempt counts too. |
 | `list_company_caps` | read-only | Show effective employer limits and their sources. |
 | `set_company_cap` | write, idempotent | Save an employer rolling limit below explicit config in priority. |
 | `clear_company_hold` | write, idempotent | Release the employer freeze while preserving rolling limits. |
 | `get_company_slot_plan` | read-only | Show how an employer's remaining slots are spent: locked, waitlisted and held-back roles with fit scores and reasons. |
 | `lock_company_roles` | write, idempotent | Pin the roles you want at one employer; they take its slots at once and survive rebalancing, siblings are waitlisted. |
-| `get_apply_overview` | read-only | The apply loop at a glance: per-platform queue counts, daily cap, what is left today, any hold, open questions, items that need you, filled-not-sent forms, and the tally. |
+| `get_apply_overview` | read-only | The apply loop at a glance: per-platform queue counts, daily cap, what is left today, any hold, open questions, items that need you, filled-not-sent forms, how many were sent today (UTC), whether each application gets a tailored resume, and the tally. |
 | `list_apply_queue` | read-only | Queued applications in run order, filterable by state, platform or gig. |
 | `enqueue_application` | write, open-world | Put a known gig on the apply queue. Sends nothing; the runner fills the form later and the submit policy decides the send. Reads the live listing and employer pages first when there is no fresh public research; under `researchGate.applicationsMode: "required"` a failed or login-walled read returns `{ blocked: true, research }` with the next step. See [Research gate](research-gate.md). |
 | `research_public_info` | write, open-world | Read the public pages about a gig (listing plus same-origin careers/FAQ/policy links), a company, an agency or a funding program with the SSRF-safe fetcher and save the dossier: facts with their page and evidence, a published per-employer cap saved as a `research` cap, live pay text checked for unit mismatches, funding contradictions flagged. A login wall is saved as `blocked-login` with no facts. |
 | `get_research_dossier` | read-only | The saved public research for a subject and whether the research gate lets an application or outreach through now, with the next step when it does not. |
 | `bypass_research_gate` | write, idempotent | Record the owner's reason to go ahead without a verified dossier (e.g. the site needs a login). Kept on the dossier as the audit trail; expires with `researchGate.cacheTtlHours`. |
 | `report_browser_apply` | write, idempotent | Record a browser-observed saved form, verbatim questions, a platform limit or remaining reserve slots. Use the same report ID for retries. Results appear on Apply. |
-| `t3_apply_start` | write, open-world | T3 Code only. Run the next queued application for a platform in T3's own preview browser, in a background tab (shadow focus). Returns the first `preview_*` call for the agent to make; the submit policy decides the send; a CAPTCHA, sign-in or code reveals the tab to you. See [T3 integration](t3-integration.md#applying-in-t3s-browser-pant-2014). |
+| `t3_apply_start` | write, open-world | T3 Code only. Run the next queued application for a platform in T3's own preview browser, in a background tab (shadow focus). Returns the first `preview_*` call for the agent to make; the submit policy decides the send; `tailorResumePerApplication` overrides the config's `apply.tailorResumePerApplication` for this run; a CAPTCHA, sign-in or code reveals the tab to you. See [T3 integration](t3-integration.md#applying-in-t3s-browser-pant-2014). |
 | `t3_apply_step` | write, open-world | Hand the result (or error) of that `preview_*` call back; returns the next call, or the run's outcome. |
 | `list_needs_answer` | read-only | Form questions no saved answer covered, each asked once, with the gigs waiting on it. |
 | `answer_needed` | write, idempotent | Record your answer to one of those: saved to answer memory, the item closed, the waiting applications requeued. |
@@ -176,11 +176,12 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `mark_scheduling_answered` | write, idempotent | Close a request after answering directly. |
 | `set_scheduling_policy` | write, idempotent | Set manual, on-approval or auto with named senders or stages. |
 | `confirm_scheduling_booking` | write, idempotent | Create or update the interview round using a confirmed time with an offset and the meeting URL. |
-| `list_calendar_placeholders` | read-only | List active or historical unscheduled call/message calendar placeholders and busy holds. |
+| `list_calendar_placeholders` | read-only | List active or historical unscheduled call/message calendar placeholders and busy holds. Active leaves out holds whose time is over and ones proposed from automated or newsletter mail. |
 | `get_calendar_placeholder_audit_log` | read-only | Read the append-only audit log and Cardea handoff events for calendar placeholders. |
 | `detect_unscheduled_call_placeholder` | write, idempotent | Detect an unscheduled call/ping signal, cross-check the calendar, and create a deduped `[GigRadar Hold]` placeholder. |
 | `reconcile_calendar_placeholder` | write, idempotent | Reconcile a formal calendar invite against matching active placeholders without duplicating busy blocks. |
 | `act_on_calendar_placeholder` | write, idempotent | Confirm, clear/undo (GigRadar-managed events only), or hand a calendar placeholder to Cardea. |
+| `dismiss_stale_calendar_placeholders` | write, idempotent | Dismiss every proposed hold whose time is over or that came from automated or newsletter mail. Confirmed holds are kept. |
 | `list_interview_rounds` | read-only | The interview rounds of one application, or all. |
 | `save_interview_round` | write | Add a round (`gigKey` + `type`) or change one (`roundId`); a time is stored with its IANA zone. |
 | `ingest_interview_invite` | write, idempotent | Create or update a round from a calendar invite's `.ics` text. |
