@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "layers": {
+    "career": {"scope":"gigradar:career-graph", "service":"private", "write":"owner-confirmed"},
+    "company-positioning": {"scope":"gigradar:company-positioning", "service":"private", "write":"owner"},
+    "pipeline-learnings": {"scope":"gigradar:pipeline-learnings", "service":"private", "write":"owner"},
+    "scam-forensics": {"scope":"gigradar:scam-forensics", "service":"intake", "write":"verified", "readers":["gigradar","cardea"]},
+    "calendar-rules": {"scope":"personal:calendar-rules", "service":"calendar", "write":false, "purpose":"scheduling"},
+    "answer": {"store":"applicant_answers", "service":"local"}
+  }
+}

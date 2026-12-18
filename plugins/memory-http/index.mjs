@@ -150,6 +150,8 @@ export function createHttpMemoryBackend(settings = {}, context = {}) {
   const requireVector = settings.requireVector !== false;
 
   const scope = setting(settings, "scope");
+  const strict = settings.strictScope === true;
+  if (strict && !scope) throw new Error("strict memory requires a scope");
   const tag = setting(settings, "tag") ?? "gigradar";
   const status = setting(settings, "status") ?? "confirmed";
   if (!STATUSES.includes(status)) throw new Error(`memory-http: settings.status must be one of ${STATUSES.join(", ")}`);
@@ -186,6 +188,7 @@ export function createHttpMemoryBackend(settings = {}, context = {}) {
       const root = base.href.endsWith("/") ? base.href : `${base.href}/`;
       response = await fetch(new URL(path.replace(/^\//, ""), root), {
         method,
+        ...(strict ? { redirect: "error" } : {}),
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs),
@@ -201,7 +204,7 @@ export function createHttpMemoryBackend(settings = {}, context = {}) {
       data = undefined;
     }
     if (!response.ok) {
-      const detail = data && typeof data.error === "string" ? `: ${data.error.slice(0, 200)}` : "";
+      const detail = !strict && data && typeof data.error === "string" ? `: ${data.error.slice(0, 200)}` : "";
       throw new Error(`memory-http: ${method} ${path} returned ${response.status}${detail}`);
     }
     if (data === undefined || data === null || typeof data !== "object") throw new Error(`memory-http: ${method} ${path} did not return JSON`);
@@ -267,7 +270,7 @@ export function createHttpMemoryBackend(settings = {}, context = {}) {
 
     /** Stores the record as a note. The service is append-only: a record saved again adds a note, it does not replace one. */
     async save(record) {
-      await guarded(() =>
+      const receipt = await guarded(() =>
         call(
           "POST",
           "/remember",
@@ -282,6 +285,9 @@ export function createHttpMemoryBackend(settings = {}, context = {}) {
           writeToken,
         ),
       );
+      if (strict && (receipt.scope !== scope || receipt.remembered !== true || receipt.rerouted)) {
+        throw new Error("Memory service did not confirm the requested scope");
+      }
     },
 
     async search(query) {
@@ -289,13 +295,18 @@ export function createHttpMemoryBackend(settings = {}, context = {}) {
       if (limit <= 0 || !String(query.text ?? "").trim()) return [];
       // More than `limit` is asked for when a kind is wanted, since other kinds are filtered out afterwards.
       const ask = query.kind ? limit * 3 : limit;
-      const result = await guarded(() => call("POST", "/recall", { query: query.text, limit: ask, hits: ask, ...(scope ? { scope } : {}) }, token));
+      const result = await guarded(() => call("POST", "/recall", { query: query.text, ...(strict ? { escalate: false } : {}), limit: ask, hits: ask, ...(scope ? { scope } : {}) }, token));
+      if (strict && !Array.isArray(result.scopes)) throw new Error("Invalid scoped recall");
       const hits = [];
       for (const group of Array.isArray(result.scopes) ? result.scopes : []) {
+        if (strict && group?.scope !== scope) continue;
         for (const found of Array.isArray(group?.hits) ? group.hits : []) {
           if (!found || typeof found.text !== "string") continue;
+          if (strict && found.scope != null && found.scope !== scope) continue;
           const note = parseNote(found.text);
           if (!note.text) continue;
+          // Externally managed read-only scopes can contain native notes.
+          if (strict && !note.kind && settings.nativeKind === query.kind) note.kind = query.kind;
           if (query.kind && note.kind !== query.kind) continue;
           hits.push({
             kind: note.kind,
