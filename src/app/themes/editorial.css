@@ -16,9 +16,9 @@
   --surface-border-strong: #c9b990;
   --text-primary: #2b2418;
   --text-secondary: #6c6250;
-  --text-faint: #948a76;
+  --text-faint: #726a5b;
   --accent: #3e4c6e;
-  --accent-ink: #2f3a56;
+  --accent-ink: #ffffff;
   --accent-dim: #e4e7f0;
 
   --font-heading: "Iowan Old Style", "Palatino Linotype", Palatino, "URW Palladio L", Georgia, "Times New Roman", serif;
@@ -35,9 +35,9 @@
     --surface-border-strong: #574a2c;
     --text-primary: #ece2ce;
     --text-secondary: #b6a98e;
-    --text-faint: #857a63;
+    --text-faint: #968d79;
     --accent: #9fb0dd;
-    --accent-ink: #c2cfec;
+    --accent-ink: #06110d;
     --accent-dim: #303a52;
   }
 }
@@ -50,8 +50,8 @@
   --surface-border-strong: #574a2c;
   --text-primary: #ece2ce;
   --text-secondary: #b6a98e;
-  --text-faint: #857a63;
+  --text-faint: #968d79;
   --accent: #9fb0dd;
-  --accent-ink: #c2cfec;
+  --accent-ink: #06110d;
   --accent-dim: #303a52;
 }

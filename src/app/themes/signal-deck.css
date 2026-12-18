@@ -13,49 +13,49 @@
  * theme-invariant, defined once in globals.css root.
  */
 [data-theme="signal-deck"] {
-  --page-bg: #0a1310;
-  --surface-bg: #121e19;
+  --page-bg: var(--gr-color-canvas);
+  --surface-bg: var(--gr-color-surface);
   --surface-bg-raised: #17251f;
   --surface-border: #24352c;
   --surface-border-strong: #34493d;
-  --text-primary: #e6ece7;
+  --text-primary: var(--gr-color-neutral);
   --text-secondary: #9bb2a3;
-  --text-faint: #668072;
-  --accent: #4fa8d8;
-  --accent-ink: #071a20;
+  --text-faint: #7a9184;
+  --accent: var(--gr-color-primary);
+  --accent-ink: var(--gr-color-ink);
   --accent-dim: rgba(79, 168, 216, 0.14);
 
   --font-heading: "Oxanium Variable", ui-sans-serif, sans-serif;
   --font-body: "IBM Plex Sans Variable", ui-sans-serif, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --font-mono: var(--gr-typography-font-mono), ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 }
 
 @media (prefers-color-scheme: light) {
   [data-theme="signal-deck"]:not([data-theme-mode="dark"]) {
     --page-bg: #f0f4f2;
-    --surface-bg: #ffffff;
+    --surface-bg: var(--gr-color-paper);
     --surface-bg-raised: #e8efeb;
     --surface-border: #cdd9d3;
     --surface-border-strong: #aec0b7;
-    --text-primary: #0e1c17;
+    --text-primary: var(--gr-color-light-ink);
     --text-secondary: #4c6459;
-    --text-faint: #82998d;
-    --accent: #1c7fa8;
-    --accent-ink: #ffffff;
+    --text-faint: #5e6e66;
+    --accent: var(--gr-color-light-action);
+    --accent-ink: var(--gr-color-paper);
     --accent-dim: rgba(28, 127, 168, 0.1);
   }
 }
 
 [data-theme="signal-deck"][data-theme-mode="light"] {
   --page-bg: #f0f4f2;
-  --surface-bg: #ffffff;
+  --surface-bg: var(--gr-color-paper);
   --surface-bg-raised: #e8efeb;
   --surface-border: #cdd9d3;
   --surface-border-strong: #aec0b7;
-  --text-primary: #0e1c17;
+  --text-primary: var(--gr-color-light-ink);
   --text-secondary: #4c6459;
-  --text-faint: #82998d;
-  --accent: #1c7fa8;
-  --accent-ink: #ffffff;
+  --text-faint: #5e6e66;
+  --accent: var(--gr-color-light-action);
+  --accent-ink: var(--gr-color-paper);
   --accent-dim: rgba(28, 127, 168, 0.1);
 }

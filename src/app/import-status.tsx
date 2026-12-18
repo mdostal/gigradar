@@ -32,11 +32,17 @@ export function ImportStatus() {
   }, []);
 
   return (
-    <p className="mt-2 text-sm text-muted-foreground">
-      LinkedIn queue and applications log · Last synced{" "}
+    <p className="inline-flex flex-wrap items-center gap-x-1.5 rounded-md border border-theme-surface-border bg-theme-surface px-2 py-1 text-xs text-theme-text-dim">
+      <span
+        aria-hidden="true"
+        className={`inline-block h-1.5 w-1.5 rounded-full ${typeof status === "string" ? "bg-theme-status-connected" : "bg-theme-status-needslogin"}`}
+      />
+      <span>Applications log synced</span>
       {typeof status === "string" ? (
-        <time dateTime={status}>{dateFormat.format(new Date(status))} UTC</time>
-      ) : status === null ? "— no successful sync yet" : "— unavailable"}
+        <time dateTime={status} className="font-theme-mono text-theme-text">{dateFormat.format(new Date(status))} UTC</time>
+      ) : (
+        <span className="text-theme-text">{status === null ? "not yet" : "status unavailable"}</span>
+      )}
     </p>
   );
 }

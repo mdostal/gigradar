@@ -10,15 +10,25 @@ test.use({ launchOptions: { args: ["--disable-gpu"] } });
 test("the fallback page shows every kept section and no removed route still answers", async ({ page }) => {
   await page.goto("/");
 
-  await expect(page.getByRole("heading", { level: 1, name: "gigradar local page" })).toBeVisible();
-  for (const id of ["needs-you", "settings", "mail", "approved-drafts", "gigs"]) {
+  await expect(page.getByRole("heading", { level: 1, name: "Today" })).toBeVisible();
+  for (const id of ["needs-you", "settings", "approved-drafts", "gigs"]) {
     await expect(page.locator(`section#${id}`)).toBeVisible();
   }
-  // Automation: the auto-fire rules with the kill switch. LLM key form: the provider section.
+  // Automation: the auto-fire rules with the kill switch, collapsed under a one-line summary.
+  const safetySummary = page.locator("#sending-safety-controls > summary");
+  await expect(safetySummary).toContainText(/kill switch off/);
+  await safetySummary.click();
   await expect(page.getByLabel(/^Kill switch/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Save config" })).toBeVisible();
   // The apply profile has no MCP editor, so its form stays here with Automation.
   await expect(page.locator("section#settings").getByLabel("Email", { exact: true })).toHaveValue("e2e-test@example.test");
+
+  // Sources, logins, the LLM key and Gmail live on Settings.
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+  for (const id of ["connections", "mail"]) {
+    await expect(page.locator(`section#${id}`)).toBeVisible();
+  }
 
   for (const removed of ["/gigs", "/today", "/metrics", "/drafts", "/setup", "/config", "/config/profile", "/issues", "/g1/today"]) {
     const response = await page.request.get(removed);
@@ -39,7 +49,8 @@ test("the fallback page loads with every request off this machine refused", asyn
 
   await page.goto("/", { waitUntil: "networkidle" });
 
-  await expect(page.getByRole("heading", { level: 1, name: "gigradar local page" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Today" })).toBeVisible();
+  await page.locator("#sending-safety-controls > summary").click();
   await expect(page.getByLabel(/^Kill switch/)).toBeVisible();
   expect(offMachine).toEqual([]);
   expect(pageErrors).toEqual([]);
@@ -91,7 +102,7 @@ test("the kill switch saves from the fallback page, survives a reload, and leave
   const { readRawConfig } = await import("../../src/lib/config/save");
   const before = readRawConfig() as { profile: unknown; groups: unknown; applyProfile: unknown };
 
-  await page.goto("/");
+  await page.goto("/#settings");
   const killSwitch = page.getByLabel(/^Kill switch/);
   await expect(killSwitch).not.toBeChecked();
   await killSwitch.check();

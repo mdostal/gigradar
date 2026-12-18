@@ -16,6 +16,10 @@ vi.mock("../../profile-ingestion/extract.js", async (importOriginal) => ({
 
 let directory: string;
 beforeEach(async () => {
+  // A test that timed out keeps running after its afterEach: it can reopen the
+  // default DB and leave the connection behind. Start every test with none, so
+  // one slow test cannot fail the next with "getDb() already holds a connection".
+  closeDb();
   directory = await mkdtemp(join(tmpdir(), "gigradar-content-test-"));
   vi.stubEnv("XDG_DATA_HOME", directory);
   vi.mocked(fetchAndExtractLink).mockReset();

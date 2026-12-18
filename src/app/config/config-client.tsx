@@ -330,6 +330,34 @@ function showsCaptureLogin(source: DraftSource): boolean {
     (!source.isGmailDigest && !source.isImapMailbox && hasSetting("loginUrl") && hasSetting("allowedOrigins"));
 }
 
+/** One-line, non-interactive status for a collapsed source row: shape and text, never colour alone. */
+function SourceSummaryStatus({
+  source,
+  readiness,
+  hasOpenIssue,
+}: {
+  source: DraftSource;
+  readiness: SessionReadiness | undefined;
+  hasOpenIssue: boolean;
+}) {
+  const enabled = source.enabled !== false;
+  let label = "No login needed";
+  let tone = "text-theme-text-dim";
+  if (hasOpenIssue) {
+    label = "▲ Open issue";
+    tone = "text-theme-warn-fg";
+  } else if (showsCaptureLogin(source)) {
+    label = readiness === "connected" ? "● Connected" : "○ Needs login";
+    tone = readiness === "connected" ? "text-theme-ok-fg" : "text-theme-warn-fg";
+  }
+  return (
+    <span className="flex shrink-0 items-center gap-3 text-xs">
+      <span className={`font-medium ${tone}`}>{label}</span>
+      <span className="hidden text-theme-text-dim sm:inline">{enabled ? "Enabled" : "Off"}</span>
+    </span>
+  );
+}
+
 /**
  * source-login-status-badge story: an at-a-glance login-status pill per
  * source row, gated on showsCaptureLogin() (a source that doesn't need
@@ -361,19 +389,19 @@ function SourceStatusBadge({
   onStartCapture: () => void;
 }) {
   if (!showsCaptureLogin(source)) {
-    return <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-theme-text-dim">No login needed</span>;
+    return <span className="rounded-full bg-theme-surface-raised px-2 py-0.5 text-xs font-medium text-theme-text-dim">No login needed</span>;
   }
   if (readiness === "connected") {
     return (
       <span className="flex items-center gap-1.5">
-        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-700">Connected</span>
-        {hasOpenIssue && <span className="text-xs text-amber-700">Has an open issue — see Issues</span>}
+        <span className="rounded-full bg-theme-ok-bg px-2 py-0.5 text-xs font-medium text-theme-ok-fg">Connected</span>
+        {hasOpenIssue && <span className="text-xs text-theme-warn-fg">Has an open issue — see Issues</span>}
       </span>
     );
   }
   return (
     <span className="flex items-center gap-1.5">
-      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-700">Needs login</span>
+      <span className="rounded-full bg-theme-warn-bg px-2 py-0.5 text-xs font-medium text-theme-warn-fg">Needs login</span>
       <button type="button" onClick={onStartCapture} className="text-xs font-medium text-theme-accent hover:underline">
         Run login capture
       </button>
@@ -763,7 +791,7 @@ function CaptureLoginControl({
     const busy = state.status !== "waiting";
     const checking = readiness?.status === "checking";
     return (
-      <div className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+      <div className="mt-2 rounded-md border border-theme-warn-border bg-theme-warn-bg p-3 text-sm text-theme-warn-fg">
         <p>
           A browser window opened — log in to {sourceId}, then click &ldquo;I&rsquo;m done&rdquo;.
         </p>
@@ -781,13 +809,13 @@ function CaptureLoginControl({
           )}
         </div>
         {readiness?.status === "done" && (
-          <p role="status" className={`mt-2 text-xs ${readiness.ready ? "text-green-700" : "text-amber-800"}`}>
+          <p role="status" className={`mt-2 text-xs ${readiness.ready ? "text-theme-ok-fg" : "text-theme-warn-fg"}`}>
             {readiness.ready ? "✓ " : ""}
             {readiness.note}
           </p>
         )}
         {readiness?.status === "error" && (
-          <p role="alert" className="mt-2 text-xs text-red-700">
+          <p role="alert" className="mt-2 text-xs text-theme-err-fg">
             {readiness.message}
           </p>
         )}
@@ -806,17 +834,17 @@ function CaptureLoginControl({
         {state.status === "starting" ? "Opening browser…" : "Capture login"}
       </button>
       {state.status === "success" && (
-        <p role="status" className="mt-1 text-xs text-green-700">
+        <p role="status" className="mt-1 text-xs text-theme-ok-fg">
           Captured — saved to {state.path} and written to this source&rsquo;s settings.
         </p>
       )}
       {state.status === "success-portunus" && (
-        <p role="status" className="mt-1 text-xs text-green-700">
+        <p role="status" className="mt-1 text-xs text-theme-ok-fg">
           Captured — stored in Portunus for {sourceId}.
         </p>
       )}
       {state.status === "error" && (
-        <p role="alert" className="mt-1 text-xs text-red-700">
+        <p role="alert" className="mt-1 text-xs text-theme-err-fg">
           {state.message}
         </p>
       )}
@@ -945,9 +973,9 @@ function EmbeddedCaptureControl({
   if (isActive && state.status !== "idle" && state.status !== "success" && state.status !== "success-portunus" && state.status !== "error") {
     const busy = state.status !== "waiting";
     return (
-      <div className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+      <div className="mt-2 rounded-md border border-theme-warn-border bg-theme-warn-bg p-3 text-sm text-theme-warn-fg">
         <p>Log in to {sourceId} below, then click &ldquo;I&rsquo;m done&rdquo;.</p>
-        <div ref={paneRef} className="mt-2 h-[480px] w-full rounded-md border border-dashed border-amber-400 bg-white" />
+        <div ref={paneRef} className="mt-2 h-[480px] w-full rounded-md border border-dashed border-theme-warn-border bg-white" />
         <div className="mt-2 flex gap-2">
           <button type="button" onClick={handleFinish} disabled={busy} className={captureButtonClass}>
             {state.status === "finishing" ? "Finishing…" : "I'm done"}
@@ -972,17 +1000,17 @@ function EmbeddedCaptureControl({
         Capture login
       </button>
       {state.status === "success" && (
-        <p role="status" className="mt-1 text-xs text-green-700">
+        <p role="status" className="mt-1 text-xs text-theme-ok-fg">
           Captured — saved to {state.path} and written to this source&rsquo;s settings.
         </p>
       )}
       {state.status === "success-portunus" && (
-        <p role="status" className="mt-1 text-xs text-green-700">
+        <p role="status" className="mt-1 text-xs text-theme-ok-fg">
           Captured — stored in Portunus for {sourceId}.
         </p>
       )}
       {state.status === "error" && (
-        <p role="alert" className="mt-1 text-xs text-red-700">
+        <p role="alert" className="mt-1 text-xs text-theme-err-fg">
           {state.message}
         </p>
       )}
@@ -1011,7 +1039,7 @@ type ApiKeyUIState =
 // ---------------------------------------------------------------------------
 
 const inputClass =
-  "w-full rounded-md border border-theme-surface-border px-2 py-1.5 text-sm text-theme-text placeholder:text-theme-text-dim focus:border-slate-500 focus:outline-none";
+  "w-full rounded-md border border-theme-surface-border px-2 py-1.5 text-sm text-theme-text placeholder:text-theme-text-dim focus:border-theme-surface-border-strong focus:outline-none";
 const labelClass = "block text-sm font-medium text-theme-text";
 const sectionClass = "rounded-lg border border-theme-surface-border bg-theme-surface p-4";
 
@@ -1113,7 +1141,7 @@ function SettingsEditor({
             <button
               type="button"
               onClick={() => onChange(pairs.filter((_, idx) => idx !== i))}
-              className="shrink-0 text-xs text-red-600 hover:underline"
+              className="shrink-0 text-xs text-theme-tier-red hover:underline"
             >
               Remove
             </button>
@@ -1217,7 +1245,7 @@ function StringListEditor({
             <button
               type="button"
               onClick={() => onChange(values.filter((_, idx) => idx !== i))}
-              className="shrink-0 text-xs text-red-600 hover:underline"
+              className="shrink-0 text-xs text-theme-tier-red hover:underline"
             >
               Remove
             </button>
@@ -1248,13 +1276,13 @@ function CheckboxField({
   /**
    * Defaults to the theme-driven text color, correct on this component's
    * normal (theme) surface. The kill-switch checkbox below sits on a
-   * hardcoded `bg-red-50` alert box instead — same as every other
-   * red/amber alert box in this file (e.g. the two other `bg-red-50`
-   * blocks and the `bg-amber-50` ones), all of which pair their fixed
+   * hardcoded `bg-theme-err-bg` alert box instead — same as every other
+   * red/amber alert box in this file (e.g. the two other `bg-theme-err-bg`
+   * blocks and the `bg-theme-warn-bg` ones), all of which pair their fixed
    * light background with a fixed dark text color rather than a theme
    * token. This one was the sole exception (found live: `text-theme-text`
    * resolves to a pale color in the dark "radar" theme, unreadable
-   * against a light-pink box regardless of theme) — pass `text-red-900`
+   * against a light-pink box regardless of theme) — pass `text-theme-err-fg`
    * at that one call site instead of changing every CheckboxField user.
    */
   labelClassName?: string;
@@ -1471,7 +1499,7 @@ function AutoFireRulesEditor({
               <button
                 type="button"
                 onClick={() => onChange(rules.filter((_, idx) => idx !== i))}
-                className="shrink-0 text-xs text-red-600 hover:underline"
+                className="shrink-0 text-xs text-theme-tier-red hover:underline"
               >
                 Remove rule
               </button>
@@ -1490,15 +1518,15 @@ function AutoFireRulesEditor({
                 <span
                   className={`rounded-full px-2 py-0.5 text-xs font-medium ${
                     s.approvedCount >= minApprovals
-                      ? "bg-green-100 text-green-800"
-                      : "bg-slate-100 text-theme-text"
+                      ? "bg-green-100 text-theme-ok-fg"
+                      : "bg-theme-surface-raised text-theme-text"
                   }`}
                 >
                   {s.approvedCount}/{r.minApprovals || 0} approved —{" "}
                   {s.approvedCount >= minApprovals ? "graduated" : "not yet graduated"}
                 </span>
               )}
-              {s.status === "error" && <span className="text-xs text-red-700">{s.message}</span>}
+              {s.status === "error" && <span className="text-xs text-theme-err-fg">{s.message}</span>}
             </div>
           </div>
         );
@@ -1577,6 +1605,8 @@ export function ConfigClient({
 }) {
   const sourcesWithOpenIssues = new Set(sourcesWithOpenIssuesList);
   const [draft, setDraft] = useState<DraftConfig>(() => configToDraft(initial));
+  /** Index of the source whose "Remove source" was clicked once and now asks to confirm. */
+  const [armedRemove, setArmedRemove] = useState<number | null>(null);
   const savedAutomation = useRef(draft);
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -2004,23 +2034,23 @@ export function ConfigClient({
       {error && (
         <div
           role="alert"
-          className="whitespace-pre-wrap rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800"
+          className="whitespace-pre-wrap rounded-md border border-theme-err-border bg-theme-err-bg p-3 text-sm text-theme-err-fg"
         >
           {error}
         </div>
       )}
       {savedAt && !error && (
-        <div role="status" className="rounded-md border border-green-300 bg-green-50 p-3 text-sm text-green-800">
+        <div role="status" className="rounded-md border border-theme-ok-border bg-theme-ok-bg p-3 text-sm text-theme-ok-fg">
           Saved.
         </div>
       )}
       {gmailBanner?.kind === "connected" && (
-        <div role="status" className="rounded-md border border-green-300 bg-green-50 p-3 text-sm text-green-800">
+        <div role="status" className="rounded-md border border-theme-ok-border bg-theme-ok-bg p-3 text-sm text-theme-ok-fg">
           Gmail connected.
         </div>
       )}
       {gmailBanner?.kind === "error" && (
-        <div role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800">
+        <div role="alert" className="rounded-md border border-theme-err-border bg-theme-err-bg p-3 text-sm text-theme-err-fg">
           Gmail connection failed ({gmailBanner.code}). See docs/gmail-oauth-setup.md, or try again.
         </div>
       )}
@@ -2104,12 +2134,12 @@ export function ConfigClient({
                   </button>
                 </div>
                 {apiKeyState.status === "success" && (
-                  <p role="status" className="mt-1 text-xs text-green-700">
+                  <p role="status" className="mt-1 text-xs text-theme-ok-fg">
                     Credential saved to .env.
                   </p>
                 )}
                 {apiKeyState.status === "error" && (
-                  <p role="alert" className="mt-1 text-xs text-red-700">
+                  <p role="alert" className="mt-1 text-xs text-theme-err-fg">
                     {apiKeyState.message}
                   </p>
                 )}
@@ -2129,7 +2159,7 @@ export function ConfigClient({
           password/2FA re-entry every time.
         </p>
         {googleConnected === true && googleCaptureState.status === "idle" && (
-          <p role="status" className="mt-2 text-xs text-green-700">
+          <p role="status" className="mt-2 text-xs text-theme-ok-fg">
             Connected — re-capture below if it stops working for a source.
           </p>
         )}
@@ -2164,9 +2194,27 @@ export function ConfigClient({
         <div className="mt-3 flex flex-col gap-4">
           {draft.sources.map((source, i) => (
             // eslint-disable-next-line react/no-array-index-key
-            <div key={i} className="group rounded-md border border-theme-surface-border p-3">
-              <div className="flex items-end gap-3">
-                <label className="flex-1">
+            <details
+              key={i}
+              open={source.id.trim().length === 0}
+              className="group rounded-md border border-theme-surface-border open:bg-theme-surface"
+            >
+              <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 rounded-md px-3 py-2 transition-colors hover:bg-theme-surface-raised [&::-webkit-details-marker]:hidden">
+                <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0 text-theme-text-dim transition-transform duration-200 ease-out group-open:rotate-90 motion-reduce:transition-none">
+                  <path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <span className="min-w-0 flex-1 truncate font-medium text-theme-text">
+                  {KNOWN_SOURCES.find((known) => known.id === source.id)?.label ?? (source.id || "New source")}
+                </span>
+                <SourceSummaryStatus
+                  source={source}
+                  readiness={sessionReadiness[source.id]}
+                  hasOpenIssue={sourcesWithOpenIssues.has(source.id)}
+                />
+              </summary>
+              <div className="border-t border-theme-surface-border p-3">
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="min-w-48 flex-1">
                   <span className={labelClass}>Source</span>
                   {source.isCustom || source.isGmailDigest ? (
                     <input
@@ -2246,10 +2294,19 @@ export function ConfigClient({
                 />
                 <button
                   type="button"
-                  onClick={() => setDraft({ ...draft, sources: draft.sources.filter((_, idx) => idx !== i) })}
-                  className="shrink-0 text-xs text-red-600 hover:underline"
+                  onClick={() => {
+                    if (armedRemove !== i) {
+                      setArmedRemove(i);
+                      return;
+                    }
+                    setArmedRemove(null);
+                    setDraft({ ...draft, sources: draft.sources.filter((_, idx) => idx !== i) });
+                  }}
+                  onBlur={() => setArmedRemove((current) => (current === i ? null : current))}
+                  aria-label={armedRemove === i ? `Confirm: remove ${source.id || "this source"}` : `Remove ${source.id || "this source"}`}
+                  className={`shrink-0 rounded-md px-2 py-1 text-xs ${armedRemove === i ? "border border-theme-err-border bg-theme-err-bg font-medium text-theme-err-fg" : "text-theme-tier-red hover:underline"}`}
                 >
-                  Remove source
+                  {armedRemove === i ? "Confirm remove (save to apply)" : "Remove source"}
                 </button>
               </div>
               {source.enabled && !source.isGmailDigest && !trackerSourceIds.includes(source.id) && (
@@ -2312,13 +2369,13 @@ export function ConfigClient({
                     {testExtractionState[i]?.status === "testing" ? "Testing…" : "Test extraction now"}
                   </button>
                   {testExtractionState[i]?.status === "done" && (
-                    <p role="status" className="mt-1 text-xs text-green-700">
+                    <p role="status" className="mt-1 text-xs text-theme-ok-fg">
                       {testExtractionState[i]?.count} listing(s) found
                       {(testExtractionState[i]?.titles?.length ?? 0) > 0 && <>: {testExtractionState[i]?.titles.join(", ")}</>}
                     </p>
                   )}
                   {testExtractionState[i]?.status === "error" && (
-                    <p role="alert" className="mt-1 text-xs text-red-700">
+                    <p role="alert" className="mt-1 text-xs text-theme-err-fg">
                       {testExtractionState[i]?.message}
                     </p>
                   )}
@@ -2377,19 +2434,19 @@ export function ConfigClient({
                       )}
                       {gmailAssignState[i]?.status === "assigning" && <p className="text-xs text-theme-text-dim">Assigning…</p>}
                       {gmailAssignState[i]?.status === "error" && (
-                        <p role="alert" className="text-xs text-red-700">
+                        <p role="alert" className="text-xs text-theme-err-fg">
                           {gmailAssignState[i]?.message}
                         </p>
                       )}
                     </div>
                   )}
                   {gmailConnectedSourceIds.has(source.id) && (
-                    <p role="status" className="mt-1 text-xs text-green-700">
+                    <p role="status" className="mt-1 text-xs text-theme-ok-fg">
                       Connected
                     </p>
                   )}
                   {gmailConnectState[i]?.status === "error" && (
-                    <p role="alert" className="mt-1 text-xs text-red-700">
+                    <p role="alert" className="mt-1 text-xs text-theme-err-fg">
                       {gmailConnectState[i]?.message}
                     </p>
                   )}
@@ -2441,7 +2498,8 @@ export function ConfigClient({
               {SOURCES_OFFERING_GOOGLE_SSO.includes(source.id) && googleConnected === true && (
                 <p className="mt-1 text-xs text-theme-text-dim">Will reuse your saved Google connection above.</p>
               )}
-            </div>
+              </div>
+            </details>
           ))}
           <div className="flex items-end gap-2">
             <label className="flex-1">
@@ -2518,7 +2576,7 @@ export function ConfigClient({
           this is configured. Encrypted at rest like every other field in <code>config.json</code>.
         </p>
         {draft.applyProfile.enabled && (
-          <div className="mt-3 grid grid-cols-2 gap-3">
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label>
               <span className={labelClass}>Email</span>
               <input
@@ -2588,7 +2646,7 @@ export function ConfigClient({
                 className={inputClass}
               />
             </label>
-            <label className="col-span-2">
+            <label className="col-span-full">
               <span className={labelClass}>Headline</span>
               <input
                 type="text"
@@ -2599,7 +2657,7 @@ export function ConfigClient({
                 className={inputClass}
               />
             </label>
-            <label className="col-span-2">
+            <label className="col-span-full">
               <span className={labelClass}>Bio</span>
               <textarea
                 value={draft.applyProfile.bio}
@@ -2610,7 +2668,7 @@ export function ConfigClient({
                 className={inputClass}
               />
             </label>
-            <div className="col-span-2">
+            <div className="col-span-full">
               <StringListEditor
                 label="Other links (portfolio, GitHub, personal site, etc.)"
                 values={draft.applyProfile.links}
@@ -2638,15 +2696,15 @@ export function ConfigClient({
           source/tier pair. See docs/ARCHITECTURE.md for the full trust/decision-tree contract.
         </p>
 
-        <div className="mt-3 rounded-md border border-red-200 bg-red-50 p-3">
+        <div className="mt-3 rounded-md border border-theme-err-border bg-theme-err-bg p-3">
           <CheckboxField
             label="Kill switch (stop all automatic submissions)"
             checked={draft.autoFire.killSwitch}
             onChange={(killSwitch) => setDraft({ ...draft, autoFire: { ...draft.autoFire, killSwitch } })}
-            labelClassName="text-red-900"
+            labelClassName="text-theme-err-fg"
           />
           {initial.autoFire?.killSwitchSetBy && (
-            <p className="mt-1 text-xs text-red-900">
+            <p className="mt-1 text-xs text-theme-err-fg">
               Last {initial.autoFire.killSwitch ? "turned on" : "turned off"} by {initial.autoFire.killSwitchSetBy === "owner" ? "you" : "an agent"}
               {initial.autoFire.killSwitchSetAt ? ` at ${new Date(initial.autoFire.killSwitchSetAt).toLocaleString()}` : ""}. Agents can turn it on; only you can turn it off.
             </p>
@@ -2666,7 +2724,7 @@ export function ConfigClient({
         <button
           type="submit"
           disabled={isPending}
-          className="rounded-md border border-brand-accent bg-brand-accent px-4 py-2 text-sm font-medium text-brand-bg transition-colors hover:bg-brand-accent/90 disabled:opacity-50"
+          className="rounded-md border border-brand-accent bg-brand-accent px-4 py-2 text-sm font-medium text-theme-accent-ink transition-colors hover:bg-brand-accent/90 disabled:opacity-50"
         >
           {isPending ? "Saving…" : "Save config"}
         </button>

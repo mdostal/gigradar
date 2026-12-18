@@ -3,6 +3,7 @@
 // applications that need a human, the forms filled but not sent, and the
 // latest attempts. Reads local state only; the three forms post to the
 // server actions next door.
+import { PIPELINE_LINKS, SubNav } from "@/app/sub-nav";
 import { applyOverview } from "@/lib/apply/apply-loop";
 import { readRawConfig } from "@/lib/config/save";
 import { listApplyAttempts, listApplyQueue, type StoredApplyQueueItem } from "@/lib/store";
@@ -80,8 +81,9 @@ export default async function ApplyPage() {
   }));
 
   return (
-    <main className="mx-auto max-w-6xl p-6">
-      <h1 className="text-2xl font-bold tracking-tight">Apply</h1>
+    <main className="mx-auto max-w-6xl p-4 sm:p-6">
+      <h1 className="font-theme-heading text-2xl font-bold tracking-tight text-theme-text">Pipeline</h1>
+      <SubNav label="Pipeline views" links={PIPELINE_LINKS} />
       <p className="mt-1 text-brand-text-dim">
         The apply queue. Whether a filled form is sent follows your submit policy; a captcha, sign-in or code always comes to you.
       </p>

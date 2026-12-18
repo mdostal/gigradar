@@ -8,6 +8,7 @@ import type { IssuesBadgeInfo } from "./issues-badge";
 import { NavHeader } from "./nav-header";
 import { NowStrip, type NowStripData } from "./now-strip";
 import { AssistantsDock } from "./assistants-dock";
+import { KeyboardShortcuts } from "./keyboard-shortcuts";
 
 export function AppShell({
   children,
@@ -54,6 +55,7 @@ export function AppShell({
           onClose={() => setDockOpen(false)}
         />
       </div>
+      {!embedJanus && <KeyboardShortcuts />}
     </div>
   );
 }

@@ -22,6 +22,35 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- **Local app UI overhaul (Ariadne 3-pass + 30-persona panel).** Today leads
+  with an at-a-glance strip (needs you, ready to send, open gigs, settings)
+  and keeps only sending safety (kill switch, submit policy, auto-send rules),
+  collapsed to a one-line summary of mode, daily cap and kill switch (open
+  by default while the kill switch is on). The stale-process warning is now
+  a one-line banner that expands to the restart steps.
+  Sources, logins, the LLM key and Gmail moved to a real Settings page, and
+  the Gmail OAuth callback now lands on `/settings#mail`. Repeated issues
+  (for example several "Source fetch failed") collapse into one group with a
+  two-step "Resolve all", and every Retry/Resolve/Capture button names its
+  source. Pipeline gets a sub-nav (In conversation, Apply queue, Sent) and
+  stacked cards on phones; `/pipeline?tab=apply` redirects to `/apply`.
+  Engagements has a real empty state. Hard-coded Tailwind colours were
+  replaced with theme tokens, every theme's muted text and accent meet WCAG
+  AA, and Settings links the less-used tools (/content, /profile-assist,
+  /evals).
+- **Motion and keyboard.** Routes enter with a short rise, buttons have a
+  spring press, and `g` then a letter
+  jumps between pages (`?` lists the shortcuts, `/` focuses a page's filter).
+  All motion is off under `prefers-reduced-motion`.
+- **Faster pages.** Session readiness checks (one Portunus-backed source took
+  3.6s per render) are cached for 60s and refreshed in the background, and
+  the Profile career tree loads branches on demand (31 MB / 6.5s down to
+  about 400 KB / 0.5s on a 2,875-node graph).
+- **GitHub Pages showcase rebuilt** in the Signal Deck brand: live radar
+  hero, eight-module feature tabs, a How it works diagram, a 60-second
+  quickstart for source, Claude Code, Claude Desktop and T3, light and dark
+  themes, and reduced-motion-safe motion. Fonts are self-hosted.
+
 - **Conservative submit-policy defaults (PANT-1879).** The submit daily cap
   defaults to 3 for `auto` and `on-approval` when unset, and each override
   can set its own `dailyCap`. An agent can turn the kill switch on but never
@@ -201,6 +230,13 @@ All notable changes to this project are documented in this file.
   keep loading.
 
 ### Fixed
+
+- **Today crashed in production** ("Only plain objects… null prototypes"):
+  the mailbox applications-by-sender rows are now plain objects.
+- **A failed server action no longer dead-ends** on the global error page;
+  an in-shell error boundary keeps the nav and offers Try again.
+- **Wrong daily-cap fallback** of 8 on Settings and in the status strip; it
+  now uses the real default of 3.
 
 - **Tailored resumes are clean and role-aligned, and the apply loop can
   send them (PANT-2813, #444).** The sentence splitter no longer cuts

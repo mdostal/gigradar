@@ -36,9 +36,9 @@ export function NavHeader({ issuesBadge = null }: { issuesBadge?: IssuesBadgeInf
     <header className="sticky top-0 z-20 h-12 border-b border-brand-border bg-brand-bg/95 backdrop-blur supports-[backdrop-filter]:bg-brand-bg/90">
       <nav
         aria-label="Primary navigation"
-        className="mx-auto flex h-full max-w-[88rem] items-center justify-between gap-3 px-4"
+        className="mx-auto flex h-full max-w-6xl items-center justify-between gap-3 px-4"
       >
-        <div className="flex items-center gap-1 overflow-x-auto">
+        <div className="-mx-1 flex min-w-0 items-center gap-0.5 overflow-x-auto px-1 [scrollbar-width:none] max-sm:pr-6 max-sm:[mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)] sm:gap-1">
           {NAV_LINKS.map((link) => {
             const active =
               link.href === "/" ? pathname === "/" : pathname?.startsWith(link.href);
@@ -48,9 +48,9 @@ export function NavHeader({ issuesBadge = null }: { issuesBadge?: IssuesBadgeInf
                 href={link.href}
                 aria-current={active ? "page" : undefined}
                 className={[
-                  "flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-sm font-medium transition-colors",
+                  "flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium transition-colors motion-reduce:transition-none sm:px-2.5 sm:text-sm",
                   active
-                    ? "bg-brand-accent/15 text-brand-accent ring-1 ring-inset ring-brand-accent/30"
+                    ? "bg-brand-accent/15 text-theme-text ring-1 ring-inset ring-brand-accent/40"
                     : "text-brand-text-dim hover:bg-brand-bg-elevated hover:text-brand-text",
                 ].join(" ")}
               >
@@ -67,6 +67,15 @@ export function NavHeader({ issuesBadge = null }: { issuesBadge?: IssuesBadgeInf
             );
           })}
         </div>
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))}
+          className="hidden shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-brand-text-dim hover:bg-brand-bg-elevated hover:text-brand-text pointer-fine:inline-flex"
+          aria-label="Keyboard shortcuts"
+        >
+          <kbd className="rounded border border-brand-border px-1 font-theme-mono">?</kbd>
+          <span>Shortcuts</span>
+        </button>
       </nav>
     </header>
   );

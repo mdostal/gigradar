@@ -42,7 +42,7 @@ export function TauriVersionReadout() {
       <span
         className={
           info.channel === "dev"
-            ? "inline-flex rounded-full bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800 ring-1 ring-inset ring-amber-300"
+            ? "inline-flex rounded-full bg-theme-warn-bg px-1.5 py-0.5 font-medium text-theme-warn-fg ring-1 ring-inset ring-theme-warn-border"
             : "font-medium text-theme-text"
         }
       >

@@ -46,7 +46,9 @@
     "memory:layer": "NODE_OPTIONS=--experimental-sqlite tsx scripts/memory-layer.ts",
     "memory:benchmark": "bash scripts/memory-benchmark.sh",
     "memory:sync": "NODE_OPTIONS=--experimental-sqlite tsx scripts/memory-sync.ts",
-    "t3:install": "tsx scripts/t3-install.ts"
+    "t3:install": "tsx scripts/t3-install.ts",
+    "brand:css": "node scripts/brand-css.mjs",
+    "brand:check": "node scripts/brand-css.mjs --check"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.39",

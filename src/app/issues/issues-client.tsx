@@ -19,8 +19,8 @@ import {
 } from "./actions";
 
 const SEVERITY_BADGE_CLASS: Record<StoredIssue["severity"], string> = {
-  warning: "bg-amber-100 text-amber-800 ring-1 ring-inset ring-amber-300",
-  error: "bg-red-100 text-red-800 ring-1 ring-inset ring-red-300",
+  warning: "bg-theme-warn-bg text-theme-warn-fg ring-1 ring-inset ring-theme-warn-border",
+  error: "bg-theme-err-bg text-theme-err-fg ring-1 ring-inset ring-theme-err-border",
 };
 
 const VERIFICATION_ISSUE_TITLE = "Needs human verification";
@@ -32,6 +32,111 @@ function isApplyVerification(issue: StoredIssue): boolean {
   return (
     issue.title === APPLY_VERIFICATION_ISSUE_TITLE &&
     typeof issue.context?.applyQueueId === "number"
+  );
+}
+
+/** What an issue is about, for grouping and for unique button names: its source id when it has one, else the raising module. */
+function issueSubject(issue: StoredIssue): string {
+  const sourceId = issue.context?.sourceId;
+  return typeof sourceId === "string" && sourceId.length > 0 ? sourceId : issue.source;
+}
+
+/** Issues sharing a title collapse into one group once there are this many (e.g. seven "Source fetch failed"). */
+const GROUP_AT = 3;
+
+function groupIssues(issues: StoredIssue[]): Array<StoredIssue | { title: string; items: StoredIssue[] }> {
+  const byTitle = new Map<string, StoredIssue[]>();
+  for (const issue of issues) byTitle.set(issue.title, [...(byTitle.get(issue.title) ?? []), issue]);
+  const out: Array<StoredIssue | { title: string; items: StoredIssue[] }> = [];
+  const placed = new Set<string>();
+  for (const issue of issues) {
+    const same = byTitle.get(issue.title)!;
+    if (same.length < GROUP_AT) {
+      out.push(issue);
+    } else if (!placed.has(issue.title)) {
+      placed.add(issue.title);
+      out.push({ title: issue.title, items: same });
+    }
+  }
+  return out;
+}
+
+function ResolveAllButton({ items }: { items: StoredIssue[] }) {
+  const [armed, setArmed] = useState(false);
+  const [isPending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  function handleClick() {
+    if (!armed) {
+      setArmed(true);
+      return;
+    }
+    setError(null);
+    startTransition(async () => {
+      for (const issue of items) {
+        const result = await resolveIssueAction(issue.id);
+        if (!result.ok) {
+          setError(result.error);
+          break;
+        }
+      }
+      setArmed(false);
+    });
+  }
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        onClick={handleClick}
+        onBlur={() => !isPending && setArmed(false)}
+        disabled={isPending}
+        className={`${actionButtonClass} ${armed ? "border-theme-warn-border bg-theme-warn-bg text-theme-warn-fg" : ""}`}
+      >
+        {isPending ? "Resolving…" : armed ? `Confirm: resolve all ${items.length}` : `Resolve all ${items.length}`}
+      </button>
+      {error && <span role="alert" className="text-xs text-theme-err-fg">{error}</span>}
+    </span>
+  );
+}
+
+function IssueGroup({
+  title,
+  items,
+  captureEligibleSourceIds,
+}: {
+  title: string;
+  items: StoredIssue[];
+  captureEligibleSourceIds: Set<string>;
+}) {
+  const subjects = [...new Set(items.map(issueSubject))];
+  const severity = items.some((i) => i.severity === "error") ? "error" : "warning";
+  return (
+    <details className="group rounded-md border border-theme-surface-border">
+      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 p-3 [&::-webkit-details-marker]:hidden">
+        <span
+          aria-hidden="true"
+          className="inline-block text-theme-text-dim transition-transform duration-200 group-open:rotate-90 motion-reduce:transition-none"
+        >
+          ›
+        </span>
+        <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${SEVERITY_BADGE_CLASS[severity]}`}>
+          {severity}
+        </span>
+        <span className="font-medium text-theme-text">
+          {title} <span className="text-theme-text-dim">· {items.length}</span>
+        </span>
+        <span className="min-w-0 basis-full truncate pl-5 text-xs text-theme-text-dim sm:basis-auto sm:pl-0">
+          {subjects.join(", ")}
+        </span>
+      </summary>
+      <div className="flex flex-col gap-3 border-t border-theme-surface-border p-3">
+        <div>
+          <ResolveAllButton items={items} />
+        </div>
+        {items.map((issue) => (
+          <IssueRow key={issue.id} issue={issue} resolvable captureEligibleSourceIds={captureEligibleSourceIds} />
+        ))}
+      </div>
+    </details>
   );
 }
 
@@ -109,18 +214,19 @@ function RetryNowButton({ sourceId }: { sourceId: string }) {
         type="button"
         onClick={handleRetry}
         disabled={isPending}
+        aria-label={isPending ? `Retrying ${sourceId}` : `Retry ${sourceId} now`}
         className={actionButtonClass}
       >
         {isPending ? "Retrying…" : "Retry now"}
       </button>
       {result?.ok === true && (
-        <p role="status" className="text-xs text-green-700">
+        <p role="status" className="text-xs text-theme-ok-fg">
           ✓ Succeeded — found {result.foundCount} gig
           {result.foundCount === 1 ? "" : "s"}. Issue resolved.
         </p>
       )}
       {result?.ok === false && (
-        <p role="alert" className="text-xs text-red-700">
+        <p role="alert" className="text-xs text-theme-err-fg">
           Still failing: {result.error}
         </p>
       )}
@@ -207,7 +313,7 @@ function CaptureLoginAction({ sourceId }: { sourceId: string }) {
 
   if (state.status === "waiting") {
     return (
-      <div className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+      <div className="mt-2 rounded-md border border-theme-warn-border bg-theme-warn-bg p-3 text-sm text-theme-warn-fg">
         <p>
           A browser window opened — log in to {sourceId}, then click
           &ldquo;I&rsquo;m done&rdquo;.
@@ -249,20 +355,21 @@ function CaptureLoginAction({ sourceId }: { sourceId: string }) {
         type="button"
         onClick={handleStart}
         disabled={isPending}
+        aria-label={`Capture login for ${sourceId}`}
         className={actionButtonClass}
       >
         {isPending ? "Opening browser…" : "Capture login"}
       </button>
       {state.status === "success" && (
-        <p className="text-xs text-green-700">
+        <p className="text-xs text-theme-ok-fg">
           Captured — saved to {state.path}.
         </p>
       )}
       {state.status === "success-portunus" && (
-        <p className="text-xs text-green-700">Captured — stored in Portunus.</p>
+        <p className="text-xs text-theme-ok-fg">Captured — stored in Portunus.</p>
       )}
       {state.status === "error" && (
-        <p className="text-xs text-red-700">{state.message}</p>
+        <p className="text-xs text-theme-err-fg">{state.message}</p>
       )}
     </div>
   );
@@ -424,7 +531,7 @@ function VerificationCopilot({
       {readinessNote && (
         <p className="text-xs text-theme-text-dim">{readinessNote}</p>
       )}
-      {error && <p className="text-xs text-red-700">{error}</p>}
+      {error && <p className="text-xs text-theme-err-fg">{error}</p>}
     </div>
   );
 }
@@ -475,6 +582,7 @@ function IssueRow({
             type="button"
             onClick={handleResolve}
             disabled={isPending}
+            aria-label={`Resolve “${issue.title}” for ${issueSubject(issue)}`}
             className="shrink-0 rounded-md border border-theme-surface-border bg-theme-surface px-3 py-1.5 text-xs font-medium text-theme-text transition-colors hover:bg-theme-surface-raised disabled:opacity-50"
           >
             {isPending ? "Resolving…" : "Resolve"}
@@ -494,7 +602,7 @@ function IssueRow({
         <CaptureLoginAction sourceId={sourceDownId} />
       )}
       {sourceDownId && <RetryNowButton sourceId={sourceDownId} />}
-      {error && <p className="mt-2 text-xs text-red-700">{error}</p>}
+      {error && <p className="mt-2 text-xs text-theme-err-fg">{error}</p>}
     </div>
   );
 }
@@ -514,14 +622,23 @@ export function IssuesClient({
   return (
     <div className="mt-4 flex flex-col gap-6">
       <div className="flex flex-col gap-3">
-        {open.map((issue) => (
-          <IssueRow
-            key={issue.id}
-            issue={issue}
-            resolvable
-            captureEligibleSourceIds={eligibleIds}
-          />
-        ))}
+        {groupIssues(open).map((entry) =>
+          "items" in entry ? (
+            <IssueGroup
+              key={`group:${entry.title}`}
+              title={entry.title}
+              items={entry.items}
+              captureEligibleSourceIds={eligibleIds}
+            />
+          ) : (
+            <IssueRow
+              key={entry.id}
+              issue={entry}
+              resolvable
+              captureEligibleSourceIds={eligibleIds}
+            />
+          ),
+        )}
       </div>
 
       {resolved.length > 0 && (

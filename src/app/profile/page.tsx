@@ -4,46 +4,10 @@ import { getEvaluation } from "@/lib/store/interview-evaluations";
 import { listInterviewRounds } from "@/lib/store/interview-rounds";
 import { RecordingsInbox } from "./recordings-inbox";
 import { readProfile } from "@/lib/profile-ingestion/profile-store";
-import type { ProfileNode } from "@/lib/profile-ingestion/tree";
+import { summarize } from "./branch-data";
+import { ProfileTree } from "./profile-tree";
 
 export const dynamic = "force-dynamic";
-
-function ProfileBranch({ node }: { node: ProfileNode }) {
-  return (
-    <li className="my-2">
-      <details>
-        <summary className="cursor-pointer">
-          {node.name} <span className="text-sm opacity-75">({node.kind})</span>
-        </summary>
-        <div className="border-l pl-4">
-          {node.overrides?.map(({ topic, statement }) => (
-            <p key={topic} className="text-sm font-medium">Your rule: {statement}</p>
-          ))}
-          {node.dates.length > 1 && <p>Multiple reported date ranges</p>}
-          {node.dates.map(({ start, end, evidence, override }, index) => (
-            <p key={index}>
-              {start ?? "Unknown start"} – {end ?? "Unknown end"} ({override ? "your rule" : `${evidence.length} sources`})
-            </p>
-          ))}
-          {node.supersededDates?.map(({ start, end, evidence }, index) => (
-            <p key={index} className="text-sm line-through opacity-75">
-              {start ?? "Unknown start"} – {end ?? "Unknown end"} ({evidence.length} sources, replaced by your rule)
-            </p>
-          ))}
-          <ul>
-            {node.evidence.map(({ source, offset, passage }, index) => (
-              <li key={index} className="my-2">
-                <p className="break-all text-sm">{source} · offset {offset}</p>
-                <blockquote className="whitespace-pre-wrap">{passage}</blockquote>
-              </li>
-            ))}
-          </ul>
-          <ul>{node.children.map((child) => <ProfileBranch key={`${child.kind}:${child.name}`} node={child} />)}</ul>
-        </div>
-      </details>
-    </li>
-  );
-}
 
 export default async function ProfilePage() {
   const recordings = listEpisodes().reverse().flatMap<RecordingItem>(episode => {
@@ -61,10 +25,14 @@ export default async function ProfilePage() {
     id: r.id, label: `#${r.id} · ${r.gigKey} · ${r.type} · ${r.startsAt ?? "Unscheduled"}`,
   }));
   const snapshot = await readProfile();
-  const branches = snapshot ? [...snapshot.tree.people, ...snapshot.tree.employers, ...snapshot.tree.other] : [];
+  const groups = {
+    people: snapshot ? snapshot.tree.people.map(summarize) : [],
+    employers: snapshot ? snapshot.tree.employers.map(summarize) : [],
+    other: snapshot ? snapshot.tree.other.map(summarize) : [],
+  };
   return (
-    <main className="mx-auto max-w-4xl p-6">
-      <h1 className="text-2xl font-semibold">Career profile</h1>
+    <main className="mx-auto max-w-4xl p-4 sm:p-6">
+      <h1 className="font-theme-heading text-2xl font-bold tracking-tight text-theme-text">Career profile</h1>
       <p className="my-2">
         <a href="/profile/interview" className="underline">
           Deepen it with a career interview
@@ -102,7 +70,7 @@ export default async function ProfilePage() {
           </ul>
         </details>
       )}
-      <ul>{branches.map((node) => <ProfileBranch key={`${node.kind}:${node.name}`} node={node} />)}</ul>
+      {snapshot && <ProfileTree groups={groups} />}
     </main>
   );
 }

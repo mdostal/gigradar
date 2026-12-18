@@ -26,6 +26,15 @@ export default defineConfig({
     jsx: "automatic",
   },
   test: {
+    // Most suites open a real SQLite file (create, migrate, write, fsync). Alone
+    // they take well under a second; on a loaded host (CI runner, or several
+    // agents sharing one machine) the same test can take 20s. vitest's 5s
+    // default then fails it, and a timed-out test's body keeps running: after
+    // afterEach has closed the DB and unstubbed XDG_DATA_HOME it reopens the
+    // default DB, and the next test dies on "getDb() already holds a
+    // connection". 30s still catches a real hang.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     // Global safety net -- see vitest.setup.ts's own header comment: no
     // test should ever be able to write to the owner's real gigradar
     // database, even incidentally.

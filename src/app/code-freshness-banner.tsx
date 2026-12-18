@@ -5,12 +5,19 @@ export function CodeFreshnessBanner() {
   if (!report.hasWarnings) return null;
 
   return (
-    <div
+    <details
       role="status"
-      className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-sm text-theme-text"
+      className="group mb-3 rounded-md border border-theme-warn-border bg-amber-500/10 px-3 py-1.5 text-sm text-theme-text"
     >
-      <p className="font-medium">Stale or mismatched gigradar process detected</p>
-      <ul className="mt-1 list-disc space-y-1 pl-5 text-xs">
+      <summary className="flex cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
+        <span aria-hidden="true">▲</span>
+        <span className="font-medium">Gig Radar processes are out of step</span>
+        <span className="text-xs text-theme-text-dim">
+          {report.warnings.length} {report.warnings.length === 1 ? "issue" : "issues"} · <span className="underline group-open:hidden">how to fix</span>
+          <span className="hidden underline group-open:inline">hide</span>
+        </span>
+      </summary>
+      <ul className="mt-1.5 list-disc space-y-1 pb-1 pl-5 text-xs">
         {report.warnings.map((w, idx) => (
           <li key={`${w.kind}-${w.role ?? idx}`}>
             <span>{w.message}</span>
@@ -18,6 +25,6 @@ export function CodeFreshnessBanner() {
           </li>
         ))}
       </ul>
-    </div>
+    </details>
   );
 }

@@ -184,7 +184,7 @@ export function InterviewWorkspaceClient({
             {isGeneratingPrep ? "Generating…" : prep ? "Regenerate prep packet" : "Generate prep packet"}
           </button>
         </div>
-        {prepError && <p className="mt-2 text-sm text-red-600">{prepError}</p>}
+        {prepError && <p className="mt-2 text-sm text-theme-tier-red">{prepError}</p>}
 
         {prep ? (
           <div className="mt-4 flex flex-col gap-4">
@@ -210,7 +210,7 @@ export function InterviewWorkspaceClient({
                 prep.atsScore.parseabilityIssues.length > 0 ? (
                   <ListSection title="Resume format issues (from your saved resume)" items={prep.atsScore.parseabilityIssues} />
                 ) : (
-                  <p className="mt-2 text-sm text-green-700">No resume format issues found.</p>
+                  <p className="mt-2 text-sm text-theme-ok-fg">No resume format issues found.</p>
                 )
               ) : (
                 <p className="mt-2 text-sm text-theme-text-dim">No resume format check — save a resume on /config to get a real ATS-parseability read.</p>
@@ -265,7 +265,7 @@ export function InterviewWorkspaceClient({
       {/* Application draft -- the ONE real staged-for-review gate in this codebase (application_drafts.status). Reused here, not reinvented. */}
       <section className="mt-6 rounded-lg border border-theme-surface-border bg-theme-surface p-4">
         <h2 className="font-theme-heading text-lg font-semibold text-theme-text">Application draft</h2>
-        {draftError && <p className="mt-2 text-sm text-red-600">{draftError}</p>}
+        {draftError && <p className="mt-2 text-sm text-theme-tier-red">{draftError}</p>}
 
         {draft ? (
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
