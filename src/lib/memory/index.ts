@@ -322,7 +322,14 @@ export async function syncRecordsToMemory(records: Iterable<MemoryRecord>, opts:
       out.unchanged += 1;
       continue;
     }
-    if (!opts.dryRun) {
+    if (opts.dryRun) {
+      const eligible = await onExternal("preview", { ...opts, config }, async () => true, record.kind);
+      if (!eligible) continue;
+      if (!eligible.ok) {
+        out.stopped = true;
+        continue;
+      }
+    } else {
       const result = await copyToMemory(record, { ...opts, config });
       if (!result.backend) continue;
       if (result.fellBack) {
