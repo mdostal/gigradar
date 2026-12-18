@@ -1,0 +1,46 @@
+kind: synthetic
+layers:
+  gigradar/career-graph:
+    facts:
+      - [platform, "harbor migration platform", atlas, candidate, shipped]
+      - [stack, "atlas language", rust, atlas, uses]
+      - [role, "harbor role", engineer, candidate, role]
+    queries:
+      - ["harbor migration and language?", atlas, [platform, stack]]
+      - ["atlas language?", rust, [stack]]
+      - ["harbor role?", engineer, [role]]
+    negatives: ["wire request?"]
+    update: [role, lead, "harbor role?"]
+  gigradar/company-positioning:
+    facts:
+      - [small, "small business offer", audit, small, offer]
+      - [large, "enterprise offer", governance, large, offer]
+      - [hook, "audit headline winner", savings, audit, hook]
+    queries:
+      - ["small business offer?", audit, [small]]
+      - ["enterprise offer?", governance, [large]]
+      - ["headline winner?", savings, [hook]]
+    negatives: ["harbor role?"]
+    update: [hook, uptime, "headline winner?"]
+  gigradar/pipeline-learnings:
+    facts:
+      - [channel, "best channel return", referral, funnel, channel]
+      - [gate, "trial gate decision", skip, trial, gate]
+      - [loss, "proposal loss reason", timing, proposal, reason]
+    queries:
+      - ["best channel?", referral, [channel]]
+      - ["trial gate?", skip, [gate]]
+      - ["loss reason?", timing, [loss]]
+    negatives: ["enterprise offer?"]
+    update: [channel, email, "best channel?"]
+  gigradar/scam-forensics:
+    facts:
+      - [incident, "cobalt verified incident", wire, cobalt, signal]
+      - [policy, "wire request decision", reject, wire, action]
+      - [contact, "mist counterparty status", review, mist, status]
+    queries:
+      - ["cobalt incident?", wire, [incident]]
+      - ["wire request?", reject, [policy], hard]
+      - ["mist status?", review, [contact]]
+    negatives: ["best channel?"]
+    update: [contact, reject, "mist status?", hard]
