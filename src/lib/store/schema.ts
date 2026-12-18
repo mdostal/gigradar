@@ -1110,6 +1110,31 @@ CREATE TABLE IF NOT EXISTS cardea_handoff_events (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_cardea_handoff_events_pid ON cardea_handoff_events(placeholder_id);
+CREATE TABLE IF NOT EXISTS funnel_batches (
+  id TEXT PRIMARY KEY,
+  plugin TEXT NOT NULL,
+  opportunity TEXT NOT NULL,
+  target TEXT NOT NULL,
+  approved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  dispatch TEXT,
+  dispatch_approved_at TEXT,
+  sent_at TEXT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS funnel_outcomes (
+  batch_id TEXT NOT NULL REFERENCES funnel_batches(id),
+  event_id TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  synced_at TEXT,
+  PRIMARY KEY(batch_id, event_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS funnel_cursors (
+  plugin TEXT PRIMARY KEY,
+  cursor TEXT NOT NULL
+) STRICT;
+
 ${MARKET_FORENSICS_SCHEMA_SQL}
 `;
 
