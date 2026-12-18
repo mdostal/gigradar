@@ -1,12 +1,18 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /**
  * A <details> section that opens itself when the URL hash points at it (a
  * jump link such as "#mail"), so collapsing a heavy section never hides it
  * from a link. Closed by default unless `defaultOpen`.
+ *
+ * `defaultOpen` is only the first render's state. It often comes from live
+ * data (e.g. "open while the kill switch is on"), and a save that changes
+ * that data re-renders with a new value; following it would snap the section
+ * shut under the user, hiding the "Saved" confirmation they just earned.
+ * After mount the user (or a jump link) owns open/closed.
  */
 export function HashDetails({
   id,
@@ -25,6 +31,7 @@ export function HashDetails({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = useState(defaultOpen);
   useEffect(() => {
     const openIfTargeted = () => {
       const hash = decodeURIComponent(window.location.hash.slice(1));
@@ -44,7 +51,8 @@ export function HashDetails({
     <details
       ref={ref}
       id={id}
-      open={defaultOpen}
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
       className="group scroll-mt-28 rounded-xl border border-theme-surface-border bg-theme-surface open:bg-theme-page-bg"
     >
       <summary className="grid min-h-14 cursor-pointer list-none grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1 sm:grid-cols-[auto_1fr_auto] rounded-xl px-4 py-3 outline-offset-2 transition-colors hover:bg-theme-surface-raised [&::-webkit-details-marker]:hidden">
