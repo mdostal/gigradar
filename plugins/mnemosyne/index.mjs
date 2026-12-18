@@ -25,6 +25,7 @@ export const memoryBackend = {
       if (!clients.has(kind)) {
         clients.set(kind, createHttpMemoryBackend({
           baseUrl, scope, strictScope: true,
+          nativeKind: layers[kind].write === false ? kind : undefined,
           token: settings[service + "Token"],
           writeToken: settings[service + "WriteToken"],
           timeoutMs: settings.timeoutMs,

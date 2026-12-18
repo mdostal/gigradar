@@ -62,7 +62,7 @@ it("keeps private answers local and fences calendar reads and writes", async () 
   await expect(memory.recall("calendar-rules" as never, "policy")).rejects.toThrow();
   await expect(memory.remember("calendar-rules" as never, "policy")).rejects.toThrow();
   expect(network).not.toHaveBeenCalled();
-  notes.set("personal:calendar-rules", "[gigradar:calendar-rules:one]\nMonday");
+  notes.set("personal:calendar-rules", "Monday");
   expect((await memory.schedulingRules("policy")).hits[0]?.text).toBe("Monday");
   expect(network.mock.calls.at(-1)?.[0].port).toBe("8490");
   await memory.remember("company-positioning", "audit");
@@ -93,4 +93,25 @@ it("retains a local copy when the service is unavailable", async () => {
   const result = await memory.recall("pipeline-learnings", "trial");
   expect(result.fellBack).toBe(true);
   expect(result.hits[0]?.text).toBe("trial");
+});
+
+it("rejects service aliasing and unconfirmed career writes before sending text", async () => {
+  const opts = { dataDir, db, config, raise };
+  const career = contractRecord("career", "project", "migration", "lead");
+  expect((await copyToMemory(career, opts)).fellBack).toBe(true);
+  const settings = { ...config.settings, intakeUrl: config.settings.privateUrl + "/shared" };
+  const unsafe = layerMemory({ ...opts, config: { ...config, settings } });
+  expect((await unsafe.remember("scam-forensics", "wire", true)).fellBack).toBe(true);
+  expect(network).not.toHaveBeenCalled();
+  career.fields.confirmationState = "owner_confirmed";
+  expect((await copyToMemory(career, opts)).fellBack).toBe(false);
+  expect(notes.get("gigradar:career-graph")).toContain("migration");
+});
+
+it("does not count a redirected scope as a successful write", async () => {
+  network.mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({ scope: "foreign", remembered: true }));
+  const memory = layerMemory({ db, dataDir, config, raise });
+  expect((await memory.remember("company-positioning", "audit")).fellBack).toBe(true);
+  expect((await layerMemory({ db, dataDir, config: null }).recall("company-positioning", "audit")).hits).toHaveLength(1);
 });

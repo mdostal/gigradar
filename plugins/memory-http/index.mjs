@@ -204,7 +204,7 @@ export function createHttpMemoryBackend(settings = {}, context = {}) {
       data = undefined;
     }
     if (!response.ok) {
-      const detail = data && typeof data.error === "string" ? `: ${data.error.slice(0, 200)}` : "";
+      const detail = !strict && data && typeof data.error === "string" ? `: ${data.error.slice(0, 200)}` : "";
       throw new Error(`memory-http: ${method} ${path} returned ${response.status}${detail}`);
     }
     if (data === undefined || data === null || typeof data !== "object") throw new Error(`memory-http: ${method} ${path} did not return JSON`);
@@ -305,6 +305,8 @@ export function createHttpMemoryBackend(settings = {}, context = {}) {
           if (strict && found.scope != null && found.scope !== scope) continue;
           const note = parseNote(found.text);
           if (!note.text) continue;
+          // Externally managed read-only scopes can contain native notes.
+          if (strict && !note.kind && settings.nativeKind === query.kind) note.kind = query.kind;
           if (query.kind && note.kind !== query.kind) continue;
           hits.push({
             kind: note.kind,
