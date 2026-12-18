@@ -38,7 +38,7 @@ export function NavHeader({ issuesBadge = null }: { issuesBadge?: IssuesBadgeInf
         aria-label="Primary navigation"
         className="mx-auto flex h-full max-w-6xl items-center justify-between gap-3 px-4"
       >
-        <div className="-mx-1 flex min-w-0 items-center gap-0.5 overflow-x-auto px-1 [scrollbar-width:none] max-sm:[mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)] sm:gap-1">
+        <div className="-mx-1 flex min-w-0 items-center gap-0.5 overflow-x-auto px-1 [scrollbar-width:none] max-sm:pr-6 max-sm:[mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)] sm:gap-1">
           {NAV_LINKS.map((link) => {
             const active =
               link.href === "/" ? pathname === "/" : pathname?.startsWith(link.href);

@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gig Radar · Design tokens</title>
+<link href="https://fonts.googleapis.com/css2?family=Oxanium:wght@400;500;600;700&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Mono&amp;display=swap" rel="stylesheet">
+<style>*{box-sizing:border-box}
+body{margin:0 auto;background:#f0f4f2;color:#0e1c17;font:16px/1.5 'IBM Plex Sans',system-ui,sans-serif;max-width:1152px;padding:clamp(12px,4vw,48px);overflow-wrap:anywhere}
+header,.night{color:#e6ece7;background:#0a1310;border-radius:16px;padding:clamp(20px,5vw,56px)}
+header p{max-width:50ch;font-size:clamp(18px,2vw,23px)}header a,.night small{color:#85cef2}
+h1,h2,h3{font-family:Oxanium,system-ui,sans-serif;line-height:1.13;margin:.5em 0}
+h1{font-size:clamp(34px,7vw,72px);letter-spacing:-.04em}h2{font-size:28px}h3{font-size:21px}
+section{margin:42px 0}article,details{min-width:0;background:white;border:1px solid #cdd9d3;padding:20px;border-radius:12px}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr))}
+.two{grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr))}
+.swatch{height:120px;border-radius:8px;border:1px solid #0002;margin-bottom:20px}
+small,code,pre,.tag{font:14px/1.6 'IBM Plex Mono',monospace}
+small,.tag{color:#4c6459}header small{color:#4fa8d8;letter-spacing:.09em}
+a{color:#12668c;text-underline-offset:4px}summary{cursor:pointer}pre{overflow:auto}
+.row{display:flex;gap:16px;flex-wrap:wrap;align-items:baseline}.row div{text-align:center}
+i{display:block;background:#197297;margin:8px auto}.weight{font-size:64px;vertical-align:middle;margin-right:12px}
+.sample{display:inline-block;border-radius:12px;padding:12px 16px;font-weight:600;background:#197297;color:white}
+.night .sample{background:#4fa8d8;color:#071a20}.night{padding:24px}
+.line{display:flex;flex-wrap:wrap;gap:16px;align-items:center}.line img{width:72px;height:72px}
+</style></head>
+<body><header><small>GIG RADAR / SIGNAL DECK</small><h1>Design tokens</h1>
+<p>Signal Deck and Pages share these values. Regenerate the CSS with <code>node scripts/brand-css.mjs</code> and verify with <code>--check</code>.</p><a href="brand-guide.html">← Brand guide</a></header>
+<main><section><h2>Color</h2><div class="grid"><article><div class="swatch" style="background:#4fa8d8"></div><h3>color.primary</h3><code>#4fa8d8</code><p>Links and primary actions on dark surfaces. Use deep ink for button labels.</p></article>
+<article><div class="swatch" style="background:#34d399"></div><h3>color.secondary</h3><code>#34d399</code><p>The ring and contact in the classic mark on navy.</p></article>
+<article><div class="swatch" style="background:#e6ece7"></div><h3>color.neutral</h3><code>#e6ece7</code><p>Reading text and headings on dark surfaces.</p></article>
+<article><div class="swatch" style="background:#121e19"></div><h3>color.surface</h3><code>#121e19</code><p>Cards and grouped controls above the dark canvas.</p></article>
+<article><div class="swatch" style="background:#0a1310"></div><h3>color.canvas</h3><code>#0a1310</code><p>Shared dark page background.</p></article>
+<article><div class="swatch" style="background:#071a20"></div><h3>color.ink</h3><code>#071a20</code><p>Text on solid signal blue in the dashboard.</p></article>
+<article><div class="swatch" style="background:#197297"></div><h3>color.light-action</h3><code>#197297</code><p>Signal Deck links on white and buttons with white labels in light mode.</p></article>
+<article><div class="swatch" style="background:#0e1c17"></div><h3>color.light-ink</h3><code>#0e1c17</code><p>Shared reading text in light mode.</p></article>
+<article><div class="swatch" style="background:#ffffff"></div><h3>color.paper</h3><code>#ffffff</code><p>Shared light card background.</p></article>
+</div></section><section><h2>Typography</h2><p>Use Oxanium for hierarchy, IBM Plex Sans for explanations and IBM Plex Mono for code and rates.</p><div class="grid two"><article style="font-family:'Oxanium',sans-serif"><small>HEADING</small><div style="font-size:48px">Oxanium</div><div style="font-weight:400"><span class="weight">Aa</span>Regular 400 · Reading text</div><div style="font-weight:500"><span class="weight">Aa</span>Medium 500 · Navigation</div><div style="font-weight:600"><span class="weight">Aa</span>Semibold 600 · Actions</div><div style="font-weight:700"><span class="weight">Aa</span>Bold 700 · Headings</div><p>The rate meets your floor. Review the draft.</p><div style="font-size:12px">scale-xs · 12px</div><div style="font-size:14px">scale-sm · 14px</div><div style="font-size:16px">scale-base · 16px</div><div style="font-size:20px">scale-lg · 20px</div><div style="font-size:24px">scale-xl · 24px</div><div style="font-size:32px">scale-2xl · 32px</div><div style="font-size:40px">scale-3xl · 40px</div></article>
+<article style="font-family:'IBM Plex Sans',sans-serif"><small>BODY</small><div style="font-size:48px">IBM Plex Sans</div><div style="font-weight:400"><span class="weight">Aa</span>Regular 400 · Reading text</div><div style="font-weight:500"><span class="weight">Aa</span>Medium 500 · Navigation</div><div style="font-weight:600"><span class="weight">Aa</span>Semibold 600 · Actions</div><div style="font-weight:700"><span class="weight">Aa</span>Bold 700 · Headings</div><p>The rate meets your floor. Review the draft.</p><div style="font-size:12px">scale-xs · 12px</div><div style="font-size:14px">scale-sm · 14px</div><div style="font-size:16px">scale-base · 16px</div><div style="font-size:20px">scale-lg · 20px</div><div style="font-size:24px">scale-xl · 24px</div><div style="font-size:32px">scale-2xl · 32px</div><div style="font-size:40px">scale-3xl · 40px</div></article>
+</div><p><code>IBM Plex Mono · $150/hr · 20 h/week</code></p></section><section><h2>Spacing and corners</h2><article><div class="row"><div><i style="width:4px;height:4px"></i><code>4px</code></div><div><i style="width:8px;height:8px"></i><code>8px</code></div><div><i style="width:12px;height:12px"></i><code>12px</code></div><div><i style="width:16px;height:16px"></i><code>16px</code></div><div><i style="width:24px;height:24px"></i><code>24px</code></div><div><i style="width:32px;height:32px"></i><code>32px</code></div><div><i style="width:48px;height:48px"></i><code>48px</code></div><div><i style="width:64px;height:64px"></i><code>64px</code></div></div><hr><div class="row"><div><i style="width:100px;height:48px;border-radius:6px"></i><code>small · 6px</code></div><div><i style="width:100px;height:48px;border-radius:8px"></i><code>medium · 8px</code></div><div><i style="width:100px;height:48px;border-radius:12px"></i><code>large · 12px</code></div><div><i style="width:100px;height:48px;border-radius:9999px"></i><code>full · 9999px</code></div></div></article></section><details><summary>Copy tokens.json</summary><pre>{
+  "color": {
+    "primary": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.30980392156862746,
+          0.6588235294117647,
+          0.8470588235294118
+        ],
+        "hex": "#4fa8d8"
+      }
+    },
+    "secondary": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.20392156862745098,
+          0.8274509803921568,
+          0.6
+        ],
+        "hex": "#34d399"
+      }
+    },
+    "neutral": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.9019607843137255,
+          0.9254901960784314,
+          0.9058823529411765
+        ],
+        "hex": "#e6ece7"
+      }
+    },
+    "surface": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.07058823529411765,
+          0.11764705882352941,
+          0.09803921568627451
+        ],
+        "hex": "#121e19"
+      }
+    },
+    "canvas": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.0392156862745098,
+          0.07450980392156863,
+          0.06274509803921569
+        ],
+        "hex": "#0a1310"
+      }
+    },
+    "ink": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.027450980392156862,
+          0.10196078431372549,
+          0.12549019607843137
+        ],
+        "hex": "#071a20"
+      }
+    },
+    "light-action": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.09803921568627451,
+          0.4470588235294118,
+          0.592156862745098
+        ],
+        "hex": "#197297"
+      }
+    },
+    "light-ink": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.054901960784313725,
+          0.10980392156862745,
+          0.09019607843137255
+        ],
+        "hex": "#0e1c17"
+      }
+    },
+    "paper": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "hex": "#ffffff"
+      }
+    }
+  },
+  "typography": {
+    "font-heading": {
+      "$type": "fontFamily",
+      "$value": "Oxanium"
+    },
+    "font-body": {
+      "$type": "fontFamily",
+      "$value": "IBM Plex Sans"
+    },
+    "font-mono": {
+      "$type": "fontFamily",
+      "$value": "IBM Plex Mono"
+    },
+    "scale-xs": {
+      "$type": "dimension",
+      "$value": {
+        "value": 12,
+        "unit": "px"
+      }
+    },
+    "scale-sm": {
+      "$type": "dimension",
+      "$value": {
+        "value": 14,
+        "unit": "px"
+      }
+    },
+    "scale-base": {
+      "$type": "dimension",
+      "$value": {
+        "value": 16,
+        "unit": "px"
+      }
+    },
+    "scale-lg": {
+      "$type": "dimension",
+      "$value": {
+        "value": 20,
+        "unit": "px"
+      }
+    },
+    "scale-xl": {
+      "$type": "dimension",
+      "$value": {
+        "value": 24,
+        "unit": "px"
+      }
+    },
+    "scale-2xl": {
+      "$type": "dimension",
+      "$value": {
+        "value": 32,
+        "unit": "px"
+      }
+    },
+    "scale-3xl": {
+      "$type": "dimension",
+      "$value": {
+        "value": 40,
+        "unit": "px"
+      }
+    },
+    "weight-regular": {
+      "$type": "fontWeight",
+      "$value": 400
+    },
+    "weight-medium": {
+      "$type": "fontWeight",
+      "$value": 500
+    },
+    "weight-semibold": {
+      "$type": "fontWeight",
+      "$value": 600
+    },
+    "weight-bold": {
+      "$type": "fontWeight",
+      "$value": 700
+    }
+  },
+  "spacing": {
+    "1": {
+      "$type": "dimension",
+      "$value": {
+        "value": 4,
+        "unit": "px"
+      }
+    },
+    "2": {
+      "$type": "dimension",
+      "$value": {
+        "value": 8,
+        "unit": "px"
+      }
+    },
+    "3": {
+      "$type": "dimension",
+      "$value": {
+        "value": 12,
+        "unit": "px"
+      }
+    },
+    "4": {
+      "$type": "dimension",
+      "$value": {
+        "value": 16,
+        "unit": "px"
+      }
+    },
+    "6": {
+      "$type": "dimension",
+      "$value": {
+        "value": 24,
+        "unit": "px"
+      }
+    },
+    "8": {
+      "$type": "dimension",
+      "$value": {
+        "value": 32,
+        "unit": "px"
+      }
+    },
+    "12": {
+      "$type": "dimension",
+      "$value": {
+        "value": 48,
+        "unit": "px"
+      }
+    },
+    "16": {
+      "$type": "dimension",
+      "$value": {
+        "value": 64,
+        "unit": "px"
+      }
+    }
+  },
+  "border-radius": {
+    "small": {
+      "$type": "dimension",
+      "$value": {
+        "value": 6,
+        "unit": "px"
+      }
+    },
+    "medium": {
+      "$type": "dimension",
+      "$value": {
+        "value": 8,
+        "unit": "px"
+      }
+    },
+    "large": {
+      "$type": "dimension",
+      "$value": {
+        "value": 12,
+        "unit": "px"
+      }
+    },
+    "full": {
+      "$type": "dimension",
+      "$value": {
+        "value": 9999,
+        "unit": "px"
+      }
+    }
+  }
+}
+</pre></details></main></body></html>

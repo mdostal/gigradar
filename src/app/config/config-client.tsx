@@ -2576,7 +2576,7 @@ export function ConfigClient({
           this is configured. Encrypted at rest like every other field in <code>config.json</code>.
         </p>
         {draft.applyProfile.enabled && (
-          <div className="mt-3 grid grid-cols-2 gap-3">
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label>
               <span className={labelClass}>Email</span>
               <input
@@ -2646,7 +2646,7 @@ export function ConfigClient({
                 className={inputClass}
               />
             </label>
-            <label className="col-span-2">
+            <label className="col-span-full">
               <span className={labelClass}>Headline</span>
               <input
                 type="text"
@@ -2657,7 +2657,7 @@ export function ConfigClient({
                 className={inputClass}
               />
             </label>
-            <label className="col-span-2">
+            <label className="col-span-full">
               <span className={labelClass}>Bio</span>
               <textarea
                 value={draft.applyProfile.bio}
@@ -2668,7 +2668,7 @@ export function ConfigClient({
                 className={inputClass}
               />
             </label>
-            <div className="col-span-2">
+            <div className="col-span-full">
               <StringListEditor
                 label="Other links (portfolio, GitHub, personal site, etc.)"
                 values={draft.applyProfile.links}

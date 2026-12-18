@@ -47,7 +47,7 @@ export function HashDetails({
       open={defaultOpen}
       className="group scroll-mt-28 rounded-xl border border-theme-surface-border bg-theme-surface open:bg-theme-page-bg"
     >
-      <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 rounded-xl px-4 py-3 outline-offset-2 transition-colors hover:bg-theme-surface-raised [&::-webkit-details-marker]:hidden">
+      <summary className="grid min-h-14 cursor-pointer list-none grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1 sm:grid-cols-[auto_1fr_auto] rounded-xl px-4 py-3 outline-offset-2 transition-colors hover:bg-theme-surface-raised [&::-webkit-details-marker]:hidden">
         <svg
           aria-hidden="true"
           viewBox="0 0 16 16"
@@ -56,7 +56,7 @@ export function HashDetails({
           <path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
         <span className="font-theme-heading text-lg font-semibold tracking-tight text-theme-text">{summary}</span>
-        {hint && <span className="ml-auto truncate text-sm text-theme-text-dim">{hint}</span>}
+        {hint && <span className="col-start-2 text-sm text-theme-text-dim sm:col-start-3 sm:text-right">{hint}</span>}
       </summary>
       <div className="px-4 pb-5 pt-1">{children}</div>
     </details>

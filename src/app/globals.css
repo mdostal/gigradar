@@ -2,6 +2,7 @@
 /* ui-theme-system epic: CSS @import rules must stay grouped at the very top
    of the file, before any other rule -- moving this below the @theme/root
    blocks below silently drops the import entirely. */
+@import "./brand-tokens.css";
 @import "./themes/radar.css";
 @import "./themes/editorial.css";
 @import "./themes/terminal.css";

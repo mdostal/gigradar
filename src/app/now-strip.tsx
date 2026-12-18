@@ -94,7 +94,7 @@ export function NowStrip({
       className="border-b border-theme-surface-border bg-theme-surface text-theme-text"
     >
       <div className="mx-auto flex min-h-[40px] max-w-6xl items-center justify-between gap-2 px-4 py-1.5 text-xs">
-        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto [scrollbar-width:none] max-sm:[mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)] sm:flex-wrap [&>*]:shrink-0">
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto [scrollbar-width:none] max-sm:pr-6 max-sm:[mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)] sm:flex-wrap [&>*]:shrink-0">
           <span
             className="hidden items-center rounded border border-theme-surface-border bg-theme-surface-raised px-2 py-0.5 font-theme-mono font-medium text-theme-text sm:inline-flex"
             aria-label="Current local time"
