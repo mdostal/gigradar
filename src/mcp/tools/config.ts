@@ -263,7 +263,7 @@ export function getSubmitPolicy(): SubmitPolicyView {
 export const SubmitPolicyEditsSchema = z
   .object({
     policy: SubmitPolicySchema.optional().describe(
-      "The whole submit policy; replaces the saved one. `default` is the mode for every gig: manual (never send), on-approval (send when the draft is approved), graduated (the per source/tier rules decide) or auto (send every drafted gig that passes the checks). `overrides` change the mode per sourceId/tier/groupId, first match wins. `dailyCap` caps applications per 24h, counted across every source and channel. `autoTiers` and `requireInBand` tune auto mode. `dryRun` logs decisions and sends nothing.",
+      "The whole submit policy; replaces the saved one. `default` is the mode for every gig: manual (never send), on-approval (send when the draft is approved), graduated (the per source/tier rules decide) or auto (send every drafted gig that passes the checks). `overrides` change the mode per sourceId/tier/groupId, first match wins. `dailyCap` caps applications per 24h, counted across every source and channel. `autoTiers` and `requireInBand` tune auto mode. `eligibleLevels.graduated` / `eligibleLevels.auto` list apply.priorityLevels ids whose gigs pass that mode's fit check whatever their tier and band. `dryRun` logs decisions and sends nothing.",
     ),
     graduatedRules: z.array(AutoFireRuleConfigSchema).optional().describe("The per source/tier rules for graduated mode; replaces the saved list."),
     killSwitch: z.boolean().optional().describe("true stops every automatic submission. An agent cannot pass false: only the owner turns the kill switch off, from the dashboard."),
