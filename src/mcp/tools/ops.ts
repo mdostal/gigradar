@@ -47,7 +47,7 @@ import { syncTracker } from "../../lib/trackers/reconcile.js";
 import { registerAllTrackers } from "../../lib/trackers/register-all.js";
 import { listTrackers } from "../../lib/trackers/tracker.js";
 import type { Profile, SourceConfig } from "../../lib/types.js";
-import { DEFAULT_LIST_LIMIT, READ_ONLY, WRITE, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, listCursorSchema, listLimitSchema, paginateList, runTool } from "../tool-kit.js";
+import { DEFAULT_LIST_LIMIT, READ_ONLY, WRITE, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, listCursorSchema, listLimitSchema, ownerTimeZone, paginateList, runTool } from "../tool-kit.js";
 import { redactSecrets } from "./config.js";
 import { MISSING_API_KEY_ERROR } from "./drafts.js";
 
@@ -343,7 +343,7 @@ export function registerOpsTools(server: McpServer): void {
         }
         return importTrackerThreads(args.trackerId, { rows: args.threadRows, html: args.threadHtml, takenAt: args.takenAt });
       }
-      return importTrackerRows(args.trackerId, { rows: args.rows, html: args.html, takenAt: args.takenAt, list: args.list, reportedRows: args.reportedRows });
+      return importTrackerRows(args.trackerId, { rows: args.rows, html: args.html, takenAt: args.takenAt, list: args.list, reportedRows: args.reportedRows }, { timeZone: ownerTimeZone() });
     }),
   );
 

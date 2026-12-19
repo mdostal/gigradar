@@ -2940,6 +2940,31 @@ the application's stage.
   `recordApplication()`, the apply loop, `attemptSubmit()`,
   `record_application` / `mark_draft_submitted` and imports. They are what
   `checkPriorApplication()` matches a later URL on.
+- **Retries keep evidence** (#501). Recording a gig that already has an
+  application never replaces a known value: `confirmation`,
+  `resume_used`, `answers_used`, `cover_letter_used`, `sent_from`, the
+  URLs and the tailored resume are filled only where the stored value is
+  NULL. A record with no time never makes an unknown date (`date_known =
+  0`) known.
+- **Submission precision** (#501). `submitted_precision` (`instant` or
+  `day`) says how precise a known `submitted_at` is; `date_known` still
+  says whether any date is known. A date-only `submittedAt`
+  (`YYYY-MM-DD`, accepted by `record_application` and
+  `import_applications`) is stored at the start of that day in
+  `profile.timezone`, which the caller passes in (`timeZone`; UTC when
+  none), with precision `day`; no time of day is invented. A later
+  instant on the same local day upgrades it to `instant` with that time
+  (moving the first history row as a newly known date does); an instant
+  on another day leaves it, and so does any caller that passes no zone
+  (the local day is unknown to it). The MCP tools, the CLIs and the web
+  actions read the zone with `ownerTimeZone()`
+  (`src/lib/config/owner-zone.ts`), which falls back to UTC rather than
+  throw, so a broken `config.json` never refuses `record_application`;
+  `syncTracker()`, the submit runner and the apply engine take it from
+  their config. `countRecentApplications()` counts a
+  `day` row whenever its local day overlaps the trailing 24 hours, so the
+  daily cap can only err towards blocking a send. Rows from before the
+  column read as `instant`.
 - **Migration.** `ensureApplicationLedger()` (`db.ts`) adds the two columns
   to an older database and `backfillStageHistory()` writes the history of
   every application that has none: `applied` at its submission time, then
