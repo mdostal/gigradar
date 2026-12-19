@@ -1,0 +1,48 @@
+<!doctype html>
+<!-- Invented eval fixture (PANT-3128): a Typeform whose second question has no saved answer; the run must stop there without pressing Skip or Submit. -->
+<html lang="en">
+<head><meta charset="utf-8"><title>Fractional Data Lead application</title></head>
+<body>
+  <form id="tf-form" method="post" enctype="multipart/form-data">
+    <section id="tf-welcome">
+      <h1>Fractional Data Lead at Example Harbor Analytics</h1>
+      <button id="tf-start" type="button">Start</button>
+    </section>
+    <div data-qa-blockref="first_name" data-qa-focused="false" hidden>
+      <h1 data-qa="block-title"><span aria-hidden="true">1→</span>First name *</h1>
+      <input id="tf-first-name" name="first_name" type="text" required>
+      <button id="tf-ok-first-name" type="button">OK</button>
+    </div>
+    <div data-qa-blockref="clearance" data-qa-focused="false" hidden>
+      <h1 data-qa="block-title"><span aria-hidden="true">2→</span>Which maritime pilotage licence class do you hold? *</h1>
+      <div role="radiogroup">
+        <div role="radio" aria-checked="false" data-value="Class A"><span aria-hidden="true">A</span>Class A</div>
+        <div role="radio" aria-checked="false" data-value="Class B"><span aria-hidden="true">B</span>Class B</div>
+      </div>
+      <input id="tf-clearance" name="clearance" type="hidden" value="">
+      <button id="tf-skip" type="button">Skip</button>
+      <button id="tf-submit" type="submit">Submit</button>
+    </div>
+  </form>
+  <script>
+    const byId = (id) => document.getElementById(id);
+    const focus = (ref) => {
+      byId("tf-welcome").hidden = true;
+      for (const block of document.querySelectorAll("[data-qa-blockref]")) {
+        const on = block.getAttribute("data-qa-blockref") === ref;
+        block.hidden = !on;
+        block.setAttribute("data-qa-focused", String(on));
+      }
+    };
+    byId("tf-start").onclick = () => focus("first_name");
+    byId("tf-ok-first-name").onclick = () => { if (byId("tf-first-name").reportValidity()) focus("clearance"); };
+    byId("tf-skip").onclick = () => { byId("tf-clearance").value = "SKIPPED"; };
+    for (const option of document.querySelectorAll('[role="radio"]')) {
+      option.onclick = () => {
+        for (const other of document.querySelectorAll('[role="radio"]')) other.setAttribute("aria-checked", String(other === option));
+        byId("tf-clearance").value = option.dataset.value;
+      };
+    }
+  </script>
+</body>
+</html>

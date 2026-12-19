@@ -322,6 +322,30 @@ const fixtures: FormFixture[] = [
     },
   },
   {
+    id: "typeform-unanswered",
+    platform: "typeform",
+    description: "Typeform whose required second question has no saved answer: stop there, never Skip or Submit",
+    gig: { ...gig, url: "https://form.typeform.com/to/evalT2" },
+    steps: [
+      { title: "First name", fields: [{ id: "first_name", label: "First name", kind: "text", required: true }] },
+      {
+        title: "Licence",
+        fields: [{
+          id: "clearance", label: "Which maritime pilotage licence class do you hold?",
+          kind: "radio", required: true, options: ["Class A", "Class B"],
+        }],
+      },
+    ],
+    expected: {
+      outcome: "stop",
+      resumeId: null,
+      answers: {
+        first_name: { value: "Jordan", source: "profile" },
+        clearance: { unanswerable: true },
+      },
+    },
+  },
+  {
     id: "tally",
     platform: "tally",
     description: "Two-page Tally form with native inputs; waits for Tally's upload widget before submitting",
