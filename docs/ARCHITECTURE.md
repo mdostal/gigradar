@@ -2994,7 +2994,10 @@ asked (`interview_round_questions`) and its own prep packet.
   hiring-manager, technical or panel round means `interview`; a round the
   company ended (`rejected`) closes an open application. The change goes
   through `setApplicationStage()`, so it is a history row with its source
-  and evidence like any other. A cancelled round changes nothing.
+  and evidence like any other. Only a round that has happened moves the
+  stage forward (its time has passed, it is written up, or its outcome is
+  `advanced`); a round still to come moves nothing until it is saved again
+  after that. A cancelled or missed (`no-show`) round changes nothing.
 - **Invites.** `parseCalendarInvite()` (`src/lib/inbox/interview-invite.ts`)
   reads the first event of an iCalendar text: UID, time and zone (`TZID`,
   a UTC time, or the calendar's `X-WR-TIMEZONE`; Outlook's Windows zone
