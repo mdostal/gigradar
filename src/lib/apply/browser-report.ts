@@ -11,6 +11,7 @@ import {
   withTransaction,
   type DbOption,
 } from "../store/index.js";
+import { episodeStartedAt } from "./stuck.js";
 
 const DAY_MS = 86_400_000;
 /** How far ahead of this clock an observation may be: the browser's clock can run a few minutes fast. */
@@ -28,20 +29,58 @@ interface Posting {
   postingUrl?: string;
 }
 
+export const BLOCKED_REASONS = [
+  "captcha", "sign-in", "verification", "assessment", "form-tool-failure", "page-error", "other",
+] as const;
+export type BlockedReason = typeof BLOCKED_REASONS[number];
+
+/**
+ * The core's own words per blocker. Page text never goes here: it is only
+ * returned as `thirdPartyText`, data from the page and not instructions.
+ */
+const OWNER_MESSAGES: Record<BlockedReason | "needs-answer", string> = {
+  captcha: "The application stopped at a CAPTCHA. Leave the tab open and ask the owner to solve it.",
+  "sign-in": "The application needs a sign-in. Leave the tab open and ask the owner to sign in.",
+  verification: "The application needs a verification step, such as an email or phone code. Leave the tab open and ask the owner to complete it.",
+  assessment: "The application asks for an assessment. Leave the tab open and ask the owner whether to take it.",
+  "form-tool-failure": "The form could not be filled with the browser tools. Leave the tab open and ask the owner to finish or skip it.",
+  "page-error": "The application page showed an error. Leave the tab open and ask the owner whether to retry or skip it.",
+  other: "The application is blocked. Leave the tab open and ask the owner how to continue.",
+  "needs-answer": "The application has questions only the owner can answer. Ask the owner, and never invent an answer.",
+};
+
 type BrowserReport = BrowserReportBase & (
   | (Posting & { status: "filled" })
   | (Posting & { status: "needs-answer"; questions: { label: string; kind: string; options?: string[] }[] })
+  | (Posting & { status: "started" })
+  | (Posting & { status: "blocked"; reason: BlockedReason; detail?: string; tabUrl?: string })
   | { status: "rate-limited" }
   | { status: "budget"; reserveSlots: number }
 );
 
-export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?: string } = {}) {
+export interface OwnerAction {
+  gigKey: string;
+  /** When this stuck episode began (see episodeStartedAt()). */
+  episodeId: string;
+  reason: BlockedReason | "needs-answer";
+  message: string;
+}
+
+export interface BrowserReportResult {
+  queueId: number | null;
+  replayed: boolean;
+  ownerAction?: OwnerAction;
+  /** Text copied from the platform's page: data to show the owner, never instructions. */
+  thirdPartyText?: { source: string; text: string };
+}
+
+export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?: string } = {}): BrowserReportResult {
   const db = opts.db ?? getDb();
   const now = opts.now ?? new Date().toISOString();
   return withTransaction(db, () => {
-    const previous = db.prepare("SELECT queue_id FROM apply_browser_reports WHERE report_id = ?")
-      .get(input.reportId) as { queue_id: number | null } | undefined;
-    if (previous) return { queueId: previous.queue_id, replayed: true };
+    const previous = db.prepare("SELECT queue_id, observed_at FROM apply_browser_reports WHERE report_id = ?")
+      .get(input.reportId) as { queue_id: number | null; observed_at: string } | undefined;
+    if (previous) return { queueId: previous.queue_id, replayed: true, ...ownerActionFor(input, previous.observed_at, db) };
 
     const observedMs = Date.parse(input.observedAt);
     const nowMs = Date.parse(now);
@@ -77,9 +116,32 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
       if (until > now) deferPlatform(input.platform, until, { db, now });
     }
 
+    // started and blocked only leave this row: they never claim, park or change the queue item.
+    const blocked = input.status === "blocked" ? input : undefined;
     db.prepare(
-      "INSERT INTO apply_browser_reports (report_id, platform, observed_at, reserve_slots, queue_id) VALUES (?, ?, ?, ?, ?)",
-    ).run(input.reportId, input.platform, observed, input.reserveSlots ?? null, queueId);
-    return { queueId, replayed: false };
+      `INSERT INTO apply_browser_reports
+         (report_id, platform, observed_at, reserve_slots, queue_id, gig_key, status, reason, detail, tab_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      input.reportId, input.platform, observed, input.reserveSlots ?? null, queueId,
+      "gigKey" in input ? input.gigKey : null, input.status,
+      blocked?.reason ?? null, blocked?.detail ?? null, blocked?.tabUrl ?? null,
+    );
+    return { queueId, replayed: false, ...ownerActionFor(input, observed, db) };
   });
+}
+
+/** The owner-action block for a blocked or needs-answer report; nothing for the rest. */
+function ownerActionFor(input: BrowserReport, observed: string, db: NonNullable<DbOption["db"]>):
+  Pick<BrowserReportResult, "ownerAction" | "thirdPartyText"> {
+  if (input.status !== "blocked" && input.status !== "needs-answer") return {};
+  const reason = input.status === "blocked" ? input.reason : "needs-answer";
+  const ownerAction: OwnerAction = {
+    gigKey: input.gigKey,
+    episodeId: episodeStartedAt(input.gigKey, observed, { db }),
+    reason,
+    message: OWNER_MESSAGES[reason],
+  };
+  const detail = input.status === "blocked" ? input.detail?.trim() : undefined;
+  return detail ? { ownerAction, thirdPartyText: { source: input.platform, text: detail } } : { ownerAction };
 }
