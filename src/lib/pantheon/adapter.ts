@@ -30,6 +30,7 @@ import {
   getDraft,
   getGig,
   getLatestAdapterRun,
+  linkSourceRunsToCycle,
   listAdapterRunResults,
   recordScanCycle,
 } from "../store/index.js";
@@ -78,7 +79,7 @@ async function executeRun(id: string, deps: AdapterDeps): Promise<void> {
     await (deps.registerSourcesFn ?? registerAllSources)();
     const config = withInjectedEnv(secrets, () => (deps.loadConfigFn ?? loadConfig)());
     sourcesTotal = config.sources.filter((s) => s.enabled).length;
-    const { results, errors, newlyInsertedKeys } = await (deps.runRadarFn ?? runRadar)(
+    const { results, errors, newlyInsertedKeys, sourceRunIds } = await (deps.runRadarFn ?? runRadar)(
       config,
       {},
       { credential: resolveLlmCredential(secrets) },
@@ -86,7 +87,7 @@ async function executeRun(id: string, deps: AdapterDeps): Promise<void> {
     // A Pantheon-triggered run is a real, complete cycle across every
     // enabled source, exactly like the dashboard's "Sweep now" — so it
     // feeds the same status strip.
-    recordScanCycle({ sourcesTotal, incompleteSourceIds: errors.map((e) => e.sourceId) });
+    linkSourceRunsToCycle(sourceRunIds ?? [], recordScanCycle({ sourcesTotal, incompleteSourceIds: errors.map((e) => e.sourceId) }));
     completeAdapterRun(id, {
       sourcesTotal,
       results,
