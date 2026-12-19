@@ -1,0 +1,22 @@
+<!doctype html>
+<!-- Invented fixture (PANT-3128): a Tally last page: native radios, a file upload widget and Submit. -->
+<html><head><title>Fractional Data Lead application</title></head>
+<body>
+<form class="tally-form">
+  <fieldset data-tally-block="authorized">
+    <legend>Are you legally authorized to work in the United States? *</legend>
+    <label for="tl-auth-yes"><input id="tl-auth-yes" type="radio" name="authorized" value="Yes" required> Yes</label>
+    <label for="tl-auth-no"><input id="tl-auth-no" type="radio" name="authorized" value="No" required> No</label>
+  </fieldset>
+  <div data-tally-block="resume">
+    <h3 data-tally-title>Resume *</h3>
+    <input id="tl-resume" type="file" style="display:none">
+    <button type="button">Upload file</button>
+    <div data-tally-upload="uploading" hidden><div role="progressbar"></div></div>
+    <div data-tally-upload="uploaded" hidden>avery-example.pdf</div>
+    <div data-tally-upload="error" hidden>The file could not be uploaded</div>
+  </div>
+  <button id="tl-back" type="button">Back</button>
+  <button id="tl-submit" type="submit">Submit</button>
+</form>
+</body></html>

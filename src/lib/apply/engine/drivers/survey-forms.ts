@@ -66,13 +66,21 @@ function httpsUrl(value: string, base?: string): URL | undefined {
   }
 }
 
+const BLOCK_TAGS = new Set(["div", "p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "br", "section", "article", "header", "footer"]);
+
 /** The element's visible text, leaving out key hints and other aria-hidden parts. */
 function shownText(el: Element): string {
   let text = "";
   const walk = (node: Node) => {
     for (const child of Array.from(node.childNodes)) {
       if (child.nodeType === 3) text += child.textContent ?? "";
-      else if (child.nodeType === 1 && (child as Element).getAttribute("aria-hidden") !== "true") walk(child);
+      else if (child.nodeType === 1 && (child as Element).getAttribute("aria-hidden") !== "true") {
+        // Block elements read as separate words: "submitted." + "We will" is not "submitted.We will".
+        const block = BLOCK_TAGS.has((child as Element).localName);
+        if (block) text += " ";
+        walk(child);
+        if (block) text += " ";
+      }
     }
   };
   walk(el);
@@ -89,6 +97,14 @@ function selectorFor(el: Element): string {
 
 function controlText(el: Element): string {
   return clean(el.getAttribute("aria-label") || shownText(el) || el.getAttribute("value"));
+}
+
+/** A question title as readLabel reads it, leaving out the number and key hints a tool hides from screen readers. */
+function readTitle(el: Element | undefined): { text: string; required: boolean } {
+  if (!el) return readLabel(el);
+  const copy = el.cloneNode(true) as Element;
+  for (const hidden of Array.from(copy.querySelectorAll('[aria-hidden="true"]'))) hidden.remove();
+  return readLabel(copy);
 }
 
 function nativeLabel(document: Document, input: Element): string {
@@ -115,9 +131,14 @@ function readBlock(spec: SurveyToolSpec, document: Document, block: Element, sna
   const titleEl = visible(block, spec.title)[0];
   const natives = Array.from(block.querySelectorAll('input:not([type="hidden"]), textarea, select'));
   const shownNatives = natives.filter((el) => !isHidden(el) || el.getAttribute("type") === "file");
-  let title = readLabel(titleEl);
+  let title = readTitle(titleEl);
   if (!title.text && shownNatives.length === 1 && shownNatives[0]) {
-    title = readLabel(Array.from(document.querySelectorAll("label")).find((l) => l.getAttribute("for") === shownNatives[0]?.id));
+    title = readTitle(Array.from(document.querySelectorAll("label")).find((l) => l.getAttribute("for") === shownNatives[0]?.id));
+  }
+  const loneTick = visible(block, '[role="checkbox"]');
+  if (!title.text && shownNatives.length === 0 && loneTick.length === 1 && loneTick[0]) {
+    // A single tick box whose own text is the question ("Send me updates").
+    title = { text: controlText(loneTick[0]), required: loneTick[0].getAttribute("aria-required") === "true" };
   }
   if (!title.text) throw new Error(`${where} "${qid}" has no label`);
   const required = title.required || block.getAttribute("aria-required") === "true" || block.hasAttribute("data-required")

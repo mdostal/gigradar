@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- Invented fixture (PANT-3128): a Fillout final screen with its file-upload widget and a marketing opt-in. -->
+<html><head><title>Fractional Data Lead application</title></head>
+<body>
+<main class="fillout-form">
+  <div data-fillout-question="resume">
+    <h2 data-fillout-title>Resume *</h2>
+    <div class="fillout-upload">
+      <input id="fo-resume" type="file" style="display:none" accept=".pdf,.docx">
+      <button type="button" class="fillout-upload-drop">Upload a file or drag and drop</button>
+      <div data-upload-status="uploading" hidden><div role="progressbar" aria-valuenow="40"></div>Uploading...</div>
+      <div data-upload-status="uploaded" hidden>avery-example.pdf</div>
+      <div data-upload-status="error" hidden>Upload failed. Please try again.</div>
+    </div>
+  </div>
+  <div data-fillout-question="newsletter">
+    <div role="checkbox" aria-checked="false" tabindex="0">Send me product updates and our newsletter</div>
+  </div>
+  <div class="fillout-nav">
+    <button id="fo-back" type="button">Back</button>
+    <button id="fo-submit" type="submit">Submit</button>
+  </div>
+</main>
+</body></html>
