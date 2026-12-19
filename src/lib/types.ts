@@ -629,8 +629,8 @@ export interface Config {
     carryOverDays?: number;
   };
   /**
-   * Opt-in: when true, marking a gig "applied" (dashboard's status change,
-   * updateGigStatusAction) best-effort auto-generates and persists its
+   * Opt-in: when true, marking a gig "applied" (the dashboard's former
+   * status-change action, removed in PANT-3100; nothing triggers it now) best-effort auto-generates and persists its
    * interview prep packet (generatePrepPacket()/saveInterviewPrep(), same
    * call the dashboard's own "Generate prep packet" button makes) if one
    * doesn't already exist — never regenerates an existing one, never blocks
@@ -648,6 +648,13 @@ export interface Config {
    * codebase does; dashboard-redesign story, product-review-followups epic.
    */
   autoPrepOnApply?: boolean;
+  /**
+   * Extra reason chips for the MCP Apps' Ignore strip, shown after the
+   * core generic presets (src/mcp/apps/views.ts). Each 1-80 characters, at
+   * most 20. Ignoring a gig through the status tools needs a reason; these
+   * are the owner's own common ones, so they live in config, not core.
+   */
+  ignoreReasons?: string[];
   /**
    * Opt-in, per-`(sourceId, tier)` real submission automation
    * (graduated-auto-fire-trust epic) — see `src/lib/apply/autofire.ts`'s

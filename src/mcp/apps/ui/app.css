@@ -88,6 +88,13 @@ div.tile { cursor: default; }
 .seg-btn { border: 0; background: transparent; padding: 6px 12px; min-height: 32px; cursor: pointer; }
 .seg-btn.active { background: var(--gr-accent); color: var(--gr-bg); font-weight: 600; }
 .bulk { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px; margin-bottom: 8px; border: 1px solid var(--gr-accent); border-radius: var(--gr-radius); }
+.ignore-strip { display: flex; flex-direction: column; gap: 8px; padding: 8px; margin-bottom: 8px; border: 1px solid var(--gr-accent); border-radius: var(--gr-radius); }
+.ignore-strip p { margin: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid var(--gr-border); background: var(--gr-bg-2); border-radius: 999px; padding: 4px 10px; min-height: 30px; cursor: pointer; }
+.chip.active { background: var(--gr-accent); color: var(--gr-bg); border-color: var(--gr-accent); font-weight: 600; }
+.chip:disabled { opacity: 0.55; cursor: default; }
+.ignore-note { border: 1px solid var(--gr-border); background: var(--gr-bg); border-radius: var(--gr-radius); padding: 5px 8px; min-height: 32px; }
 
 table.gigs { width: 100%; border-collapse: collapse; }
 .gigs th { text-align: left; font-size: 12px; font-weight: 600; color: var(--gr-text-2); border-bottom: 1px solid var(--gr-border); padding: 6px; }
@@ -176,7 +183,7 @@ rect.gr-level:not(.gr-level-none) { fill: var(--gr-level); }
 /* Phone: the table turns into stacked cards; touch targets grow. */
 @media (max-width: 600px) {
   .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .btn, select, .seg-btn, input[type="search"] { min-height: 40px; }
+  .btn, select, .seg-btn, .chip, .ignore-note, input[type="search"] { min-height: 40px; }
   .gigs thead { display: none; }
   .gigs, .gigs tbody, .gigs tr, .gigs td { display: block; width: 100%; }
   .gigs tr { position: relative; border: 1px solid var(--gr-border); border-radius: var(--gr-radius); margin-bottom: 8px; padding: 6px 6px 6px 36px; }
