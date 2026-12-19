@@ -2158,6 +2158,31 @@ cycle; if that reload fails the cycle is skipped.
   browser), a draft that isn't rejected or in flight and passes the content
   sanity check, a fresh gig, the daily cap. Every call writes one
   `autofire_decisions` row with its reasons.
+- **Two routes** (#540). `evaluateAutoFire(..., {route})` takes `"draft"`
+  (the default: a stored draft is sent, so the draft checks apply) or
+  `"browser"` (an agent fills the form itself; implies `channel: "agent"`).
+  The browser route skips draft existence, status and content sanity, and
+  keeps what applies to a form fill: listing fresh, not paywalled, kill
+  switch, mode, research gate, employer cap and slots, daily cap and dry
+  run; `check_submit` adds already-applied and the scam gate. Under
+  `on-approval` it still needs an approved draft. `check_submit` defaults
+  the route to `draft` when a draft is stored, else `browser`, and records
+  its advisory verdict through the same audit row.
+- **Priority levels in the fit check** (#540). With `apply.priorityLevels`
+  configured, `submitPolicy.eligibleLevels.graduated` / `.auto` list the
+  level ids a submission in that mode accepts: a gig `assignPriorityLevel()`
+  places in an eligible level passes the fit (tier/band) check; any other
+  gig gets the tier/band check as before. Ids must name a configured level
+  (schema). With no levels configured, or no list for the mode, nothing
+  changes.
+- **Named refusals** (#540). Every refusal comes back in `refusals` as
+  `{rule, configKey, reason}`: the one rule that refused (`kill-switch`,
+  `mode`, `approval`, `fit-tier`, `fit-band`, `daily-cap`, `dry-run`,
+  `employer-cap`, ...) and the config key that controls it (for example
+  `autoFire.killSwitch`, `submitPolicy.overrides[0].mode`,
+  `submitPolicy.dailyCap`, `submitPolicy.eligibleLevels.auto`), or `null`
+  for a fixed check (draft missing, stale or paywalled listing, already
+  applied). `reasons` keeps the same strings as before.
 - **One runner.** `attemptSubmit()` (`submit-runner.ts`) evaluates, then
   `reserveApplicationSubmission()` (marks the draft `submitting` and holds
   a slot under the cap, in one transaction) → the resume check (see

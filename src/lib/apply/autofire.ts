@@ -451,6 +451,20 @@ export function evaluateSubmitFit(gigKey: string, config: Config, opts: DbOption
  * flight and whose text passes the sanity check, a fresh gig, and the
  * daily cap not reached. With `submitPolicy.dryRun` a passing decision is
  * recorded as not fired, with `dryRun: true`.
+ *
+ * `route` (#540): `"draft"` (the default) sends a stored draft, so the draft
+ * checks apply. `"browser"` is an agent filling the form itself: it implies
+ * `channel: "agent"`, skips the draft checks (existence, status, content
+ * sanity) and keeps everything that applies to a form fill (fresh listing,
+ * paywall, kill switch, mode, caps, dry run). Under `on-approval` the browser
+ * route still needs an approved draft, since approval is the mode's rule.
+ *
+ * When `apply.priorityLevels` are configured, `submitPolicy.eligibleLevels`
+ * lists the levels a `graduated` or `auto` submission accepts in place of the
+ * tier/band fit; with no levels configured the fit is unchanged.
+ *
+ * Each refusal is returned in `refusals` naming the one rule that refused
+ * and the config key that controls it (null for a fixed check).
  */
 export function evaluateAutoFire(
   gigKey: string,
