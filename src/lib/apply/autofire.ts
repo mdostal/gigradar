@@ -13,11 +13,12 @@ import { applicationProblems } from "../outbound/application.js";
 // isolation is deliberate (src/lib/submit/adapter.ts's SubmitAdapter
 // registry, kept fully independent). evaluateAutoFire() only ever calls
 // `adapter.submit(...)` through the registry's opaque interface.
-import type { AutoFireDecision, AutoFireRuleConfig, Config, DraftContent, Gig, MatchBand, SubmitMode, Tier } from "../types.js";
+import type { AutoFireDecision, AutoFireRuleConfig, Config, DraftContent, Gig, MatchBand, SubmitMode, SubmitRefusal, SubmitRule, Tier } from "../types.js";
+import { assignPriorityLevel } from "../matching/priority-level.js";
 import { countRecentApplications, getDb, getDraft, getGig, recordAutoFireDecision } from "../store/index.js";
 import type { DbOption } from "../store/index.js";
 import { getSubmitAdapter } from "../submit/adapter.js";
-import { passesAutoFit, resolveSubmitDailyCap, resolveSubmitMode } from "./submit-policy.js";
+import { passesAutoFit, resolveSubmitDailyCap, resolveSubmitMode, type ResolvedSubmitMode } from "./submit-policy.js";
 import { hasUnresolvedPlaceholder, isSelfDisqualifyingNegativeClaim, reviewSentences } from "../content/review.js";
 
 /**
@@ -282,53 +283,118 @@ function resolveAutoFireCandidate(
 export type SubmitChannel = "adapter" | "agent";
 
 /**
+ * Which form the application takes (PANT-3141). `draft`: a stored draft is
+ * sent, so it must exist and pass the readiness checks. `browser`: an agent
+ * fills the form itself and has no stored draft to judge; only what applies
+ * to a form fill is checked (the listing, the employer, the caps and the
+ * policy), and the adapter check is skipped as for `channel: "agent"`.
+ */
+export type SubmitRoute = "draft" | "browser";
+
+function refusal(rule: SubmitRule, configKey: string | null, reason: string): SubmitRefusal {
+  return { rule, configKey, reason };
+}
+
+/** The config key that set the gig's mode: the override that matched, else the policy default. */
+function modeKey(resolved: ResolvedSubmitMode, config: Config): string {
+  const index = resolved.override ? (config.submitPolicy?.overrides ?? []).indexOf(resolved.override) : -1;
+  return index >= 0 ? `submitPolicy.overrides[${index}].mode` : "submitPolicy.default";
+}
+
+function ruleKey(rule: AutoFireRuleConfig, config: Config, field: string): string {
+  const index = (config.autoFire?.rules ?? []).indexOf(rule);
+  return index >= 0 ? `autoFire.rules[${index}].${field}` : `autoFire.rules`;
+}
+
+/**
+ * PANT-3141: with priority levels configured and `submitPolicy.eligibleLevels`
+ * naming levels for this mode, a gig placed in one of them passes the fit
+ * check whatever its tier and band. Null when levels do not apply (none
+ * configured, or none marked eligible for the mode): the tier checks decide.
+ */
+function levelEligibility(gig: Gig, config: Config, mode: "graduated" | "auto"): { eligible: boolean; levelId: string | null } | null {
+  const eligible = config.submitPolicy?.eligibleLevels?.[mode];
+  if (!config.apply?.priorityLevels?.length || !eligible?.length) return null;
+  const { levelId } = assignPriorityLevel(gig, config);
+  return { eligible: levelId !== null && eligible.includes(levelId), levelId };
+}
+
+function levelNote(level: { levelId: string | null } | null, mode: "graduated" | "auto"): string {
+  if (!level) return "";
+  const placed = level.levelId === null ? "the gig is in no priority level" : `priority level "${level.levelId}" is not eligible`;
+  return ` (${placed}; submitPolicy.eligibleLevels.${mode})`;
+}
+
+/**
  * The tier and rate checks the gig's submit mode applies (#475: the "fit"
  * half of a decision). `graduated`: the winning group's tier is green and
  * its rate in-band. `auto`: passesAutoFit(). `manual` and `on-approval`
- * check no tier: the owner picks the gig.
+ * check no tier: the owner picks the gig. In `graduated` and `auto`, a gig
+ * placed in a priority level the owner marked eligible for the mode passes
+ * (levelEligibility()).
  */
-function tierFitProblems(gig: Gig, config: Config, resolved: ReturnType<typeof resolveSubmitMode>): string[] {
-  const problems: string[] = [];
+function tierFitProblems(gig: Gig, config: Config, resolved: ResolvedSubmitMode): SubmitRefusal[] {
+  const problems: SubmitRefusal[] = [];
   if (resolved.mode === "graduated") {
+    const level = levelEligibility(gig, config, "graduated");
+    if (level?.eligible) return problems;
     const { tier, groupId } = resolveAutoFireCandidate(gig, config);
     // `matchBand` is read from the SAME winning group's own
     // `matchedGroupBands` when this decision resolved to a specific group,
     // falling back to the flat `Gig.matchBand` when groupId is undefined.
     const matchBand = groupId !== undefined ? gig.matchedGroupBands?.[groupId] : gig.matchBand;
-    if (!checkTierIsGreen(tier)) problems.push(`tier check failed: tier is "${tier ?? "unset"}", not "green"`);
-    if (!checkMatchBandInBand(matchBand)) problems.push(`match-band check failed: matchBand is "${matchBand ?? "unset"}", not "in-band"`);
-  } else if (resolved.mode === "auto" && !passesAutoFit(gig, config.submitPolicy, resolved.override)) {
+    const note = levelNote(level, "graduated");
+    // Graduated mode's green + in-band is fixed; the only setting that admits other gigs is eligibleLevels.
+    if (!checkTierIsGreen(tier)) problems.push(refusal("fit-tier", "submitPolicy.eligibleLevels.graduated", `tier check failed: tier is "${tier ?? "unset"}", not "green"${note}`));
+    if (!checkMatchBandInBand(matchBand)) problems.push(refusal("fit-band", "submitPolicy.eligibleLevels.graduated", `match-band check failed: matchBand is "${matchBand ?? "unset"}", not "in-band"${note}`));
+  } else if (resolved.mode === "auto") {
+    const level = levelEligibility(gig, config, "auto");
+    if (level?.eligible || passesAutoFit(gig, config.submitPolicy, resolved.override)) return problems;
     const tiers = (config.submitPolicy?.autoTiers ?? ["green"]).join("/");
     const band = (config.submitPolicy?.requireInBand ?? true) ? " with an in-band rate" : "";
     const scope = resolved.override?.groupId !== undefined ? `group "${resolved.override.groupId}" does not have` : "no group has";
-    problems.push(`auto fit check failed: ${scope} this gig at tier ${tiers}${band}`);
+    problems.push(refusal("fit-tier", level ? "submitPolicy.eligibleLevels.auto" : "submitPolicy.autoTiers",
+      `auto fit check failed: ${scope} this gig at tier ${tiers}${band}${levelNote(level, "auto")}`));
   }
   return problems;
 }
 
-/** The draft and the listing are ready to send: a sane, unsent draft for a fresh gig that is not behind a paywall. */
-function readinessProblems(gig: Gig & { status: string; unavailableSince: string | null }, draft: ReturnType<typeof getDraft>, config: Config): string[] {
-  const problems: string[] = [];
-  if (!draft) {
-    problems.push("no draft exists for this gig");
-  } else {
-    if (draft.status === "rejected" || draft.status === "submitting" || draft.status === "submitted") {
-      problems.push(`draft is "${draft.status}"`);
-    }
-    const content = [...new Set([...draftContentProblems(draft.content), ...applicationProblems(draft.content, gig, config.outbound)])];
-    if (content.length > 0) {
-      problems.push(`draft content sanity check failed (${content.join("; ")})`);
-    }
-  }
+/** The listing can take an application: fresh, and not behind a paywall. Applies on every route. */
+function listingProblems(gig: Gig & { status: string; unavailableSince: string | null }): SubmitRefusal[] {
+  const problems: SubmitRefusal[] = [];
   if (!checkGigIsFresh(gig.status, gig.unavailableSince)) {
-    problems.push(`freshness check failed: status="${gig.status}", unavailableSince=${gig.unavailableSince ?? "null"}`);
+    problems.push(refusal("fresh", null, `freshness check failed: status="${gig.status}", unavailableSince=${gig.unavailableSince ?? "null"}`));
   }
   // PANT-1965: gigradar never pays a board. A gig whose board required
   // payment to apply goes only to the employer's own ATS, when one is known.
   if (!checkNotPaywalled(gig)) {
-    problems.push("paywall check failed: the board requires payment to apply and no employer ATS link is known");
+    problems.push(refusal("paywall", null, "paywall check failed: the board requires payment to apply and no employer ATS link is known"));
   }
   return problems;
+}
+
+/** The draft is ready to send: it exists, is not rejected or in flight, and its text is sane. The `draft` route only. */
+function draftProblems(gig: Gig, draft: ReturnType<typeof getDraft>, config: Config): SubmitRefusal[] {
+  if (!draft) return [refusal("draft", null, "no draft exists for this gig")];
+  const problems: SubmitRefusal[] = [];
+  if (draft.status === "rejected" || draft.status === "submitting" || draft.status === "submitted") {
+    problems.push(refusal("draft", null, `draft is "${draft.status}"`));
+  }
+  const content = [...new Set([...draftContentProblems(draft.content), ...applicationProblems(draft.content, gig, config.outbound)])];
+  if (content.length > 0) {
+    problems.push(refusal("draft", "outbound", `draft content sanity check failed (${content.join("; ")})`));
+  }
+  return problems;
+}
+
+/** The draft (on the `draft` route) and the listing are ready: a sane, unsent draft for a fresh gig that is not behind a paywall. */
+function readinessProblems(
+  gig: Gig & { status: string; unavailableSince: string | null },
+  draft: ReturnType<typeof getDraft>,
+  config: Config,
+  route: SubmitRoute,
+): SubmitRefusal[] {
+  return [...(route === "draft" ? draftProblems(gig, draft, config) : []), ...listingProblems(gig)];
 }
 
 export interface SubmitFit {
@@ -336,22 +402,31 @@ export interface SubmitFit {
   allowed: boolean;
   /** The fit checks that failed; the same wording evaluateAutoFire() puts in its reasons. */
   reasons: string[];
+  /** One per reason: the rule and the config key that controls it (PANT-3141). */
+  refusals: SubmitRefusal[];
 }
 
 /**
  * The "fit" half of a submit decision (#475), apart from the owner's
- * policy: the tier and rate checks the gig's mode applies, and whether a
- * sane, unsent draft exists for a fresh, unpaywalled listing. Pure: it
- * records nothing, and it answers even when evaluateAutoFire() stopped on
- * a policy reason (manual mode, kill switch, caps) before reaching these
- * checks. Every failure it names is also one evaluateAutoFire() would
- * report, word for word, so a caller can tell the two halves apart.
+ * policy: the tier and rate checks the gig's mode applies, and, on the
+ * `draft` route, whether a sane, unsent draft exists; on every route, a
+ * fresh, unpaywalled listing. Pure: it records nothing, and it answers even
+ * when evaluateAutoFire() stopped on a policy reason (manual mode, kill
+ * switch, caps) before reaching these checks. Every failure it names is
+ * also one evaluateAutoFire() would report, word for word, so a caller can
+ * tell the two halves apart.
  */
-export function evaluateSubmitFit(gigKey: string, config: Config, opts: DbOption = {}): SubmitFit {
+export function evaluateSubmitFit(gigKey: string, config: Config, opts: DbOption & { route?: SubmitRoute } = {}): SubmitFit {
   const gig = getGig(gigKey, { db: opts.db });
-  if (!gig) return { allowed: false, reasons: [`no such gig: ${gigKey}`] };
-  const reasons = [...tierFitProblems(gig, config, resolveSubmitMode(gig, config)), ...readinessProblems(gig, getDraft(gigKey, { db: opts.db }), config)];
-  return { allowed: reasons.length === 0, reasons };
+  if (!gig) {
+    const reason = `no such gig: ${gigKey}`;
+    return { allowed: false, reasons: [reason], refusals: [refusal("gig", null, reason)] };
+  }
+  const refusals = [
+    ...tierFitProblems(gig, config, resolveSubmitMode(gig, config)),
+    ...readinessProblems(gig, getDraft(gigKey, { db: opts.db }), config, opts.route ?? "draft"),
+  ];
+  return { allowed: refusals.length === 0, reasons: refusals.map((r) => r.reason), refusals };
 }
 
 /**
@@ -380,14 +455,17 @@ export function evaluateSubmitFit(gigKey: string, config: Config, opts: DbOption
 export function evaluateAutoFire(
   gigKey: string,
   config: Config,
-  opts: DbOption & { now?: string; channel?: SubmitChannel } = {},
+  opts: DbOption & { now?: string; channel?: SubmitChannel; route?: SubmitRoute } = {},
 ): AutoFireDecision {
   const now = opts.now ?? new Date().toISOString();
-  const channel = opts.channel ?? "adapter";
+  const route = opts.route ?? "draft";
+  // A browser fill is an agent's own send: no adapter is involved.
+  const channel = route === "browser" ? "agent" : opts.channel ?? "adapter";
   let mode: SubmitMode | undefined;
 
-  const stop = (reasons: string[], ruleSnapshot?: AutoFireRuleConfig): AutoFireDecision => {
-    const decision: AutoFireDecision = { gigKey, decidedAt: now, fired: false, reasons, ruleSnapshot, mode };
+  const stop = (refusals: SubmitRefusal[], ruleSnapshot?: AutoFireRuleConfig): AutoFireDecision => {
+    const reasons = refusals.map((r) => r.reason);
+    const decision: AutoFireDecision = { gigKey, decidedAt: now, fired: false, reasons, ruleSnapshot, mode, refusals };
     recordAutoFireDecision(decision, { db: opts.db, now });
     return decision;
   };
@@ -397,40 +475,44 @@ export function evaluateAutoFire(
   // decision against for a gigKey that doesn't exist.
   const gig = getGig(gigKey, { db: opts.db });
   if (!gig) {
-    return { gigKey, decidedAt: now, fired: false, reasons: [`no such gig: ${gigKey}`] };
+    const reason = `no such gig: ${gigKey}`;
+    return { gigKey, decidedAt: now, fired: false, reasons: [reason], refusals: [refusal("gig", null, reason)] };
   }
 
   // Step 0: global kill switch -- stops every mode, checked before anything else.
   if (config.autoFire?.killSwitch === true) {
-    return stop(["kill switch enabled"]);
+    return stop([refusal("kill-switch", "autoFire.killSwitch", "kill switch enabled")]);
   }
 
   // Step 1: which mode does the owner's policy give this gig?
   const resolved = resolveSubmitMode(gig, config);
   mode = resolved.mode;
   const company = evaluateCompanyCap(gig.company, config, { db: opts.db, now, excludeGigKey: gigKey });
-  if (company.reason) return stop([company.reason]);
+  if (company.reason) return stop([refusal("employer-cap", "apply.companyCaps", company.reason)]);
   // At a budgeted employer only a locked best-fit role fires by itself (#434).
   // An on-approval draft was the owner's own pick, so it is not second-guessed.
   if (mode === "graduated" || mode === "auto") {
     const slot = checkCompanySlot(gigKey, gig.company, config, { db: opts.db, now });
-    if (slot.reason) return stop([slot.reason]);
+    if (slot.reason) return stop([refusal("employer-slot", "apply.companySlots", slot.reason)]);
   }
   if (mode === "manual") {
-    return stop([`submit policy is "manual" for this gig (${resolved.from === "override" ? "override" : "policy default"}): nothing is sent automatically`]);
+    return stop([refusal("mode", modeKey(resolved, config),
+      `submit policy is "manual" for this gig (${resolved.from === "override" ? "override" : "policy default"}): nothing is sent automatically`)]);
   }
 
   const draft = getDraft(gigKey, { db: opts.db });
-  const failedChecks: string[] = [];
+  const failedChecks: SubmitRefusal[] = [];
   // PANT-2754: public research on the listing/employer. "required" holds the
   // send without a fresh dossier; "advisory" only notes it on the decision.
   const research = checkApplicationResearchGate(gigKey, config, { db: opts.db, now });
   const researchNotes = research.allowed ? research.warnings.slice(0, 2).map((w) => `research: ${w}`) : [];
   if (!research.allowed) {
-    failedChecks.push(`research gate (required): ${research.nextStep ?? `missing ${research.missing.join(", ")}`}`);
+    failedChecks.push(refusal("research", "researchGate.applicationsMode",
+      `research gate (required): ${research.nextStep ?? `missing ${research.missing.join(", ")}`}`));
   }
   let rule: AutoFireRuleConfig | undefined;
   let cap: number | undefined;
+  let capKey: string;
 
   if (mode === "graduated") {
     // Steps 2-4 of the graduated-auto-fire-trust tree: a rule exists, is
@@ -441,25 +523,36 @@ export function evaluateAutoFire(
     const { tier, groupId } = candidate;
     rule = candidate.rule;
     if (!rule) {
-      return stop([`no auto-fire rule configured for (${gig.sourceId}, ${tier ?? "unset"}${groupId !== undefined ? `, group "${groupId}"` : ""})`]);
+      return stop([refusal("graduated-rule", "autoFire.rules",
+        `no auto-fire rule configured for (${gig.sourceId}, ${tier ?? "unset"}${groupId !== undefined ? `, group "${groupId}"` : ""})`)]);
     }
     if (!rule.enabled) {
-      return stop([`auto-fire rule disabled for this (source, tier) pair${rule.groupId !== undefined ? ` (group "${rule.groupId}")` : ""}`], rule);
+      return stop([refusal("graduated-rule", ruleKey(rule, config, "enabled"),
+        `auto-fire rule disabled for this (source, tier) pair${rule.groupId !== undefined ? ` (group "${rule.groupId}")` : ""}`)], rule);
     }
     // Scoped to `rule.groupId` -- the WINNING RULE's own configured group
     // (see findAutoFireRule()'s doc comment): a group-scoped rule's count
     // stays isolated to that group's own approvals.
     if (!isGraduated(gig.sourceId, rule.tier, config, { db: opts.db, groupId: rule.groupId })) {
       const count = approvedCount(gig.sourceId, rule.tier, { db: opts.db, groupId: rule.groupId });
-      return stop([`not yet graduated: ${count}/${rule.minApprovals} approvals${rule.groupId !== undefined ? ` for group "${rule.groupId}"` : ""}`], rule);
+      return stop([refusal("graduation", ruleKey(rule, config, "minApprovals"),
+        `not yet graduated: ${count}/${rule.minApprovals} approvals${rule.groupId !== undefined ? ` for group "${rule.groupId}"` : ""}`)], rule);
     }
     cap = rule.dailyCap;
+    capKey = ruleKey(rule, config, "dailyCap");
     failedChecks.push(...tierFitProblems(gig, config, resolved));
   } else {
     cap = resolveSubmitDailyCap(config.submitPolicy, resolved.override);
+    const overrideIndex = resolved.override?.dailyCap !== undefined ? (config.submitPolicy?.overrides ?? []).indexOf(resolved.override) : -1;
+    capKey = overrideIndex >= 0 ? `submitPolicy.overrides[${overrideIndex}].dailyCap` : "submitPolicy.dailyCap";
     if (mode === "on-approval") {
       if (draft && draft.status !== "approved") {
-        return stop([`submit policy is "on-approval": the draft is "${draft.status}", not yet approved`]);
+        return stop([refusal("approval", modeKey(resolved, config), `submit policy is "on-approval": the draft is "${draft.status}", not yet approved`)]);
+      }
+      // A browser fill has no draft readiness check to fall back on: under
+      // on-approval it still needs the owner's approved draft.
+      if (!draft && route === "browser") {
+        return stop([refusal("approval", modeKey(resolved, config), `submit policy is "on-approval": no approved draft exists for this gig`)]);
       }
     } else {
       failedChecks.push(...tierFitProblems(gig, config, resolved));
@@ -469,21 +562,21 @@ export function evaluateAutoFire(
   // Is there anything registered to actually send with? Skipped for a
   // caller that submits by its own means (channel "agent").
   if (channel === "adapter" && !getSubmitAdapter(gig.sourceId)) {
-    return stop([`no SubmitAdapter registered for source "${gig.sourceId}"`], rule);
+    return stop([refusal("submit-adapter", "sources", `no SubmitAdapter registered for source "${gig.sourceId}"`)], rule);
   }
 
-  failedChecks.push(...readinessProblems(gig, draft, config));
+  failedChecks.push(...readinessProblems(gig, draft, config, route));
   // The daily cap counts observed submissions from every source and channel
   // in the trailing 24h, in every mode.
   if (cap !== undefined && countRecentApplications(now, { db: opts.db, timeZone: config.profile?.timezone }) >= cap) {
-    failedChecks.push(`daily cap reached (${cap} applications in the last 24h, all sources and channels)`);
+    failedChecks.push(refusal("daily-cap", capKey, `daily cap reached (${cap} applications in the last 24h, all sources and channels)`));
   }
   if (failedChecks.length > 0) {
     return stop(failedChecks, rule);
   }
 
   if (config.submitPolicy?.dryRun === true) {
-    const decision = stop([`dry run: all checks passed under "${mode}", nothing sent`], rule);
+    const decision = stop([refusal("dry-run", "submitPolicy.dryRun", `dry run: all checks passed under "${mode}", nothing sent`)], rule);
     return { ...decision, dryRun: true };
   }
 
@@ -492,7 +585,7 @@ export function evaluateAutoFire(
   // carries out the submission and the markDraftSubmitting/Submitted/Failed
   // sequence.
   const reasons = [mode === "graduated" ? "all checks passed" : `all checks passed (submit policy: ${mode})`, ...researchNotes];
-  const decision: AutoFireDecision = { gigKey, decidedAt: now, fired: true, reasons, ruleSnapshot: rule, mode };
+  const decision: AutoFireDecision = { gigKey, decidedAt: now, fired: true, reasons, ruleSnapshot: rule, mode, refusals: [] };
   const auditDecision = channel === "agent"
     ? { ...decision, fired: false, allowed: true, dailyCap: cap }
     : decision;
