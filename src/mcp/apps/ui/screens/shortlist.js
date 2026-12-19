@@ -141,7 +141,7 @@ function shortlistRow(r, v, reload) {
         r.pick ? badge("Top pick", "pick") : null,
         [r.company, r.sourceId, "seen " + fmtDate(r.firstSeen)].concat(scoreParts(r)).filter(Boolean).join(" · "))),
     h("td", { "data-label": "Tier" }, r.tier ? badge(r.tier, r.tier) : badge("untiered"), " ", badge(r.band, r.band === "in-band" ? null : "muted")),
-    h("td", { "data-label": "Rate" }, fmtRate(r.rate), r.compAnomaly ? badge("⚠ " + r.compAnomaly.status, "warn") : null, r.scamAlert ? badge(r.scamAlert.userDisposition === "dismissed" ? "Dismissed" : r.scamAlert.verdict === "high_risk" ? "🔴 Scam Alert" : r.scamAlert.verdict === "caution" ? "🟡 Caution" : "🟢 Verified", r.scamAlert.userDisposition === "dismissed" ? "muted" : "warn") : null, r.weeklyHours ? h("div", { class: "muted small" }, r.weeklyHours + " h/wk") : null),
+    h("td", { "data-label": "Rate" }, fmtRate(r.rate), r.compAnomaly ? badge(MARK.warn + " " + r.compAnomaly.status, "warn") : null, r.scamAlert ? badge(r.scamAlert.userDisposition === "dismissed" ? "Dismissed" : r.scamAlert.verdict === "high_risk" ? "🔴 Scam Alert" : r.scamAlert.verdict === "caution" ? "🟡 Caution" : "🟢 Verified", r.scamAlert.userDisposition === "dismissed" ? "muted" : "warn") : null, r.weeklyHours ? h("div", { class: "muted small" }, r.weeklyHours + " h/wk") : null),
     h("td", { "data-label": "Bucket" }, bucketSelect(r.key, r.rankBucket, v.rankBuckets, groupId, reload)),
     h("td", { "data-label": "Status" }, select(STATUSES.map(function (s) { return { value: s, label: s }; }), r.status, function (s) { setStatus(r.key, s, reload); }, "Status")),
     h("td", { "data-label": "Draft" }, r.draftStatus

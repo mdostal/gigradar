@@ -4,7 +4,7 @@
 // helpers used here. Plain browser JavaScript, no imports. Untrusted text
 // goes into the DOM through textContent or form values only.
 
-var OUTCOME_ICON = { pass: "✓", fail: "✗", skipped: "–", info: "i" };
+var OUTCOME_ICON = { pass: MARK.check, fail: "✗", skipped: "–", info: "i" };
 
 function renderGig() {
   var v = state.gig;
@@ -19,7 +19,7 @@ function renderGig() {
       v.tier ? badge(v.tier, v.tier) : badge("untiered"),
       badge(v.band, v.band === "in-band" ? null : "muted"),
       badge(fmtRate(gig.rate)),
-      gig.compAnomaly ? badge("⚠ " + gig.compAnomaly.status, "warn") : null,
+      gig.compAnomaly ? badge(MARK.warn + " " + gig.compAnomaly.status, "warn") : null,
       v.scamAlert ? badge(v.scamAlert.userDisposition === "dismissed" ? "Dismissed" : v.scamAlert.verdict === "high_risk" ? "🔴 Scam Alert" : v.scamAlert.verdict === "caution" ? "🟡 Caution / Verify" : "🟢 Verified", v.scamAlert.userDisposition === "dismissed" ? "muted" : "warn") : null,
       gig.weeklyHours ? badge(gig.weeklyHours + " h/wk") : null,
       gig.remote === true ? badge("remote") : gig.remote === false ? badge("on-site") : null,

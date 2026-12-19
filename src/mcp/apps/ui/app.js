@@ -4,9 +4,10 @@
 // build step, no framework, no imports.
 //
 // This file is not a script on its own: viewSource() in html.ts concatenates
-// ui/screens/*.js and then this file, in a fixed order, inside one strict-mode
-// function, so the screens and the shared helpers here (state, h(), callTool,
-// banners, navigation) share one scope. The SCREENS table below picks the
+// ui/components/*.js, ui/screens/*.js and then this file, in a fixed order,
+// inside one strict-mode function, so the components (h() and the shared
+// builders), the screens and the helpers here (state, callTool, banners,
+// navigation) share one scope. The SCREENS table below picks the
 // screen by `data-app` on <html>.
 //
 // Security rules for the view code:
@@ -52,31 +53,7 @@ var state = {
 
 // ---------- DOM helpers ----------
 
-/** h("div", { class: "x", onclick: fn }, "text", child) — strings become text nodes, never HTML. */
-function h(tag, attrs) {
-  var el = document.createElement(tag);
-  if (attrs) {
-    Object.keys(attrs).forEach(function (k) {
-      var v = attrs[k];
-      if (v === undefined || v === null || v === false) return;
-      if (k.slice(0, 2) === "on" && typeof v === "function") el.addEventListener(k.slice(2), v);
-      else if (k === "class") el.className = v;
-      else if (k === "value") el.value = v;
-      else if (k === "checked") el.checked = !!v;
-      else if (k === "disabled") el.disabled = !!v;
-      else el.setAttribute(k, v === true ? "" : String(v));
-    });
-  }
-  for (var i = 2; i < arguments.length; i++) append(el, arguments[i]);
-  return el;
-}
-
-function append(el, child) {
-  if (child === undefined || child === null || child === false) return;
-  if (Array.isArray(child)) child.forEach(function (c) { append(el, c); });
-  else if (child instanceof Node) el.appendChild(child);
-  else el.appendChild(document.createTextNode(String(child)));
-}
+// h() and append() live in ui/components/dom.js, shared with the components.
 
 function button(label, onclick, opts) {
   opts = opts || {};
@@ -274,7 +251,7 @@ function bucketSelect(key, assignment, labels, groupId, reload) {
   return h("span", { class: "bucket" },
     select(opts, current, function (v) { confirmBucket(key, v, groupId, reload); }, "Rank bucket"),
     assignment && assignment.confirmed
-      ? h("span", { class: "ok", title: "Confirmed" }, "✓")
+      ? h("span", { class: "ok", title: "Confirmed" }, MARK.check)
       : assignment && assignment.bucket
         ? button("Confirm", function () { confirmBucket(key, current, groupId, reload); }, { kind: "ghost", title: "Confirm the suggested bucket" })
         : null);
