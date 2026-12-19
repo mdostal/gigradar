@@ -649,6 +649,13 @@ export interface Config {
    */
   autoPrepOnApply?: boolean;
   /**
+   * Extra reason chips for the MCP Apps' Ignore strip, shown after the
+   * core generic presets (src/mcp/apps/views.ts). Each 1-80 characters, at
+   * most 20. Ignoring a gig through the status tools needs a reason; these
+   * are the owner's own common ones, so they live in config, not core.
+   */
+  ignoreReasons?: string[];
+  /**
    * Opt-in, per-`(sourceId, tier)` real submission automation
    * (graduated-auto-fire-trust epic) — see `src/lib/apply/autofire.ts`'s
    * `evaluateAutoFire()`. Omitted => auto-fire never runs for anything, the
