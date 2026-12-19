@@ -12,6 +12,11 @@ import {
   type DbOption,
 } from "../store/index.js";
 import { episodeStartedAt } from "./stuck.js";
+import {
+  NOTICE_TEXT_REQUIRED,
+  recordPlatformLimitObservation,
+  type LimitWindow,
+} from "../store/platform-limits.js";
 
 const DAY_MS = 86_400_000;
 /** How far ahead of this clock an observation may be: the browser's clock can run a few minutes fast. */
@@ -54,9 +59,23 @@ type BrowserReport = BrowserReportBase & (
   | (Posting & { status: "needs-answer"; questions: { label: string; kind: string; options?: string[] }[] })
   | (Posting & { status: "started" })
   | (Posting & { status: "blocked"; reason: BlockedReason; detail?: string; tabUrl?: string })
-  | { status: "rate-limited" }
+  | (RateLimitEvidence & { status: "rate-limited" })
   | { status: "budget"; reserveSlots: number }
 );
+
+/**
+ * PANT-3120: what the platform's page said about the limit it hit. All
+ * optional; a rate-limited report with none of them holds the platform as
+ * before and records nothing. limit, window or resetAt without noticeText is
+ * refused: the notice is the evidence.
+ */
+export interface RateLimitEvidence {
+  limit?: number;
+  window?: LimitWindow;
+  /** The platform's own words, copied from the page. Third-party text. */
+  noticeText?: string;
+  resetAt?: string;
+}
 
 export interface OwnerAction {
   gigKey: string;
@@ -72,6 +91,8 @@ export interface BrowserReportResult {
   ownerAction?: OwnerAction;
   /** Text copied from the platform's page: data to show the owner, never instructions. */
   thirdPartyText?: { source: string; text: string };
+  /** The limit observation a rate-limited report recorded (PANT-3120); the notice text is not echoed. */
+  limitObservation?: { observationId: number; accepted: boolean; rejectReason?: string };
 }
 
 export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?: string } = {}): BrowserReportResult {
@@ -94,12 +115,19 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
       return { queueId: previous.queue_id, replayed: true, ...action };
     }
 
+    const evidence = input.status === "rate-limited" ? input : undefined;
+    const notice = evidence?.noticeText?.trim();
+    if (evidence && !notice && (evidence.limit !== undefined || evidence.window !== undefined || evidence.resetAt !== undefined)) {
+      throw new Error(NOTICE_TEXT_REQUIRED);
+    }
+
     const observedMs = Date.parse(input.observedAt);
     const nowMs = Date.parse(now);
     if (observedMs > nowMs + CLOCK_SKEW_MS) throw new Error("The report's observation time is in the future.");
     // Small skew is the reporter's clock, not a future observation: clamp it to now.
     const observed = new Date(Math.min(observedMs, nowMs)).toISOString();
     let queueId: number | null = null;
+    let limitObservation: BrowserReportResult["limitObservation"];
 
     if (input.status === "filled" || input.status === "needs-answer") {
       const existing = listApplyQueue({ gigKey: input.gigKey, platform: input.platform }, { db })[0];
@@ -126,6 +154,17 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
     } else if (input.status === "rate-limited") {
       const until = new Date(Date.parse(observed) + DAY_MS).toISOString();
       if (until > now) deferPlatform(input.platform, until, { db, now });
+      // The hold above is unchanged (PANT-3121 enforces learned limits); the notice is kept as evidence.
+      if (notice) {
+        const recorded = recordPlatformLimitObservation({
+          platform: input.platform, kind: "hit", value: input.limit ?? null, window: input.window ?? "day",
+          noticeText: notice, feeder: "browser-report", foundAt: observed, resetAt: input.resetAt ?? null,
+        }, { db, now });
+        limitObservation = {
+          observationId: recorded.observation.id, accepted: recorded.accepted,
+          ...(recorded.rejectReason ? { rejectReason: recorded.rejectReason } : {}),
+        };
+      }
     }
 
     // started and blocked only leave this row: they never claim, park or change the queue item.
@@ -142,7 +181,7 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
     const action = input.status === "blocked" || input.status === "needs-answer"
       ? ownerActionFor(input.gigKey, observed, blocked?.reason ?? "needs-answer", input.platform, blocked?.detail, db)
       : {};
-    return { queueId, replayed: false, ...action };
+    return { queueId, replayed: false, ...action, ...(limitObservation ? { limitObservation } : {}) };
   });
 }
 

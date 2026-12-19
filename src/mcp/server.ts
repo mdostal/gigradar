@@ -38,6 +38,7 @@ import { registerApps } from "./apps/register.js";
 import { registerAccountTools } from "./tools/accounts.js";
 import { registerApplicationTools } from "./tools/applications.js";
 import { registerApplyTools } from "./tools/apply.js";
+import { registerPacingTools } from "./tools/pacing.js";
 import { registerConfigTools } from "./tools/config.js";
 import { registerDraftTools } from "./tools/drafts.js";
 import { registerGigTools } from "./tools/gigs.js";
@@ -111,6 +112,7 @@ export function createServer(): McpServer {
   registerAvenueTools(server);
   registerApplicationTools(server);
   registerApplyTools(server);
+  registerPacingTools(server);
   registerResearchTools(server);
   registerT3ApplyTools(server);
   registerInterviewTools(server);

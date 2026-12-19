@@ -79,6 +79,7 @@ import {
   type StoredNeedsAnswer,
 } from "../store/index.js";
 import { getResumeOverride } from "../store/resume-overrides.js";
+import { platformLimitsByPlatform, type PlatformLimits } from "../store/platform-limits.js";
 import type { Config, Gig } from "../types.js";
 
 export interface ApplyLoopOptions extends DbOption {
@@ -771,6 +772,8 @@ export interface ApplyPlatformOverview {
   holdUntil: string | null;
   reserveSlots: number | null;
   reserveObservedAt: string | null;
+  /** PANT-3120: the newest browser-seen limits in force, as evidence; no budget reads them yet. */
+  limits: PlatformLimits;
 }
 
 /**
@@ -796,7 +799,8 @@ export function applyOverview(config: ApplyPolicyConfig & Partial<Pick<Config, "
   const queue = listApplyQueue({}, { db: opts.db });
   const platforms = new Map<string, ApplyPlatformOverview>();
   const signals = new Map(listApplyPlatformSignals(now, { db: opts.db }).map((signal) => [signal.platform, signal]));
-  for (const platform of new Set([...queue.map((item) => item.platform), ...signals.keys()])) {
+  const limits = platformLimitsByPlatform({ db: opts.db, now });
+  for (const platform of new Set([...queue.map((item) => item.platform), ...signals.keys(), ...limits.keys()])) {
     const signal = signals.get(platform);
     const budget = computeSlotBudget({ platform, config, now, timezone: opts.timezone }, { db: opts.db });
     platforms.set(platform, {
@@ -818,6 +822,7 @@ export function applyOverview(config: ApplyPolicyConfig & Partial<Pick<Config, "
       holdUntil: getPlatformHold(platform, { db: opts.db, now }),
       reserveSlots: signal?.reserveSlots ?? null,
       reserveObservedAt: signal?.observedAt ?? null,
+      limits: limits.get(platform) ?? {},
     });
   }
   for (const item of queue) platforms.get(item.platform)![item.state] += 1;
