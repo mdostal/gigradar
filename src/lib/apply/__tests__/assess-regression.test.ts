@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { Config, Gig, MatchResult } from "../../types.js";
+import type { Config, Gig, MatchResult, Needs } from "../../types.js";
 import { registerSource } from "../../sources/source.js";
 import { closeDb, getDb } from "../../store/index.js";
 import { runRadar } from "../runner.js";
@@ -54,10 +54,10 @@ const roleArea = {
   redKeywords: ["Sales", "Nurse"],
 };
 
-const needs = {
+const needs: Needs = {
   engagementProfiles: [
-    { id: "hourly", label: "Hourly", types: ["contract", "fractional", "contract-to-hire"] as const, minRate: 100, highRate: 180, maxHours: 30, maxHoursAtHighRate: 40, rateUnit: "hour" as const },
-    { id: "salaried", label: "Salaried", types: ["full-time"] as const, minRate: 150_000, highRate: 250_000, rateUnit: "year" as const },
+    { id: "hourly", label: "Hourly", types: ["contract", "fractional", "contract-to-hire"], minRate: 100, highRate: 180, maxHours: 30, maxHoursAtHighRate: 40, rateUnit: "hour" },
+    { id: "salaried", label: "Salaried", types: ["full-time"], minRate: 150_000, highRate: 250_000, rateUnit: "year" },
   ],
   freshStageOnly: false,
   remoteOnly: true,
@@ -67,9 +67,9 @@ function fixtureConfig(): Config {
   return {
     profile: { name: "Fixture", roles: ["Platform Engineer"], skills: ["TypeScript", "Kubernetes"], timezone: "UTC" },
     groups: [
-      { id: "kw", label: "Keyword", needs: structuredClone(needs) as Config["groups"][number]["needs"], roleArea },
-      { id: "thr", label: "Threshold", needs: structuredClone(needs) as Config["groups"][number]["needs"], roleArea, tierScoring: { kind: "score-threshold", green: 0.6, yellow: 0.3 } },
-      { id: "pct", label: "Percentile", needs: structuredClone(needs) as Config["groups"][number]["needs"], tierScoring: { kind: "percentile", greenPercentile: 75, yellowPercentile: 40 } },
+      { id: "kw", label: "Keyword", needs: structuredClone(needs), roleArea },
+      { id: "thr", label: "Threshold", needs: structuredClone(needs), roleArea, tierScoring: { kind: "score-threshold", green: 0.6, yellow: 0.3 } },
+      { id: "pct", label: "Percentile", needs: structuredClone(needs), tierScoring: { kind: "percentile", greenPercentile: 75, yellowPercentile: 40 } },
     ],
     sources: [{ id: "assess-fixture", enabled: true }, { id: "assess-fixture-scoped", enabled: true, groupIds: ["pct", "thr"] }],
   } as Config;
@@ -134,10 +134,10 @@ describe("scan output around assessGig", () => {
     nextGigs = fixtureGigs();
     const scan = await runRadar(config, { db, now: "2026-12-02T00:00:00.000Z" });
     for (const r of scan.results.filter((m) => !m.gig.closed)) {
-      const input = fixtureGigs().find((g) => g.externalId === r.gig.externalId)!;
+      const input = { ...fixtureGigs().find((g) => g.externalId === r.gig.externalId)!, sourceId: r.gig.sourceId };
       const a = assessGig(input, config, { db });
-      expect({ tier: a.tier, band: a.band, groupTiers: a.groupTiers, score: a.score, pass: a.gate.pass })
-        .toEqual({ tier: r.tier, band: r.matchBand, groupTiers: r.gig.matchedGroupTiers, score: r.gig.matchScore, pass: r.gate?.pass ?? a.gate.pass });
+      expect({ tier: a.tier, band: a.band, score: a.score, groupTiers: a.groupTiers, matchedGroupIds: a.matchedGroupIds, profiles: a.gate.matchedProfiles })
+        .toEqual({ tier: r.tier, band: r.matchBand, score: r.gig.matchScore, groupTiers: r.gig.matchedGroupTiers, matchedGroupIds: r.gig.matchedGroupIds, profiles: r.gig.matchedProfileIds });
       expect(a.assessment).toBe(input.description ? "full" : "title-only");
     }
   });
