@@ -173,7 +173,7 @@ consent prompt covers every write.
    tier and band, status, Generate draft, and a prep packet tab. This
    replaces the slide-over and `/gigs/[key]/interview`.
 3. **Draft review**: edit cover text and answers while `draft`,
-   Approve or Reject, copy-ready text, a link to the real gig URL, and
+   Approve or Reject, copy-ready text, "Open job page" (a T3 side tab), and
    "I submitted it" (`mark_draft_submitted`). This replaces `/drafts`.
 
 No app for metrics (visual replies cover it), setup (questions cover it)
@@ -181,8 +181,25 @@ or issues (a list in the thread is enough; a fourth app can come later).
 
 Limits to design around, from `html-renders.md`: apps stay viewable after
 a turn but only respond while the agent session runs. They need Codex or
-Claude Code 2.1.301+. Navigating away from the app's own page stops it,
-so the gig link opens externally.
+Claude Code 2.1.301+. Navigating away from the app's own page stops it.
+
+**Links open in a T3 side tab, never the system browser (RULE 0,
+PANT-3095).** In T3 desktop `app.openLink` reaches `shell.openExternal`
+and opens the owner's desktop browser, outside the signed-in T3 side tab
+where boards are worked. So no app calls `app.openLink`, `window.open` or
+navigates its frame. Every link button ("Open job page" in Gig detail and
+Draft review, the Weekly review links, and later "Work on this with me" on
+stuck applications) calls `openInT3Tab()`
+(`src/mcp/apps/ui/components/openInT3Tab.js`). It sends the agent a chat
+message (`app.sendMessage`) built from a fixed template and ids only: the
+gig key, the episode id, the blocked-reason enum and the platform id, or a
+weekly review's week and item ref (`{accountId}:{surface}:{index}`). It
+never carries a URL, a title, a company or page text; the agent reads
+those through tools and opens the page in a T3 side tab. Each id must match
+its pattern, or nothing is sent. There is no Copy link. With no agent
+session the app shows "The agent session isn't running. Start it, then
+press again."; a declined consent shows "Not sent." T3 asks for consent
+once per click.
 
 ## Back-and-forth setup in the thread (story 5, PANT-1558)
 
