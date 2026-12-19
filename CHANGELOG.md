@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **`list_inbox_mail` links outcomes to their gig and stops mislabelling
+  newsletters (#556).** A mail outcome is linked by a link in the message to
+  the gig's listing or application URL first, then by the company and role
+  it names when the sender is the listing's or application's host, the
+  employer's own domain or an applicant tracking system. Each outcome says
+  `match: "matched"` or `"unmatched"`. Mail with a `List-Unsubscribe`
+  header, from a newsletter service or a newsletter address is never
+  labelled interview or assessment, and an application receipt that only
+  says an interview may follow is labelled `receipt`, not interview.
+
 - **FractionalFinders reads every results page (#530).** The source
   follows the board's Next Page link until the last page and stops on an
   empty or repeated page, instead of reading page 1 only (8 of about 54
