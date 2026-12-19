@@ -94,8 +94,20 @@
       }));
   }
 
-  function badge(text, kind) {
-    return h("span", { class: "badge" + (kind ? " badge-" + kind : "") }, text);
+  function badge(text, kind, title) {
+    return h("span", { class: "badge" + (kind ? " badge-" + kind : ""), title: title || null }, text);
+  }
+
+  // Advisory flags on a gig: pay anomaly and the counterparty check. Same
+  // wording and tone as the dashboard; the server picks the scam badge
+  // (src/lib/forensics/scam-alert-badge.ts), this only maps its tone.
+  var SCAM_TONE = { danger: "red", warn: "warn", ok: "green", muted: "muted" };
+
+  function advisoryBadges(gig, scamBadge) {
+    return [
+      gig.compAnomaly ? badge("Pay " + gig.compAnomaly.status, "warn", gig.compAnomaly.reason) : null,
+      scamBadge ? badge(scamBadge.label, SCAM_TONE[scamBadge.tone] || "muted", scamBadge.title) : null,
+    ].filter(Boolean);
   }
 
   function fmtRate(rate) {
@@ -410,9 +422,10 @@
         h("button", { type: "button", class: "link", onclick: function () { openGig(r.key); }, disabled: !!state.busy }, r.title),
         h("div", { class: "muted small" },
           r.pick ? badge("Top pick", "pick") : null,
-          [r.company, r.sourceId, "seen " + fmtDate(r.firstSeen)].concat(scoreParts(r)).filter(Boolean).join(" · "))),
+          [r.company, r.sourceId, "seen " + fmtDate(r.firstSeen)].concat(scoreParts(r)).filter(Boolean).join(" · ")),
+        (r.compAnomaly || r.scamBadge) ? h("div", { class: "flags" }, advisoryBadges(r, r.scamBadge)) : null),
       h("td", { "data-label": "Tier" }, r.tier ? badge(r.tier, r.tier) : badge("untiered"), " ", badge(r.band, r.band === "in-band" ? null : "muted")),
-      h("td", { "data-label": "Rate" }, fmtRate(r.rate), r.compAnomaly ? badge("⚠ " + r.compAnomaly.status, "warn") : null, r.scamAlert ? badge(r.scamAlert.userDisposition === "dismissed" ? "Dismissed" : r.scamAlert.verdict === "high_risk" ? "🔴 Scam Alert" : r.scamAlert.verdict === "caution" ? "🟡 Caution" : "🟢 Verified", r.scamAlert.userDisposition === "dismissed" ? "muted" : "warn") : null, r.weeklyHours ? h("div", { class: "muted small" }, r.weeklyHours + " h/wk") : null),
+      h("td", { "data-label": "Rate" }, fmtRate(r.rate), r.weeklyHours ? h("div", { class: "muted small" }, r.weeklyHours + " h/wk") : null),
       h("td", { "data-label": "Bucket" }, bucketSelect(r.key, r.rankBucket, v.rankBuckets, groupId, reload)),
       h("td", { "data-label": "Status" }, select(STATUSES.map(function (s) { return { value: s, label: s }; }), r.status, function (s) { setStatus(r.key, s, reload); }, "Status")),
       h("td", { "data-label": "Draft" }, r.draftStatus
@@ -436,9 +449,8 @@
       h("div", { class: "badges" },
         v.tier ? badge(v.tier, v.tier) : badge("untiered"),
         badge(v.band, v.band === "in-band" ? null : "muted"),
-        badge(fmtRate(gig.rate)),
-        gig.compAnomaly ? badge("⚠ " + gig.compAnomaly.status, "warn") : null,
-        v.scamAlert ? badge(v.scamAlert.userDisposition === "dismissed" ? "Dismissed" : v.scamAlert.verdict === "high_risk" ? "🔴 Scam Alert" : v.scamAlert.verdict === "caution" ? "🟡 Caution / Verify" : "🟢 Verified", v.scamAlert.userDisposition === "dismissed" ? "muted" : "warn") : null,
+        gig.rate ? badge(fmtRate(gig.rate)) : null,
+        advisoryBadges(gig, v.scamBadge),
         gig.weeklyHours ? badge(gig.weeklyHours + " h/wk") : null,
         gig.remote === true ? badge("remote") : gig.remote === false ? badge("on-site") : null,
         gig.unavailableSince ? badge("delisted " + fmtDate(gig.unavailableSince), "warn") : null),
@@ -590,7 +602,11 @@
     var head = h("header", { class: "detail-head" },
       h("h1", null, gig.title || v.gigKey),
       h("p", { class: "muted" }, [gig.company, gig.sourceId, "drafted " + fmtDate(d.generatedAt)].filter(Boolean).join(" · ")),
-      d.content.warnings ? h("p", { class: "warn" }, d.content.warnings.join(", ")) : null,
+      d.content.warnings && d.content.warnings.length
+        ? h("div", { class: "callout callout-warn", role: "note" },
+            h("strong", null, d.content.warnings.length === 1 ? "Check before you send" : "Check these before you send"),
+            h("ul", null, d.content.warnings.map(function (w) { return h("li", null, w); })))
+        : null,
       d.content.sanitizedChanges ? h("p", { class: "muted" }, "Text normalized for delivery. Review the saved wording.") : null,
       h("div", { class: "badges" }, badge(d.status, statusKind), d.content.applicationShape ? badge(d.content.applicationShape) : null),
       h("div", { class: "row-actions" },

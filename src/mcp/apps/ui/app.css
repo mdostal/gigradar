@@ -105,6 +105,15 @@ table.gigs { width: 100%; border-collapse: collapse; }
 .badge-pick { color: var(--gr-accent); border-color: var(--gr-accent); }
 .badge-muted { color: var(--gr-text-2); }
 .badges { margin: 6px 0; }
+.flags { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
+.flags .badge { margin-right: 0; }
+.callout { border: 1px solid var(--gr-border); border-left-width: 4px; border-radius: var(--gr-radius); padding: 8px 12px; margin: 8px 0; background: var(--gr-bg-2); }
+.callout ul { margin: 4px 0 0; }
+.callout-warn { border-color: var(--gr-yellow); }
+.callout-warn strong { color: var(--gr-yellow); }
+code { font-size: 12px; overflow-wrap: anywhere; }
+details { margin: 6px 0; }
+summary { cursor: pointer; font-weight: 600; min-height: 24px; }
 
 .detail-head { margin-bottom: 10px; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
