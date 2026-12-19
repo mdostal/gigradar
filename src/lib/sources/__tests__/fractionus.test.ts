@@ -401,6 +401,41 @@ describe("fractionusSource: detail-enrichment + closed-detection", () => {
     expect(detailFetchedUrls.size).toBe(15);
     expect(fetchMock).toHaveBeenCalledTimes(1 + 15);
   });
+
+  it("gives gigs missing a rate the detail slots first, and asks a native listing for its apply URL only once (PANT-3060)", async () => {
+    const rated = Array.from({ length: 16 }, (_, i) => `fractional-native-${i}-at-acme`);
+    const unrated = "fractional-unrated-at-acme";
+    const listHtml = jobsPageHtml(
+      rated.map((slug) => fractionusCard({ slug, title: "Some Role", status: "Active", price: { min: 100, max: 150 } })).join("") +
+        fractionusCard({ slug: unrated, title: "Some Role", status: "Active" }),
+    );
+    const detailFetches: string[] = [];
+    const fetchMock = vi.fn(async (url: string | URL) => {
+      const u = String(url);
+      if (u === "https://fractionus.com/jobs") return htmlResponse2(listHtml);
+      detailFetches.push(u);
+      // A native listing's detail page: no data-apply-url.
+      return htmlResponse2(fractionusCard({ slug: "irrelevant", title: "irrelevant", status: "Active", price: { min: 100, max: 100 } }));
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    recordScan([{
+      sourceId: "fractionus",
+      gigs: [...rated, unrated].map((slug) => ({
+        sourceId: "fractionus", externalId: slug, title: "Some Role", url: `https://fractionus.com/jobs/${slug}`, tier: "green" as const,
+      })),
+    }]);
+
+    await fractionusSource.fetch(cfg2, profile2);
+    expect(detailFetches).toHaveLength(15);
+    expect(detailFetches[0]).toBe(`https://fractionus.com/jobs/${unrated}`);
+
+    detailFetches.length = 0;
+    await fractionusSource.fetch(cfg2, profile2);
+    // The 14 native listings already read are not asked again; the 2 left over and the unrated one are.
+    expect(detailFetches.sort()).toEqual([
+      `https://fractionus.com/jobs/${rated[14]}`, `https://fractionus.com/jobs/${rated[15]}`, `https://fractionus.com/jobs/${unrated}`,
+    ].sort());
+  });
 });
 
 // PANT-3060: trimmed from the live /jobs pages 1 and 2 and one syndicated

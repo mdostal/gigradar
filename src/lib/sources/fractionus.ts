@@ -369,16 +369,29 @@ async function fetchDetail(url: string): Promise<StatusAndRate | undefined> {
 const MAX_DETAIL_FETCHES_PER_SCAN = 15;
 const DETAIL_FETCH_CONCURRENCY = 3;
 
+/**
+ * Listings whose detail page was read and showed no off-site apply link: a
+ * native Fractionus listing never has one, so asking again every scan would
+ * spend the detail budget on the same pages. Kept for the life of the
+ * process (there is no stored per-gig "detail read" marker); a restart
+ * re-checks each once.
+ */
+const knownWithoutApplyUrl = new Set<string>();
+
 function selectDetailFetchCandidates(items: FractionusItem[], stored: ReadonlyMap<string, StoredGig>): FractionusItem[] {
   const eligible = items.filter((item) => {
     const g = stored.get(item.externalId);
     if (!g) return false;
-    // The list card already has the rate, and the off-site apply URL (detail page only) is already known.
-    if (item.statusAndRate.rateMin !== undefined && g.applyUrl !== undefined) return false;
     if (g.status === "archived" || g.status === "ignored") return false;
     return g.tier === "green" || g.tier === "yellow";
   });
-  return eligible.slice(0, MAX_DETAIL_FETCHES_PER_SCAN);
+  const lacksRate = (item: FractionusItem) => item.statusAndRate.rateMin === undefined;
+  // The off-site apply URL is on the detail page only; a card with its rate is fetched just for that, once.
+  const lacksApplyUrl = (item: FractionusItem) =>
+    stored.get(item.externalId)?.applyUrl === undefined && !knownWithoutApplyUrl.has(item.externalId);
+  // Gigs still missing a rate take the slots first.
+  return [...eligible.filter(lacksRate), ...eligible.filter((item) => !lacksRate(item) && lacksApplyUrl(item))]
+    .slice(0, MAX_DETAIL_FETCHES_PER_SCAN);
 }
 
 /** Fixed-size concurrency window, same shape as builtin.ts's own fetchDetailDescriptions(). */
@@ -387,7 +400,11 @@ async function fetchDetailsBounded(items: FractionusItem[]): Promise<Map<string,
   for (let i = 0; i < items.length; i += DETAIL_FETCH_CONCURRENCY) {
     const batch = items.slice(i, i + DETAIL_FETCH_CONCURRENCY);
     const batchResults = await Promise.all(batch.map((item) => fetchDetail(item.url)));
-    batch.forEach((item, idx) => results.set(item.externalId, batchResults[idx]));
+    batch.forEach((item, idx) => {
+      const detail = batchResults[idx];
+      results.set(item.externalId, detail);
+      if (detail && detail.applyUrl === undefined) knownWithoutApplyUrl.add(item.externalId);
+    });
   }
   return results;
 }
