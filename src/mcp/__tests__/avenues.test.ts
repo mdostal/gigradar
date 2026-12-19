@@ -1,14 +1,20 @@
 import { expect, it } from "vitest";
-import { listAvenues, saveAvenue } from "../../lib/store/avenues.js";
+import { importAvenues, listAvenues, saveAvenue } from "../../lib/store/avenues.js";
 import { callTool, expectToolError, parseJsonResult, useIsolatedGigradarHome } from "./mcp-test-helpers.js";
 
 useIsolatedGigradarHome();
 
 it("keeps monthly local dates anchored and RSVPs per occurrence", async () => {
-  const workshop = { kind: "workshop", title: "Workflow demos", date: "2028-01-31", time: "18:30", months: 3 };
+  const workshop = {
+    kind: "workshop",
+    title: "Workflow demos",
+    date: "2028-01-31",
+    time: "18:30",
+    months: 3,
+  };
   parseJsonResult(await callTool("save_avenue", workshop));
   const events = listAvenues();
-  expect(events.map(e => e.date)).toEqual(["2028-01-31", "2028-02-29", "2028-03-31"]);
+  expect(events.map((e) => e.date)).toEqual(["2028-01-31", "2028-02-29", "2028-03-31"]);
   const eventId = events[1].id;
   const attendee = { kind: "attendee", title: "Guest", stage: "confirmed", eventId };
   parseJsonResult(await callTool("save_avenue", attendee));
@@ -25,4 +31,14 @@ it("shares updates with the dashboard and rejects stale edits", async () => {
   expect(await due()).toEqual({ items: [] });
   expect(() => saveAvenue(lead)).toThrow(/Stale/);
   expect(listAvenues()[0].stage).toBe("done");
+});
+
+it("validates the whole starter and preserves local changes on reimport", () => {
+  const lead = { kind: "grant", title: "Training fund", date: "2028-02-01" };
+  expect(() => importAvenues([lead, { kind: "attendee" }])).toThrow();
+  expect(listAvenues()).toEqual([]);
+  importAvenues([lead]);
+  saveAvenue({ ...listAvenues()[0], stage: "applied" });
+  importAvenues([lead]);
+  expect(listAvenues()).toMatchObject([{ ...lead, stage: "applied" }]);
 });

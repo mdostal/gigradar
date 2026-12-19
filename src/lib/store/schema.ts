@@ -252,6 +252,7 @@ CREATE TABLE IF NOT EXISTS draft_phrase_removals (
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS avenues (
+  starter_key TEXT UNIQUE,
   id TEXT PRIMARY KEY,
   revision INTEGER NOT NULL,
   item TEXT NOT NULL
