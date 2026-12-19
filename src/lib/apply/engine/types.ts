@@ -50,6 +50,14 @@ export interface FormQuestion {
   selector: string;
   /** What the page holds for this question at snapshot time, when the HTML shows it. */
   currentValue?: string;
+  /**
+   * File questions whose upload goes through the form's own widget (survey
+   * tools, PANT-3128): the state the widget shows. After an upload the engine
+   * waits for "uploaded"; "empty" or "uploading" past the wait is a
+   * needs-human result, "failed" a failed one. Unset: the input is plain and
+   * the form's own errors cover a missing file.
+   */
+  uploadState?: "empty" | "uploading" | "uploaded" | "failed";
 }
 
 export type FormState = "form" | "confirmation" | "human-verification" | "closed" | "already-applied" | "rate-limited";
