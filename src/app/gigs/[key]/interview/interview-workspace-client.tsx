@@ -21,6 +21,7 @@ import Link from "next/link";
 import { PeopleNoteForm } from "./people-note-form";
 import { useRouter } from "next/navigation";
 import { OpenInT3Link } from "../../../open-in-t3-link";
+import { InsideT3, OutsideT3 } from "../../../t3-mode";
 import { useState, useTransition } from "react";
 import type { StoredDraft, StoredGig, StoredInterviewRound } from "@/lib/store";
 import type { PrepPacketContent } from "@/lib/apply/prep";
@@ -286,7 +287,11 @@ export function InterviewWorkspaceClient({
             >
               {isGeneratingDraft ? "Generating…" : draftButtonLabel(false)}
             </button>
-            <p className="mt-1 text-xs text-theme-text-dim">Generates a real draft, staged for your review in T3 (open_draft). Whether it is then sent for you follows your submit policy.</p>
+            <p className="mt-1 text-xs text-theme-text-dim">
+              Generates a real draft, staged for your review{" "}
+              <OutsideT3>in T3 (open_draft)</OutsideT3>
+              <InsideT3>in the Drafts tab</InsideT3>. Whether it is then sent for you follows your submit policy.
+            </p>
           </div>
         ) : (
           <p className="mt-2 text-sm text-theme-text-dim">This gig is tier "red" — no draft can be generated for it.</p>

@@ -242,7 +242,8 @@ export default async function FallbackPage() {
         <p className="text-sm text-theme-text-dim">
           {gigTotal === 0
             ? "No open green or yellow gigs yet. Run a sweep from T3 (run_scan) or wait for the scheduler."
-            : `${gigTotal} open green and yellow gig${gigTotal === 1 ? "" : "s"}, green first. Filter, explain and act on them from T3.`}
+            : `${gigTotal} open green and yellow gig${gigTotal === 1 ? "" : "s"}, green first.`}
+          {gigTotal > 0 && <OutsideT3> Filter, explain and act on them from T3.</OutsideT3>}
         </p>
         {visibleGigs.length > 0 && <GigList gigs={visibleGigs} />}
         {moreGigs.length > 0 && (

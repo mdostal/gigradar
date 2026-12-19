@@ -18,6 +18,7 @@ import {
   toggleObligationStatusAction,
 } from "./actions";
 import { t3PromptLink } from "@/lib/t3/prompt-link";
+import { InsideT3, OutsideT3 } from "../t3-mode";
 
 export interface EngagementBundle {
   engagement: StoredEngagement;
@@ -158,16 +159,18 @@ export function EngagementsClient({
               time you log and the invoices you send. Gigradar warns you at 75% and 95% of the cap.
             </p>
             <div className="mt-4 flex flex-wrap items-center gap-3">
-              <a
-                href={t3PromptLink("Use gigradar's draft_contract tool to set up a new engagement. Ask me for the client, the rate, the monthly hour cap and the start date first.")}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="rounded-md bg-brand-accent px-3 py-1.5 font-medium text-theme-accent-ink hover:opacity-90"
-              >
-                Set up an engagement in T3
-              </a>
+              <OutsideT3>
+                <a
+                  href={t3PromptLink("Use gigradar's draft_contract tool to set up a new engagement. Ask me for the client, the rate, the monthly hour cap and the start date first.")}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-md bg-brand-accent px-3 py-1.5 font-medium text-theme-accent-ink hover:opacity-90"
+                >
+                  Set up an engagement in T3
+                </a>
+              </OutsideT3>
               <span className="text-xs">
-                or ask any MCP client to run <code className="font-theme-mono text-theme-text">draft_contract</code>
+                <OutsideT3>or ask</OutsideT3><InsideT3>Ask</InsideT3> any MCP client to run <code className="font-theme-mono text-theme-text">draft_contract</code>
               </span>
             </div>
           </section>
