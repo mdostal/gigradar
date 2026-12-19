@@ -214,8 +214,9 @@ describe("browser evidence", () => {
   });
 
   it("records evidence once, isolates page text and never changes the queue or submits", async () => {
+    saveConfig(validConfigDoc() as never);
     const gigKey = seed();
-    parseJsonResult(await callTool("enqueue_application", { gigKey }));
+    expect(parseJsonResult(await callTool("enqueue_application", { gigKey }))).toMatchObject({ created: true });
     const db = getDb();
     const queue = () => db.prepare("SELECT * FROM apply_queue").all();
     const before = queue();
