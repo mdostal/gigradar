@@ -78,9 +78,21 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
   const db = opts.db ?? getDb();
   const now = opts.now ?? new Date().toISOString();
   return withTransaction(db, () => {
-    const previous = db.prepare("SELECT queue_id, observed_at FROM apply_browser_reports WHERE report_id = ?")
-      .get(input.reportId) as { queue_id: number | null; observed_at: string } | undefined;
-    if (previous) return { queueId: previous.queue_id, replayed: true, ...ownerActionFor(input, previous.observed_at, db) };
+    const previous = db.prepare(`
+      SELECT queue_id, observed_at, platform, gig_key, status, reason, detail
+      FROM apply_browser_reports WHERE report_id = ?
+    `).get(input.reportId) as {
+      queue_id: number | null; observed_at: string; platform: string; gig_key: string | null;
+      status: BrowserReport["status"] | null; reason: BlockedReason | null; detail: string | null;
+    } | undefined;
+    if (previous) {
+      const reason = previous.status === "needs-answer" ? "needs-answer"
+        : previous.status === "blocked" ? previous.reason : null;
+      const action = reason && previous.gig_key
+        ? ownerActionFor(previous.gig_key, previous.observed_at, reason, previous.platform, previous.detail, db)
+        : {};
+      return { queueId: previous.queue_id, replayed: true, ...action };
+    }
 
     const observedMs = Date.parse(input.observedAt);
     const nowMs = Date.parse(now);
@@ -127,21 +139,22 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
       "gigKey" in input ? input.gigKey : null, input.status,
       blocked?.reason ?? null, blocked?.detail ?? null, blocked?.tabUrl ?? null,
     );
-    return { queueId, replayed: false, ...ownerActionFor(input, observed, db) };
+    const action = input.status === "blocked" || input.status === "needs-answer"
+      ? ownerActionFor(input.gigKey, observed, blocked?.reason ?? "needs-answer", input.platform, blocked?.detail, db)
+      : {};
+    return { queueId, replayed: false, ...action };
   });
 }
 
-/** The owner-action block for a blocked or needs-answer report; nothing for the rest. */
-function ownerActionFor(input: BrowserReport, observed: string, db: NonNullable<DbOption["db"]>):
-  Pick<BrowserReportResult, "ownerAction" | "thirdPartyText"> {
-  if (input.status !== "blocked" && input.status !== "needs-answer") return {};
-  const reason = input.status === "blocked" ? input.reason : "needs-answer";
-  const ownerAction: OwnerAction = {
-    gigKey: input.gigKey,
-    episodeId: episodeStartedAt(input.gigKey, observed, { db }),
+function ownerActionFor(
+  gigKey: string, observed: string, reason: OwnerAction["reason"], platform: string,
+  detail: string | null | undefined, db: NonNullable<DbOption["db"]>,
+) {
+  const ownerAction = {
+    gigKey,
+    episodeId: episodeStartedAt(gigKey, observed, { db }),
     reason,
     message: OWNER_MESSAGES[reason],
   };
-  const detail = input.status === "blocked" ? input.detail?.trim() : undefined;
-  return detail ? { ownerAction, thirdPartyText: { source: input.platform, text: detail } } : { ownerAction };
+  return detail ? { ownerAction, thirdPartyText: { source: platform, text: detail } } : { ownerAction };
 }

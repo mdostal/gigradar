@@ -15,7 +15,7 @@ export function episodeStartedAt(gigKey: string, at: string, opts: DbOption = {}
   const row = db.prepare(`
     WITH terminal AS (
       SELECT MAX(t) AS t FROM (
-        SELECT submitted_at AS t FROM applications WHERE gig_key = :gig
+        SELECT submitted_at AS t FROM applications WHERE gig_key = :gig AND submitted_at <= :at
         UNION ALL
         SELECT observed_at AS t FROM apply_browser_reports WHERE gig_key = :gig AND status = 'filled' AND observed_at <= :at
       )

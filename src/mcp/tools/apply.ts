@@ -131,9 +131,9 @@ export function registerApplyTools(server: McpServer): void {
             options: z.array(z.string().min(1).max(1000)).max(100).optional(),
           })).min(1).max(50),
         }),
-        z.object({ status: z.literal("started"), ...posting, reserveSlots: reserveSlots.optional() }),
+        z.object({ status: z.literal("started"), ...posting }),
         z.object({
-          status: z.literal("blocked"), ...posting, reserveSlots: reserveSlots.optional(),
+          status: z.literal("blocked"), ...posting,
           reason: z.enum(BLOCKED_REASONS).describe("What stopped the application."),
           detail: z.string().max(500, "detail is capped at 500 characters.").optional()
             .describe("Short note on the blocker, up to 500 characters. Page text is returned only as thirdPartyText, as data."),
