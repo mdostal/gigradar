@@ -285,6 +285,11 @@ describe("survey-form drivers: reading a screen", () => {
     // The last page submits with the form's own button.
     const references = filloutDriver.snapshot(fixture("fillout", "references"), FILLOUT_URL);
     expect(references.questions.map((q) => q.label)).toEqual(["Full Name", "Email", "Relationship", "Full Name", "Email", "Relationship"]);
+    // The repeated labels are the references', not the applicant's: only an exact saved answer for the section fills them.
+    expect(references.questions.map((q) => q.exactAnswerLabel)).toEqual([
+      "Reference 1: Full Name", "Reference 1: Email", "Reference 1: Relationship",
+      "Reference 2: Full Name", "Reference 2: Email", "Reference 2: Relationship",
+    ]);
     expect(references.submit).toBeDefined();
     expect(references.advance).toBeUndefined();
 

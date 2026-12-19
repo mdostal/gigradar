@@ -38,6 +38,8 @@ interface Screen {
   step?: string;
   /** Text that may say the form is closed (headings and notices). */
   notices: string[];
+  /** Per question id: the heading of the screen section it sits under ("Reference 1:"). */
+  sections?: Record<string, string>;
 }
 
 export interface SurveyToolSpec {
@@ -300,10 +302,16 @@ function readFillout(document: Document, snapshot: SurveySnapshot): Screen {
   const widgets = visible(container, '[id^="widget-"]');
   const questions: FormQuestion[] = [];
   const errors: string[] = [];
+  const sections: Record<string, string> = {};
+  let section: string | undefined;
   for (const widget of widgets) {
+    // A text widget between questions heads the ones after it.
+    const text = widget.querySelector('[data-cy="text-widget"]');
+    if (text && !isHidden(text)) section = shownText(text) || section;
     const block = widget.querySelector('[data-cy="widget-with-label"]');
     if (!block || isHidden(block)) continue;
     const qid = widget.id.slice("widget-".length);
+    if (section) sections[qid] = section;
     if (!FORM_ID.test(qid)) throw new Error(`${where} without a usable id`);
     const title = readTitle(document.querySelector(byId(`${qid}-label`)));
     const error = filloutError(document, qid, title.text);
@@ -330,7 +338,7 @@ function readFillout(document: Document, snapshot: SurveySnapshot): Screen {
     }));
   }
   return {
-    questions, errors,
+    questions, errors, sections,
     ...sortButtons("Fillout", visible(container, 'button[data-cy="button-component"]'), questions.length > 0),
     // The page has no step number: its widgets name it.
     step: widgets.map((w) => w.id).join("+"),
@@ -472,7 +480,14 @@ function snapshotFor(spec: SurveyToolSpec, html: string, url: string): SurveySna
   }
   if (screen.questions.length === 0 && screen.notices.some((t) => CLOSED.test(t))) return { ...snapshot, state: "closed" };
 
-  snapshot.questions = screen.questions;
+  snapshot.questions = screen.questions.map((q, _, all) => {
+    // A label the screen repeats ("Full Name" under Reference 1 and again
+    // under Reference 2) is not the applicant's own: answer it only from an
+    // exact saved answer to the section's question, never from the profile.
+    if (all.filter((other) => other.label === q.label).length < 2) return q;
+    const heading = screen.sections?.[q.id];
+    return { ...q, exactAnswerLabel: heading ? `${heading} ${q.label}` : "" };
+  });
   snapshot.errors.push(...screen.errors);
   if (screen.step !== undefined) snapshot.step = screen.step;
   if (screen.submit) snapshot.submit = { selector: selectorFor(screen.submit) };
