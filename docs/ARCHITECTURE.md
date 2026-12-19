@@ -2378,6 +2378,31 @@ Greenhouse, is PANT-1857).
     `indeed` and `ziprecruiter` engine fixtures. ZipRecruiter's fixture is
     its own apply form; the field-less 1-Click path is covered by the unit
     tests.
+- **BambooHR** (`drivers/bamboohr.ts`, #529). It matches
+  `https://<company>.bamboohr.com/careers/<id>`.
+  - The posting's "Apply for This Job" button advances to the form
+    (`step: "posting"`). Native controls are read with Greenhouse's
+    `readQuestions`.
+  - BambooHR's dropdowns are custom widgets (a `role=combobox` toggle and a
+    `role=listbox` of options). A generic select-all or value set picks
+    every option or none, and the form then refuses to submit with no clear
+    error. Each one is planned as a real click on the toggle and one click
+    on the option with the wanted visible text. A field is a multiselect
+    only when the widget says `aria-multiselectable="true"`; a single
+    select given several values throws in `plan()`. The question id is the
+    hidden input the widget posts.
+  - A reCAPTCHA is a person's job: a challenge frame, a checkbox widget, or
+    BambooHR's own "could not verify you are human" refusal after submit
+    snapshots as `human-verification` (`recaptcha`). The engine hands the
+    open page to the owner and never retries headless. The invisible badge
+    is ignored.
+  - Only BambooHR's own confirmation counts as success: a bamboohr.com page
+    with no form or submit control and a visible "application was
+    submitted" or "thank you for applying" message.
+  - Tests: `drivers/__tests__/bamboohr.test.ts`. Eval: the `bamboohr`
+    engine fixture (a No-before-Yes single-select in real Chromium).
+  - Its markup is **not live-verified**: the fixtures under
+    `drivers/__fixtures__/bamboohr/` are invented.
 - **Adding a driver.** Implement `AtsDriver`, save a few pages of the ATS as
   HTML fixtures with invented applicant data, and test `snapshot()` and
   `plan()` against them and `runApplyItem()` through
@@ -3844,6 +3869,23 @@ Not done yet: the scheduler does not drain the queue (PANT-1877), nothing
 enqueues matches automatically, the browser the runner opens has no saved
 sign-in session, and the runner has only been exercised against saved
 fixtures, not a live site.
+
+### Stuck applications
+
+`listStuckApplications` in `src/lib/apply/stuck.ts` derives one episode per gig
+from browser reports, attempt history and the queue. A `blocked` or
+`needs-answer` report, a parked `needs-answer` item, a `needs-human` attempt
+or an explicit T3 relay stop qualifies immediately. A `started` report or
+running attempt without an outcome qualifies after `apply.stuckAfterMinutes`
+(default 20, minimum 1). Open owner work pauses the timeout.
+
+A filled report, a submitted attempt or an application recorded for that gig
+at or after the episode start ends the episode. A reasoned ignore or abandoned
+owner work also clears the alert. The next sweep reconciles open error issues
+by `stuck:<gigKey>:<episodeStartedAt>`. Browser blocker reports and T3 handoffs
+trigger a sweep immediately. The scheduler sweeps every five minutes even
+when discovery is off. Read-only MCP views merge current evidence with saved
+issues without creating alerts. Only fixed messages reach desktop notifications.
 
 ## Public research gate (`src/lib/research/public-info.ts`, PANT-2754)
 

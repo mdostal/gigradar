@@ -403,6 +403,7 @@ export const ScamAlertsConfigSchema = z.object({
 
 export const ApplyConfigSchema = z
   .object({
+    stuckAfterMinutes: z.number().int().min(1).optional(),
     companyCaps: z.record(z.string().trim().min(1), CompanyApplyCapSchema).optional(),
     useBuiltInCompanyCaps: z.boolean().optional(),
     companySlots: CompanySlotBudgetConfigSchema.optional(),

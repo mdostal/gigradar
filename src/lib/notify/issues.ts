@@ -13,6 +13,7 @@ import type { DbOption } from "../store/index.js";
 export type IssueSeverity = "warning" | "error";
 
 export interface RaiseIssueInput {
+  dedupeKey?: string;
   severity: IssueSeverity;
   /** e.g. "runRadar:gofractional", "autofire-submit:braintrust:123" -- combined with `title` as the dedupe key (see raiseIssue()'s own doc comment). */
   source: string;
@@ -22,6 +23,7 @@ export interface RaiseIssueInput {
 }
 
 export interface StoredIssue {
+  dedupeKey?: string;
   id: string;
   severity: IssueSeverity;
   source: string;
@@ -33,6 +35,7 @@ export interface StoredIssue {
 }
 
 interface IssueRow {
+  dedupe_key: string | null;
   id: string;
   severity: string;
   source: string;
@@ -46,6 +49,7 @@ interface IssueRow {
 function toStoredIssue(row: IssueRow): StoredIssue {
   return {
     id: row.id,
+    ...(row.dedupe_key === null ? {} : { dedupeKey: row.dedupe_key }),
     severity: row.severity as IssueSeverity,
     source: row.source,
     title: row.title,
@@ -70,19 +74,29 @@ function toStoredIssue(row: IssueRow): StoredIssue {
  * established for green-tier matches.
  */
 export async function raiseIssue(input: RaiseIssueInput, opts: DbOption & { now?: string } = {}): Promise<string> {
+  const result = persistIssue(input, opts);
+  await result.notification;
+  return result.id;
+}
+
+// Synchronous callers (browser reporting) need the insertion result before
+// returning. Desktop delivery is best effort and runs only for the winner.
+export function persistIssue(input: RaiseIssueInput, opts: DbOption & { now?: string } = {}) {
   const db = opts.db ?? getDb();
   const now = opts.now ?? new Date().toISOString();
-
-  const existing = db
-    .prepare(`SELECT id FROM issues WHERE source = :source AND title = :title AND resolved_at IS NULL`)
-    .get({ source: input.source, title: input.title }) as { id: string } | undefined;
-  if (existing) return existing.id;
+  const existing = () => (input.dedupeKey === undefined
+    ? db.prepare("SELECT id FROM issues WHERE source = ? AND title = ? AND resolved_at IS NULL").get(input.source, input.title)
+    : db.prepare("SELECT id FROM issues WHERE dedupe_key = ? AND resolved_at IS NULL").get(input.dedupeKey)
+  ) as { id: string } | undefined;
+  const open = existing();
+  if (open) return { id: open.id, inserted: false };
 
   const id = crypto.randomUUID();
-  db.prepare(
-    `INSERT INTO issues (id, severity, source, title, message, context, raised_at, resolved_at)
-     VALUES (:id, :severity, :source, :title, :message, :context, :raised_at, NULL)`,
+  const result = db.prepare(
+    `INSERT INTO issues (dedupe_key, id, severity, source, title, message, context, raised_at, resolved_at)
+     VALUES (:key, :id, :severity, :source, :title, :message, :context, :raised_at, NULL) ON CONFLICT DO NOTHING`,
   ).run({
+    key: input.dedupeKey ?? null,
     id,
     severity: input.severity,
     source: input.source,
@@ -92,9 +106,10 @@ export async function raiseIssue(input: RaiseIssueInput, opts: DbOption & { now?
     raised_at: now,
   });
 
-  await sendDesktopNotification({ title: `gigradar: ${input.title}`, body: input.message });
+  if (!result.changes) return { id: existing()!.id, inserted: false };
+  const notification = sendDesktopNotification({ title: `gigradar: ${input.title}`, body: input.message });
 
-  return id;
+  return { id, inserted: true, notification };
 }
 
 /** Marks an issue resolved. Throws if no issue exists with that id -- same "throw on missing row" convention as setDraftStatus()/setStatus(). */
@@ -107,11 +122,14 @@ export function resolveIssue(id: string, opts: DbOption & { now?: string } = {})
   }
 }
 
-/** Lists issues, newest-raised-first. `filter.open === true` -> only unresolved; `false` -> only resolved; omitted -> both. */
+/** Lists issues, open stuck first, then newest-raised-first. `filter.open === true` -> only unresolved; `false` -> only resolved; omitted -> both. */
 export function listIssues(filter: { open?: boolean } = {}, opts: DbOption = {}): StoredIssue[] {
   const db = opts.db ?? getDb();
   const where = filter.open === true ? "WHERE resolved_at IS NULL" : filter.open === false ? "WHERE resolved_at IS NOT NULL" : "";
-  const rows = db.prepare(`SELECT * FROM issues ${where} ORDER BY raised_at DESC`).all() as unknown as IssueRow[];
+  const rows = db.prepare(`SELECT * FROM issues ${where} ORDER BY
+    CASE WHEN resolved_at IS NULL AND json_valid(context)
+      THEN CASE WHEN json_extract(context, '$.kind') = 'stuck-application' THEN 0 ELSE 1 END
+      ELSE 1 END, raised_at DESC`).all() as unknown as IssueRow[];
   return rows.map(toStoredIssue);
 }
 
