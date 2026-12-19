@@ -20,6 +20,23 @@ Sources read:
   `project-settings`, `t3-json`, `secrets`, `workflows`, `browser`,
   `providers-claude`, `composer`.
 
+## GigRadar page in T3
+
+Run `npm run t3:install` to preview the MCP registration and page URL.
+Run `npm run t3:install -- --write` to apply both. For a supervised server
+on another port, prefix both commands with e.g. `GIGRADAR_PORT=4310`.
+This updates the literal loopback URL in the checkout’s `t3.json`. Keep
+that local port change out of commits. Repeat with port 3000 to reset.
+
+Open or reload this checkout in T3 Code and choose **GigRadar** in project
+scripts. The side tab opens Today, Queue, Drafts, Pipeline and Issues.
+Save draft edits before approval. Approval follows your existing submit
+policy and can send immediately. The launcher checks `/api/health`, reuses
+a healthy dashboard and runs Next on the same port only if refused. If a
+different service answers, choose a free port and repeat installation.
+Stop a development server from the script terminal. A supervised dashboard
+continues running independently.
+
 ## Decision in one paragraph
 
 GigRadar keeps its core: sources, the explainable gate, tiering and
