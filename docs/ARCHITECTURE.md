@@ -2914,7 +2914,13 @@ the application's stage.
   none), with precision `day`; no time of day is invented. A later
   instant on the same local day upgrades it to `instant` with that time
   (moving the first history row as a newly known date does); an instant
-  on another day leaves it. `countRecentApplications()` counts a
+  on another day leaves it, and so does any caller that passes no zone
+  (the local day is unknown to it). The MCP tools, the CLIs and the web
+  actions read the zone with `ownerTimeZone()`
+  (`src/lib/config/owner-zone.ts`), which falls back to UTC rather than
+  throw, so a broken `config.json` never refuses `record_application`;
+  `syncTracker()`, the submit runner and the apply engine take it from
+  their config. `countRecentApplications()` counts a
   `day` row whenever its local day overlaps the trailing 24 hours, so the
   daily cap can only err towards blocking a send. Rows from before the
   column read as `instant`.
