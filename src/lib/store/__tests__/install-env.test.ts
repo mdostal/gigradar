@@ -52,7 +52,7 @@ describe("applyInstallEnv (#534)", () => {
   });
 
   it("takes only the storage variables", () => {
-    const env: NodeJS.ProcessEnv = { PATH: "/usr/bin" };
+    const env: Record<string, string | undefined> = { PATH: "/usr/bin" };
     applyInstallEnv(env, envFile);
     expect(env.PATH).toBe("/usr/bin");
     expect(env.GIGRADAR_DASHBOARD_PORT).toBeUndefined();
@@ -60,7 +60,7 @@ describe("applyInstallEnv (#534)", () => {
 
   it("changes nothing without an install env file", () => {
     vi.stubEnv("XDG_DATA_HOME", "");
-    const env: NodeJS.ProcessEnv = {};
+    const env: Record<string, string | undefined> = {};
     expect(applyInstallEnv(env, path.join(tmp, "missing.env"))).toEqual([]);
     expect(env).toEqual({});
     if (process.platform !== "win32") expect(getDefaultDataDir()).toBe(path.join(os.homedir(), ".local", "share", "gigradar"));

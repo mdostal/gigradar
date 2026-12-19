@@ -94,6 +94,15 @@ then check that the current boot's import service ran and that
 `/api/import-status` reports a successful run from this boot. Compare at least
 one LinkedIn queue entry and one logged submission with the source records.
 
+## Manual source imports
+
+`npm run sources:import` reads `XDG_DATA_HOME`, `XDG_CONFIG_HOME` and
+`GIGRADAR_DB_PATH` from `/pantheon/state/gigradar/service.env`, so a run
+from the deployed checkout under the service account imports into the
+dashboard's database without exporting anything. Variables already set in
+the shell take precedence. Set `GIGRADAR_SERVICE_ENV` to read a different
+file. Other settings in that file, such as `PATH` and ports, are ignored.
+
 ## Rebuild after a code update
 
 Disconnect MCP and stop the dashboard and scheduler before updating the checkout

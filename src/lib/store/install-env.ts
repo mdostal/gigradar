@@ -22,7 +22,7 @@ export const DEFAULT_INSTALL_ENV_PATH = "/pantheon/state/gigradar/service.env";
 export const STORAGE_ENV_KEYS = ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "GIGRADAR_DB_PATH"] as const;
 
 /** `GIGRADAR_SERVICE_ENV` when set, else the systemd install's file. */
-export function installEnvPath(env: NodeJS.ProcessEnv = process.env): string {
+export function installEnvPath(env: Record<string, string | undefined> = process.env): string {
   return env.GIGRADAR_SERVICE_ENV?.trim() || DEFAULT_INSTALL_ENV_PATH;
 }
 
@@ -31,7 +31,7 @@ export function installEnvPath(env: NodeJS.ProcessEnv = process.env): string {
  * never overriding one already set. A missing or unreadable file is not an
  * error (a desktop or dev checkout has none). Returns the keys it set.
  */
-export function applyInstallEnv(env: NodeJS.ProcessEnv = process.env, filePath = installEnvPath(env)): string[] {
+export function applyInstallEnv(env: Record<string, string | undefined> = process.env, filePath = installEnvPath(env)): string[] {
   let text: string;
   try {
     text = fs.readFileSync(filePath, "utf8");

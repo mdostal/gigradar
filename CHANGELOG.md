@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **`npm run sources:import` uses the dashboard's data directory (#534).**
+  On a systemd install the CLI reads `XDG_DATA_HOME`, `XDG_CONFIG_HOME`
+  and `GIGRADAR_DB_PATH` from the `service.env` that the dashboard and MCP
+  server start with, then resolves the store with the same
+  `getDefaultDataDir()`. It no longer falls back to
+  `~/.local/share/gigradar` unless those variables are exported by hand.
+  Variables already set in the shell take precedence.
 - **Axial Search gigs carry a company (#533).** The source reads the
   employer from a stored listing's detail page (JobPosting
   `hiringOrganization`) when it names someone other than Axial Search,
