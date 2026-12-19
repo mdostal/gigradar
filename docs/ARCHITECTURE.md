@@ -3855,6 +3855,23 @@ enqueues matches automatically, the browser the runner opens has no saved
 sign-in session, and the runner has only been exercised against saved
 fixtures, not a live site.
 
+### Stuck applications
+
+`listStuckApplications` in `src/lib/apply/stuck.ts` derives one episode per gig
+from browser reports, attempt history and the queue. A `blocked` or
+`needs-answer` report, a parked `needs-answer` item, a `needs-human` attempt
+or an explicit T3 relay stop qualifies immediately. A `started` report or
+running attempt without an outcome qualifies after `apply.stuckAfterMinutes`
+(default 20, minimum 1). Open owner work pauses the timeout.
+
+A filled report, a submitted attempt or an application recorded for that gig
+at or after the episode start ends the episode. A reasoned ignore or abandoned
+owner work also clears the alert. The next sweep reconciles open error issues
+by `stuck:<gigKey>:<episodeStartedAt>`. Browser blocker reports and T3 handoffs
+trigger a sweep immediately. The scheduler sweeps every five minutes even
+when discovery is off. Read-only MCP views merge current evidence with saved
+issues without creating alerts. Only fixed messages reach desktop notifications.
+
 ## Public research gate (`src/lib/research/public-info.ts`, PANT-2754)
 
 Before gigradar applies to a gig, or drafts, reaches out or submits for a
