@@ -10,6 +10,7 @@ import { listApplicationCohorts } from "../../lib/store/application-cohorts.js";
 import { APPLICATION_STAGES } from "../../lib/store/application-stages.js";
 import { gigForApplicationUrls, importApplications, recordApplication } from "../../lib/store/applications.js";
 import { getGig } from "../../lib/store/gigs.js";
+import { configuredSourceHosts } from "../../lib/sources/source-for-url.js";
 import { linkJobUrls, unlinkJobUrls } from "../../lib/store/job-links.js";
 import { readDailyBrief, readDailyBriefs } from "../../lib/daily/index.js";
 import { READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
@@ -57,9 +58,9 @@ export function registerApplicationTools(server: McpServer): void {
 
   server.registerTool("record_application", {
     title: "Record a sent application",
-    description: "Record an application right after it has been sent (a confirmed submit). Stores the actual channel, resume, cover letter, answers, observed confirmation, and the employer ATS URL and board URL, so a later check_submit matches the job on either. Give the gigKey, or the URLs with the title and company to record it against the stored gig they name (or a new one). This local write never submits an application, and is never refused for an earlier application.",
+    description: "Record an application right after it has been sent (a confirmed submit). Stores the actual channel, resume, cover letter, answers, observed confirmation, and the employer ATS URL and board URL, so a later check_submit matches the job on either. Give the gigKey, or the URLs with the title and company: it is recorded against the stored gig a URL names, else the one stored gig with the same company and role and no application yet, else a new gig under the configured source the board or ATS URL is on ("import" when none is). The reply's gigMatch says which gig it matched or created and why. This local write never submits an application, and is never refused for an earlier application.",
     inputSchema: {
-      gigKey: z.string().trim().min(1).optional().describe("The stored gig. Omit to find it by atsUrl/boardUrl."),
+      gigKey: z.string().trim().min(1).optional().describe("The stored gig. Omit to find it by atsUrl/boardUrl, then by company and title."),
       atsUrl: z.string().url().optional().describe("The employer ATS page the form was on (Greenhouse, Lever, Ashby, Workday...)."),
       boardUrl: z.string().url().optional().describe("The board listing the job came through (LinkedIn, Ladders, Jobgether...), when it was not the ATS itself."),
       title: z.string().trim().min(1).max(300).optional().describe("The job title, needed when no stored gig matches the URLs."),
@@ -76,10 +77,12 @@ export function registerApplicationTools(server: McpServer): void {
     },
     annotations: WRITE_IDEMPOTENT,
   }, ({ gigKey, title, company, aliasUrls, ...details }) => runTool(() => {
-    const key = gigKey ?? gigForApplicationUrls({ atsUrl: details.atsUrl, boardUrl: details.boardUrl, title, company }).key;
-    const recorded = recordApplication({ ...details, gigKey: key });
-    if (aliasUrls?.length) linkJobUrls([getGig(key)?.url, details.atsUrl, details.boardUrl, ...aliasUrls]);
-    return recorded;
+    const gigMatch = gigKey
+      ? { key: gigKey, created: false, by: "gigKey" as const, sourceId: getGig(gigKey)?.sourceId ?? null, reason: "the gigKey given" }
+      : gigForApplicationUrls({ atsUrl: details.atsUrl, boardUrl: details.boardUrl, title, company }, { sources: configuredSourceHosts(readRawConfig()) });
+    const recorded = recordApplication({ ...details, gigKey: gigMatch.key });
+    if (aliasUrls?.length) linkJobUrls([getGig(gigMatch.key)?.url, details.atsUrl, details.boardUrl, ...aliasUrls]);
+    return { ...recorded, gigMatch };
   }));
 
   server.registerTool("unlink_job_urls", {

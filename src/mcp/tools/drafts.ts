@@ -297,7 +297,7 @@ export function checkSubmit(input: CheckSubmitInput | string): CheckSubmitResult
       atsUrl: r.boardUrl === null ? r.url : r.ats?.url ?? null,
       title: check.title,
       company: check.company,
-    });
+    }, { sources: config.sources });
     if ("transient" in resolved) {
       const assessment = assessGig(resolved.transient, config);
       const transient = assessedGig(resolved.transient, assessment);
