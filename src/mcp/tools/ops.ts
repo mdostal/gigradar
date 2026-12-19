@@ -237,6 +237,8 @@ export async function sourceHealth() {
   }
   return {
     sources,
+    // Every stuck application, board or not: the count get_apply_overview and open_today show (PANT-3136).
+    stuckCount: openIssues.filter(i => i.context?.kind === "stuck-application").length,
     lastScanCycle: getLastScanCycle() ?? null,
     codeFreshness: evaluateCodeFreshness(),
   };
