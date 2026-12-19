@@ -197,6 +197,21 @@ describe("status writes", () => {
     expect(getGig("wellfound:9")?.status).toBe("applied");
   });
 
+  it("update_gig_status and bulk_update_gig_status keep an optional reason as the outcome note", async () => {
+    seedGigs();
+    const one = parseJsonResult(
+      await callTool("update_gig_status", { key: "braintrust:1", status: "ignored", reason: "  Rate too low  " }),
+    ) as { status: string; outcomeNote: string | null };
+    expect(one).toMatchObject({ status: "ignored", outcomeNote: "Rate too low" });
+
+    parseJsonResult(await callTool("bulk_update_gig_status", { keys: ["wellfound:9"], status: "ignored", reason: "Onsite only" }));
+    expect(getGig("wellfound:9")?.outcomeNote).toBe("Onsite only");
+
+    // No reason leaves an existing note alone.
+    parseJsonResult(await callTool("update_gig_status", { key: "braintrust:1", status: "new" }));
+    expect(getGig("braintrust:1")?.outcomeNote).toBe("Rate too low");
+  });
+
   it("confirm_rank_bucket stores a manual confirmed bucket, and refuses a label the group doesn't have", async () => {
     saveConfig(validConfigDoc());
     seedGigs();

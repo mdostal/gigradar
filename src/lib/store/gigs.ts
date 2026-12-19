@@ -690,11 +690,17 @@ export function listGroupScores(groupId: string, opts: DbOption = {}): number[] 
     .filter((score): score is number => score !== undefined);
 }
 
-/** Explicitly set a gig's status (e.g. the user marks it "applied"). Throws if the key doesn't exist. */
-export function setStatus(key: string, status: GigStatus, opts: DbOption & StageLearned = {}): void {
+/**
+ * Explicitly set a gig's status (e.g. the user marks it "applied"). Throws if
+ * the key doesn't exist. `note`, when given, is stored as the gig's
+ * `outcomeNote` (e.g. why it was ignored); `outcomeReason` is left as is.
+ */
+export function setStatus(key: string, status: GigStatus, opts: DbOption & StageLearned & { note?: string } = {}): void {
   const db = opts.db ?? getDb();
   withTransaction(db, () => {
-    const result = db.prepare("UPDATE gigs SET status = :status WHERE key = :key").run({ status, key });
+    const result = opts.note === undefined
+      ? db.prepare("UPDATE gigs SET status = :status WHERE key = :key").run({ status, key })
+      : db.prepare("UPDATE gigs SET status = :status, outcome_note = :note WHERE key = :key").run({ status, note: opts.note, key });
     if (Number(result.changes) === 0) {
       throw new Error(`gigradar store: setStatus: no gig with key "${key}"`);
     }

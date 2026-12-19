@@ -302,18 +302,24 @@ export function explainGateView(key: string, groupId?: string): GateView {
   return view;
 }
 
-export function updateGigStatus(key: string, status: GigStatus): StoredGig | undefined {
-  setStatus(key, status);
+export function updateGigStatus(key: string, status: GigStatus, reason?: string): StoredGig | undefined {
+  setStatus(key, status, noteOption(reason));
   return getGig(key);
 }
 
+/** An optional status reason, trimmed; blank means "no reason given" and leaves the stored note alone. */
+function noteOption(reason: string | undefined): { note?: string } {
+  const note = reason?.trim();
+  return note ? { note } : {};
+}
+
 /** Same loop as the dashboard's bulk "applied elsewhere" action, for any status: one failure never stops the rest. */
-export function bulkUpdateGigStatus(keys: string[], status: GigStatus): { updated: number; errors: { key: string; message: string }[] } {
+export function bulkUpdateGigStatus(keys: string[], status: GigStatus, reason?: string): { updated: number; errors: { key: string; message: string }[] } {
   const errors: { key: string; message: string }[] = [];
   let updated = 0;
   for (const key of keys) {
     try {
-      setStatus(key, status);
+      setStatus(key, status, noteOption(reason));
       updated++;
     } catch (e) {
       errors.push({ key, message: e instanceof Error ? e.message : String(e) });
@@ -507,14 +513,15 @@ export function registerGigTools(server: McpServer): void {
     "update_gig_status",
     {
       title: "Update gig status",
-      description: "Set a tracked gig's pipeline status (e.g. mark it 'applied' after you apply, 'ignored' to dismiss it). Returns the updated gig.",
+      description: "Set a tracked gig's pipeline status (e.g. mark it 'applied' after you apply, 'ignored' to dismiss it), with an optional reason kept as the gig's outcome note. Returns the updated gig.",
       inputSchema: {
         key: gigKeySchema,
         status: z.enum(GIG_STATUS_VALUES).describe(`The new status. Must be exactly one of: ${GIG_STATUS_VALUES.join(", ")}.`),
+        reason: z.string().max(2000).optional().describe("Optional: why (e.g. why it was ignored). Stored as the gig's outcome note."),
       },
       annotations: WRITE_IDEMPOTENT,
     },
-    (args) => runTool(() => updateGigStatus(args.key, args.status)),
+    (args) => runTool(() => updateGigStatus(args.key, args.status, args.reason)),
   );
 
   server.registerTool(
@@ -526,10 +533,11 @@ export function registerGigTools(server: McpServer): void {
       inputSchema: {
         keys: z.array(gigKeySchema).min(1).describe("Opaque gig keys from list_gigs, copied verbatim."),
         status: z.enum(GIG_STATUS_VALUES).describe(`The new status for every gig. One of: ${GIG_STATUS_VALUES.join(", ")}.`),
+        reason: z.string().max(2000).optional().describe("Optional: why (e.g. why it was ignored). Stored as the gig's outcome note."),
       },
       annotations: WRITE_IDEMPOTENT,
     },
-    (args) => runTool(() => bulkUpdateGigStatus(args.keys, args.status)),
+    (args) => runTool(() => bulkUpdateGigStatus(args.keys, args.status, args.reason)),
   );
 
   server.registerTool(
