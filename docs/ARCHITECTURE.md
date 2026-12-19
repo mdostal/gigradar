@@ -2713,6 +2713,30 @@ drain are unchanged.
   the `not_before` of the platform's rate-limited items, so they are
   claimable at once. `recordApplyResult()` does not write `applications`; the caller that observed the submission records
   that with `recordApplication()`.
+- **Platform limits ledger** (`src/lib/store/platform-limits.ts`, table
+  `platform_limit_observations`, PANT-3120). A record of the limits a
+  platform states, as a person or an agent saw them in a browser. Only
+  two feeders write it: `report_browser_apply` with `rate-limited` and a
+  `noticeText` (a `hit`, feeder `browser-report`) and the MCP tool
+  `record_platform_limit` (a `discovered` limit, feeder `agent-record`).
+  `run_scan`, the scheduler, `src/lib/apply/runner.ts` and the sources
+  never call `recordPlatformLimitObservation()` (a test greps for it), so
+  a headless fetch can't become evidence. Every row keeps the notice's
+  text, trimmed and capped at 1000 characters; it is third-party text and
+  only ever leaves the store inside `thirdPartyText`. A value is never
+  read out of the text. Bounds: a value is an integer from 1 to 1000, a
+  `resetAt` falls after `foundAt` and at most 8 days later, and a hit needs
+  an apply attempt on that platform in the hour before it. A row that
+  fails a bound is still stored, as `rejected` with its reason, and raises
+  a warning issue (`platform-limit:<platform>`). A row stops counting
+  (`expired`, computed on read) 30 days after a `discovered` row was
+  found, and for a hit at its `resetAt` (or after its window without
+  one). `clear_platform_limit` marks a row `cleared` with a reason and
+  time, and keeps it. `get_apply_overview` returns the newest valid
+  day/week/month limit and hit per platform as `limits`. The ledger is
+  evidence only: `platformDailyCap()`, `remainingToday()`, the claim and
+  the rate-limited hold above don't read it, and a `rate-limited` report
+  without any of the new fields holds the platform exactly as before.
 
 ### Cross-channel dedupe (`src/lib/apply/dedupe.ts`)
 
