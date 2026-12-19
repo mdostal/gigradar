@@ -213,6 +213,13 @@ interface StatusAndRate {
   rateUnit?: "hour" | "day" | "month" | "year";
   /** The price as the card shows it, e.g. "$2,200 - $2,800/day". */
   rateText?: string;
+  /**
+   * PANT-3131: the band carries Fractionus' " * " marker, "Estimated from the
+   * job description" (its tooltip, live 2026-12-19): a figure the site filled
+   * in, mostly the template "$150 - $300" or "$75 - $150", not one the poster
+   * stated. Never stored as the gig's `Rate`; its text goes to the description.
+   */
+  rateEstimated?: boolean;
   /** The listing's off-site apply URL (detail page only). */
   applyUrl?: string;
   weeklyHours?: number;
@@ -240,6 +247,9 @@ const PARA_MIN_RE = /<p class="paragraph">([0-9][0-9,]*(?:\.[0-9]+)?)<\/p>/;
 const PARA_MAX_RE = /<p class="paragraph-2">([0-9][0-9,]*(?:\.[0-9]+)?)<\/p>/;
 // The price block's unit suffix: empty on most cards, "/day" on some (live 2026-12-18).
 const PRICE_UNIT_RE = /<p class="paragraph hour[^"]*">([^<]*)<\/p>/;
+// The estimate marker inside the price block: a <p> holding only "*" (the list
+// card adds a tippy tooltip, the detail page doesn't; live 2026-12-19).
+const ESTIMATE_MARK_RE = /<p\b[^>]*>\s*\*\s*<\/p>/;
 // Off-site apply link on a syndicated listing's detail page (a LinkedIn or ATS posting).
 const APPLY_URL_RE = /<a data-apply-url="(https?:\/\/[^"]+)"/;
 const FRACTIONAL_TEXT_RE = /<p class="paragraph fracitonal">([^<]*)<\/p>/;
@@ -275,6 +285,7 @@ function parseStatusAndRate(html: string): StatusAndRate {
   const price = extractNumericRange(priceBlock);
   const unitText = priceBlock !== undefined ? PRICE_UNIT_RE.exec(priceBlock)?.[1]?.trim().toLowerCase() ?? "" : "";
   const rateUnit = price.min === undefined ? undefined : priceUnit(unitText);
+  const rateEstimated = price.min !== undefined && ESTIMATE_MARK_RE.test(priceBlock ?? "");
   const applyUrl = APPLY_URL_RE.exec(html)?.[1];
   const days = extractNumericRange(DAYS_BLOCK_RE.exec(html)?.[1]);
 
@@ -287,7 +298,8 @@ function parseStatusAndRate(html: string): StatusAndRate {
     rateMax: price.max,
     rateUnit,
     rateText: price.min === undefined ? undefined
-      : `$${price.min.toLocaleString("en-US")}${price.max !== undefined && price.max !== price.min ? ` - $${price.max.toLocaleString("en-US")}` : ""}${unitText || "/hr"}`,
+      : `$${price.min.toLocaleString("en-US")}${price.max !== undefined && price.max !== price.min ? ` - $${price.max.toLocaleString("en-US")}` : ""}${unitText || "/hr"}${rateEstimated ? " (Fractionus estimate, not stated by the poster)" : ""}`,
+    rateEstimated: rateEstimated || undefined,
     applyUrl: applyUrl !== undefined ? decodeEntities(applyUrl) : undefined,
     weeklyHours: days.max,
     employmentType: fractionalText === "Fractional Contract" ? "fractional" : undefined,
@@ -427,7 +439,9 @@ function mergeEnrichment(
   const source = card.rateMin !== undefined ? card : detail?.rateMin !== undefined ? detail : undefined;
   const unit = source?.rateUnit;
   // A per-day rate has no `Rate` unit and is never converted (no guessed day length); its text goes to the description.
-  const rate = source && (unit === "hour" || unit === "month" || unit === "year")
+  // An estimated band is no stated rate either (PANT-3131): the gig stays unbanded, and a band stored from an
+  // earlier scan is cleared rather than carried forward.
+  const rate = source && !source.rateEstimated && (unit === "hour" || unit === "month" || unit === "year")
     ? { min: source.rateMin, max: source.rateMax, unit }
     : source ? undefined : stored?.rate;
   return {
