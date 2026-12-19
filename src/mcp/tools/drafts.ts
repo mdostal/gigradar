@@ -32,7 +32,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import { checkPriorApplication, describePriorApplication, type PriorApplication } from "../../lib/apply/application-check.js";
-import { evaluateAutoFire } from "../../lib/apply/autofire.js";
+import { evaluateAutoFire, evaluateSubmitFit, type SubmitFit } from "../../lib/apply/autofire.js";
 import type { ResolvedJobUrl } from "../../lib/apply/job-url.js";
 import { gigForApplicationUrls } from "../../lib/store/applications.js";
 import { generatePrepPacket } from "../../lib/apply/prep.js";
@@ -215,11 +215,24 @@ export interface CheckSubmitInput {
   title?: string;
 }
 
+export interface SubmitPolicyVerdict {
+  /** True when the owner's rules let this application be sent now: kill switch, mode, approval, graduation, caps, dry run, no earlier application, no blocking scam alert. */
+  allowed: boolean;
+  reasons: string[];
+}
+
 export interface CheckSubmitResult {
   companyCap?: ReturnType<typeof evaluateCompanyCap>;
+  /** policy.allowed && fit.allowed: the agent may send it now. */
   allowed: boolean;
+  /** The owner's rules, apart from how well the gig fits (#475). */
+  policy: SubmitPolicyVerdict;
+  /** The gig and its draft: the tier and rate checks its mode applies, a sane unsent draft, a fresh listing (#475). */
+  fit: SubmitFit;
   mode: string | null;
+  /** The saved submitPolicy.dryRun, the value get_submit_policy shows, whatever the checks said. */
   dryRun: boolean;
+  /** Every reason, policy first, then fit. */
   reasons: string[];
   hasSubmitAdapter: boolean;
   /** The gig checked: the one given, the one the URL names, or one recorded for the URL now. Null when there is none. */
@@ -251,14 +264,19 @@ export function checkSubmit(input: CheckSubmitInput | string): CheckSubmitResult
   const { key: givenKey, url, company, title } = typeof input === "string" ? { key: input } as CheckSubmitInput : input;
   if (!givenKey && !url) throw new Error("check_submit: give the gig key, or the job url you are about to apply on");
   if (givenKey) requireGig("check_submit", givenKey);
+  const config = policyConfig("check_submit");
+  const dryRun = config.submitPolicy?.dryRun === true;
   const check = checkPriorApplication({ gigKey: givenKey, url, company, title });
   let key = check.gigKey;
   const reasons = check.priorApplications.map(describePriorApplication);
   if (!key && check.resolved) {
     if (!check.title) {
+      const missing = "gigradar has no gig for this URL: give the job title and company so it can record one, then ask again";
       return {
-        allowed: false, mode: null, dryRun: false, hasSubmitAdapter: false, key: null,
-        reasons: [...reasons, "gigradar has no gig for this URL: give the job title and company so it can record one, then ask again"],
+        allowed: false, mode: null, dryRun, hasSubmitAdapter: false, key: null,
+        policy: { allowed: false, reasons: [...reasons, missing] },
+        fit: { allowed: false, reasons: [missing] },
+        reasons: [...reasons, missing],
         alreadyApplied: check.alreadyApplied, priorApplications: check.priorApplications, resolved: check.resolved,
       };
     }
@@ -271,7 +289,6 @@ export function checkSubmit(input: CheckSubmitInput | string): CheckSubmitResult
     }).key;
   }
   const gig = requireGig("check_submit", key!);
-  const config = policyConfig("check_submit");
   const companyCap = evaluateCompanyCap(gig.company ?? check.company, config, { excludeGigKey: gig.key });
   const decision = evaluateAutoFire(gig.key, config, { channel: "agent" });
   if (companyCap.reason && !decision.reasons.includes(companyCap.reason)) reasons.push(companyCap.reason);
@@ -287,11 +304,21 @@ export function checkSubmit(input: CheckSubmitInput | string): CheckSubmitResult
     );
   }
 
+  // Split the decision (#475): what failed on fit is named by evaluateSubmitFit() in the same words; everything else is policy.
+  const fit = evaluateSubmitFit(gig.key, config);
+  const policyReasons = [...reasons, ...decision.reasons.filter((r) => !fit.reasons.includes(r))];
+  // A decision stopped on fit alone never reached the dry-run step: say so, so policy does not read as clear to send.
+  if (dryRun && !decision.dryRun) policyReasons.push("dry run: the submit policy sends nothing");
+  const policyAllowed = companyCap.allowed && !check.alreadyApplied && !scamGate.blocked && !dryRun &&
+    (decision.fired || (decision.reasons.length > 0 && decision.reasons.every((r) => fit.reasons.includes(r))));
+  const policy: SubmitPolicyVerdict = { allowed: policyAllowed, reasons: policyAllowed ? decision.reasons : policyReasons };
   return {
     companyCap,
     allowed: companyCap.allowed && decision.fired && !check.alreadyApplied && !scamGate.blocked,
+    policy,
+    fit,
     mode: decision.mode ?? null,
-    dryRun: decision.dryRun === true,
+    dryRun,
     reasons: [...reasons, ...decision.reasons],
     hasSubmitAdapter: getSubmitAdapter(gig.sourceId) !== undefined,
     key: gig.key,
@@ -452,7 +479,7 @@ export function registerDraftTools(server: McpServer): void {
     {
       title: "Check submit policy for a gig",
       description:
-        "Call before opening any application form you fill yourself. Pass the gig key, or the job URL from any channel (a LinkedIn post or repost, a Ladders/TalentHop/Jobgether listing, a board out-link, the employer's ATS page) with the title and company the page shows. Reports any earlier application to the same job (matched on the employer ATS job, the board listing or the stored gig, at any age), or to the same employer and title within 90 days, from every channel and imported history; then asks the submit policy and records the decision. A URL gigradar has no gig for gets one recorded (title required). allowed is false when it was already applied to. If allowed, submit the form, then record it at once with record_application (or mark_draft_submitted for a staged draft), passing the ATS and board URLs. If not allowed, stop before the final submit.",
+        "Call before opening any application form you fill yourself. Pass the gig key, or the job URL from any channel (a LinkedIn post or repost, a Ladders/TalentHop/Jobgether listing, a board out-link, the employer's ATS page) with the title and company the page shows. Reports any earlier application to the same job (matched on the employer ATS job, the board listing or the stored gig, at any age), or to the same employer and title within 90 days, from every channel and imported history; then asks the submit policy and records the decision. A URL gigradar has no gig for gets one recorded (title required). allowed is false when it was already applied to. The verdict comes in two halves: policy (the owner's rules: kill switch, mode, approval, caps, dry run, an earlier application) and fit (the tier and rate checks the mode applies, a sane draft, a fresh listing); allowed needs both. dryRun is the saved policy's dry run, as get_submit_policy shows it. If allowed, submit the form, then record it at once with record_application (or mark_draft_submitted for a staged draft), passing the ATS and board URLs. If not allowed, stop before the final submit.",
       inputSchema: {
         key: draftKeySchema.optional(),
         url: z.string().url().optional().describe("The job URL you are about to apply on, from any channel."),
