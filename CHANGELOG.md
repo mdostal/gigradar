@@ -102,6 +102,15 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Ledger rows missing from the store (#537).** `import_applications`
+  takes `dryRun` and reports every row as matched (an application on
+  record by URL, then by company and role within 45 days) or missing;
+  `npm run apply:import-log -- <file> --dry-run` lists the missing rows by
+  line. A non-dry run records only the missing rows, with their original
+  date and `import` as where they were learned, so applications a bulk run
+  wrote to a ledger file reach stats, dedupe and follow-ups. A
+  near-duplicate of a recorded application is never recorded twice. The
+  tool now returns `{ dryRun, matched, missing, recorded, rows }`.
 - **Workday career sites as a source (#463).** A custom source whose URL is
   a `myworkdayjobs.com` site is read from its public JSON endpoint, with no
   browser, sign-in or LLM credential.
