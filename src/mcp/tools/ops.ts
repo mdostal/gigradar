@@ -30,6 +30,7 @@ import { listIssues, resolveIssue, resolveIssuesForSource } from "../../lib/noti
 import { evaluateCodeFreshness } from "../../lib/status/code-freshness.js";
 import { addSource, setSourceEnabled, type AddSourceInput } from "../../lib/sources/add-source.js";
 import { customLlmSource } from "../../lib/sources/custom-llm-source.js";
+import { deleteRecipe } from "../../lib/sources/custom-source-recipe.js";
 import { MATCH_BOARDS, runBoardSetupCheck } from "../../lib/sources/match-board-check.js";
 import { KNOWN_SOURCES } from "../../lib/sources/origins.js";
 import { registerAllSources } from "../../lib/sources/register-all.js";
@@ -130,8 +131,15 @@ export async function testCustomSource(url: string, hint?: string): Promise<{ co
     kind: "custom-llm",
     settings: { url, ...(hint ? { hint } : {}) },
   };
-  const gigs = await customLlmSource.fetch(cfg, testProfile, credential);
-  return { count: gigs.length, titles: gigs.slice(0, 5).map((g) => g.title) };
+  // The throwaway id is shared by every test, so a recipe cached by an
+  // earlier test (another url or hint) must not be reused, nor left behind.
+  deleteRecipe(cfg.id);
+  try {
+    const gigs = await customLlmSource.fetch(cfg, testProfile, credential);
+    return { count: gigs.length, titles: gigs.slice(0, 5).map((g) => g.title) };
+  } finally {
+    deleteRecipe(cfg.id);
+  }
 }
 
 export function listIssuesView(open: boolean = true) {
@@ -471,7 +479,7 @@ export function registerOpsTools(server: McpServer): void {
     {
       title: "Turn a source on or off",
       description:
-        "Enable or disable one configured source (ids from list_sources). Its settings are kept; a disabled source is skipped by run_scan. Idempotent. Confirm with the user first.",
+        "Enable or disable one configured source (ids from list_sources). Its settings are kept; a disabled source is skipped by run_scan. Idempotent. Changes only what gets scanned: anything applied to from it still follows the owner's submit policy (submitPolicy, kill switch, cap), so no separate confirmation is needed.",
       inputSchema: {
         sourceId: z.string().min(1).describe("The configured source id (from list_sources)."),
         enabled: z.boolean(),
@@ -486,7 +494,7 @@ export function registerOpsTools(server: McpServer): void {
     {
       title: "Add a source",
       description:
-        "Add an enabled source to config.json: either a preset (presetId from list_source_presets; pass url to point an ATS preset at one company's page, since preset urls are placeholders) or a custom LLM source for any listings page (sourceId + url, optional hint; try it with test_custom_source first). A taken id gets a -2, -3, … suffix. Returns the new source and `next` steps (login capture, Gmail, tracking) that stay on the dashboard. Confirm with the user first. Never put a secret in url or hint.",
+        "Add an enabled source to config.json: either a preset (presetId from list_source_presets; pass url to point an ATS preset at one company's page, since preset urls are placeholders) or a custom LLM source for any listings page (sourceId + url, optional hint; try it with test_custom_source first). A taken id gets a -2, -3, … suffix. Returns the new source and `next` steps (login capture, Gmail, tracking) that stay on the dashboard. Adding a source only widens what gets scanned; anything applied to from it still follows the owner's submit policy (submitPolicy, kill switch, cap), so no separate confirmation is needed. Never put a secret in url or hint.",
       inputSchema: {
         presetId: z.string().min(1).optional().describe("A preset id from list_source_presets."),
         sourceId: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "lowercase letters, digits and dashes").optional().describe("For a custom source: the id to give it."),

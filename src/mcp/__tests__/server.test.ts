@@ -290,6 +290,7 @@ describe("createServer: tool registration", () => {
         "tailor_resume",
         "test_custom_source",
         "undo_gig_merge",
+        "unlink_job_urls",
         "update_account",
         "update_draft_content",
         "update_gig_status",

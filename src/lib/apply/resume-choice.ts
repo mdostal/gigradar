@@ -1,4 +1,5 @@
 import type { ApplyProfileConfig, Config, Gig, ResumeRecord, ResumeRule } from "../types.js";
+import { inRoleFamily, ROLE_FAMILY_LABELS } from "./role-families.js";
 
 /** Where a resume choice came from. `none` means no resume could be chosen and nothing may be submitted. */
 export type ResumeChoiceSource = "override" | "rule" | "default" | "only-resume" | "none";
@@ -54,6 +55,9 @@ export function ruleMatch(rule: ResumeRule, gig: GigText): string | undefined {
     } catch {
       // Invalid patterns are rejected when config is saved; one that slipped in by hand never matches.
     }
+  }
+  if (rule.roleFamily && ROLE_FAMILY_LABELS[rule.roleFamily] && inRoleFamily(rule.roleFamily, gig.title)) {
+    return `the title is a ${ROLE_FAMILY_LABELS[rule.roleFamily]} role`;
   }
   const text = `${gig.title}\n${gig.description ?? ""}`;
   for (const keyword of rule.keywords ?? []) {

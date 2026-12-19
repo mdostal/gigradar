@@ -306,15 +306,19 @@ describe("runNextApplication", () => {
       ].sort());
     });
 
-    it("falls back to the stored resume when the tailored one does not pass the gate", async () => {
+    it("sends the stored resume without tailoring when the graph backs nothing the listing asks for (PANT-3062)", async () => {
       const key = seedGig("4000001", { description: LISTING });
       remember();
       enqueueGigForApply(key, { db, now: NOW });
 
       const step = await runNextApplication(tailoredOpts(tailoring()));
 
-      expect(listTailoredResumes(key, { db })).toMatchObject([{ status: "blocked" }]);
-      expect(step).toMatchObject({ ran: true, result: { status: "submitted", resumeUsed: "resume-platform" } });
+      expect(listTailoredResumes(key, { db })).toEqual([]);
+      expect(step).toMatchObject({
+        ran: true,
+        result: { status: "submitted", resumeUsed: "resume-platform" },
+        resumeTailoring: { requested: true, tailoredResumeId: null, reason: "the listing's description names no requirement the career graph backs" },
+      });
       expect(listApplications({ db })).toMatchObject([{ gigKey: key, channel: "greenhouse", resumeUsed: "resume-platform", tailoredResumeId: null }]);
     });
 

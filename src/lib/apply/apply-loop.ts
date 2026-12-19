@@ -29,7 +29,7 @@ import { checkApplicationResearchGate, ensureApplicationResearch, type ResearchG
 import { evaluateAutoFire } from "./autofire.js";
 import { chooseResume, tailorsResumePerApplication } from "./resume-choice.js";
 import { readRawConfig } from "../config/save.js";
-import { resumeHeaderFromConfig, tailorResume, tailoredResumeFile, type ResumeHeader } from "../documents/tailored-resume.js";
+import { resumeHeaderFromConfig, tailoredResumeFile, tailorResume, tailoringFallbackReason, type ResumeHeader } from "../documents/tailored-resume.js";
 import { loadBaseResume } from "../documents/base-resume.js";
 import { findDuplicateApplication } from "./dedupe.js";
 import { applyTargetUrl, splitJobUrls } from "./job-url.js";
@@ -514,7 +514,8 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
 /**
  * The tailored resume file to upload for this gig (PANT-2813), or why the
  * stored resume choice is used instead: the description is too short to
- * tailor to, or the resume did not pass the grounding gate or the richness
+ * tailor to or names nothing the career graph backs (PANT-3062), or the
+ * resume did not pass the grounding gate or the richness
  * gate (`sparse`, PANT-2816). The stored resume the rules choose gives each
  * employer's bullets first. A failure to tailor never stops the
  * application.
@@ -527,6 +528,8 @@ async function tailoredResumeFor(gigKey: string, gig: Pick<Gig, "title" | "descr
   if ((gig.description ?? "").trim().length < (tailoring?.minDescriptionChars ?? 200)) return useStored("the listing's description is too short to tailor to");
   try {
     const db = opts.db ?? getDb();
+    const thin = tailoringFallbackReason(gig, { db });
+    if (thin) return useStored(thin);
     const header = opts.resumeHeader ? opts.resumeHeader() : resumeHeaderFromConfig(readRawConfig());
     const baseResume = await loadBaseResume(gig, config.applyProfile);
     const { record } = tailorResume(gigKey, { db, header, template: tailoring?.template, now: nowIso(opts), baseResume });

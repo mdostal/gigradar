@@ -1,7 +1,8 @@
 // Accounts registry tools (PANT-1941, #349): list_accounts and
 // update_account. Both work on the raw config (readRawConfig()), never
 // loadConfig(), and every result passes through redactSecrets(): an
-// account's sign-in is a reference ("env:VAR_NAME") and is never resolved.
+// account's sign-in is a reference ("env:VAR_NAME" or "pantheon:<tag
+// selector>") and is never resolved.
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
@@ -113,7 +114,7 @@ export function registerAccountTools(server: McpServer): void {
     {
       title: "Add, edit or remove an account",
       description:
-        "Add an account, replace the account with the same id (send the whole entry; read list_accounts first), or remove one with removeId. signIn.credentialRef only accepts an env:VAR_NAME reference, never a value. Validated before anything is written. Records the owner's own accounts; it never edits a profile on the platform.",
+        "Add an account, replace the account with the same id (send the whole entry; read list_accounts first), or remove one with removeId. signIn.credentialRef only accepts a reference, never a value: env:VAR_NAME, or a secrets-broker tag selector such as pantheon:provider=example-board,kind=password. Validated before anything is written. Records the owner's own accounts; it never edits a profile on the platform.",
       inputSchema: UpdateAccountInputSchema,
       annotations: WRITE_IDEMPOTENT,
     },

@@ -172,6 +172,8 @@ export interface EvalReport {
   draftQuality?: import("../draft-quality/run.js").DraftEvalReport;
   /** Cross-knowledge framing and false-negative evals (PANT-2012), on built-in runs recorded after they were added. */
   crossKnowledge?: import("../cross-knowledge/run.js").CrossKnowledgeEvalReport;
+  /** Thin-listing fallback evals (PANT-3062), on built-in runs recorded after they were added. */
+  thinListing?: import("../thin-listing/run.js").ThinListingEvalReport;
   candidate: string;
   suite: string;
   ranAt: string;

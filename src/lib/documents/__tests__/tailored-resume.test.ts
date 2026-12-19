@@ -10,7 +10,7 @@ import { recordApplication } from "../../store/applications.js";
 import { TAILORED_RESUME_SCHEMA, attachTailoredResume, getTailoredResume, getTailoredResumePdf, listTailoredResumes, saveTailoredResume } from "../../store/tailored-resumes.js";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import { renderResumeMarkdown, renderResumePdf, type ResumeDocument } from "../resume-render.js";
-import { composeTailoredResume, resumeHeaderFromConfig, reviewTailoredResume, tailorResume, tailoredResumeFile, verifyTailoredResume } from "../tailored-resume.js";
+import { composeTailoredResume, resumeHeaderFromConfig, reviewTailoredResume, tailoredResumeFile, tailorResume, tailoringFallbackReason, verifyTailoredResume } from "../tailored-resume.js";
 
 const temp = useTempDb("tailored-resume");
 const HEADER = { name: "Ada Example", headline: "Platform engineer", email: "ada@example.com", links: ["https://ada.example.com"] };
@@ -102,6 +102,18 @@ describe("tailorResume", () => {
     const { record } = tailorResume(key, { db: temp.db(), header: HEADER });
     expect(record.status).toBe("blocked");
     expect(record.grounding.problems).toContain("the career graph backs nothing this listing asks for");
+  });
+
+  it("sends the stored resume instead of tailoring a listing with nothing to tailor to (PANT-3062)", () => {
+    seed();
+    const db = temp.db();
+    expect(tailoringFallbackReason({ description: "" }, { db })).toBe("the listing has no description to tailor to");
+    expect(tailoringFallbackReason({ description: null }, { db })).toBe("the listing has no description to tailor to");
+    expect(tailoringFallbackReason({ description: "Join our faculty. Teach two sections a term." }, { db }))
+      .toBe("the listing's description names no requirement the career graph backs");
+    // A requirement backed only by an owner-confirmed transfer still gives the resume something to say.
+    expect(tailoringFallbackReason({ description: "You will run Apache Pulsar." }, { db })).toBeNull();
+    expect(tailoringFallbackReason({ description: "You will run Kafka in TypeScript services." }, { db })).toBeNull();
   });
 
   it("re-checks a stored resume against the graph as it is now", () => {

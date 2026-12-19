@@ -133,6 +133,7 @@ const EXPECTED = {
   t3_apply_step: WRITE_OPEN_WORLD,
   answer_needed: WRITE_IDEMPOTENT,
   record_application: WRITE_IDEMPOTENT,
+  unlink_job_urls: WRITE_IDEMPOTENT,
   import_applications: WRITE_IDEMPOTENT,
   import_application_history: { ...WRITE_OPEN_WORLD, idempotentHint: true },
   list_application_cohorts: READ_ONLY,

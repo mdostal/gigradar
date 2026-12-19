@@ -148,6 +148,7 @@ CREATE TABLE IF NOT EXISTS gigs (
   posted_at         TEXT,               -- ISO date, as reported by the source
   closes_at         TEXT,               -- ISO date or datetime the listing closes, only when the source states one (PANT-1910); see db.ts's ensureColumn()
   apply_url         TEXT,               -- off-site apply URL a posting links to, when shown (PANT-1960); see db.ts's ensureColumn()
+  location          TEXT,               -- where the board says the work is, as written, when shown (PANT-3060); see db.ts's ensureColumn()
   paywalled         INTEGER,            -- 1 when the board required payment to see or apply (PANT-1965), else NULL; see db.ts's ensureColumn()
   board_match_score REAL,               -- the board's own resume match score (0-100), only for boards that rank against a stored resume (PANT-1961); never gates; see db.ts's ensureColumn()
   board_match_source TEXT,              -- the source id of the board that gave board_match_score (it differs from source_id when the board's listing merged into another source's gig)
@@ -1128,6 +1129,16 @@ CREATE TABLE IF NOT EXISTS funnel_outcomes (
   stage TEXT NOT NULL,
   synced_at TEXT,
   PRIMARY KEY(batch_id, event_id)
+) STRICT;
+
+-- Cross-board aliases (#475): two job identities (job-url.ts) known to be
+-- one job, such as a recruiter's LinkedIn repost and the marketplace page
+-- it reposts. Stored both ways; checkPriorApplication() follows the links.
+CREATE TABLE IF NOT EXISTS job_url_links (
+  identity TEXT NOT NULL,
+  linked TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (identity, linked)
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS funnel_cursors (

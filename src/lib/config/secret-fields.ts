@@ -29,11 +29,27 @@ export const NON_SECRET_ENUMS: Record<string, readonly string[]> = {
   customAuth: ["browser-session"],
 };
 
+/**
+ * A secrets-broker reference: "pantheon:" and a Pantheon secrets-facade tag
+ * selector (`key=value` pairs joined by commas, e.g.
+ * "pantheon:provider=example-board,kind=password"), the shape
+ * src/lib/pantheon/secrets.ts resolves. Names a secret, never holds one.
+ */
+export const BROKER_REF_PATTERN = /^pantheon:[a-z][a-z0-9_-]*=[A-Za-z0-9_.@-]+(,[a-z][a-z0-9_-]*=[A-Za-z0-9_.@-]+)*$/;
+
+/**
+ * Keys that may hold a broker reference as well as an "env:" one. Only
+ * fields that are stored and never resolved by loadConfig() (which resolves
+ * "env:" alone): elsewhere a broker reference would silently not resolve.
+ */
+const BROKER_REF_KEYS = new Set(["credentialRef"]);
+
 /** True when `value`, stored under `keyName`, would be a raw secret in config.json. */
 export function isRawSecretValue(keyName: string, value: unknown): boolean {
   if (typeof value !== "string" || value.length === 0) return false;
   if (!SECRET_KEY_PATTERN.test(keyName) || NON_SECRET_KEY_PATTERN.test(keyName)) return false;
   if (value.startsWith("env:")) return false;
+  if (BROKER_REF_KEYS.has(keyName) && BROKER_REF_PATTERN.test(value)) return false;
   return !NON_SECRET_ENUMS[keyName]?.includes(value);
 }
 

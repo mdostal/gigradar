@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../../lib/notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async () => undefined) }));
 
 import { saveConfig } from "../../lib/config/save.js";
-import { listApplications, recordScan, saveDraft } from "../../lib/store/index.js";
+import { getGig, listApplications, recordScan, saveDraft } from "../../lib/store/index.js";
 import { callTool, expectToolError, makeGig, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
 
 useIsolatedGigradarHome();
@@ -120,5 +120,47 @@ describe("mark_draft_submitted with URLs", () => {
     expect(listApplications()[0]).toMatchObject({ channel: "greenhouse", atsUrl: ATS, boardUrl: LINKEDIN });
     const check = parseJsonResult(await callTool("check_submit", { url: OUTLINK })) as Check;
     expect(check.priorApplications.map((p) => p.gigKey)).toEqual(["linkedin:3900000001"]);
+  });
+});
+
+describe("no company read from a board URL (#475)", () => {
+  it("a no-company listing on a board is not a duplicate of another, and its gig gets no company", async () => {
+    setup();
+    parseJsonResult(await callTool("record_application", {
+      boardUrl: "https://www.fractionaljobs.io/jobs/fractional-cto-at-stealth-fintech", title: "Fractional CTO", channel: "fractionaljobs",
+      resumeUsed: null, answersUsed: null, confirmation: null,
+    }));
+    const check = parseJsonResult(await callTool("check_submit", { url: "https://www.fractionaljobs.io/jobs/fractional-cto-at-health-startup", title: "Fractional CTO" })) as Check;
+    expect(check.alreadyApplied).toBe(false);
+    const upwork = parseJsonResult(await callTool("check_submit", { url: "https://www.upwork.com/jobs/~0123456789", title: "Fractional CTO" })) as Check;
+    expect(getGig(upwork.key!)?.company ?? null).toBeNull();
+  });
+});
+
+describe("aliasUrls (#475)", () => {
+  const MARKET = "https://marketplace.example/jobs/northwind-staff-platform-42";
+  const RECRUITER_POST = "https://www.linkedin.com/jobs/view/3900000777/";
+
+  it("record_application's aliases make a later check_submit on a recruiter's repost find the application", async () => {
+    setup();
+    const recorded = parseJsonResult(await callTool("record_application", {
+      boardUrl: MARKET, title: "Staff Platform Engineer", company: "Northwind Robotics", channel: "marketplace",
+      resumeUsed: null, answersUsed: null, confirmation: null, aliasUrls: [RECRUITER_POST],
+    })) as { gigKey: string };
+    const check = parseJsonResult(await callTool("check_submit", { url: RECRUITER_POST, title: "Platform Lead", company: "Talent Partners" })) as Check;
+    expect(check).toMatchObject({ allowed: false, alreadyApplied: true });
+    expect(check.priorApplications.map((p) => [p.gigKey, p.match])).toEqual([[recorded.gigKey, "same-job"]]);
+  });
+
+  it("check_submit's aliases link a repost to the page it reposts", async () => {
+    setup();
+    const recorded = parseJsonResult(await callTool("record_application", {
+      boardUrl: MARKET, title: "Staff Platform Engineer", company: "Northwind Robotics", channel: "marketplace",
+      resumeUsed: null, answersUsed: null, confirmation: null,
+    })) as { gigKey: string };
+    const args = { url: RECRUITER_POST, title: "Platform Lead", company: "Talent Partners" };
+    expect((parseJsonResult(await callTool("check_submit", args)) as Check).alreadyApplied).toBe(false);
+    const linked = parseJsonResult(await callTool("check_submit", { ...args, aliasUrls: [MARKET] })) as Check;
+    expect(linked.priorApplications.map((p) => p.gigKey)).toEqual([recorded.gigKey]);
   });
 });

@@ -62,15 +62,16 @@ export function gate(gig: Gig, needs: Needs, profile: Profile, roleArea?: RoleAr
  * structured view can never disagree with the real verdict.
  *
  * `id` is stable per rule kind (`engagement-type`, `profile:<profile id>`,
- * `fresh-stage`, `remote`, `role-fit`, `role-area`); `label` is the
+ * `fresh-stage`, `remote`, `location`, `role-fit`, `role-area`); `label` is the
  * user-facing rule name, taken from the user's own config where one exists
  * (an engagement profile's own label). Which rules appear at all is driven
  * by the config passed in: one row per configured engagement profile (never
  * a hardcoded list), fresh-stage/remote only when that Needs flag is on,
+ * location only when Needs.locations lists a region,
  * role-area only when a RoleAreaConfig was passed.
  *
  * `blocking` is true when this rule's `fail` alone decides the gate verdict
- * (engagement-type, fresh-stage, remote, role-fit, and -- only when NO
+ * (engagement-type, fresh-stage, remote, location, role-fit, and -- only when NO
  * profile cleared -- each applicable profile row). It is false for a
  * profile row that failed while another profile cleared, and for the
  * role-area tier (a classification shown next to the gate, never part of
@@ -198,6 +199,14 @@ function evaluateGate(
     rule("remote", "Remote only", "fail", "listing is not remote — you require remote", true);
   } else if (needs.remoteOnly) {
     rule("remote", "Remote only", "pass", gig.remote === true ? "listing is remote" : "remote not stated — not rejected", false);
+  }
+
+  // ---- location ----
+  const allowedLocations = (needs.locations ?? []).map((l) => l.trim()).filter(Boolean);
+  if (allowedLocations.length > 0) {
+    const verdict = locationVerdict(gig.location, allowedLocations);
+    if (verdict.outcome === "fail") fail(`location "${gig.location}" not in ${allowedLocations.join("/")}`);
+    rule("location", "Location", verdict.outcome, verdict.reason, verdict.outcome === "fail");
   }
 
   // ---- fit ----
@@ -456,4 +465,72 @@ function scoreOf(gig: Gig, matched: ProfileMatch[], fit: number): number {
     best.rateUnit === "hour" && gig.weeklyHours ? Math.max(0, 1 - gig.weeklyHours / best.maxHoursAtHighRate!) : 0.5;
   const freshScore = gig.stage === "fresh" ? 1 : 0.6;
   return Number((0.45 * rateScore + 0.25 * fit + 0.2 * hoursScore + 0.1 * freshScore).toFixed(3));
+}
+
+/**
+ * Words a location string uses that name no place: "Remote", "Anywhere",
+ * "Hybrid", "only", and a board's count of places ("7 Locations",
+ * "Multiple Locations"), which says there are several without naming one.
+ */
+const PLACELESS_LOCATION_WORDS =
+  /\b(?:remote|anywhere|worldwide|global(?:ly)?|hybrid|on-?site|in-?office|flexible|fully|only|work|from|locations?|multiple|various|several|tbd|n\/a|\d+)\b/gi;
+
+/** Names an owner may use for the United States in `Needs.locations`. */
+const US_NAMES = /^(?:us|u\.s\.?|usa|u\.s\.a\.?|united states(?: of america)?)$/i;
+/** The states and DC by name: "Tallahassee, Florida" is in the United States. */
+const US_STATE_NAMES = [
+  "Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado", "Connecticut", "Delaware", "District of Columbia",
+  "Florida", "Georgia", "Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky", "Louisiana", "Maine",
+  "Maryland", "Massachusetts", "Michigan", "Minnesota", "Mississippi", "Missouri", "Montana", "Nebraska", "Nevada",
+  "New Hampshire", "New Jersey", "New Mexico", "New York", "North Carolina", "North Dakota", "Ohio", "Oklahoma", "Oregon",
+  "Pennsylvania", "Rhode Island", "South Carolina", "South Dakota", "Tennessee", "Texas", "Utah", "Vermont", "Virginia",
+  "Washington", "West Virginia", "Wisconsin", "Wyoming",
+];
+/**
+ * Two-letter state codes, matched only in the "City, ST" position (after a
+ * comma, at the end or before a comma or bracket), so "IN" or "OR"
+ * in running text is not read as a state.
+ */
+const US_STATE_CODE = new RegExp(
+  `,\\s*(?:${"AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(" ").join("|")})\\s*(?:$|[,()\\]])`,
+);
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** `term` as a whole word or phrase of `text`, case-insensitive: "US" never matches inside "Australia". */
+const namesWord = (text: string, term: string) =>
+  new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(term)}(?![\\p{L}\\p{N}])`, "iu").test(text);
+
+/**
+ * The region of `allowed` that `stated` names, if any. An allowed US name
+ * ("USA", "United States", "US") also covers the US spellings of the others,
+ * every state by name, and a "City, ST" state code.
+ */
+function allowedRegionNamed(stated: string, allowed: string[]): string | undefined {
+  const direct = allowed.find((region) => namesWord(stated, region));
+  if (direct) return direct;
+  const us = allowed.find((region) => US_NAMES.test(region.trim()));
+  if (!us) return undefined;
+  const namesUs =
+    ["US", "U.S.", "USA", "U.S.A.", "United States"].some((name) => namesWord(stated, name)) ||
+    US_STATE_NAMES.some((state) => namesWord(stated, state)) ||
+    US_STATE_CODE.test(stated);
+  return namesUs ? us : undefined;
+}
+
+/**
+ * The location rule of the gate (PANT-3060). Pure. A stated location passes
+ * when it names one of `allowed` (whole words, case-insensitive; a US name
+ * also covers US states, see `allowedRegionNamed()`) or names no place at
+ * all ("Remote", "Anywhere", "3 Locations"); a location that names some
+ * other place fails. No stated location passes: the board did not say.
+ */
+export function locationVerdict(location: string | undefined, allowed: string[]): { outcome: "pass" | "fail"; reason: string } {
+  const stated = location?.trim();
+  if (!stated) return { outcome: "pass", reason: "location not stated — not rejected" };
+  const hit = allowedRegionNamed(stated, allowed);
+  if (hit) return { outcome: "pass", reason: `"${stated}" is in ${hit}` };
+  if (stated.replace(PLACELESS_LOCATION_WORDS, "").replace(/[^\p{L}\p{N}]+/gu, "") === "") {
+    return { outcome: "pass", reason: `"${stated}" names no region — not rejected` };
+  }
+  return { outcome: "fail", reason: `"${stated}" is outside ${allowed.join(", ")}` };
 }

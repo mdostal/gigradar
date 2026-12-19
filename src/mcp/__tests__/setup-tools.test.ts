@@ -25,7 +25,7 @@ import { ConfigSchema } from "../../lib/config/schema.js";
 import { readRawConfig, saveConfig } from "../../lib/config/save.js";
 import { getResumeDir, loadResume } from "../../lib/documents/resume-store.js";
 import { SOURCE_PRESETS } from "../../lib/sources/source-presets.js";
-import { callTool, expectToolError, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
+import { callTool, connectedClient, expectToolError, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
 
 useIsolatedGigradarHome();
 
@@ -190,5 +190,19 @@ describe("add_source and set_source_enabled", () => {
     parseJsonResult(await callTool("set_source_enabled", { sourceId: "acme", enabled: false }));
     expect(parseJsonResult(await callTool("set_source_enabled", { sourceId: "acme", enabled: false }))).toEqual({ id: "acme", enabled: false });
     expect((readRawConfig().sources as { id: string; enabled: boolean; settings: unknown }[])[0]).toEqual({ id: "acme", enabled: false, settings: {} });
+  });
+
+  it("defer to the submit policy instead of asking for a confirmation an unattended run cannot give", async () => {
+    const { client, close } = await connectedClient();
+    try {
+      const { tools } = await client.listTools();
+      for (const name of ["add_source", "set_source_enabled"]) {
+        const description = tools.find((t) => t.name === name)?.description ?? "";
+        expect(description).toContain("submit policy");
+        expect(description).not.toMatch(/confirm with the user/i);
+      }
+    } finally {
+      await close();
+    }
   });
 });

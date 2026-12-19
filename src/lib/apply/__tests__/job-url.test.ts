@@ -1,6 +1,6 @@
 // Job URL resolution (#367). Every id and URL here is invented.
 import { describe, expect, it } from "vitest";
-import { atsJobFromUrl, boardChannel, jobIdentities, resolveJobUrl } from "../job-url.js";
+import { atsJobFromUrl, boardChannel, companyFromJobUrl, jobIdentities, resolveJobUrl } from "../job-url.js";
 
 const LEVER = "3f1c2a4b-5d6e-4f70-8a9b-0c1d2e3f4a5b";
 const ASHBY = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d";
@@ -77,5 +77,30 @@ describe("boardChannel and jobIdentities", () => {
     const ids = jobIdentities("https://boards.greenhouse.io/northwind/jobs/4012345", null, undefined, "nope", "https://www.linkedin.com/jobs/view/3900000001/");
     expect(ids.has("greenhouse:4012345")).toBe(true);
     expect(ids.has("linkedin:3900000001")).toBe(true);
+  });
+});
+
+describe("companyFromJobUrl (#475)", () => {
+  it.each([
+    ["https://boards.greenhouse.io/northwind/jobs/4012345", "northwind"],
+    [`https://jobs.lever.co/northwind/${LEVER}`, "northwind"],
+    ["https://northwind.bamboohr.com/careers/42", "northwind"],
+    ["https://careers.northwind.example/open-roles/42", "northwind"],
+    ["https://www.northwind.example/careers/42", null],
+    ["https://www.fractionaljobs.io/jobs/fractional-cto-at-stealth-fintech", null],
+    ["https://www.gofractional.com/jobs/42", null],
+    ["https://fractionus.com/jobs/42", null],
+    ["https://app.usebraintrust.com/jobs/42", null],
+    ["https://platform.a.team/missions/42", null],
+    ["https://www.upwork.com/jobs/~0123456789", null],
+    ["https://wd5.myworkdaysite.com/recruiting/northwind/External/job/42", null],
+    ["https://docs.google.com/forms/d/e/1FAIpQ/viewform", null],
+    ["https://jobs.northwind.co.uk/roles/42", "northwind"],
+    ["https://www.linkedin.com/jobs/view/3900000001/", null],
+    ["https://www.bamboohr.com/careers", null],
+    ["not a url", null],
+    [null, null],
+  ])("%s names %s", (url, company) => {
+    expect(companyFromJobUrl(url)).toBe(company);
   });
 });
