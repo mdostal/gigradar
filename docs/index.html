@@ -95,7 +95,8 @@
   }
 
   *, *::before, *::after { box-sizing: border-box; }
-  html { scroll-behavior: smooth; scroll-padding-top: 76px; -webkit-text-size-adjust: 100%; }
+  html { scroll-padding-top: 76px; -webkit-text-size-adjust: 100%; }
+  @media (prefers-reduced-motion: no-preference) { html:not([data-motion="reduce"]) { scroll-behavior: smooth; } }
   body {
     margin: 0; background: var(--bg); color: var(--text);
     font: var(--gr-typography-scale-base)/1.6 var(--font-body); font-feature-settings: "ss02";
@@ -156,7 +157,7 @@
   .stats { display: grid; grid-template-columns: repeat(4, auto); gap: 8px 28px; margin: 40px 0 0; padding: 0; list-style: none; }
   .stats li { display: flex; flex-direction: column; gap: 2px; }
   .stats b { font: 700 26px/1 var(--font-head); font-variant-numeric: tabular-nums; }
-  .stats span { color: var(--text-2); font-size: 13px; }
+  .stats li > span { color: var(--text-2); font-size: 13px; }
 
   /* Radar console */
   .console { position: relative; border: 1px solid var(--border); border-radius: 20px; background: linear-gradient(180deg, var(--surface), var(--bg-2)); box-shadow: var(--shadow); padding: 18px; }
@@ -275,8 +276,8 @@
   footer a { color: var(--text-2); }
 
   /* Reveal on scroll: only when JS runs, so content never hides without it. */
-  .js .reveal { opacity: 0; transform: translateY(14px); transition: opacity 600ms var(--ease-out), transform 600ms var(--ease-out); transition-delay: calc(var(--i, 0) * 70ms); }
-  .js .reveal.in { opacity: 1; transform: none; }
+  .reveal.rv-wait { opacity: 0; transform: translateY(14px); }
+  .reveal.rv-in { opacity: 1; transform: none; transition: opacity var(--mk-slow) var(--mk-ease-out), transform var(--mk-slow) var(--mk-ease-out); transition-delay: calc(var(--i, 0) * 70ms); }
   ::view-transition-old(feature-panel) { animation: 140ms var(--ease-out) both vt-out; }
   ::view-transition-new(feature-panel) { animation: 260ms var(--ease-out) both vt-in; }
   @keyframes vt-out { to { opacity: 0; transform: translateY(-6px); } }
@@ -288,9 +289,17 @@
     .radar .sweep { animation: none; background: conic-gradient(from 300deg, color-mix(in srgb, var(--accent) 35%, transparent), transparent 70deg); }
     .blip { animation: none; opacity: 0.9; }
     .diagram .flow { animation: none; stroke-dasharray: none; opacity: 0.7; }
-    .js .reveal { opacity: 1; transform: none; }
+    .reveal.rv-wait { opacity: 1; transform: none; }
     ::view-transition-old(feature-panel), ::view-transition-new(feature-panel) { animation: none; }
   }
+  /* The same still end state when the page is told to reduce motion (html[data-motion="reduce"]). */
+  html[data-motion="reduce"] { scroll-behavior: auto; }
+  html[data-motion="reduce"] *, html[data-motion="reduce"] *::before, html[data-motion="reduce"] *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; transition-delay: 0s !important; }
+  html[data-motion="reduce"] .radar .sweep { animation: none; background: conic-gradient(from 300deg, color-mix(in srgb, var(--accent) 35%, transparent), transparent 70deg); }
+  html[data-motion="reduce"] .blip { animation: none; opacity: 0.9; }
+  html[data-motion="reduce"] .diagram .flow { animation: none; stroke-dasharray: none; opacity: 0.7; }
+  html[data-motion="reduce"] .reveal.rv-wait { opacity: 1; transform: none; }
+  html[data-motion="reduce"] ::view-transition-old(feature-panel), html[data-motion="reduce"] ::view-transition-new(feature-panel) { animation: none; }
 
   @media (max-width: 980px) {
     .hero-grid, .qs { grid-template-columns: 1fr; gap: 40px; }
@@ -331,6 +340,9 @@
     footer nav { margin-left: 0; }
   }
 </style>
+<link rel="stylesheet" href="assets/motion-kit.css" />
+<style>:root { --mk-slow: 600ms; --mk-ease-out: var(--ease-out); }</style>
+<script type="module" src="assets/motion.js"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -372,8 +384,8 @@
             Star on GitHub</a>
         </div>
         <ul class="stats" aria-label="At a glance">
-          <li><b>15+</b><span>job sources</span></li>
-          <li><b>170+</b><span>MCP tools</span></li>
+          <li><b data-roll-from="00+">15+</b><span>job sources</span></li>
+          <li><b data-roll-from="000+">170+</b><span>MCP tools</span></li>
           <li><b>3/day</b><span>default send cap</span></li>
           <li><b>0</b><span>accounts to create</span></li>
         </ul>
@@ -741,6 +753,8 @@ npm run dev        <span class="c"># optional local page, 127.0.0.1 only</span><
       <a href="https://github.com/mdostal/gigradar/blob/main/docs/ARCHITECTURE.md">Architecture</a>
       <a href="https://github.com/mdostal/gigradar/releases">Releases</a>
       <a href="https://github.com/mdostal/gigradar/issues">Issues</a>
+      <a href="https://github.com/mdostal/gigradar/blob/main/LICENSE">MIT license</a>
+      <a href="https://tools.mdostal.com">More tools</a>
       <a href="https://ff.events">Firefly Events</a>
     </nav>
   </div>
@@ -750,12 +764,16 @@ npm run dev        <span class="c"># optional local page, 127.0.0.1 only</span><
 (function () {
   var root = document.documentElement;
   var reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+  // data-motion="reduce" on <html> counts like the OS setting; "full" overrides it.
+  function still() { var m = root.getAttribute("data-motion"); return m === "reduce" || (m !== "full" && reduce.matches); }
 
   // Theme toggle: flips against what is shown now and remembers the choice.
-  document.getElementById("theme").addEventListener("click", function () {
+  document.getElementById("theme").addEventListener("click", function (event) {
     var dark = getComputedStyle(root).colorScheme.indexOf("dark") === 0;
     var next = dark ? "light" : "dark";
-    root.setAttribute("data-theme", next);
+    var apply = function () { root.setAttribute("data-theme", next); };
+    // motion.js (the kit's themeWipe) spreads the new theme from the button; without it the theme just changes.
+    if (window.gigradarThemeWipe) window.gigradarThemeWipe(apply, event); else apply();
     try { localStorage.setItem("gigradar-theme", next); } catch (e) {}
   });
 
@@ -777,9 +795,9 @@ npm run dev        <span class="c"># optional local page, 127.0.0.1 only</span><
           document.getElementById(b.getAttribute("aria-controls")).hidden = !on;
         });
       };
-      if (document.startViewTransition && !reduce.matches && list.classList.contains("tablist")) document.startViewTransition(apply); else apply();
+      if (document.startViewTransition && !still() && list.classList.contains("tablist")) document.startViewTransition(apply); else apply();
       if (focus) btn.focus();
-      if (!vertical || window.innerWidth <= 980) btn.scrollIntoView({ block: "nearest", inline: "nearest", behavior: reduce.matches ? "auto" : "smooth" });
+      if (!vertical || window.innerWidth <= 980) btn.scrollIntoView({ block: "nearest", inline: "nearest", behavior: still() ? "auto" : "smooth" });
     }
     btns.forEach(function (b, i) {
       b.addEventListener("click", function () { select(b, false); });
@@ -822,15 +840,16 @@ npm run dev        <span class="c"># optional local page, 127.0.0.1 only</span><
     });
   });
 
-  // Scroll reveals.
-  var items = document.querySelectorAll(".reveal");
-  if (!("IntersectionObserver" in window) || reduce.matches) {
-    Array.prototype.forEach.call(items, function (el) { el.classList.add("in"); });
-  } else {
+  // Scroll reveals: only what starts below the fold waits, so nothing on the first screen ever blinks out,
+  // and nothing waits at all without JS or under reduced motion.
+  var items = Array.prototype.filter.call(document.querySelectorAll(".reveal"), function (el) { return !el.matches("a,button,summary,input,select,textarea,[role=tab]") && el.getBoundingClientRect().top > window.innerHeight; });
+  if ("IntersectionObserver" in window && !still()) {
+    items.forEach(function (el) { el.classList.add("rv-wait"); });
     var io = new IntersectionObserver(function (entries) {
-      entries.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } });
+      entries.forEach(function (e) { if (e.isIntersecting) { e.target.classList.replace("rv-wait", "rv-in"); io.unobserve(e.target); } });
     }, { rootMargin: "0px 0px -8% 0px" });
-    Array.prototype.forEach.call(items, function (el) { io.observe(el); });
+    items.forEach(function (el) { io.observe(el); });
+    window.addEventListener("beforeprint", function () { items.forEach(function (el) { el.classList.remove("rv-wait"); }); });
   }
 
   // Hero console: walks the pipeline stages and highlights one listing at a time. Paused when hidden or reduced motion.
@@ -842,10 +861,10 @@ npm run dev        <span class="c"># optional local page, 127.0.0.1 only</span><
     feed.forEach(function (li, i) { li.classList.toggle("active", i === s % feed.length); });
     s = (s + 1) % steps.length;
   }
-  function run() { if (!timer && !reduce.matches && !document.hidden) timer = setInterval(tick, 1400); }
+  function run() { if (!timer && !still() && !document.hidden) timer = setInterval(tick, 1400); }
   function stop() { clearInterval(timer); timer = null; }
   document.addEventListener("visibilitychange", function () { document.hidden ? stop() : run(); });
-  reduce.addEventListener && reduce.addEventListener("change", function () { reduce.matches ? stop() : run(); });
+  reduce.addEventListener && reduce.addEventListener("change", function () { still() ? stop() : run(); });
   run();
 })();
 </script>
