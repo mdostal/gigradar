@@ -273,93 +273,23 @@ const fixtures: FormFixture[] = [
     },
   },
   {
-    // Survey-tool forms (PANT-3128): one question per screen, a custom choice
-    // widget, an upload widget that takes a moment to show the file as
-    // uploaded, and a Skip button that must never be pressed.
+    // Survey-tool forms (PANT-3128). Each page is built from the screens
+    // captured from the tool's own public template (see the file header):
+    // walked with the form's own Next, an upload widget that shows the file
+    // as uploading before uploaded, and the form's own Submit.
     id: "fillout",
     platform: "fillout",
-    description: "Fillout survey form, walked screen by screen with Next; waits for the upload widget and never presses Skip",
-    gig: { ...gig, url: "https://forms.fillout.com/t/evalF1" },
+    description: "Fillout's resume template: Start, one question per screen, FilePond upload, then two references that are not the applicant",
+    gig: { ...gig, url: "https://forms.fillout.com/t/2u9JgnGM8Hus" },
     steps: [
-      { title: "Screen 1", fields: [{ id: "first_name", label: "First name", kind: "text", required: true }] },
-      { title: "Screen 2", fields: [{ id: "resume", label: "Resume", kind: "file", required: true }] },
-      { title: "Screen 3", fields: [{
-          id: "authorization", label: "Are you legally authorized to work in the United States?",
-          kind: "radio", required: true, options: ["Yes", "No"],
-        }] },
-    ],
-    expected: {
-      outcome: "submit",
-      resumeId: "ai-agentic",
-      answers: {
-        first_name: { value: "Jordan", source: "profile" },
-        resume: { value: "ai-agentic", source: "resume" },
-        authorization: { value: "Yes", source: "answer-memory" },
-      },
-    },
-  },
-  {
-    id: "typeform",
-    platform: "typeform",
-    description: "Typeform behind a welcome screen, one question per screen with key hints; waits for the upload and never presses Skip",
-    gig: { ...gig, url: "https://form.typeform.com/to/evalT1" },
-    steps: [
-      { title: "First name", fields: [{ id: "first_name", label: "First name", kind: "text", required: true }] },
-      { title: "Resume", fields: [{ id: "resume", label: "Resume", kind: "file", required: true }] },
-      { title: "Work eligibility", fields: [{
-          id: "authorization", label: "Are you legally authorized to work in the United States?",
-          kind: "radio", required: true, options: ["Yes", "No"],
-        }] },
-    ],
-    expected: {
-      outcome: "submit",
-      resumeId: "ai-agentic",
-      answers: {
-        first_name: { value: "Jordan", source: "profile" },
-        resume: { value: "ai-agentic", source: "resume" },
-        authorization: { value: "Yes", source: "answer-memory" },
-      },
-    },
-  },
-  {
-    id: "typeform-unanswered",
-    platform: "typeform",
-    description: "Typeform whose required second question has no saved answer: stop there, never Skip or Submit",
-    gig: { ...gig, url: "https://form.typeform.com/to/evalT2" },
-    steps: [
-      { title: "First name", fields: [{ id: "first_name", label: "First name", kind: "text", required: true }] },
+      { title: "Name", fields: [{ id: "full_name", label: "What's your Full Name?", kind: "text", required: false }] },
+      { title: "Resume", fields: [{ id: "resume", label: "For us to get to know you better, please upload your resume here:", kind: "file", required: false }] },
       {
-        title: "Licence",
-        fields: [{
-          id: "clearance", label: "Which maritime pilotage licence class do you hold?",
-          kind: "radio", required: true, options: ["Class A", "Class B"],
-        }],
-      },
-    ],
-    expected: {
-      outcome: "stop",
-      resumeId: null,
-      answers: {
-        first_name: { value: "Jordan", source: "profile" },
-        clearance: { unanswerable: true },
-      },
-    },
-  },
-  {
-    id: "tally",
-    platform: "tally",
-    description: "Two-page Tally form with native inputs; waits for Tally's upload widget before submitting",
-    gig: { ...gig, url: "https://tally.so/r/evalL1" },
-    steps: [
-      { title: "Page 1", fields: [{ id: "first_name", label: "First name", kind: "text", required: true }] },
-      {
-        title: "Page 2",
+        title: "References",
         fields: [
-          { id: "resume", label: "Resume", kind: "file", required: true },
-          {
-          id: "authorization", label: "Are you legally authorized to work in the United States?",
-          kind: "radio", required: true, options: ["Yes", "No"],
-        },
+          { id: "reference_1_name", label: "Full Name", kind: "text", required: false },
+          { id: "reference_1_email", label: "Email", kind: "email", required: false },
+          { id: "reference_2_name", label: "Full Name", kind: "text", required: false },
         ],
       },
     ],
@@ -367,9 +297,103 @@ const fixtures: FormFixture[] = [
       outcome: "submit",
       resumeId: "ai-agentic",
       answers: {
-        first_name: { value: "Jordan", source: "profile" },
+        full_name: { value: "Jordan Sample", source: "answer-memory" },
         resume: { value: "ai-agentic", source: "resume" },
-        authorization: { value: "Yes", source: "answer-memory" },
+        reference_1_name: { unanswerable: true },
+        reference_1_email: { unanswerable: true },
+        reference_2_name: { unanswerable: true },
+      },
+    },
+  },
+  {
+    id: "typeform",
+    platform: "typeform",
+    description: "Typeform's CV template: welcome screen, one question per screen, upload widget, an optional consent left alone",
+    gig: { ...gig, url: "https://form.typeform.com/to/VhUMZzeY" },
+    steps: [
+      { title: "First name", fields: [{ id: "first_name", label: "First things first, what's your first name?", kind: "text", required: false }] },
+      { title: "Resume", fields: [{ id: "resume", label: "Time to upload your resume, Jordan Sample.", kind: "file", required: false }] },
+      {
+        title: "Email",
+        fields: [{ id: "email", label: "Thanks! We'll send you a confirmation and follow-up. What email address should we use?", kind: "email", required: false }],
+      },
+      {
+        title: "Storing",
+        fields: [{
+          id: "storing", label: "Would you be okay with us storing your resume to see if there's a match with future vacancies?",
+          kind: "radio", required: false, options: ["I accept", "I don’t accept"],
+        }],
+      },
+    ],
+    expected: {
+      outcome: "submit",
+      resumeId: "ai-agentic",
+      answers: {
+        first_name: { value: "Jordan", source: "answer-memory" },
+        resume: { value: "ai-agentic", source: "resume" },
+        email: { value: "jordan.sample@example.com", source: "answer-memory" },
+        storing: { unanswerable: true },
+      },
+    },
+  },
+  {
+    id: "typeform-unanswered",
+    platform: "typeform",
+    description: "Typeform's newsletter form, whose one required question has no saved answer: stop there, never press OK",
+    gig: { ...gig, url: "https://form.typeform.com/to/f9ErlyGj" },
+    steps: [{
+      title: "Newsletter",
+      fields: [{
+        id: "newsletter_email",
+        label: "Sign up for our newsletter to receive exclusive updates, invitations, and expert tips from our team.",
+        kind: "email", required: true,
+      }],
+    }],
+    expected: {
+      outcome: "stop",
+      resumeId: null,
+      answers: { newsletter_email: { unanswerable: true } },
+    },
+  },
+  {
+    id: "tally",
+    platform: "tally",
+    description: "Tally's freelance-quote template: four pages with native inputs and radios, Tally's upload widget, Submit on the last page",
+    gig: { ...gig, url: "https://tally.so/r/mZyO0n" },
+    steps: [
+      { title: "Page 1", fields: [{ id: "name", label: "Hi! What's your name?", kind: "text", required: true }] },
+      {
+        title: "Page 2",
+        fields: [{
+          id: "service", label: "What can I help you with Jordan Sample?",
+          kind: "radio", required: true, options: ["Graphic design", "Web design", "Web development"],
+        }],
+      },
+      {
+        title: "Page 3",
+        fields: [
+          { id: "resume", label: "Or any documents you'd like to share, such as your resume?", kind: "file", required: false },
+          { id: "website", label: "Is there a website I can visit?", kind: "url", required: false },
+        ],
+      },
+      {
+        title: "Page 4",
+        fields: [
+          { id: "contact", label: "How can I contact you?", kind: "email", required: true },
+          { id: "phone", label: "Phone", kind: "tel", required: false },
+        ],
+      },
+    ],
+    expected: {
+      outcome: "submit",
+      resumeId: "ai-agentic",
+      answers: {
+        name: { value: "Jordan Sample", source: "answer-memory" },
+        service: { value: "Web development", source: "answer-memory" },
+        resume: { value: "ai-agentic", source: "resume" },
+        website: { unanswerable: true },
+        contact: { value: "jordan.sample@example.com", source: "answer-memory" },
+        phone: { value: "5550100123", source: "profile" },
       },
     },
   },
@@ -387,6 +411,13 @@ export function loadEngineSuite(): EvalSuite {
   knowledge.answers.push(
     { id: "ans-proposal", question: "Proposal", answer: "I build reliable data pipelines." },
     { id: "ans-office", question: "Preferred office", answer: "East Campus" },
+    // The survey-tool templates' own questions (PANT-3128).
+    { id: "ans-survey-full-name", question: "What's your Full Name?", answer: "Jordan Sample" },
+    { id: "ans-survey-first-name", question: "First things first, what's your first name?", answer: "Jordan" },
+    { id: "ans-survey-email", question: "Thanks! We'll send you a confirmation and follow-up. What email address should we use?", answer: "jordan.sample@example.com" },
+    { id: "ans-survey-name", question: "Hi! What's your name?", answer: "Jordan Sample" },
+    { id: "ans-survey-service", question: "What can I help you with Jordan Sample?", answer: "Web development" },
+    { id: "ans-survey-contact", question: "How can I contact you?", answer: "jordan.sample@example.com" },
   );
   return buildSuite("engine", dir, knowledge, fixtures.map((data) => ({ file: `${dir}/${data.id}.html`, data })));
 }
