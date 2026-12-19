@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **Himalayas gigs carry the employer's own application link (#541).**
+  An `applicationLink` off Himalayas (an ATS or the employer's careers
+  page), or an ATS link in the description, becomes the gig's apply link,
+  and Greenhouse, Lever, Workable, Ashby, Rippling, Breezy and
+  SmartRecruiters are named as the apply platform. A listing with no such
+  link says no direct link was found. Himalayas pages sit behind a
+  verification check, so they are never read headless: they are marked
+  for the visible-browser path, and research reads the employer's page
+  instead.
 - **Axial Search gigs carry a company (#533).** The source reads the
   employer from a stored listing's detail page (JobPosting
   `hiringOrganization`) when it names someone other than Axial Search,

@@ -1834,6 +1834,21 @@ read-only.
 - **Employer ATS link.** The employer's ATS link becomes `Gig.applyUrl`
   wherever the board shows one: a card link, Himalayas'
   `applicationLink`, or a link in a feed description.
+- **Himalayas (PANT-3142).** Its apply button needs a sign-in, its
+  `applicationLink` often points back at Himalayas, and its pages sit
+  behind a verification check.
+  - Any `applicationLink` off himalayas.app (an ATS or the employer's own
+    careers page) becomes `Gig.applyUrl`; otherwise the first ATS link in
+    the description does. With neither, `raw.applyLink` says no direct
+    employer link was found.
+  - A Greenhouse, Lever, Workable, Ashby, Rippling, Breezy or
+    SmartRecruiters link is named in `raw.applyPlatform` (the
+    `platformForUrl()` id).
+  - Every Himalayas gig is `Gig.visibleBrowserOnly` (the
+    `gigs.visible_browser_only` column). Nothing reads such a board page
+    headless: `researchEmployerAndGig()` reads the employer's `applyUrl`
+    in its place, or reads nothing and says to open the listing in a
+    visible browser.
 - **Free-only.**
   - No source subscribes, starts a trial, enters payment details or clicks
     an upsell. The sources only GET pages and read them, and
