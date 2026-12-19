@@ -491,6 +491,8 @@ describe("similarCompanyRole (#475)", () => {
 
   it.each([
     [["Northwind", "Product Manager"], ["Northwind", "Product Marketing Manager"]],
+    [["Northwind", "Senior Product Manager"], ["Northwind", "Senior Product Marketing Manager"]],
+    [["Northwind", "Fractional Head of Marketing"], ["Northwind", "Fractional Head of Product Marketing"]],
     [["Northwind", "Senior Engineer"], ["Northwind", "Staff Engineer"]],
     [["Northwind", "Senior Platform Engineer"], ["Southwind", "Senior Platform Engineer"]],
     [["Northwind", "Frontend Engineer"], ["Northwind", "Backend Engineer"]],

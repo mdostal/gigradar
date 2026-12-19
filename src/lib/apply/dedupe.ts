@@ -501,6 +501,9 @@ const LOOSE_TITLE_ALIASES: Record<string, string> = {
   ops: "operations", sw: "software", svp: "vp", evp: "vp", mktg: "marketing", "vice-president": "vp",
 };
 
+/** Words that do not change which role a title names ("Software Engineer, Platform" is "Platform Engineer"). */
+const GENERIC_TITLE_WORDS = new Set(["software", "technical", "tech"]);
+
 /** Words that carry no meaning in a title. */
 const TITLE_STOP_WORDS = new Set(["of", "the", "and", "for", "a", "an", "to", "with", "at", "in", "on"]);
 
@@ -531,10 +534,12 @@ function looseTitleWords(title: string): string[] {
  * Role: the work-arrangement qualifiers must agree as in sameCompanyRole();
  * the seniority and level words ("Senior", "Staff", "II", "Manager") must
  * be the same set; and the remaining words, in any order, with common
- * abbreviations and plurals folded, overlap by at least 3/4 (Jaccard). So
+ * abbreviations and plurals folded and the level and generic words
+ * ("Software") left out, overlap by at least 3/4 (Jaccard). So
  * "Senior Software Engineer, Platform" matches "Senior Platform Engineer"
  * and "Platform Engineer (Senior)", while "Product Manager" does not match
- * "Product Marketing Manager", nor "Senior Engineer" match "Staff Engineer".
+ * "Product Marketing Manager" (nor "Senior Product Manager" "Senior Product
+ * Marketing Manager"), nor "Senior Engineer" match "Staff Engineer".
  */
 export function similarCompanyRole(a: CompanyRole, b: CompanyRole): boolean {
   const companyA = looseCompany(a.company);
@@ -548,8 +553,10 @@ export function similarCompanyRole(a: CompanyRole, b: CompanyRole): boolean {
   const levelA = wordsA.filter((w) => SENIORITY_WORDS.has(w)).sort().join(" ");
   const levelB = wordsB.filter((w) => SENIORITY_WORDS.has(w)).sort().join(" ");
   if (levelA !== levelB) return false;
-  const setB = new Set(wordsB);
-  const shared = wordsA.filter((w) => setB.has(w)).length;
-  const union = new Set([...wordsA, ...wordsB]).size;
+  // The level is compared above: only the rest counts in the overlap, so one level word cannot carry a different role.
+  const restA = wordsA.filter((w) => !SENIORITY_WORDS.has(w) && !GENERIC_TITLE_WORDS.has(w));
+  const restB = new Set(wordsB.filter((w) => !SENIORITY_WORDS.has(w) && !GENERIC_TITLE_WORDS.has(w)));
+  const shared = restA.filter((w) => restB.has(w)).length;
+  const union = new Set([...restA, ...restB]).size;
   return union > 0 && shared / union >= 0.75;
 }
