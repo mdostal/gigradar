@@ -629,8 +629,8 @@ export interface Config {
     carryOverDays?: number;
   };
   /**
-   * Opt-in: when true, marking a gig "applied" (dashboard's status change,
-   * updateGigStatusAction) best-effort auto-generates and persists its
+   * Opt-in: when true, marking a gig "applied" (the dashboard's former
+   * status-change action, removed in PANT-3100; nothing triggers it now) best-effort auto-generates and persists its
    * interview prep packet (generatePrepPacket()/saveInterviewPrep(), same
    * call the dashboard's own "Generate prep packet" button makes) if one
    * doesn't already exist — never regenerates an existing one, never blocks

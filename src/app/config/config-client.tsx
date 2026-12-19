@@ -1551,8 +1551,8 @@ function AutoFireRulesEditor({
  * pre-populated (or blank, for first-run) `Config` from the Server Component
  * parent (src/app/config/page.tsx) and owns all editing state client-side,
  * submitting the whole document via `saveConfigAction` (src/app/config/actions.ts)
- * on Save — the same `{ok,error}` Server Action convention
- * `updateGigStatusAction` established (src/app/actions.ts).
+ * on Save — the shared `{ok,error}` Server Action convention
+ * (src/lib/actions/result.ts).
  */
 /**
  * PANT-1559: the sections the local fallback page still shows. Everything
