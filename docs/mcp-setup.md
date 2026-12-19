@@ -32,8 +32,8 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `list_gigs` | read-only | List gigs as short rows (`{ gigs, total, nextCursor }`, default 50 per page; pass `cursor` to page, or `includeDescription: true` / `get_gig` for full descriptions). Filters: `tier`, `status`, `search`, `groupId`, `band`, `hideOutOfBand`, `rankBucket`, `seen` (24h/7d/30d), `sourceId`, `profileId`, `limit`, `cursor`, `includeDescription`. `view: "today"` also returns `picks`, like `/today`. |
 | `get_gig` | read-only | One gig by key, with its gate verdict (each rule's outcome and reason) against its primary group. |
 | `explain_gate` | read-only | Why a gig passed or was rejected by a group, rule by rule, in the gate's own words. |
-| `get_status_summary` | read-only | Sources configured and needing attention, profile completeness, last scan. |
-| `list_inbox_mail` | read-only | What the mail sweep found: application outcomes read from mail and recruiter leads, newest first. No mail link or mailbox address. |
+| `get_status_summary` | read-only | Sources configured and needing attention, profile completeness, last scan and current stuck applications. |
+| `list_inbox_mail` | read-only | What the mail sweep found: application outcomes read from mail (each with its `gigKey`, or `match: "unmatched"`; receipts labelled `receipt`; newsletters never labelled interview or assessment) and recruiter leads, newest first. No mail link or mailbox address. |
 | `get_metrics` | read-only | The metrics rollups: status and outcome counts, the draft funnel, daily discovered and submitted series, and assessment invites by kind and policy verdict. |
 | `list_content` | read-only | List applicant library metadata. |
 | `list_avenues` | read-only | View Other Avenues by kind, event or follow-up deadline. |
@@ -77,11 +77,11 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_tailored_resume` | read-only | One tailored resume (Markdown, status, line citations, grounding review, requirements by status), or every one generated for a gig. |
 | `get_tailored_resume_check` | read-only | Re-check a tailored resume against the graph as it is now: the lines whose cited facts changed or were removed. |
 | `attach_tailored_resume` | write, idempotent | Record which tailored resume a gig's application sent, when it was recorded without one. Refuses a blocked resume or one made for another gig. |
-| `list_issues` | read-only | Open (or all) issues. |
+| `list_issues` | read-only | Open (or all) issues, with stuck applications first. |
 | `list_sources` | read-only | Configured sources: id, label, enabled, kind and raw settings (`env:` references as literal strings, a pasted secret masked). Never a resolved secret. |
 | `set_source_enabled` | write, idempotent | Turn one configured source on or off; its settings are kept. |
 | `add_source` | write | Add an enabled source: a preset (`presetId`, optional `url` for an ATS preset's company page) or a custom LLM source (`sourceId` + `url`, optional `hint`). A taken id gets a numeric suffix. Returns the new source and the dashboard-only next steps (login capture, Gmail). |
-| `get_source_health` | read-only | Per source: login session state and open issues; plus the last scan cycle. |
+| `get_source_health` | read-only | Login session state, open issues and stuck applications by discovery board, plus the last scan cycle. |
 | `get_config` | read-only | The raw config document. `env:` references come back as literal strings; any other secret-looking value is masked. |
 | `list_accounts` | read-only | The accounts registry: each board, network and public profile with its addresses, programs, linked sources and trackers, sign-in method (a reference only), health (session, tracker sync, source scan, profile snapshot), offers for platforms with no account, and the platform descriptors. Never a resolved secret. |
 | `import_profile_snapshot` | write | Import a dated JSON capture, saved profile HTML, or an unauthenticated website fetch. Returns changes from the previous capture of each view and differences between the latest views. |
@@ -219,6 +219,12 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `verify_counterparty` | write | Run (or refresh) deterministic counterparty verification on a domain, URL, gig key, or inbox message ID (ledger cross-match, 7-day cached RDAP domain age & registrant country, link/template mismatches, virtual fintech bank addresses, outreach heuristics). Advisory by default. |
 | `set_scam_alert_disposition` | write, idempotent | Set user disposition on a counterparty verification: `dismissed` (Proceed Anyway), `blocked` (Opt-in Block), `clear`, or `record_scam` (also records a verified `scam_incidents` row by domain/entity). |
 | `get_analytics_scoreboard` | read-only | Compute the T3-native long-term analytics scoreboard from `gigs.db`: monthly all-time and rolling daily velocity stacked by platform family, separate `estimatedCohorts` overlay, channel mix drift alerts (last 7d vs prior 7-30d and `apply_queue`), response-lag adjusted (`>=10d` mature vs `<10d` in-flight) conversion attribution by resume, tailoring, role track, and channel, plus deterministic diagnostic recommendations. |
+
+`get_status_summary`, `list_issues`, `open_today` and `get_source_health`
+include stuck applications between scheduler ticks. They derive the current
+episodes without writing issues or sending notifications. Until a sweep saves
+an issue, its displayed ID is the episode key. Finish the application or
+record a reason for ignoring the gig to clear it.
 
 ### Submitting
 

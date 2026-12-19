@@ -4,6 +4,7 @@
 // each test picks the run's end; the relay, tools and actuator are real.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApplyLoopOptions, ApplyLoopStep } from "../../lib/apply/apply-loop.js";
+import { getDb } from "../../lib/store/index.js";
 import { saveConfig } from "../../lib/config/save.js";
 import { connectedClient, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
 
@@ -62,9 +63,13 @@ describe("t3 apply: when the tab is shown", () => {
   });
 
   it("reveals the tab once on a handoff", async () => {
+    const now = new Date().toISOString();
+    getDb().prepare(`INSERT INTO apply_attempts(gig_key,platform,status,started_at,finished_at)
+      VALUES ('example-board:1','greenhouse','needs-human',?,?)`).run(now, now);
     run.status = "needs-human";
     run.humanVerification = { kind: "recaptcha" };
     const { calls, end } = await drive();
+    expect(getDb().prepare("SELECT dedupe_key FROM issues").get()?.dedupe_key).toBe("stuck:example-board:1:" + now);
     expect(reveals(calls)).toHaveLength(1);
     expect(end.outcome).toMatchObject({ status: "needs-human", tabRevealed: true });
     expect(end.instructions).toMatch(/revealed to the user/);

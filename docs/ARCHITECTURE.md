@@ -22,7 +22,7 @@ gigradar is a **tool suite to find and interact with engagements**, not just a s
 
 - **`Profile`** — who you are: roles (priority order), skills, timezone, optional home base.
 - **`Needs`** — your hard gate: `engagementProfiles` (a list of named rate/hours thresholds per engagement type — e.g. "Fractional/contract" at $250/hr with a weekly-hours cap, or "Full-time (700k+)" at $700,000/yr with none — a gig can match more than one profile, see `EngagementProfile` in `types.ts`), plus `freshStageOnly`, `remoteOnly`, and an optional `locations` list (regions you work from; a gig whose stated `location` names none of them fails, a placeless "Remote" / "3 Locations" or unstated one passes; a US name also covers US states by name and "City, ST" codes, every other region matches only as written — `matching/gate.ts`'s `locationVerdict()`). Supersedes an older flat `minRate`/`highRate`/`maxHours`/`maxHoursAtHighRate`/`allowContractToHire` shape, still auto-migrated on read (`config/load.ts`'s `migrateNeedsEngagementProfiles()`).
-- **`Source`** — `{ id, label, auth, fetch(cfg, profile, apiKey?) → Gig[] }`. Registered via `registerSource`. The optional `apiKey` is forwarded to every adapter uniformly; only `kind: "custom-llm"`/`"gmail-digest"` sources read it (see the `llm-custom-sources`/`email-digest-ingestion` epics).
+- **`Source`** — `{ id, label, auth, fetch(cfg, profile, apiKey?) → Gig[] }`. Registered via `registerSource`. The optional `apiKey` is forwarded to every adapter uniformly; only `kind: "custom-llm"`/`"gmail-digest"` sources read it (see the `llm-custom-sources`/`email-digest-ingestion` epics). An optional `fetchWithCoverage(cfg, profile, credential?) → { gigs, complete }` also says whether the source read every page (`complete` true, false, or null when it can't tell); the runner calls it instead of `fetch()` when present and stores `complete` on that scan's `source_runs` row (#505).
 - **`Gig`** — normalized listing; **`url` is always a real per-listing page, never a search URL**; `stage` set where the source exposes it; optional `tier` stamped by the tiering module.
 - **`MatchResult`** — `{ gig, pass, reasons[], score, tier? }`. Always explainable.
 - **`RoleAreaConfig`** — user-supplied `{ coreTitles, keywords, redKeywords }` (never hardcoded) driving the tiering classifier's green/yellow/red precedence: a title-match in `coreTitles` wins GREEN even over a `redKeywords` hit; unmatched is YELLOW, never a hard reject.
@@ -42,6 +42,19 @@ when its source *did* return results this scan but that gig didn't reappear
 returns with `closed: true` (a posting that says it no longer takes
 applications) is flagged on that scan whatever the source, and is never
 inserted if it was not already stored (PANT-1960, see "Ladders").
+
+**Scan history, three levels.** `scan_cycles` keeps one row per cycle
+(how many enabled sources, which did not refresh). `source_runs` (#505)
+keeps one row per enabled source per `runRadar()` call, written by the
+runner for scheduled scans, `run_scan`, "Sweep now" and Pantheon runs:
+outcome `ok | partial | headless-blocked | needs-sign-in | failed`, the
+fetched/new/passed counts, `complete` (1, 0 or NULL), a core
+`error_class`, and `cycle_id` once the caller has recorded the cycle
+(`linkSourceRunsToCycle()`). A headless 403/429 or a verification page is
+`headless-blocked`, never `failed`: a headless result says nothing about
+the owner's signed-in board. No page text, URL or raw error message is
+stored, and a failed insert never fails the scan. `tracker_runs` is the
+same shape for status trackers.
 
 The same module holds the apply loop's persistence (the apply queue, the
 result log, the needs-answer inbox and the consent log); see "Apply queue,
@@ -84,6 +97,8 @@ way), and archives it (`status: "archived"`,
 `runNotifyOnGreenMatch()`.
 
 ## Match bands, rank buckets and gate reasons (`src/lib/matching/`)
+An apply priority level controls application order independently of a role’s tier, its pay band against the gate floor, and its shortlist rank bucket. For example, a “Top” level could select contract roles whose upper-mid posted rate clears a private hourly threshold. The first matching level wins. Unbanded roles require explicit inclusion, and unmatched roles default to drain-last.
+
 
 Three per-group signals sit beside the gate and tiering. None of them
 changes what `gate()` or `tier()` decide.
@@ -2421,6 +2436,31 @@ Greenhouse, is PANT-1857).
     `drivers/__tests__/survey-forms.test.ts`. Evals: the `fillout`,
     `typeform`, `typeform-unanswered` and `tally` engine fixtures, built
     from the same captured screens.
+- **BambooHR** (`drivers/bamboohr.ts`, #529). It matches
+  `https://<company>.bamboohr.com/careers/<id>`.
+  - The posting's "Apply for This Job" button advances to the form
+    (`step: "posting"`). Native controls are read with Greenhouse's
+    `readQuestions`.
+  - BambooHR's dropdowns are custom widgets (a `role=combobox` toggle and a
+    `role=listbox` of options). A generic select-all or value set picks
+    every option or none, and the form then refuses to submit with no clear
+    error. Each one is planned as a real click on the toggle and one click
+    on the option with the wanted visible text. A field is a multiselect
+    only when the widget says `aria-multiselectable="true"`; a single
+    select given several values throws in `plan()`. The question id is the
+    hidden input the widget posts.
+  - A reCAPTCHA is a person's job: a challenge frame, a checkbox widget, or
+    BambooHR's own "could not verify you are human" refusal after submit
+    snapshots as `human-verification` (`recaptcha`). The engine hands the
+    open page to the owner and never retries headless. The invisible badge
+    is ignored.
+  - Only BambooHR's own confirmation counts as success: a bamboohr.com page
+    with no form or submit control and a visible "application was
+    submitted" or "thank you for applying" message.
+  - Tests: `drivers/__tests__/bamboohr.test.ts`. Eval: the `bamboohr`
+    engine fixture (a No-before-Yes single-select in real Chromium).
+  - Its markup is **not live-verified**: the fixtures under
+    `drivers/__fixtures__/bamboohr/` are invented.
 - **Adding a driver.** Implement `AtsDriver`, save a few pages of the ATS as
   HTML fixtures with invented applicant data, and test `snapshot()` and
   `plan()` against them and `runApplyItem()` through
@@ -2943,6 +2983,31 @@ the application's stage.
   `recordApplication()`, the apply loop, `attemptSubmit()`,
   `record_application` / `mark_draft_submitted` and imports. They are what
   `checkPriorApplication()` matches a later URL on.
+- **Retries keep evidence** (#501). Recording a gig that already has an
+  application never replaces a known value: `confirmation`,
+  `resume_used`, `answers_used`, `cover_letter_used`, `sent_from`, the
+  URLs and the tailored resume are filled only where the stored value is
+  NULL. A record with no time never makes an unknown date (`date_known =
+  0`) known.
+- **Submission precision** (#501). `submitted_precision` (`instant` or
+  `day`) says how precise a known `submitted_at` is; `date_known` still
+  says whether any date is known. A date-only `submittedAt`
+  (`YYYY-MM-DD`, accepted by `record_application` and
+  `import_applications`) is stored at the start of that day in
+  `profile.timezone`, which the caller passes in (`timeZone`; UTC when
+  none), with precision `day`; no time of day is invented. A later
+  instant on the same local day upgrades it to `instant` with that time
+  (moving the first history row as a newly known date does); an instant
+  on another day leaves it, and so does any caller that passes no zone
+  (the local day is unknown to it). The MCP tools, the CLIs and the web
+  actions read the zone with `ownerTimeZone()`
+  (`src/lib/config/owner-zone.ts`), which falls back to UTC rather than
+  throw, so a broken `config.json` never refuses `record_application`;
+  `syncTracker()`, the submit runner and the apply engine take it from
+  their config. `countRecentApplications()` counts a
+  `day` row whenever its local day overlaps the trailing 24 hours, so the
+  daily cap can only err towards blocking a send. Rows from before the
+  column read as `instant`.
 - **Migration.** `ensureApplicationLedger()` (`db.ts`) adds the two columns
   to an older database and `backfillStageHistory()` writes the history of
   every application that has none: `applied` at its submission time, then
@@ -3873,6 +3938,23 @@ Not done yet: the scheduler does not drain the queue (PANT-1877), nothing
 enqueues matches automatically, the browser the runner opens has no saved
 sign-in session, and the runner has only been exercised against saved
 fixtures, not a live site.
+
+### Stuck applications
+
+`listStuckApplications` in `src/lib/apply/stuck.ts` derives one episode per gig
+from browser reports, attempt history and the queue. A `blocked` or
+`needs-answer` report, a parked `needs-answer` item, a `needs-human` attempt
+or an explicit T3 relay stop qualifies immediately. A `started` report or
+running attempt without an outcome qualifies after `apply.stuckAfterMinutes`
+(default 20, minimum 1). Open owner work pauses the timeout.
+
+A filled report, a submitted attempt or an application recorded for that gig
+at or after the episode start ends the episode. A reasoned ignore or abandoned
+owner work also clears the alert. The next sweep reconciles open error issues
+by `stuck:<gigKey>:<episodeStartedAt>`. Browser blocker reports and T3 handoffs
+trigger a sweep immediately. The scheduler sweeps every five minutes even
+when discovery is off. Read-only MCP views merge current evidence with saved
+issues without creating alerts. Only fixed messages reach desktop notifications.
 
 ## Public research gate (`src/lib/research/public-info.ts`, PANT-2754)
 

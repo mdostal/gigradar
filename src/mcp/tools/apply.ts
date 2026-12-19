@@ -144,7 +144,7 @@ export function registerApplyTools(server: McpServer): void {
       ]),
     },
     annotations: WRITE_IDEMPOTENT,
-  }, ({ result, ...report }) => runTool(() => reportBrowserApply({ ...report, ...result })));
+  }, ({ result, ...report }) => runTool(() => reportBrowserApply({ ...report, ...result }, { config: applyConfig() })));
 
   server.registerTool("list_needs_answer", {
     title: "List questions waiting on the owner",

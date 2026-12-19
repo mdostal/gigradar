@@ -6,6 +6,24 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **`record_application` keeps late evidence and date-only days (#501).**
+  Recording a gig again fills a confirmation, resume, answers or cover
+  letter nobody had and never replaces a known one. A date-only
+  `submittedAt` (`record_application`, `import_applications`) is stored at
+  the start of that day in `profile.timezone` with the new
+  `submitted_precision = 'day'`, instead of 00:00Z (the previous local day
+  west of UTC); a later instant on the same local day upgrades it. The
+  daily cap counts a day-precision application whenever its local day
+  overlaps the trailing 24 hours.
+- **`list_inbox_mail` links outcomes to their gig and stops mislabelling
+  newsletters (#556).** A mail outcome is linked by a link in the message to
+  the gig's listing or application URL first, then by the company and role
+  it names when the sender is the listing's or application's host, the
+  employer's own domain or an applicant tracking system. Each outcome says
+  `match: "matched"` or `"unmatched"`. Mail with a `List-Unsubscribe`
+  header, from a newsletter service or a newsletter address is never
+  labelled interview or assessment, and an application receipt that only
+  says an interview may follow is labelled `receipt`, not interview.
 - **Axial Search gigs carry a company (#533).** The source reads the
   employer from a stored listing's detail page (JobPosting
   `hiringOrganization`) when it names someone other than Axial Search,
@@ -114,6 +132,14 @@ All notable changes to this project are documented in this file.
   repeated on one screen (a reference's "Full Name") is never filled from
   the applicant's profile.
 
+- **BambooHR apply driver (#529).** `*.bamboohr.com/careers/<id>` pages
+  are filled by the apply engine. BambooHR's custom single-select fields
+  are opened and the option is clicked by its visible text (several only
+  where the field allows several), so a form no longer ends up with every
+  option or none chosen. A reCAPTCHA on submit is reported as needs-human
+  with the page left open for the owner, never retried headless. Success
+  is only BambooHR's own confirmation. `npm run eval:apply` has a
+  `bamboohr` case.
 - **Workday career sites as a source (#463).** A custom source whose URL is
   a `myworkdayjobs.com` site is read from its public JSON endpoint, with no
   browser, sign-in or LLM credential.
