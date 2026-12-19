@@ -11,7 +11,7 @@ import { recordNetworkingMail } from "../inbox/networking.js";
 import { recordDebriefMail } from "../episodes/mail.js";
 import { extractInboxLead } from "../inbox/leads.js";
 import type { Gig as LeadGig } from "../types.js";
-import { classifyMailOutcome, matchMailOutcome, senderDomain, type MailOutcome } from "../inbox/outcomes.js";
+import { classifyMailOutcome, isBulkMail, matchMailOutcome, senderDomain, type MailOutcome } from "../inbox/outcomes.js";
 import { recordUndatedApplication } from "./application-stages.js";
 import { recordApplication, setApplicationStage } from "./applications.js";
 import { classifyInboxMessage, currentMessageText, type InboxMessage } from "../inbox/classify.js";
@@ -91,6 +91,8 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         OR (excluded.mail_outcome = 'closed' AND inbox_followups.mail_outcome <> 'closed'
           AND excluded.gig_key IS NOT NULL AND inbox_followups.gig_key = excluded.gig_key)
         OR (inbox_followups.gig_key IS NULL AND excluded.gig_key IS NOT NULL)
+        OR (inbox_followups.gig_key IS NULL AND excluded.gig_key IS NULL
+          AND inbox_followups.mail_outcome IN ('interview', 'assessment') AND excluded.mail_outcome NOT IN ('interview', 'assessment'))
     `);
     const saveReceipt = db.prepare("UPDATE inbox_followups SET receipt = ? WHERE mailbox = ? AND message_id = ?");
     const saveScamAlert = db.prepare("UPDATE inbox_followups SET scam_alert_json = ? WHERE mailbox = ? AND message_id = ?");
@@ -130,7 +132,8 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
       const terminal = classifiedOutcome === "rejection" || classifiedOutcome === "closed";
       const deadlines = terminal ? [] : extractDeadlines(text, message.receivedAt);
       const assessmentContext = { relativeTo: message.receivedAt, domains: [...(message.assessmentDomains ?? []), ...(domain ? [domain] : [])] };
-      const request = terminal ? undefined : extractAssessment(text, assessmentContext);
+      // A newsletter that talks about assessments is not one for the owner (#556).
+      const request = terminal || isBulkMail(message) ? undefined : extractAssessment(text, assessmentContext);
       const outcome = classifiedOutcome === "other" && request ? "assessment" : classifiedOutcome;
       const at = new Date(message.receivedAt).toISOString();
       let gig: Gig | undefined;

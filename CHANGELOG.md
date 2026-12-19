@@ -15,6 +15,15 @@ All notable changes to this project are documented in this file.
   west of UTC); a later instant on the same local day upgrades it. The
   daily cap counts a day-precision application whenever its local day
   overlaps the trailing 24 hours.
+- **`list_inbox_mail` links outcomes to their gig and stops mislabelling
+  newsletters (#556).** A mail outcome is linked by a link in the message to
+  the gig's listing or application URL first, then by the company and role
+  it names when the sender is the listing's or application's host, the
+  employer's own domain or an applicant tracking system. Each outcome says
+  `match: "matched"` or `"unmatched"`. Mail with a `List-Unsubscribe`
+  header, from a newsletter service or a newsletter address is never
+  labelled interview or assessment, and an application receipt that only
+  says an interview may follow is labelled `receipt`, not interview.
 - **Axial Search gigs carry a company (#533).** The source reads the
   employer from a stored listing's detail page (JobPosting
   `hiringOrganization`) when it names someone other than Axial Search,
