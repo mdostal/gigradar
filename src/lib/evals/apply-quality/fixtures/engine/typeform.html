@@ -1,0 +1,70 @@
+<!doctype html>
+<!-- Invented eval fixture (PANT-3128): a Typeform application, one question per screen behind a welcome screen; numbers and letters are key hints. -->
+<html lang="en">
+<head><meta charset="utf-8"><title>Fractional Data Lead application</title></head>
+<body>
+  <form id="tf-form" method="post" enctype="multipart/form-data">
+    <section id="tf-welcome">
+      <h1>Fractional Data Lead at Example Harbor Analytics</h1>
+      <p>Takes about two minutes.</p>
+      <button id="tf-start" type="button">Start</button>
+    </section>
+    <div data-qa-blockref="first_name" data-qa-focused="false" hidden>
+      <h1 data-qa="block-title"><span aria-hidden="true">1→</span>First name *</h1>
+      <input id="tf-first-name" name="first_name" type="text" required>
+      <button id="tf-ok-first-name" type="button">OK</button>
+    </div>
+    <div data-qa-blockref="resume" data-qa-focused="false" hidden>
+      <h1 data-qa="block-title"><span aria-hidden="true">2→</span>Resume *</h1>
+      <input id="tf-resume" name="resume" type="file" required>
+      <div id="tf-progress" data-qa="file-upload-progress" hidden>Uploading…</div>
+      <div id="tf-file-name" data-qa="uploaded-file-name" hidden></div>
+      <button id="tf-ok-resume" type="button">OK</button>
+    </div>
+    <div data-qa-blockref="authorization" data-qa-focused="false" hidden>
+      <h1 data-qa="block-title"><span aria-hidden="true">3→</span>Are you legally authorized to work in the United States? *</h1>
+      <div role="radiogroup">
+        <div role="radio" aria-checked="false" data-qa="choice-0" data-value="Yes"><span aria-hidden="true" data-qa="choice-key">A</span>Yes</div>
+        <div role="radio" aria-checked="false" data-qa="choice-1" data-value="No"><span aria-hidden="true" data-qa="choice-key">B</span>No</div>
+      </div>
+      <input id="tf-authorization" name="authorization" type="hidden" value="">
+      <button id="tf-skip" type="button">Skip</button>
+      <button id="tf-submit" type="submit">Submit</button>
+    </div>
+  </form>
+  <script>
+    const byId = (id) => document.getElementById(id);
+    const block = (ref) => document.querySelector(`[data-qa-blockref="${ref}"]`);
+    const focus = (ref) => {
+      byId("tf-welcome").hidden = true;
+      for (const other of document.querySelectorAll("[data-qa-blockref]")) {
+        const on = other === block(ref);
+        other.hidden = !on;
+        other.setAttribute("data-qa-focused", String(on));
+      }
+    };
+    byId("tf-start").onclick = () => focus("first_name");
+    byId("tf-ok-first-name").onclick = () => { if (byId("tf-first-name").reportValidity()) focus("resume"); };
+    byId("tf-ok-resume").onclick = () => { if (!byId("tf-file-name").hidden) focus("authorization"); };
+    byId("tf-skip").onclick = () => { byId("tf-authorization").value = "SKIPPED"; };
+    byId("tf-resume").onchange = () => {
+      byId("tf-file-name").hidden = true;
+      byId("tf-progress").hidden = false;
+      setTimeout(() => {
+        byId("tf-progress").hidden = true;
+        byId("tf-file-name").textContent = byId("tf-resume").files[0].name;
+        byId("tf-file-name").hidden = false;
+      }, 300);
+    };
+    for (const option of document.querySelectorAll('[role="radio"]')) {
+      option.onclick = () => {
+        for (const other of document.querySelectorAll('[role="radio"]')) other.setAttribute("aria-checked", String(other === option));
+        byId("tf-authorization").value = option.dataset.value;
+      };
+    }
+    byId("tf-form").onsubmit = (event) => {
+      if (!byId("tf-authorization").value) event.preventDefault();
+    };
+  </script>
+</body>
+</html>

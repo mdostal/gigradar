@@ -1,0 +1,56 @@
+<!doctype html>
+<!-- Invented eval fixture (PANT-3128): a two-page Tally application form with native inputs and Tally's upload widget. -->
+<html lang="en">
+<head><meta charset="utf-8"><title>Fractional Data Lead | Example Harbor Analytics</title></head>
+<body>
+  <form id="tally-form" method="post" enctype="multipart/form-data">
+    <section id="tl-page-1">
+      <h1>Fractional Data Lead</h1>
+      <div data-tally-block="first_name">
+        <h3 data-tally-title><label for="tl-first-name">First name</label></h3>
+        <input id="tl-first-name" name="first_name" type="text" maxlength="120" required>
+      </div>
+      <button id="tl-next" type="button">Next</button>
+    </section>
+    <section id="tl-page-2" hidden>
+      <div data-tally-block="resume">
+        <h3 data-tally-title>Resume</h3>
+        <input id="tl-resume" name="resume" type="file" required>
+        <div id="tl-uploading" data-tally-upload="uploading" hidden>Uploading…</div>
+        <div id="tl-uploaded" data-tally-upload="uploaded" hidden></div>
+      </div>
+      <fieldset data-tally-block="authorization">
+        <legend>Are you legally authorized to work in the United States?</legend>
+        <label><input type="radio" id="tl-auth-yes" name="authorization" value="Yes" required> Yes</label>
+        <label><input type="radio" id="tl-auth-no" name="authorization" value="No"> No</label>
+      </fieldset>
+      <button id="tl-back" type="button">Back</button>
+      <button id="tl-submit" type="submit">Submit</button>
+    </section>
+  </form>
+  <script>
+    const byId = (id) => document.getElementById(id);
+    byId("tl-next").onclick = () => {
+      if (!byId("tl-first-name").reportValidity()) return;
+      byId("tl-page-1").hidden = true;
+      byId("tl-page-2").hidden = false;
+    };
+    byId("tl-back").onclick = () => {
+      byId("tl-page-2").hidden = true;
+      byId("tl-page-1").hidden = false;
+    };
+    byId("tl-resume").onchange = () => {
+      byId("tl-uploaded").hidden = true;
+      byId("tl-uploading").hidden = false;
+      setTimeout(() => {
+        byId("tl-uploading").hidden = true;
+        byId("tl-uploaded").textContent = byId("tl-resume").files[0].name;
+        byId("tl-uploaded").hidden = false;
+      }, 300);
+    };
+    byId("tally-form").onsubmit = (event) => {
+      if (byId("tl-uploaded").hidden) event.preventDefault();
+    };
+  </script>
+</body>
+</html>

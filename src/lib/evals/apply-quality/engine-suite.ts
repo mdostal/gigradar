@@ -272,6 +272,83 @@ const fixtures: FormFixture[] = [
       },
     },
   },
+  {
+    // Survey-tool forms (PANT-3128): one question per screen, a custom choice
+    // widget, an upload widget that takes a moment to show the file as
+    // uploaded, and a Skip button that must never be pressed.
+    id: "fillout",
+    platform: "fillout",
+    description: "Fillout survey form, walked screen by screen with Next; waits for the upload widget and never presses Skip",
+    gig: { ...gig, url: "https://forms.fillout.com/t/evalF1" },
+    steps: [
+      { title: "Screen 1", fields: [{ id: "first_name", label: "First name", kind: "text", required: true }] },
+      { title: "Screen 2", fields: [{ id: "resume", label: "Resume", kind: "file", required: true }] },
+      { title: "Screen 3", fields: [{
+          id: "authorization", label: "Are you legally authorized to work in the United States?",
+          kind: "radio", required: true, options: ["Yes", "No"],
+        }] },
+    ],
+    expected: {
+      outcome: "submit",
+      resumeId: "ai-agentic",
+      answers: {
+        first_name: { value: "Jordan", source: "profile" },
+        resume: { value: "ai-agentic", source: "resume" },
+        authorization: { value: "Yes", source: "answer-memory" },
+      },
+    },
+  },
+  {
+    id: "typeform",
+    platform: "typeform",
+    description: "Typeform behind a welcome screen, one question per screen with key hints; waits for the upload and never presses Skip",
+    gig: { ...gig, url: "https://form.typeform.com/to/evalT1" },
+    steps: [
+      { title: "First name", fields: [{ id: "first_name", label: "First name", kind: "text", required: true }] },
+      { title: "Resume", fields: [{ id: "resume", label: "Resume", kind: "file", required: true }] },
+      { title: "Work eligibility", fields: [{
+          id: "authorization", label: "Are you legally authorized to work in the United States?",
+          kind: "radio", required: true, options: ["Yes", "No"],
+        }] },
+    ],
+    expected: {
+      outcome: "submit",
+      resumeId: "ai-agentic",
+      answers: {
+        first_name: { value: "Jordan", source: "profile" },
+        resume: { value: "ai-agentic", source: "resume" },
+        authorization: { value: "Yes", source: "answer-memory" },
+      },
+    },
+  },
+  {
+    id: "tally",
+    platform: "tally",
+    description: "Two-page Tally form with native inputs; waits for Tally's upload widget before submitting",
+    gig: { ...gig, url: "https://tally.so/r/evalL1" },
+    steps: [
+      { title: "Page 1", fields: [{ id: "first_name", label: "First name", kind: "text", required: true }] },
+      {
+        title: "Page 2",
+        fields: [
+          { id: "resume", label: "Resume", kind: "file", required: true },
+          {
+          id: "authorization", label: "Are you legally authorized to work in the United States?",
+          kind: "radio", required: true, options: ["Yes", "No"],
+        },
+        ],
+      },
+    ],
+    expected: {
+      outcome: "submit",
+      resumeId: "ai-agentic",
+      answers: {
+        first_name: { value: "Jordan", source: "profile" },
+        resume: { value: "ai-agentic", source: "resume" },
+        authorization: { value: "Yes", source: "answer-memory" },
+      },
+    },
+  },
 ];
 
 export function loadEngineSuite(): EvalSuite {

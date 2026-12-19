@@ -1,0 +1,70 @@
+<!doctype html>
+<!-- Invented eval fixture (PANT-3128): a three-screen Fillout application form with a custom choice widget and Fillout's upload widget. -->
+<html lang="en">
+<head><meta charset="utf-8"><title>Fractional Data Lead | Example Harbor Analytics</title></head>
+<body>
+  <form id="fillout-form" method="post" enctype="multipart/form-data">
+    <section id="screen-contact" data-fillout-screen="1">
+      <div data-fillout-question="first_name" data-required>
+        <label data-fillout-title for="fo-first-name">First name</label>
+        <input id="fo-first-name" name="first_name" type="text" required>
+      </div>
+      <button id="fo-next-contact" type="button">Next</button>
+    </section>
+    <section id="screen-documents" data-fillout-screen="2" hidden>
+      <div data-fillout-question="resume" data-required>
+        <h3 data-fillout-title>Resume</h3>
+        <input id="fo-resume" name="resume" type="file" required>
+        <div id="fo-uploading" data-upload-status="uploading" hidden>Uploading…</div>
+        <div id="fo-uploaded" data-upload-status="uploaded" hidden></div>
+      </div>
+      <button id="fo-back-documents" type="button">Back</button>
+      <button id="fo-next-documents" type="button">Next</button>
+    </section>
+    <section id="screen-eligibility" data-fillout-screen="3" hidden>
+      <div data-fillout-question="authorization" data-required>
+        <h3 data-fillout-title>Are you legally authorized to work in the United States?</h3>
+        <div role="radiogroup">
+          <div role="radio" aria-checked="false" tabindex="0" data-value="Yes"><span aria-hidden="true">A</span>Yes</div>
+          <div role="radio" aria-checked="false" tabindex="0" data-value="No"><span aria-hidden="true">B</span>No</div>
+        </div>
+        <input id="fo-authorization" name="authorization" type="hidden" value="">
+      </div>
+      <button id="fo-back-eligibility" type="button">Back</button>
+      <button id="fo-skip" type="button">Skip</button>
+      <button id="fo-submit" type="submit">Submit</button>
+    </section>
+  </form>
+  <script>
+    const byId = (id) => document.getElementById(id);
+    const show = (from, to) => { byId(from).hidden = true; byId(to).hidden = false; };
+    byId("fo-next-contact").onclick = () => { if (byId("fo-first-name").reportValidity()) show("screen-contact", "screen-documents"); };
+    byId("fo-back-documents").onclick = () => show("screen-documents", "screen-contact");
+    byId("fo-next-documents").onclick = () => {
+      if (byId("fo-uploaded").hidden) return;
+      show("screen-documents", "screen-eligibility");
+    };
+    byId("fo-back-eligibility").onclick = () => show("screen-eligibility", "screen-documents");
+    // Skip must never be what the engine presses: it would leave a required question empty.
+    byId("fo-skip").onclick = () => { byId("fo-authorization").value = "SKIPPED"; };
+    byId("fo-resume").onchange = () => {
+      byId("fo-uploaded").hidden = true;
+      byId("fo-uploading").hidden = false;
+      setTimeout(() => {
+        byId("fo-uploading").hidden = true;
+        byId("fo-uploaded").textContent = byId("fo-resume").files[0].name;
+        byId("fo-uploaded").hidden = false;
+      }, 300);
+    };
+    for (const option of document.querySelectorAll('[role="radio"]')) {
+      option.onclick = () => {
+        for (const other of document.querySelectorAll('[role="radio"]')) other.setAttribute("aria-checked", String(other === option));
+        byId("fo-authorization").value = option.dataset.value;
+      };
+    }
+    byId("fillout-form").onsubmit = (event) => {
+      if (!byId("fo-authorization").value) event.preventDefault();
+    };
+  </script>
+</body>
+</html>
