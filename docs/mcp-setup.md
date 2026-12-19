@@ -99,7 +99,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `open_shortlist` | read-only | Opens the **Shortlist** app: glance header, Sweep button, filterable table. Same filters as `list_gigs` (`view`, `groupId`, `tier`, `status`, `search`, `rankBucket`). |
 | `open_gig` | read-only | Opens the **Gig detail** app for one gig: JD, per-rule gate reasons, rank bucket, draft, prep packet. |
 | `open_draft` | read-only | Opens the **Draft review** app for a gig's draft: edit, approve or reject, copy-ready text, "I submitted it". |
-| `open_today` | read-only | Opens the **Today / Now** pulse app: Needs-You queue, retainer/invoice alerts, and declarative plugin health. |
+| `open_today` | read-only | Opens the **Today / Now** pulse app: stuck applications first (`stuck.count` and `stuck.items`, up to three rows with an "All N in the list" control; each row's Open gig opens Gig detail through `open_gig`), then the Needs-You queue without the stuck issues, retainer/invoice alerts, and declarative plugin health. |
 | `open_engagements` | read-only | Opens the **Engagements & Contracts** app: active retainers, hour-cap burn, contracts, invoices, and drift flags. |
 | `update_gig_status` | write, idempotent | Set one gig's pipeline status. `ignored` needs a `reason` (stored as the outcome note); other statuses don't. |
 | `bulk_update_gig_status` | write, idempotent | Set the pipeline status of multiple gigs. `ignored` needs a `reason`; without one the whole call is refused before any gig changes. |
@@ -402,7 +402,7 @@ server (`src/mcp/apps/`); the agent opens one by calling its `open_*` tool.
 | Shortlist | `open_shortlist` | See counts by tier, new gigs, open issues and the last scan; **Sweep now** (`run_scan`); switch Today/All; filter by group, tier, status, rank bucket and text; change a row's status (`update_gig_status`); tick rows and mark them **Applied elsewhere** or **Ignore** them (`bulk_update_gig_status`); every Ignore opens an inline reason strip (preset chips plus config `ignoreReasons`, and an optional note); confirm a rank bucket (`confirm_rank_bucket`); open a gig. |
 | Gig detail | `open_gig`, or a row in Shortlist | Read the JD and every gate rule with its pass/fail reason; set status and rank bucket; **Ignore** with a reason (the same inline strip); **Generate draft** (`generate_draft`); the prep packet tab (`generate_prep_packet`); open the job page outside the app. |
 | Draft review | `open_draft`, or Gig detail | Edit cover text and answers while the draft is `draft` (`update_draft_content`); **Approve** or **Reject** (`set_draft_status`); copy the ready text; open the job page; **I submitted it** (`mark_draft_submitted`). |
-| Today | `open_today` | Read only: open issues that need you, retainer and invoice alerts (hours used against the cap, drift findings) and plugin health. |
+| Today | `open_today` | Read only: stuck applications (`stuck.count`, `stuck.items`; the text summary leads with the count), the other open issues that need you, retainer and invoice alerts (hours used against the cap, drift findings) and plugin health. |
 | Engagements | `open_engagements` | Read only: each engagement's status, fee, retainer burn bar, drift findings, contracts, invoices and obligations. |
 
 - **Every write asks first.** App buttons call the tools in the table
