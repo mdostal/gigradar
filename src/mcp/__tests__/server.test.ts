@@ -250,6 +250,7 @@ describe("createServer: tool registration", () => {
         "remove_resume",
         "render_contract_pdf",
         "report_browser_apply",
+        "request_answer_confirmation",
         "research_public_info",
         "reserve_networking_suggestions",
         "resolve_comp_anomaly",
