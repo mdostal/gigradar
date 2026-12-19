@@ -170,6 +170,14 @@ describe("component render", () => {
     expect(c.stuckCard(STUCK_ITEM, { density: "card" }).querySelector("button")).toBeNull();
   });
 
+  it("stuckCard row: opts.primary replaces the state's primary action (Today's A1 Open gig), null drops it", () => {
+    const row = c.stuckCard(STUCK_ITEM, { density: "row", onAction, primary: "open-gig" });
+    expect([...row.querySelectorAll("button")].map((b) => b.getAttribute("data-action"))).toEqual(["open-gig"]);
+    expect(row.querySelector(".btn-primary")?.textContent).toBe("Open gig");
+    expect(c.stuckCard(STUCK_ITEM, { density: "row", onAction, primary: null }).querySelector("button")).toBeNull();
+    expect(c.stuckCard(STUCK_ITEM, { density: "row", onAction }).querySelector("button")?.getAttribute("data-action")).toBe("work-together");
+  });
+
   it("lightsTable in live and day modes", () => {
     const live = c.lightsTable(BOARDS, { mode: "live", onAction });
     expect(expectChipsComplete(live)).toBeGreaterThan(0);
