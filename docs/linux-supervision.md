@@ -99,9 +99,13 @@ one LinkedIn queue entry and one logged submission with the source records.
 `npm run sources:import` reads `XDG_DATA_HOME`, `XDG_CONFIG_HOME` and
 `GIGRADAR_DB_PATH` from `/pantheon/state/gigradar/service.env`, so a run
 from the deployed checkout under the service account imports into the
-dashboard's database without exporting anything. Variables already set in
-the shell take precedence. Set `GIGRADAR_SERVICE_ENV` to read a different
-file. Other settings in that file, such as `PATH` and ports, are ignored.
+dashboard's database without exporting anything. The three are one set: if
+any of them is already set in the shell, none is read from the file, so an
+import pointed at another store never writes into the install's database.
+Values must be absolute paths, since the file is read, not run; if one is
+not (`$STATE/xdg-data`, `~/data`), none is used. Set `GIGRADAR_SERVICE_ENV`
+to read a different file. Other settings in that file, such as `PATH` and
+ports, are ignored.
 
 ## Rebuild after a code update
 

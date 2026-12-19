@@ -41,14 +41,25 @@ describe("applyInstallEnv (#534)", () => {
     expect(process.env.GIGRADAR_DB_PATH).toBe("/srv/state/xdg-data/gigradar/gigs.db");
   });
 
-  it("keeps variables already exported", () => {
+  it("takes nothing when any storage variable is exported", () => {
     vi.stubEnv("XDG_DATA_HOME", "/home/me/data");
-    vi.stubEnv("XDG_CONFIG_HOME", "/home/me/config");
+    vi.stubEnv("XDG_CONFIG_HOME", "");
     vi.stubEnv("GIGRADAR_DB_PATH", "");
 
-    expect(applyInstallEnv(process.env, envFile)).toEqual(["GIGRADAR_DB_PATH"]);
+    expect(applyInstallEnv(process.env, envFile)).toEqual([]);
     expect(getDefaultDataDir()).toBe(path.join("/home/me/data", "gigradar"));
-    expect(process.env.XDG_CONFIG_HOME).toBe("/home/me/config");
+    expect(process.env.XDG_CONFIG_HOME).toBe("");
+    expect(process.env.GIGRADAR_DB_PATH).toBe("");
+  });
+
+  it("takes nothing when a storage value is not an absolute path", () => {
+    fs.writeFileSync(envFile, "XDG_DATA_HOME=$STATE/xdg-data\nGIGRADAR_DB_PATH=/srv/state/gigs.db\n");
+    const env: Record<string, string | undefined> = {};
+    expect(applyInstallEnv(env, envFile)).toEqual([]);
+    expect(env).toEqual({});
+
+    fs.writeFileSync(envFile, "XDG_DATA_HOME=~/data\n");
+    expect(applyInstallEnv(env, envFile)).toEqual([]);
   });
 
   it("takes only the storage variables", () => {

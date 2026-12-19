@@ -12,7 +12,8 @@ All notable changes to this project are documented in this file.
   server start with, then resolves the store with the same
   `getDefaultDataDir()`. It no longer falls back to
   `~/.local/share/gigradar` unless those variables are exported by hand.
-  Variables already set in the shell take precedence.
+  If any of the three is already set in the shell, none is read from the
+  file, and values that are not absolute paths are not used.
 - **Axial Search gigs carry a company (#533).** The source reads the
   employer from a stored listing's detail page (JobPosting
   `hiringOrganization`) when it names someone other than Axial Search,
