@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../../lib/notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async () => undefined) }));
 
 import { saveConfig } from "../../lib/config/save.js";
-import { listApplications, recordScan, saveDraft } from "../../lib/store/index.js";
+import { getGig, listApplications, recordScan, saveDraft } from "../../lib/store/index.js";
 import { callTool, expectToolError, makeGig, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
 
 useIsolatedGigradarHome();
@@ -120,6 +120,20 @@ describe("mark_draft_submitted with URLs", () => {
     expect(listApplications()[0]).toMatchObject({ channel: "greenhouse", atsUrl: ATS, boardUrl: LINKEDIN });
     const check = parseJsonResult(await callTool("check_submit", { url: OUTLINK })) as Check;
     expect(check.priorApplications.map((p) => p.gigKey)).toEqual(["linkedin:3900000001"]);
+  });
+});
+
+describe("no company read from a board URL (#475)", () => {
+  it("a no-company listing on a board is not a duplicate of another, and its gig gets no company", async () => {
+    setup();
+    parseJsonResult(await callTool("record_application", {
+      boardUrl: "https://www.fractionaljobs.io/jobs/fractional-cto-at-stealth-fintech", title: "Fractional CTO", channel: "fractionaljobs",
+      resumeUsed: null, answersUsed: null, confirmation: null,
+    }));
+    const check = parseJsonResult(await callTool("check_submit", { url: "https://www.fractionaljobs.io/jobs/fractional-cto-at-health-startup", title: "Fractional CTO" })) as Check;
+    expect(check.alreadyApplied).toBe(false);
+    const upwork = parseJsonResult(await callTool("check_submit", { url: "https://www.upwork.com/jobs/~0123456789", title: "Fractional CTO" })) as Check;
+    expect(getGig(upwork.key!)?.company ?? null).toBeNull();
   });
 });
 

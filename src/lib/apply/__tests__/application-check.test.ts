@@ -227,10 +227,19 @@ describe("checkPriorApplication: duplicates #475 found", () => {
       applyUrl: "https://boards.greenhouse.io/northwind/jobs/4019999",
     }, { db }).key;
     const result = check({ gigKey: key });
-    expect(result.company).toBe("northwind");
+    // The URL's employer is only matched on, never reported as the gig's company.
+    expect(result.company).toBeNull();
     expect(result.priorApplications.map((p) => [p.gigKey, p.match])).toEqual([[first, "same-employer-title"]]);
     // And a caller who names the employer matches it too.
     expect(check({ company: "Northwind", title: "Staff Platform Engineer" }).priorApplications.map((p) => p.gigKey)).toEqual([first]);
+  });
+
+  it("two no-company listings on one board with the same title are not one employer", () => {
+    const first = ensureGig({ sourceId: "fractionaljobs", externalId: "stealth-fintech", title: "Fractional CTO", url: "https://www.fractionaljobs.io/jobs/fractional-cto-at-stealth-fintech" }, { db }).key;
+    apply(first, { channel: "fractionaljobs", submittedAt: daysAgo(4) });
+    expect(check({ url: "https://www.fractionaljobs.io/jobs/fractional-cto-at-health-startup", title: "Fractional CTO" }).alreadyApplied).toBe(false);
+    const key = ensureGig({ sourceId: "fractionaljobs", externalId: "health-startup", title: "Fractional CTO", url: "https://www.fractionaljobs.io/jobs/fractional-cto-at-health-startup" }, { db }).key;
+    expect(check({ gigKey: key }).alreadyApplied).toBe(false);
   });
 
   it("a recruiter's LinkedIn repost matches the marketplace job once the two are linked", () => {

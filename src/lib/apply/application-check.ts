@@ -80,6 +80,7 @@ export interface ApplicationCheck {
   resolved: ResolvedJobUrl | null;
   /** The stored gig checked: the one given, or the one the URL names. Null when gigradar has none. */
   gigKey: string | null;
+  /** The employer given or stored on the gig; never one read from a URL. */
   company: string | null;
   title: string | null;
 }
@@ -137,9 +138,11 @@ export function checkPriorApplication(input: ApplicationCheckInput, opts: Applic
     gigKey = gig?.key ?? null;
   }
   if (gig) wanted = linkedJobIdentities([...wanted, ...jobIdentities(gig.url, gig.apply_url)], { db });
-  // A gig with no company is matched under the employer its URLs name.
-  const company = blank(input.company) ?? blank(gig?.company) ?? companyFromJobUrl(gig?.apply_url) ?? companyFromJobUrl(gig?.url) ??
-    companyFromJobUrl(resolved?.ats?.url ?? resolved?.url) ?? null;
+  const company = blank(input.company) ?? blank(gig?.company) ?? null;
+  // A gig with no company is matched under the employer its URLs name. That
+  // name stays inside the match: it is never returned, stored or capped on.
+  const matchCompany = company ?? companyFromJobUrl(gig?.apply_url) ?? companyFromJobUrl(gig?.url) ??
+    companyFromJobUrl(resolved?.ats?.url ?? resolved?.url);
   const title = blank(input.title) ?? gig?.title ?? null;
 
   const rows = db
@@ -182,9 +185,9 @@ export function checkPriorApplication(input: ApplicationCheckInput, opts: Applic
     const submitted = Number.isNaN(Date.parse(row.submitted_at)) ? new Date(nowMs).toISOString() : new Date(row.submitted_at).toISOString();
     if (!title || submitted <= cutoff) continue;
     const other = { company: blank(row.company) ?? companyFromJobUrl(row.ats_url) ?? companyFromJobUrl(row.apply_url) ?? companyFromJobUrl(row.url), role: row.title };
-    if (sameCompanyRole({ company, role: title }, other)) {
+    if (sameCompanyRole({ company: matchCompany, role: title }, other)) {
       sameTitle.push(found(row, "same-employer-title", "company+title"));
-    } else if (similarCompanyRole({ company, role: title }, other)) {
+    } else if (similarCompanyRole({ company: matchCompany, role: title }, other)) {
       similarTitle.push(found(row, "similar-title", "company+similar-title"));
     }
   }
