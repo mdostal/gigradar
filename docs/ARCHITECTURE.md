@@ -2129,7 +2129,7 @@ cycle; if that reload fails the cycle is skipped.
   `chooseResume(gig, applyProfile, override)` is pure and returns the
   resume and a one-sentence reason. Order: the owner's pick for this gig
   (`resume_overrides` table), else the first `applyProfile.resumeRules`
-  entry whose title `pattern` or `keywords` match, else
+  entry whose title `pattern`, `roleFamily` or `keywords` match, else
   `defaultResumeId`, else the only stored resume. With several resumes and
   nothing that chooses one, the result is `none`: no fallback to the first
   stored resume. Rules are edited in Config (Resumes) and through the MCP
@@ -2153,12 +2153,18 @@ cycle; if that reload fails the cycle is skipped.
     step lists any file other than the chosen one, both before the policy
     check and again right before the click. Other drivers upload the file
     themselves and have no preselected resume to check.
+  A rule's `roleFamily` names a built-in family of titles
+  (`role-families.ts`, PANT-3062; today only `teaching`: faculty,
+  adjunct, lecturer, instructor, tutor and the like), so a whole kind of
+  role maps to a resume without a pattern and without a description.
+  Which resume a family gets is the owner's rule; the core ships none.
   Example with invented data (`resumeId` values come from `list_resumes`):
   ```json
   "applyProfile": {
     "resumeRules": [
       { "pattern": "\\b(ai|ml|agentic)\\b", "keywords": ["LLM", "agents"], "resumeId": "resume-ai", "note": "AI roles" },
-      { "pattern": "vp|head of|director", "resumeId": "resume-leadership" }
+      { "pattern": "vp|head of|director", "resumeId": "resume-leadership" },
+      { "roleFamily": "teaching", "resumeId": "resume-teaching" }
     ],
     "defaultResumeId": "resume-general"
   }
@@ -4568,6 +4574,14 @@ so it runs in vitest and CI.
   the question goes to `needs-answer`, the owner answers "No" or "None",
   and the same question must resolve from the saved answer with the
   requirement's status unchanged and nothing left open.
+- **Thin-listing evals** (`src/lib/evals/thin-listing/`, PANT-3062), run
+  on the built-in suite and reported as `thinListing`. On an isolated
+  database with a small seeded graph, a gig with no description, or one
+  whose description names nothing the graph backs, must fall back to the
+  stored resume (`tailoringFallbackReason()`), a no-description teaching
+  listing must get the teaching resume through its role family, and the
+  draft prompt must carry the thin-listing instruction. A listing the
+  graph backs must still be tailored and get no such instruction.
 
 ## The owner's private overlay
 
