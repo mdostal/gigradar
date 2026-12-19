@@ -282,6 +282,79 @@ function resolveAutoFireCandidate(
 export type SubmitChannel = "adapter" | "agent";
 
 /**
+ * The tier and rate checks the gig's submit mode applies (#475: the "fit"
+ * half of a decision). `graduated`: the winning group's tier is green and
+ * its rate in-band. `auto`: passesAutoFit(). `manual` and `on-approval`
+ * check no tier: the owner picks the gig.
+ */
+function tierFitProblems(gig: Gig, config: Config, resolved: ReturnType<typeof resolveSubmitMode>): string[] {
+  const problems: string[] = [];
+  if (resolved.mode === "graduated") {
+    const { tier, groupId } = resolveAutoFireCandidate(gig, config);
+    // `matchBand` is read from the SAME winning group's own
+    // `matchedGroupBands` when this decision resolved to a specific group,
+    // falling back to the flat `Gig.matchBand` when groupId is undefined.
+    const matchBand = groupId !== undefined ? gig.matchedGroupBands?.[groupId] : gig.matchBand;
+    if (!checkTierIsGreen(tier)) problems.push(`tier check failed: tier is "${tier ?? "unset"}", not "green"`);
+    if (!checkMatchBandInBand(matchBand)) problems.push(`match-band check failed: matchBand is "${matchBand ?? "unset"}", not "in-band"`);
+  } else if (resolved.mode === "auto" && !passesAutoFit(gig, config.submitPolicy, resolved.override)) {
+    const tiers = (config.submitPolicy?.autoTiers ?? ["green"]).join("/");
+    const band = (config.submitPolicy?.requireInBand ?? true) ? " with an in-band rate" : "";
+    const scope = resolved.override?.groupId !== undefined ? `group "${resolved.override.groupId}" does not have` : "no group has";
+    problems.push(`auto fit check failed: ${scope} this gig at tier ${tiers}${band}`);
+  }
+  return problems;
+}
+
+/** The draft and the listing are ready to send: a sane, unsent draft for a fresh gig that is not behind a paywall. */
+function readinessProblems(gig: Gig & { status: string; unavailableSince: string | null }, draft: ReturnType<typeof getDraft>, config: Config): string[] {
+  const problems: string[] = [];
+  if (!draft) {
+    problems.push("no draft exists for this gig");
+  } else {
+    if (draft.status === "rejected" || draft.status === "submitting" || draft.status === "submitted") {
+      problems.push(`draft is "${draft.status}"`);
+    }
+    const content = [...new Set([...draftContentProblems(draft.content), ...applicationProblems(draft.content, gig, config.outbound)])];
+    if (content.length > 0) {
+      problems.push(`draft content sanity check failed (${content.join("; ")})`);
+    }
+  }
+  if (!checkGigIsFresh(gig.status, gig.unavailableSince)) {
+    problems.push(`freshness check failed: status="${gig.status}", unavailableSince=${gig.unavailableSince ?? "null"}`);
+  }
+  // PANT-1965: gigradar never pays a board. A gig whose board required
+  // payment to apply goes only to the employer's own ATS, when one is known.
+  if (!checkNotPaywalled(gig)) {
+    problems.push("paywall check failed: the board requires payment to apply and no employer ATS link is known");
+  }
+  return problems;
+}
+
+export interface SubmitFit {
+  /** True when the gig and its draft pass every fit check its submit mode applies. */
+  allowed: boolean;
+  /** The fit checks that failed; the same wording evaluateAutoFire() puts in its reasons. */
+  reasons: string[];
+}
+
+/**
+ * The "fit" half of a submit decision (#475), apart from the owner's
+ * policy: the tier and rate checks the gig's mode applies, and whether a
+ * sane, unsent draft exists for a fresh, unpaywalled listing. Pure: it
+ * records nothing, and it answers even when evaluateAutoFire() stopped on
+ * a policy reason (manual mode, kill switch, caps) before reaching these
+ * checks. Every failure it names is also one evaluateAutoFire() would
+ * report, word for word, so a caller can tell the two halves apart.
+ */
+export function evaluateSubmitFit(gigKey: string, config: Config, opts: DbOption = {}): SubmitFit {
+  const gig = getGig(gigKey, { db: opts.db });
+  if (!gig) return { allowed: false, reasons: [`no such gig: ${gigKey}`] };
+  const reasons = [...tierFitProblems(gig, config, resolveSubmitMode(gig, config)), ...readinessProblems(gig, getDraft(gigKey, { db: opts.db }), config)];
+  return { allowed: reasons.length === 0, reasons };
+}
+
+/**
  * Decides whether `gigKey` should be submitted right now, and WHY either
  * way, under the owner's submit policy (`Config.submitPolicy`, see
  * submit-policy.ts). Every call persists exactly one `autofire_decisions`
@@ -381,23 +454,15 @@ export function evaluateAutoFire(
       return stop([`not yet graduated: ${count}/${rule.minApprovals} approvals${rule.groupId !== undefined ? ` for group "${rule.groupId}"` : ""}`], rule);
     }
     cap = rule.dailyCap;
-    // `matchBand` is read from the SAME winning group's own
-    // `matchedGroupBands` when this decision resolved to a specific group,
-    // falling back to the flat `Gig.matchBand` when groupId is undefined.
-    const matchBand = groupId !== undefined ? gig.matchedGroupBands?.[groupId] : gig.matchBand;
-    if (!checkTierIsGreen(tier)) failedChecks.push(`tier check failed: tier is "${tier ?? "unset"}", not "green"`);
-    if (!checkMatchBandInBand(matchBand)) failedChecks.push(`match-band check failed: matchBand is "${matchBand ?? "unset"}", not "in-band"`);
+    failedChecks.push(...tierFitProblems(gig, config, resolved));
   } else {
     cap = resolveSubmitDailyCap(config.submitPolicy, resolved.override);
     if (mode === "on-approval") {
       if (draft && draft.status !== "approved") {
         return stop([`submit policy is "on-approval": the draft is "${draft.status}", not yet approved`]);
       }
-    } else if (!passesAutoFit(gig, config.submitPolicy, resolved.override)) {
-      const tiers = (config.submitPolicy?.autoTiers ?? ["green"]).join("/");
-      const band = (config.submitPolicy?.requireInBand ?? true) ? " with an in-band rate" : "";
-      const scope = resolved.override?.groupId !== undefined ? `group "${resolved.override.groupId}" does not have` : "no group has";
-      failedChecks.push(`auto fit check failed: ${scope} this gig at tier ${tiers}${band}`);
+    } else {
+      failedChecks.push(...tierFitProblems(gig, config, resolved));
     }
   }
 
@@ -407,25 +472,7 @@ export function evaluateAutoFire(
     return stop([`no SubmitAdapter registered for source "${gig.sourceId}"`], rule);
   }
 
-  if (!draft) {
-    failedChecks.push("no draft exists for this gig");
-  } else {
-    if (draft.status === "rejected" || draft.status === "submitting" || draft.status === "submitted") {
-      failedChecks.push(`draft is "${draft.status}"`);
-    }
-    const problems = [...new Set([...draftContentProblems(draft.content), ...applicationProblems(draft.content, gig, config.outbound)])];
-    if (problems.length > 0) {
-      failedChecks.push(`draft content sanity check failed (${problems.join("; ")})`);
-    }
-  }
-  if (!checkGigIsFresh(gig.status, gig.unavailableSince)) {
-    failedChecks.push(`freshness check failed: status="${gig.status}", unavailableSince=${gig.unavailableSince ?? "null"}`);
-  }
-  // PANT-1965: gigradar never pays a board. A gig whose board required
-  // payment to apply goes only to the employer's own ATS, when one is known.
-  if (!checkNotPaywalled(gig)) {
-    failedChecks.push("paywall check failed: the board requires payment to apply and no employer ATS link is known");
-  }
+  failedChecks.push(...readinessProblems(gig, draft, config));
   // The daily cap counts observed submissions from every source and channel
   // in the trailing 24h, in every mode.
   if (cap !== undefined && countRecentApplications(now, { db: opts.db }) >= cap) {

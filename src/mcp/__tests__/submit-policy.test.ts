@@ -159,6 +159,53 @@ describe("submitting under the policy", () => {
   });
 });
 
+describe("check_submit: policy and fit apart, and the saved dry run (#475)", () => {
+  interface Verdict { allowed: boolean; dryRun: boolean; reasons: string[]; policy: { allowed: boolean; reasons: string[] }; fit: { allowed: boolean; reasons: string[] } }
+
+  // A gig a browser agent found and has drafted nothing for.
+  function seedUndrafted(externalId: string, config: Record<string, unknown>, tier: Gig["tier"] = "green"): string {
+    saveConfig(validConfigDoc({ sources: [{ id: BROWSER_SOURCE, enabled: true }], applyProfile: { email: "a@example.com" }, ...config }));
+    seeded[BROWSER_SOURCE] = [...(seeded[BROWSER_SOURCE] ?? []), { ...makeGig({ sourceId: BROWSER_SOURCE, externalId, title: "Fractional CTO" }), tier, matchBand: "in-band" }];
+    recordScan([{ sourceId: BROWSER_SOURCE, gigs: seeded[BROWSER_SOURCE] }]);
+    return `${BROWSER_SOURCE}:${externalId}`;
+  }
+
+  it("a gig with no draft passes the policy and fails only the fit", async () => {
+    const key = seedUndrafted("fit-1", { submitPolicy: { default: "auto" } });
+    const check = parseJsonResult(await callTool("check_submit", { key })) as Verdict;
+    expect(check.allowed).toBe(false);
+    expect(check.policy).toEqual({ allowed: true, reasons: [] });
+    expect(check.fit).toEqual({ allowed: false, reasons: ["no draft exists for this gig"] });
+  });
+
+  it("graduated mode on a yellow gig fails the fit for its tier, and the policy for its missing rule", async () => {
+    const key = seedUndrafted("fit-2", { submitPolicy: { default: "graduated" } }, "yellow");
+    const check = parseJsonResult(await callTool("check_submit", { key })) as Verdict;
+    expect(check.policy).toEqual({ allowed: false, reasons: [`no auto-fire rule configured for (${BROWSER_SOURCE}, yellow)`] });
+    expect(check.fit).toEqual({ allowed: false, reasons: ['tier check failed: tier is "yellow", not "green"', "no draft exists for this gig"] });
+  });
+
+  it("manual mode fails the policy whatever the fit", async () => {
+    const key = seed("fit-3", BROWSER_SOURCE, { submitPolicy: { default: "manual" } });
+    const check = parseJsonResult(await callTool("check_submit", { key })) as Verdict;
+    expect(check).toMatchObject({ allowed: false, policy: { allowed: false }, fit: { allowed: true, reasons: [] } });
+  });
+
+  it("reports the saved dry run even when other checks fail, the same as get_submit_policy", async () => {
+    const key = seedUndrafted("dry-1", { submitPolicy: { default: "auto", dryRun: true } });
+    const policy = parseJsonResult(await callTool("get_submit_policy")) as { policy: { dryRun?: boolean } };
+    expect(policy.policy.dryRun).toBe(true);
+    for (let i = 0; i < 2; i++) {
+      const check = parseJsonResult(await callTool("check_submit", { key })) as Verdict;
+      expect(check.dryRun).toBe(true);
+      expect(check.allowed).toBe(false);
+      expect(check.policy.reasons).toContain("dry run: the submit policy sends nothing");
+    }
+    // And on a URL gigradar has no gig for.
+    expect(parseJsonResult(await callTool("check_submit", { url: "https://www.indeed.com/rc/clk?jk=dry475" }))).toMatchObject({ dryRun: true, allowed: false });
+  });
+});
+
 it("raises an issue if two advisory checks pass before either send is recorded", async () => {
   const config = { submitPolicy: { default: "auto", dailyCap: 1 } };
   const first = seed("cap-1", BROWSER_SOURCE, config);

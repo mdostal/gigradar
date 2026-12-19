@@ -9,6 +9,8 @@ import { applyTally } from "../../lib/store/apply-attempts.js";
 import { listApplicationCohorts } from "../../lib/store/application-cohorts.js";
 import { APPLICATION_STAGES } from "../../lib/store/application-stages.js";
 import { gigForApplicationUrls, importApplications, recordApplication } from "../../lib/store/applications.js";
+import { getGig } from "../../lib/store/gigs.js";
+import { linkJobUrls, unlinkJobUrls } from "../../lib/store/job-links.js";
 import { readDailyBrief, readDailyBriefs } from "../../lib/daily/index.js";
 import { READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
 
@@ -70,12 +72,24 @@ export function registerApplicationTools(server: McpServer): void {
       confirmation: z.string().trim().min(1).nullable().describe("Observed confirmation text, URL or receipt reference, if available."),
       submittedAt: z.iso.datetime({ offset: true }).optional().describe("Submission time with timezone. Defaults to now."),
       sentFrom: z.string().trim().max(254).optional().describe("The email address the application was sent from, when known. Replies go there, so gigradar can say when no connected mailbox reads it."),
+      aliasUrls: z.array(z.string().url()).max(10).optional().describe("Other URLs of this same job that share no id with the ones above, such as the marketplace's own page for a recruiter's LinkedIn repost. Stored as aliases, so a later check_submit on any of them finds this application."),
     },
     annotations: WRITE_IDEMPOTENT,
-  }, ({ gigKey, title, company, ...details }) => runTool(() => {
+  }, ({ gigKey, title, company, aliasUrls, ...details }) => runTool(() => {
     const key = gigKey ?? gigForApplicationUrls({ atsUrl: details.atsUrl, boardUrl: details.boardUrl, title, company }).key;
-    return recordApplication({ ...details, gigKey: key });
+    const recorded = recordApplication({ ...details, gigKey: key });
+    if (aliasUrls?.length) linkJobUrls([getGig(key)?.url, details.atsUrl, details.boardUrl, ...aliasUrls]);
+    return recorded;
   }));
+
+  server.registerTool("unlink_job_urls", {
+    title: "Remove a wrong job URL alias",
+    description: "Remove the alias links between the URLs given, stored by aliasUrls on check_submit or record_application, when they turn out not to be one job. Links to other URLs stay. Removing a link that is not there changes nothing. This local write sends nothing and leaves recorded applications as they are.",
+    inputSchema: {
+      urls: z.array(z.string().url()).min(2).max(11).describe("Two or more URLs that are not one job."),
+    },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ urls }) => runTool(() => ({ removed: unlinkJobUrls(urls) })));
 
   server.registerTool("import_applications", {
     title: "Import applications made elsewhere",

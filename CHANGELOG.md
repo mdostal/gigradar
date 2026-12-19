@@ -6,6 +6,17 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **`check_submit` duplicates, policy vs fit, and dry run (#475).** The
+  prior-application check also matches a reworded title at the same
+  employer within 90 days ("Senior Software Engineer, Platform" and
+  "Senior Platform Engineer"), a gig with no company under the employer its
+  apply URL names, and URLs linked as one job with `aliasUrls` on
+  `check_submit` or `record_application` (a recruiter's LinkedIn repost and
+  the marketplace page; `unlink_job_urls` removes a wrong link). An
+  employer is read from a URL only when it names one (an ATS board, a
+  hosted-ATS subdomain, a `careers.` host), never from a job board's host,
+  and is never stored on the gig. `check_submit` returns separate `policy`
+  and `fit` verdicts, and `dryRun` is always the saved policy's.
 - **Tailoring and drafts on thin or teaching listings (PANT-3062).** The
   sentence splitter no longer cuts at "C#/.NET" or at Asst./Assoc./Adj./
   Dept./Mgr., so true resume lines are not flagged unsourced and the
