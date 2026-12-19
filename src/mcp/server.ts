@@ -1,3 +1,4 @@
+import { registerAvenueTools } from "./tools/avenues.js";
 import { registerContentTools } from "./tools/content.js";
 // gigradar's MCP server: `npm run mcp` runs this file over stdio, so any
 // MCP client (T3 Code, Claude Code, Claude Desktop, another agent) can do
@@ -107,6 +108,7 @@ export function createServer(): McpServer {
   registerGigTools(server);
   registerDraftTools(server);
   registerContentTools(server);
+  registerAvenueTools(server);
   registerApplicationTools(server);
   registerApplyTools(server);
   registerResearchTools(server);

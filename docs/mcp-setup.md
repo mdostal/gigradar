@@ -36,6 +36,8 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `list_inbox_mail` | read-only | What the mail sweep found: application outcomes read from mail and recruiter leads, newest first. No mail link or mailbox address. |
 | `get_metrics` | read-only | The metrics rollups: status and outcome counts, the draft funnel, daily discovered and submitted series, and assessment invites by kind and policy verdict. |
 | `list_content` | read-only | List applicant library metadata. |
+| `list_avenues` | read-only | View Other Avenues by kind, event or follow-up deadline. |
+| `save_avenue` | write | Create local records or monthly events, or replace one record using its id and revision. |
 | `search_content` | read-only | Search enabled applicant library excerpts. |
 | `add_content` | write, idempotent | Save applicant-provided writing in the user data directory. |
 | `list_drafts` | read-only | List drafts, optionally by status, each with a gig summary. |

@@ -1,0 +1,28 @@
+import { expect, it } from "vitest";
+import { listAvenues, saveAvenue } from "../../lib/store/avenues.js";
+import { callTool, expectToolError, parseJsonResult, useIsolatedGigradarHome } from "./mcp-test-helpers.js";
+
+useIsolatedGigradarHome();
+
+it("keeps monthly local dates anchored and RSVPs per occurrence", async () => {
+  const workshop = { kind: "workshop", title: "Workflow demos", date: "2028-01-31", time: "18:30", months: 3 };
+  parseJsonResult(await callTool("save_avenue", workshop));
+  const events = listAvenues();
+  expect(events.map(e => e.date)).toEqual(["2028-01-31", "2028-02-29", "2028-03-31"]);
+  const eventId = events[1].id;
+  const attendee = { kind: "attendee", title: "Guest", stage: "confirmed", eventId };
+  parseJsonResult(await callTool("save_avenue", attendee));
+  expect(parseJsonResult(await callTool("list_avenues", { eventId }))).toMatchObject({ items: [attendee] });
+  expectToolError(await callTool("save_avenue", { ...attendee, eventId: listAvenues()[3].id }));
+  expectToolError(await callTool("save_avenue", { ...workshop, date: "2027-02-29" }));
+});
+
+it("shares updates with the dashboard and rejects stale edits", async () => {
+  const [lead] = saveAvenue({ kind: "corporate training", title: "Inquiry", followUp: "2027-01-05" });
+  const due = () => callTool("list_avenues", { followUpBy: lead.followUp }).then(parseJsonResult);
+  expect(await due()).toEqual({ items: [lead] });
+  parseJsonResult(await callTool("save_avenue", { ...lead, stage: "done" }));
+  expect(await due()).toEqual({ items: [] });
+  expect(() => saveAvenue(lead)).toThrow(/Stale/);
+  expect(listAvenues()[0].stage).toBe("done");
+});
