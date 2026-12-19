@@ -1,17 +1,21 @@
 "use client";
 
-import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { APP_ICONS, DEFAULT_APP_ICON_ID } from "@/lib/app-icons";
+import { ROUND_TYPES, ROUND_TYPE_LABELS } from "@/lib/store/round-types";
+
+import { TrackerIntegrationPrompt } from "../tracker-integration-prompt";
+import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
+import { DEFAULT_APP_ICON_ID } from "@/lib/app-icons";
 import type { SessionReadiness } from "@/lib/auth/session-readiness";
-import { ROLE_TEMPLATES } from "@/lib/config/role-templates";
-import { DEFAULT_UI_THEME, UI_THEMES, type UiThemeId } from "@/lib/ui-theme";
+import { DEFAULT_UI_THEME, type UiThemeId } from "@/lib/ui-theme";
+import { DEFAULT_MIN_APPLICATIONS } from "@/lib/metrics/application-analytics";
+import { DEFAULT_SUBMIT_DAILY_CAP } from "@/lib/apply/submit-policy";
 import type { ConfigEdits } from "@/lib/config/save";
-import { mergeDedupe } from "@/lib/profile-ingestion/merge";
-import { findRoleSkillOverlap } from "./profile-data-quality";
 import { KNOWN_SOURCES, SOURCES_OFFERING_GOOGLE_SSO, SOURCE_ORIGINS } from "@/lib/sources/origins";
 import { SOURCE_PRESETS, sourceConfigFromPreset } from "@/lib/sources/source-presets";
-import type { Config, EngagementType, ResumeRecord, RoleAreaConfig, SourceConfig, Tier } from "@/lib/types";
-import { ContextualChatTrigger } from "../contextual-chat/contextual-chat-trigger";
+import type { Config, EngagementType, ResumeRecord, ResumeRule, RoleAreaConfig, SourceConfig, SubmitMode, SubmitPolicyConfig, SubmitPolicyOverride, Tier } from "@/lib/types";
+import { OpenInT3Link } from "../open-in-t3-link";
+import { AccountOffersBanner } from "./accounts-client";
+import type { AccountOffer } from "@/lib/accounts/offers";
 import { isTauri } from "@/lib/is-tauri";
 import { closeEmbeddedWebview, readEmbeddedWebviewSession, showEmbeddedWebview } from "@/lib/tauri/embedded-webview";
 import {
@@ -21,14 +25,12 @@ import {
   checkCaptureReadinessAction,
   type ConnectedGmailSource,
   disconnectGmailAction,
-  extractProfileFromResumeAction,
   finishCaptureAction,
   finishEmbeddedCaptureAction,
   finishGoogleCaptureAction,
   getAutoFireApprovedCountAction,
   getGoogleConnectionStatusAction,
   listConnectedGmailSourcesAction,
-  removeResumeAction,
   resolveEmbeddedCaptureLoginUrlAction,
   saveConfigAction,
   setLlmApiKeyAction,
@@ -61,6 +63,8 @@ interface DraftSource {
   isCustom: boolean;
   /** email-digest-ingestion epic: true when this row is a Gmail job-alert digest source -- maps to SourceConfig.kind: "gmail-digest". Mutually exclusive with isCustom, same "one kind at a time" rule. */
   isGmailDigest: boolean;
+  /** #294: true for an IMAP mailbox row (SourceConfig.kind "imap-mailbox"); it is set up under Config → Mail and kept as is here. */
+  isImapMailbox?: boolean;
   settings: SettingPair[];
   /**
    * multi-group-architecture epic, Slice 2. Mirrors `SourceConfig.groupIds`
@@ -91,6 +95,8 @@ interface DraftEngagementProfile {
   label: string;
   types: EngagementType[];
   minRate: string;
+  privateFloor: string;
+  askRate: string;
   highRate: string;
   maxHours: string;
   maxHoursAtHighRate: string;
@@ -101,34 +107,6 @@ interface DraftNeeds {
   engagementProfiles: DraftEngagementProfile[];
   freshStageOnly: boolean;
   remoteOnly: boolean;
-}
-
-const ALL_ENGAGEMENT_TYPES: EngagementType[] = ["contract", "fractional", "contract-to-hire", "full-time"];
-
-const ENGAGEMENT_TYPE_LABEL: Record<EngagementType, string> = {
-  contract: "Contract",
-  fractional: "Fractional",
-  "contract-to-hire": "Contract-to-hire",
-  "full-time": "Full-time (salaried, benefits)",
-};
-
-/** Generates a stable-enough profile id from its label + a random suffix — collisions are harmless (ids only need to be unique WITHIN one user's profile list, never compared across configs). */
-function makeProfileId(label: string): string {
-  const slug = label.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "profile";
-  return `${slug}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-function defaultEngagementProfile(): DraftEngagementProfile {
-  return {
-    id: makeProfileId("new-profile"),
-    label: "",
-    types: ["contract", "fractional"],
-    minRate: "",
-    highRate: "",
-    maxHours: "",
-    maxHoursAtHighRate: "",
-    rateUnit: "hour",
-  };
 }
 
 interface DraftRoleArea {
@@ -174,12 +152,6 @@ interface DraftGroup {
   tierScoring: DraftTierScoring;
 }
 
-/** Mirrors `makeProfileId()`'s slug+random-suffix convention exactly — collisions are harmless (ids only need to be unique within one user's config, never compared across configs). */
-function makeGroupId(label: string): string {
-  const slug = label.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "group";
-  return `${slug}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
 function draftGroupFrom(group: { id: string; label: string; needs: Config["groups"][number]["needs"]; roleArea?: RoleAreaConfig; aiVerify?: boolean; tierScoring?: Config["groups"][number]["tierScoring"] }): DraftGroup {
   const mode = group.tierScoring;
   return {
@@ -191,6 +163,8 @@ function draftGroupFrom(group: { id: string; label: string; needs: Config["group
         label: p.label,
         types: p.types,
         minRate: String(p.minRate),
+        privateFloor: p.privateFloor?.toString() ?? "",
+        askRate: p.askRate?.toString() ?? "",
         highRate: String(p.highRate),
         maxHours: String(p.maxHours),
         maxHoursAtHighRate: String(p.maxHoursAtHighRate),
@@ -214,18 +188,6 @@ function draftGroupFrom(group: { id: string; label: string; needs: Config["group
   };
 }
 
-/** A brand-new, never-saved group — blank needs/roleArea, id generated from the label at creation time (see makeGroupId()). */
-function defaultDraftGroup(label: string): DraftGroup {
-  return {
-    id: makeGroupId(label),
-    label,
-    needs: { engagementProfiles: [], freshStageOnly: false, remoteOnly: false },
-    roleArea: { enabled: false, coreTitles: [], keywords: [], redKeywords: [] },
-    aiVerify: false,
-    tierScoring: defaultTierScoring(),
-  };
-}
-
 /**
  * Mirrors `DraftRoleArea`'s enabled-flag tri-state pattern exactly
  * (`draft-generation-foundation` story): `enabled` distinguishes "never
@@ -238,6 +200,9 @@ interface DraftApplyProfile {
   email: string;
   phone: string;
   linkedInUrl: string;
+  bookingUrl: string;
+  meetingBookingUrls: Record<string, string>;
+  proposedMeetingTimes: string;
   headline: string;
   bio: string;
   rateAnchor: string;
@@ -256,6 +221,8 @@ interface DraftApplyProfile {
    * single resumePath string.
    */
   resumes: ResumeRecord[];
+  resumeRules: ResumeRule[];
+  defaultResumeId: string;
   /** career-documents epic, persisted-links story: portfolio/GitHub/personal-site links, editable via StringListEditor below. Generalizes linkedInUrl (kept as its own field, unchanged) into a real list. */
   links: string[];
 }
@@ -311,6 +278,7 @@ interface DraftConfig {
    * scheduler's own code (both mean "don't do the behavior") — no
    * enabled-flag tri-state needed here, always sent as a plain boolean.
    */
+  analyticsMinimumApplications: string;
   autoDraftOnScan: boolean;
   /** chat-copilot-self-tuning epic — same "omitted/false are identical" no-tri-state pattern as autoDraftOnScan above. */
   chatAutoApproveConfigEdits: boolean;
@@ -318,6 +286,7 @@ interface DraftConfig {
   /** dashboard-redesign story — same "omitted/false are identical" no-tri-state pattern as autoDraftOnScan/notifyOnGreenMatch above; see types.ts's Config.autoPrepOnApply doc comment for what this actually triggers (a status change, not a scan). */
   autoPrepOnApply: boolean;
   autoFire: DraftAutoFire;
+  submitPolicy?: Omit<SubmitPolicyConfig, "dailyCap"> & { dailyCap: string };
   /** An `APP_ICONS` id (src/lib/app-icons.ts) — like autoDraftOnScan/notifyOnGreenMatch, always sent as-is, no enabled-flag tri-state needed (it always has a value, defaulting to DEFAULT_APP_ICON_ID). */
   appIcon: string;
   /** ui-theme-system epic — like appIcon, always has a value, defaulting to DEFAULT_UI_THEME. */
@@ -356,7 +325,37 @@ function settingsToPairs(settings: Record<string, unknown> | undefined): Setting
  */
 function showsCaptureLogin(source: DraftSource): boolean {
   if (source.id in SOURCE_ORIGINS) return true;
-  return source.isCustom && source.settings.some((p) => p.key === "customAuth" && p.value === "browser-session");
+  const hasSetting = (key: string) => source.settings.some((pair) => pair.key === key && pair.value.trim());
+  return (source.isCustom && source.settings.some((p) => p.key === "customAuth" && p.value === "browser-session")) ||
+    (!source.isGmailDigest && !source.isImapMailbox && hasSetting("loginUrl") && hasSetting("allowedOrigins"));
+}
+
+/** One-line, non-interactive status for a collapsed source row: shape and text, never colour alone. */
+function SourceSummaryStatus({
+  source,
+  readiness,
+  hasOpenIssue,
+}: {
+  source: DraftSource;
+  readiness: SessionReadiness | undefined;
+  hasOpenIssue: boolean;
+}) {
+  const enabled = source.enabled !== false;
+  let label = "No login needed";
+  let tone = "text-theme-text-dim";
+  if (hasOpenIssue) {
+    label = "▲ Open issue";
+    tone = "text-theme-warn-fg";
+  } else if (showsCaptureLogin(source)) {
+    label = readiness === "connected" ? "● Connected" : "○ Needs login";
+    tone = readiness === "connected" ? "text-theme-ok-fg" : "text-theme-warn-fg";
+  }
+  return (
+    <span className="flex shrink-0 items-center gap-3 text-xs">
+      <span className={`font-medium ${tone}`}>{label}</span>
+      <span className="hidden text-theme-text-dim sm:inline">{enabled ? "Enabled" : "Off"}</span>
+    </span>
+  );
 }
 
 /**
@@ -390,19 +389,19 @@ function SourceStatusBadge({
   onStartCapture: () => void;
 }) {
   if (!showsCaptureLogin(source)) {
-    return <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-theme-text-dim">No login needed</span>;
+    return <span className="rounded-full bg-theme-surface-raised px-2 py-0.5 text-xs font-medium text-theme-text-dim">No login needed</span>;
   }
   if (readiness === "connected") {
     return (
       <span className="flex items-center gap-1.5">
-        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-700">Connected</span>
-        {hasOpenIssue && <span className="text-xs text-amber-700">Has an open issue — see Issues</span>}
+        <span className="rounded-full bg-theme-ok-bg px-2 py-0.5 text-xs font-medium text-theme-ok-fg">Connected</span>
+        {hasOpenIssue && <span className="text-xs text-theme-warn-fg">Has an open issue — see Issues</span>}
       </span>
     );
   }
   return (
     <span className="flex items-center gap-1.5">
-      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-700">Needs login</span>
+      <span className="rounded-full bg-theme-warn-bg px-2 py-0.5 text-xs font-medium text-theme-warn-fg">Needs login</span>
       <button type="button" onClick={onStartCapture} className="text-xs font-medium text-theme-accent hover:underline">
         Run login capture
       </button>
@@ -416,6 +415,7 @@ function sourceToDraft(source: SourceConfig): DraftSource {
     enabled: source.enabled,
     isCustom: source.kind === "custom-llm",
     isGmailDigest: source.kind === "gmail-digest",
+    ...(source.kind === "imap-mailbox" && { isImapMailbox: true }),
     settings: settingsToPairs(source.settings),
     groupIds: source.groupIds,
   };
@@ -444,6 +444,7 @@ function configToDraft(config: Config): DraftConfig {
     selectedGroupId: config.groups[0]?.id ?? "",
     sources: config.sources.map(sourceToDraft),
     schedule: config.schedule ?? "",
+    analyticsMinimumApplications: String(config.applicationAnalytics?.minimumApplications ?? DEFAULT_MIN_APPLICATIONS),
     autoDraftOnScan: config.autoDraftOnScan ?? false,
     chatAutoApproveConfigEdits: config.chatAutoApproveConfigEdits ?? false,
     notifyOnGreenMatch: config.notifyOnGreenMatch ?? false,
@@ -452,6 +453,7 @@ function configToDraft(config: Config): DraftConfig {
     uiTheme: config.uiTheme ?? DEFAULT_UI_THEME,
     llmCredentialKind: config.llmCredentialKind ?? "api-key",
     llmProvider: config.llmProvider ?? "anthropic",
+    submitPolicy: config.submitPolicy && { ...config.submitPolicy, dailyCap: String(config.submitPolicy.dailyCap ?? "") },
     autoFire: {
       killSwitch: config.autoFire?.killSwitch ?? false,
       rules: (config.autoFire?.rules ?? []).map((r) => ({
@@ -468,10 +470,15 @@ function configToDraft(config: Config): DraftConfig {
       email: config.applyProfile?.email ?? "",
       phone: config.applyProfile?.phone ?? "",
       linkedInUrl: config.applyProfile?.linkedInUrl ?? "",
+      bookingUrl: config.applyProfile?.bookingUrl ?? "",
+      meetingBookingUrls: config.applyProfile?.meetingBookingUrls ?? {},
+      proposedMeetingTimes: config.applyProfile?.proposedMeetingTimes?.join("\n") ?? "",
       headline: config.applyProfile?.headline ?? "",
       bio: config.applyProfile?.bio ?? "",
       rateAnchor: config.applyProfile?.rateAnchor !== undefined ? String(config.applyProfile.rateAnchor) : "",
       resumes: config.applyProfile?.resumes ?? [],
+      resumeRules: config.applyProfile?.resumeRules ?? [],
+      defaultResumeId: config.applyProfile?.defaultResumeId ?? "",
       links: config.applyProfile?.links ?? [],
     },
   };
@@ -541,7 +548,7 @@ function pairsToSettings(pairs: SettingPair[]): Record<string, unknown> | undefi
 
 function draftToSource(draft: DraftSource): SourceConfig {
   const settings = pairsToSettings(draft.settings);
-  const kind = draft.isCustom ? ("custom-llm" as const) : draft.isGmailDigest ? ("gmail-digest" as const) : undefined;
+  const kind = draft.isCustom ? ("custom-llm" as const) : draft.isGmailDigest ? ("gmail-digest" as const) : draft.isImapMailbox ? ("imap-mailbox" as const) : undefined;
   return {
     id: draft.id,
     enabled: draft.enabled,
@@ -584,6 +591,8 @@ function buildGroupEdits(g: DraftGroup): Record<string, unknown> {
       label: p.label,
       types: p.types,
       minRate: draftNumber(p.minRate),
+      privateFloor: p.privateFloor.trim() ? draftNumber(p.privateFloor) : undefined,
+      askRate: p.askRate.trim() ? draftNumber(p.askRate) : undefined,
       highRate: draftNumber(p.highRate),
       rateUnit: p.rateUnit,
       // maxHours/maxHoursAtHighRate are omitted entirely for a "year"
@@ -649,6 +658,7 @@ function draftToEdits(draft: DraftConfig): ConfigEdits {
 
   // Always sent as plain booleans -- see DraftConfig's own comment on why
   // these two don't need roleArea/schedule's enabled-flag tri-state.
+  edits.applicationAnalytics = { minimumApplications: draftNumber(draft.analyticsMinimumApplications) };
   edits.autoDraftOnScan = draft.autoDraftOnScan;
   edits.chatAutoApproveConfigEdits = draft.chatAutoApproveConfigEdits;
   edits.notifyOnGreenMatch = draft.notifyOnGreenMatch;
@@ -658,20 +668,6 @@ function draftToEdits(draft: DraftConfig): ConfigEdits {
   edits.llmCredentialKind = draft.llmCredentialKind;
   edits.llmProvider = draft.llmProvider;
 
-  // NOT typed as AutoFireRuleConfig[] here on purpose -- same draftNumber()
-  // invalid-passthrough reasoning as `needs` above.
-  edits.autoFire = {
-    killSwitch: draft.autoFire.killSwitch,
-    rules: draft.autoFire.rules.map((r) => ({
-      sourceId: r.sourceId,
-      tier: r.tier,
-      ...(r.groupId !== undefined && { groupId: r.groupId }),
-      enabled: r.enabled,
-      minApprovals: draftNumber(r.minApprovals),
-      dailyCap: draftNumber(r.dailyCap),
-    })),
-  };
-
   // NOT typed as `ApplyProfileConfig` here on purpose — same reasoning as
   // `needs` above: `draftNumber(rateAnchor)` can return the original
   // (invalid) string for a non-numeric value, which must reach
@@ -680,6 +676,12 @@ function draftToEdits(draft: DraftConfig): ConfigEdits {
   // masked by a `number`-only type at compile time.
   if (draft.applyProfile.enabled) {
     const applyProfile: Record<string, unknown> = { email: draft.applyProfile.email };
+    if (draft.applyProfile.bookingUrl.trim()) applyProfile.bookingUrl = draft.applyProfile.bookingUrl.trim();
+    const bookingLinks = Object.entries(draft.applyProfile.meetingBookingUrls)
+      .filter(([, url]) => url.trim()).map(([type, url]) => [type, url.trim()]);
+    if (bookingLinks.length) applyProfile.meetingBookingUrls = Object.fromEntries(bookingLinks);
+    const times = nonBlank(draft.applyProfile.proposedMeetingTimes.split("\n"));
+    if (times.length) applyProfile.proposedMeetingTimes = times;
     if (draft.applyProfile.phone.trim() !== "") applyProfile.phone = draft.applyProfile.phone;
     if (draft.applyProfile.linkedInUrl.trim() !== "") applyProfile.linkedInUrl = draft.applyProfile.linkedInUrl;
     if (draft.applyProfile.headline.trim() !== "") applyProfile.headline = draft.applyProfile.headline;
@@ -688,6 +690,8 @@ function draftToEdits(draft: DraftConfig): ConfigEdits {
       applyProfile.rateAnchor = draftNumber(draft.applyProfile.rateAnchor);
     }
     if (draft.applyProfile.resumes.length > 0) applyProfile.resumes = draft.applyProfile.resumes;
+    if (draft.applyProfile.resumeRules.length) applyProfile.resumeRules = draft.applyProfile.resumeRules;
+    if (draft.applyProfile.defaultResumeId) applyProfile.defaultResumeId = draft.applyProfile.defaultResumeId;
     const links = nonBlank(draft.applyProfile.links);
     if (links.length > 0) applyProfile.links = links;
     edits.applyProfile = applyProfile;
@@ -787,7 +791,7 @@ function CaptureLoginControl({
     const busy = state.status !== "waiting";
     const checking = readiness?.status === "checking";
     return (
-      <div className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+      <div className="mt-2 rounded-md border border-theme-warn-border bg-theme-warn-bg p-3 text-sm text-theme-warn-fg">
         <p>
           A browser window opened — log in to {sourceId}, then click &ldquo;I&rsquo;m done&rdquo;.
         </p>
@@ -805,13 +809,13 @@ function CaptureLoginControl({
           )}
         </div>
         {readiness?.status === "done" && (
-          <p role="status" className={`mt-2 text-xs ${readiness.ready ? "text-green-700" : "text-amber-800"}`}>
+          <p role="status" className={`mt-2 text-xs ${readiness.ready ? "text-theme-ok-fg" : "text-theme-warn-fg"}`}>
             {readiness.ready ? "✓ " : ""}
             {readiness.note}
           </p>
         )}
         {readiness?.status === "error" && (
-          <p role="alert" className="mt-2 text-xs text-red-700">
+          <p role="alert" className="mt-2 text-xs text-theme-err-fg">
             {readiness.message}
           </p>
         )}
@@ -830,17 +834,17 @@ function CaptureLoginControl({
         {state.status === "starting" ? "Opening browser…" : "Capture login"}
       </button>
       {state.status === "success" && (
-        <p role="status" className="mt-1 text-xs text-green-700">
+        <p role="status" className="mt-1 text-xs text-theme-ok-fg">
           Captured — saved to {state.path} and written to this source&rsquo;s settings.
         </p>
       )}
       {state.status === "success-portunus" && (
-        <p role="status" className="mt-1 text-xs text-green-700">
+        <p role="status" className="mt-1 text-xs text-theme-ok-fg">
           Captured — stored in Portunus for {sourceId}.
         </p>
       )}
       {state.status === "error" && (
-        <p role="alert" className="mt-1 text-xs text-red-700">
+        <p role="alert" className="mt-1 text-xs text-theme-err-fg">
           {state.message}
         </p>
       )}
@@ -885,6 +889,10 @@ function EmbeddedCaptureControl({
   onActivate,
   onRelease,
   onCaptured,
+  // Default true: the "google" row's own usage above isn't a regular
+  // draft SourceConfig at all (no save-first concept applies to it) --
+  // only the per-source-row usage further down passes this explicitly.
+  isSaved = true,
 }: {
   sourceId: string;
   isActive: boolean;
@@ -892,6 +900,8 @@ function EmbeddedCaptureControl({
   onActivate: () => void;
   onRelease: () => void;
   onCaptured: (result: { backend: "local"; path: string } | { backend: "portunus" }) => void;
+  /** See isSourceSaved()'s own doc comment for the real bug this guards against. */
+  isSaved?: boolean;
 }) {
   const [state, setState] = useState<EmbeddedCaptureState>({ status: "idle" });
   const paneRef = useRef<HTMLDivElement>(null);
@@ -918,6 +928,10 @@ function EmbeddedCaptureControl({
   }, [state.status === "waiting" ? state.loginUrl : null]);
 
   async function handleStart() {
+    if (!isSaved) {
+      setState({ status: "error", message: "Save config first, then try Capture login again — this source hasn't been saved yet." });
+      return;
+    }
     onActivate();
     setState({ status: "resolving" });
     const result = await resolveEmbeddedCaptureLoginUrlAction(sourceId);
@@ -959,9 +973,9 @@ function EmbeddedCaptureControl({
   if (isActive && state.status !== "idle" && state.status !== "success" && state.status !== "success-portunus" && state.status !== "error") {
     const busy = state.status !== "waiting";
     return (
-      <div className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+      <div className="mt-2 rounded-md border border-theme-warn-border bg-theme-warn-bg p-3 text-sm text-theme-warn-fg">
         <p>Log in to {sourceId} below, then click &ldquo;I&rsquo;m done&rdquo;.</p>
-        <div ref={paneRef} className="mt-2 h-[480px] w-full rounded-md border border-dashed border-amber-400 bg-white" />
+        <div ref={paneRef} className="mt-2 h-[480px] w-full rounded-md border border-dashed border-theme-warn-border bg-white" />
         <div className="mt-2 flex gap-2">
           <button type="button" onClick={handleFinish} disabled={busy} className={captureButtonClass}>
             {state.status === "finishing" ? "Finishing…" : "I'm done"}
@@ -986,17 +1000,17 @@ function EmbeddedCaptureControl({
         Capture login
       </button>
       {state.status === "success" && (
-        <p role="status" className="mt-1 text-xs text-green-700">
+        <p role="status" className="mt-1 text-xs text-theme-ok-fg">
           Captured — saved to {state.path} and written to this source&rsquo;s settings.
         </p>
       )}
       {state.status === "success-portunus" && (
-        <p role="status" className="mt-1 text-xs text-green-700">
+        <p role="status" className="mt-1 text-xs text-theme-ok-fg">
           Captured — stored in Portunus for {sourceId}.
         </p>
       )}
       {state.status === "error" && (
-        <p role="alert" className="mt-1 text-xs text-red-700">
+        <p role="alert" className="mt-1 text-xs text-theme-err-fg">
           {state.message}
         </p>
       )}
@@ -1020,21 +1034,12 @@ type ApiKeyUIState =
   | { status: "success" }
   | { status: "error"; message: string };
 
-type ExtractUIState =
-  | { status: "idle" }
-  | { status: "extracting" }
-  | { status: "success"; warnings: string[]; resumeSaved: boolean; resumeSaveError?: string }
-  | { status: "error"; message: string };
-
-/** resume-store-multi-resume-and-tailoring story: keyed by ResumeRecord.id -- each stored resume's own "Remove" button has independent status, a missing entry means "idle". */
-type RemoveResumeUIState = { status: "idle" } | { status: "removing" } | { status: "error"; message: string };
-
 // ---------------------------------------------------------------------------
 // Small reusable pieces
 // ---------------------------------------------------------------------------
 
 const inputClass =
-  "w-full rounded-md border border-theme-surface-border px-2 py-1.5 text-sm text-theme-text placeholder:text-theme-text-dim focus:border-slate-500 focus:outline-none";
+  "w-full rounded-md border border-theme-surface-border px-2 py-1.5 text-sm text-theme-text placeholder:text-theme-text-dim focus:border-theme-surface-border-strong focus:outline-none";
 const labelClass = "block text-sm font-medium text-theme-text";
 const sectionClass = "rounded-lg border border-theme-surface-border bg-theme-surface p-4";
 
@@ -1044,58 +1049,6 @@ const PROVIDER_KEY_PLACEHOLDERS: Record<"anthropic" | "openai" | "google", strin
   openai: "sk-...",
   google: "AIza...",
 };
-
-function StringListEditor({
-  label,
-  values,
-  onChange,
-  placeholder,
-}: {
-  label: string;
-  values: string[];
-  onChange: (next: string[]) => void;
-  placeholder?: string;
-}) {
-  return (
-    <div>
-      <span className={labelClass}>{label}</span>
-      <div className="mt-1 flex flex-col gap-1.5">
-        {values.map((v, i) => (
-          // Index keys are acceptable here: rows have no identity of their
-          // own beyond position, and this list is small/rarely reordered.
-          // eslint-disable-next-line react/no-array-index-key
-          <div key={i} className="flex gap-2">
-            <input
-              type="text"
-              value={v}
-              placeholder={placeholder}
-              onChange={(e) => {
-                const next = [...values];
-                next[i] = e.target.value;
-                onChange(next);
-              }}
-              className={inputClass}
-            />
-            <button
-              type="button"
-              onClick={() => onChange(values.filter((_, idx) => idx !== i))}
-              className="shrink-0 text-xs text-red-600 hover:underline"
-            >
-              Remove
-            </button>
-          </div>
-        ))}
-        <button
-          type="button"
-          onClick={() => onChange([...values, ""])}
-          className="self-start text-xs font-medium text-theme-text-dim hover:underline"
-        >
-          + Add
-        </button>
-      </div>
-    </div>
-  );
-}
 
 /**
  * Per-`auth` type Settings guidance — deliberately NOT a single generic
@@ -1188,7 +1141,7 @@ function SettingsEditor({
             <button
               type="button"
               onClick={() => onChange(pairs.filter((_, idx) => idx !== i))}
-              className="shrink-0 text-xs text-red-600 hover:underline"
+              className="shrink-0 text-xs text-theme-tier-red hover:underline"
             >
               Remove
             </button>
@@ -1258,6 +1211,59 @@ function SessionBackendPicker({
   );
 }
 
+function StringListEditor({
+  label,
+  values,
+  onChange,
+  placeholder,
+}: {
+  label: string;
+  values: string[];
+  onChange: (next: string[]) => void;
+  placeholder?: string;
+}) {
+  return (
+    <div>
+      <span className={labelClass}>{label}</span>
+      <div className="mt-1 flex flex-col gap-1.5">
+        {values.map((v, i) => (
+          // Index keys are acceptable here: rows have no identity of their
+          // own beyond position, and this list is small/rarely reordered.
+          // eslint-disable-next-line react/no-array-index-key
+          <div key={i} className="flex gap-2">
+            <input
+              type="text"
+              value={v}
+              placeholder={placeholder}
+              onChange={(e) => {
+                const next = [...values];
+                next[i] = e.target.value;
+                onChange(next);
+              }}
+              className={inputClass}
+            />
+            <button
+              type="button"
+              onClick={() => onChange(values.filter((_, idx) => idx !== i))}
+              className="shrink-0 text-xs text-theme-tier-red hover:underline"
+            >
+              Remove
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          onClick={() => onChange([...values, ""])}
+          className="self-start text-xs font-medium text-theme-text-dim hover:underline"
+        >
+          + Add
+        </button>
+      </div>
+    </div>
+  );
+}
+
+
 function CheckboxField({
   label,
   checked,
@@ -1270,13 +1276,13 @@ function CheckboxField({
   /**
    * Defaults to the theme-driven text color, correct on this component's
    * normal (theme) surface. The kill-switch checkbox below sits on a
-   * hardcoded `bg-red-50` alert box instead — same as every other
-   * red/amber alert box in this file (e.g. the two other `bg-red-50`
-   * blocks and the `bg-amber-50` ones), all of which pair their fixed
+   * hardcoded `bg-theme-err-bg` alert box instead — same as every other
+   * red/amber alert box in this file (e.g. the two other `bg-theme-err-bg`
+   * blocks and the `bg-theme-warn-bg` ones), all of which pair their fixed
    * light background with a fixed dark text color rather than a theme
    * token. This one was the sole exception (found live: `text-theme-text`
    * resolves to a pale color in the dark "radar" theme, unreadable
-   * against a light-pink box regardless of theme) — pass `text-red-900`
+   * against a light-pink box regardless of theme) — pass `text-theme-err-fg`
    * at that one call site instead of changing every CheckboxField user.
    */
   labelClassName?: string;
@@ -1294,212 +1300,88 @@ function CheckboxField({
   );
 }
 
-/**
- * `Config.appIcon` picker (`icon-picker` story) — a grid of every
- * `APP_ICONS` option (src/lib/app-icons.ts), each a clickable thumbnail
- * button. Unlike CheckboxField's binary on/off, this is single-select over
- * a fixed, non-empty list, so a radio-group-shaped click handler (not a
- * checkbox) is the right control here.
- */
-function IconPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
-  return (
-    <div role="radiogroup" aria-label="App icon" className="grid grid-cols-4 gap-3 sm:grid-cols-6">
-      {APP_ICONS.map((icon) => {
-        const selected = icon.id === value;
-        return (
-          <button
-            key={icon.id}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            title={icon.description}
-            onClick={() => onChange(icon.id)}
-            className={[
-              "flex flex-col items-center gap-1.5 rounded-lg border p-2 text-center transition-colors",
-              selected
-                ? "border-slate-900 bg-theme-surface-raised ring-1 ring-slate-900"
-                : "border-theme-surface-border bg-theme-surface hover:border-slate-400",
-            ].join(" ")}
-          >
-            <img src={icon.path} alt="" width={48} height={48} className="rounded-md" />
-            <span className="text-xs font-medium text-theme-text">{icon.label}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-/** ui-theme-system epic: picks Config.uiTheme -- same radiogroup pattern as IconPicker above, sibling in the Appearance section. Applies live via the data-theme attribute layout.tsx stamps server-side, so a saved change takes effect on next navigation like every other Config field. */
-function ThemePicker({ value, onChange }: { value: UiThemeId; onChange: (id: UiThemeId) => void }) {
-  return (
-    <div role="radiogroup" aria-label="UI theme" className="grid grid-cols-3 gap-3">
-      {UI_THEMES.map((theme) => {
-        const selected = theme.id === value;
-        return (
-          <button
-            key={theme.id}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            onClick={() => onChange(theme.id)}
-            className={[
-              "rounded-lg border p-3 text-center text-sm font-medium transition-colors",
-              selected ? "border-slate-900 bg-theme-surface-raised ring-1 ring-slate-900" : "border-theme-surface-border bg-theme-surface hover:border-slate-400 text-theme-text",
-            ].join(" ")}
-          >
-            {theme.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-/**
- * `Needs.engagementProfiles` editor — a repeatable list, same "+ Add" /
- * "Remove" pattern as SettingsEditor above. Each profile is its own
- * engagement-type checklist + rate/hours threshold — see EngagementProfile
- * in src/lib/types.ts for the full semantics (a gig can clear more than one
- * profile at once; matching/gate.ts checks every applicable one, not just
- * the first).
- */
-function EngagementProfilesEditor({
-  profiles,
-  onChange,
-}: {
-  profiles: DraftEngagementProfile[];
-  onChange: (next: DraftEngagementProfile[]) => void;
-}) {
-  return (
-    <div className="mt-3 flex flex-col gap-3">
-      {profiles.map((p, i) => (
-        <div key={p.id} className="rounded-md border border-theme-surface-border p-3">
-          <div className="flex items-end gap-3">
-            <label className="flex-1">
-              <span className={labelClass}>Profile label</span>
-              <input
-                type="text"
-                value={p.label}
-                placeholder="e.g. Fractional/contract"
-                onChange={(e) =>
-                  onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, label: e.target.value } : pp)))
-                }
-                className={inputClass}
-              />
-            </label>
-            <label>
-              <span className={labelClass}>Rate unit</span>
-              <select
-                value={p.rateUnit}
-                onChange={(e) =>
-                  onChange(
-                    profiles.map((pp, idx) =>
-                      idx === i ? { ...pp, rateUnit: e.target.value as "hour" | "year" } : pp,
-                    ),
-                  )
-                }
-                className={inputClass}
-              >
-                <option value="hour">$/hour</option>
-                <option value="year">$/year (total comp)</option>
-              </select>
-            </label>
-            <button
-              type="button"
-              onClick={() => onChange(profiles.filter((_, idx) => idx !== i))}
-              className="shrink-0 text-xs text-red-600 hover:underline"
-            >
-              Remove profile
-            </button>
-          </div>
-
-          <div className="mt-2 flex flex-wrap gap-3">
-            {ALL_ENGAGEMENT_TYPES.map((t) => (
-              <label key={t} className="flex items-center gap-1.5 text-sm text-theme-text">
-                <input
-                  type="checkbox"
-                  checked={p.types.includes(t)}
-                  onChange={(e) => {
-                    const types = e.target.checked ? [...p.types, t] : p.types.filter((x) => x !== t);
-                    onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, types } : pp)));
-                  }}
-                  className="h-4 w-4 rounded border-theme-surface-border"
-                />
-                {ENGAGEMENT_TYPE_LABEL[t]}
-              </label>
-            ))}
-          </div>
-
-          <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <label>
-              <span className={labelClass}>Minimum rate ({p.rateUnit === "hour" ? "$/hr" : "$/yr"})</span>
-              <input
-                type="number"
-                value={p.minRate}
-                onChange={(e) =>
-                  onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, minRate: e.target.value } : pp)))
-                }
-                className={inputClass}
-              />
-            </label>
-            <label>
-              <span className={labelClass}>High rate ({p.rateUnit === "hour" ? "$/hr" : "$/yr"})</span>
-              <input
-                type="number"
-                value={p.highRate}
-                onChange={(e) =>
-                  onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, highRate: e.target.value } : pp)))
-                }
-                className={inputClass}
-              />
-            </label>
-            {p.rateUnit === "hour" && (
-              <>
-                <label>
-                  <span className={labelClass}>Max weekly hours</span>
-                  <input
-                    type="number"
-                    value={p.maxHours}
-                    onChange={(e) =>
-                      onChange(profiles.map((pp, idx) => (idx === i ? { ...pp, maxHours: e.target.value } : pp)))
-                    }
-                    className={inputClass}
-                  />
-                </label>
-                <label>
-                  <span className={labelClass}>Max weekly hours at high rate</span>
-                  <input
-                    type="number"
-                    value={p.maxHoursAtHighRate}
-                    onChange={(e) =>
-                      onChange(
-                        profiles.map((pp, idx) => (idx === i ? { ...pp, maxHoursAtHighRate: e.target.value } : pp)),
-                      )
-                    }
-                    className={inputClass}
-                  />
-                </label>
-              </>
-            )}
-          </div>
-        </div>
-      ))}
-      <button
-        type="button"
-        onClick={() => onChange([...profiles, defaultEngagementProfile()])}
-        className="self-start text-xs font-medium text-theme-text-dim hover:underline"
-      >
-        + Add profile
-      </button>
-    </div>
-  );
-}
-
 const TIER_OPTIONS: Tier[] = ["green", "yellow", "red"];
 
 /** One rule row's live "N/minApprovals approved" trust status -- fetched on demand only (no polling/auto-refresh, same discipline session-capture-ui already established in this file). */
 type TrustStatus = { status: "idle" } | { status: "loading" } | { status: "loaded"; approvedCount: number } | { status: "error"; message: string };
+
+const SUBMIT_MODES: Record<SubmitMode, string> = {
+  manual: "Manual",
+  "on-approval": "On approval",
+  graduated: "Graduated rules",
+  auto: "Auto",
+};
+
+function SubmitModeSelect({ label, value, onChange }: { label: string; value: SubmitMode; onChange: (mode: SubmitMode) => void }) {
+  return (
+    <label className={labelClass}>
+      {label}
+      <select className={inputClass} value={value} onChange={(event) => onChange(event.target.value as SubmitMode)}>
+        {Object.entries(SUBMIT_MODES).map(([mode, name]) => <option key={mode} value={mode}>{name}</option>)}
+      </select>
+    </label>
+  );
+}
+
+function SubmitPolicyEditor({ draft, onChange }: { draft: DraftConfig; onChange: (policy: NonNullable<DraftConfig["submitPolicy"]>) => void }) {
+  const policy = draft.submitPolicy ?? { default: "graduated", dailyCap: "" };
+  const overrides = policy.overrides ?? [];
+  function updateOverride(index: number, edits: Partial<SubmitPolicyOverride>) {
+    onChange({ ...policy, overrides: overrides.map((rule, i) => i === index ? { ...rule, ...edits } : rule) });
+  }
+
+  return (
+    <div className="mt-3 space-y-3">
+      <SubmitModeSelect label="Default submit mode" value={policy.default} onChange={(mode) => onChange({ ...policy, default: mode })} />
+      <label className={labelClass}>
+        Daily application cap
+        <input className={inputClass} type="number" min={1} step={1} value={policy.dailyCap} placeholder={String(DEFAULT_SUBMIT_DAILY_CAP)}
+          onChange={(event) => onChange({ ...policy, dailyCap: event.target.value })} />
+        <span className="text-xs text-theme-text-dim">Applies to Auto and On approval. Leave blank for the default of {DEFAULT_SUBMIT_DAILY_CAP}.</span>
+      </label>
+      <CheckboxField label="Dry run (evaluate without sending)" checked={policy.dryRun === true}
+        onChange={(dryRun) => onChange({ ...policy, dryRun })} />
+      <div>
+        <h3 className="font-medium text-theme-text">Submit mode overrides</h3>
+        <p className="text-xs text-theme-text-dim">Select at least one source, tier or group. The first matching override wins.</p>
+      </div>
+      {overrides.map((rule, index) => (
+        <fieldset className="grid gap-2 rounded-md border border-theme-surface-border p-3 sm:grid-cols-2" key={index}>
+          <legend className={labelClass}>Override {index + 1}</legend>
+          <label className={labelClass}>Source
+            <select className={inputClass} value={rule.sourceId ?? ""} onChange={(event) => updateOverride(index, { sourceId: event.target.value || undefined })}>
+              <option value="">Any source</option>
+              {draft.sources.filter((source) => source.id).map((source) => <option key={source.id} value={source.id}>{source.id}</option>)}
+            </select>
+          </label>
+          <label className={labelClass}>Tier
+            <select className={inputClass} value={rule.tier ?? ""} onChange={(event) => updateOverride(index, { tier: (event.target.value || undefined) as Tier | undefined })}>
+              <option value="">Any tier</option>
+              <option value="green">Green</option>
+              <option value="yellow">Yellow</option>
+              <option value="red">Red</option>
+            </select>
+          </label>
+          <label className={labelClass}>Group
+            <select className={inputClass} value={rule.groupId ?? ""} onChange={(event) => updateOverride(index, { groupId: event.target.value || undefined })}>
+              <option value="">Any group</option>
+              {draft.groups.map((group) => <option key={group.id} value={group.id}>{group.label}</option>)}
+            </select>
+          </label>
+          <SubmitModeSelect label="Submit mode" value={rule.mode} onChange={(mode) => updateOverride(index, { mode })} />
+          <label className={labelClass}>Daily cap
+            <input className={inputClass} type="number" min={1} step={1} value={rule.dailyCap ?? ""} placeholder="Policy cap"
+              onChange={(event) => updateOverride(index, { dailyCap: event.target.value.trim() ? Number(event.target.value) : undefined })} />
+          </label>
+          <button type="button" className="justify-self-start text-sm underline"
+            onClick={() => onChange({ ...policy, overrides: overrides.filter((_, i) => i !== index) })}>Remove override</button>
+        </fieldset>
+      ))}
+      <button type="button" className="rounded-md border border-theme-surface-border px-3 py-1.5 text-sm"
+        onClick={() => onChange({ ...policy, overrides: [...overrides, { mode: "manual" }] })}>Add override</button>
+    </div>
+  );
+}
 
 /**
  * `Config.autoFire.rules` editor — the graduated-auto-fire-trust epic's
@@ -1601,7 +1483,7 @@ function AutoFireRulesEditor({
                 />
               </label>
               <label>
-                <span className={labelClass}>Daily fire cap</span>
+                <span className={labelClass}>24-hour application cap (all channels)</span>
                 <input
                   type="number"
                   value={r.dailyCap}
@@ -1617,7 +1499,7 @@ function AutoFireRulesEditor({
               <button
                 type="button"
                 onClick={() => onChange(rules.filter((_, idx) => idx !== i))}
-                className="shrink-0 text-xs text-red-600 hover:underline"
+                className="shrink-0 text-xs text-theme-tier-red hover:underline"
               >
                 Remove rule
               </button>
@@ -1636,15 +1518,15 @@ function AutoFireRulesEditor({
                 <span
                   className={`rounded-full px-2 py-0.5 text-xs font-medium ${
                     s.approvedCount >= minApprovals
-                      ? "bg-green-100 text-green-800"
-                      : "bg-slate-100 text-theme-text"
+                      ? "bg-green-100 text-theme-ok-fg"
+                      : "bg-theme-surface-raised text-theme-text"
                   }`}
                 >
                   {s.approvedCount}/{r.minApprovals || 0} approved —{" "}
                   {s.approvedCount >= minApprovals ? "graduated" : "not yet graduated"}
                 </span>
               )}
-              {s.status === "error" && <span className="text-xs text-red-700">{s.message}</span>}
+              {s.status === "error" && <span className="text-xs text-theme-err-fg">{s.message}</span>}
             </div>
           </div>
         );
@@ -1672,58 +1554,60 @@ function AutoFireRulesEditor({
  * on Save — the same `{ok,error}` Server Action convention
  * `updateGigStatusAction` established (src/app/actions.ts).
  */
-/** config-dashboard-and-section-pages story: each real /config/<section> route mounts this SAME component with a different activeSection, so only that one section's <section> block (already individually wrapped below) renders — the field logic/validation/draft state itself is unchanged, this only changes what's visible per route. */
-/** "match-quality" and "rank-buckets" are real CONFIG_SECTIONS entries but are NEVER routed through THIS component — see [section]/page.tsx's own branch and match-quality-client.tsx/rank-bucket-client.tsx's own header comments for why: the owner's explicit direction was small, standalone settings surfaces, not more additions to this file. */
-export type ConfigSection = "profile" | "sources" | "groups" | "schedule" | "automation" | "appearance" | "match-quality" | "rank-buckets";
+/**
+ * PANT-1559: the sections the local fallback page still shows. Everything
+ * else in the config (profile, groups, needs, schedule) is edited from a T3
+ * thread through the MCP tools; the draft still carries those fields so a
+ * save here writes them back unchanged.
+ */
+export type FallbackSection = "connections" | "automation" | "llm";
+
+/**
+ * Real bug, live-reproduced 2026-09-10 (owner's own BTG dogfood session):
+ * every Server Action Capture Login goes through (startCaptureAction,
+ * resolveEmbeddedCaptureLoginUrlAction) reads the SAVED config.json
+ * (readRawConfig()), never this page's in-memory draft state — a source
+ * added via "Add from a preset" but not yet persisted via "Save config"
+ * genuinely has no loginUrl on disk yet. The server action's own error in
+ * that case ("no login URL registered... see src/lib/sources/origins.ts")
+ * is aimed at a developer, not the person who just clicked a button.
+ *
+ * Exported (not just inlined in handleStartCapture) so this exact
+ * condition is directly unit-testable without rendering the component —
+ * this repo's established convention for a Client Component's own pure
+ * logic (see today-client.tsx's resolveGigDetailSelection() or
+ * dashboard-filter.ts's own header comment). `initialSources` is this
+ * page's own server-loaded, persisted config's sources — the ONE place
+ * "saved vs. still-only-in-the-draft" is actually visible, since a Server
+ * Action itself has no notion of an unsaved draft at all.
+ */
+export function isSourceSaved(initialSources: readonly SourceConfig[], sourceId: string): boolean {
+  return initialSources.some((s) => s.id === sourceId);
+}
 
 export function ConfigClient({
   initial,
   portunusAvailable,
   sessionReadiness,
   sourcesWithOpenIssues: sourcesWithOpenIssuesList,
-  activeSection,
+  trackerSourceIds = [],
+  accountOffers = [],
+  sections,
 }: {
   initial: Config;
   portunusAvailable: boolean;
   sessionReadiness: Record<string, SessionReadiness>;
   sourcesWithOpenIssues: string[];
-  activeSection: ConfigSection;
+  trackerSourceIds?: string[];
+  /** PANT-1941: saved sources whose platform has no account entry yet. */
+  accountOffers?: AccountOffer[];
+  sections: readonly FallbackSection[];
 }) {
   const sourcesWithOpenIssues = new Set(sourcesWithOpenIssuesList);
   const [draft, setDraft] = useState<DraftConfig>(() => configToDraft(initial));
-  // multi-group-architecture epic, Slice 2. The group currently shown in
-  // the Needs/Role area section below; falls back to the first group if
-  // the selection ever points at a since-deleted id (shouldn't happen —
-  // handleRemoveGroup() re-selects immediately — but never crashes if it
-  // does).
-  const selectedGroup = draft.groups.find((g) => g.id === draft.selectedGroupId) ?? draft.groups[0];
-
-  /** Applies `updater` to the currently-selected group only, leaving every other group untouched. */
-  function updateSelectedGroup(updater: (g: DraftGroup) => DraftGroup) {
-    setDraft((prev) => ({ ...prev, groups: prev.groups.map((g) => (g.id === prev.selectedGroupId ? updater(g) : g)) }));
-  }
-
-  const [newGroupLabel, setNewGroupLabel] = useState("");
-
-  function handleAddGroup() {
-    const label = newGroupLabel.trim();
-    if (!label) return;
-    const group = defaultDraftGroup(label);
-    setDraft((prev) => ({ ...prev, groups: [...prev.groups, group], selectedGroupId: group.id }));
-    setNewGroupLabel("");
-  }
-
-  /** Disabled/hidden when only one group remains — ConfigSchema requires at least one, same invariant this form must never let the user violate client-side. Also scrubs the removed id out of every source's groupIds, so a stale reference never lingers invisibly (the checkbox UI only ever renders CURRENT groups). */
-  function handleRemoveGroup(groupId: string) {
-    setDraft((prev) => {
-      if (prev.groups.length <= 1) return prev;
-      const groups = prev.groups.filter((g) => g.id !== groupId);
-      const sources = prev.sources.map((s) => (s.groupIds ? { ...s, groupIds: s.groupIds.filter((id) => id !== groupId) } : s));
-      const selectedGroupId = prev.selectedGroupId === groupId ? (groups[0]?.id ?? "") : prev.selectedGroupId;
-      return { ...prev, groups, sources, selectedGroupId };
-    });
-  }
-
+  /** Index of the source whose "Remove source" was clicked once and now asks to confirm. */
+  const [armedRemove, setArmedRemove] = useState<number | null>(null);
+  const savedAutomation = useRef(draft);
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
@@ -1762,30 +1646,9 @@ export function ConfigClient({
     window.history.replaceState(null, "", newSearch ? `${window.location.pathname}?${newSearch}` : window.location.pathname);
   }, []);
 
-  // "Start from a template" (role-templates story) — pure client-side draft
-  // state, no Server Action involved. Applying OVERWRITES whatever's
-  // currently in coreTitles/keywords/redKeywords with no confirmation
-  // dialog: decided v1 behavior (see ROLE_TEMPLATES's design discussion),
-  // trivially re-editable before Save.
-  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(ROLE_TEMPLATES[0]?.id ?? "");
-
-  function handleApplyTemplate() {
-    const template = ROLE_TEMPLATES.find((t) => t.id === selectedTemplateId);
-    if (!template) return;
-    updateSelectedGroup((g) => ({
-      ...g,
-      roleArea: {
-        enabled: true,
-        coreTitles: [...template.config.coreTitles],
-        keywords: [...template.config.keywords],
-        redKeywords: [...template.config.redKeywords],
-      },
-    }));
-  }
-
   // ats-navigator epic, config-add-source-presets story — a preset picker
-  // for the "Add source" flow, same pure-client-side "select id, click
-  // Apply" shape as handleApplyTemplate() above, one layer over: this
+  // for the "Add source" flow, a pure-client-side "select id, click
+  // Apply" step: this
   // APPENDS a new DraftSource (never overwrites an existing one) built by
   // sourceConfigFromPreset() (source-presets.ts) — the SAME preset-to-
   // SourceConfig conversion agent-chat's add_source tool uses (chat-
@@ -1875,6 +1738,12 @@ export function ConfigClient({
   }
 
   async function handleStartCapture(i: number, sourceId: string) {
+    // See isSourceSaved()'s own doc comment for the real bug this guards
+    // against.
+    if (!isSourceSaved(initial.sources, sourceId)) {
+      setRowCapture(i, { status: "error", message: "Save config first, then try Capture login again — this source hasn't been saved yet." });
+      return;
+    }
     setRowCapture(i, { status: "starting" });
     const result = await startCaptureAction(sourceId);
     if (!result.ok) {
@@ -2125,91 +1994,25 @@ export function ConfigClient({
     setApiKeyState({ status: "success" });
   }
 
-  // -- Extract from resume/link ("resume-link-ui" story) -------------------
-  // Populates DRAFT profile.roles/skills only, MERGED (not replaced) via
-  // mergeDedupe() — never auto-applied, never persisted until the user's
-  // own Save click below.
-  const [resumeFile, setResumeFile] = useState<File | null>(null);
-  const [linksText, setLinksText] = useState("");
-  const [extractState, setExtractState] = useState<ExtractUIState>({ status: "idle" });
-  // resume-store-multi-resume-and-tailoring story: one status per stored
-  // resume id (each row's own "Remove" button), same keyed-by-id pattern
-  // gmailAssignState above already uses for per-source-row status.
-  const [removeResumeState, setRemoveResumeState] = useState<Record<string, RemoveResumeUIState>>({});
-
-  function handleResumeFileChange(e: ChangeEvent<HTMLInputElement>) {
-    setResumeFile(e.target.files?.[0] ?? null);
-  }
-
-  async function handleExtract() {
-    setExtractState({ status: "extracting" });
-    const formData = new FormData();
-    if (resumeFile) formData.set("resumeFile", resumeFile);
-    formData.set("links", linksText);
-
-    const result = await extractProfileFromResumeAction(formData);
-    if (!result.ok) {
-      setExtractState({ status: "error", message: result.error });
-      return;
-    }
-
-    // Merge, never replace — extracted roles/skills are additive enrichment
-    // of whatever's already in the draft (which may itself hold unsaved
-    // hand-edits), deliberately unlike role-templates' overwrite-on-apply.
-    // The new resume record is APPENDED to draft.applyProfile.resumes too
-    // (not just shown as a status message) — this action already wrote it
-    // to config.json directly, and draft needs to reflect that NOW so a
-    // later "Save config" click (built from draft, see draftToEdits())
-    // doesn't overwrite applyProfile with a stale, pre-upload resumes list
-    // that drops it — same "keep draft and disk in sync after a direct
-    // write" discipline upsertSettingPair()'s own doc comment documents
-    // for Capture Login.
-    setDraft((prev) => ({
-      ...prev,
-      profile: {
-        ...prev.profile,
-        roles: mergeDedupe(prev.profile.roles, result.data.roles),
-        skills: mergeDedupe(prev.profile.skills, result.data.skills),
-      },
-      applyProfile: result.data.resume ? { ...prev.applyProfile, resumes: [...prev.applyProfile.resumes, result.data.resume] } : prev.applyProfile,
-    }));
-    setExtractState({
-      status: "success",
-      warnings: result.data.warnings,
-      resumeSaved: result.data.resumeSaved,
-      resumeSaveError: result.data.resumeSaveError,
-    });
-    setResumeFile(null);
-  }
-
-  async function handleRemoveResume(resumeId: string) {
-    setRemoveResumeState((prev) => ({ ...prev, [resumeId]: { status: "removing" } }));
-    const result = await removeResumeAction(resumeId);
-    if (!result.ok) {
-      setRemoveResumeState((prev) => ({ ...prev, [resumeId]: { status: "error", message: result.error } }));
-      return;
-    }
-    setDraft((prev) => ({ ...prev, applyProfile: { ...prev.applyProfile, resumes: prev.applyProfile.resumes.filter((r) => r.id !== resumeId) } }));
-    setRemoveResumeState((prev) => ({ ...prev, [resumeId]: { status: "idle" } }));
-  }
-
-  // deep-dive-audit-and-testing-framework epic, clean-and-guard-profile-
-  // data-quality story: a WARNING, never a save-blocker -- a title-like
-  // phrase genuinely also being a real skill is rare but possible, so the
-  // owner decides, save is never prevented. See profile-data-quality.ts's
-  // own header comment for the live-verified contamination this catches.
-  const roleSkillOverlap = useMemo(
-    () => findRoleSkillOverlap(draft.profile.roles, draft.profile.skills),
-    [draft.profile.roles, draft.profile.skills],
-  );
-
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
     setSavedAt(null);
     const edits = draftToEdits(draft);
+    const previous = savedAutomation.current;
+    if (draft.submitPolicy !== previous.submitPolicy && draft.submitPolicy) {
+      const { dailyCap, ...policy } = draft.submitPolicy;
+      edits.submitPolicy = { ...policy, dailyCap: dailyCap.trim() ? draftNumber(dailyCap) : undefined };
+    }
+    const autoFirePatch: Record<string, unknown> = {};
+    if (draft.autoFire.killSwitch !== previous.autoFire.killSwitch) autoFirePatch.killSwitch = draft.autoFire.killSwitch;
+    if (draft.autoFire.rules !== previous.autoFire.rules) {
+      autoFirePatch.rules = draft.autoFire.rules.map((rule) => ({
+        ...rule, minApprovals: draftNumber(rule.minApprovals), dailyCap: draftNumber(rule.dailyCap),
+      }));
+    }
     startTransition(async () => {
-      const result = await saveConfigAction(edits);
+      const result = await saveConfigAction(edits, Object.keys(autoFirePatch).length ? autoFirePatch : undefined);
       if (!result.ok) {
         setError(result.error);
         return;
@@ -2220,7 +2023,8 @@ export function ConfigClient({
       // save (it always should — saveConfig() never drops a group this
       // form itself sent), falling back to the first group otherwise.
       const selectedGroupId = draft.selectedGroupId;
-      setDraft({ ...configToDraft(result.data), selectedGroupId: result.data.groups.some((g) => g.id === selectedGroupId) ? selectedGroupId : (result.data.groups[0]?.id ?? "") });
+      savedAutomation.current = configToDraft(result.data);
+      setDraft({ ...savedAutomation.current, selectedGroupId: result.data.groups.some((g) => g.id === selectedGroupId) ? selectedGroupId : (result.data.groups[0]?.id ?? "") });
       setSavedAt(Date.now());
     });
   }
@@ -2230,118 +2034,33 @@ export function ConfigClient({
       {error && (
         <div
           role="alert"
-          className="whitespace-pre-wrap rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800"
+          className="whitespace-pre-wrap rounded-md border border-theme-err-border bg-theme-err-bg p-3 text-sm text-theme-err-fg"
         >
           {error}
         </div>
       )}
       {savedAt && !error && (
-        <div role="status" className="rounded-md border border-green-300 bg-green-50 p-3 text-sm text-green-800">
+        <div role="status" className="rounded-md border border-theme-ok-border bg-theme-ok-bg p-3 text-sm text-theme-ok-fg">
           Saved.
         </div>
       )}
       {gmailBanner?.kind === "connected" && (
-        <div role="status" className="rounded-md border border-green-300 bg-green-50 p-3 text-sm text-green-800">
+        <div role="status" className="rounded-md border border-theme-ok-border bg-theme-ok-bg p-3 text-sm text-theme-ok-fg">
           Gmail connected.
         </div>
       )}
       {gmailBanner?.kind === "error" && (
-        <div role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800">
+        <div role="alert" className="rounded-md border border-theme-err-border bg-theme-err-bg p-3 text-sm text-theme-err-fg">
           Gmail connection failed ({gmailBanner.code}). See docs/gmail-oauth-setup.md, or try again.
         </div>
       )}
 
-      {activeSection === "profile" && (
+      {sections.includes("llm") && (
       <section className={sectionClass}>
-        <h2 className="text-lg font-semibold text-theme-text">Profile</h2>
+        <h2 className="text-lg font-semibold text-theme-text">LLM API key</h2>
         <div className="mt-3 flex flex-col gap-3">
-          <label>
-            <span className={labelClass}>Name</span>
-            <input
-              type="text"
-              value={draft.profile.name}
-              onChange={(e) => setDraft({ ...draft, profile: { ...draft.profile, name: e.target.value } })}
-              className={inputClass}
-            />
-          </label>
-          <StringListEditor
-            label="Roles"
-            values={draft.profile.roles}
-            onChange={(roles) => setDraft({ ...draft, profile: { ...draft.profile, roles } })}
-            placeholder="e.g. Fractional CTO"
-          />
-          <StringListEditor
-            label="Skills"
-            values={draft.profile.skills}
-            onChange={(skills) => setDraft({ ...draft, profile: { ...draft.profile, skills } })}
-            placeholder="e.g. TypeScript"
-          />
-          {roleSkillOverlap.length > 0 && (
-            <div role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800">
-              {roleSkillOverlap.length === 1
-                ? `"${roleSkillOverlap[0]}" appears in both Roles and Skills — probably a role title that landed in the wrong field.`
-                : `These appear in both Roles and Skills — probably role titles that landed in the wrong field: ${roleSkillOverlap.map((s) => `"${s}"`).join(", ")}.`}{" "}
-              You can still save as-is; this is just a heads-up.
-            </div>
-          )}
-          <label>
-            <span className={labelClass}>Timezone</span>
-            <input
-              type="text"
-              value={draft.profile.timezone}
-              onChange={(e) => setDraft({ ...draft, profile: { ...draft.profile, timezone: e.target.value } })}
-              placeholder="e.g. America/Chicago"
-              className={inputClass}
-            />
-          </label>
-
-          <CheckboxField
-            label="Set a home base (optional)"
-            checked={draft.profile.homeBaseEnabled}
-            onChange={(homeBaseEnabled) => setDraft({ ...draft, profile: { ...draft.profile, homeBaseEnabled } })}
-          />
-          {draft.profile.homeBaseEnabled && (
-            <div className="grid grid-cols-3 gap-2 pl-5">
-              <label>
-                <span className={labelClass}>City</span>
-                <input
-                  type="text"
-                  value={draft.profile.homeBaseCity}
-                  onChange={(e) =>
-                    setDraft({ ...draft, profile: { ...draft.profile, homeBaseCity: e.target.value } })
-                  }
-                  className={inputClass}
-                />
-              </label>
-              <label>
-                <span className={labelClass}>Latitude</span>
-                <input
-                  type="number"
-                  step="any"
-                  value={draft.profile.homeBaseLat}
-                  onChange={(e) =>
-                    setDraft({ ...draft, profile: { ...draft.profile, homeBaseLat: e.target.value } })
-                  }
-                  className={inputClass}
-                />
-              </label>
-              <label>
-                <span className={labelClass}>Longitude</span>
-                <input
-                  type="number"
-                  step="any"
-                  value={draft.profile.homeBaseLng}
-                  onChange={(e) =>
-                    setDraft({ ...draft, profile: { ...draft.profile, homeBaseLng: e.target.value } })
-                  }
-                  className={inputClass}
-                />
-              </label>
-            </div>
-          )}
-
-          <div className="mt-2 border-t border-theme-surface-border pt-3">
-            <span className={labelClass}>LLM provider &amp; credential</span>
+          <div>
+            <span className={labelClass}>Provider and credential</span>
             <p className="text-xs text-theme-text-dim">
               This choice saves with this form&rsquo;s Save button below.
             </p>
@@ -2415,225 +2134,23 @@ export function ConfigClient({
                   </button>
                 </div>
                 {apiKeyState.status === "success" && (
-                  <p role="status" className="mt-1 text-xs text-green-700">
+                  <p role="status" className="mt-1 text-xs text-theme-ok-fg">
                     Credential saved to .env.
                   </p>
                 )}
                 {apiKeyState.status === "error" && (
-                  <p role="alert" className="mt-1 text-xs text-red-700">
+                  <p role="alert" className="mt-1 text-xs text-theme-err-fg">
                     {apiKeyState.message}
                   </p>
                 )}
               </>
             )}
           </div>
-
-          <div className="border-t border-theme-surface-border pt-3">
-            <span className={labelClass}>Extract from resume/link</span>
-            <p className="text-xs text-theme-text-dim">
-              Sends the resume and/or link content to Anthropic&rsquo;s API using the key above. Extracted
-              roles/skills are MERGED into the Roles/Skills fields above (existing entries are kept, never
-              overwritten) — review and edit as needed, nothing is saved until you click &ldquo;Save
-              config&rdquo; below. GitHub profiles and personal portfolio/blog links work well; LinkedIn
-              links are not reliably supported (bot-walled against unauthenticated fetches). Uploading a
-              resume also saves it (encrypted) so gigradar can reuse it later — e.g. a real ATS-format check
-              in prep packets, or the co-pilot's resume-vs-gig fit comparison once you have 2+ on file —
-              without asking you to re-upload every time. Each upload ADDS a new stored resume; nothing is
-              overwritten, so you can keep a general resume alongside role-specific tailored versions.
-            </p>
-            {draft.applyProfile.resumes.length > 0 && (
-              <ul className="mt-2 flex flex-col gap-1.5">
-                {draft.applyProfile.resumes.map((r) => {
-                  const rowState = removeResumeState[r.id] ?? { status: "idle" as const };
-                  return (
-                    <li
-                      key={r.id}
-                      className="flex items-center gap-2 rounded-md border border-theme-surface-border bg-theme-surface-raised px-3 py-2 text-xs text-theme-text"
-                    >
-                      <span role="status" className="flex-1 truncate">
-                        {r.label} <span className="text-theme-text-dim">— uploaded {new Date(r.uploadedAt).toLocaleDateString()}</span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveResume(r.id)}
-                        disabled={rowState.status === "removing"}
-                        className="shrink-0 font-medium text-red-600 hover:underline disabled:opacity-50"
-                      >
-                        {rowState.status === "removing" ? "Removing…" : "Remove"}
-                      </button>
-                      {rowState.status === "error" && (
-                        <span role="alert" className="text-red-700">
-                          {rowState.message}
-                        </span>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            <div className="mt-2 flex flex-col gap-2">
-              <label>
-                <span className={labelClass}>Resume (PDF or plain text)</span>
-                <input
-                  type="file"
-                  accept=".pdf,application/pdf,.txt,text/plain"
-                  onChange={handleResumeFileChange}
-                  className={inputClass}
-                />
-              </label>
-              <label>
-                <span className={labelClass}>Links (one per line)</span>
-                <textarea
-                  value={linksText}
-                  onChange={(e) => setLinksText(e.target.value)}
-                  placeholder={"https://github.com/yourhandle\nhttps://yourportfolio.dev"}
-                  rows={3}
-                  className={inputClass}
-                />
-              </label>
-              <button
-                type="button"
-                onClick={handleExtract}
-                disabled={extractState.status === "extracting" || (!resumeFile && linksText.trim() === "")}
-                className={`self-start ${captureButtonClass}`}
-              >
-                {extractState.status === "extracting" ? "Extracting…" : "Extract from resume/link"}
-              </button>
-            </div>
-            {extractState.status === "success" && (
-              <div className="mt-2">
-                <p role="status" className="text-xs text-green-700">
-                  Extracted roles/skills merged into the fields above — review, edit, then Save.
-                </p>
-                {extractState.resumeSaved && (
-                  <p role="status" className="text-xs text-green-700">
-                    Resume saved.
-                  </p>
-                )}
-                {extractState.resumeSaveError && (
-                  <p role="alert" className="text-xs text-amber-700">
-                    {extractState.resumeSaveError}
-                  </p>
-                )}
-                {extractState.warnings.length > 0 && (
-                  <ul className="mt-1 flex flex-col gap-0.5">
-                    {extractState.warnings.map((w, i) => (
-                      // Index keys are acceptable here: this is a fresh,
-                      // append-only list rendered once per successful
-                      // extraction, never reordered/edited in place.
-                      // eslint-disable-next-line react/no-array-index-key
-                      <li key={i} role="alert" className="text-xs text-amber-700">
-                        {w}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-            {extractState.status === "error" && (
-              <p role="alert" className="mt-1 text-xs text-red-700">
-                {extractState.message}
-              </p>
-            )}
-          </div>
         </div>
       </section>
       )}
 
-      {activeSection === "groups" && (
-      <section className={sectionClass}>
-        <h2 className="text-lg font-semibold text-theme-text">Groups (searches)</h2>
-        <p className="text-xs text-theme-text-dim">
-          Each group is an independent search with its own Needs/Role area/scoring below — a gig can clear zero,
-          one, or several at once, sharing the same tracked-gig pool and the same &ldquo;apply once&rdquo; status.
-          Sources are shared across every group by default; scope a source to specific groups in the Sources
-          section below.
-        </p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {draft.groups.map((g) => (
-            <button
-              key={g.id}
-              type="button"
-              onClick={() => setDraft({ ...draft, selectedGroupId: g.id })}
-              className={`rounded-md border px-3 py-1.5 text-sm font-medium ${
-                g.id === draft.selectedGroupId
-                  ? "border-brand-accent bg-brand-accent text-brand-bg"
-                  : "border-theme-surface-border text-theme-text hover:bg-theme-surface-raised"
-              }`}
-            >
-              {g.label || "(untitled group)"}
-            </button>
-          ))}
-        </div>
-        <div className="mt-3 flex items-end gap-2">
-          <label className="flex-1">
-            <span className={labelClass}>New group name</span>
-            <input
-              type="text"
-              value={newGroupLabel}
-              placeholder="e.g. Drone Photography"
-              onChange={(e) => setNewGroupLabel(e.target.value)}
-              className={inputClass}
-            />
-          </label>
-          <button type="button" onClick={handleAddGroup} disabled={!newGroupLabel.trim()} className={captureButtonClass}>
-            + Add group
-          </button>
-        </div>
-        {selectedGroup && (
-          <div className="mt-3 flex items-end gap-2 border-t border-theme-surface-border pt-3">
-            <label className="flex-1">
-              <span className={labelClass}>Selected group&apos;s name</span>
-              <input
-                type="text"
-                value={selectedGroup.label}
-                onChange={(e) => updateSelectedGroup((g) => ({ ...g, label: e.target.value }))}
-                className={inputClass}
-              />
-            </label>
-            <button
-              type="button"
-              onClick={() => handleRemoveGroup(selectedGroup.id)}
-              disabled={draft.groups.length <= 1}
-              title={draft.groups.length <= 1 ? "At least one group is always required" : "Remove this group"}
-              className="rounded-md border border-red-300 px-3 py-1.5 text-xs font-medium text-red-700 transition-colors hover:bg-red-50 disabled:opacity-50"
-            >
-              Remove group
-            </button>
-          </div>
-        )}
-      </section>
-      )}
-
-      {selectedGroup && activeSection === "groups" && (
-        <section className={sectionClass}>
-          <h2 className="text-lg font-semibold text-theme-text">Needs — {selectedGroup.label || "(untitled group)"}</h2>
-          <p className="text-xs text-theme-text-dim">
-            At least one engagement profile is required — this is the gate's hard constraint set. A gig is checked
-            against every profile whose engagement type it matches (a listing can clear more than one); each profile
-            has its own rate floor, so e.g. a low-ball full-time salary can be excluded even while a good hourly
-            contract rate passes.
-          </p>
-          <EngagementProfilesEditor
-            profiles={selectedGroup.needs.engagementProfiles}
-            onChange={(engagementProfiles) => updateSelectedGroup((g) => ({ ...g, needs: { ...g.needs, engagementProfiles } }))}
-          />
-          <div className="mt-3 flex flex-wrap gap-4">
-            <CheckboxField
-              label="Fresh-stage listings only"
-              checked={selectedGroup.needs.freshStageOnly}
-              onChange={(v) => updateSelectedGroup((g) => ({ ...g, needs: { ...g.needs, freshStageOnly: v } }))}
-            />
-            <CheckboxField
-              label="Remote only"
-              checked={selectedGroup.needs.remoteOnly}
-              onChange={(v) => updateSelectedGroup((g) => ({ ...g, needs: { ...g.needs, remoteOnly: v } }))}
-            />
-          </div>
-        </section>
-      )}
-
-      {activeSection === "sources" && (
+      {sections.includes("connections") && (
       <section className={sectionClass}>
         <h2 className="text-lg font-semibold text-theme-text">Google connection</h2>
         <p className="mt-1 text-sm text-theme-text-dim">
@@ -2642,7 +2159,7 @@ export function ConfigClient({
           password/2FA re-entry every time.
         </p>
         {googleConnected === true && googleCaptureState.status === "idle" && (
-          <p role="status" className="mt-2 text-xs text-green-700">
+          <p role="status" className="mt-2 text-xs text-theme-ok-fg">
             Connected — re-capture below if it stops working for a source.
           </p>
         )}
@@ -2671,15 +2188,33 @@ export function ConfigClient({
       </section>
       )}
 
-      {activeSection === "sources" && (
+      {sections.includes("connections") && (
       <section className={sectionClass}>
         <h2 className="text-lg font-semibold text-theme-text">Sources</h2>
         <div className="mt-3 flex flex-col gap-4">
           {draft.sources.map((source, i) => (
             // eslint-disable-next-line react/no-array-index-key
-            <div key={i} className="group rounded-md border border-theme-surface-border p-3">
-              <div className="flex items-end gap-3">
-                <label className="flex-1">
+            <details
+              key={i}
+              open={source.id.trim().length === 0}
+              className="group rounded-md border border-theme-surface-border open:bg-theme-surface"
+            >
+              <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 rounded-md px-3 py-2 transition-colors hover:bg-theme-surface-raised [&::-webkit-details-marker]:hidden">
+                <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0 text-theme-text-dim transition-transform duration-200 ease-out group-open:rotate-90 motion-reduce:transition-none">
+                  <path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <span className="min-w-0 flex-1 truncate font-medium text-theme-text">
+                  {KNOWN_SOURCES.find((known) => known.id === source.id)?.label ?? (source.id || "New source")}
+                </span>
+                <SourceSummaryStatus
+                  source={source}
+                  readiness={sessionReadiness[source.id]}
+                  hasOpenIssue={sourcesWithOpenIssues.has(source.id)}
+                />
+              </summary>
+              <div className="border-t border-theme-surface-border p-3">
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="min-w-48 flex-1">
                   <span className={labelClass}>Source</span>
                   {source.isCustom || source.isGmailDigest ? (
                     <input
@@ -2724,7 +2259,7 @@ export function ConfigClient({
                   hasOpenIssue={sourcesWithOpenIssues.has(source.id)}
                   onStartCapture={() => handleStartCapture(i, source.id)}
                 />
-                {source.id.trim().length > 0 && <ContextualChatTrigger kind="source" itemKey={source.id} label={source.id} />}
+                {source.id.trim().length > 0 && <OpenInT3Link kind="source" itemKey={source.id} label={source.id} />}
                 <CheckboxField
                   label="Enabled"
                   checked={source.enabled}
@@ -2759,12 +2294,24 @@ export function ConfigClient({
                 />
                 <button
                   type="button"
-                  onClick={() => setDraft({ ...draft, sources: draft.sources.filter((_, idx) => idx !== i) })}
-                  className="shrink-0 text-xs text-red-600 hover:underline"
+                  onClick={() => {
+                    if (armedRemove !== i) {
+                      setArmedRemove(i);
+                      return;
+                    }
+                    setArmedRemove(null);
+                    setDraft({ ...draft, sources: draft.sources.filter((_, idx) => idx !== i) });
+                  }}
+                  onBlur={() => setArmedRemove((current) => (current === i ? null : current))}
+                  aria-label={armedRemove === i ? `Confirm: remove ${source.id || "this source"}` : `Remove ${source.id || "this source"}`}
+                  className={`shrink-0 rounded-md px-2 py-1 text-xs ${armedRemove === i ? "border border-theme-err-border bg-theme-err-bg font-medium text-theme-err-fg" : "text-theme-tier-red hover:underline"}`}
                 >
-                  Remove source
+                  {armedRemove === i ? "Confirm remove (save to apply)" : "Remove source"}
                 </button>
               </div>
+              {source.enabled && !source.isGmailDigest && !trackerSourceIds.includes(source.id) && (
+                <TrackerIntegrationPrompt sourceId={source.id} />
+              )}
               <div className="mt-2">
                 <SettingsEditor
                   pairs={source.settings}
@@ -2822,13 +2369,13 @@ export function ConfigClient({
                     {testExtractionState[i]?.status === "testing" ? "Testing…" : "Test extraction now"}
                   </button>
                   {testExtractionState[i]?.status === "done" && (
-                    <p role="status" className="mt-1 text-xs text-green-700">
+                    <p role="status" className="mt-1 text-xs text-theme-ok-fg">
                       {testExtractionState[i]?.count} listing(s) found
                       {(testExtractionState[i]?.titles?.length ?? 0) > 0 && <>: {testExtractionState[i]?.titles.join(", ")}</>}
                     </p>
                   )}
                   {testExtractionState[i]?.status === "error" && (
-                    <p role="alert" className="mt-1 text-xs text-red-700">
+                    <p role="alert" className="mt-1 text-xs text-theme-err-fg">
                       {testExtractionState[i]?.message}
                     </p>
                   )}
@@ -2887,19 +2434,19 @@ export function ConfigClient({
                       )}
                       {gmailAssignState[i]?.status === "assigning" && <p className="text-xs text-theme-text-dim">Assigning…</p>}
                       {gmailAssignState[i]?.status === "error" && (
-                        <p role="alert" className="text-xs text-red-700">
+                        <p role="alert" className="text-xs text-theme-err-fg">
                           {gmailAssignState[i]?.message}
                         </p>
                       )}
                     </div>
                   )}
                   {gmailConnectedSourceIds.has(source.id) && (
-                    <p role="status" className="mt-1 text-xs text-green-700">
+                    <p role="status" className="mt-1 text-xs text-theme-ok-fg">
                       Connected
                     </p>
                   )}
                   {gmailConnectState[i]?.status === "error" && (
-                    <p role="alert" className="mt-1 text-xs text-red-700">
+                    <p role="alert" className="mt-1 text-xs text-theme-err-fg">
                       {gmailConnectState[i]?.message}
                     </p>
                   )}
@@ -2926,6 +2473,7 @@ export function ConfigClient({
                     onActivate={() => setActiveEmbeddedCaptureKey(`row-${i}`)}
                     onRelease={() => setActiveEmbeddedCaptureKey(null)}
                     onCaptured={(result) => handleEmbeddedCaptured(i, source.id, result)}
+                    isSaved={isSourceSaved(initial.sources, source.id)}
                   />
                 ) : (
                   <CaptureLoginControl
@@ -2950,7 +2498,8 @@ export function ConfigClient({
               {SOURCES_OFFERING_GOOGLE_SSO.includes(source.id) && googleConnected === true && (
                 <p className="mt-1 text-xs text-theme-text-dim">Will reuse your saved Google connection above.</p>
               )}
-            </div>
+              </div>
+            </details>
           ))}
           <div className="flex items-end gap-2">
             <label className="flex-1">
@@ -2988,201 +2537,30 @@ export function ConfigClient({
               + Add email digest source
             </button>
           </div>
+          {/* PANT-1941: a saved source or tracker on a platform with no account entry offers to create one. */}
+          <AccountOffersBanner offers={accountOffers} />
         </div>
       </section>
       )}
 
-      {selectedGroup && activeSection === "groups" && (
+      {sections.includes("automation") && (
         <section className={sectionClass}>
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold text-theme-text">Role area (optional) — {selectedGroup.label || "(untitled group)"}</h2>
-            <CheckboxField
-              label="Configure role-area filtering"
-              checked={selectedGroup.roleArea.enabled}
-              onChange={(enabled) => updateSelectedGroup((g) => ({ ...g, roleArea: { ...g.roleArea, enabled } }))}
+          <h2 className="text-lg font-semibold text-theme-text">Application analytics</h2>
+          <label>
+            <span className={labelClass}>Minimum applications per ranked group</span>
+            <input
+              type="number"
+              min={1}
+              step={1}
+              value={draft.analyticsMinimumApplications}
+              onChange={(event) => setDraft({ ...draft, analyticsMinimumApplications: event.target.value })}
+              className={inputClass}
             />
-          </div>
-          <p className="text-xs text-theme-text-dim">
-            Left off, every gig tiers &quot;yellow&quot; — the do-nothing default, not an error.
-          </p>
-          <div className="mt-3 flex items-end gap-2">
-            <label className="flex-1">
-              <span className={labelClass}>Start from a template</span>
-              <select
-                value={selectedTemplateId}
-                onChange={(e) => setSelectedTemplateId(e.target.value)}
-                className={inputClass}
-              >
-                {ROLE_TEMPLATES.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button type="button" onClick={handleApplyTemplate} className={captureButtonClass}>
-              Apply
-            </button>
-          </div>
-          {selectedGroup.roleArea.enabled && (
-            <div className="mt-3 flex flex-col gap-3">
-              <StringListEditor
-                label="Core titles (unambiguous title matches — always GREEN)"
-                values={selectedGroup.roleArea.coreTitles}
-                onChange={(coreTitles) => updateSelectedGroup((g) => ({ ...g, roleArea: { ...g.roleArea, coreTitles } }))}
-              />
-              <StringListEditor
-                label="Keywords (broader green signals)"
-                values={selectedGroup.roleArea.keywords}
-                onChange={(keywords) => updateSelectedGroup((g) => ({ ...g, roleArea: { ...g.roleArea, keywords } }))}
-              />
-              <StringListEditor
-                label="Red keywords (title-only hard stop, unless a core title also matches)"
-                values={selectedGroup.roleArea.redKeywords}
-                onChange={(redKeywords) => updateSelectedGroup((g) => ({ ...g, roleArea: { ...g.roleArea, redKeywords } }))}
-              />
-            </div>
-          )}
-          <div className="mt-3 border-t border-theme-surface-border pt-3">
-            <CheckboxField
-              label="Double-check matches with AI (catches keyword false positives)"
-              checked={selectedGroup.aiVerify}
-              onChange={(aiVerify) => updateSelectedGroup((g) => ({ ...g, aiVerify }))}
-            />
-            <p className="mt-1 text-xs text-theme-text-dim">
-              Keyword matching alone can green-tier the wrong role type — e.g. &quot;Interim Finance Director&quot; matching
-              only because &quot;interim&quot; is a green keyword. Turning this on spends one extra LLM call per already-
-              matched gig each scan to double-check its actual role type before counting it as a real match. Requires an
-              LLM credential (Settings below); silently skipped with the heuristic result standing if none is configured.
-            </p>
-          </div>
-          <div className="mt-3 border-t border-theme-surface-border pt-3">
-            <label>
-              <span className={labelClass}>How GREEN/YELLOW/RED is decided</span>
-              <select
-                value={selectedGroup.tierScoring.kind}
-                onChange={(e) => updateSelectedGroup((g) => ({ ...g, tierScoring: { ...g.tierScoring, kind: e.target.value as DraftTierScoring["kind"] } }))}
-                className={inputClass}
-              >
-                <option value="keyword">Keywords (default — core titles / keywords / red keywords above)</option>
-                <option value="score-threshold">Score threshold (fixed cutoffs on the match score, 0–1)</option>
-                <option value="percentile">Percentile (ranked against your other currently-tracked matches)</option>
-              </select>
-            </label>
-            {selectedGroup.tierScoring.kind === "score-threshold" && (
-              <div className="mt-2 flex gap-2">
-                <label className="flex-1">
-                  <span className={labelClass}>Green at/above</span>
-                  <input
-                    type="text"
-                    value={selectedGroup.tierScoring.green}
-                    onChange={(e) => updateSelectedGroup((g) => ({ ...g, tierScoring: { ...g.tierScoring, green: e.target.value } }))}
-                    className={inputClass}
-                  />
-                </label>
-                <label className="flex-1">
-                  <span className={labelClass}>Yellow at/above</span>
-                  <input
-                    type="text"
-                    value={selectedGroup.tierScoring.yellow}
-                    onChange={(e) => updateSelectedGroup((g) => ({ ...g, tierScoring: { ...g.tierScoring, yellow: e.target.value } }))}
-                    className={inputClass}
-                  />
-                </label>
-              </div>
-            )}
-            {selectedGroup.tierScoring.kind === "percentile" && (
-              <div className="mt-2 flex gap-2">
-                <label className="flex-1">
-                  <span className={labelClass}>Green at/above percentile</span>
-                  <input
-                    type="text"
-                    value={selectedGroup.tierScoring.greenPercentile}
-                    onChange={(e) => updateSelectedGroup((g) => ({ ...g, tierScoring: { ...g.tierScoring, greenPercentile: e.target.value } }))}
-                    className={inputClass}
-                  />
-                </label>
-                <label className="flex-1">
-                  <span className={labelClass}>Yellow at/above percentile</span>
-                  <input
-                    type="text"
-                    value={selectedGroup.tierScoring.yellowPercentile}
-                    onChange={(e) => updateSelectedGroup((g) => ({ ...g, tierScoring: { ...g.tierScoring, yellowPercentile: e.target.value } }))}
-                    className={inputClass}
-                  />
-                </label>
-              </div>
-            )}
-            <p className="mt-1 text-xs text-theme-text-dim">
-              {selectedGroup.tierScoring.kind === "keyword" &&
-                "The default — tier comes from the core titles/keywords/red keywords above, not the numeric match score."}
-              {selectedGroup.tierScoring.kind === "score-threshold" &&
-                "Tier comes from the match score (rate/fit/hours/freshness, 0–1) crossing these fixed cutoffs instead of keywords — green must be >= yellow."}
-              {selectedGroup.tierScoring.kind === "percentile" &&
-                "Tier comes from how this gig's score ranks against your OTHER currently-tracked, undecided gigs for this search — e.g. 80 means \"top 20% is green.\" Ranking is approximate with few tracked gigs and improves as more accumulate. Green percentile must be >= yellow percentile."}
-            </p>
-          </div>
+          </label>
         </section>
       )}
 
-      {activeSection === "schedule" && (
-        <section className={sectionClass}>
-        <h2 className="text-lg font-semibold text-theme-text">Schedule (optional)</h2>
-        <label>
-          <span className={labelClass}>Cron expression</span>
-          <input
-            type="text"
-            value={draft.schedule}
-            placeholder="e.g. 0 9 * * * (leave blank for no scheduled runs)"
-            onChange={(e) => setDraft({ ...draft, schedule: e.target.value })}
-            className={inputClass}
-          />
-        </label>
-        <p className="mt-3 text-xs text-theme-text-dim">
-          Only take effect while the scheduler (<code>npm run scheduler</code>) is running.
-        </p>
-        <div className="mt-2 flex flex-col gap-2">
-          <CheckboxField
-            label="Auto-draft new green-tier matches each scan"
-            checked={draft.autoDraftOnScan}
-            onChange={(v) => setDraft({ ...draft, autoDraftOnScan: v })}
-          />
-          <CheckboxField
-            label="Notify (desktop) on new green-tier matches each scan"
-            checked={draft.notifyOnGreenMatch}
-            onChange={(v) => setDraft({ ...draft, notifyOnGreenMatch: v })}
-          />
-          <CheckboxField
-            label="Auto-generate a prep packet when marking a gig Applied"
-            checked={draft.autoPrepOnApply}
-            onChange={(v) => setDraft({ ...draft, autoPrepOnApply: v })}
-          />
-          <CheckboxField
-            label="Auto-approve config changes the chat co-pilot proposes"
-            checked={draft.chatAutoApproveConfigEdits}
-            onChange={(v) => setDraft({ ...draft, chatAutoApproveConfigEdits: v })}
-          />
-        </div>
-        {draft.chatAutoApproveConfigEdits && (
-          <p className="mt-2 text-xs text-theme-text-dim">
-            Off by default — with this on, when you ask the chat co-pilot (/chat) to change a config setting
-            (rate floors, keywords, group toggles, etc.), it applies the change immediately instead of waiting
-            for your approval. You&apos;ll still see a clear warning banner naming exactly what changed. Every
-            other chat action (marking a gig applied, generating a draft, running a scan, adding a source) still
-            always requires your explicit approval — this only affects config-edit proposals.
-          </p>
-        )}
-        {draft.autoPrepOnApply && (
-          <p className="mt-2 text-xs text-theme-text-dim">
-            Off by default — this makes a real LLM call the moment a gig's status changes to Applied (skipped if
-            one already exists). Turn off any time; you can still generate a prep packet manually from the
-            dashboard.
-          </p>
-        )}
-      </section>
-      )}
-
-      {activeSection === "automation" && (
+      {sections.includes("automation") && (
       <section className={sectionClass}>
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold text-theme-text">Apply profile (optional)</h2>
@@ -3198,7 +2576,7 @@ export function ConfigClient({
           this is configured. Encrypted at rest like every other field in <code>config.json</code>.
         </p>
         {draft.applyProfile.enabled && (
-          <div className="mt-3 grid grid-cols-2 gap-3">
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label>
               <span className={labelClass}>Email</span>
               <input
@@ -3234,6 +2612,30 @@ export function ConfigClient({
               />
             </label>
             <label>
+              <span className={labelClass}>Booking URL</span>
+              <input type="url" className={inputClass} value={draft.applyProfile.bookingUrl}
+                onChange={(e) => setDraft({ ...draft, applyProfile: { ...draft.applyProfile, bookingUrl: e.target.value } })} />
+            </label>
+            <details>
+              <summary>Meeting-specific booking URLs</summary>
+              {ROUND_TYPES.map((type) => (
+                <label key={type} className="block">
+                  <span className={labelClass}>Booking URL for {ROUND_TYPE_LABELS[type]}</span>
+                  <input type="url" className={inputClass} value={draft.applyProfile.meetingBookingUrls[type] ?? ""}
+                    onChange={(e) => setDraft({
+                      ...draft,
+                      applyProfile: { ...draft.applyProfile, meetingBookingUrls: { ...draft.applyProfile.meetingBookingUrls, [type]: e.target.value } },
+                    })} />
+                </label>
+              ))}
+            </details>
+            <label>
+              <span className={labelClass}>Proposed times if no booking URL applies</span>
+              <textarea className={inputClass} placeholder="2026-12-10T15:30:00Z (one ISO timestamp per line)"
+                value={draft.applyProfile.proposedMeetingTimes}
+                onChange={(e) => setDraft({ ...draft, applyProfile: { ...draft.applyProfile, proposedMeetingTimes: e.target.value } })} />
+            </label>
+            <label>
               <span className={labelClass}>Rate anchor ($/hr)</span>
               <input
                 type="number"
@@ -3244,7 +2646,7 @@ export function ConfigClient({
                 className={inputClass}
               />
             </label>
-            <label className="col-span-2">
+            <label className="col-span-full">
               <span className={labelClass}>Headline</span>
               <input
                 type="text"
@@ -3255,7 +2657,7 @@ export function ConfigClient({
                 className={inputClass}
               />
             </label>
-            <label className="col-span-2">
+            <label className="col-span-full">
               <span className={labelClass}>Bio</span>
               <textarea
                 value={draft.applyProfile.bio}
@@ -3266,7 +2668,7 @@ export function ConfigClient({
                 className={inputClass}
               />
             </label>
-            <div className="col-span-2">
+            <div className="col-span-full">
               <StringListEditor
                 label="Other links (portfolio, GitHub, personal site, etc.)"
                 values={draft.applyProfile.links}
@@ -3283,22 +2685,30 @@ export function ConfigClient({
       </section>
       )}
 
-      {activeSection === "automation" && (
+      {sections.includes("automation") && (
       <section className={sectionClass}>
-        <h2 className="text-lg font-semibold text-theme-text">Auto-fire (optional)</h2>
+        <h2 className="text-lg font-semibold text-theme-text">Submit policy</h2>
+        <SubmitPolicyEditor draft={draft} onChange={(submitPolicy) => setDraft({ ...draft, submitPolicy })} />
+        <h3 className="mt-5 font-semibold text-theme-text">Graduated rules</h3>
         <p className="text-xs text-theme-text-dim">
           Real, automatic application submission — off by default, and gated: a rule only ever fires once
           you&apos;ve manually approved at least its own <code>minApprovals</code> drafts for that exact
           source/tier pair. See docs/ARCHITECTURE.md for the full trust/decision-tree contract.
         </p>
 
-        <div className="mt-3 rounded-md border border-red-200 bg-red-50 p-3">
+        <div className="mt-3 rounded-md border border-theme-err-border bg-theme-err-bg p-3">
           <CheckboxField
-            label="Kill switch — force-disable ALL auto-fire, regardless of the rules below"
+            label="Kill switch (stop all automatic submissions)"
             checked={draft.autoFire.killSwitch}
             onChange={(killSwitch) => setDraft({ ...draft, autoFire: { ...draft.autoFire, killSwitch } })}
-            labelClassName="text-red-900"
+            labelClassName="text-theme-err-fg"
           />
+          {initial.autoFire?.killSwitchSetBy && (
+            <p className="mt-1 text-xs text-theme-err-fg">
+              Last {initial.autoFire.killSwitch ? "turned on" : "turned off"} by {initial.autoFire.killSwitchSetBy === "owner" ? "you" : "an agent"}
+              {initial.autoFire.killSwitchSetAt ? ` at ${new Date(initial.autoFire.killSwitchSetAt).toLocaleString()}` : ""}. Agents can turn it on; only you can turn it off.
+            </p>
+          )}
         </div>
 
         <AutoFireRulesEditor
@@ -3309,42 +2719,12 @@ export function ConfigClient({
       </section>
       )}
 
-      {activeSection === "appearance" && (
-      <section className={sectionClass}>
-        <h2 className="text-lg font-semibold text-theme-text">Appearance</h2>
-        <p className="text-xs text-theme-text-dim">
-          Sets the favicon and the small mark next to &quot;gigradar&quot; in the nav — cosmetic only, no
-          functional effect. This is a per-install preference (whoever's config.json this is), not shared with
-          anyone else running gigradar.
-        </p>
-        <div className="mt-3">
-          <IconPicker value={draft.appIcon} onChange={(appIcon) => setDraft({ ...draft, appIcon })} />
-        </div>
-        <p className="mt-3 text-xs text-theme-text-dim">
-          Have an opinion, or an idea for another one?{" "}
-          <a
-            href="https://github.com/mdostal/gigradar/discussions/20"
-            target="_blank"
-            rel="noreferrer noopener"
-            className="underline hover:text-theme-text"
-          >
-            Vote / suggest icons on GitHub Discussions
-          </a>
-          .
-        </p>
-        <h3 className="mt-4 text-sm font-semibold text-theme-text">Theme</h3>
-        <p className="text-xs text-theme-text-dim">Which visual style to render the Dashboard, Config, and Issues pages in.</p>
-        <div className="mt-2">
-          <ThemePicker value={draft.uiTheme} onChange={(uiTheme) => setDraft({ ...draft, uiTheme })} />
-        </div>
-      </section>
-      )}
 
       <div>
         <button
           type="submit"
           disabled={isPending}
-          className="rounded-md border border-brand-accent bg-brand-accent px-4 py-2 text-sm font-medium text-brand-bg transition-colors hover:bg-brand-accent/90 disabled:opacity-50"
+          className="rounded-md border border-brand-accent bg-brand-accent px-4 py-2 text-sm font-medium text-theme-accent-ink transition-colors hover:bg-brand-accent/90 disabled:opacity-50"
         >
           {isPending ? "Saving…" : "Save config"}
         </button>

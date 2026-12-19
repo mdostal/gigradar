@@ -1,0 +1,40 @@
+{
+  "profile": {
+    "firstName": "Jordan",
+    "lastName": "Sample",
+    "fullName": "Jordan Sample",
+    "email": "jordan.sample@example.com",
+    "phone": "5550100123",
+    "linkedInUrl": "https://www.linkedin.com/in/jordan-sample-example",
+    "city": "Springfield"
+  },
+  "answers": [
+    { "id": "ans-work-auth", "question": "Are you legally authorized to work in the United States?", "answer": "Yes" },
+    { "id": "ans-sponsorship", "question": "Will you now or in the future require sponsorship for employment visa status?", "answer": "No" },
+    { "id": "ans-salary", "question": "What is your desired salary?", "answer": "$290,000" },
+    { "id": "ans-hourly-rate", "question": "What is your hourly rate?", "answer": "$250/hr" },
+    { "id": "ans-hours", "question": "How many hours per week are you available?", "answer": "40" },
+    { "id": "ans-years-leadership", "question": "How many years of engineering leadership experience do you have?", "answer": "15" },
+    { "id": "ans-years-ml", "question": "How many years of experience do you have with machine learning?", "answer": "6" },
+    { "id": "ans-relocate", "question": "Are you willing to relocate?", "answer": "No" },
+    { "id": "ans-remote", "question": "Are you comfortable working remotely?", "answer": "Yes" },
+    { "id": "ans-hear-about", "question": "How did you hear about us?", "answer": "LinkedIn" },
+    { "id": "ans-start", "question": "When can you start?", "answer": "Within 2 weeks" },
+    { "id": "ans-fit-summary", "question": "Why are you a good fit for this engagement?", "answer": "I have led platform teams of 40+ engineers through two scale-ups and shipped agentic AI products to production." },
+    { "id": "ans-current-company", "question": "Current company", "answer": "Northwind Labs" }
+  ],
+  "resumes": [
+    { "id": "vp-engineering", "label": "VP Engineering", "text": "Jordan Sample. VP Engineering at Northwind Labs. Led 40+ engineers across platform, data and mobile." },
+    { "id": "ai-agentic", "label": "AI / Agentic", "text": "Jordan Sample. Head of AI at Northwind Labs. Built agentic LLM products and evaluation pipelines." },
+    { "id": "fractional-cto", "label": "Fractional CTO", "text": "Jordan Sample. Fractional CTO for seed to Series B startups. Northwind Labs, Contoso Health." }
+  ],
+  "resumeRules": [
+    { "pattern": "\\b(ai|ml|machine learning|agentic|llm)\\b", "resumeId": "ai-agentic" },
+    { "pattern": "\\b(fractional|interim)\\b.*\\bcto\\b|\\bcto\\b", "resumeId": "fractional-cto" },
+    { "pattern": "\\b(vp|vice president|head|director)\\b.*\\bengineering\\b", "resumeId": "vp-engineering" }
+  ],
+  "defaultResumeId": "vp-engineering",
+  "applications": [
+    { "company": "Sample Sheep Co", "title": "VP of Engineering", "url": "https://www.linkedin.com/jobs/view/1000000001", "appliedAt": "2026-08-14" }
+  ]
+}

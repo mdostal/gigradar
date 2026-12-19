@@ -59,6 +59,31 @@ function setUpFakeBrowser() {
   return { browser, page };
 }
 
+describe("a Workday career site (#463)", () => {
+  const url = "https://acme.wd5.myworkdayjobs.com/en-US/Careers";
+  const job = { title: "Adjunct Instructor", externalPath: "/job/Main-Campus/Adjunct-Instructor_JR1" };
+
+  it("is read from Workday's endpoint with no credential, browser or recipe", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ total: 1, jobPostings: [job] }));
+    const gigs = await customLlmSource.fetch(customSourceCfg({ url }), PROFILE);
+    expect(gigs).toMatchObject([{ sourceId: "monster", title: "Adjunct Instructor" }]);
+    expect(String(fetchMock.mock.calls[0]![0])).toBe("https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/Careers/jobs");
+    expect(launchMock).not.toHaveBeenCalled();
+    expect(readRecipeMock).not.toHaveBeenCalled();
+    expect(deriveRecipeAndExtractMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
+
+  it("uses the signed-in browser instead when the source is set to", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    withBrowserSessionMock.mockResolvedValue(FAKE_GIGS);
+    const cfg = customSourceCfg({ url, customAuth: "browser-session", sessionStatePath: "/x.json", allowedOrigins: ["myworkdayjobs.com"] });
+    await expect(customLlmSource.fetch(cfg, PROFILE, FAKE_CREDENTIAL)).resolves.toEqual(FAKE_GIGS);
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
+});
+
 beforeEach(() => {
   launchMock.mockReset();
   readRecipeMock.mockReset();
@@ -272,13 +297,14 @@ describe("customLlmSource.fetch: settings.customAuth === \"browser-session\"", (
     await expect(options.isAuthenticated()).resolves.toBe(true);
   });
 
-  it("passes sessionBackend:\"portunus\" through when settings.sessionBackend is portunus", async () => {
-    withBrowserSessionMock.mockResolvedValue(FAKE_GIGS);
+  it.each(["portunus", "pantheon"])("uses the %s session backend without demanding a local path", async (sessionBackend) => {
+    const cfg = authedCfg({ sessionBackend });
+    delete cfg.settings?.sessionStatePath;
+    await customLlmSource.fetch(cfg, PROFILE, FAKE_CREDENTIAL);
 
-    await customLlmSource.fetch(authedCfg({ sessionBackend: "portunus" }), PROFILE, FAKE_CREDENTIAL);
-
-    const [options] = withBrowserSessionMock.mock.calls[0] as [Record<string, unknown>, unknown];
-    expect(options.sessionBackend).toBe("portunus");
+    const [options] = withBrowserSessionMock.mock.calls[0]!;
+    expect(options.sessionBackend).toBe(sessionBackend);
+    expect(options.storageStatePathSetting).toBeUndefined();
   });
 
   it("throws a specific error (before calling withBrowserSession()) when settings.sessionStatePath is missing", async () => {

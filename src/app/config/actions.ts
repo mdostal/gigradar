@@ -1,20 +1,24 @@
 "use server";
 
+import { forgetPageReadiness } from "./readiness-cache";
 import { revalidatePath } from "next/cache";
 import { actionErr, actionOk } from "@/lib/actions/result";
 import { approvedCount } from "@/lib/apply/autofire";
+import { killSwitchPatch } from "@/lib/apply/kill-switch";
 import { checkCaptureReadiness, type CaptureReadiness } from "@/lib/auth/capture-guidance";
 import { cancelCapture, finishCapture, getCapturePage, startCapture } from "@/lib/auth/session-capture";
 import { finishEmbeddedCapture, type RawEmbeddedStorageState } from "@/lib/auth/embedded-capture";
 import { sessionBackendFrom } from "@/lib/auth/session-backend";
 import { buildAuthorizationUrl, deleteTokenSet, loadTokenSet, storeTokenSet } from "@/lib/auth/oauth2";
 import { resolveOAuthClientCredentials } from "@/lib/auth/oauth-credentials";
-import { GMAIL_PROVIDER } from "@/lib/auth/oauth-providers/gmail";
+import { GMAIL_PROVIDER, GMAIL_SEND_PROVIDER, gmailProviderFor } from "@/lib/auth/oauth-providers/gmail";
 import { resolveLlmCredential, setEnvVar } from "@/lib/config/env-store";
 import { type ConfigEdits, readRawConfig, saveConfig } from "@/lib/config/save";
-import { deleteResume, getResumePath, newResumeId, saveResume } from "@/lib/documents/resume-store";
+import { newResumeId, saveResume } from "@/lib/documents/resume-store";
+import { removeStoredResume } from "@/lib/documents/resume-ingest";
 import { extractProfile } from "@/lib/profile-ingestion/extract";
 import { customLlmSource } from "@/lib/sources/custom-llm-source";
+import { workdayBoardFromUrl } from "@/lib/sources/workday-cxs";
 import { GOOGLE_SSO_LOGIN_URL, GOOGLE_SSO_ORIGINS, SOURCES_OFFERING_GOOGLE_SSO, resolveAllowedOrigins, resolveLoginUrl } from "@/lib/sources/origins";
 import { readSessionViaPortunus, PORTUNUS_SESSION_ACCOUNT } from "@/lib/auth/session-backend";
 import type { ActionResult } from "@/lib/actions/result";
@@ -57,10 +61,16 @@ function rawSourceConfigFor(rawSources: unknown, sourceId: string): SourceConfig
  * otherwise touched here; this file never imports `process.env` or
  * load.ts's resolving reader.
  */
-export async function saveConfigAction(edits: ConfigEdits): Promise<ActionResult<Config>> {
-  const result = saveConfig(edits);
+export async function saveConfigAction(edits: ConfigEdits, autoFirePatch?: Record<string, unknown>): Promise<ActionResult<Config>> {
+  forgetPageReadiness();
+  // The dashboard is the owner's surface: a kill switch change made here is
+  // stamped with owner provenance, the only provenance allowed to clear it.
+  const patch = autoFirePatch && typeof autoFirePatch.killSwitch === "boolean"
+    ? { ...autoFirePatch, ...killSwitchPatch(autoFirePatch.killSwitch, "owner") }
+    : autoFirePatch;
+  const result = saveConfig(edits, { autoFirePatch: patch });
   if (!result.ok) return result;
-  revalidatePath("/config");
+  revalidatePath("/");
   return result;
 }
 
@@ -190,12 +200,12 @@ function withSessionStatePath(
  * Finds `sourceId`'s raw entry in `rawSources` and resolves which session
  * backend it's configured for via session-backend.ts's sessionBackendFrom()
  * — "local" (the default, when the source has no entry yet or no
- * settings.sessionBackend) or "portunus". This is deliberately a READ of
+ * settings.sessionBackend) or a configured vault. This is deliberately a READ of
  * whatever's already configured (set via the /config Settings editor, same
  * convention as every other per-source setting) — Capture Login itself
  * never lets the user pick a backend ad hoc.
  */
-function rawSessionBackendFor(rawSources: unknown, sourceId: string): "local" | "portunus" {
+function rawSessionBackendFor(rawSources: unknown, sourceId: string) {
   return sessionBackendFrom(rawSourceConfigFor(rawSources, sourceId));
 }
 
@@ -215,7 +225,7 @@ function rawSessionBackendFor(rawSources: unknown, sourceId: string): "local" | 
  * writes it back via `saveConfig()` (which itself re-reads config.json
  * fresh at write time — the same full-document-replace-on-save mechanism
  * every other write in this app uses, not a new risk class; see this
- * story's `risks` block). `revalidatePath("/config")` runs only after that
+ * story's `risks` block). `revalidatePath("/")` runs only after that
  * write actually succeeds, so a reload never serves a stale pre-capture
  * config.json from the Full Route Cache.
  *
@@ -242,6 +252,7 @@ export async function finishCaptureAction(
   captureId: string,
   sourceId: string,
 ): Promise<ActionResult<{ backend: "local"; path: string } | { backend: "portunus" }>> {
+  forgetPageReadiness();
   const raw = readRawConfig();
   const sessionBackend = rawSessionBackendFor(raw.sources, sourceId);
 
@@ -261,7 +272,7 @@ export async function finishCaptureAction(
   const saveResult = saveConfig({ sources });
   if (!saveResult.ok) return actionErr(new Error(saveResult.error));
 
-  revalidatePath("/config");
+  revalidatePath("/");
   return actionOk({ backend: "local", path: result.path });
 }
 
@@ -309,6 +320,7 @@ export async function finishEmbeddedCaptureAction(
   sourceId: string,
   rawSession: RawEmbeddedStorageState,
 ): Promise<ActionResult<{ backend: "local"; path: string } | { backend: "portunus" }>> {
+  forgetPageReadiness();
   const raw = readRawConfig();
   const cfg = rawSourceConfigFor(raw.sources, sourceId);
   const sessionBackend = rawSessionBackendFor(raw.sources, sourceId);
@@ -330,7 +342,7 @@ export async function finishEmbeddedCaptureAction(
   const saveResult = saveConfig({ sources });
   if (!saveResult.ok) return actionErr(new Error(saveResult.error));
 
-  revalidatePath("/config");
+  revalidatePath("/");
   return actionOk({ backend: "local", path: result.path });
 }
 
@@ -426,7 +438,8 @@ export async function testCustomSourceExtractionAction(
   allowedOrigins?: string[],
 ): Promise<ActionResult<{ count: number; titles: string[] }>> {
   const credential = resolveLlmCredential();
-  if (!credential) {
+  // A public Workday career site is read without an LLM.
+  if (!credential && (customAuth === "browser-session" || !workdayBoardFromUrl(url))) {
     return actionErr(new Error(MISSING_CREDENTIAL_ERROR));
   }
   if (!sourceId) {
@@ -665,7 +678,7 @@ export async function extractProfileFromResumeAction(formData: FormData): Promis
           if (!saveResult.ok) throw new Error(saveResult.error);
           resumeSaved = true;
           resume = newRecord;
-          revalidatePath("/config");
+          revalidatePath("/");
         }
       } catch (e) {
         resumeSaveError = e instanceof Error ? e.message : String(e);
@@ -690,24 +703,18 @@ export async function extractProfileFromResumeAction(formData: FormData): Promis
  * succeeded but its config-link step didn't, per
  * `extractProfileFromResumeAction()`'s own `resumeSaveError` case above) --
  * this action still cleans up that orphaned file, without touching
- * `applyProfile.resumes` (there's no record referencing it to drop).
+ * `applyProfile.resumes` (there's no record referencing it to drop). The
+ * logic lives in `removeStoredResume()` (src/lib/documents/resume-ingest.ts),
+ * shared with the MCP server's remove_resume; it refuses a resume the
+ * resume rules still name.
  */
 export async function removeResumeAction(resumeId: string): Promise<ActionResult<null>> {
   try {
-    const currentApplyProfile = rawApplyProfile(readRawConfig());
-    const existingResumes = Array.isArray(currentApplyProfile.resumes) ? (currentApplyProfile.resumes as ResumeRecord[]) : [];
-    const record = existingResumes.find((r) => r.id === resumeId);
-    deleteResume(record?.path ?? getResumePath());
-
-    if (record) {
-      const resumes = existingResumes.filter((r) => r.id !== resumeId);
-      const saveResult = saveConfig({ applyProfile: { ...currentApplyProfile, resumes } });
-      if (!saveResult.ok) return actionErr(new Error(saveResult.error));
-    }
+    removeStoredResume(resumeId);
   } catch (e) {
     return actionErr(e);
   }
-  revalidatePath("/config");
+  revalidatePath("/");
   return actionOk(null);
 }
 
@@ -758,8 +765,35 @@ export async function getAutoFireApprovedCountAction(sourceId: string, tier: Tie
 export async function startGmailOAuthAction(sourceId: string): Promise<ActionResult<{ authorizationUrl: string }>> {
   try {
     const { clientId } = resolveOAuthClientCredentials(sourceId, GMAIL_PROVIDER);
-    const { url } = buildAuthorizationUrl(GMAIL_PROVIDER, sourceId, clientId);
+    // Read-only, unless this mailbox's owner turned receipt filing on (#295).
+    const provider = gmailProviderFor(rawSourceConfigFor(readRawConfig().sources, sourceId));
+    const { url } = buildAuthorizationUrl(provider, sourceId, clientId);
     return actionOk({ authorizationUrl: url });
+  } catch (e) {
+    return actionErr(e);
+  }
+}
+
+export async function startGmailSendOAuthAction(sourceId: string): Promise<ActionResult<{ authorizationUrl: string }>> {
+  try {
+    const { sources } = readRawConfig();
+    if (!Array.isArray(sources) || !sources.some((source) => source?.id === sourceId && source?.kind === "gmail-digest")) {
+      throw new Error("Select a Gmail mailbox.");
+    }
+    const { clientId } = resolveOAuthClientCredentials(sourceId, GMAIL_SEND_PROVIDER);
+    const { url } = buildAuthorizationUrl(GMAIL_SEND_PROVIDER, sourceId, clientId);
+    return actionOk({ authorizationUrl: url });
+  } catch (e) {
+    return actionErr(e);
+  }
+}
+
+export async function disconnectGmailSendAction(sourceId: string): Promise<ActionResult<null>> {
+  try {
+    const source = rawSourceConfigFor(readRawConfig().sources, sourceId);
+    await deleteTokenSet(GMAIL_SEND_PROVIDER, sourceId, sessionBackendFrom(source));
+    revalidatePath("/");
+    return actionOk(null);
   } catch (e) {
     return actionErr(e);
   }
@@ -778,11 +812,12 @@ export async function disconnectGmailAction(sourceId: string): Promise<ActionRes
     const raw = readRawConfig();
     const sc = rawSourceConfigFor(raw.sources, sourceId);
     const backend = sessionBackendFrom(sc);
+    await deleteTokenSet(GMAIL_SEND_PROVIDER, sourceId, backend);
     await deleteTokenSet(GMAIL_PROVIDER, sourceId, backend);
   } catch (e) {
     return actionErr(e);
   }
-  revalidatePath("/config");
+  revalidatePath("/");
   return actionOk(null);
 }
 
@@ -866,7 +901,7 @@ export async function assignGmailConnectionAction(fromSourceId: string, toSource
   } catch (e) {
     return actionErr(e);
   }
-  revalidatePath("/config");
+  revalidatePath("/");
   return actionOk(null);
 }
 
@@ -915,6 +950,7 @@ export async function startGoogleCaptureAction(): Promise<ActionResult<{ capture
  * checks Portunus).
  */
 export async function finishGoogleCaptureAction(captureId: string): Promise<ActionResult<null>> {
+  forgetPageReadiness();
   try {
     await finishCapture(captureId, "portunus");
     return actionOk(null);

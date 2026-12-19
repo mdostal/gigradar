@@ -18,16 +18,19 @@
 // than a second, parallel one, per this story's own acceptance criteria
 // ("reuses [the approval posture] rather than inventing a second one").
 import Link from "next/link";
+import { PeopleNoteForm } from "./people-note-form";
 import { useRouter } from "next/navigation";
+import { OpenInT3Link } from "../../../open-in-t3-link";
 import { useState, useTransition } from "react";
-import type { StoredDraft, StoredGig } from "@/lib/store";
+import type { StoredDraft, StoredGig, StoredInterviewRound } from "@/lib/store";
 import type { PrepPacketContent } from "@/lib/apply/prep";
 import type { ApplyProfileConfig, Profile } from "@/lib/types";
 import { generateDraftAction, generatePrepPacketAction } from "../../../actions";
 import { canGenerateDraft, draftButtonLabel } from "../../../dashboard-draft";
-import { formatDate, formatRate, OUTCOME_LABEL, STATUS_LABEL, TIER_BADGE_FALLBACK_STYLE, TIER_BADGE_STYLE } from "../../../dashboard-client";
+import { formatDate, formatRate, OUTCOME_LABEL, STATUS_LABEL, TIER_BADGE_FALLBACK_STYLE, TIER_BADGE_STYLE } from "../../../gig-display";
 import { useOpenExternalLink } from "@/lib/tauri/use-open-external-link";
 import { ExternalLinkFeedbackToast } from "@/lib/tauri/external-link-feedback-toast";
+import { RoundsPanel } from "./rounds-panel";
 
 const DRAFT_STATUS_LABEL: Record<StoredDraft["status"], string> = {
   draft: "Drafted — not yet reviewed",
@@ -67,12 +70,17 @@ export function InterviewWorkspaceClient({
   draft,
   profile,
   applyProfile,
+  rounds, evaluations,
+  defaultZone,
 }: {
   gig: StoredGig;
   prep: PrepPacketContent | undefined;
   draft: StoredDraft | undefined;
   profile: Profile | undefined;
   applyProfile: ApplyProfileConfig | undefined;
+  rounds: StoredInterviewRound[];
+  evaluations?: import("@/lib/store/interview-evaluations").Evaluation[];
+  defaultZone: string;
 }) {
   const router = useRouter();
   const { openExternalLink, feedback: externalLinkFeedback, dismissFeedback: dismissExternalLinkFeedback } = useOpenExternalLink();
@@ -115,13 +123,14 @@ export function InterviewWorkspaceClient({
         setDraftError(result.error);
         return;
       }
-      router.push("/drafts");
+      // The draft review page is gone (PANT-1559): show the new draft here; review it in T3.
+      router.refresh();
     });
   }
 
   return (
     <main className="mx-auto max-w-4xl p-6">
-      <Link href="/gigs" className="text-sm font-medium text-theme-text-dim hover:underline">
+      <Link href="/#gigs" className="text-sm font-medium text-theme-text-dim hover:underline">
         ← All Gigs
       </Link>
 
@@ -159,10 +168,13 @@ export function InterviewWorkspaceClient({
         </p>
       )}
 
+      {/* The rounds of this application (#298), each with its own prep packet. */}
+      <RoundsPanel evaluations={evaluations} gigKey={gig.key} rounds={rounds} defaultZone={defaultZone} />
+
       {/* Prep packet -- this page's primary action, per the story's own acceptance criteria. */}
       <section className="mt-6 rounded-lg border border-theme-surface-border bg-theme-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-theme-heading text-lg font-semibold text-theme-text">Prep packet</h2>
+          <h2 className="font-theme-heading text-lg font-semibold text-theme-text">Prep packet for the listing</h2>
           <button
             type="button"
             disabled={isGeneratingPrep}
@@ -172,7 +184,7 @@ export function InterviewWorkspaceClient({
             {isGeneratingPrep ? "Generating…" : prep ? "Regenerate prep packet" : "Generate prep packet"}
           </button>
         </div>
-        {prepError && <p className="mt-2 text-sm text-red-600">{prepError}</p>}
+        {prepError && <p className="mt-2 text-sm text-theme-tier-red">{prepError}</p>}
 
         {prep ? (
           <div className="mt-4 flex flex-col gap-4">
@@ -198,7 +210,7 @@ export function InterviewWorkspaceClient({
                 prep.atsScore.parseabilityIssues.length > 0 ? (
                   <ListSection title="Resume format issues (from your saved resume)" items={prep.atsScore.parseabilityIssues} />
                 ) : (
-                  <p className="mt-2 text-sm text-green-700">No resume format issues found.</p>
+                  <p className="mt-2 text-sm text-theme-ok-fg">No resume format issues found.</p>
                 )
               ) : (
                 <p className="mt-2 text-sm text-theme-text-dim">No resume format check — save a resume on /config to get a real ATS-parseability read.</p>
@@ -253,7 +265,7 @@ export function InterviewWorkspaceClient({
       {/* Application draft -- the ONE real staged-for-review gate in this codebase (application_drafts.status). Reused here, not reinvented. */}
       <section className="mt-6 rounded-lg border border-theme-surface-border bg-theme-surface p-4">
         <h2 className="font-theme-heading text-lg font-semibold text-theme-text">Application draft</h2>
-        {draftError && <p className="mt-2 text-sm text-red-600">{draftError}</p>}
+        {draftError && <p className="mt-2 text-sm text-theme-tier-red">{draftError}</p>}
 
         {draft ? (
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
@@ -262,12 +274,7 @@ export function InterviewWorkspaceClient({
               {draft.approvedAt && ` · Approved ${formatDate(draft.approvedAt)}`}
               {draft.submittedAt && ` · Submitted ${formatDate(draft.submittedAt)}`}
             </p>
-            <Link
-              href="/drafts"
-              className="rounded-md border border-theme-surface-border bg-theme-surface px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised"
-            >
-              Review on /drafts
-            </Link>
+<OpenInT3Link kind="draft" itemKey={gig.key} label={gig.title} />
           </div>
         ) : canGenerateDraft(gig.tier) ? (
           <div className="mt-2">
@@ -279,7 +286,7 @@ export function InterviewWorkspaceClient({
             >
               {isGeneratingDraft ? "Generating…" : draftButtonLabel(false)}
             </button>
-            <p className="mt-1 text-xs text-theme-text-dim">Generates a real draft, staged for your review on /drafts — never auto-submitted.</p>
+            <p className="mt-1 text-xs text-theme-text-dim">Generates a real draft, staged for your review in T3 (open_draft). Whether it is then sent for you follows your submit policy.</p>
           </div>
         ) : (
           <p className="mt-2 text-sm text-theme-text-dim">This gig is tier "red" — no draft can be generated for it.</p>
@@ -287,6 +294,7 @@ export function InterviewWorkspaceClient({
       </section>
 
       <ExternalLinkFeedbackToast feedback={externalLinkFeedback} onDismiss={dismissExternalLinkFeedback} />
+      <PeopleNoteForm gigKey={gig.key} company={gig.company ?? undefined} />
     </main>
   );
 }

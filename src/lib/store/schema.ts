@@ -4,7 +4,131 @@
 // to run on every connection open. If the shape ever needs to change under
 // existing data, add PRAGMA user_version-guarded ALTER TABLE steps here
 // rather than editing the CREATE TABLE below out from under existing DBs.
+export const TRACKER_RUNS_SQL = `
+CREATE TABLE IF NOT EXISTS tracker_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tracker_id TEXT NOT NULL,
+  ran_at TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'partial', 'parse-failed', 'needs-sign-in', 'needs-human', 'failed')),
+  summary TEXT,
+  error TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_tracker_runs_tracker ON tracker_runs(tracker_id, id);
+`;
+
+export const MARKET_FORENSICS_SCHEMA_SQL = `
+-- Market Forensics (analytics-only repost chain tracker + scam incident ledger).
+-- No person's name or email is stored; verified = 1 only with an evidence excerpt or URL.
+-- Strictly analytics_only = 1: never gates or blocks re-applying.
+CREATE TABLE IF NOT EXISTS repost_chains (
+  chain_key TEXT PRIMARY KEY,
+  company TEXT NOT NULL,
+  norm_company TEXT NOT NULL,
+  title TEXT NOT NULL,
+  norm_title TEXT NOT NULL,
+  entity_kind TEXT NOT NULL DEFAULT 'employer'
+    CHECK (entity_kind IN ('employer', 'staffing_agency', 'aggregator', 'platform_harvester')),
+  listing_count INTEGER NOT NULL DEFAULT 1,
+  distinct_url_count INTEGER NOT NULL DEFAULT 1,
+  same_board_repost_count INTEGER NOT NULL DEFAULT 0,
+  reappeared_count INTEGER NOT NULL DEFAULT 0,
+  unavailable_count INTEGER NOT NULL DEFAULT 0,
+  applications_count INTEGER NOT NULL DEFAULT 0,
+  response_count INTEGER NOT NULL DEFAULT 0,
+  interview_count INTEGER NOT NULL DEFAULT 0,
+  rejection_count INTEGER NOT NULL DEFAULT 0,
+  evicted_duplicate_count INTEGER NOT NULL DEFAULT 0,
+  first_seen_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  days_span INTEGER NOT NULL DEFAULT 0,
+  avg_days_between_reposts REAL,
+  analytics_only INTEGER NOT NULL DEFAULT 1 CHECK (analytics_only IN (0, 1)),
+  notes TEXT,
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_repost_chains_norm_company ON repost_chains(norm_company);
+CREATE INDEX IF NOT EXISTS idx_repost_chains_entity_kind ON repost_chains(entity_kind);
+CREATE INDEX IF NOT EXISTS idx_repost_chains_distinct_url_count ON repost_chains(distinct_url_count DESC);
+
+CREATE TABLE IF NOT EXISTS repost_chain_members (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chain_key TEXT NOT NULL REFERENCES repost_chains(chain_key) ON DELETE CASCADE,
+  gig_key TEXT,
+  source_id TEXT NOT NULL,
+  external_id TEXT,
+  url TEXT NOT NULL,
+  title TEXT NOT NULL,
+  first_seen_at TEXT NOT NULL,
+  last_seen_at TEXT,
+  unavailable_since TEXT,
+  reappeared_at TEXT,
+  applied_at TEXT,
+  application_stage TEXT,
+  evicted_reason TEXT,
+  UNIQUE(chain_key, url)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_repost_chain_members_chain ON repost_chain_members(chain_key);
+CREATE INDEX IF NOT EXISTS idx_repost_chain_members_gig ON repost_chain_members(gig_key);
+
+CREATE TABLE IF NOT EXISTS scam_incidents (
+  id TEXT PRIMARY KEY,
+  occurred_at TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN (
+    'platform_harvest',
+    'ghost_repost_loop',
+    'impersonation',
+    'fabricated_company',
+    'pay_to_play',
+    'confidential_mode_phish',
+    'agency_blast_ring',
+    'unnamed_mandate_blast',
+    'aggregator_mislabel'
+  )),
+  entity_name TEXT NOT NULL,
+  sender_domain TEXT,
+  platform_funnel_source TEXT,
+  platform_funnel_target TEXT,
+  gig_key TEXT,
+  url TEXT,
+  summary TEXT NOT NULL,
+  evidence_excerpt TEXT,
+  source_channel TEXT NOT NULL DEFAULT 'email'
+    CHECK (source_channel IN ('email', 'linkedin', 'board', 'manual', 'scan')),
+  verified INTEGER NOT NULL DEFAULT 0 CHECK (verified IN (0, 1)),
+  created_at TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_scam_incidents_category ON scam_incidents(category);
+CREATE INDEX IF NOT EXISTS idx_scam_incidents_entity ON scam_incidents(entity_name);
+CREATE INDEX IF NOT EXISTS idx_scam_incidents_occurred ON scam_incidents(occurred_at DESC);
+
+CREATE TABLE IF NOT EXISTS counterparty_verifications (
+  entity_key TEXT PRIMARY KEY,
+  domain TEXT,
+  entity_name TEXT,
+  verdict TEXT NOT NULL DEFAULT 'unknown'
+    CHECK (verdict IN ('verified', 'caution', 'high_risk', 'unknown')),
+  risk_score INTEGER NOT NULL DEFAULT 0,
+  signals_json TEXT NOT NULL DEFAULT '[]',
+  rdap_created_at TEXT,
+  rdap_country TEXT,
+  checked_at TEXT NOT NULL,
+  user_disposition TEXT CHECK (user_disposition IS NULL OR user_disposition IN ('dismissed', 'blocked')),
+  disposition_note TEXT,
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_counterparty_verifications_domain ON counterparty_verifications(domain);
+CREATE INDEX IF NOT EXISTS idx_counterparty_verifications_verdict ON counterparty_verifications(verdict);
+`;
+
 export const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS scheduled_apply_runs (
+  local_day TEXT PRIMARY KEY
+);
+
 CREATE TABLE IF NOT EXISTS gigs (
   key               TEXT PRIMARY KEY,   -- \`\${sourceId}:\${externalId}\`, see gigKey()
   source_id         TEXT NOT NULL,
@@ -14,6 +138,7 @@ CREATE TABLE IF NOT EXISTS gigs (
   url               TEXT NOT NULL,      -- always the real listing url (see ARCHITECTURE.md)
   rate_min          REAL,
   rate_max          REAL,
+  comp_anomaly      TEXT,
   rate_unit         TEXT,               -- 'hour' | 'month' | 'year'
   weekly_hours      REAL,
   remote            INTEGER,            -- 0/1, nullable (unknown != false)
@@ -21,6 +146,11 @@ CREATE TABLE IF NOT EXISTS gigs (
   employment_type   TEXT,               -- 'contract' | 'fractional' | 'full-time', nullable (no explicit source signal); see db.ts's ensureColumn() for the ALTER TABLE path this same column needs on a pre-existing DB
   stage             TEXT,               -- 'fresh' | 'stale' | 'proposed' | 'unknown'
   posted_at         TEXT,               -- ISO date, as reported by the source
+  closes_at         TEXT,               -- ISO date or datetime the listing closes, only when the source states one (PANT-1910); see db.ts's ensureColumn()
+  apply_url         TEXT,               -- off-site apply URL a posting links to, when shown (PANT-1960); see db.ts's ensureColumn()
+  paywalled         INTEGER,            -- 1 when the board required payment to see or apply (PANT-1965), else NULL; see db.ts's ensureColumn()
+  board_match_score REAL,               -- the board's own resume match score (0-100), only for boards that rank against a stored resume (PANT-1961); never gates; see db.ts's ensureColumn()
+  board_match_source TEXT,              -- the source id of the board that gave board_match_score (it differs from source_id when the board's listing merged into another source's gig)
   description       TEXT,
   raw               TEXT,               -- JSON-stringified original payload, for debugging
   tier              TEXT                -- 'green' | 'yellow' | 'red', nullable (not yet classified); see matching/tiering.ts
@@ -33,7 +163,8 @@ CREATE TABLE IF NOT EXISTS gigs (
   matched_group_scores TEXT,            -- JSON-stringified Record<groupId, number> -- every in-scope group's OWN score, independent of pass/fail; nullable; see db.ts's ensureColumn()
   status            TEXT NOT NULL DEFAULT 'new'
                       CHECK (status IN ('new', 'applied', 'interview', 'archived', 'ignored')),
-  outcome_reason    TEXT,               -- 'rejected' | 'withdrawn' | 'expired_unapplied', nullable; see types.ts's OutcomeReason and db.ts's ensureColumn() for the ALTER TABLE path this needs on a pre-existing DB
+  outcome_reason    TEXT,
+  outcome_source    TEXT,
   outcome_note      TEXT,               -- freeform, usually the platform's own raw status-label text; nullable
   first_seen        TEXT NOT NULL,      -- ISO datetime, set once, never overwritten
   last_seen         TEXT NOT NULL,      -- ISO datetime, bumped every scan the gig appears in
@@ -44,6 +175,66 @@ CREATE TABLE IF NOT EXISTS gigs (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_gigs_source_external ON gigs(source_id, external_id);
 CREATE INDEX IF NOT EXISTS idx_gigs_status ON gigs(status);
 CREATE INDEX IF NOT EXISTS idx_gigs_unavailable ON gigs(unavailable_since);
+CREATE TABLE IF NOT EXISTS gig_aliases (
+  alias_key TEXT PRIMARY KEY,
+  gig_key TEXT NOT NULL REFERENCES gigs(key),
+  source_id TEXT NOT NULL,
+  external_id TEXT NOT NULL,
+  url TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_gig_aliases_gig ON gig_aliases(gig_key);
+
+CREATE TABLE IF NOT EXISTS gig_merges (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  keep_key TEXT NOT NULL,
+  duplicate_key TEXT NOT NULL,
+  merged_at TEXT NOT NULL,
+  snapshot TEXT NOT NULL,
+  undone_at TEXT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS scheduling_requests (
+  id INTEGER PRIMARY KEY,
+  channel TEXT NOT NULL CHECK (channel IN ('mail', 'board')),
+  account TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  gig_key TEXT REFERENCES gigs(key) ON DELETE SET NULL,
+  source_id TEXT,
+  sender TEXT NOT NULL,
+  received_at INTEGER NOT NULL,
+  meeting_type TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending'
+    CHECK (state IN ('pending', 'drafted', 'answered', 'sending', 'sent', 'check-send')),
+  draft TEXT,
+  delivery_ref TEXT,
+  UNIQUE(channel, account, thread_id, message_id)
+);
+
+CREATE TABLE IF NOT EXISTS scheduling_send_log (
+  id INTEGER PRIMARY KEY,
+  request_id INTEGER NOT NULL REFERENCES scheduling_requests(id),
+  attempted_at TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  result TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS inbox_followups (
+  mailbox TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  subject TEXT,
+  received_at INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  action TEXT,
+  mail_outcome TEXT,
+  closure_checked INTEGER NOT NULL DEFAULT 0,
+  sender_domain TEXT,
+  gig_key TEXT REFERENCES gigs(key) ON DELETE SET NULL,
+  PRIMARY KEY (mailbox, message_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_followups_gig ON inbox_followups(gig_key, received_at);
+CREATE INDEX IF NOT EXISTS idx_followups_thread ON inbox_followups(mailbox, thread_id, received_at);
 
 -- LLM-drafted applications (assisted-apply-drafting epic,
 -- draft-generation-foundation story). One row per gig, keyed by the SAME
@@ -53,6 +244,20 @@ CREATE INDEX IF NOT EXISTS idx_gigs_unavailable ON gigs(unavailable_since);
 -- a draft long before, or without ever, being marked "applied" -- see
 -- store/drafts.ts's markDraftSubmitted() for the one transition (draft
 -- 'submitted' + gig 'applied') that keeps both in sync, atomically.
+CREATE TABLE IF NOT EXISTS draft_phrase_removals (
+  gig_key TEXT NOT NULL REFERENCES gigs(key) ON DELETE CASCADE,
+  phrase TEXT NOT NULL,
+  PRIMARY KEY (gig_key, phrase)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS content_items (
+  id TEXT PRIMARY KEY,
+  hash TEXT NOT NULL,
+  source TEXT NOT NULL,
+  item_json TEXT NOT NULL,
+  UNIQUE (source, hash)
+);
+
 CREATE TABLE IF NOT EXISTS application_drafts (
   gig_key      TEXT PRIMARY KEY REFERENCES gigs(key),
   content      TEXT NOT NULL,      -- JSON-stringified DraftContent ({coverText, answers})
@@ -69,6 +274,283 @@ CREATE TABLE IF NOT EXISTS application_drafts (
   submitted_at TEXT                -- ISO datetime, set when status -> 'submitted'
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS applications (
+  gig_key TEXT PRIMARY KEY REFERENCES gigs(key),
+  channel TEXT NOT NULL,
+  resume_used TEXT,
+  cover_letter_used TEXT,
+  answer_set_used TEXT,
+  answers_used TEXT,
+  confirmation TEXT,
+  submitted_at TEXT NOT NULL,
+  -- The applications ledger (#288): the application's current stage (see
+  -- application-stages.ts's APPLICATION_STAGES) and when it last moved.
+  -- Both are also added by db.ts's ensureColumn() for a pre-existing DB.
+  stage TEXT NOT NULL DEFAULT 'applied',
+  stage_updated_at TEXT,
+  -- 0 when the application was found on a board's tracker that does not
+  -- say when it was sent (#289): submitted_at is then when gigradar first
+  -- saw it, and it is left out of per-day counts and the daily cap.
+  date_known INTEGER NOT NULL DEFAULT 1,
+  -- The address the application was sent from (#294), lower-cased; null
+  -- when nobody knows. Also added by db.ts's ensureColumn().
+  sent_from TEXT,
+  -- The application's message thread on the board (#290), as a tracker
+  -- read it: when the company last wrote, and whether the applicant has
+  -- written back since (1/0). Both NULL when no thread is known. Times
+  -- only, never a message.
+  last_inbound_message_at TEXT,
+  replied_since_inbound INTEGER,
+  -- Where it was sent (#367): the employer ATS job URL and the board
+  -- listing it was found on, when known, so a later check from any
+  -- channel matches on either. Also added by db.ts's ensureColumn().
+  ats_url TEXT,
+  board_url TEXT,
+  -- The tailored resume that was sent (PANT-2013): tailored_resumes.id,
+  -- whose row holds the exact Markdown, PDF and graph citations. NULL when
+  -- the resume was a stored file or is unknown. Also added by db.ts's
+  -- ensureColumn().
+  tailored_resume_id INTEGER
+) STRICT;
+
+-- Preserve known submission dates from before application recording existed.
+INSERT INTO applications (gig_key, channel, submitted_at)
+  SELECT gig_key, 'unknown', submitted_at FROM application_drafts
+  WHERE status = 'submitted' AND submitted_at IS NOT NULL
+  ON CONFLICT(gig_key) DO NOTHING;
+
+CREATE INDEX IF NOT EXISTS idx_applications_submitted_at ON applications(submitted_at);
+
+-- One row per change of an application's stage, or per event that did not
+-- move it (kind = 'event': "resume downloaded", "posting closed"). Append
+-- only: application-stages.ts exports no update or delete. \`at\` is when it
+-- happened or was observed; \`learned_from\` is where gigradar learned it
+-- (tracker, mail, manual, apply-engine, import, scan, migration);
+-- \`evidence\` is a reference (a tracker row URL, a mail id, the board's own
+-- label), never an answer or a secret.
+CREATE TABLE IF NOT EXISTS application_stage_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  gig_key TEXT NOT NULL REFERENCES applications(gig_key),
+  kind TEXT NOT NULL DEFAULT 'stage' CHECK (kind IN ('stage', 'event')),
+  from_stage TEXT,
+  to_stage TEXT NOT NULL,
+  event TEXT,
+  at TEXT NOT NULL,
+  learned_from TEXT NOT NULL,
+  evidence TEXT,
+  recorded_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_stage_history_gig ON application_stage_history(gig_key, id);
+CREATE INDEX IF NOT EXISTS idx_stage_history_stage ON application_stage_history(to_stage, at);
+
+-- One row per run of a status tracker (#289), ok or not: what it changed,
+-- or why it could not run. The daily sync and the dashboard read the
+-- latest row per tracker. \`summary\` is counts and gig keys only.
+${TRACKER_RUNS_SQL}
+
+-- What a board's applications list said, and when (#302): the rows of one
+-- read, as JSON, whether gigradar fetched the page or the rows were
+-- imported from another browser. Stage history can be rebuilt from these
+-- in date order. A read identical to the tracker's previous one only moves
+-- \`last_seen_at\`. This is the owner's own application list in the
+-- owner's own database; it is never logged or returned in a run summary.
+CREATE TABLE IF NOT EXISTS weekly_reviews (
+  slot TEXT PRIMARY KEY,
+  taken_at TEXT NOT NULL,
+  review TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS weekly_review_actions (
+  id TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('open', 'done', 'dismissed')),
+  action TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS profile_snapshots (
+  id INTEGER PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  view TEXT NOT NULL CHECK (view IN ('public', 'preview', 'client')),
+  taken_at TEXT NOT NULL,
+  snapshot TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_profile_snapshots_account
+  ON profile_snapshots(account_id, platform, view, taken_at, id);
+
+CREATE TABLE IF NOT EXISTS tracker_snapshots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tracker_id TEXT NOT NULL,
+  taken_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  via TEXT NOT NULL CHECK (via IN ('fetch', 'import')),
+  row_count INTEGER NOT NULL,
+  rows TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_tracker_snapshots_tracker ON tracker_snapshots(tracker_id, id);
+
+-- Read-only observations from the account owner's browser.
+CREATE TABLE IF NOT EXISTS platform_watch_captures (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('navigation', 'program', 'notifications', 'changelog')),
+  url TEXT NOT NULL,
+  taken_at TEXT NOT NULL,
+  items TEXT NOT NULL,
+  changes TEXT NOT NULL,
+  UNIQUE (account_id, platform, kind, url, taken_at)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_platform_watch_account ON platform_watch_captures(account_id, platform, taken_at DESC, id DESC);
+
+-- The durable once-a-day claim of the scheduler's tracker sync, like
+-- scheduled_apply_runs.
+CREATE TABLE IF NOT EXISTS tracker_sync_days (
+  local_day TEXT PRIMARY KEY
+) STRICT;
+
+-- One row per read of a connected mailbox (#294), ok or not: the daily
+-- mail sweep, a scan's sweep, and the setup wizard's "verify" all write
+-- here, and the config page and dashboard read the latest row per source.
+-- \`mailbox\` is the address the provider reported; \`error\` is a
+-- src/lib-authored message, never mail text or a config value.
+CREATE TABLE IF NOT EXISTS mailbox_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_id TEXT NOT NULL,
+  mailbox TEXT,
+  ran_at TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'needs-sign-in', 'failed')),
+  error TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_mailbox_runs_source ON mailbox_runs(source_id, id);
+
+-- The Gmail sweep's memory of messages it already read (#454): a message
+-- read within the last day is not fetched again, so a noisy newsletter is
+-- not re-read on every scan. Ids only, never mail text.
+CREATE TABLE IF NOT EXISTS mailbox_seen_ids (
+  mailbox TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  seen_at TEXT NOT NULL,
+  PRIMARY KEY (mailbox, message_id)
+) STRICT;
+
+-- How far each recurring Gmail pass has read one account (#463), so the
+-- next pass asks only for newer mail. \`account\` is the mailbox address for
+-- the follow-up sweep and the source id for the digest pass.
+-- \`read_through\` is when the last complete pass started; a pass that
+-- failed partway does not move it. \`history_read_at\` is when the
+-- follow-up sweep finished reading back to the oldest application.
+CREATE TABLE IF NOT EXISTS mailbox_cursors (
+  account TEXT NOT NULL,
+  pass TEXT NOT NULL CHECK (pass IN ('followups', 'digest')),
+  read_through TEXT NOT NULL,
+  history_read_at TEXT,
+  PRIMARY KEY (account, pass)
+) STRICT;
+
+-- The listings found in one digest email (#463). An email never changes, so
+-- it is read and sent to the LLM once; a later scan takes the same listings
+-- from here. JSON of Gig[], before the source's title filter.
+CREATE TABLE IF NOT EXISTS digest_listings (
+  source_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  gigs TEXT NOT NULL,
+  read_at TEXT NOT NULL,
+  PRIMARY KEY (source_id, message_id)
+) STRICT;
+
+-- Receipt filing (#295): every message gigradar moved out of an inbox, or
+-- would move in a dry run. One row per message; \`message_id\` is the id
+-- the sweep knows the message by (\`inbox_followups.message_id\`).
+-- \`locator\` is what an undo needs to find the message again: the Gmail
+-- label's id, or the mail's own Message-ID header for IMAP. \`detail\` is a
+-- src/lib-authored message, never mail text. A row in state 'undone' or
+-- 'kept' is never moved again.
+CREATE TABLE IF NOT EXISTS mail_moves (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_id TEXT NOT NULL,
+  mailbox TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  gig_key TEXT,
+  label TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('moved', 'undone', 'would-move', 'failed', 'kept')),
+  locator TEXT,
+  detail TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  recorded_at TEXT NOT NULL,
+  moved_at TEXT,
+  undone_at TEXT,
+  UNIQUE (mailbox, message_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_mail_moves_state ON mail_moves(state, id);
+
+-- The durable once-a-day claim of the scheduler's mail sweep, like
+-- tracker_sync_days.
+CREATE TABLE IF NOT EXISTS mail_sweep_days (
+  local_day TEXT PRIMARY KEY
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS board_message_threads (
+  tracker_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  gig_key TEXT REFERENCES applications(gig_key) ON DELETE SET NULL,
+  counterpart TEXT NOT NULL,
+  company TEXT,
+  url TEXT NOT NULL,
+  last_message_at TEXT NOT NULL,
+  direction TEXT NOT NULL CHECK (direction IN ('inbound', 'outbound')),
+  excerpt TEXT,
+  observed_at TEXT NOT NULL,
+  PRIMARY KEY (tracker_id, thread_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_board_message_threads_gig ON board_message_threads(gig_key);
+
+CREATE TABLE IF NOT EXISTS application_deadlines (
+  gig_key TEXT NOT NULL REFERENCES applications(gig_key),
+  kind TEXT NOT NULL CHECK (kind IN ('assessment', 'reply', 'scheduled')),
+  due_at TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('mail', 'tracker')),
+  evidence TEXT NOT NULL,
+  observed_at TEXT NOT NULL,
+  PRIMARY KEY (gig_key, kind, source)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS assessment_requests (
+  source TEXT NOT NULL CHECK (source IN ('mail', 'tracker')),
+  request_key TEXT NOT NULL,
+  gig_key TEXT REFERENCES gigs(key),
+  title TEXT,
+  company TEXT,
+  evidence TEXT NOT NULL,
+  observed_at TEXT NOT NULL,
+  details TEXT NOT NULL,
+  -- PANT-1966: where a mail invite came from, so a reply can go back in its thread; see db.ts's ensureColumn()
+  mail_source_id TEXT,
+  mail_account TEXT,
+  thread_id TEXT,
+  message_id TEXT,
+  sender TEXT,
+  received_at INTEGER,
+  -- PANT-1966: the owner's recorded decision ('declined' | 'taken') and the reply sent for it
+  decision TEXT,
+  decided_at TEXT,
+  reply_state TEXT,                -- 'sending' | 'sent' | 'check-send' | 'answered' (the owner replied by hand)
+  reply_draft TEXT,
+  reply_attempted_at TEXT,
+  delivery_ref TEXT,
+  PRIMARY KEY (source, request_key)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS application_confirmation_emails (
+  mailbox TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  gig_key TEXT NOT NULL REFERENCES applications(gig_key),
+  subject TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  PRIMARY KEY (mailbox, message_id)
+) STRICT;
+
 -- LLM-generated per-gig interview prep packets (career-crm epic,
 -- prep-packet-mechanism story) -- fit/gap analysis + interview prep,
 -- mirrors application_drafts's exact shape: one row per gig, keyed by the
@@ -83,6 +565,53 @@ CREATE TABLE IF NOT EXISTS interview_prep (
   generated_at TEXT NOT NULL       -- ISO datetime, set on every saveInterviewPrep() (including regeneration)
 ) STRICT;
 
+-- Interview rounds (#298): what happens to an application once the company
+-- responds. One row per round; the people on it are kept on the row as
+-- JSON ({name?, email?, title?}[]). \`starts_at\`/\`ends_at\` are UTC
+-- instants and \`time_zone\` is the IANA zone the round was scheduled in;
+-- a time is never stored without its zone (the CHECK below). \`outcome\`
+-- is NULL until it is known. \`external_uid\` is the calendar event's UID
+-- or \`mail-thread:<id>\`, so the same invite arriving again updates the
+-- round. \`prep\` is that round's own prep packet (JSON RoundPrepContent).
+-- \`evidence\` is a reference (a mail id), never an answer or a secret.
+CREATE TABLE IF NOT EXISTS interview_rounds (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  gig_key TEXT NOT NULL REFERENCES applications(gig_key),
+  type TEXT NOT NULL,
+  starts_at TEXT,
+  ends_at TEXT,
+  time_zone TEXT,
+  people TEXT NOT NULL DEFAULT '[]',
+  link TEXT,
+  outcome TEXT,
+  notes TEXT,
+  debriefed_at TEXT,
+  external_uid TEXT,
+  source TEXT NOT NULL,
+  evidence TEXT,
+  prep TEXT,
+  prep_generated_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  CHECK (starts_at IS NULL OR time_zone IS NOT NULL)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_interview_rounds_gig ON interview_rounds(gig_key, starts_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_interview_rounds_uid ON interview_rounds(gig_key, external_uid)
+  WHERE external_uid IS NOT NULL;
+
+-- What was asked in a round, and what the applicant answered. A question
+-- with an answer is also saved to answer memory (applicant_answers) under
+-- \`answer_topic\`; one without stays here until it is answered.
+CREATE TABLE IF NOT EXISTS interview_round_questions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  round_id INTEGER NOT NULL REFERENCES interview_rounds(id) ON DELETE CASCADE,
+  question TEXT NOT NULL,
+  answer TEXT,
+  answer_topic TEXT,
+  created_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_interview_round_questions_round ON interview_round_questions(round_id, id);
+
 -- Append-only audit trail of every evaluateAutoFire() decision, fire or not
 -- (graduated-auto-fire-trust epic). One gig can accumulate many rows over
 -- time (re-evaluated each cycle until it fires or leaves rotation) -- no
@@ -94,6 +623,8 @@ CREATE TABLE IF NOT EXISTS autofire_decisions (
   gig_key       TEXT NOT NULL REFERENCES gigs(key),
   decided_at    TEXT NOT NULL,      -- ISO datetime
   fired         INTEGER NOT NULL,   -- 0/1
+  allowed       INTEGER NOT NULL DEFAULT 0, -- advisory agent check
+  daily_cap     INTEGER,            -- cap in effect for an allowed agent check
   reasons       TEXT NOT NULL,      -- JSON-stringified string[]
   rule_snapshot TEXT                -- JSON-stringified AutoFireRuleConfig in effect at decision time, nullable (e.g. killSwitch-stopped decisions have no per-pair rule to snapshot)
 ) STRICT;
@@ -155,7 +686,7 @@ CREATE INDEX IF NOT EXISTS idx_chat_preferences_created ON chat_preferences(crea
 -- (agent-chat-loop.ts) -- same pendingApproval propose-then-approve
 -- mechanism propose_config_edit already established; there is no
 -- "proposed but not yet approved" row in this table by design, matching
--- this app's "assists, never auto-submits" posture (see approved_at:
+-- the profile-edit approval flow (see approved_at:
 -- always set, never NULL). resume_id is NOT a foreign key -- resumes live
 -- in config.json (ApplyProfileConfig.resumes), not this database.
 CREATE TABLE IF NOT EXISTS resume_review_suggestions (
@@ -186,6 +717,7 @@ CREATE INDEX IF NOT EXISTS idx_resume_review_suggestions_gig_key ON resume_revie
 -- refreshed this cycle, which is exactly what the owner needs to know to
 -- trust or distrust what he's looking at.
 CREATE TABLE IF NOT EXISTS scan_cycles (
+  trigger TEXT,
   id                    INTEGER PRIMARY KEY AUTOINCREMENT,
   completed_at          TEXT NOT NULL,      -- ISO datetime the cycle finished
   sources_total         INTEGER NOT NULL,   -- count of ENABLED sources this cycle was supposed to cover
@@ -193,4 +725,416 @@ CREATE TABLE IF NOT EXISTS scan_cycles (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_scan_cycles_completed_at ON scan_cycles(completed_at);
+
+-- pantheon-adapter story (PANT-1207). One row per scan run triggered
+-- through the Pantheon adapter (src/lib/pantheon/adapter.ts, served at
+-- /api/pantheon/*), so a caller can trigger a run, poll its status, and read
+-- back the shortlist it produced. status is 'running' until runRadar()
+-- returns ('succeeded') or throws ('failed'); a 'running' row whose process
+-- restarted mid-run is settled to 'interrupted' on the next read. errors is
+-- runRadar()'s own per-source {sourceId, message} list, never a secret.
+CREATE TABLE IF NOT EXISTS adapter_runs (
+  id             TEXT PRIMARY KEY,   -- crypto.randomUUID()
+  status         TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'failed', 'interrupted')),
+  started_at     TEXT NOT NULL,      -- ISO datetime
+  finished_at    TEXT,               -- ISO datetime, NULL while running
+  sources_total  INTEGER,            -- enabled sources the run covered, NULL until loadConfig() succeeded
+  passed_count   INTEGER,
+  rejected_count INTEGER,
+  new_count      INTEGER,
+  errors         TEXT NOT NULL DEFAULT '[]', -- JSON-stringified {sourceId, message, needsVerification?}[]
+  error          TEXT                -- the run-level failure message when status is 'failed'/'interrupted'
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_adapter_runs_started_at ON adapter_runs(started_at);
+
+-- Every MatchResult a Pantheon-triggered run produced, passed AND rejected,
+-- with the gate's reasons stored VERBATIM. runRadar() returns these reasons
+-- but recordScan() never persisted them (gigs holds only the stamped tier),
+-- so without this table the explanation would not survive past the run.
+-- gig is a JSON snapshot of the gig as gated (minus Gig.raw); gig_key is a
+-- real FK, since runRadar() records every gated gig before returning.
+CREATE TABLE IF NOT EXISTS adapter_run_results (
+  run_id   TEXT NOT NULL REFERENCES adapter_runs(id),
+  gig_key  TEXT NOT NULL REFERENCES gigs(key),
+  pass     INTEGER NOT NULL CHECK (pass IN (0, 1)),
+  score    REAL NOT NULL,
+  tier     TEXT CHECK (tier IN ('green', 'yellow', 'red')),
+  reasons  TEXT NOT NULL,            -- JSON-stringified string[], exactly as runRadar() returned it
+  gig      TEXT NOT NULL,            -- JSON-stringified Gig snapshot without raw
+  PRIMARY KEY (run_id, gig_key)
+) STRICT;
+
+-- Answer memory (answer-memory story). The owner's own confirmed answers to
+-- the questions application forms keep asking (work authorization, address,
+-- availability, past-project facts), so nobody has to be asked twice. One
+-- row per topic; saving a topic again REPLACES its answer (a correction),
+-- it never appends a second, conflicting one. source says where the answer
+-- came from ("owner, 2026-12-03", a file, a profile page) so a reader can
+-- tell a confirmed answer from an inferred one. Personal data: lives only
+-- in the owner's own database, never in this repo.
+CREATE TABLE IF NOT EXISTS applicant_answers (
+  topic       TEXT PRIMARY KEY,   -- short stable slug, e.g. "work-authorization"
+  question    TEXT NOT NULL,      -- how forms phrase it, for matching
+  answer      TEXT NOT NULL,
+  category    TEXT,               -- free-form grouping, e.g. "eligibility"
+  source      TEXT,               -- where the answer came from
+  saved_by    TEXT CHECK (saved_by IN ('owner', 'agent')),
+  updated_at  TEXT NOT NULL       -- ISO datetime
+) STRICT;
+
+-- Apply-quality eval runs (PANT-1847, src/lib/evals/apply-quality/).
+-- Append-only: one row per suite per run, written by npm run eval:apply --
+-- --record or the dashboard's "Run evals now". report is the full
+-- EvalReport JSON (per-fixture checks and problems); the scalar columns are
+-- what the /evals page lists without parsing it.
+CREATE TABLE IF NOT EXISTS apply_eval_runs (
+  id              TEXT PRIMARY KEY,   -- crypto.randomUUID()
+  ran_at          TEXT NOT NULL,      -- ISO datetime
+  suite           TEXT NOT NULL,      -- 'builtin' | 'private'
+  candidate       TEXT NOT NULL,      -- which apply implementation was scored
+  fixtures_total  INTEGER NOT NULL,
+  fixtures_passed INTEGER NOT NULL,
+  score           REAL NOT NULL,      -- fixtures_passed / fixtures_total
+  report          TEXT NOT NULL       -- JSON-stringified EvalReport
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_apply_eval_runs_ran_at ON apply_eval_runs(ran_at);
+
+CREATE TABLE IF NOT EXISTS resume_overrides (
+  gig_key TEXT PRIMARY KEY REFERENCES gigs(key),
+  resume_id TEXT NOT NULL
+) STRICT;
+
+-- Apply queue (PANT-1863). One row per gig per platform waiting to be
+-- applied to; drained a platform at a time, a day at a time (apply-queue.ts,
+-- policy in src/lib/apply/queue.ts). url/company/role/pay_top/has_draft are
+-- copied in at enqueue so a drain orders and dedupes without joining gigs.
+-- attempts counts claims. not_before holds an item back (a rate-limited
+-- platform, a deferral). A running row carries a lease; a lease that
+-- expired means the process died and the row goes back to queued.
+-- Columns added after the first version of this table (claimed_at,
+-- claim_seq, duplicate_of, needs_check) are also added to an existing
+-- database by ensureApplyQueueColumns() in db.ts: add any new column in
+-- both places, and never index one here (this script runs before that).
+CREATE TABLE IF NOT EXISTS apply_queue (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  gig_key          TEXT NOT NULL,
+  platform         TEXT NOT NULL,      -- e.g. 'greenhouse', 'linkedin-easy-apply'
+  url              TEXT NOT NULL,
+  company          TEXT,
+  role             TEXT NOT NULL,
+  pay_top          REAL,
+  has_draft        INTEGER NOT NULL DEFAULT 0 CHECK (has_draft IN (0, 1)),
+  state            TEXT NOT NULL DEFAULT 'queued'
+                     CHECK (state IN ('queued', 'running', 'done', 'parked', 'deferred')),
+  attempts         INTEGER NOT NULL DEFAULT 0,
+  not_before       TEXT,               -- ISO datetime, NULL = claimable now
+  last_status      TEXT,               -- the last attempt's terminal status, or 'duplicate-pending'
+  last_note        TEXT,
+  lease_owner      TEXT,               -- the lane holding a running row
+  lease_expires_at TEXT,               -- ISO datetime
+  claimed_at       TEXT,               -- ISO datetime of the last claim
+  claim_seq        INTEGER,            -- strictly increasing across claims: which of two running rows was claimed first
+  duplicate_of     INTEGER REFERENCES apply_queue(id), -- the item this one is held as a duplicate of
+  needs_check      INTEGER NOT NULL DEFAULT 0, -- 1 from a lane dying mid-attempt until the outcome is verified
+  created_at       TEXT NOT NULL,
+  updated_at       TEXT NOT NULL,      -- ISO datetime of the last state change
+  UNIQUE (gig_key, platform)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS apply_cover_letter_settings (
+  queue_id INTEGER PRIMARY KEY REFERENCES apply_queue(id) ON DELETE CASCADE,
+  settings_json TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_apply_queue_drain ON apply_queue(platform, state, has_draft, pay_top, created_at);
+CREATE INDEX IF NOT EXISTS idx_apply_queue_state ON apply_queue(state);
+CREATE INDEX IF NOT EXISTS idx_apply_queue_gig_key ON apply_queue(gig_key);
+-- At most one running row per gig, whatever the platform: two lanes can
+-- never be applying to the same gig at once.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_apply_queue_one_running_per_gig ON apply_queue(gig_key) WHERE state = 'running';
+
+CREATE TABLE IF NOT EXISTS company_apply_policies (
+  company_key TEXT PRIMARY KEY, company_name TEXT NOT NULL,
+  max_applications INTEGER NOT NULL CHECK(max_applications > 0),
+  window_days INTEGER NOT NULL CHECK(window_days > 0), cooldown_days INTEGER,
+  source TEXT NOT NULL CHECK(source IN ('manual','email-detected','research')),
+  evidence TEXT, source_url TEXT, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS company_apply_holds (
+  company_key TEXT PRIMARY KEY, company_name TEXT NOT NULL, hold_until TEXT NOT NULL,
+  reason TEXT NOT NULL, source TEXT NOT NULL CHECK(source IN ('email-cap','cap-reached','manual')),
+  evidence TEXT, created_at TEXT NOT NULL
+);
+
+-- Which sibling roles at a budgeted employer may spend its remaining slots
+-- (#434). Written only by src/lib/apply/company-slots.ts. 'locked' roles may
+-- be claimed once holdback_until has passed; 'waitlisted' ones wait behind
+-- them and are never evicted; 'released' rows left the running.
+CREATE TABLE IF NOT EXISTS company_role_locks (
+  gig_key        TEXT PRIMARY KEY REFERENCES gigs(key) ON DELETE CASCADE,
+  company_key    TEXT NOT NULL,
+  slot_state     TEXT NOT NULL CHECK (slot_state IN ('locked', 'waitlisted', 'released')),
+  lock_source    TEXT NOT NULL CHECK (lock_source IN ('auto', 'manual')),
+  slot_rank      INTEGER NOT NULL,
+  fit_score      REAL NOT NULL,
+  holdback_until TEXT,
+  rationale      TEXT,
+  updated_at     TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_company_role_locks_company ON company_role_locks(company_key, slot_state, slot_rank);
+
+-- Application volume known only as a window and an estimate (#442): a blast
+-- service that applied on the owner's behalf, a board whose forms send no
+-- receipt. Never an \`applications\` row and never joined to one, so caps,
+-- duplicate checks and per-day metrics count only verified applications.
+-- One row per cohort_key; written by application-cohorts.ts.
+CREATE TABLE IF NOT EXISTS application_cohorts (
+  cohort_key             TEXT PRIMARY KEY,
+  label                  TEXT NOT NULL,
+  platform               TEXT NOT NULL,
+  start_date             TEXT NOT NULL,   -- YYYY-MM-DD
+  end_date               TEXT NOT NULL,   -- YYYY-MM-DD, inclusive
+  verified_relayed_count INTEGER NOT NULL DEFAULT 0 CHECK (verified_relayed_count >= 0),
+  estimated_min          INTEGER CHECK (estimated_min >= 0),
+  estimated_max          INTEGER CHECK (estimated_max >= 0),
+  evidence_notes         TEXT,
+  created_at             TEXT NOT NULL,
+  updated_at             TEXT NOT NULL,
+  CHECK (end_date >= start_date),
+  CHECK (estimated_min IS NULL OR estimated_max IS NULL OR estimated_min <= estimated_max)
+) STRICT;
+
+-- A platform that said "no more for now". While until is in the future
+-- nothing on the platform is claimable, including items enqueued after the
+-- hold was set. One row per platform; written by deferPlatform().
+CREATE TABLE IF NOT EXISTS apply_platform_holds (
+  platform   TEXT PRIMARY KEY,
+  until      TEXT NOT NULL,      -- ISO datetime
+  updated_at TEXT NOT NULL
+) STRICT;
+
+-- Browser observations are retried by report ID. Budget readings expire and
+-- stay separate from the submission-based local rolling cap.
+CREATE TABLE IF NOT EXISTS apply_browser_reports (
+  report_id        TEXT PRIMARY KEY,
+  platform         TEXT NOT NULL,
+  observed_at      TEXT NOT NULL,
+  reserve_slots    INTEGER CHECK (reserve_slots >= 0),
+  queue_id         INTEGER REFERENCES apply_queue(id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_apply_browser_budget
+  ON apply_browser_reports(platform, observed_at DESC) WHERE reserve_slots IS NOT NULL;
+
+-- Apply result log (PANT-1868). One row is inserted when an attempt starts
+-- (status 'running') and updated once when it ends, so a process that dies
+-- mid-run leaves a record of what it touched. Rows are never deleted. The
+-- per-platform daily count is read from here (status 'submitted'), there is
+-- no separate counter. answers_used holds question labels and where each
+-- answer came from, never an answer value. queue_id is NULL for an attempt
+-- made outside the queue.
+CREATE TABLE IF NOT EXISTS apply_attempts (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  queue_id     INTEGER REFERENCES apply_queue(id),
+  gig_key      TEXT NOT NULL,
+  platform     TEXT NOT NULL,
+  driver_id    TEXT,
+  lane         TEXT,
+  status       TEXT NOT NULL CHECK (status IN (
+                 'running', 'submitted', 'filled', 'needs-answer', 'needs-human', 'duplicate',
+                 'closed', 'rate-limited', 'blocked', 'failed', 'skipped', 'interrupted')),
+  started_at   TEXT NOT NULL,      -- ISO datetime
+  finished_at  TEXT,               -- ISO datetime, NULL while running
+  resume_used  TEXT,
+  answers_used TEXT,               -- JSON-stringified {label, source}[]
+  confirmation TEXT,
+  reasons      TEXT,               -- JSON-stringified string[]
+  claim_seq    INTEGER,            -- the queue item's claim this attempt was made under (apply_queue.claim_seq)
+  outcome_unknown INTEGER NOT NULL DEFAULT 0 -- 1: submit was used and no confirmation was seen
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_apply_attempts_platform_status ON apply_attempts(platform, status, finished_at);
+CREATE INDEX IF NOT EXISTS idx_apply_attempts_gig_key ON apply_attempts(gig_key);
+CREATE INDEX IF NOT EXISTS idx_apply_attempts_queue_id ON apply_attempts(queue_id);
+CREATE INDEX IF NOT EXISTS idx_apply_attempts_started_at ON apply_attempts(started_at);
+
+-- Needs-answer inbox (PANT-1838, store half). A required form question
+-- with no confirmed answer, kept verbatim for the person. question_key is
+-- the normalised question, so the same question asked by several postings
+-- is ONE row, linked to each posting through needs_answer_gigs. A question
+-- whose answer is specific to the posting (scope 'posting') is keyed on
+-- the gig as well, so it is not shared.
+CREATE TABLE IF NOT EXISTS needs_answer (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  question_key TEXT NOT NULL UNIQUE,   -- needsAnswerKey(): kind class, question, option set, and the gig for scope 'posting'
+  scope        TEXT NOT NULL DEFAULT 'global' CHECK (scope IN ('global', 'posting')),
+  question     TEXT NOT NULL,      -- verbatim, as first seen
+  kind         TEXT NOT NULL,      -- the form field kind, e.g. 'text', 'select'
+  options      TEXT,               -- JSON-stringified string[]
+  status       TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'answered', 'dismissed')),
+  answer_topic TEXT,               -- the applicant_answers topic that resolved it
+  created_at   TEXT NOT NULL,
+  answered_at  TEXT
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_needs_answer_status ON needs_answer(status);
+
+CREATE TABLE IF NOT EXISTS needs_answer_gigs (
+  needs_answer_id INTEGER NOT NULL REFERENCES needs_answer(id),
+  gig_key         TEXT NOT NULL,
+  platform        TEXT NOT NULL,
+  PRIMARY KEY (needs_answer_id, gig_key, platform)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_needs_answer_gigs_gig_key ON needs_answer_gigs(gig_key);
+
+-- Consent log (PANT-1865). Append-only: every consent given or declined on
+-- the applicant's behalf, with its wording verbatim and what decided it.
+-- consent-log.ts exports no update or delete.
+CREATE TABLE IF NOT EXISTS consent_log (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  gig_key      TEXT NOT NULL,
+  platform     TEXT NOT NULL,
+  consent_text TEXT NOT NULL,
+  decision     TEXT NOT NULL CHECK (decision IN ('given', 'declined')),
+  source       TEXT NOT NULL,      -- a saved answer or a config rule
+  created_at   TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_consent_log_gig_key ON consent_log(gig_key);
+CREATE INDEX IF NOT EXISTS idx_consent_log_created_at ON consent_log(created_at);
+
+-- Daily brief (PANT-1910). One row per local day and line of work (config
+-- group): the ranked opportunities as built at that time, so the dashboard
+-- and the MCP digest read the same list all day. The scheduler rebuilds it
+-- when a new slot of the day starts (daily-briefs.ts).
+CREATE TABLE IF NOT EXISTS daily_briefs (
+  local_day TEXT NOT NULL,      -- YYYY-MM-DD in the profile's timezone
+  group_id  TEXT NOT NULL,
+  slot      INTEGER NOT NULL,   -- which refresh of the day built it (0-based)
+  built_at  TEXT NOT NULL,
+  content   TEXT NOT NULL,      -- JSON: the ranked picks
+  PRIMARY KEY (local_day, group_id)
+) STRICT;
+
+-- Actions the owner ticked off on a Today page. The key carries the action's
+-- own due time, so a new deadline or a new message brings the action back.
+CREATE TABLE IF NOT EXISTS daily_action_acks (
+  action_key TEXT PRIMARY KEY,
+  acked_at   TEXT NOT NULL
+) STRICT;
+
+-- Running process metadata (PANT-2530). Each long-running process (scheduler,
+-- dashboard, mcp) records the version and commit it loaded at startup, its
+-- start time, its role, and how it was started — never file paths or personal
+-- data — so source health, status summary, and the dashboard can warn when a
+-- process is running stale code or when processes disagree on version.
+CREATE TABLE IF NOT EXISTS process_runtime (
+  role        TEXT PRIMARY KEY CHECK (role IN ('scheduler', 'dashboard', 'mcp')),
+  version     TEXT NOT NULL,
+  commit_sha  TEXT,
+  started_at  TEXT NOT NULL,
+  launch_mode TEXT NOT NULL CHECK (launch_mode IN ('service', 'desktop', 'terminal')),
+  packaged    INTEGER NOT NULL DEFAULT 0 CHECK (packaged IN (0, 1)),
+  updated_at  TEXT NOT NULL
+) STRICT;
+
+-- Unscheduled call/ping calendar placeholders & busy blockers (PANT-2612).
+-- Idempotent, tagged holds created when an external contact, recruiter, or
+-- network bot indicates an upcoming call/message without a formal calendar
+-- invite. Tracks GigRadar-owned external calendar event IDs so undo/reconcile
+-- never modifies or deletes non-GigRadar events.
+CREATE TABLE IF NOT EXISTS calendar_placeholders (
+  id                   TEXT PRIMARY KEY,
+  dedupe_key           TEXT NOT NULL UNIQUE,
+  status               TEXT NOT NULL DEFAULT 'proposed'
+                         CHECK (status IN ('proposed', 'active', 'confirmed', 'reconciled', 'dismissed', 'handed_to_cardea')),
+  contact_name         TEXT NOT NULL,
+  contact_handle       TEXT,
+  organization         TEXT,
+  signal_kind          TEXT NOT NULL CHECK (signal_kind IN ('call', 'message', 'check_in')),
+  window_kind          TEXT NOT NULL CHECK (window_kind IN ('explicit', 'vague')),
+  window_label         TEXT NOT NULL,
+  starts_at            TEXT NOT NULL,
+  ends_at              TEXT NOT NULL,
+  time_zone            TEXT,
+  busy_hold            INTEGER NOT NULL DEFAULT 1 CHECK (busy_hold IN (0, 1)),
+  source_channel       TEXT NOT NULL CHECK (source_channel IN ('mail', 'dm', 'tracker', 'interview', 'manual')),
+  source_thread_id     TEXT,
+  source_message_id    TEXT,
+  source_url           TEXT,
+  gig_key              TEXT,
+  prep_context         TEXT,
+  opener               TEXT,
+  raw_excerpt          TEXT,
+  calendar_id          TEXT,
+  calendar_event_id    TEXT,
+  calendar_html_link   TEXT,
+  gigradar_managed     INTEGER NOT NULL DEFAULT 1 CHECK (gigradar_managed IN (0, 1)),
+  reconciled_event_uid TEXT,
+  cardea_handoff_id    TEXT,
+  created_at           TEXT NOT NULL,
+  updated_at           TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_calendar_placeholders_status ON calendar_placeholders(status);
+CREATE INDEX IF NOT EXISTS idx_calendar_placeholders_starts_at ON calendar_placeholders(starts_at);
+CREATE INDEX IF NOT EXISTS idx_calendar_placeholders_gig_key ON calendar_placeholders(gig_key);
+
+-- Append-only audit log for calendar placeholder detection, dry-runs,
+-- calendar writes, reconciliations, undos, and Cardea handoffs (PANT-2612).
+CREATE TABLE IF NOT EXISTS calendar_placeholder_audit_log (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  placeholder_id TEXT NOT NULL,
+  action         TEXT NOT NULL,
+  dry_run        INTEGER NOT NULL DEFAULT 0 CHECK (dry_run IN (0, 1)),
+  actor          TEXT NOT NULL,
+  detail         TEXT,
+  created_at     TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_calendar_placeholder_audit_pid ON calendar_placeholder_audit_log(placeholder_id);
+
+-- Structured GigRadar <-> Cardea handoff events (PANT-2612 / PANT-2598 / PANT-2553).
+CREATE TABLE IF NOT EXISTS cardea_handoff_events (
+  id             TEXT PRIMARY KEY,
+  placeholder_id TEXT NOT NULL,
+  event_type     TEXT NOT NULL,
+  payload        TEXT NOT NULL,
+  delivery_state TEXT NOT NULL DEFAULT 'queued' CHECK (delivery_state IN ('queued', 'delivered', 'failed')),
+  delivery_error TEXT,
+  created_at     TEXT NOT NULL,
+  delivered_at   TEXT
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_cardea_handoff_events_pid ON cardea_handoff_events(placeholder_id);
+CREATE TABLE IF NOT EXISTS funnel_batches (
+  id TEXT PRIMARY KEY,
+  plugin TEXT NOT NULL,
+  opportunity TEXT NOT NULL,
+  target TEXT NOT NULL,
+  approved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  dispatch TEXT,
+  dispatch_approved_at TEXT,
+  sent_at TEXT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS funnel_outcomes (
+  batch_id TEXT NOT NULL REFERENCES funnel_batches(id),
+  event_id TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  synced_at TEXT,
+  PRIMARY KEY(batch_id, event_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS funnel_cursors (
+  plugin TEXT PRIMARY KEY,
+  cursor TEXT NOT NULL
+) STRICT;
+
+${MARKET_FORENSICS_SCHEMA_SQL}
 `;
+

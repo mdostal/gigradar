@@ -1,9 +1,12 @@
 # Using gigradar as an MCP tool
 
-gigradar ships an MCP server (`src/mcp/server.ts`) that exposes 5 tools over
-stdio, so any MCP client — Claude Desktop, Claude Code, or another agent —
-can list/inspect/update your tracked gigs and trigger a scan without
-hand-rolling API calls.
+gigradar ships an MCP server (`src/mcp/server.ts`) that exposes tools
+over stdio, so any MCP client (T3 Code, Claude Code, Claude Desktop, or
+another agent) can do everything the dashboard does: sweep, list and filter
+gigs, explain a rejection, edit the criteria and schedule, stage, edit and
+approve drafts, and work through issues. Three of them open **MCP Apps**
+(Shortlist, Gig detail, Draft review) that render inline in the thread; see
+"MCP Apps" below.
 
 Run it directly with:
 
@@ -11,19 +14,401 @@ Run it directly with:
 npm run mcp
 ```
 
-(This runs `NODE_OPTIONS=--experimental-sqlite tsx src/mcp/server.ts` — see
+(This runs `NODE_OPTIONS=--experimental-sqlite tsx src/mcp/server.ts`; see
 the `mcp` script in `package.json`.) You don't normally run this yourself;
 your MCP client (below) starts and stops the process for you.
 
-## The 5 tools
+## The tools
 
-Exactly as registered in `src/mcp/server.ts`:
+Every tool carries MCP `annotations`, and clients use `readOnlyHint` to
+decide whether to ask before a call. **read-only** tools change nothing.
+**write** tools change local state. **write, idempotent** tools end in the
+same state if called twice. **write, open-world** tools also reach job
+sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
+`src/mcp/__tests__/annotations.test.ts` checks the registered annotations and verifies this table.
 
-- **`list_gigs`** — List tracked gigs, optionally filtered by role-area tier, pipeline status, a case-insensitive text search over title+company, and/or a specific group (`groupId`, multi-group installs).
-- **`get_gig`** — Fetch a single tracked gig by its key.
-- **`update_gig_status`** — Set a tracked gig's pipeline status (e.g. mark it 'applied' after you apply).
-- **`get_status_summary`** — A glance-level dashboard status: how many sources are configured (and how many need attention), whether the profile is complete, and when the last scan ran. Optional `groupId` scopes "last scan" to one group. Never includes a resolved secret value.
-- **`run_scan`** — Runs one radar scan across every enabled, configured source. Slow and network-bound — don't call it repeatedly in a tight loop.
+| Tool | Annotations | What it does |
+| --- | --- | --- |
+| `list_gigs` | read-only | List gigs as short rows (`{ gigs, total, nextCursor }`, default 50 per page; pass `cursor` to page, or `includeDescription: true` / `get_gig` for full descriptions). Filters: `tier`, `status`, `search`, `groupId`, `band`, `hideOutOfBand`, `rankBucket`, `seen` (24h/7d/30d), `sourceId`, `profileId`, `limit`, `cursor`, `includeDescription`. `view: "today"` also returns `picks`, like `/today`. |
+| `get_gig` | read-only | One gig by key, with its gate verdict (each rule's outcome and reason) against its primary group. |
+| `explain_gate` | read-only | Why a gig passed or was rejected by a group, rule by rule, in the gate's own words. |
+| `get_status_summary` | read-only | Sources configured and needing attention, profile completeness, last scan. |
+| `list_inbox_mail` | read-only | What the mail sweep found: application outcomes read from mail and recruiter leads, newest first. No mail link or mailbox address. |
+| `get_metrics` | read-only | The metrics rollups: status and outcome counts, the draft funnel, daily discovered and submitted series, and assessment invites by kind and policy verdict. |
+| `list_content` | read-only | List applicant library metadata. |
+| `search_content` | read-only | Search enabled applicant library excerpts. |
+| `add_content` | write, idempotent | Save applicant-provided writing in the user data directory. |
+| `list_drafts` | read-only | List drafts, optionally by status, each with a gig summary. |
+| `get_draft` | read-only | Read one draft with its gig summary. |
+| `get_prep_packet` | read-only | The stored interview prep packet for a gig. |
+| `get_profile_tree` | read-only | The imported career tree with your rules applied: date variants, source passages, and what each rule changed. |
+| `search_profile` | read-only | Relevant imported career nodes and their source passages. |
+| `save_profile_rule` | write, idempotent | Save one correction you stated about your career tree (same employer, not an employer, dates, rename, remove). It always wins over the documents. |
+| `get_career_graph` | read-only | The career knowledge graph: counts and nodes (with valid time, fluency tier, freshness score and confirmation state; filter by `kind` or `validAt`), or one node with its freshness, evidence, deep-dive answers, skill versions and edges. |
+| `search_career_graph` | read-only | Career graph nodes matching a query, with the matching evidence passages. |
+| `get_knowledge_assessment` | read-only | Whether the graph backs a requirement: `direct` (with evidence), `cross_knowledge` (with your transfer rationale) or `unknown` (ask; never a gap). |
+| `propose_cross_knowledge` | read-only | Proposed transferable-experience links from industry signals in your projects, employers and clients. Writes nothing. |
+| `get_deep_dive_questions` | read-only | The next unanswered deep-dive questions, project by project: architecture, scale, decisions, outcomes, links. |
+| `ingest_career_graph` | write, open-world | Crawl every source into the graph: corpus folders (recursive .md/.txt/.pdf/.docx/.html/.json/.yaml, every structured LinkedIn CSV, `ground-truth-rules/` owner overrides that a re-crawl never overwrites, a `MANIFEST.json` of public sites, sitemaps, feeds and URLs), sites, RSS/Atom feeds, every git repo under `reposRoots` (README, docs, decision records, manifests, git timeline), the career tree and your confirmed answers; then refresh the gap map. Fixed-shape claims are extracted without a model. Incremental; failures carry their reason. |
+| `get_corpus_status` | read-only | What the crawler has read: sources by kind and status (ingested, cached, partial, failed, skipped), each problem source with its reason, graph counts, the gap summary and the memory service status. |
+| `get_knowledge_gaps` | read-only | How well the graph knows each node (`verified_deep`, `crawled_thin`, `inferred_needs_confirmation`, `unknown`), most uncertain first, with the deep-dive facets still open; optionally checks requirements. A gap is a question for the owner, never evidence they lack it. |
+| `upsert_career_node` | write, idempotent | Add or update a node (project, employer, skill with versions, domain...) from what you stated, kept as evidence. |
+| `link_career_nodes` | write, idempotent | Add a typed edge between two nodes; `cross_knowledge` needs your rationale. |
+| `record_deep_dive_answer` | write, idempotent | Save one deep-dive answer (or a skip), with its skills, links, domains and outcomes as linked nodes. |
+| `suggest_interview_topics` | read-only | What to interview you about next: paused interviews, draft sentences flagged as unbacked (`unverified-negative`, `unsourced`), then the graph's thinnest nodes. |
+| `list_career_interviews` | read-only | Live career interviews with status, turn, graph-change and pending-proposal counts and the question each waits on; or one with its full conversation and proposals. |
+| `start_career_interview` | write | Open a live interview on a node, topic or suggestion (pausing the active one): a grounded brief of what the graph holds and the first question. `depthProfile` (`auto`, `early_career`, `mid_career`, `staff_exec`) runs the adaptive whole-career interview, chapter by chapter. `confirmation`: `staged` (default) or `immediate`. |
+| `continue_career_interview` | write | Take your answer (typed, or a voice `transcript`): your words are saved as owner-confirmed evidence; what the agent extracted comes back as `proposals` (staged as `proposed`) or, `immediate`, is saved owner-confirmed. Returns the next question (follow-up or next gap). `control`: `keep_going`, `skip_chapter`, `wrap_up`; `confirm`/`reject` decide proposals; `retractLast` undoes the last turn. |
+| `switch_career_interview_topic` | write | Pause the active interview and resume another or start one on a new topic; or just pause. |
+| `complete_career_interview` | write | Close an interview with a note (after a last `confirm`/`reject`): everything it saved, the proposals still pending, the gaps left and the next topics. |
+| `confirm_interview_proposals` | write | Your verdict on a staged interview's proposals: `confirm` (ids or `all`) makes them owner_confirmed, `reject` removes what they staged. |
+| `sync_episodes` | write, open-world | Read new Circleback meetings (incremental; `full` re-reads) and your weekly git commit summaries, as set under `episodes` in config, into episodes, then stage what they suggest in the consolidation queue. Re-running adds nothing. Debrief mail arrives through the mail sweep. |
+| `ingest_episode` | write, idempotent | Store one episode (meeting notes, a debrief) by `externalId`; the same id updates it. `ownerAuthored` marks the words as yours. |
+| `list_episodes` | read-only | Episodes newest first (no bodies), counts by source and how many consolidation has not read. |
+| `get_episode` | read-only | One episode's full text and the proposals staged from it. |
+| `run_consolidation` | write, idempotent | Stage, without a model, what new episodes suggest: contacts and interactions, your sentences with a number as stories, skills you practised. Writes only to the review queue. |
+| `stage_episode_extraction` | write, idempotent | Stage candidates you read from an episode (person facts, stories, nodes, edges); each must quote the episode verbatim. |
+| `list_consolidation_proposals` | read-only | The review queue: each candidate with its payload, status and provenance (source, episode, verbatim passage, rules or agent). |
+| `decide_consolidation_proposals` | write, idempotent | Your review: `edits`, then `approve` (writes to people memory, the content library or the career graph as owner-confirmed, with the passage as evidence) and `dismiss` (never proposed again). |
+| `get_skill_bridge` | read-only | A target role (JD text, requirements or a configured archetype) against the graph: verified, rusty, bridge (your stated transfer links) and delta (unknown, never a lack), with evidence and a ranked plan (confirm, refresh, prove the transfer, learn). Deterministic. |
+| `tailor_resume` | write | Write a resume for one gig from the career graph (no model call, deterministic): the projects, roles, stack versions, outcomes, deployments and confirmed transferable experience that back the listing, every line cited to graph facts and run through the grounding review. A `ready` one returns `file` (upload `fileRef`, record with `resumeUsed: tailored:<id>`); one with an unsourced line, a volunteered lack or a placeholder is stored `blocked` and never sent. Under each employer, the bullets of the stored resume the resume rules pick come first; one with too few accomplishments on its recent employers is stored `sparse` and not sent either. |
+| `get_tailored_resume` | read-only | One tailored resume (Markdown, status, line citations, grounding review, requirements by status), or every one generated for a gig. |
+| `get_tailored_resume_check` | read-only | Re-check a tailored resume against the graph as it is now: the lines whose cited facts changed or were removed. |
+| `attach_tailored_resume` | write, idempotent | Record which tailored resume a gig's application sent, when it was recorded without one. Refuses a blocked resume or one made for another gig. |
+| `list_issues` | read-only | Open (or all) issues. |
+| `list_sources` | read-only | Configured sources: id, label, enabled, kind and raw settings (`env:` references as literal strings, a pasted secret masked). Never a resolved secret. |
+| `set_source_enabled` | write, idempotent | Turn one configured source on or off; its settings are kept. |
+| `add_source` | write | Add an enabled source: a preset (`presetId`, optional `url` for an ATS preset's company page) or a custom LLM source (`sourceId` + `url`, optional `hint`). A taken id gets a numeric suffix. Returns the new source and the dashboard-only next steps (login capture, Gmail). |
+| `get_source_health` | read-only | Per source: login session state and open issues; plus the last scan cycle. |
+| `get_config` | read-only | The raw config document. `env:` references come back as literal strings; any other secret-looking value is masked. |
+| `list_accounts` | read-only | The accounts registry: each board, network and public profile with its addresses, programs, linked sources and trackers, sign-in method (a reference only), health (session, tracker sync, source scan, profile snapshot), offers for platforms with no account, and the platform descriptors. Never a resolved secret. |
+| `import_profile_snapshot` | write | Import a dated JSON capture, saved profile HTML, or an unauthenticated website fetch. Returns changes from the previous capture of each view and differences between the latest views. |
+| `audit_profiles` | read-only | Check the latest captures against configuration, cited career history, and other profiles. Returns findings and text for manual edits. |
+| `get_weekly_review` | read-only | Open the latest or a dated weekly account review in the MCP App. |
+| `set_weekly_review_action_status` | write, idempotent | Set a local weekly review action to open, done, or dismissed. |
+| `get_platform_watch_plan` | read-only | Lists known account pages and returns a browser extractor for a supplied page. |
+| `import_platform_capture` | write, open-world | Saves a dated browser or HTML observation and returns changes. A configured model can add advice. |
+| `list_platform_captures` | read-only | Lists an account's dated captures and observed program states. |
+| `list_role_templates` | read-only | List the role templates in the setup catalog. |
+| `list_source_presets` | read-only | List the source presets in the setup catalog. |
+| `list_resumes` | read-only | List stored resumes with their IDs, labels and upload times. |
+| `open_shortlist` | read-only | Opens the **Shortlist** app: glance header, Sweep button, filterable table. Same filters as `list_gigs` (`view`, `groupId`, `tier`, `status`, `search`, `rankBucket`). |
+| `open_gig` | read-only | Opens the **Gig detail** app for one gig: JD, per-rule gate reasons, rank bucket, draft, prep packet. |
+| `open_draft` | read-only | Opens the **Draft review** app for a gig's draft: edit, approve or reject, copy-ready text, "I submitted it". |
+| `open_today` | read-only | Opens the **Today / Now** pulse app: Needs-You queue, retainer/invoice alerts, and declarative plugin health. |
+| `open_engagements` | read-only | Opens the **Engagements & Contracts** app: active retainers, hour-cap burn, contracts, invoices, and drift flags. |
+| `update_gig_status` | write, idempotent | Set one gig's pipeline status. |
+| `bulk_update_gig_status` | write, idempotent | Set the pipeline status of multiple gigs. |
+| `resolve_comp_anomaly` | write, idempotent | Set `override` to null to confirm original pay or supply a corrected range and unit. Find warnings with `list_gigs` and `flaggedCompOnly`. |
+| `confirm_rank_bucket` | write, idempotent | Confirm (or clear) a gig's rank bucket in a group. |
+| `resolve_issue` | write, idempotent | Mark an issue resolved. |
+| `get_submit_policy` | read-only | The submit policy: default mode, overrides, cap, dry run, graduated rules, kill switch, and which sources gigradar can submit to itself. |
+| `set_submit_policy` | write, idempotent | Set the submit policy: default mode (`manual`, `on-approval`, `graduated`, `auto`), overrides, cap, dry run, graduated rules, kill switch on (turning it off is owner-only, from the dashboard). |
+| `engage_kill_switch` | write, idempotent | Stop every automatic submission at once. Keeps the policy and rules. `set_submit_policy` turns it back off. |
+| `list_answers` | read-only | Your saved answers to recurring application-form questions; pass the form's question to get the matching ones. Check it before answering any form. |
+| `remember_answer` | write, idempotent | Save an agent-sourced candidate. Drafts and automatic form fills reuse owner-confirmed answers. |
+| `get_memory_status` | read-only | The memory service backing recall: configured backend, whether it answers now (`active: "local"` when it is down or none is set), endpoint without credentials, home, collection prefix, vector mode, records copied to it. |
+| `sync_memory` | write, open-world | Copy people, content and owner-confirmed career nodes to gigradar's own memory service, once; a re-run sends only what is new or changed. `dry_run` counts. |
+| `remember_person` | write, idempotent | Save a person you dealt with: role, company or agency, contact handles, the applications they are tied to, facts (each with source and date) and dated interactions (message, board thread, interview round, call note, viewed application). |
+| `get_person` | read-only | One person with their facts, interactions and their company's record (applications sent, viewed, replied, rejected, last outcome). With `gig_key` instead: everything on record about the people and company behind one application, each entry with an id to cite. Load it before drafting a reply, a follow-up or interview prep. |
+| `search_people` | read-only | Find people by name, role, company, handle or what was said. Also searches the configured memory service, if any. |
+| `list_networking_opportunities` | read-only | List local intros, events, community posts, panels and podcast calls with contacts, dates and outcomes. Gmail and IMAP inbox sweeps also record matching notices. |
+| `record_networking_opportunity` | write, idempotent | Record a sourced opportunity and connect people. Use a stable `source_ref` across retries. Intros default to a same-day follow-up, and events with named people default to the day after. |
+| `update_networking_opportunity` | write, idempotent | Change the status or follow-up date, or record the outcome (met, no reply, lead, application). Pass `gig_key` to link an existing application. |
+| `reserve_networking_suggestions` | write, idempotent | Reserve and list up to three linked suggestions per UTC Monday-to-Sunday week. The owner follows the links to take action. |
+| `detect_warm_leads` | write, idempotent | Find the hiring team and 1st/2nd/3rd-degree connections behind open applications and save each as a warm lead, with the questions to ask the owner about anyone not described yet. Sends nothing. |
+| `record_network_connection` | write, idempotent | Record a person from the owner's network with their connection degree, without duplicating people (matched by LinkedIn profile, handle, or name at the same company). Optionally adds them as a warm lead for a gig. |
+| `set_relationship_context` | write, idempotent | Save the owner's answers about a person: how they know them, warmth tier, shared context, notes, connection degree. |
+| `list_warm_leads` | read-only | List warm leads with person, relationship context, status and plan; filter by gig, person or status. |
+| `suggest_warm_outreach` | read-only | Relationship-calibrated outreach options for one warm lead (referral ask, hiring-team note, soft reconnect, 2nd-degree connect note) with drafts, or the questions to ask the owner first, with the public research check for the gig behind the lead. Sends nothing. |
+| `update_warm_lead` | write, idempotent | Set a warm lead's approach, desired outcome or channel, dismiss or reopen it, or record the outcome after sending. |
+| `approve_warm_outreach` | write, idempotent | Record the owner's explicit approval of one exact message (`owner_approved: true`). Nothing may be sent before this. |
+| `record_warm_outreach_sent` | write, idempotent | Record that the approved message went out; adds it to the person's timeline and a networking follow-up. Refused without approval or if the text differs. |
+| `run_scan` | write, open-world | One sweep across every enabled source. Slow; don't loop it. |
+| `reconcile_statuses` | write, open-world | Read one board's own applications page (`sourceId`: any registered status tracker, e.g. `gofractional`, `wellfound`) and reconcile it into the applications ledger: what moved, what was newly found, what it could not place, labels it does not know. |
+| `list_trackers` | read-only | Every registered status tracker: id, the page URLs that hold its applications list, whether gigradar can fetch it itself, its last run, and `extractorScript`, a JavaScript expression that returns the page's rows when evaluated in that page in any signed-in browser. |
+| `import_source_snapshot` | write, idempotent | Match, tier and store job listings for a configured source. Supply `sourceId` and one of `listings` (JSON from the source extractor) or `html` (one saved listing page). Unseen gigs are left untouched. |
+| `check_board_setup` | write, open-world | For TalentHop or Jobgether (boards that score jobs against a resume and preferences stored on the board): list a missing resume, preferences that differ from your config, and match scores that look unconfigured, with the exact settings to change. Reads the board's preferences page through the source session, or `preferencesHtml`; scores from `matchesHtml` or stored gigs. Raises or resolves a warning issue. |
+| `import_tracker_rows` | write, idempotent | Reconcile rows some signed-in browser already read: `trackerId` plus either `rows` (what `extractorScript` returned) or `html` (a saved copy of one applications page), optional `reportedRows`, `takenAt` and `list` (which tab a saved page is; LinkedIn: `applied`, `interview`, `in_progress` for the page at `?stage=draft`, `saved`, `archived`). Same reconciler and result as `reconcile_statuses`; opens no browser or connection and reads no config. Application rows are kept as a dated snapshot. For messages, use `threadRows` from `list_trackers` → `threads.extractorScript`, or `threadHtml` from a saved inbox. Message previews go directly into local thread storage. |
+| `merge_gigs` | write, idempotent, destructive | Merge `duplicateKey` into `keepKey`. Returns the local snapshot ID. If both gigs have a draft, the kept gig's active draft takes precedence and undo restores the other draft. |
+| `undo_gig_merge` | write, idempotent | Undo a merge by ID. Refuses to overwrite subsequent edits to records touched by the merge. |
+| `retry_source` | write, open-world | Re-fetch one source and resolve its issues if it now works. |
+| `test_custom_source` | write, open-world | Try a custom source URL once and show what it would extract. Persists nothing. A Workday career site (`<tenant>.wdN.myworkdayjobs.com/<site>`) needs no LLM credential. |
+| `generate_draft` | write | Stage a draft (LLM) for a gig, optionally with a `resumeId`. |
+| `update_draft_content` | write | Edit a draft's cover text and answers. Only while it is a `draft`. |
+| `set_draft_status` | write, open-world | Approve or reject a draft. Under the `on-approval` mode, approving submits it (when the source has a submit adapter). |
+| `submit_application` | write, open-world | Submit one gig's draft now through its source's submit adapter, if the policy allows it. |
+| `check_submit` | write | Ask whether an agent that fills the form itself may send this one: give the gig `key`, or the job `url` from any channel (a LinkedIn post or repost, a board listing or out-link, the employer's ATS page) with `company` and `title`. Reports `alreadyApplied` and the `priorApplications` that matched: the same ATS job or listing at any age, or the same employer and normalised title within 90 days, including imported and tracker-recorded applications. Allowed only when the policy fires and nothing matched. Records the decision; reserves nothing. |
+| `list_application_due` | read-only | List application deadlines, replies needed, applications awaiting a response and networking follow-ups, ordered by time. |
+| `get_daily_brief` | read-only | The daily brief per line of work (config group), or one line with `groupId`: the top new opportunities ranked by pay, fit and closing date, the actions due from the owner, and what happened since yesterday. Stores nothing; the scheduler builds the top list. |
+| `get_apply_tally` | read-only | Count applications by UTC day, platform and status, optionally after a timestamp. `submitted` counts each gig once a day, from the attempt log and the recorded applications together, so one recorded without an attempt counts too. |
+| `list_company_caps` | read-only | Show effective employer limits and their sources. |
+| `set_company_cap` | write, idempotent | Save an employer rolling limit below explicit config in priority. |
+| `clear_company_hold` | write, idempotent | Release the employer freeze while preserving rolling limits. |
+| `get_company_slot_plan` | read-only | Show how an employer's remaining slots are spent: locked, waitlisted and held-back roles with fit scores and reasons. |
+| `lock_company_roles` | write, idempotent | Pin the roles you want at one employer; they take its slots at once and survive rebalancing, siblings are waitlisted. |
+| `get_apply_overview` | read-only | The apply loop at a glance: per-platform queue counts, daily cap, what is left today, any hold, open questions, items that need you, filled-not-sent forms, how many were sent today (UTC), whether each application gets a tailored resume, and the tally. |
+| `list_apply_queue` | read-only | Queued applications in run order, filterable by state, platform or gig. |
+| `enqueue_application` | write, open-world | Put a known gig on the apply queue. Sends nothing; the runner fills the form later and the submit policy decides the send. Reads the live listing and employer pages first when there is no fresh public research; under `researchGate.applicationsMode: "required"` a failed or login-walled read returns `{ blocked: true, research }` with the next step. See [Research gate](research-gate.md). |
+| `research_public_info` | write, open-world | Read the public pages about a gig (listing plus same-origin careers/FAQ/policy links), a company, an agency or a funding program with the SSRF-safe fetcher and save the dossier: facts with their page and evidence, a published per-employer cap saved as a `research` cap, live pay text checked for unit mismatches, funding contradictions flagged. A login wall is saved as `blocked-login` with no facts. |
+| `get_research_dossier` | read-only | The saved public research for a subject and whether the research gate lets an application or outreach through now, with the next step when it does not. |
+| `bypass_research_gate` | write, idempotent | Record the owner's reason to go ahead without a verified dossier (e.g. the site needs a login). Kept on the dossier as the audit trail; expires with `researchGate.cacheTtlHours`. |
+| `report_browser_apply` | write, idempotent | Record a browser-observed saved form, verbatim questions, a platform limit or remaining reserve slots. Use the same report ID for retries. Results appear on Apply. |
+| `t3_apply_start` | write, open-world | T3 Code only. Run the next queued application for a platform in T3's own preview browser, in a background tab (shadow focus). Returns the first `preview_*` call for the agent to make; the submit policy decides the send; `tailorResumePerApplication` overrides the config's `apply.tailorResumePerApplication` for this run; a CAPTCHA, sign-in or code reveals the tab to you. See [T3 integration](t3-integration.md#applying-in-t3s-browser-pant-2014). |
+| `t3_apply_step` | write, open-world | Hand the result (or error) of that `preview_*` call back; returns the next call, or the run's outcome. |
+| `list_needs_answer` | read-only | Form questions no saved answer covered, each asked once, with the gigs waiting on it. |
+| `answer_needed` | write, idempotent | Record your answer to one of those: saved to answer memory, the item closed, the waiting applications requeued. |
+| `list_apply_attempts` | read-only | The result log, newest first: status, driver, resume, reasons, and which questions were answered from where (never the values). |
+| `list_consents` | read-only | Every consent a form asked for, verbatim, with the decision and its source. |
+| `record_application` | write, idempotent | Record a sent application with channel, resume, answers, confirmation, optionally the address it went out from (`sentFrom`), and the `atsUrl` and `boardUrl` it was made on, so a later check matches on either. Give the `gigKey`, or the URLs (plus `title` and `company` for a job gigradar has not stored). Never refused for an earlier application. View it under Applied. |
+| `import_applications` | write, idempotent | Record up to 500 applications made elsewhere, without a scan: `url`, `title`, `channel`, `submittedAt`, optional `company`, `atsUrl`, `boardUrl`, `resumeUsed`, `stage`. A legacy tab-separated log imports from the command line with `npm run apply:import-log -- <file.tsv>`. Matched to a stored gig by source id + external id, then URL; otherwise stored under the `import` source. An application already recorded is left as it is. |
+| `import_application_history` | write, open-world | Import application history (#442): `linkedinCsvPath` (a LinkedIn export's `Jobs/Job Applications.csv`, resume and answers kept) and/or `gmailSince` (receipts and rejection-only proof in every enabled Gmail mailbox since that date; noise such as insurance, loans, surveys and welcome mail skipped). Matches what is on record and fills only empty fields; re-running changes nothing. `upsertCohort` stores estimated volume in `application_cohorts`, never as applications. `dryRun` writes nothing. Returns added, enriched, deduped, skippedNoise, unresolved. Also `npm run history:import`. Resolves config only with `gmailSince`. |
+| `list_application_cohorts` | read-only | Estimated, unconfirmed application cohorts (platform, window, verified relayed count, estimated range). Never counted as applications. |
+| `set_application_stage` | write, idempotent | Record a stage after the fact for an existing application: `gigKey`, `stage` (any ledger stage, or `assessment-declined`), optional `at` and `note`. `withdrawn` and `assessment-declined` also mark the gig's assessment invites declined. |
+| `mark_draft_submitted` | write | Record a submission made outside gigradar's submit adapters (by you, or by the agent after `check_submit`), with optional `channel`, `atsUrl` and `boardUrl`. Sends nothing itself. |
+| `generate_prep_packet` | write | Generate and store an interview prep packet (LLM). |
+| `save_resume_rules` | write | Replace ordered resume rules and the default resume. Use `list_resumes` for IDs and `get_config` for current rules. |
+| `list_pipeline` | read-only | Every active conversation with its rounds, next step and date. |
+| `list_scheduling_requests` | read-only | Scheduling requests and their drafts. Pass `includeClosed` to find an answered or sent request. |
+| `list_scheduling_send_log` | read-only | Delivery attempts and their results for the given request ID. |
+| `review_scheduling_requests` | write, open-world | Check for replies and prepare drafts. Can send if an explicit auto rule and mailbox grant apply. |
+| `approve_scheduling_reply` | write, open-world | Send the exact approved draft through the separate Gmail send grant and policy. |
+| `mark_scheduling_answered` | write, idempotent | Close a request after answering directly. |
+| `set_scheduling_policy` | write, idempotent | Set manual, on-approval or auto with named senders or stages. |
+| `confirm_scheduling_booking` | write, idempotent | Create or update the interview round using a confirmed time with an offset and the meeting URL. |
+| `list_calendar_placeholders` | read-only | List active or historical unscheduled call/message calendar placeholders and busy holds. Active leaves out holds whose time is over and ones proposed from automated or newsletter mail. |
+| `get_calendar_placeholder_audit_log` | read-only | Read the append-only audit log and Cardea handoff events for calendar placeholders. |
+| `detect_unscheduled_call_placeholder` | write, idempotent | Detect an unscheduled call/ping signal, cross-check the calendar, and create a deduped `[GigRadar Hold]` placeholder. |
+| `reconcile_calendar_placeholder` | write, idempotent | Reconcile a formal calendar invite against matching active placeholders without duplicating busy blocks. |
+| `act_on_calendar_placeholder` | write, idempotent | Confirm, clear/undo (GigRadar-managed events only), or hand a calendar placeholder to Cardea. |
+| `dismiss_stale_calendar_placeholders` | write, idempotent | Dismiss every proposed hold whose time is over or that came from automated or newsletter mail. Confirmed holds are kept. |
+| `list_interview_rounds` | read-only | The interview rounds of one application, or all. |
+| `save_interview_round` | write | Add a round (`gigKey` + `type`) or change one (`roundId`); a time is stored with its IANA zone. |
+| `ingest_interview_invite` | write, idempotent | Create or update a round from a calendar invite's `.ics` text. |
+| `record_interview_debrief` | write, idempotent | How a round went and what was asked; answered questions go to answer memory. |
+| `judge_interview` | write | Score an ingested transcript by episodeId and roundId with the configured model. |
+| `get_interview_evaluation` | read-only | Read an episode’s scorecard and exact owner evidence. |
+| `list_interview_improvements` | read-only | Page through fixes by episode, round or handoff status. |
+| `update_interview_improvement` | write, idempotent | Set checklist status. Only use `sent_to_suada` with owner approval. |
+| `list_learning_signals` | read-only | Pull stripped interview learning items. Pass `next` as `cursor` on subsequent pulls. |
+| `accept_learning_event` | write, idempotent | Apply an approved, attempt-backed event to a [queued Suada gap](suada-signals.md). |
+| `generate_round_prep` | write | Generate and store one round's prep packet, carrying forward earlier rounds (LLM). |
+| `get_call_cheatsheet` | read-only | Build instant call openers, 1-screen cheatsheet, calendar-ready description text, private Google Calendar URL, private `.ics` event, and direct notes/pre-work links for one round. |
+| `email_call_cheatsheet` | write | Email one round's call openers, cheatsheet, and notes/pre-work links strictly to the operator's linked Gmail mailbox. |
+| `list_engagements` | read-only | List active and past client engagements, optionally filtered by status or gig key. |
+| `get_engagement` | read-only | Get one engagement with its contracts, obligations, invoices, retainer burn, and drift findings. |
+| `draft_contract` | write | Create a new versioned contract draft (MSA, SOW, retainer continuation, or change order) with optional Markdown and bracket values. |
+| `render_contract_pdf` | write | Compile contract brackets (refusing unresolved brackets), render a signable PDF, and record `renderedPdfPath`. |
+| `send_contract_for_signature` | write, open-world | Dispatch a rendered contract PDF via DocuSeal or the manual fallback and record the e-sign envelope. |
+| `log_engagement_time` | write | Log retainer hours against an engagement for a `YYYY-MM` period and return updated retainer burn. |
+| `list_invoices` | read-only | List invoices in the canonical invoice ledger filtered by engagement, period, status, or provider. |
+| `sync_invoices` | write, open-world | Sync invoices from Stripe or the manual ledger, optionally stage a human-gated monthly draft on `billing_day`, and refresh drift flags. |
+| `check_retainer_burn` | read-only | Check hours logged vs `monthly_hours_cap`, warning level (`ok`/`warning_75`/`critical_95`/`exceeded`), and drift findings. |
+| `ingest_resume` | write | Store a resume or LinkedIn PDF from a local path (a T3 question attachment): encrypted, linked as a resume (needs the apply email, `email` the first time), and roles/skills read from it when an LLM credential is set. Never returns the file's text or stored path. |
+| `remove_resume` | write, idempotent, destructive | Delete one stored resume's file and record. Refused while the resume rules name it. |
+| `propose_config_edit` | read-only | Dry run of `save_config_section` with the same arguments: validates the edit and returns every value that would change (`path`, `before`, `after`; floors and secrets masked). Writes nothing; the agent shows the changes and saves only after the user approves. |
+| `save_config_section` | write | Replace whole sections: `profile`, `groups` (needs, role area, rates, rank buckets), `schedule` (cron), and the auto-draft / notify / auto-prep toggles. Validated before anything is written. |
+| `update_account` | write, idempotent | Add an account, replace the one with the same id, or remove one (`removeId`). `signIn.credentialRef` takes only an `env:` reference. Never edits a profile on the platform. |
+| `get_market_forensics` | read-only | Read the analytics-only Market Forensics report: ghosting as no response / all applications with disjoint cohorts (same-id relist with re-applications, multi-id repost, single posting) and age bands, pulled applications as `/metrics` counts them, repeat reposters (staffing agencies excluded), the owner's platform-harvester list and incident category counts. Every rate prints its denominator. `format: markdown` for a snapshot; `anonymize` (JSON and Markdown) replaces names with labels and exports incidents as category counts only. |
+| `sync_repost_chains` | write, idempotent | Rebuild repost chains into `repost_chains` and `repost_chain_members` (analytics-only, `analytics_only = 1`). One chain is one role by the cross-channel dedupe key (`companyRoleKey()`/`sameCompanyRole()`); it counts extra listing ids on one board and same-id relists, not copies on two boards or a merged gig's alias URLs. Preserves notes and manual/email-imported members. |
+| `list_scam_incidents` | read-only | List logged scam, platform-harvesting, impersonation, and ghost-repost incidents with filters and pagination. |
+| `record_scam_incident` | write, idempotent | Create or update an incident in `scam_incidents`. Unverified by default; `verified: true` needs an evidence excerpt or URL. Re-recording an id keeps stored fields that are not given again. Stores a sender's domain only, never a person's name or email address. |
+| `verify_counterparty` | write | Run (or refresh) deterministic counterparty verification on a domain, URL, gig key, or inbox message ID (ledger cross-match, 7-day cached RDAP domain age & registrant country, link/template mismatches, virtual fintech bank addresses, outreach heuristics). Advisory by default. |
+| `set_scam_alert_disposition` | write, idempotent | Set user disposition on a counterparty verification: `dismissed` (Proceed Anyway), `blocked` (Opt-in Block), `clear`, or `record_scam` (also records a verified `scam_incidents` row by domain/entity). |
+| `get_analytics_scoreboard` | read-only | Compute the T3-native long-term analytics scoreboard from `gigs.db`: monthly all-time and rolling daily velocity stacked by platform family, separate `estimatedCohorts` overlay, channel mix drift alerts (last 7d vs prior 7-30d and `apply_queue`), response-lag adjusted (`>=10d` mature vs `<10d` in-flight) conversion attribution by resume, tailoring, role track, and channel, plus deterministic diagnostic recommendations. |
+
+### Submitting
+
+Who decides when an application is sent is your setting, the **submit
+policy** (`get_submit_policy` / `set_submit_policy`):
+
+| Mode | What happens |
+| --- | --- |
+| `manual` | Nothing is sent for you. You apply on the job site and the agent records it. |
+| `on-approval` | Approving a draft sends it. |
+| `graduated` | The per source/tier rules decide: after `minApprovals` approvals, new drafts for that pair are sent without asking. This is the mode when no policy is saved. |
+| `auto` | A gig that passes the checks is sent, no approval. Green and in-band by default; `autoTiers` and `requireInBand` change that. The scheduler attempts it once, right after auto-drafting. A tier override only fires for tiers that are also in `autoTiers`. |
+
+`overrides` set a different mode per source, tier or group, each with an
+optional own `dailyCap`. `dailyCap` limits applications per 24 hours,
+counted across every source and channel; it defaults to 3 when unset. `dryRun: true` logs what would have
+been sent and sends nothing, which is how to test a policy before turning
+it on. The kill switch stops every mode. An agent can turn it on but
+never off: only the owner clears it, from the dashboard.
+
+Two ways an application gets sent:
+
+- **A submit adapter** for the source (`sourcesWithSubmitAdapter` in
+  `get_submit_policy`). The scheduler, `submit_application` and approving
+  under `on-approval` all use it.
+- **The agent fills the form** in a browser, for a source with no adapter.
+  It calls `check_submit` with the URL before opening the form. If it reports
+  an earlier application to the same job, it does not apply. If the policy
+  allows it, it submits and records it straight away with
+  `mark_draft_submitted` or `record_application`, passing the ATS and board
+  URLs. If not, it fills the form and stops before the final submit.
+
+**One application per job.** The same role reaches you as a LinkedIn post and
+its reposts, other boards' listings and out-links, and the employer's own
+careers page. gigradar resolves a URL to the employer's ATS job where the URL
+says it (Greenhouse, Lever, Ashby, Workable, SmartRecruiters and Workday links,
+`gh_jid` / `ashby_jid` / `lever_jid` on a careers page, or an out-link wrapping
+one). It does not apply again when an earlier application names the same job,
+at any age, or the same employer and normalised title within 90 days. The
+check reads every recorded application: gigradar's own, ones an agent recorded,
+tracker imports and imported logs. Its own apply drivers and submit adapters
+run the same check before opening a form. From the command line:
+`npm run apply:check -- <url> [--company <name>] [--title <title>] [--json]`
+exits 2 when an earlier application is on record.
+
+Every policy decision is written to `autofire_decisions` with its reasons.
+A successful `check_submit` records `allowed: true` and `fired: false`.
+The check is advisory and reserves no slot. Record each confirmed send
+before checking the next draft. If overlapping checks lead to a recorded
+count above the authorized cap, `mark_draft_submitted` raises an issue.
+
+What no tool can do, by design:
+
+- **Return a resolved secret.** Only the pipeline tools (`run_scan`,
+  `reconcile_statuses`, `retry_source`) and `import_application_history`
+  with `gmailSince` (to sign in to the mailboxes) resolve config; every
+  other tool reads the raw document.
+- **Edit the apply profile, source settings or the LLM key.** Use the
+  local page (`/`) for those.
+
+## T3 Code
+
+T3 Code runs Claude Code or Codex in its threads, and those agents pick up
+MCP servers from the repo's `.mcp.json` (per T3's own docs; see
+`docs/t3-integration.md`). This repo ships one at its root:
+
+```json
+{
+  "mcpServers": {
+    "gigradar": {
+      "command": "npm",
+      "args": ["run", "mcp"]
+    }
+  }
+}
+```
+
+1. Set up `config.json` first (see "Config and secrets" below).
+2. Open your gigradar checkout as a T3 project and start a thread with
+   Claude Code or Codex. The agent starts `npm run mcp` from the repo root;
+   approve the `gigradar` server if the agent asks.
+3. After pulling a change to the MCP server, run **Restart agent session**
+   in T3 so the agent reloads the tool list.
+4. Permissions: T3 and the agent decide when to ask before a tool call
+   (T3's permission modes, and its consent prompt before an MCP App runs a
+   tool that isn't read-only). The annotations in the table above are what
+   they go on, so every write tool here, including approving a draft and
+   stopping auto-fire, is marked as one.
+
+To make gigradar available in every T3 project and to every agent T3 runs
+(Codex and ACP agents such as Antigravity included), register it in T3's
+own settings instead: `npm run t3:install` prints the entry,
+`npm run t3:install -- --write` adds it to `~/.t3/userdata/settings.json`
+with one absolute `XDG_DATA_HOME` and `GIGRADAR_DISABLE_NOTIFICATIONS=1`.
+See `docs/t3-integration.md`, "GigRadar as a T3 plugin".
+
+The repo also ships a `t3.json` at its root, which T3 reads as project
+settings. New threads default to the main checkout (`local`), since
+gigradar's config and store live in your data directory and not in the
+checkout. It adds four project actions:
+
+| Action | Runs | Notes |
+| --- | --- | --- |
+| Setup | `npm ci` | Runs when T3 creates a worktree, and finishes before the agent starts, so `npm run mcp` has its dependencies. |
+| Local page | `npm run dev` | Opens `http://127.0.0.1:3000` in T3's browser on desktop. Stops when the thread settles. |
+| Test | `npm test` | |
+| Typecheck | `npm run typecheck` | |
+
+Two project skills tell the agent how to work.
+[`gigradar`](../.claude/skills/gigradar/SKILL.md) covers the day-to-day
+loop: sweep, shortlist, gate reasons, criteria, drafts, issues, and which
+steps need the local page. `gigradar-apply` covers the application queue
+(below). In a Claude Code thread, invoke `/gigradar`. In a Codex thread,
+ask the agent to follow the skill file.
+
+For side-by-side applications, enable **Agent browser access** in T3,
+restart the agent session, and open the **Browser** panel. In a Claude
+Code thread, invoke `/gigradar-apply` from this checkout. In a Codex
+thread, ask the agent to follow
+[the project skill](../.claude/skills/gigradar-apply/SKILL.md).
+Ask for inbox or sourcing lanes if you want them alongside the apply
+queue. Whether the agent sends a filled form follows your submit
+policy (see "Submitting" above): it calls `check_submit` and submits
+when the policy allows it. When it does not, take control of the
+visible browser tab for the final click and confirm the outcome in the
+thread so GigRadar can record it. A captcha, sign-in wall or two-factor
+prompt always stops the agent and hands the tab to you, whatever the
+policy.
+
+To set up a fresh profile (or change your criteria, resumes and sources)
+from a thread, invoke `/gigradar-setup` in Claude Code, or ask a Codex
+agent to follow [the setup skill](../.claude/skills/gigradar-setup/SKILL.md).
+Attach your resume or LinkedIn PDF when it asks. The agent shows each
+change (`propose_config_edit`) and saves only what you approve. Secrets
+never go through the thread: it names the `.env` variable to set and saves
+the `env:` reference.
+
+Things to ask for: "sweep and show me today's picks", "why was
+braintrust:123 rejected?", "raise my minimum rate in group 1 to 150",
+"draft an application for the top pick", "I submitted it, mark it".
+
+## Scheduled solo sweep
+
+Run `npm run scheduler` with the same GigRadar configuration and store as
+the MCP server. Set `schedule` to `0 8 * * *` in `config.json` for a
+morning run in `profile.timezone`. Enable `autoDraftOnScan` and configure
+the application profile and LLM credentials to stage eligible drafts.
+Capture scheduler stdout and stderr in your service logs. The
+`gigradar scheduler: sweep summary` line reports the completion timestamp,
+scan counts, errored and skipped sources, and draft and submission counts
+(`drafted`, `draftFailures`, `submitted`, `held`, `failed`). A held
+application is a draft the submit policy did not send: the mode, a cap,
+a dry run, the kill switch, or no submit adapter for the source. See
+`list_issues` for actionable failures and `list_drafts` for draft status.
+
+The scheduler submits under your submit policy (see "Submitting" above)
+and re-reads the config at the start of every cycle. It sends through a
+source's submit adapter, so a source without one is always held; apply
+to those from a T3 thread instead. Set `dryRun: true` to see what a
+policy would send before turning it on.
+
+## MCP Apps
+
+Three apps, built to the [MCP Apps](https://github.com/modelcontextprotocol/ext-apps)
+standard (`@modelcontextprotocol/ext-apps`), render below their tool call in
+a T3 Code thread on desktop, web and phone, in the host's light or dark
+theme. Each is a `ui://gigradar/*.html` resource served by the same MCP
+server (`src/mcp/apps/`); the agent opens one by calling its `open_*` tool.
+
+| App | Opened by | What you can do in it |
+| --- | --- | --- |
+| Shortlist | `open_shortlist` | See counts by tier, new gigs, open issues and the last scan; **Sweep now** (`run_scan`); switch Today/All; filter by group, tier, status, rank bucket and text; change a row's status (`update_gig_status`); tick rows and mark them **Applied elsewhere** (`bulk_update_gig_status`); confirm a rank bucket (`confirm_rank_bucket`); open a gig. |
+| Gig detail | `open_gig`, or a row in Shortlist | Read the JD and every gate rule with its pass/fail reason; set status and rank bucket; **Generate draft** (`generate_draft`); the prep packet tab (`generate_prep_packet`); open the job page outside the app. |
+| Draft review | `open_draft`, or Gig detail | Edit cover text and answers while the draft is `draft` (`update_draft_content`); **Approve** or **Reject** (`set_draft_status`); copy the ready text; open the job page; **I submitted it** (`mark_draft_submitted`). |
+
+- **Every write asks first.** App buttons call the tools in the table
+  above. The `open_*` tools are read-only (the apps re-call them to refresh);
+  everything else isn't, so T3 asks before each one runs.
+- **Sending follows your submit policy.** Under `on-approval`, Approve also
+  sends the application when the gig's source has a submit adapter. In every
+  other mode Approve only records your sign-off: you paste the copy-ready
+  text into the job site and send it yourself, then press "I submitted it",
+  which records that and sends nothing.
+- **Requirements**: T3 Code with Codex or Claude Code 2.1.301+. Apps stay
+  visible after a turn but only respond while the thread's agent session is
+  running. Job links open through the host (outside the app), because
+  navigating the app's own frame would stop it.
+- **No network from the app.** Each resource is one self-contained HTML
+  document (the ext-apps runtime is inlined at serve time, no build step)
+  with an empty CSP allow-list. Gig text is shown as text, never as HTML.
+
+Things to ask for: "open my shortlist", "show me braintrust:123",
+"open the draft for the top pick".
 
 ## Claude Desktop (`claude_desktop_config.json`)
 
@@ -71,7 +456,119 @@ to check status).
 Neither snippet needs an `env` block: `npm run mcp` reads your gigradar
 `config.json`/`.env` from your XDG data directory itself (see
 `docs/ARCHITECTURE.md`'s "Config loading" section) — nothing is passed
-through the MCP client config. Set up `config.json` first (`npm run dev`
-then visit `/config`, or hand-edit per "How to configure gigradar" in
+through the MCP client config. Set up `config.json` first (`save_config_section`
+from a thread, or hand-edit per "How to configure gigradar" in
 `docs/ARCHITECTURE.md`) before expecting `run_scan` or `get_status_summary`
 to return anything meaningful.
+
+### Import job listings from a browser
+
+GoFractional prefers an attached browser when the source has a `settings.cdpUrl`.
+Use the localhost-only profile described in the [Linux supervision guide](linux-supervision.md) if
+you want scheduled scans to read from a browser you already use. Set
+`settings.browserPreferred` to override the adapter's default preference.
+
+If the scan reports a verification page, open the actual listing page in your
+browser. Save its rendered HTML, then import it with
+`npm run sources:import -- --source gofractional --html listings.html`.
+Alternatively, print the browser expression with
+`npm run sources:import -- --source gofractional --print-extractor`, evaluate it
+on the listing page and save the resulting JSON. Import that file with
+`npm run sources:import -- --source gofractional --listings listings.json`, or
+pass the array as `listings` to `import_source_snapshot`. Import each page
+individually if you have several saved pages.
+
+### Profile snapshots
+
+Call `list_accounts` and find the account's platform in `platforms`. Open the
+profile in the browser where you normally use that account. Evaluate the
+descriptor's `profileExtractorScript` in that tab's developer console, then
+send its JSON as `snapshot` with the configured `accountId`. If the platform
+uses separate pages for its public profile, preview card, or client view,
+capture each separately and pass `view: "public"`, `"preview"`, or `"client"`.
+The default is `"public"`. A structured capture can also name each view in
+its `views` array. Use `takenAt` to preserve the date of an older capture.
+
+The same import accepts saved `html`. Include the page's `url` when it
+differs from the configured profile address, so relative links resolve
+correctly. Captures stay in the local database and contain the normalized
+fields. For a public personal site, configure an account with
+`platform: "website"` and its final public `profileUrl`, then pass
+`fetchWebsite: true` in place of `snapshot` or `html`. The website fetch
+uses plain HTTP and reads the server-rendered page.
+
+```sh
+npm run profiles:import -- --account sample-board --snapshot profile.json --view preview
+npm run profiles:import -- --account sample-board --html profile.html --taken-at 2026-12-01T12:00:00Z
+npm run profiles:import -- --account sample-website --fetch-website
+```
+
+Use `-` in place of a filename to read from standard input.
+
+### Audit profile consistency
+
+After importing captures, call `audit_profiles`. Each finding identifies the
+observed account, view, capture time and page, alongside the comparison value
+and its source when available. Older captures remain in history. Captures can
+include `employment` rows with `employer`, optional `title`, and optional ISO
+`start` and `end` dates at year, month, or day precision. Use `end: null` for a
+role shown as current. Saved HTML can mark a row with `data-profile-employment`
+and its fields with `data-profile-field`.
+
+Configure the account's direct `editUrl` to receive copy-ready suggestions.
+Review and apply each edit yourself. Rule findings run without a model. A
+configured model can select alternate wording from screened options. Rate
+checks use comparable units and configured target bands. Verify rates,
+employment claims, and date findings against the linked sources before editing.
+
+## Platform watch
+
+Create an account in Config → Accounts or with `update_account`. Use
+`get_platform_watch_plan({accountId})` to find known pages. You can also
+capture any program, notification page, or public blog you discover, including
+a page on a custom platform. For the navigation capture, use the home or
+dashboard page where the signed-in account sees its menu.
+
+Pass `{accountId, page: {kind, url}}` to the plan tool and evaluate
+`extractorScript` on that page in your own browser. Send the returned array
+as `items` to `import_platform_capture({accountId, kind, url, takenAt, items})`,
+or send saved page markup as `html` instead. Use one of `navigation`,
+`program`, `notifications`, and `changelog` for the page kind. On pages with
+custom markup, normalized items can be supplied directly with `kind`,
+`title`, and optional `url`, `dates`, `terms`, and `state`. The item kinds are
+`section`, `program`, `notification`, and `announcement`.
+
+The first capture of each page is its baseline. Import subsequent readings
+in chronological order. Reuse the original `takenAt` (ISO 8601 date and time)
+when retrying. Captures compare pages by account, kind, and URL path. Query
+parameters and fragments are dropped from stored addresses. History and
+program states are saved locally. With a model configured, imports also send
+change descriptions, program or announcement dates and terms, and the
+applicant's roles and skills to the configured model for advice. Imports
+continue to produce plain descriptions when the model is unavailable.
+
+The CLI uses the same input and store:
+
+```sh
+npm run platform-watch -- plan --account example-board
+npm run platform-watch -- extractor --account example-board --kind program --url https://board.example/programs
+npm run platform-watch -- import --account example-board --kind program --url https://board.example/programs --html saved.html
+npm run platform-watch -- history --account example-board
+```
+
+Use `--items items.json` for the browser output, `-` for stdin, and
+`--taken-at` to supply the original observation time.
+
+### Weekly account review
+
+Set `weeklyReview` in your user config, for example
+`{ "day": "monday", "time": "09:00", "cdpUrl": "env:GIGRADAR_REVIEW_CDP" }`.
+The scheduler uses the profile timezone and runs once per local week. It can
+catch up later in the same week if it starts after the configured time.
+The optional endpoint lets accounts without a linked source endpoint use
+your signed-in browser. A linked source's `settings.cdpUrl` takes precedence.
+
+Call `get_weekly_review`
+with an optional Monday date. If a page needs human capture, use the import
+call shown for that page. Imported captures are picked up by the next scheduled
+review. Mark suggestions done or dismiss them on Today or the due list.

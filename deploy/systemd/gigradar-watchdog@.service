@@ -1,0 +1,10 @@
+[Unit]
+Description=Check GigRadar dashboard and sweep health (%i)
+RequiresMountsFor=/pantheon/state/gigradar
+
+[Service]
+Type=oneshot
+User=%i
+WorkingDirectory=/pantheon/state/gigradar/current
+ExecStart=/bin/bash /pantheon/state/gigradar/current/deploy/systemd/run.sh watchdog
+TimeoutStartSec=30

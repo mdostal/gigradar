@@ -34,7 +34,7 @@ vi.mock("@/lib/auth/session-backend", () => ({
 
 import { revalidatePath } from "next/cache";
 import { getConfigPath } from "@/lib/config/load";
-import { assignGmailConnectionAction, disconnectGmailAction, listConnectedGmailSourcesAction, startGmailOAuthAction } from "../actions";
+import { assignGmailConnectionAction, disconnectGmailAction, listConnectedGmailSourcesAction, startGmailOAuthAction, startGmailSendOAuthAction } from "../actions";
 
 let tmpDir: string;
 let keyTmpDir: string;
@@ -84,6 +84,21 @@ describe("startGmailOAuthAction", () => {
     expect(buildAuthorizationUrlMock).toHaveBeenCalledWith(expect.objectContaining({ id: "gmail" }), "gmail-primary", "client-id-123");
   });
 
+  // #295: the wider scope is asked for only by a mailbox that files receipts for real.
+  it.each([
+    ["filing off", {}, "gmail.readonly"],
+    ["a dry run", { fileReceipts: true, fileReceiptsDryRun: true }, "gmail.readonly"],
+    ["filing on", { fileReceipts: true }, "gmail.modify"],
+  ])("asks Google for the scope %s needs", async (_name, settings, scope) => {
+    writeConfig({ sources: [{ id: "gmail-primary", kind: "gmail-digest", enabled: true, settings }] });
+    resolveOAuthClientCredentialsMock.mockReturnValue({ clientId: "client-id-123", clientSecret: "client-secret-456" });
+    buildAuthorizationUrlMock.mockReturnValue({ url: "https://accounts.google.com/o/oauth2/v2/auth", state: "s1" });
+
+    await startGmailOAuthAction("gmail-primary");
+
+    expect(buildAuthorizationUrlMock.mock.calls[0]![0]).toMatchObject({ id: "gmail", scope: `https://www.googleapis.com/auth/${scope}` });
+  });
+
   it("propagates resolveOAuthClientCredentials()'s own \"not configured yet\" error verbatim", async () => {
     resolveOAuthClientCredentialsMock.mockImplementation(() => {
       throw new Error('gigradar oauth: source "gmail-primary" has no gmail OAuth client id/secret configured yet -- see docs/gmail-oauth-setup.md.');
@@ -98,8 +113,22 @@ describe("startGmailOAuthAction", () => {
   });
 });
 
+describe("startGmailSendOAuthAction", () => {
+  it("starts separate send consent for a configured Gmail source", async () => {
+    writeConfig({ sources: [{ id: "gmail-primary", enabled: true, kind: "gmail-digest" }] });
+    resolveOAuthClientCredentialsMock.mockReturnValue({ clientId: "client", clientSecret: "invented" });
+    buildAuthorizationUrlMock.mockReturnValue({ url: "https://example.test/send-consent" });
+    expect(await startGmailSendOAuthAction("gmail-primary")).toEqual({
+      ok: true, data: { authorizationUrl: "https://example.test/send-consent" },
+    });
+    expect(buildAuthorizationUrlMock).toHaveBeenCalledWith(expect.objectContaining({
+      id: "gmail-send", scope: expect.stringContaining("gmail.send"),
+    }), "gmail-primary", "client");
+  });
+});
+
 describe("disconnectGmailAction", () => {
-  it("deletes the token set via the source's configured backend and revalidates /config", async () => {
+  it("deletes the token set via the source's configured backend and revalidates /", async () => {
     writeConfig({
       profile: {},
       needs: {},
@@ -112,7 +141,7 @@ describe("disconnectGmailAction", () => {
 
     expect(result).toEqual({ ok: true, data: null });
     expect(deleteTokenSetMock).toHaveBeenCalledWith(expect.objectContaining({ id: "gmail" }), "gmail-primary", "portunus");
-    expect(revalidatePath).toHaveBeenCalledWith("/config");
+    expect(revalidatePath).toHaveBeenCalledWith("/");
   });
 
   it("defaults to the local backend when the source isn't found in raw config", async () => {
@@ -190,7 +219,7 @@ describe("assignGmailConnectionAction", () => {
     expect(result).toEqual({ ok: true, data: null });
     expect(loadTokenSetMock).toHaveBeenCalledWith(expect.objectContaining({ id: "gmail" }), "gmail-primary", "portunus");
     expect(storeTokenSetMock).toHaveBeenCalledWith(expect.objectContaining({ id: "gmail" }), "gmail-secondary", tokenSet, "local");
-    expect(revalidatePath).toHaveBeenCalledWith("/config");
+    expect(revalidatePath).toHaveBeenCalledWith("/");
   });
 
   it("returns {ok:false} without writing anything when the FROM source has no valid token to copy", async () => {

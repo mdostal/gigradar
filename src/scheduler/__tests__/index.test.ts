@@ -21,6 +21,7 @@ import {
   startScheduler,
 } from "../index.js";
 import { BackoffTracker } from "../backoff.js";
+import type { KeepAliveTarget } from "../../lib/auth/session-keepalive.js";
 
 type RunRadarResult = {
   results: MatchResult[];
@@ -113,6 +114,62 @@ function start(options: Parameters<typeof startScheduler>[0]): SchedulerHandle {
   activeHandles.push(handle);
   return handle;
 }
+
+it("rebuilds the daily brief on its own minute job, without a scan schedule, and stops it", async () => {
+  const now = Date.parse("2026-12-04T08:00:00Z");
+  const config = makeConfig();
+  const refreshDailyBriefsFn = vi.fn(() => ["g1"]);
+  const handle = start({ loadConfigFn: () => config, now: () => now, refreshDailyBriefsFn });
+  expect(handle.getJob()).toBeUndefined();
+  const job = handle.getDailyBriefJob()!;
+  await job.trigger();
+  expect(refreshDailyBriefsFn).toHaveBeenCalledWith(config, { now: new Date(now) });
+  handle.stop();
+  expect(job.isStopped()).toBe(true);
+  await job.trigger();
+  expect(refreshDailyBriefsFn).toHaveBeenCalledTimes(1);
+});
+
+it("runs tracker sync independently of scans and stops its cron job", async () => {
+  let now = Date.parse("2026-12-04T08:00:00Z");
+  const config = makeConfig({ profile: { ...makeConfig().profile, timezone: "America/Los_Angeles" } });
+  const runDailyTrackerSyncFn = vi.fn(async () => ({
+    day: "2026-12-04", moved: 0, new: 0, unmatched: 0, unknownLabels: 0,
+    needsSignIn: [], needsHuman: [], failed: [], synced: ["example"],
+  }));
+  const handle = start({ loadConfigFn: () => config, now: () => now, runDailyTrackerSyncFn });
+  expect(handle.getJob()).toBeUndefined();
+  const job = handle.getDailyTrackerJob()!;
+  await job.trigger();
+  await job.trigger();
+  expect(runDailyTrackerSyncFn).toHaveBeenCalledTimes(1);
+  expect(runDailyTrackerSyncFn).toHaveBeenCalledWith({
+    config, timezone: "America/Los_Angeles", now: "2026-12-04T08:00:00.000Z",
+  });
+  now += 86_400_000;
+  await job.trigger();
+  expect(runDailyTrackerSyncFn).toHaveBeenCalledTimes(2);
+  handle.stop();
+  expect(job.isStopped()).toBe(true);
+});
+
+it("reads every connected mailbox once a day, independently of scans, and stops its cron job", async () => {
+  let now = Date.parse("2026-12-04T08:00:00Z");
+  const config = makeConfig({ profile: { ...makeConfig().profile, timezone: "America/Los_Angeles" } });
+  const runDailyMailSweepFn = vi.fn(async () => ({ day: "2026-12-04", read: ["example-mail"], needsSignIn: [], failed: [] }));
+  const handle = start({ loadConfigFn: () => config, now: () => now, runDailyMailSweepFn, runDailyTrackerSyncFn: vi.fn(async () => undefined) });
+  expect(handle.getJob()).toBeUndefined();
+  const job = handle.getDailyMailJob()!;
+  await job.trigger();
+  await job.trigger();
+  expect(runDailyMailSweepFn).toHaveBeenCalledTimes(1);
+  expect(runDailyMailSweepFn).toHaveBeenCalledWith({ config, timezone: "America/Los_Angeles", now: "2026-12-04T08:00:00.000Z" });
+  now += 86_400_000;
+  await job.trigger();
+  expect(runDailyMailSweepFn).toHaveBeenCalledTimes(2);
+  handle.stop();
+  expect(job.isStopped()).toBe(true);
+});
 
 describe("deriveBaseIntervalMs", () => {
   it("derives the gap between a pattern's next two runs", () => {
@@ -220,6 +277,44 @@ describe("startScheduler: a valid Config.schedule fires runRadar at the schedule
     expect(runRadarFn.mock.calls.length).toBeGreaterThanOrEqual(1);
   }, 5000);
 
+  it("re-reads the config at the start of every cycle, so a kill switch engaged after start reaches the next cycle", async () => {
+    let killSwitch = false;
+    const runRadarFn = vi.fn(async (_config: Config): Promise<RunRadarResult> => emptyResult());
+    const handle = start({
+      loadConfigFn: () => makeConfig({ schedule: "*/1 * * * * *", autoFire: { killSwitch, rules: [] } }),
+      runRadarFn,
+      exitFn: vi.fn(),
+    });
+
+    await (handle.getJob() as Cron).trigger();
+    killSwitch = true;
+    await (handle.getJob() as Cron).trigger();
+
+    expect(runRadarFn.mock.calls[0]?.[0]?.autoFire?.killSwitch).toBe(false);
+    expect(runRadarFn.mock.calls[1]?.[0]?.autoFire?.killSwitch).toBe(true);
+  });
+
+  it("skips the cycle when the config cannot be reloaded, rather than running on the startup snapshot", async () => {
+    let broken = false;
+    const config = makeConfig({ schedule: "*/1 * * * * *" });
+    const runRadarFn = vi.fn(async (_config: Config): Promise<RunRadarResult> => emptyResult());
+    const exitFn = vi.fn();
+    const handle = start({
+      loadConfigFn: () => {
+        if (broken) throw new Error("config.json is not valid");
+        return config;
+      },
+      runRadarFn,
+      exitFn,
+    });
+
+    broken = true;
+    await (handle.getJob() as Cron).trigger();
+
+    expect(runRadarFn).not.toHaveBeenCalled();
+    expect(exitFn).not.toHaveBeenCalled();
+  });
+
   it("job.trigger() fires runRadarFn immediately with the (backoff-filtered) cycle Config — used by the rest of this suite to avoid real scheduling delays", async () => {
     const config = makeConfig({ sources: [{ id: "braintrust", enabled: true }] });
     const runRadarFn = vi.fn(async (_config: Config): Promise<RunRadarResult> => emptyResult());
@@ -265,6 +360,45 @@ describe("startScheduler: per-source backoff filtering across cycles", () => {
     clock += 501; // now past the backoff window (500 + 501 > 1000)
     await job.trigger(); // cycle 3: flaky is retried
     expect(runRadarFn.mock.calls[2]?.[0]?.sources.map((s) => s.id)).toEqual(["flaky", "healthy"]);
+  });
+
+  it("PANT-1846: every cycle logs one sweep summary line with the finish time, scan counts, errored and backed-off sources and the application counts", async () => {
+    const config = makeConfig({
+      schedule: "*/1 * * * * *",
+      sources: [{ id: "flaky", enabled: true }, { id: "healthy", enabled: true }],
+    });
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const summaries = () => logSpy.mock.calls
+      .map((call) => String(call[0]))
+      .filter((line) => line.startsWith("gigradar scheduler: sweep summary "))
+      .map((line) => JSON.parse(line.slice("gigradar scheduler: sweep summary ".length)) as Record<string, unknown>);
+
+    let clock = Date.UTC(2026, 0, 2, 8, 0, 0);
+    let call = 0;
+    const found = [makeMatchResult("1", "green"), makeMatchResult("2", "yellow"), makeMatchResult("3", "red")];
+    const runRadarFn = vi.fn(async (): Promise<RunRadarResult> => {
+      call += 1;
+      if (call === 1) return { results: found, passed: found.slice(0, 2), errors: [{ sourceId: "flaky", message: "boom" }], newlyInsertedKeys: [] };
+      return emptyResult();
+    });
+
+    const handle = start({ loadConfigFn: () => config, runRadarFn, now: () => clock, exitFn: vi.fn() });
+    const job = handle.getJob() as Cron;
+    const noApplications = { drafted: 0, draftFailures: 0, submitted: 0, held: 0, failed: 0, state: "disabled" };
+
+    await job.trigger(); // cycle 1: flaky errors
+    expect(summaries()).toEqual([
+      { finishedAt: "2026-01-02T08:00:00.000Z", found: 3, passed: 2, failedSources: ["flaky"], skippedSources: [], applications: noApplications },
+    ]);
+
+    clock += 500; // inside flaky's backoff window, so it is skipped
+    await job.trigger();
+    expect(summaries()).toHaveLength(2);
+    expect(summaries()[1]).toEqual(
+      { finishedAt: "2026-01-02T08:00:00.500Z", found: 0, passed: 0, failedSources: [], skippedSources: ["flaky"], applications: noApplications },
+    );
+    // Source ids and counts only: the source's error text is not in the summary.
+    expect(JSON.stringify(summaries())).not.toContain("boom");
   });
 
   it("resets a source's backoff to the base interval once it succeeds again", async () => {
@@ -569,6 +703,7 @@ describe("startScheduler: auto-draft-on-scan (Config.autoDraftOnScan)", () => {
   it("one eligible gig's stageApplication() call fails (mocked): the OTHER eligible gigs in that same cycle still get drafted", async () => {
     setEnvVar("ANTHROPIC_API_KEY", "fake-api-key");
     vi.spyOn(console, "error").mockImplementation(() => {});
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     const passed = [makeMatchResult("fails", "green"), makeMatchResult("ok-1", "green"), makeMatchResult("ok-2", "green")];
     const runRadarFn = vi.fn(async (): Promise<RunRadarResult> => ({ results: passed, passed, errors: [], newlyInsertedKeys: [] }));
     const stageApplicationFn = vi.fn(async (r: MatchResult): Promise<ApplicationDraft> => {
@@ -584,6 +719,11 @@ describe("startScheduler: auto-draft-on-scan (Config.autoDraftOnScan)", () => {
     expect(stageApplicationFn).toHaveBeenCalledTimes(3);
     const attemptedIds = stageApplicationFn.mock.calls.map((call) => (call[0] as MatchResult).gig.externalId);
     expect(attemptedIds).toEqual(["fails", "ok-1", "ok-2"]);
+    // PANT-1846: the sweep summary counts the failed draft apart from the two that were staged.
+    const summaryLine = logSpy.mock.calls.map((call) => String(call[0])).find((line) => line.startsWith("gigradar scheduler: sweep summary "));
+    expect(JSON.parse(summaryLine!.slice("gigradar scheduler: sweep summary ".length)).applications).toMatchObject({
+      state: "completed", drafted: 2, draftFailures: 1, submitted: 0,
+    });
   });
 
   it("a successful auto-draft cycle's log output includes a one-line summary of how many gigs were auto-drafted", async () => {
@@ -813,6 +953,33 @@ describe("startScheduler: runCycle raises an issue per source error (notificatio
     });
   });
 
+  it("records source snapshot recovery as a needs-sign-in issue", async () => {
+    const pageUrls = ["https://www.gofractional.com/jobs/engineering"];
+    const importCall = 'import_source_snapshot({ sourceId: "gofractional", listings })';
+    const blocked = {
+      sourceId: "gofractional",
+      message: `Your signed-in browser is likely fine. Open ${pageUrls[0]} and call ${importCall}.`,
+      needsVerification: true,
+      blockedUrl: pageUrls[0],
+      outcome: "needs-sign-in" as const,
+      pageUrls,
+      importCall,
+    };
+    const runRadarFn = vi.fn(async (): Promise<RunRadarResult> => ({
+      results: [], passed: [], errors: [blocked], newlyInsertedKeys: [],
+    }));
+    const config = makeConfig({ schedule: "*/1 * * * * *" });
+    const handle = start({ loadConfigFn: () => config, runRadarFn, exitFn: vi.fn() });
+    await (handle.getJob() as Cron).trigger();
+
+    const { listIssues } = await import("../../lib/notify/issues.js");
+    expect(listIssues({ open: true })).toEqual([expect.objectContaining({
+      title: "Needs sign-in",
+      message: blocked.message,
+      context: expect.objectContaining({ outcome: blocked.outcome, pageUrls, importCall }),
+    })]);
+  });
+
   it("a verification-challenge issue and a generic fetch-failure issue for the SAME source never collide -- both can be open at once (distinct dedupe keys)", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     let call = 0;
@@ -987,5 +1154,129 @@ describe("startScheduler: runCycle persists the real per-cycle completion signal
     const { getDb } = await import("../../lib/store/db.js");
     const rows = getDb().prepare("SELECT COUNT(*) AS n FROM scan_cycles").get() as { n: number };
     expect(rows.n).toBe(2);
+  });
+});
+
+// session-keepalive-refresh story (real-app-diagnosability epic
+// follow-up). Owner's own real complaint: repeated Capture Login retries
+// for GoFractional/A.Team never lastingly fixed anything, because nothing
+// ever tried to keep an already-captured session alive between uses --
+// see src/lib/auth/session-keepalive.ts's own header comment for the full
+// diagnosis.
+describe("startScheduler: session keepalive (session-keepalive-refresh story)", () => {
+  it("schedules a second, independent Cron job on the keepalive cron pattern once Config.schedule is set", () => {
+    const config = makeConfig({ schedule: "*/1 * * * * *", profile: { name: "T", roles: [], skills: [], timezone: "America/Chicago" } });
+    const handle = start({ loadConfigFn: () => config, runRadarFn: async () => emptyResult(), exitFn: vi.fn() });
+
+    const keepaliveJob = handle.getKeepaliveJob() as Cron;
+    expect(keepaliveJob).toBeDefined();
+    expect(keepaliveJob.options.timezone).toBe("America/Chicago");
+    // A genuinely separate job from the main scan -- different pattern.
+    expect(keepaliveJob.getPattern()).not.toBe(handle.getJob()?.getPattern());
+  });
+
+  it("calls keepAliveSessionFn once per KEEPALIVE_TARGETS entry that has a matching enabled SourceConfig, skipping the rest", async () => {
+    const config = makeConfig({
+      schedule: "*/1 * * * * *",
+      sources: [
+        { id: "braintrust", enabled: true },
+        { id: "gofractional", enabled: true, settings: { sessionStatePath: "/fake/gf.json" } },
+        { id: "ateam", enabled: false, settings: { sessionStatePath: "/fake/ateam.json" } }, // disabled -- must be skipped
+        // "wellfound" (the third real KEEPALIVE_TARGETS entry) has no SourceConfig at all here -- must also be skipped.
+      ],
+    });
+    const keepAliveSessionFn = vi.fn(async (_target: KeepAliveTarget, _cfg: Config["sources"][number]) => undefined);
+
+    const handle = start({ loadConfigFn: () => config, runRadarFn: async () => emptyResult(), exitFn: vi.fn(), keepAliveSessionFn });
+    await (handle.getKeepaliveJob() as Cron).trigger();
+
+    expect(keepAliveSessionFn).toHaveBeenCalledTimes(1);
+    const [target, sourceConfig] = keepAliveSessionFn.mock.calls[0]!;
+    expect(target.sourceId).toBe("gofractional");
+    expect(sourceConfig).toMatchObject({ id: "gofractional", enabled: true });
+  });
+
+  it("one target's keepalive failure is logged, not thrown, and never stops the others from being attempted", async () => {
+    const config = makeConfig({
+      schedule: "*/1 * * * * *",
+      sources: [
+        { id: "gofractional", enabled: true, settings: { sessionStatePath: "/fake/gf.json" } },
+        { id: "ateam", enabled: true, settings: { sessionStatePath: "/fake/ateam.json" } },
+      ],
+    });
+    const keepAliveSessionFn = vi.fn(async (target: { sourceId: string }) => {
+      if (target.sourceId === "gofractional") throw new Error("session expired/invalid");
+    });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const handle = start({ loadConfigFn: () => config, runRadarFn: async () => emptyResult(), exitFn: vi.fn(), keepAliveSessionFn });
+    await expect((handle.getKeepaliveJob() as Cron).trigger()).resolves.not.toThrow();
+
+    expect(keepAliveSessionFn).toHaveBeenCalledTimes(2); // both attempted -- gofractional's failure didn't stop ateam
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('keepalive failed for "gofractional": session expired/invalid'));
+  });
+
+  it("stop() also stops the keepalive job, not just the main scan job", () => {
+    const config = makeConfig({ schedule: "*/1 * * * * *" });
+    const handle = start({ loadConfigFn: () => config, runRadarFn: async () => emptyResult(), exitFn: vi.fn() });
+
+    const keepaliveJob = handle.getKeepaliveJob() as Cron;
+    expect(keepaliveJob.isStopped()).toBe(false);
+
+    handle.stop();
+
+    expect(keepaliveJob.isStopped()).toBe(true);
+  });
+
+  // real-chrome-leak-proof-cleanup story (2026-09-15). Real incident: a
+  // session that's been dead for days (GoFractional's week-long Cloudflare
+  // block) got hammered every 10 minutes forever, with zero backoff --
+  // maximizing exposure to real-chrome.ts's own rare cleanup race and
+  // turning it into a genuine, cumulative memory leak that took the whole
+  // app down. keepaliveTracker reuses the exact same BackoffTracker class
+  // (and its own already-proven doubling/reset/cap behavior -- see
+  // backoff.test.ts) the main scan cycle already uses, on its own
+  // independent, keepalive-cadence-derived base interval.
+  it("backs off a source whose keepalive keeps failing -- does NOT call keepAliveSessionFn for it on the next cycle while in backoff", async () => {
+    const config = makeConfig({
+      schedule: "*/1 * * * * *",
+      sources: [{ id: "gofractional", enabled: true, settings: { sessionStatePath: "/fake/gf.json" } }],
+    });
+    const keepAliveSessionFn = vi.fn(async () => {
+      throw new Error("verification challenge");
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const handle = start({ loadConfigFn: () => config, runRadarFn: async () => emptyResult(), exitFn: vi.fn(), keepAliveSessionFn });
+
+    await (handle.getKeepaliveJob() as Cron).trigger(); // cycle 1: fails, records a failure -> enters backoff
+    await (handle.getKeepaliveJob() as Cron).trigger(); // cycle 2: still within the backoff window -- must be skipped
+
+    expect(keepAliveSessionFn).toHaveBeenCalledTimes(1);
+    expect(handle.getKeepaliveTracker()?.isInBackoff("gofractional")).toBe(true);
+  });
+
+  it("a success resets a previously-backed-off source straight back to healthy", async () => {
+    const config = makeConfig({
+      schedule: "*/1 * * * * *",
+      sources: [{ id: "gofractional", enabled: true, settings: { sessionStatePath: "/fake/gf.json" } }],
+    });
+    let call = 0;
+    const keepAliveSessionFn = vi.fn(async () => {
+      call += 1;
+      if (call === 1) throw new Error("verification challenge");
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let nowMs = 0;
+    const nowFn = () => (nowMs += 60 * 60 * 1000); // jump an hour between cycles so the backoff window has already elapsed
+
+    const handle = start({ loadConfigFn: () => config, runRadarFn: async () => emptyResult(), exitFn: vi.fn(), keepAliveSessionFn, now: nowFn });
+
+    await (handle.getKeepaliveJob() as Cron).trigger(); // cycle 1: fails -> backoff
+    await (handle.getKeepaliveJob() as Cron).trigger(); // cycle 2: backoff window elapsed (nowFn jumped an hour) -> retried, succeeds
+
+    expect(keepAliveSessionFn).toHaveBeenCalledTimes(2);
+    expect(handle.getKeepaliveTracker()?.getState("gofractional")).toMatchObject({ consecutiveFailures: 0 });
+    expect(handle.getKeepaliveTracker()?.isInBackoff("gofractional")).toBe(false);
   });
 });

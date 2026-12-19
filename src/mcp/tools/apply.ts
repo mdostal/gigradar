@@ -1,0 +1,205 @@
+import { listCompanyCaps } from "../../lib/apply/company-caps.js";
+import { lockCompanyRoles, planCompanySlots } from "../../lib/apply/company-slots.js";
+import { CompanyApplyCapSchema } from "../../lib/config/schema.js";
+import { clearCompanyHold, setCompanyCap } from "../../lib/store/company-policies.js";
+// The apply loop over MCP: what is queued, what is waiting on the owner,
+// what happened, and reporting from browser agents. Running the queue is not here: that needs a browser and lives
+// in the runner (`npm run apply:drain`), where the submit policy decides
+// every send.
+//
+// Every read is local state. The result log and the consent log carry
+// question texts and which saved answer was used, never an answer's value.
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+
+import { answerNeeded, applyOverview, CompanyCapBlocked, enqueueGigForApply, ResearchGateBlocked } from "../../lib/apply/apply-loop.js";
+import { ensureApplicationResearch } from "../../lib/research/public-info.js";
+import { reportBrowserApply } from "../../lib/apply/browser-report.js";
+import { readRawConfig } from "../../lib/config/save.js";
+import { APPLY_QUEUE_STATES, listApplyAttempts, listApplyQueue, listConsents, listNeedsAnswer } from "../../lib/store/index.js";
+import type { Config } from "../../lib/types.js";
+import { DEFAULT_LIST_LIMIT, READ_ONLY, listCursorSchema, listLimitSchema, paginateList, runTool, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD } from "../tool-kit.js";
+import { researchSummary } from "./research.js";
+
+/** Only the queue's own limits, the resume tailoring setting and the research gate are read, straight from the raw document: nothing here resolves a secret. */
+function applyConfig(): Pick<Config, "apply" | "applyProfile" | "researchGate"> {
+  const raw = readRawConfig() as Partial<Pick<Config, "apply" | "applyProfile" | "researchGate">> | undefined;
+  return { apply: raw?.apply, applyProfile: raw?.applyProfile, researchGate: raw?.researchGate };
+}
+
+const limit = z.number().int().min(1).max(500).optional().describe("Most rows to return. Default 100.");
+
+export function registerApplyTools(server: McpServer): void {
+  const company = z.string().trim().min(1);
+  server.registerTool("list_company_caps", {
+    title: "List employer application limits",
+    description: "Effective rolling limits by canonical employer name, including overrides and presets.",
+    inputSchema: {}, annotations: READ_ONLY,
+  }, () => runTool(() => Object.fromEntries(listCompanyCaps(applyConfig()))));
+
+  server.registerTool("set_company_cap", {
+    title: "Set an employer application limit",
+    description: "Save a manual rolling limit. Explicit config overrides it. Existing holds remain active.",
+    inputSchema: { company, ...CompanyApplyCapSchema.shape }, annotations: WRITE_IDEMPOTENT,
+  }, ({ company, ...cap }) => runTool(() => setCompanyCap(company, cap, "manual")));
+
+  server.registerTool("clear_company_hold", {
+    title: "Clear an employer hold",
+    description: "Release an employer freeze. The rolling cap is still enforced on claim.",
+    inputSchema: { company }, annotations: WRITE_IDEMPOTENT,
+  }, ({ company }) => runTool(() => clearCompanyHold(company)));
+
+  server.registerTool("get_company_slot_plan", {
+    title: "Read an employer's slot plan",
+    description:
+      "How gigradar spends one employer's remaining application slots: each open role's fit score, whether it is locked (may be applied to), waitlisted behind better-fitting siblings or holding back for them, and why. Computes the plan without saving it.",
+    inputSchema: { company }, annotations: READ_ONLY,
+  }, ({ company }) => runTool(() => planCompanySlots(company, applyConfig(), { dryRun: true })));
+
+  server.registerTool("lock_company_roles", {
+    title: "Lock roles at an employer",
+    description:
+      "Pin the roles you want at one employer. Pinned roles take the employer's slots at once, with no holdback, and keep them through every rebalance until they close or are ignored; the employer's other open roles are waitlisted. Every gig must be an open role at the same employer. Returns the new plan.",
+    inputSchema: { gigKeys: z.array(z.string().trim().min(1)).min(1).max(20) }, annotations: WRITE_IDEMPOTENT,
+  }, ({ gigKeys }) => runTool(() => lockCompanyRoles(gigKeys, applyConfig())));
+
+  server.registerTool("get_apply_overview", {
+    title: "Read the apply queue overview",
+    description:
+      "The apply loop at a glance: per platform the queued, running, parked, deferred and done counts with the daily cap, what is left today and any hold; the open questions waiting on the owner; applications that need a human (captcha, sign-in, code); forms filled but not sent; applications sent today (UTC); and the tally. `tailorResumePerApplication` true means every application is to carry a resume tailored to its listing: when you apply in a browser yourself, call tailor_resume for the gig, upload its file if it is ready, and record it (resumeUsed, or attach_tailored_resume).",
+    inputSchema: {
+      sinceIso: z.iso.datetime({ offset: true }).optional().describe("Only count attempts after this timestamp in the tally."),
+    },
+    annotations: READ_ONLY,
+  }, ({ sinceIso }) => runTool(() => applyOverview(applyConfig(), { sinceIso })));
+
+  server.registerTool("list_apply_queue", {
+    title: "List the apply queue",
+    description: "Queued applications in the order they will run (a gig with a draft first, then highest pay, then oldest), with each item's state and last result.",
+    inputSchema: {
+      state: z.enum(APPLY_QUEUE_STATES).optional().describe("Only items in this state."),
+      platform: z.string().trim().min(1).optional().describe('Only this platform, e.g. "greenhouse".'),
+      gigKey: z.string().trim().min(1).optional(),
+      limit,
+    },
+    annotations: READ_ONLY,
+  }, ({ state, platform, gigKey, limit: max }) => runTool(() => listApplyQueue({ state, platform, gigKey, limit: max ?? 100 })));
+
+  server.registerTool("enqueue_application", {
+    title: "Queue a gig for applying",
+    description:
+      "Put a known gig on the apply queue. The platform is read from the gig's URL. Queuing the same gig twice changes nothing. This sends nothing: the runner fills the form later and the submit policy decides whether it is sent. First reads the live listing and the employer's public pages when there is no fresh research (researchGate); under \"required\" a login-walled or failed read returns { blocked: true, research } with the next step.",
+    inputSchema: {
+      gigKey: z.string().trim().min(1),
+      allowDeferredOnCap: z.boolean().optional().describe("Queue for later if the employer is capped."),
+    },
+    annotations: WRITE_OPEN_WORLD,
+  }, ({ gigKey, allowDeferredOnCap }) => runTool(async () => {
+    const config = applyConfig();
+    const research = await ensureApplicationResearch(gigKey, config);
+    try {
+      const queued = enqueueGigForApply(gigKey, { config, allowDeferredOnCap, requireResearch: true });
+      return research.warnings.length ? { ...queued, researchWarnings: research.warnings } : queued;
+    } catch (error) {
+      if (error instanceof CompanyCapBlocked) return { blocked: true, ...error.snapshot };
+      if (error instanceof ResearchGateBlocked) return { blocked: true, research: researchSummary(error.gate) };
+      throw error;
+    }
+  }));
+
+  const reserveSlots = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+  const posting = {
+    gigKey: z.string().trim().min(1).max(500),
+    postingUrl: z.url({ protocol: /^https?$/ }).max(4000).optional()
+      .describe("Posting link for a gig that has no queue row on this platform yet."),
+  };
+  server.registerTool("report_browser_apply", {
+    title: "Report work from a browser apply run",
+    description:
+      "Report a form saved without submitting, questions that need the owner, a platform limit, or remaining reserve slots. Use the same reportId when retrying one observation, and a new ID for each new observation. This only records work already observed.",
+    inputSchema: {
+      reportId: z.string().trim().min(1).max(200),
+      observedAt: z.iso.datetime({ offset: true }).describe("When the browser observed the result."),
+      platform: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,199}$/).describe("Apply queue platform ID, e.g. linkedin-easy-apply."),
+      result: z.discriminatedUnion("status", [
+        z.object({ status: z.literal("filled"), ...posting, reserveSlots: reserveSlots.optional() }),
+        z.object({
+          status: z.literal("needs-answer"), ...posting, reserveSlots: reserveSlots.optional(),
+          questions: z.array(z.object({
+            label: z.string().min(1).max(5000).refine((label) => label.trim().length > 0),
+            kind: z.enum(["text", "textarea", "number", "date", "month", "email", "tel", "url", "select", "radio", "checkbox"]),
+            options: z.array(z.string().min(1).max(1000)).max(100).optional(),
+          })).min(1).max(50),
+        }),
+        z.object({ status: z.literal("rate-limited"), reserveSlots: reserveSlots.optional() }),
+        z.object({ status: z.literal("budget"), reserveSlots }),
+      ]),
+    },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ result, ...report }) => runTool(() => reportBrowserApply({ ...report, ...result })));
+
+  server.registerTool("list_needs_answer", {
+    title: "List questions waiting on the owner",
+    description:
+      `Application questions no saved answer covered, each asked once however many postings ask it, with the gigs waiting on it. Ask the owner; never invent an answer. Returns { items, total, nextCursor } (up to ${DEFAULT_LIST_LIMIT} per page by default; pass cursor from nextCursor to page).`,
+    inputSchema: {
+      status: z.enum(["open", "answered", "dismissed"]).optional().describe('Default "open".'),
+      limit: listLimitSchema,
+      cursor: listCursorSchema,
+    },
+    annotations: READ_ONLY,
+  }, ({ status, limit: max, cursor }) =>
+    runTool(() => {
+      const page = paginateList(listNeedsAnswer({ status: status ?? "open" }), { limit: max, cursor });
+      return { items: page.items, total: page.total, nextCursor: page.nextCursor };
+    }));
+
+  server.registerTool("answer_needed", {
+    title: "Answer a waiting question",
+    description:
+      "Record the owner's answer to a needs-answer item. It is saved to answer memory so it is never asked again, the item is closed, and every application that waited only on it goes back in the queue. Use only an answer the owner gave.",
+    inputSchema: {
+      id: z.number().int().positive().describe("The needs-answer item id from list_needs_answer."),
+      answer: z.string().trim().min(1).max(5000),
+      topic: z.string().trim().min(1).max(120).optional().describe('A short stable name for this fact, e.g. "work-authorization". Defaults to the question.'),
+      category: z.string().trim().min(1).max(60).optional(),
+    },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ id, answer, topic, category }) =>
+    runTool(() => {
+      const done = answerNeeded(id, { answer, topic, category });
+      // The answer itself is not echoed back: the caller just supplied it.
+      return {
+        id: done.item.id, status: done.item.status, topic: done.saved.topic,
+        requeued: done.requeued.map((q) => ({ id: q.id, gigKey: q.gigKey, platform: q.platform })),
+        // How many career-graph nodes took the answer as owner-confirmed evidence (PANT-2012).
+        careerGraphEvidence: done.careerGraph.evidence,
+        // Which nodes took it, and whether it counted as direct experience ("affirms") or not.
+        careerGraphWritten: (done.careerGraph.written ?? []).map(({ kind, name, stance, created }) => ({ kind, name, stance, created })),
+      };
+    }));
+
+  server.registerTool("list_apply_attempts", {
+    title: "List application attempts",
+    description:
+      "The result log, newest first: one row per attempt with its status (submitted, filled, needs-answer, needs-human, duplicate, rate-limited, failed and so on), the driver, the resume used, the reasons, and which questions were answered from where. Answer values are never stored here.",
+    inputSchema: {
+      gigKey: z.string().trim().min(1).optional(),
+      platform: z.string().trim().min(1).optional(),
+      sinceIso: z.iso.datetime({ offset: true }).optional(),
+      limit,
+    },
+    annotations: READ_ONLY,
+  }, ({ gigKey, platform, sinceIso, limit: max }) => runTool(() => listApplyAttempts({ gigKey, platform, sinceIso, limit: max ?? 100 })));
+
+  server.registerTool("list_consents", {
+    title: "List consents given on application forms",
+    description: "Every legal or privacy consent a form asked for, verbatim, with the decision made and which saved answer it came from. Newest first.",
+    inputSchema: {
+      gigKey: z.string().trim().min(1).optional(),
+      platform: z.string().trim().min(1).optional(),
+      limit,
+    },
+    annotations: READ_ONLY,
+  }, ({ gigKey, platform, limit: max }) => runTool(() => listConsents({ gigKey, platform, limit: max ?? 100 })));
+}

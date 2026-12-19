@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<body>
+  <form data-ui="application-form" method="post" enctype="multipart/form-data" novalidate>
+    <label for="first_name">First name</label>
+    <input id="first_name" name="first_name" required>
+    <label for="office">Preferred office</label>
+    <select id="office" name="office" required>
+      <option value="">Select an office</option>
+      <option>West Campus</option>
+      <option>East Campus</option>
+    </select>
+    <label for="resume">Resume/CV</label>
+    <input id="resume" name="resume" type="file" required>
+    <button data-ui="apply-button" type="submit">Submit application</button>
+  </form>
+</body>
+</html>

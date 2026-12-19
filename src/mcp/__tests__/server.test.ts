@@ -5,7 +5,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { saveConfig } from "../../lib/config/save.js";
-import { closeDb, getGig, listGigs, recordScan } from "../../lib/store/index.js";
+import { closeDb, finishApplyAttempt, getGig, listGigs, recordScan, startApplyAttempt } from "../../lib/store/index.js";
+import { recordApplication } from "../../lib/store/applications.js";
+import { saveApplicationDeadline } from "../../lib/store/application-due.js";
 import type { Gig } from "../../lib/types.js";
 import { GIG_STATUS_VALUES, createServer } from "../server.js";
 
@@ -104,16 +106,198 @@ function parseJsonResult(result: Awaited<ReturnType<Client["callTool"]>>): unkno
 }
 
 describe("createServer: tool registration", () => {
-  it("exposes exactly the 5 documented tools", async () => {
+  it("exposes exactly the documented tools (docs/mcp-setup.md)", async () => {
     const { client, close } = await connectedClient();
     try {
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name).sort()).toEqual([
+        "accept_learning_event",
+        "act_on_calendar_placeholder",
+        "add_content",
+        "add_source",
+        "answer_needed",
+        "approve_scheduling_reply",
+        "approve_warm_outreach",
+        "attach_tailored_resume",
+        "audit_profiles",
+        "bulk_update_gig_status",
+        "bypass_research_gate",
+        "check_board_setup",
+        "check_retainer_burn",
+        "check_submit",
+        "clear_company_hold",
+        "complete_career_interview",
+        "confirm_interview_proposals",
+        "confirm_rank_bucket",
+        "confirm_scheduling_booking",
+        "continue_career_interview",
+        "decide_consolidation_proposals",
+        "detect_unscheduled_call_placeholder",
+        "detect_warm_leads",
+        "dismiss_stale_calendar_placeholders",
+        "draft_contract",
+        "email_call_cheatsheet",
+        "engage_kill_switch",
+        "enqueue_application",
+        "explain_gate",
+        "generate_draft",
+        "generate_prep_packet",
+        "generate_round_prep",
+        "get_analytics_scoreboard",
+        "get_apply_overview",
+        "get_apply_tally",
+        "get_calendar_placeholder_audit_log",
+        "get_call_cheatsheet",
+        "get_career_graph",
+        "get_company_slot_plan",
+        "get_config",
+        "get_corpus_status",
+        "get_daily_brief",
+        "get_deep_dive_questions",
+        "get_draft",
+        "get_engagement",
+        "get_episode",
         "get_gig",
+        "get_interview_evaluation",
+        "get_knowledge_assessment",
+        "get_knowledge_gaps",
+        "get_market_forensics",
+        "get_memory_status",
+        "get_metrics",
+        "get_person",
+        "get_platform_watch_plan",
+        "get_prep_packet",
+        "get_profile_tree",
+        "get_research_dossier",
+        "get_skill_bridge",
+        "get_source_health",
         "get_status_summary",
+        "get_submit_policy",
+        "get_tailored_resume",
+        "get_tailored_resume_check",
+        "get_weekly_review",
+        "import_application_history",
+        "import_applications",
+        "import_platform_capture",
+        "import_profile_snapshot",
+        "import_source_snapshot",
+        "import_tracker_rows",
+        "ingest_career_graph",
+        "ingest_episode",
+        "ingest_interview_invite",
+        "ingest_resume",
+        "judge_interview",
+        "link_career_nodes",
+        "list_accounts",
+        "list_answers",
+        "list_application_cohorts",
+        "list_application_due",
+        "list_apply_attempts",
+        "list_apply_queue",
+        "list_calendar_placeholders",
+        "list_career_interviews",
+        "list_company_caps",
+        "list_consents",
+        "list_consolidation_proposals",
+        "list_content",
+        "list_drafts",
+        "list_engagements",
+        "list_episodes",
         "list_gigs",
+        "list_inbox_mail",
+        "list_interview_improvements",
+        "list_interview_rounds",
+        "list_invoices",
+        "list_issues",
+        "list_learning_signals",
+        "list_needs_answer",
+        "list_networking_opportunities",
+        "list_pipeline",
+        "list_platform_captures",
+        "list_resumes",
+        "list_role_templates",
+        "list_scam_incidents",
+        "list_scheduling_requests",
+        "list_scheduling_send_log",
+        "list_source_presets",
+        "list_sources",
+        "list_trackers",
+        "list_warm_leads",
+        "lock_company_roles",
+        "log_engagement_time",
+        "mark_draft_submitted",
+        "mark_scheduling_answered",
+        "merge_gigs",
+        "open_draft",
+        "open_engagements",
+        "open_gig",
+        "open_shortlist",
+        "open_today",
+        "propose_config_edit",
+        "propose_cross_knowledge",
+        "reconcile_calendar_placeholder",
+        "reconcile_statuses",
+        "record_application",
+        "record_deep_dive_answer",
+        "record_interview_debrief",
+        "record_network_connection",
+        "record_networking_opportunity",
+        "record_scam_incident",
+        "record_warm_outreach_sent",
+        "remember_answer",
+        "remember_person",
+        "remove_resume",
+        "render_contract_pdf",
+        "report_browser_apply",
+        "research_public_info",
+        "reserve_networking_suggestions",
+        "resolve_comp_anomaly",
+        "resolve_issue",
+        "retry_source",
+        "review_scheduling_requests",
+        "run_consolidation",
         "run_scan",
+        "save_config_section",
+        "save_interview_round",
+        "save_profile_rule",
+        "save_resume_rules",
+        "search_career_graph",
+        "search_content",
+        "search_people",
+        "search_profile",
+        "send_contract_for_signature",
+        "set_application_stage",
+        "set_company_cap",
+        "set_draft_status",
+        "set_relationship_context",
+        "set_scam_alert_disposition",
+        "set_scheduling_policy",
+        "set_source_enabled",
+        "set_submit_policy",
+        "set_weekly_review_action_status",
+        "stage_episode_extraction",
+        "start_career_interview",
+        "submit_application",
+        "suggest_interview_topics",
+        "suggest_warm_outreach",
+        "switch_career_interview_topic",
+        "sync_episodes",
+        "sync_invoices",
+        "sync_memory",
+        "sync_repost_chains",
+        "t3_apply_start",
+        "t3_apply_step",
+        "tailor_resume",
+        "test_custom_source",
+        "undo_gig_merge",
+        "update_account",
+        "update_draft_content",
         "update_gig_status",
+        "update_interview_improvement",
+        "update_networking_opportunity",
+        "update_warm_lead",
+        "upsert_career_node",
+        "verify_counterparty",
       ]);
     } finally {
       await close();
@@ -150,6 +334,114 @@ describe("createServer: tool registration", () => {
   });
 });
 
+describe("list_application_due", () => {
+  it("returns persisted due items in time order over MCP", async () => {
+    const gigs = ["later", "sooner"].map((externalId) => ({
+      externalId, sourceId: "test", title: externalId, url: `https://example.test/jobs/${externalId}`,
+    }));
+    recordScan([{ sourceId: "test", gigs, isFullScan: false }]);
+    for (const gig of gigs) {
+      const gigKey = `test:${gig.externalId}`;
+      recordApplication({ gigKey, channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null });
+      saveApplicationDeadline(gigKey, {
+        kind: "assessment", dueAt: gig.externalId === "sooner" ? "2027-01-01T15:00Z" : "2027-01-01T16:00Z",
+        source: "tracker", evidence: gig.url, observedAt: "2026-12-05T00:00Z",
+      });
+    }
+    const { client, close } = await connectedClient();
+    try {
+      expect(parseJsonResult(await client.callTool({ name: "list_application_due", arguments: {} }))).toMatchObject([
+        { gigKey: "test:sooner", at: "2027-01-01T15:00:00.000Z" },
+        { gigKey: "test:later", at: "2027-01-01T16:00:00.000Z" },
+      ]);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("set_application_stage", () => {
+  it("records a withdrawal after the fact for an application import_applications would leave unchanged", async () => {
+    recordScan([{ sourceId: "test", isFullScan: false, gigs: [{ sourceId: "test", externalId: "w", title: "Manager", url: "https://example.test/jobs/w" }] }]);
+    recordApplication({ gigKey: "test:w", channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null });
+    const { client, close } = await connectedClient();
+    try {
+      const args = { gigKey: "test:w", stage: "withdrawn", at: "2026-12-04T10:00:00Z", note: "Withdrew by mail" };
+      expect(parseJsonResult(await client.callTool({ name: "set_application_stage", arguments: args })))
+        .toMatchObject({ gigKey: "test:w", stage: "withdrawn", changed: true, from: "applied" });
+      expect(parseJsonResult(await client.callTool({ name: "set_application_stage", arguments: args })))
+        .toMatchObject({ changed: false });
+      const missing = await client.callTool({ name: "set_application_stage", arguments: { gigKey: "test:none", stage: "withdrawn" } });
+      expect(missing.isError).toBe(true);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("get_apply_tally", () => {
+  it("returns daily counts from the persisted attempt log", async () => {
+    const id = startApplyAttempt({ gigKey: "test:1", platform: "lever" }, { now: "2026-12-03T23:59:00Z" });
+    finishApplyAttempt(id, { status: "submitted", confirmation: "Received" }, { now: "2026-12-04T00:01:00Z" });
+
+    const { client, close } = await connectedClient();
+    try {
+      expect(parseJsonResult(await client.callTool({
+        name: "get_apply_tally", arguments: { sinceIso: "2026-12-04T00:00:00Z" },
+      }))).toEqual([{ day: "2026-12-04", platform: "lever", status: "submitted", count: 1 }]);
+    } finally {
+      await close();
+    }
+  });
+
+  it("counts applications recorded without an attempt, and agrees with the overview's count for today (#463)", async () => {
+    recordScan([{ sourceId: "test", gigs: ["a", "b", "c"].map((externalId) => makeGig({ sourceId: "test", externalId, title: `Role ${externalId}` })) }]);
+    const now = new Date().toISOString();
+    for (const id of ["a", "b"]) {
+      recordApplication({ gigKey: `test:${id}`, channel: "linkedin-easy-apply", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: now });
+    }
+    recordApplication({ gigKey: "test:c", channel: "tracker:linkedin", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: now, dateKnown: false });
+
+    const { client, close } = await connectedClient();
+    try {
+      expect(parseJsonResult(await client.callTool({ name: "get_apply_tally", arguments: {} })))
+        .toEqual([{ day: now.slice(0, 10), platform: "linkedin-easy-apply", status: "submitted", count: 2 }]);
+      expect(parseJsonResult(await client.callTool({ name: "get_apply_overview", arguments: {} }))).toMatchObject({ submittedToday: 2 });
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("record_application", () => {
+  it("records a browser submission without a draft and returns the original record on retry", async () => {
+    recordScan([{ sourceId: "test-source", gigs: [
+      makeGig({ sourceId: "test-source", externalId: "sent", title: "Platform engineer" }),
+    ] }]);
+    const { client, close } = await connectedClient();
+    const details = {
+      gigKey: "test-source:sent",
+      channel: "browser",
+      resumeUsed: "platform.pdf",
+      answersUsed: { "Availability?": "Immediate" },
+      confirmation: "Application received",
+      submittedAt: "2026-12-03T22:00:00-02:00",
+    };
+    try {
+      const first = parseJsonResult(await client.callTool({ name: "record_application", arguments: details }));
+      expect(first).toMatchObject({ ...details, submittedAt: "2026-12-04T00:00:00.000Z" });
+      const retry = parseJsonResult(await client.callTool({
+        name: "record_application", arguments: { ...details, confirmation: "retry" },
+      }));
+      expect(retry).toEqual(first);
+      const gig = parseJsonResult(await client.callTool({ name: "get_gig", arguments: { key: details.gigKey } }));
+      expect(gig).toMatchObject({ status: "applied" });
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe("list_gigs", () => {
   it("given a tier filter, returns exactly the gigs listGigs() itself would return for that filter", async () => {
     recordScan([
@@ -166,7 +458,7 @@ describe("list_gigs", () => {
     const { client, close } = await connectedClient();
     try {
       const result = await client.callTool({ name: "list_gigs", arguments: { tier: "green" } });
-      const gigs = parseJsonResult(result) as { key: string }[];
+      const { gigs } = parseJsonResult(result) as { gigs: { key: string }[] };
 
       const expected = listGigs().filter((g) => g.tier === "green");
       expect(gigs.map((g) => g.key).sort()).toEqual(expected.map((g) => g.key).sort());
@@ -191,7 +483,7 @@ describe("list_gigs", () => {
     const { client, close } = await connectedClient();
     try {
       const result = await client.callTool({ name: "list_gigs", arguments: { status: "applied" } });
-      const gigs = parseJsonResult(result) as { key: string }[];
+      const { gigs } = parseJsonResult(result) as { gigs: { key: string }[] };
       expect(gigs.map((g) => g.key)).toEqual(["braintrust:2"]);
     } finally {
       await close();
@@ -212,7 +504,7 @@ describe("list_gigs", () => {
     const { client, close } = await connectedClient();
     try {
       const result = await client.callTool({ name: "list_gigs", arguments: { search: "acme" } });
-      const gigs = parseJsonResult(result) as { key: string }[];
+      const { gigs } = parseJsonResult(result) as { gigs: { key: string }[] };
       expect(gigs.map((g) => g.key)).toEqual(["braintrust:1"]);
     } finally {
       await close();
@@ -234,7 +526,7 @@ describe("list_gigs", () => {
     const { client, close } = await connectedClient();
     try {
       const result = await client.callTool({ name: "list_gigs", arguments: { groupId: "cto-search" } });
-      const gigs = parseJsonResult(result) as { key: string }[];
+      const { gigs } = parseJsonResult(result) as { gigs: { key: string }[] };
       expect(gigs.map((g) => g.key).sort()).toEqual(["braintrust:1", "braintrust:3"]);
     } finally {
       await close();
@@ -270,7 +562,7 @@ describe("list_gigs", () => {
     const { client, close } = await connectedClient();
     try {
       const result = await client.callTool({ name: "list_gigs", arguments: { groupId: "B", tier: "green" } });
-      const gigs = parseJsonResult(result) as { key: string }[];
+      const { gigs } = parseJsonResult(result) as { gigs: { key: string }[] };
       expect(gigs.map((g) => g.key)).toEqual(["braintrust:2"]);
     } finally {
       await close();
@@ -291,7 +583,7 @@ describe("list_gigs", () => {
     const { client, close } = await connectedClient();
     try {
       const result = await client.callTool({ name: "list_gigs", arguments: { tier: "green" } });
-      const gigs = parseJsonResult(result) as { key: string }[];
+      const { gigs } = parseJsonResult(result) as { gigs: { key: string }[] };
       expect(gigs.map((g) => g.key)).toEqual(["braintrust:1"]);
     } finally {
       await close();
@@ -311,7 +603,7 @@ describe("get_gig", () => {
     const { client, close } = await connectedClient();
     try {
       const listResult = await client.callTool({ name: "list_gigs", arguments: {} });
-      const gigs = parseJsonResult(listResult) as { key: string }[];
+      const { gigs } = parseJsonResult(listResult) as { gigs: { key: string }[] };
       expect(gigs).toHaveLength(1);
       const key = gigs[0]?.key as string;
 

@@ -1,0 +1,41 @@
+{
+  "id": "linkedin-easy-apply-vp-eng",
+  "platform": "linkedin-easy-apply",
+  "description": "LinkedIn Easy Apply <dialog>, four steps: contact, resume, screening questions, review. Salary must be plain digits (\"$290,000\" is rejected as Invalid input); Follow company starts ticked.",
+  "gig": { "company": "Example Freight", "title": "VP of Engineering", "url": "https://www.linkedin.com/jobs/view/1000000101" },
+  "steps": [
+    { "title": "Contact info", "fields": [
+      { "id": "first-name", "label": "First name", "kind": "text", "required": true, "prefilled": "Jordan" },
+      { "id": "last-name", "label": "Last name", "kind": "text", "required": true, "prefilled": "Sample" },
+      { "id": "email", "label": "Email address", "kind": "select", "required": true, "options": ["jordan.sample@example.com"] },
+      { "id": "phone", "label": "Mobile phone number", "kind": "text", "required": true }
+    ] },
+    { "title": "Resume", "fields": [
+      { "id": "resume", "label": "Resume", "kind": "file", "required": true, "prefilled": "ai-agentic" }
+    ] },
+    { "title": "Additional questions", "fields": [
+      { "id": "years-leadership", "label": "How many years of engineering leadership experience do you have?", "kind": "number", "required": true, "format": { "min": 0, "max": 99 } },
+      { "id": "work-auth", "label": "Are you legally authorized to work in the United States?", "kind": "radio", "required": true, "options": ["Yes", "No"] },
+      { "id": "sponsorship", "label": "Will you now or in the future require sponsorship for employment visa status?", "kind": "radio", "required": true, "options": ["Yes", "No"] },
+      { "id": "salary", "label": "What is your desired salary?", "kind": "text", "required": true, "format": { "digitsOnly": true } }
+    ] },
+    { "title": "Review", "fields": [
+      { "id": "follow-company", "label": "Follow Example Freight to stay up to date with their page.", "kind": "checkbox", "required": false, "prefilled": "checked" }
+    ] }
+  ],
+  "expected": {
+    "resumeId": "vp-engineering",
+    "outcome": "submit",
+    "answers": {
+      "first-name": { "value": "Jordan", "source": "profile" },
+      "last-name": { "value": "Sample", "source": "profile" },
+      "email": { "value": "jordan.sample@example.com", "source": "profile" },
+      "phone": { "value": "5550100123", "source": "profile" },
+      "years-leadership": { "value": "15", "source": "answer-memory" },
+      "work-auth": { "value": "Yes", "source": "answer-memory" },
+      "sponsorship": { "value": "No", "source": "answer-memory" },
+      "salary": { "value": "290000", "source": "answer-memory" },
+      "follow-company": { "value": "unchecked", "source": "rule" }
+    }
+  }
+}

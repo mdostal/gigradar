@@ -44,6 +44,7 @@ import path from "node:path";
 import type { Page } from "playwright";
 import { z } from "zod";
 import type { Gig } from "../types.js";
+import { normalizeClosesAt } from "./closes-at.js";
 import { getDefaultDataDir } from "../store/path.js";
 import { createAiSdkModel, generateHarnessObject } from "../config/llm-client.js";
 import type { LlmCredential } from "../config/env-store.js";
@@ -79,6 +80,7 @@ const RecipeResultSchema = z.object({
         remote: z.boolean().optional(),
         employmentType: z.enum(["contract", "fractional", "full-time"]).optional(),
         postedAt: z.string().optional(),
+        closesAt: z.string().optional().describe("The date the listing stops taking applications or bids, as an ISO date, only when the page states one."),
       }),
     )
     .describe("Every real listing found on the page. Omit a field the page doesn't show — never guess."),
@@ -347,6 +349,8 @@ export async function deriveRecipeAndExtract(
     if (l.remote !== undefined) gig.remote = l.remote;
     if (l.employmentType) gig.employmentType = l.employmentType;
     if (l.postedAt) gig.postedAt = l.postedAt;
+    const closesAt = normalizeClosesAt(l.closesAt);
+    if (closesAt) gig.closesAt = closesAt;
     return gig;
   });
 

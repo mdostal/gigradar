@@ -35,5 +35,12 @@ export async function registerAllSources(): Promise<void> {
     import("./fractionalfinders.js"),
     import("./wellfound.js"),
     import("./linkedin.js"),
+    import("./linkedin-feed.js"),
+    import("./axialsearch.js"),
+    import("./ladders.js"),
+    import("./talenthop.js"),
+    import("./jobgether.js"),
+    import("./job-board-sources.js"),
+    import("./free-board-sources.js"),
   ]);
 }

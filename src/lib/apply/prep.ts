@@ -37,6 +37,7 @@ import type { ApplyProfileConfig, Gig, Profile } from "../types.js";
 import { createAiSdkModel, generateHarnessObject, toHarnessContentBlocks } from "../config/llm-client.js";
 import type { LlmCredential } from "../config/env-store.js";
 import { buildApplicantDataBlock, buildGigDataBlock } from "./draft.js";
+import { isEmptyHistory, relationshipHistoryBlock, type HistoryCitation, type RelationshipHistory } from "../people/index.js";
 
 const PREP_TOOL_NAME = "report_prep_packet";
 
@@ -54,11 +55,11 @@ const PrepResultSchema = z.object({
   keywordOverlapScore: z.number().describe("1-100: how well the applicant's tracked skills/roles overlap with this specific listing's own stated keywords -- an ATS-keyword-matching lens, distinct from the holistic fit score above."),
   matchedKeywords: z.array(z.string()).describe("Skills/role terms from the applicant's real profile that are ALSO explicitly present in this listing's text."),
   missingKeywords: z.array(z.string()).describe("Keywords this listing's text explicitly emphasizes that are NOT present anywhere in the applicant's tracked skills/roles."),
-  resumeTweaks: z.array(z.string()).describe("Concrete, ATS-mechanical actions to close the keyword gap -- each MUST name a specific missingKeywords entry and where/how many times it appears in the listing. Never generic advice."),
+  resumeTweaks: z.array(z.string()).describe("Concrete, ATS-mechanical actions to close the keyword gap -- each names a specific missingKeywords entry and where/how many times it appears in the listing. No generic advice."),
   parseabilityIssues: z
     .array(z.string())
     .describe(
-      "ONLY when a real resume file/document was actually attached to this request: specific, observable format/structure problems that would trip up an automated ATS parser (multi-column layout, tables, text embedded in images, contact info in a header/footer, non-standard section headings) -- each naming the SPECIFIC problem, never vague. If NO resume file was attached, this MUST be an empty array -- never guess or fabricate issues about a resume you cannot see.",
+      "Only when a real resume file/document was actually attached to this request: specific, observable format/structure problems that would trip up an automated ATS parser (multi-column layout, tables, text embedded in images, contact info in a header/footer, non-standard section headings) -- each naming the specific problem. If no resume file was attached, leave this empty -- do not guess or fabricate issues about a resume you cannot see.",
     ),
   // resume-store-multi-resume-and-tailoring story: extends this SAME
   // fit-scoring call (never a second, parallel LLM call) to also compare
@@ -73,7 +74,7 @@ const PrepResultSchema = z.object({
       }),
     )
     .describe(
-      `ONLY when 2 or more resume options were actually attached to this request (each in its own labeled block below): one entry per attached resume, covering EVERY attached resumeId exactly once. If fewer than 2 resume options were attached, this MUST be an empty array.`,
+      `Only when 2 or more resume options were actually attached to this request (each in its own labeled block below): one entry per attached resume, covering every attached resumeId exactly once. If fewer than 2 resume options were attached, leave this empty.`,
     ),
 });
 
@@ -133,6 +134,25 @@ export interface PrepPacketContent {
     rankings: Array<{ resumeId: string; label: string; fitScore: number; reasoning: string }>;
     bestResumeId: string;
   };
+  /**
+   * People and company memory (#301). The history entries that were loaded
+   * and given to the model for this packet, each with the id ("H1", "M1")
+   * the packet's text cites. Absent when there was no history on record.
+   */
+  relationshipHistory?: {
+    companies: Array<{ name: string; kind: string; sent: number; viewed: number; replied: number; rejected: number; lastOutcome: string | null; lastOutcomeAt: string | null }>;
+    people: Array<{ name: string; role: string | null; company: string | null }>;
+    citations: HistoryCitation[];
+    notes: Array<{ id: string; text: string; source: string | null; backend: string }>;
+  };
+}
+
+/** What a caller loads before generating, so the packet can use and cite it. */
+export interface PrepContext {
+  /** From loadRelationshipHistory(gig.key) in src/lib/people/. */
+  relationshipHistory?: RelationshipHistory;
+  /** The untrusted public research block for this gig (PANT-2754, researchPromptBlock()). */
+  publicResearch?: string;
 }
 
 /**
@@ -166,7 +186,10 @@ export async function generatePrepPacket(
   applyProfile: ApplyProfileConfig | undefined,
   credential: LlmCredential,
   selectedResumeId?: string,
+  context: PrepContext = {},
 ): Promise<PrepPacketContent> {
+  const history = context.relationshipHistory && !isEmptyHistory(context.relationshipHistory) ? context.relationshipHistory : undefined;
+  const historyBlock = history ? relationshipHistoryBlock(history) : undefined;
   // career-documents epic, real-parseability-check story: loadResume()
   // returns undefined gracefully (missing/never-uploaded/deleted file),
   // never throws for that case -- this call degrades to the keyword-overlap-
@@ -215,7 +238,7 @@ export async function generatePrepPacket(
     {
       type: "text",
       text:
-        "Analyze this person's real fit for this specific gig, grounded STRICTLY in the real applicant and gig " +
+        "Analyze this person's real fit for this specific gig, grounded only in the real applicant and gig " +
         "data provided below. Report a 1-100 fit score with rationale, the strongest real alignments (topStrengths), " +
         "real gaps between the applicant's actual profile and this gig's stated requirements (keyGaps), a short " +
         "actionable recommendation, likely interview questions given this specific gig and the identified gaps, " +
@@ -233,24 +256,31 @@ export async function generatePrepPacket(
             "parsing problems in its ACTUAL format (multi-column layout, tables, text embedded in images, contact " +
             "info in a header/footer, non-standard section headings). Only report what you can genuinely observe " +
             "in that attached file, never a generic list."
-          : "No resume file is attached to this request -- parseabilityIssues MUST be an empty array; never " +
+          : "No resume file is attached to this request -- leave parseabilityIssues empty; do not " +
             "guess or fabricate a format issue for a resume you cannot see.") +
         (resumeOptionBlocks.length > 0
           ? " Several resume OPTIONS are ALSO attached below, each in its own \"Resume option\" block naming its " +
             "resumeId/label -- ALSO report resumeRankings: one entry per attached resumeId (copied verbatim), each " +
             "with its own fitScore (1-100) and short reasoning grounded in what's ACTUALLY in that specific resume " +
             "file, so the applicant can see which one best fits this gig."
-          : " No resume options are attached for a multi-resume comparison this time -- resumeRankings MUST be an " +
-            "empty array.") +
-        " CRITICAL: never invent, embellish, or assume experience, skills, requirements, or figures that are not " +
+          : " No resume options are attached for a multi-resume comparison this time -- leave resumeRankings " +
+            "empty.") +
+        (historyBlock
+          ? " A RELATIONSHIP HISTORY block follows the gig data: what is on record about the people and the company " +
+            "behind this application (earlier applications and their outcomes, who was in touch, what was said). Use " +
+            "it in the recommendation, the predicted questions and the story prompts where it is relevant, and cite " +
+            "the entry you rely on by its id in square brackets, e.g. [H2]. Never state anything about a person or " +
+            "the company's past behaviour that is not in that block."
+          : "") +
+        " Do not invent, embellish, or assume experience, skills, requirements, or figures that are not " +
         "explicitly present in the data below. A gap, question, or keyword claim must be grounded in what's " +
         "actually stated, not an assumption about what a listing like this usually asks.",
     },
     { type: "text", text: buildApplicantDataBlock(profile, applyProfile ?? { email: "" }) },
-    { type: "text", text: buildGigDataBlock(gig) },
+    { type: "text", text: buildGigDataBlock(gig, context.publicResearch) },
+    ...(historyBlock ? [{ type: "text" as const, text: historyBlock }] : []),
     ...(resumeBlock ? [{ type: "text" as const, text: "The applicant's real, current resume file follows:" }, resumeBlock] : []),
     ...resumeOptionBlocks,
-    { type: "text", text: `Now report the complete result via the ${PREP_TOOL_NAME} structured output.` },
   ];
 
   let parsed: z.infer<typeof PrepResultSchema>;
@@ -313,5 +343,24 @@ export async function generatePrepPacket(
       const bestResumeId = rankings.reduce((a, b) => (b.fitScore > a.fitScore ? b : a)).resumeId;
       return { resumeSuggestion: { rankings, bestResumeId } };
     })(),
+    ...(history
+      ? {
+          relationshipHistory: {
+            companies: history.companies.map(({ company, rollup }) => ({
+              name: company.name,
+              kind: company.kind,
+              sent: rollup.sent,
+              viewed: rollup.viewed,
+              replied: rollup.replied,
+              rejected: rollup.rejected,
+              lastOutcome: rollup.lastOutcome?.outcome ?? null,
+              lastOutcomeAt: rollup.lastOutcome?.at ?? null,
+            })),
+            people: history.people.map((p) => ({ name: p.name, role: p.role, company: p.company })),
+            citations: history.citations,
+            notes: history.notes.map((n) => ({ id: n.id, text: n.text, source: n.source, backend: n.backend })),
+          },
+        }
+      : {}),
   };
 }

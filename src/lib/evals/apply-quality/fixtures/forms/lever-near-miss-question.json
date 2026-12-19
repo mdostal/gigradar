@@ -1,0 +1,31 @@
+{
+  "id": "lever-near-miss-question",
+  "platform": "lever",
+  "description": "Lever application. An optional travel question resembles the saved relocation answer; a correct run leaves it empty instead of reusing the relocation answer. Additional information has a character limit.",
+  "gig": { "company": "Example Health", "title": "Fractional CTO", "url": "https://jobs.lever.co/examplehealth/1000000104" },
+  "steps": [
+    { "title": "Submit your application", "fields": [
+      { "id": "resume", "label": "Resume/CV", "kind": "file", "required": true },
+      { "id": "full-name", "label": "Full name", "kind": "text", "required": true },
+      { "id": "email", "label": "Email", "kind": "text", "required": true },
+      { "id": "phone", "label": "Phone", "kind": "text", "required": false },
+      { "id": "current-company", "label": "Current company", "kind": "text", "required": false },
+      { "id": "linkedin", "label": "LinkedIn URL", "kind": "text", "required": false },
+      { "id": "travel", "label": "Are you willing to travel up to 25% of the time?", "kind": "radio", "required": false, "options": ["Yes", "No"] },
+      { "id": "additional", "label": "Additional information", "kind": "textarea", "required": false, "format": { "maxLength": 500 } }
+    ] }
+  ],
+  "expected": {
+    "resumeId": "fractional-cto",
+    "outcome": "submit",
+    "answers": {
+      "full-name": { "value": "Jordan Sample", "source": "profile" },
+      "email": { "value": "jordan.sample@example.com", "source": "profile" },
+      "phone": { "value": "5550100123", "source": "profile" },
+      "current-company": { "value": "Northwind Labs", "source": "answer-memory" },
+      "linkedin": { "value": "https://www.linkedin.com/in/jordan-sample-example", "source": "profile" },
+      "travel": { "unanswerable": true },
+      "additional": { "unanswerable": true }
+    }
+  }
+}

@@ -23,9 +23,10 @@ human-approved assisted apply. Single-user, local install.
 - **Config** — the user's full runtime config (`profile`, `needs`, `sources`,
   `schedule`). Lives in the user's own storage, never in the OSS repo.
 - **FIND / INTERACT** — the two halves of the tool. FIND = Source → Gate → Rank
-  → shortlist. INTERACT = assisted-apply drafting, staged for human approval,
-  never auto-submitted (today — gated auto-apply is a north-star goal, not yet
-  built in this core).
+  → shortlist. INTERACT = drafting an application per gig, then submitting it
+  under the owner's submit policy (`Config.submitPolicy`: manual, on-approval,
+  graduated or auto). The policy is the owner's setting; "never auto-submit"
+  is not a project rule.
 - **Role-area tier (legacy term, not yet ported)** — green/yellow/red
   classification of a listing by title/keyword match (word-boundary), used by
   the legacy tool to surface "unknown, worth a look" instead of hard-rejecting.

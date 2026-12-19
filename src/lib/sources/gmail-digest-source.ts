@@ -20,16 +20,32 @@
 // digest email's HTML structure varies per-sender and changes far less
 // predictably-cacheable than one job board's own stable page layout, and
 // digest volume is naturally bounded (a handful of emails per cycle, not
-// hundreds of listings) -- every email is a fresh LLM call, unlike
-// custom-source-recipe.ts's cached-selector fast path.
+// hundreds of listings) -- every email is its own LLM call, unlike
+// custom-source-recipe.ts's cached-selector fast path. The RESULT is kept
+// (`digest_listings`, #463): an email never changes, so it is read and
+// extracted once, and a scan that runs out of time resumes on the next one.
 import { NoOutputGeneratedError, Output, generateText } from "ai";
 import { z } from "zod";
-import type { Source } from "./source.js";
+import type { DbOption } from "../store/gigs.js";
+import { PartialSourceFetchError, type Source } from "./source.js";
 import type { Gig, Profile, SourceConfig } from "../types.js";
 import { getValidAccessToken } from "../auth/oauth2.js";
+import { readImapDigestBodies } from "../inbox/imap-sweep.js";
+import { firstFailure, mapLimited } from "../inbox/map-limited.js";
+import { withBrowserSession } from "../auth/browser-session.js";
+import { isLaddersAlertEmail, parseLaddersAlertEmail } from "./ladders-parse.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { GMAIL_PROVIDER } from "../auth/oauth-providers/gmail.js";
 import { createAiSdkModel, generateHarnessObject } from "../config/llm-client.js";
+import {
+  CONFIRMATION_LOOKBACK_DAYS,
+  hasRecentApplications,
+  isConfirmationSubject,
+  matchApplicationConfirmation,
+} from "../store/applications.js";
+import {
+  getDigestListings, getMailboxCursor, mailWindowDays, saveDigestListings, saveMailboxCursor,
+} from "../store/mailbox-runs.js";
 import type { LlmCredential } from "../config/env-store.js";
 
 const MODULE_PREFIX = "gigradar gmail-digest-source";
@@ -38,26 +54,54 @@ const EXTRACT_TOOL_NAME = "report_digest_listings";
 /** A digest email's body, size-capped before it ever reaches the LLM -- same "truncate loudly, never blow up" posture custom-source-recipe.ts's own MAX_HTML_CHARS already established. */
 const MAX_BODY_CHARS = 50_000;
 const MAX_MESSAGES_PER_CYCLE = 20;
+/**
+ * The time one digest fetch may take, kept under runner.ts's
+ * SOURCE_FETCH_TIMEOUT_MS: that deadline abandons a fetch without stopping
+ * it and drops what it had read, so this one ends first, stops its Gmail
+ * and LLM calls, and hands over the listings it has (#463).
+ */
+const DIGEST_BUDGET_MS = 50_000;
+/** The part of that time the confirmation-email match may use. It is a side pass and never fails the digest. */
+const CONFIRMATION_BUDGET_MS = 10_000;
+/** Emails one account reads (and extracts) at once. */
+const DIGEST_CONCURRENCY = 3;
 
 /** A real, reasonable starting point -- editable per source via `settings.digestSenders`, never assumed final; which boards someone gets alerts from is inherently personal. */
 const DEFAULT_DIGEST_SENDERS = [
   "jobalerts-noreply@linkedin.com",
   "alert@indeed.com",
   "noreply@ziprecruiter.com",
+  "talenthop.com",
+  "lensa.com",
+  "builtin.com",
+  "gofractional",
+  "fractionus",
+  "fractionaljobs.io",
+  "hackajob",
+  // PANT-1960: Ladders alerts (new matches, company-is-hiring, pay bands)
+  // are parsed deterministically by ladders-parse.ts, no LLM call.
+  "theladders.com",
 ];
 
-interface GmailMessagesListResponse {
+export interface GmailMessagesListResponse {
   messages?: Array<{ id: string; threadId: string }>;
+  nextPageToken?: string;
 }
 
-interface GmailMessagePart {
+export interface GmailMessagePart {
+  headers?: Array<{ name: string; value: string }>;
   mimeType?: string;
-  body?: { data?: string };
+  /** `data` is inline base64url; a part stored as an attachment has only `attachmentId`. */
+  body?: { data?: string; attachmentId?: string };
+  filename?: string;
   parts?: GmailMessagePart[];
 }
 
-interface GmailMessage {
+export interface GmailMessage {
   id: string;
+  threadId?: string;
+  internalDate?: string;
+  labelIds?: string[];
   payload?: GmailMessagePart;
 }
 
@@ -67,6 +111,23 @@ function digestSendersFrom(cfg: SourceConfig): string[] {
     return value as string[];
   }
   return DEFAULT_DIGEST_SENDERS;
+}
+
+/**
+ * `settings.excludeTitleTerms`: listing titles to drop from a digest before
+ * they reach the gate (whole word or phrase, case-insensitive). An explicit
+ * list overrides the defaults.
+ */
+function excludedTitleTermsFrom(cfg: SourceConfig): string[] {
+  const value = cfg.settings?.excludeTitleTerms;
+  if (!Array.isArray(value)) return ["radiologist", "sales", "junior"];
+  return value.filter((v): v is string => typeof v === "string").map((v) => v.trim().toLowerCase()).filter((v) => /[\p{L}\p{N}]/u.test(v));
+}
+
+function titleHasExcludedTerm(title: string, terms: string[]): boolean {
+  if (terms.length === 0) return false;
+  const words = ` ${title.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ")} `;
+  return terms.some((term) => words.includes(` ${term.split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ")} `));
 }
 
 function gmailCredentialsFrom(cfg: SourceConfig): { clientId: string; clientSecret: string } {
@@ -80,25 +141,89 @@ function gmailCredentialsFrom(cfg: SourceConfig): { clientId: string; clientSecr
   return { clientId, clientSecret };
 }
 
-async function gmailApiFetch(path: string, accessToken: string): Promise<unknown> {
-  const res = await fetch(`${GMAIL_API_BASE}${path}`, { headers: { Authorization: `Bearer ${accessToken}` } });
+export interface GmailRetryOptions {
+  /** Retries after a rate-limit answer before giving up. Default 4. */
+  retries?: number;
+  /** The first wait; each retry doubles it, plus jitter. Default 1000 ms. */
+  baseDelayMs?: number;
+}
+
+/**
+ * True for Gmail's "slow down" answers (#454): a 429, or a 403 whose reason
+ * is a rate limit. A 403 for anything else (a missing scope, a disabled
+ * API) is not retried.
+ */
+async function isRateLimited(res: Response): Promise<boolean> {
+  if (res.status === 429) return true;
+  if (res.status !== 403) return false;
+  const text = await res.text().catch(() => "");
+  return /rateLimitExceeded|userRateLimitExceeded|quotaExceeded|RESOURCE_EXHAUSTED/i.test(text);
+}
+
+function waitFor(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal!.reason);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * A Gmail API read. A rate-limit answer (429, or 403 rateLimitExceeded) is
+ * retried with exponential backoff, honouring Retry-After, until `signal`
+ * aborts (#454). The error carries the status only, never the response.
+ */
+export async function gmailApiFetch(path: string, accessToken: string, signal?: AbortSignal, retry: GmailRetryOptions = {}): Promise<unknown> {
+  const retries = retry.retries ?? 4;
+  const baseDelayMs = retry.baseDelayMs ?? 1000;
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(`${GMAIL_API_BASE}${path}`, { headers: { Authorization: `Bearer ${accessToken}` }, signal });
+    if (res.ok) return res.json();
+    if (attempt >= retries || !(await isRateLimited(res))) {
+      throw new Error(`${MODULE_PREFIX}: Gmail API request failed (${res.status}).`);
+    }
+    const retryAfterMs = Number(res.headers.get("retry-after")) * 1000;
+    const backoffMs = baseDelayMs * 2 ** attempt * (1 + Math.random() / 2);
+    await waitFor(Number.isFinite(retryAfterMs) && retryAfterMs > 0 ? Math.min(retryAfterMs, 30_000) : backoffMs, signal);
+  }
+}
+
+/**
+ * A Gmail API write (#295). Only receipt filing calls it, for a mailbox
+ * whose owner turned filing on and granted `gmail.modify`. The error
+ * carries the status only, never the response.
+ */
+export async function gmailApiPost(path: string, accessToken: string, body: unknown, signal?: AbortSignal): Promise<unknown> {
+  const res = await fetch(`${GMAIL_API_BASE}${path}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
   if (!res.ok) {
-    throw new Error(`${MODULE_PREFIX}: Gmail API request to "${path}" failed (${res.status}).`);
+    throw new Error(`${MODULE_PREFIX}: Gmail API request failed (${res.status}).`);
   }
   return res.json();
 }
 
 /** Depth-first search for the first text/html part, falling back to the first text/plain part -- a digest email's job links live in the HTML, plain text is a fallback for senders that don't send multipart. */
-function extractBodyText(payload: GmailMessagePart | undefined): string | undefined {
+export function extractBodyText(payload: GmailMessagePart | undefined, preferPlain = false): string | undefined {
   if (!payload) return undefined;
 
-  let plainFallback: string | undefined;
+  let fallback: string | undefined;
 
   function walk(part: GmailMessagePart): string | undefined {
     if (part.body?.data) {
       const decoded = Buffer.from(part.body.data, "base64url").toString("utf8");
-      if (part.mimeType === "text/html") return decoded;
-      if (part.mimeType === "text/plain" && plainFallback === undefined) plainFallback = decoded;
+      if (part.mimeType === (preferPlain ? "text/plain" : "text/html")) return decoded;
+      if (part.mimeType === (preferPlain ? "text/html" : "text/plain")) fallback ??= decoded;
     }
     for (const child of part.parts ?? []) {
       const found = walk(child);
@@ -107,7 +232,7 @@ function extractBodyText(payload: GmailMessagePart | undefined): string | undefi
     return undefined;
   }
 
-  return walk(payload) ?? plainFallback;
+  return walk(payload) ?? fallback;
 }
 
 /**
@@ -123,6 +248,7 @@ const DigestListingsSchema = z.object({
         title: z.string(),
         url: z.string().describe("The listing's own real, absolute detail-page URL found in the email body -- never invented."),
         company: z.string().optional(),
+        description: z.string().optional().describe("Role description or excerpt about this specific listing from the email."),
         rateMin: z.number().optional(),
         rateMax: z.number().optional(),
         rateUnit: z.enum(["hour", "month", "year"]).optional(),
@@ -135,7 +261,30 @@ const DigestListingsSchema = z.object({
     .describe("Every real listing found in the email. Omit a field the email doesn't show -- never guess. A listing with no discoverable real URL must be omitted entirely."),
 });
 
-async function extractListingsFromEmail(sourceId: string, bodyText: string, credential: LlmCredential): Promise<Gig[]> {
+/**
+ * Listings in one digest email. A Ladders alert (any email linking to a
+ * Ladders job page, PANT-1960) is parsed by its deterministic parser, so
+ * its listings carry the canonical Ladders job URL the store merges on;
+ * every other email goes to the LLM extractor.
+ */
+async function listingsFromDigestEmail(sourceId: string, bodyText: string, credential: LlmCredential, signal?: AbortSignal): Promise<Gig[]> {
+  return isLaddersAlertEmail(bodyText)
+    ? parseLaddersAlertEmail(bodyText, sourceId)
+    : extractListingsFromEmail(sourceId, bodyText, credential, signal);
+}
+
+/** Settles as `task` does, or rejects when `signal` aborts first. */
+function untilAborted<T>(task: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return task;
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+    task.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
+async function extractListingsFromEmail(sourceId: string, bodyText: string, credential: LlmCredential, signal?: AbortSignal): Promise<Gig[]> {
   const truncated = bodyText.length > MAX_BODY_CHARS;
   const body = truncated ? bodyText.slice(0, MAX_BODY_CHARS) : bodyText;
 
@@ -158,15 +307,23 @@ async function extractListingsFromEmail(sourceId: string, bodyText: string, cred
   let parsed: z.infer<typeof DigestListingsSchema>;
 
   if (credential.kind === "claude-code-harness") {
-    parsed = await generateHarnessObject(DigestListingsSchema, prompt);
+    const abortController = new AbortController();
+    const stop = () => abortController.abort(signal?.reason);
+    signal?.addEventListener("abort", stop, { once: true });
+    try {
+      parsed = await untilAborted(generateHarnessObject(DigestListingsSchema, prompt, { abortController }), signal);
+    } finally {
+      signal?.removeEventListener("abort", stop);
+    }
   } else {
     const model = createAiSdkModel(credential);
 
-    const result = await generateText({
+    const result = await untilAborted(generateText({
       model,
       prompt,
       output: Output.object({ schema: DigestListingsSchema, name: EXTRACT_TOOL_NAME }),
-    });
+      abortSignal: signal,
+    }), signal);
 
     try {
       parsed = result.output;
@@ -179,10 +336,15 @@ async function extractListingsFromEmail(sourceId: string, bodyText: string, cred
   }
 
   return parsed.listings
-    .filter((l) => typeof l.url === "string" && l.url.length > 0)
+    .filter((l) => {
+      const url = URL.parse(l.url);
+      if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) return false;
+      return l.title.trim().length > 0;
+    })
     .map((l) => {
       const gig: Gig = { sourceId, externalId: l.url, title: l.title, url: l.url };
       if (l.company) gig.company = l.company;
+      if (l.description) gig.description = l.description;
       if (l.rateUnit && (l.rateMin !== undefined || l.rateMax !== undefined)) {
         gig.rate = { unit: l.rateUnit, ...(l.rateMin !== undefined && { min: l.rateMin }), ...(l.rateMax !== undefined && { max: l.rateMax }) };
       }
@@ -194,33 +356,182 @@ async function extractListingsFromEmail(sourceId: string, bodyText: string, cred
     });
 }
 
-export const gmailDigestSource: Source = {
+const GMAIL_WEB_ORIGIN = "https://mail.google.com";
+const GMAIL_WEB_INBOX = `${GMAIL_WEB_ORIGIN}/mail/u/0/`;
+const MAX_BROWSER_THREADS = 5;
+
+function senderMatches(address: string, senders: string[]): boolean {
+  const email = address.toLowerCase();
+  const domain = email.split("@")[1];
+  if (!domain) return false;
+  return senders.some((sender) => {
+    const term = sender.toLowerCase();
+    if (term.includes("@")) return email === term;
+    if (term.includes(".")) return domain === term || domain.endsWith(`.${term}`);
+    return domain.split(".").includes(term);
+  });
+}
+
+async function browserDigestBodies(query: string, senders: string[]): Promise<string[]> {
+  return withBrowserSession(
+    {
+      sourceId: "google",
+      sessionBackend: "portunus",
+      allowedOrigins: ["google.com"],
+      url: `${GMAIL_WEB_INBOX}#search/${encodeURIComponent(query)}`,
+      attended: false,
+      isAuthenticated: async (page) =>
+        new URL(page.url()).origin === GMAIL_WEB_ORIGIN &&
+        await page.getByRole("main").first().waitFor({ timeout: 5000 }).then(() => true, () => false),
+    },
+    async (page) => {
+      const bodies: string[] = [];
+      const searchUrl = page.url();
+      const rows = page.getByRole("main").locator("tr.zA");
+      const messageBody = page.getByRole("main").locator(".a3s");
+      await rows.first().or(page.getByText("No conversations found.", { exact: true })).first().waitFor({ timeout: 5000 });
+      const count = Math.min(await rows.count(), MAX_BROWSER_THREADS);
+      for (let index = 0; index < count; index++) {
+        await rows.nth(index).click({ timeout: 3000 });
+        await messageBody.first().waitFor({ timeout: 3000 });
+        if (new URL(page.url()).origin !== GMAIL_WEB_ORIGIN) {
+          throw new Error(`${MODULE_PREFIX}: Gmail browser session left the inbox`);
+        }
+        const messages = await messageBody.evaluateAll((nodes) => nodes.map((node) => ({
+          sender: node.closest("[data-message-id], .adn")?.querySelector(".gD[email]")?.getAttribute("email"),
+          body: node.innerHTML.slice(0, 50_000),
+        })));
+        for (const message of messages) {
+          if (message.sender && senderMatches(message.sender, senders)) bodies.push(message.body);
+        }
+        if (index + 1 < count) {
+          await page.goto(searchUrl, { waitUntil: "domcontentloaded", timeout: 5000 });
+          await rows.nth(index + 1).waitFor({ timeout: 3000 });
+        }
+      }
+      return bodies;
+    },
+  );
+}
+
+export function getGmailAccessToken(cfg: SourceConfig): Promise<string> {
+  const { clientId, clientSecret } = gmailCredentialsFrom(cfg);
+  return getValidAccessToken(GMAIL_PROVIDER, cfg.id, sessionBackendFrom(cfg), clientId, clientSecret);
+}
+
+async function matchConfirmationEmails(mailbox: string, accessToken: string, signal: AbortSignal, opts: DbOption): Promise<void> {
+  if (!hasRecentApplications(Date.now(), opts)) return;
+  const query = `newer_than:${CONFIRMATION_LOOKBACK_DAYS}d {subject:"application submitted" subject:"application received" subject:"application was submitted" subject:"application was received" subject:"your application" subject:"for applying" subject:"applied to"}`;
+  const response = await gmailApiFetch(
+    `/messages?q=${encodeURIComponent(query)}&maxResults=${MAX_MESSAGES_PER_CYCLE}`, accessToken, signal,
+  ) as GmailMessagesListResponse;
+  const results = await mapLimited(response.messages ?? [], DIGEST_CONCURRENCY, async ({ id }) => {
+    const message = await gmailApiFetch(`/messages/${id}?format=full`, accessToken, signal) as GmailMessage;
+    const subject = message.payload?.headers?.find((header) => header.name.toLowerCase() === "subject")?.value;
+    if (!subject || !isConfirmationSubject(subject) || !message.internalDate) return;
+    const receivedAt = new Date(Number(message.internalDate));
+    if (!Number.isFinite(receivedAt.getTime())) return;
+    const body = extractBodyText(message.payload)?.slice(0, MAX_BODY_CHARS) ?? "";
+    const urls = (body.match(/https?:\/\/[^\s<>"']+/gi) ?? []).map((url) =>
+      url.replaceAll("&amp;", "&").replace(/[).,;]+$/, ""),
+    );
+    matchApplicationConfirmation({ mailbox, messageId: id, subject, receivedAt: receivedAt.toISOString(), urls }, opts);
+  });
+  const failure = firstFailure(results);
+  if (failure) throw failure.reason;
+}
+
+/**
+ * The listings in the digest emails `query` finds that arrived since this
+ * source's last complete pass, at least the last 3 days (#463). Emails
+ * already extracted cost nothing; the rest are read a few at a time. When
+ * some could not be read, throws a PartialSourceFetchError with the
+ * listings of the ones that were.
+ */
+async function readDigestEmails(
+  sourceId: string, query: string, accessToken: string, credential: LlmCredential, signal: AbortSignal, opts: DbOption,
+): Promise<Gig[]> {
+  const now = Date.now();
+  const days = mailWindowDays(getMailboxCursor(sourceId, "digest", opts), now);
+  const listed = (await gmailApiFetch(
+    `/messages?q=${encodeURIComponent(`(${query}) newer_than:${days}d`)}&maxResults=${MAX_MESSAGES_PER_CYCLE}`, accessToken, signal,
+  )) as GmailMessagesListResponse;
+  const ids = (listed.messages ?? []).map(({ id }) => id);
+  const found = new Map(ids.map((id) => [id, getDigestListings(sourceId, id, opts)]));
+  const unread = ids.filter((id) => found.get(id) === undefined);
+
+  let unextracted: PromiseRejectedResult | undefined;
+  const results = await mapLimited(unread, DIGEST_CONCURRENCY, async (id) => {
+    const message = (await gmailApiFetch(`/messages/${id}?format=full`, accessToken, signal)) as GmailMessage;
+    const bodyText = extractBodyText(message.payload);
+    let gigs: Gig[];
+    try {
+      gigs = bodyText ? await listingsFromDigestEmail(sourceId, bodyText, credential, signal) : [];
+    } catch (reason) {
+      if (signal.aborted) throw reason;
+      // One email the model cannot read must not keep the ones after it from being read, on this scan or the next.
+      unextracted ??= { status: "rejected", reason };
+      return;
+    }
+    saveDigestListings(sourceId, id, gigs, new Date(now).toISOString(), opts);
+    found.set(id, gigs);
+  });
+
+  const gigs = ids.flatMap((id) => found.get(id) ?? []);
+  const failure = firstFailure(results) ?? unextracted;
+  if (!failure) {
+    saveMailboxCursor(sourceId, "digest", { readThrough: new Date(now).toISOString() }, opts);
+    return gigs;
+  }
+  const done = ids.filter((id) => found.get(id) !== undefined).length;
+  if (done === 0) throw failure.reason;
+  const why = failure.reason instanceof Error ? failure.reason.message : String(failure.reason);
+  throw new PartialSourceFetchError(`${MODULE_PREFIX}: read ${done} of ${ids.length} digest emails; the rest are read on the next scan. ${why}`, gigs, { cause: failure.reason });
+}
+
+export const gmailDigestSource = {
   id: "gmail-digest",
   label: "Gmail digest",
   auth: "oauth",
-  async fetch(cfg: SourceConfig, _profile: Profile, credential?: LlmCredential): Promise<Gig[]> {
+  incremental: true,
+  async fetch(cfg: SourceConfig, _profile: Profile, credential?: LlmCredential, opts: DbOption & { digestMailbox?: SourceConfig } = {}): Promise<Gig[]> {
     if (!credential) {
       throw new Error(`${MODULE_PREFIX}: source "${cfg.id}" needs an LLM credential (BYOK API key or Claude Code harness) to extract listings from digest emails.`);
     }
 
-    const { clientId, clientSecret } = gmailCredentialsFrom(cfg);
-    const backend = sessionBackendFrom(cfg);
-    const accessToken = await getValidAccessToken(GMAIL_PROVIDER, cfg.id, backend, clientId, clientSecret);
-
     const senders = digestSendersFrom(cfg);
     const query = senders.map((s) => `from:${s}`).join(" OR ");
-    const listResponse = (await gmailApiFetch(`/messages?q=${encodeURIComponent(query)}&maxResults=${MAX_MESSAGES_PER_CYCLE}`, accessToken)) as GmailMessagesListResponse;
-
-    const gigs: Gig[] = [];
-    for (const { id } of listResponse.messages ?? []) {
-      const message = (await gmailApiFetch(`/messages/${id}?format=full`, accessToken)) as GmailMessage;
-      const bodyText = extractBodyText(message.payload);
-      if (!bodyText) continue;
-
-      const extracted = await extractListingsFromEmail(cfg.id, bodyText, credential);
-      gigs.push(...extracted);
+    const excludedTitleTerms = excludedTitleTermsFrom(cfg);
+    const wanted = (gigs: Gig[]) => gigs.filter((gig) => !titleHasExcludedTerm(gig.title, excludedTitleTerms));
+    if (cfg.settings?.digestMailboxId !== undefined || cfg.settings?.digestAccess === "browser") {
+      if (cfg.settings?.digestMailboxId !== undefined && !opts.digestMailbox) {
+        throw new Error(`${MODULE_PREFIX}: digestMailboxId must name an enabled IMAP mailbox.`);
+      }
+      // No OAuth token on this path, so the confirmation-email match below
+      // (a Gmail API read) does not run.
+      const bodies = opts.digestMailbox
+        ? await readImapDigestBodies(opts.digestMailbox, senders, (from) => senderMatches(from, senders))
+        : await browserDigestBodies(query, senders);
+      const gigs: Gig[] = [];
+      for (const body of bodies) gigs.push(...await listingsFromDigestEmail(cfg.id, body, credential));
+      return wanted(gigs);
     }
 
-    return gigs;
+    const accessToken = await getGmailAccessToken(cfg);
+
+    const signal = AbortSignal.timeout(DIGEST_BUDGET_MS);
+    try {
+      await matchConfirmationEmails(cfg.id, accessToken, AbortSignal.any([signal, AbortSignal.timeout(CONFIRMATION_BUDGET_MS)]), opts);
+    } catch (e) {
+      // The same emails are looked at again on the next scan; the digests must still be read on this one.
+      console.warn(`${MODULE_PREFIX}: confirmation emails for source "${cfg.id}" were not all read: ${e instanceof Error ? e.message : String(e)}`);
+    }
+
+    try {
+      return wanted(await readDigestEmails(cfg.id, query, accessToken, credential, signal, opts));
+    } catch (e) {
+      if (e instanceof PartialSourceFetchError) throw new PartialSourceFetchError(e.message, wanted(e.gigs), { cause: e.cause });
+      throw e;
+    }
   },
-};
+} satisfies Source;

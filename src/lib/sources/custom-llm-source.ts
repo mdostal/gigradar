@@ -20,7 +20,7 @@
 //   - "browser-session": reuses `withBrowserSession()` (browser-session.ts)
 //     — the SAME fetch-time mechanism gofractional.ts/ateam.ts/wellfound.ts
 //     already use for an authenticated read (origin-scoped storageState
-//     replay, local vault OR Portunus via sessionBackendFrom()). This is a
+//     replay via sessionBackendFrom()). This is a
 //     deliberate refinement over design-discussion.md §6's initial guess
 //     of reusing real-chrome.ts here: real-chrome.ts's spawn-then-attach is
 //     specifically for the LOGIN/CAPTURE moment (session-capture.ts /
@@ -49,6 +49,12 @@
 // (the tool schema, no-fabricated-data discipline, prompt-injection
 // delimiting) lives in custom-source-recipe.ts — this file is just the
 // cache-then-fallback orchestration plus the Source/auth wiring.
+//
+// WORKDAY CAREER SITES SKIP ALL OF IT (#463): a `settings.url` on
+// <tenant>.wdN.myworkdayjobs.com is read from Workday's own public JSON
+// endpoint (workday-cxs.ts), with no browser, LLM call or credential.
+// `customAuth: "browser-session"` opts a site out of that: its openings are
+// behind a sign-in the public endpoint does not have.
 import { chromium, type Page } from "playwright";
 import type { Source } from "./source.js";
 import type { Gig, Profile, SourceConfig } from "../types.js";
@@ -56,6 +62,7 @@ import { deriveRecipeAndExtract, extractWithRecipe, followPagination, readRecipe
 import { withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { resolveAllowedOrigins } from "./origins.js";
+import { fetchWorkdayOpenings, workdayBoardFromUrl } from "./workday-cxs.js";
 import type { LlmCredential } from "../config/env-store.js";
 
 const MODULE_PREFIX = "gigradar custom-llm-source";
@@ -153,7 +160,8 @@ export const customLlmSource: Source = {
     const hint = hintFrom(cfg);
 
     if (isBrowserSessionAuth(cfg)) {
-      const storageStatePathSetting = sessionStatePathFrom(cfg);
+      const sessionBackend = sessionBackendFrom(cfg);
+      const storageStatePathSetting = sessionBackend === "local" ? sessionStatePathFrom(cfg) : undefined;
       const allowedOrigins = resolveAllowedOrigins(cfg.id, cfg);
       if (!allowedOrigins || allowedOrigins.length === 0) {
         throw new Error(
@@ -166,7 +174,7 @@ export const customLlmSource: Source = {
         {
           sourceId: cfg.id,
           storageStatePathSetting,
-          sessionBackend: sessionBackendFrom(cfg),
+          sessionBackend,
           allowedOrigins,
           url,
           isAuthenticated: async () => true,
@@ -178,6 +186,9 @@ export const customLlmSource: Source = {
         (page) => extractViaRecipeOrDerive(page, cfg, hint, credential),
       );
     }
+
+    const workday = workdayBoardFromUrl(url);
+    if (workday) return fetchWorkdayOpenings(cfg.id, workday);
 
     const browser = await chromium.launch({ headless: true });
     try {

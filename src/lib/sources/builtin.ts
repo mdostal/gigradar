@@ -1,6 +1,7 @@
 import type { Source } from "./source.js";
 import type { Gig, SourceConfig } from "../types.js";
 import { registerSource } from "./source.js";
+import { normalizeClosesAt } from "./closes-at.js";
 
 /**
  * BuiltIn (builtin.com) — a public, no-login tech job board.
@@ -214,6 +215,8 @@ function toGig(item: BuiltinListItem, now: Date, detail: JobPostingDetails | und
     // set when the detail fetch succeeded AND yielded a mappable value; see
     // mapEmploymentType()'s doc comment for which values map.
     employmentType: detail?.employmentType,
+    // JobPosting's validThrough, only when the detail page states it.
+    ...(detail?.closesAt !== undefined && { closesAt: detail.closesAt }),
     raw: item,
   };
 }
@@ -275,6 +278,8 @@ function findJobPosting(node: unknown): Record<string, unknown> | undefined {
 interface JobPostingDetails {
   description?: string;
   employmentType?: Gig["employmentType"];
+  /** JobPosting's `validThrough`, when the page states one (PANT-1910). */
+  closesAt?: string;
 }
 
 /**
@@ -313,8 +318,10 @@ function extractJobPostingDetails(html: string): JobPostingDetails | undefined {
         : undefined;
     const employmentType = mapEmploymentType(jobPosting["employmentType"]);
 
-    if (description !== undefined || employmentType !== undefined) {
-      return { description, employmentType };
+    const closesAt = normalizeClosesAt(jobPosting["validThrough"]);
+
+    if (description !== undefined || employmentType !== undefined || closesAt !== undefined) {
+      return { description, employmentType, ...(closesAt !== undefined && { closesAt }) };
     }
   }
   return undefined;

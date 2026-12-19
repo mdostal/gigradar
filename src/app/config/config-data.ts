@@ -1,3 +1,6 @@
+import { registeredTrackerSourceIds } from "@/lib/trackers/register-all";
+import { missingAccountOffers, type AccountOffer } from "@/lib/accounts/offers";
+import { activeTrackers } from "@/lib/accounts/registry";
 // config-dashboard-and-section-pages story: shared data-loading logic for
 // both the new dashboard home (page.tsx) and every /config/[section] page
 // -- extracted from the old single-page config/page.tsx verbatim (same
@@ -9,9 +12,11 @@
 // this mirrors.
 import { cache } from "react";
 import { isPortunusAvailable } from "@/lib/auth/session-backend";
-import { checkSessionReadiness, type SessionReadiness } from "@/lib/auth/session-readiness";
+import type { SessionReadiness } from "@/lib/auth/session-readiness";
+import { pageReadiness } from "./readiness-cache";
 import { ConfigSchema } from "@/lib/config/schema";
 import { readRawConfig } from "@/lib/config/save";
+import { mailCoverage, type MailCoverage } from "@/lib/inbox/mailboxes";
 import { listIssues } from "@/lib/notify/issues";
 import type { Config } from "@/lib/types";
 
@@ -49,6 +54,11 @@ export interface ConfigPageData {
   portunusAvailable: boolean;
   sessionReadiness: Record<string, SessionReadiness>;
   sourcesWithOpenIssues: string[];
+  trackerSourceIds: string[];
+  /** #294: the connected mailboxes and their health. */
+  mail: MailCoverage;
+  /** PANT-1941: platforms a source or tracker reads that have no account entry yet. */
+  accountOffers: AccountOffer[];
   subtitle: string;
 }
 
@@ -91,7 +101,7 @@ export const loadConfigPageData = cache(async function loadConfigPageData(): Pro
   // oversight.
   const sessionReadiness: Record<string, SessionReadiness> = {};
   for (const source of initial.sources) {
-    sessionReadiness[source.id] = await checkSessionReadiness(source);
+    sessionReadiness[source.id] = await pageReadiness(source);
   }
 
   // A "Connected" badge shows a lighter secondary note when its source has
@@ -116,5 +126,7 @@ export const loadConfigPageData = cache(async function loadConfigPageData(): Pro
       "An existing config.json failed validation, so a blank form is shown below — saving will overwrite the invalid file once the form itself validates.";
   }
 
-  return { initial, configExists, parsedSuccessfully: parsed.success, portunusAvailable, sessionReadiness, sourcesWithOpenIssues, subtitle };
+  const accountOffers = missingAccountOffers(initial.accounts ?? [], initial.sources, activeTrackers(initial.sources));
+
+  return { mail: mailCoverage(initial.sources), accountOffers, trackerSourceIds: registeredTrackerSourceIds(), initial, configExists, parsedSuccessfully: parsed.success, portunusAvailable, sessionReadiness, sourcesWithOpenIssues, subtitle };
 });

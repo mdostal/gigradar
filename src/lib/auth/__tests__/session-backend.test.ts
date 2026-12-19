@@ -174,7 +174,7 @@ describe("writeSessionViaPortunus", () => {
     expect(spawnMock).toHaveBeenCalledWith(
       "portunus",
       ["session", "store", "gofractional", "gigradar", "--ttl-seconds", "7776000", "--stdin"],
-      expect.objectContaining({ stdio: ["pipe", "ignore", "pipe"] }),
+      expect.objectContaining({ stdio: ["pipe", "ignore", "ignore"] }),
     );
     // Every spawn() arg is a fixed flag or a plain site/account/ttl string --
     // the session JSON itself never appears in argv.
@@ -183,7 +183,7 @@ describe("writeSessionViaPortunus", () => {
     expect(JSON.parse(stdinReceived)).toEqual(SAMPLE_STORAGE_STATE);
   });
 
-  it("rejects with portunus's own stderr on a non-zero exit", async () => {
+  it("rejects without exposing stderr on a non-zero exit", async () => {
     const child = createFakeChildProcess();
     spawnMock.mockReturnValue(child);
     vi.resetModules();
@@ -192,7 +192,7 @@ describe("writeSessionViaPortunus", () => {
     const pending = writeSessionViaPortunus("gofractional", "gigradar", SAMPLE_STORAGE_STATE, 60);
     finishChild(child, { code: 1, stderr: "portunus: something went wrong" });
 
-    await expect(pending).rejects.toThrow(/portunus session store.*failed.*portunus: something went wrong/s);
+    await expect(pending).rejects.toThrow(/portunus session store.*failed \(exit 1\)$/);
   });
 
   it("rejects with a specific error if portunus isn't installed (spawn 'error')", async () => {

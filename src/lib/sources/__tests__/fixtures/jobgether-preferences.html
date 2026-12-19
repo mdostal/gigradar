@@ -1,0 +1,47 @@
+<!doctype html>
+<!-- Invented, anonymised Jobgether-style preferences page, deliberately misconfigured (PANT-1961). -->
+<html><head><title>Preferences</title></head>
+<body>
+<header><input type="search" name="q" value="search jobs"></header>
+<main>
+  <section class="resume-upload">
+    <h2>Resume</h2>
+    <p>No resume yet.</p>
+    <a href="/dashboard/resume">Upload your resume</a>
+  </section>
+  <form id="prefs">
+    <div class="pref-group" data-preference="Desired job titles">
+      <span class="chip selected">Engineering Manager</span>
+      <span class="chip selected">Software Engineer</span>
+      <span class="chip">Product Manager</span>
+    </div>
+    <fieldset>
+      <legend>Minimum salary</legend>
+      <input type="number" name="min_salary" value="60000">
+    </fieldset>
+    <fieldset>
+      <legend>Work mode</legend>
+      <label><input type="checkbox" name="mode" value="remote" checked> Remote</label>
+      <label><input type="checkbox" name="mode" value="hybrid" checked> Hybrid</label>
+      <label><input type="checkbox" name="mode" value="onsite"> On-site</label>
+    </fieldset>
+    <fieldset>
+      <legend>Experience level</legend>
+      <label><input type="radio" name="level" value="junior" checked> Junior</label>
+      <label><input type="radio" name="level" value="senior"> Senior</label>
+      <label><input type="radio" name="level" value="executive"> Executive</label>
+    </fieldset>
+    <fieldset>
+      <legend>Job type</legend>
+      <label><input type="checkbox" name="type" value="full-time" checked> Full-time</label>
+      <label><input type="checkbox" name="type" value="internship" checked> Internship</label>
+      <label><input type="checkbox" name="type" value="contract"> Contract</label>
+    </fieldset>
+    <div>
+      <label for="loc">Location</label>
+      <input id="loc" name="location" value="Springfield">
+    </div>
+    <button type="submit">Save</button>
+  </form>
+</main>
+</body></html>

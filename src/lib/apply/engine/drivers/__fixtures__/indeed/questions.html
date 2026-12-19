@@ -1,0 +1,22 @@
+<!doctype html>
+<!-- Invented, anonymised page for tests (PANT-1963): no real employer, listing or person. -->
+<html lang="en">
+<body>
+  <main>
+    <form id="ia-form">
+      <h1>Answer these questions from the employer</h1>
+      <fieldset id="authorized">
+        <legend>Are you legally authorized to work in the United States? <span>*</span></legend>
+        <label><input type="radio" id="authorized-no" name="authorized" value="No" required> No</label>
+        <label><input type="radio" id="authorized-yes" name="authorized" value="Yes"> Yes</label>
+      </fieldset>
+      <fieldset id="sponsorship">
+        <legend>Will you now or in the future require visa sponsorship? <span>*</span></legend>
+        <label><input type="radio" id="sponsorship-yes" name="sponsorship" value="Yes" required> Yes</label>
+        <label><input type="radio" id="sponsorship-no" name="sponsorship" value="No"> No</label>
+      </fieldset>
+      <button type="submit" id="continue">Continue</button>
+    </form>
+  </main>
+</body>
+</html>

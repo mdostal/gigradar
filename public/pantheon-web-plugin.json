@@ -1,0 +1,16 @@
+{
+  "name": "gigradar",
+  "displayName": "GigRadar",
+  "version": "0.59.0",
+  "embedPath": "/?embed=janus",
+  "statusEndpoint": "/api/plugin-status/gigradar",
+  "surfaces": [
+    { "id": "today", "label": "Today", "path": "/?embed=janus" },
+    { "id": "pipeline", "label": "Pipeline", "path": "/pipeline?embed=janus" },
+    { "id": "engagements", "label": "Engagements", "path": "/engagements?embed=janus" },
+    { "id": "profile", "label": "Profile", "path": "/profile?embed=janus" },
+    { "id": "settings", "label": "Settings", "path": "/settings?embed=janus" }
+  ],
+  "t3PluginManifest": "t3/gigradar-plugin.json",
+  "frameAncestors": ["'self'", "http://shell.pantheon.localhost:8740"]
+}

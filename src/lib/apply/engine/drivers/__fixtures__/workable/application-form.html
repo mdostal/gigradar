@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<body>
+  <h1>Engineering role at Example Observatory</h1>
+  <iframe src="https://www.google.com/recaptcha/api2/anchor" title="reCAPTCHA"></iframe>
+  <form data-ui="application-form">
+    <label><span aria-hidden="true">*</span><span id="firstname_label">First name</span></label>
+    <input id="firstname" aria-labelledby="firstname_label" required maxlength="127">
+    <label for="office">Preferred office</label>
+    <select id="office">
+      <option value="" selected>Select an office</option>
+      <option value="west">West Campus</option>
+      <option value="east">East Campus</option>
+    </select>
+    <label><span aria-hidden="true">*</span><span id="language_label">What is your proficiency level in English?</span></label>
+    <div data-ui="language" data-input-type="select">
+      <input id="input_language_input" role="combobox" aria-controls="input_language_listbox"
+        aria-labelledby="language_label" aria-expanded="false" readonly>
+      <input name="language" aria-hidden="true" tabindex="-1" required>
+    </div>
+    <fieldset id="sponsorship">
+      <legend>Will you require sponsorship? <span>*</span></legend>
+      <label><input type="radio" id="sponsorship-no" name="sponsorship" value="0"> No</label>
+      <label><input type="radio" id="sponsorship-yes" name="sponsorship" value="1"> Yes</label>
+    </fieldset>
+    <label><input type="checkbox" id="relocation"> Open to relocation</label>
+    <label for="start">Earliest start date <span>*</span></label>
+    <input type="date" id="start">
+    <span id="resume_label">Résumé / CV</span>
+    <label for="upload" id="upload_description" role="button">Choose file</label>
+    <input type="file" id="upload" aria-labelledby="resume_label upload_description" required>
+    <button data-ui="apply-button" type="submit">Submit application</button>
+  </form>
+</body>
+</html>

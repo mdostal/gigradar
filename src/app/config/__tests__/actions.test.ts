@@ -89,7 +89,7 @@ const validConfig = {
 };
 
 describe("saveConfigAction: successful save (first-run, no config.json yet)", () => {
-  it("writes the document, returns {ok:true,data}, and calls revalidatePath('/config')", async () => {
+  it("writes the document, returns {ok:true,data}, and calls revalidatePath('/')", async () => {
     expect(fs.existsSync(getConfigPath())).toBe(false);
 
     const result = await saveConfigAction(validConfig);
@@ -102,7 +102,7 @@ describe("saveConfigAction: successful save (first-run, no config.json yet)", ()
     expect(onDisk.profile.name).toBe("Ada");
 
     expect(revalidatePath).toHaveBeenCalledTimes(1);
-    expect(revalidatePath).toHaveBeenCalledWith("/config");
+    expect(revalidatePath).toHaveBeenCalledWith("/");
   });
 });
 
@@ -327,6 +327,25 @@ describe("saveConfigAction: autoFire round-trip (graduated-auto-fire-trust epic)
       killSwitch: false,
       rules: [{ sourceId: "braintrust", tier: "green", enabled: true, minApprovals: 3, dailyCap: 3 }],
     });
+  });
+
+  it("the dashboard clears the kill switch with owner provenance (PANT-1879)", async () => {
+    const { saveConfig } = await import("@/lib/config/save");
+    expect(saveConfig({ ...validConfig, autoFire: { killSwitch: true, killSwitchSetBy: "agent", rules: [] } }).ok).toBe(true);
+    // The core refuses an autoFire patch that clears the switch without owner provenance.
+    const bare = saveConfig({}, { autoFirePatch: { killSwitch: false } });
+    expect(bare.ok).toBe(false);
+    if (bare.ok) throw new Error("expected failure");
+    expect(bare.error).toContain("only the owner");
+    expect(saveConfig({}, { autoFirePatch: { killSwitch: false, killSwitchSetBy: "agent" } }).ok).toBe(false);
+    // Replacing the whole autoFire section can't clear it either.
+    expect(saveConfig({ autoFire: { killSwitch: false, rules: [] } }).ok).toBe(false);
+    expect(saveConfig({ autoFire: { killSwitch: false, killSwitchSetBy: "owner", rules: [] } }).ok).toBe(false);
+
+    const cleared = await saveConfigAction({}, { killSwitch: false, killSwitchSetBy: "agent" });
+    expect(cleared.ok).toBe(true);
+    if (!cleared.ok) throw new Error(`expected ok, got: ${cleared.error}`);
+    expect(cleared.data.autoFire).toMatchObject({ killSwitch: false, killSwitchSetBy: "owner", killSwitchSetAt: expect.any(String) });
   });
 
   it("a rule with minApprovals sent as a non-numeric string (a cleared/invalid field) fails validation with a specific field-level error, same as needs.minRate's own convention", async () => {

@@ -3,382 +3,851 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>gigradar — find and track fractional/contract engagements, locally</title>
-<meta name="description" content="An open-source, local-first tool that tracks fractional and contract engagements across the sources you enable, gates them against your own criteria, and assists the apply — human-approved by default, with an optional, earned auto-fire you fully control." />
+<title>gigradar: open-source radar for fractional and contract work</title>
+<meta name="description" content="gigradar watches the job boards you choose, explains every pass and reject, and drafts applications you approve, from Claude, T3 Code or any MCP client. Local-first and MIT licensed." />
 <link rel="canonical" href="https://mdostal.github.io/gigradar/" />
-
-<!-- Favicons -->
 <link rel="icon" type="image/svg+xml" href="favicon.svg" />
 <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png" />
 <link rel="icon" type="image/png" sizes="192x192" href="assets/favicon-192.png" />
 <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png" />
-<meta name="theme-color" content="#0b1220" />
-
-<!-- Open Graph -->
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a1310" />
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f7f5" />
+<meta name="color-scheme" content="dark light" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="gigradar" />
 <meta property="og:url" content="https://mdostal.github.io/gigradar/" />
-<meta property="og:title" content="gigradar — track fractional &amp; contract work like it's radar" />
-<meta property="og:description" content="Open-source, local-first job tracking. Explainable gating, guided browser login, ranked rate profiles, and an apply step that's human-approved by default — with an optional, earned auto-fire you fully control." />
+<meta property="og:title" content="gigradar: radar for fractional and contract work" />
+<meta property="og:description" content="Watches the boards you choose, explains every pass and reject, and drafts applications you approve. Local-first, MCP-native, MIT licensed." />
 <meta property="og:image" content="https://mdostal.github.io/gigradar/assets/og-image.png" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
-<meta property="og:image:alt" content="gigradar — track fractional and contract work like it's radar" />
-
-<!-- Twitter -->
+<meta property="og:image:alt" content="gigradar: radar for fractional and contract work" />
 <meta name="twitter:card" content="summary_large_image" />
-<meta name="twitter:title" content="gigradar — track fractional &amp; contract work like it's radar" />
-<meta name="twitter:description" content="Open-source, local-first job tracking. Explainable gating, guided browser login, ranked rate profiles, and an apply step that's human-approved by default — with an optional, earned auto-fire you fully control." />
+<meta name="twitter:title" content="gigradar: radar for fractional and contract work" />
+<meta name="twitter:description" content="Watches the boards you choose, explains every pass and reject, and drafts applications you approve. Local-first, MCP-native, MIT licensed." />
 <meta name="twitter:image" content="https://mdostal.github.io/gigradar/assets/og-image.png" />
+<link rel="preload" href="assets/fonts/oxanium-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="preload" href="assets/fonts/ibm-plex-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+<script>
+  // Theme before first paint: a saved choice wins, otherwise the OS setting.
+  (function () {
+    try {
+      var t = localStorage.getItem("gigradar-theme");
+      if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+    document.documentElement.classList.add("js");
+  })();
+</script>
+<link rel="stylesheet" href="assets/brand.css" />
 <style>
+  @font-face { font-family: "Oxanium"; src: url("assets/fonts/oxanium-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+  @font-face { font-family: "Plex Sans"; src: url("assets/fonts/ibm-plex-sans-latin-wght-normal.woff2") format("woff2"); font-weight: 100 700; font-display: swap; }
+  @font-face { font-family: "Plex Mono"; src: url("assets/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+
+  /* Tokens: the app's Signal Deck theme. Dark is the default. */
   :root {
-    --bg: #0b1220;
-    --bg-elevated: #111a2e;
-    --border: #1f2a44;
-    --text: #e6ebf5;
-    --text-dim: #93a2c2;
-    --green: #34d399;
-    --yellow: #fbbf24;
+    --bg: var(--gr-color-canvas);
+    --bg-2: #0e1915;
+    --surface: var(--gr-color-surface);
+    --surface-2: #17251f;
+    --border: #24352c;
+    --border-strong: #3a5143;
+    --text: var(--gr-color-neutral);
+    --text-2: #a9bdb0;
+    --text-3: #8aa293;
+    --accent: #5bb6e6;
+    --accent-ink: #061820;
+    --accent-dim: rgba(91, 182, 230, 0.14);
+    --green: #4ade80;
+    --yellow: #facc15;
     --red: #f87171;
-    --accent: #34d399;
-    --max-width: 1080px;
+    --grid: rgba(155, 178, 163, 0.07);
+    --shadow: 0 1px 0 rgba(255,255,255,0.03) inset, 0 18px 40px -24px rgba(0,0,0,0.8);
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --font-head: var(--gr-typography-font-heading), ui-sans-serif, system-ui, sans-serif;
+    --font-body: "Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-mono: "Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --max: 1120px;
+    color-scheme: dark;
   }
-  * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      --bg: #f4f7f5; --bg-2: #eaf0ec; --surface: var(--gr-color-paper); --surface-2: #eef3f0;
+      --border: #cfdbd4; --border-strong: #9fb3a8;
+      --text: var(--gr-color-light-ink); --text-2: #3c5247; --text-3: #4d6458;
+      --accent: #12668c; --accent-ink: var(--gr-color-paper); --accent-dim: rgba(18, 102, 140, 0.1);
+      --green: #15803d; --yellow: #8a6100; --red: #b91c1c;
+      --grid: rgba(14, 28, 23, 0.06);
+      --shadow: 0 1px 2px rgba(14,28,23,0.06), 0 18px 40px -28px rgba(14,28,23,0.35);
+      color-scheme: light;
+    }
+  }
+  :root[data-theme="light"] {
+    --bg: #f4f7f5; --bg-2: #eaf0ec; --surface: var(--gr-color-paper); --surface-2: #eef3f0;
+    --border: #cfdbd4; --border-strong: #9fb3a8;
+    --text: var(--gr-color-light-ink); --text-2: #3c5247; --text-3: #4d6458;
+    --accent: #12668c; --accent-ink: var(--gr-color-paper); --accent-dim: rgba(18, 102, 140, 0.1);
+    --green: #15803d; --yellow: #8a6100; --red: #b91c1c;
+    --grid: rgba(14, 28, 23, 0.06);
+    --shadow: 0 1px 2px rgba(14,28,23,0.06), 0 18px 40px -28px rgba(14,28,23,0.35);
+    color-scheme: light;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 76px; -webkit-text-size-adjust: 100%; }
   body {
-    margin: 0;
-    background: radial-gradient(ellipse 1200px 600px at 50% -10%, #142238 0%, var(--bg) 55%);
-    color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
-    line-height: 1.55;
+    margin: 0; background: var(--bg); color: var(--text);
+    font: var(--gr-typography-scale-base)/1.6 var(--font-body); font-feature-settings: "ss02";
+    text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
   }
-  a { color: var(--accent); }
-  .wrap { max-width: var(--max-width); margin: 0 auto; padding: 0 24px; }
+  img, svg { display: block; max-width: 100%; }
+  a { color: var(--accent); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+  a:hover { text-decoration-thickness: 2px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 var(--gr-spacing-6); }
+  .skip { position: absolute; left: 12px; top: -48px; z-index: 50; padding: 10px 14px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-weight: 600; text-decoration: none; transition: top 160ms var(--ease-out); }
+  .skip:focus { top: 12px; }
+  .mono { font-family: var(--font-mono); font-size: 0.875em; }
+  .eyebrow { font: 600 12px/1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); margin: 0 0 14px; }
+  h1, h2, h3 { font-family: var(--font-head); line-height: 1.1; letter-spacing: -0.01em; margin: 0; text-wrap: balance; }
+  h2 { font-size: clamp(28px, 4vw, 40px); font-weight: 700; }
+  h3 { font-size: 18px; font-weight: 650; }
+  p { margin: 0; text-wrap: pretty; }
+  .lead { color: var(--text-2); font-size: 18px; max-width: 62ch; margin-top: 14px; }
+  section { padding: 96px 0; position: relative; }
+  .section-head { margin-bottom: 40px; }
 
-  header.nav {
-    position: sticky; top: 0; z-index: 10;
-    backdrop-filter: blur(10px);
-    background: rgba(11, 18, 32, 0.75);
-    border-bottom: 1px solid var(--border);
+  /* Header */
+  .top { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: saturate(140%) blur(12px); -webkit-backdrop-filter: saturate(140%) blur(12px); border-bottom: 1px solid transparent; transition: border-color 200ms var(--ease-out); }
+  .top.scrolled { border-bottom-color: var(--border); }
+  .top .wrap { display: flex; align-items: center; gap: 16px; height: 64px; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; font: 700 19px/1 var(--font-head); letter-spacing: 0.01em; }
+  .brand svg { width: 28px; height: 28px; }
+  .nav-links { display: flex; gap: 4px; margin-left: auto; }
+  .nav-links a { color: var(--text-2); text-decoration: none; font-size: 14px; font-weight: 500; padding: 8px 12px; border-radius: 8px; transition: color 150ms, background-color 150ms; }
+  .nav-links a:hover, .nav-links a[aria-current="true"] { color: var(--text); background: var(--surface-2); }
+  .icon-btn { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; transition: transform 160ms var(--ease-spring), border-color 150ms; }
+  .icon-btn:hover { border-color: var(--border-strong); }
+  .icon-btn:active { transform: scale(0.92); }
+  .icon-btn svg { width: 18px; height: 18px; }
+  .theme-sun { display: none; }
+  :root[data-theme="light"] .theme-sun { display: block; } :root[data-theme="light"] .theme-moon { display: none; }
+  @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .theme-sun { display: block; } :root:not([data-theme="dark"]) .theme-moon { display: none; } }
+
+  /* Buttons */
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--gr-spacing-2); min-height: var(--gr-spacing-12); padding: 0 20px; border-radius: var(--gr-border-radius-large); font: 600 15px/1 var(--font-body); text-decoration: none; border: 1px solid transparent; cursor: pointer; transition: transform 180ms var(--ease-spring), background-color 150ms, border-color 150ms, box-shadow 200ms; }
+  .btn:active { transform: translateY(1px) scale(0.98); }
+  .btn-primary { background: var(--accent); color: var(--accent-ink); box-shadow: 0 8px 24px -12px var(--accent); }
+  .btn-ghost { background: var(--surface); color: var(--text); border-color: var(--border); }
+  .btn-ghost:hover { border-color: var(--border-strong); }
+  .btn svg { width: 18px; height: 18px; }
+  @media (hover: hover) and (pointer: fine) { .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 12px 28px -12px var(--accent); } }
+
+  /* Hero */
+  .hero { padding: 72px 0 88px; overflow: hidden; }
+  .hero::before { content: ""; position: absolute; inset: 0; background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px); background-size: 44px 44px; mask-image: radial-gradient(ellipse 70% 60% at 70% 40%, #000 20%, transparent 75%); -webkit-mask-image: radial-gradient(ellipse 70% 60% at 70% 40%, #000 20%, transparent 75%); pointer-events: none; }
+  .hero-grid { display: grid; grid-template-columns: 1fr 1.05fr; gap: 56px; align-items: center; position: relative; }
+  .hero h1 { font-size: clamp(40px, 6.2vw, 68px); font-weight: 750; letter-spacing: -0.025em; }
+  .hero h1 .sig { color: var(--accent); }
+  .hero .lead { font-size: 19px; margin-top: 20px; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+  .stats { display: grid; grid-template-columns: repeat(4, auto); gap: 8px 28px; margin: 40px 0 0; padding: 0; list-style: none; }
+  .stats li { display: flex; flex-direction: column; gap: 2px; }
+  .stats b { font: 700 26px/1 var(--font-head); font-variant-numeric: tabular-nums; }
+  .stats span { color: var(--text-2); font-size: 13px; }
+
+  /* Radar console */
+  .console { position: relative; border: 1px solid var(--border); border-radius: 20px; background: linear-gradient(180deg, var(--surface), var(--bg-2)); box-shadow: var(--shadow); padding: 18px; }
+  .console-bar { display: flex; align-items: center; gap: 8px; font: 500 12px/1 var(--font-mono); color: var(--text-2); padding: 0 4px 14px; }
+  .console-bar .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 4px color-mix(in srgb, var(--green) 20%, transparent); }
+  .console-bar .right { margin-left: auto; }
+  .radar-wrap { display: grid; grid-template-columns: 172px 1fr; gap: 18px; align-items: center; }
+  .radar { position: relative; width: 172px; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--accent) 10%, transparent) 0, transparent 70%); border: 1px solid var(--border-strong); overflow: hidden; }
+  .radar::before, .radar::after { content: ""; position: absolute; inset: 22%; border-radius: 50%; border: 1px dashed var(--border-strong); }
+  .radar::after { inset: 44%; border-style: solid; }
+  .radar .axis { position: absolute; inset: 0; background: linear-gradient(var(--border) , var(--border)) center / 1px 100% no-repeat, linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat; }
+  .radar .sweep { position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 0deg, color-mix(in srgb, var(--accent) 55%, transparent), transparent 70deg); animation: sweep 4s linear infinite; }
+  .blip { position: absolute; width: 10px; height: 10px; margin: -5px; border-radius: 50%; background: var(--c, var(--green)); box-shadow: 0 0 0 0 var(--c, var(--green)); animation: blip 4s var(--ease-out) infinite; animation-delay: var(--d, 0s); }
+  @keyframes sweep { to { transform: rotate(360deg); } }
+  @keyframes blip { 0%, 100% { opacity: 0.35; box-shadow: 0 0 0 0 color-mix(in srgb, var(--c, var(--green)) 60%, transparent); } 8% { opacity: 1; box-shadow: 0 0 0 10px transparent; } 40% { opacity: 0.8; } }
+  .feed { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; min-width: 0; }
+  .feed li { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); transition: border-color 300ms, transform 400ms var(--ease-out), opacity 400ms; }
+  .feed li.active { border-color: var(--accent); }
+  .feed .role { font-weight: 600; font-size: 14px; line-height: 1.3; }
+  .feed .why { grid-column: 2; color: var(--text-2); font: 12px/1.45 var(--font-mono); }
+  .tier { display: inline-flex; align-items: center; gap: 5px; font: 600 11px/1 var(--font-mono); letter-spacing: 0.06em; padding: 4px 7px; border-radius: 6px; border: 1px solid currentColor; }
+  .tier::before { content: ""; width: 7px; height: 7px; background: currentColor; }
+  .tier.g { color: var(--green); } .tier.g::before { border-radius: 50%; }
+  .tier.y { color: var(--yellow); } .tier.y::before { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+  .tier.r { color: var(--red); } .tier.r::before { transform: rotate(45deg); }
+  .steps { display: flex; gap: 6px; margin-top: 14px; padding: 12px 4px 0; border-top: 1px solid var(--border); list-style: none; flex-wrap: wrap; }
+  .steps li { font: 500 12px/1 var(--font-mono); color: var(--text-2); padding: 7px 9px; border-radius: 999px; border: 1px solid var(--border); transition: color 250ms, background-color 250ms, border-color 250ms; }
+  .steps li.on { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
+
+  /* Features */
+  .features { background: var(--bg-2); border-block: 1px solid var(--border); }
+  .tabs { display: grid; grid-template-columns: 280px 1fr; gap: 28px; align-items: start; }
+  .tablist { display: flex; flex-direction: column; gap: 4px; position: sticky; top: 88px; }
+  .tab { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 12px 14px; min-height: 48px; border-radius: 12px; border: 1px solid transparent; background: transparent; color: var(--text-2); font: 500 15px/1.2 var(--font-body); cursor: pointer; transition: color 150ms, background-color 150ms, border-color 150ms; }
+  .tab:hover { color: var(--text); background: var(--surface); }
+  .tab[aria-selected="true"] { color: var(--text); background: var(--surface); border-color: var(--border-strong); box-shadow: var(--shadow); }
+  .tab .ix { font: 600 11px/1 var(--font-mono); color: var(--text-3); min-width: 20px; }
+  .tab[aria-selected="true"] .ix { color: var(--accent); }
+  .panel { border: 1px solid var(--border); border-radius: 20px; background: var(--surface); box-shadow: var(--shadow); padding: 32px; view-transition-name: feature-panel; }
+  .panel[hidden] { display: none; }
+  .panel h3 { font-size: 26px; }
+  .panel > p { color: var(--text-2); margin-top: 10px; max-width: 60ch; }
+  .panel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 24px; align-items: start; }
+  .checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .checks li { display: grid; grid-template-columns: 20px 1fr; gap: 10px; font-size: 15px; }
+  .checks li::before { content: ""; width: 16px; height: 16px; margin-top: 4px; background: var(--accent); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat; }
+  .checks b { font-weight: 600; }
+  .checks span { color: var(--text-2); }
+  .term { margin: 0; border-radius: 14px; border: 1px solid var(--border); background: var(--bg); padding: 16px; font: 13px/1.65 var(--font-mono); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
+  .term .k { color: var(--accent); } .term .s { color: var(--green); } .term .w { color: var(--yellow); } .term .n { color: var(--red); } .term .c { color: var(--text-3); }
+
+  /* How it works */
+  .diagram { border: 1px solid var(--border); border-radius: 20px; background: var(--surface); box-shadow: var(--shadow); padding: 24px; }
+  .diagram svg { width: 100%; height: auto; }
+  .diagram .dg-tall { display: none; max-width: 360px; margin: 0 auto; }
+  .diagram text { font-family: var(--font-body); fill: var(--text); }
+  .diagram .sub { font-family: var(--font-mono); font-size: 12px; fill: var(--text-2); }
+  .diagram .node rect { fill: var(--bg-2); stroke: var(--border-strong); }
+  .diagram .node.hot rect { stroke: var(--accent); fill: var(--accent-dim); }
+  .diagram .wire { fill: none; stroke: var(--border-strong); stroke-width: 1.5; }
+  .diagram .flow { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 10; animation: flow 1.6s linear infinite; }
+  @keyframes flow { to { stroke-dashoffset: -32; } }
+  .legend { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 24px; list-style: none; padding: 0; counter-reset: s; }
+  .legend li { counter-increment: s; padding: 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+  .legend li::before { content: "0" counter(s); display: block; font: 600 12px/1 var(--font-mono); color: var(--accent); margin-bottom: 10px; }
+  .legend p { color: var(--text-2); font-size: 14px; margin-top: 6px; }
+
+  /* Safety */
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .card { padding: 22px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); transition: transform 250ms var(--ease-out), border-color 200ms; }
+  .card p { color: var(--text-2); font-size: 15px; margin-top: 8px; }
+  .card .glyph { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; background: var(--accent-dim); color: var(--accent); margin-bottom: 14px; }
+  .card .glyph svg { width: 20px; height: 20px; }
+  @media (hover: hover) and (pointer: fine) { .card:hover { transform: translateY(-3px); border-color: var(--border-strong); } }
+
+  /* Quickstart */
+  .qs { display: grid; grid-template-columns: 1fr 1.2fr; gap: 32px; align-items: start; }
+  .qs ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 18px; counter-reset: q; }
+  .qs ol li { counter-increment: q; display: grid; grid-template-columns: 36px 1fr; gap: 14px; }
+  .qs ol li::before { content: counter(q); display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--accent); color: var(--accent); font: 600 14px/1 var(--font-mono); }
+  .qs ol p { color: var(--text-2); font-size: 15px; margin-top: 4px; }
+  .codebox { border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: var(--shadow); overflow: hidden; }
+  .codetabs { display: flex; gap: 2px; padding: 6px; border-bottom: 1px solid var(--border); background: var(--bg-2); overflow-x: auto; }
+  .codetab { flex: none; min-height: 40px; padding: 0 14px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); font: 500 13px/1 var(--font-body); cursor: pointer; transition: color 150ms, background-color 150ms; }
+  .codetab[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: inset 0 0 0 1px var(--border-strong); }
+  .codepanel { position: relative; }
+  .codepanel[hidden] { display: none; }
+  .codepanel pre { margin: 0; padding: 20px 20px 22px; font: 13.5px/1.7 var(--font-mono); color: var(--text); overflow-x: auto; }
+  .codepanel .c { color: var(--text-3); }
+  .codepanel .note { padding: 0 20px 18px; color: var(--text-2); font-size: 14px; }
+  .copy { position: absolute; top: 10px; right: 10px; min-height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: 500 12px/1 var(--font-body); cursor: pointer; transition: transform 160ms var(--ease-spring), border-color 150ms, color 150ms; }
+  .copy:active { transform: scale(0.94); }
+  .copy.done { color: var(--green); border-color: var(--green); }
+  .alt-install, .more { margin-top: 20px; color: var(--text-2); font-size: 14px; }
+  .alt-install span { display: block; margin-top: 4px; }
+  .alt-install a, .more a { font-weight: 600; }
+  /* Rows that scroll sideways fade at the edge so the cut-off reads as "more". */
+  .fade-edge { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+  .fade-edge.at-end { -webkit-mask-image: none; mask-image: none; }
+
+  /* What's new */
+  .news { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px 32px; list-style: none; padding: 0; margin: 0; }
+  .news li { display: grid; grid-template-columns: auto 1fr; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--border); font-size: 15px; }
+  .news .tag { font: 600 11px/1 var(--font-mono); color: var(--accent); padding: 5px 7px; border: 1px solid var(--border-strong); border-radius: 6px; align-self: start; letter-spacing: 0.04em; }
+  .news span { color: var(--text-2); }
+
+  /* Support + footer */
+  .support { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+  .support a { display: block; padding: 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text); text-decoration: none; transition: border-color 150ms, transform 200ms var(--ease-out); }
+  .support a:hover { border-color: var(--border-strong); }
+  .support b { display: block; font-family: var(--font-head); font-size: 16px; }
+  .support span { display: block; color: var(--text-2); font-size: 14px; margin-top: 4px; }
+  footer { padding: 40px 0 56px; border-top: 1px solid var(--border); color: var(--text-2); font-size: 14px; }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; }
+  footer nav { margin-left: auto; display: flex; gap: 18px; flex-wrap: wrap; }
+  footer a { color: var(--text-2); }
+
+  /* Reveal on scroll: only when JS runs, so content never hides without it. */
+  .js .reveal { opacity: 0; transform: translateY(14px); transition: opacity 600ms var(--ease-out), transform 600ms var(--ease-out); transition-delay: calc(var(--i, 0) * 70ms); }
+  .js .reveal.in { opacity: 1; transform: none; }
+  ::view-transition-old(feature-panel) { animation: 140ms var(--ease-out) both vt-out; }
+  ::view-transition-new(feature-panel) { animation: 260ms var(--ease-out) both vt-in; }
+  @keyframes vt-out { to { opacity: 0; transform: translateY(-6px); } }
+  @keyframes vt-in { from { opacity: 0; transform: translateY(8px); } }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; transition-delay: 0s !important; }
+    .radar .sweep { animation: none; background: conic-gradient(from 300deg, color-mix(in srgb, var(--accent) 35%, transparent), transparent 70deg); }
+    .blip { animation: none; opacity: 0.9; }
+    .diagram .flow { animation: none; stroke-dasharray: none; opacity: 0.7; }
+    .js .reveal { opacity: 1; transform: none; }
+    ::view-transition-old(feature-panel), ::view-transition-new(feature-panel) { animation: none; }
   }
-  header.nav .wrap { display: flex; align-items: center; justify-content: space-between; padding-top: 14px; padding-bottom: 14px; }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.05rem; letter-spacing: -0.01em; }
-  .brand .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green); box-shadow: 0 0 12px 2px rgba(52,211,153,0.6); }
-  nav.links { display: flex; gap: 24px; font-size: 0.92rem; }
-  nav.links a { color: var(--text-dim); text-decoration: none; }
-  nav.links a:hover { color: var(--text); }
 
-  .hero { padding: 88px 0 64px; text-align: center; position: relative; overflow: hidden; }
-  .radar-sweep {
-    position: absolute; top: -180px; left: 50%; transform: translateX(-50%);
-    width: 900px; height: 900px; pointer-events: none; opacity: 0.5;
+  @media (max-width: 980px) {
+    .hero-grid, .qs { grid-template-columns: 1fr; gap: 40px; }
+    .tabs { grid-template-columns: 1fr; }
+    .tablist { position: static; flex-direction: row; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 6px; margin-inline: -24px; padding-inline: 24px; scrollbar-width: none; }
+    .tablist::-webkit-scrollbar { display: none; }
+    .tab { flex: none; width: auto; scroll-snap-align: start; }
+    .cards { grid-template-columns: 1fr 1fr; }
+    .legend { grid-template-columns: 1fr 1fr; }
+    .support { grid-template-columns: repeat(2, 1fr); }
   }
-  .radar-sweep svg { width: 100%; height: 100%; }
-  .hero h1 { font-size: clamp(2.2rem, 5vw, 3.4rem); margin: 0 0 18px; letter-spacing: -0.02em; position: relative; }
-  .hero h1 .hl { color: var(--green); }
-  .hero p.sub { max-width: 620px; margin: 0 auto 34px; color: var(--text-dim); font-size: 1.12rem; position: relative; }
-  .cta-row { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; position: relative; }
-  .btn {
-    display: inline-flex; align-items: center; gap: 8px;
-    padding: 12px 22px; border-radius: 8px; font-weight: 600; font-size: 0.95rem;
-    text-decoration: none; border: 1px solid transparent; transition: transform 0.15s ease, background 0.15s ease;
-  }
-  .btn:hover { transform: translateY(-1px); }
-  .btn.primary { background: var(--green); color: #05221a; }
-  .btn.primary:hover { background: #4ee0ab; }
-  .btn.ghost { border-color: var(--border); color: var(--text); background: var(--bg-elevated); }
-  .btn.ghost:hover { border-color: #33456e; }
-  .platform-note { margin: 16px 0 0; color: var(--text-dim); font-size: 0.85rem; position: relative; }
-
-  .shot-frame {
-    margin: 56px auto 0; max-width: 960px;
-    border-radius: 14px; overflow: hidden;
-    border: 1px solid var(--border);
-    box-shadow: 0 30px 80px -30px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.02);
-  }
-  .shot-frame img { display: block; width: 100%; height: auto; }
-
-  section { padding: 72px 0; }
-  section h2 { font-size: 1.7rem; margin: 0 0 8px; letter-spacing: -0.01em; }
-  section p.lead { color: var(--text-dim); max-width: 640px; margin: 0 0 40px; }
-  .eyebrow { color: var(--accent); font-size: 0.8rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 10px; }
-
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; }
-  .card {
-    background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 12px; padding: 22px;
-  }
-  .card h3 { margin: 0 0 8px; font-size: 1.02rem; display: flex; align-items: center; gap: 8px; }
-  .card p { margin: 0; color: var(--text-dim); font-size: 0.92rem; }
-  .tier-chip { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; }
-  .tier-chip.g { background: rgba(52,211,153,0.15); color: var(--green); }
-  .tier-chip.y { background: rgba(251,191,36,0.15); color: var(--yellow); }
-  .tier-chip.r { background: rgba(248,113,113,0.15); color: var(--red); }
-
-  .steps { counter-reset: step; display: grid; gap: 18px; max-width: 700px; }
-  .step { display: flex; gap: 18px; align-items: flex-start; }
-  .step .num {
-    flex: none; width: 34px; height: 34px; border-radius: 8px;
-    background: var(--bg-elevated); border: 1px solid var(--border);
-    display: flex; align-items: center; justify-content: center;
-    font-weight: 700; color: var(--green); font-size: 0.9rem;
-  }
-  .step code { background: var(--bg-elevated); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; font-size: 0.85em; }
-  .step p { margin: 4px 0 0; color: var(--text-dim); font-size: 0.94rem; }
-  .step h4 { margin: 0; font-size: 0.98rem; }
-
-  .oss {
-    border: 1px solid var(--border); border-radius: 14px; padding: 36px;
-    background: linear-gradient(160deg, rgba(52,211,153,0.06), transparent 60%), var(--bg-elevated);
-    display: flex; flex-wrap: wrap; gap: 24px; align-items: center; justify-content: space-between;
-  }
-  .oss div.copy { max-width: 520px; }
-  .oss h3 { margin: 0 0 8px; }
-  .oss p { color: var(--text-dim); margin: 0; }
-  .badge-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
-  .pill { font-size: 0.78rem; color: var(--text-dim); border: 1px solid var(--border); padding: 4px 10px; border-radius: 999px; }
-
-  footer { border-top: 1px solid var(--border); padding: 36px 0; color: var(--text-dim); font-size: 0.86rem; text-align: center; }
-  footer a { color: var(--text-dim); }
-
-  @media (max-width: 600px) {
-    .oss { flex-direction: column; align-items: flex-start; }
+  @media (max-width: 720px) {
+    section { padding: 72px 0; }
+    .wrap { padding: 0 20px; }
+    .top .wrap { flex-wrap: wrap; height: auto; padding-top: 10px; padding-bottom: 8px; gap: 8px 12px; }
+    .top .actions { margin-left: auto; }
+    .nav-links { order: 3; flex: 1 0 100%; margin: 0 -20px; padding: 0 20px 2px; overflow-x: auto; scrollbar-width: none; gap: 6px; }
+    .nav-links::-webkit-scrollbar { display: none; }
+    .nav-links a { flex: none; min-height: 40px; display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 999px; padding: 0 14px; }
+    html { scroll-padding-top: 116px; }
+    .hero { padding-top: 40px; }
+    .stats { grid-template-columns: repeat(2, 1fr); gap: 18px; }
+    .radar-wrap { grid-template-columns: 1fr; justify-items: center; }
+    .radar { width: 168px; }
+    .feed { width: 100%; }
+    .panel { padding: 22px; }
+    .diagram { padding: 16px; }
+    .diagram .dg-wide { display: none; }
+    .diagram .dg-tall { display: block; }
+    .panel-grid, .news { grid-template-columns: 1fr; }
+    .cards, .legend, .support { grid-template-columns: 1fr; }
+    .tablist { margin-inline: -20px; padding-inline: 20px; }
+    .cta .btn { flex: 1 1 100%; }
+    .codetabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .codetab { padding: 0 6px; line-height: 1.3; }
+    .copy { position: static; display: block; margin: 10px 12px 0 auto; }
+    .codepanel pre { padding: 10px 16px 18px; font-size: 12.5px; white-space: pre-wrap; }
+    footer nav { margin-left: 0; }
   }
 </style>
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 
-<header class="nav">
+<header class="top" id="top">
   <div class="wrap">
-    <div class="brand"><span class="dot"></span> gigradar</div>
-    <nav class="links">
+    <a class="brand" href="#main" aria-label="gigradar home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="none" stroke="currentColor" stroke-opacity=".35"/><circle cx="16" cy="16" r="9.5" fill="none" stroke="var(--accent)" stroke-width="2"/><path d="M16 16 L27 9" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="16" r="3" fill="var(--accent)"/><circle cx="23" cy="20" r="1.8" fill="var(--green)"/></svg>
+      gigradar
+    </a>
+    <nav class="nav-links" aria-label="Sections">
       <a href="#features">Features</a>
       <a href="#how-it-works">How it works</a>
-      <a href="#open-source">Open source</a>
-      <a href="#support">Support</a>
-      <a href="https://github.com/mdostal/gigradar/releases/latest">Download</a>
+      <a href="#safety">Safety</a>
+      <a href="#quickstart">Quickstart</a>
       <a href="https://github.com/mdostal/gigradar">GitHub</a>
     </nav>
+    <div class="actions">
+      <button class="icon-btn" id="theme" type="button" aria-label="Switch between light and dark theme">
+        <svg class="theme-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <svg class="theme-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      </button>
+    </div>
   </div>
 </header>
 
-<section class="hero">
-  <div class="radar-sweep" aria-hidden="true">
-    <svg viewBox="0 0 400 400">
-      <defs>
-        <radialGradient id="sweepFade" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stop-color="#34d399" stop-opacity="0.35"/>
-          <stop offset="100%" stop-color="#34d399" stop-opacity="0"/>
-        </radialGradient>
-      </defs>
-      <circle cx="200" cy="200" r="180" fill="none" stroke="#1f2a44" stroke-width="1"/>
-      <circle cx="200" cy="200" r="130" fill="none" stroke="#1f2a44" stroke-width="1"/>
-      <circle cx="200" cy="200" r="80" fill="none" stroke="#1f2a44" stroke-width="1"/>
-      <circle cx="200" cy="200" r="30" fill="none" stroke="#1f2a44" stroke-width="1"/>
-      <circle cx="245" cy="150" r="4" fill="#34d399"/>
-      <circle cx="130" cy="240" r="3" fill="#fbbf24"/>
-      <circle cx="270" cy="260" r="3" fill="#34d399"/>
-    </svg>
-  </div>
-  <div class="wrap">
-    <h1>Track fractional &amp; contract work<br/>like it's <span class="hl">radar</span>, not a chore.</h1>
-    <p class="sub">
-      An open-source, local-first tool that scans the sources you enable, gates every
-      listing against your own ranked rate/hours profiles — explainably, never a black
-      box — and keeps the apply step human-approved by default. Nothing hosted. The one
-      optional exception is auto-fire: real submission automation you have to earn per
-      source, with a kill switch always one click away.
-    </p>
-    <div class="cta-row">
-      <a class="btn primary" href="https://github.com/mdostal/gigradar/releases/latest">Download for macOS →</a>
-      <a class="btn ghost" href="https://github.com/mdostal/gigradar">View on GitHub</a>
-    </div>
-    <p class="platform-note">Unsigned .dmg, Apple Silicon — macOS Gatekeeper will warn it's from an
-      "unidentified developer"; that's normal for an unsigned build, not corruption.
-      <a href="#how-it-works">One line fixes it, see step 1</a>.
-      On another platform (or want to see the code first)? <a href="#how-it-works">Run it from source</a> —
-      same app, any OS Node/Playwright supports.</p>
-    <div class="shot-frame">
-      <img src="assets/dashboard.png" alt="gigradar dashboard showing tracked gigs with green/yellow tier badges, source, company, rate, and status columns" loading="lazy" />
-    </div>
-  </div>
-</section>
+<main id="main">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap hero-grid">
+      <div>
+        <p class="eyebrow">Open source · Local-first · MCP-native</p>
+        <h1 id="hero-title">Radar for fractional <span class="sig">&amp;</span> contract work.</h1>
+        <p class="lead">gigradar watches the boards you choose, says exactly why each role passed or failed your rules, and drafts the applications you approve. You run it from Claude, T3 Code or any MCP client (an AI assistant that can use tools), and your data stays on your machine.</p>
+        <div class="cta">
+          <a class="btn btn-primary" href="#quickstart">Set it up in 60 seconds
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+          <a class="btn btn-ghost" href="https://github.com/mdostal/gigradar">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.42c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"/></svg>
+            Star on GitHub</a>
+        </div>
+        <ul class="stats" aria-label="At a glance">
+          <li><b>15+</b><span>job sources</span></li>
+          <li><b>170+</b><span>MCP tools</span></li>
+          <li><b>3/day</b><span>default send cap</span></li>
+          <li><b>0</b><span>accounts to create</span></li>
+        </ul>
+      </div>
 
-<section id="features">
-  <div class="wrap">
-    <div class="eyebrow">Features</div>
-    <h2>Yours, on your machine.</h2>
-    <p class="lead">Every install is single-user and local — your profile, criteria, and
-      credentials never leave your machine unless you explicitly send them somewhere
-      (like an LLM call you triggered yourself).</p>
-    <div class="grid">
-      <div class="card">
-        <h3>🔌 A real adapter per board</h3>
-        <p>LinkedIn, GoFractional, A.Team, Wellfound, Braintrust, and more — nine and
-          counting, each live-verified against the real site. Add another with config
-          and a plugin — zero edits to the core.</p>
-      </div>
-      <div class="card">
-        <h3><span class="tier-chip g">GREEN</span> Explainable gate + tiering</h3>
-        <p>A deterministic pass/fail with a human-readable reason per rule, plus
-          <span class="tier-chip g">green</span>/<span class="tier-chip y">yellow</span>/<span class="tier-chip r">red</span>
-          role-area tiering so "unknown, worth a look" never gets silently dropped.</p>
-      </div>
-      <div class="card">
-        <h3>🎯 Ranked engagement profiles</h3>
-        <p>Set a $250/hr fractional floor <em>and</em> a separate $700k full-time floor —
-          every listing is checked against every profile it could match, not just the
-          first one that fits.</p>
-      </div>
-      <div class="card">
-        <h3>🔒 Encrypted at rest by default</h3>
-        <p>Config, secrets, and captured session files are AES-256-GCM encrypted
-          automatically — the key never lives next to the data it protects.</p>
-      </div>
-      <div class="card">
-        <h3>🖱️ Guided browser login</h3>
-        <p>Click "Capture login," a real browser opens, you log in normally
-          (including Google/GitHub SSO) — no manual CLI dance, no pasted cookies.</p>
-      </div>
-      <div class="card">
-        <h3>✍️ Assisted by default</h3>
-        <p>Applications are staged for human approval — nothing submits itself
-          unless you opt in below. Your resume/links can seed your profile via an
-          LLM call you explicitly trigger.</p>
-      </div>
-      <div class="card">
-        <h3>🚦 Graduated auto-fire, opt-in</h3>
-        <p>Real submission automation — but only per source/tier, only after you've
-          manually approved enough real drafts to earn it, and a kill switch that
-          disables everything, instantly, no matter what.</p>
-      </div>
-      <div class="card">
-        <h3>⏰ Scheduled scans + real alerts</h3>
-        <p>A cron-driven scheduler runs on your own machine, with per-source backoff
-          and desktop notifications on new matches — plus a severity-tiered issues
-          view so nothing silently fails in a log you never read.</p>
-      </div>
-      <div class="card">
-        <h3>📊 A dashboard, not a spreadsheet</h3>
-        <p>Sort, filter, and search by tier and status, and track a listing from
-          "new" through "applied" → "interview" → "archived" in one place.</p>
-      </div>
+      <figure class="console" aria-label="Example: a scan finds three roles and explains each verdict" style="margin:0">
+        <div class="console-bar"><span class="dot" aria-hidden="true"></span><span>scan · 7 sources</span><span class="right" id="clock">06:00 sweep</span></div>
+        <div class="radar-wrap">
+          <div class="radar" aria-hidden="true">
+            <div class="axis"></div><div class="sweep"></div>
+            <span class="blip" style="left:68%;top:30%;--d:.4s"></span>
+            <span class="blip" style="left:30%;top:62%;--c:var(--yellow);--d:1.6s"></span>
+            <span class="blip" style="left:74%;top:72%;--c:var(--red);--d:2.6s"></span>
+            <span class="blip" style="left:40%;top:24%;--d:3.3s"></span>
+          </div>
+          <ul class="feed" id="feed">
+            <li><span class="tier g">GO</span><span class="role">Fractional CTO · Series A fintech</span><span class="why">rate 250/h ≥ floor · 20 h/wk · remote</span></li>
+            <li><span class="tier y">MAYBE</span><span class="role">Interim VP Engineering · healthtech</span><span class="why">rate not posted · research gate queued</span></li>
+            <li><span class="tier r">NO</span><span class="role">Staff engineer · contract-to-hire</span><span class="why">rule: no contract-to-hire</span></li>
+          </ul>
+        </div>
+        <ol class="steps" id="steps" aria-label="Pipeline stage">
+          <li class="on">found</li><li>gated</li><li>ranked</li><li>drafted</li><li>you approve</li>
+        </ol>
+      </figure>
     </div>
-  </div>
-</section>
+  </section>
 
-<section id="how-it-works">
-  <div class="wrap">
-    <div class="eyebrow">How it works</div>
-    <h2>Four steps, no hand-edited JSON.</h2>
-    <p class="lead">The whole point is that you never have to hand-write a config file
-      or run a CLI script to get set up.</p>
-    <div class="steps">
-      <div class="step">
-        <div class="num">1</div>
-        <div>
-          <h4>Install</h4>
-          <p><a href="https://github.com/mdostal/gigradar/releases/latest">Download the .dmg</a> (macOS),
-            or clone and run <code>npm install &amp;&amp; npm run dev</code> on any OS — either way, a local
-            dashboard comes up at <code>127.0.0.1:3000</code>, never exposed beyond your machine.</p>
-          <p><strong>The .dmg is currently unsigned</strong> (no Apple Developer ID certificate yet —
-            real notarized signing is on the roadmap). macOS Gatekeeper will block the first launch with
-            an &ldquo;unidentified developer&rdquo; warning — that's Gatekeeper flagging an unsigned app,
-            not a corrupted download. After dragging it to <code>/Applications</code>, run this once in
-            Terminal, then launch normally:</p>
-          <p><code>xattr -cr /Applications/gigradar.app</code></p>
-        </div>
+  <section class="features" id="features" aria-labelledby="features-title">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">What it does</p>
+        <h2 id="features-title">One radar, every step of the search.</h2>
+        <p class="lead">From the first listing to the signed contract. Pick a module to see what it handles and what it looks like from your agent.</p>
       </div>
-      <div class="step">
-        <div class="num">2</div>
-        <div>
-          <h4>Set your profile</h4>
-          <p>Pick a role template or type your own — skills, rate floor, hours, and
-            role-area keywords. Upload a resume and gigradar can suggest the rest.</p>
+      <div class="tabs">
+        <div class="tablist" role="tablist" aria-label="Feature modules" aria-orientation="vertical">
+          <button class="tab" role="tab" id="t-discover" aria-controls="p-discover" aria-selected="true"><span class="ix">01</span>Discovery</button>
+          <button class="tab" role="tab" id="t-gate" aria-controls="p-gate" aria-selected="false" tabindex="-1"><span class="ix">02</span>Explainable gate</button>
+          <button class="tab" role="tab" id="t-apply" aria-controls="p-apply" aria-selected="false" tabindex="-1"><span class="ix">03</span>Assisted apply</button>
+          <button class="tab" role="tab" id="t-track" aria-controls="p-track" aria-selected="false" tabindex="-1"><span class="ix">04</span>Pipeline &amp; outcomes</button>
+          <button class="tab" role="tab" id="t-interview" aria-controls="p-interview" aria-selected="false" tabindex="-1"><span class="ix">05</span>Interview prep</button>
+          <button class="tab" role="tab" id="t-profile" aria-controls="p-profile" aria-selected="false" tabindex="-1"><span class="ix">06</span>Career graph</button>
+          <button class="tab" role="tab" id="t-scam" aria-controls="p-scam" aria-selected="false" tabindex="-1"><span class="ix">07</span>Scam alerts</button>
+          <button class="tab" role="tab" id="t-mcp" aria-controls="p-mcp" aria-selected="false" tabindex="-1"><span class="ix">08</span>MCP &amp; integrations</button>
         </div>
-      </div>
-      <div class="step">
-        <div class="num">3</div>
-        <div>
-          <h4>Turn on sources</h4>
-          <p>Public boards work immediately. Anything needing a login gets one click
-            on "Capture login" — a real browser, your real credentials, never gigradar's.</p>
-        </div>
-      </div>
-      <div class="step">
-        <div class="num">4</div>
-        <div>
-          <h4>Run the radar</h4>
-          <p><code>npm run radar</code> (or a schedule) scans every enabled source,
-            gates and tiers each result, and the dashboard shows you what's worth a look.</p>
-        </div>
-      </div>
-    </div>
-  </div>
-</section>
 
-<section id="open-source">
-  <div class="wrap">
-    <div class="oss">
-      <div class="copy">
-        <h3>MIT licensed. Fork it, extend it, point it anywhere.</h3>
-        <p>gigradar's core knows nothing about any one person's job search — every
-          source, criterion, and credential is your own local config. Add a source
-          plugin without touching core code.</p>
-        <div class="badge-row">
-          <span class="pill">TypeScript</span>
-          <span class="pill">Next.js</span>
-          <span class="pill">SQLite</span>
-          <span class="pill">Electron (optional)</span>
-          <span class="pill">Zero telemetry</span>
-          <span class="pill">Local-first</span>
+        <div>
+          <div class="panel" role="tabpanel" id="p-discover" aria-labelledby="t-discover" tabindex="0">
+            <h3>Every board, one feed.</h3>
+            <p>Each source is a real adapter that returns listings with their own URL, never a search page. Add a board you care about without writing code.</p>
+            <div class="panel-grid">
+              <ul class="checks">
+                <li><div><b>15+ sources built in.</b> <span>LinkedIn, GoFractional, A.Team, Wellfound, Braintrust, Axial, Fractionus, Ladders, TalentHop, Jobgether and free long-tail boards.</span></div></li>
+                <li><div><b>Custom sources from a URL.</b> <span>An LLM extraction recipe turns any listing page into a source. Test it before it runs.</span></div></li>
+                <li><div><b>Guided browser login.</b> <span>Log in once in a real browser; gigradar reuses your own session.</span></div></li>
+                <li><div><b>Repost forensics.</b> <span>Spot listings that are reposted or stale before you spend time on them.</span></div></li>
+              </ul>
+<pre class="term" aria-label="Example tool call"><span class="c"># from your agent</span>
+<span class="k">get_source_health</span>()
+  linkedin      <span class="s">ok</span>   142 listings
+  gofractional  <span class="s">ok</span>    38 listings
+  wellfound     <span class="w">login needed</span>
+  my-board      <span class="s">ok</span>    12 listings</pre>
+            </div>
+          </div>
+
+          <div class="panel" role="tabpanel" id="p-gate" aria-labelledby="t-gate" tabindex="0" hidden>
+            <h3>Every verdict comes with a reason.</h3>
+            <p>A deterministic go / no-go against your own rules. Nothing is silently dropped, so you can always see why a role was rejected.</p>
+            <div class="panel-grid">
+              <ul class="checks">
+                <li><div><b>Rate floors per profile.</b> <span>A fractional floor and a full-time floor side by side, with more hours unlocked at a higher rate.</span></div></li>
+                <li><div><b>Green, yellow, red tiers.</b> <span>Ranked by pay, fit and closing date into a daily top 10.</span></div></li>
+                <li><div><b>Research gate.</b> <span>Public research on the employer before anything is sent.</span></div></li>
+                <li><div><b>Pay anomaly checks.</b> <span>Posted pay that looks wrong is flagged for you to confirm.</span></div></li>
+              </ul>
+<pre class="term" aria-label="Example tool call"><span class="k">explain_gate</span>(gig: "Interim VP Eng")
+  rate floor      <span class="w">unknown</span>  not posted
+  hours cap       <span class="s">pass</span>     20 ≤ 25 h/wk
+  contract type   <span class="s">pass</span>     fractional
+  remote          <span class="s">pass</span>
+  research gate   <span class="w">queued</span>
+  → tier <span class="w">YELLOW</span></pre>
+            </div>
+          </div>
+
+          <div class="panel" role="tabpanel" id="p-apply" aria-labelledby="t-apply" tabindex="0" hidden>
+            <h3>Drafts for you to approve, not a spray of applications.</h3>
+            <p>gigradar fills the form and stages the application. You approve it. Automatic sending is off until you turn it on, and capped when you do.</p>
+            <div class="panel-grid">
+              <ul class="checks">
+                <li><div><b>Tailored resume per role.</b> <span>Built from your career graph, checked before it is attached.</span></div></li>
+                <li><div><b>Human hand-offs.</b> <span>Captchas and emailed codes come back to you instead of failing.</span></div></li>
+                <li><div><b>One application per job.</b> <span>Across every channel, so the same role never gets two.</span></div></li>
+                <li><div><b>Company caps.</b> <span>A capped employer's slots go to its best-fitting roles; the rest wait.</span></div></li>
+              </ul>
+<pre class="term" aria-label="Example tool call"><span class="k">check_submit</span>(gig: "Fractional CTO")
+  approval        <span class="s">yes</span>   approved today 09:12
+  daily cap       <span class="s">1 / 3</span>
+  company cap     <span class="s">ok</span>
+  kill switch     <span class="s">off</span>
+  → <span class="s">ready to send</span></pre>
+            </div>
+          </div>
+
+          <div class="panel" role="tabpanel" id="p-track" aria-labelledby="t-track" tabindex="0" hidden>
+            <h3>Know where every application stands.</h3>
+            <p>Receipts, replies and rejections are read from your mail and filed against the right application, with a weekly scoreboard.</p>
+            <div class="panel-grid">
+              <ul class="checks">
+                <li><div><b>Pipeline stages.</b> <span>Sent, replied, interviewing, offer, closed, kept current from mail.</span></div></li>
+                <li><div><b>History import.</b> <span>Bring in past applications from a LinkedIn export and Gmail, deduplicated.</span></div></li>
+                <li><div><b>Due list and nudges.</b> <span>Deadlines, replies owed and roles gone quiet, summarized each morning.</span></div></li>
+                <li><div><b>Engagements.</b> <span>Contracts, e-sign and retainer burn once you land the work.</span></div></li>
+              </ul>
+<pre class="term" aria-label="Example tool call"><span class="k">get_scoreboard</span>(weeks: 4)
+  sent        <span class="s">18</span>   ▁▃▅▇
+  replies      <span class="s">6</span>   33%
+  interviews   <span class="s">3</span>
+  offers       <span class="s">1</span>
+  due today    <span class="w">2</span>  follow-ups</pre>
+            </div>
+          </div>
+
+          <div class="panel" role="tabpanel" id="p-interview" aria-labelledby="t-interview" tabindex="0" hidden>
+            <h3>Walk in prepared.</h3>
+            <p>Each interview round gets prep built from the role, the company research and your own experience, and a debrief afterwards.</p>
+            <div class="panel-grid">
+              <ul class="checks">
+                <li><div><b>Round prep and cheat sheet.</b> <span>Emailed before the call so it is on your phone.</span></div></li>
+                <li><div><b>Interview judge.</b> <span>Scores your answers and suggests specific improvements.</span></div></li>
+                <li><div><b>Scheduling replies.</b> <span>Proposes times that follow your own scheduling rules.</span></div></li>
+                <li><div><b>Warm leads.</b> <span>Outreach suggestions calibrated to how well you know each person.</span></div></li>
+              </ul>
+<pre class="term" aria-label="Example tool call"><span class="k">generate_round_prep</span>(round: 2)
+  focus      system design, team scaling
+  stories    3 matched from your graph
+  questions  5 to ask them
+  <span class="s">✓</span> cheat sheet emailed</pre>
+            </div>
+          </div>
+
+          <div class="panel" role="tabpanel" id="p-profile" aria-labelledby="t-profile" tabindex="0" hidden>
+            <h3>A career graph that knows your work.</h3>
+            <p>Your experience is stored as facts with sources, so drafts and resumes cite things you actually did.</p>
+            <div class="panel-grid">
+              <ul class="checks">
+                <li><div><b>Adaptive interview.</b> <span>Voice or text; nothing is stored until you confirm it.</span></div></li>
+                <li><div><b>Deep ingest.</b> <span>Your resume, writing and repositories, mapped into the graph.</span></div></li>
+                <li><div><b>Knowledge gaps.</b> <span>Shows where the graph is thin, before a draft needs it.</span></div></li>
+                <li><div><b>Local memory.</b> <span>A dedicated memory service that runs on your machine.</span></div></li>
+              </ul>
+<pre class="term" aria-label="Example tool call"><span class="k">get_knowledge_gaps</span>()
+  <span class="w">thin</span>  board reporting  1 fact
+  <span class="w">thin</span>  budget ownership 0 facts
+  <span class="s">rich</span>  platform rebuilds 14 facts
+  → 2 interview questions queued</pre>
+            </div>
+          </div>
+
+          <div class="panel" role="tabpanel" id="p-scam" aria-labelledby="t-scam" tabindex="0" hidden>
+            <h3>Scams get flagged before you reply.</h3>
+            <p>Recruiter outreach and listings are checked against deterministic signals. Alerts are advisory by default; you decide.</p>
+            <div class="panel-grid">
+              <ul class="checks">
+                <li><div><b>Domain age and link checks.</b> <span>Brand-new domains and mismatched links are called out.</span></div></li>
+                <li><div><b>Counterparty vetting.</b> <span>Matched against a local ledger of known incidents.</span></div></li>
+                <li><div><b>Plain-language verdicts.</b> <span>Verified, caution or high risk, each with the signals behind it.</span></div></li>
+                <li><div><b>Anonymized export.</b> <span>Share incident evidence without anyone's personal details.</span></div></li>
+              </ul>
+<pre class="term" aria-label="Example tool call"><span class="k">verify_counterparty</span>(msg: "Urgent hire…")
+  domain age     <span class="n">6 days</span>
+  link mismatch  <span class="n">yes</span>
+  address        <span class="w">virtual office</span>
+  → <span class="n">HIGH RISK</span>  do not share documents</pre>
+            </div>
+          </div>
+
+          <div class="panel" role="tabpanel" id="p-mcp" aria-labelledby="t-mcp" tabindex="0" hidden>
+            <h3>Drive it from the agent you already use.</h3>
+            <p>gigradar is an MCP server first. Your agent gets read and write tools, each annotated so the client can ask before anything changes.</p>
+            <div class="panel-grid">
+              <ul class="checks">
+                <li><div><b>170+ tools in 25 modules.</b> <span>Gigs, drafts, apply, pipeline, interviews, graph, research and more.</span></div></li>
+                <li><div><b>T3 Code plugin and skills.</b> <span>Setup and daily use in one thread.</span></div></li>
+                <li><div><b>Local fallback page.</b> <span>Connections, kill switch and approved drafts with no agent and no network.</span></div></li>
+                <li><div><b>Scheduler and CLIs.</b> <span>Sweeps, mail reads and the apply queue on a timer you set.</span></div></li>
+              </ul>
+<pre class="term" aria-label="Example tool call"><span class="k">get_daily_brief</span>(group: "fractional")
+  top 10   <span class="s">4 new</span> since yesterday
+  waiting  <span class="w">1 captcha</span>, 2 follow-ups
+  sent     2 · replies 1
+  next     06:00 · 12:00 · 18:00</pre>
+            </div>
+          </div>
         </div>
       </div>
-      <a class="btn primary" href="https://github.com/mdostal/gigradar">Star on GitHub →</a>
     </div>
-  </div>
-</section>
+  </section>
 
-<section id="support">
-  <div class="wrap">
-    <div class="eyebrow">Support</div>
-    <h2>Free and open, always.</h2>
-    <p class="lead">A few ways to help — or just say hi.</p>
-    <div class="grid">
-      <div class="card">
-        <h3>💼 Hire me</h3>
-        <p>Fractional CTO &amp; consulting — fixing and scaling tech stacks.
-          <a href="https://mdostal.com/contact">mdostal.com/contact</a></p>
+  <section id="how-it-works" aria-labelledby="how-title">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">How it works</p>
+        <h2 id="how-title">A small pipeline you can read end to end.</h2>
+        <p class="lead">Sources feed a deterministic gate. Everything lands in a local store that your agent reads and writes through MCP. Nothing is sent without passing the safety checks.</p>
       </div>
-      <div class="card">
-        <h3>☕ Buy me a coffee</h3>
-        <p>If gigradar (or any of the tools) saved you time.
-          <a href="https://www.buymeacoffee.com/mdostal">buymeacoffee.com/mdostal</a></p>
+      <figure class="diagram reveal" style="margin:0">
+        <svg class="dg-wide" viewBox="0 0 1040 300" role="img" aria-labelledby="dg-title dg-desc">
+          <title id="dg-title">gigradar architecture</title>
+          <desc id="dg-desc">Job sources flow into the gate and ranking, then into the local store. The MCP server connects the store to your agent. The scheduler runs sweeps and the apply queue; anything sent passes the safety checks before it reaches a job board.</desc>
+          <path class="wire" d="M190 90 H240 M430 90 H480 M680 90 H730 M580 130 V190 M730 230 H680 M480 230 H430 M240 230 H190"/>
+          <path class="flow" d="M190 90 H240 M430 90 H480 M680 90 H730"/>
+          <path class="flow" d="M580 130 V190 M480 230 H430 M240 230 H190" style="animation-delay:-.8s"/>
+          <g class="node"><rect x="20" y="50" width="170" height="80" rx="14"/><text x="105" y="86" text-anchor="middle" font-weight="600" font-size="15">Sources</text><text class="sub" x="105" y="108" text-anchor="middle">15+ boards, custom</text></g>
+          <g class="node"><rect x="240" y="50" width="190" height="80" rx="14"/><text x="335" y="86" text-anchor="middle" font-weight="600" font-size="15">Gate &amp; rank</text><text class="sub" x="335" y="108" text-anchor="middle">a reason per rule</text></g>
+          <g class="node hot"><rect x="480" y="50" width="200" height="80" rx="14"/><text x="580" y="86" text-anchor="middle" font-weight="600" font-size="15">Local store</text><text class="sub" x="580" y="108" text-anchor="middle">SQLite, encrypted secrets</text></g>
+          <g class="node"><rect x="730" y="50" width="290" height="80" rx="14"/><text x="875" y="86" text-anchor="middle" font-weight="600" font-size="15">MCP server → your agent</text><text class="sub" x="875" y="108" text-anchor="middle">T3 Code · Claude Code · Desktop</text></g>
+          <g class="node"><rect x="730" y="190" width="290" height="80" rx="14"/><text x="875" y="226" text-anchor="middle" font-weight="600" font-size="15">Scheduler</text><text class="sub" x="875" y="248" text-anchor="middle">sweeps · mail · morning brief</text></g>
+          <g class="node"><rect x="480" y="190" width="200" height="80" rx="14"/><text x="580" y="226" text-anchor="middle" font-weight="600" font-size="15">Apply queue</text><text class="sub" x="580" y="248" text-anchor="middle">drafts you approved</text></g>
+          <g class="node hot"><rect x="240" y="190" width="190" height="80" rx="14"/><text x="335" y="226" text-anchor="middle" font-weight="600" font-size="15">Safety checks</text><text class="sub" x="335" y="248" text-anchor="middle">caps · kill switch</text></g>
+          <g class="node"><rect x="20" y="190" width="170" height="80" rx="14"/><text x="105" y="226" text-anchor="middle" font-weight="600" font-size="15">Job board</text><text class="sub" x="105" y="248" text-anchor="middle">only if all pass</text></g>
+        </svg>
+        <svg class="dg-tall" viewBox="0 0 320 516" role="img" aria-labelledby="dgm-title">
+          <title id="dgm-title">gigradar architecture: sources, gate and rank, local store, your agent over MCP, apply queue, safety checks, then the job board</title>
+          <path class="wire" d="M160 56 V76 M160 132 V152 M160 208 V228 M160 284 V304 M160 360 V380 M160 436 V456"/>
+          <path class="flow" d="M160 56 V76 M160 132 V152 M160 208 V228 M160 284 V304 M160 360 V380 M160 436 V456"/>
+          <g class="node"><rect x="20" y="4" width="280" height="52" rx="12"/><text x="160" y="27" text-anchor="middle" font-weight="600" font-size="15">Sources</text><text class="sub" x="160" y="45" text-anchor="middle">15+ boards, custom</text></g>
+          <g class="node"><rect x="20" y="80" width="280" height="52" rx="12"/><text x="160" y="103" text-anchor="middle" font-weight="600" font-size="15">Gate &amp; rank</text><text class="sub" x="160" y="121" text-anchor="middle">a reason per rule</text></g>
+          <g class="node hot"><rect x="20" y="156" width="280" height="52" rx="12"/><text x="160" y="179" text-anchor="middle" font-weight="600" font-size="15">Local store</text><text class="sub" x="160" y="197" text-anchor="middle">SQLite, encrypted secrets</text></g>
+          <g class="node"><rect x="20" y="232" width="280" height="52" rx="12"/><text x="160" y="255" text-anchor="middle" font-weight="600" font-size="15">Your agent, over MCP</text><text class="sub" x="160" y="273" text-anchor="middle">drafts for you to approve</text></g>
+          <g class="node"><rect x="20" y="308" width="280" height="52" rx="12"/><text x="160" y="331" text-anchor="middle" font-weight="600" font-size="15">Apply queue</text><text class="sub" x="160" y="349" text-anchor="middle">run by the scheduler</text></g>
+          <g class="node hot"><rect x="20" y="384" width="280" height="52" rx="12"/><text x="160" y="407" text-anchor="middle" font-weight="600" font-size="15">Safety checks</text><text class="sub" x="160" y="425" text-anchor="middle">caps · kill switch · research</text></g>
+          <g class="node"><rect x="20" y="460" width="280" height="52" rx="12"/><text x="160" y="483" text-anchor="middle" font-weight="600" font-size="15">Job board</text><text class="sub" x="160" y="501" text-anchor="middle">only if every check passes</text></g>
+        </svg>
+      </figure>
+      <ol class="legend">
+        <li class="reveal" style="--i:0"><h3>Collect</h3><p>Adapters pull real listings on a schedule from the boards you turned on.</p></li>
+        <li class="reveal" style="--i:1"><h3>Explain</h3><p>Each listing gets a go, maybe or no, with the rule behind it.</p></li>
+        <li class="reveal" style="--i:2"><h3>Draft</h3><p>Your agent writes a tailored draft from your career graph for you to edit.</p></li>
+        <li class="reveal" style="--i:3"><h3>Approve</h3><p>You approve, it sends within your caps, and it tracks the replies.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="features" id="safety" aria-labelledby="safety-title">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">Safety and trust</p>
+        <h2 id="safety-title">You stay in control of what gets sent.</h2>
+        <p class="lead">A job search is personal. gigradar's defaults are conservative, and every automatic step can be capped or stopped.</p>
       </div>
-      <div class="card">
-        <h3>🧰 More tools</h3>
-        <p>Small, sharp, open-source utilities I build and use.
-          <a href="https://tools.mdostal.com">tools.mdostal.com</a></p>
+      <div class="cards">
+        <article class="card reveal" style="--i:0"><div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></div><h3>Approval by default</h3><p>Nothing is submitted until you approve it. Auto-send is opt-in, per source and tier.</p></article>
+        <article class="card reveal" style="--i:1"><div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div><h3>Three a day to start</h3><p>The default cap is three sends a day, plus per-company caps that keep your best roles first.</p></article>
+        <article class="card reveal" style="--i:2"><div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg></div><h3>A kill switch agents can't clear</h3><p>Any agent can stop sending. Only you can turn it back on.</p></article>
+        <article class="card reveal" style="--i:3"><div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div><h3>Local and encrypted</h3><p>Your data lives in a local file. Credentials and captured sessions are encrypted at rest.</p></article>
+        <article class="card reveal" style="--i:4"><div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 21l-4.3-4.3"/><circle cx="11" cy="11" r="7"/></svg></div><h3>Research before you apply</h3><p>Public research on the employer, and scam checks on anyone who reaches out first.</p></article>
+        <article class="card reveal" style="--i:5"><div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 7h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h3"/><path d="M12 3v10M8 9l4 4 4-4"/></svg></div><h3>Bring your own key</h3><p>No account, no hosted backend. LLM features use your own key with the provider you choose.</p></article>
       </div>
-      <div class="card">
-        <h3>🌿 Life outside the terminal</h3>
-        <p>What I'm up to when I'm not shipping.
-          <a href="https://life.mdostal.com">life.mdostal.com</a></p>
+      <p class="more reveal">How the guarantees are enforced: <a href="https://github.com/mdostal/gigradar/blob/main/docs/ARCHITECTURE.md">architecture and threat model</a>.</p>
+    </div>
+  </section>
+
+  <section id="quickstart" aria-labelledby="qs-title">
+    <div class="wrap qs">
+      <div class="reveal">
+        <p class="eyebrow">Quickstart</p>
+        <h2 id="qs-title">Running in about a minute.</h2>
+        <p class="lead">You need Node 22 and a Claude, Codex or other MCP client.</p>
+        <ol style="margin-top:28px">
+          <li><div><h3>Clone and install</h3><p>One checkout. Nothing is installed globally.</p></div></li>
+          <li><div><h3>Connect your agent</h3><p>Add the MCP server, then ask your agent to run <span class="mono">gigradar-setup</span>.</p></div></li>
+          <li><div><h3>Pick sources, set your floor</h3><p>Your agent walks you through it. The first sweep runs right away.</p></div></li>
+        </ol>
+        <p class="alt-install">No terminal? <a href="https://github.com/mdostal/gigradar/releases/latest">Download the macOS app</a> <span>Apple Silicon. It is unsigned for now, so after installing run <span class="mono">xattr -cr /Applications/gigradar.app</span> once.</span></p>
       </div>
-      <div class="card">
-        <h3>🎪 Firefly Events</h3>
-        <p>Event discovery, 8,000+ events/day from 7+ sources.
-          <a href="https://ff.events">ff.events</a></p>
+      <div class="codebox reveal" style="--i:1">
+        <div class="codetabs" role="tablist" aria-label="Install method">
+          <button class="codetab" role="tab" id="ct-src" aria-controls="cp-src" aria-selected="true">From source</button>
+          <button class="codetab" role="tab" id="ct-cc" aria-controls="cp-cc" aria-selected="false" tabindex="-1">Claude Code</button>
+          <button class="codetab" role="tab" id="ct-cd" aria-controls="cp-cd" aria-selected="false" tabindex="-1">Claude Desktop</button>
+          <button class="codetab" role="tab" id="ct-t3" aria-controls="cp-t3" aria-selected="false" tabindex="-1">T3 Code</button>
+        </div>
+        <div class="codepanel" role="tabpanel" id="cp-src" aria-labelledby="ct-src" tabindex="0">
+          <button class="copy" type="button" data-copy="cp-src-code">Copy</button>
+<pre id="cp-src-code">git clone https://github.com/mdostal/gigradar.git
+cd gigradar
+npm install
+npm run mcp        <span class="c"># MCP server over stdio</span>
+npm run dev        <span class="c"># optional local page, 127.0.0.1 only</span></pre>
+        </div>
+        <div class="codepanel" role="tabpanel" id="cp-cc" aria-labelledby="ct-cc" tabindex="0" hidden>
+          <button class="copy" type="button" data-copy="cp-cc-code">Copy</button>
+<pre id="cp-cc-code">{
+  "mcpServers": {
+    "gigradar": { "command": "npm", "args": ["run", "mcp"] }
+  }
+}</pre>
+          <p class="note">Save as <span class="mono">.mcp.json</span> in the checkout, run <span class="mono">claude</span>, and approve the server.</p>
+        </div>
+        <div class="codepanel" role="tabpanel" id="cp-cd" aria-labelledby="ct-cd" tabindex="0" hidden>
+          <button class="copy" type="button" data-copy="cp-cd-code">Copy</button>
+<pre id="cp-cd-code">{
+  "mcpServers": {
+    "gigradar": {
+      "command": "npm",
+      "args": ["--prefix", "/path/to/gigradar", "run", "mcp"]
+    }
+  }
+}</pre>
+          <p class="note">Add to <span class="mono">claude_desktop_config.json</span> and restart Claude Desktop.</p>
+        </div>
+        <div class="codepanel" role="tabpanel" id="cp-t3" aria-labelledby="ct-t3" tabindex="0" hidden>
+          <button class="copy" type="button" data-copy="cp-t3-code">Copy</button>
+<pre id="cp-t3-code">npm run t3:install   <span class="c"># installs the gigradar plugin and skills</span></pre>
+          <p class="note">Open the checkout as a T3 project and start a thread. The full guide is in <a href="https://github.com/mdostal/gigradar/blob/dev/docs/t3-integration.md">docs/t3-integration.md</a>.</p>
+        </div>
       </div>
     </div>
-  </div>
-</section>
+  </section>
+
+  <section class="features" id="whats-new" aria-labelledby="new-title">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">What's new</p>
+        <h2 id="new-title">Shipped since the last release.</h2>
+      </div>
+      <ul class="news">
+        <li class="reveal"><span class="tag">NEW</span><div><b>Scam alerts.</b> <span>Counterparty vetting with domain, link and address checks.</span></div></li>
+        <li class="reveal"><span class="tag">NEW</span><div><b>Career graph v2.</b> <span>Sourced facts, an adaptive interview and gap detection.</span></div></li>
+        <li class="reveal"><span class="tag">NEW</span><div><b>History import and scoreboard.</b> <span>Past applications in, weekly outcomes out.</span></div></li>
+        <li class="reveal" style="--i:1"><span class="tag">NEW</span><div><b>Interview judge and prep.</b> <span>Round prep, cheat sheets and debriefs.</span></div></li>
+        <li class="reveal" style="--i:1"><span class="tag">CHANGED</span><div><b>MCP-first.</b> <span>Day-to-day use moved into your agent; the local page is a lean fallback.</span></div></li>
+      </ul>
+      <p style="margin-top:24px"><a href="https://github.com/mdostal/gigradar/blob/main/CHANGELOG.md">Read the full changelog</a></p>
+    </div>
+  </section>
+
+  <section id="support" aria-labelledby="support-title">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">Open source, MIT</p>
+        <h2 id="support-title">Free and open. Fork it, extend it.</h2>
+        <p class="lead">Add a source with one adapter file and your own config. You never need to fork the core. Contributions are welcome.</p>
+      </div>
+      <div class="support">
+        <a class="reveal" style="--i:0" href="https://github.com/mdostal/gigradar"><b>Source</b><span>github.com/mdostal/gigradar</span></a>
+        <a class="reveal" style="--i:1" href="https://mdostal.com/contact"><b>Hire me</b><span>Fractional CTO and consulting</span></a>
+        <a class="reveal" style="--i:2" href="https://www.buymeacoffee.com/mdostal"><b>Buy me a coffee</b><span>If it saved you time</span></a>
+        <a class="reveal" style="--i:3" href="https://tools.mdostal.com"><b>More tools</b><span>tools.mdostal.com</span></a>
+        <a class="reveal" style="--i:4" href="https://life.mdostal.com"><b>Off the terminal</b><span>life.mdostal.com</span></a>
+      </div>
+    </div>
+  </section>
+</main>
 
 <footer>
   <div class="wrap">
-    gigradar is open source under the MIT license. ·
-    <a href="https://github.com/mdostal/gigradar">github.com/mdostal/gigradar</a>
+    <span>gigradar · MIT licensed · built by <a href="https://mdostal.com">Mathew Dostal</a></span>
+    <nav aria-label="Footer">
+      <a href="https://github.com/mdostal/gigradar/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/mdostal/gigradar/tree/main/docs">Docs</a>
+      <a href="https://github.com/mdostal/gigradar/blob/main/docs/ARCHITECTURE.md">Architecture</a>
+      <a href="https://github.com/mdostal/gigradar/releases">Releases</a>
+      <a href="https://github.com/mdostal/gigradar/issues">Issues</a>
+      <a href="https://ff.events">Firefly Events</a>
+    </nav>
   </div>
 </footer>
 
+<script>
+(function () {
+  var root = document.documentElement;
+  var reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  // Theme toggle: flips against what is shown now and remembers the choice.
+  document.getElementById("theme").addEventListener("click", function () {
+    var dark = getComputedStyle(root).colorScheme.indexOf("dark") === 0;
+    var next = dark ? "light" : "dark";
+    root.setAttribute("data-theme", next);
+    try { localStorage.setItem("gigradar-theme", next); } catch (e) {}
+  });
+
+  // Header hairline once the page scrolls.
+  var top = document.getElementById("top");
+  var onScroll = function () { top.classList.toggle("scrolled", window.scrollY > 8); };
+  window.addEventListener("scroll", onScroll, { passive: true }); onScroll();
+
+  // Accessible tabs (roving tabindex, arrow keys, Home/End), animated with View Transitions when available.
+  function tabs(list) {
+    var btns = Array.prototype.slice.call(list.querySelectorAll('[role="tab"]'));
+    var vertical = list.getAttribute("aria-orientation") === "vertical";
+    function select(btn, focus) {
+      var apply = function () {
+        btns.forEach(function (b) {
+          var on = b === btn;
+          b.setAttribute("aria-selected", on ? "true" : "false");
+          b.tabIndex = on ? 0 : -1;
+          document.getElementById(b.getAttribute("aria-controls")).hidden = !on;
+        });
+      };
+      if (document.startViewTransition && !reduce.matches && list.classList.contains("tablist")) document.startViewTransition(apply); else apply();
+      if (focus) btn.focus();
+      if (!vertical || window.innerWidth <= 980) btn.scrollIntoView({ block: "nearest", inline: "nearest", behavior: reduce.matches ? "auto" : "smooth" });
+    }
+    btns.forEach(function (b, i) {
+      b.addEventListener("click", function () { select(b, false); });
+      b.addEventListener("keydown", function (e) {
+        var k = e.key, n = btns.length, j = -1;
+        if (k === "ArrowDown" || k === "ArrowRight") j = (i + 1) % n;
+        else if (k === "ArrowUp" || k === "ArrowLeft") j = (i - 1 + n) % n;
+        else if (k === "Home") j = 0; else if (k === "End") j = n - 1;
+        if (j >= 0) { e.preventDefault(); select(btns[j], true); }
+      });
+    });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('[role="tablist"]'), tabs);
+
+  // Edge fade on rows that overflow sideways; dropped once you reach the end.
+  Array.prototype.forEach.call(document.querySelectorAll(".nav-links, .tablist, .codetabs"), function (row) {
+    var update = function () {
+      var overflow = row.scrollWidth - row.clientWidth > 2;
+      row.classList.toggle("fade-edge", overflow);
+      row.classList.toggle("at-end", overflow && row.scrollLeft + row.clientWidth >= row.scrollWidth - 2);
+    };
+    row.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    update();
+  });
+
+  // Copy buttons with spoken confirmation.
+  var live = document.createElement("div");
+  live.setAttribute("aria-live", "polite"); live.className = "sr-only";
+  live.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)";
+  document.body.appendChild(live);
+  Array.prototype.forEach.call(document.querySelectorAll(".copy"), function (btn) {
+    btn.addEventListener("click", function () {
+      var text = document.getElementById(btn.getAttribute("data-copy")).innerText.replace(/\s+#.*$/gm, "");
+      var done = function () {
+        btn.textContent = "Copied"; btn.classList.add("done"); live.textContent = "Copied to clipboard";
+        setTimeout(function () { btn.textContent = "Copy"; btn.classList.remove("done"); }, 1600);
+      };
+      if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, function () {});
+    });
+  });
+
+  // Scroll reveals.
+  var items = document.querySelectorAll(".reveal");
+  if (!("IntersectionObserver" in window) || reduce.matches) {
+    Array.prototype.forEach.call(items, function (el) { el.classList.add("in"); });
+  } else {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } });
+    }, { rootMargin: "0px 0px -8% 0px" });
+    Array.prototype.forEach.call(items, function (el) { io.observe(el); });
+  }
+
+  // Hero console: walks the pipeline stages and highlights one listing at a time. Paused when hidden or reduced motion.
+  var steps = document.querySelectorAll("#steps li");
+  var feed = document.querySelectorAll("#feed li");
+  var s = 0, timer = null;
+  function tick() {
+    steps.forEach(function (li, i) { li.classList.toggle("on", i === s); });
+    feed.forEach(function (li, i) { li.classList.toggle("active", i === s % feed.length); });
+    s = (s + 1) % steps.length;
+  }
+  function run() { if (!timer && !reduce.matches && !document.hidden) timer = setInterval(tick, 1400); }
+  function stop() { clearInterval(timer); timer = null; }
+  document.addEventListener("visibilitychange", function () { document.hidden ? stop() : run(); });
+  reduce.addEventListener && reduce.addEventListener("change", function () { reduce.matches ? stop() : run(); });
+  run();
+})();
+</script>
 </body>
 </html>

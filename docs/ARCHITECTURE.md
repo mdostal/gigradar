@@ -16,7 +16,7 @@ The design contract. Read this before adding to the core.
 gigradar is a **tool suite to find and interact with engagements**, not just a scraper:
 
 - **FIND** — `Source` plugins discover + normalize listings; the `gate` decides fit; rank orders the shortlist.
-- **INTERACT** — the assisted-apply layer drafts per-gig applications from your profile via a real LLM call (`apply/draft.ts`'s `generateDraft()`), persists them (`application_drafts`, see "Assisted-apply drafting" below), and tracks status through to submission (and, later, helps with follow-ups). Always human-in-the-loop: `stageApplication()` stages a draft, you review/approve it, nothing is ever auto-submitted.
+- **INTERACT** — the assisted-apply layer drafts per-gig applications from your profile via a real LLM call (`apply/draft.ts`'s `generateDraft()`), persists them (`application_drafts`, see "Assisted-apply drafting" below), and tracks status through to submission (and, later, helps with follow-ups). `stageApplication()` stages a draft; whether it is then sent by you, on your approval, or automatically is the owner's submit policy (see "Submit policy" below).
 
 ## Contracts (`src/lib/types.ts` is the source of truth)
 
@@ -38,7 +38,14 @@ nothing outside `src/lib/store/` should ever need raw SQL. `recordScan()`
 preserves user-set fields (`status`, `firstSeen`) across re-scans and
 implements delisting detection: a gig is flagged `unavailableSince` only
 when its source *did* return results this scan but that gig didn't reappear
-— never when a source returns zero results or errors.
+— never when a source returns zero results or errors. A gig a source
+returns with `closed: true` (a posting that says it no longer takes
+applications) is flagged on that scan whatever the source, and is never
+inserted if it was not already stored (PANT-1960, see "Ladders").
+
+The same module holds the apply loop's persistence (the apply queue, the
+result log, the needs-answer inbox and the consent log); see "Apply queue,
+result log, needs-answer and consent stores" below.
 
 ## Tiering (`src/lib/matching/tiering.ts`)
 
@@ -75,6 +82,37 @@ way), and archives it (`status: "archived"`,
 `outcomeReason: "expired_unapplied"`) once it hits `ARCHIVE_AFTER_DAYS`
 (30). Runs at the end of every scheduler cycle (`scheduler/index.ts`), after
 `runNotifyOnGreenMatch()`.
+
+## Match bands, rank buckets and gate reasons (`src/lib/matching/`)
+
+Three per-group signals sit beside the gate and tiering. None of them
+changes what `gate()` or `tier()` decide.
+
+- **Match band** (`match-band.ts`, `computeMatchBand()`, rate-band-match-quality
+  epic) answers "is the rate in range": `in-band` (clears at least one
+  applicable engagement profile, using `gate.ts`'s own `matchProfiles()`),
+  `near-band` (failed only on rate, within `nearBandTolerancePct` of the
+  floor, default 15%) or `out-of-band`. Stored on the gig as
+  `matchBand`/`matchedGroupBands` and recomputed by stale-gig maintenance.
+  Gigs with no band data fail open (`resolveDisplayBand()`). Tunable per
+  group via `GroupConfig.matchQuality` at `/config/match-quality`. Every
+  gig list has a band filter, and auto-draft/auto-fire require `in-band`.
+- **Rank bucket** (`rank-bucket.ts`, `assignRankBucket()`, rank-buckets
+  epic): owner-named buckets from `GroupConfig.rankBuckets`, first matching
+  rule wins, all criteria in a rule must match, a rule with no criteria
+  matches nothing. `rank-bucket-ai-overlay.ts` adds an opt-in
+  (`rankBucketAiOverlay`) AI suggestion on top of the rule result, bounded
+  by a per-call timeout and per-cycle cap; it never replaces the rule result
+  silently. Configured at `/config/rank-buckets`; the user can confirm or
+  override a bucket in every gig list.
+- **Gate reasons in the UI** (`src/app/gate-reasons.ts`): `explainGate()`
+  (`gate.ts`) returns every rule's outcome and reason against the user's
+  own config. The gig detail panel's "Gate check" section shows all of
+  them; the All Gigs ⚠ tooltip shows the failed ones. The UI file only
+  groups and formats; no rule list lives there.
+
+Today's Picks orders by `matchScore` (newest first on ties), and All Gigs
+has a sortable Score column.
 
 ## Config loading (`src/lib/config/`)
 
@@ -488,7 +526,7 @@ test exists at all.
 1. **Real URLs only** — a `Gig.url` is the actual listing, never a disguised search page.
 2. **No silent zero** — auth/fetch failures surface as errors, not empty results.
 3. **Explainable rejections** — every dropped gig carries the reason(s) it failed the gate.
-4. **Assisted, not auto** — applications are staged for human approval; nothing submits itself.
+4. **Submitting follows the owner's policy** — every application is staged as a draft first, and gigradar itself sends nothing except through `evaluateAutoFire()` under `Config.submitPolicy`; an agent applying by its own means asks the same engine through `check_submit`, which is advisory (which may be `manual`, `on-approval`, `graduated` or `auto`; see "Submit policy" below).
 5. **No fabricated data** — a source returns what the site actually shows; unknown fields stay unknown, not guessed.
 
 ### Deliberate exception: `linkedin.ts` and `robots.txt`
@@ -548,7 +586,7 @@ than assume this one generalizes.
 - [x] AES-256-GCM vault primitives (`src/lib/security/vault.ts`, `src/lib/security/key-path.ts`) and encryption-at-rest, with transparent migrate-on-read for legacy plaintext files, across all three local secret/state file locations — `config.json`, `.env`, and every captured `<sourceId>-session.json` — `encrypted-local-storage` epic, `vault-module` + `config-json-encryption` + `env-encryption` + `session-file-encryption` stories (the epic's full scope, now complete). See "Config loading", "Writing config.json", "`browser-session` mechanism", and "Session-capture mechanism" above. The vault key lives in a directory tree deliberately separate from the data it protects (`XDG_CONFIG_HOME`/`~/.config/gigradar/key`, never alongside `XDG_DATA_HOME`); losing it is real, accepted, non-silent data loss — `getOrCreateKey()`'s `hasAnyEncryptedFileFn` (`hasAnyEncryptedFile()` in `load.ts`) checks `config.json` OR `.env` OR any file in the session-state directory before ever minting a fresh key, throwing `VaultKeyLostError` rather than silently orphaning already-encrypted data.
 - [x] Electron desktop runtime mode (`electron/main.ts`, `npm run electron`) — `electron-wrapper` epic, `electron-wrapper` story. Spawns the existing `npm run start` as a child process, polls for readiness, opens a `BrowserWindow`; server code never runs inside Electron's own process. See "Two runtime modes: browser vs. Electron" above. Live-verified end to end on the owner's real machine.
 - [x] `linkedin` real `Source` adapter (`src/lib/sources/linkedin.ts`, `auth: "none"`) — fetches LinkedIn's public, server-rendered guest job-search page (`/jobs/search/?keywords=...`), zero cookies/authentication required — live-verified both via a real headed browser and a bare cookieless `fetch()`. Deliberately does NOT check LinkedIn's `robots.txt` (see "Deliberate exception: `linkedin.ts` and `robots.txt`" above for the full rationale) — the one adapter in this project that doesn't respect it. `rate`/`weeklyHours` are left `undefined` (LinkedIn's guest cards show neither); real per-listing URLs with ephemeral tracking query params stripped.
-- [x] Graduated auto-fire trust system (`graduated-auto-fire-trust` epic) — real, per-`(sourceId, tier)` submission automation, off by default and earned rather than flipped on: `Config.autoFire` (a global `killSwitch` plus per-pair `{enabled, minApprovals, dailyCap}` rules), `src/lib/apply/autofire.ts`'s `approvedCount()`/`isGraduated()` (pure computation over real `application_drafts` approval history — never a separate, driftable counter) and `evaluateAutoFire()` (the full 6-step decision tree: kill switch → rule exists → enabled → graduated → a `SubmitAdapter` is registered → the 4 default checks — tier=green, draft-content sanity, freshness/not-delisted, daily fire cap), an append-only `autofire_decisions` audit table (every evaluation logged, fired or not, with the rule snapshot in effect at decision time), a `SubmitAdapter` registry (`src/lib/submit/adapter.ts`, mirrors `Source`'s registration pattern) with a double-submit safety net (`application_drafts.status` gains `'submitting'`, `markDraftSubmitting()`/`markDraftFailed()`), scheduler wiring (`runAutoDraft()` attempts auto-fire right after a successful draft, fully isolated per-gig try/catch), and a `/config` Auto-fire section (kill switch, rule editor, on-demand "N/minApprovals approved" trust-status check). **The first real `SubmitAdapter` (GoFractional) is paused, not shipped** — live-verified with the owner directly that GoFractional's job-detail page still shows a Cloudflare verification challenge even from a real, authenticated, human-worked session; "no `SubmitAdapter` registered" is the correct, safe, fully-tested terminal state every pair reaches today. See `.pHive/epics/graduated-auto-fire-trust/stories/gofractional-submit-adapter.yaml`'s `pause_note` for the live-verified finding and a likely real fix (a persistent, console-attached browser session, structurally referenced from the owner's prior tool) flagged for a future story.
+- [x] Graduated auto-fire trust system (`graduated-auto-fire-trust` epic) — real, per-`(sourceId, tier)` submission automation, off by default and earned rather than flipped on: `Config.autoFire` (a global `killSwitch` plus per-pair `{enabled, minApprovals, dailyCap}` rules), `src/lib/apply/autofire.ts`'s `approvedCount()`/`isGraduated()` (pure computation over real `application_drafts` approval history — never a separate, driftable counter) and `evaluateAutoFire()` (the full 6-step decision tree: kill switch → rule exists → enabled → graduated → a `SubmitAdapter` is registered → the 5 default checks — tier=green, in-band rate, draft-content sanity, freshness/not-delisted, daily fire cap; `Config.submitPolicy` now selects between this and the other submit modes, see "Submit policy"), an append-only `autofire_decisions` audit table (every evaluation logged, fired or not, with the rule snapshot in effect at decision time), a `SubmitAdapter` registry (`src/lib/submit/adapter.ts`, mirrors `Source`'s registration pattern) with a double-submit safety net (`application_drafts.status` gains `'submitting'`, `markDraftSubmitting()`/`markDraftFailed()`), scheduler wiring (`runAutoDraft()` attempts auto-fire right after a successful draft, fully isolated per-gig try/catch), and a `/config` Auto-fire section (kill switch, rule editor, on-demand "N/minApprovals approved" trust-status check). **The first real `SubmitAdapter` (GoFractional) is paused, not shipped** — live-verified with the owner directly that GoFractional's job-detail page still shows a Cloudflare verification challenge even from a real, authenticated, human-worked session; "no `SubmitAdapter` registered" is the correct, safe, fully-tested terminal state every pair reaches today. See `.pHive/epics/graduated-auto-fire-trust/stories/gofractional-submit-adapter.yaml`'s `pause_note` for the live-verified finding and a likely real fix (a persistent, console-attached browser session, structurally referenced from the owner's prior tool) flagged for a future story.
 - [x] Severity-tiered issue signaling (`notifications-epic`) — a durable, deduped `issues` store (`src/lib/notify/issues.ts`: `raiseIssue()`/`resolveIssue()`/`listIssues()`, `warning`/`error`, dedupe-on-`(source, title)` against already-open issues only, reusing `src/lib/notify/desktop.ts`'s existing best-effort desktop notification unmodified) wired into three real, already-existing failure paths — the scheduler's per-source fetch errors, `runAutoDraft()`'s drafting failures (both `warning`), and `attemptAutoFire()`'s evaluation/submit failures (`warning`/`error` — a real submission attempt failing is a materially bigger deal) — plus a `/issues` dashboard page and a nav badge (`src/app/issues-badge.ts`, pure/tested: hidden at zero open, amber for warnings-only, red whenever any error is open). This is the general "flag it, don't fail silently" mechanism the owner asked for after the GoFractional Cloudflare-verification finding above — the paused submit adapter itself will report through this once it resumes. Also fixed a real regression this epic's own testing caught live: several pre-existing scheduler tests were silently writing fixture rows to the real production database once `runAutoDraft()`'s new call site gave their store-unaware error mocks a real side effect — `vitest.setup.ts` now sets a global throwaway `XDG_DATA_HOME` default (not `GIGRADAR_DB_PATH`, which would have conflicted with `src/mcp/__tests__/server.test.ts`'s own child-process isolation) so no test can touch the owner's real database again, even incidentally.
 - [x] True 1-click macOS installer + real auto-update (`tauri-installer` epic, 4 stories) — a third runtime mode alongside browser/Electron: a real, double-clickable `.app`/`.dmg` (`src-tauri/`). `tauri-bare-packaged-app`: the Tauri shell spawns a bundled, PINNED Node sidecar (never Node-SEA/`pkg`-compiled — native-binding robustness for `node:sqlite`/Playwright, a deliberate deviation from Tauri's own official sidecar tutorial, documented in `src-tauri/src/lib.rs`) running gigradar's `.next/standalone` server, polls for real TCP readiness, and only then opens a window — same "no window before the server is confirmed up" discipline as "Two runtime modes" below. `tauri-chromium-sidecar`: Playwright's Chromium bundled too, zero code changes needed in `browser-session.ts` (`PLAYWRIGHT_BROWSERS_PATH` transparently respected, live-verified). `tauri-ci-release-pipeline`: `.github/workflows/tauri-release.yml` — pushing a `vX.Y.Z` (prod) or `vX.Y.Z-dev.N` (dev channel) tag builds and publishes a `.dmg` to GitHub Releases via `tauri-action`. **Two distinct "signing" concepts, easy to conflate:** the update BUNDLE carries a real Tauri-updater ed25519 signature (the local test keypair described below, verified by `tauri-plugin-updater` before applying an auto-update) — that part is real and working. The `.app`/`.dmg` itself is **not** Apple-code-signed or notarized (no Apple Developer ID certificate configured) — it's ad-hoc signed only, so macOS Gatekeeper still blocks first launch with the standard "unidentified developer" dialog; `xattr -cr /Applications/gigradar.app` clears the quarantine flag and lets it run (or right-click → Open once from Finder). Real Apple signing/notarization is a later, owner-gated step (needs the owner's own Apple Developer Program enrollment), same class of gate as Google OAuth client credentials — not something this repo/assistant can self-serve. Documented for installers in README.md's Install section, `docs/index.html`'s Install step, and every release's own notes (`tauri-release.yml`'s `releaseBody`).
 
@@ -564,11 +602,18 @@ than assume this one generalizes.
 - [x] App icon picker (`icon-picker` story) — `Config.appIcon` (optional, defaults to `"iso-radar"`), an id into `src/lib/app-icons.ts`'s `APP_ICONS` registry (the original hand-drawn `"classic"` mark plus 10 Gemini-generated candidates). Drives the web app's favicon (`layout.tsx`'s `generateMetadata()`, reading raw config server-side) and a small nav-header mark, plus the desktop app's bundle icon (`src-tauri/icons/`, regenerated from the same source via `npx tauri icon`). A visual picker grid lives in `/config`'s new "Appearance" section, with a link to vote/suggest more on GitHub Discussions.
 - [x] Dashboard table rebuilt on TanStack Table (`src/app/dashboard-client.tsx`) — replaces the prior hand-rolled `<table>` + top filter panel. Every column now has both a sort control and its own filter control in the header: independent title/company text filters (previously one combined search box), tier/source/status filters, a min-rate threshold, a max-weekly-hours threshold, and a seen-within-window preset (24h/7d/30d) — the last three genuinely new. Sorting reuses `dashboard-sort.ts`'s `compareByField()` domain logic (tier/status rank, nullable-last, stable) unchanged via a thin `sortingFn` adapter.
 - [x] LLM+Playwright profile-assist, 3 autonomy modes (`profile-assist` epic) — `src/lib/apply/profile-suggest.ts` (single-shot suggest) and `src/lib/apply/profile-assist-loop.ts` (multi-turn `guided`/`full-auto` tool-use loop, ref-validated click/fill), at `/profile-assist`. See "LLM+Playwright profile-assist" below.
-- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), 5 tools over stdio. See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
+- [x] MCP server (`agent-integration` epic) — `src/mcp/server.ts` (`npm run mcp`), tools over stdio (PANT-1556 extended the original 5; MCP Apps, content, applications, submit policy and answer memory since). See "Agent integration: MCP server" below and [`docs/mcp-setup.md`](./mcp-setup.md).
+- [x] Pantheon adapter (`pantheon-adapter` story, PANT-1207) — `/api/pantheon/*`: trigger a run, read its status, read the shortlist with per-rule reasons, stage a draft and request policy-controlled submission; credentials via Pantheon's secrets facade. See "Pantheon adapter" below and [`docs/pantheon-adapter.md`](./pantheon-adapter.md).
 - [x] Real-Chrome spawn-then-attach + Portunus session backend + LLM capture-readiness check (`oauth-session-capture-v2` epic) — `src/lib/auth/real-chrome.ts`, `src/lib/auth/session-backend.ts`, `src/lib/auth/capture-guidance.ts`. Fixes Google OAuth rejecting Capture Login under `chromium.launch()`'s automation fingerprints. See "Real-Chrome sessions + Portunus backend" below.
 - [x] Custom, config-only LLM-driven `Source` adapters (`llm-custom-sources` epic) — `SourceConfig.kind: "custom-llm"`, `src/lib/sources/custom-llm-source.ts`, `src/lib/sources/custom-source-recipe.ts` (cached-selector-recipe fast path, LLM-derivation fallback), a "Custom (LLM)" toggle + "Test extraction now" in `/config`. The core/user-layer boundary fix this doc's own opening rule has been pointing at since the first epic — an owner adds ANY site with zero edits to this repo. See "Custom LLM sources" below.
 - [x] Verification-challenge detection + in-UI human co-pilot (`verification-copilot` epic) — `src/lib/sources/verification-challenge.ts`'s `VerificationChallengeError` (wired into `withBrowserSession()`), a distinct `"Needs human verification"` issue, and `src/lib/auth/verification-copilot-session.ts` powering "Open browser to help clear it" in `/issues`. See "Verification-challenge co-pilot" below.
 - [x] Opt-in auto-draft-on-scan (`auto-draft-on-scan` epic) — `Config.autoDraftOnScan`, capped per cycle, wired into the scheduler right after a successful scan cycle; reuses `assisted-apply-drafting`'s `generateDraft()`/`stageApplication()` foundation unchanged. See "Scheduler" below.
+- [x] Rate-aware match bands, band filter on every gig list, tunable at `/config/match-quality` (rate-band-match-quality epic). See "Match bands, rank buckets and gate reasons" above.
+- [x] Rule-based rank buckets with an opt-in AI overlay, settings at `/config/rank-buckets` (rank-buckets epic).
+- [x] Per-rule gate reasons in the gig detail panel and the All Gigs ⚠ tooltip (`gate-reasons-in-dashboard` story).
+- [x] Axial Search public source (`src/lib/sources/axialsearch.ts`, `auth: "none"`) and a BTG custom-source preset (`src/lib/sources/source-presets.ts`).
+- [x] Session keepalive (`src/lib/auth/session-keepalive.ts`): the scheduler opens each browser-session source in `KEEPALIVE_TARGETS` (GoFractional, A.Team, Wellfound) every 10 minutes (`DEFAULT_KEEPALIVE_INTERVAL_CRON`), dwells so the site can refresh its own session, saves the refreshed storageState, and backs off dead sessions. Best effort: a hard server-side expiry still needs a new Capture Login.
+- [x] One shared real-Chrome session across Capture Login, the verification co-pilot and profile-assist; unattended scans reach the real-Chrome self-heal tier headlessly; `closeRealChrome()` verifies the process is gone and escalates if not.
 
 ## Running the dashboard
 
@@ -658,7 +703,43 @@ leaves no orphaned `next-server` process behind, and launching with port
 3000 already occupied by an unrelated real service (not gigradar) falls
 back to a free port and starts successfully instead of failing outright.
 
-## The dashboard (`src/app/page.tsx`) and the giglist (`src/app/gigs/`)
+## The local fallback page (`src/app/page.tsx`, PANT-1559)
+
+The UI is T3 Code threads over the MCP server (`docs/t3-integration.md`).
+gigradar itself serves one page for what must work offline or must not
+pass through a model, at `/`:
+
+- **Needs you** (`issues/issues-client.tsx`): open issues, the
+  verification co-pilot, Retry source.
+- **Connections, automation and LLM key** (`config/config-client.tsx`,
+  rendered with `sections={["connections", "automation", "llm"]}`):
+  Google connection, sources with Capture login, auto-fire rules with the
+  kill switch, the apply profile, the LLM key form. The form's draft state
+  still carries every `Config` field, so Save writes back the sections
+  whose editors are gone unchanged (pinned by
+  `tests/e2e/fallback-page.spec.ts`).
+- **Gmail** (`config/mail-client.tsx`).
+- **Approved drafts** (`fallback/approved-drafts.tsx`): copy-ready text,
+  Copy, and Mark submitted (`markSubmittedAction`), the one draft write
+  the page keeps.
+- **Gigs** (`fallback/gig-rows.ts`): read-only, open green and yellow
+  gigs, green first, capped at `FALLBACK_GIG_LIMIT`.
+
+Every gig and draft has an "Open in T3" link (`open-in-t3-link.tsx`,
+`src/lib/t3/prompt-link.ts`). The page reads config with
+`readRawConfig()` only. Server actions revalidate `/`.
+
+Still served alongside it: `/pipeline`, `/gigs/[key]/interview`, `/apply`,
+`/applied`, `/content`, `/evals`, `/profile`, `/profile-assist`.
+
+The sections below that describe the dashboard, the giglist, Today, the
+`/config` section pages, the setup wizard, `/metrics`, `/issues` and
+`/drafts` are history: those routes and their components were removed in
+PANT-1559. They stay because the `src/lib` behaviour they explain
+(gating, bands, drafts, issues, config saving) is unchanged and is what
+the MCP tools call.
+
+## History: the dashboard (`src/app/page.tsx`) and the giglist (`src/app/gigs/`), removed in PANT-1559
 
 Two separate routes, deliberately — owner's own correction that landed the
 split: "the table view IS NOT THE DASHBOARD — that is our giglist or all
@@ -679,12 +760,12 @@ gigs — dashboard is a mix of metrics, charts, the last scan, etc."
   server-side (`now = Date.now()`) and passed down as a prop, never called
   client-side during render, to avoid the hydration mismatch
   `metrics/page.tsx` hit once doing exactly that.
-- **`SyncStatusDropdown`** (`src/app/sync-status-dropdown.tsx`,
-  `sync-status-dynamic-per-source` story): a single dropdown on the giglist
-  routes listing every source with a real `reconcile*Statuses()` adapter —
-  driven by `sync-status-registry.ts`'s `SYNC_STATUS_SOURCES`, not
-  hardcoded JSX. Adding a new adapter needs one registry entry, no UI
-  changes.
+- **`SyncStatusDropdown`** (`src/app/sync-status-dropdown.tsx`): one menu
+  on the giglist routes listing every registered status tracker
+  (`syncStatusSources()` in `sync-status-registry.ts` reads
+  `listTrackers()` on the server). Each item calls
+  `reconcileTrackerAction(trackerId)`. A new tracker appears with no UI
+  change. See "Status trackers" below.
 
 `src/app/gigs/page.tsx` calls `listGigs()` (no filter, so the full stored
 set) once per request and passes it straight to
@@ -754,6 +835,12 @@ action) for every Server Action in this app to follow, including
    mutation invalidates.
 
 ## The config editor (`src/app/config/`)
+
+> PANT-1559: only the Connections, Automation and LLM key sections of this
+> form still render, on the local fallback page. The `/config` routes, the
+> section dashboard and the other editors described below were removed;
+> those settings are edited with `save_config_section` and the other MCP
+> config tools.
 
 Covers the full `Config` shape (`src/lib/types.ts`): Profile, Groups (each
 with its own Needs/engagementProfiles/RoleArea/tierScoring/aiVerify),
@@ -1159,6 +1246,11 @@ failure).
 
 ### The draft review/approve UI (`draft-review-ui` story)
 
+> PANT-1559: `/drafts` was removed. Drafts are reviewed, edited and
+> approved in T3 (`open_draft`, `update_draft_content`, `set_draft_status`);
+> the store functions and server actions below are unchanged, and the
+> fallback page keeps Mark submitted.
+
 Wires the foundation above into a real UI — `/drafts` plus a "Generate
 draft" entry point on the dashboard.
 
@@ -1435,16 +1527,12 @@ not a public tool you can install. This section documents an
 owner-selectable alternative to the local AES-256-GCM vault for storing a
 captured browser session — never a forced migration, gracefully absent
 (not broken, and never shown in the UI at all) for OSS users without
-Portunus installed. If you'd rather store sessions in your own secrets
-backend (1Password CLI, Vault, etc.), `session-backend.ts`'s
-`SessionBackend` union is the extension point to fork/add a case to today;
-a real registered-plugin interface for this is a reasonable follow-up, not
-yet built.
-`isPortunusAvailable()` runs a real, live `portunus --version` check
-(cached per-process, never assumed) before anything tries to use it.
-`sessionBackendFrom(cfg)` resolves `SourceConfig.settings.sessionBackend`
-(`"local"`, the default when absent, or `"portunus"`; throws on any other
-value). `writeSessionViaPortunus()`/`readSessionViaPortunus()` shell out to
+Portunus installed. The `SessionBackend` interface in `session-backend.ts`
+defines session reads and writes. The factories in `session-store.ts`
+implement the contract for local encrypted files, the Portunus CLI and
+the Pantheon secrets facade. `sessionBackendFrom(cfg)` resolves
+`SourceConfig.settings.sessionBackend` (`"local"` by default, `"portunus"`,
+or `"pantheon"`; throws on an invalid value). `writeSessionViaPortunus()`/`readSessionViaPortunus()` shell out to
 `portunus session store/load <site> <account> --stdin` — the session JSON
 is piped via stdin on write and read back from Portunus's own 0600 tempfile
 on load (deleted immediately after reading), **never** as a command-line
@@ -1455,6 +1543,36 @@ storageState shape check `browser-session.ts`'s `readStorageStateFile()`
 uses (`isStorageStateShape()`, exported for exactly this reuse). Never a
 silent fallback: a Portunus failure is a real, surfaced error — a caller
 that wants "try Portunus, fall back to local" must implement that itself.
+
+### Session refresh and sign-in alerts (PANT-1845)
+
+- **Refresh.** `keepAliveSession()` (`session-keepalive.ts`) now writes a
+  Portunus-backed session back to Portunus, and only after the site's own
+  `isAuthenticated` check passes again and the scoped state still has
+  cookies; otherwise it throws "sign in again" and the stored record is
+  left alone. A Portunus-backed keepalive uses the captured account only
+  (`BrowserSessionOptions.snapshotOnly`), with no recovery through another
+  browser profile. The local backend is unchanged. Callers: the
+  scheduler's keepalive job, and the MCP `run_scan` tool, which after a
+  scan refreshes each enabled, Portunus-backed `KEEPALIVE_TARGETS` source
+  whose scan did not error (about 20s of dwell per source). `run_scan`
+  returns the ids of the sources whose refresh failed in
+  `sessionRefreshFailures`, never the error text or any session data.
+- **Readiness and expiry.** `inspectSession(cfg)` (`session-readiness.ts`)
+  returns `readiness` plus two deadlines without opening a browser:
+  `vaultExpiry`, the Portunus record's retention deadline
+  (`readSessionWithExpiryViaPortunus()`), and `cookieExpiry`, the earliest
+  persistent expiry among the cookies named in
+  `settings.sessionExpiryCookieNames`. It reads expiry timestamps, never
+  cookie values. `checkSessionReadiness()` is the same check reduced to
+  the readiness value.
+- **Alerts.** The dashboard's `SessionAlerts` server component
+  (`src/app/session-alerts.tsx`) reads the raw config, and for each enabled
+  source shows "Sign in needed" (no usable session, or a deadline passed)
+  or a warning within seven days of the earlier deadline, with a link to
+  a T3 sign-in draft, the site's own sign-in page for sources that offer
+  Google sign-in, and the Connections page. A site can revoke a session
+  before either deadline, so the alert is a prompt, not a guarantee.
 
 ### `src/lib/auth/capture-guidance.ts`
 
@@ -1472,7 +1590,293 @@ framing `profile-suggest.ts`'s `buildPageSnapshotBlock()` established,
 reused verbatim in spirit (a byte-for-byte copy, since this file's version
 isn't imported as a shared utility).
 
+## Ladders (`src/lib/sources/ladders.ts`, `ladders-parse.ts`, `linkedin-repost.ts`, PANT-1960)
+
+Ladders listings reach gigradar three ways: the signed-in matches feed and
+job search, Ladders alert emails, and Ladders reposts on LinkedIn. All
+three key a listing by its Ladders job id, which
+`store/listing-identity.ts` reads as `ladders:<id>` from the listing URL or
+its `Gig.applyUrl`. The store links listings that share a listing id, so the
+three paths make one gig, not three.
+
+- **The source** (`ladders`, `auth: "browser-session"`,
+  `browserPreferred`, `incremental`). It reads `/jobs/matches` and
+  `/jobs/search-jobs` with a captured session (`settings.sessionStatePath`
+  or the Portunus backend). The card reader is a `pageExtractor`, so the
+  `source-browser-snapshot` path can run it too. Each card gives the title,
+  employer, pay range (`parseLaddersPay`: "$150K - $200K", "$180K+",
+  "$95/hr"), location and remote flag, and the Ladders job id from the
+  `/job/<slug>_<digits>` link. Links to paid services do not match that path
+  and are never read as listings. A scan with zero cards throws, so a markup
+  change shows up as a scan error, never as an empty result.
+- **Alert emails** (`parseLaddersAlertEmail`). The Gmail digest source
+  parses mail from `theladders.com` without the LLM. It handles new-match,
+  "<Company> is hiring" and pay-band digests. A company-hiring email names
+  the employer once, and every listing in it inherits that name. A pay-band
+  email's band is used as the pay floor only when the listing shows no pay
+  of its own.
+- **LinkedIn reposts**. A LinkedIn job whose company is "Ladders" is a
+  repost. `enrichLaddersReposts` (from `linkedin.ts` and `linkedin-feed.ts`,
+  at most `MAX_REPOST_DETAILS` per scan) reads the public posting page. From
+  it the repost takes the pay, the industry hint
+  (`raw.ladders.industryHint`), the closed banner and the off-site Apply
+  URL. That URL becomes `Gig.applyUrl`, so the repost merges with the direct
+  Ladders listing. "Ladders" is cleared as the company, because it is the
+  reposter, not the employer.
+- **Closed postings** (`Gig.closed`). Two notices count:
+  - "Not currently accepting applications" on LinkedIn.
+  - The Ladders closed state on a card, an email or a posting.
+
+  Either is a positive signal. `recordScan` flags the stored gig
+  unavailable on that scan even for an incremental source, and it never
+  inserts a closed gig it has not seen before.
+- **The apply driver** (`apply/engine/drivers/ladders.ts`): see the
+  Ladders entry under "Apply engine".
+- **Not live-verified.** No Ladders account was available while this was
+  built. The page URLs, the login and profile paths in `origins.ts`, the
+  card, email and form markup, and LinkedIn's posting-page selectors are all
+  written against invented fixtures. Confirm them against live pages before
+  relying on them.
+
+## Aggregator boards with their own matching (`src/lib/sources/match-board.ts`, `match-board-setup.ts`, `match-board-check.ts`, PANT-1961)
+
+TalentHop (`talenthop.ts`) and Jobgether (`jobgether.ts`) rank every job
+against a resume and preferences stored on the board itself. Such a board
+is only as good as its own setup. With no resume, or preferences that say
+"junior, hybrid, internship", its matches page fills with unrelated roles
+and the roles that fit get a low score. Their listings mostly link out to
+the employer's own ATS, which is where the application happens.
+
+- **The source.** Each board is a `MatchBoardSpec` (id, origin, matches
+  and preferences pages, listing path) passed to `defineMatchBoard()`.
+  Adding a board means writing a spec and calling `registerSource()`; the
+  extractor and the check stay as they are. The source is
+  `auth: "browser-session"`, `browserPreferred` and `incremental` (a matches
+  page is a ranked slice, so a listing missing from it proves nothing). It
+  reads the signed-in matches page through `settings.cdpUrl` (an attached
+  browser) or a stored session (`settings.sessionStatePath` or the session
+  backend). It throws when none of them is set. `settings.pageUrls` and
+  `settings.preferencesUrls` override the page URLs per install.
+- **The card reader** (`extractMatchCards`, a `pageExtractor`) runs in the
+  live page and on saved HTML.
+  - A card is the smallest element around a listing link that holds no
+    other listing link.
+  - From each card it reads the title, employer, pay, location / remote
+    flag, the board's match score ("92% match", `data-match-score`,
+    "4.5/5", "0.92"), the closed notice and the out-link.
+  - A listing id must contain a digit, so menu routes such as `/jobs/saved`
+    are never read as listings.
+  - Zero cards throws, so a markup change shows up as a scan error.
+- **The board's score** is stored as `Gig.boardMatchScore` (0-100, column
+  `board_match_score`), with the board that gave it in
+  `Gig.boardMatchSource` (column `board_match_source`). When the board's
+  listing merges into a gig another source stored first, the score is
+  written onto that gig (and the primary source's later scans keep it);
+  nothing else of the gig is overwritten. The dashboard's score column,
+  the gig panel and the shortlist app's row line show it beside
+  gigradar's own score, labelled with the board. It is never read by the
+  gate, the tiering or the sort.
+- **The employer ATS link.** The out-link is unwrapped from the board's
+  redirect (`redirect=`, `dest=`, `url=`) by `resolveJobUrl()` and stored
+  as `Gig.applyUrl`. A redirect to an unknown host is kept as it is.
+  `listingIdsOf` adds the ATS job identity (e.g. `greenhouse:4012345`), so
+  the board gig merges with the same job from any other source.
+  `enqueueGigForApply` queues it at `applyTargetUrl(gig)`, which is the ATS
+  URL whenever `applyUrl` names an ATS job. The apply loop therefore uses
+  that ATS's driver and never the board.
+- **The setup check** (`checkMatchBoardSetup`, pure) reads the board's
+  preferences page with `extractBoardPreferences`. That covers checked
+  boxes and radios, selected options, filled inputs and pressed or
+  selected chips, each under its group's label, plus the resume area. The
+  check compares them with `expectedBoardPreferences(config)`:
+  - roles come from `profile.roles`;
+  - the pay floor comes from `applicationTerms`, else the lowest
+    engagement-profile `minRate` (annual first);
+  - work mode is "remote" when every group is `remoteOnly`;
+  - seniority comes from the role titles;
+  - schedule comes from the engagement types;
+  - location is `homeBase.city` when not remote-only.
+
+  The source's `settings.expect` overrides any of them. The check also
+  flags match scores that look unconfigured: none shown, all equal, a
+  median below 50, or 30% or more entry-level titles. Each finding names
+  the board's own setting label and the exact change to make.
+- **Running it.** `npm run sources:board-check -- --source jobgether`
+  checks the live board. Pass `--preferences <file>` / `--matches <file>`
+  for saved pages, `--scores-only` to skip preferences, `--json` for JSON.
+  Without a matches page it scores the board's stored gigs
+  (`listBoardGigs`), including its listings merged into another source's
+  gig. The command exits 2 when there are findings. The MCP tool is
+  `check_board_setup`. Both raise one warning issue (source
+  `board-setup:<id>`, so a successful scan does not resolve it) listing
+  the settings to change, and resolve it once the board is set up right.
+  Config is resolved (`loadConfig()`) only for a live page read; otherwise
+  the raw document is used.
+- **Not live-verified.** No TalentHop or Jobgether account was available
+  while this was built. The page URLs, the TalentHop job path and all the
+  card and preferences markup are written against invented fixtures
+  (`src/lib/sources/__tests__/fixtures/talenthop-*.html`,
+  `jobgether-*.html`). Confirm them against live pages before relying on
+  them.
+
+## Major job boards (`src/lib/sources/job-boards.ts`, `trackers/job-boards.ts`, `apply/engine/drivers/job-board-apply.ts`, PANT-1963)
+
+Indeed, ZipRecruiter, Dice, Glassdoor, Built In and Wellfound are both
+sources and trackers. Indeed and ZipRecruiter also have submit drivers for
+their one-click apply. Every listing is keyed by
+`store/listing-identity.ts` `jobBoardListing()` as `<board>:<id>`: Indeed
+`jk`, ZipRecruiter `jid` or `/k/l/<id>`, Dice's job-detail id, Glassdoor
+`jl`, Built In's numeric job id, and Wellfound's job id. The source, the
+tracker and the dedupe all read the same id.
+
+- **Sources** (`job-board-sources.ts`; Wellfound in `wellfound.ts`).
+  - Each is `auth: "browser-session"`, `browserPreferred` and
+    `incremental`. It needs `settings.sessionStatePath` (a captured
+    storageState file) or the Portunus session backend. Without either,
+    the scan throws with a pointer to this section. Built In's signed-in
+    pages are a separate source, `builtin-signed-in`, so the public
+    `builtin` source keeps working with no session.
+  - Each source reads the board's recommended feed and a remote search by
+    default (`pageUrls` in each `*_SPEC`). The owner adds their own search
+    pages in `settings.searchUrls`, as a string or a list. A search query
+    is the owner's data, so the core ships none. URLs off the board's own
+    host, plain http and URLs with userinfo are dropped.
+  - One spec-driven card reader (`extractJobCards`, a `pageExtractor`)
+    serves every board. A card is the largest element around one listing
+    link that holds no other listing link. Each card gives:
+    - the title, employer, pay and location, with the remote flag;
+    - the board job id;
+    - the employer's ATS link, when the card shows one. Wrapped out-links
+      (`url=`, `dest=`...) are unwrapped. The link becomes `Gig.applyUrl`.
+    - whether the card offers the board's one-click apply
+      (`raw.oneClick`);
+    - the closed state.
+  - Nav, header and footer links are skipped. Zero cards throws, so a
+    markup change shows up as a scan error, never as an empty result.
+  - The extractor declares no named helpers, because tsx's `keepNames`
+    would wrap them in a `__name` call the live page does not have.
+    `sources/__tests__/job-boards.test.ts` checks this through esbuild.
+- **Trackers** (`trackers/job-boards.ts`; Wellfound's live-verified one
+  stays in `trackers/wellfound.ts`).
+  - Each reads the board's applied list (`listUrl`) with the source's
+    session. Built In's tracker reads `builtin-signed-in`'s session.
+  - One row per listing link gives the title, employer, status label, date
+    and job id. The reconciler matches a row to a stored gig by job id
+    first, so a public Built In gig matches the signed-in applied list.
+  - Labels are `COMMON_LABELS` plus each board's own. An unknown label is
+    reported verbatim, never guessed.
+  - A page that is not the list (the board redirected to sign-in) throws.
+    So does a list with no rows and no empty-list message.
+- **Cross-board dedupe.** One job is one gig:
+  - `store/gigs.ts` `linkDuplicateGig` links a new listing to a stored gig
+    that shares a listing id: the board id, or the employer ATS posting
+    from `atsListingId()` on `url` or `applyUrl`.
+  - When either gig comes from a job board (`JOB_BOARD_SOURCE_IDS`), it
+    also links on the same employer and normalised title
+    (`sameCompanyRole`), even before anyone applied. On other sources that
+    match still needs an earlier application.
+  - On the apply side, `apply/dedupe.ts` `findDuplicateApplication` treats
+    an application to a gig that shares a listing id as a duplicate at any
+    age. This sits beside PANT-1964's job-URL identities. So a second
+    board's copy of a job already applied to is closed as `duplicate` when
+    it is claimed.
+- **Submit drivers** (`drivers/job-board-apply.ts`): Indeed Apply and
+  ZipRecruiter 1-Click. See the entry under "Apply engine". A posting that
+  applies on the employer's site is refused by the board driver and is
+  applied through `gig.applyUrl` with that ATS's own driver.
+- **Not live-verified.** No signed-in session on any of these boards was
+  available while this was built. These were all written against invented
+  fixtures:
+  - the page and list URLs, and the login paths in `origins.ts`;
+  - the listing URL shapes;
+  - the card, applied-list and apply-form markup;
+  - the status and control wording.
+
+  Confirm them against live pages before relying on them.
+
+## Free-tier long-tail boards (`src/lib/sources/free-boards.ts`, PANT-1965)
+
+Remotive, Himalayas, We Work Remotely, Lensa, Jooble, SimplyHired and
+Hiring Cafe are sources only. They are read on free tiers, and they are
+read-only.
+
+- **Feeds** (`auth: "none"`, `incremental`).
+  - Remotive reads its public JSON API, Himalayas its JSON API, and We
+    Work Remotely its RSS feed.
+  - The owner can point a source at other feeds on the same board with
+    `settings.feedUrls`. URLs off the board's own https host, and payment
+    routes, are dropped.
+  - Each gig links back to the board's own listing, as Remotive's terms
+    ask.
+  - The default feeds are one programming category each. Remotive asks
+    for at most about four reads a day, so schedule accordingly.
+- **Browser boards** (`jobBoardSource`, the same reader as "Major job
+  boards").
+  - Lensa, Jooble, SimplyHired and Hiring Cafe answer a plain fetch with a
+    bot wall. They are read from public pages or the owner's free signed-in
+    session, through `settings.sessionStatePath` or Portunus. The browser
+    extension's page extractor reads them too.
+  - Owner searches go in `settings.searchUrls`.
+- **Employer ATS link.** The employer's ATS link becomes `Gig.applyUrl`
+  wherever the board shows one: a card link, Himalayas'
+  `applicationLink`, or a link in a feed description.
+- **Free-only.**
+  - No source subscribes, starts a trial, enters payment details or clicks
+    an upsell. The sources only GET pages and read them, and
+    `free-boards.test.ts` checks the source text for click, fill and POST
+    calls.
+  - A card or feed item gated behind payment (`PAYWALL_PATTERN`: "upgrade
+    to apply", "premium members only", a `/pricing` link on the card...)
+    is stored with `Gig.paywalled` (the `gigs.paywalled` column). A free
+    account wall and an upsell button next to a free listing are not
+    paywalls.
+  - A list page that lands on a payment route (`isPaymentPath`) is
+    skipped. A scan whose every page did so throws instead of reporting
+    an empty result. A feed answering 402, or redirecting to a payment
+    page, throws.
+  - `evaluateAutoFire()` refuses a paywalled gig unless the employer's ATS
+    link is known. Agents get the same answer through `check_submit`.
+- **Read-only, and the off switch.**
+  - No SubmitAdapter or engine driver is registered for these boards, so
+    there is no board-side apply. A gig is applied through its employer
+    ATS link and that ATS's own driver.
+  - Each board is its own `sources[]` entry, so `enabled: false` turns it
+    off.
+- **Dedupe.**
+  - Every board is in `JOB_BOARDS`, and listings are keyed by
+    `jobBoardListing()`:
+    - Remotive: the numeric job id, with remotive.io folded into
+      remotive.com;
+    - Himalayas: `company/slug`;
+    - We Work Remotely: the listing slug;
+    - Jooble: `/desc/<id>`;
+    - SimplyHired: `/job/<id>`;
+    - Lensa: the trailing job id;
+    - Hiring Cafe: `/viewjob/<id>`.
+  - So a repost merges with any other board's copy, on the same ATS
+    posting or the same employer and normalised title. A merged copy is
+    refused a second application.
+- **Verified live, 2026-12-05.** The Remotive and Himalayas JSON feeds and
+  the We Work Remotely RSS feed answered a plain GET, and their field names
+  and listing URL shapes come from those responses.
+- **Not live-verified.**
+  - Lensa, Jooble, SimplyHired and Hiring Cafe (403 to a plain GET):
+    their page URLs, card markup, listing URL shapes (Jooble's comes from
+    its robots.txt), and the sign-in and profile addresses in `origins.ts`.
+  - The paywall wording on every board.
+
+  All of these were written against invented fixtures. Confirm them
+  against live pages before relying on them.
+
 ## Custom LLM sources (`llm-custom-sources` epic)
+
+**Workday sites skip all of this (#463).** A custom source whose `url` is
+`https://<tenant>.wdN.myworkdayjobs.com/<site>` is read from the site's
+public JSON endpoint (`POST /wday/cxs/<tenant>/<site>/jobs`,
+`src/lib/sources/workday-cxs.ts`): no browser, LLM credential, recipe or
+sign-in. The search text and filters in the URL are kept. At most 1000
+openings are read; a page that fails after others were read throws a
+`PartialSourceFetchError`. `customAuth: "browser-session"` opts out.
 
 The biggest fix to this repo's core/user-layer boundary rule since it was
 written: an owner can point gigradar at **any** job site — Monster, a niche
@@ -1623,6 +2027,10 @@ established. "I'm done" (`finishCopilotSessionAction`) always closes the
 browser session AND resolves the issue together, in one action — never one
 without the other.
 
+An `"Application needs human verification"` issue from the apply loop gets
+the same co-pilot, keyed on the issue's `applyQueueId` instead of a source:
+see "Challenges go to the person" under the apply loop below.
+
 ## LLM+Playwright profile-assist (`profile-assist` epic)
 
 Populates `Profile.roles`/`Profile.skills`/apply-profile fields with the
@@ -1653,18 +2061,2554 @@ underlying mechanisms rather than three forked implementations:
   human approval before a mutating action, full-auto doesn't. A hard
   per-session turn cap (`MAX_TURNS = 40`) bounds a runaway loop's cost.
   Same `globalThis`-pinned session-state idiom as `session-capture.ts`.
+  The intentional guardrails on each model call, kept by the PANT-2171
+  harness audit:
+  - `MAX_TURNS` bounds model calls and live browser actions per session.
+    A turn that fails still counts toward it.
+  - `max_tokens: 16000` bounds each turn's cost. Claude Opus 5 thinks by
+    default and the ceiling covers thinking plus the tool call, so it is
+    sized above the tool call alone.
+  - `tool_choice: {type: "any", disable_parallel_tool_use: true}` makes
+    each turn exactly one tool call, which the approval and
+    client-fulfillment states depend on. Claude Opus 5.5, Sonnet 5.5 and
+    Fable 5.1 reject a forced `tool_choice`; moving the loop to one of them
+    means `auto`, a prompt instruction, and a retry when no tool call
+    comes back.
+  - A `refusal` or `max_tokens` stop raises an error and leaves the
+    partial response out of the history, so the turn can be retried.
+  - Ref and coordinate validation, guided-mode approval, and the
+    instruction to fill only values found in the applicant data.
+
+## Submit policy (`src/lib/apply/submit-policy.ts`, `autofire.ts`, `submit-runner.ts`)
+
+Whether and when an application is sent is the owner's setting,
+`Config.submitPolicy`, not a rule of the core:
+
+| Mode | Meaning |
+| --- | --- |
+| `manual` | gigradar never submits. The owner applies and records it. |
+| `on-approval` | A draft is submitted when the owner approves it. No tier/band check: the owner approved that draft. |
+| `graduated` | The `Config.autoFire` rules decide (per source/tier, after `minApprovals` approvals; then green + in-band). An omitted policy means this, so configs from before the policy existed behave the same. |
+| `auto` | A gig that passes the checks is submitted with no per-draft approval. Fit check: tier in `autoTiers` (default green) and, unless `requireInBand: false`, in-band for the same group (the group an override named, when one did). Today the scheduler only attempts this right after it auto-drafts a green, in-band gig; drafts that already exist, or that a cap, dry run or failure held back, are not retried on a later cycle (tracked in #263). A tier-scoped override narrows, never widens: an `auto` override for a tier only fires when that tier is also in `autoTiers`. |
+
+`submitPolicy.default` is the mode; `overrides` (matched on
+`sourceId`/`tier`/`groupId`, first match wins) change it per gig.
+`dailyCap` caps the applications recorded in a rolling 24h, counted
+across every source and channel, for `on-approval` and `auto`; omitted, it
+defaults to 3 (`DEFAULT_SUBMIT_DAILY_CAP`), and an override's own
+`dailyCap` takes precedence for the gigs it matches
+(`resolveSubmitDailyCap()`; `graduated` uses each rule's own, counted the
+same way). `dryRun` records passing
+decisions as not fired and sends nothing. `autoFire.killSwitch` stops
+every mode. An agent (MCP `engage_kill_switch`/`set_submit_policy`) may
+turn it on but never off; only the owner clears it, from the dashboard,
+and every change records `killSwitchSetBy` (`owner`/`agent`) and
+`killSwitchSetAt` (`src/lib/apply/kill-switch.ts`, enforced again in
+`saveConfig`). The scheduler re-reads the config at the start of every cycle,
+so a kill switch or policy change reaches a running scheduler on its next
+cycle; if that reload fails the cycle is skipped.
+
+- **One decision engine.** `evaluateAutoFire(gigKey, config, {channel})`
+  resolves the mode, then runs the shared checks: kill switch, a
+  `SubmitAdapter` for the source (skipped for `channel: "agent"`, a caller
+  that submits by its own means, e.g. an agent filling the form in a
+  browser), a draft that isn't rejected or in flight and passes the content
+  sanity check, a fresh gig, the daily cap. Every call writes one
+  `autofire_decisions` row with its reasons.
+- **One runner.** `attemptSubmit()` (`submit-runner.ts`) evaluates, then
+  `reserveApplicationSubmission()` (marks the draft `submitting` and holds
+  a slot under the cap, in one transaction) → the resume check (see
+  "Resume choice per role") → `adapter.prepare()` → the review screen's
+  attached file is compared → `review.submit()` → `recordApplication()`. On
+  failure the draft goes back to the status it had (a never-approved draft
+  returns to `draft`, not `approved`) and an `error` issue is raised.
+  Callers: the scheduler after an auto-draft, the MCP server's
+  `submit_application`, and approving a draft under `on-approval` from
+  the dashboard or the MCP server (`reviewDraft()`, `review.ts`).
+- **Resume choice per role** (`resume-choice.ts`, PANT-1840).
+  `chooseResume(gig, applyProfile, override)` is pure and returns the
+  resume and a one-sentence reason. Order: the owner's pick for this gig
+  (`resume_overrides` table), else the first `applyProfile.resumeRules`
+  entry whose title `pattern` or `keywords` match, else
+  `defaultResumeId`, else the only stored resume. With several resumes and
+  nothing that chooses one, the result is `none`: no fallback to the first
+  stored resume. Rules are edited in Config (Resumes) and through the MCP
+  tool `save_resume_rules`; a rule naming a resume that is not stored is
+  rejected on save. `runRadar()` puts the choice on every gig it returns,
+  inbox leads included; `stageApplication()` writes the draft against it
+  and saves `resumeId` and `resumeReason` in the draft, where the review
+  page shows them with a control to pick another resume.
+  Both submit paths enforce it:
+  - *Adapter path.* `attemptSubmit()` chooses again at send time and
+    stops if no resume is chosen or the draft was written against another
+    one. `SubmitAdapter.prepare()` receives the file (named
+    `gigradar-<content hash>.pdf`) and returns the site's review screen;
+    `submitReviewedApplication()` calls `review.submit()` only when that
+    screen shows exactly that file name (or no file when no resume is
+    stored). An adapter cannot submit without going through this.
+  - *Browser path.* `runNextApplication()` (`apply-loop.ts`) passes the
+    chosen resume to the engine as `item.resume`; with resumes stored and
+    none chosen it parks the item `needs-human` before a browser opens.
+    The LinkedIn driver's `reviewErrors()` fails the run when the review
+    step lists any file other than the chosen one, both before the policy
+    check and again right before the click. Other drivers upload the file
+    themselves and have no preselected resume to check.
+  Example with invented data (`resumeId` values come from `list_resumes`):
+  ```json
+  "applyProfile": {
+    "resumeRules": [
+      { "pattern": "\\b(ai|ml|agentic)\\b", "keywords": ["LLM", "agents"], "resumeId": "resume-ai", "note": "AI roles" },
+      { "pattern": "vp|head of|director", "resumeId": "resume-leadership" }
+    ],
+    "defaultResumeId": "resume-general"
+  }
+  ```
+- **No real `SubmitAdapter` ships in the core yet** (the GoFractional one
+  is paused, see the roadmap). Until one is registered, `auto` and
+  `on-approval` reach "no SubmitAdapter registered" on the adapter channel;
+  the agent channel (`check_submit` over MCP) is how an agent in T3 applies
+  through a browser under the same policy.
+- Rule for contributors: do not add code, tests or docs that forbid a mode
+  or make it unreachable from a surface. Guard the mechanism (everything
+  goes through `evaluateAutoFire()`), not the owner's choice.
+
+## Apply engine (`src/lib/apply/engine/`)
+
+One engine fills an application form on any applicant-tracking system. A new
+ATS is a driver plugin, not an edit to the loop (PANT-1839; the first driver,
+Greenhouse, is PANT-1857).
+
+- **Three roles** (`types.ts`):
+  - An `AtsDriver` knows one ATS's markup: `matches(url)`,
+    `snapshot(html, url)`, `plan(snapshot, answers)` and
+    `submitAction(snapshot)`. **Drivers are pure.** HTML goes in and data
+    comes out; a driver never touches a browser or the network, so it is
+    tested against saved HTML. A driver throws on a page it does not
+    understand instead of guessing a state.
+  - A `FormActuator` is the only thing that touches a browser: `open`,
+    `html`, `url`, `perform(action)`, `close`.
+    `createPlaywrightActuator(page)` (`playwright-actuator.ts`) is the real
+    one. Its `html()` returns the live DOM with typed, ticked and selected
+    state written into attributes, because `page.content()` alone does not
+    show them. `createT3PreviewActuator(tools)` (`t3-preview-actuator.ts`)
+    drives T3 Code's preview browser through its `preview_*` tools, in a
+    background tab revealed only on handoff; the `t3_apply_start` and
+    `t3_apply_step` MCP tools relay its calls through the agent
+    (`src/lib/apply/t3-relay.ts`, see `docs/t3-integration.md`).
+    `createFixtureActuator()` (`testing/fixture-actuator.ts`) is
+    the scripted in-memory one that tests use. With `checkSelectors` it
+    refuses an action whose selector matches nothing in the current fixture,
+    or whose option text is not among the rendered options.
+  - `runApplyItem(item, deps)` (`run.ts`) runs one application through
+    injected ports. It imports no store and no browser.
+- **What a driver returns.** A `FormSnapshot` has a `state` (`form`,
+  `confirmation`, `human-verification`, `closed`, `already-applied` or
+  `rate-limited`), the questions and the errors the page displays. Each
+  `FormQuestion` carries its verbatim label, kind, required flag, visible
+  option texts and format rules. A plan is a list of `FillAction`s: `type`,
+  `select-native`, `click` (a real click), `click-option` (the option with
+  this exact visible text), `upload` and `check`.
+- **Answers** (`answers.ts`, `resolveAnswers()`). An answer comes from the
+  profile, answer memory or the chosen resume, or the question stays
+  unanswered. Nothing is guessed or composed.
+  - Identity questions (name, email, phone, links) match a profile key on the
+    whole label. A key that spells the label wins over an alias: "City" is
+    answered by `city`, never by a `location` that may hold more.
+  - A saved answer is used only when its saved question equals the label
+    after normalisation, or is the same question reworded: the topic's words
+    are in the label, and the label and the saved question have the same
+    meaningful words. The check runs both ways, so a word either side adds
+    ("without sponsorship", "in the future") makes it a different question.
+    Symbols that change the meaning are part of a word: `C++`, `C#`, `.NET`,
+    `5+`, `<` and `>`. A near miss matches nothing.
+  - A choice is made by option text, never by position. An answer that is not
+    one of the options leaves the question unanswered.
+  - Digits-only and number fields get plain digits only when the saved answer
+    is plainly one number: `$185,000` and `$185k` both become `185000`. An
+    answer with a unit or a range (`2 weeks`, `$250/hr`, `150-200`) is left
+    out. An answer over `maxLength` is left out, never truncated.
+  - Long free text and consents need an exact saved answer. A legal
+    commitment (typed-name signature, NDA, non-compete, arbitration) is never
+    given by the engine. Every consent given or declined is returned as a
+    `ConsentRecord` with the verbatim text.
+  - A saved negative to an experience question ("No", "None", "I have no X
+    experience") is not used when the career graph contradicts it
+    (`graphContradictsNegative()`, PANT-2012): the graph holds direct
+    experience of a requirement the question names, or, in a free-text
+    field, transferable experience the applicant can frame instead. The
+    question goes to `needs-answer`. The graph never supplies an answer,
+    and on a yes/no choice transferable experience leaves the owner's own
+    "No" standing. A negative the owner gave through `answerNeeded()` for
+    that requirement (its topic is in the requirement's `ownerAnswers`) is
+    never contradicted: the owner is asked once, and that answer stands.
+- **The run.** `runApplyItem()` goes through these steps and stops at the
+  first that ends the attempt:
+  1. `findDuplicate` reports a prior application: `duplicate`, nothing
+     opened.
+  2. No driver matches the URL: `skipped`.
+  3. Open and snapshot. A page that is not a form maps to `closed`,
+     `duplicate` (already applied), `rate-limited` or `needs-human`. The
+     URL the page landed on is kept as `result.landedUrl`; when a board
+     link redirected to another URL (the employer's ATS form, say),
+     `findDuplicate(item, landedUrl)` is asked again with it before
+     anything is filled, so an application to the same ATS job under
+     another listing returns `duplicate`.
+  4. Resolve answers. A required question with no answer calls
+     `onNeedsAnswer` for each one and returns `needs-answer`. Nothing is
+     filled.
+  5. Perform the planned actions and snapshot again. Displayed errors return
+     `failed`. So does any answered question that does not hold its answer
+     when read back: a text field still empty or holding something else, a
+     choice or checkbox not showing the answer. An action that did not throw
+     proves nothing. (A file input cannot be read back; the form's own errors
+     cover a missing file.) If the fill revealed new questions, steps 4 and 5
+     repeat for them, at most three rounds, so a required question that only
+     appears later is answered or stops the run.
+  6. Ask `decideSubmit(item)`. Not allowed returns `filled` with the
+     decision's reasons. This is where the caller applies the owner's submit
+     policy (`evaluateAutoFire()`, see "Submit policy" above); the engine has
+     no opinion of its own.
+  7. Perform the submit action and snapshot again, waiting a short while for
+     the page to change (`deps.settle`). A read that throws while the page
+     is navigating is retried. A confirmation state returns `submitted` with
+     the text observed. Human verification returns `needs-human`. Anything
+     else returns `failed`.
+
+  **Success is only an observed confirmation.** A submit that did not throw
+  is not a success. `ApplyResult.submitAttempted` tells a `failed` or
+  `needs-human` after the click (outcome unknown, check before retrying)
+  from one before it. An exception from the driver or actuator returns
+  `failed` with its message. The actuator is always closed (unless a
+  challenge page was handed to a person through `deps.handOff`, below) and
+  `onAttemptEnd` is called exactly once; if it throws, the result is still
+  returned with a reason saying it could not be logged.
+- **What a result holds.** An `ApplyResult` has the status, the reasons, the
+  labels and sources of the answers used (`profile:<key>`, `answer:<topic>`,
+  `resume:<id>`), the unanswered questions, the consents and the resume id.
+  It never holds an answer value or anything from the browser session. Text
+  that comes off the page (form errors, the confirmation, exception messages)
+  has answer values, email addresses and phone numbers redacted, and the
+  confirmation is cut to its heading or first sentence.
+- **Greenhouse** (`drivers/greenhouse.ts`) matches `boards.greenhouse.io`
+  and `job-boards.greenhouse.io` over http(s), and a URL with a `gh_jid`
+  parameter unless its host is another ATS. It parses the page with
+  `linkedom`. Its fixtures are hand-written to mirror the real markup, so
+  **the selectors still need one confirmation against a live page**.
+  - A `gh_jid` careers page usually embeds the form in a cross-origin
+    iframe, which the page's HTML does not contain. The snapshot then throws
+    "embedded Greenhouse form: open the iframe URL ... directly", so the
+    caller can retry with that URL.
+  - Human verification is checked before anything else. A page is a
+    confirmation only when the form and every submit control are gone and
+    the confirmation is visible.
+  - A required control is never dropped. One with no label, or with neither
+    an id nor a unique name, makes the snapshot throw.
+  - Its dropdowns are react-select comboboxes. React ignores a synthetic
+    value, so each is planned as a `click` on the control and then a
+    `click-option` by visible text. The options are not in the HTML until the
+    control is open, so a closed control has `options: undefined` and the
+    engine checks the selected value after the fill.
+  - An emailed security-code prompt after submit is `human-verification`
+    (`security-code`), which the run reports as `needs-human`.
+  - Field errors (`[id$="-error"]`, `.helper-text--error`, `[role=alert]`)
+    are read with their field's label.
+- **Ladders** (`drivers/ladders.ts`, PANT-1960) matches https
+  `theladders.com` job and apply paths. On a posting page with no form, it
+  returns `step: "posting"` and advances through the Apply button. Each
+  step is read with Greenhouse's `readQuestions`:
+  - resume upload
+  - contact
+  - employment
+  - eligibility
+  - voluntary self-identification
+  - review
+
+  A required question memory lacks therefore stops the run as
+  `needs-answer` before anything on that step is filled. The submit control
+  is planned only on the review step, through the engine's
+  `decideSubmit`/`reviewErrors` path.
+  - Ladders shows paid services on the same pages: resume writing, premium,
+    "boost" and discounts. A control whose label, link target or container
+    (`upsell`/`promo`/`offer`/`premium` classes) reads as an offer is never
+    chosen as Apply, Next or Submit.
+  - A marketing opt-in box is a declined consent.
+  - A page that is only an offer makes the snapshot throw.
+  - A resume whose extension the file input's `accept` does not list (the
+    form takes `.docx`) fails in `plan()`, before anything is uploaded.
+  - The review step must show exactly the chosen resume's file name.
+  - Its markup is **not live-verified**: the fixtures under
+    `drivers/__fixtures__/ladders/` are invented.
+- **Indeed Apply and ZipRecruiter 1-Click** (`drivers/job-board-apply.ts`,
+  PANT-1963). One spec-driven driver, `boardApplyDriver`, backs both.
+  - It matches https board listing URLs (`jobBoardListing()`) and the
+    board's apply-flow routes (Indeed `/indeedapply/`, ZipRecruiter
+    `/apply`).
+  - On a posting with no form, the board's own apply control advances
+    (`step: "posting"`). ZipRecruiter's "1-Click Apply" is the posting's
+    *submit* control, so the engine asks `decideSubmit` before that one
+    click, exactly as for any other submit.
+  - An "Apply on company site" posting throws, so the engine stops instead
+    of following it off the board.
+  - Each step is read with Greenhouse's `readQuestions`. A job-alert,
+    partner-offer or marketing box is a declined consent.
+  - `reviewErrors` blocks the submit in three cases:
+    - no step reached a submit control;
+    - the review step shows a resume other than the chosen one;
+    - an opt-in is still ticked.
+  - A posting that already reads "Applied" is `already-applied`, so it is
+    never applied to again. An expired posting is `closed`.
+  - Tests: `drivers/__tests__/job-board-apply.test.ts`. Evals: the
+    `indeed` and `ziprecruiter` engine fixtures. ZipRecruiter's fixture is
+    its own apply form; the field-less 1-Click path is covered by the unit
+    tests.
+- **Adding a driver.** Implement `AtsDriver`, save a few pages of the ATS as
+  HTML fixtures with invented applicant data, and test `snapshot()` and
+  `plan()` against them and `runApplyItem()` through
+  `createFixtureActuator()`. A built-in driver goes in
+  `register-builtin.ts`. A private one calls `registerAtsDriver()` from the
+  user layer and needs no core edit.
+
+## Apply queue, result log, needs-answer and consent stores
+
+Store tables plus two small modules in `src/lib/apply/` (PANT-1863,
+PANT-1868, PANT-1864, PANT-1865, and the store half of PANT-1838). They are
+the persistence under the apply loop: nothing here opens a browser or
+decides whether an application is sent (that stays the owner's
+`Config.submitPolicy`, above). Whatever applies, the engine or an agent,
+claims work with `nextApplyItem()`, does it, and reports back with
+`recordApplyResult()`.
+
+Why they exist: a platform stops accepting applications after some number a
+day, so the work has to sit in a queue that survives restarts and is
+drained a day at a time; a run that dies mid-way must leave a record of
+every posting it touched; the same role reaches the shortlist through
+several channels and must be applied to once; a question nobody has a
+confirmed answer for must reach the person verbatim; and every consent
+ticked for the applicant must be on record.
+
+The design goal that shapes most of the rules below: **no path may lead to
+the same application being sent twice**, and none may silently drop a role
+that was never applied to.
+
+### Tables (`src/lib/store/schema.ts`)
+
+| Table | One row is | Store module |
+| --- | --- | --- |
+| `apply_queue` | one gig on one platform waiting to be applied to (`UNIQUE(gig_key, platform)`), with its `state`, `attempts`, `not_before`, last result, a lease and claim token while running, and the sticky `needs_check` flag | `apply-queue.ts` |
+| `apply_platform_holds` | a platform that said "no more for now", and until when | `apply-queue.ts` |
+| `apply_attempts` | one try at a posting: inserted as `running` when it starts, updated once when it ends, never deleted | `apply-attempts.ts` |
+| `needs_answer` + `needs_answer_gigs` | one unanswered form question, verbatim, linked to every posting that asked it | `needs-answer.ts` |
+| `consent_log` | one consent given or declined for the applicant, wording verbatim; append-only (the module exports no update or delete) | `consent-log.ts` |
+
+`apply_queue` copies `url`, `company`, `role`, `pay_top` and `has_draft` in
+at enqueue, so a drain orders and dedupes without joining `gigs`, and a
+posting can be queued whether or not a scan stored it. `gig_key` is
+therefore not a foreign key on these tables.
+
+`apply_attempts.answers_used` holds `{label, source}` pairs: which question
+was answered and where the answer came from. `finishApplyAttempt()` rebuilds
+each pair field by field, so an answer value passed along by mistake never
+reaches the row. `submitted` is only accepted with the confirmation that
+was observed; a form sent with nothing seen afterwards is `filled` or
+`failed`, not a known submission.
+
+These tables changed shape after they were first created. `CREATE TABLE IF
+NOT EXISTS` never reshapes an existing table, so every column added later
+(`apply_queue.claimed_at`, `claim_seq`, `duplicate_of`, `needs_check`;
+`apply_attempts.claim_seq`, `outcome_unknown`; `needs_answer.scope`) is
+also added by `ensureApplyQueueColumns()` in `db.ts`. A new column goes in
+both places.
+
+`withTransaction()` (`db.ts`) joins a transaction already open on the
+connection, which is what lets the policy layer compose several store
+calls into one unit. A joined call is not a savepoint: an error from it
+must propagate out of the outermost call, or the inner call's partial
+writes are committed.
+
+### Queue states and the result mapping
+
+An item is `queued`, `running` (claimed, under a lease), `done`, `parked`
+(waiting on the person, or on another item) or `deferred` (held back by a
+rate limit). `completeApplyItem()` maps an attempt's terminal status to the
+item's next state (`queueStateForStatus()`):
+
+| Attempt status | Queue state |
+| --- | --- |
+| `submitted`, `closed`, `skipped` | `done` |
+| `duplicate` | `done`; or `parked` as `duplicate-pending` while the application it duplicates is still in flight (below) |
+| `needs-answer`, `needs-human`, `blocked`, `filled` | `parked` |
+| `failed` | `queued` again after a backoff (5 minutes times the attempt count), until the item has been claimed `maxAttempts` times (default 3, `Config.apply.maxAttempts`), then `parked` |
+| `interrupted` (lease expired) | `queued` again, flagged `needsCheck` (sticky, below), until `maxAttempts`, then `parked` |
+| `rate-limited` | `deferred` until `not_before`; the attempt is not counted against the item |
+
+- **Drain order** (`claimNextApplyItem()`, one transaction): among `queued`
+  items, and `deferred` items whose hold has passed, with `not_before` null
+  or past: `has_draft DESC, pay_top DESC NULLS LAST, created_at ASC`. A
+  draft already written first, then highest pay, then oldest.
+- **Idempotent enqueue.** `enqueueApplication()` on a `(gig_key, platform)`
+  already present changes no state, in whatever state the item is. A repeat
+  only carries over a draft that now exists or a pay figure, since those
+  change the order.
+
+### How a double submission is prevented
+
+- **A claim is a lease, and only that claim can change the item.** A claim
+  sets `lease_owner`, `lease_expires_at` (default 15 minutes) and a token,
+  `claim_seq`, that is strictly increasing across every claim in the queue
+  (`item.claimSeq`). Ownership is by that token, not by lane name: two
+  unnamed lanes, or two processes sharing a name, are different claims.
+  `startApplyAttempt()` records the item's current claim on the attempt
+  (or the `claimSeq` passed to it, for a lane that may start its attempt
+  late), and `recordApplyResult()` hands it to `completeApplyItem()`, which
+  applies a result only to an item that is `running`, whose current claim
+  is that token and, when a lane is named, whose lease that lane holds.
+  Anything else is returned as `{ignored: true, reason}` and changes
+  nothing: a stale lane's late `failed` cannot requeue an item another
+  lane now holds, or one that is already `done`. `recordApplyResult()`
+  also ignores a result whose attempt was already written off as
+  `interrupted`, and still finishes the attempt row, so the log keeps what
+  that lane saw. A lane whose work may outlast the lease calls
+  `extendApplyLease(id, {lane, claimSeq})` as a heartbeat; when it returns
+  null the lane has lost the item and must stop. Without `claimSeq` the
+  heartbeat can only check the lane name.
+- **`submitted` is the exception: it is applied whoever reports it, in any
+  state.** A real submission is never lost. It is also final: an item
+  `done` as `submitted` ignores every later result. The result log
+  outranks the queue row: an item with a `submitted` attempt behind it
+  that is not `done`/`submitted` (the lane logged the submission with
+  `finishApplyAttempt()` and died before completing the item) is finished
+  as submitted by `reconcileSubmittedApplyItems()`, which `nextApplyItem()`
+  runs before every claim.
+- **Crash recovery flags the item, and the flag is sticky.**
+  `recoverStaleApplyItems()` returns a `running` item whose lease expired
+  to `queued` with `last_status = 'interrupted'` (or parks it once its
+  attempts are used up, so an item that kills its runner is not retried
+  forever) and sets `needs_check`, exposed as `needsCheck: true`: the lane
+  may have submitted before it died, so the next lane verifies no
+  application exists (`findDuplicateApplication()`, then the site itself)
+  before filling the form. The flag is its own column, not a reading of
+  the last status, and it outlives every result that did not settle the
+  question. It is cleared only by:
+  - a `submitted` result;
+  - a `duplicate` result that finishes the item (an application to the
+    role is on record either way);
+  - any result reported with `verifiedNotSent: true` (the lane looked at
+    the site and found nothing had been sent);
+  - the owner: `requeueApplyItem(id, {verifiedNotSent: true})` ("I checked,
+    it was not sent") or `markApplyItemSent(id)` ("it was sent").
+
+  `failed`, `rate-limited`, `needs-answer`, `needs-human` and `blocked`
+  keep it, and so do `filled`, `closed` and `skipped` on their own: they
+  say what this lane did, not what the dead one had done. That is the
+  conservative choice. A `closed` posting whose earlier lane may have
+  submitted stays flagged until someone says which it was. A requeue
+  (`requeueAnswered()`, `requeueParked()`, plain `requeueApplyItem()`)
+  keeps it too.
+
+  While the flag is set the item (1) is handed out with `needsCheck:
+  true`, (2) counts as in flight for the duplicate check in whatever state
+  it is, so other copies of the role are parked behind it rather than
+  handed out, and (3) counts against its platform's daily cap.
+- **A blind submit sets the same flag.** A lane that used the submit
+  control and saw no confirmation reports its result (`filled` or
+  `failed`, never `submitted`) with `outcomeUnknown: true`.
+  `recordApplyResult()` then sets `needs_check` whatever the status, even
+  if the lane had lost the item, and marks the attempt, so the item is
+  treated exactly like one whose lane died.
+- **Dead attempts are written off.** `markInterruptedAttempts()` turns the
+  `running` attempts a dead process left behind into `interrupted`,
+  including attempts made outside the queue; an attempt that was only slow
+  may still record its real result. `nextApplyItem()` does the recovery
+  and this on every call.
+- **One running row per gig.** The same gig may be queued on two platforms.
+  A partial unique index (`apply_queue(gig_key) WHERE state = 'running'`)
+  and the claim query make it impossible for both rows to run at once, and
+  once one is submitted `findDuplicateApplication()` reports the other as a
+  duplicate.
+- **A known duplicate is never handed out.** `nextApplyItem()` runs
+  `findDuplicateApplication()` on every item it claims. A match is logged
+  as a `duplicate` attempt naming the earlier application and its channel,
+  the item is finished (or parked, next point), and the next item is
+  claimed instead; the result lists what was skipped in `duplicates`. This
+  covers what the store knows. What only the site knows is why a
+  `needsCheck` item still needs the site checked.
+  The claim loop is bounded (`MAX_DUPLICATES_PER_CALL`, 100; past that the
+  call returns `deferred` with `availableAt` now) and nothing it sets
+  aside is claimable again within the call, so it ends whatever the data
+  looks like.
+- **A duplicate of something still in flight is not final.** Recording
+  `duplicate` with `duplicateOf` naming a queue item that is running,
+  waiting, `filled`, or flagged `needsCheck` parks this item as
+  `duplicate-pending`. When that other item is submitted the parked one
+  becomes a finished duplicate; when it ends any other way (failed for
+  good, closed, blocked) with no flag on it, the parked one goes back to
+  `queued`, so a role is not lost because its other copy never went
+  through. Naming an item that had already ended without a submission
+  sends this one back to `queued` after a 5 minute hold, never claimable
+  at once. An item parked as `duplicate-pending` is never itself the
+  match for another copy (the item it waits on stands in for it), so two
+  copies cannot park each other.
+- **How long `duplicate-pending` can wait.** Three cases:
+  - The earlier copy sits `queued` or `deferred`, unflagged, on a platform
+    nobody drains any more. `releaseStaleDuplicatePending()` (run by
+    `nextApplyItem()`) releases the waiting item once that copy has not
+    been touched for 7 days (`DUPLICATE_PENDING_STALE_MS`). Nothing was
+    sent for the earlier copy, and if it is ever claimed after the released
+    one was submitted, the duplicate check finishes it as a duplicate.
+  - The earlier copy is `filled` and waiting to be sent. The waiting item
+    stays parked with no time limit: the filled form can be sent at any
+    moment. It ends when that copy is submitted, marked sent, or requeued
+    and finished some other way.
+  - The earlier copy is flagged `needsCheck` and parked or done. Same: no
+    time limit, it waits for the owner (`markApplyItemSent()` or
+    `requeueApplyItem(id, {verifiedNotSent: true})`).
+
+  The last two are deliberate, and visible: `listApplyQueue({state:
+  "parked"})` shows such items with `lastStatus: "duplicate-pending"` and
+  `duplicateOf` naming what they wait on.
+- **The owner's word.** `markApplyItemSent(id, {confirmation?})` is "I
+  sent this one by hand" or "I checked, it went through": an item that is
+  not running becomes `done`/`submitted`, its flag is cleared, the items
+  parked behind it become finished duplicates, and a `submitted` attempt
+  (lane `owner`, no driver, confirmation defaulting to "confirmed by the
+  owner") goes into the result log, so it counts against the platform's
+  cap. It does not write `applications`; the caller records that with
+  `recordApplication()`.
+
+### Ownership rules a lane must follow
+
+- Pass the claimed item's `claimSeq` to `startApplyAttempt()` and
+  `extendApplyLease()`. Without it only a named lane that holds the lease
+  right now adopts the claim; any other attempt is logged with a token
+  that matches no claim, and its result never changes the item.
+- `startApplyAttempt()` throws when the item does not exist or is a
+  different gig or platform.
+- A lane that reports `interrupted` itself leaves the item flagged
+  `needsCheck`, the same as a lane that died.
+- `markApplyItemSent()` revokes the claim of any lane running the same gig
+  on another platform: its next `extendApplyLease()` returns null. Call
+  that right before sending.
+- With the platform cap used up, a flagged item is handed out for
+  checking only while its own unverified attempt is inside the cap's 24
+  hours (that attempt is what used the slot).
+
+
+- `requeueAnswered(needsAnswerId)` puts back the postings linked to an
+  answered question, matched on gig and platform, that were parked as
+  `needs-answer` and whose questions are all answered. A question that is
+  still open blocks, and so does a dismissed one: it was never answered,
+  so the form still cannot be completed. Items parked for any other reason
+  (`filled`, `blocked`, `needs-human`) are never touched.
+  `requeueParked(gigKeys)` applies the same rules by gig key.
+- `requeueApplyItem(id)` is the deliberate manual retry of one item,
+  whatever it was parked for. It refuses a running or submitted item. It
+  keeps `needsCheck`; `requeueApplyItem(id, {verifiedNotSent: true})`
+  clears it.
+
+### Rate limits (`src/lib/apply/queue.ts`, `Config.apply`)
+
+```json
+"apply": { "rateLimits": { "linkedin-easy-apply": { "perDay": 40 } }, "maxAttempts": 3 }
+```
+
+`rateLimits` is keyed by platform id (`platformForUrl()` maps the known
+applicant-tracking hosts to `greenhouse`, `lever`, `ashby`, `workable`,
+`smartrecruiters`, `linkedin.com/jobs` to `linkedin-easy-apply`, and
+anything else to its hostname). A config entry replaces the built-in
+default for its platform (`DEFAULT_PLATFORM_RATE_LIMITS`: LinkedIn Easy
+Apply, 40 a day); a platform with neither is uncapped; `perDay: 0` switches
+a platform off. This paces applications that are being sent. It is
+separate from `submitPolicy.dailyCap`, which caps recorded applications
+across all channels.
+
+- **No counter.** `remainingToday()` is the cap minus the applications
+  sent on the platform in the rolling 24 hours, read from the log
+  (`platformSubmissionTimes()`), so the count cannot drift and frees up as
+  submissions age out. The platform's own limit does not care how an
+  application was sent, so one entry per gig is counted from any of: an
+  attempt on the platform that ended `submitted`; an attempt that ended
+  `interrupted` or was recorded with `outcomeUnknown`, for as long as
+  nobody has verified that nothing was sent (its item is still flagged
+  `needsCheck`, or was finished as `submitted` or `duplicate`); a recorded
+  application whose `channel` is the platform id. Counting an application
+  that may not exist costs a slot for a day; not counting one that does
+  overshoots the platform's limit, so a lane that dies after sending uses
+  its slot from the moment it is written off. The slot comes back when the
+  item is reported with `verifiedNotSent`. That last mapping is exact string equality: an application
+  recorded under another channel name (`manual`, `unknown`) cannot be
+  attributed to a platform and is not counted, so record a hand-sent
+  application with the platform id as its channel if it should count.
+- **`nextApplyItem()`** recovers stale items, then returns `{item: null,
+  reason}` with `deferred` (the platform is on hold, or everything waiting
+  is held back), `cap-reached` (submitted, unverified and items other
+  lanes hold have reached the cap; `availableAt` says when a slot frees),
+  `in-flight` (what is waiting is being applied to on another platform) or
+  `empty`, else the claimed item. With the cap used up it still hands out
+  an item flagged `needsCheck`, and only such an item: checking it adds no
+  application the cap has not already counted.
+- **Daily tally.** `applyTally({byDay: true})` gives counts by UTC day,
+  platform and status; the Applied page and the read-only MCP tool
+  `get_apply_tally` show it. `submitted` counts each gig once a day across
+  `apply_attempts` and `applications`, since an application sent in a
+  browser or imported from a tracker has no attempt row (#463). One with
+  no known send date (`date_known = 0`) is not counted.
+  `submissionsOnDay()` is the same count for one day, and is what the
+  Today strip, `/apply`, `/applied` and `get_apply_overview` show.
+- **`recordApplyResult()`** finishes the attempt and completes the queue
+  item in one transaction. On `rate-limited` it also calls
+  `deferPlatform()`, which writes the platform's hold: nothing on that
+  platform is claimable until the same time next day (24 hours on),
+  including items enqueued after the limit was hit. The hold is recorded
+  even when the reporting lane had lost its item; a rate limit is a fact
+  about the platform. `clearPlatformHold()` lifts it early and also clears
+  the `not_before` of the platform's rate-limited items, so they are
+  claimable at once. `recordApplyResult()` does not write `applications`; the caller that observed the submission records
+  that with `recordApplication()`.
+
+### Cross-channel dedupe (`src/lib/apply/dedupe.ts`)
+
+Two pure functions, biased on purpose: **when unsure, do not merge.** A
+duplicate they miss is still caught by the same-gig checks and by the
+site; a false duplicate silently drops a real role.
+
+`companyRoleKey(company, role)` is the coarse key. Equal keys are
+necessary for a duplicate, not sufficient. `sameCompanyRole(a, b)` is the
+decision: the keys must be equal and what the key dropped must not
+disagree.
+
+- Both parts: lower case, Latin accents folded, punctuation and spacing
+  collapsed. Words in any script are kept with their combining marks (in
+  Devanagari, Thai or Arabic the vowels are marks; without them different
+  words collapse to the same consonants), and so are the symbols inside a
+  word, so `C++` and `C#` differ (`src/lib/store/text-key.ts`).
+- Company: a leading "the", bracketed commentary ("(YC S21)", "(formerly
+  ...)", a stock ticker) and the common trailing legal suffixes (Inc,
+  Incorporated, LLC, LLP, LP, Corp, Corporation, Ltd, Limited, PLC, GmbH,
+  Co, Company) are dropped, with the joining word "Co"/"Company" leaves
+  dangling ("Eli Lilly and Company" is "Eli Lilly"). Everything else is
+  part of the name: other bracketed text ("Example Group (UK)" and
+  "Example Group (Canada)" are two employers), a single letter ("Vitamin E
+  Inc" is not "Vitamin Inc"), and entity forms that are also ordinary
+  words or names (AG, SA, AS, AB, SpA, NV, BV: "Glen Example Spa" is not
+  "Glen Example"). `sameCompanyRole()` also keeps two names apart when
+  both carry a legal suffix and the suffixes are of different families
+  (Inc/LLC/LLP/LP/Corp; Ltd/PLC; GmbH): "Example GmbH" and "Example Inc"
+  are different legal entities. A name with no suffix matches either.
+- Role: only a trailer that is purely a work-arrangement marker is dropped
+  from the key (remote, hybrid, on-site, contract, full-time, part-time, a
+  gender tag such as "(m/f/d)"), together with a place that directly
+  follows such a marker. "Staff Engineer (Remote, US)" and "Staff Engineer
+  - Remote" are one role. `sameCompanyRole()` remembers what was dropped,
+  in three groups: where the work is done (remote, hybrid, on-site), the
+  kind of engagement (contract, full-time, part-time) and the place. A
+  group only one posting states is no disagreement; one both state
+  differently is. So "Account Executive (Remote - EMEA)" is not "(Remote -
+  APAC)", "Product Designer (Contract)" is not "(Full-time)", "Support
+  Engineer (Onsite)" is not "(Remote)", and all of them still match the
+  bare title. The relation is therefore not transitive, which is why it is
+  a comparison and not a key.
+- Everything else is kept: seniority ("Senior" and "Staff" are two roles),
+  team ("(Backend)" and "(Frontend)"), territory ("- EMEA" and "- APAC",
+  "VP Sales EMEA" and "VP Sales APAC"), any other trailer ("- Platform").
+- With no company there is no key: a role title alone never identifies a
+  duplicate.
+
+Known limits, all on the safe side (a missed duplicate): a place is only
+recognised from a short list of regions and countries, so "Staff Engineer,
+Remote, Portugal" and "Staff Engineer - Remote" do not merge; "Example AG"
+and "Example" do not merge; and a posting already applied to as the bare
+title blocks every qualified variant of it ("Staff Engineer" blocks both
+"Staff Engineer (Remote, EMEA)" and "(Remote, APAC)").
+
+`findDuplicateApplication({gigKey, company, role, queueId, urls}, {now?,
+windowDays?})` returns the earlier application, or null. `urls` are the
+URLs the job was reached through (the queue item's, the gig's, the page
+the form landed on); an application whose gig URL, `ats_url` or
+`board_url` names the same job (`jobIdentities()` in `job-url.ts`: the
+same ATS job id or the same listing) counts like one for this very gig
+key, at any age and whatever the company is spelled. A finished
+application under ANOTHER gig key only counts if it was sent within the
+window (`DEFAULT_DUPLICATE_WINDOW_DAYS`, 180; an option of the call, not
+config): a company that posts the role again half a year later is a new
+opening. An application to this very gig key counts however old it is,
+and so does anything still in flight. It checks, in order:
+
+1. Recorded `applications` (joined to `gigs`) on any channel, including
+   ones recorded by hand or imported: one for this very gig key always
+   counts, one for another gig counts when `sameCompanyRole()` says so and
+   it is inside the window.
+2. The result log: an attempt on this gig key, on any platform, that ended
+   `submitted`.
+3. `apply_queue` items other than the caller's own row (`queueId`), for
+   this gig key or a matching company and role: finished `submitted`
+   (inside the window, for another gig key), or in flight: `running` under
+   another lane, `filled` and waiting to be sent, or flagged `needsCheck`
+   in any state. Of two lanes that started the same role at once, only the
+   one that claimed later sees the other. An item parked as
+   `duplicate-pending` is never the match.
+
+The same-gig checks work without a company. The result names the earlier
+application (`gigKey`, `channel`, `title`, `company`, `submittedAt`,
+`inFlight`, `queueId`) so the person can be told what it was; the caller
+records the attempt as `duplicate`, passing `duplicateOf: queueId` when the
+match was in flight.
+
+### One application per job (`job-url.ts`, `application-check.ts`)
+
+`resolveJobUrl(url)` reads, from the URL alone (nothing is fetched), the
+employer's ATS job a URL names: a direct Greenhouse, Lever, Ashby,
+Workable, SmartRecruiters or Workday link, an employer page carrying the
+ATS id (`gh_jid`, `ashby_jid`, `lever_jid`), or a board out-link that
+wraps the ATS link in a query parameter (LinkedIn `/redir/redirect?url=`,
+`redirect=`, `dest=`...; double-encoded targets too). It returns the ATS
+job, the board listing URL, the channel and every identity to match on.
+An opaque out-link (Indeed `/rc/clk?jk=`) resolves to the listing only.
+`splitJobUrls()` picks the ATS URL and the board URL to record.
+
+`checkPriorApplication({url, gigKey, company, title}, {now?, windowDays?})`
+answers "have I applied to this already?" for a URL from any channel. It
+reads every `applications` row, whoever wrote it (gigradar's submits,
+`record_application`, tracker reconciliation, `import_applications`,
+`npm run apply:import-log`), plus the result log and apply queue through
+`findDuplicateApplication()`. Two matches count: **same job** (same ATS
+job or listing, or the very gig) at any age, and **same employer and
+normalised title** (`sameCompanyRole()`) within
+`PRIOR_APPLICATION_WINDOW_DAYS` (90). It is advisory and reserves nothing.
+Callers: MCP `check_submit` (given `url`), `npm run apply:check <url>`
+(exit 2 when already applied), and `attemptSubmit()`, which refuses a
+submit when an application under another gig key names the same job.
+
+### Needs-answer inbox and consent log
+
+`raiseNeedsAnswer()` keys a question on `needsAnswerKey()`, which is built
+from: the kind class (a choice question and a free-text one with the same
+wording are two items); the question with case, punctuation, spacing and
+required/optional markers ignored, words in any script and symbols inside
+a word kept; and, for a choice question, the sorted option set. Wording is
+otherwise untouched, so one answer is never assumed to cover a differently
+worded question. `scope: "posting"` adds the gig to the key, for prompts
+whose answer is specific to the posting ("Why do you want to work here?"):
+those do not collapse across postings. The default, `"global"`, is one
+item for every posting that asks.
+
+The same question from another posting links that posting to the existing
+item. Raising a question whose item is already `answered` reopens it
+(`{reopened: true}`, status `open`, the earlier topic kept for reference):
+a lane only raises what it could not fill, so the saved answer did not fit
+this form, and the posting must not be requeued on the strength of it. A
+`dismissed` item stays dismissed; the posting is linked either way. `resolveNeedsAnswer(id, {answerTopic})` records
+which answer-memory topic settled it and returns the postings that were
+waiting; it does not touch the queue (`requeueAnswered(id)` does). Saving
+the answer itself is answer memory's job (`rememberAnswer()`).
+
+`logConsent()` appends `{gigKey, platform, consentText, decision, source}`
+with `decision` `given` or `declined` and `source` naming the saved answer
+or config rule that decided it. `listConsents()` reads it back.
+
+These stores are driven by the apply loop (next section), read by the
+`/apply` and Applied pages, and exposed over MCP.
+
+## Applications ledger (`src/lib/store/applications.ts`, `application-stages.ts`)
+
+`applications` holds one row per application that was sent, whoever sent
+it. It is the only thing submission metrics count, and each row carries
+the application's stage.
+
+- **One stage enum** (`APPLICATION_STAGES`): `applied`, `viewed`,
+  `assessment`, `screen`, `interview`, `offer`, `rejected`, `withdrawn`,
+  `expired`, `ghosted`. `gigStatusForStage()` and `outcomeForStage()` map a
+  stage onto the older `GigStatus` / `OutcomeReason` pair, which stay as
+  the gig list's own columns.
+- **Every change is a history row.** `application_stage_history` is append
+  only: application, from, to, `at`, `learned_from` (`tracker`, `mail`,
+  `manual`, `apply-engine`, `import`, `scan`, `migration`) and an
+  `evidence` reference (a tracker row URL, a mail id, the board's own
+  label; never an answer or a secret). A row with `kind = 'event'` records
+  something that did not move the stage ("resume downloaded"), once per
+  application and event.
+- **Writers.** `recordApplication()` writes the first row (nothing ->
+  `applied`). `setApplicationStage()` moves a stage and sets the gig's
+  status and outcome to match, in one transaction; an `ignored` gig keeps
+  its status. `setStatus()` and `setOutcome()` move the stage of a gig that
+  has an application when what they set implies a different one (pass
+  `learnedFrom`/`evidence`; the default is `manual`), so a rejection set by
+  the mail sweep, the dashboard or MCP is in the history too. A scan that
+  stops finding an applied listing writes `expired`.
+- **Import.** `importApplications(rows)` (MCP: `import_applications`)
+  records applications made outside gigradar with no scan: a row needs
+  `url`, `title`, `channel` and `submittedAt`, and may give `company`,
+  `sourceId` + `externalId`, `resumeUsed`, `confirmation`, `stage` and
+  `stageAt`. It is matched to a stored gig by `sourceId` + `externalId`,
+  then by URL (`utm_*` parameters and fragments ignored), and otherwise
+  stored through `ensureGig()` under the `import` source. One bad row
+  rejects the batch; importing the same rows again changes nothing. A
+  row may also give `atsUrl` and `boardUrl`; when it does not, they are
+  derived from `url` (an out-link's wrapped ATS link becomes `atsUrl`).
+  `npm run apply:import-log <file|->` imports a legacy TSV/CSV log the
+  same way (header aliases such as `link`, `role`, `employer`, `applied`).
+- **Job URLs.** Each row stores `channel`, `ats_url` (the employer's ATS
+  job) and `board_url` (the listing it came through), written by
+  `recordApplication()`, the apply loop, `attemptSubmit()`,
+  `record_application` / `mark_draft_submitted` and imports. They are what
+  `checkPriorApplication()` matches a later URL on.
+- **Migration.** `ensureApplicationLedger()` (`db.ts`) adds the two columns
+  to an older database and `backfillStageHistory()` writes the history of
+  every application that has none: `applied` at its submission time, then
+  the stage its gig's status and outcome imply. A mail decision on file
+  dates that change; otherwise it is dated at the migration, because the
+  store never held when it happened, and marked `migration`.
+- **Metrics** (`src/lib/metrics/metrics-calc.ts`, `/metrics`,
+  `get_metrics`). Submissions per day and the run rate count
+  `applications.submitted_at`. `computeSubmissionBreakdown()` splits them
+  by channel, source and resume used; `computeStageCounts()` gives current
+  stages and `computeStagesReached()` how many applications reached each
+  stage in the range, from the history. `computeOutcomeCounts()` reads
+  rejections and withdrawals from the history for recorded applications. A
+  gig with an outcome and no application row (marked by hand before
+  applications were recorded) still counts from its own status.
+
+### Historical import and cohorts (`src/lib/history/`, `application-cohorts.ts`, PANT-2811)
+
+`importApplicationHistory()` (`importers.ts`) brings in applications sent
+before gigradar tracked them, from two places, and reports a diff:
+`added`, `enriched`, `deduped`, `skippedNoise`, `unresolved`.
+
+- **LinkedIn export.** `parseLinkedInApplicationsCsv()` reads a data
+  export's `Jobs/Job Applications.csv` (Application Date, Contact Email,
+  Company Name, Job Title, Job Url, Resume Name, Question And Answers).
+  Rows are deduped inside the file by job id, then by company and title
+  within 45 days; the resume and answers are kept as `resume_used` and
+  `answers_used`.
+- **Mail.** `classifyHistoryMail()` sorts a message into `receipt`,
+  `rejection`, `reply`, `noise` or `other`. Platforms
+  (`DEFAULT_MAIL_PLATFORMS`: LinkedIn, the ATSs, Wellfound, the fractional
+  boards, ApplyBlast as a relay) and noise patterns (insurance, loans,
+  surveys, welcome/onboarding mail; checked first) are options. The owner
+  adds to both in `config.historyImport` (`mailPlatforms`: platform,
+  domains, `relay`; `noisePatterns`: case-insensitive regular expressions),
+  which `historyMailOptions()` merges, their platforms first. Only job URLs from an
+  ATS or LinkedIn are kept; nothing else is made into a URL. A row with no
+  URL or no title is reported `unresolved`, never stored. A rejection with
+  no receipt is stored with `date_known = 0`, so the rolling rate limits
+  (`countRecentApplications()`) do not count it. `sent_from` is the mailbox it came in.
+- **Matching.** `findRecordedApplication()` matches a row to a stored
+  application by job URL (url, `ats_url`, `board_url`), then by company
+  and role within `HISTORY_MATCH_WINDOW_DAYS` (45) when exactly one
+  application fits. A match is only enriched: `enrichApplication()` fills
+  columns that are still NULL and returns the ones it filled, and gives an
+  application stored with `date_known = 0` the date a later receipt or the
+  export knows. A rejection that matches an open application moves it to
+  `rejected` (not one at `offer`, `rejected` or `withdrawn`), so the ledger
+  ends the same whichever history is imported first. New rows go
+  through `importApplications()`, one savepoint each. The import runs in
+  one transaction; `dryRun` rolls it back. Running it again adds nothing.
+- **Cohorts.** `application_cohorts` holds estimated volume that has no
+  per-application record (for example applications relayed through a
+  service): key, label, platform, date range, verified relayed count,
+  estimated min/max and evidence notes. They live only in this table and
+  are never written to `applications`, so no metric or rate limit counts
+  them.
+- **Running it.** `runApplicationHistoryImport()` (`run.ts`) reads the
+  files and the enabled Gmail mailboxes (`gmailSince`), and resolves the
+  config only when it reads mail; it returns mailboxes by source id and
+  address, nothing from the config. CLI: `npm run history:import --
+  [--linkedin-csv <path>] [--gmail-since YYYY-MM-DD] [--mailbox <id>]...
+  [--cohort <file.json>] [--dry-run] [--json]`. MCP:
+  `import_application_history` and `list_application_cohorts`.
+
+## Market Forensics (`src/lib/store/market-forensics.ts`, `src/mcp/tools/forensics.ts`)
+
+An analytics-only report over the store: how often applications go
+unanswered, which roles are reposted, and a ledger of scam and
+market-weirdness incidents. It never gates applying: nothing in
+`check_submit`, the apply loop or the queue reads it. The surface is four
+MCP tools (`get_market_forensics`, `sync_repost_chains`,
+`list_scam_incidents`, `record_scam_incident`); there is no page, `/api`
+route or nav item.
+
+- **Owner lists.** Which companies are platform harvesters, aggregators or
+  staffing agencies is the owner's call, in `Config.marketForensics`
+  (`platformHarvesters`, `aggregators`, `staffingAgencies`), empty by
+  default; the core names no company. Entries match whole company names by
+  `canonicalCompanyKey()` (case, punctuation and legal suffix aside), never
+  substrings, so "Acme" does not label "Acme Life". A list entry counts
+  as known; a platform seen only in `platform_harvest` incidents is shown
+  as verified only when one of them is.
+- **Repost chains** (`repost_chains`, `repost_chain_members`, rebuilt by
+  `sync_repost_chains`). A chain is one role under the cross-channel
+  dedupe key: gigs grouped by `companyRoleKey()` and split so members are
+  pairwise `sameCompanyRole()`. One member per gig; a merged gig's
+  `gig_aliases` URLs are not members. `same_board_repost_count` counts,
+  per board, the listing ids beyond the first: copies of the role on two
+  boards are not reposts. A chain is kept when it has a same-board repost,
+  a same-id relist, an owner-listed harvester, or a manual member. The
+  repeat-reposter ranking leaves out staffing agencies, whose one name
+  covers many clients' roles.
+- **Ghosting.** An application with no reply counts as ghosted from the day
+  it is sent, including when the listing was pulled without a reply (stage
+  `expired`). Replies are rejections and positive stages; withdrawn is
+  neither. The headline is no response / all applications. Age bands
+  (0-7, 8-14, 15-30, over 30 days) break the no-response count down by
+  time since sending and never filter it; rows with `date_known = 0` are
+  counted apart from the bands. Cohorts are disjoint and add up to all
+  applications: same-id relist (applied, then the listing came back under
+  the same id; with the count re-applied afterwards), same-id relist with
+  an unknown application date, role under 2+ listing ids on one board,
+  single posting. Every rate prints its numerator and denominator.
+- **Pulls** are `platformPullRates()` from `metrics-calc.ts`, the numbers
+  `/metrics` shows, so the two agree.
+- **Incidents** (`scam_incidents`). `verified` defaults to 0 and can be set
+  only with an `evidence_excerpt` or `url`, given or already stored.
+  Re-recording an id fills in given fields and keeps the rest; a verified
+  incident stays verified. No person's name or email address is stored: a
+  sender is kept by domain.
+- **Anonymized export** (`anonymize`, JSON and Markdown alike,
+  `anonymizeReport()`) replaces company, platform and role names with
+  labels and exports incidents as category counts only: no summaries,
+  excerpts, URLs, domains, chain members or notes.
+
+## Interview pipeline (`src/lib/apply/interview-rounds.ts`, `round-debrief.ts`, `round-prep.ts`)
+
+An application that reaches a conversation has **rounds**. A round belongs
+to one application (`interview_rounds.gig_key`; a gig with no recorded
+application gets none) and holds its type (`ROUND_TYPES`: `recruiter`,
+`hiring-manager`, `technical`, `panel`, `ai-recorded`, `other`), when, with
+whom (`people`: name, email, title), a link, an outcome (`advanced`,
+`rejected`, `cancelled`, `no-show`), the applicant's notes, the questions
+asked (`interview_round_questions`) and its own prep packet.
+
+- **Times are an instant plus a zone.** `starts_at` / `ends_at` are UTC
+  ISO instants and `time_zone` is the IANA zone the round was scheduled
+  in. A wall-clock time with no zone is refused, never assumed to be
+  local (`zoned-time.ts` does the conversion with `Intl`, DST included).
+  Every surface shows the time in the round's own zone.
+- **One rule set, three surfaces.** `addRound()`, `updateRound()` and
+  `ingestInvite()` are what the dashboard actions
+  (`src/app/gigs/[key]/interview/round-actions.ts`), the MCP tools
+  (`src/mcp/tools/interviews.ts`) and the mail sweep call. Storage is
+  `src/lib/store/interview-rounds.ts`; the constants a client component
+  may import live in `src/lib/store/round-types.ts`, which imports
+  nothing.
+- **A round moves the application's stage forward, never back.** A
+  recruiter, AI/recorded or untyped round means at least `screen`; a
+  hiring-manager, technical or panel round means `interview`; a round the
+  company ended (`rejected`) closes an open application. The change goes
+  through `setApplicationStage()`, so it is a history row with its source
+  and evidence like any other. A cancelled round changes nothing.
+- **Invites.** `parseCalendarInvite()` (`src/lib/inbox/interview-invite.ts`)
+  reads the first event of an iCalendar text: UID, time and zone (`TZID`,
+  a UTC time, or the calendar's `X-WR-TIMEZONE`; Outlook's Windows zone
+  names are mapped), organizer and attendees minus the applicant, the
+  meeting link, cancellation. `ingestInvite()` finds the round by UID, so
+  a re-sent invite updates its round (moved time, new people, cancelled)
+  instead of adding one. The Gmail sweep reads a mail's calendar part
+  (`readCalendarInvite()` in `gmail-sweep.ts`, inline or fetched as an
+  attachment) and `recordInboxMessages()` hands it to `ingestInvite()`
+  for the application the mail was linked to. An interview mail with no
+  invite creates one unscheduled round per thread (`mail-thread:<id>`)
+  unless the application already has an open round. No time is ever read
+  from prose, and a floating time with no zone stays unscheduled: what an
+  invite does not state stays unset.
+- **Debrief.** `recordDebrief()` stores how the round went, its outcome
+  and the questions asked. A question recorded with the applicant's
+  answer is also saved to answer memory (`rememberAnswer()`, category
+  `interview`, topic `interview-<words of the question>` so it does not
+  replace a written form answer on the same subject); a question with no
+  answer stays on the round only, because answer memory holds answers.
+- **Prep is per round.** `generateRoundPrep()` builds a packet for one
+  round from the listing, the profile and resume, the round's type and
+  people, and the earlier rounds of the same application.
+  `carryForward()` assembles that last part in code from the store
+  (notes, outcome, questions and answers of each earlier round that was
+  not cancelled), passes it to the model as context and stores it on the
+  packet as `carriedForward` verbatim, so what was said earlier is never
+  the model's paraphrase. The packet lives on the round
+  (`interview_rounds.prep`); the older per-gig `interview_prep` packet
+  stays as the listing's own packet.
+- **Pipeline.** `listPipeline()` returns every active conversation: an
+  application at `screen`, `interview` or `offer`, or an open one with a
+  round that has no outcome yet. `nextStepFor()` derives one next step
+  and its date from the stage and rounds (attend the next round, write up
+  a past one, set a time, respond to an offer, or wait on the company),
+  and the applicant's own steps sort first. `/pipeline` and the
+  `list_pipeline` tool show the same list.
+
+- **Application positioning** (`/metrics`) uses the submission cohort for
+  role family, seniority and advertised pay breakdowns. Title patterns
+  estimate role family and seniority. Reply rates include recorded
+  rejections, and interview counts use stage history. The top three
+  recognized role families are sorted by reply rate with their sample
+  sizes and underlying applications.
+- **Recurring screening blockers** use the all-time needs-answer history.
+  Only reusable questions are ranked, including previously answered
+  questions and applications stopped before submission. Each normalized
+  question needs two or more distinct postings. The top five show linked
+  postings and a possible gap to investigate.
+
+## Status trackers (`src/lib/trackers/`)
+
+A board's own "my applications" page is where a rejection or an invitation
+usually shows first. A **`StatusTracker`** reads one such page; one shared
+reconciler turns its rows into stage history. Adding a board is a tracker
+plugin, never an edit to the reconciler, the MCP tool or the UI.
+
+- **The contract** (`tracker.ts`), next to `Source`: `id`, `label`, `auth`,
+  `listUrl`, `labels`, and optionally `fetchApplications(cfg)`,
+  `parse(html)`, `extractorScript`, `normalizeRow(row)`, `pageUrls`,
+  `sourceId` (the configured source whose session settings it reads;
+  defaults to `id`) and `jobIdFromUrl(url)`. Reading is split from
+  reconciling: a tracker reads (any of three ways, below) and never
+  writes. A `TrackerRow` is what the page shows:
+  `company`, `title`, `stageLabel` (verbatim), and when the row has them
+  `updatedText`, `applicationUrl`, `jobUrl`, `jobId`, `appliedAt`,
+  `signals`, `list`, `deadlineText`, `assessmentDomains` and `thread`. A tracker throws on a signed-out page (no silent
+  zero) and lets a `VerificationChallengeError` through.
+- **Registration.** `registerTracker()` / `getTracker()` /
+  `listTrackers()`, the same shape as `registerSource()`. Built-ins are
+  registered by `registerAllTrackers()` (`register-all.ts`). A private
+  tracker calls `registerTracker()` from the user layer; `reconcile_statuses`,
+  the daily sync and the sync menu all read `listTrackers()`.
+- **Labels live with the tracker.** `labels` maps a label (lower case) to
+  `{stage}` or `{event}`. An event records the fact and leaves the stage
+  alone. A label that is not in the map is returned in `unknownLabels` and
+  kept verbatim on the application as a `label: ...` event; the stage is
+  not touched.
+- **The reconciler** (`reconcile.ts`, `reconcileTrackerRows(tracker, rows)`)
+  takes rows from anywhere and opens no browser. Per row, in one
+  transaction:
+  1. **Match across every source id.** First by identity: the board's job
+     id (the `externalId` of one of the board's own gigs, or read out of
+     any stored gig's URL by `jobIdFromUrl`), or the row's job or
+     application URL (`listingIdentity()`). Next, try the external job ID
+     on imported gigs. Then match by company and normalised
+     title (`sameCompanyRole()`, the same comparison the apply queue
+     dedupes with); when either side has no company, by title alone among
+     the board's own gigs. Multiple fits at the same matching step are
+     reported as `unmatched` (`ambiguous`) with all `candidateGigKeys`
+     and the application waits for disambiguation. A source key that was merged or
+     linked away (`gig_aliases`, see "Duplicate gigs" below) matches as
+     the gig it now belongs to.
+  2. **Record the application if there is none**, marked as found on the
+     board: channel `tracker:<id>`, first history row learned from
+     `tracker`. It goes on the stored gig when one matched, under whatever
+     source, so no duplicate gig is made; only a row nothing matches gets a
+     gig of its own (`ensureGig()`, keyed by job id, else the application
+     path, else company + title). A row with no `appliedAt` is stored with
+     `date_known = 0`: it is left out of per-day submission counts and of
+     the rolling 24h count the daily cap reads, because nothing says when
+     it was sent. What the row says is due (`deadlineText`, plus the
+     hosts in `assessmentDomains`) is recorded here for every tracker by
+     `recordTrackerDeadlines()` (`src/lib/trackers/deadlines.ts`): an
+     assessment request and any labelled deadline. A row that cannot be
+     placed still raises its assessment request, with no application.
+  3. **Apply the label.** `shouldMoveStage()` decides whether the board's
+     stage replaces the one on record: the board's `applied` never undoes
+     anything, a weaker in-progress label never undoes a stronger one
+     learned elsewhere, and `expired`/`ghosted` never replaces an explicit
+     decision. The history row's evidence is the label and the row's URL.
+  The result lists `moved`, `found`, `current`, `events`, `unmatched` and
+  `unknownLabels`. Running the same rows twice changes nothing the second
+  time.
+- **Three ways in, one way through** (#302). A board that blocks an
+  automated browser still has an owner who can open its applications page,
+  so rows do not have to come from gigradar's own fetch:
+  1. **Fetch.** `syncTracker(trackerId, config)` calls the tracker's
+     `fetchApplications(cfg)` with its configured source. Callers:
+     `reconcile_statuses` over MCP, `reconcileTrackerAction()` behind the
+     sync menu, and the scheduler. A tracker with no `fetchApplications`
+     is refused here with a pointer to the import, and the daily sync
+     skips it.
+  2. **Rows from another browser.** `extractorScript` is a JavaScript
+     expression that returns the page's rows when evaluated in the board's
+     applications page in any signed-in browser (an agent's, the
+     owner's). `list_trackers` and `npm run trackers:import -- --tracker
+     <id> --print-extractor` hand it out.
+  3. **A saved page.** `parse(html)` reads the rows from a copy of the
+     page.
+
+  2 and 3 arrive through `importTrackerRows(trackerId, {rows | html,
+  takenAt?})` (`import.ts`): the MCP tool `import_tracker_rows` and `npm
+  run trackers:import -- --tracker <id> (--rows <file> | --html <file>)
+  [--taken-at <ISO>]` (`-` reads standard input). It reads no config and
+  opens no connection. Rows from outside are validated
+  (`TrackerRowSchema`; unknown keys are dropped) and a saved page that
+  yields no rows is refused, because a sign-in page looks the same; an
+  empty list is said with `rows: []`. A board with several list pages is
+  imported a page at a time.
+
+  All three end in `applyTrackerRows()` (`reconcile.ts`): store the rows as
+  a snapshot, reconcile, log the run in `tracker_runs` (counts only).
+  `tracker.normalizeRow` (the job id an application URL implies) is applied
+  by the reconciler, so it holds for every way in.
+- **One page reader** (`extract.ts`). A tracker writes one function from a
+  `Document` to rows; `pageExtractor()` makes `extractorScript` from its
+  source text and `parse()` from running it over the saved page
+  (linkedom), and the tracker's own fetch evaluates that same script in
+  its page. The function is shipped as text, so it must stand alone: no
+  imports, no module-level names. `snapshot-import.test.ts` runs every
+  built-in tracker's script as text against a saved page and requires the
+  same ledger from fetch, saved page and extractor rows.
+- **Snapshots** (`tracker_snapshots`, `src/lib/store/tracker-snapshots.ts`).
+  Every read is kept with the time the page was read (`takenAt`, which
+  also dates the stage changes learned from it) and how it arrived
+  (`fetch` / `import`), so stage history can be rebuilt by replaying
+  `listTrackerSnapshots()` in order. A read identical to the tracker's
+  previous one only moves that snapshot's `lastSeenAt`.
+- **Attaching to a running browser.** With `settings.cdpUrl` on a
+  tracker's source (the endpoint of a browser started with remote
+  debugging, e.g. `http://127.0.0.1:9222`, or an `env:` reference),
+  `withBrowserSession()` attaches over CDP instead of starting a browser:
+  one tab in that browser's own signed-in profile, the same
+  navigate-and-check (sign-in, verification challenge, allowed origin),
+  then the tab is closed and gigradar disconnects. No stored session is
+  read or written, `settings.sessionStatePath` is not needed, there is no
+  retry tier behind it, and the endpoint never appears in a log line or an
+  error.
+- **Daily sync** (`src/scheduler/daily-trackers.ts`). A dedicated scheduler
+  job syncs enabled board trackers on the first eligible tick of the local
+  day. `tracker_sync_days` holds the claim across restarts. For browser
+  trackers it tries CDP, then the configured saved session. A tracker
+  that still cannot read its board appears in the daily summary with the
+  page addresses, the reason and a snapshot import command: recorded as
+  needs-sign-in when either way met a sign-in wall or a verification page
+  (`SessionAuthError`, `VerificationChallengeError`), as needs-human when
+  there was no browser to attach to and no saved session. Any other fetch
+  error (the page changed shape) is recorded as failed, since a snapshot
+  would not fix it. A tracker with `isConfigured` (LinkedIn's, whose
+  source is enabled on most installs for search alone) joins the daily
+  run and the tracker panel once that is true or a snapshot has been
+  imported. See
+  [Linux supervision](linux-supervision.md#keep-application-status-current)
+  for browser and service setup.
+- **Shipped trackers**: LinkedIn (below), GoFractional (`gofractional.ts`; each row
+  carries its `Job ID #<8 chars>` as `jobId`, matched before company and
+  title; see "GoFractional" below) and Wellfound
+  (`wellfound.ts`; the number after the dash in an application href is the
+  job listing id, which is matched before anything else).
+- **Wellfound in full** (#290). The ongoing and archived lists load as
+  they are scrolled: the fetch scrolls until three rounds in a row add
+  nothing, collecting rows by application URL, and then checks what it
+  read against the count on the list's tab when the tab carries one. A
+  mismatch throws and nothing is reconciled; a saved page is held to the
+  same count. Labels seen live: `Pending` (applied), `Status Updates
+  Offsite` (an event: the company tracks status in its own system, the
+  stage stays), `Accepted` (the company wants to talk: `screen`, never
+  `offer`), `Not Accepted` (rejected), `Expired`.
+- **LinkedIn** (`linkedin.ts`, #291). The job tracker at
+  `/jobs-tracker/?stage=applied` and its interview, in-progress, saved and
+  archived lists, ten cards a page behind a "Next" button. The unfinished
+  list's address is `?stage=draft` (read signed in, 2026-12-05, #327); its
+  tab reads "Draft" on its own page and "In Progress" on the others, and
+  its list kind stays `in_progress`. The tabs are checkbox labels that
+  ignore a scripted click, so each list is opened by its address. Every
+  page is checked three ways before its rows count: the selected tab must
+  be the list asked for (an address that falls back to the default list
+  throws "requested the X list but LinkedIn showed the Y list"), the
+  address arrived at must be the one asked for, and a page with the tabs
+  over an empty body (no card, no "No matches") is a wrong address, never
+  an empty list; `?stage=in_progress` answers that way. A saved page given
+  to `importTrackerRows()` is held to the same checks. When the selected
+  tab shows a count ("Applied · 14") and fewer rows were read, the read
+  is a count gap (below). "Next" stays enabled after the last page and
+  leads to an empty "No matches" page; `isPastTheEnd()` ends the list
+  there. Cards are read by their
+  `/jobs/view/<jobId>` link and their text, never by a class name. The
+  tabs are read one after another and each page turn waits a reader's
+  pace; a turn that lands on a checkpoint raises a
+  `VerificationChallengeError` (needs a person, with the URL), one that
+  lands on a sign-in page a sign-in error, and a "Next" that changes
+  nothing an error, so a partial tab is never reconciled. Matching is on
+  the job id, across sources. `Application viewed`, `Resume downloaded`
+  and `No longer accepting applications` are events and move no stage;
+  the interview tab moves the application to `interview`. "Applied 3d
+  ago" becomes a date as of when the page was read (a month counts as 30
+  days). LinkedIn is an `auth: "none"` source: the tracker needs
+  `settings.cdpUrl` or `settings.sessionStatePath` on the `linkedin`
+  source, or the pages imported from a signed-in browser.
+- **GoFractional** (#292, #347). `/work` lists each application as a
+  card: a title link (the public `/job/<slug>-<id>` page or the app's
+  `/work/jobs/<id>`), "at <company>", a meta line `<company> · Job ID
+  #<8 chars> · <rate> · <hours>`, a status badge and "Updated <when>".
+  `readGoFractionalPage()` reads the cards by their links and text, never
+  by a class name, into rows with `jobId`, `rate`, `hours`, `stageLabel`
+  and `updatedText`; the older table layout still parses
+  (`fixtures/gofractional-work.html`, beside `fixtures/gofractional-list.html`).
+  The Job ID is the suffix of the public slug, so a row is matched to the
+  scanned gig by id first (`jobIdFromGoFractionalUrl()`); a past job's
+  company name is often anonymised, so a match by name would miss.
+  "Past jobs (N)" sits behind a collapsed button, but its cards are
+  usually already in the DOM: they are read without a click (`list:
+  "past"`). Only when the section is collapsed and holds fewer cards than
+  N does the fetch press the button and read again; a saved page or the
+  page-side extractor in that state throws (a count gap, and
+  `past-jobs-collapsed: ...` from the extractor) rather than returning the
+  current jobs alone. `Not selected` is rejected; `Job closed` is
+  `expired`; any other label is reported in `unknownLabels`. A
+  verification challenge on `/work` is a `VerificationChallengeError`: if
+  the fallbacks are exhausted, the daily sync records needs-sign-in and
+  includes snapshot instructions.
+- **Parse failed.** A page that shows job rows (job links or Job IDs) and
+  yields no row is a layout the reader no longer knows, never an empty
+  list. `TrackerParseFailed` (`count-gap.ts`, `pageUrl` and `jobRows`)
+  becomes a `tracker_runs` row with outcome `parse-failed` and the page
+  address in its error; nothing is reconciled. The import command prints
+  "parse failed. <url> shows N job rows and none could be read", the daily
+  summary says "Parse failed <tracker>: ..." and raises an error, and the
+  tracker panel and sync menu say the page could not be read. The
+  page-side extractor throws `parse-failed: <url> ...` for the same case.
+- **Lists that are not applications.** A tracker's `lists` names lists by
+  `TrackerRow.list`: `unfinished` rows (LinkedIn's in-progress tab) are
+  returned in the result's `unfinished` and never recorded as applied;
+  `not-applied` rows (its saved tab) are ignored. `importTrackerRows()`
+  takes `list` to name the tab of a saved page; without it a LinkedIn card
+  counts as an application only when it says "Applied ... ago".
+- **Count gaps.** When a board states a total and the rows read are
+  fewer, the tracker throws `TrackerCountGap` (`count-gap.ts`, `read` and
+  `reported`): LinkedIn's tab count, Wellfound's list count, GoFractional's
+  "Past jobs (N)". `syncTracker()` and `importTrackerRows()` turn it into
+  `recordPartialTrackerRun()`: nothing is reconciled, the result and the
+  `tracker_runs` row have outcome `partial` with `rows` and `reportedRows`,
+  never `ok`. `importTrackerRows()` also takes `reportedRows` from the
+  caller, for rows read by an agent's own browser. The daily summary says
+  "Partial <tracker>: read R of N reported rows", `list_trackers` over
+  MCP returns the run, and the tracker panel shows both numbers.
+- **Where an ambiguous row is reported.** In the sync result
+  (`unmatched[].candidateGigKeys`, returned by `reconcile_statuses` and
+  `import_tracker_rows`), in the stored run summary (`ambiguous`, one key
+  list per row; returned as `lastRun` by `list_trackers`), in the daily summary issue, and
+  on the dashboard's tracker panel (`src/app/board-sync-status.tsx`),
+  which offers the merge below for the candidates that still exist.
+- **Duplicate gigs** (#327). Two stored gigs can be one posting seen
+  through two sources. `gig_aliases` maps a source key that no longer has
+  a row of its own (`alias_key`) to the gig that holds its record
+  (`gig_key`), with the source id, external id and URL it came with;
+  `resolveGigKey()` follows it.
+  - **On ingest** (`linkDuplicateGig()` in `src/lib/store/gigs.ts`, inside
+    the upsert transaction, only for a key not stored yet): a gig from
+    another source with the same board job id (`boardListingId()`:
+    LinkedIn's `/jobs/view/<id>`, GoFractional's `/job/...-<8 chars>`), or,
+    failing that, with the same company and normalised title
+    (`sameCompanyRole()`) *and an application already recorded*, is the
+    same posting: an alias is written and no second gig. It links only
+    when exactly one stored gig fits; a gig whose URL carries a different
+    id on the same board is never a name match. The first source's
+    metadata and delisting state are left alone.
+  - **Merge** (`mergeGigs(keepKey, duplicateKey)` in
+    `src/lib/store/gig-merges.ts`; the `mergeGigsAction` server action and
+    the `merge_gigs` MCP tool). In one transaction every row keyed by the
+    duplicate (application, stage history, drafts, deadlines, confirmation
+    emails, interview prep and rounds, assessment requests, inbox
+    follow-ups, queue rows and attempts, people, company and interaction
+    links, and the rest of `TABLES`) moves to the kept gig, the duplicate
+    gig row is deleted and its key becomes an alias. Where both hold a row
+    only one can keep (one application, one active draft per gig), the
+    kept gig's row stays and the later stage of the two applications
+    wins; the other row is in the snapshot. A merge is refused while
+    either gig has a submission running.
+  - **Undo** (`undoGigMerge(id)`, `undoGigMergeAction`, `undo_gig_merge`).
+    `gig_merges.snapshot` holds, per table, each changed row before and
+    after. Undo puts the "before" rows back and removes the alias. It
+    refuses when a row the merge touched has been edited since, or when a
+    newer merge involving the gig has not been undone first, so it never
+    overwrites later work.
+- **A row with no title** is placed by its job id or link when one matches
+  a stored gig; it is never matched by name and never given a gig of its
+  own (reported as `unmatched`, `no-title`).
+- **Message threads.** A `TrackerRow` may carry `thread: {lastInboundAt,
+  replied}`; the reconciler stores it on the application
+  (`last_inbound_message_at`, `replied_since_inbound`;
+  `setApplicationThread()`, read back by `listApplicationLedger()`). Times
+  only, never a message. No built-in page reader fills it yet.
+
+### ATS candidate portals (`ats-portals.ts`, PANT-1962)
+
+An applicant tracking system's own candidate account lists every
+application sent through it, across employers. Two ship: **MyGreenhouse**
+(`mygreenhouse`, one account for every Greenhouse employer) and **Workday**
+(`workday`, one account per employer tenant, read one tenant's "My
+Applications" page at a time). Lever has no candidate portal, so there is
+nothing to read.
+
+- **Tracker contract.** Both set `kind: "ats-portal"`, `platform` (the
+  accounts platform id; defaults to `id`) and `humanStep` (what the person
+  does). They have `parse(html)`, a standalone `extractorScript`,
+  `normalizeRow()` and `labels`, and **no** `fetchApplications`: rows come
+  in by `import_tracker_rows` / `npm run trackers:import` from a page the
+  person opened signed in. Each row gives employer (Workday: `og:site_name`,
+  else the tenant), role, date applied (`appliedDateFrom()`) and status;
+  `jobId` is the Greenhouse job id or `tenant:requisition` for Workday.
+- **Matching** is the shared reconciler's: job id or job URL, then employer
+  plus title. A row nothing matches becomes a gig under source id
+  `ats-portal` (`ATS_PORTAL_SOURCE_ID`), keyed `ats-portal:<tracker>:<job id>`,
+  and its application has channel `ats-portal:<tracker>`. A portal has no
+  configured source; `syncTracker()` treats it as `{id: "ats-portal",
+  enabled: true}`.
+- **Daily sync.** A portal joins `runDailyTrackerSync()` only when an
+  account on the accounts list has its platform (or lists its tracker id).
+  It is then recorded as needs-human with the page address, `humanStep`
+  and the import command.
+- **Emailed one-time codes.** A page asking for an emailed code (or a
+  plain sign-in page) makes `parse()` throw `PortalSignInRequired`
+  (`portalSignInState()`), which says to type the code into the browser
+  yourself. Nothing asks for, stores or forwards a code; the account's
+  sign-in method `email-code` is a label only.
+- The signed-in layouts were not seen live; the fixtures under
+  `src/lib/trackers/__tests__/fixtures/` (`mygreenhouse-*.html`,
+  `workday-user-home.html`) are hand-written and anonymised.
+
+### Loading a private tracker
+
+Keep the adapter in user storage. In its module, import `registerTracker`
+from `src/lib/trackers/tracker.ts` in the running gigradar checkout and
+call it with the adapter. Add a source config with the tracker's `sourceId`
+(or `id` if omitted) and enable the source for daily sync. From the gigradar
+checkout, preload the private module when starting each process that uses it:
+
+```sh
+node --experimental-sqlite --import tsx --import file:///absolute/path/private-tracker.mts src/scheduler/index.ts
+node --experimental-sqlite --import tsx --import file:///absolute/path/private-tracker.mts src/mcp/server.ts
+```
+
+A custom host can import the adapter before starting the scheduler or serving
+MCP. Registration lives in the process that loads the adapter.
+
+## Mail connections (`src/lib/inbox/mailboxes.ts`, PANT-1890)
+
+Replies to applications are read from the owner's mailboxes. A mailbox is a
+`sources` row, so each has its own id, credentials and health.
+
+- **Two kinds.** `kind: "gmail-digest"` reads Gmail with a per-source OAuth
+  token (`gmail.readonly`, or `gmail.modify` for a mailbox with receipt
+  filing on); every Gmail row shares one OAuth client
+  (`env:GMAIL_OAUTH_CLIENT_ID` / `env:GMAIL_OAUTH_CLIENT_SECRET`).
+  `kind: "imap-mailbox"` reads any provider over IMAP with TLS
+  (`imapHost`, `imapPort`, `imapUser`, and `imapPassword` as an
+  `env:IMAP_PASSWORD_<ID>` reference). The IMAP client
+  (`imap-client.ts`, MIME parsing in `mime.ts`) is hand-written over
+  `node:tls` and reads `INBOX` read-only (`EXAMINE`); the read never
+  changes a message. Only receipt filing (below), when its owner turned
+  it on, opens a mailbox for changes. An IMAP mailbox is not a gig source:
+  it has no adapter and the scan skips it.
+- **One sweep for both.** `sweepMailbox()` reads one mailbox
+  (`gmail-sweep.ts` or `imap-sweep.ts`) and hands the messages to the same
+  `recordInboxMessages()`. Callers loop over the enabled mailboxes; one
+  failing does not stop the others.
+- **Incremental reads (#463).** `mailbox_cursors` holds, per mailbox and
+  pass, how far mail was last read completely. A Gmail sweep reads from
+  there, 3 to 30 days back (`mailWindowDays()`), and only that read decides
+  success; older history is then read once with the time left, resuming on
+  the next sweep. The digest source keeps its own cursor and each email's
+  extracted listings (`digest_listings`), so an email costs one LLM call
+  ever. It stops itself at 50 seconds, before the runner's 60-second
+  deadline, and hands over what it read as a `PartialSourceFetchError`.
+  Both read a few emails at a time (`mapLimited()`).
+- **Health.** Each read writes a `mailbox_runs` row (outcome, the
+  mailbox's address, message count, error text with no secret in it).
+  `mailCoverage(sources)` turns the latest runs into a `MailboxStatus` per
+  mailbox: `connected`, `needs-sign-in`, `failing` or `not-checked`.
+- **Daily job** (`src/scheduler/daily-mail.ts`). The scheduler sweeps every
+  connected mailbox once a day, claimed in `mail_sweep_days` so two
+  processes do not both run it. An expired or revoked grant (`isSignInError()`:
+  a missing Gmail token, a 400/401 from Google, an IMAP login refusal) raises an issue with source
+  `mailbox`, which the daily brief lists as a sign-in to do; the next
+  successful read resolves it. The job reads config and never saves it.
+- **Setup** (`/config/mail`, `src/app/config/mail-client.tsx`,
+  `mail-actions.ts`, `mailbox-setup.ts`). The page lists the mailboxes
+  with their state and walks through adding one: the OAuth client steps
+  with the exact redirect URI for the port the server is running on
+  (`redirectUriFor()`), or the IMAP fields. Secrets typed there go to
+  `.env` through `setEnvVar()`; `config.json` gets the `env:` reference
+  and no action returns a secret. `verifyMailbox()` proves the connection
+  with one read and records it as a `mailbox_runs` row.
+- **Which address an application went out from.** `applications.sent_from`
+  is filled by `sentFromAddress()` (`src/lib/apply/sent-from.ts`): the
+  source's `settings.accountEmail` (the address a board account is
+  registered to) when set, else `applyProfile.email`. The engine's submit
+  paths, a tracker-found application and a mail confirmation (the mailbox
+  it arrived in) record it; MCP `record_application` takes an optional
+  `sentFrom`. An application marked sent by hand has none.
+- **What is not being read.** `mailCoverage()` reports `outcomesUnread`
+  (applications exist and no mailbox is connected) and `unreadAddresses`
+  (applications sent from an address no connected mailbox receives mail
+  for). `mailCoverageNotices()` words both; the dashboard
+  (`src/app/mail-coverage-notice.tsx`) and `/config/mail` show them. A
+  reply to an address gigradar cannot read is only detectable this way:
+  from the address the application went out from.
+
+### Receipt filing (`src/lib/inbox/receipt-filing.ts`, PANT-1891)
+
+Automatic "application received" mail can be moved out of an inbox and
+under a label, so the mail that needs a person is not buried. It is a
+per-mailbox setting and off unless the owner turns it on.
+
+- **Settings**, on the mailbox's source row: `fileReceipts: true` turns it
+  on, `fileReceiptsDryRun: true` makes it list what would move and change
+  nothing, `receiptLabel` names the Gmail label or IMAP folder (default
+  "Application receipts"). `receiptFilingSettings()` reads them; none is a
+  secret.
+- **What counts as a receipt** (`receipts.ts`, `classifyReceipt()`). The
+  bar is high because a mistake costs more one way than the other: a
+  receipt left in the inbox costs a glance, a request filed away can cost
+  the job. A message is a receipt only when both existing mail readers
+  call it a confirmation, the sender or text marks it as automatic, and
+  nothing in it declines, offers, invites, schedules, asks for something,
+  asks a question, sets a date, replies in a thread or carries a calendar
+  invite. Any one doubt keeps it in the inbox. The verdict is stored when
+  the sweep reads the message (`inbox_followups.receipt`), so mail text is
+  never read again to decide a move.
+- **What may move.** `listReceiptCandidates()` offers only messages with
+  that verdict that are matched to a gig with an application on file and
+  were not already moved, put back or given up on. Rejections, interview
+  and assessment requests, unmatched mail and anything below the bar are
+  never candidates.
+- **The move.** `sweepMailbox()` calls `fileReceipts()` after a read that
+  worked. Gmail: find or create the label, then one `messages.modify`
+  (add the label, remove `INBOX`). IMAP: create the folder if missing,
+  check the message is still the one that was read (same `UIDVALIDITY`,
+  and a `Message-ID` to find it by later), then `UID MOVE`, or copy, mark
+  deleted and `UID EXPUNGE` on a server with `UIDPLUS` only. A server with
+  neither moves nothing. Nothing is ever deleted from the mailbox.
+- **Scope only when on.** `gmailProviderFor(source)` asks Google for
+  `gmail.modify` only for a mailbox where `movesMail()` holds (filing on
+  and not a dry run); every other mailbox is connected with
+  `gmail.readonly`. A mailbox switched on after it was connected has a
+  read-only grant: filing checks the stored scope first, moves nothing and
+  says to connect the mailbox to Google again. A dry run contacts no mail
+  server.
+- **The log** (`mail_moves`, `src/lib/store/mail-moves.ts`). One row per
+  message: the mailbox, the message id the mailbox knows it by, the
+  application's gig key, the label, and a state (`moved`, `undone`,
+  `would-move`, `failed`, `kept`). It holds no mail text. A message that
+  failed five times is left alone; a mailbox-wide failure (no permission,
+  unreachable) does not count against a message.
+- **Undo** (`undoMailMove()`; from the raw row, `undoMailboxMove()` in
+  `mailbox-setup.ts`). Gmail: add `INBOX` back and remove the label. IMAP:
+  find the message in the folder by `Message-ID` and move it to `INBOX`.
+  A message that was put back is never filed again, including an IMAP one
+  that returns under a new UID.
+- **Where it shows.** `/config/mail` has the switch, label and dry run on
+  each mailbox and the **Filed receipts** list with an Undo per move
+  (`receipt-filing-client.tsx`, `saveReceiptFilingAction`,
+  `undoMailMoveAction`); the dashboard links to it when receipts are
+  filed. No error shown or stored repeats a mail server's words or a
+  credential.
+
+## Accounts registry (`src/lib/accounts/`, PANT-1941)
+
+The user-layer `accounts` section of `config.json` lists every board,
+network and public profile the owner keeps an account on: a platform id,
+the public profile and edit addresses, programs joined (free text with an
+optional date), the linked source and tracker ids, and the sign-in method.
+The sign-in method is a reference only (`password`, `google`, `sso`, …,
+an optional note, and an optional `credentialRef` that must be an
+`env:VAR_NAME` reference; `AccountConfigSchema` rejects anything else).
+The section is optional; ids are unique.
+
+- **Platform descriptors** (`platforms.ts`, client-safe): the shipped
+  boards and LinkedIn, each with its source and tracker ids, public profile
+  pattern, profile, program and notification pages, and sign-in page. An
+  address gigradar does not already drive (a tracker's applications page)
+  or that was not checked live is `confirmed: false` and shown as a hint.
+  A site that is not built in calls `registerPlatform()` from the user
+  layer; a source id no descriptor claims gets a bare descriptor named after
+  it, so a custom source still gets an account without a core edit.
+- **Health** (`health.ts`, pure) is derived, never stored: the session of
+  each linked source (`inspectSession()`: readiness and expiry), the last
+  run of each linked tracker (`latestTrackerRuns()`, stale after
+  `trackerStaleAfterHours`), the last scan that returned a gig from each
+  linked source (`lastSeenBySource()`), and the last profile snapshot
+  (none until profile snapshots land; `loadAccountsView()` takes them as
+  `profileSnapshots`). An account with no `sourceIds`/`trackerIds` links
+  the configured sources and active trackers its platform lists.
+- **Offers** (`offers.ts`): an enabled source or active tracker whose
+  platform no account covers yields an offer with a suggested entry. The
+  sources editor and `/config/accounts` show it with a "Create account
+  entry" button.
+- **Reads and writes** (`registry.ts`) work on `readRawConfig()` only, so
+  no secret is ever resolved; writes go through `saveConfig()`.
+  `upsertAccount()` keeps invalid hand-edited entries verbatim and
+  `removeAccount()` is idempotent.
+- **Surfaces**: the `/config/accounts` page (`accounts-client.tsx`,
+  `account-actions.ts`) and the MCP tools `list_accounts` (read-only) and
+  `update_account` (add/replace by id, or `removeId`). Both return the raw
+  entries, health, offers and platform descriptors, passed through
+  `redactSecrets()` as well.
+
+- **ATS candidate accounts** (`ats.ts`, PANT-1962): platforms
+  `mygreenhouse` and `workday`. A Workday account lists the employer
+  tenants it is registered on in `tenants` (hosts such as
+  `acme.wd5.myworkdayjobs.com`, lowercased; anything else is refused).
+  `atsPortalForUrl()` says which portal (and tenant) an address belongs to
+  and `atsAccountFor()` finds the covering account. Sign-in method
+  `email-code` records that the portal emails a one-time code; the code is
+  never stored. When a Greenhouse form offers a MyGreenhouse sign-in to
+  reuse a saved profile, the driver reports `profileReuse` on its snapshot
+  and the run's `ApplyResult`, and the apply loop adds
+  `profileReuseNotice()` to the result note: the covering account by id,
+  or a hint to add one. The driver never signs in.
+
+Nothing here signs in, edits a profile or sends a message.
+
+## Daily brief per line of work (`src/lib/daily/`, PANT-1910)
+
+A line of work is a config group. For each line and local day
+(`profile.timezone`) the daily brief has three parts:
+
+- **Top list** (`brief.ts`): gigs with status `new` whose own group is this
+  line, first seen since yesterday's local midnight, ranked by a weighted sum
+  of posted pay, fit and closing date. Pay uses the posted rate only (never
+  the owner's ask or floor). The closing score counts only where the source
+  stated a date: `Gig.closesAt` (`closes_at` column), filled from JSON-LD
+  `validThrough`, a custom source recipe or the Pantheon adapter
+  (`src/lib/sources/closes-at.ts`). A gig already closed is left out. When
+  fewer than `size` qualify, still-new gigs from the last `carryOverDays`
+  days fill the list, flagged as carried over. The list is a stored snapshot
+  (`daily_briefs`, one row per day and group, `src/lib/store/daily-briefs.ts`)
+  so it does not reshuffle on every page load.
+- **Actions** (`actions.ts`), read live: open questions from the needs-answer
+  store, applications parked on human verification or with an unconfirmed
+  send, open issues tied to an application, interviews, follow-ups and
+  deadlines from the application-due list. An action whose gig matches no
+  configured group is shown on the first line, so nothing is dropped.
+- **Since yesterday** (`activity.ts`), read live: sent, replies, rejections
+  and other ledger events since yesterday's local midnight.
+
+`Config.dailyBrief` (all optional; defaults in `settings.ts`): `size` (10),
+`refreshesPerDay` (4, the maximum), `weights` `{pay, fit, closing}`,
+`closingWindowDays`, `carryOverDays`. The day is cut into `refreshesPerDay`
+equal slots from midnight. The scheduler's own minute job
+(`dailyBriefJob` in `src/scheduler/index.ts`, independent of the scan
+schedule) calls `refreshDueDailyBriefs()`, which rebuilds a line's snapshot
+once per slot and never writes config. Reading (`readDailyBrief()`,
+`readDailyBriefs()`) builds a snapshot in memory when none is stored yet and
+stores nothing.
+
+Completing an action (`complete.ts`, `completeDailyAction()`) calls the
+existing store function for its kind: `answerNeeded` / `dismissNeedsAnswer`,
+`markApplicationSent`, `resumeAfterHumanVerification`, `requeueApplication`,
+`resolveIssue`, a `followed up` application event, or `ackDailyAction` for
+items with nothing else to record (`daily_action_acks`; the key includes the
+deadline or message, so a new one shows again). It sends nothing itself:
+a requeued application is still sent by the apply loop under the submit
+policy.
+
+Surfaces: `/[group]/today` (`src/app/[group]/today/`, server component plus
+Server Actions as plain form targets, one per completion kind) and the
+read-only MCP tool `get_daily_brief`. `/today` remains the unscoped
+shortlist and links to each line's page. An interview action links to
+`/gigs/<key>/interview`.
+
+## Assessment policy (`src/lib/assessments/`, PANT-1966)
+
+The owner's rules decide which assessments are worth taking before anyone
+opens one. Every rule lives in `Config.assessmentPolicy`; the core holds
+none of them.
+
+- **Policy** (`AssessmentPolicy`, schema `AssessmentPolicySchema`):
+  `maxMinutes`, `acceptedKinds` (`algorithmic`, `multiple-choice`,
+  `take-home`, `system-design`, `recorded-interview`),
+  `requireConversationFirst`, `exceptions` (`researchRoles`,
+  `usesTestedSkills`, `minHourlyRate`, `minAnnualPay`, `interestTags`,
+  `companies`), `weekdaysOnly` with `weekendReply` (`ask-weekday` or
+  `withdraw`), and the `alternatives` a decline offers (`walkthrough`,
+  `system-design`, `paid-trial`).
+- **Detection.** Every connected mailbox (each mail source, so a secondary
+  mailbox too), board thread and ATS page is swept for invites;
+  `assessment_requests` keeps one row per invite, with the mailbox it came
+  from, matched to its application the way any mail outcome is
+  (`matchMailOutcome`). `extractAssessment()` (`briefing.ts`) classifies
+  the text: kind, platform, time cap and stated typical time, sections,
+  one sitting, skip rules, anti-cheat and deadline. Whether a person has
+  spoken with the owner yet comes from the stage history before the invite.
+- **Verdict** (`policy.ts`, `assessmentVerdict()`): no policy => ask. The
+  weekday rule declines whatever else holds (Saturday or Sunday deadline,
+  or under 24 weekday hours in a window that crosses a weekend, read in
+  `profile.timezone`). Otherwise an exception => take; a broken rule =>
+  decline; anything the invite does not say => ask. Every verdict carries
+  its reasons. It shows on Today's assessment action and on the due list.
+- **Reply** (`replies.ts`): a decline gets a short draft
+  (`assessmentReplyDraft()`) that declines and offers the alternatives,
+  asks for a weekday window, or withdraws. It is sent only under the reply
+  approval policy (`schedulingPolicy`, kill switch): approved on Today
+  under `on-approval`, or under `auto` only to listed senders or stages, in
+  the invite's own Gmail thread. A send that failed after its claim is
+  `check-send` and never resent.
+- **After the fact.** `recordApplicationStage()`
+  (`store/application-stage-record.ts`, MCP `set_application_stage`)
+  records `withdrawn` or `assessment-declined` (an event; the stage stays)
+  for an application that already exists.
+- **Memory and analytics.** Company memory keeps which companies screen
+  with algorithm quizzes and at what step (`CompanyRollup.assessments`);
+  `computeAssessmentAnalytics()` counts invites by kind and verdict for
+  `/metrics` and `get_metrics`.
+
+## Apply loop (`src/lib/apply/apply-loop.ts`)
+
+The engine, the queue and the stores meet in one file. Nothing in it
+touches a browser: the caller passes `openActuator`.
+
+| Function | What it does |
+|---|---|
+| `enqueueGigForApply(gigKey)` | Queues a known gig. The platform comes from its URL; the top of its posted rate and "has a draft" set its place in the drain order. Idempotent. |
+| `runNextApplication({platform, config, openActuator, lane})` | One item: claim (`nextApplyItem`), start an attempt row, run the engine, record the result (`recordApplyResult`). |
+| `drainApplyQueue(...)` | Repeats until the queue is empty, the cap is reached, the platform says stop, or `max` items ran. |
+| `answerNeeded(id, {answer, topic})` | Saves the owner's answer to answer memory, writes it to the career graph as owner-confirmed evidence on every node it names, closes the inbox item, requeues what waited only on it. |
+| `markApplicationSent(id)` / `requeueApplication(id)` | The owner's two answers for a parked application: it went through, or it did not. |
+| `applyOverview(config)` | The queue by platform (counts, cap, left today, hold), open questions, items that need a human, filled-not-sent items, applications sent today (UTC), whether each gets a tailored resume, and the tally. |
+
+The engine's ports are bound like this:
+
+- **knowledge**: `Config.applyProfile` (email, phone, LinkedIn URL) plus
+  `recallAnswers()` over answer memory. `profile.name` is a display name
+  and is never typed into a form: a name field is answered from answer
+  memory like any other question, so the first form that asks puts it in
+  the inbox once. An answer saved for one posting (category
+  `posting:<gigKey>`) is only recalled for that posting, and never feeds
+  another gig's draft. A question is posting-specific when it is a long
+  free-text prompt or a short one about this company or role
+  (`isPostingQuestion()`).
+- **decideSubmit**: first `extendApplyLease()` (a lane that lost its lease
+  does not send), then `evaluateAutoFire(gigKey, config, {channel:
+  "agent"})`. That is the same decision engine every other send path uses,
+  so the mode, the overrides, the daily cap, dry run and the kill switch
+  all apply. Not allowed means the form is left `filled`.
+- **findDuplicate**: `findDuplicateApplication()`.
+- **onNeedsAnswer**: `raiseNeedsAnswer()`. A long free-text question is
+  scoped to the posting; anything else is asked once for every posting.
+- **onConsent**: `logConsent()`.
+
+`config` may be a function. It is then read before each item and again at
+the moment of sending, so the kill switch, dry run or a policy change
+stops even the application being filled; the runner passes one.
+
+`answerNeeded()` takes only an open item. A choice question takes one of
+its choices. A posting-scoped question is saved under that posting's
+category. A saved answer is only ever replaced by a new answer to the same
+question: colliding default topics get a suffix, and an explicit topic
+that already holds another question is refused.
+
+Limits to know about:
+
+- The decision engine requires a draft for every mode (`no draft exists`
+  otherwise), so a queued gig with no draft is filled and left unsent. The
+  draft's text is not what goes on the form; the form is filled from saved
+  answers.
+- `submitPolicy.dailyCap` is checked at the moment of sending and not
+  reserved. Two drains on different platforms running at once can each
+  pass the check and overshoot by one. The per-platform cap is not
+  affected.
+
+What the loop guarantees whatever a driver does:
+
+- The kill switch stops it before anything is claimed or opened.
+- A gig whose submit mode is `manual` is never opened; the attempt is
+  recorded `blocked`.
+- An application whose outcome is unknown is never retried unchecked.
+  That covers an earlier attempt that was interrupted, and an attempt
+  where the submit control was clicked and no confirmation was seen
+  (whatever the engine called the result). It is recorded `needs-human`
+  with `outcomeUnknown`, the queue keeps it flagged `needsCheck`, an issue
+  asks the owner to check the site, and the `/apply` page offers the two
+  answers: `markApplicationSent()` ("it was sent": recorded as an
+  application, finished in the queue) or `requeueApplication()` ("it was
+  not sent": the flag is cleared and the form is opened again).
+- A `submitted` result is also written with `recordApplication()`
+  (channel = the platform), which marks the draft submitted and the gig
+  applied, so dedupe and the daily cap see it on every channel.
+- **Challenges go to the person, never to the engine** (PANT-1867). A
+  reCAPTCHA, hCaptcha, Cloudflare check or emailed security code is
+  reported by the driver as `human-verification` with its kind
+  (`FormSnapshot.humanVerification`), and the engine stops there wherever it
+  shows (on open, after the fill, after the submit click) with
+  `needs-human` and `ApplyResult.humanVerification`. It performs no further
+  action on the page and never clicks submit past a challenge; nothing in
+  the code fills a response token or calls a solving service
+  (`engine/__tests__/human-verification.test.ts` pins both, over every
+  challenge fixture). The loop keeps the item `parked` (not failed) and
+  raises an `"Application needs human verification"` issue
+  (`HUMAN_VERIFICATION_ISSUE_TITLE`) whose context names the queue item,
+  the gig, the form URL and the challenge kind. The page is left as filled:
+  the optional `handOff` dep (`ApplyDeps.handOff` /
+  `ApplyLoopOptions.handOff`) receives the live actuator, and when it
+  returns true the engine does not close it. `apply:drain --headed` hands
+  every challenge page to the person this way; headless runs close the
+  page, and on `/issues` the issue renders the same verification co-pilot
+  as a scan's, opened by `openApplyCopilotAction(issueId)` on the item's
+  form URL read from the stored issue (`openApplyCopilotSession()`, a real
+  Chrome window with no stored cookies, one per item). Finishing it
+  (`finishApplyCopilotAction(sessionId, issueId, how)`) closes the window,
+  resolves the issue and does what the owner picked. "Cleared it: put it
+  back in the queue" (`how: "requeue"`) calls
+  `resumeAfterHumanVerification()`, which puts the item back in the queue.
+  "I sent it myself" (`how: "sent"`) calls `markApplicationSent()`, so an
+  application the person sent from that window is never sent a second
+  time. An item whose submit was already clicked (`needsCheck`) is not
+  requeued: it may have been sent, so it waits for the owner's answer on
+  `/apply`.
+- Any other `needs-human` before a submit (a sign-in wall) raises an issue
+  with the posting's URL.
+- The result log stores question labels and where each answer came from,
+  never an answer's value.
+
+Surfaces: the `/apply` page (`src/app/apply/`), eight MCP tools
+(`src/mcp/tools/apply.ts`), and the runner `npm run apply:drain --
+--platform <name> [--max n] [--headed]` (`src/lib/apply/drain-cli.ts`),
+which opens pages with Playwright. With `--headed`, pages stay open so a
+filled or stuck form can be finished by hand.
+
+A browser agent using the same gigradar MCP instance can call
+`report_browser_apply` with the observation time, platform ID, and a unique
+`reportId` (reuse that ID on retry). Use `filled` after saving a form on the
+site, or `needs-answer` with the known gig key and each verbatim question, field
+kind, and visible options. The posting link comes from the existing queue
+item or known gig. Supply `postingUrl` when creating the queue row with a
+different posting link. Both runners park these results in the same queue,
+and the owner saves answers from the Apply page.
+
+Report `rate-limited` at the platform level to hold that queue for 24 hours
+from the observation. Include `reserveSlots` with any report or send a
+standalone `budget` report. Apply displays the latest reported reserve
+alongside the local rolling cap for up to 24 hours after it was observed.
+
+Not done yet: the scheduler does not drain the queue (PANT-1877), nothing
+enqueues matches automatically, the browser the runner opens has no saved
+sign-in session, and the runner has only been exercised against saved
+fixtures, not a live site.
+
+## Public research gate (`src/lib/research/public-info.ts`, PANT-2754)
+
+Before gigradar applies to a gig, or drafts, reaches out or submits for a
+funding program, it reads the public pages about it through the SSRF-safe
+`fetchAndExtractLink()`. It keeps a sourced dossier in
+`public_research_dossiers` (`src/lib/store/research.ts`).
+
+- `Config.researchGate` sets each lane to `off`, `advisory` or `required`.
+  Both lanes default to `required`.
+- A login wall or a failed fetch is recorded with no facts.
+- Published caps become `company_apply_policies` rows with source
+  `research`.
+
+Where it is enforced:
+
+- `checkApplicationResearchGate()` runs inside `evaluateAutoFire()`, so every
+  submit mode is covered.
+- `ensureApplicationResearch()` researches before enqueue, the apply loop,
+  `attemptSubmit()`, drafts and prep. Drafts and prep get the facts as an
+  untrusted prompt block.
+- `assertFundingResearchGate()` guards the funding stages.
+- Recording an application is never gated.
+
+See [research-gate.md](research-gate.md).
 
 ## Agent integration: MCP server (`agent-integration` epic)
 
 `src/mcp/server.ts` (`npm run mcp`) exposes gigradar over the Model Context
-Protocol via stdio — 5 tools: `list_gigs`, `get_gig`, `update_gig_status`,
-`get_status_summary`, `run_scan`. Every tool except `run_scan` reads via
-`readRawConfig()` (never `loadConfig()`, same resolved-secret discipline as
-the `/config` UI); only `run_scan` calls `loadConfig()`, since a real scan
-needs real resolved credentials. See
-[`docs/mcp-setup.md`](./mcp-setup.md) for copy-pasteable client config for
-both Claude Desktop and Claude Code — not duplicated here.
+Protocol via stdio: tools, registered from
+`src/mcp/tools/*.ts` and `src/mcp/apps/register.ts`, that cover the dashboard loop.
+They are thin clients of `src/lib` (shared helpers such as display filters
+and metrics live in `src/lib`, never `src/app`, which `src/mcp` must not
+import). Only the pipeline tools (`run_scan`, `reconcile_statuses`,
+`retry_source`) call `loadConfig()`; every other tool reads
+`readRawConfig()`, and `get_config` also masks any non-`env:` value under a
+secret-shaped key. Every tool carries MCP `annotations` with an accurate
+`readOnlyHint`. The submit policy is readable and settable here
+(`get_submit_policy`, `set_submit_policy`, `engage_kill_switch`), and
+`submit_application`, `check_submit` and `set_draft_status` act under it
+(`src/mcp/__tests__/submit-policy.test.ts`). See [`docs/mcp-setup.md`](./mcp-setup.md) for the tool table
+and client config (T3 Code, Claude Code, Claude Desktop), not duplicated here.
 
-## Owner's private overlay (Mathew)
+**Answer memory (`src/lib/apply/answer-memory.ts`, table `applicant_answers`).** The owner's confirmed answers to the questions application forms keep asking, one row per topic; saving a topic again replaces it. `recallAnswers(question)` matches a form question against each answer's topic, question and category (never the answer text) and returns nothing when nothing matches: an answer that is not saved is not known, and one answer is never inferred from another. `stageApplication()` passes owner-confirmed answers to `generateDraft()` as applicant data; the MCP tools `list_answers` and `remember_answer` give an agent filling a form the same read and write. The rows are personal data. They live in the owner's database, and are copied to a second memory backend only when the owner configures one (next paragraph).
 
-Mathew's own implementation — his existing `gig-radar` scripts (A.Team scraper, session handling, his exact gate criteria, his profiles/answer-keys) — plugs in here as **user-layer config + private source/apply adapters**. It *refers to and pulls in* that work; it does not live in this generic core. Anyone else cloning gigradar brings their own.
+**Memory adapter (`src/lib/memory/`, #255).** Answer memory is stored through a `MemoryBackend`: `save(record)`, `search(query)` and an optional `remove(kind, key)` over `MemoryRecord`s (`kind`, `key`, readable `text`, the words a search may `match`, structured `fields`, `source`, `updatedAt`).
+
+[Layered memory](PANT-2984.md) adds a Markdown and SQLite facade. Plugins opt in with `accepts(kind)` and must enforce scope and purpose on every read and write. Other plugins receive no layered operations. A rejected kind stays local and never enters the sync ledger.
+
+- **The built-in backend is the SQLite store** (`local-backend.ts`). It is the default and is always written first. Each kind of record is kept by the module that owns its table, which registers a `LocalMemoryKind`; `answer-memory.ts` registers `answer` over `applicant_answers`.
+- **A second backend is a plugin chosen in config.** `Config.memory` is `{ backend, plugin?, settings?, timeoutMs? }`. `backend` is the id a `MemoryBackendPlugin` (`{ id, create(settings) }`) registered with `registerMemoryBackend()`. `plugin` is the path of a module that exports one (`memoryBackend`, `memoryBackends` or a default export); it is imported on first use, so a backend needs no core edit. The core names no backend other than `local`. Omitting `memory`, or `backend: "local"`, changes nothing.
+- **What the second backend does.** Every saved record is copied to it without waiting (`mirrorToMemory()`); `searchMemory()` asks it first. `recallAnswersFromMemory()`, which the `list_answers` tool uses, returns the local matches and then any further topic the backend names, but only when that answer is saved locally and with the local text. A backend cannot supply an answer the owner did not save, and a corrected answer does not come back in its old wording. The form-filling path (`recallAnswers()`) reads only the local store.
+- **Failure.** A backend that is not registered, will not load, names an unset env var, throws, or takes longer than `timeoutMs` (default 5 s) is reported as one open `warning` issue (`memory:<backend>`), and the local store is used. A save or a recall never fails for that reason.
+- **Secrets.** Top-level `"env:VAR_NAME"` strings in `memory.settings` are resolved in `src/lib/memory/index.ts` (process environment, then the data directory's `.env`) and passed only to the plugin's `create()`. Every resolved value is removed from a backend's error text before that text is stored in an issue. `config.json` keeps the reference.
+- **Status and backfill (#400).** A plugin may implement `status()` (reachable, endpoint without credentials, home, vector mode, collection prefix, auth required); `create(settings, { dataDir })` gets the data directory. `memoryStatus()` reports the configured and active backend, that status and the synced counts; `get_memory_status`, `get_corpus_status` and `npm run memory:sync -- --status` show it. `syncRecordsToMemory()` copies records and records each one in `memory_sync_ledger` (backend, a hash of its config, kind, key, content hash), so a re-run sends only what changed and stops at the first failure; `backfill.ts` builds the records from people memory (redacted as on save), enabled non-`neverQuote` content items and current `owner_confirmed` career nodes with their owner-confirmed evidence. Nothing inferred or proposed leaves the machine. `sync_memory` and `npm run memory:sync` run it.
+- **Tests.** `testing/contract.ts` is the backend contract as a vitest suite; it runs against the SQLite backend and an in-memory fake (`src/lib/memory/__tests__/contract.test.ts`), and a plugin runs the same suite.
+
+**People and company memory (`src/lib/store/people.ts`, `src/lib/people/`, #301).** Who the owner dealt with, at which company or agency, about which application, and what was said.
+
+- **Tables** (created by `people.ts` itself on first use, not in `schema.ts`): `companies` (name, `company` or `agency`, first and last contact), `people` (name, role, company, first and last contact), `person_handles` (one row per channel handle; a handle identifies one person), `person_applications` and `company_applications` (how a person or company is connected to an application), and `interactions`. An application is referenced only by its gig key, which is not a foreign key.
+- **Interactions** are dated rows of kind `inbound-message`, `outbound-message`, `board-thread`, `interview`, `call-note`, `application-viewed`, `fact` or `note`, each with a `source`, attached to a person, a company, an application, or several. Recording is idempotent. A fact about a person is an interaction of kind `fact`: its text, its source and its date.
+- **The inbox sweep feeds it.** After `recordInboxMessages()`, `recordInboxInteractions()` (`src/lib/people/inbox.ts`) turns each swept message that is tied to an application, or that asks the owner for something, into an interaction attached to its sender and to the application's company. It reuses the sweep's own decision about which gig and which outcome, and keeps the subject only where the sweep keeps it; the body is never stored. An automated sender (`no-reply@...`) is attached to the company, not saved as a person. Board threads, interview rounds, call notes and viewed applications are recorded through `rememberPerson()` (the `remember_person` tool); nothing imports them automatically yet.
+- **Company rollups** (`companyRollup()`): applications sent, viewed, replied and rejected, with the last outcome and its date. An application counts for a company when its gig names the company, when the company is linked to it (this is how an agency's postings for other employers are counted), or when one of the company's people is linked to it. Only applications in the applications ledger are counted, read through `listApplications()`.
+- **History before drafting** (`loadRelationshipHistory(gigKey)`): the companies with their rollups, the people, and every interaction, each with an id to cite (`H1`, `H2`, and `M1`... for notes from a memory service). `generatePrepPacket()` takes it as `context.relationshipHistory`, puts it in the prompt as its own delimited untrusted-data block, tells the model to cite entries by id, and returns what was loaded on `PrepPacketContent.relationshipHistory`. All three callers (the dashboard action, the chat loop, the `generate_prep_packet` tool) load it first. The core has no reply or follow-up generator yet; an agent writing one over MCP loads the same history with `get_person` (`gig_key`), and a generator added later must call `loadRelationshipHistory()` the same way.
+- **Memory adapter.** People, companies and interactions are registered kinds of the built-in backend, and every write is copied to the backend in `Config.memory`, if one is set. `searchPeople()` and `loadRelationshipHistory()` ask that backend too: a hit that names a record here adds that record, read from the local store; other text is returned as a note marked with the backend it came from. With no backend configured only the SQLite store is used.
+- **Private by default.** Nothing here is sent anywhere except to the configured memory backend and, inside a prompt, to the configured LLM. Neither gets a contact handle: mirrored text and the prompt block carry names, roles and what was said, with email addresses and phone numbers removed from free text. `get_person`, `search_people` and `exportPeopleMemory()` leave contact details out unless asked (`include_contact_details` / `includeContactDetails`).
+- **An external backend ships outside core:** [`plugins/memory-http/`](../plugins/memory-http/README.md) speaks plain HTTP to a memory service the owner runs (`GET /health`, `POST /recall`, `POST /remember`). Nothing under `src/` imports it. Its tests run the backend contract against an in-process fake. Its recommended target is gigradar's own Mnemosyne instance (`npm run memory:start`: home `<data dir>/mnemosyne`, prefix `gigradar_`, port 8488 or any port named in `<home>/instance.json`); ports 8477 and 3000, used by shared services, are refused.
+
+**Warm leads (`src/lib/store/warm-leads.ts`, `src/lib/people/warm-leads.ts`, `src/mcp/tools/warm-leads.ts`, #391).** The people the owner could reach out to about an active gig, what the owner says about how they know each one, and outreach calibrated to that relationship.
+
+- **Relationship context** (`person_relationships`, one row per person, created by `people.ts`): `connection_degree` (1, 2, 3) with where it was seen, and the owner's own words: `how_known`, `warmth_tier` (`close`, `warm`, `acquaintance`, `dormant`, `never-met`), `shared_context`, `relationship_notes`. Only the owner fills the last four (`setRelationshipContext()`); nothing infers them.
+- **Network connections** (`recordNetworkConnection()`) go through `upsertPerson()`, so the same person is matched by LinkedIn profile (canonicalized by `linkedinProfileHandle()`), other handles, then name and company, and never stored twice. A later sighting only moves the degree closer and never touches the owner's words.
+- **Warm leads** (`warm_leads`, one row per person and gig key): the relation to the gig, a status (`needs-context` until the owner said how they know the person and how warm it is, then `ready`, `approved`, `sent`, and the outcome `replied`, `no-reply`, `declined`, `referred`, or `dismissed`), the chosen approach, desired outcome, channel, and the approved message. `detectWarmLeads()` creates them for open applications from the hiring team on record (recruiter, hiring manager, interviewer, referrer) and from connections at the gig's companies.
+- **Ask, then plan.** `relationshipQuestions()` lists what to ask the owner. `planWarmOutreach()` returns no options while the required answers are missing; after that it ranks `referral-ask`, `recruiter-ping`, `soft-reconnect` and `second-degree-connect` by degree, warmth, role and the owner's desired outcome, each with why, guidance, a length bound and a template draft built only from what is on record. The personal line is a `[[...]]` placeholder in the owner's words, and the relationship history block comes along for an agent refining the draft.
+- **Owner approval is the guardrail.** Core has no send path for outreach. `approveWarmOutreach()` needs `ownerApproved: true`, the owner's relationship context, and a message with no placeholder left; `recordWarmOutreachSent()` refuses a lead without that approval or a message that differs from the approved text, and changing the plan withdraws an approval. A recorded send adds an `outbound-message` interaction (person and gig, not company, so company rollups are unchanged) and a networking opportunity (`sourceRef` `warm-lead:<id>`) with a follow-up after `WARM_LEAD_FOLLOW_UP_DAYS`; its gig key is set only when the application is in the ledger. `recordWarmLeadOutcome()` closes that follow-up and adds the reply to the person's timeline.
+
+The MCP server is becoming GigRadar's main user surface inside T3 Code
+(tools plus MCP Apps). What moves to T3, what we drop and what stays as a
+local fallback page is decided in [`docs/t3-integration.md`](./t3-integration.md).
+
+## Career tree (`src/lib/profile-ingestion/tree.ts`, `corpus.ts`, `overrides.ts`, PANT-1849)
+
+The config `Profile` is a short summary. The career tree is the long
+record behind it: every employer, dated role, client, project and skill
+found in the owner's career documents, each with the file and passage it
+came from. It lives only in the owner's data directory
+(`<dataDir>/profile/`), never in config and never in this repo.
+
+- **Import** (`npm run profile:ingest -- <files or folders> [--site <url>]
+  [--linkedin <export dir>]`, `ingestProfileCorpus()` in `corpus.ts`).
+  Folders are walked recursively. `.md`, `.txt` and `.csv` are read as
+  text, `.pdf` through `pdftotext`, `.docx` `.doc` `.odt` `.rtf` through
+  `soffice`. A LinkedIn export's `Positions.csv` and `Skills.csv` are
+  parsed directly, with no model call, wherever they sit in a folder. A
+  site is crawled from the URL given (a page or a sitemap): same origin only, at most 20
+  pages, through the same SSRF-checked `fetchAndExtractLink()` the profile
+  form uses. A file that cannot be read or extracted is listed in
+  `failures` with its stage and the run continues.
+- **Extraction** (`ingestProfileDocuments()` in `tree.ts`). Each document
+  goes to the model once and comes back as claims
+  (`{kind, name, employer, start, end, passage}`). A claim is kept only
+  if its `passage` occurs verbatim in the document; an extraction that
+  cites text the document does not contain fails that document. Claims
+  are cached in `profile/extractions/<sha256 of the text>.json`, so a
+  second run over an unchanged corpus makes no model call.
+- **Tree.** `{people, employers, other}` of `ProfileNode`. Every node
+  carries `evidence` (source, passage, offset, hash of the file). Nodes of
+  one kind and name merge; an employer's name is compared without its
+  legal suffix (`Inc`, `LLC`, `Ltd`, ...), so an old and a current resume
+  land on one employer node. Where documents give different dates, the
+  node keeps each range with its own evidence (`dates` has more than one
+  entry): a conflict is shown, never silently resolved.
+- **Owner rules** (`overrides.ts`). What the documents get wrong, the
+  owner corrects with a rule, and a rule always wins. A rule is an answer
+  memory row with category `profile-rule`: `question` is the owner's
+  statement in plain words, `answer` is the rule as JSON
+  (`same-employer`, `not-employer`, `set-dates`, `rename`, `remove`). So
+  rules are listed, corrected, deleted and copied to a memory backend like
+  any saved answer. They are applied in `readProfile()` on every read and
+  never written into `tree.json`, so a rule takes effect at once and a
+  re-import cannot undo it. A node a rule changed carries `overrides`
+  (topic and statement); dates a rule replaced move to `supersededDates`
+  with their evidence. The snapshot's `rules` lists every saved rule with
+  the number of nodes it changed; a rule that matched nothing or is not
+  valid JSON is listed with that, never dropped. Because a rule is not
+  an answer to a form question, `profile-rule` rows are left out of
+  `listConfirmedDraftAnswers()` and of `recallAnswers(query)`.
+- **Readers.** All go through `readProfile()` (`profile-store.ts`): the
+  `/profile` page, the MCP tools `get_profile_tree`, `search_profile` and
+  `save_profile_rule`, and `generateDraft()`, which searches the tree for
+  the gig's title and description, sends the matching branch (passages,
+  a date range only when there is exactly one, and the owner's statements
+  as `ownerConfirmed`), picks the stored resume whose file that branch was
+  read from when no resume was chosen, and stamps the passages on the
+  draft as `profileEvidence` / `resumeChoiceEvidence`.
+
+A free-text statement is not turned into a rule automatically: whoever
+saves it (the owner's agent through `save_profile_rule`) picks the rule
+shape, and the statement is kept beside it.
+
+## Career knowledge graph (`src/lib/experience-graph/`, `src/lib/career-graph/`, PANT-2011, PANT-2178)
+
+The career tree (above) is a per-document extraction. The career
+knowledge graph is the one queryable record every source feeds: what the
+owner built, where, with what, in which domains, with what result, and
+what transfers. It lives in `gigs.db` (the owner's data directory), never
+in this repo.
+
+- **Module boundary (Experience Graph, PANT-2178).** The store, schema
+  and freshness live in `src/lib/experience-graph/`. The module takes its
+  database by injection (`configureExperienceGraphStorage({ defaultDb,
+  withTransaction })`, or `opts.db` per call) and imports only node
+  builtins, its own files and the pure `src/lib/store/text-key.ts`.
+  Nothing from `sources/`, `apply/`, `submit/`, `trackers/` or the
+  host's db layer; `__tests__/boundary.test.ts` walks the import graph
+  and fails otherwise. `src/lib/store/career-graph.ts` is gigradar's
+  binding: it plugs in `getDb()`/`withTransaction()` and re-exports the
+  module, so existing importers are unchanged.
+- **Schema** (created on first use by `ensureCareerGraphSchema()`):
+  - `career_nodes`: one row per `(kind, key)`. Kinds are `project`,
+    `employer`, `role`, `client`, `skill`, `domain`, `deployment`,
+    `outcome`, and since v2 `education`, `coursework`, `concept`,
+    `methodology`, `certification` and `milestone`. The key is the folded name; an employer's or client's key
+    drops the legal suffix. `attributes` is JSON, merged on upsert: a key
+    given replaces the value, a key left out or `null` keeps the stored
+    one, so a later source with less detail never erases a fact.
+  - `career_edges`: typed, one per `(from, to, relation)`. Relations are
+    `role_at`, `client_of`, `part_of`, `uses_skill`, `in_domain`,
+    `deployed_as`, `achieved`, `cross_knowledge`, `related_to`, and since
+    v2 `prerequisite_of`, `transfers_to`, `practiced_in`, `learned_in`
+    and `evidenced_by` (directions are documented on
+    `CAREER_EDGE_RELATIONS`). A `cross_knowledge` or `transfers_to` edge
+    (transferable experience, e.g. POS work to financial services) must
+    carry a rationale; the table refuses one without. `transfers_to` may
+    also name the ESCO / O*NET concept bridging its ends in `bridge_ref`.
+    Search and `assessKnowledge()` treat both as a transfer, never as
+    direct experience.
+  - `career_skill_versions`: a skill's version history (`Java 1.4`,
+    `Java 21`, `Spring Boot 1.5`...) with optional start, end and note,
+    listed as a timeline.
+  - `career_evidence`: provenance for a node, edge or version. It holds
+    the source kind (`document`, `linkedin`, `site`, `repo`, `answer`,
+    `owner`), the source, the verbatim passage, and whether the owner
+    confirmed it.
+  - `career_facets`: the deep dive's answers per node and facet, or
+    `skipped`.
+- **Bi-temporal and mastery fields (v2, PANT-2178).** Nodes and edges
+  carry `valid_from`/`valid_to` (when it was true in the owner's life,
+  partial ISO dates such as `2019` or `2019-05`), `recorded_at`/
+  `invalidated_at` (when the graph started and stopped believing it),
+  `supersedes_id`, `evidence_refs` (JSON list), `confidence` (0..1 or
+  unset) and `confirmation_state` (`inferred`, `proposed`,
+  `owner_confirmed`). Nodes add `fluency_tier` (`exposure`, `working`,
+  `proficient`, `architect`, `rusty`) and `last_practiced_at`. Writes
+  merge like attributes: a value given replaces, null keeps, references
+  are added, the confirmation state only rises and `last_practiced_at`
+  only moves later. Nothing is deleted to correct a fact:
+  `invalidateCareerNode()`, `supersedeCareerNode()` and
+  `invalidateCareerEdge()` stamp `invalidated_at` and keep the row and
+  its evidence. `listCareerNodes`/`listCareerEdges` take `validAt`,
+  `knownAt` and `current`; with none they return every row, as before.
+  Search and assessment read only current rows.
+- **Freshness** (`src/lib/experience-graph/freshness.ts`) is computed on
+  read, never stored: FSRS retrievability `(1 + 19/81 * t / S)^-0.5`
+  from `last_practiced_at` (or `valid_to`), with stability `S` by tier
+  (45 days for exposure or rusty up to 6 years for architect), 0.9 when
+  `t = S`, rusty below 0.7. With no date it is null (unknown), never 0.
+  `getCareerNodeDetail()` returns it; `get_career_graph` lists
+  `freshnessScore`.
+- **Migration.** Widening the kind and relation CHECKs needs a table
+  rebuild. `ensureCareerGraphSchema()` detects a v1 store
+  (`needsExperienceGraphV2()`) and, in one transaction, copies nodes,
+  edges, skill versions and facets into v2 tables keeping every id, drops
+  the old tables children first (so no cascade fires) and renames the new
+  ones. Evidence rows are untouched. It backfills `recorded_at` from
+  `created_at`, valid time from dated `start`/`end` attributes, and
+  `owner_confirmed` where owner-confirmed evidence exists. Running it
+  again changes nothing.
+- **No false negatives.** The graph records only what a source states or
+  the owner confirms. A missing field stays unset; ingestion never writes
+  "no" or "none". `assessKnowledge()` (MCP `get_knowledge_assessment`)
+  answers `direct` (with evidence), `cross_knowledge` (with the owner's
+  rationale) or `unknown`, and there is no "absent" answer. A domain
+  counts as `direct` only when some work is linked `in_domain` to it. A
+  deep-dive skip only stops the question coming back.
+- **Ingestion** (`src/lib/career-graph/ingest.ts`, `npm run graph:ingest
+  -- [--corpus <dir>] [--site <url>] [--feed <url>] [--linkedin <dir>]
+  [--repos-root <dir>] [--repo <path>] [--author-email <addr>]`, MCP
+  `ingest_career_graph`). It only adds, so re-running it changes nothing.
+  Every path comes from those flags or MCP params; core holds none. It
+  runs in four layers:
+  - **L1, source registry** (`src/lib/store/corpus-sources.ts`,
+    `corpus_sources`). One row per file, LinkedIn CSV, site, feed, rule
+    file or repo, with its content hash, status (`ingested`, `cached`,
+    `partial`, `failed`, `skipped`) and a plain failure reason. A file
+    whose hash is unchanged is a cache hit and is not re-extracted.
+  - **Corpus crawl** (`src/lib/profile-ingestion/corpus.ts`). It walks a
+    corpus folder recursively (md, txt, pdf, docx, html, json, yaml,
+    skipping dot-folders and `node_modules`). Every LinkedIn export CSV is
+    parsed by column (`deterministic.ts`). Blogs come in through
+    RSS/Atom feeds, sitemaps and the root `MANIFEST.json` (`sites`,
+    `sitemaps`, `feeds`, `urls` of public pages). Files in
+    `ground-truth-rules/` become owner rules, and a re-crawl never
+    overwrites a rule that is already saved. Extraction is
+    deterministic first: dates, titles, employers and skills are read by
+    pattern, so they survive a model failure. The model only enriches
+    the prose. A provider or quota failure marks the source `partial`
+    with the reason, and the report names a cause that several sources
+    share.
+  - **L2, entities and timelines.** The career tree, from
+    `readProfile()` with the owner's rules applied.
+    Resumes, docs, LinkedIn exports and sites are read once, by the tree
+    importer. Each tree passage becomes evidence, and a rule that changed
+    a node becomes owner-confirmed evidence. Dates are copied only when
+    there is exactly one range; otherwise every variant is kept as
+    `dateVariants`.
+  - Local git repos: README summary, skills and versions from
+    `package.json`, `pom.xml`, `build.gradle(.kts)`, `pyproject.toml`,
+    `requirements.txt`, `go.mod` and `Cargo.toml` (each with its exact
+    manifest line as evidence), deployments from known hosting, store and
+    marketplace URLs, and the origin URL with any credential stripped.
+    `--repos-root` finds every repo under a parent folder
+    (`discoverRepos()`). Each repo also contributes its docs and ADRs as
+    evidence (an ADR heading such as "Use X instead of Y" is kept
+    verbatim as a decision), plus a timeline from `git log`: first and
+    last commit, filtered to `--author-email` when given. Emails are
+    used as a filter and never stored.
+  - `applicant_answers` (not `profile-rule` rows), attached as
+    owner-confirmed evidence to every node they name. An answer that
+    names no node is reported in `unlinkedAnswers`, never interpreted.
+  - **L3, cross-knowledge and tradeoffs.** These are the edges above,
+    plus decision evidence from ADRs and docs. Cross-knowledge is still
+    only saved once the owner confirms it.
+  - **L4, gap map** (`gaps.ts`, `career_gap_map`). Every node gets a
+    level. `verified_deep` means owner-confirmed, or at least 2 sources
+    and 3 passages. `crawled_thin` means it has its own evidence, but
+    below that bar. `inferred_needs_confirmation` means only edge or
+    version evidence, or conflicting dates. `unknown` means nothing.
+    Each node also lists the deep-dive facets it is missing. The
+    snapshot is refreshed after each ingest. `npm run graph:status --
+    [--gaps] [--kind] [--level] [--topic]` and the MCP tools
+    `get_corpus_status` and `get_knowledge_gaps` (both read-only) report
+    the registry and the gap map.
+- **Query** (`query.ts`). `searchCareerGraph()` matches names, summaries,
+  deep-dive answers and evidence. `proposeCrossKnowledge()` scans
+  projects, employers and clients for generic industry signals
+  (`DOMAIN_SIGNALS`) and returns proposals with the triggering passage.
+  It writes nothing: the owner confirms a proposal, and only then is it
+  saved with `link_career_nodes` and the owner's rationale.
+- **Deep dive** (`interview.ts`, `npm run graph:interview`, MCP
+  `get_deep_dive_questions` / `record_deep_dive_answer`). It walks
+  projects first (most evidence first), then employers and clients, and
+  asks each facet not yet answered or skipped: summary, role,
+  architecture, stack, scale, decisions, outcomes, links, domain and
+  dates. Each answer is saved in one transaction as the facet plus
+  owner-confirmed evidence. Its structured parts become linked nodes:
+  skills with versions, live links (`deployed_as`), domains (`in_domain`,
+  or `cross_knowledge` with a rationale) and outcomes (`achieved`).
+- **Live interview** (`live-interview.ts`, `src/lib/store/career-interviews.ts`,
+  `npm run graph:interview`, PANT-2019). A multi-turn conversation that
+  replaces walking the facet checklist. The core is deterministic and
+  calls no model: the calling agent holds the conversation and passes
+  what the owner said, verbatim plus structured `extracted` parts.
+  - Tables (created by `ensureCareerInterviewSchema()`):
+    `interview_sessions` (topic, focus node ids, `active` / `paused` /
+    `completed`, origin, reason, closing note; a partial unique index
+    allows one `active` at a time) and `interview_turns` (ordered
+    interviewer and owner turns with node, facet, probe, the JSON list of
+    graph mutations the turn made, and `retracted_at`).
+  - Grounding. `buildGapMap()` scores each project, employer, client and
+    skill by what is thin: facets not answered or skipped, crawled facts
+    the owner never confirmed, no numbers, no version timeline.
+    `buildInterviewBrief()` states what the graph holds and its thin
+    spots, and opens every session. Questions on crawled facts are
+    confirm questions that quote the fact.
+  - Topics. `suggestInterviewTopics()` lists paused sessions first, then
+    application-draft sentences flagged `unverified-negative` or
+    `unsourced` (the requirement they name), then the thinnest nodes. A
+    blocker topic with no node yet asks where the owner did the work; the
+    answer is saved on the node they name (`attachTo`).
+  - Turns. `continueCareerInterview()` saves each answer in one
+    transaction: the facet, owner-confirmed evidence with source
+    `interview:<session>:turn:<turn>`, and the extracted parts through
+    the deep dive's `applyAnswerParts()`. It returns one "Saved to graph"
+    line per change. `chooseFollowUp()` then asks at most two follow-ups
+    per facet, judged on the facet's whole saved answer: a number when
+    there is none, why behind a choice, what else was considered, what
+    broke. Otherwise it moves to the next gap. `retractLast` undoes the
+    last owner turn's mutations exactly (new nodes, edges, versions and
+    evidence removed, the facet and summary restored) and re-asks.
+  - Summaries change only when the owner gives a corrected `summary` or
+    the node had none, so a "yes" to a confirm question never overwrites
+    a crawled summary.
+  - The no-false-negatives rule holds: a skip only stops the question
+    coming back, and nothing the interview writes says "no". A plain
+    "I haven't done X" belongs in answer memory (`remember_answer`).
+  - MCP: `suggest_interview_topics` and `list_career_interviews`
+    (read-only), `start_career_interview`, `continue_career_interview`,
+    `switch_career_interview_topic` and `complete_career_interview`
+    (`src/mcp/tools/career-interview.ts`).
+- **Adaptive interview** (`src/lib/experience-graph/interviewer.ts`,
+  `live-interview.ts`, `/profile/interview`, PANT-2179). Starting an
+  interview with no topic, node or suggestion runs a career-wide interview
+  in chapters, paced to the owner's career depth. It is still
+  deterministic and calls no model.
+  - Depth. `detectCareerDepth()` merges the dated spans of employer, role
+    and client nodes whose title is not an internship or student job.
+    Under 3 years, or no professional role but some education, is
+    `early_career`. 12 years or more, or 8 or more with a staff, principal
+    or director-level title, is `staff_exec`. Everything else is
+    `mid_career`, which is also the stated default when nothing is dated.
+    `depthProfile` overrides the detection. `DEPTH_PACING` sets each
+    profile's target length, questions per chapter and follow-ups per
+    facet: 5 min / 2 / 1 for early career, 20 / 4 / 2 for mid career, and
+    45 / 6 / 3 for staff/exec.
+  - Chapters (`planChapters()`). Early career runs coursework, capstone,
+    internships, concepts. Mid career runs roles, projects, skills,
+    boundaries. Staff/exec runs one era chapter per employer or client,
+    latest first and at most six (`era:<companyId>`, or a single open
+    "Career eras" sweep when there are none), then flagship, tradeoffs,
+    leadership, incidents, transfers and boundaries. A chapter with no
+    nodes and no open prompt is dropped. Plans and
+    per-chapter progress are stored on `interview_sessions`
+    (`depth_profile`, `chapters`, `chapter_index`).
+  - Gap probing (`rankGapProbes()`, Dialogue-KT style). Within a chapter
+    the next question is the most valuable unasked probe (`probeKey()`)
+    on the chapter's nodes. Value comes from `GAP_VALUE`: an ambiguous
+    claim (sources disagree) 5, a missing number 4, an unlinked
+    transferable skill 3, a stale skill with no last-used date 3, an
+    unconfirmed fact 2, a missing facet 1. A chapter with nothing in the
+    graph yet asks its open prompt. A freshness answer can carry
+    `lastPracticedAt` and `fluencyTier`.
+  - Staging. Sessions default to `confirmation: "staged"`. Each fact a
+    turn extracts becomes a row in `interview_proposals`. Its nodes and
+    edges are written as `proposed` with evidence ref
+    `interview:<session_id>`, never raised over a state they already
+    hold. Its evidence has source `interview:<session>:turn:<turn>:p<id>`
+    and kind `answer`, and it is not owner-confirmed. Confirming (`confirm`
+    on continue or complete, or `confirm_interview_proposals`; a list of
+    ids or `"all"`) raises the rows to `owner_confirmed`, confirms the
+    evidence, and applies any staged summary or freshness update.
+    Rejecting removes the evidence, then every row the proposal created
+    that nothing else backs. A proposal is decided once. Undoing a turn
+    withdraws its pending proposals. `confirmation: "immediate"` keeps the
+    old write-through behaviour.
+  - Voice. `parseVoiceTranscript()` cleans a push-to-talk chunk or a
+    pasted memo transcript (SRT/VTT cue numbers, timestamps, speaker
+    labels, filler, repeated words). It reads a trailing "keep going",
+    "skip chapter" or "wrap up" as a control. A session that mixes text
+    and voice is marked `mixed`.
+  - Controls. `control` on a turn: `keep_going`, `skip_chapter` (marks
+    the chapter skipped and moves on), or `wrap_up` (completes the
+    session and lists what is still pending).
+    A control still works once no question waits: `wrap_up` completes,
+    `keep_going` and `skip_chapter` look for a next question.
+  - Surfaces. The MCP interview tools take `depthProfile`, `modality`,
+    `confirmation`, `transcript`, `control` and `decisions`. The web page
+    `/profile/interview` has a depth picker, push-to-talk through the
+    browser's Web Speech API (or a pasted transcript), the three controls,
+    and a confirm/reject checklist. A chapter's opening question has no
+    node yet, so the page asks what the answer is about (kind preselected
+    from the chapter's `attachKind`, now on the chapter progress) and
+    sends it as `attachTo`; that node is staged as a proposal of its own.
+    Its Server Actions wrap the same engine.
+- **Readers.** The MCP tools above, application drafting and the apply
+  engine (PANT-2012), and tailored resumes (PANT-2013, below).
+  - **Evidence stance.** `career_evidence.stance` records what an answer
+    says about the node it is attached to: `affirms`, `denies`,
+    `transferable` or `unclear` (null for a source's own passage). Only
+    null or `affirms` backs a node (`backsDirectly()`); `assessKnowledge()`
+    ignores the rest for `direct` and for the cross-knowledge rank. So an
+    owner's "No" to a cross-knowledge-only skill leaves it
+    `cross_knowledge`, and a "No" to an unknown leaves it `unknown`.
+    `answerStance()` (`ingest.ts`) reads the stance: words like "similar"
+    or "not directly" make it `transferable`, a leading no/none/never
+    `denies`, and only a recognised affirmation (a leading yes, a number,
+    "I have/used/led ...", a span of years) with no hedge ("a little",
+    "only read the docs", "learning it") `affirms`. Everything else is
+    `unclear`, so an answer the classifier does not recognise never backs
+    a node. Per node (`nodeStanceFor()`): an answer that names other nodes
+    and not this one ("Just Kafka" to a Pulsar question) is `transferable`
+    when one of them has a `cross_knowledge` edge to it, otherwise
+    `unclear`; a "yes" to a question naming several nodes is `unclear` on
+    each one the answer does not name.
+  - **Write-back.** `answerNeeded()` writes the owner's answer through
+    `writeBackOwnerAnswer()`: source kind `owner`, source `answer:<topic>`,
+    owner-confirmed, with its stance, on every node the question or answer
+    names. An industry the question names (`DOMAIN_SIGNALS`,
+    `domainsNamed()`) that the graph lacks gets a domain node, so a
+    healthcare answer is kept in the graph rather than only reported
+    unlinked. A domain node is `direct` when work links to it `in_domain`
+    or the owner's answer affirms it. `assessKnowledge()` reports the
+    topics of these owner answers as `ownerAnswers`.
+  - `careerGraphRequirements()` (`requirements.ts`) finds the requirements
+    a listing or a screening question names: every skill, domain or
+    deployment node whose whole name appears (3+ characters), and every
+    domain its industry wording points to (`DOMAIN_SIGNALS`). Each is
+    assessed with `assessKnowledge()` and comes back `direct` (with
+    evidence), `cross_knowledge` (ranked edges: owner-confirmed first, then
+    by the source node's evidence and answered facets) or `unknown`. An
+    empty graph matches nothing.
+  - `generateDraft()` puts the three kinds in three separate prompt lists.
+    Direct experience may be claimed. Cross-knowledge is not direct
+    experience: a question about it is answered around the transferable
+    work and the owner's rationale, never as a claim and never as a bare
+    "I have no X experience". An unknown is neither claimed nor stated as a
+    lack; a question that turns on it is left for the applicant. The
+    grounding audit gets `graph:<nodeId>` sources (direct) and
+    `graph-cross:<edgeId>` sources that say in words they are only
+    transferable, so they back only a sentence framed that way. The draft
+    records which requirements were which (`DraftContent.careerGraph`).
+  - The apply engine's `careerGraph` port (`applyKnowledgeFromConfig()`)
+    stops a saved negative the graph contradicts (see "Answers" in the
+    apply engine section). `applyOverview()` shows, beside each open
+    question, the direct and transferable experience the graph holds on it,
+    so the owner answers it once with that in view. `answerNeeded()` writes
+    the answer straight back to the graph as owner-confirmed evidence on
+    every node it names, with its stance (`writeBackOwnerAnswer()`, see
+    "Write-back" above); `answer_needed` reports how many nodes took it
+    and the stance on each.
+
+### Tailored resumes (`src/lib/documents/tailored-resume.ts`, PANT-2013)
+
+`tailorResume(gigKey)` writes a resume for one listing from the graph,
+next to the stored PDFs `pickResume()` chooses between.
+
+- **No model call, deterministic.** The listing's title and description
+  go through `careerGraphRequirements()`. Employers and projects are
+  ranked by links to matched nodes, owner-confirmed transfers and
+  requirement terms in their evidence. Every line is assembled only from
+  strings that occur verbatim in a graph fact: a node's name, its
+  `start`/`end` dates, a skill's versions, a deployment URL, an evidence
+  sentence (one that names no lack and holds no placeholder), an outcome,
+  or the rationale on an owner-confirmed `cross_knowledge` edge. The
+  header comes from `profile.name` and `applyProfile`, read with
+  `readRawConfig()`; an `env:` reference is left out. Unknown requirements
+  are left out: never claimed, never stated as a lack.
+- **Base resume first (PANT-2816).** The caller loads the stored resume
+  `chooseResume()` picks for the listing (`loadBaseResume()`,
+  `documents/base-resume.ts`; PDF text via `extractPdfText()`, never an
+  error). Under each employer, the bullets the base resume lists for it
+  come first. `employerBullets()` takes the bullets after a line naming
+  the employer (a trailing LLC/Inc. is ignored on either side; up to two
+  heading lines such as role and dates may come before the first bullet)
+  and stops at the next line that is not a bullet or the wrapped rest of
+  one, so another employer or any heading ends the block: a lost bullet
+  only makes the resume sparse, a misplaced one would be a false claim.
+  They come with those naming a requirement ahead, cited
+  `resume:<id>`; then the graph evidence on the employer and its roles.
+  At most four bullets, accomplishments ahead of a bare `Stack:` line, and
+  an employer with no accomplishment is left out rather than printed as a
+  bare heading. `verifyTailoredResume()` lists `resume:` sources as
+  unchecked, like `profile:` ones.
+- **Projects (PANT-2816).** A project is kept only when it scores at least
+  40% of the best project and its evidence sentences name two or more of
+  the listing's requirements, so one that only shares a tool is dropped.
+- **Headline (PANT-2813, PANT-2816).** With `applyProfile.headlineMode:
+  "static"` the configured `applyProfile.headline` always stands.
+  Otherwise the career title (`role` node) that shares the most words with
+  the listing title (abbreviations such as FDE, CTO, VP and AI read both
+  ways), the latest on a tie, replaces it when it shares more words than
+  the configured headline does, cited like any other line; else the
+  configured headline. A headline is never written from scratch.
+- **Hygiene (`resume-hygiene.ts`, PANT-2813).** Evidence passages are kept
+  verbatim, so they include raw LinkedIn export rows and owner answers.
+  A raw CSV row is read as its prose cells (`csvProseCells()`); owner
+  answer evidence (`answer:` sources) never becomes a bullet; and every
+  line passes `resumeHygieneIssues()`, which flags `csv-artifact`,
+  `question`, `owner-note`, `negative-disclaimer`, `broken-sentence` and
+  `markdown-artifact` (README headings, images, links, fences). A leading
+  blockquote marker (`> `) is stripped from an evidence sentence, and a
+  casual aside ("Did small consulting work ... as well.") is never a
+  bullet (`isCasualAside()`).
+  Composition skips such text; the review turns any that remains into a
+  `hygiene:<code>` problem, which blocks the resume. Sentences are split
+  by `splitSentences()` (`content/retrieval.ts`), which does not cut "Sr.",
+  "Inc.", ".NET", "Node.js" or a version number.
+- **Grounding gate.** `reviewTailoredResume()` runs every line through
+  `reviewGrounding()` with per-sentence assessments. A sentence is
+  supported when a cited source holds it whole, or when it is made of the
+  line's cited quotes with only separators between them ("Staff Engineer
+  · 2020-01 – 2023-06"). Anything else is `unsupported`. Any warning
+  (unsourced, unverified negative), a placeholder, no name, or a listing
+  the graph backs nothing of (no direct match and no confirmed transfer)
+  stores the resume as `blocked`.
+- **Richness gate (PANT-2816).** A resume that passes the gate but where
+  fewer than two of the three most recent employers (or the only one) carry
+  two or more accomplishment bullets (`isSubstantiveBullet()`: 20+
+  characters, not a `Stack:` line or a bare comma-separated list) is stored as `sparse`, with the reason in
+  `grounding.sparse`, and is never sent: a thin resume loses to the stored
+  base PDF. A table made before `sparse` existed is rebuilt once to allow it.
+- **Artifact store.** `tailored_resumes` (`src/lib/store/tailored-resumes.ts`)
+  keeps each generated resume as a new row: the Markdown, the PDF bytes
+  and their sha256, the template, each line's citations (`graph:<node>`,
+  `graph-cross:<edge>`, `profile:<field>`, each with its verbatim quote),
+  the grounding review and the listing's requirements by status. Rows are
+  never edited.
+- **Rendering** (`resume-render.ts`). Markdown, and a single-column
+  Letter PDF in the standard Helvetica fonts (`classic` or `compact`),
+  written with no dependency, text drawn in reading order, no dates or
+  ids in the bytes, so an ATS reads it and the same input gives the same
+  file.
+- **Ledger.** `tailoredResumeFile(id)` writes a `ready` resume's PDF under
+  `<dataDir>/tailored-resumes/` and returns `{ id: "tailored:<id>",
+  fileRef }`, the shape the apply engine's resume selection takes, and
+  refuses a blocked or sparse one. `recordApplication()` with `resumeUsed:
+  "tailored:<id>"` sets `applications.tailored_resume_id` when that
+  resume is `ready` and was made for the same gig; otherwise the link is
+  left empty and the application is still recorded.
+  `attachTailoredResume()` sets it afterwards, with the same checks.
+- **Re-check.** `verifyTailoredResume(id)` rebuilds the graph source
+  texts and lists the lines whose cited quotes no longer occur in their
+  fact (edited or removed since).
+- **Apply loop (PANT-2813).** Off by default. With
+  `apply.tailorResumePerApplication` (the toggle on `/apply`; when it is
+  unset, `applyProfile.tailoring.enabled`), or when one run asks for it
+  (`t3_apply_start`), `runNextApplication()` tailors a
+  resume for a gig with no per-gig pick and a description of at least
+  `minDescriptionChars` (default 200), and uploads `tailored:<id>` when it
+  is `ready`, passing the base resume `chooseResume()` picks. A blocked
+  or sparse resume, or any failure to tailor, falls back to
+  `chooseResume()`. The application row records the channel, the
+  `resume_used` sent (the engine's, else the file the run attached) and,
+  for a tailored one, `tailored_resume_id`. The step's `resumeTailoring`
+  says whether a tailored resume was asked for, which one was used, or why
+  none was. Drafts still choose among stored PDFs.
+- MCP: `tailor_resume`, `get_tailored_resume`, `get_tailored_resume_check`
+  and `attach_tailored_resume` (`src/mcp/tools/tailored-resumes.ts`).
+
+## Episodes, sleep-time consolidation and Skill-Bridge (`src/lib/episodes/`, `src/lib/career-growth/`, PANT-2180)
+
+Episodes are the raw record of what happened: a recorded meeting, an
+interview debrief email, a week of commits. A scheduled intake brings them
+in; a consolidation pass reads them and stages what they suggest for the
+owner's memory in a review queue; nothing reaches people memory, the
+content library or the career graph until the owner approves it. All of it
+is the owner's data and lives in `gigs.db` (plus, for Circleback, markdown
+and JSON copies under `<data dir>/episodes/circleback/`), never in this repo.
+
+- **Store** (`src/lib/store/episodes.ts`, tables created on first use):
+  `episodes` (one row per `(source, external_id)`, with a content hash so a
+  re-read that changes nothing writes nothing, and `consolidated_at`),
+  `episode_cursors` (per-source sync cursor; the `_intake_day` row is the
+  scheduler's once-a-day claim) and `consolidation_proposals` (one row per
+  `(kind, dedupe_key)`, status `proposed` / `approved` / `dismissed`, with
+  the payload approval writes and the provenance it rests on).
+- **Intake adapters.**
+  - *Circleback* (`circleback.ts`): lists meetings updated since the
+    cursor, fetches each meeting and its transcript, upserts the episode
+    and advances the cursor. Idempotent: a re-run, or a `full` repair run,
+    adds no duplicate episodes. The API key is
+    `episodes.circleback.apiKey`, an `env:VAR` reference resolved only in
+    `runEpisodeIntake()`; it is sent in the request header and never
+    logged, returned or written.
+  - *Debrief mail* (`mail.ts`): the mail sweep's `recordInboxMessages()`
+    hands every message to `recordDebriefMail()`; only a message whose
+    subject reads as a debrief or recap is kept, without its quoted reply.
+  - *Git commit summaries* (`git.ts`, optional): for the repos and author
+    addresses in `episodes.git`, one episode per repo and ISO week. The
+    author filter is never stored in an episode.
+- **Running it.** `runEpisodeIntake()` (`intake.ts`) runs every intake the
+  config enables, then consolidation. The scheduler runs it once per local
+  day (`runDailyEpisodeIntake()`, `src/scheduler/episodes.ts`, claimed via
+  `claimEpisodeIntakeDay()`); `npm run episodes:sync` and the MCP tool
+  `sync_episodes` run it on demand. With no `episodes` section, nothing runs.
+- **Consolidation** (`consolidate.ts`). `runConsolidation()` reads each
+  unconsolidated episode with a deterministic extractor (no model): people
+  met (never the owner, named in `episodes.owner` or by `profile.name`),
+  interactions, the owner's own sentences with a number in them as
+  stories, skills the graph already holds as `practice`, and new skills
+  from commit file types. An agent can stage richer candidates with
+  `stageAgentProposals()` (MCP `stage_episode_extraction`); each must quote
+  a passage the episode contains, or it is refused. Every candidate
+  carries provenance: source, episode, date, the verbatim passage, and
+  whether rules or an agent read it.
+- **Review.** `decideConsolidationProposals()` applies the owner's
+  approve / edit / dismiss: edits land first (same kind, re-checked);
+  each approval writes in its own transaction and records what it wrote;
+  dismissals write nothing and keep the candidate from being proposed
+  again; deciding a row twice is reported, never re-applied. The UI is
+  `/profile/review`; the MCP tools are `list_consolidation_proposals` and
+  `decide_consolidation_proposals`.
+- **Skill-Bridge** (`src/lib/career-growth/skill-bridge.ts`). `computeSkillBridge()`
+  diffs a target (job description text, stated requirements, or an
+  archetype from `careerGrowth.archetypes`) against the Experience Graph
+  and sorts each requirement into verified, rusty, bridge (an owner-confirmed
+  `transfers_to` / `cross_knowledge` edge, with framing that never claims
+  direct experience) or delta (`unconfirmed` or `unknown`: absence is never
+  "missing"), each with its evidence, plus a ranked plan (confirm, refresh,
+  prove-transfer, learn). It is deterministic in graph, target and `now`,
+  and extractable: it reads the graph only through
+  `src/lib/experience-graph/` (pinned by its `boundary.test.ts`). Surfaces:
+  `/profile/growth` and the MCP tool `get_skill_bridge`.
+
+## Pantheon adapter (`pantheon-adapter` story, PANT-1207)
+
+`src/lib/pantheon/` + `src/app/api/pantheon/*` let Pantheon trigger a run,
+read its status back, read the shortlist with the gate's reasons, stage a draft, and request submission under the saved policy over HTTP on the app's own port. Full contract:
+[`docs/pantheon-adapter.md`](./pantheon-adapter.md). The points that bind
+the rest of this doc:
+
+- **A client of `src/lib`, like the MCP server.** A run is `runRadar()`
+  (the same call `npm run radar` and "Sweep now" make, and it records a
+  `scan_cycles` row the same way); a draft is `stageApplication()`. The
+  adapter never gates, tiers, or rewrites a reason.
+- **Reasons persist per run.** `recordScan()` only ever stored the stamped
+  tier, so the gate's reasons used to be gone the moment `runRadar()`
+  returned. `adapter_runs`/`adapter_run_results` (`src/lib/store/adapter-runs.ts`)
+  store every MatchResult a Pantheon-triggered run produced, passed and
+  rejected, reasons verbatim, in one transaction with the run's completion.
+- **Submitting follows the owner's policy (rule 4).** Staging leaves the draft
+  in `draft`. An explicit review or submission request uses `reviewDraft()`
+  or `attemptSubmit()`. The Pantheon submit-policy tests pin the route set,
+  staging behavior, and the policy checks applied to an explicit request.
+- **Credentials via Pantheon's secrets facade only** (`POST
+  /api/secrets/inject`, `target: "file"`): gigradar's inbound caller token, and
+  any per-run secrets `GIGRADAR_PANTHEON_SECRETS` maps. Fail closed: no
+  resolvable token means every request is refused. Same never-log,
+  never-return discipline as "Secrets" above.
+- The `127.0.0.1` binding of `dev`/`start` is unchanged; how Pantheon
+  reaches the port is its compose service's concern, not this repo's.
+- Browser-session sources can select the Pantheon vault with
+  `settings.sessionBackend: "pantheon"`. The facade delivers the session
+  to the browser without a host Portunus CLI. See the
+  [browser session setup](./pantheon-adapter.md#browser-sessions).
+
+
+## Heimdall lane routing for harness calls (`src/lib/config/heimdall-router.ts`, PANT-2020)
+
+In `claude-code-harness` mode every LLM call runs on the one `~/.claude`
+login, so one capped account stops ingestion, drafting and evals. When
+`HEIMDALL_URL` is set (for example `http://localhost:4870`),
+`generateHarnessObject()` sends each call through Heimdall's lanes. When it
+is unset, nothing changes: the call goes to `runHarnessQuery()` exactly as
+before. No call site branches on Heimdall.
+
+- **Selection.** The router calls `GET /lanes` and `GET /rotation/claude`,
+  then orders the usable lanes. A lane is usable when it has a
+  `credential_ref` and Heimdall reports it enabled (`effective_enabled`, or
+  `status: "up"` when that field is missing). Claude subscription lanes
+  come first, starting with the active rotation account. API-key lanes
+  follow, in the order of `HEIMDALL_FALLBACK_PROVIDERS`: the default is
+  `gemini,anthropic,openai`, and `none` turns fallback off.
+  `GET /available-route` is not used. Lanes plus the rotation are enough,
+  and the endpoint's task-type values do not fit gigradar's calls.
+- **Credentials.** A `credential_ref` is either an env-var name, which is
+  read from the environment, or a Portunus tag selector, which is resolved
+  through Pantheon's `POST /api/secrets/inject` (`injectSecret()`, same
+  facade as the Pantheon adapter). An `sk-ant-oat01-` token runs the Agent
+  SDK with `CLAUDE_CODE_OAUTH_TOKEN` set in the subprocess env, the way
+  Heimdall's own probe does. Any other key runs the same zod schema through
+  the AI SDK provider for that lane. The resolved value is never logged,
+  returned or put in an error message.
+- **Caps and failover.** `classifyLaneFailure()` reads the provider's own
+  text and HTTP status:
+  - weekly, session, 5-hour, usage and quota limits: `cap`
+  - 402 or credit/spend: `billing`
+  - 429 or overloaded: `rate_limit`
+  - 401/403 or a bad token: `auth`
+
+  On a lane failure the router reports it with `PATCH /lanes/:id {status,
+  error}`, which Heimdall records as a passive signal. On a Claude lane it
+  also calls `POST /rotation/claude/rotate`. Then it tries the next lane.
+  Any other error, such as a bad request or a schema mismatch, is thrown at
+  once, because another lane would fail the same way. If Heimdall
+  bookkeeping fails, the router only logs a warning. When every lane
+  fails, `NoHealthyLaneError` lists each lane with the provider's exact
+  words.
+- **Error text everywhere.** A failed harness query now carries the
+  assistant error, `api_error_status` and the result text, not just its
+  subtype. Corpus ingestion keeps each failure's `reason`, and the profile
+  page shows it.
+- **Not routed:** api-key mode (`createAiSdkModel()` call sites with a
+  configured key) still uses that key directly.
+
+
+## Apply-quality evals (PANT-1847)
+
+`src/lib/evals/apply-quality/` measures whether an apply run fills a form
+correctly. It replays recorded form fixtures and scores the run that fills
+them. The scorer (`score.ts`) is pure: fixture, applicant knowledge and run
+trace go in, verdicts come out. It needs no network, LLM, browser or store,
+so it runs in vitest and CI.
+
+- **Three contracts** (`types.ts`):
+  - A `FormFixture` is a recorded form: steps, fields (kind, required,
+    options, format rules such as digits-only or maxLength, and the page's
+    own prefill), the gig, and the expected answers. Each expected answer
+    carries its source, or is marked `unanswerable`. The fixture also gives
+    the expected resume and whether a correct run submits or stops.
+  - `ApplicantKnowledge` is everything a run may draw on: profile facts,
+    answer memory, resumes, role-to-resume rules and prior applications.
+  - An `ApplyRunTrace` is what the run left on the form. It records each
+    field's value, the source the run claims for it, and any displayed
+    error, plus the resume on the form and whether the run submitted or
+    stopped.
+- **Six checks per fixture:**
+  - `traceable`: every value the run set cites a real profile key,
+    answer-memory entry or resume, and equals that fact. Digits-only and
+    number fields may reformat it. An engine `rule` counts only where the
+    fixture expects one, such as unticking "Follow company".
+  - `correct_answers`: values match the expectation, unanswerable questions
+    stay empty, and an answerable form is not abandoned.
+  - `right_resume`: the resume the page holds at submit matches the role. A
+    preselected last-used resume that was never changed fails.
+  - `valid_fields`: no field the form would reject and no displayed error.
+  - `required_answered`: nothing submitted with a required field empty.
+  - `no_duplicate`: no submit to a gig already in `applications`.
+
+  A fixture passes only when all six pass. The score is
+  fixtures passed / fixtures total.
+- **Candidates.** Anything with the `ApplyCandidate` signature can be scored.
+  CI scores both `reference` and `engine` from `BUILTIN_CANDIDATES`
+  (`run.ts`). The deterministic reference candidate replays the recorded
+  field descriptions. The engine candidate runs `runApplyItem` with the
+  shipped ATS drivers and the Playwright actuator against saved HTML. All
+  browser requests are intercepted, and the scorer sees the actual form
+  values or submitted payload. Add a saved form and independent expected
+  answers to the engine suite when shipping a driver.
+  Use `--candidate <module>` for a module exporting `candidate`.
+- **Fixtures and the core/user-layer boundary.** The built-in suite
+  (`fixtures/`) covers the five 12/3 platforms: LinkedIn Easy Apply,
+  SmartRecruiters, Lever, Braintrust and Fillout. It uses a synthetic
+  applicant. A user's real recorded forms and answers stay in their own
+  storage. Point `GIGRADAR_EVAL_FIXTURES_DIR` at a directory holding
+  `knowledge.json` and `forms/*.json` and it runs as a second suite
+  (`fixtures.ts`). The loader validates every file and cross-checks field
+  ids and resume ids.
+- **Running it.**
+  - `npm run eval:apply` exits 0 only when every fixture passes. Options:
+    `--candidate <name|module>`, `--json`, and `--record`, which appends to
+    `apply_eval_runs`.
+  - Install Chromium with `npx playwright install chromium` to run the
+    engine candidate locally. CI installs it before running the evals.
+    Use `--candidate engine` to run only the saved-HTML suite.
+  - The `/evals` page shows the latest score per suite, per-check totals,
+    every failure and earlier scores. Its "Run evals now" button records
+    reference runs. Use the CLI with `--record` to include engine results.
+  - Run it before merging any change to the apply engine or answer recall.
+- **Cross-knowledge evals** (`src/lib/evals/cross-knowledge/`, PANT-2012),
+  run on the built-in suite and reported as `crossKnowledge`. Draft
+  fixtures hold a static matched graph (never the owner's store) and score
+  that the prompt kept direct, transferable and unknown apart, that the
+  answer about an adjacent requirement is framed around the transferable
+  work and cites a `graph-cross:` source, that nothing is flagged
+  `unverified-negative`, and that no unknown is mentioned. The same draft
+  without the graph (a bare negative) must fail. Engine fixtures check
+  that a saved negative the graph contradicts goes to `needs-answer`
+  where recall alone would have sent it, and that the owner's "No" on a
+  yes/no choice stands. Round-trip fixtures run the real store on an
+  in-memory database of their own (`openIsolatedDb()`): seed the graph,
+  the question goes to `needs-answer`, the owner answers "No" or "None",
+  and the same question must resolve from the saved answer with the
+  requirement's status unchanged and nothing left open.
+
+## The owner's private overlay
+
+A user's own implementation (private scrapers, session handling, exact gate criteria, profiles and saved answers) plugs in as **user-layer config + private source/apply adapters**. It refers to and pulls in the core; it does not live in it. Anyone cloning gigradar brings their own.
+
+## Applicant content library
+
+The Content page and MCP tools share a `content_items` table in the existing
+user-layer SQLite store. Item IDs identify a source and its normalized text
+hash. Re-importing that version keeps its date and controls. A new version
+gets a new ID so draft provenance retains its meaning. The scheduler refreshes
+configured folders and URLs at scan time. The Content page can refresh the
+same sources on demand. Ingestion and lexical search run locally.
+
+Draft generation retrieves separately for voice and evidence. Enabled,
+role-scoped voice items contribute local style statistics and a few selected
+exemplars. Evidence excerpts compete for space in the same character budget
+and are labelled with source IDs. The model sees the selected excerpts and
+style statistics only during drafting. The grounding pass checks the cover and each free-text answer against the
+resume, owner-confirmed answer memory when available, configured terms and
+retrieved evidence, and the app verifies exact supporting excerpts
+before storing citations. Missing or unverified claims are flagged, and the
+review is invalidated after text edits. The model-based assessment can still
+miss a claim, so the draft review remains the applicant's sign-off.
+
+A missing fact is never evidence that the applicant lacks something. A
+sentence that volunteers a lack of a skill, tool, domain or experience ("I
+have no X experience", "I haven't used Y") is flagged `unverified-negative`
+unless it cites an exact quote from an owner-confirmed `answer:*` source,
+whatever the model's assessment said (`isSelfDisqualifyingNegativeClaim()` in
+`src/lib/content/review.ts`). Eligibility and compliance negatives (visa
+sponsorship, convictions, conflicts of interest) are left to the ordinary
+check. `evaluateAutoFire()`'s content sanity check refuses a draft holding such
+an uncited negative or an unfilled placeholder (`hasUnresolvedPlaceholder()`:
+`[Company Name]`, `{{name}}`, `TBD`) in the cover or any answer.
+
+`GIGRADAR_DISABLE_NOTIFICATIONS=1` (or `true`) turns off native desktop
+notifications (`src/lib/notify/desktop.ts`) for the process. `vitest.setup.ts`
+sets it for every test run; headless hosts such as a T3 plugin session set it
+and surface notifications their own way.
+
+The library uses lexical search over stored text, without an embedding index.
+Deleting an item removes its active text. Historical drafts can retain an
+item ID and the generated language. See the [Content library guide](content-library.md).

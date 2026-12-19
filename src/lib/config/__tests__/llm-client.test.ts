@@ -14,9 +14,11 @@ const { mockQuery } = vi.hoisted(() => ({ mockQuery: vi.fn() }));
 
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({ query: mockQuery }));
 
-import { generateHarnessObject, toHarnessContentBlocks } from "../llm-client.js";
+import { fromHarnessContentBlocks, generateHarnessObject, toHarnessContentBlocks } from "../llm-client.js";
 
 afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   mockQuery.mockReset();
 });
 
@@ -190,5 +192,69 @@ describe("toHarnessContentBlocks: AI-SDK content parts -> Anthropic-shaped conte
       { type: "text", text: "last" },
     ]) as Array<{ type: string }>;
     expect(blocks.map((b) => b.type)).toEqual(["text", "document", "text"]);
+  });
+});
+
+// PANT-2020: the provider's own words reach the error, and HEIMDALL_URL routes
+// the harness call onto a Heimdall lane's subscription token.
+describe("generateHarnessObject: provider error text", () => {
+  it("includes the assistant error, HTTP status and result text in the thrown message", async () => {
+    mockQuery.mockReturnValueOnce(
+      (async function* () {
+        yield { type: "assistant", message: {}, error: "rate_limit" };
+        yield { type: "result", subtype: "success", is_error: true, api_error_status: 429, result: "You've hit your weekly limit · resets Fri 1pm" };
+      })(),
+    );
+
+    await expect(generateHarnessObject(SCHEMA, "a prompt")).rejects.toThrow(/rate_limit — HTTP 429 — You've hit your weekly limit/);
+  });
+});
+
+describe("generateHarnessObject: Heimdall routing", () => {
+  it("leaves the subprocess env alone when HEIMDALL_URL is unset", async () => {
+    vi.stubEnv("HEIMDALL_URL", "");
+    mockQuery.mockReturnValueOnce(fakeQueryResult());
+
+    await generateHarnessObject(SCHEMA, "a prompt");
+
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+    expect(mockQuery.mock.calls[0]?.[0].options.env).toBeUndefined();
+  });
+
+  it("runs on the active Claude lane with its token as CLAUDE_CODE_OAUTH_TOKEN", async () => {
+    vi.stubEnv("HEIMDALL_URL", "http://heimdall.test:4870");
+    vi.stubEnv("LANE_TOKEN_TWO", "sk-ant-oat01-lane-two");
+    const lanes = [
+      { lane_id: "claude@one", provider: "claude", status: "up", effective_enabled: true, credential_ref: "LANE_TOKEN_ONE" },
+      { lane_id: "claude@two", provider: "claude", status: "up", effective_enabled: true, credential_ref: "LANE_TOKEN_TWO" },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL) => {
+        const path = new URL(String(url)).pathname;
+        if (path === "/lanes") return new Response(JSON.stringify(lanes));
+        if (path === "/rotation/claude") return new Response(JSON.stringify({ active_lane_id: "claude@two" }));
+        return new Response("{}", { status: 404 });
+      }),
+    );
+    mockQuery.mockReturnValueOnce(fakeQueryResult());
+
+    await expect(generateHarnessObject(SCHEMA, "a prompt")).resolves.toEqual({ ok: true });
+
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+    expect(mockQuery.mock.calls[0]?.[0].options.env.CLAUDE_CODE_OAUTH_TOKEN).toBe("sk-ant-oat01-lane-two");
+  });
+});
+
+describe("fromHarnessContentBlocks", () => {
+  it("maps text and base64 PDF blocks back to AI SDK parts", () => {
+    const parts = fromHarnessContentBlocks([
+      { type: "text", text: "hi" },
+      { type: "document", source: { type: "base64", media_type: "application/pdf", data: "AAAA" } },
+    ] as never);
+    expect(parts).toEqual([
+      { type: "text", text: "hi" },
+      expect.objectContaining({ type: "file", mediaType: "application/pdf", data: "AAAA" }),
+    ]);
   });
 });

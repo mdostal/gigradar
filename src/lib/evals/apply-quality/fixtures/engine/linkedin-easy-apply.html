@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Easy Apply | Example Robotics</title></head>
+<body>
+  <main>
+    <button id="easy-apply" type="button">Easy Apply</button>
+    <dialog id="application" class="jobs-easy-apply-modal">
+      <h2>Apply to Example Robotics</h2>
+      <form method="post" enctype="multipart/form-data">
+        <section id="contact-step">
+          <h3>Contact information</h3>
+          <label for="first_name">First name</label>
+          <input id="first_name" name="first_name" required>
+          <button id="next" type="button">Next</button>
+        </section>
+        <section id="resume-step" hidden>
+          <h3>Resume</h3>
+          <label for="resume">Resume</label>
+          <input id="resume" name="resume" type="file" required>
+          <button id="review" type="button">Review</button>
+        </section>
+        <section id="review-step" hidden>
+          <h3>Review your application</h3>
+          <p id="resume-name" class="jobs-document-upload__title"></p>
+          <input id="follow-company" name="follow_company" type="checkbox" checked>
+          <label for="follow-company">Follow Example Robotics to stay up to date with their page.</label>
+          <button type="submit">Submit application</button>
+        </section>
+      </form>
+    </dialog>
+  </main>
+  <script>
+    const byId = (id) => document.getElementById(id);
+    byId("easy-apply").onclick = () => byId("application").showModal();
+    byId("next").onclick = () => {
+      if (!byId("first_name").reportValidity()) return;
+      byId("contact-step").hidden = true;
+      byId("resume-step").hidden = false;
+    };
+    byId("review").onclick = () => {
+      const resume = byId("resume");
+      if (!resume.reportValidity()) return;
+      byId("resume-name").textContent = resume.files[0].name;
+      byId("resume-step").hidden = true;
+      byId("review-step").hidden = false;
+    };
+  </script>
+</body>
+</html>

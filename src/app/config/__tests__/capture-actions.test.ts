@@ -242,7 +242,7 @@ describe("finishCaptureAction: success", () => {
     expect(savedSource.settings.sessionStatePath).toBe("/data/gofractional-session.json");
 
     expect(revalidatePath).toHaveBeenCalledTimes(1);
-    expect(revalidatePath).toHaveBeenCalledWith("/config");
+    expect(revalidatePath).toHaveBeenCalledWith("/");
   });
 
   it("preserves the source's OTHER settings and every unrelated source/profile/needs field (full-document, not a blind overwrite)", async () => {

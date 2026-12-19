@@ -2,6 +2,7 @@
 // directly unit-testable without React Testing Library (not a dependency of
 // this project — see src/app/dashboard-filter.ts's header comment for the
 // same convention this file follows).
+import type { ResumeChoice } from "@/lib/apply/resume-choice";
 import type { DraftStatus } from "@/lib/store";
 import type { DraftContent, Gig } from "@/lib/types";
 import { resolveDisplayTier } from "../dashboard-filter";
@@ -26,6 +27,9 @@ export interface DraftMatchedGroup {
 /** One draft flattened together with the read-only fields of its linked gig (see drafts/page.tsx). */
 export interface DraftListItem {
   gigKey: string;
+  resumeChoice?: ResumeChoice;
+  resumeOverrideId?: string;
+  resumes?: Array<{ id: string; label: string }>;
   content: DraftContent;
   status: DraftStatus;
   generatedAt: string;

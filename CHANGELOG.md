@@ -4,6 +4,605 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Calendar holds from newsletters and past dates (#464).** Automated
+  senders and list mail no longer become calendar placeholders. A proposed
+  hold whose time is over is not listed as active and is never the "Next
+  call"; confirmed interviews and holds come before proposed ones. The
+  Today strip and the MCP tool `dismiss_stale_calendar_placeholders`
+  dismiss all stale holds at once.
+- **One count of today's applications (#463).** `/`, `/apply`, `/applied`
+  and `get_apply_tally` count each gig once across `applications` and
+  `apply_attempts`, by UTC day.
+- **Gmail reads that timed out (#463).** Mail sweeps and digest scans read
+  since the last complete read (3 to 30 days), a few emails at a time, keep
+  what they read when time runs out, and read older history only with the
+  time a scan has left over.
+
+### Changed
+
+- **Local app UI overhaul (Ariadne 3-pass + 30-persona panel).** Today leads
+  with an at-a-glance strip (needs you, ready to send, open gigs, settings)
+  and keeps only sending safety (kill switch, submit policy, auto-send rules),
+  collapsed to a one-line summary of mode, daily cap and kill switch (open
+  by default while the kill switch is on). The stale-process warning is now
+  a one-line banner that expands to the restart steps.
+  Sources, logins, the LLM key and Gmail moved to a real Settings page, and
+  the Gmail OAuth callback now lands on `/settings#mail`. Repeated issues
+  (for example several "Source fetch failed") collapse into one group with a
+  two-step "Resolve all", and every Retry/Resolve/Capture button names its
+  source. Pipeline gets a sub-nav (In conversation, Apply queue, Sent) and
+  stacked cards on phones; `/pipeline?tab=apply` redirects to `/apply`.
+  Engagements has a real empty state. Hard-coded Tailwind colours were
+  replaced with theme tokens, every theme's muted text and accent meet WCAG
+  AA, and Settings links the less-used tools (/content, /profile-assist,
+  /evals).
+- **Motion and keyboard.** Routes enter with a short rise, buttons have a
+  spring press, and `g` then a letter
+  jumps between pages (`?` lists the shortcuts, `/` focuses a page's filter).
+  All motion is off under `prefers-reduced-motion`.
+- **Faster pages.** Session readiness checks (one Portunus-backed source took
+  3.6s per render) are cached for 60s and refreshed in the background, and
+  the Profile career tree loads branches on demand (31 MB / 6.5s down to
+  about 400 KB / 0.5s on a 2,875-node graph).
+- **GitHub Pages showcase rebuilt** in the Signal Deck brand: live radar
+  hero, eight-module feature tabs, a How it works diagram, a 60-second
+  quickstart for source, Claude Code, Claude Desktop and T3, light and dark
+  themes, and reduced-motion-safe motion. Fonts are self-hosted.
+
+- **Conservative submit-policy defaults (PANT-1879).** The submit daily cap
+  defaults to 3 for `auto` and `on-approval` when unset, and each override
+  can set its own `dailyCap`. An agent can turn the kill switch on but never
+  off; clearing it is owner-only, from the dashboard, and the config records
+  who set it and when. A tier-scoped `auto` override still needs the tier in
+  `autoTiers`.
+- **Rich tailored resumes (PANT-2816, #453).** `tailorResume` puts the
+  bullets of the stored resume the resume rules pick first under each
+  employer (cited `resume:<id>`). It strips README blockquote markers and
+  Markdown, and drops casual asides. It never prints an employer or project
+  with no bullets, and keeps only projects whose evidence names two or
+  more of the listing's requirements. A career title that fits the listing
+  replaces the configured headline unless `applyProfile.headlineMode` is
+  `"static"`. A resume whose recent employers carry too few
+  accomplishments is stored `sparse`, and the apply loop sends the stored
+  resume instead.
+
+### Added
+
+- **Workday career sites as a source (#463).** A custom source whose URL is
+  a `myworkdayjobs.com` site is read from its public JSON endpoint, with no
+  browser, sign-in or LLM credential.
+- **`apply.tailorResumePerApplication` (#463).** Tailors a resume for each
+  application, with a toggle on `/apply` and a per-run choice in
+  `t3_apply_start`. The stored resume is sent when a tailored one is not
+  ready.
+- **Non-blocking Scam Alert, Counterparty Verification & Visual Warning System (PANT-2895).**
+  Added `src/lib/forensics/counterparty-vet.ts` with deterministic ledger
+  cross-matching, 7-day SQLite-cached RDAP domain age & registrant country
+  checks, link/template mismatch and virtual-bank-address detection, and
+  inbound outreach heuristics (consumer-email executive pitches, coaching
+  JD-bait, multi-sender blast rings, 5.1.1 bounces). Wired advisory warnings
+  into the public research gate, inbox sweeps, `check_submit`,
+  `get_daily_brief`, `list_gigs`, `get_gig`, `get_research_dossier`, and the
+  dashboard/MCP Apps UI, plus `verify_counterparty` and
+  `set_scam_alert_disposition` MCP tools and `config.scamAlerts` (default
+  `mode: "warn"`, never blocking unless explicitly opted in).
+- **Best-fit role locking for capped employers (#434).** An employer's
+  remaining application slots go to its best-fitting open roles (match,
+  tier, pay against siblings). The rest are waitlisted, not dropped, and the
+  best one is promoted when a locked role closes or is ignored.
+  `apply.companySlots` sets the holdback window, reserved best-fit slots,
+  the fit that releases a reserve at once, and an optional open-application
+  budget for uncapped employers. The queue claim, `graduated`/`auto`
+  auto-fire and auto-draft skip waitlisted roles; the daily brief notes
+  "+N waitlisted siblings at <Company>". New MCP tools:
+  `get_company_slot_plan` (read-only) and `lock_company_roles`.
+- **Historical application import and cohorts (PANT-2811, #442).**
+  `import_application_history` (and `npm run history:import`) imports a
+  LinkedIn data export's `Job Applications.csv` and the receipts and
+  rejections in the owner's Gmail mailboxes. Noise such as insurance,
+  loans, surveys and welcome mail is skipped. Rows are deduped by job URL,
+  or by company and role within 45 days. A row that is already recorded is
+  only enriched: a missing resume, answers, URL or `sent_from` is filled
+  in, a rejection-only row gets its real date, and a later rejection moves
+  an open application to `rejected`. Re-runs add nothing, and a dry run
+  writes nothing. The owner adds mail senders and noise patterns in
+  `historyImport` in config.json. Estimated volume
+  that has no per-application record goes to `application_cohorts`
+  (`list_application_cohorts`) and never into `applications`.
+
+- **Adaptive voice and text career interview (PANT-2179).** An interview
+  started without a topic runs chapter by chapter, paced to the owner's
+  career depth (`early_career`, `mid_career`, `staff_exec`, detected from
+  the graph or chosen). Early career covers coursework, capstone,
+  internships and concepts. Senior careers sweep each era, then the
+  flagship, tradeoffs, leadership, incidents, transfers and boundaries.
+  Questions go to the highest-value gap first: ambiguous claims, missing
+  numbers, unlinked transferable skills, stale skills. Extracted facts are
+  staged as `proposed` (provenance `interview:<session_id>`) until the
+  owner confirms them, one by one or all at once
+  (`confirm_interview_proposals`, or `decisions` on continue and
+  complete). Voice transcripts, pushed to talk or pasted from a memo, are
+  cleaned, and "keep going", "skip chapter" and "wrap up" work as spoken
+  or explicit controls. The web page is `/profile/interview`; it asks
+  what an answer to a chapter's opening question was about, so an empty
+  graph fills from the page too.
+
+- **A dedicated memory instance for gigradar (PANT-2177, #400).**
+  `npm run memory:start` runs gigradar's own Mnemosyne (home
+  `<data dir>/mnemosyne`, collection prefix `gigradar_`, port 8488);
+  `plugins/memory-http` finds it through `<home>/instance.json`, follows a
+  restart on another port, sends Bearer tokens (`token`, `writeToken`),
+  refuses ports 8477 and 3000, and falls back to the local store when the
+  instance is stopped. `get_memory_status` and `get_corpus_status` report
+  the endpoint, home and vector mode. `sync_memory` / `npm run memory:sync`
+  backfill people, content and owner-confirmed career nodes once; a re-run
+  sends only changes.
+
+- **Experience Graph v2 (PANT-2178, #400).** The career knowledge graph
+  moves into its own module (`src/lib/experience-graph/`) that takes its
+  database by injection and imports nothing from the scrapers, the apply
+  loop or the ATS adapters (a test walks the import graph). New node kinds
+  (education, coursework, concept, methodology, certification, milestone)
+  and relations (prerequisite_of, transfers_to with an ESCO/O*NET bridge,
+  practiced_in, learned_in, evidenced_by). Nodes and edges are
+  bi-temporal (valid time and record time, invalidate and supersede
+  instead of delete) and carry a fluency tier, last practice date,
+  confidence and confirmation state; freshness is an FSRS-style score
+  computed on read. The existing MCP career graph tools take and show the
+  new fields. An existing store is migrated in place, keeping every row
+  and id.
+
+- **Warm leads and relationship-calibrated outreach (#391).** GigRadar
+  finds the hiring team and 1st/2nd-degree connections behind open
+  applications (`detect_warm_leads`, `record_network_connection`, which
+  never duplicates a person), asks the owner how they know each one and
+  how warm it is (`set_relationship_context`), and suggests a referral ask,
+  a hiring-team note, a soft reconnect or a short 2nd-degree connect note
+  to match (`suggest_warm_outreach`). Nothing is sent: the owner approves
+  one exact message (`approve_warm_outreach`), and a recorded send lands on
+  the person's timeline with a networking follow-up.
+
+- **GigRadar in T3's browser and as a T3 plugin (PANT-2014).** The apply
+  engine can fill a queued application in the T3 thread's preview browser,
+  in a background tab that is shown only for a CAPTCHA, sign-in or code,
+  or for the owner's review when the submit policy holds a filled form
+  (`t3_apply_start`, `t3_apply_step`). Relayed page chunks are
+  hash-checked, and scripts and styles are left out of what is relayed. `npm run t3:install` registers the
+  MCP server, its apps and knowledge graph tools in T3's settings for every
+  agent T3 runs, with one data directory and no OS notifications. Retiring
+  the standalone shells waits for a live T3 check.
+
+- **Tailored resumes from the career graph (PANT-2013).** `tailor_resume`
+  writes a resume for one gig from the graph: the projects, roles, stack
+  versions, outcomes, live deployments and confirmed transferable
+  experience that back the listing, as an ATS-readable PDF and Markdown.
+  There is no model call. Every line cites the graph facts it is built
+  from and passes the grounding review; one that does not is stored as
+  blocked and is never sent. The applications ledger records which
+  tailored resume was sent (`resumeUsed: "tailored:<id>"`). New tools:
+  `tailor_resume`, `get_tailored_resume`, `get_tailored_resume_check` and
+  `attach_tailored_resume`.
+
+- **Deep corpus crawl for the career knowledge graph (PANT-2018).**
+  `npm run graph:ingest` takes several new flags: `--corpus <dir>`
+  reads md, txt, pdf, docx, html, json and yaml recursively, `--feed`
+  takes RSS/Atom, and `--repos-root <dir>` reads every repo under a
+  parent folder (READMEs, docs, ADRs, manifests and git timelines,
+  filtered by `--author-email`). Every LinkedIn export CSV is parsed.
+  A corpus's `ground-truth-rules/` folder becomes owner rules that a
+  re-crawl never overwrites, and its `MANIFEST.json` lists public URLs.
+  Extraction is deterministic first, and a provider or quota failure
+  now names its reason. A source registry makes re-runs incremental,
+  and a gap map rates every node `verified_deep`, `crawled_thin`,
+  `inferred_needs_confirmation` or `unknown`. The new
+  `npm run graph:status` and the read-only MCP tools
+  `get_corpus_status` and `get_knowledge_gaps` report both.
+
+### Removed
+
+- **The dashboard is now one local page; everything else is in T3.**
+  `/` is a minimal fallback page that runs offline: Needs you (issues,
+  the verification co-pilot, Retry source), Connections (Capture login,
+  Google, sources), Automation (auto-fire rules, the kill switch and the
+  apply profile), the LLM key form, Gmail, approved drafts with Copy and
+  Mark submitted, and a read-only list of open green and yellow gigs.
+  Every gig and draft carries an **Open in T3** link. Removed: `/gigs`,
+  `/today`, the per-group pages, `/metrics`, `/drafts`, `/issues`,
+  `/setup` and every `/config` route, with the Profile, Groups, Needs,
+  Role area, Schedule, Appearance, resume-rule, match-quality,
+  rank-bucket and accounts forms. Use the MCP tools from a T3 thread for
+  those (`docs/t3-integration.md` lists which tool replaces which view),
+  or edit `config.json`. Old bookmarks to the removed pages return 404.
+  `/pipeline`, the interview workspace, `/apply`, `/applied`, `/content`,
+  `/evals`, `/profile` and `/profile-assist` are unchanged (PANT-1559,
+  slice 2).
+
+- **The in-app chat is gone; talk to GigRadar from a T3 Code thread.**
+  `/chat`, the hover "Ask about this" panel and `src/lib/chat/` are
+  removed (PANT-1559, slice 1 of the UI trim in `docs/t3-integration.md`).
+  Gig rows on the dashboard, Today and All Gigs, draft cards and Config
+  source rows now carry an **Open in T3** link that opens a prefilled T3
+  draft about that item. The link never sends anything on its own. The
+  "auto-approve chat config edits" checkbox went with the chat; the
+  `chatAutoApproveConfigEdits` config key is still read so old configs
+  keep loading.
+
+### Fixed
+
+- **Today crashed in production** ("Only plain objects… null prototypes"):
+  the mailbox applications-by-sender rows are now plain objects.
+- **A failed server action no longer dead-ends** on the global error page;
+  an in-shell error boundary keeps the nav and offers Try again.
+- **Wrong daily-cap fallback** of 8 on Settings and in the status strip; it
+  now uses the real default of 3.
+
+- **Tailored resumes are clean and role-aligned, and the apply loop can
+  send them (PANT-2813, #444).** The sentence splitter no longer cuts
+  "Sr. Architect" or ".NET". A hygiene gate keeps raw CSV export rows,
+  questions, owner notes and negative disclaimers off the resume and
+  blocks one that still holds them. The headline follows the listing's
+  role family from verified career titles. `applyProfile.tailoring`
+  (opt-in) makes the apply loop upload a ready tailored resume, falling
+  back to the stored choice, and record `resume_used`, the channel and
+  `tailored_resume_id`. LinkedIn signed-in feed gigs keep their full
+  description (`settings.descriptionDetails`, default 25 per scan), and a
+  rescan without a description no longer erases the stored one.
+
+- **Legacy `answers_used` rows no longer crash reads (PANT-2178).** An
+  application whose `answers_used` is not JSON (an older `key=value`
+  format, or a truncated write) is parsed defensively instead of throwing,
+  so `listApplications`, `search_people` and `remember_person` keep
+  working. Text that cannot be read is kept under `(unparsed)`.
+
+- **Answering "No" no longer adds the skill to your experience.** An
+  answer from the needs-answer inbox was written into the career graph
+  as direct experience whatever it said, so a "No" about a tool you only
+  had related experience in made drafts list it as yours, and the same
+  question was asked again forever. Answers now carry a stance: only an
+  answer that affirms the experience counts as direct; a "No" or an
+  answer framed around related work is kept but leaves the requirement
+  transferable or unknown, and your answer is used from then on. An
+  industry the graph had no node for (healthcare, say) gets one, so your
+  answer is kept. A hedged answer ("a little", "only read the docs") or
+  one that names the related tool instead ("Just Kafka" about Pulsar)
+  no longer counts as a yes either, and neither does an answer that only
+  starts like one ("I have zero Pulsar experience", "I have heard of
+  it", a bare "3"). Only a plain yes, a duration, or "I have used/led/ran
+  it" counts; anything else is asked about again rather than guessed
+  (PANT-2012).
+
+- **Search keywords survive a round trip through the MCP server.**
+  `get_config` masked `keywords` and `redKeywords` as if they were
+  secrets, so saving the view back wrote "[redacted]" into your criteria.
+
+- **Your pay floor stays private.** The floor in `applicationTerms` was
+  being sent to the model as a "minimum acceptable rate", so a draft could
+  state it. It is now only a filter: it decides whether a gig is drafted
+  at all, is never sent to the model by draft generation, is not in the
+  error for a skipped gig, and is masked in `get_config`. Only a posted
+  maximum counts as a ceiling. A gig below the floor is skipped quietly by
+  the scheduler instead of raising an "Auto-draft failed" issue. Drafts quote the top of the posted range, else your ask; a new
+  optional `annualAsk` covers full-time roles with no posted range.
+
+### Added
+
+- **Drafts and the apply engine read the career knowledge graph.** For
+  each requirement a listing or question names, drafting now sees your
+  verified direct experience, the transferable experience you confirmed,
+  and what the graph does not know, as three separate lists. A question
+  about an adjacent domain or tool is answered around your transferable
+  work instead of "I have no X experience"; an unknown is never claimed
+  or stated as a lack. A saved "No" the graph contradicts is no longer
+  sent: the question is asked again, with the graph's evidence shown
+  beside it, and your answer goes straight back into the graph.
+  `npm run eval:apply` adds cross-knowledge framing and false-negative
+  evals (PANT-2012).
+
+- **Heimdall multi-lane routing for harness LLM calls (PANT-2020).** Set
+  `HEIMDALL_URL` and harness calls run on Heimdall's Claude subscription
+  lanes, using each lane's token as `CLAUDE_CODE_OAUTH_TOKEN`. A capped,
+  rate-limited or out-of-credit lane is reported to Heimdall, the Claude
+  rotation advances, and the call moves to the next account. When every
+  account is capped, it falls back to API-key lanes
+  (`HEIMDALL_FALLBACK_PROVIDERS`, default `gemini,anthropic,openai`).
+  Errors now carry the provider's own text, never just a count. Nothing
+  changes when `HEIMDALL_URL` is unset.
+
+- **Live career interview.** `npm run graph:interview` and six new MCP
+  tools hold a real conversation about your work instead of a fixed
+  checklist. Each interview opens with what the graph already knows
+  about the topic, asks about its thin spots (no numbers, unconfirmed
+  crawled facts, no version timeline), and follows up on your answer:
+  a number, why you chose something, what else you considered, what
+  broke. Every answer is saved to the graph as you give it, each turn
+  shows what was saved, and you can take back the last one. Interviews
+  can be paused, resumed, or switched to another topic, and topics are
+  suggested from the graph's gaps and from draft sentences flagged as
+  unbacked. New tools: `suggest_interview_topics`,
+  `start_career_interview`, `continue_career_interview`,
+  `switch_career_interview_topic`, `list_career_interviews` and
+  `complete_career_interview` (PANT-2019).
+
+- **Career knowledge graph.** Every career source now lands in one graph
+  in `gigs.db`: projects, employers, roles, clients, skills with a
+  version timeline, domains, deployments and outcomes, linked by typed
+  edges. Every node, edge and version carries its evidence. Build it with
+  `npm run graph:ingest -- --repo <path>`, which reads the imported career
+  tree, local git repos (README, manifests, live links) and your
+  confirmed answers. `npm run graph:interview` walks it project by project
+  for architecture, scale, decisions, outcomes and links. New MCP tools:
+  `get_career_graph`, `search_career_graph`, `get_knowledge_assessment`,
+  `propose_cross_knowledge`, `get_deep_dive_questions`,
+  `ingest_career_graph`, `upsert_career_node`, `link_career_nodes` and
+  `record_deep_dive_answer`. A requirement the graph knows nothing about
+  is reported as `unknown`, never as a gap. Transferable experience
+  (`cross_knowledge`) is saved only with your rationale (PANT-2011).
+
+- **`list_inbox_mail` MCP tool.** Lists the mail outcomes and recruiter
+  leads the Today page used to show, without the mail link or mailbox
+  address (PANT-1559).
+
+- **T3 Code project settings and a `gigradar` skill.** The repo's
+  `t3.json` gives T3 Code four project actions: Setup (`npm ci`, run when
+  a worktree is created), Local page (`npm run dev`, previewed on
+  `127.0.0.1:3000`), Test and Typecheck. The `gigradar` skill tells an
+  agent in a T3 thread how to run the day-to-day loop through the MCP
+  server and which steps need the local page. See `docs/mcp-setup.md`.
+- **Set up GigRadar from a T3 thread.** The new `gigradar-setup` skill
+  asks for your profile and criteria (attach a resume or LinkedIn PDF to
+  an answer), shows what would change and saves only what you approve.
+  New MCP tools: `propose_config_edit` (dry run of `save_config_section`),
+  `ingest_resume`, `remove_resume`, `add_source` and
+  `set_source_enabled`; `list_sources` now shows each source's settings.
+  Saving the config now refuses a raw secret in a secret field (it must
+  be an `env:VAR_NAME` reference), from any surface.
+- **One weekly review of every account.** Set `weeklyReview` (day, time,
+  optional browser endpoint). Once a week the scheduler captures each
+  account's profile and platform pages through an attached browser, or
+  raises one needs-human item listing every page and its import call. The
+  dated review lists what is new, what disagrees, and ranked suggestions
+  with a link, proposed text and prep. Suggestions appear on Today and the
+  due list as open, done or dismissed, and are not raised again unless the
+  page changes. It also lists improvement ideas for gigradar itself. Works
+  without an LLM key. See `get_weekly_review`, the MCP App view and the
+  dashboard history.
+- **Long-tail boards on free tiers.** New read-only sources:
+  - Remotive, Himalayas and We Work Remotely, read from their public
+    feeds;
+  - Lensa, Jooble, SimplyHired and Hiring Cafe, read through the browser
+    from public pages or your free account.
+
+  Each listing resolves to the employer's ATS link where the board shows
+  one, and feeds the cross-board dedupe, so a repost never gets a second
+  application.
+
+  gigradar never subscribes, starts a trial or clicks an upsell. A listing
+  that needs payment is marked `paywalled`, and auto-fire refuses it
+  unless the employer's own link is known. Turn a board off with
+  `enabled: false`.
+- **Aggregator boards with their own matching: TalentHop and Jobgether.**
+  New browser-session sources read the signed-in matches page: title,
+  employer, pay, remote/location, the board's match score and the employer
+  ATS link. The board's score is stored on the gig and shown beside
+  gigradar's own score; it never affects the gate. A board gig merges with
+  the same ATS job from other sources and is queued at the ATS URL, so it
+  is applied to through that ATS's driver. `npm run sources:board-check`
+  and the `check_board_setup` MCP tool report a missing resume, board
+  preferences that differ from your config (roles, pay floor, work mode,
+  seniority, schedule, location) and match scores that look unconfigured,
+  listing the exact settings to change. Not yet verified against the live
+  sites.
+- **Your rules decide which assessments are worth taking.** Set
+  `assessmentPolicy` (maximum length, accepted kinds, exceptions for
+  research roles, roles using the tested skills, pay thresholds, interest
+  tags and named companies, and weekday-only windows). Every assessment
+  invite, from any connected mailbox, board thread or ATS page, is
+  classified (platform, time cap, sections, one sitting, skip rules,
+  anti-cheat, deadline, whether anyone has spoken with you yet) and gets
+  take, decline or ask with reasons, on Today and the due list before the
+  deadline. A decline comes with a short drafted reply offering a
+  walkthrough, a system-design conversation or a paid trial, or asking for
+  a weekday window; it is sent only under your reply approval policy.
+  Company memory notes who screens with algorithm quizzes and at which
+  step, and metrics count assessments by kind and verdict. New MCP tool
+  `set_application_stage` records a withdrawal or declined assessment
+  after the fact.
+
+- **One application per job, whatever channel.** `check_submit` (given a
+  `url`) and `npm run apply:check <url>` resolve a LinkedIn post or repost,
+  a board listing or out-link, or the employer's ATS page to the ATS job
+  and report an earlier application to the same job (any age) or to the
+  same employer and title within 90 days, including tracker rows and
+  imported logs (`npm run apply:import-log`). Applications now store
+  `ats_url` and `board_url`; the apply loop re-checks the URL a form
+  landed on, `attemptSubmit()` refuses a second submit to the same job
+  under another gig, and the browser apply skill checks before opening a
+  form and records right after submit (#367).
+
+- **The right resume for each role, checked before anything is sent.**
+  In Config, under Resumes, you can now list rules ("titles matching `vp|director`
+  use the leadership resume", "listings mentioning LLM use the AI
+  resume") and a default. Every gig and email lead shows the resume
+  chosen for it and why, and the draft review page lets you pick a
+  different one. When gigradar applies, it uploads or selects that
+  resume and stops without submitting if the site's review step shows
+  any other file, such as the resume LinkedIn used last time. With
+  several resumes and no rule, default or pick, it asks you instead of
+  guessing. Agents can edit the rules with the MCP tool
+  `save_resume_rules`.
+  Breaking for private submit adapters: `SubmitAdapter.submit()` is
+  replaced by `prepare()`, which stops on the review screen and returns
+  `{ readResumeFileName, submit }`.
+
+- **Your whole career, with a source for every line.** Point
+  `npm run profile:ingest` at a folder of resumes, bios, a LinkedIn export
+  and your site, and gigradar builds a tree of employers, dated roles,
+  clients, projects and skills. Every entry shows the file and passage it
+  came from; an old and a current resume merge into one employer; dates
+  that disagree are shown side by side. A file that cannot be read is
+  listed and skipped, and a second run over unchanged files makes no model
+  calls. Where the documents are wrong, state the fact once (through the
+  `save_profile_rule` MCP tool): your rule always wins, survives
+  re-imports, and is shown beside what it replaced. See it under **Career
+  profile**; drafts read the matching branch and pick the resume it came
+  from.
+
+- **File application receipts under a label.** Each mailbox on the
+  **Mail** page has a new switch, off by default: gigradar moves automatic
+  "application received" mail for your recorded applications under a
+  label you name and out of the inbox. Rejections, interview and
+  assessment requests, questions and anything it is unsure about stay
+  put, and nothing is deleted. A dry run lists what would move without
+  touching the mailbox. Every move is listed with its message id and has
+  an Undo. Gmail's wider `gmail.modify` permission is asked for only for a
+  mailbox with filing on; IMAP needs a server that can move messages.
+
+- **Several mailboxes, with a guided setup.** Config has a new **Mail**
+  page. Connect as many mailboxes as you use; each has its own sign-in and
+  its own health (connected, needs sign-in, failing). Adding Gmail walks
+  you through the OAuth client steps and shows the exact redirect URI for
+  the port gigradar is running on. A new IMAP option (`kind:
+  "imap-mailbox"`, app password stored as an `env:` reference) covers
+  providers and accounts without an OAuth client. Each new mailbox is
+  verified with one read. The scheduler reads every connected mailbox once
+  a day, and a mailbox whose sign-in expired shows up under Today as
+  something to do. The dashboard says so when you have applications and no
+  mailbox is connected. gigradar now records the address each application
+  went out from (set `accountEmail` on a source whose board account uses
+  another address) and tells you when applications went out from an
+  address no connected mailbox receives.
+
+- **Today, per line of work.** Each group has a page at `/<group>/today`
+  with the 10 best new opportunities (ranked by posted pay, fit and
+  closing date), the actions waiting on you (questions, captchas,
+  interviews, follow-ups due, deadlines) and what happened since yesterday
+  (sent, replies, rejections). Each action is answered or completed on the
+  page. The scheduler builds the list overnight and refreshes it up to four
+  times a day; tune it with `dailyBrief` in config.json. The same data is
+  on the new read-only MCP tool `get_daily_brief`. Sources that state a
+  closing date (JSON-LD `validThrough`, a custom recipe, the Pantheon
+  adapter) now keep it on the gig.
+
+- **Application positioning on `/metrics`.** Compare application, reply and
+  interview rates by role family, seniority and pay band. Open the top three
+  role families or top five reusable screening blockers to see the
+  applications behind them.
+
+- **Interview rounds, per application.** An application that reaches a
+  conversation now has rounds: the type (recruiter, hiring manager,
+  technical, panel, AI or recorded), when, with whom, the link and how it
+  ended. Add one on the interview workspace, upload the `.ics` invite, or
+  let the Gmail follow-up sweep do it: a calendar invite creates the round
+  and a re-sent invite updates it. Times keep the zone they were
+  scheduled in. **Generate prep for this round** writes a packet for that
+  round and carries forward your notes and the questions from earlier
+  rounds. After a round, **Record how it went**: questions you record with
+  your answer are saved to answer memory. The new `/pipeline` page lists
+  every active conversation with its next step and date. Six MCP tools
+  cover the same loop (`list_pipeline`, `list_interview_rounds`,
+  `save_interview_round`, `ingest_interview_invite`,
+  `record_interview_debrief`, `generate_round_prep`).
+
+- **A captcha or emailed code on an application goes to you.** When a
+  form stops on a reCAPTCHA, hCaptcha, Cloudflare check or emailed
+  security code, gigradar never tries to answer it: the application is
+  parked (not failed) and an "Application needs human verification" issue
+  opens. On `/issues` it has the same co-pilot as a blocked scan: **Open
+  browser** loads the form in a real Chrome window; then **Cleared it: put
+  it back in the queue** lets gigradar finish it, or **I sent it myself**
+  records it as sent so it is never sent twice. With `apply:drain --headed` the
+  filled page is simply left open for you. If the challenge appeared after
+  the form was sent, the application is not requeued until you have
+  checked the site on `/apply`.
+
+- **The apply loop, end to end.** Queue a gig (`enqueue_application`, or
+  from code), and `npm run apply:drain -- --platform greenhouse` opens the
+  form, fills it from your profile and saved answers, and sends it only if
+  your submit policy allows. A required question with no saved answer is
+  never guessed: it lands under **Questions for you** on the new `/apply`
+  page (and `list_needs_answer`); answer it once and every application
+  waiting on it goes back in the queue. A captcha, sign-in or emailed code
+  parks the application and raises an issue. If a send was started and no
+  confirmation was seen, the application is never retried on its own: you
+  check the site and tell `/apply` whether it went through. Each attempt, each consent
+  given, and each sent application is logged; the log names the questions
+  answered, never the answers. Seven new MCP tools cover the queue, the
+  inbox, the result log and the consent log. Greenhouse is the one driver
+  so far, tested against saved pages; the runner has not been run against
+  a live site yet, and the scheduler does not drain the queue yet.
+- **Submit policy.** You choose when gigradar sends an application:
+  `manual` (never), `on-approval` (when you approve the draft),
+  `graduated` (per source and tier, after enough approvals) or `auto`
+  (every drafted match that passes the checks). Set a default, override it
+  per source, tier or group, cap sends per day, and use `dryRun` to see
+  what would be sent before turning it on. Settable from a T3 thread
+  (`set_submit_policy`); `submit_application` sends one now, and
+  `check_submit` lets an agent that fills the form itself follow the same
+  policy. The kill switch stops everything; an agent can turn it on from
+  the thread, and only the owner turns it off. With no policy saved, behaviour is unchanged. The scheduler
+  re-reads your config every cycle, so the kill switch or a policy change
+  reaches a running scheduler on its next cycle. An `auto` override for one
+  group only fires on that group's fit. `check_submit` is advisory: it does
+  not reserve a slot under the cap.
+- **Apply queue** (the storage under the apply loop; nothing drains it
+  from the dashboard yet). Applications wait in a queue that survives
+  restarts and is drained per platform under a daily cap. It is built so
+  the same application is never sent twice:
+  - An item whose run died mid-way is flagged "needs check" and stays
+    flagged until something confirms whether it was sent: a recorded
+    submission, a check of the site that found nothing, or you saying so.
+    Until then it uses a slot under the platform's daily cap and other
+    copies of the same role wait behind it. The same happens when submit
+    was clicked and no confirmation was seen.
+  - You can settle one yourself: "I sent it" finishes it and its copies;
+    "I checked, it was not sent" puts it back as an ordinary item.
+  - Two runs can no longer finish each other's items, even with no lane
+    name or the same one.
+  - The same role found on several boards is applied to once. Postings
+    that only look alike are kept apart: "Remote - EMEA" and "Remote -
+    APAC", "Contract" and "Full-time", "Onsite" and "Remote", "Example
+    Group (UK)" and "(Canada)", "Example GmbH" and "Example Inc". A role
+    you applied to more than 180 days ago no longer blocks a new posting
+    of it under another listing.
+  - A copy waiting on another copy that sits untouched in the queue for a
+    week is released. One waiting on a filled-but-unsent or unverified
+    copy keeps waiting for you.
+  - An item waiting on a question you dismissed stays parked. A question
+    that comes up again after it was answered is reopened: the saved
+    answer did not fit that form.
+  - Lifting a platform's rate-limit hold also releases the items it held.
+  - Databases created by earlier builds of this branch are upgraded in
+    place.
+- Three MCP Apps for T3 Code threads: **Shortlist** (counts by tier, a
+  Sweep button, a filterable table with a Today view, per-row status, bulk
+  "applied elsewhere", rank buckets), **Gig detail** (the job description,
+  every gate rule with its reason, Generate draft, the prep packet) and
+  **Draft review** (edit, approve or reject, copy-ready text, "I submitted
+  it"). Every change asks you first in T3; whether approving also sends the
+  application follows your submit policy. See `docs/mcp-setup.md`'s "MCP Apps".
+- Apply-quality evals: recorded application forms (LinkedIn Easy Apply,
+  SmartRecruiters, Lever, Braintrust, Fillout) are replayed and scored. A run
+  passes a form only if every answer traces back to your profile, saved
+  answers or resume; it used the right resume; no field shows an error; it
+  never submits with a required question empty; and it never applies twice.
+  `npm run eval:apply` runs them, CI runs them on every PR, and the new
+  Evals page shows the score. Your own recorded forms plug in through
+  `GIGRADAR_EVAL_FIXTURES_DIR`.
+- A Pantheon adapter: when gigradar runs inside Pantheon, Pantheon can
+  start a radar run, check on it, and read the shortlist back — every gig
+  that passed and every one that didn't, each with the reasons the gate
+  gave. It can also stage a draft for a shortlisted gig, but never submit
+  one: approving and sending stay with you in Drafts. Each shortlisted
+  gig carries its rate, hours, freshness and any staged draft. See
+  `docs/pantheon-adapter.md`.
+
+### Fixed
+
+- A failed automatic submission no longer marks a draft you never approved
+  as approved; it goes back to `draft`.
+
 ### Changed
 
 - The gig detail panel now has a "Gate check" section showing every rule
@@ -11,6 +610,123 @@ All notable changes to this project are documented in this file.
   reason (e.g. "$26/hr is below your $150/hr floor", "contract-to-hire is
   excluded"). The All Gigs ⚠ tooltip now lists the specific rules a gig
   failed instead of a generic "didn't meet your requirements" message.
+
+### Fixed
+
+- "Sweep now" on the dashboard failed every source with "no such
+  registered source" when it was the first thing you did after the app
+  started. It now loads the source adapters before scanning.
+
+## [0.59.0] - 2026-09-16
+
+### Fixed
+
+- A.Team listings whose client chose not to be named showed the client
+  as "Not Interested" (the literal value A.Team's own API sends). They
+  now show no company, like any other undisclosed client.
+
+## [0.58.0] - 2026-09-15
+
+### Fixed
+
+- Gigs scanned before match bands existed never had their band
+  recomputed, so they could show up as in-band when they weren't. Stale
+  gig maintenance now re-bands them.
+- Today's Picks is now ordered by match score (newest first among
+  equal scores) instead of by recency alone.
+
+### Added
+
+- A sortable "Score" column on All Gigs and each group's gig list.
+
+## [0.57.0] - 2026-09-15
+
+### Fixed
+
+- The desktop app could leave real Chrome instances running after a
+  login or keepalive, enough of them over a few days to run the machine
+  out of memory. Closing Chrome is now verified and escalated if the
+  process is still alive, and keepalive backs off sessions that are
+  dead instead of retrying them every cycle.
+
+## [0.56.0] - 2026-09-10
+
+### Fixed
+
+- Clicking Capture Login on a source you'd added but not saved yet gave
+  a developer-facing error. It now tells you to save the config first.
+
+## [0.55.0] - 2026-09-10
+
+### Added
+
+- Business Talent Group (BTG) as a source preset (login-gated, like
+  Catalant and Gun.io).
+
+## [0.54.0] - 2026-09-09
+
+### Added
+
+- Session keepalive for GoFractional, A.Team and Wellfound: the
+  scheduler opens each saved login every 10 minutes and stays on the
+  site long enough for it to refresh its own session, then saves the
+  refreshed session. Best effort: a site with a hard expiry still needs
+  a new Capture Login.
+
+## [0.53.0] - 2026-09-09
+
+### Fixed
+
+- Errors caught inside the app's actions (Capture Login, Sweep now,
+  saving config and the rest) were shown in the UI but never logged, so
+  they couldn't be diagnosed afterwards. They are now logged on the
+  server too.
+
+## [0.52.0] - 2026-09-09
+
+### Fixed
+
+- The packaged desktop app wrote no logs at all (logging was only on in
+  debug builds). Release builds now log.
+
+## [0.51.0] - 2026-09-08
+
+### Fixed
+
+- Scheduled scans couldn't use the real-Chrome fallback for
+  browser-session sources, so a session that a fresh Capture Login had
+  just fixed could fail again on the next unattended scan. Unattended
+  scans now reach that fallback, headlessly.
+
+## [0.50.0] - 2026-09-08
+
+### Added
+
+- Axial Search (axialsearch.com/jobs) as a public job-board source, no
+  login needed.
+
+## [0.49.0] - 2026-09-08
+
+### Fixed
+
+- Logging in through Capture Login, the verification co-pilot and
+  profile-assist could open several browser windows and ask you to log
+  in again each time. All three now share one Chrome profile and one
+  saved session.
+- Removed the leftover icon and "gigradar" text from the in-app
+  navigation bar.
+
+## [0.48.0] - 2026-09-08
+
+### Added
+
+- A settings gear in the top-right of the header that opens Config.
+- Today's Picks and the Full Roster now open the same gig detail panel
+  as the dashboard when you click a gig.
+
+### Changed
+
+- The desktop app's title bar no longer shows the text "gigradar".
 
 ## [0.47.0] - 2026-09-07
 

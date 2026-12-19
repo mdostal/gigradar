@@ -74,6 +74,9 @@ let xdgDataHomeDir: string;
 beforeEach(() => {
   realExistsSync = fs.existsSync.bind(fs);
   originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+  // The module under test is macOS-only, and every spawn/attach/osascript call is mocked, so run
+  // as darwin on any host (CI and Linux sandboxes alike); the non-macOS tests set win32 themselves.
+  Object.defineProperty(process, "platform", { value: "darwin" });
   xdgDataHomeDir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-real-chrome-test-xdg-"));
   process.env.XDG_DATA_HOME = xdgDataHomeDir;
   spawnMock.mockReset();
@@ -213,6 +216,46 @@ describe("spawnRealChrome: happy path, persistent profile (the default)", () => 
   });
 });
 
+describe("spawnRealChrome: headless (real-chrome-unattended-self-heal story)", () => {
+  it("adds --headless=new (Chrome's modern headless mode) when headless:true, on top of the same real, non-fingerprinted spawn -- never the old, detectable --headless", async () => {
+    spawnMock.mockReturnValue(createFakeChildProcess());
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
+
+    const { spawnRealChrome, closeRealChrome } = await import("../real-chrome.js");
+    const handle = await spawnRealChrome({ headless: true });
+
+    const [, args] = spawnMock.mock.calls[0] as [string, string[]];
+    expect(args).toContain("--headless=new");
+    expect(args).not.toContain("--headless");
+    // Still the exact same real-Chrome spawn otherwise -- no
+    // `--enable-automation`/automation flag ever added, headless or not.
+    expect(args).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^--remote-debugging-port=\d+$/),
+        expect.stringMatching(/^--user-data-dir=.+$/),
+        "--no-first-run",
+        "--no-default-browser-check",
+      ]),
+    );
+    expect(args.some((a) => a.includes("enable-automation"))).toBe(false);
+
+    closeRealChrome(handle);
+  });
+
+  it("omits --headless=new by default (headless option omitted) -- unchanged, real, visible-window behavior for every existing attended caller", async () => {
+    spawnMock.mockReturnValue(createFakeChildProcess());
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
+
+    const { spawnRealChrome, closeRealChrome } = await import("../real-chrome.js");
+    const handle = await spawnRealChrome();
+
+    const [, args] = spawnMock.mock.calls[0] as [string, string[]];
+    expect(args.some((a) => a.startsWith("--headless"))).toBe(false);
+
+    closeRealChrome(handle);
+  });
+});
+
 describe("spawnRealChrome: persistent: false (opt out)", () => {
   it("creates a FRESH, isolated temp --user-data-dir per call -- never the persistent profile", async () => {
     spawnMock.mockReturnValue(createFakeChildProcess());
@@ -334,6 +377,241 @@ describe("closeRealChrome", () => {
 
     expect(() => closeRealChrome({ process: child as never, cdpPort: 1, userDataDir: dir, persistent: false })).not.toThrow();
     expect(child.kill).toHaveBeenCalledTimes(1);
+  });
+
+  // real-chrome-leak-proof-cleanup story (2026-09-15, owner's own real,
+  // live-reproduced incident): the synchronous kill+pkill sweep above is
+  // NOT a guarantee (this file's own header comment on the real macOS
+  // re-parenting quirk) -- these prove the delayed verify-and-escalate
+  // follow-up actually self-heals a straggler instead of letting it run
+  // forever.
+  describe("verify-and-escalate follow-up (real-chrome-leak-proof-cleanup story)", () => {
+    /** spawnSyncMock is shared across BOTH the synchronous "pkill" sweep and the "pgrep" verification check -- this isolates a return value to ONLY calls matching `command`, leaving the other command's own default (undefined status, i.e. "no match") untouched. */
+    function mockSpawnSyncFor(command: string, status: number) {
+      spawnSyncMock.mockImplementation((cmd: string) => (cmd === command ? { status } : undefined) as never);
+    }
+
+    it("does nothing further when pgrep confirms the process is genuinely gone after the delay", async () => {
+      vi.useFakeTimers();
+      const { closeRealChrome } = await import("../real-chrome.js");
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-real-chrome-test-"));
+      const child = createFakeChildProcess();
+      mockSpawnSyncFor("pgrep", 1); // pgrep exit 1 -- no match, genuinely clean
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      closeRealChrome({ process: child as never, cdpPort: 1, userDataDir: dir, persistent: false });
+      spawnSyncMock.mockClear(); // clear the synchronous sweep's own calls before advancing to the delayed check
+      await vi.advanceTimersByTimeAsync(3_000);
+
+      expect(spawnSyncMock).toHaveBeenCalledWith("pgrep", ["-f", `--user-data-dir=${dir}`], { stdio: "ignore" });
+      expect(spawnSyncMock).not.toHaveBeenCalledWith("pkill", expect.anything(), expect.anything()); // no escalation needed
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it("escalates with a second pkill sweep and logs a warning when pgrep finds a real straggler after the delay", async () => {
+      vi.useFakeTimers();
+      const { closeRealChrome } = await import("../real-chrome.js");
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-real-chrome-test-"));
+      const child = createFakeChildProcess();
+      mockSpawnSyncFor("pgrep", 0); // pgrep exit 0 -- a real straggler survived
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      closeRealChrome({ process: child as never, cdpPort: 1, userDataDir: dir, persistent: false });
+      spawnSyncMock.mockClear();
+      await vi.advanceTimersByTimeAsync(3_000);
+
+      expect(spawnSyncMock).toHaveBeenCalledWith("pkill", ["-f", `--user-data-dir=${dir}`], { stdio: "ignore" });
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("survived its initial kill"));
+
+      fs.rmSync(dir, { recursive: true, force: true }); // test's own cleanup -- real closeRealChrome() defers removal for a one-shot dir once a straggler was detected
+    });
+
+    it("logs a further warning if the straggler is STILL alive after the escalation, without a third kill attempt", async () => {
+      vi.useFakeTimers();
+      const { closeRealChrome } = await import("../real-chrome.js");
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-real-chrome-test-"));
+      const child = createFakeChildProcess();
+      mockSpawnSyncFor("pgrep", 0); // every pgrep call reports "still alive"
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      closeRealChrome({ process: child as never, cdpPort: 1, userDataDir: dir, persistent: false });
+      await vi.advanceTimersByTimeAsync(6_000); // both the first verify (3s) and the second, log-only check (3s later)
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("survived its initial kill"));
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("STILL alive after two kill sweeps"));
+      // Exactly ONE escalation pkill call for this dir (the first check's own) -- the second, later check only logs, never kills again.
+      expect(spawnSyncMock.mock.calls.filter((c) => c[0] === "pkill" && c[1]?.[1] === `--user-data-dir=${dir}`)).toHaveLength(2); // the original sweep + the one escalation
+
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("defers removing a one-shot temp dir when a straggler is detected synchronously, instead of unlinking it out from under a still-running process", async () => {
+      vi.useFakeTimers();
+      const { closeRealChrome } = await import("../real-chrome.js");
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-real-chrome-test-"));
+      const child = createFakeChildProcess();
+      mockSpawnSyncFor("pgrep", 0); // straggler present from the very first synchronous check
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      closeRealChrome({ process: child as never, cdpPort: 1, userDataDir: dir, persistent: false });
+
+      expect(fs.existsSync(dir)).toBe(true); // NOT removed yet -- a straggler may still be using it
+
+      mockSpawnSyncFor("pgrep", 1); // the straggler is gone by the time the delayed check fires
+      await vi.advanceTimersByTimeAsync(3_000);
+
+      expect(fs.existsSync(dir)).toBe(false); // now removed, once confirmed clear
+    });
+  });
+});
+
+describe("acquireRealChrome / releaseRealChrome (real-chrome-session-sharing epic, cross-module-real-chrome-registry story)", () => {
+  // Isolate the module-level (globalThis-pinned) shared-session registry
+  // between tests -- see real-chrome.ts's own doc comment for why it's
+  // pinned to globalThis (HMR survival) rather than a plain module-level
+  // binding. This file never calls vi.resetModules(), so "../real-chrome.js"
+  // is imported exactly once for the whole file and its `sharedState`
+  // binding keeps pointing at the SAME in-memory object for every test below
+  // -- `delete`-ing the globalThis property would only stop a FUTURE fresh
+  // import from finding it, not clear what the already-imported module still
+  // holds. Mutating `.current` back to null on the existing object (rather
+  // than deleting/replacing the property) is what actually resets it for
+  // the next test -- a belt-and-suspenders backstop for any test below that
+  // doesn't itself fully release what it acquired.
+  afterEach(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test-only reach into the same deliberate globalThis cast real-chrome.ts itself uses.
+    const shared = (globalThis as any).__gigradarSharedRealChrome;
+    if (shared) shared.current = null;
+  });
+
+  /** A minimal real-EventEmitter-shaped fake Browser -- same "on() actually tracks handlers" discipline session-capture.test.ts's own createFakeBrowser() uses, since acquireRealChrome() registers a REAL "disconnected" listener on the browser it gets back from attachToRealChrome(), and one test below needs to actually fire it. */
+  function createFakeBrowser() {
+    const listeners = new Map<string, Set<() => void>>();
+    const browser = {
+      connected: true,
+      isConnected: vi.fn(() => browser.connected),
+      close: vi.fn(async () => {
+        browser.connected = false;
+      }),
+      on: vi.fn((event: string, handler: () => void) => {
+        if (!listeners.has(event)) listeners.set(event, new Set());
+        listeners.get(event)!.add(handler);
+      }),
+      contexts: vi.fn(() => []),
+      simulateDisconnect() {
+        browser.connected = false;
+        for (const handler of listeners.get("disconnected") ?? []) handler();
+      },
+    };
+    return browser;
+  }
+
+  it("a second acquireRealChrome() call while a persistent session is still live reuses the SAME browser/handle -- no second spawn/attach -- and increments the refcount (observed via how many releases it takes to actually close it)", async () => {
+    spawnMock.mockReturnValue(createFakeChildProcess());
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
+    const fakeBrowser = createFakeBrowser();
+    connectOverCDPMock.mockResolvedValue(fakeBrowser);
+
+    const { acquireRealChrome, releaseRealChrome } = await import("../real-chrome.js");
+
+    const first = await acquireRealChrome();
+    const second = await acquireRealChrome();
+
+    expect(second.browser).toBe(first.browser);
+    expect(second.handle).toBe(first.handle);
+    expect(spawnMock).toHaveBeenCalledTimes(1);
+    expect(connectOverCDPMock).toHaveBeenCalledTimes(1);
+
+    // Refcount is 2 -- releasing once must not close it (see the next test
+    // for that assertion in isolation); releasing a second time must.
+    await releaseRealChrome(first.browser, first.handle);
+    expect(fakeBrowser.close).not.toHaveBeenCalled();
+    await releaseRealChrome(second.browser, second.handle);
+    expect(fakeBrowser.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("releaseRealChrome() does NOT close the browser while another acquirer still holds it -- only once every acquirer has released", async () => {
+    spawnMock.mockReturnValue(createFakeChildProcess());
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
+    const fakeBrowser = createFakeBrowser();
+    connectOverCDPMock.mockResolvedValue(fakeBrowser);
+
+    const { acquireRealChrome, releaseRealChrome } = await import("../real-chrome.js");
+
+    const first = await acquireRealChrome();
+    const second = await acquireRealChrome();
+    const third = await acquireRealChrome();
+
+    await releaseRealChrome(first.browser, first.handle);
+    await releaseRealChrome(second.browser, second.handle);
+    expect(fakeBrowser.close).not.toHaveBeenCalled(); // one acquirer (third) still holds it
+
+    await releaseRealChrome(third.browser, third.handle);
+    expect(fakeBrowser.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("a disposable (non-persistent) handle is never registered as shared -- releaseRealChrome() closes it immediately, without waiting on or disturbing any concurrent persistent session's refcount", async () => {
+    // Simulate a persistent profile already locked by something OUTSIDE
+    // this registry's own tracking (real-chrome.ts's own accepted v1 risk
+    // -- see acquireRealChrome()'s header comment) by spawning one handle
+    // directly (bypassing acquireRealChrome() entirely, so the shared
+    // registry never learns about it) and dropping a live SingletonLock
+    // next to it, exactly like the existing "falls back to a fresh,
+    // disposable temp dir" spawnRealChrome() test above does.
+    spawnMock.mockReturnValue(createFakeChildProcess());
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
+    const { spawnRealChrome: realSpawn, closeRealChrome: realClose } = await import("../real-chrome.js");
+    const externallyHeldPersistent = await realSpawn();
+    fs.symlinkSync(`test-host-${process.pid}`, path.join(externallyHeldPersistent.userDataDir, "SingletonLock"));
+
+    const fakeDisposableBrowser = createFakeBrowser();
+    connectOverCDPMock.mockResolvedValueOnce(fakeDisposableBrowser);
+
+    const { acquireRealChrome, releaseRealChrome } = await import("../real-chrome.js");
+    const acquired = await acquireRealChrome();
+
+    expect(acquired.handle.persistent).toBe(false);
+
+    await releaseRealChrome(acquired.browser, acquired.handle);
+    expect(fakeDisposableBrowser.close).toHaveBeenCalledTimes(1); // closed immediately -- never deferred on a refcount
+    expect(fs.existsSync(acquired.handle.userDataDir)).toBe(false); // its one-shot temp dir was removed too
+
+    realClose(externallyHeldPersistent);
+  });
+
+  it("if the shared browser disconnects (e.g. the human closed the real Chrome window directly), a subsequent acquireRealChrome() call spawns fresh rather than reusing the dead reference", async () => {
+    spawnMock.mockReturnValue(createFakeChildProcess());
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
+    const firstBrowser = createFakeBrowser();
+    const secondBrowser = createFakeBrowser();
+    connectOverCDPMock.mockResolvedValueOnce(firstBrowser).mockResolvedValueOnce(secondBrowser);
+
+    const { acquireRealChrome } = await import("../real-chrome.js");
+
+    const first = await acquireRealChrome();
+    firstBrowser.simulateDisconnect(); // fires the SAME "disconnected" listener acquireRealChrome() itself registered
+
+    const second = await acquireRealChrome();
+
+    expect(second.browser).toBe(secondBrowser);
+    expect(second.browser).not.toBe(first.browser);
+    expect(spawnMock).toHaveBeenCalledTimes(2);
+    expect(connectOverCDPMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("cleans up (calls closeRealChrome -- process.kill() + the pkill belt-and-suspenders sweep) if attachToRealChrome() throws after spawnRealChrome() already succeeded", async () => {
+    const child = createFakeChildProcess();
+    spawnMock.mockReturnValue(child);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
+    connectOverCDPMock.mockRejectedValue(new Error("simulated connectOverCDP failure"));
+
+    const { acquireRealChrome } = await import("../real-chrome.js");
+
+    await expect(acquireRealChrome()).rejects.toThrow(/simulated connectOverCDP failure/);
+
+    expect(child.kill).toHaveBeenCalledTimes(1);
+    const expectedUserDataDir = path.join(xdgDataHomeDir, "gigradar", "real-chrome-profile");
+    expect(spawnSyncMock).toHaveBeenCalledWith("pkill", ["-f", `--user-data-dir=${expectedUserDataDir}`], { stdio: "ignore" });
   });
 });
 

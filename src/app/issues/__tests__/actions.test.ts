@@ -46,14 +46,13 @@ afterEach(() => {
 });
 
 describe("resolveIssueAction", () => {
-  it("resolves a real open issue and revalidates both /issues and / (nav badge)", async () => {
+  it("resolves a real open issue and revalidates / (the local page and its nav badge)", async () => {
     const id = await raiseIssue({ severity: "warning", source: "a", title: "X", message: "m" });
 
     const result = await resolveIssueAction(id);
 
     expect(result).toEqual({ ok: true, data: null });
     expect(listIssues({ open: true })).toHaveLength(0);
-    expect(revalidatePath).toHaveBeenCalledWith("/issues");
     expect(revalidatePath).toHaveBeenCalledWith("/");
   });
 
@@ -76,7 +75,7 @@ function stubbedConfig() {
 }
 
 describe("retrySourceAction", () => {
-  it("re-runs just this source, resolves its open issue on success, and revalidates both routes", async () => {
+  it("re-runs just this source, resolves its open issue on success, and revalidates /", async () => {
     loadConfigMock.mockReturnValue(stubbedConfig());
     runRadarMock.mockResolvedValue({ results: [{}, {}], passed: [], errors: [], newlyInsertedKeys: [] });
     await raiseIssue(
@@ -87,7 +86,6 @@ describe("retrySourceAction", () => {
 
     expect(result).toEqual({ ok: true, data: { ok: true, foundCount: 2 } });
     expect(listIssues({ open: true })).toHaveLength(0);
-    expect(revalidatePath).toHaveBeenCalledWith("/issues");
     expect(revalidatePath).toHaveBeenCalledWith("/");
     // Only the ONE targeted source was passed through, regardless of what else config.sources holds.
     expect(runRadarMock).toHaveBeenCalledWith(

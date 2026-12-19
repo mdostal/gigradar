@@ -54,18 +54,22 @@ const executablePathMock = vi.fn();
 // launchMock/connect already represents.
 const launchServerMock = vi.fn();
 const connectMock = vi.fn((...args: unknown[]) => launchMock(...args));
+const connectOverCDPMock = vi.fn();
 
 vi.mock("playwright", () => ({
   chromium: {
     launch: (...args: unknown[]) => launchMock(...args),
     launchServer: (...args: unknown[]) => launchServerMock(...args),
     connect: (...args: unknown[]) => connectMock(...args),
+    connectOverCDP: (...args: unknown[]) => connectOverCDPMock(...args),
     executablePath: (...args: unknown[]) => executablePathMock(...args),
   },
 }));
 
 const readSessionViaPortunusMock = vi.fn();
-vi.mock("../session-backend.js", () => ({
+vi.mock("../session-backend.js", async (importOriginal) => ({
+  // The daily tracker sync reads the source's backend with the real function.
+  sessionBackendFrom: (await importOriginal<typeof import("../session-backend.js")>()).sessionBackendFrom,
   PORTUNUS_SESSION_ACCOUNT: "gigradar",
   readSessionViaPortunus: (...args: unknown[]) => readSessionViaPortunusMock(...args),
 }));
@@ -98,6 +102,8 @@ vi.mock("../real-chrome.js", () => ({
 // this ordering is actually irrelevant, but keeping it below documents the
 // dependency clearly).
 import {
+  BrowserAttachError,
+  SessionAuthError,
   checkChromiumAvailable,
   filterStorageStateToAllowlist,
   withBrowserSession,
@@ -105,6 +111,7 @@ import {
 } from "../browser-session.js";
 import { VaultKeyLostError, VaultTamperError, decrypt, encrypt, isEncryptedEnvelope } from "../../security/vault.js";
 import { VerificationChallengeError } from "../../sources/verification-challenge.js";
+import type { Config } from "../../types.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE_PATH = path.join(__dirname, "fixtures", "multi-origin-storage-state.json");
@@ -141,6 +148,7 @@ beforeEach(() => {
     close: vi.fn().mockResolvedValue(undefined),
   });
   connectMock.mockReset();
+  connectOverCDPMock.mockReset();
   connectMock.mockImplementation((...args: unknown[]) => launchMock(...args));
   executablePathMock.mockReset();
   readSessionViaPortunusMock.mockReset();
@@ -471,10 +479,13 @@ describe("withBrowserSession: origin-scoping is applied BEFORE the browser conte
 // tests assert the headed/persistent-real-chrome tiers are never even
 // ATTEMPTED (not just that a window closes quickly), which is the actual
 // guarantee this story exists to make.
-describe("withBrowserSession: attended:false never opens a headed browser (true-embedded-browser epic)", () => {
-  it("when headless auth fails, re-throws immediately -- never attempts the headed (tier 2) launch at all", async () => {
+describe("withBrowserSession: attended:false never opens a headed browser, but DOES retry headlessly via real-chrome (real-chrome-unattended-self-heal story)", () => {
+  it("when headless auth fails, never attempts the HEADED (tier 2) launch at all -- only the headless real-chrome retry", async () => {
     const storageStatePath = writeFixtureCopy();
     setUpFakeBrowserChain({});
+    // Default spawnRealChromeMock rejection (see top-of-file beforeEach)
+    // makes the headless real-chrome retry fail too -- this test only
+    // cares that tier 2's HEADED launch was never attempted.
 
     await expect(
       withBrowserSession(
@@ -488,14 +499,16 @@ describe("withBrowserSession: attended:false never opens a headed browser (true-
         },
         async () => "unreachable",
       ),
-    ).rejects.toThrow(/gigradar browser-session: session expired\/invalid for source "test-source"/);
+    ).rejects.toThrow(/gigradar browser-session: session for source "test-source".*is invalid, and the headless persistent-real-chrome retry ALSO failed/s);
 
-    // Headless (tier 1) ran exactly once; the headed retry never fired.
+    // Headless (tier 1) ran exactly once via launchScopedChromium(); the
+    // HEADED retry (tier 2, also launchScopedChromium but headless:false)
+    // never fired -- only one launchServer call total.
     expect(launchServerMock).toHaveBeenCalledTimes(1);
     expect(launchServerMock).toHaveBeenCalledWith({ headless: true, channel: "chrome" });
   });
 
-  it("when headless auth fails, never attempts the persistent-real-chrome (tier 3) fallback either", async () => {
+  it("when headless auth fails, DOES attempt the persistent-real-chrome retry -- HEADLESSLY, never a visible window (the real fix for the owner's own repeated real complaint: re-running Capture Login alone can never help when this tier was previously unreachable)", async () => {
     const storageStatePath = writeFixtureCopy();
     setUpFakeBrowserChain({});
 
@@ -513,10 +526,13 @@ describe("withBrowserSession: attended:false never opens a headed browser (true-
       ),
     ).rejects.toThrow();
 
-    expect(spawnRealChromeMock).not.toHaveBeenCalled();
+    // Reached (and, per the default rejection, failed) -- but reached,
+    // unlike this codebase's prior, real behavior.
+    expect(spawnRealChromeMock).toHaveBeenCalledTimes(1);
+    expect(spawnRealChromeMock).toHaveBeenCalledWith({ persistent: true, headless: true });
   });
 
-  it("re-throws the SAME VerificationChallengeError tier 1 produced -- runner.ts's instanceof routing (\"Needs human verification\") still works unchanged", async () => {
+  it("re-throws the SAME VerificationChallengeError tier 1 produced when the headless real-chrome retry ALSO fails -- runner.ts's instanceof routing (\"Needs human verification\") still works unchanged", async () => {
     const storageStatePath = writeFixtureCopy();
     setUpFakeBrowserChain({ title: vi.fn().mockResolvedValue("Just a moment... | Cloudflare") });
     const isAuthenticated = vi.fn();
@@ -536,7 +552,43 @@ describe("withBrowserSession: attended:false never opens a headed browser (true-
     ).rejects.toThrow(VerificationChallengeError);
 
     expect(isAuthenticated).not.toHaveBeenCalled();
-    expect(spawnRealChromeMock).not.toHaveBeenCalled();
+    // The headless real-chrome retry WAS attempted (and, per the default
+    // rejection, failed) -- its own failure is swallowed in favor of
+    // re-throwing tier 1's original, already-actionable
+    // VerificationChallengeError, per withBrowserSession()'s own doc
+    // comment.
+    expect(spawnRealChromeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("when the headless real-chrome retry SUCCEEDS, returns its result and refreshes the storageState snapshot -- the actual self-heal now genuinely reachable for an unattended caller", async () => {
+    const storageStatePath = writeFixtureCopy();
+    setUpFakeBrowserChain({});
+    const freshCookie = { name: "session", value: "brand-new-cookie-from-headless-real-chrome", domain: "app.targetsource.example", path: "/", expires: -1, httpOnly: true, secure: true, sameSite: "Lax" as const };
+    setUpFakeRealChromeChain({}, { cookies: [freshCookie], origins: [] });
+
+    const result = await withBrowserSession(
+      {
+        sourceId: "test-source",
+        storageStatePathSetting: storageStatePath,
+        allowedOrigins: TARGET_ALLOWLIST,
+        url: "https://app.targetsource.example/jobs",
+        attended: false,
+        isAuthenticated: vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true), // tier 1 fails, headless real-chrome retry succeeds
+      },
+      async () => "recovered-headlessly",
+    );
+
+    expect(result).toBe("recovered-headlessly");
+    expect(spawnRealChromeMock).toHaveBeenCalledWith({ persistent: true, headless: true });
+    // Never a visible window: minimizeChromeWindow() is only ever called
+    // for the ATTENDED, headed path -- an unattended, headless retry has
+    // no window to minimize.
+    expect(minimizeChromeWindowMock).not.toHaveBeenCalled();
+    // The refreshed storageState was written back so tier 1 is self-healed
+    // for the NEXT unattended call.
+    const refreshed: StorageState = JSON.parse(decrypt(fs.readFileSync(storageStatePath, "utf8")));
+    expect(refreshed.cookies).toHaveLength(1);
+    expect(refreshed.cookies[0]?.value).toBe("brand-new-cookie-from-headless-real-chrome");
   });
 
   it("when headless auth SUCCEEDS, behaves identically to attended:true -- attended only changes what happens on FAILURE", async () => {
@@ -1323,7 +1375,7 @@ describe("withBrowserSession: self-healing persistent-real-chrome fallback (owne
     );
 
     expect(result).toBe("recovered-via-real-chrome");
-    expect(spawnRealChromeMock).toHaveBeenCalledWith({ persistent: true });
+    expect(spawnRealChromeMock).toHaveBeenCalledWith({ persistent: true, headless: false });
     expect(attachToRealChromeMock).toHaveBeenCalledWith(FAKE_REAL_CHROME_HANDLE.cdpPort);
     expect(realChromeBrowser.newContext).not.toHaveBeenCalled(); // must reuse contexts()[0], never a fresh isolated context
     expect(realChromeContext.newPage).toHaveBeenCalledTimes(1);
@@ -1375,5 +1427,169 @@ describe("withBrowserSession: self-healing persistent-real-chrome fallback (owne
     ).rejects.toThrow(VerificationChallengeError);
 
     expect(isAuthenticated).not.toHaveBeenCalled(); // the fast path never even reached the caller's own predicate
+  });
+});
+
+// #302: settings.cdpUrl attaches to a browser somebody else started and
+// signed in, instead of starting one from a stored session.
+describe("withBrowserSession attached to a running browser (cdpUrl)", () => {
+  const ENDPOINT = "http://127.0.0.1:9333/devtools/secret-token";
+
+  function runningBrowser(page: ReturnType<typeof createFakePage>, contexts = 1) {
+    const browser = {
+      contexts: vi.fn().mockReturnValue(contexts === 0 ? [] : [{ newPage: vi.fn().mockResolvedValue(page) }]),
+      newContext: vi.fn(),
+      close: vi.fn().mockResolvedValue(undefined),
+    };
+    connectOverCDPMock.mockResolvedValue(browser);
+    return browser;
+  }
+
+  const options = (overrides: Record<string, unknown> = {}) => ({
+    sourceId: "target",
+    cdpUrl: ENDPOINT,
+    allowedOrigins: TARGET_ALLOWLIST,
+    url: "https://app.targetsource.example/applications",
+    isAuthenticated: async () => true,
+    attended: false,
+    ...overrides,
+  });
+
+  it("opens one tab in the running browser's own profile, runs, closes the tab and only disconnects", async () => {
+    const page = createFakePage({ url: vi.fn().mockReturnValue("https://app.targetsource.example/applications") });
+    const browser = runningBrowser(page);
+
+    const result = await withBrowserSession(options(), async (p) => {
+      expect(p).toBe(page);
+      return "rows";
+    });
+
+    expect(result).toBe("rows");
+    expect(connectOverCDPMock).toHaveBeenCalledWith(ENDPOINT, { timeout: 10_000 });
+    expect(page.goto).toHaveBeenCalledWith("https://app.targetsource.example/applications");
+    expect(page.close).toHaveBeenCalledTimes(1);
+    expect(browser.close).toHaveBeenCalledTimes(1);
+    // No browser of ours is started, no stored session is read, and no new profile is made.
+    expect(launchMock).not.toHaveBeenCalled();
+    expect(launchServerMock).not.toHaveBeenCalled();
+    expect(spawnRealChromeMock).not.toHaveBeenCalled();
+    expect(readSessionViaPortunusMock).not.toHaveBeenCalled();
+    expect(browser.newContext).not.toHaveBeenCalled();
+  });
+
+  it("resolves an env: reference to the endpoint", async () => {
+    process.env.GIGRADAR_TEST_CDP_URL = ENDPOINT;
+    try {
+      runningBrowser(createFakePage({ url: vi.fn().mockReturnValue("https://app.targetsource.example/applications") }));
+      await withBrowserSession(options({ cdpUrl: "env:GIGRADAR_TEST_CDP_URL" }), async () => undefined);
+      expect(connectOverCDPMock).toHaveBeenCalledWith(ENDPOINT, { timeout: 10_000 });
+    } finally {
+      delete process.env.GIGRADAR_TEST_CDP_URL;
+    }
+  });
+
+  it("fails as a signed-out session when the profile is not signed in, with no retry in a browser of ours, and still closes the tab", async () => {
+    const page = createFakePage({ url: vi.fn().mockReturnValue("https://app.targetsource.example/login") });
+    const browser = runningBrowser(page);
+    const run = vi.fn();
+    await expect(withBrowserSession(options({ isAuthenticated: async () => false }), run)).rejects.toThrow(/session expired\/invalid for source "target"/);
+    expect(run).not.toHaveBeenCalled();
+    expect(page.close).toHaveBeenCalledTimes(1);
+    expect(browser.close).toHaveBeenCalledTimes(1);
+    expect(spawnRealChromeMock).not.toHaveBeenCalled();
+  });
+
+  it("reads nothing when the tab ended up on a site outside the allowlist", async () => {
+    runningBrowser(createFakePage({ url: vi.fn().mockReturnValue("https://elsewhere.example/applications") }));
+    const run = vi.fn();
+    await expect(withBrowserSession(options(), run)).rejects.toThrow(/sent to another site/);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("lets a verification challenge through as its own error", async () => {
+    runningBrowser(createFakePage({ title: vi.fn().mockResolvedValue("Just a moment... | Cloudflare"), url: vi.fn().mockReturnValue("https://app.targetsource.example/applications") }));
+    await expect(withBrowserSession(options(), async () => undefined)).rejects.toBeInstanceOf(VerificationChallengeError);
+  });
+
+  it("never puts the endpoint in an error when the browser cannot be reached or has no profile", async () => {
+    connectOverCDPMock.mockRejectedValue(new Error(`connect ECONNREFUSED ${ENDPOINT}`));
+    const unreachable = await withBrowserSession(options(), async () => undefined).catch((e: Error) => e.message);
+    expect(unreachable).toMatch(/could not attach to the running browser/);
+    expect(unreachable).not.toContain("9333");
+    expect(unreachable).not.toContain("secret-token");
+
+    runningBrowser(createFakePage(), 0);
+    const noProfile = await withBrowserSession(options(), async () => undefined).catch((e: Error) => e.message);
+    expect(noProfile).toMatch(/no open profile/);
+    expect(noProfile).not.toContain("secret-token");
+  });
+
+  it("tells a browser that cannot be used apart from a signed-out one by error class", async () => {
+    connectOverCDPMock.mockRejectedValue(new Error("connect ECONNREFUSED"));
+    await expect(withBrowserSession(options(), async () => undefined)).rejects.toBeInstanceOf(BrowserAttachError);
+    runningBrowser(createFakePage(), 0);
+    await expect(withBrowserSession(options(), async () => undefined)).rejects.toBeInstanceOf(BrowserAttachError);
+    runningBrowser(createFakePage({ url: vi.fn().mockReturnValue("https://app.targetsource.example/login") }));
+    const signedOut = await withBrowserSession(options({ isAuthenticated: async () => false }), async () => undefined).catch((e: unknown) => e);
+    expect(signedOut).toBeInstanceOf(SessionAuthError);
+    expect(signedOut).not.toBeInstanceOf(BrowserAttachError);
+  });
+});
+
+// PANT-1916: the daily tracker sync records `needs-sign-in` by error class.
+// Every shipped tracker calls withBrowserSession() with attended:false, so
+// the signed-out saved session it sees is the combined "retry ALSO failed"
+// error, which has to still be a SessionAuthError. The tracker here is
+// made up; withBrowserSession() and the scheduler are the real ones.
+describe("a signed-out saved session, through withBrowserSession() and the daily tracker sync", () => {
+  const signedOut = (attended: boolean, storageStatePath: string) =>
+    withBrowserSession(
+      {
+        sourceId: "signed-out-board",
+        storageStatePathSetting: storageStatePath,
+        allowedOrigins: TARGET_ALLOWLIST,
+        url: "https://app.targetsource.example/applications",
+        attended,
+        isAuthenticated: async () => false,
+      },
+      async () => [],
+    );
+
+  it("is a SessionAuthError when the retry behind it fails too, attended or not", async () => {
+    const storageStatePath = writeFixtureCopy();
+    setUpFakeBrowserChain({});
+    const unattended = await signedOut(false, storageStatePath).catch((e: unknown) => e);
+    expect(unattended).toBeInstanceOf(SessionAuthError);
+    expect((unattended as Error).message).toMatch(/headless persistent-real-chrome retry ALSO failed/);
+    await expect(signedOut(true, storageStatePath)).rejects.toBeInstanceOf(SessionAuthError);
+  });
+
+  it("is recorded by the daily sync as needs-sign-in, not as a snapshot request or a failure", async () => {
+    const storageStatePath = writeFixtureCopy();
+    setUpFakeBrowserChain({});
+    process.env.GIGRADAR_DB_PATH = path.join(tmpDir, "gigs.db");
+    const { registerTracker } = await import("../../trackers/tracker.js");
+    const { runDailyTrackerSync } = await import("../../../scheduler/daily-trackers.js");
+    const { latestTrackerRuns } = await import("../../store/tracker-runs.js");
+    const { closeDb } = await import("../../store/index.js");
+    registerTracker({
+      id: "signed-out-board",
+      label: "Signed-out board",
+      auth: "browser-session",
+      listUrl: "https://app.targetsource.example/applications",
+      labels: {},
+      fetchApplications: (cfg) => signedOut(false, cfg.settings!.sessionStatePath as string),
+    });
+    try {
+      const config = { sources: [{ id: "signed-out-board", enabled: true, settings: { sessionStatePath: storageStatePath } }] } as unknown as Config;
+      const summary = await runDailyTrackerSync({ config, timezone: "UTC", now: "2026-12-04T15:00:00Z" });
+      expect(summary).toMatchObject({ needsSignIn: ["signed-out-board"], failed: [], synced: [] });
+      const runs = latestTrackerRuns();
+      expect(runs.map((r) => [r.trackerId, r.last.outcome, r.lastOk])).toEqual([["signed-out-board", "needs-sign-in", null]]);
+      expect(runs[0]?.last.error).toMatch(/^Saved session: .*Run Capture Login/s);
+    } finally {
+      closeDb();
+      delete process.env.GIGRADAR_DB_PATH;
+    }
   });
 });

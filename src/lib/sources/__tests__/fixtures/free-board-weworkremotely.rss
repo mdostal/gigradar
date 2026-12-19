@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Invented, anonymised We Work Remotely RSS feed (PANT-1965). -->
+<rss version="2.0">
+<channel>
+  <title>We Work Remotely: Programming Jobs</title>
+  <item>
+    <title>Initech Systems: Senior Platform Engineer</title>
+    <region>Anywhere in the World</region>
+    <type>Contract</type>
+    <pubDate>Tue, 01 Dec 2026 12:00:00 +0000</pubDate>
+    <expires_at>Thu, 31 Dec 2026 12:00:00 +0000</expires_at>
+    <guid>https://weworkremotely.com/remote-jobs/initech-systems-senior-platform-engineer</guid>
+    <link>https://weworkremotely.com/remote-jobs/initech-systems-senior-platform-engineer</link>
+    <description>&lt;p&gt;Pay: $90 - $110/hr&lt;/p&gt;&lt;p&gt;&lt;a href="https://jobs.ashbyhq.com/initech/11112222-3333-4444-5555-666677778888"&gt;Apply&lt;/a&gt;&lt;/p&gt;</description>
+  </item>
+  <item>
+    <title>Hooli Cloud: Head of Security</title>
+    <region>USA Only</region>
+    <type>Full-Time</type>
+    <pubDate>Wed, 02 Dec 2026 12:00:00 +0000</pubDate>
+    <guid>https://weworkremotely.com/remote-jobs/hooli-cloud-head-of-security</guid>
+    <description>&lt;p&gt;Subscription required to apply: upgrade to Pro to see the employer link.&lt;/p&gt;</description>
+  </item>
+  <item>
+    <title>Find your plan</title>
+    <guid>https://weworkremotely.com/remote-jobs/find-your-plan</guid>
+  </item>
+</channel>
+</rss>

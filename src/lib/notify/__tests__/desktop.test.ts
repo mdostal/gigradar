@@ -6,7 +6,7 @@ vi.mock("node:child_process", () => ({
 }));
 
 // Imported AFTER the mock is registered (vi.mock is hoisted by vitest).
-const { sendDesktopNotification } = await import("../desktop.js");
+const { desktopNotificationsDisabled, sendDesktopNotification } = await import("../desktop.js");
 
 const originalPlatform = process.platform;
 
@@ -29,11 +29,14 @@ function mockExecFileFails(message: string): void {
 }
 
 beforeEach(() => {
+  // vitest.setup.ts disables notifications globally; these tests exercise the sending path.
+  vi.stubEnv("GIGRADAR_DISABLE_NOTIFICATIONS", "");
   execFileMock.mockReset();
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   setPlatform(originalPlatform);
   vi.restoreAllMocks();
 });
@@ -126,5 +129,28 @@ describe("sendDesktopNotification: field sanitization", () => {
     const script = args[1];
     expect(script).not.toContain("x".repeat(500));
     expect(script).toContain("…");
+  });
+});
+
+describe("GIGRADAR_DISABLE_NOTIFICATIONS (PANT-2010)", () => {
+  it.each(["1", "true", "TRUE", " true "])("%j sends nothing on any platform", async (value) => {
+    vi.stubEnv("GIGRADAR_DISABLE_NOTIFICATIONS", value);
+    for (const platform of ["darwin", "linux"]) {
+      setPlatform(platform);
+      mockExecFileSucceeds();
+      await sendDesktopNotification({ title: "gigradar", body: "new match" });
+    }
+    expect(execFileMock).not.toHaveBeenCalled();
+  });
+
+  it("other values leave notifications on", () => {
+    for (const value of [undefined, "", "0", "false", "yes"]) {
+      expect(desktopNotificationsDisabled({ GIGRADAR_DISABLE_NOTIFICATIONS: value })).toBe(false);
+    }
+  });
+
+  it("is on for the whole test run via vitest.setup.ts", () => {
+    vi.unstubAllEnvs();
+    expect(desktopNotificationsDisabled()).toBe(true);
   });
 });

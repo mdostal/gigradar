@@ -23,6 +23,7 @@ import {
 import { sessionBackendFrom } from "@/lib/auth/session-backend";
 import { resolveLlmCredential } from "@/lib/config/env-store";
 import { ConfigSchema } from "@/lib/config/schema";
+import { getGig } from "@/lib/store";
 import { readRawConfig } from "@/lib/config/save";
 import { suggestProfileFields, type FieldSuggestion } from "@/lib/apply/profile-suggest";
 import {
@@ -77,9 +78,19 @@ function rawSessionStatePathFor(sourceId: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+function resolveListingUrl(sourceId: string, gigKey: string | undefined): string | undefined {
+  if (!gigKey) return undefined;
+  const gig = getGig(gigKey);
+  if (!gig || gig.sourceId !== sourceId) {
+    throw new Error("Choose a tracked listing from the selected source.");
+  }
+  return gig.url;
+}
+
 export async function startAssistSessionAction(
   sourceId: string,
   mode: AssistMode,
+  gigKey?: string,
 ): Promise<ActionResult<{ sessionId: string }>> {
   const cfg = { id: sourceId, enabled: true, settings: rawSourceSettingsFor(sourceId) ?? {} };
   const sessionBackend = sessionBackendFrom(cfg);
@@ -92,7 +103,9 @@ export async function startAssistSessionAction(
   }
 
   try {
-    const { sessionId } = await startAssistSession(sourceId, mode, sessionStatePathSetting, sessionBackend, cfg);
+    if (gigKey && mode !== "manual") throw new Error("Listing sessions use manual mode.");
+    const listingUrl = resolveListingUrl(sourceId, gigKey);
+    const { sessionId } = await startAssistSession(sourceId, mode, sessionStatePathSetting, sessionBackend, cfg, listingUrl);
     return actionOk({ sessionId });
   } catch (e) {
     return actionErr(e);
@@ -120,6 +133,7 @@ export async function startAssistSessionAction(
  */
 export async function resolveEmbeddedAssistSessionAction(
   sourceId: string,
+  gigKey?: string,
 ): Promise<ActionResult<{ profileUrl: string; storageState: StorageState }>> {
   const cfg = { id: sourceId, enabled: true, settings: rawSourceSettingsFor(sourceId) ?? {} };
   const sessionBackend = sessionBackendFrom(cfg);
@@ -132,7 +146,8 @@ export async function resolveEmbeddedAssistSessionAction(
   }
 
   try {
-    const { profileUrl, scopedStorageState } = await resolveAssistSessionContext(sourceId, sessionStatePathSetting, sessionBackend, cfg);
+    const listingUrl = resolveListingUrl(sourceId, gigKey);
+    const { profileUrl, scopedStorageState } = await resolveAssistSessionContext(sourceId, sessionStatePathSetting, sessionBackend, cfg, listingUrl);
     return actionOk({ profileUrl, storageState: scopedStorageState });
   } catch (e) {
     return actionErr(e);

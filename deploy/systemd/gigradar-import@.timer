@@ -1,0 +1,10 @@
+[Unit]
+Description=Import GigRadar's external application records every 30 minutes (%i)
+
+[Timer]
+OnBootSec=2min
+OnCalendar=*:0/30
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,61 @@
+<!doctype html>
+<!-- Invented, anonymised Indeed posting with Indeed Apply (PANT-1963). -->
+<html lang="en">
+<head><meta charset="utf-8"><title>AI Platform Engineer - Example Robotics | Indeed</title></head>
+<body>
+  <header><nav><a href="https://www.indeed.com/jobs">Find jobs</a> <a href="https://www.indeed.com/companies">Company reviews</a></nav></header>
+  <main>
+    <h1>AI Platform Engineer</h1>
+    <div class="company-name">Example Robotics</div>
+    <button id="indeedApplyButton" type="button">Apply now</button>
+    <form id="ia-form" method="post" enctype="multipart/form-data" hidden>
+      <section id="contact-step">
+        <h3>Add your contact information</h3>
+        <label for="first_name">First name</label>
+        <input id="first_name" name="first_name" required>
+        <button id="continue-contact" type="button">Continue</button>
+      </section>
+      <section id="resume-step" hidden>
+        <h3>Add a resume for the employer</h3>
+        <label for="resume">Resume</label>
+        <input id="resume" name="resume" type="file" required>
+        <label><input id="job_alerts" name="job_alerts" type="checkbox"> Email me job alerts for similar jobs</label>
+        <button id="continue-resume" type="button">Continue</button>
+      </section>
+      <section id="questions-step" hidden>
+        <h3>Answer these questions from the employer</h3>
+        <fieldset id="authorization">
+          <legend>Are you legally authorized to work in the United States?</legend>
+          <label><input type="radio" id="authorization-no" name="authorization" value="No" required> No</label>
+          <label><input type="radio" id="authorization-yes" name="authorization" value="Yes"> Yes</label>
+        </fieldset>
+        <button id="continue-questions" type="button">Review your application</button>
+      </section>
+      <section id="review-step" hidden>
+        <h3>Please review your application</h3>
+        <p><span id="resume-name" class="resume-file"></span></p>
+        <button id="submit-application" type="submit">Submit your application</button>
+      </section>
+    </form>
+  </main>
+  <script>
+    const byId = (id) => document.getElementById(id);
+    const go = (from, to, field) => () => {
+      if (field && !byId(field).reportValidity()) return;
+      byId(from).hidden = true;
+      byId(to).hidden = false;
+    };
+    byId("indeedApplyButton").onclick = () => {
+      byId("indeedApplyButton").hidden = true;
+      byId("ia-form").hidden = false;
+    };
+    byId("continue-contact").onclick = go("contact-step", "resume-step", "first_name");
+    byId("continue-resume").onclick = () => {
+      if (!byId("resume").reportValidity()) return;
+      byId("resume-name").textContent = byId("resume").files[0].name;
+      go("resume-step", "questions-step")();
+    };
+    byId("continue-questions").onclick = go("questions-step", "review-step", "authorization-no");
+  </script>
+</body>
+</html>

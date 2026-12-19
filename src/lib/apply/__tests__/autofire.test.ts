@@ -5,23 +5,29 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Config, Gig } from "../../types.js";
 import { closeDb, getDb } from "../../store/db.js";
+import { countRecentApplications, recordApplication } from "../../store/applications.js";
 import { recordScan } from "../../store/gigs.js";
 import { saveDraft, setDraftStatus } from "../../store/drafts.js";
 import { setStatus } from "../../store/gigs.js";
+import { saveResearchDossier } from "../../store/research.js";
 import { listAutoFireDecisions } from "../../store/drafts.js";
 import { registerSubmitAdapter } from "../../submit/adapter.js";
 import {
   approvedCount,
   checkDailyCapNotExceeded,
   checkDraftContentSanity,
+  draftContentProblems,
   checkGigIsFresh,
   checkMatchBandInBand,
+  checkNotPaywalled,
   checkTierIsGreen,
-  dailyFireCount,
   evaluateAutoFire,
   findAutoFireRule,
   isGraduated,
 } from "../autofire.js";
+
+// The research gate (PANT-2754) is tested in src/lib/research/__tests__: off for the tests that fire.
+const GATE_OFF = { applicationsMode: "off" } as const;
 
 let tmpDir: string;
 let db: DatabaseSync;
@@ -107,13 +113,20 @@ const RULE_3: Config["autoFire"] = {
 };
 
 describe("approvedCount", () => {
-  it("counts approved AND submitted drafts, never draft/rejected", () => {
+  it("counts approved drafts and submitted drafts that were approved first, never draft/rejected", () => {
     seedDraftWithStatus("src-a", "1", "green", "draft");
     seedDraftWithStatus("src-a", "2", "green", "rejected");
     seedApprovedDraft("src-a", "3", "green");
-    seedDraftWithStatus("src-a", "4", "green", "submitted");
+    seedApprovedDraft("src-a", "4", "green");
+    setDraftStatus("src-a:4", "submitted", { db, now: "2026-01-01T00:00:00.000Z" });
 
     expect(approvedCount("src-a", "green", { db })).toBe(2);
+  });
+
+  it("a draft sent with no approval (auto mode, or recorded by hand) does not count toward graduation", () => {
+    seedDraftWithStatus("src-a", "1", "green", "submitted");
+
+    expect(approvedCount("src-a", "green", { db })).toBe(0);
   });
 
   it("only counts drafts for the matching (sourceId, tier) pair", () => {
@@ -276,38 +289,58 @@ describe("the 4 default checks (design-discussion.md §3.4)", () => {
     ).toBe(true);
   });
 
+  it("checkDraftContentSanity rejects unresolved placeholders in the cover or any answer (PANT-2010)", () => {
+    const cover = "Dear hiring team, I'm excited to apply for this fractional CTO role given my background.";
+    expect(checkDraftContentSanity({ coverText: `${cover} Regards, [Your Name]`, answers: {} })).toBe(false);
+    expect(checkDraftContentSanity({ coverText: cover, answers: { "Start date?": "TBD" } })).toBe(false);
+    expect(draftContentProblems({ coverText: cover, answers: { "Why us?": "I admire {{company}}." } }))
+      .toEqual(["contains an unresolved placeholder"]);
+  });
+
+  it("checkDraftContentSanity rejects a self-disqualifying negative unless an owner-confirmed answer is cited (PANT-2010)", () => {
+    const cover = "Dear hiring team, I'm excited to apply for this fractional CTO role given my background.";
+    const negative = "I have no LangGraph experience.";
+    const content = { coverText: cover, answers: { "LangGraph?": negative } };
+    expect(draftContentProblems(content)).toEqual(["states a lack of experience no owner-confirmed answer supports"]);
+    const cited = (ids: string[]) => ({
+      ...content,
+      grounding: { evidenceIds: [], voiceIds: [], warnings: [], citations: [{ question: "LangGraph?", sentence: negative, ids }] },
+    });
+    expect(checkDraftContentSanity(cited(["resume"]))).toBe(false);
+    expect(checkDraftContentSanity(cited(["answer:a1"]))).toBe(true);
+    // Compliance negatives are not a lack of experience.
+    expect(checkDraftContentSanity({ coverText: cover, answers: { "Sponsorship?": "I do not require visa sponsorship." } })).toBe(true);
+  });
+
+  it("checkNotPaywalled passes a free gig, and a paywalled one only with an employer ATS link (PANT-1965)", () => {
+    expect(checkNotPaywalled({})).toBe(true);
+    expect(checkNotPaywalled({ paywalled: true })).toBe(false);
+    expect(checkNotPaywalled({ paywalled: true, applyUrl: "" })).toBe(false);
+    expect(checkNotPaywalled({ paywalled: true, applyUrl: "https://jobs.lever.co/example/x" })).toBe(true);
+  });
+
   it("checkGigIsFresh requires status 'new' and no unavailableSince", () => {
     expect(checkGigIsFresh("new", null)).toBe(true);
     expect(checkGigIsFresh("applied", null)).toBe(false);
     expect(checkGigIsFresh("new", "2026-01-01T00:00:00.000Z")).toBe(false);
   });
 
-  it("checkDailyCapNotExceeded", () => {
-    const gigKey = seedApprovedDraft2("src-a", "1", "green");
+  it("counts sent applications across sources and channels, with no retry duplicates", () => {
+    seedApprovedDraft("src-a", "1", "green");
+    seedApprovedDraft("src-b", "2", "green");
     const rule = { sourceId: "src-a", tier: "green" as const, enabled: true, minApprovals: 1, dailyCap: 2 };
+    const now = "2026-01-02T00:00:00.000Z";
 
-    expect(checkDailyCapNotExceeded("src-a", rule, "2026-01-02T00:00:00.000Z", { db })).toBe(true);
-    expect(dailyFireCount("src-a", "2026-01-02T00:00:00.000Z", { db })).toBe(0);
+    expect(checkDailyCapNotExceeded(rule, now, { db })).toBe(true);
+    const details = { resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: "2026-01-01T12:00:00.000Z" };
+    recordApplication({ ...details, gigKey: "src-a:1", channel: "browser" }, { db });
+    recordApplication({ ...details, gigKey: "src-a:1", channel: "browser" }, { db });
+    recordApplication({ ...details, gigKey: "src-b:2", channel: "email" }, { db });
 
-    recordFired(gigKey, "2026-01-01T12:00:00.000Z");
-    recordFired(gigKey, "2026-01-01T13:00:00.000Z");
-
-    expect(dailyFireCount("src-a", "2026-01-02T00:00:00.000Z", { db })).toBe(2);
-    expect(checkDailyCapNotExceeded("src-a", rule, "2026-01-02T00:00:00.000Z", { db })).toBe(false);
-    // Outside the trailing-24h window from the earlier fires -- cap resets.
-    expect(checkDailyCapNotExceeded("src-a", rule, "2026-01-03T00:00:00.000Z", { db })).toBe(true);
+    expect(countRecentApplications(now, { db })).toBe(2);
+    expect(checkDailyCapNotExceeded(rule, now, { db })).toBe(false);
+    expect(checkDailyCapNotExceeded(rule, "2026-01-03T00:00:00.000Z", { db })).toBe(true);
   });
-
-  function seedApprovedDraft2(sourceId: string, externalId: string, tier: Gig["tier"]): string {
-    seedApprovedDraft(sourceId, externalId, tier);
-    return `${sourceId}:${externalId}`;
-  }
-
-  function recordFired(gigKey: string, at: string): void {
-    db.prepare(
-      `INSERT INTO autofire_decisions (gig_key, decided_at, fired, reasons, rule_snapshot) VALUES (?, ?, 1, '["fired"]', NULL)`,
-    ).run(gigKey, at);
-  }
 });
 
 describe("evaluateAutoFire — the full decision tree, every stop point independently tested", () => {
@@ -320,7 +353,7 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     autoFire: { rules: [{ sourceId: "src-a", tier: "green", enabled: true, minApprovals: 3, dailyCap: 3 }] },
   } as Config;
 
-  registerSubmitAdapter({ id: ADAPTER_ID, submit: async () => ({ ok: true, confirmation: "n/a" }) });
+  registerSubmitAdapter({ id: ADAPTER_ID, prepare: async () => { throw new Error("Unexpected browser preparation"); } });
 
   function seedReadyGig(sourceId: string, externalId: string): string {
     // rate-band-match-quality epic: matchBand: "in-band" alongside tier --
@@ -408,6 +441,26 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     const decision = evaluateAutoFire(gigKey, config, { db, now: "2026-01-02T00:00:00.000Z" });
     expect(decision.fired).toBe(false);
     expect(decision.reasons.some((r) => r.includes("tier check failed"))).toBe(true);
+  });
+
+  it("step 5: paywall check fails for a gig whose board required payment and no employer ATS link is known (PANT-1965)", () => {
+    seedApprovedDraft(ADAPTER_ID, "pw-a", "green");
+    seedApprovedDraft(ADAPTER_ID, "pw-b", "green");
+    seedApprovedDraft(ADAPTER_ID, "pw-c", "green");
+    recordScan([{ sourceId: ADAPTER_ID, gigs: [
+      makeGig({ sourceId: ADAPTER_ID, externalId: "pw-1", tier: "green", matchBand: "in-band", paywalled: true }),
+      makeGig({ sourceId: ADAPTER_ID, externalId: "pw-2", tier: "green", matchBand: "in-band", paywalled: true, applyUrl: "https://boards.greenhouse.io/example/jobs/4400001" }),
+    ] }], { db, now: "2026-01-01T00:00:00.000Z" });
+    const config: Config = {
+      autoFire: { rules: [{ sourceId: ADAPTER_ID, tier: "green", enabled: true, minApprovals: 3, dailyCap: 3 }] },
+    } as Config;
+    for (const id of ["pw-1", "pw-2"]) saveDraft(`${ADAPTER_ID}:${id}`, GOOD_CONTENT, { db, now: "2026-01-01T00:00:00.000Z" });
+
+    const refused = evaluateAutoFire(`${ADAPTER_ID}:pw-1`, config, { db, now: "2026-01-02T00:00:00.000Z" });
+    expect(refused.fired).toBe(false);
+    expect(refused.reasons.some((r) => r.includes("paywall check failed"))).toBe(true);
+    const viaAts = evaluateAutoFire(`${ADAPTER_ID}:pw-2`, config, { db, now: "2026-01-02T00:00:00.000Z" });
+    expect(viaAts.reasons.some((r) => r.includes("paywall check failed"))).toBe(false);
   });
 
   it("step 5: match-band check fails for a green-tier gig that's out-of-band (the real, live-confirmed trigger for this epic)", () => {
@@ -504,13 +557,15 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     const config: Config = {
       autoFire: { rules: [{ sourceId: ADAPTER_ID, tier: "green", enabled: true, minApprovals: 3, dailyCap: 1 }] },
     } as Config;
-    db.prepare(
-      `INSERT INTO autofire_decisions (gig_key, decided_at, fired, reasons, rule_snapshot) VALUES (?, ?, 1, '["fired"]', NULL)`,
-    ).run(gigKey, "2026-01-01T00:00:00.000Z");
+    seedApprovedDraft("another-source", "sent", "green");
+    recordApplication({
+      gigKey: "another-source:sent", channel: "browser", resumeUsed: null, answersUsed: null, confirmation: null,
+      submittedAt: "2026-01-01T00:00:00.000Z",
+    }, { db });
 
     const decision = evaluateAutoFire(gigKey, config, { db, now: "2026-01-01T06:00:00.000Z" });
     expect(decision.fired).toBe(false);
-    expect(decision.reasons.some((r) => r.includes("daily fire cap reached"))).toBe(true);
+    expect(decision.reasons.some((r) => r.includes("daily cap reached"))).toBe(true);
   });
 
   it("step 6: every check passes -- decision says fire, rule snapshot attached, persisted", () => {
@@ -520,15 +575,38 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     const gigKey = seedReadyGig(ADAPTER_ID, "ok-1");
     saveDraft(gigKey, GOOD_CONTENT, { db, now: "2026-01-01T00:00:00.000Z" });
     const rule = { sourceId: ADAPTER_ID, tier: "green" as const, enabled: true, minApprovals: 3, dailyCap: 3 };
-    const config: Config = { autoFire: { rules: [rule] } } as Config;
+    const config: Config = { researchGate: GATE_OFF, autoFire: { rules: [rule] } } as Config;
 
     const decision = evaluateAutoFire(gigKey, config, { db, now: "2026-01-02T00:00:00.000Z" });
 
     expect(decision.fired).toBe(true);
     expect(decision.reasons).toEqual(["all checks passed"]);
     expect(decision.ruleSnapshot).toEqual(rule);
+    expect(decision.mode).toBe("graduated");
     const persisted = listAutoFireDecisions(gigKey, { db });
-    expect(persisted[0]).toEqual(decision);
+    // `mode` is returned to the caller but has no column of its own.
+    expect(persisted[0]).toEqual({ ...decision, mode: undefined, allowed: false, dailyCap: null });
+  });
+
+  it("research gate (PANT-2754): required holds without public research, advisory fires with a warning", () => {
+    seedApprovedDraft(ADAPTER_ID, "rg-a", "green");
+    seedApprovedDraft(ADAPTER_ID, "rg-b", "green");
+    seedApprovedDraft(ADAPTER_ID, "rg-c", "green");
+    const gigKey = seedReadyGig(ADAPTER_ID, "rg-1");
+    saveDraft(gigKey, GOOD_CONTENT, { db, now: "2026-01-01T00:00:00.000Z" });
+    const rule = { sourceId: ADAPTER_ID, tier: "green" as const, enabled: true, minApprovals: 3, dailyCap: 3 };
+    const now = "2026-01-02T00:00:00.000Z";
+
+    const required = evaluateAutoFire(gigKey, { autoFire: { rules: [rule] } } as Config, { db, now });
+    expect(required.fired).toBe(false);
+    expect(required.reasons.some((r) => r.startsWith("research gate (required)"))).toBe(true);
+
+    const advisory = evaluateAutoFire(gigKey, { researchGate: { applicationsMode: "advisory" }, autoFire: { rules: [rule] } } as Config, { db, now });
+    expect(advisory.fired).toBe(true);
+    expect(advisory.reasons.some((r) => r.startsWith("research: Research gate (advisory)"))).toBe(true);
+
+    saveResearchDossier({ subjectKind: "gig", subjectKey: gigKey, status: "verified", fetchedAt: now, expiresAt: "2026-01-02T12:00:00.000Z" }, { db });
+    expect(evaluateAutoFire(gigKey, { autoFire: { rules: [rule] } } as Config, { db, now }).fired).toBe(true);
   });
 
   it("every evaluateAutoFire() call persists exactly one autofire_decisions row, whatever the outcome", () => {
@@ -540,7 +618,7 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
 
   describe("group-aware-auto-fire-trust story", () => {
     const MULTI_GROUP_ADAPTER_ID = "test-group-aware-autofire-adapter";
-    registerSubmitAdapter({ id: MULTI_GROUP_ADAPTER_ID, submit: async () => ({ ok: true, confirmation: "n/a" }) });
+    registerSubmitAdapter({ id: MULTI_GROUP_ADAPTER_ID, prepare: async () => { throw new Error("Unexpected browser preparation"); } });
 
     const TWO_GROUPS = [
       { id: "group-a", label: "Group A" },
@@ -580,7 +658,7 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
       seedApprovedDraftForGroups(MULTI_GROUP_ADAPTER_ID, "reg-c", { "group-a": "green" }, { flatTier: "green" });
 
       const rule = { sourceId: MULTI_GROUP_ADAPTER_ID, tier: "green" as const, enabled: true, minApprovals: 3, dailyCap: 3 };
-      const config: Config = { groups: TWO_GROUPS, autoFire: { rules: [rule] } } as Config;
+      const config: Config = { researchGate: GATE_OFF, groups: TWO_GROUPS, autoFire: { rules: [rule] } } as Config;
 
       // Only green for group-b -- an unscoped rule must still fire (mirrors
       // isGreenForAnyGroup()'s "any in-scope group" principle).
@@ -593,7 +671,7 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
 
     it("a NEW rule with an explicit groupId only fires for gigs green-tier under THAT group -- never a different group's green match, even the same sourceId+tier", () => {
       const scopedRule = { sourceId: MULTI_GROUP_ADAPTER_ID, tier: "green" as const, groupId: "group-b", enabled: true, minApprovals: 1, dailyCap: 3 };
-      const config: Config = { groups: TWO_GROUPS, autoFire: { rules: [scopedRule] } } as Config;
+      const config: Config = { researchGate: GATE_OFF, groups: TWO_GROUPS, autoFire: { rules: [scopedRule] } } as Config;
 
       seedApprovedDraftForGroups(MULTI_GROUP_ADAPTER_ID, "grad", { "group-b": "green" }); // graduates the group-b rule (minApprovals: 1)
 
@@ -613,7 +691,7 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     it("precedence: a DISABLED rule on an earlier-declared group never blocks a LATER group's enabled, graduated rule from firing (avoids a real under-fire regression)", () => {
       const disabledOnA = { sourceId: MULTI_GROUP_ADAPTER_ID, tier: "green" as const, groupId: "group-a", enabled: false, minApprovals: 1, dailyCap: 3 };
       const enabledOnB = { sourceId: MULTI_GROUP_ADAPTER_ID, tier: "green" as const, groupId: "group-b", enabled: true, minApprovals: 1, dailyCap: 3 };
-      const config: Config = { groups: TWO_GROUPS, autoFire: { rules: [disabledOnA, enabledOnB] } } as Config;
+      const config: Config = { researchGate: GATE_OFF, groups: TWO_GROUPS, autoFire: { rules: [disabledOnA, enabledOnB] } } as Config;
 
       seedApprovedDraftForGroups(MULTI_GROUP_ADAPTER_ID, "grad-b", { "group-b": "green" }); // graduates group-b's rule
 
@@ -628,7 +706,7 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     it("precedence: when MULTIPLE groups each have an enabled, applicable rule, the FIRST group in config.groups' own declared order wins, deterministically", () => {
       const ruleOnA = { sourceId: MULTI_GROUP_ADAPTER_ID, tier: "green" as const, groupId: "group-a", enabled: true, minApprovals: 1, dailyCap: 3 };
       const ruleOnB = { sourceId: MULTI_GROUP_ADAPTER_ID, tier: "green" as const, groupId: "group-b", enabled: true, minApprovals: 1, dailyCap: 3 };
-      const config: Config = { groups: TWO_GROUPS, autoFire: { rules: [ruleOnA, ruleOnB] } } as Config;
+      const config: Config = { researchGate: GATE_OFF, groups: TWO_GROUPS, autoFire: { rules: [ruleOnA, ruleOnB] } } as Config;
 
       seedApprovedDraftForGroups(MULTI_GROUP_ADAPTER_ID, "grad-a", { "group-a": "green" });
       seedApprovedDraftForGroups(MULTI_GROUP_ADAPTER_ID, "grad-b2", { "group-b": "green" });

@@ -1,20 +1,34 @@
+import { parseHTML } from "linkedom";
+import { fetchSourceListings } from "../sources/browser-snapshot.js";
+import { getResumeOverride, listResumeOverrides } from "../store/resume-overrides.js";
+import { chooseResume } from "./resume-choice.js";
+import { listAvoidedDraftPhrases } from "../store/draft-learning.js";
+import { listConfirmedDraftAnswers } from "../content/answer-sources.js";
+import { enqueueGigForApply } from "./apply-loop.js";
+import { findDuplicateApplication, sameCompanyRole } from "./dedupe.js";
+import { getDb, withTransaction } from "../store/db.js";
+import { finishInboxLead, isInboxLeadPending, listInboxLeads } from "../store/inbox-followups.js";
+import { isMailboxSource, sweepMailbox } from "../inbox/mailboxes.js";
 import type { Config, DraftContent, Gig, MatchResult, RankBucketAssignment, SourceConfig } from "../types.js";
 import { resolveLlmCredential, type LlmCredential } from "../config/env-store.js";
-import { getSource, type Source } from "../sources/source.js";
-import { VerificationChallengeError } from "../sources/verification-challenge.js";
+import { getSource, PartialSourceFetchError, type Source } from "../sources/source.js";
+import { isVerificationChallengeContent, VerificationChallengeError } from "../sources/verification-challenge.js";
 import { customLlmSource } from "../sources/custom-llm-source.js";
 import { gmailDigestSource } from "../sources/gmail-digest-source.js";
 import { registerAllSources } from "../sources/register-all.js";
 import { gate } from "../matching/gate.js";
 import { EMPTY_ROLE_AREA_CONFIG, tier } from "../matching/tiering.js";
+import { COMP_ANOMALY_LLM_CAP, detectCompAnomaly, reconcileCompAnomaly } from "../matching/comp-anomaly.js";
 import { matchGroups } from "../matching/group-match.js";
 import { computeTier } from "../matching/score-tiering.js";
 import { applyAiVerification } from "../matching/ai-verify.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
 import { applyRankBucketAiOverlay, ruleOnlyRankBucketAssignment } from "../matching/rank-bucket-ai-overlay.js";
-import { gigKey, listGroupScores, recordScan, saveDraft } from "../store/index.js";
+import { getCompAnomaly, gigKey, listApplyQueue, listGigs, listGroupScores, recordScan, resolveGigKey, saveDraft } from "../store/index.js";
 import type { DbOption, RecordScanOptions, SourceScanBatch } from "../store/index.js";
 import { loadConfig } from "../config/load.js";
+import { assertDraftPayEligible, draftPayTerms } from "./pay.js";
+import { researchPromptBlock } from "../research/public-info.js";
 import { generateDraft, resolveApplicationFormat } from "./draft.js";
 
 /**
@@ -147,6 +161,51 @@ export async function fetchWithTimeout(
   }
 }
 
+interface SourceScanError {
+  sourceId: string;
+  message: string;
+  needsVerification?: boolean;
+  blockedUrl?: string;
+  outcome?: "needs-sign-in";
+  pageUrls?: readonly string[];
+  importCall?: string;
+}
+
+export async function importSourceSnapshot(
+  config: Config,
+  sourceId: string,
+  input: { listings?: unknown; html?: string },
+  storeOpts: RecordScanOptions = {},
+  credential?: LlmCredential,
+) {
+  if ((input.listings === undefined) === (input.html === undefined)) {
+    throw new Error("Give either listings or html.");
+  }
+  const source = config.sources.find((entry) => entry.id === sourceId);
+  if (!source) throw new Error(`No configured source "${sourceId}".`);
+  const extractor = getSource(sourceId)?.pageExtractor;
+  if (!extractor) throw new Error(`Source "${sourceId}" has no page extractor.`);
+
+  let listings = input.listings;
+  if (input.html !== undefined) {
+    const { document } = parseHTML(input.html);
+    if (isVerificationChallengeContent(`${document.title}\n${document.body.textContent?.slice(0, 2000) ?? ""}`)) {
+      throw new Error("The saved page contains a verification challenge. Save a page showing the actual listings.");
+    }
+    listings = extractor.parse(input.html);
+  }
+  const snapshot = extractor.normalize(listings);
+  if (input.html !== undefined && snapshot.length === 0) {
+    throw new Error(`No listings found in the saved page for "${sourceId}".`);
+  }
+  const { results, passed, newlyInsertedKeys } = await runRadar(
+    { ...config, sources: [{ ...source, enabled: true }] },
+    storeOpts,
+    { snapshot, inboxSources: [], credential },
+  );
+  return { found: results.length, passed: passed.length, newlyInsertedKeys };
+}
+
 /**
  * One radar run: for every enabled source, fetch -> gate -> tier -> collect,
  * then persist the scan (and run delisting detection) via the store's
@@ -189,7 +248,7 @@ export async function fetchWithTimeout(
 export async function runRadar(
   config: Config,
   storeOpts: RecordScanOptions = {},
-  runOpts: { credential?: LlmCredential } = {},
+  runOpts: { credential?: LlmCredential; inboxSources?: readonly SourceConfig[]; snapshot?: Gig[] } = {},
 ): Promise<{
   results: MatchResult[];
   passed: MatchResult[];
@@ -201,7 +260,7 @@ export async function runRadar(
    * scheduler's raiseIssue() loop) reads these to route this failure to a
    * distinctly-titled issue instead of the generic "Source fetch failed."
    */
-  errors: { sourceId: string; message: string; needsVerification?: boolean; blockedUrl?: string }[];
+  errors: SourceScanError[];
   /**
    * Store keys (gigKey(sourceId, externalId)) that were BRAND NEW this run
    * — recordScan()'s own `upserted[].inserted` signal, surfaced here so a
@@ -212,7 +271,7 @@ export async function runRadar(
   newlyInsertedKeys: string[];
 }> {
   const results: MatchResult[] = [];
-  const errors: { sourceId: string; message: string; needsVerification?: boolean; blockedUrl?: string }[] = [];
+  const errors: SourceScanError[] = [];
   const batches: SourceScanBatch[] = [];
   // rank-bucket-ai-overlay-timeout-and-cap story: counts only calls that
   // actually invoke the AI (see the call site below) — local to one
@@ -225,44 +284,9 @@ export async function runRadar(
   // rankBucketAiOverlayCallsThisCycle above, for the SAME reasons.
   let aiVerifyCallsThisCycle = 0;
 
-  for (const sc of config.sources.filter((s) => s.enabled)) {
-    // llm-custom-sources epic: a kind:"custom-llm" source is NEVER in the
-    // static registerSource() registry (its id is whatever the owner typed
-    // in, e.g. "monster") — see design-discussion.md §3 for why this ONE
-    // fallback line (not dynamic registerSource() calls, not codegen) is
-    // the chosen mechanism, and custom-llm-source.ts's own header comment.
-    // email-digest-ingestion epic extends the SAME fallback chain a
-    // second time for kind:"gmail-digest" — not a second, parallel
-    // mechanism.
-    const src =
-      getSource(sc.id) ??
-      (sc.kind === "custom-llm" ? customLlmSource : sc.kind === "gmail-digest" ? gmailDigestSource : undefined);
-    if (!src) { errors.push({ sourceId: sc.id, message: "no such registered source" }); continue; }
-    let gigs: Gig[] = [];
-    try {
-      // scan-pipeline-per-source-timeout story: raced against a 60s
-      // deadline (see fetchWithTimeout's own doc comment above) so a
-      // source whose fetch() never settles can't block every source after
-      // it in this loop forever — see this story's progress_note for the
-      // live-confirmed hang this fixes.
-      gigs = await fetchWithTimeout(src, sc, config.profile, runOpts.credential);
-    } catch (e) {
-      // A source that needs login throws — report it, don't fake zero results.
-      // Crucially: do NOT push a batch for it either, so recordScan can tell
-      // "errored" apart from "ran, found zero" (see store/gigs.ts recordScan doc).
-      // A SourceFetchTimeoutError lands here too (thrown by the deadline
-      // race, not by src.fetch() itself) and is handled identically to a
-      // real thrown error — same errors[] entry shape, same "continue to
-      // the next source" behavior, same downstream backoff.ts treatment —
-      // just with its own distinguishable "timed out after Nms" message.
-      if (e instanceof VerificationChallengeError) {
-        errors.push({ sourceId: sc.id, message: e.message, needsVerification: true, blockedUrl: e.url });
-      } else {
-        errors.push({ sourceId: sc.id, message: e instanceof Error ? e.message : String(e) });
-      }
-      continue;
-    }
-
+  let compCalls = 0;
+  async function evaluateBatch(sc: SourceConfig, gigs: Gig[]) {
+    const matches: MatchResult[] = [];
     // multi-group-architecture epic: which of the owner's configured
     // groups this source's gigs get evaluated against. Absent
     // SourceConfig.groupIds means every group — a source is shared across
@@ -300,10 +324,29 @@ export async function runRadar(
     // call returning the same externalId twice) before gating and persisting.
     const seenInBatch = new Set<string>();
     const deduped: Gig[] = [];
-    for (const g of gigs) {
+    for (const input of gigs) {
+      const g = { ...input };
       const key = gigKey(g.sourceId, g.externalId);
       if (seenInBatch.has(key)) continue;
       seenInBatch.add(key);
+      // A posting its source shows as closed is never matched or drafted;
+      // recordScan only uses it to mark the stored gig unavailable.
+      if (g.closed) { deduped.push(g); continue; }
+
+      // Only the owner tool can confer manual status, never the incoming source.
+      delete g.compAnomaly;
+      const prior = getCompAnomaly(key, storeOpts);
+      if (prior?.source === "manual") {
+        g.compAnomaly = prior;
+        g.rate = prior.correctedRate ?? prior.originalRate;
+      } else {
+        const triggers = detectCompAnomaly(g);
+        if (triggers.length) {
+          const credential = compCalls < COMP_ANOMALY_LLM_CAP ? runOpts.credential : undefined;
+          if (credential) compCalls++;
+          await reconcileCompAnomaly(g, triggers, credential);
+        }
+      }
 
       const gateResult = primaryGroup
         ? gate(g, primaryGroup.needs, config.profile, primaryGroup.roleArea)
@@ -428,7 +471,7 @@ export async function runRadar(
       };
 
       deduped.push(gigWithTier);
-      results.push({
+      matches.push({
         ...gateResult,
         // "pass" reflects whether this gig cleared ANY in-scope group, not
         // just the primary one — the auto-draft/notify-on-green-match
@@ -443,17 +486,155 @@ export async function runRadar(
         reasons: [...gateResult.reasons, ...flatReasons],
       });
     }
-    // Always add a batch for a source whose fetch succeeded — even an
-    // explicit empty one — so recordScan sees "ran, found zero" rather than
-    // treating it the same as a source that never ran at all.
-    batches.push({ sourceId: sc.id, gigs: deduped });
+    return { gigs: deduped, matches };
+  }
+
+  // An IMAP mailbox (#294) is mail only: it has no gigs to fetch. The inbox sweep below reads it.
+  for (const sc of config.sources.filter((s) => s.enabled && s.kind !== "imap-mailbox")) {
+    // llm-custom-sources epic: a kind:"custom-llm" source is NEVER in the
+    // static registerSource() registry (its id is whatever the owner typed
+    // in, e.g. "monster") — see design-discussion.md §3 for why this ONE
+    // fallback line (not dynamic registerSource() calls, not codegen) is
+    // the chosen mechanism, and custom-llm-source.ts's own header comment.
+    // email-digest-ingestion epic extends the SAME fallback chain a
+    // second time for kind:"gmail-digest" — not a second, parallel
+    // mechanism.
+    // PANT-1963: a config whose kind names its own adapter keeps it even
+    // when a built-in source later takes the same id (an "indeed" config
+    // added from the Indeed preset predates the built-in "indeed" source).
+    const builtin = sc.kind === "custom-llm" || sc.kind === "gmail-digest" ? undefined : getSource(sc.id);
+    const src: Pick<Source, "id" | "fetch" | "incremental" | "pageExtractor" | "browserPreferred"> | undefined = builtin ?? (
+      sc.kind === "custom-llm" ? customLlmSource :
+      sc.kind === "gmail-digest" ? {
+        id: gmailDigestSource.id,
+        incremental: gmailDigestSource.incremental,
+        fetch: (sourceConfig: SourceConfig, profile: Config["profile"], credential?: LlmCredential) =>
+          gmailDigestSource.fetch(sourceConfig, profile, credential, {
+            ...storeOpts,
+            digestMailbox: (runOpts.inboxSources ?? config.sources).find((mailbox) =>
+              mailbox.enabled && mailbox.kind === "imap-mailbox" && mailbox.id === sourceConfig.settings?.digestMailboxId),
+          }),
+      } : undefined
+    );
+    if (!src) { errors.push({ sourceId: sc.id, message: "no such registered source" }); continue; }
+    let gigs: Gig[] = [];
+    let isPartial = false;
+    try {
+      // scan-pipeline-per-source-timeout story: raced against a 60s
+      // deadline (see fetchWithTimeout's own doc comment above) so a
+      // source whose fetch() never settles can't block every source after
+      // it in this loop forever — see this story's progress_note for the
+      // live-confirmed hang this fixes.
+      gigs = runOpts.snapshot ?? await fetchWithTimeout(
+        { id: src.id, fetch: (cfg, profile, credential) => fetchSourceListings(src, cfg, profile, credential) },
+        sc, config.profile, runOpts.credential,
+      );
+    } catch (e) {
+      if (e instanceof PartialSourceFetchError) {
+        // A paginated source failed on a later page after earlier pages
+        // succeeded: keep the gigs already read (as a non-full scan so
+        // unseen gigs from later pages are never marked delisted) and
+        // still report the source as incomplete in errors[].
+        gigs = e.gigs;
+        isPartial = true;
+        errors.push({ sourceId: sc.id, message: e.message });
+      } else {
+        // A source that needs login throws — report it, don't fake zero results.
+        // Crucially: do NOT push a batch for it either, so recordScan can tell
+        // "errored" apart from "ran, found zero" (see store/gigs.ts recordScan doc).
+        // A SourceFetchTimeoutError lands here too (thrown by the deadline
+        // race, not by src.fetch() itself) and is handled identically to a
+        // real thrown error — same errors[] entry shape, same "continue to
+        // the next source" behavior, same downstream backoff.ts treatment —
+        // just with its own distinguishable "timed out after Nms" message.
+        if (e instanceof VerificationChallengeError) {
+          const pageUrls = src.pageExtractor?.pageUrls;
+          const importCall = pageUrls ? `import_source_snapshot({ sourceId: ${JSON.stringify(sc.id)}, listings })` : undefined;
+          const message = pageUrls
+            ? `The scan hit a verification page. Your signed-in browser is likely fine. Open ${pageUrls.join(", ")} in that browser. Get the extractor with npm run sources:import -- --source ${sc.id} --print-extractor, then pass the listings to ${importCall}.`
+            : e.message;
+          errors.push({ sourceId: sc.id, message, needsVerification: true, blockedUrl: e.url,
+            ...(pageUrls && { outcome: "needs-sign-in", pageUrls, importCall }),
+          });
+        } else {
+          errors.push({ sourceId: sc.id, message: e instanceof Error ? e.message : String(e) });
+        }
+        continue;
+      }
+    }
+
+    const evaluated = await evaluateBatch(sc, gigs);
+    results.push(...evaluated.matches);
+    // Mail digests are incremental and cannot tell us that a posting disappeared.
+    // Partial fetches also cannot tell us that postings on unread pages disappeared.
+    batches.push({ sourceId: sc.id, gigs: evaluated.gigs, isFullScan: runOpts.snapshot === undefined && !src.incremental && !isPartial });
   }
 
   // Persist the scan + run delisting detection. Skipped when every enabled
   // source errored (nothing to record, no DB connection needs opening).
   const newlyInsertedKeys =
-    batches.length > 0 ? recordScan(batches, storeOpts).upserted.filter((u) => u.inserted).map((u) => u.key) : [];
+    batches.length > 0 ? recordScan(batches, { closeApplications: config.applicationDue?.closeWhenPostingCloses, ...storeOpts }).upserted.filter((u) => u.inserted).map((u) => u.key) : [];
 
+  const sweptMailboxes = new Set<string>();
+  // Every connected mailbox (#294), Gmail or IMAP; each read lands in mailbox_runs as that mailbox's health.
+  const inboxSources = (runOpts.inboxSources ?? config.sources).filter((s) => s.enabled && isMailboxSource(s));
+  for (const source of inboxSources) {
+    const swept = await sweepMailbox(source, sweptMailboxes, { db: storeOpts.db });
+    if (swept.outcome === "ok") continue;
+    const message = swept.error ?? "the mailbox could not be read";
+    const label = source.kind === "imap-mailbox" ? "Mail follow-ups" : "Gmail follow-ups";
+    const previous = errors.find((entry) => entry.sourceId === source.id);
+    if (!previous) errors.push({ sourceId: source.id, message: `${label}: ${message}` });
+    else if (previous.message !== message) previous.message += ` ${label}: ${message}`;
+  }
+
+  if (inboxSources.length > 0) {
+    const db = storeOpts.db ?? getDb();
+    const opts = { ...storeOpts, db };
+    const sources = new Map(inboxSources.map((source) => [source.id, source]));
+    for (const lead of listInboxLeads(opts, true).reverse()) {
+      const source = sources.get(lead.gig.sourceId);
+      if (!source) continue;
+      const { matches } = await evaluateBatch(source, [lead.gig]);
+      const match = matches[0]!;
+      const key = gigKey(match.gig.sourceId, match.gig.externalId);
+      const queued = withTransaction(db, () => {
+        if (!isInboxLeadPending(lead, opts)) return false;
+        if (!match.pass || match.tier === "red") {
+          finishInboxLead(lead, "filtered", opts);
+          return false;
+        }
+        const identity = { gigKey: key, company: match.gig.company, role: match.gig.title };
+        const existing = listGigs({}, opts).some((gig) =>
+          gig.url === match.gig.url ||
+          (gig.status === "new" && sameCompanyRole(identity, { company: gig.company, role: gig.title })));
+        const alreadyQueued = listApplyQueue({ state: "queued" }, opts).some((item) => sameCompanyRole(identity, item));
+        if (existing || alreadyQueued || findDuplicateApplication(identity, opts)) {
+          finishInboxLead(lead, "duplicate", opts);
+          return false;
+        }
+        const stored = recordScan([{ sourceId: source.id, gigs: [match.gig], isFullScan: false }], opts).upserted[0]!;
+        if (!stored.inserted) {
+          finishInboxLead(lead, "duplicate", opts);
+          return false;
+        }
+        if (!finishInboxLead(lead, "queued", opts)) return false;
+        enqueueGigForApply(stored.key, { ...opts, config, allowDeferredOnCap: true });
+        return true;
+      });
+      if (queued) {
+        results.push(match);
+        newlyInsertedKeys.push(key);
+      }
+    }
+  }
+  // Every gig and email lead carries the resume chosen for its role, and why.
+  if (results.length > 0) {
+    const overrides = listResumeOverrides(storeOpts);
+    for (const { gig } of results) {
+      gig.resumeChoice = chooseResume(gig, config.applyProfile, overrides.get(gigKey(gig.sourceId, gig.externalId)));
+    }
+  }
   const passed = results.filter((r) => r.pass).sort((a, b) => b.score - a.score);
   return { results, passed, errors, newlyInsertedKeys };
 }
@@ -514,14 +695,32 @@ export async function stageApplication(
     );
   }
 
+  assertDraftPayEligible(r.gig, config);
   const format = resolveApplicationFormat(r.gig, config);
-  // resume-store-multi-resume-and-tailoring story: `resumeId` selects which
-  // of `config.applyProfile.resumes` this draft is grounded in -- omitted
-  // falls back to generateDraft()'s own default (the first stored resume),
-  // preserving the old single-resume behavior byte-for-byte. The resume
-  // actually used (if any) rides through on `content.resumeId`.
-  const content = await generateDraft(r.gig, config.profile, config.applyProfile, credential, format, resumeId);
-  saveDraft(gigKey(r.gig.sourceId, r.gig.externalId), content, storeOpts);
+  // A gig folded into another by a merge drafts under the kept record, where
+  // its resume override also moved.
+  const key = resolveGigKey(gigKey(r.gig.sourceId, r.gig.externalId), storeOpts);
+  const override = getResumeOverride(key, storeOpts);
+  if (resumeId !== undefined && !config.applyProfile.resumes?.some((record) => record.id === resumeId)) {
+    throw new Error(`Unknown stored resume "${resumeId}".`);
+  }
+  // The draft is grounded in the resume chosen for this role (an explicit
+  // `resumeId`, else the owner's per-gig override, else the role-to-resume
+  // rules and default). No choice means no resume grounding, never a guess.
+  const choice = chooseResume(r.gig, config.applyProfile, resumeId === undefined ? override : { resumeId });
+  const confirmedAnswers = listConfirmedDraftAnswers(storeOpts.db);
+  const generated = await generateDraft(
+    r.gig, config.profile, config.applyProfile, credential, format, choice.resumeId ?? null,
+    draftPayTerms(r.gig, config), config.content ?? {}, confirmedAnswers, listAvoidedDraftPhrases(storeOpts.db),
+    undefined, undefined, config.outbound,
+    // What public research there is (PANT-2754). Read-only: drafting itself fetches nothing.
+    researchPromptBlock(key, storeOpts),
+  );
+  const content = choice.resumeId ? {
+    ...generated,
+    resumeReason: generated.resumeId ? choice.reason : `The chosen resume "${choice.label}" could not be read.`,
+  } : generated;
+  saveDraft(key, content, storeOpts);
 
   return { gig: r.gig, content, status: "draft" };
 }

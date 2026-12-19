@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<body>
+  <form method="post" novalidate>
+    <div class="ashby-application-form-field-entry">
+      <label for="name">Name</label>
+      <input id="name" name="name" required>
+    </div>
+    <fieldset class="ashby-application-form-field-entry" data-field-entry-id="authorization" aria-required="true">
+      <legend>Are you legally authorized to work in the United States?</legend>
+      <button type="button" class="ashby-application-form-input-yesno-option" aria-pressed="false">No</button>
+      <button type="button" class="ashby-application-form-input-yesno-option" aria-pressed="false">Yes</button>
+      <input type="hidden" name="authorization">
+    </fieldset>
+    <button class="ashby-application-form-submit-button" type="submit">Submit Application</button>
+  </form>
+  <script>
+    const group = document.querySelector("fieldset");
+    const buttons = group.querySelectorAll("button");
+    for (const button of buttons) {
+      button.addEventListener("click", () => {
+        for (const option of buttons) option.setAttribute("aria-pressed", String(option === button));
+        group.querySelector("input").value = button.textContent;
+      });
+    }
+  </script>
+</body>
+</html>

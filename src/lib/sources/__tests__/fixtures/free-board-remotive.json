@@ -1,0 +1,30 @@
+{
+  "0-legal-notice": "Invented, anonymised Remotive API response (PANT-1965).",
+  "job-count": 3,
+  "jobs": [
+    {
+      "id": 2050001,
+      "url": "https://remotive.com/remote-jobs/software-dev/fractional-cto-2050001",
+      "title": "Fractional CTO",
+      "company_name": "Acme Widgets Co",
+      "category": "Software Development",
+      "job_type": "contract",
+      "publication_date": "2026-12-01T10:00:00",
+      "candidate_required_location": "USA",
+      "salary": "$150 - $190/hr",
+      "description": "<p>Lead our platform.</p><p><a href=\"https://boards.greenhouse.io/acmewidgets/jobs/4400555\">Apply here</a></p>"
+    },
+    {
+      "id": 2050002,
+      "url": "https://remotive.com/remote-jobs/software-dev/head-of-data-2050002",
+      "title": "Head of Data",
+      "company_name": "Globex Analytics",
+      "job_type": "full_time",
+      "publication_date": "2026-12-02T08:30:00",
+      "candidate_required_location": "Worldwide",
+      "salary": "",
+      "description": "<p>Build the data team.</p>"
+    },
+    { "id": 3, "url": "https://example.com/not-remotive/3", "title": "Off-board link" }
+  ]
+}

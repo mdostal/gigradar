@@ -46,19 +46,21 @@ npm install
 npm run dev
 ```
 
-Either way, a local dashboard comes up at `127.0.0.1:3000` by default (falling back to another free port automatically if 3000 is already taken — see `GIGRADAR_PORT` in `docs/gmail-oauth-setup.md` if you need a stable alternative for Gmail OAuth) — never exposed beyond your machine.
+Either way, a local page comes up at `127.0.0.1:3000` by default (falling back to another free port automatically if 3000 is already taken — see `GIGRADAR_PORT` in `docs/gmail-oauth-setup.md` if you need a stable alternative for Gmail OAuth) — never exposed beyond your machine.
 
 **Native desktop window instead of a browser tab:** `npm run electron` runs the exact same app inside Electron (spawns the same server as a child process — server code never runs inside Electron's own process). See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)'s "Two runtime modes" section for the details, and the roadmap entry for a fully packaged, auto-updating `.app`/`.dmg` (Tauri) beyond the unsigned build above.
 
 ## Configure
 
-Everything is set up through the `/config` page in the running app — no hand-editing JSON required, though `config.example.json`/`.env.example` at the repo root show the underlying shape if you want to see it. There you set:
+Day to day you drive gigradar from a [T3 Code](docs/t3-integration.md) thread (or any MCP client) through its MCP server: profile, searches, schedule and submit policy are saved with `save_config_section` and `set_submit_policy`, and `config.example.json`/`.env.example` at the repo root show the underlying shape. The local page at `/` keeps what has to work offline or must not pass through a model: connections, sources, the LLM key, automation and the apply profile. You set:
 
 - **Your profile & needs** — roles, skills, rate/hours thresholds (see `Needs`/`EngagementProfile` below), remote-only, etc.
-- **Sources** — pick from the built-in adapter presets (LinkedIn, GoFractional, A.Team, Wellfound, Braintrust, and more) or add your own via a source URL + an LLM-driven extraction recipe (no code required).
-- **Credentials — BYOK.** gigradar never ships or proxies any API key on your behalf. LLM-driven features (custom-source extraction, assisted-apply drafting, profile-assist) need your own Anthropic API key, entered directly in `/config`; browser-session sources need a one-time guided login (`Capture Login`) so gigradar can replay your own authenticated session. Google-account sources (e.g. Gmail digest ingestion) need your own OAuth client — see [`docs/gmail-oauth-setup.md`](docs/gmail-oauth-setup.md) for the one-time setup.
+- **Sources** — pick from the built-in adapter presets (LinkedIn, GoFractional, A.Team, Wellfound, Braintrust, Axial Search, plus custom-source presets such as Indeed, Greenhouse and BTG) or add your own via a source URL + an LLM-driven extraction recipe (no code required).
+- **Credentials — BYOK.** gigradar never ships or proxies any API key on your behalf. LLM-driven features (custom-source extraction, assisted-apply drafting, profile-assist) need your own Anthropic API key, entered in the LLM key form on the local page; browser-session sources need a one-time guided login (`Capture Login`) so gigradar can replay your own authenticated session. Google-account sources (e.g. Gmail digest ingestion) need your own OAuth client — see [`docs/gmail-oauth-setup.md`](docs/gmail-oauth-setup.md) for the one-time setup.
 
-Want gigradar's data queryable from Claude Desktop/Claude Code instead of (or alongside) the dashboard? It ships an MCP server (`npm run mcp`) exposing `list_gigs`/`get_gig`/`update_gig_status`/`get_status_summary`/`run_scan` over stdio — see [`docs/mcp-setup.md`](docs/mcp-setup.md) for copy-pasteable client config.
+Want gigradar's data queryable from Claude Desktop/Claude Code as well as T3? It ships an MCP server (`npm run mcp`) exposing `list_gigs`/`get_gig`/`update_gig_status`/`get_status_summary`/`run_scan` over stdio — see [`docs/mcp-setup.md`](docs/mcp-setup.md) for copy-pasteable client config.
+
+[Layered memory](docs/PANT-2984.md) covers standalone Markdown notes, optional Mnemosyne sync, Cardea intake search and offline retrieval comparisons.
 
 ## Add a source (the whole extension story)
 
@@ -71,7 +73,7 @@ export const mySource: Source = {
 registerSource(mySource);
 ```
 
-Set your rules — either through `/config`, or directly in your own config.json (kept outside the repo, gitignored):
+Set your rules — either from a thread (`save_config_section`), or directly in your own config.json (kept outside the repo, gitignored):
 
 ```ts
 const needs: Needs = {
@@ -83,9 +85,57 @@ const needs: Needs = {
 };
 ```
 
+## Scheduled application queue
+
+To enable unattended application queue draining, set `apply.dailyDrainTime` in your config JSON to a local time such as `"07:15"` and restart `npm run scheduler`. The job runs once per date in `profile.timezone`, at the first scheduler tick at or after the configured time. It runs independently of the scan schedule. Omit the setting to disable it. Install Chromium with `npx playwright install chromium` on the scheduler host.
+
+The MCP tool `list_application_due` shows application deadlines, replies needed and applications awaiting a response. The scheduler sends a desktop summary at 09:00 in `profile.timezone` when there is something due within 48 hours, overdue, awaiting a reply or gone quiet. Set `applicationDue` in config.json to override the defaults:
+
+```json
+{
+  "applicationDue": {
+    "nudgeAfterDays": 7,
+    "ghostAfterDays": 30,
+    "closeWhenPostingCloses": true
+  }
+}
+```
+
+Set either day threshold to zero to turn that rule off. Deadline extraction uses labelled timestamps with an explicit offset, UTC or GMT. Mail can also specify a duration such as “complete the assessment within 48 hours”, measured from the message time.
+
+### Today, per line of work
+
+Each config group is a line of work with its own daily brief (MCP tool `get_daily_brief`): the 10 best new opportunities (ranked by posted pay, fit and closing date), the actions waiting on you (questions to answer, captchas, interviews, follow-ups due, deadlines) and what happened since yesterday (sent, replies, rejections). `npm run scheduler` builds the top list overnight and refreshes it at 06:00, 12:00 and 18:00 in `profile.timezone`; actions and activity are always read live. Defaults, all optional in config.json:
+
+```json
+{
+  "dailyBrief": {
+    "size": 10,
+    "refreshesPerDay": 4,
+    "weights": { "pay": 0.4, "fit": 0.4, "closing": 0.2 },
+    "closingWindowDays": 14,
+    "carryOverDays": 7
+  }
+}
+```
+
+`refreshesPerDay` is 1 to 4. A closing date is used only where the source states one. When a line has fewer than `size` new gigs since yesterday, still-new gigs from the last `carryOverDays` days fill the list, marked with the day they were first seen.
+
+
+The drain uses the existing submit policy and rolling 24-hour platform limits. Policy-blocked items stay queued for a later day. The kill switch takes effect before the next item and is checked again just before submitting. Each run publishes its summary in Issues and attempts a desktop notification.
+
 ## Status
 
-`v0.32.0` — real source adapters (LinkedIn, GoFractional, A.Team, Wellfound, Braintrust, and more, plus LLM-driven custom sources and Gmail digest ingestion), a real **Dashboard** (metrics/last-scan overview) split from the **All Gigs** giglist (per-column filters, tier/status/source/profile-match/rate/seen-window, sticky and actually usable), a **Config dashboard** — card-grid home + collapsible sidebar + a full page per section (Profile/Sources/Groups/Schedule/Automation/Appearance) — multi-group support with per-group tiering/scoring, an opt-in AI-verification pass that catches keyword false positives (and automatically re-tiers/archives stale unseen gigs), guided browser-session login, assisted-apply drafting with a career-tracker/interview-prep layer, an MCP server for Claude Desktop/Code, a cron scheduler with desktop notifications, a dynamic per-source sync-status dropdown, a severity-tiered issues view with an in-UI human-verification co-pilot, and an opt-in, trust-gated auto-fire submission system. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design and build-out roadmap. Try it live at [mdostal.github.io/gigradar](https://mdostal.github.io/gigradar/).
+`v0.59.0` is the latest release ([releases](https://github.com/mdostal/gigradar/releases)); `dev` carries the unreleased changes listed in [`CHANGELOG.md`](CHANGELOG.md). What ships today:
+
+- **Sources:** LinkedIn, GoFractional, A.Team, Wellfound, Braintrust, Built In, FractionalJobs, Fractionus, FractionalFinders, Axial Search, LLM-driven custom sources (with ready-made presets for Indeed, Greenhouse, Ashby, Catalant, Gun.io, BTG and others), and Gmail digest ingestion. Saved logins for GoFractional, A.Team and Wellfound are kept alive by the scheduler.
+- **Matching:** the explainable gate (every rule's pass/fail reason, from `explain_gate` and the Gig detail MCP App), per-group tiering and scoring, rate-aware match bands (in/near/out of band), rule-based rank buckets with an opt-in AI overlay, and an opt-in AI-verification pass for keyword false positives.
+- **App:** T3 Code threads over the MCP server for the daily loop, plus one local fallback page (connections, issues, automation, the LLM key, approved drafts and a read-only gig list) that runs offline in the browser, in Electron, or as the packaged macOS app with auto-update.
+- **Apply:** assisted-apply drafting with resume management and profile-assist. Whether gigradar submits is your setting (`submitPolicy`: `manual`, `on-approval`, `graduated` or `auto`, with a kill switch, daily cap and dry run). Nothing is submitted automatically until you configure it.
+- **Integrations:** an MCP server (tools covering the dashboard loop, the apply queue and the submit policy, plus Shortlist, Gig detail and Draft review MCP Apps that render in T3 Code threads, [`docs/mcp-setup.md`](docs/mcp-setup.md)), and a Pantheon adapter that can start runs, read the explained shortlist and stage (never submit) drafts ([`docs/pantheon-adapter.md`](docs/pantheon-adapter.md)).
+- **Scheduler:** cron-driven scans with per-source backoff and desktop notifications.
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design and build-out roadmap. Project site: [mdostal.github.io/gigradar](https://mdostal.github.io/gigradar/).
 
 ## Support this project
 

@@ -1,0 +1,28 @@
+{
+  "comments": "Invented, anonymised Himalayas API response (PANT-1965).",
+  "jobs": [
+    {
+      "title": "Interim VP Engineering",
+      "companyName": "Northwind Labs",
+      "employmentType": "Contractor",
+      "minSalary": 200000,
+      "maxSalary": 240000,
+      "salaryPeriod": "annual",
+      "currency": "USD",
+      "description": "<p>Steady the ship.</p>",
+      "pubDate": 1764583200,
+      "expiryDate": 1767175200,
+      "applicationLink": "https://jobs.lever.co/northwind/0d9c8b7a-6f5e-4d3c-2b1a-0f9e8d7c6b5a",
+      "guid": "https://himalayas.app/companies/northwind-labs/jobs/interim-vp-engineering"
+    },
+    {
+      "title": "Fractional CMO",
+      "companyName": "Vandelay Imports",
+      "employmentType": "Full Time",
+      "description": "<p>Grow the brand.</p>",
+      "pubDate": 1764669600,
+      "applicationLink": "https://himalayas.app/companies/vandelay-imports/jobs/fractional-cmo",
+      "guid": "https://himalayas.app/companies/vandelay-imports/jobs/fractional-cmo"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "gigradar": {
+      "command": "npm",
+      "args": ["--silent", "run", "mcp"]
+    }
+  }
+}

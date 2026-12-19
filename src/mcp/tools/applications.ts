@@ -1,0 +1,123 @@
+import { listApplicationDue } from "../../lib/store/application-due.js";
+import { ApplicationDueConfigSchema } from "../../lib/config/schema.js";
+import { readDailyConfig } from "../../lib/daily/settings.js";
+import { RECORDABLE_STAGES, recordApplicationStage } from "../../lib/store/application-stage-record.js";
+import { readRawConfig } from "../../lib/config/save.js";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { applyTally } from "../../lib/store/apply-attempts.js";
+import { listApplicationCohorts } from "../../lib/store/application-cohorts.js";
+import { APPLICATION_STAGES } from "../../lib/store/application-stages.js";
+import { gigForApplicationUrls, importApplications, recordApplication } from "../../lib/store/applications.js";
+import { readDailyBrief, readDailyBriefs } from "../../lib/daily/index.js";
+import { READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
+
+const coverLetterUsed = z.union([z.string().trim().min(1).max(200), z.literal(false)])
+  .nullable().optional().describe("Identifier of the cover letter actually sent. Use false for no letter, or omit if unknown.");
+const answerSetUsed = z.string().trim().min(1).max(200).nullable().optional()
+  .describe("Identifier of the answer set actually used. Supply a label without any answer text.");
+
+export function registerApplicationTools(server: McpServer): void {
+  server.registerTool("list_application_due", {
+    title: "List application deadlines and follow-ups",
+    description: "Read the local time-ordered due list, including pre-start assessment briefings with the take/decline/ask verdict under the owner's assessment policy (and the drafted reply to a declined invite), deadlines, replies needed and applications waiting for a response.",
+    inputSchema: {},
+    annotations: READ_ONLY,
+  }, () => runTool(() => {
+    const raw = readRawConfig();
+    const { timezone, assessmentPolicy } = readDailyConfig(raw);
+    return listApplicationDue(ApplicationDueConfigSchema.safeParse(raw?.applicationDue).data, Date.now(), { policy: assessmentPolicy, timezone });
+  }));
+
+  server.registerTool("get_daily_brief", {
+    title: "Read the daily brief per line of work",
+    description: "Read today's brief for each line of work (config group): the top new opportunities ranked by posted pay, fit and closing date, the actions due from the owner (questions, captchas, unsent forms, interviews, deadlines, replies, follow-ups) and what was sent, answered and rejected since yesterday. The top list is the stored one the scheduler rebuilds up to four times a day; this read never rebuilds or changes it.",
+    inputSchema: {
+      groupId: z.string().trim().min(1).optional().describe("One line of work (a config group id). Omit for every line."),
+    },
+    annotations: READ_ONLY,
+  }, ({ groupId }) => runTool(() => {
+    const config = readRawConfig();
+    if (groupId === undefined) return { lines: readDailyBriefs(config) };
+    const brief = readDailyBrief(config, groupId);
+    if (!brief) throw new Error(`No group "${groupId}" in config. Use get_config to list the groups.`);
+    return { lines: [brief] };
+  }));
+
+  server.registerTool("get_apply_tally", {
+    title: "Read application counts",
+    description: "Count applications by UTC day, platform and status. `submitted` counts every application sent on a known date, whether an apply attempt logged it or it was recorded directly, each gig once a day; the other statuses count attempts.",
+    inputSchema: {
+      sinceIso: z.iso.datetime({ offset: true }).optional().describe("Only count what happened after this timestamp."),
+    },
+    annotations: READ_ONLY,
+  }, ({ sinceIso }) => runTool(() => applyTally({ sinceIso, byDay: true })));
+
+  server.registerTool("record_application", {
+    title: "Record a sent application",
+    description: "Record an application right after it has been sent (a confirmed submit). Stores the actual channel, resume, cover letter, answers, observed confirmation, and the employer ATS URL and board URL, so a later check_submit matches the job on either. Give the gigKey, or the URLs with the title and company to record it against the stored gig they name (or a new one). This local write never submits an application, and is never refused for an earlier application.",
+    inputSchema: {
+      gigKey: z.string().trim().min(1).optional().describe("The stored gig. Omit to find it by atsUrl/boardUrl."),
+      atsUrl: z.string().url().optional().describe("The employer ATS page the form was on (Greenhouse, Lever, Ashby, Workday...)."),
+      boardUrl: z.string().url().optional().describe("The board listing the job came through (LinkedIn, Ladders, Jobgether...), when it was not the ATS itself."),
+      title: z.string().trim().min(1).max(300).optional().describe("The job title, needed when no stored gig matches the URLs."),
+      company: z.string().trim().min(1).max(200).optional().describe("The employer, when no stored gig matches the URLs."),
+      channel: z.string().trim().min(1).max(100),
+      resumeUsed: z.string().trim().min(1).nullable().describe("Resume ID or filename actually used, or null if unknown or none."),
+      coverLetterUsed,
+      answerSetUsed,
+      answersUsed: z.record(z.string(), z.string()).nullable().describe("Questions mapped to answers actually sent. Use an empty object for no answers or null if unknown."),
+      confirmation: z.string().trim().min(1).nullable().describe("Observed confirmation text, URL or receipt reference, if available."),
+      submittedAt: z.iso.datetime({ offset: true }).optional().describe("Submission time with timezone. Defaults to now."),
+      sentFrom: z.string().trim().max(254).optional().describe("The email address the application was sent from, when known. Replies go there, so gigradar can say when no connected mailbox reads it."),
+    },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ gigKey, title, company, ...details }) => runTool(() => {
+    const key = gigKey ?? gigForApplicationUrls({ atsUrl: details.atsUrl, boardUrl: details.boardUrl, title, company }).key;
+    return recordApplication({ ...details, gigKey: key });
+  }));
+
+  server.registerTool("import_applications", {
+    title: "Import applications made elsewhere",
+    description: "Record applications that were made outside gigradar (by hand, by another tool, on a board gigradar does not scan), up to 500 at a time, without running a scan. Each row is matched to a stored gig by sourceId + externalId, then by URL, and otherwise gets its own gig under the \"import\" source. All or nothing; importing the same rows again changes nothing. This local write never submits an application.",
+    inputSchema: {
+      applications: z.array(z.object({
+        url: z.string().url().describe("The real listing or application URL, never a search page."),
+        atsUrl: z.string().url().optional().describe("The employer ATS job URL, when known apart from url."),
+        boardUrl: z.string().url().optional().describe("The board listing it came through, when known apart from url."),
+        title: z.string().trim().min(1),
+        company: z.string().trim().min(1).optional(),
+        sourceId: z.string().trim().min(1).optional().describe("With externalId, names the stored gig directly."),
+        externalId: z.string().trim().min(1).optional(),
+        channel: z.string().trim().min(1).max(100).describe("How it was sent: a platform id such as linkedin-easy-apply, or manual."),
+        submittedAt: z.iso.datetime({ offset: true }).optional().describe("Submission time with timezone. Omit when unknown."),
+        resumeUsed: z.string().trim().min(1).nullable().optional(),
+        coverLetterUsed,
+        answerSetUsed,
+        confirmation: z.string().trim().min(1).nullable().optional(),
+        stage: z.enum(APPLICATION_STAGES).optional().describe("Where it stands now, when known. Defaults to applied."),
+        stageAt: z.iso.datetime({ offset: true }).optional().describe("When it reached that stage, when known."),
+      })).min(1).max(500),
+    },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ applications }) => runTool(() => importApplications(applications)));
+
+  server.registerTool("list_application_cohorts", {
+    title: "List estimated application cohorts",
+    description: "Read the estimated, unconfirmed application volume (#442): windows such as a blast service's run, with the platform, the dates, how many applications something on record proves (verifiedRelayedCount) and the estimated range. These are never applications: caps, duplicate checks and metrics leave them out. Store one with import_application_history's upsertCohort.",
+    inputSchema: {},
+    annotations: READ_ONLY,
+  }, () => runTool(() => listApplicationCohorts()));
+
+  server.registerTool("set_application_stage", {
+    title: "Record an application stage after the fact",
+    description: "Move an already recorded application to a stage that happened elsewhere, such as withdrawn, or record that its assessment was declined (\"assessment-declined\": an event that settles its assessment invites; the stage itself is unchanged). import_applications leaves a recorded application unchanged; use this instead. Setting the same stage again changes nothing. This local write sends nothing.",
+    inputSchema: {
+      gigKey: z.string().trim().min(1),
+      stage: z.enum(RECORDABLE_STAGES),
+      at: z.iso.datetime({ offset: true }).optional().describe("When it happened, with timezone. Defaults to now."),
+      note: z.string().trim().min(1).max(500).optional().describe("What backs it, such as where you withdrew. Never an answer or a secret."),
+    },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ gigKey, stage, at, note }) => runTool(() => recordApplicationStage(gigKey, stage, at, note)));
+}

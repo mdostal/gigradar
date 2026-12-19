@@ -20,6 +20,7 @@ import { closeDb, getDb } from "../../lib/store/db.js";
 import { recordScan } from "../../lib/store/gigs.js";
 import { getDraft, saveDraft, setDraftStatus } from "../../lib/store/drafts.js";
 import { listIssues } from "../../lib/notify/issues.js";
+import { saveResume } from "../../lib/documents/resume-store.js";
 import { registerSubmitAdapter } from "../../lib/submit/adapter.js";
 import { setEnvVar } from "../../lib/config/env-store.js";
 import type { ApplyProfileConfig, Config, DraftContent, Gig, MatchResult } from "../../lib/types.js";
@@ -59,10 +60,11 @@ afterEach(() => {
   fs.rmSync(keyTmpDir, { recursive: true, force: true });
 });
 
-const APPLY_PROFILE: ApplyProfileConfig = { email: "me@example.test" };
+const RESUME_ID = "test-resume";
 const GOOD_CONTENT: DraftContent = {
   coverText: "Dear hiring team, I'm excited to apply for this fractional CTO role given my background.",
   answers: {},
+  resumeId: RESUME_ID,
 };
 
 // rate-band-match-quality epic: matchBand defaults to "in-band" so every
@@ -99,7 +101,12 @@ function makeConfig(overrides: Partial<Config> = {}): Config {
     ],
     sources: [],
     autoDraftOnScan: true,
-    applyProfile: APPLY_PROFILE,
+    // The research gate (PANT-2754) has its own tests: off here.
+    researchGate: { applicationsMode: "off" },
+    applyProfile: {
+      email: "me@example.test",
+      resumes: [{ ...saveResume(Buffer.from("fixture resume"), "text/plain", RESUME_ID), label: "Fixture", uploadedAt: "2026-01-01" }],
+    },
     ...overrides,
   };
 }
@@ -130,11 +137,20 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
     const gig = makeGig(sourceId, "1", "green");
     const stageApplicationFn = fakeStageApplicationFn();
     const adapterSubmit = vi.fn(async () => ({ ok: true as const, confirmation: "n/a" }));
-    registerSubmitAdapter({ id: sourceId, submit: adapterSubmit });
+    registerSubmitAdapter({
+      id: sourceId,
+      prepare: async (_gig, _draft, _profile, attachment) => ({
+        readResumeFileName: async () => attachment?.fileName ?? null,
+        submit: adapterSubmit,
+      }),
+    });
 
     const config = makeConfig(); // no autoFire section at all
 
-    await runAutoDraft(config, [matchResultFor(gig)], stageApplicationFn, (k) => getDraft(k, { db }));
+    // PANT-1846: a draft the policy did not send is counted as held, not failed.
+    await expect(
+      runAutoDraft(config, [matchResultFor(gig)], stageApplicationFn, (k) => getDraft(k, { db })),
+    ).resolves.toEqual({ state: "completed", drafted: 1, draftFailures: 0, submitted: 0, held: 1, failed: 0 });
 
     expect(stageApplicationFn).toHaveBeenCalledTimes(1);
     expect(adapterSubmit).not.toHaveBeenCalled();
@@ -171,21 +187,31 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
     const gig = makeGig(sourceId, "new-1", "green");
     const stageApplicationFn = fakeStageApplicationFn();
     const adapterSubmit = vi.fn(async () => ({ ok: true as const, confirmation: "confirmed-abc" }));
-    registerSubmitAdapter({ id: sourceId, submit: adapterSubmit });
+    registerSubmitAdapter({
+      id: sourceId,
+      prepare: async (_gig, _draft, _profile, attachment) => ({
+        readResumeFileName: async () => attachment?.fileName ?? null,
+        submit: adapterSubmit,
+      }),
+    });
 
     const config = makeConfig({
       autoFire: { rules: [{ sourceId, tier: "green", enabled: true, minApprovals: 3, dailyCap: 3 }] },
     });
 
-    await runAutoDraft(config, [matchResultFor(gig)], stageApplicationFn, (k) => getDraft(k, { db }));
+    await expect(
+      runAutoDraft(config, [matchResultFor(gig)], stageApplicationFn, (k) => getDraft(k, { db })),
+    ).resolves.toEqual({ state: "completed", drafted: 1, draftFailures: 0, submitted: 1, held: 0, failed: 0 });
 
     expect(adapterSubmit).toHaveBeenCalledTimes(1);
     expect(getDraft(key, { db })?.status).toBe("submitted");
     const storedGig = db.prepare("SELECT status FROM gigs WHERE key = ?").get(key) as { status: string };
     expect(storedGig.status).toBe("applied");
+    expect(db.prepare("SELECT resume_used FROM applications WHERE gig_key = ?").get(key))
+      .toMatchObject({ resume_used: RESUME_ID });
   });
 
-  it("a SubmitAdapter throwing is caught, logged, never crashes the cycle, and leaves the draft safely 'approved' (not stuck 'submitting')", async () => {
+  it("a SubmitAdapter throwing is caught, logged, never crashes the cycle, and puts the never-approved draft back to 'draft' (not stuck 'submitting', not recorded as approved)", async () => {
     const sourceId = "src-adapter-throws";
     seedGraduatingHistory(sourceId, 3);
     recordScan([{ sourceId, gigs: [makeGig(sourceId, "new-1", "green")] }], { db, now: "2026-01-02T00:00:00.000Z" });
@@ -195,7 +221,13 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
     const adapterSubmit = vi.fn(async () => {
       throw new Error("gofractional: Cloudflare interstitial blocked the form");
     });
-    registerSubmitAdapter({ id: sourceId, submit: adapterSubmit });
+    registerSubmitAdapter({
+      id: sourceId,
+      prepare: async (_gig, _draft, _profile, attachment) => ({
+        readResumeFileName: async () => attachment?.fileName ?? null,
+        submit: adapterSubmit,
+      }),
+    });
     const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     const config = makeConfig({
@@ -204,9 +236,9 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
 
     await expect(
       runAutoDraft(config, [matchResultFor(gig)], stageApplicationFn, (k) => getDraft(k, { db })),
-    ).resolves.toBeUndefined(); // never throws/crashes the cycle
+    ).resolves.toEqual({ state: "completed", drafted: 1, draftFailures: 0, submitted: 0, held: 0, failed: 1 });
 
-    expect(getDraft(key, { db })?.status).toBe("approved"); // NOT stuck 'submitting', NOT falsely 'submitted'
+    expect(getDraft(key, { db })?.status).toBe("draft"); // back to what it was: NOT stuck 'submitting', NOT falsely 'submitted', NOT recorded as approved
     const storedGig = db.prepare("SELECT status FROM gigs WHERE key = ?").get(key) as { status: string };
     expect(storedGig.status).toBe("new"); // markDraftSubmitted() never ran
     expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining("Cloudflare interstitial blocked the form"));
@@ -242,11 +274,13 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
     let callCount = 0;
     registerSubmitAdapter({
       id: sourceId,
-      submit: async () => {
-        callCount += 1;
-        if (callCount === 1) throw new Error("first one fails");
-        return { ok: true, confirmation: "ok" };
-      },
+      prepare: async (gig, _draft, _profile, attachment) => ({
+        readResumeFileName: async () => gig.externalId === "fail-1" ? "previous-resume.pdf" : attachment?.fileName ?? null,
+        submit: async () => {
+          callCount += 1;
+          return { ok: true, confirmation: "ok" };
+        },
+      }),
     });
     vi.spyOn(console, "error").mockImplementation(() => undefined);
 
@@ -256,7 +290,11 @@ describe("runAutoDraft: graduated-auto-fire-trust wiring", () => {
 
     await runAutoDraft(config, [matchResultFor(failGig), matchResultFor(okGig)], stageApplicationFn, (k) => getDraft(k, { db }));
 
-    expect(getDraft(`${sourceId}:fail-1`, { db })?.status).toBe("approved");
+    expect(getDraft(`${sourceId}:fail-1`, { db })?.status).toBe("draft");
     expect(getDraft(`${sourceId}:ok-1`, { db })?.status).toBe("submitted");
+    expect(callCount).toBe(1);
+    expect(listIssues({ open: true }, { db })).toEqual(expect.arrayContaining([
+      expect.objectContaining({ message: expect.stringContaining("previous-resume.pdf") }),
+    ]));
   });
 });

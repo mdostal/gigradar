@@ -2,8 +2,9 @@
 
 gigradar is an open-source tool suite that finds and helps you interact with
 fractional/contract engagements: you configure your profile, needs, and
-sources; it scans, gates, tiers, and tracks matching gigs, and assists
-(never auto-submits) your applications.
+sources; it scans, gates, tiers, and tracks matching gigs, drafts your
+applications, and submits them under the submit policy you set (from
+"never" to fully automatic).
 
 **Read `docs/ARCHITECTURE.md` in full before touching anything under
 `src/lib/` or `src/app/`.** It is the design contract for this codebase —
@@ -35,6 +36,23 @@ that touches `Config`, check which of the two reads it needs — resolving is
 the exception, not the default. See `docs/ARCHITECTURE.md`'s "Secrets"
 section for the full mechanism.
 
+## Submit policy
+
+**Whether and when gigradar submits an application is the owner's setting,
+not a rule of the core.** `Config.submitPolicy` picks a default mode
+(`manual`, `on-approval`, `graduated`, `auto`) with per source/tier/group
+overrides, a daily cap and a dry run; `autoFire.killSwitch` stops every
+mode. Do not add code, tests or docs that forbid a mode or make a mode
+unreachable from a surface (dashboard, MCP, T3). What must hold instead:
+every submission gigradar itself sends goes through `evaluateAutoFire()`
+(`src/lib/apply/autofire.ts`) and `attemptSubmit()`
+(`src/lib/apply/submit-runner.ts`), so the policy, kill switch, cap, dry
+run and the `autofire_decisions` audit log apply to all of them. An agent
+that applies by its own means (a browser) asks the same engine through
+`check_submit`; that check is advisory (it reserves nothing) and recording
+a submission afterwards is never refused. See
+`docs/ARCHITECTURE.md`'s "Submit policy" section.
+
 ## Verification
 
 Before considering any change done:
@@ -46,6 +64,10 @@ npm run typecheck
 
 Both must pass. `npm test` runs the vitest suite (no live network calls);
 `npm run typecheck` runs `tsc --noEmit`.
+
+If you change the apply engine or answer recall, also run `npm run eval:apply`
+(the apply-quality evals, also run in CI). It must exit 0. See
+`docs/ARCHITECTURE.md`'s "Apply-quality evals" section.
 
 ## Runtime modes: browser, Electron, or a packaged Tauri app
 
@@ -64,8 +86,13 @@ release pipeline.
 
 ## Using gigradar as an MCP tool
 
-gigradar ships an MCP server (`src/mcp/server.ts`, run via `npm run mcp`)
-exposing 5 tools over stdio: `list_gigs`, `get_gig`, `update_gig_status`,
-`get_status_summary`, `run_scan`. See
-[`docs/mcp-setup.md`](docs/mcp-setup.md) for copy-pasteable client config
-for both Claude Desktop and Claude Code.
+gigradar ships an MCP server (`src/mcp/server.ts`, tools in `src/mcp/tools/`,
+run via `npm run mcp`) with tools over stdio for the dashboard loop: sweep, list and filter, explain a rejection, edit criteria
+and schedule, stage/edit/approve drafts, the submit policy, issues, answer
+memory, people and company memory, the career tree, the career knowledge graph (with its deep-dive questions and the live multi-turn career interview), episodes and their consolidation review queue, and the Skill-Bridge. Three of them (`open_shortlist`,
+`open_gig`, `open_draft`) open MCP Apps from `src/mcp/apps/` (view code in
+`src/mcp/apps/ui/`, served inline; gig text only via `textContent`). Every tool carries an
+accurate `readOnlyHint` (pinned by `src/mcp/__tests__/annotations.test.ts`).
+Nothing under `src/mcp/` may import `src/app`. See
+[`docs/mcp-setup.md`](docs/mcp-setup.md) for the tool table and client
+config for T3 Code, Claude Code and Claude Desktop.

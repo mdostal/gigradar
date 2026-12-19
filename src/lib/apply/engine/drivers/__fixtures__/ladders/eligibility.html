@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<body>
+  <header><nav><a href="/jobs/matches">Matches</a> <a href="/premium">Upgrade to Premium</a></nav></header>
+  <main>
+    <ol class="apply-steps"><li >Resume</li><li >Contact</li><li >Employment</li><li aria-current="step">Eligibility</li><li >Self-identification</li><li >Review</li></ol>
+    <form id="apply-form">
+      <h2>Work eligibility</h2>
+      <fieldset id="authorized">
+        <legend>Are you legally authorized to work in the United States? <span>*</span></legend>
+        <label><input type="radio" id="authorized-yes" name="authorized" value="yes" required> Yes</label>
+        <label><input type="radio" id="authorized-no" name="authorized" value="no"> No</label>
+      </fieldset>
+      <fieldset id="sponsorship">
+        <legend>Will you now or in the future require visa sponsorship? <span>*</span></legend>
+        <label><input type="radio" id="sponsorship-yes" name="sponsorship" value="yes" required> Yes</label>
+        <label><input type="radio" id="sponsorship-no" name="sponsorship" value="no"> No</label>
+      </fieldset>
+      <button type="submit" id="next">Next</button>
+    </form>
+  </main>
+</body>
+</html>

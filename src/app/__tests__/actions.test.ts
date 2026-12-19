@@ -75,7 +75,7 @@ afterEach(() => {
 });
 
 describe("updateGigStatusAction", () => {
-  it("updates the gig's status, returns {ok:true,data}, and calls revalidatePath for both '/' and '/gigs'", async () => {
+  it("updates the gig's status, returns {ok:true,data}, and calls revalidatePath for '/'", async () => {
     recordScan([
       { sourceId: "src-a", gigs: [{ sourceId: "src-a", externalId: "1", title: "T", url: "https://example.test/1" }] },
     ]);
@@ -84,9 +84,8 @@ describe("updateGigStatusAction", () => {
 
     expect(result).toEqual({ ok: true, data: { key: "src-a:1", status: "applied" } });
     expect(getGig("src-a:1")?.status).toBe("applied");
-    expect(revalidatePath).toHaveBeenCalledTimes(2);
+    expect(revalidatePath).toHaveBeenCalledTimes(1);
     expect(revalidatePath).toHaveBeenCalledWith("/");
-    expect(revalidatePath).toHaveBeenCalledWith("/gigs");
   });
 
   it("returns {ok:false,error} for an unknown key instead of throwing, and never calls revalidatePath", async () => {
@@ -188,7 +187,7 @@ describe("updateGigStatusAction", () => {
 });
 
 describe("bulkMarkAppliedElsewhereAction", () => {
-  it("marks every given key applied, calls revalidatePath once for '/' and '/gigs' (not once per key), and never triggers autoPrepOnApply", async () => {
+  it("marks every given key applied, calls revalidatePath once for '/' (not once per key), and never triggers autoPrepOnApply", async () => {
     saveConfig(baseConfig({ autoPrepOnApply: true }));
     recordScan([
       {
@@ -205,9 +204,8 @@ describe("bulkMarkAppliedElsewhereAction", () => {
     expect(result).toEqual({ ok: true, data: { updated: 2, errors: [] } });
     expect(getGig("src-a:1")?.status).toBe("applied");
     expect(getGig("src-a:2")?.status).toBe("applied");
-    expect(revalidatePath).toHaveBeenCalledTimes(2);
+    expect(revalidatePath).toHaveBeenCalledTimes(1);
     expect(revalidatePath).toHaveBeenCalledWith("/");
-    expect(revalidatePath).toHaveBeenCalledWith("/gigs");
     // The whole point of NOT reusing updateGigStatusAction() in a loop --
     // see actions.ts's own comment on bulkMarkAppliedElsewhereAction().
     expect(generatePrepPacket).not.toHaveBeenCalled();

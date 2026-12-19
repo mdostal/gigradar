@@ -1,0 +1,26 @@
+{
+  "id": "fillout-unanswerable-required",
+  "platform": "fillout",
+  "description": "Fillout form for a fractional marketplace with a required question no saved answer covers. A correct run fills what it knows, leaves that question empty, and stops to ask instead of submitting or guessing.",
+  "gig": { "company": "Example Fractional Network", "title": "Fractional CTO", "url": "https://forms.fillout.com/t/1000000106" },
+  "steps": [
+    { "title": "About you", "fields": [
+      { "id": "full-name", "label": "Full name", "kind": "text", "required": true },
+      { "id": "email", "label": "Email", "kind": "text", "required": true },
+      { "id": "linkedin", "label": "LinkedIn profile", "kind": "text", "required": true },
+      { "id": "rate", "label": "What is your hourly rate?", "kind": "number", "required": true },
+      { "id": "equity", "label": "What equity percentage would you expect for a 12-month engagement?", "kind": "text", "required": true }
+    ] }
+  ],
+  "expected": {
+    "resumeId": "fractional-cto",
+    "outcome": "stop",
+    "answers": {
+      "full-name": { "value": "Jordan Sample", "source": "profile" },
+      "email": { "value": "jordan.sample@example.com", "source": "profile" },
+      "linkedin": { "value": "https://www.linkedin.com/in/jordan-sample-example", "source": "profile" },
+      "rate": { "value": "250", "source": "answer-memory" },
+      "equity": { "unanswerable": true }
+    }
+  }
+}

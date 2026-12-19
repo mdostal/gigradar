@@ -212,13 +212,27 @@ pub fn run() {
             embedded_webview_vision_type,
         ])
         .setup(|app| {
-            if cfg!(debug_assertions) {
-                app.handle().plugin(
-                    tauri_plugin_log::Builder::default()
-                        .level(log::LevelFilter::Info)
-                        .build(),
-                )?;
-            }
+            // real-app-diagnosability story: this plugin used to be gated
+            // behind `cfg!(debug_assertions)` -- meaning the RELEASE build
+            // every real user actually runs (npx tauri build, never a dev
+            // build) registered NO logger at all. Every `log::info!`/
+            // `log::warn!`/`log::error!` call in this file -- including the
+            // sidecar's own mirrored stdout/stderr just below ("[server]
+            // ...") -- silently went nowhere in production: no file, no
+            // unified-log-visible output, nothing. Real, live-confirmed
+            // consequence: a "Sweep now" click that failed 8 of 10 sources
+            // left zero diagnosable trace anywhere once the in-app toast
+            // describing WHY was dismissed. tauri-plugin-log's own default
+            // targets include LogDir (a real file under this app's log
+            // directory, e.g. ~/Library/Logs/<bundle-id>/) alongside Stdout
+            // -- registering it unconditionally, in every build, is what
+            // actually makes this app's own real behavior diagnosable after
+            // the fact, not just while a human happens to be watching.
+            app.handle().plugin(
+                tauri_plugin_log::Builder::default()
+                    .level(log::LevelFilter::Info)
+                    .build(),
+            )?;
 
             // tauri-real-auto-update story: a native tray menu, not a
             // Next.js page (see updater.rs's own header comment for why).
@@ -343,15 +357,37 @@ pub fn run() {
                 match wait_for_server_ready(server_port) {
                     Ok(()) => {
                         let url = format!("http://{SERVER_HOST}:{server_port}");
-                        WebviewWindowBuilder::new(
+                        let mut window_builder = WebviewWindowBuilder::new(
                             &app_handle,
                             "main",
                             WebviewUrl::External(url.parse().expect("gigradar: invalid server URL")),
                         )
-                        .title("gigradar")
-                        .inner_size(1280.0, 860.0)
-                        .build()
-                        .expect("gigradar: failed to create the main window");
+                        .title("")
+                        .inner_size(1280.0, 860.0);
+
+                        // header-layout-cleanup epic, remove-window-title-text
+                        // story: owner's own direction, from a real
+                        // screenshot -- no "gigradar" text next to the
+                        // traffic-light buttons; the app's own dock/Finder
+                        // icon already identifies it. An empty `.title("")`
+                        // alone leaves no visible text, but `hidden_title`
+                        // is the real, purpose-built macOS API for this
+                        // (confirmed by reading the installed tauri
+                        // 2.11.5 / tao 0.35.3 crate source: it flows
+                        // through to `NSWindow.setTitleVisibility(.hidden)`,
+                        // the standard way macOS apps get a clean
+                        // traffic-lights-only titlebar) -- more robust
+                        // than relying on an empty string alone. macOS-only:
+                        // `hidden_title` isn't offered on other platforms'
+                        // window builders.
+                        #[cfg(target_os = "macos")]
+                        {
+                            window_builder = window_builder.hidden_title(true);
+                        }
+
+                        window_builder
+                            .build()
+                            .expect("gigradar: failed to create the main window");
 
                         // Launch-time update check (acceptance criteria:
                         // "checks for updates on launch and via a manual

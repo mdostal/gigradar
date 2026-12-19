@@ -1,3 +1,7 @@
+import { APPLICATION_STAGES } from "../store/application-stages.js";
+import { ContentConfigSchema } from "../content/schema.js";
+import { ACCOUNT_SIGN_IN_METHODS } from "../accounts/sign-in.js";
+import { ASSESSMENT_KINDS } from "../assessments/kinds.js";
 // zod schema for `Config` (src/lib/types.ts) — the source of truth this file
 // mirrors field-for-field. Keep the two in sync by hand; there's no
 // codegen step. `roleArea` and `schedule` are `.optional()` — never
@@ -31,20 +35,25 @@ export const EngagementTypeSchema = z.enum(["contract", "fractional", "contract-
  * object shape alone can't express a conditional-on-a-sibling-field
  * requirement.
  */
-export const EngagementProfileSchema = z
-  .object({
+export function engagementProfileSchema<Floor extends z.ZodType>(privateFloor: Floor) {
+  return z.object({
     id: z.string().min(1),
     label: z.string().min(1),
     types: z.array(EngagementTypeSchema).min(1),
     minRate: z.number(),
+    privateFloor,
+    askRate: z.number().positive().optional(),
     highRate: z.number(),
     maxHours: z.number().optional(),
     maxHoursAtHighRate: z.number().optional(),
     rateUnit: z.enum(["hour", "year"]),
-  })
-  .refine((p) => p.rateUnit !== "hour" || (p.maxHours !== undefined && p.maxHoursAtHighRate !== undefined), {
-    message: "maxHours and maxHoursAtHighRate are required when rateUnit is \"hour\"",
+  }).refine((p) => p.rateUnit !== "hour" || (p.maxHours !== undefined && p.maxHoursAtHighRate !== undefined), {
+    message: 'maxHours and maxHoursAtHighRate are required when rateUnit is "hour"',
   });
+}
+
+export const PrivateFloorSchema = z.number().nonnegative();
+export const EngagementProfileSchema = engagementProfileSchema(PrivateFloorSchema.optional());
 
 /** Mirrors `Needs` in src/lib/types.ts — every field here is required (the gate's hard constraints). */
 export const NeedsSchema = z.object({
@@ -161,28 +170,76 @@ export const ResumeRecordSchema = z.object({
   uploadedAt: z.string(),
 });
 
+/** True when `pattern` compiles as a JavaScript regular expression. */
+function isValidRegex(pattern: string): boolean {
+  try {
+    new RegExp(pattern, "i");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Mirrors `ResumeRule` in src/lib/types.ts (PANT-1840). */
+export const ResumeRuleSchema = z
+  .object({
+    pattern: z.string().optional(),
+    keywords: z.array(z.string()).optional(),
+    resumeId: z.string().min(1),
+    note: z.string().optional(),
+  })
+  .refine((r) => (r.pattern?.trim() ?? "") !== "" || (r.keywords ?? []).some((k) => k.trim() !== ""), {
+    message: "a resume rule needs a title pattern or at least one keyword",
+  })
+  .refine((r) => r.pattern === undefined || r.pattern.trim() === "" || isValidRegex(r.pattern), {
+    message: "the title pattern is not a valid regular expression",
+    path: ["pattern"],
+  });
+
+const bookingUrl = z.url({ protocol: /^https?$/ }).max(2000);
+
 export const ApplyProfileConfigSchema = z.object({
+  bookingUrl: bookingUrl.optional(),
+  meetingBookingUrls: z.record(z.string(), bookingUrl).optional(),
+  proposedMeetingTimes: z.array(z.iso.datetime({ offset: true })).max(10).optional(),
   email: z.string(),
   phone: z.string().optional(),
   linkedInUrl: z.string().optional(),
   headline: z.string().optional(),
+  /** PANT-2816: `static` keeps `headline` on every tailored resume; `aligned` (the default) lets a career title that fits the listing better replace it. */
+  headlineMode: z.enum(["static", "aligned"]).optional(),
   bio: z.string().optional(),
   rateAnchor: z.number().optional(),
   /** resume-store-multi-resume-and-tailoring story: replaces the old single `resumePath` field with a keyed/versioned list -- see ResumeRecord's own doc comment in types.ts. A pre-existing config.json with the old flat `resumePath` field is migrated into a one-entry list on read (config/load.ts's migrateApplyProfileResumes()) before this schema ever sees it. */
   resumes: z.array(ResumeRecordSchema).optional(),
+  /** PANT-1840: ordered role-to-resume rules, first match wins. */
+  resumeRules: z.array(ResumeRuleSchema).optional(),
+  /** PANT-1840: the resume used when no rule matches. */
+  defaultResumeId: z.string().optional(),
   /** career-documents epic, persisted-links story: portfolio/GitHub/personal-site links, generalizing linkedInUrl (kept unchanged). */
   links: z.array(z.string()).optional(),
+  /** PANT-2813: tailored resumes in the apply loop, see `ResumeTailoringConfig` in types.ts. */
+  tailoring: z.object({
+    enabled: z.boolean(),
+    minDescriptionChars: z.number().int().min(0).optional(),
+    template: z.enum(["classic", "compact"]).optional(),
+  }).optional(),
 });
 
 /** Mirrors `SourceConfig` in src/lib/types.ts. `settings` is intentionally opaque — never raw secrets. `kind` absent (every hand-written adapter) is today's behavior, byte-identical (llm-custom-sources epic). */
 export const SourceConfigSchema = z.object({
   id: z.string(),
   enabled: z.boolean(),
-  kind: z.enum(["custom-llm", "gmail-digest"]).optional(),
+  kind: z.enum(["custom-llm", "gmail-digest", "imap-mailbox"]).optional(),
   settings: z.record(z.string(), z.unknown()).optional(),
   /** multi-group-architecture epic — see SourceConfig.groupIds's own doc comment in types.ts. Omitted = every group. */
   groupIds: z.array(z.string()).optional(),
-});
+}).refine(
+  // An IMAP mailbox's app password is a secret: config.json may only name the env var that holds it (#294).
+  (source) => source.kind !== "imap-mailbox" || source.settings?.imapPassword === undefined ||
+    (typeof source.settings.imapPassword === "string" && /^env:[A-Za-z_][A-Za-z0-9_]*$/.test(source.settings.imapPassword)),
+  { message: 'An IMAP mailbox\'s imapPassword must be an "env:VAR_NAME" reference, never the password itself.', path: ["settings", "imapPassword"] },
+);
 
 /**
  * Mirrors `Config` in src/lib/types.ts exactly. `roleArea`, `schedule`,
@@ -224,10 +281,211 @@ export const AutoFireRuleConfigSchema = z.object({
  */
 export const AutoFireConfigSchema = z.object({
   killSwitch: z.boolean().optional(),
+  killSwitchSetBy: z.enum(["owner", "agent"]).optional(),
+  killSwitchSetAt: z.string().min(1).optional(),
   rules: z.array(AutoFireRuleConfigSchema),
 });
 
-export const ConfigSchema = z.object({
+const SubmitModeSchema = z.enum(["manual", "on-approval", "graduated", "auto"]);
+
+/** Mirrors `SubmitPolicyConfig` in src/lib/types.ts. `submitPolicy` itself stays `.optional()` on ConfigSchema: omitted means "graduated" everywhere. */
+export const SubmitPolicySchema = z
+  .object({
+    default: SubmitModeSchema,
+    overrides: z
+      .array(
+        z
+          .object({
+            sourceId: z.string().min(1).optional(),
+            tier: TierSchema.optional(),
+            groupId: z.string().min(1).optional(),
+            mode: SubmitModeSchema,
+            dailyCap: z.number().int().min(1).optional(),
+          })
+          .strict()
+          .refine(({ sourceId, tier, groupId }) => sourceId !== undefined || tier !== undefined || groupId !== undefined, {
+            message: "Select at least one source, tier or group",
+          }),
+      )
+      .optional(),
+    dailyCap: z.number().int().min(1).optional(),
+    autoTiers: z.array(TierSchema).min(1).optional(),
+    requireInBand: z.boolean().optional(),
+    dryRun: z.boolean().optional(),
+  })
+  .strict();
+
+/**
+ * Mirrors `ApplyConfig` in src/lib/types.ts: how the apply queue is drained
+ * (src/lib/apply/queue.ts). `rateLimits` is keyed by platform id; `perDay: 0`
+ * switches a platform off. Omitted => the built-in defaults.
+ */
+export const CompanyApplyCapSchema = z.object({
+  maxApplications: z.number().int().positive(),
+  windowDays: z.number().int().positive().max(3650),
+  cooldownDays: z.number().int().positive().max(3650).optional(),
+  note: z.string().optional(),
+  sourceUrl: z.url({ protocol: /^https?$/ }).optional(),
+}).strict();
+
+/** Mirrors `CompanySlotBudgetConfig` in src/lib/types.ts (#434). */
+export const CompanySlotBudgetConfigSchema = z.object({
+  enabled: z.boolean().optional(),
+  holdbackHours: z.number().min(0).max(168).optional(),
+  reserveBestFitSlots: z.number().int().min(0).max(10).optional(),
+  immediateReleaseFitScore: z.number().min(0).max(1).optional(),
+  defaultMaxOpenPerCompany: z.number().int().min(1).max(20).optional(),
+  autoPromoteWaitlisted: z.boolean().optional(),
+}).strict();
+
+/**
+ * Mirrors `ResearchGateConfig` in src/lib/types.ts (PANT-2754): whether
+ * public research on the employer/listing (or funding program) must exist
+ * before applying. See src/lib/research/public-info.ts.
+ */
+export const RESEARCH_GATE_MODES = ["off", "advisory", "required"] as const;
+export const ResearchGateConfigSchema = z.object({
+  applicationsMode: z.enum(RESEARCH_GATE_MODES).default("required"),
+  fundingOutreachMode: z.enum(RESEARCH_GATE_MODES).default("required"),
+  cacheTtlHours: z.number().int().min(1).max(720).default(168),
+  maxFollowLinks: z.number().int().min(0).max(10).default(4),
+}).strict();
+
+export const SCAM_ALERTS_MODES = ["warn", "block-confirmed"] as const;
+export const ScamAlertsConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  mode: z.enum(SCAM_ALERTS_MODES).default("warn"),
+  rdapEnabled: z.boolean().default(true),
+  rdapTimeoutMs: z.number().int().min(200).max(30_000).default(4000),
+  youngDomainDays: z.number().int().min(1).max(3650).default(180),
+  highRiskDomainDays: z.number().int().min(1).max(3650).default(90),
+}).strict();
+
+export const ApplyConfigSchema = z
+  .object({
+    companyCaps: z.record(z.string().trim().min(1), CompanyApplyCapSchema).optional(),
+    useBuiltInCompanyCaps: z.boolean().optional(),
+    companySlots: CompanySlotBudgetConfigSchema.optional(),
+    rateLimits: z.record(z.string().min(1), z.object({ perDay: z.number().int().min(0) }).strict()).optional(),
+    maxAttempts: z.number().int().min(1).optional(),
+    tailorResumePerApplication: z.boolean().optional(),
+    dailyDrainTime: z.string().regex(/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/).optional(),
+  })
+  .strict();
+
+export const ApplicationDueConfigSchema = z.object({
+  nudgeAfterDays: z.number().int().min(0).max(3650).optional(),
+  ghostAfterDays: z.number().int().min(0).max(3650).optional(),
+  closeWhenPostingCloses: z.boolean().optional(),
+});
+
+/** Mirrors `Config.dailyBrief` in src/lib/types.ts (PANT-1910). */
+export const DailyBriefConfigSchema = z
+  .object({
+    size: z.number().int().min(1).max(50).optional(),
+    refreshesPerDay: z.number().int().min(1).max(4).optional(),
+    weights: z
+      .object({
+        pay: z.number().min(0).optional(),
+        fit: z.number().min(0).optional(),
+        closing: z.number().min(0).optional(),
+      })
+      .strict()
+      .optional(),
+    closingWindowDays: z.number().int().min(1).max(365).optional(),
+    carryOverDays: z.number().int().min(0).max(365).optional(),
+  })
+  .strict();
+
+export const SchedulingPolicySchema = z.object({
+  mode: z.enum(["manual", "on-approval", "auto"]).optional(),
+  autoSenders: z.array(z.email()).optional(),
+  autoStages: z.array(z.enum(APPLICATION_STAGES)).optional(),
+}).strict();
+
+export const CalendarWritePolicySchema = z.object({
+  mode: z.enum(["propose", "dry-run", "auto"]).optional(),
+  calendarId: z.string().trim().min(1).optional(),
+  defaultDurationMinutes: z.number().int().min(15).max(240).optional(),
+  autoHandoffToCardea: z.boolean().optional(),
+}).strict();
+
+/** Mirrors `AssessmentPolicy` in src/lib/types.ts (PANT-1966). */
+export const AssessmentPolicySchema = z.object({
+  maxMinutes: z.number().int().positive().max(10_080).optional(),
+  acceptedKinds: z.array(z.enum(ASSESSMENT_KINDS)).optional(),
+  requireConversationFirst: z.boolean().optional(),
+  exceptions: z.object({
+    researchRoles: z.boolean().optional(),
+    usesTestedSkills: z.boolean().optional(),
+    minHourlyRate: z.number().positive().optional(),
+    minAnnualPay: z.number().positive().optional(),
+    interestTags: z.array(z.string().trim().min(1)).optional(),
+    companies: z.array(z.string().trim().min(1)).optional(),
+  }).strict().optional(),
+  weekdaysOnly: z.boolean().optional(),
+  weekendReply: z.enum(["ask-weekday", "withdraw"]).optional(),
+  alternatives: z.array(z.enum(["walkthrough", "system-design", "paid-trial"])).optional(),
+}).strict();
+
+/**
+ * Mirrors `AccountConfig` in src/lib/types.ts (accounts registry, PANT-1941).
+ * `signIn.credentialRef` only ever holds an "env:VAR_NAME" reference; the
+ * method itself is a label, never a password.
+ */
+export const AccountConfigSchema = z
+  .object({
+    id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "Use lowercase letters, digits and dashes"),
+    platform: z.string().min(1),
+    label: z.string().optional(),
+    handle: z.string().optional(),
+    profileUrl: z.url().optional(),
+    editUrl: z.url().optional(),
+    programs: z
+      .array(
+        z
+          .object({
+            name: z.string().min(1),
+            joined: z.string().optional(),
+            notes: z.string().optional(),
+          })
+          .strict(),
+      )
+      .optional(),
+    sourceIds: z.array(z.string().min(1)).optional(),
+    trackerIds: z.array(z.string().min(1)).optional(),
+    signIn: z
+      .object({
+        method: z.enum(ACCOUNT_SIGN_IN_METHODS),
+        note: z.string().optional(),
+        credentialRef: z
+          .string()
+          .regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, 'Store a reference such as "env:BOARD_PASSWORD", never the value')
+          .optional(),
+      })
+      .strict()
+      .optional(),
+    tenants: z
+      .array(z.string().trim().toLowerCase().regex(/^[a-z0-9-]+\.wd\d+\.myworkdayjobs\.com$/, 'A Workday tenant host, such as "acme.wd5.myworkdayjobs.com"'))
+      .optional(),
+    notes: z.string().optional(),
+  })
+  .strict();
+
+/** ConfigSchema without its cross-field checks, for `.pick()`/`.shape` (zod refuses those on a refined schema). */
+/** Mirrors `MarketForensicsConfig` in src/lib/types.ts: the owner's company lists, empty by default. */
+const ForensicsCompanyListSchema = z.array(z.string().trim().min(1).max(256)).max(500).optional();
+export const MarketForensicsConfigSchema = z
+  .object({
+    platformHarvesters: ForensicsCompanyListSchema,
+    aggregators: ForensicsCompanyListSchema,
+    staffingAgencies: ForensicsCompanyListSchema,
+  })
+  .strict();
+
+export const ConfigObjectSchema = z.object({
+  applicationAnalytics: z.object({ minimumApplications: z.number().int().positive() }).optional(),
+  marketForensics: MarketForensicsConfigSchema.optional(),
   profile: ProfileSchema,
   sources: z.array(SourceConfigSchema),
   // multi-group-architecture epic: replaces the old flat needs/roleArea
@@ -235,12 +493,50 @@ export const ConfigSchema = z.object({
   // Needs.engagementProfiles's own existing .min(1) precedent.
   groups: z.array(GroupConfigSchema).min(1),
   schedule: z.string().optional(),
+  weeklyReview: z.strictObject({
+    day: z.enum(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]),
+    time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "Use 24-hour HH:MM"),
+    cdpUrl: z.string().min(1).optional(),
+  }).optional(),
   applyProfile: ApplyProfileConfigSchema.optional(),
+  content: ContentConfigSchema.optional(),
+  applicationTerms: z.object({
+    hourlyAsk: z.number().positive(),
+    hourlyFloor: z.number().positive(),
+    annualFloor: z.number().positive(),
+    annualAsk: z.number().positive().optional(),
+    availableWeeklyHours: z.number().positive().max(168),
+  }).refine((terms) => terms.hourlyAsk >= terms.hourlyFloor, {
+    path: ["hourlyAsk"],
+    message: "Hourly ask must meet the hourly floor",
+  }).refine((terms) => terms.annualAsk === undefined || terms.annualAsk >= terms.annualFloor, {
+    path: ["annualAsk"],
+    message: "Annual ask must meet the annual floor",
+  }).optional(),
   autoDraftOnScan: z.boolean().optional(),
   notifyOnGreenMatch: z.boolean().optional(),
+  applicationDue: ApplicationDueConfigSchema.optional(),
+  trackerStaleAfterHours: z.number().finite().positive().optional(),
+  dailyBrief: DailyBriefConfigSchema.optional(),
   // dashboard-redesign story: see types.ts's Config.autoPrepOnApply doc comment.
   autoPrepOnApply: z.boolean().optional(),
   autoFire: AutoFireConfigSchema.optional(),
+  outbound: z.object({ asciiOnlyDomains: z.array(z.string().trim().regex(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i)).optional() }).optional(),
+  historyImport: z.object({
+    mailPlatforms: z.array(z.object({
+      platform: z.string().trim().min(1),
+      domains: z.array(z.string().trim().toLowerCase().regex(/^[a-z0-9-]+(\.[a-z0-9-]+)*$/)).min(1),
+      relay: z.boolean().optional(),
+    }).strict()).optional(),
+    noisePatterns: z.array(z.string().min(1).refine(isValidRegex, "must be a valid regular expression")).optional(),
+  }).strict().optional(),
+  submitPolicy: SubmitPolicySchema.optional(),
+  schedulingPolicy: SchedulingPolicySchema.optional(),
+  calendarWritePolicy: CalendarWritePolicySchema.optional(),
+  assessmentPolicy: AssessmentPolicySchema.optional(),
+  apply: ApplyConfigSchema.optional(),
+  researchGate: ResearchGateConfigSchema.optional(),
+  scamAlerts: ScamAlertsConfigSchema.optional(),
   appIcon: z.string().optional(),
   // ui-theme-system epic: see types.ts's Config.uiTheme doc comment.
   uiTheme: z.enum(["radar", "editorial", "terminal", "signal-deck", "signal-desk"]).optional(),
@@ -268,4 +564,69 @@ export const ConfigSchema = z.object({
    */
   llmProvider: z.enum(["anthropic", "openai", "google"]).optional(),
   chatAutoApproveConfigEdits: z.boolean().optional(),
+  // Memory adapter (#255): see types.ts's MemoryConfig. `settings` is opaque
+  // here and "env:VAR_NAME" strings in it are stored verbatim.
+  memory: z
+    .object({
+      backend: z.string().min(1),
+      plugin: z.string().min(1).optional(),
+      settings: z.record(z.string(), z.unknown()).optional(),
+      timeoutMs: z.number().int().positive().max(60_000).optional(),
+    })
+    .optional(),
+  // Accounts registry (PANT-1941): see types.ts's Config.accounts.
+  accounts: z
+    .array(AccountConfigSchema)
+    .refine((accounts) => new Set(accounts.map((a) => a.id)).size === accounts.length, {
+      message: "Account ids must be unique",
+    })
+    .optional(),
+  // Episodic intake (PANT-2180): see types.ts's EpisodesConfig.
+  episodes: z
+    .object({
+      owner: z
+        .object({ names: z.array(z.string().min(1)).optional(), emails: z.array(z.string().min(3)).optional() })
+        .optional(),
+      circleback: z
+        .object({
+          apiKey: z
+            .string()
+            .regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, 'Store a reference such as "env:CIRCLEBACK_API_KEY", never the key'),
+          enabled: z.boolean().optional(),
+        })
+        .optional(),
+      git: z
+        .object({
+          repos: z.array(z.object({ path: z.string().min(1), name: z.string().min(1).optional() })),
+          authors: z.array(z.string().min(1)),
+          days: z.number().int().positive().max(365).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+  // Career Growth (PANT-2180): see types.ts's CareerGrowthConfig.
+  careerGrowth: z
+    .object({
+      archetypes: z
+        .array(
+          z.object({
+            name: z.string().min(1),
+            description: z.string().optional(),
+            requirements: z.array(z.object({ name: z.string().min(1), weight: z.number().int().min(1).max(3).optional() })),
+          }),
+        )
+        .optional(),
+    })
+    .optional(),
+});
+
+export const ConfigSchema = ConfigObjectSchema.superRefine((config, ctx) => {
+  for (const [index, override] of (config.submitPolicy?.overrides ?? []).entries()) {
+    if (override.sourceId && !config.sources.some((source) => source.id === override.sourceId)) {
+      ctx.addIssue({ code: "custom", path: ["submitPolicy", "overrides", index, "sourceId"], message: "Select a configured source" });
+    }
+    if (override.groupId && !config.groups.some((group) => group.id === override.groupId)) {
+      ctx.addIssue({ code: "custom", path: ["submitPolicy", "overrides", index, "groupId"], message: "Select a configured group" });
+    }
+  }
 });

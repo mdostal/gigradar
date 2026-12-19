@@ -1,0 +1,33 @@
+<!doctype html>
+<!-- Invented, anonymised ZipRecruiter posting whose Apply opens ZipRecruiter's own form (PANT-1963). -->
+<html lang="en">
+<head><meta charset="utf-8"><title>AI Platform Engineer - Example Robotics | ZipRecruiter</title></head>
+<body>
+  <header><nav><a href="https://www.ziprecruiter.com/candidate/search">Search jobs</a></nav></header>
+  <main>
+    <h1>AI Platform Engineer</h1>
+    <div class="hiring-company">Example Robotics</div>
+    <button id="apply" type="button">Apply</button>
+    <form id="zr-apply" method="post" enctype="multipart/form-data" hidden>
+      <h3>Apply to Example Robotics</h3>
+      <label for="first_name">First name</label>
+      <input id="first_name" name="first_name" required>
+      <label for="resume">Resume</label>
+      <input id="resume" name="resume" type="file" required>
+      <fieldset id="authorization">
+        <legend>Are you legally authorized to work in the United States?</legend>
+        <label><input type="radio" id="authorization-no" name="authorization" value="No" required> No</label>
+        <label><input type="radio" id="authorization-yes" name="authorization" value="Yes"> Yes</label>
+      </fieldset>
+      <label><input id="partner_offers" name="partner_offers" type="checkbox"> Send me offers from our partners</label>
+      <button id="submit-application" type="submit">Submit Application</button>
+    </form>
+  </main>
+  <script>
+    document.getElementById("apply").onclick = () => {
+      document.getElementById("apply").hidden = true;
+      document.getElementById("zr-apply").hidden = false;
+    };
+  </script>
+</body>
+</html>

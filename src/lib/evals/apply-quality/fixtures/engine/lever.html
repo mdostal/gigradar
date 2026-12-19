@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<body>
+  <form id="application-form" method="post" novalidate>
+    <div class="application-question custom-question">
+      <div class="application-label multiple-choice">Are you legally authorized to work in the United States?<span class="required">✱</span></div>
+      <ul data-qa="multiple-choice">
+        <li><label><input type="radio" name="cards[authorization][field0]" value="No"> <span class="application-answer-alternative">No</span></label></li>
+        <li><label><input type="radio" name="cards[authorization][field0]" value="Yes"> <span class="application-answer-alternative">Yes</span></label></li>
+      </ul>
+    </div>
+    <button id="btn-submit" type="submit">Submit application</button>
+  </form>
+</body>
+</html>

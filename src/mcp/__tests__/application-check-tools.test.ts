@@ -1,0 +1,124 @@
+// check_submit / record_application / mark_draft_submitted across channels
+// (#367): one job reached as a board listing, an out-link and the employer
+// ATS page is one application. Every company, id and URL is invented.
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../../lib/notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async () => undefined) }));
+
+import { saveConfig } from "../../lib/config/save.js";
+import { listApplications, recordScan, saveDraft } from "../../lib/store/index.js";
+import { callTool, expectToolError, makeGig, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
+
+useIsolatedGigradarHome();
+
+const ATS = "https://boards.greenhouse.io/northwind/jobs/4012345";
+const LINKEDIN = "https://www.linkedin.com/jobs/view/3900000001/";
+const OUTLINK = `https://jobgether.com/offer/66f0c0ffee/apply?redirect=${encodeURIComponent(ATS)}`;
+
+interface Check {
+  allowed: boolean;
+  key: string | null;
+  alreadyApplied: boolean;
+  reasons: string[];
+  priorApplications: { gigKey: string; match: string }[];
+  resolved: { channel: string; ats: { identity: string } | null } | null;
+}
+
+function setup() {
+  saveConfig(validConfigDoc({ submitPolicy: { default: "auto" }, applyProfile: { email: "a@example.com" } }));
+}
+
+async function recordFirst(): Promise<string> {
+  const recorded = parseJsonResult(await callTool("record_application", {
+    atsUrl: ATS,
+    boardUrl: LINKEDIN,
+    title: "Staff Platform Engineer",
+    company: "Northwind Robotics",
+    channel: "greenhouse",
+    resumeUsed: null,
+    answersUsed: null,
+    confirmation: "Thanks for applying",
+  })) as { gigKey: string; atsUrl: string; boardUrl: string };
+  expect(recorded).toMatchObject({ atsUrl: ATS, boardUrl: LINKEDIN });
+  return recorded.gigKey;
+}
+
+describe("record_application by URL", () => {
+  it("records against a new gig for the board listing, then the same gig on a retry from the ATS side", async () => {
+    setup();
+    const key = await recordFirst();
+    expect(key.startsWith("import:")).toBe(true);
+    const again = parseJsonResult(await callTool("record_application", {
+      atsUrl: ATS, channel: "greenhouse", resumeUsed: null, answersUsed: null, confirmation: null,
+    })) as { gigKey: string };
+    expect(again.gigKey).toBe(key);
+    expect(listApplications()).toHaveLength(1);
+  });
+
+  it("needs a gigKey or a URL, and a title for a URL gigradar has no gig for", async () => {
+    setup();
+    expect(expectToolError(await callTool("record_application", { channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null })))
+      .toContain("give a gigKey");
+    expect(expectToolError(await callTool("record_application", { atsUrl: ATS, channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null })))
+      .toContain("title");
+  });
+});
+
+describe("check_submit by URL", () => {
+  it.each([
+    ["the board out-link", OUTLINK],
+    ["the direct ATS URL", `${ATS}?gh_src=careers`],
+    ["the board listing", `${LINKEDIN}?trk=mail`],
+  ])("%s reports the one earlier application and is not allowed", async (_label, url) => {
+    setup();
+    const first = await recordFirst();
+    const check = parseJsonResult(await callTool("check_submit", { url })) as Check;
+    expect(check).toMatchObject({ allowed: false, alreadyApplied: true, key: first });
+    expect(check.priorApplications.map((p) => [p.gigKey, p.match])).toEqual([[first, "same-job"]]);
+    expect(check.reasons[0]).toContain("already applied: Staff Platform Engineer at Northwind Robotics via greenhouse");
+  });
+
+  it("a repost under a new LinkedIn id matches by employer and title", async () => {
+    setup();
+    const first = await recordFirst();
+    const check = parseJsonResult(await callTool("check_submit", {
+      url: "https://www.linkedin.com/jobs/view/3900000999/", title: "Staff Platform Engineer (Remote)", company: "Northwind Robotics, Inc.",
+    })) as Check;
+    expect(check).toMatchObject({ allowed: false, alreadyApplied: true });
+    expect(check.key).not.toBe(first);
+    expect(check.priorApplications.map((p) => [p.gigKey, p.match])).toEqual([[first, "same-employer-title"]]);
+  });
+
+  it("a new job is checked against the policy, with a gig recorded for it", async () => {
+    setup();
+    await recordFirst();
+    const check = parseJsonResult(await callTool("check_submit", {
+      url: "https://jobs.ashbyhq.com/southwind/9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d", title: "Head of Data", company: "Southwind Labs",
+    })) as Check;
+    expect(check.alreadyApplied).toBe(false);
+    expect(check.priorApplications).toEqual([]);
+    expect(check.key).toMatch(/^import:/);
+    expect(check.resolved).toMatchObject({ channel: "ashby", ats: { identity: "ashby:9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d" } });
+  });
+
+  it("a URL gigradar has no gig for and no title is not allowed, and says what to give", async () => {
+    setup();
+    const check = parseJsonResult(await callTool("check_submit", { url: "https://www.indeed.com/rc/clk?jk=abc123" })) as Check;
+    expect(check).toMatchObject({ allowed: false, key: null, alreadyApplied: false });
+    expect(check.reasons.at(-1)).toContain("give the job title and company");
+    expect(expectToolError(await callTool("check_submit", {}))).toContain("give the gig key, or the job url");
+  });
+});
+
+describe("mark_draft_submitted with URLs", () => {
+  it("stores the channel and the ATS and board URLs, so check_submit on the ATS link finds it", async () => {
+    setup();
+    const gig = makeGig({ sourceId: "linkedin", externalId: "3900000001", title: "Staff Platform Engineer", url: LINKEDIN });
+    recordScan([{ sourceId: "linkedin", gigs: [gig] }]);
+    saveDraft("linkedin:3900000001", { coverText: "Dear hiring team, a cover letter long enough to pass review here.", answers: {} });
+    parseJsonResult(await callTool("mark_draft_submitted", { key: "linkedin:3900000001", channel: "greenhouse", atsUrl: ATS, boardUrl: LINKEDIN }));
+    expect(listApplications()[0]).toMatchObject({ channel: "greenhouse", atsUrl: ATS, boardUrl: LINKEDIN });
+    const check = parseJsonResult(await callTool("check_submit", { url: OUTLINK })) as Check;
+    expect(check.priorApplications.map((p) => p.gigKey)).toEqual(["linkedin:3900000001"]);
+  });
+});

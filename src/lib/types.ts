@@ -1,3 +1,7 @@
+import type { ResumeChoice } from "./apply/resume-choice.js";
+import type { DraftGrounding } from "./content/review.js";
+import type { ContentConfig } from "./content/schema.js";
+import type { ACCOUNT_SIGN_IN_METHODS } from "./accounts/sign-in.js";
 // Core domain types for gigradar. One place; everything imports from here.
 
 /** Who you are and what you're looking for — the user's config. */
@@ -44,6 +48,10 @@ export interface EngagementProfile {
   /** Which engagement type(s) this profile covers. Usually one; contract+fractional commonly share a profile since they're priced the same way. */
   types: EngagementType[];
   minRate: number;
+  /** Private minimum acceptable posted ceiling, in this profile’s rate unit. */
+  privateFloor?: number;
+  /** Outbound ask when the posting gives no usable ceiling. */
+  askRate?: number;
   /** A higher rate that unlocks more weekly hours (see maxHoursAtHighRate) — only meaningful when rateUnit is "hour". */
   highRate: number;
   /**
@@ -171,6 +179,26 @@ export interface ResumeRecord {
 }
 
 /**
+ * PANT-1840: one role-to-resume rule. `applyProfile.resumeRules` is an
+ * ORDERED list and the first rule that matches a gig wins -- the same
+ * "first match, in declared order" precedence tiering and rank buckets use.
+ * A rule matches when `pattern` (a case-insensitive regular expression)
+ * matches the gig title, or when any of `keywords` appears as a whole word
+ * in the title or description. At least one of the two is required (the
+ * config schema enforces it). See `apply/resume-choice.ts`.
+ */
+export interface ResumeRule {
+  /** Case-insensitive regular expression tested against the gig title. */
+  pattern?: string;
+  /** Whole words/phrases, case-insensitive, looked for in the title and the description. */
+  keywords?: string[];
+  /** The `ResumeRecord.id` to use when this rule matches. */
+  resumeId: string;
+  /** Optional note shown in the reason ("AI roles get the agentic resume"). */
+  note?: string;
+}
+
+/**
  * Apply-specific fields a real application form needs that `Profile`
  * doesn't hold today — email, phone, LinkedIn, a short headline/bio, and a
  * single rate figure to anchor when a form asks for one. Optional on
@@ -180,11 +208,60 @@ export interface ResumeRecord {
  * `apply/runner.ts`'s `stageApplication()`, which throws a specific error
  * when this is unset rather than attempting a degraded draft.
  */
+export interface SchedulingPolicy {
+  mode?: "manual" | "on-approval" | "auto";
+  autoSenders?: string[];
+  autoStages?: string[];
+}
+
+/** The kinds of assessment an `AssessmentPolicy` can accept (PANT-1966); values in src/lib/assessments/kinds.ts. */
+export type AssessmentKind = "algorithmic" | "multiple-choice" | "take-home" | "system-design" | "recorded-interview";
+
+/**
+ * The owner's rules for which assessments are worth taking (PANT-1966), see
+ * src/lib/assessments/policy.ts. Omitted => every invite is "ask". A case
+ * the rules do not settle (unknown kind or length) is also "ask".
+ */
+export interface AssessmentPolicy {
+  /** Longest acceptable test, in minutes (time cap, else stated typical time). */
+  maxMinutes?: number;
+  /** Kinds worth taking. Omitted => kind alone never declines. */
+  acceptedKinds?: AssessmentKind[];
+  /** Decline a test sent before any human conversation on the application. */
+  requireConversationFirst?: boolean;
+  /** Any one of these makes a test worth taking whatever its kind or length. */
+  exceptions?: {
+    /** The role is research (title says research or scientist). */
+    researchRoles?: boolean;
+    /** The role's posting names the skills or languages the test covers. */
+    usesTestedSkills?: boolean;
+    /** Posted pay at or above this hourly rate. */
+    minHourlyRate?: number;
+    /** Posted pay at or above this annual figure. */
+    minAnnualPay?: number;
+    /** Words in the role's title or posting the owner is interested in. */
+    interestTags?: string[];
+    /** Named companies, matched case-insensitively. */
+    companies?: string[];
+  };
+  /** Only weekday windows: a deadline or window that falls over a weekend is declined. */
+  weekdaysOnly?: boolean;
+  /** What the drafted reply to a weekend window does. Default "ask-weekday". */
+  weekendReply?: "ask-weekday" | "withdraw";
+  /** Alternatives the decline reply offers, in order. Default: walkthrough, system design. */
+  alternatives?: ("walkthrough" | "system-design" | "paid-trial")[];
+}
+
 export interface ApplyProfileConfig {
+  bookingUrl?: string;
+  meetingBookingUrls?: Record<string, string>;
+  proposedMeetingTimes?: string[];
   email: string;
   phone?: string;
   linkedInUrl?: string;
   headline?: string;
+  /** PANT-2816: `static` keeps `headline` on every tailored resume; `aligned` (the default) lets a career title from the graph that fits the listing better replace it. */
+  headlineMode?: "static" | "aligned";
   bio?: string;
   /** The single number to anchor when a form asks for a rate. */
   rateAnchor?: number;
@@ -201,8 +278,28 @@ export interface ApplyProfileConfig {
    * install that only ever has one.
    */
   resumes?: ResumeRecord[];
+  /** PANT-1840: ordered role-to-resume rules, first match wins. See `ResumeRule`. */
+  resumeRules?: ResumeRule[];
+  /** PANT-1840: the resume used when no rule matches. Omitted with more than one resume stored means "no resume chosen" for an unmatched gig, never a silent pick. */
+  defaultResumeId?: string;
   /** career-documents epic, persisted-links story: portfolio/GitHub/personal-site links -- generalizes linkedInUrl (kept unchanged) into a real list. Read by buildApplicantDataBlock() so every LLM call site (generateDraft, generatePrepPacket) picks it up automatically. */
   links?: string[];
+  /**
+   * PANT-2813: send a resume tailored to the listing from the career graph
+   * (documents/tailored-resume.ts) when the apply loop runs. Off unless
+   * `enabled`. Only for a gig whose description has at least
+   * `minDescriptionChars` (default 200) and no per-gig resume pick; a
+   * tailored resume that does not pass the grounding gate falls back to the
+   * stored resume choice. `apply.tailorResumePerApplication`, when set, wins
+   * over `enabled`; the other two fields apply either way.
+   */
+  tailoring?: ResumeTailoringConfig;
+}
+
+export interface ResumeTailoringConfig {
+  enabled: boolean;
+  minDescriptionChars?: number;
+  template?: "classic" | "compact";
 }
 
 /** A source the user has enabled (a job platform / board / feed). */
@@ -220,8 +317,15 @@ export interface SourceConfig {
    * `"gmail-digest"` (email-digest-ingestion epic): same fallback-routing
    * mechanism, extended a second time — routes to `gmailDigestSource`
    * (src/lib/sources/gmail-digest-source.ts) instead.
+   *
+   * `"imap-mailbox"` (#294): a mailbox read over IMAP with an app password,
+   * for providers and people without an OAuth client. It is a mailbox only:
+   * the scan never asks it for gigs, the inbox sweep reads it
+   * (src/lib/inbox/imap-sweep.ts). Settings: `imapHost`, `imapPort`
+   * (default 993), `imapUser`, and `imapPassword`, which must be an
+   * `"env:VAR"` reference.
    */
-  kind?: "custom-llm" | "gmail-digest";
+  kind?: "custom-llm" | "gmail-digest" | "imap-mailbox";
   /** Opaque per-source settings (session cookie ref, query, etc.). Never store raw secrets here in OSS — reference an env/keychain entry. */
   settings?: Record<string, unknown>;
   /**
@@ -374,7 +478,59 @@ export interface RankBucketAssignment {
 }
 
 /** Full user configuration. Lives in the user's own storage, never in the repo. */
+/**
+ * Pay and availability for applications, in USD. The asks are what gets
+ * quoted when a form or posting asks. The floors are private: they only
+ * decide whether a gig is worth drafting for, and are never written into a
+ * prompt, a draft, a form answer or a message.
+ */
+export interface ApplicationTerms {
+  hourlyAsk: number;
+  /** Private. A filter only. */
+  hourlyFloor: number;
+  /** Private. A filter only. */
+  annualFloor: number;
+  /** Salary to quote for a full-time role with no posted range. Omitted: no figure is quoted. */
+  annualAsk?: number;
+  availableWeeklyHours: number;
+}
+
+/**
+ * The owner's additions to the history import's mail rules
+ * (`historyMailOptions()` in `src/lib/history/importers.ts`).
+ */
+export interface HistoryImportConfig {
+  /**
+   * More senders read as a board, ATS or relay. A domain with a dot matches
+   * it and its subdomains; one without a dot matches that label in any
+   * domain. A `relay` forwards employers' replies to applications it made.
+   */
+  mailPlatforms?: { platform: string; domains: string[]; relay?: boolean }[];
+  /** More noise: regular expressions (case-insensitive) tested on the sender and subject; a match is skipped. */
+  noisePatterns?: string[];
+}
+
+/**
+ * The owner's own company lists for the Market Forensics report
+ * (src/lib/store/market-forensics.ts). Empty by default: the core labels
+ * no company. Names match whole company names (case, punctuation and legal
+ * suffix aside), never substrings, so "Acme" does not label "Acme Life".
+ */
+export interface MarketForensicsConfig {
+  /** Talent-pool / platform-harvester brands. */
+  platformHarvesters?: string[];
+  /** Job aggregators that relist other employers' roles. */
+  aggregators?: string[];
+  /** Staffing agencies; their roles are left out of the repost ranking. */
+  staffingAgencies?: string[];
+}
+
 export interface Config {
+  applicationAnalytics?: { minimumApplications: number };
+  marketForensics?: MarketForensicsConfig;
+  content?: ContentConfig;
+  /** Optional application compensation and availability preferences in USD. */
+  applicationTerms?: ApplicationTerms;
   profile: Profile;
   sources: SourceConfig[];
   /**
@@ -387,6 +543,11 @@ export interface Config {
   groups: GroupConfig[];
   /** Cron cadence, e.g. "0 9 * * *" (daily 9am). */
   schedule?: string;
+  weeklyReview?: {
+    day: "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
+    time: string;
+    cdpUrl?: string;
+  };
   /**
    * Optional apply-specific profile fields (email/phone/LinkedIn/headline/
    * bio/rate anchor) `generateDraft()` needs to fill a real application.
@@ -404,7 +565,8 @@ export interface Config {
    * applyProfile isn't configured. Omitted/false => no behavior change from
    * before this flag existed — same "omission is a meaningful, valid
    * do-nothing default" pattern as roleArea/schedule/applyProfile above.
-   * Auto-DRAFTING only, never auto-SUBMITTING — see
+   * This flag only drafts; whether a draft is then submitted is
+   * `submitPolicy` below — see
    * .pHive/epics/auto-draft-on-scan/docs/design-discussion.md.
    */
   autoDraftOnScan?: boolean;
@@ -420,6 +582,30 @@ export interface Config {
    * pattern as autoDraftOnScan above.
    */
   notifyOnGreenMatch?: boolean;
+  trackerStaleAfterHours?: number;
+  applicationDue?: {
+    /** Days without movement. Zero disables the corresponding rule. */
+    nudgeAfterDays?: number;
+    ghostAfterDays?: number;
+    closeWhenPostingCloses?: boolean;
+  };
+  /**
+   * The daily brief (PANT-1910): per line of work (config group), the best
+   * new opportunities of the day. Every field is optional; omitted => the
+   * defaults in src/lib/daily/settings.ts.
+   */
+  dailyBrief?: {
+    /** How many opportunities each line's brief lists. Default 10. */
+    size?: number;
+    /** How many times a day the brief is rebuilt (1 to 4). Default 4: once overnight, then every six hours. */
+    refreshesPerDay?: number;
+    /** How much pay, fit and closing date each count in the ranking. Relative; they need not sum to 1. */
+    weights?: { pay?: number; fit?: number; closing?: number };
+    /** A listing closing within this many days ranks higher the sooner it closes. Default 14. */
+    closingWindowDays?: number;
+    /** When a day has fewer new opportunities than `size`, still-new ones first seen within this many days fill the list. Default 7; 0 turns it off. */
+    carryOverDays?: number;
+  };
   /**
    * Opt-in: when true, marking a gig "applied" (dashboard's status change,
    * updateGigStatusAction) best-effort auto-generates and persists its
@@ -451,8 +637,56 @@ export interface Config {
    */
   autoFire?: {
     killSwitch?: boolean;
+    /**
+     * Who last changed `killSwitch`, and when. An agent (MCP) may only turn
+     * the switch ON; clearing it is owner-only (the dashboard), so a cleared
+     * switch always carries `"owner"` here.
+     */
+    killSwitchSetBy?: KillSwitchActor;
+    killSwitchSetAt?: string;
     rules: AutoFireRuleConfig[];
   };
+  outbound?: { asciiOnlyDomains?: string[] };
+  /**
+   * The history import's mail rules (#442, `src/lib/history/`). Both lists
+   * add to the built-in ones; see `HistoryImportConfig`.
+   */
+  historyImport?: HistoryImportConfig;
+  /**
+   * The owner's submit policy: who decides when an application is actually
+   * sent. See `SubmitPolicyConfig` below and `src/lib/apply/submit-policy.ts`.
+   * Omitted => `"graduated"` everywhere, i.e. exactly the `autoFire` rules
+   * above and nothing else (the behaviour before this field existed).
+   * `autoFire.killSwitch` still stops every mode.
+   */
+  submitPolicy?: SubmitPolicyConfig;
+  schedulingPolicy?: SchedulingPolicy;
+  calendarWritePolicy?: {
+    mode?: "propose" | "dry-run" | "auto";
+    calendarId?: string;
+    defaultDurationMinutes?: number;
+    autoHandoffToCardea?: boolean;
+  };
+  /** Which assessments are worth taking (PANT-1966). Replies are sent only under `schedulingPolicy`. */
+  assessmentPolicy?: AssessmentPolicy;
+  /**
+   * How the apply queue is drained: per-platform daily caps and the retry
+   * limit. See `ApplyConfig` below and `src/lib/apply/queue.ts`. Omitted =>
+   * the built-in defaults (`DEFAULT_PLATFORM_RATE_LIMITS`, 3 attempts).
+   */
+  apply?: ApplyConfig;
+  /**
+   * The public research gate (PANT-2754): research the employer/listing or
+   * funding program from public pages before applying. See
+   * `ResearchGateConfig` below. Omitted => both modes "required".
+   */
+  researchGate?: ResearchGateConfig;
+  /**
+   * Non-blocking scam alert and counterparty verification settings (PANT-2895).
+   * Advisory by default (`mode: "warn"`): never blocks applying unless the user
+   * explicitly opts in (`mode: "block-confirmed"` or per-domain/entity block).
+   */
+  scamAlerts?: ScamAlertsConfig;
   /**
    * Which app-icon option (favicon + in-app header mark) to render — an id
    * from `APP_ICONS` in src/lib/app-icons.ts. Omitted (or an id that no
@@ -503,14 +737,110 @@ export interface Config {
    * agent-chat-loop.ts's runTurnLoop() for the exact scope boundary.
    */
   chatAutoApproveConfigEdits?: boolean;
+  /**
+   * Memory adapter (#255). Omitted => the built-in SQLite store only,
+   * byte-identical to every install before this field existed. See
+   * `MemoryConfig` below and `src/lib/memory/`.
+   */
+  memory?: MemoryConfig;
+  /**
+   * Accounts registry (PANT-1941, #349): every board, network and public
+   * profile the applicant keeps an account on. Omitted => no accounts, and
+   * nothing else changes. See `AccountConfig` below and `src/lib/accounts/`.
+   */
+  accounts?: AccountConfig[];
+  /**
+   * Episodic intake (PANT-2180, #400): the scheduled Circleback sync and git
+   * commit summaries that feed the consolidation review queue (debrief mail
+   * arrives through the mail sweep). Omitted => no intake job runs. See `EpisodesConfig` below and
+   * `src/lib/episodes/`.
+   */
+  episodes?: EpisodesConfig;
+  /**
+   * Career Growth / Skill-Bridge (PANT-2180): role archetypes the owner
+   * measures their graph against. See `src/lib/career-growth/`.
+   */
+  careerGrowth?: CareerGrowthConfig;
+}
+
+/** Episodic intake settings. Every field is optional; absent means off. */
+export interface EpisodesConfig {
+  /** How the owner appears in meetings and mail, so they are never proposed as a contact. */
+  owner?: { names?: string[]; emails?: string[] };
+  /** Circleback meeting notes. `apiKey` is always an "env:VAR_NAME" reference. */
+  circleback?: { apiKey: string; enabled?: boolean };
+  /** Weekly commit summaries from local repos, filtered by author. */
+  git?: { repos: Array<{ path: string; name?: string }>; authors: string[]; days?: number };
+}
+
+/** Career Growth settings. */
+export interface CareerGrowthConfig {
+  archetypes?: Array<{ name: string; description?: string; requirements: Array<{ name: string; weight?: number }> }>;
+}
+
+/** How an account signs in. A label only; gigradar never signs in with it. */
+export type AccountSignInMethod = (typeof ACCOUNT_SIGN_IN_METHODS)[number];
+
+/**
+ * One account on one platform (accounts registry, PANT-1941). The
+ * registry is the owner's record of where they are listed; health is
+ * derived from what gigradar already stores (session, tracker sync, source
+ * scan, profile snapshot), never kept here.
+ */
+export interface AccountConfig {
+  /** Stable id, lowercase letters, digits and dashes. */
+  id: string;
+  /** Platform id: a built-in descriptor (src/lib/accounts/platforms.ts), a registered one, or a source id. */
+  platform: string;
+  label?: string;
+  /** Public handle, filled into the platform's `publicProfilePattern`. */
+  handle?: string;
+  /** Public profile address. */
+  profileUrl?: string;
+  /** Where the owner edits the profile. */
+  editUrl?: string;
+  /** Programs joined, free text with dates (e.g. joined "2026-03"). */
+  programs?: { name: string; joined?: string; notes?: string }[];
+  /** Linked source ids. Omitted => the configured sources the platform descriptor lists. */
+  sourceIds?: string[];
+  /** Linked tracker ids. Omitted => the registered trackers the platform descriptor lists. */
+  trackerIds?: string[];
+  /**
+   * Sign-in method, as a reference only. `credentialRef` is an
+   * "env:VAR_NAME" reference and is never resolved by the registry.
+   */
+  signIn?: { method: AccountSignInMethod; note?: string; credentialRef?: string };
+  /**
+   * For an ATS whose candidate accounts are per employer (Workday): the
+   * tenant hosts this account is on ("acme.wd5.myworkdayjobs.com").
+   */
+  tenants?: string[];
+  notes?: string;
+}
+
+/**
+ * Selects a second memory backend beside the built-in SQLite store
+ * (`src/lib/memory/`). The local store is always written; the backend named
+ * here receives a copy of each record and is asked first on recall. If it
+ * fails, gigradar raises an issue and carries on with the local store.
+ */
+export interface MemoryConfig {
+  /** A registered backend's id. "local" means the built-in store only. */
+  backend: string;
+  /** Path to the module that registers the backend (absolute, or relative to the directory holding config.json). Not needed when the backend is already registered. */
+  plugin?: string;
+  /** Passed to the backend. Top-level "env:VAR_NAME" strings are resolved first; keep secrets as references, never raw values. */
+  settings?: Record<string, unknown>;
+  /** How long one backend call may take before it counts as failed. Default 5000. */
+  timeoutMs?: number;
 }
 
 /**
  * One `(sourceId, tier)` pair's auto-fire trust configuration
  * (graduated-auto-fire-trust epic). `minApprovals` is the graduation
  * threshold -- see `approvedCount()`/`isGraduated()` in
- * `src/lib/apply/autofire.ts`. `dailyCap` bounds how many auto-fires this
- * pair can trigger per day even once graduated and enabled.
+ * `src/lib/apply/autofire.ts`. `dailyCap` stops this rule from auto-firing when
+ * recorded applications across all channels reach its rolling 24-hour limit.
  *
  * `groupId` (group-aware-auto-fire-trust story, group-scoped-automation-
  * fixes epic) is OPTIONAL. `undefined` -- the default, and every rule
@@ -540,6 +870,186 @@ export interface AutoFireRuleConfig {
 }
 
 /**
+ * Who decides when an application is sent.
+ *
+ * - `manual`: gigradar never submits. The owner applies by hand and records it.
+ * - `on-approval`: a draft is submitted as soon as the owner approves it.
+ * - `graduated`: the `autoFire` rules decide (per source/tier, after
+ *   `minApprovals` approvals). This is what an omitted policy means.
+ * - `auto`: every drafted gig that passes the checks is submitted with no
+ *   per-draft approval.
+ */
+export type SubmitMode = "manual" | "on-approval" | "graduated" | "auto";
+
+/** Who changed the kill switch: the owner (dashboard) or an agent (MCP). Only the owner may clear it. */
+export type KillSwitchActor = "owner" | "agent";
+
+/** Overrides the default mode for the gigs it matches. Every field given must match; first matching override wins. */
+export interface SubmitPolicyOverride {
+  sourceId?: string;
+  /** Matches when the gig has this tier (for `groupId` if given, else for any group). */
+  tier?: Tier;
+  /** Matches when the gig matched this group. */
+  groupId?: string;
+  mode: SubmitMode;
+  /** Daily cap for gigs this override matches, in `on-approval`/`auto`. Omitted => the policy's `dailyCap`. Counted the same way (every source and channel). */
+  dailyCap?: number;
+}
+
+/**
+ * The owner-configurable submit policy (`Config.submitPolicy`). The mode is
+ * a setting, not a rule of the core: every value from `manual` to `auto`
+ * is supported, per source/tier/group through `overrides`.
+ */
+export interface SubmitPolicyConfig {
+  /** The mode for every gig no override matches. */
+  default: SubmitMode;
+  overrides?: SubmitPolicyOverride[];
+  /** Cap on applications recorded in a rolling 24h, counted across every source and channel, for `on-approval` and `auto` (`graduated` uses each rule's own `dailyCap`, counted the same way). An override's own `dailyCap` wins for the gigs it matches. Omitted => `DEFAULT_SUBMIT_DAILY_CAP` (3). */
+  dailyCap?: number;
+  /** `auto` only: tiers that may be submitted. Omitted => `["green"]`. */
+  autoTiers?: Tier[];
+  /** `auto` only: require the rate to be in-band for the same group. Omitted => true. */
+  requireInBand?: boolean;
+  /** Evaluate and log every decision, but send nothing. For testing a policy before turning it on. */
+  dryRun?: boolean;
+}
+
+/** A cap on applications to one platform. */
+export interface PlatformRateLimit {
+  /** Most applications submitted on the platform in any rolling 24 hours. 0 switches the platform off. */
+  perDay: number;
+}
+
+/**
+ * Apply-queue settings (`Config.apply`). Separate from `submitPolicy`:
+ * that decides whether an application is sent at all, this paces the ones
+ * that are.
+ */
+export interface CompanyApplyCap {
+  maxApplications: number;
+  windowDays: number;
+  cooldownDays?: number;
+  note?: string;
+  sourceUrl?: string;
+}
+
+/**
+ * How sibling roles at one employer share its remaining budget (#434).
+ * Every field is optional; the defaults live in src/lib/apply/company-slots.ts.
+ */
+export interface CompanySlotBudgetConfig {
+  /** Off => every role is claimable as before. Default true. */
+  enabled?: boolean;
+  /** Hours a newly seen role at a capped employer waits so siblings from the same scan cycle can compete. Default 12. */
+  holdbackHours?: number;
+  /** Slots kept free for a better-fitting arrival while roles are still in their holdback window. Default 1. */
+  reserveBestFitSlots?: number;
+  /** A role at or above this fit (0-1) may use a reserved slot straight away. Default 0.85. */
+  immediateReleaseFitScore?: number;
+  /** A budget of open applications for employers with no cap. Omitted => uncapped employers are not budgeted. */
+  defaultMaxOpenPerCompany?: number;
+  /** Lock the next best waitlisted sibling when a locked role closes or is ignored. Default true. */
+  autoPromoteWaitlisted?: boolean;
+}
+
+export type ResearchGateMode = "off" | "advisory" | "required";
+
+/** Mirrors `ResearchGateConfigSchema` in src/lib/config/schema.ts. */
+export interface ResearchGateConfig {
+  /** Gig applications: "required" blocks a send without a fresh dossier, "advisory" only warns. Default "required". */
+  applicationsMode?: ResearchGateMode;
+  /** Funding drafting/partner outreach/submission. Default "required". */
+  fundingOutreachMode?: ResearchGateMode;
+  /** How long a company/funding dossier stays fresh, 1-720. Default 168. Gig dossiers last at most 24h. */
+  cacheTtlHours?: number;
+  /** Same-origin links followed from the seed pages, 0-10. Default 4. */
+  maxFollowLinks?: number;
+}
+
+export type ScamAlertsMode = "warn" | "block-confirmed";
+
+/** Mirrors `ScamAlertsConfigSchema` in src/lib/config/schema.ts. */
+export interface ScamAlertsConfig {
+  /** Enable counterparty verification & scam alert warnings. Default true. */
+  enabled?: boolean;
+  /** "warn" (default, never blocks) or "block-confirmed" (blocks only explicitly blocked entities/domains). */
+  mode?: ScamAlertsMode;
+  /** Query public RDAP for domain age and registrant metadata. Default true. */
+  rdapEnabled?: boolean;
+  /** RDAP HTTP timeout in ms. Default 4000. */
+  rdapTimeoutMs?: number;
+  /** Domains younger than this many days emit a caution signal. Default 180. */
+  youngDomainDays?: number;
+  /** Domains younger than this many days emit a high_risk signal. Default 90. */
+  highRiskDomainDays?: number;
+}
+
+export type CounterpartyVerdict = "verified" | "caution" | "high_risk" | "unknown";
+export type CounterpartySignalSeverity = "info" | "caution" | "high_risk";
+export type CounterpartyDisposition = "dismissed" | "blocked";
+
+export interface CounterpartySignal {
+  code: string;
+  severity: CounterpartySignalSeverity;
+  label: string;
+  detail: string;
+}
+
+export interface CounterpartyVerification {
+  key: string;
+  domain: string | null;
+  entityName: string | null;
+  verdict: CounterpartyVerdict;
+  riskScore: number;
+  signals: CounterpartySignal[];
+  rdapCreatedAt: string | null;
+  rdapCountry: string | null;
+  checkedAt: string;
+  userDisposition: CounterpartyDisposition | null;
+  dispositionNote: string | null;
+  updatedAt: string;
+}
+
+export interface ScamAlertSummary {
+  key: string;
+  domain: string | null;
+  entityName: string | null;
+  verdict: CounterpartyVerdict;
+  riskScore: number;
+  signals: CounterpartySignal[];
+  rdapCreatedAt: string | null;
+  rdapCountry: string | null;
+  userDisposition: CounterpartyDisposition | null;
+  dispositionNote: string | null;
+  checkedAt: string;
+}
+
+export interface ApplyConfig {
+  companyCaps?: Record<string, CompanyApplyCap>;
+  useBuiltInCompanyCaps?: boolean;
+  /** Best-fit role locking at capped employers (#434). */
+  companySlots?: CompanySlotBudgetConfig;
+  /** Local daily drain time (HH:mm in profile.timezone). Omit to disable. */
+  dailyDrainTime?: string;
+  /**
+   * Daily caps keyed by platform id (see `platformForUrl()`), e.g.
+   * `{ "linkedin-easy-apply": { "perDay": 40 } }`. An entry here replaces
+   * the built-in default for that platform; a platform with neither is
+   * uncapped.
+   */
+  rateLimits?: Record<string, PlatformRateLimit>;
+  /** How many times a queue item is tried before a `failed` result parks it. Omitted => 3. */
+  maxAttempts?: number;
+  /**
+   * Whether each application goes out with a resume tailored to its listing
+   * (#463). Omitted => `applyProfile.tailoring.enabled`, else false. Either
+   * way the stored resume choice is sent when a tailored one is not ready.
+   */
+  tailorResumePerApplication?: boolean;
+}
+
+/**
  * One row of `evaluateAutoFire()`'s append-only decision log
  * (`autofire_decisions` table, graduated-auto-fire-trust epic) -- written
  * for EVERY evaluation, fired or not, so a config-drift question ("why did
@@ -553,16 +1063,37 @@ export interface AutoFireDecision {
   reasons: string[];
   /** The AutoFireRuleConfig in effect at decision time, or undefined when no per-pair rule was ever loaded (e.g. the kill switch stopped evaluation first). */
   ruleSnapshot?: AutoFireRuleConfig;
+  /** The submit mode this decision was made under (not persisted as its own column; named in `reasons`). Undefined when evaluation stopped before the mode was resolved. */
+  mode?: SubmitMode;
+  /** True when every check passed but `submitPolicy.dryRun` held the submission back. */
+  dryRun?: boolean;
+}
+
+export type Rate = { min?: number; max?: number; unit: "hour" | "month" | "year" };
+
+export interface CompAnomaly {
+  status: "unit-corrected" | "confirmed-extreme" | "flagged-unverified" | "owner-confirmed";
+  triggers: ("hourly-over-1000" | "annual-under-20000" | "monthly-out-of-range" | "text-unit-mismatch")[];
+  originalRate: Rate;
+  correctedRate?: Rate;
+  confidence?: "high" | "medium" | "low";
+  evidenceQuote?: string;
+  reason: string;
+  checkedAt: string;
+  source: "heuristic" | "llm" | "manual";
 }
 
 /** A normalized gig, whatever source it came from. */
 export interface Gig {
+  /** Current resume selection when returned by a resume-aware scan or read surface. */
+  resumeChoice?: ResumeChoice;
   sourceId: string;
   externalId: string;         // stable id within the source (for dedup)
   title: string;
   company?: string;
   url: string;                // the REAL listing url, never a search page
-  rate?: { min?: number; max?: number; unit: "hour" | "month" | "year" };
+  rate?: Rate;
+  compAnomaly?: CompAnomaly;
   weeklyHours?: number;
   remote?: boolean;
   contractToHire?: boolean;
@@ -580,6 +1111,49 @@ export interface Gig {
   employmentType?: "contract" | "fractional" | "full-time";
   stage?: "fresh" | "stale" | "proposed" | "unknown";
   postedAt?: string;          // ISO date
+  /**
+   * When the listing stops taking applications (ISO date or datetime), when
+   * the source states one: a JobPosting's `validThrough`, an RFP or grant
+   * deadline. Unset means the source did not say, never a guess. The daily
+   * brief ranks a listing that closes soon ahead of an equal one that does
+   * not (src/lib/daily/brief.ts).
+   */
+  closesAt?: string;
+  /**
+   * The listing's off-site apply URL, when the source shows one (a LinkedIn
+   * posting whose Apply button leaves LinkedIn, e.g. a Ladders repost). The
+   * store matches it against other boards' listing ids, so the repost and
+   * the direct listing stay one gig (store/gigs.ts linkDuplicateGig).
+   */
+  applyUrl?: string;
+  /**
+   * The board's own match score for this listing (0-100), for boards that
+   * rank every job against a resume and preferences stored on the board
+   * (TalentHop, Jobgether; PANT-1961). Shown beside gigradar's own
+   * `matchScore`; it never feeds the gate, tiering or ranking.
+   */
+  boardMatchScore?: number;
+  /**
+   * The source id of the board that gave `boardMatchScore`. It differs from
+   * `sourceId` when the board's listing merged into the same job stored
+   * from another source. Set by the store; a source need not fill it.
+   */
+  boardMatchSource?: string;
+  /**
+   * True when the source itself shows this posting as closed ("No longer
+   * accepting applications", a board's closed state). A closed gig is never
+   * matched or inserted; recordScan marks a stored one unavailable, even for
+   * an incremental source whose absences prove nothing.
+   */
+  closed?: boolean;
+  /**
+   * True when the board that listed this gig required payment to see it or
+   * to apply (a subscription, a trial, a "premium" upsell; PANT-1965).
+   * gigradar never pays: the gig is kept so the owner sees it and so the
+   * cross-board dedupe knows it, but evaluateAutoFire() refuses it unless
+   * an employer ATS link (`applyUrl`) is known to apply at instead.
+   */
+  paywalled?: boolean;
   description?: string;
   raw?: unknown;              // original payload for debugging
   /**
@@ -684,6 +1258,11 @@ export interface Gig {
  * JSON-stringified in `application_drafts.content` (`src/lib/store/`).
  */
 export interface DraftContent {
+  warnings?: string[];
+  sanitizedChanges?: import("./outbound/sanitize.js").Replacement[];
+  /** Original generated wording, captured on the first applicant edit. */
+  originalWording?: Pick<DraftContent, "coverText" | "answers">;
+  grounding?: DraftGrounding;
   coverText: string;
   answers: Record<string, string>;
   /**
@@ -715,6 +1294,22 @@ export interface DraftContent {
    * falling back to the first one.
    */
   resumeId?: string;
+  /** PANT-1840: why `resumeId` was chosen ("rule 2 matched the title: /\\bai\\b/"), stamped when the draft is staged. */
+  resumeReason?: string;
+  /** Imported career passages provided to the draft model. */
+  profileEvidence?: Array<{ source: string; passage: string; offset: number }>;
+  /** Passage used to select a stored resume by matching document bytes. */
+  resumeChoiceEvidence?: { source: string; passage: string; offset: number };
+  /**
+   * PANT-2012: what the career knowledge graph said about the listing's
+   * requirements. `direct` may be claimed, `crossKnowledge` only framed as
+   * transferable, and `unknown` was neither claimed nor stated as a lack.
+   */
+  careerGraph?: {
+    direct: string[];
+    crossKnowledge: Array<{ from: string; to: string; rationale: string }>;
+    unknown: string[];
+  };
 }
 
 /**

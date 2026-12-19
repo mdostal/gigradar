@@ -86,20 +86,20 @@ function tabButtonClass(active: boolean, enabled: boolean): string {
   return [
     "rounded-md border px-3 py-1.5 text-sm font-medium transition-colors",
     !enabled
-      ? "cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400"
+      ? "cursor-not-allowed border-theme-surface-border bg-theme-surface-raised text-theme-text-dim"
       : active
-        ? "border-brand-accent bg-brand-accent/10 text-brand-accent"
-        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50",
+        ? "border-brand-accent bg-brand-accent/10 text-theme-text"
+        : "border-theme-surface-border-strong bg-theme-surface text-theme-text hover:bg-theme-surface-raised",
   ].join(" ");
 }
 
 function TranscriptLine({ item }: { item: TranscriptItem }) {
   if (item.kind === "advancing") {
-    return <p className="text-xs text-slate-400">Thinking…</p>;
+    return <p className="text-xs text-theme-text-dim">Thinking…</p>;
   }
   if (item.kind === "error") {
     return (
-      <p role="alert" className="text-xs text-red-600">
+      <p role="alert" className="text-xs text-theme-tier-red">
         {item.message}
       </p>
     );
@@ -107,10 +107,10 @@ function TranscriptLine({ item }: { item: TranscriptItem }) {
 
   const { event } = item;
   if (event.type === "read") {
-    return <p className="text-xs text-slate-500">Looked at the page.</p>;
+    return <p className="text-xs text-theme-text-dim">Looked at the page.</p>;
   }
   if (event.type === "read_visual") {
-    return <p className="text-xs text-slate-500">Looked at a screenshot of the page.</p>;
+    return <p className="text-xs text-theme-text-dim">Looked at a screenshot of the page.</p>;
   }
   if (event.type === "click" || event.type === "fill") {
     const verb = event.type === "click" ? "Clicked" : `Filled "${event.value}" into`;
@@ -121,9 +121,9 @@ function TranscriptLine({ item }: { item: TranscriptItem }) {
           ? " (awaiting your approval)"
           : "";
     return (
-      <p className="text-sm text-slate-700">
-        {verb} <code className="text-xs text-slate-500">{event.ref}</code> — {event.reason}
-        <span className="text-slate-400">{status}</span>
+      <p className="text-sm text-theme-text">
+        {verb} <code className="text-xs text-theme-text-dim">{event.ref}</code> — {event.reason}
+        <span className="text-theme-text-dim">{status}</span>
       </p>
     );
   }
@@ -136,40 +136,40 @@ function TranscriptLine({ item }: { item: TranscriptItem }) {
           ? " (awaiting your approval)"
           : "";
     return (
-      <p className="text-sm text-slate-700">
+      <p className="text-sm text-theme-text">
         {verb}{" "}
-        <code className="text-xs text-slate-500">
+        <code className="text-xs text-theme-text-dim">
           ({Math.round(event.x)}, {Math.round(event.y)})
         </code>{" "}
         — {event.reason}
-        <span className="text-slate-400">{status}</span>
+        <span className="text-theme-text-dim">{status}</span>
       </p>
     );
   }
   if (event.type === "invalid_ref") {
     return (
-      <p className="text-xs text-amber-700">
+      <p className="text-xs text-theme-warn-fg">
         Tried to {event.tool} a stale reference — asked it to look again.
       </p>
     );
   }
   if (event.type === "ask_human") {
     return (
-      <p className="text-sm text-slate-800">
+      <p className="text-sm text-theme-text">
         <strong>Question:</strong> {event.question}
         {item.humanAnswer && (
           <>
             <br />
-            <span className="text-slate-500">You answered: {item.humanAnswer}</span>
+            <span className="text-theme-text-dim">You answered: {item.humanAnswer}</span>
           </>
         )}
       </p>
     );
   }
   if (event.type === "done") {
-    return <p className="text-sm font-medium text-green-700">Done — {event.summary}</p>;
+    return <p className="text-sm font-medium text-theme-ok-fg">Done — {event.summary}</p>;
   }
-  return <p className="text-sm font-medium text-amber-700">Reached the turn limit for this session.</p>;
+  return <p className="text-sm font-medium text-theme-warn-fg">Reached the turn limit for this session.</p>;
 }
 
 /**
@@ -196,7 +196,7 @@ type EmbeddedManualState =
   | { status: "ending" }
   | { status: "error"; message: string };
 
-function EmbeddedManualAssist({ sourceId, sources, onSourceIdChange }: { sourceId: string; sources: { id: string; label: string }[]; onSourceIdChange: (id: string) => void }) {
+function EmbeddedManualAssist({ sourceId, sources, onSourceIdChange, gigKey }: { gigKey?: string; sourceId: string; sources: { id: string; label: string }[]; onSourceIdChange: (id: string) => void }) {
   const [state, setState] = useState<EmbeddedManualState>({ status: "idle" });
   const [suggest, setSuggest] = useState<SuggestState>({ status: "idle" });
   const paneRef = useRef<HTMLDivElement>(null);
@@ -219,7 +219,7 @@ function EmbeddedManualAssist({ sourceId, sources, onSourceIdChange }: { sourceI
   async function handleStart() {
     setState({ status: "starting" });
     setSuggest({ status: "idle" });
-    const result = await resolveEmbeddedAssistSessionAction(sourceId);
+    const result = await resolveEmbeddedAssistSessionAction(sourceId, gigKey);
     if (!result.ok) {
       setState({ status: "error", message: result.error });
       return;
@@ -255,15 +255,15 @@ function EmbeddedManualAssist({ sourceId, sources, onSourceIdChange }: { sourceI
 
   if (state.status === "idle" || state.status === "starting" || state.status === "error") {
     return (
-      <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="rounded-lg border border-theme-surface-border bg-theme-surface p-4 shadow-sm">
         <div className="flex flex-wrap items-end gap-3">
-          <label className="flex flex-col gap-1 text-sm text-slate-700">
+          <label className="flex flex-col gap-1 text-sm text-theme-text">
             Source
             <select
               value={sourceId}
               onChange={(e) => onSourceIdChange(e.target.value)}
               disabled={state.status === "starting"}
-              className="rounded-md border border-slate-300 px-2 py-1.5 text-sm text-slate-900"
+              className="rounded-md border border-theme-surface-border-strong px-2 py-1.5 text-sm text-theme-text"
             >
               {sources.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -276,12 +276,12 @@ function EmbeddedManualAssist({ sourceId, sources, onSourceIdChange }: { sourceI
             type="button"
             onClick={() => void handleStart()}
             disabled={state.status === "starting" || !sourceId}
-            className="rounded-md border border-brand-accent bg-brand-accent px-4 py-1.5 text-sm font-medium text-brand-bg transition-colors hover:bg-brand-accent/90 disabled:opacity-50"
+            className="rounded-md border border-brand-accent bg-brand-accent px-4 py-1.5 text-sm font-medium text-theme-accent-ink transition-colors hover:bg-brand-accent/90 disabled:opacity-50"
           >
             {state.status === "starting" ? "Opening…" : "Start"}
           </button>
           {state.status === "error" && (
-            <p role="alert" className="w-full text-xs text-red-600">
+            <p role="alert" className="w-full text-xs text-theme-tier-red">
               {state.message}
             </p>
           )}
@@ -291,32 +291,32 @@ function EmbeddedManualAssist({ sourceId, sources, onSourceIdChange }: { sourceI
   }
 
   return (
-    <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+    <div className="rounded-lg border border-theme-surface-border bg-theme-surface p-4 shadow-sm">
       <div className="flex items-center justify-between gap-3">
-        <p className="text-sm text-slate-600">Sign in / navigate below if needed, then use the suggestions below or refresh them any time.</p>
+        <p className="text-sm text-theme-text-dim">Sign in / navigate below if needed, then use the suggestions below or refresh them any time.</p>
         <button
           type="button"
           onClick={() => void handleDone()}
           disabled={state.status === "ending"}
-          className="whitespace-nowrap rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          className="whitespace-nowrap rounded-md border border-theme-surface-border-strong bg-theme-surface px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised disabled:opacity-50"
         >
           {state.status === "ending" ? "Closing…" : "Done"}
         </button>
       </div>
-      <div ref={paneRef} className="mt-3 h-[600px] w-full rounded-md border border-dashed border-slate-300 bg-slate-50" />
+      <div ref={paneRef} className="mt-3 h-[600px] w-full rounded-md border border-dashed border-theme-surface-border-strong bg-theme-surface-raised" />
 
       <div className="mt-3">
         <button
           type="button"
           onClick={() => void handleRefreshSuggestions()}
           disabled={suggest.status === "loading"}
-          className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          className="rounded-md border border-theme-surface-border-strong bg-theme-surface px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised disabled:opacity-50"
         >
           {suggest.status === "loading" ? "Thinking…" : "Refresh suggestions"}
         </button>
 
         {suggest.status === "error" && (
-          <p role="alert" className="mt-2 text-xs text-red-600">
+          <p role="alert" className="mt-2 text-xs text-theme-tier-red">
             {suggest.message}
           </p>
         )}
@@ -324,12 +324,12 @@ function EmbeddedManualAssist({ sourceId, sources, onSourceIdChange }: { sourceI
         {suggest.status === "success" && (
           <div className="mt-3 flex flex-col gap-2">
             {suggest.suggestions.length === 0 ? (
-              <p className="text-sm text-slate-400">No fields detected to suggest copy for.</p>
+              <p className="text-sm text-theme-text-dim">No fields detected to suggest copy for.</p>
             ) : (
               suggest.suggestions.map((s, i) => (
-                <div key={i} className="rounded-md border border-slate-200 bg-slate-50 p-3">
-                  <p className="text-xs font-semibold text-slate-500">{s.fieldLabel}</p>
-                  <p className="mt-1 text-sm text-slate-800">{s.suggestedValue}</p>
+                <div key={i} className="rounded-md border border-theme-surface-border bg-theme-surface-raised p-3">
+                  <p className="text-xs font-semibold text-theme-text-dim">{s.fieldLabel}</p>
+                  <p className="mt-1 text-sm text-theme-text">{s.suggestedValue}</p>
                 </div>
               ))
             )}
@@ -340,23 +340,6 @@ function EmbeddedManualAssist({ sourceId, sources, onSourceIdChange }: { sourceI
   );
 }
 
-/**
- * gig-detail-embedded-apply-entry-point story. `initialSourceId`/
- * `gigContext` are this component's gig-scoped entry point from
- * gig-detail-panel.tsx (via page.tsx's `searchParams`) -- both optional so
- * every existing way of reaching /profile-assist (the nav link, a bare
- * URL) is completely unchanged.
- *
- * Real, honestly-documented limitation: `initialSourceId` only pre-selects
- * the picker below -- it does not change what the session itself opens.
- * `handleStart()`/`resolveEmbeddedAssistSessionAction()` still resolve and
- * navigate to the SOURCE's registered profile-edit URL
- * (assist-session.ts's `resolveProfileUrl()`), never `gigContext.url`
- * directly -- that resolution is this app's core assist-session logic,
- * out of scope for this wiring-only story to change. `gigContext` is
- * therefore rendered as an informational banner (with its own link to the
- * real listing) rather than fed into the session's own navigation.
- */
 export function ProfileAssistClient({
   sources,
   initialSourceId,
@@ -364,7 +347,7 @@ export function ProfileAssistClient({
 }: {
   sources: { id: string; label: string }[];
   initialSourceId?: string;
-  gigContext?: { url: string; title?: string };
+  gigContext?: { url: string; title?: string; key?: string };
 }) {
   const [tab, setTab] = useState<Tab>("manual");
   const [sourceId, setSourceId] = useState(
@@ -493,7 +476,7 @@ export function ProfileAssistClient({
       return;
     }
 
-    const result = await startAssistSessionAction(sourceId, mode);
+    const result = await startAssistSessionAction(sourceId, mode, gigContext?.key);
     if (!result.ok) {
       setSession({ status: "error", message: result.error });
       return;
@@ -837,13 +820,13 @@ export function ProfileAssistClient({
 
   const startForm = (
     <div className="flex flex-wrap items-end gap-3">
-      <label className="flex flex-col gap-1 text-sm text-slate-700">
+      <label className="flex flex-col gap-1 text-sm text-theme-text">
         Source
         <select
           value={sourceId}
           onChange={(e) => setSourceId(e.target.value)}
           disabled={session.status === "starting"}
-          className="rounded-md border border-slate-300 px-2 py-1.5 text-sm text-slate-900"
+          className="rounded-md border border-theme-surface-border-strong px-2 py-1.5 text-sm text-theme-text"
         >
           {sources.map((s) => (
             <option key={s.id} value={s.id}>
@@ -853,19 +836,19 @@ export function ProfileAssistClient({
         </select>
       </label>
       {isTauri() && tab !== "manual" && (
-        <label className="flex flex-col gap-1 text-sm text-slate-700">
+        <label className="flex flex-col gap-1 text-sm text-theme-text">
           Automation backend
           <select
             value={automationBackend}
             onChange={(e) => setAutomationBackend(e.target.value as "dom" | "vision")}
             disabled={session.status === "starting"}
-            className="rounded-md border border-slate-300 px-2 py-1.5 text-sm text-slate-900"
+            className="rounded-md border border-theme-surface-border-strong px-2 py-1.5 text-sm text-theme-text"
           >
             <option value="dom">DOM (default, fast, never moves your cursor)</option>
             <option value="vision">Vision (fallback -- moves your real cursor while it works)</option>
           </select>
           {automationBackend === "vision" && (
-            <span className="text-xs text-amber-700">
+            <span className="text-xs text-theme-warn-fg">
               Vision mode will move your mouse cursor while it&apos;s running. Stay at your screen while it works.
             </span>
           )}
@@ -875,12 +858,12 @@ export function ProfileAssistClient({
         type="button"
         onClick={handleStart}
         disabled={session.status === "starting" || !sourceId}
-        className="rounded-md border border-brand-accent bg-brand-accent px-4 py-1.5 text-sm font-medium text-brand-bg transition-colors hover:bg-brand-accent/90 disabled:opacity-50"
+        className="rounded-md border border-brand-accent bg-brand-accent px-4 py-1.5 text-sm font-medium text-theme-accent-ink transition-colors hover:bg-brand-accent/90 disabled:opacity-50"
       >
         {session.status === "starting" ? "Opening browser…" : "Start"}
       </button>
       {session.status === "error" && (
-        <p role="alert" className="w-full text-xs text-red-600">
+        <p role="alert" className="w-full text-xs text-theme-tier-red">
           {session.message}
         </p>
       )}
@@ -892,7 +875,7 @@ export function ProfileAssistClient({
       type="button"
       onClick={handleDone}
       disabled={session.status === "ending"}
-      className="whitespace-nowrap rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+      className="whitespace-nowrap rounded-md border border-theme-surface-border-strong bg-theme-surface px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised disabled:opacity-50"
     >
       {session.status === "ending" ? "Closing…" : "Done"}
     </button>
@@ -901,22 +884,23 @@ export function ProfileAssistClient({
   return (
     <div className="mt-6 flex flex-col gap-4">
       {gigContext && (
-        <div className="rounded-lg border border-brand-accent/40 bg-brand-accent/5 p-3 text-sm text-slate-700">
+        <div className="rounded-lg border border-brand-accent/40 bg-brand-accent/5 p-3 text-sm text-theme-text">
           <p>
             Starting profile assist for <strong>{gigContext.title ?? "this gig"}</strong>.{" "}
             <a href={gigContext.url} target="_blank" rel="noreferrer noopener" className="underline underline-offset-2">
               Open the original listing ↗
             </a>
           </p>
-          <p className="mt-1 text-xs text-slate-500">
-            The session below opens this source&apos;s own profile/login page, not this exact listing — keep the
-            listing open in another tab to reference it while you work.
+          <p className="mt-1 text-xs text-theme-text-dim">
+            {gigContext.key
+              ? "Start opens the tracked listing. Follow its application link and review the form before submitting."
+              : "Start opens the source’s profile page. Keep the listing open in another tab for reference."}
           </p>
         </div>
       )}
 
       <div className="flex gap-2" role="tablist" aria-label="Autonomy mode">
-        {TABS.map((t) => (
+        {TABS.filter((t) => !gigContext?.key || t.id === "manual").map((t) => (
           <button
             key={t.id}
             type="button"
@@ -935,15 +919,15 @@ export function ProfileAssistClient({
 
       {tab === "manual" &&
         (isTauri() ? (
-          <EmbeddedManualAssist sourceId={sourceId} sources={sources} onSourceIdChange={setSourceId} />
+          <EmbeddedManualAssist sourceId={sourceId} sources={sources} onSourceIdChange={setSourceId} gigKey={gigContext?.key} />
         ) : (
-          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="rounded-lg border border-theme-surface-border bg-theme-surface p-4 shadow-sm">
             {session.status === "idle" || session.status === "starting" || session.status === "error" ? (
               startForm
             ) : (
               <div className="flex flex-col gap-4">
                 <div className="flex items-center justify-between gap-3">
-                  <p className="text-sm text-slate-600">
+                  <p className="text-sm text-theme-text-dim">
                     A real browser window is open on your desktop — sign in / navigate if needed, then use the
                     suggestions below or refresh them any time.
                   </p>
@@ -955,13 +939,13 @@ export function ProfileAssistClient({
                     type="button"
                     onClick={handleRefreshSuggestions}
                     disabled={suggest.status === "loading" || session.status !== "active"}
-                    className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    className="rounded-md border border-theme-surface-border-strong bg-theme-surface px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised disabled:opacity-50"
                   >
                     {suggest.status === "loading" ? "Thinking…" : "Refresh suggestions"}
                   </button>
 
                   {suggest.status === "error" && (
-                    <p role="alert" className="mt-2 text-xs text-red-600">
+                    <p role="alert" className="mt-2 text-xs text-theme-tier-red">
                       {suggest.message}
                     </p>
                   )}
@@ -969,12 +953,12 @@ export function ProfileAssistClient({
                   {suggest.status === "success" && (
                     <div className="mt-3 flex flex-col gap-2">
                       {suggest.suggestions.length === 0 ? (
-                        <p className="text-sm text-slate-400">No fields detected to suggest copy for.</p>
+                        <p className="text-sm text-theme-text-dim">No fields detected to suggest copy for.</p>
                       ) : (
                         suggest.suggestions.map((s, i) => (
-                          <div key={i} className="rounded-md border border-slate-200 bg-slate-50 p-3">
-                            <p className="text-xs font-semibold text-slate-500">{s.fieldLabel}</p>
-                            <p className="mt-1 text-sm text-slate-800">{s.suggestedValue}</p>
+                          <div key={i} className="rounded-md border border-theme-surface-border bg-theme-surface-raised p-3">
+                            <p className="text-xs font-semibold text-theme-text-dim">{s.fieldLabel}</p>
+                            <p className="mt-1 text-sm text-theme-text">{s.suggestedValue}</p>
                           </div>
                         ))
                       )}
@@ -987,13 +971,13 @@ export function ProfileAssistClient({
         ))}
 
       {(tab === "guided" || tab === "full-auto") && (
-        <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="rounded-lg border border-theme-surface-border bg-theme-surface p-4 shadow-sm">
           {session.status === "idle" || session.status === "starting" || session.status === "error" ? (
             startForm
           ) : session.status === "active" && session.isEmbedded ? (
             <div className="flex flex-col gap-4">
               <div className="flex items-center justify-between gap-3">
-                <p className="text-sm text-slate-600">
+                <p className="text-sm text-theme-text-dim">
                   {tab === "guided"
                     ? "The session is embedded below — every proposed action needs your approval below before it happens."
                     : "The session is embedded below — the LLM acts on it directly. It'll pause and ask if it's unsure."}
@@ -1002,10 +986,10 @@ export function ProfileAssistClient({
               </div>
 
               <div className="grid grid-cols-2 gap-4">
-                <div ref={guidedPaneRef} className="h-[600px] w-full rounded-md border border-dashed border-slate-300 bg-slate-50" />
-                <div className="flex flex-col gap-2 rounded-md border border-slate-200 bg-slate-50 p-3">
+                <div ref={guidedPaneRef} className="h-[600px] w-full rounded-md border border-dashed border-theme-surface-border-strong bg-theme-surface-raised" />
+                <div className="flex flex-col gap-2 rounded-md border border-theme-surface-border bg-theme-surface-raised p-3">
                   {transcript.length === 0 ? (
-                    <p className="text-xs text-slate-400">Starting…</p>
+                    <p className="text-xs text-theme-text-dim">Starting…</p>
                   ) : (
                     transcript.map((item, i) => <TranscriptLine key={i} item={item} />)
                   )}
@@ -1013,8 +997,8 @@ export function ProfileAssistClient({
               </div>
 
               {pendingEvent && (
-                <div className="rounded-md border border-amber-300 bg-amber-50 p-3">
-                  <p className="text-sm text-amber-900">
+                <div className="rounded-md border border-theme-warn-border bg-theme-warn-bg p-3">
+                  <p className="text-sm text-theme-warn-fg">
                     Proposed: {pendingEvent.type === "click" || pendingEvent.type === "click_at" ? "click" : "fill"}{" "}
                     <code className="text-xs">{"x" in pendingEvent ? `(${Math.round(pendingEvent.x)}, ${Math.round(pendingEvent.y)})` : pendingEvent.ref}</code>
                     {(pendingEvent.type === "fill" || pendingEvent.type === "fill_at") && (
@@ -1025,7 +1009,7 @@ export function ProfileAssistClient({
                           type="text"
                           value={editValue}
                           onChange={(e) => setEditValue(e.target.value)}
-                          className="rounded border border-slate-300 px-1.5 py-0.5 text-sm"
+                          className="rounded border border-theme-surface-border-strong px-1.5 py-0.5 text-sm"
                         />
                       </>
                     )}
@@ -1036,14 +1020,14 @@ export function ProfileAssistClient({
                     <button
                       type="button"
                       onClick={() => handleApproval(true, pendingEvent.type === "fill" || pendingEvent.type === "fill_at")}
-                      className="rounded-md border border-green-600 bg-green-600 px-3 py-1 text-sm font-medium text-white hover:bg-green-700"
+                      className="rounded-md border border-theme-ok-border bg-green-600 px-3 py-1 text-sm font-medium text-white hover:bg-green-700"
                     >
                       Approve
                     </button>
                     <button
                       type="button"
                       onClick={() => handleApproval(false, false)}
-                      className="rounded-md border border-slate-300 bg-white px-3 py-1 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                      className="rounded-md border border-theme-surface-border-strong bg-theme-surface px-3 py-1 text-sm font-medium text-theme-text hover:bg-theme-surface-raised"
                     >
                       Reject
                     </button>
@@ -1052,21 +1036,21 @@ export function ProfileAssistClient({
               )}
 
               {pendingQuestion && (
-                <div className="rounded-md border border-blue-300 bg-blue-50 p-3">
-                  <p className="text-sm text-blue-900">{pendingQuestion}</p>
+                <div className="rounded-md border border-theme-info-border bg-theme-info-bg p-3">
+                  <p className="text-sm text-theme-info-fg">{pendingQuestion}</p>
                   <div className="mt-2 flex gap-2">
                     <input
                       type="text"
                       value={humanAnswer}
                       onChange={(e) => setHumanAnswer(e.target.value)}
                       placeholder="Your answer…"
-                      className="flex-1 rounded-md border border-slate-300 px-2 py-1 text-sm"
+                      className="flex-1 rounded-md border border-theme-surface-border-strong px-2 py-1 text-sm"
                     />
                     <button
                       type="button"
                       onClick={handleAnswerHuman}
                       disabled={!humanAnswer.trim()}
-                      className="whitespace-nowrap rounded-md border border-brand-accent bg-brand-accent px-3 py-1 text-sm font-medium text-brand-bg disabled:opacity-50"
+                      className="whitespace-nowrap rounded-md border border-brand-accent bg-brand-accent px-3 py-1 text-sm font-medium text-theme-accent-ink disabled:opacity-50"
                     >
                       Answer
                     </button>
@@ -1077,7 +1061,7 @@ export function ProfileAssistClient({
           ) : (
             <div className="flex flex-col gap-4">
               <div className="flex items-center justify-between gap-3">
-                <p className="text-sm text-slate-600">
+                <p className="text-sm text-theme-text-dim">
                   {viewMode === "embedded"
                     ? agentEngaged
                       ? "A live view of the session below (auto-refreshes as the agent acts) — click \"Pause agent\" any time to drive it yourself instead."
@@ -1091,7 +1075,7 @@ export function ProfileAssistClient({
                     <button
                       type="button"
                       onClick={handleToggleAgentEngaged}
-                      className="whitespace-nowrap rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                      className="whitespace-nowrap rounded-md border border-theme-surface-border-strong bg-theme-surface px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised"
                     >
                       {agentEngaged ? "Pause agent" : "Let agent drive"}
                     </button>
@@ -1104,7 +1088,7 @@ export function ProfileAssistClient({
                       setAgentEngaged(next !== "embedded");
                       if (next === "embedded" && session.status === "active") void refreshScreenshot(session.sessionId);
                     }}
-                    className="whitespace-nowrap rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                    className="whitespace-nowrap rounded-md border border-theme-surface-border-strong bg-theme-surface px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised"
                   >
                     {viewMode === "embedded" ? "Switch to native window" : "Switch to embedded view"}
                   </button>
@@ -1119,13 +1103,13 @@ export function ProfileAssistClient({
                       type="button"
                       onClick={() => session.status === "active" && void refreshScreenshot(session.sessionId)}
                       disabled={screenshot.status === "loading" || session.status !== "active"}
-                      className="self-start rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      className="self-start rounded-md border border-theme-surface-border-strong bg-theme-surface px-3 py-1.5 text-sm font-medium text-theme-text hover:bg-theme-surface-raised disabled:opacity-50"
                     >
                       {screenshot.status === "loading" ? "Refreshing…" : "Refresh"}
                     </button>
-                    <div className="flex min-h-[300px] items-center justify-center rounded-md border border-slate-200 bg-slate-50 p-2">
+                    <div className="flex min-h-[300px] items-center justify-center rounded-md border border-theme-surface-border bg-theme-surface-raised p-2">
                       {screenshot.status === "error" ? (
-                        <p role="alert" className="p-3 text-xs text-red-600">
+                        <p role="alert" className="p-3 text-xs text-theme-tier-red">
                           {screenshot.message}
                         </p>
                       ) : screenshot.dataUrl ? (
@@ -1137,7 +1121,7 @@ export function ProfileAssistClient({
                           className={`w-full rounded ${runningRef.current ? "cursor-wait" : "cursor-pointer"}`}
                         />
                       ) : (
-                        <p className="text-xs text-slate-400">Loading…</p>
+                        <p className="text-xs text-theme-text-dim">Loading…</p>
                       )}
                     </div>
                     <div className="flex gap-2">
@@ -1150,13 +1134,13 @@ export function ProfileAssistClient({
                         }}
                         placeholder="Click a field above, then type here…"
                         aria-label="Text to type into the embedded session"
-                        className="flex-1 rounded-md border border-slate-300 px-2 py-1 text-sm"
+                        className="flex-1 rounded-md border border-theme-surface-border-strong px-2 py-1 text-sm"
                       />
                       <button
                         type="button"
                         onClick={() => void handleEmbeddedType()}
                         disabled={!humanTypeText || session.status !== "active"}
-                        className="whitespace-nowrap rounded-md border border-slate-300 bg-white px-3 py-1 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                        className="whitespace-nowrap rounded-md border border-theme-surface-border-strong bg-theme-surface px-3 py-1 text-sm font-medium text-theme-text hover:bg-theme-surface-raised disabled:opacity-50"
                       >
                         Type
                       </button>
@@ -1164,9 +1148,9 @@ export function ProfileAssistClient({
                   </div>
                 )}
 
-                <div className="flex flex-col gap-2 rounded-md border border-slate-200 bg-slate-50 p-3">
+                <div className="flex flex-col gap-2 rounded-md border border-theme-surface-border bg-theme-surface-raised p-3">
                   {transcript.length === 0 ? (
-                    <p className="text-xs text-slate-400">Starting…</p>
+                    <p className="text-xs text-theme-text-dim">Starting…</p>
                   ) : (
                     transcript.map((item, i) => <TranscriptLine key={i} item={item} />)
                   )}
@@ -1174,8 +1158,8 @@ export function ProfileAssistClient({
               </div>
 
               {pendingEvent && (
-                <div className="rounded-md border border-amber-300 bg-amber-50 p-3">
-                  <p className="text-sm text-amber-900">
+                <div className="rounded-md border border-theme-warn-border bg-theme-warn-bg p-3">
+                  <p className="text-sm text-theme-warn-fg">
                     Proposed: {pendingEvent.type === "click" || pendingEvent.type === "click_at" ? "click" : "fill"}{" "}
                     <code className="text-xs">{"x" in pendingEvent ? `(${Math.round(pendingEvent.x)}, ${Math.round(pendingEvent.y)})` : pendingEvent.ref}</code>
                     {(pendingEvent.type === "fill" || pendingEvent.type === "fill_at") && (
@@ -1186,7 +1170,7 @@ export function ProfileAssistClient({
                           type="text"
                           value={editValue}
                           onChange={(e) => setEditValue(e.target.value)}
-                          className="rounded border border-slate-300 px-1.5 py-0.5 text-sm"
+                          className="rounded border border-theme-surface-border-strong px-1.5 py-0.5 text-sm"
                         />
                       </>
                     )}
@@ -1197,14 +1181,14 @@ export function ProfileAssistClient({
                     <button
                       type="button"
                       onClick={() => handleApproval(true, pendingEvent.type === "fill" || pendingEvent.type === "fill_at")}
-                      className="rounded-md border border-green-600 bg-green-600 px-3 py-1 text-sm font-medium text-white hover:bg-green-700"
+                      className="rounded-md border border-theme-ok-border bg-green-600 px-3 py-1 text-sm font-medium text-white hover:bg-green-700"
                     >
                       Approve
                     </button>
                     <button
                       type="button"
                       onClick={() => handleApproval(false, false)}
-                      className="rounded-md border border-slate-300 bg-white px-3 py-1 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                      className="rounded-md border border-theme-surface-border-strong bg-theme-surface px-3 py-1 text-sm font-medium text-theme-text hover:bg-theme-surface-raised"
                     >
                       Reject
                     </button>
@@ -1213,21 +1197,21 @@ export function ProfileAssistClient({
               )}
 
               {pendingQuestion && (
-                <div className="rounded-md border border-blue-300 bg-blue-50 p-3">
-                  <p className="text-sm text-blue-900">{pendingQuestion}</p>
+                <div className="rounded-md border border-theme-info-border bg-theme-info-bg p-3">
+                  <p className="text-sm text-theme-info-fg">{pendingQuestion}</p>
                   <div className="mt-2 flex gap-2">
                     <input
                       type="text"
                       value={humanAnswer}
                       onChange={(e) => setHumanAnswer(e.target.value)}
                       placeholder="Your answer…"
-                      className="flex-1 rounded-md border border-slate-300 px-2 py-1 text-sm"
+                      className="flex-1 rounded-md border border-theme-surface-border-strong px-2 py-1 text-sm"
                     />
                     <button
                       type="button"
                       onClick={handleAnswerHuman}
                       disabled={!humanAnswer.trim()}
-                      className="whitespace-nowrap rounded-md border border-brand-accent bg-brand-accent px-3 py-1 text-sm font-medium text-brand-bg disabled:opacity-50"
+                      className="whitespace-nowrap rounded-md border border-brand-accent bg-brand-accent px-3 py-1 text-sm font-medium text-theme-accent-ink disabled:opacity-50"
                     >
                       Answer
                     </button>

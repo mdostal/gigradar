@@ -45,6 +45,8 @@ vi.mock("../../config/llm-client.js", async (importOriginal) => {
 
 import { NoOutputGeneratedError } from "ai";
 
+import { importProfileSnapshot } from "../../accounts/import-profile.js";
+import { closeDb, getDb } from "../../store/db.js";
 import { detectLoginWall, extractProfile, htmlToText } from "../extract.js";
 
 const mockFetch = vi.fn();
@@ -744,4 +746,26 @@ describe("fetchAndExtractLink(): legitimate public URL happy path is unchanged (
     const [, fetchOptions] = mockFetch.mock.calls[0] as [string, RequestInit | undefined];
     expect(fetchOptions?.signal).toBeInstanceOf(AbortSignal);
   });
+});
+
+it("imports an invented personal site by plain fetch", async () => {
+  const profileUrl = "https://invented-profile.example/about";
+  mockFetch.mockResolvedValue(new Response(
+    '<main><h1>Invented Engineering Lead</h1><p itemprop="description">Example portfolio.</p></main>',
+    { headers: { "content-type": "text/html" } },
+  ));
+  const db = getDb({ path: ":memory:" });
+  try {
+    const result = await importProfileSnapshot({ accountId: "website-example", fetchWebsite: true }, {
+      db,
+      raw: { accounts: [{ id: "website-example", platform: "website", profileUrl }] },
+    });
+    expect(mockFetch).toHaveBeenCalledWith(profileUrl, { signal: expect.any(AbortSignal), redirect: "manual" });
+    expect(result.latestViews).toMatchObject([{
+      view: "public", url: profileUrl, fields: { headline: "Invented Engineering Lead", summary: "Example portfolio." },
+    }]);
+    expect(mockGenerateText).not.toHaveBeenCalled();
+  } finally {
+    closeDb();
+  }
 });

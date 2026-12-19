@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<body>
+  <header><nav><a href="/jobs/matches">Matches</a> <a href="/premium">Upgrade to Premium</a></nav></header>
+  <main>
+    <ol class="apply-steps"><li >Resume</li><li >Contact</li><li >Employment</li><li >Eligibility</li><li aria-current="step">Self-identification</li><li >Review</li></ol>
+    <form id="apply-form">
+      <h2>Voluntary self-identification</h2>
+      <p>Answering is voluntary and does not affect your application.</p>
+      <label for="gender">Gender</label>
+      <select id="gender" name="gender" required>
+        <option value="" selected>Select</option>
+        <option value="female">Female</option>
+        <option value="male">Male</option>
+        <option value="non-binary">Non-binary</option>
+        <option value="decline-to-self-identify">Decline to self-identify</option>
+      </select>
+      <label for="veteran">Veteran status</label>
+      <select id="veteran" name="veteran" required>
+        <option value="" selected>Select</option>
+        <option value="i-am-a-protected-veteran">I am a protected veteran</option>
+        <option value="i-am-not-a-protected-veteran">I am not a protected veteran</option>
+        <option value="decline-to-self-identify">Decline to self-identify</option>
+      </select>
+      <label for="disability">Disability status</label>
+      <select id="disability" name="disability" required>
+        <option value="" selected>Select</option>
+        <option value="yes,-i-have-a-disability">Yes, I have a disability</option>
+        <option value="no,-i-do-not-have-a-disability">No, I do not have a disability</option>
+        <option value="decline-to-self-identify">Decline to self-identify</option>
+      </select>
+      <button type="submit" id="next">Review application</button>
+    </form>
+  </main>
+</body>
+</html>

@@ -1,0 +1,16 @@
+[Unit]
+Description=GigRadar sweep scheduler (%i)
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/pantheon/state/gigradar
+
+[Service]
+Type=exec
+User=%i
+WorkingDirectory=/pantheon/state/gigradar/current
+ExecStart=/bin/bash /pantheon/state/gigradar/current/deploy/systemd/run.sh scheduler
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

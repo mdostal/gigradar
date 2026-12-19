@@ -1,0 +1,12 @@
+[Unit]
+Description=Import the LinkedIn queue and applications log into GigRadar (%i)
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/pantheon/state/gigradar
+
+[Service]
+Type=oneshot
+User=%i
+WorkingDirectory=/pantheon/state/gigradar/current
+ExecStart=/bin/bash /pantheon/state/gigradar/current/deploy/systemd/run.sh import
+TimeoutStartSec=15min

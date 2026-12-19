@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { groupPillHref, NAV_LINKS } from "../nav-header";
+import { existsSync } from "node:fs";
+import { NAV_LINKS } from "../nav-header";
 
 // nav-header.tsx itself is a Client Component (usePathname() for
 // active-link highlighting, dashboard-styling-pass) — this repo has no
@@ -8,29 +9,25 @@ import { groupPillHref, NAV_LINKS } from "../nav-header";
 // into plain data). NAV_LINKS is that contract: the links NavHeader()
 // maps over to render <Link>s, so asserting on it here is equivalent to
 // asserting the rendered links/hrefs without needing a DOM.
-// `/drafts` was added by the `draft-review-ui` story
-// (`assisted-apply-drafting` epic); `/issues` by the `notifications-epic`;
-// `/profile-assist` by the `profile-assist` epic; `/chat` by the
-// `agent-chat` epic; `/setup` by the `setup-wizard` story
-// (`product-review-followups` epic); `/today` by the `daily-shortlist-page`
-// story (`gigradar-command-center` epic) -- sits right after Dashboard,
-// the fast daily-check-in counterpart to Dashboard's full working view.
-// `/metrics` by the `metrics-page` story (same epic) -- the founding
-// "weekly throughput overview" success criterion, sits right after Today.
+// PANT-1559 dropped the dashboard pages for T3: "/" is the local fallback
+// page (it carries issues, connections, automation, drafts), and the rest
+// are the pages that still have no T3 equivalent.
 describe("NAV_LINKS", () => {
-  it("has working links to /, /gigs, /today, /metrics, /drafts, /profile-assist, /chat, /issues, /setup, and /config, in that order", () => {
+  it("links to the 5 consolidated Next-Gen GigRadar surfaces, Today first", () => {
     expect(NAV_LINKS).toEqual([
-      { href: "/", label: "Dashboard" },
-      { href: "/gigs", label: "All Gigs" },
-      { href: "/today", label: "Today" },
-      { href: "/metrics", label: "Metrics" },
-      { href: "/drafts", label: "Drafts" },
-      { href: "/profile-assist", label: "Profile assist" },
-      { href: "/chat", label: "Chat" },
-      { href: "/issues", label: "Issues" },
-      { href: "/setup", label: "Setup" },
-      { href: "/config", label: "Config" },
+      { href: "/", label: "Today" },
+      { href: "/pipeline", label: "Pipeline" },
+      { href: "/engagements", label: "Engagements" },
+      { href: "/profile", label: "Profile" },
+      { href: "/settings", label: "Settings" },
     ]);
+  });
+
+  it("every link has a page file under src/app", () => {
+    for (const link of NAV_LINKS) {
+      const dir = link.href === "/" ? "src/app" : `src/app${link.href}`;
+      expect(existsSync(`${dir}/page.tsx`), link.href).toBe(true);
+    }
   });
 
   it("every link has a non-empty href and label", () => {
@@ -38,39 +35,5 @@ describe("NAV_LINKS", () => {
       expect(link.href.length).toBeGreaterThan(0);
       expect(link.label.length).toBeGreaterThan(0);
     }
-  });
-});
-
-// group-switcher-links-to-gigs-not-dashboard story: owner's own words, "the
-// all groups seems to be ALL GIGS" -- the pills were always linking to the
-// Dashboard route family regardless of the current page.
-describe("groupPillHref", () => {
-  it("links 'All Groups' to /gigs while already on /gigs", () => {
-    expect(groupPillHref("/gigs", null)).toBe("/gigs");
-  });
-
-  it("links a specific group to /${groupId}/gigs while on /gigs", () => {
-    expect(groupPillHref("/gigs", "full-time")).toBe("/full-time/gigs");
-  });
-
-  it("links 'All Groups' to /gigs while on a per-group gigs route", () => {
-    expect(groupPillHref("/fractional-hourly/gigs", null)).toBe("/gigs");
-  });
-
-  it("links a specific group to its own /${groupId}/gigs while on another group's gigs route", () => {
-    expect(groupPillHref("/fractional-hourly/gigs", "full-time")).toBe("/full-time/gigs");
-  });
-
-  it("links 'All Groups' to / (Dashboard) while on the Dashboard", () => {
-    expect(groupPillHref("/", null)).toBe("/");
-  });
-
-  it("links a specific group to /${groupId} (Dashboard) while on the Dashboard", () => {
-    expect(groupPillHref("/", "full-time")).toBe("/full-time");
-  });
-
-  it("falls back to Dashboard-family links on a route with no per-group equivalent (e.g. /today)", () => {
-    expect(groupPillHref("/today", null)).toBe("/");
-    expect(groupPillHref("/today", "full-time")).toBe("/full-time");
   });
 });

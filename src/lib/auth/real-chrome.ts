@@ -155,6 +155,89 @@ function killByUserDataDir(userDataDir: string): void {
   }
 }
 
+/** True if any process's command line still contains this exact `--user-data-dir=<userDataDir>` flag. Best-effort: `pgrep` missing/unusable is treated as "can't tell, assume clean" -- never blocks/escalates on an inconclusive check. */
+function anyProcessStillMatches(userDataDir: string): boolean {
+  try {
+    return spawnSync("pgrep", ["-f", `--user-data-dir=${userDataDir}`], { stdio: "ignore" }).status === 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * real-chrome-leak-proof-cleanup story (2026-09-15, owner's own real,
+ * live-reproduced incident: session-keepalive-refresh's 10-minute cadence
+ * turned this file's OWN already-documented "process.kill() doesn't
+ * reliably terminate the real Chrome process" quirk from a rare cosmetic
+ * straggler into a genuine, cumulative memory leak -- 5 real, fully-alive
+ * orphaned Chrome instances, each with a full GPU/network/storage/
+ * renderer/audio helper swarm, silently accumulated over 3-4 days,
+ * eventually exhausting system memory and taking the packaged app down
+ * with it. Owner's own explicit direction: "i cannot make it a restart --
+ * that's a hack" / "i need this to work as a long lived app" -- this is a
+ * REAL fix to the cleanup's own reliability, not a periodic sweep papering
+ * over it.
+ *
+ * `process.kill()` + the immediate `pkill -f` sweep above are BOTH sent
+ * synchronously before this function returns (unchanged, so no caller's
+ * own signature/await behavior changes) -- but neither is a GUARANTEE, per
+ * this file's own header comment on the real macOS re-parenting quirk. This
+ * schedules ONE follow-up check, `VERIFY_DELAY_MS` later, that re-greps
+ * for any surviving process matching this exact `--user-data-dir` flag
+ * (immune to the same PID-drift problem, same as the first sweep) and, if
+ * one is STILL alive, escalates with a second `pkill -f` sweep and logs a
+ * real warning (now actually visible, thanks to the real-app-
+ * diagnosability epic's own logging fixes) rather than silently letting it
+ * keep running. A one-shot temp dir's removal is ALSO deferred into this
+ * same follow-up when a straggler was found, rather than unlinking it out
+ * from under a process that's still actually using it.
+ */
+const VERIFY_DELAY_MS = 3_000;
+
+function verifyAndEscalate(handle: RealChromeHandle): void {
+  setTimeout(() => {
+    if (!anyProcessStillMatches(handle.userDataDir)) {
+      // Clean now. The common case: the dir was already removed
+      // synchronously in closeRealChrome() when no straggler was detected
+      // at THAT check. But a straggler present at the synchronous check
+      // (deferring removal, see closeRealChrome() below) that's cleared by
+      // the time THIS delayed check runs still needs its removal done here
+      // -- rmSync's own recursive+force behavior makes this a harmless
+      // no-op if it was, in fact, already removed synchronously.
+      if (!handle.persistent) {
+        try {
+          fs.rmSync(handle.userDataDir, { recursive: true, force: true });
+        } catch {
+          // best-effort
+        }
+      }
+      return;
+    }
+    console.warn(
+      `${MODULE_PREFIX}: a real Chrome process for "${handle.userDataDir}" survived its initial kill -- escalating with a second sweep.`,
+    );
+    killByUserDataDir(handle.userDataDir);
+    if (!handle.persistent) {
+      try {
+        fs.rmSync(handle.userDataDir, { recursive: true, force: true });
+      } catch {
+        // best-effort
+      }
+    }
+    // One more check, purely for an honest log record -- never a further
+    // retry loop (a process that survives TWO SIGKILL sweeps 3+ seconds
+    // apart is a genuinely exceptional case worth a human's attention, not
+    // something to keep silently hammering).
+    setTimeout(() => {
+      if (anyProcessStillMatches(handle.userDataDir)) {
+        console.warn(
+          `${MODULE_PREFIX}: a real Chrome process for "${handle.userDataDir}" is STILL alive after two kill sweeps -- may need a manual "killall 'Google Chrome'" or a machine restart.`,
+        );
+      }
+    }, VERIFY_DELAY_MS);
+  }, VERIFY_DELAY_MS);
+}
+
 /** How long to wait for the spawned Chrome's CDP endpoint to answer before giving up. */
 const READY_TIMEOUT_MS = 15_000;
 const READY_POLL_INTERVAL_MS = 200;
@@ -176,6 +259,24 @@ export interface SpawnRealChromeOptions {
    * one-shot, disposable profile instead.
    */
   persistent?: boolean;
+  /**
+   * real-chrome-unattended-self-heal story (real-chrome-session-sharing
+   * epic follow-up). Default `false` (a real, visible window — today's
+   * original, only behavior). `true` adds `--headless=new` to the spawn
+   * args -- Chrome's modern headless mode, distinct from the old
+   * `--headless` this project has never used. Still the SAME real,
+   * directly-spawned Chrome binary with NONE of `chromium.launch()`'s
+   * automation flags (`--enable-automation`, `navigator.webdriver=true`)
+   * -- this file's own header comment already identifies THOSE flags,
+   * not headless-ness itself, as what Google's (and by the same
+   * mechanism, Cloudflare's) bot detection actually keys on. Lets an
+   * UNATTENDED caller (browser-session.ts's withBrowserSession(),
+   * `attended: false`) reach this real, non-fingerprinted Chrome without
+   * ever popping a visible window -- see that module's own doc comment
+   * for why unattended callers were previously unable to reach this tier
+   * at all.
+   */
+  headless?: boolean;
 }
 
 /** Resolves the real Chrome binary path for the current platform, or throws a specific, actionable error -- never a silent fallback. See this file's header comment. */
@@ -251,6 +352,7 @@ export async function spawnRealChrome(opts: SpawnRealChromeOptions = {}): Promis
       `--user-data-dir=${userDataDir}`,
       "--no-first-run",
       "--no-default-browser-check",
+      ...(opts.headless ? ["--headless=new"] : []),
     ],
     { stdio: "ignore" },
   );
@@ -291,6 +393,13 @@ export async function attachToRealChrome(cdpPort: number): Promise<Browser> {
  * has already exited on its own (e.g. the user quit the window directly) —
  * both the kill and the directory removal swallow their own errors, since
  * there is nothing more to clean up in either case.
+ *
+ * real-chrome-leak-proof-cleanup story: also schedules verifyAndEscalate()
+ * (see its own doc comment) as a real, self-healing follow-up rather than
+ * trusting the synchronous kill+pkill sweep above unconditionally — this
+ * function's own signature/callers are unchanged (still synchronous,
+ * fire-and-forget), but a straggler this sweep misses no longer survives
+ * silently and indefinitely.
  */
 export function closeRealChrome(handle: RealChromeHandle): void {
   try {
@@ -301,13 +410,145 @@ export function closeRealChrome(handle: RealChromeHandle): void {
   // Belt-and-suspenders — see killByUserDataDir()'s own doc comment for why
   // the call above alone isn't reliable enough to trust on its own.
   killByUserDataDir(handle.userDataDir);
+  verifyAndEscalate(handle);
 
   if (handle.persistent) return;
+  // A one-shot temp dir already confirmed clear right now is removed
+  // immediately, unchanged from this function's original behavior. If a
+  // straggler is STILL alive at this exact instant (rare -- the two sweeps
+  // above just fired), leave the directory alone; verifyAndEscalate()'s own
+  // follow-up removes it once the straggler is confirmed dead, rather than
+  // unlinking storage out from under a process that may still be using it.
+  if (anyProcessStillMatches(handle.userDataDir)) return;
   try {
     fs.rmSync(handle.userDataDir, { recursive: true, force: true });
   } catch {
     // already removed, or was never created
   }
+}
+
+// -----------------------------------------------------------------------
+// real-chrome-session-sharing epic, cross-module-real-chrome-registry
+// story. THE OTHER HALF of the owner's real, live complaint ("it can get
+// multiple browsers and multiple instances open at once rather than shared
+// login and one thing at a time"): session-capture.ts,
+// verification-copilot-session.ts, and assist-session.ts each independently
+// call spawnRealChrome(), and the ONLY cross-module coordination was
+// Chrome's own SingletonLock file on the shared profile directory
+// (isProfileLocked() above). If a second real-chrome consumer (any of the
+// three modules, for any sourceId) called spawnRealChrome() while a first
+// was still live, it would see the profile locked and silently fall back
+// to a fresh, DISPOSABLE, completely separate Chrome process/profile —
+// exactly the "multiple browsers, multiple instances, no shared login"
+// symptom, since a disposable profile shares nothing with the persistent
+// one.
+//
+// acquireRealChrome()/releaseRealChrome() below are a thin, REFCOUNTED
+// layer on top of spawnRealChrome()/attachToRealChrome()/closeRealChrome()
+// (none of which change) — GLOBALTHIS-PINNED, same HMR-survival reasoning
+// as every other in-memory session map in this codebase (see
+// session-capture.ts's file-header comment for the canonical explanation).
+// A second concurrent acquireRealChrome() call, while a first persistent
+// session is still live, gets back the SAME already-attached Browser
+// connection (refCount incremented) instead of spawning a competing
+// process — the caller then opens its OWN page/tab in that shared browser
+// for its own specific flow, so two genuinely concurrent flows (e.g. one
+// issue's "Open browser to help clear it" while a different issue's
+// Capture Login is still open) share ONE real window with multiple tabs,
+// not two separate windows with two separate logins. releaseRealChrome()
+// only actually closes the browser once every acquirer has released it.
+//
+// A DISPOSABLE handle (spawnRealChrome() itself already fell back because
+// the persistent profile was locked by something this registry doesn't
+// track — e.g. a genuinely external, non-gigradar Chrome instance holding
+// that exact profile dir, an edge case real-chrome.ts's own header comment
+// already accepts as a v1 risk) is never registered here — it's a one-off,
+// closed directly by its own sole caller, unchanged from today's behavior.
+// -----------------------------------------------------------------------
+
+interface SharedPersistentEntry {
+  handle: RealChromeHandle;
+  browser: Browser;
+  refCount: number;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- deliberate untyped globalThis cast; see session-capture.ts's file header for why this exact idiom is required.
+const sharedState: { current: SharedPersistentEntry | null } = ((globalThis as any).__gigradarSharedRealChrome ??= {
+  current: null,
+});
+
+/**
+ * Acquires a real Chrome browser connection: reuses the currently-live
+ * shared persistent session (incrementing its refcount) if one exists and
+ * is still connected, otherwise spawns a fresh one via spawnRealChrome() +
+ * attachToRealChrome() exactly as every existing call site already did.
+ * Every caller MUST pair this with exactly one releaseRealChrome() call
+ * (never call closeRealChrome()/browser.close() directly on a handle
+ * acquired this way — see releaseRealChrome()'s own doc comment).
+ */
+export async function acquireRealChrome(): Promise<{ handle: RealChromeHandle; browser: Browser }> {
+  const existing = sharedState.current;
+  if (existing) {
+    if (existing.browser.isConnected()) {
+      existing.refCount += 1;
+      return { handle: existing.handle, browser: existing.browser };
+    }
+    // Stale — the shared browser disconnected without going through
+    // releaseRealChrome() (e.g. the human closed the real Chrome window
+    // directly rather than clicking "Finish"/"Cancel"/"I'm done" in the
+    // app). Drop it so the spawn below replaces it with a fresh one.
+    sharedState.current = null;
+  }
+
+  const handle = await spawnRealChrome();
+  let browser: Browser;
+  try {
+    browser = await attachToRealChrome(handle.cdpPort);
+  } catch (e) {
+    closeRealChrome(handle);
+    throw e;
+  }
+
+  if (handle.persistent) {
+    sharedState.current = { handle, browser, refCount: 1 };
+    // Belt-and-suspenders: if the human closes this window directly, clear
+    // the shared registry entry immediately rather than waiting for the
+    // NEXT acquireRealChrome() call's isConnected() check to notice — a
+    // NAMED listener (never removeAllListeners, per session-capture.ts's
+    // CaptureEntry.disconnectedListener doc comment) that coexists fine
+    // with each individual consumer's OWN disconnect listener.
+    browser.on("disconnected", () => {
+      if (sharedState.current?.browser === browser) sharedState.current = null;
+    });
+  }
+
+  return { handle, browser };
+}
+
+/**
+ * Releases a browser+handle pair acquired via acquireRealChrome(). If it's
+ * the currently-shared persistent session, decrements its refcount and only
+ * actually closes the browser + real Chrome process once every acquirer has
+ * released it (refcount reaches zero) — a still-in-use shared session stays
+ * open for whichever other flow(s) are still using it. A disposable
+ * (non-shared) handle is closed immediately, same as before this registry
+ * existed. Safe to call more than once for the same handle (idempotent,
+ * same posture as closeRealChrome() itself).
+ */
+export async function releaseRealChrome(browser: Browser, handle: RealChromeHandle): Promise<void> {
+  const existing = sharedState.current;
+  if (existing && existing.handle === handle) {
+    existing.refCount -= 1;
+    if (existing.refCount > 0) return; // still in use elsewhere — leave the shared browser open
+    sharedState.current = null;
+  }
+
+  try {
+    await browser.close();
+  } catch {
+    // already closed/closing — nothing more to do.
+  }
+  closeRealChrome(handle);
 }
 
 // -----------------------------------------------------------------------

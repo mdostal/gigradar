@@ -65,10 +65,11 @@
 // — filterStorageStateToAllowlist() still runs after decryption, in the
 // same position, with the same safety-critical semantics, unchanged.
 import fs from "node:fs";
-import { chromium, type Browser, type Page } from "playwright";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { hasAnyEncryptedFile, resolveEnvString } from "../config/load.js";
 import { decrypt, getOrCreateKey, isEncryptedEnvelope, VaultTamperError } from "../security/vault.js";
-import { PORTUNUS_SESSION_ACCOUNT, readSessionViaPortunus, type SessionBackend } from "./session-backend.js";
+import type { SessionBackendId } from "./session-backend.js";
+import { openSessionBackend } from "./session-store.js";
 import { writeStorageStateAtomically } from "./session-capture.js";
 import { isVerificationChallengeContent, VerificationChallengeError } from "../sources/verification-challenge.js";
 import { attachToRealChrome, closeRealChrome, minimizeChromeWindow, spawnRealChrome } from "./real-chrome.js";
@@ -123,7 +124,17 @@ export interface BrowserSessionOptions {
    * story — see session-backend.ts). Omitting this field is byte-identical
    * to explicitly passing `"local"`.
    */
-  sessionBackend?: SessionBackend;
+  sessionBackend?: SessionBackendId;
+  /**
+   * Attach to a browser that is already running and signed in, over the
+   * Chrome DevTools Protocol, instead of starting one (#302): the
+   * endpoint of its remote-debugging port ("http://127.0.0.1:9222"), or an
+   * "env:VAR_NAME" reference to it. When set, no stored session is read
+   * or written and no browser is started or stopped: a tab is opened in
+   * that browser's own profile, used, and closed. The endpoint is never
+   * put in a log line or an error message.
+   */
+  cdpUrl?: string;
   /**
    * REQUIRED per-source origin allowlist (bare domains, e.g.
    * ["app.example.com", "www.example.com"]) — see filterStorageStateToAllowlist().
@@ -160,6 +171,8 @@ export interface BrowserSessionOptions {
    * touch) for exactly the class of bug this guards against recurring.
    */
   attended: boolean;
+  /** Use the captured account only, with no recovery through a different browser profile. */
+  snapshotOnly?: boolean;
 }
 
 /**
@@ -292,7 +305,7 @@ export function isStorageStateShape(value: unknown): value is StorageState {
  * allowlist entry of "example.com". Only an exact hostname match or a
  * proper subdomain (ending in "." + allowedDomain) counts.
  */
-function domainMatchesAllowlist(domain: string, allowedOrigins: string[]): boolean {
+export function domainMatchesAllowlist(domain: string, allowedOrigins: string[]): boolean {
   const normalized = domain.replace(/^\./, "").toLowerCase();
   return allowedOrigins.some((allowed) => {
     const allowedNormalized = allowed.replace(/^\./, "").toLowerCase();
@@ -325,6 +338,72 @@ export function filterStorageStateToAllowlist(storageState: StorageState, allowe
       return domainMatchesAllowlist(hostname, allowedOrigins);
     }),
   };
+}
+
+/**
+ * real-chrome-session-sharing epic, fix-persistent-context-reuse-in-copilot-
+ * and-assist story. Injects an already-filtered `StorageState` into an
+ * EXISTING BrowserContext — the persistent real-Chrome profile's own real
+ * default context (`browser.contexts()[0]`), which already carries whatever
+ * Google/SSO session that profile has accumulated across separate gigradar
+ * launches (see real-chrome.ts's header comment). This exists because
+ * `browser.newContext({ storageState })` — the alternative — always creates
+ * a FRESH, isolated context that discards the persistent profile's own
+ * cookies entirely (live-verified 2026-08-30, ateam-session-lifetime-blocker
+ * story); reusing `contexts()[0]` is the only way that carry-over actually
+ * works, but a context you didn't just construct has no `storageState`
+ * constructor option to seed it with, so this function does by hand what
+ * Playwright's own `newContext({storageState})` does internally:
+ *   - `context.addCookies(storageState.cookies)` — cookies only, one call.
+ *   - for each `storageState.origins[]` entry, opens a throwaway page,
+ *     navigates it to that origin, and `page.evaluate()`s
+ *     `localStorage.setItem(name, value)` for each entry — Playwright's
+ *     BrowserContext has no bulk "set localStorage for this origin" API, so
+ *     this is the same navigate-then-evaluate mechanism Playwright's own
+ *     internals use, just run ourselves against an already-open context.
+ *
+ * A source whose captured session lives entirely in cookies (the common
+ * case) never touches the origins loop at all. A source that also depends
+ * on localStorage-held auth state (e.g. some SPA-style token storage) still
+ * gets it — this was the real gap a cookies-only `addCookies()` call (sufficient
+ * for session-capture.ts's OWN narrower Google-SSO-only seed use, per that
+ * function's own doc comment) would have silently left unaddressed for
+ * verification-copilot-session.ts's and assist-session.ts's REPLAY of a
+ * source's own full previously-captured session, not just a Google seed.
+ *
+ * Best-effort per origin: one origin's navigation failing (e.g. transient
+ * network hiccup, the origin now redirects somewhere unexpected) is logged
+ * and skipped rather than aborting the whole seed — a partially-seeded
+ * session (still has its cookies, missing one origin's localStorage) is
+ * strictly better than throwing away a real, already-open browser window the
+ * human is about to use.
+ */
+export async function applyStorageStateToContext(context: BrowserContext, storageState: StorageState): Promise<void> {
+  if (storageState.cookies.length > 0) {
+    await context.addCookies(storageState.cookies);
+  }
+
+  for (const entry of storageState.origins) {
+    if (entry.localStorage.length === 0) continue;
+    let page: Page | undefined;
+    try {
+      page = await context.newPage();
+      await page.goto(entry.origin);
+      await page.evaluate((items) => {
+        for (const { name, value } of items) {
+          try {
+            window.localStorage.setItem(name, value);
+          } catch {
+            // a specific key rejected (quota, disabled storage, whatever) — best-effort, keep going.
+          }
+        }
+      }, entry.localStorage);
+    } catch (e) {
+      console.warn(`${MODULE_PREFIX}: seeding localStorage for origin "${entry.origin}" failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      await page?.close().catch(() => {});
+    }
+  }
 }
 
 /**
@@ -426,7 +505,16 @@ export async function launchScopedChromium(
  * persistent-real-chrome retry, see below) apart from "the scrape logic
  * failed for an unrelated reason" (never retried here).
  */
-class SessionAuthError extends Error {}
+export class SessionAuthError extends Error {}
+
+/**
+ * The browser named by `settings.cdpUrl` could not be used at all: nothing
+ * answered on the endpoint, or it has no profile open. Says nothing about
+ * whether anyone is signed in, so a caller with another way to read the
+ * page (a saved session, a pasted snapshot) can tell this apart from a
+ * sign-in wall and from a scrape that broke.
+ */
+export class BrowserAttachError extends Error {}
 
 /**
  * Navigates `page` to `url`, runs the shared verification-challenge check
@@ -466,6 +554,49 @@ async function navigateAndCheckAuth(
 }
 
 /**
+ * The attach path (`options.cdpUrl`): one new tab in a browser somebody
+ * else started and signed in. The same navigate-and-check as every other
+ * path, so a signed-out profile or a challenge page fails the same way;
+ * there is no retry tier behind it, because there is no session of ours
+ * to repair. The tab must still be on an allowed origin after navigating
+ * (a redirect elsewhere reads nothing). Only the tab is closed:
+ * `browser.close()` on a CDP attachment disconnects and leaves the
+ * browser running.
+ */
+async function acquireViaRunningBrowser<T>(options: BrowserSessionOptions, cdpUrl: string, run: (page: Page) => Promise<T>): Promise<T> {
+  const { sourceId, url, isAuthenticated, allowedOrigins } = options;
+  let browser: Browser;
+  try {
+    browser = await chromium.connectOverCDP(cdpUrl, { timeout: 10_000 });
+  } catch {
+    // The cause can quote the endpoint, so it is not passed on.
+    throw new BrowserAttachError(`${MODULE_PREFIX}: could not attach to the running browser configured for source "${sourceId}" (settings.cdpUrl). Is it running with remote debugging on?`);
+  }
+  try {
+    const context = browser.contexts()[0];
+    if (!context) throw new BrowserAttachError(`${MODULE_PREFIX}: the running browser configured for source "${sourceId}" has no open profile to use.`);
+    const page = await context.newPage();
+    try {
+      await navigateAndCheckAuth(page, url, sourceId, isAuthenticated);
+      let host = "";
+      try {
+        host = new URL(page.url()).hostname;
+      } catch {
+        // not a URL: fails the check below
+      }
+      if (!domainMatchesAllowlist(host, allowedOrigins)) {
+        throw new SessionAuthError(`${MODULE_PREFIX}: session expired/invalid for source "${sourceId}" (checked against "${url}"): the running browser was sent to another site.`);
+      }
+      return await run(page);
+    } finally {
+      await page.close().catch(() => {});
+    }
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
+/**
  * THE FAST, DEFAULT acquisition path — a fresh, origin-scoped Playwright
  * Chromium context seeded from the source's own captured storageState
  * snapshot. Cheap and, when the snapshot is still valid, indistinguishable
@@ -493,7 +624,9 @@ async function acquireViaStorageStateSnapshot<T>(
   checkChromiumAvailable();
   const { browser, pid, close } = await launchScopedChromium(headless, `source "${sourceId}"`);
   try {
-    const context = await browser.newContext({ storageState: scopedStorageState });
+    const context = await browser.newContext({ storageState: scopedStorageState }).catch(() => {
+      throw new Error(`${MODULE_PREFIX}: could not initialize the browser session for "${sourceId}".`);
+    });
     try {
       const page = await context.newPage();
       await navigateAndCheckAuth(page, url, sourceId, isAuthenticated);
@@ -547,29 +680,53 @@ async function acquireViaStorageStateSnapshot<T>(
  * real, successful result from `run(page)` at that point, and losing the
  * self-heal for THIS call only degrades the next call back to "fast path
  * fails, falls back here again," not a hard failure.
+ *
+ * real-chrome-unattended-self-heal story (real-chrome-session-sharing
+ * epic follow-up, owner's own real complaint 2026-09-08: re-running
+ * Capture Login for GoFractional repeatedly "hadn't gotten the data right
+ * once"). REAL BUG FOUND: `withBrowserSession()` gated this ENTIRE tier
+ * behind `attended: true` — but every real call site in this codebase
+ * (every scan, every status-reconciliation call) passes `attended:
+ * false`, meaning this tier was 100% unreachable dead code in production.
+ * A fresh Capture Login produced a genuinely valid session, but the very
+ * next automated scan replayed it into the SAME automation-fingerprinted
+ * Chromium tier 1 had just failed with — Cloudflare rejected it again
+ * almost immediately, and the call had no path to ever reach the one tier
+ * built specifically to survive that. `withBrowserSession()` now retries
+ * here HEADLESSLY for an unattended caller (see the `headless` param
+ * above) instead of re-throwing tier 1's failure immediately — never a
+ * visible window, honoring the unattended-scans-never-open-a-window rule,
+ * while finally giving the real fix a chance to run.
  */
 async function acquireViaPersistentRealChrome<T>(
   options: BrowserSessionOptions,
   scopedAllowedOrigins: string[],
   storageStatePathToRefresh: string | undefined,
   run: (page: Page) => Promise<T>,
+  /**
+   * real-chrome-unattended-self-heal story. `true` for an unattended
+   * (`attended: false`) caller reaching this tier — real-chrome.ts's
+   * `--headless=new` support, never a visible window. `false` (this
+   * function's original, only behavior) for an attended caller, where a
+   * real, visible window IS the point (see withBrowserSession()'s own doc
+   * comment for the full tier breakdown).
+   */
+  headless: boolean,
 ): Promise<T> {
   const { sourceId, url, isAuthenticated } = options;
-  const handle = await spawnRealChrome({ persistent: true });
+  const handle = await spawnRealChrome({ persistent: true, headless });
   const browser = await attachToRealChrome(handle.cdpPort);
   try {
     const context = browser.contexts()[0] ?? (await browser.newContext());
     const page = await context.newPage();
     try {
       await navigateAndCheckAuth(page, url, sourceId, isAuthenticated);
-      // embedded-browser-and-guided-session epic: this tier only ever runs
-      // from an unattended-scan caller (withBrowserSession()'s own chain) —
-      // never with a human actively present, so minimizing immediately once
-      // auth is confirmed is always correct here, unconditionally.
+      // embedded-browser-and-guided-session epic: only meaningful for the
+      // attended, headed case -- a headless run has no window to minimize.
       // handle.process.pid -- the SPECIFIC spawned Chrome process, never
       // Chrome's own ambiguous shared window list (see
       // minimizeChromeWindow()'s own doc comment).
-      if (handle.process.pid) await minimizeChromeWindow(handle.process.pid);
+      if (!headless && handle.process.pid) await minimizeChromeWindow(handle.process.pid);
       const result = await run(page);
 
       if (storageStatePathToRefresh) {
@@ -609,20 +766,29 @@ async function acquireViaPersistentRealChrome<T>(
  * browser is closed on every exit path. Cleanup is owned centrally here,
  * never left to the caller/adapter.
  *
- * THREE ACQUISITION TIERS, self-healing (see acquireViaPersistentRealChrome()'s
+ * ACQUISITION TIERS, self-healing (see acquireViaPersistentRealChrome()'s
  * own doc comment for the persistent-real-chrome rationale, and this
- * module's header comment for the headless-first rationale):
+ * module's header comment for the headless-first rationale). Tier 1 always
+ * runs; which further tiers are reachable depends on `options.attended`
+ * (real-chrome-unattended-self-heal story — previously tiers 2/3 were
+ * ONLY reachable when `attended: true`, which no real call site in this
+ * codebase ever passed, making them 100% dead code in production):
  *   1. storageState snapshot, HEADLESS — no window ever appears if this
- *      works.
- *   2. storageState snapshot, HEADED (this module's original fast path) —
- *      only reached if tier 1 threw VerificationChallengeError or
- *      SessionAuthError. Minimized immediately once auth is confirmed.
- *   3. persistent-real-chrome retry, HEADED — only reached if tier 2 ALSO
- *      threw one of those same two error types. Refreshes the storageState
- *      snapshot on success so tier 1/2 are self-healed for later calls.
+ *      works. Runs for every call, attended or not.
+ *   2. `attended: true` ONLY — storageState snapshot, HEADED (this
+ *      module's original fast path) — only reached if tier 1 threw
+ *      VerificationChallengeError or SessionAuthError. Minimized
+ *      immediately once auth is confirmed.
+ *   3. `attended: true` — persistent-real-chrome retry, HEADED — only
+ *      reached if tier 2 ALSO threw one of those same two error types.
+ *      `attended: false` — persistent-real-chrome retry, HEADLESS —
+ *      reached DIRECTLY from a tier-1 failure (tier 2 is skipped entirely:
+ *      a headED retry is meaningless/forbidden for an unattended caller).
+ *      Either way, refreshes the storageState snapshot on success so tier
+ *      1 (and tier 2, when attended) are self-healed for later calls.
  * Any OTHER error (including one `run()` itself throws) is never retried —
- * it propagates immediately from whichever tier it came from. If tier 3
- * ALSO fails, throws a combined, actionable error naming both the
+ * it propagates immediately from whichever tier it came from. If the final
+ * tier reached ALSO fails, throws a combined, actionable error naming both the
  * triggering failure and tier 3's own — Capture Login is genuinely the
  * last resort now, not the only path.
  *
@@ -639,21 +805,17 @@ export async function withBrowserSession<T>(options: BrowserSessionOptions, run:
     );
   }
 
+  if (options.cdpUrl) {
+    return acquireViaRunningBrowser(options, resolveEnvString(options.cdpUrl, `source "${sourceId}" settings cdpUrl`), run);
+  }
+
   const backend = sessionBackend ?? "local";
 
   let resolvedStorageStatePath: string | undefined;
-  let rawStorageState: StorageState;
-  if (backend === "portunus") {
-    rawStorageState = await readSessionViaPortunus(sourceId, PORTUNUS_SESSION_ACCOUNT);
-  } else {
-    if (!storageStatePathSetting) {
-      throw new Error(
-        `${MODULE_PREFIX}: source "${sourceId}" is using the local session backend but no storageState path was supplied.`,
-      );
-    }
+  if (backend === "local" && storageStatePathSetting) {
     resolvedStorageStatePath = resolveEnvString(storageStatePathSetting, `source "${sourceId}" settings storageState path`);
-    rawStorageState = readStorageStateFile(resolvedStorageStatePath);
   }
+  const rawStorageState = await openSessionBackend(sourceId, backend, resolvedStorageStatePath).read();
 
   const scopedStorageState = filterStorageStateToAllowlist(rawStorageState, allowedOrigins);
 
@@ -663,17 +825,39 @@ export async function withBrowserSession<T>(options: BrowserSessionOptions, run:
   try {
     return await acquireViaStorageStateSnapshot(options, scopedStorageState, run, /* headless */ true, /* minimizeAfterAuth */ false);
   } catch (e) {
-    if (!isSessionOrChallengeError(e)) throw e; // an unrelated failure (e.g. from run() itself) -- never retried
-    // true-embedded-browser epic, unattended-scans-never-open-a-window
-    // story: attended:false means NO headed browser may ever open for
-    // this call, full stop -- re-throw the headless failure immediately
-    // rather than falling through to tier 2/3's real, visible windows.
-    // The re-thrown error is the SAME VerificationChallengeError/
-    // SessionAuthError tier 1 already produced -- runner.ts/scheduler's
-    // EXISTING error-routing (instanceof VerificationChallengeError ->
-    // "Needs human verification" issue; anything else -> "Source fetch
-    // failed" issue) already handles both correctly, unchanged.
-    if (!attended) throw e;
+    if (backend === "pantheon" || options.snapshotOnly || !isSessionOrChallengeError(e)) throw e; // an unrelated failure (e.g. from run() itself) -- never retried
+
+    if (!attended) {
+      // real-chrome-unattended-self-heal story. Previously re-thrown `e`
+      // immediately here -- true-embedded-browser epic's
+      // unattended-scans-never-open-a-window rule is real and still
+      // honored (tier 2, the HEADED fingerprinted retry, genuinely can't
+      // run for an unattended caller), but that rule does NOT require
+      // giving up on the real self-heal entirely: retry via
+      // acquireViaPersistentRealChrome() HEADLESSLY instead -- a real,
+      // non-fingerprinted Chrome with no visible window (see that
+      // function's own doc comment for the real bug this closes: this
+      // path was previously unreachable by every real caller in this
+      // codebase, since every one passes attended:false).
+      try {
+        return await acquireViaPersistentRealChrome(options, allowedOrigins, resolvedStorageStatePath, run, /* headless */ true);
+      } catch (fallbackError) {
+        // Same "preserve the original, actionable diagnosis" precedent as
+        // the attended path below: a tier-1 VerificationChallengeError is
+        // already routed by runner.ts to a distinct "needs human
+        // verification" issue regardless of why the headless retry ALSO
+        // failed.
+        if (e instanceof VerificationChallengeError) throw e;
+        // Still a SessionAuthError: the saved session was signed out, and
+        // the retry not rescuing it does not change that diagnosis. Callers
+        // (the daily tracker sync) classify by the class, not the wording.
+        throw new SessionAuthError(
+          `${MODULE_PREFIX}: session for source "${sourceId}" (checked against "${url}") is invalid, and the ` +
+            `headless persistent-real-chrome retry ALSO failed: ${fallbackError instanceof Error ? fallbackError.message : String(fallbackError)}. ` +
+            "Run Capture Login for this source to establish a fresh, real, logged-in session.",
+        );
+      }
+    }
     // Headless failing isn't itself surfaced further -- tier 2 (headed) is
     // always at least as diagnostic, and is what a human capturing a fresh
     // session actually saw, so its own error is what propagates below.
@@ -683,12 +867,12 @@ export async function withBrowserSession<T>(options: BrowserSessionOptions, run:
   try {
     return await acquireViaStorageStateSnapshot(options, scopedStorageState, run, /* headless */ false, /* minimizeAfterAuth */ true);
   } catch (e) {
-    if (!isSessionOrChallengeError(e)) throw e; // an unrelated failure (e.g. from run() itself) -- never retried
+    if (options.snapshotOnly || !isSessionOrChallengeError(e)) throw e; // an unrelated failure (e.g. from run() itself) -- never retried
     fastPathError = e;
   }
 
   try {
-    return await acquireViaPersistentRealChrome(options, allowedOrigins, resolvedStorageStatePath, run);
+    return await acquireViaPersistentRealChrome(options, allowedOrigins, resolvedStorageStatePath, run, /* headless */ false);
   } catch (fallbackError) {
     // If tier 2's own failure was a verification challenge, that diagnosis
     // is already actionable (runner.ts's per-source error handling routes
@@ -699,7 +883,7 @@ export async function withBrowserSession<T>(options: BrowserSessionOptions, run:
     // ORIGINAL error rather than tier 3's own (possibly unrelated, e.g.
     // "real Chrome not installed") failure.
     if (fastPathError instanceof VerificationChallengeError) throw fastPathError;
-    throw new Error(
+    throw new SessionAuthError(
       `${MODULE_PREFIX}: session for source "${sourceId}" (checked against "${url}") is invalid, and the ` +
         `persistent-real-chrome retry ALSO failed: ${fallbackError instanceof Error ? fallbackError.message : String(fallbackError)}. ` +
         "Run Capture Login for this source to establish a fresh, real, logged-in session.",

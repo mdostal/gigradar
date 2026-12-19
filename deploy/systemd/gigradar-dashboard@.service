@@ -1,0 +1,14 @@
+[Unit]
+Description=GigRadar dashboard (%i)
+RequiresMountsFor=/pantheon/state/gigradar
+
+[Service]
+Type=exec
+User=%i
+WorkingDirectory=/pantheon/state/gigradar/current
+ExecStart=/bin/bash /pantheon/state/gigradar/current/deploy/systemd/run.sh dashboard
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

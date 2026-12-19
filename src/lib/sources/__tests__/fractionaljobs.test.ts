@@ -61,7 +61,7 @@ describe("fractionalJobsSource", () => {
     expect(gigs).toHaveLength(6);
     // Fetched the site's own root url — the homepage IS the live jobs list,
     // there is no separate /jobs path for this board.
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("https://www.fractionaljobs.io/");
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("https://www.fractionaljobs.io/talent");
 
     const remoteOnly = gigs.find((g) => g.externalId === "insurance-advisor-at-abode-money");
     expect(remoteOnly).toMatchObject({
@@ -74,7 +74,7 @@ describe("fractionalJobsSource", () => {
       postedAt: "2026-08-10",
     });
     // Never the root/search page — always the specific job's own permalink.
-    expect(remoteOnly?.url).not.toBe("https://www.fractionaljobs.io/");
+    expect(remoteOnly?.url).not.toBe("https://www.fractionaljobs.io/talent");
 
     // Plain "Remote " (trailing space, no qualifier) also -> remote: true.
     const plainRemote = gigs.find((g) => g.externalId === "growth-marketing-manager-at-allball");
@@ -218,7 +218,7 @@ describe("fractionalJobsSource: detail-page fetch + closed-detection", () => {
     );
     const fetchMock = vi.fn(async (url: string | URL) => {
       const u = String(url);
-      if (u === "https://www.fractionaljobs.io/") return htmlResponse2(listHtml);
+      if (u === "https://www.fractionaljobs.io/talent") return htmlResponse2(listHtml);
       if (u === "https://www.fractionaljobs.io/jobs/cfo-advisor-at-a-saas-for-accounting-firms") return htmlResponse2(closedDetailHtml);
       throw new Error(`unexpected fetch: ${u}`);
     });
@@ -255,7 +255,7 @@ describe("fractionalJobsSource: detail-page fetch + closed-detection", () => {
     );
     global.fetch = vi.fn(async (url: string | URL) => {
       const u = String(url);
-      if (u === "https://www.fractionaljobs.io/") return htmlResponse2(listHtml);
+      if (u === "https://www.fractionaljobs.io/talent") return htmlResponse2(listHtml);
       if (u === "https://www.fractionaljobs.io/jobs/cfo-advisor-at-a-saas-for-accounting-firms") return htmlResponse2(openDetailHtml);
       throw new Error(`unexpected fetch: ${u}`);
     }) as unknown as typeof fetch;
@@ -286,7 +286,7 @@ describe("fractionalJobsSource: detail-page fetch + closed-detection", () => {
     );
     global.fetch = vi.fn(async (url: string | URL) => {
       const u = String(url);
-      if (u === "https://www.fractionaljobs.io/") return htmlResponse2(listHtml);
+      if (u === "https://www.fractionaljobs.io/talent") return htmlResponse2(listHtml);
       if (u === "https://www.fractionaljobs.io/jobs/chief-technology-officer-at-elevaid") return htmlResponse2(openNoRateDetailHtml);
       throw new Error(`unexpected fetch: ${u}`);
     }) as unknown as typeof fetch;
@@ -315,7 +315,7 @@ describe("fractionalJobsSource: detail-page fetch + closed-detection", () => {
       fractionalJobsCard({ slug: "cfo-advisor-at-a-saas-for-accounting-firms", company: "A SaaS For Accounting Firms", title: "CFO Advisor" }),
     );
     const fetchMock = vi.fn(async (url: string | URL) => {
-      if (String(url) === "https://www.fractionaljobs.io/") return htmlResponse2(listHtml);
+      if (String(url) === "https://www.fractionaljobs.io/talent") return htmlResponse2(listHtml);
       throw new Error(`unexpected fetch (should never fire for an untiered gig): ${String(url)}`);
     });
     global.fetch = fetchMock as unknown as typeof fetch;
@@ -331,7 +331,7 @@ describe("fractionalJobsSource: detail-page fetch + closed-detection", () => {
     const detailFetchedUrls = new Set<string>();
     const fetchMock = vi.fn(async (url: string | URL) => {
       const u = String(url);
-      if (u === "https://www.fractionaljobs.io/") return htmlResponse2(listHtml);
+      if (u === "https://www.fractionaljobs.io/talent") return htmlResponse2(listHtml);
       detailFetchedUrls.add(u);
       return htmlResponse2(fs.readFileSync(path.join(fixturesDir, "fractionaljobs-job-detail-open.html"), "utf8"));
     });

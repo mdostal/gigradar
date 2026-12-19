@@ -1,3 +1,4 @@
+import type { PageExtractor } from "./page-extractor.js";
 import type { DraftFormat, Gig, SourceConfig, Profile } from "../types.js";
 import type { LlmCredential } from "../config/env-store.js";
 
@@ -49,6 +50,32 @@ export interface Source {
    * overrides this default.
    */
   applicationFormat?: DraftFormat;
+  /** Prefer the configured browser for scans when available. */
+  browserPreferred?: boolean;
+  /** Read JSON listings from a rendered page and normalize untrusted snapshot input. */
+  pageExtractor?: PageExtractor<unknown> & {
+    pageUrls: readonly string[];
+    allowedOrigins: readonly string[];
+    normalize(listings: unknown): Gig[];
+  };
+  /** A rolling feed where absence from a scan does not imply delisting. */
+  incremental?: boolean;
+}
+
+/**
+ * Thrown by a paginated source when a later page fails after one or more
+ * earlier pages already succeeded. Carries the gigs already read so the
+ * runner can still evaluate and persist them (with `isFullScan: false`,
+ * so unseen gigs from later pages are never marked delisted) while still
+ * reporting the source in `errors` / `incompleteSourceIds`.
+ */
+export class PartialSourceFetchError extends Error {
+  readonly gigs: Gig[];
+  constructor(message: string, gigs: Gig[], options?: ErrorOptions) {
+    super(message, options);
+    this.name = "PartialSourceFetchError";
+    this.gigs = gigs;
+  }
 }
 
 const registry = new Map<string, Source>();

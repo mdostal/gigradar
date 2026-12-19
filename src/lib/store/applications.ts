@@ -1,0 +1,802 @@
+import { evaluateCompanyCap } from "../apply/company-caps.js";
+import type { Config } from "../types.js";
+import { listingIdentity } from "./listing-identity.js";
+export { listingIdentity } from "./listing-identity.js";
+import { createHash } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { sameCompanyRole } from "../apply/dedupe.js";
+import { jobIdentities, resolveJobUrl } from "../apply/job-url.js";
+import { getDb, withTransaction } from "./db.js";
+import { ensureTailoredResumeSchema, getTailoredResume, tailoredResumeIdFrom } from "./tailored-resumes.js";
+import { ensureGig, getGig, gigKey, setOutcome, setStatus, type DbOption } from "./gigs.js";
+import {
+  gigStatusForStage,
+  isApplicationStage,
+  outcomeForStage,
+  writeEvent,
+  writeInitialStage,
+  writeStage,
+  type ApplicationStage,
+  type StageChange,
+  type StageChangeMeta,
+  type StageSource,
+} from "./application-stages.js";
+
+export interface ApplicationDetails {
+  gigKey: string;
+  channel: string;
+  resumeUsed: string | null;
+  /** Identifier of the letter actually sent, false if explicitly skipped, or null if unknown. */
+  coverLetterUsed?: string | false | null;
+  /** Identifier of the answer set actually sent, when known. */
+  answerSetUsed?: string | null;
+  answersUsed: Record<string, string> | null;
+  confirmation: string | null;
+  submittedAt?: string;
+  /**
+   * False when nobody knows when it was sent (found on a board's tracker
+   * that shows no date): `submittedAt` is then when it was first seen, and
+   * the application is left out of per-day counts and the daily cap.
+   */
+  dateKnown?: boolean;
+  /** The address the application was sent from (#294), when the caller knows it. */
+  sentFrom?: string | null;
+  /** The employer ATS job URL the form was on (#367), when known. Derived from `boardUrl` when that wraps one. */
+  atsUrl?: string | null;
+  /** The board listing the application came through (LinkedIn, Ladders, Jobgether...), when it was not the ATS itself. */
+  boardUrl?: string | null;
+  /**
+   * The tailored resume sent (PANT-2013), when it was one gigradar generated.
+   * Derived from `resumeUsed` when that is `tailored:<id>`. Linked only when
+   * that resume passed the grounding gate and was generated for this gig.
+   */
+  tailoredResumeId?: number | null;
+}
+
+/**
+ * The ATS and board URLs to store for an application: each must be an
+ * http(s) URL (anything else is an error, so a bad value is never stored
+ * silently). A board out-link that wraps an ATS link supplies the ATS URL
+ * when none was given, and an ATS URL given as an out-link is stored
+ * unwrapped.
+ */
+export function applicationUrls(atsUrl: string | null | undefined, boardUrl: string | null | undefined): { atsUrl: string | null; boardUrl: string | null } {
+  const read = (value: string | null | undefined, field: string) => {
+    if (value === undefined || value === null || value.trim() === "") return undefined;
+    const resolved = resolveJobUrl(value);
+    if (!resolved) throw new Error(`"${field}" must be an http(s) URL`);
+    return resolved;
+  };
+  const ats = read(atsUrl, "atsUrl");
+  const board = read(boardUrl, "boardUrl");
+  // An employer page whose ATS gigradar does not know is still where the form was: kept as given.
+  return { atsUrl: ats?.ats?.url ?? ats?.url ?? board?.ats?.url ?? null, boardUrl: board?.url ?? null };
+}
+
+/** A lower-cased bare address from `value` ("Name <a@b.c>" included), or null when it holds none. */
+export function normalizeAddress(value: string | null | undefined): string | null {
+  const match = /[^\s<>"',;:()]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/i.exec(value ?? "");
+  return match ? match[0].toLowerCase() : null;
+}
+
+interface ApplicationRow {
+  gig_key: string;
+  channel: string;
+  resume_used: string | null;
+  cover_letter_used: string | null;
+  answer_set_used: string | null;
+  answers_used: string | null;
+  confirmation: string | null;
+  submitted_at: string;
+  stage: string;
+  stage_updated_at: string | null;
+  date_known: number;
+  sent_from: string | null;
+  ats_url: string | null;
+  board_url: string | null;
+  tailored_resume_id: number | null;
+  title: string;
+  company: string | null;
+  url: string;
+}
+
+interface ConfirmationEmailRow {
+  mailbox: string;
+  message_id: string;
+  gig_key: string;
+  subject: string;
+  received_at: string;
+}
+
+const APPLICATION_QUERY = `SELECT applications.*, gigs.title, gigs.company, gigs.url
+  FROM applications JOIN gigs ON gigs.key = applications.gig_key`;
+
+function readCoverLetter(value: string | null): string | false | null {
+  return value === "" ? false : value;
+}
+
+/** The key a legacy `answers_used` value that holds no recognisable question/answer pair is kept under, verbatim. */
+export const UNPARSED_ANSWERS_KEY = "(unparsed)";
+
+/**
+ * Reads a stored `answers_used` value and never throws (PANT-2178). It is
+ * normally a JSON object of question to answer, but older rows hold other
+ * shapes: legacy `key=value` lines (`phone=903-...`), a JSON list of
+ * `{label, source}` or `{question, answer}` pairs, or plain text. Pairs are
+ * read as pairs; anything else is kept whole under UNPARSED_ANSWERS_KEY, so
+ * nothing stored is lost and one bad row cannot break a listing.
+ */
+export function parseAnswersUsed(text: string | null): Record<string, string> | null {
+  if (text === null) return null;
+  const trimmed = text.trim();
+  if (!trimmed) return {};
+  let value: unknown;
+  try {
+    value = JSON.parse(trimmed);
+  } catch {
+    value = undefined;
+  }
+  const asText = (v: unknown) => (typeof v === "string" ? v : v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, v]) => [key, asText(v)]));
+  }
+  if (Array.isArray(value)) {
+    const pairs: Array<[string, string]> = [];
+    for (const item of value) {
+      if (!item || typeof item !== "object") return { [UNPARSED_ANSWERS_KEY]: trimmed };
+      const entry = item as Record<string, unknown>;
+      const key = entry.question ?? entry.label;
+      if (typeof key !== "string" || !key.trim()) return { [UNPARSED_ANSWERS_KEY]: trimmed };
+      pairs.push([key, asText(entry.answer ?? entry.value ?? entry.source)]);
+    }
+    return Object.fromEntries(pairs);
+  }
+  if (value === undefined) {
+    const lines = trimmed.split(/\r?\n|;/).map((line) => line.trim()).filter(Boolean);
+    const pairs = lines.map((line) => /^([^=:]+?)\s*[=:]\s*(.*)$/.exec(line));
+    if (pairs.length > 0 && pairs.every((match) => match !== null)) {
+      return Object.fromEntries(pairs.map((match) => [match![1]!.trim(), match![2]!.trim()]));
+    }
+  }
+  return { [UNPARSED_ANSWERS_KEY]: trimmed };
+}
+
+function toApplication(row: ApplicationRow) {
+  return {
+    gigKey: row.gig_key,
+    channel: row.channel,
+    resumeUsed: row.resume_used,
+    coverLetterUsed: readCoverLetter(row.cover_letter_used),
+    answerSetUsed: row.answer_set_used,
+    answersUsed: parseAnswersUsed(row.answers_used),
+    confirmation: row.confirmation,
+    submittedAt: row.submitted_at,
+    stage: row.stage as ApplicationStage,
+    stageUpdatedAt: row.stage_updated_at,
+    dateKnown: row.date_known !== 0,
+    sentFrom: row.sent_from,
+    atsUrl: row.ats_url,
+    boardUrl: row.board_url,
+    tailoredResumeId: row.tailored_resume_id ?? null,
+    title: row.title,
+    company: row.company,
+    url: row.url,
+  };
+}
+
+/** Record an observed submission once per gig, retaining its original evidence on retries. */
+export function recordApplication(
+  details: ApplicationDetails,
+  opts: DbOption & {
+    requireDraft?: boolean;
+    allowInFlight?: boolean;
+    preserveGigStatus?: boolean;
+    /** Where this application was learned, for its first history row. Defaults to `manual`. */
+    learnedFrom?: StageSource;
+    evidence?: string | null;
+  } = {},
+) {
+  const db = opts.db ?? getDb();
+  const submittedAt = new Date(details.submittedAt ?? Date.now()).toISOString();
+
+  return withTransaction(db, () => {
+    const gig = getGig(details.gigKey, { db });
+    if (!gig) throw new Error(`No gig with key "${details.gigKey}"`);
+
+    let existing = db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as
+      | ApplicationRow
+      | undefined;
+    // A source can supply the actual date on a later import. Replace the
+    // observation timestamp while retaining every subsequent stage change.
+    if (existing?.date_known === 0 && details.submittedAt && details.dateKnown !== false) {
+      setKnownSubmissionDate(db, existing, submittedAt);
+      existing = db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as unknown as ApplicationRow;
+    }
+    const sentFrom = normalizeAddress(details.sentFrom);
+    const urls = applicationUrls(details.atsUrl, details.boardUrl);
+    const tailoredResumeId = sentTailoredResume(db, details);
+    if (existing && (existing.channel !== "unknown" || details.channel === "unknown")) {
+      // A retry never rewrites the evidence, but it may supply the address or URLs nobody knew.
+      const fill = {
+        sent_from: existing.sent_from ?? sentFrom,
+        ats_url: existing.ats_url ?? urls.atsUrl,
+        board_url: existing.board_url ?? urls.boardUrl,
+        tailored_resume_id: existing.tailored_resume_id ?? tailoredResumeId,
+      };
+      if (
+        fill.sent_from === existing.sent_from && fill.ats_url === existing.ats_url && fill.board_url === existing.board_url &&
+        fill.tailored_resume_id === existing.tailored_resume_id
+      ) return toApplication(existing);
+      db.prepare("UPDATE applications SET sent_from = ?, ats_url = ?, board_url = ?, tailored_resume_id = ? WHERE gig_key = ?")
+        .run(fill.sent_from, fill.ats_url, fill.board_url, fill.tailored_resume_id, details.gigKey);
+      return toApplication({ ...existing, ...fill });
+    }
+
+    const draft = db.prepare("SELECT status, submitted_at FROM application_drafts WHERE gig_key = ?")
+      .get(details.gigKey) as { status: string; submitted_at: string | null } | undefined;
+    if (opts.requireDraft && !draft) {
+      throw new Error(`gigradar store: markDraftSubmitted: no draft with gig_key "${details.gigKey}"`);
+    }
+    if (draft?.status === "submitting" && !opts.allowInFlight) {
+      throw new Error(`Application "${details.gigKey}" has an automated submission in flight`);
+    }
+
+    const effectiveDate = existing?.submitted_at ?? draft?.submitted_at ?? submittedAt;
+    db.prepare(`INSERT INTO applications (gig_key, channel, resume_used, answers_used, confirmation, submitted_at, date_known, sent_from, cover_letter_used, answer_set_used, ats_url, board_url, tailored_resume_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(gig_key) DO UPDATE SET channel = excluded.channel, resume_used = excluded.resume_used,
+        answers_used = excluded.answers_used, confirmation = excluded.confirmation,
+        cover_letter_used = coalesce(excluded.cover_letter_used, applications.cover_letter_used),
+        answer_set_used = coalesce(excluded.answer_set_used, applications.answer_set_used),
+        sent_from = coalesce(excluded.sent_from, applications.sent_from),
+        ats_url = coalesce(excluded.ats_url, applications.ats_url),
+        board_url = coalesce(excluded.board_url, applications.board_url),
+        tailored_resume_id = coalesce(excluded.tailored_resume_id, applications.tailored_resume_id)`).run(
+        details.gigKey,
+        details.channel,
+        details.resumeUsed,
+        details.answersUsed === null ? null : JSON.stringify(details.answersUsed),
+        details.confirmation,
+        effectiveDate,
+        details.dateKnown === false && !existing && !draft?.submitted_at ? 0 : 1,
+        sentFrom,
+        details.coverLetterUsed === false ? "" : details.coverLetterUsed?.trim() || null,
+        details.answerSetUsed?.trim() || null,
+        urls.atsUrl,
+        urls.boardUrl,
+        tailoredResumeId,
+      );
+    if (!existing) {
+      writeInitialStage(db, details.gigKey, {
+        source: opts.learnedFrom ?? "manual",
+        at: effectiveDate,
+        evidence: opts.evidence ?? details.confirmation,
+      });
+    }
+    db.prepare("UPDATE application_drafts SET status = 'submitted', submitted_at = ? WHERE gig_key = ?")
+      .run(effectiveDate, details.gigKey);
+    if (!opts.preserveGigStatus && (gig.status === "new" || gig.status === "ignored")) {
+      setStatus(details.gigKey, "applied", { db });
+    }
+    return toApplication(db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as unknown as ApplicationRow);
+  });
+}
+
+/**
+ * The tailored resume an application sent: `tailoredResumeId`, else the id
+ * in a `tailored:<id>` resumeUsed. Null unless that resume exists, passed
+ * the grounding gate and was generated for this gig. Recording the
+ * submission itself is never refused over it.
+ */
+function sentTailoredResume(db: ReturnType<typeof getDb>, details: ApplicationDetails): number | null {
+  const id = details.tailoredResumeId ?? tailoredResumeIdFrom(details.resumeUsed);
+  if (id === null || id === undefined) return null;
+  ensureTailoredResumeSchema(db);
+  const resume = getTailoredResume(id, { db });
+  return resume && resume.status === "ready" && resume.gigKey === details.gigKey ? id : null;
+}
+
+/**
+ * Gives an application stored with `date_known = 0` the date it was really
+ * sent: the row, its first stage-history row and a submitted draft move to
+ * `submittedAt`, and an `applied` stage dated at the old observation moves
+ * with them. Later stage changes keep their dates.
+ */
+function setKnownSubmissionDate(db: DatabaseSync, existing: ApplicationRow, submittedAt: string): void {
+  db.prepare(`UPDATE applications SET submitted_at = ?, date_known = 1,
+    stage_updated_at = CASE WHEN stage = 'applied' AND stage_updated_at = ?
+      THEN ? ELSE stage_updated_at END WHERE gig_key = ?`)
+    .run(submittedAt, existing.submitted_at, submittedAt, existing.gig_key);
+  db.prepare(`UPDATE application_stage_history SET at = ?
+    WHERE gig_key = ? AND kind = 'stage' AND from_stage IS NULL`).run(submittedAt, existing.gig_key);
+  db.prepare("UPDATE application_drafts SET submitted_at = ? WHERE gig_key = ? AND status = 'submitted'")
+    .run(submittedAt, existing.gig_key);
+}
+
+/**
+ * Moves an application to a stage: writes the history row and keeps the
+ * gig's own status and outcome in step, in one transaction. Throws when the
+ * gig has no application. A stage it is already at changes nothing.
+ */
+export function setApplicationStage(
+  gigKey: string,
+  stage: ApplicationStage,
+  meta: StageChangeMeta,
+  opts: DbOption = {},
+): StageChange {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    const change = writeStage(db, gigKey, stage, meta);
+    if (!change) throw new Error(`No application recorded for gig "${gigKey}"`);
+    if (!change.changed) return change;
+    const gig = getGig(gigKey, { db });
+    // An ignored gig stays ignored: that is the owner's call about the listing.
+    if (gig && gig.status !== "ignored") {
+      const status = gigStatusForStage(stage);
+      if (gig.status !== status) setStatus(gigKey, status, { db });
+      const outcome = outcomeForStage(stage);
+      if (gig.outcomeReason !== outcome) setOutcome(gigKey, outcome, outcome ? meta.evidence ?? null : null, { db, learnedFrom: meta.source });
+    }
+    return change;
+  });
+}
+
+/** Records an event that does not move the stage. See `writeEvent()`; false when it was already on record. */
+export function recordApplicationEvent(gigKey: string, event: string, meta: StageChangeMeta, opts: DbOption & { preserveEventText?: boolean } = {}): boolean {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    if (!db.prepare("SELECT 1 FROM applications WHERE gig_key = ?").get(gigKey)) {
+      throw new Error(`No application recorded for gig "${gigKey}"`);
+    }
+    return writeEvent(db, gigKey, opts.preserveEventText ? event : event.trim().toLowerCase(), meta);
+  });
+}
+
+/**
+ * What a board's tracker saw of an application's message thread (#290):
+ * when the company last wrote and whether the applicant has written back
+ * since. Returns whether anything changed. Throws when the gig has no
+ * application.
+ */
+export function setApplicationThread(gigKey: string, thread: { lastInboundAt: string; replied: boolean }, opts: DbOption = {}): boolean {
+  const db = opts.db ?? getDb();
+  const date = new Date(thread.lastInboundAt);
+  if (Number.isNaN(date.getTime())) throw new Error("lastInboundAt is not a date");
+  const at = date.toISOString();
+  const row = db.prepare("SELECT last_inbound_message_at AS at, replied_since_inbound AS replied FROM applications WHERE gig_key = ?").get(gigKey) as
+    | { at: string | null; replied: number | null }
+    | undefined;
+  if (!row) throw new Error(`No application recorded for gig "${gigKey}"`);
+  const replied = thread.replied ? 1 : 0;
+  if (row.at && row.at > at) return false;
+  if (row.at === at && (row.replied === 1 || row.replied === replied)) return false;
+  db.prepare("UPDATE applications SET last_inbound_message_at = ?, replied_since_inbound = ? WHERE gig_key = ?").run(at, replied, gigKey);
+  return true;
+}
+
+/** One application as the metrics read it. No answers, no confirmation text. */
+export interface ApplicationLedgerEntry {
+  gigKey: string;
+  sourceId: string;
+  channel: string;
+  resumeUsed: string | null;
+  coverLetterUsed?: string | false | null;
+  answerSetUsed?: string | null;
+  submittedAt: string;
+  stage: ApplicationStage;
+  stageUpdatedAt: string | null;
+  /** False when `submittedAt` is only when the application was first seen on a board. */
+  dateKnown: boolean;
+  /** When the company last wrote in the board's message thread; null when no thread is known. */
+  lastInboundMessageAt: string | null;
+  /** Whether the applicant has written back since; null when no thread is known. */
+  repliedSinceInbound: boolean | null;
+}
+
+export function listApplicationLedger(opts: DbOption = {}): ApplicationLedgerEntry[] {
+  const rows = (opts.db ?? getDb()).prepare(`SELECT a.gig_key, g.source_id, a.channel, a.resume_used, a.cover_letter_used, a.answer_set_used, a.submitted_at, a.stage, a.stage_updated_at, a.date_known, a.last_inbound_message_at, a.replied_since_inbound
+    FROM applications a JOIN gigs g ON g.key = a.gig_key ORDER BY a.submitted_at DESC, a.gig_key`).all() as unknown as {
+    gig_key: string; source_id: string; channel: string; resume_used: string | null; submitted_at: string; stage: string; stage_updated_at: string | null; date_known: number;
+    cover_letter_used: string | null; answer_set_used: string | null;
+    last_inbound_message_at: string | null; replied_since_inbound: number | null;
+  }[];
+  return rows.map((r) => ({
+    gigKey: r.gig_key,
+    sourceId: r.source_id,
+    channel: r.channel,
+    resumeUsed: r.resume_used,
+    coverLetterUsed: readCoverLetter(r.cover_letter_used),
+    answerSetUsed: r.answer_set_used,
+    submittedAt: r.submitted_at,
+    stage: r.stage as ApplicationStage,
+    stageUpdatedAt: r.stage_updated_at,
+    dateKnown: r.date_known !== 0,
+    lastInboundMessageAt: r.last_inbound_message_at,
+    repliedSinceInbound: r.replied_since_inbound === null ? null : r.replied_since_inbound !== 0,
+  }));
+}
+
+export interface StageHistoryEntry {
+  id: number;
+  gigKey: string;
+  kind: "stage" | "event";
+  fromStage: ApplicationStage | null;
+  toStage: ApplicationStage;
+  event: string | null;
+  at: string;
+  learnedFrom: StageSource;
+  evidence: string | null;
+}
+
+/** Stage history, oldest first; for one application when `gigKey` is given. */
+export function listStageHistory(filter: { gigKey?: string } = {}, opts: DbOption = {}): StageHistoryEntry[] {
+  const db = opts.db ?? getDb();
+  const rows = (filter.gigKey === undefined
+    ? db.prepare("SELECT * FROM application_stage_history ORDER BY id").all()
+    : db.prepare("SELECT * FROM application_stage_history WHERE gig_key = ? ORDER BY id").all(filter.gigKey)) as unknown as {
+    id: number; gig_key: string; kind: string; from_stage: string | null; to_stage: string; event: string | null; at: string; learned_from: string; evidence: string | null;
+  }[];
+  return rows.map((r) => ({
+    id: r.id,
+    gigKey: r.gig_key,
+    kind: r.kind as "stage" | "event",
+    fromStage: r.from_stage as ApplicationStage | null,
+    toStage: r.to_stage as ApplicationStage,
+    event: r.event,
+    at: r.at,
+    learnedFrom: r.learned_from as StageSource,
+    evidence: r.evidence,
+  }));
+}
+
+/** One application made outside gigradar, as `importApplications()` takes it. */
+export interface ImportedApplication {
+  /** The real listing or application URL. */
+  url: string;
+  title: string;
+  company?: string;
+  /** With `externalId`, names the stored gig directly. Otherwise the gig is found by URL, or created under `import`. */
+  sourceId?: string;
+  externalId?: string;
+  /** How it was sent: a platform id (`linkedin-easy-apply`, `greenhouse`), `manual`, `mail`. */
+  channel: string;
+  /** The employer ATS job URL, when the history has it apart from `url`. */
+  atsUrl?: string | null;
+  /** The board listing it came through, when the history has it apart from `url`. */
+  boardUrl?: string | null;
+  /** Omit when the source does not supply a submission date. */
+  submittedAt?: string;
+  /**
+   * False when `submittedAt` is only when the application was seen (a
+   * rejection that proves it was sent by then), not when it was sent. Such a
+   * row is left out of per-day counts, rolling caps and the daily cap.
+   * Defaults to whether `submittedAt` was given.
+   */
+  dateKnown?: boolean;
+  resumeUsed?: string | null;
+  /** Questions mapped to the answers actually sent, when the history has them. */
+  answersUsed?: Record<string, string> | null;
+  /** The address the application was sent from, when the history has it. */
+  sentFrom?: string | null;
+  coverLetterUsed?: string | false | null;
+  answerSetUsed?: string | null;
+  confirmation?: string | null;
+  /** Where it stands now, when known. Defaults to `applied`. */
+  stage?: ApplicationStage;
+  /** When it reached that stage, when known. */
+  stageAt?: string;
+}
+
+export interface ImportedApplicationResult {
+  gigKey: string;
+  /** A gig row was created for it (no stored gig matched). */
+  gigCreated: boolean;
+  /** False when an application for that gig was already on record. */
+  recorded: boolean;
+  stage: ApplicationStage;
+}
+
+/**
+ * Records applications that were made elsewhere (by hand before gigradar,
+ * by another tool, on a board gigradar does not scan) without a scan: each
+ * row is matched to a stored gig by `sourceId` + `externalId`, then by its
+ * URL, and otherwise gets a gig row of its own under the `import` source.
+ * All or nothing: one bad row rejects the whole batch. Importing the same
+ * rows again changes nothing.
+ */
+export function importApplications(rows: readonly ImportedApplication[], opts: DbOption = {}): ImportedApplicationResult[] {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    const byUrl = gigsByListing(db);
+    return rows.map((row, index) => {
+      const where = `import row ${index + 1}`;
+      const identity = listingIdentity(row.url);
+      if (!identity) throw new Error(`${where}: "url" must be the real http(s) listing or application URL`);
+      if (!row.title?.trim()) throw new Error(`${where}: "title" is required`);
+      if (!row.channel?.trim()) throw new Error(`${where}: "channel" is required`);
+      if (row.submittedAt !== undefined && Number.isNaN(Date.parse(row.submittedAt))) throw new Error(`${where}: "submittedAt" is not a date`);
+      if (row.stage !== undefined && !isApplicationStage(row.stage)) throw new Error(`${where}: unknown stage "${String(row.stage)}"`);
+      if ((row.sourceId === undefined) !== (row.externalId === undefined)) {
+        throw new Error(`${where}: "sourceId" and "externalId" go together`);
+      }
+
+      // A row with one URL: an out-link or ATS link in it supplies the ATS URL, and a board listing the board URL.
+      const fromUrl = resolveJobUrl(row.url);
+      const urls = applicationUrls(row.atsUrl ?? fromUrl?.ats?.url, row.boardUrl ?? fromUrl?.boardUrl);
+      const { key, created: gigCreated } = gigForListing(row, byUrl, [urls.boardUrl, urls.atsUrl], { db });
+
+      const recorded = !db.prepare("SELECT 1 FROM applications WHERE gig_key = ?").get(key);
+      const application = recordApplication({
+        gigKey: key,
+        channel: row.channel.trim(),
+        resumeUsed: row.resumeUsed ?? null,
+        coverLetterUsed: row.coverLetterUsed,
+        answerSetUsed: row.answerSetUsed,
+        answersUsed: row.answersUsed ?? null,
+        confirmation: row.confirmation ?? null,
+        submittedAt: row.submittedAt,
+        dateKnown: row.submittedAt !== undefined && row.dateKnown !== false,
+        sentFrom: row.sentFrom ?? null,
+        atsUrl: urls.atsUrl,
+        boardUrl: urls.boardUrl,
+      }, { db, learnedFrom: "import", evidence: row.url });
+      let stage = application.stage;
+      if (recorded && row.stage && row.stage !== "applied") {
+        stage = setApplicationStage(key, row.stage, { source: "import", at: row.stageAt, evidence: row.url }, { db }).to;
+      }
+      return { gigKey: key, gigCreated, recorded, stage };
+    });
+  });
+}
+
+/** What an import may add to an application already on record: only fields nobody filled. */
+export interface ApplicationEnrichment {
+  resumeUsed?: string | null;
+  answersUsed?: Record<string, string> | null;
+  sentFrom?: string | null;
+  atsUrl?: string | null;
+  boardUrl?: string | null;
+  confirmation?: string | null;
+  /** When it was really sent. Replaces the date of an application stored with `date_known = 0`; a known date is never changed. */
+  submittedAt?: string | null;
+}
+
+/**
+ * Fills the empty fields of a recorded application from a later import
+ * (#442): the resume, the answers, the address it went out from, the ATS
+ * and board URLs, the confirmation, and the real date of an application
+ * stored with `date_known = 0`. A field that already holds a value is
+ * never changed, so importing the same history again changes nothing.
+ * Returns the fields that were filled; empty when none was (or when there is
+ * no application for `gigKey`).
+ */
+export function enrichApplication(gigKey: string, fill: ApplicationEnrichment, opts: DbOption = {}): (keyof ApplicationEnrichment)[] {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    const row = db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(gigKey) as ApplicationRow | undefined;
+    if (!row) return [];
+    const urls = applicationUrls(fill.atsUrl, fill.boardUrl);
+    const answers = fill.answersUsed && Object.keys(fill.answersUsed).length > 0 ? JSON.stringify(fill.answersUsed) : null;
+    const wanted: [keyof ApplicationEnrichment, string, string | null, string | null][] = [
+      ["resumeUsed", "resume_used", row.resume_used, fill.resumeUsed?.trim() || null],
+      ["answersUsed", "answers_used", row.answers_used, answers],
+      ["sentFrom", "sent_from", row.sent_from, normalizeAddress(fill.sentFrom)],
+      ["atsUrl", "ats_url", row.ats_url, urls.atsUrl],
+      ["boardUrl", "board_url", row.board_url, urls.boardUrl],
+      ["confirmation", "confirmation", row.confirmation, fill.confirmation?.trim() || null],
+    ];
+    const filled = wanted.filter(([, , current, value]) => current === null && value !== null);
+    for (const [, column, , value] of filled) {
+      db.prepare(`UPDATE applications SET ${column} = ? WHERE gig_key = ? AND ${column} IS NULL`).run(value, gigKey);
+    }
+    const fields = filled.map(([field]) => field);
+    if (row.date_known === 0 && fill.submittedAt && !Number.isNaN(Date.parse(fill.submittedAt))) {
+      setKnownSubmissionDate(db, row, new Date(fill.submittedAt).toISOString());
+      fields.push("submittedAt");
+    }
+    return fields;
+  });
+}
+
+/** An application on record that a historical row names, and how it was found. */
+export interface RecordedApplicationMatch {
+  gigKey: string;
+  by: "url" | "company-role";
+  submittedAt: string;
+  stage: ApplicationStage;
+}
+
+/**
+ * The recorded application a row from another history names, or undefined:
+ * the same job by any of `urls` (the gig's URL, its ATS or board URL; any
+ * age), else the same employer and title (`sameCompanyRole()`) sent within
+ * `windowDays` of `at`. Company and title alone match only when `at` is
+ * known and exactly one application fits, so a role applied to twice is
+ * never folded into the wrong one. Reads only.
+ */
+export function findRecordedApplication(
+  input: { urls?: readonly (string | null | undefined)[]; company?: string | null; title?: string | null; at?: string | null },
+  opts: DbOption & { windowDays?: number } = {},
+): RecordedApplicationMatch | undefined {
+  const db = opts.db ?? getDb();
+  const rows = db.prepare(`${APPLICATION_QUERY} ORDER BY submitted_at, gig_key`).all() as unknown as ApplicationRow[];
+  const wanted = jobIdentities(...(input.urls ?? []).filter((u): u is string => Boolean(u)));
+  if (wanted.size > 0) {
+    const byUrl = rows.find((row) => [...jobIdentities(row.url, row.ats_url, row.board_url)].some((id) => wanted.has(id)));
+    if (byUrl) return recordedMatch(byUrl, "url");
+  }
+  const at = input.at ? Date.parse(input.at) : Number.NaN;
+  if (!input.company?.trim() || !input.title?.trim() || Number.isNaN(at)) return undefined;
+  const windowMs = (opts.windowDays ?? HISTORY_MATCH_WINDOW_DAYS) * 86_400_000;
+  const near = rows.filter((row) => Math.abs(Date.parse(row.submitted_at) - at) <= windowMs &&
+    sameCompanyRole({ company: input.company, role: input.title }, { company: row.company, role: row.title }));
+  return near.length === 1 ? recordedMatch(near[0]!, "company-role") : undefined;
+}
+
+function recordedMatch(row: ApplicationRow, by: RecordedApplicationMatch["by"]): RecordedApplicationMatch {
+  return { gigKey: row.gig_key, by, submittedAt: row.submitted_at, stage: row.stage as ApplicationStage };
+}
+
+/** How far apart two records of one application may be dated (#442): an export's date and a receipt's, or a re-import. */
+export const HISTORY_MATCH_WINDOW_DAYS = 45;
+
+/** Stored gigs by the listing identity of their URL (the first gig wins). */
+function gigsByListing(db: NonNullable<DbOption["db"]>): Map<string, string> {
+  const byUrl = new Map<string, string>();
+  for (const g of db.prepare("SELECT key, url FROM gigs ORDER BY key").all() as unknown as { key: string; url: string }[]) {
+    const identity = listingIdentity(g.url);
+    if (identity && !byUrl.has(identity)) byUrl.set(identity, g.key);
+  }
+  return byUrl;
+}
+
+/**
+ * The stored gig a listing names: by `sourceId` + `externalId`, then by the
+ * listing identity of `url` or any of `alsoUrls` (its ATS and board URLs),
+ * and otherwise a new gig under the `import` source keyed by the URL.
+ */
+function gigForListing(
+  row: { url: string; title: string; company?: string | null; sourceId?: string; externalId?: string },
+  byUrl: Map<string, string>,
+  alsoUrls: (string | null)[],
+  opts: DbOption,
+): { key: string; created: boolean } {
+  const db = opts.db ?? getDb();
+  const identity = listingIdentity(row.url);
+  if (!identity) throw new Error(`"url" must be the real http(s) listing or application URL`);
+  let key = row.sourceId !== undefined && row.externalId !== undefined
+    ? gigKey(row.sourceId, row.externalId)
+    : [row.url, ...alsoUrls].map((u) => (u ? byUrl.get(listingIdentity(u) ?? "") : undefined)).find(Boolean);
+  if (key && getGig(key, { db })) return { key, created: false };
+  const sourceId = row.sourceId ?? "import";
+  const externalId = row.externalId ?? createHash("sha256").update(identity).digest("hex").slice(0, 16);
+  const made = ensureGig({ sourceId, externalId, title: row.title.trim(), company: row.company?.trim() || undefined, url: row.url }, { db });
+  key = made.key;
+  byUrl.set(identity, key);
+  return { key, created: made.inserted };
+}
+
+/**
+ * The gig to record an application against when the caller has a URL but
+ * no gig key (a browser agent applying from a board gigradar does not
+ * scan): the stored gig any of the URLs names, or a new one under the
+ * `import` source. `title` is required for a new gig.
+ */
+export function gigForApplicationUrls(
+  input: { boardUrl?: string | null; atsUrl?: string | null; title?: string | null; company?: string | null },
+  opts: DbOption = {},
+): { key: string; created: boolean } {
+  const db = opts.db ?? getDb();
+  const urls = applicationUrls(input.atsUrl, input.boardUrl);
+  const url = urls.boardUrl ?? urls.atsUrl;
+  if (!url) throw new Error("give a gigKey, or the boardUrl or atsUrl the application was made on");
+  return withTransaction(db, () => {
+    // The same job, however the URL is spelt: a gig whose URL names it, or an application recorded with it as the ATS or board URL.
+    const wanted = jobIdentities(urls.boardUrl, urls.atsUrl);
+    const names = (...candidates: (string | null)[]) => [...jobIdentities(...candidates)].some((id) => wanted.has(id));
+    const gigs = db.prepare("SELECT key, url FROM gigs ORDER BY key").all() as unknown as { key: string; url: string }[];
+    const recorded = db.prepare("SELECT gig_key, ats_url, board_url FROM applications ORDER BY submitted_at, gig_key").all() as unknown as {
+      gig_key: string; ats_url: string | null; board_url: string | null;
+    }[];
+    const found = gigs.find((g) => names(g.url))?.key ?? recorded.find((a) => names(a.ats_url, a.board_url))?.gig_key;
+    if (found) return { key: found, created: false };
+    const byUrl = gigsByListing(db);
+    if (!input.title?.trim()) throw new Error("no stored gig matches that URL; give the job \"title\" (and \"company\") so one can be recorded");
+    return gigForListing({ url, title: input.title, company: input.company }, byUrl, [], { db });
+  });
+}
+
+/** Count observed submissions across channels in the trailing 24 hours. */
+export function countRecentApplications(now: string, opts: DbOption = {}): number {
+  const db = opts.db ?? getDb();
+  const end = new Date(now);
+  const cutoff = new Date(end.getTime() - 86_400_000).toISOString();
+  // An application whose date is unknown (date_known = 0) was only seen on
+  // a board today; nothing says it was sent in these 24 hours.
+  const row = db.prepare(`SELECT COUNT(*) AS total FROM applications
+    WHERE submitted_at > ? AND submitted_at <= ? AND date_known = 1`).get(cutoff, end.toISOString()) as { total: number };
+  return row.total;
+}
+
+export function listApplications(opts: DbOption = {}) {
+  const db = opts.db ?? getDb();
+  const rows = db.prepare(`${APPLICATION_QUERY} ORDER BY submitted_at DESC, gig_key`).all() as unknown as ApplicationRow[];
+  const emails = db.prepare(`SELECT * FROM application_confirmation_emails
+    ORDER BY received_at DESC`).all() as unknown as ConfirmationEmailRow[];
+  const emailsByGig = new Map<string, ConfirmationEmailRow[]>();
+  for (const email of emails) {
+    const existing = emailsByGig.get(email.gig_key);
+    if (existing) existing.push(email);
+    else emailsByGig.set(email.gig_key, [email]);
+  }
+  return rows.map((row) => ({
+    ...toApplication(row),
+    emails: (emailsByGig.get(row.gig_key) ?? []).map((email) => ({
+      id: JSON.stringify([email.mailbox, email.message_id]),
+      subject: email.subject,
+      receivedAt: email.received_at,
+    })),
+  }));
+}
+
+export const CONFIRMATION_LOOKBACK_DAYS = 30;
+
+export function hasRecentApplications(now: number, opts: DbOption = {}): boolean {
+  const cutoff = new Date(now - CONFIRMATION_LOOKBACK_DAYS * 86_400_000).toISOString();
+  return Boolean((opts.db ?? getDb()).prepare("SELECT 1 FROM applications WHERE submitted_at >= ? LIMIT 1").get(cutoff));
+}
+
+interface ConfirmationEmail {
+  mailbox: string;
+  messageId: string;
+  subject: string;
+  receivedAt: string;
+  urls: string[];
+}
+
+export function isConfirmationSubject(subject: string): boolean {
+  return /^(?:thank(?:s| you) for applying\b|(?:your )?application (?:was |has been |successfully )?(?:submitted|received)\b|you (?:have )?applied(?: successfully)? to\b|(?:we received|we've received) your application\b)/i.test(subject.trim());
+}
+
+/** Attach only a confirmation with a unique, previously sent listing match. */
+export function matchApplicationConfirmation(email: ConfirmationEmail, opts: DbOption = {}): string | undefined {
+  if (!isConfirmationSubject(email.subject)) return undefined;
+  const db = opts.db ?? getDb();
+  const receivedAt = new Date(email.receivedAt).toISOString();
+  const matches = new Set(email.urls.map(listingIdentity).filter(Boolean));
+  if (matches.size === 0) return undefined;
+  return withTransaction(db, () => {
+    const prior = db.prepare("SELECT gig_key FROM application_confirmation_emails WHERE mailbox = ? AND message_id = ?")
+      .get(email.mailbox, email.messageId) as { gig_key: string } | undefined;
+    if (prior) return prior.gig_key;
+
+    const cutoff = new Date(Date.parse(receivedAt) - CONFIRMATION_LOOKBACK_DAYS * 86_400_000).toISOString();
+    const rows = db.prepare(`${APPLICATION_QUERY} WHERE submitted_at BETWEEN ? AND ?`)
+      .all(cutoff, receivedAt) as unknown as ApplicationRow[];
+    const candidates = rows.filter((row) => matches.has(listingIdentity(row.url)));
+    if (candidates.length !== 1) return undefined;
+    const gigKey = candidates[0]!.gig_key;
+    db.prepare(`INSERT INTO application_confirmation_emails (mailbox, message_id, gig_key, subject, received_at)
+      VALUES (?, ?, ?, ?, ?)`).run(email.mailbox, email.messageId, gigKey, email.subject, receivedAt);
+    return gigKey;
+  });
+}
+
+/** Reserve capacity before sending so overlapping scheduler runs cannot use the same slot. */
+export function reserveApplicationSubmission(gigKey: string, dailyCap: number, opts: DbOption & { config?: Pick<Config, "apply"> } = {}): boolean {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    const gig = getGig(gigKey, { db });
+    if (!evaluateCompanyCap(gig?.company, opts.config ?? {}, { db, excludeGigKey: gigKey }).allowed) return false;
+    const pending = db.prepare("SELECT COUNT(*) AS total FROM application_drafts WHERE status = 'submitting'")
+      .get() as { total: number };
+    if (countRecentApplications(new Date().toISOString(), { db }) + pending.total >= dailyCap) return false;
+
+    const result = db.prepare(`UPDATE application_drafts SET status = 'submitting'
+      WHERE gig_key = ? AND status IN ('draft', 'approved')
+        AND EXISTS (SELECT 1 FROM gigs WHERE gigs.key = application_drafts.gig_key AND gigs.status = 'new' AND gigs.unavailable_since IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM applications WHERE applications.gig_key = application_drafts.gig_key)`)
+      .run(gigKey);
+    return Number(result.changes) === 1;
+  });
+}

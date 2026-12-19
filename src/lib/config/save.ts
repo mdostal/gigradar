@@ -52,6 +52,9 @@ import { decrypt, encrypt, getOrCreateKey, isEncryptedEnvelope, VaultTamperError
 import type { Config } from "../types.js";
 import { getConfigPath, migrateApplyProfileResumes, migrateFlatNeedsRoleAreaToGroups, migrateNeedsEngagementProfiles } from "./load.js";
 import { ConfigSchema } from "./schema.js";
+import { withConfigWriteLock } from "./write-lock.js";
+import { killSwitchPatchError, killSwitchTransitionError } from "../apply/kill-switch.js";
+import { newRawSecretPaths, rawSecretError } from "./secret-fields.js";
 
 /**
  * The caller's proposed changes, as a raw (not-yet-validated) partial
@@ -68,7 +71,7 @@ export type ConfigEdits = Record<string, unknown>;
 
 /**
  * Local, deliberately-DUPLICATED equivalents of load.ts's
- * hasAnyEncryptedFile() / migrateConfigToEncryptedAtomically() — see
+ * hasAnyEncryptedFile() / writeEncryptedConfigAtomically() — see
  * this file's header comment's NON-NEGOTIABLE MECHANISM: this module never
  * imports anything from load.ts other than the plain getConfigPath() path
  * helper, full stop, so this file stays independently auditable by grep. A
@@ -92,8 +95,8 @@ function hasAnyEncryptedConfigFile(configPath: string): boolean {
   return isEncryptedEnvelope(raw);
 }
 
-/** Same atomic-write mechanism as load.ts's migrateConfigToEncryptedAtomically() — see that function's doc comment. */
-function migrateConfigToEncryptedAtomically(configPath: string, raw: string): void {
+/** Same atomic-write mechanism as load.ts's writeEncryptedConfigAtomically() — see that function's doc comment. */
+function writeEncryptedConfigAtomically(configPath: string, raw: string): void {
   const dir = path.dirname(configPath);
   const tmpPath = path.join(dir, `.${path.basename(configPath)}.tmp-${crypto.randomUUID()}`);
   try {
@@ -234,7 +237,9 @@ export function readRawConfig(): Record<string, unknown> {
   const configPath = getConfigPath();
   const { document, wasLegacyPlaintext, rawBytes } = readRawConfigDocument(configPath);
   if (wasLegacyPlaintext && rawBytes !== null) {
-    migrateConfigToEncryptedAtomically(configPath, rawBytes);
+    withConfigWriteLock(configPath, () => {
+      if (fs.readFileSync(configPath, "utf8") === rawBytes) writeEncryptedConfigAtomically(configPath, rawBytes);
+    });
   }
   return document;
 }
@@ -248,73 +253,124 @@ function formatValidationError(configPath: string, error: import("zod").ZodError
 }
 
 /**
- * Validates and writes `edits` (shallow-merged onto the current raw
- * document) to config.json, at the path getConfigPath() resolves (the same
- * one load.ts's resolving reader reads — never a different path).
- *
- * On success: the file is fully overwritten with the validated document
- * (mode 0600, explicitly — see chmodSync below), and the returned
- * `ActionResult` carries the validated `Config`.
- *
- * On a ConfigSchema validation failure: returns `{ ok: false, error }` with
- * a specific, field-level message (mirroring load.ts's own error format)
- * — and writes NOTHING to disk. Whatever existed at config.json before
- * this call (if anything) is left completely untouched.
- *
- * Never imports, calls, or derives from load.ts's resolving reader or the
- * private per-source helper it uses internally — see this file's header
- * comment. Never resolves, logs, or otherwise touches an "env:"-prefixed
- * string's real value; such strings are opaque data to this function.
+ * The read-merge-validate half of saveConfig(), shared with
+ * previewConfig(): shallow-merges `edits` onto the freshly read raw
+ * document, refuses a new raw value in a secret-shaped field
+ * (secret-fields.ts), and validates the result against ConfigSchema.
+ * Writes nothing.
  */
-export function saveConfig(edits: ConfigEdits): ActionResult<Config> {
+function mergeAndValidate(
+  configPath: string,
+  edits: ConfigEdits,
+  autoFirePatch?: Record<string, unknown>,
+): ActionResult<Config> {
   if (typeof edits !== "object" || edits === null || Array.isArray(edits)) {
     return actionErr(new Error("gigradar config: edits must be a JSON object."));
   }
 
-  const configPath = getConfigPath();
-
   let currentRaw: Record<string, unknown>;
   try {
     // .document only — readRawConfigDocument() never migrate-writes (see
-    // its doc comment); saveConfig()'s own write below re-encrypts the
-    // whole document regardless, so there is nothing this call needs the
+    // its doc comment); saveConfig()'s own write re-encrypts the whole
+    // document regardless, so there is nothing this call needs the
     // wasLegacyPlaintext/rawBytes fields for.
     currentRaw = readRawConfigDocument(configPath).document;
   } catch (e) {
     return actionErr(e);
   }
 
+  // config.json holds only "env:" references for secrets. Checked on the
+  // edits, against what is already on disk, so a value pasted by hand
+  // before this guard existed doesn't block an unrelated edit.
+  const rawSecrets = newRawSecretPaths(edits, currentRaw);
+  if (rawSecrets.length > 0) return actionErr(new Error(rawSecretError(rawSecrets)));
+
+  // Only the owner clears the kill switch (src/lib/apply/kill-switch.ts).
+  const killSwitchError = killSwitchPatchError(autoFirePatch);
+  if (killSwitchError) return actionErr(new Error(`gigradar config: ${killSwitchError}`));
+
   // Top-level shallow merge only — a section present in `edits` (e.g.
   // `sources`) fully replaces that section of the current document rather
   // than being deep-merged into it. Any "env:" string inside `edits` rides
   // along completely unexamined, exactly like every other string value.
-  const merged: unknown = { ...currentRaw, ...edits };
+  // `autoFirePatch` is the one exception: it patches only the named
+  // autoFire fields onto the current section (submit policy edits).
+  const merged: Record<string, unknown> = { ...currentRaw, ...edits };
+  if (autoFirePatch) {
+    const previous = currentRaw.autoFire;
+    merged.autoFire = {
+      rules: [],
+      ...(typeof previous === "object" && previous !== null && !Array.isArray(previous) ? previous : {}),
+      ...autoFirePatch,
+    };
+  }
+
+  // Same rule for a write that replaced the whole autoFire section.
+  const transitionError = killSwitchTransitionError(currentRaw.autoFire, merged.autoFire);
+  if (transitionError) return actionErr(new Error(`gigradar config: ${transitionError}`));
 
   const result = ConfigSchema.safeParse(merged);
   if (!result.success) {
     return actionErr(new Error(formatValidationError(configPath, result.error)));
   }
+  return actionOk(result.data);
+}
 
-  const validated = result.data;
+/**
+ * Everything saveConfig() does except the write: the validated document
+ * `edits` would produce, or the error saveConfig() would return. Used to
+ * show a proposed change before the user approves it.
+ */
+export function previewConfig(edits: ConfigEdits): ActionResult<Config> {
+  return mergeAndValidate(getConfigPath(), edits);
+}
 
-  try {
-    fs.mkdirSync(path.dirname(configPath), { recursive: true });
-    // `mode` on writeFileSync is subject to the process umask (so an 0o600
-    // request can land as something looser on a permissive umask) —
-    // chmodSync afterward pins the exact bits, same belt-and-suspenders
-    // approach this repo's own tests use (see
-    // src/lib/config/__tests__/load.test.ts's writeConfig() helper).
-    // The validated document is passed through encrypt() before ever
-    // touching disk — saveConfig() always writes an encrypted envelope,
-    // never plaintext (readRawConfigDocument() above already ensured the
-    // vault key exists).
-    fs.writeFileSync(configPath, encrypt(`${JSON.stringify(validated, null, 2)}\n`), { mode: 0o600 });
-    fs.chmodSync(configPath, 0o600);
-  } catch (e) {
-    return actionErr(
-      new Error(`gigradar config: could not write "${configPath}": ${e instanceof Error ? e.message : String(e)}`),
-    );
+/**
+ * Validates and writes `edits` (shallow-merged onto the current raw
+ * document) to config.json, at the path getConfigPath() resolves (the same
+ * one load.ts's resolving reader reads — never a different path).
+ *
+ * The read-merge-write runs under withConfigWriteLock() so two processes
+ * (dashboard, MCP, scheduler) never overwrite each other's edit.
+ * `options.autoFirePatch` patches only the named `autoFire` fields onto the
+ * current document's section instead of replacing it.
+ *
+ * On success: the file is atomically replaced with the validated,
+ * encrypted document (mode 0600), and the returned `ActionResult` carries
+ * the validated `Config`.
+ *
+ * On a raw value in a secret-shaped field (secret-fields.ts), or a
+ * ConfigSchema validation failure: returns `{ ok: false, error }` with
+ * a specific, field-level message (mirroring load.ts's own error format)
+ * — and writes NOTHING to disk.
+ *
+ * Never imports, calls, or derives from load.ts's resolving reader. Never
+ * resolves, logs, or otherwise touches an "env:"-prefixed string's real
+ * value; such strings are opaque data to this function.
+ */
+export function saveConfig(
+  edits: ConfigEdits,
+  options: { autoFirePatch?: Record<string, unknown> } = {},
+): ActionResult<Config> {
+  if (typeof edits !== "object" || edits === null || Array.isArray(edits)) {
+    return actionErr(new Error("gigradar config: edits must be a JSON object."));
   }
-
-  return actionOk(validated);
+  const configPath = getConfigPath();
+  try {
+    return withConfigWriteLock(configPath, () => {
+      const merged = mergeAndValidate(configPath, edits, options.autoFirePatch);
+      if (!merged.ok) return merged;
+      const validated = merged.data;
+      try {
+        writeEncryptedConfigAtomically(configPath, `${JSON.stringify(validated, null, 2)}\n`);
+      } catch (e) {
+        return actionErr(
+          new Error(`gigradar config: could not write "${configPath}": ${e instanceof Error ? e.message : String(e)}`),
+        );
+      }
+      return actionOk(validated);
+    });
+  } catch (e) {
+    return actionErr(e);
+  }
 }

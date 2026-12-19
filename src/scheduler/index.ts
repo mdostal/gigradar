@@ -1,3 +1,4 @@
+import { refreshContentSources } from "../lib/content/ingest.js";
 // gigradar's scheduler (scan-scheduler epic, scan-scheduler story): a
 // standalone, long-running `npm run scheduler` process that fires runRadar()
 // on the user's own `Config.schedule` cron cadence, in their own local
@@ -37,17 +38,32 @@
 // that supervision choice itself is the user's own OS-level setup, not built
 // here (matches electron-wrapper's own "terminal-launched, not a packaged
 // installer/service" scope discipline).
+import { runDueWeeklyReview } from "./weekly-review.js";
 import { Cron } from "croner";
+import { runDailyApplicationDue } from "./application-due.js";
+import { refreshDueDailyBriefs } from "../lib/daily/index.js";
+import { readDailyConfig } from "../lib/daily/settings.js";
+import { runDailyApply } from "./daily-apply.js";
+import { runSchedulingReview } from "../lib/scheduling/send.js";
+import { runAssessmentReplies } from "../lib/assessments/replies.js";
+import { runDailyMailSweep } from "./daily-mail.js";
+import { runDailyEpisodeIntake } from "./episodes.js";
+import { runDailyTrackerSync } from "./daily-trackers.js";
 import { startSidecarHealthCheck } from "./sidecar-health.js";
 import { evaluateAutoFire } from "../lib/apply/autofire.js";
+import { checkCompanySlot, rebalanceAllCompanySlots, type CompanySlotPlan } from "../lib/apply/company-slots.js";
+import { attemptSubmit } from "../lib/apply/submit-runner.js";
 import { runRadar, stageApplication } from "../lib/apply/runner.js";
 import { loadConfig } from "../lib/config/load.js";
 import { resolveLlmCredential } from "../lib/config/env-store.js";
 import { sendDesktopNotification } from "../lib/notify/desktop.js";
 import { raiseIssue, resolveIssuesForSource } from "../lib/notify/issues.js";
 import { registerAllSources } from "../lib/sources/register-all.js";
-import { getDraft, getGig, gigKey, markDraftFailed, markDraftSubmitted, markDraftSubmitting, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
+import { registerAllTrackers } from "../lib/trackers/register-all.js";
+import { getDraft, gigKey, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
+import { KEEPALIVE_TARGETS, keepAliveSession } from "../lib/auth/session-keepalive.js";
 import { getSubmitAdapter } from "../lib/submit/adapter.js";
+import { formatStaleSourceIssueNote, registerCurrentProcess, type StaleSourceIssueNote } from "../lib/status/code-freshness.js";
 import type { ApplyProfileConfig, Config, Gig, MatchResult, SourceConfig } from "../lib/types.js";
 import { BackoffTracker, DEFAULT_MAX_BACKOFF_MS } from "./backoff.js";
 
@@ -61,6 +77,18 @@ export const AUTO_DRAFT_CAP = 5;
 
 /** Default recheck cadence while idling with `Config.schedule` unset. Exported so tests assert the real production default without needing to wait on it (they override it via `SchedulerOptions.idleRecheckMs`). */
 export const DEFAULT_IDLE_RECHECK_MS = 60 * 60 * 1000; // 1 hour
+
+// session-keepalive-refresh story (real-app-diagnosability epic
+// follow-up). A fixed, internal cadence -- NOT owner-configurable like
+// Config.schedule, since this is an implementation detail of keeping an
+// already-captured session alive, not a scan the owner tunes. Every 10
+// minutes gives KEEPALIVE_TARGETS' own real dwell time (session-keepalive.
+// ts's DEFAULT_KEEPALIVE_DWELL_MS) many more chances per hour to catch
+// whatever background refresh window a site's own client-side JS may use
+// than the 30-min main scan cycle alone ever did (that cycle's own
+// auth-check-then-scrape is fast, by design -- it was never dwelling long
+// enough to exercise a refresh timer even once).
+export const DEFAULT_KEEPALIVE_INTERVAL_CRON = "*/10 * * * *";
 
 export type TimeoutHandle = ReturnType<typeof setTimeout>;
 
@@ -91,6 +119,24 @@ export interface SchedulerOptions {
   onIdleTick?: () => void;
   /** Test hook: called once a Cron job has been created for a now-set Config.schedule, before this function returns. No-op by default — lets a test .trigger() the job immediately instead of waiting for its real schedule. */
   onScheduled?: (job: Cron) => void;
+  /** Defaults to the real keepAliveSession(). Overridable so tests observe/simulate keepalive calls without a real browser session. */
+  keepAliveSessionFn?: typeof keepAliveSession;
+  /** Cron pattern for the keepalive job. Defaults to DEFAULT_KEEPALIVE_INTERVAL_CRON; tests override with a fast-firing pattern or use onKeepaliveScheduled to .trigger() immediately. */
+  keepaliveIntervalCron?: string;
+  /** Test hook: called once the keepalive Cron job has been created, mirroring onScheduled above. No-op by default. */
+  onKeepaliveScheduled?: (job: Cron) => void;
+  runDailyApplyFn?: typeof runDailyApply;
+  /** Test seam for the once-a-day application-status sync (#289). */
+  runDailyTrackerSyncFn?: typeof runDailyTrackerSync;
+  /** PANT-1946: test seam for the weekly account review (day and time from config.weeklyReview). */
+  runDueWeeklyReviewFn?: typeof runDueWeeklyReview;
+  /** Test seam for the once-a-day read of every connected mailbox (#294). */
+  runDailyMailSweepFn?: typeof runDailyMailSweep;
+  runDailyEpisodeIntakeFn?: typeof runDailyEpisodeIntake;
+  /** PANT-1910: rebuilds the daily brief of each line that is due; returns the rebuilt group ids. Injectable for tests. */
+  refreshDailyBriefsFn?: typeof refreshDueDailyBriefs;
+  /** PANT-2530: injectable stale-code check for source-failure issues. Defaults to formatStaleSourceIssueNote("scheduler"). */
+  staleIssueNoteFn?: () => StaleSourceIssueNote | null;
 }
 
 export interface SchedulerHandle {
@@ -98,8 +144,18 @@ export interface SchedulerHandle {
   stop: () => void;
   /** The active Cron job, once Config.schedule has been set and activate() has run — undefined while idling. */
   getJob: () => Cron | undefined;
+  getDailyApplyJob: () => Cron | undefined;
+  getDailyTrackerJob: () => Cron | undefined;
+  getWeeklyReviewJob: () => Cron | undefined;
+  getDailyMailJob: () => Cron | undefined;
+  getEpisodeIntakeJob: () => Cron | undefined;
+  getDailyBriefJob: () => Cron | undefined;
   /** The active BackoffTracker, once activate() has run — undefined while idling. */
   getTracker: () => BackoffTracker | undefined;
+  /** The active keepalive Cron job, once activate() has run — undefined while idling. */
+  getKeepaliveJob: () => Cron | undefined;
+  /** The active keepalive BackoffTracker, once activate() has run — undefined while idling. */
+  getKeepaliveTracker: () => BackoffTracker | undefined;
 }
 
 /**
@@ -221,54 +277,14 @@ async function attemptAutoFire(
   applyProfile: ApplyProfileConfig,
   evaluateAutoFireFn: typeof evaluateAutoFire,
   getSubmitAdapterFn: typeof getSubmitAdapter,
-): Promise<void> {
-  let decision: ReturnType<typeof evaluateAutoFire>;
-  try {
-    decision = evaluateAutoFireFn(key, config);
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    console.error(`gigradar scheduler: auto-fire evaluation failed for "${key}" — ${message}`);
-    await raiseIssue({
-      severity: "warning",
-      source: `autofire-eval:${key}`,
-      title: "Auto-fire evaluation failed",
-      message,
-      context: { gigKey: key },
-    });
-    return;
-  }
-  if (!decision.fired) return;
-
-  const gig = getGig(key);
-  const draft = getDraft(key);
-  const adapter = gig ? getSubmitAdapterFn(gig.sourceId) : undefined;
-  if (!gig || !draft || !adapter) {
-    // Structurally shouldn't happen -- evaluateAutoFire() only returns
-    // fired:true after confirming a gig, a draft, and a registered adapter
-    // all exist. Defense-in-depth, not the primary mechanism.
-    console.error(`gigradar scheduler: auto-fire decision said fire for "${key}" but the gig/draft/adapter it needs is missing.`);
-    return;
-  }
-
-  markDraftSubmitting(key);
-  try {
-    await adapter.submit(gig, draft.content, applyProfile);
-    markDraftSubmitted(key);
-    console.log(`gigradar scheduler: auto-fired application for "${gig.title}" (${key}).`);
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    markDraftFailed(key, message);
-    // severity "error", not "warning" -- unlike an evaluation bug above,
-    // this is a real submission ATTEMPT that failed; a materially bigger
-    // deal (see design-discussion.md §3.3 in the notifications-epic docs).
-    await raiseIssue({
-      severity: "error",
-      source: `autofire-submit:${key}`,
-      title: "Auto-fire submit failed",
-      message,
-      context: { gigKey: key, sourceId: gig.sourceId },
-    });
-  }
+): Promise<"submitted" | "held" | "failed"> {
+  // The shared implementation lives in src/lib/apply/submit-runner.ts so
+  // every trigger (this one, approving under "on-approval", an explicit
+  // submit) decides and submits the same way. "held" is any decision not
+  // to send (policy, cap, dry run), which the sweep summary counts apart
+  // from a failed attempt.
+  const outcome = await attemptSubmit(key, config, applyProfile, { evaluateAutoFireFn, getSubmitAdapterFn, logPrefix: "gigradar scheduler" });
+  return outcome.status === "not-submitted" ? "held" : outcome.status;
 }
 
 /**
@@ -324,21 +340,22 @@ export async function runAutoDraft(
   getDraftFn: typeof getDraft,
   evaluateAutoFireFn: typeof evaluateAutoFire = evaluateAutoFire,
   getSubmitAdapterFn: typeof getSubmitAdapter = getSubmitAdapter,
-): Promise<void> {
-  if (!config.autoDraftOnScan) return;
+) {
+  const counts = { drafted: 0, draftFailures: 0, submitted: 0, held: 0, failed: 0 };
+  if (!config.autoDraftOnScan) return { ...counts, state: "disabled" as const };
 
   const credential = resolveLlmCredential();
   if (!credential) {
     console.log(
       "gigradar scheduler: autoDraftOnScan is enabled but ANTHROPIC_API_KEY is not set — skipping auto-draft this cycle.",
     );
-    return;
+    return { ...counts, state: "missing-credential" as const };
   }
   if (!config.applyProfile) {
     console.log(
       "gigradar scheduler: autoDraftOnScan is enabled but no apply profile is configured (set one up in /config) — skipping auto-draft this cycle.",
     );
-    return;
+    return { ...counts, state: "missing-profile" as const };
   }
   const applyProfile = config.applyProfile;
 
@@ -355,18 +372,29 @@ export async function runAutoDraft(
   // to isGreenInBandForAnyGroup() so a gig that's a real green+in-band
   // match for a non-primary group is no longer silently skipped. See that
   // function's own doc comment above.
+  //
+  // company-slot budgeting (#434): at an employer with few slots left, only
+  // the best-fit sibling roles (locked, holdback or not: drafting spends
+  // nothing) get an LLM draft; the rest wait on the waitlist.
+  const plans = new Map<string, CompanySlotPlan>(rebalanceAllCompanySlots(config).map((p) => [p.companyKey, p]));
   const eligible = passed
     .filter((r) => isGreenInBandForAnyGroup(r.gig) && getDraftFn(gigKey(r.gig.sourceId, r.gig.externalId)) === undefined)
+    .filter((r) => checkCompanySlot(gigKey(r.gig.sourceId, r.gig.externalId), r.gig.company, config, { plans, allowHoldback: true }).allowed)
     .slice(0, AUTO_DRAFT_CAP);
 
-  let draftedCount = 0;
   for (const r of eligible) {
     const key = gigKey(r.gig.sourceId, r.gig.externalId);
     try {
       await stageApplicationFn(r, config, credential);
-      draftedCount += 1;
+      counts.drafted += 1;
     } catch (e) {
+      counts.draftFailures += 1;
       const message = e instanceof Error ? e.message : String(e);
+      // Below the applicant's pay floor: the filter working, not a failure.
+      if (e instanceof Error && e.name === "BelowPayFloorError") {
+        console.log(`gigradar scheduler: not drafting "${r.gig.title}" (${key}): ${message}`);
+        continue;
+      }
       console.error(`gigradar scheduler: auto-draft failed for "${r.gig.title}" (${key}) — ${message}`);
       await raiseIssue({
         severity: "warning",
@@ -383,10 +411,12 @@ export async function runAutoDraft(
     // its own try/catch (attemptAutoFire) so one gig's auto-fire outcome
     // never affects another's, and never retroactively "fails" the
     // drafting step that already succeeded.
-    await attemptAutoFire(key, config, applyProfile, evaluateAutoFireFn, getSubmitAdapterFn);
+    const outcome = await attemptAutoFire(key, config, applyProfile, evaluateAutoFireFn, getSubmitAdapterFn);
+    counts[outcome] += 1;
   }
 
-  console.log(`gigradar scheduler: ${draftedCount} gig(s) auto-drafted this cycle.`);
+  console.log(`gigradar scheduler: ${counts.drafted} gig(s) auto-drafted this cycle.`);
+  return { ...counts, state: "completed" as const };
 }
 
 /**
@@ -475,16 +505,88 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   const setTimeoutFn = options.setTimeoutFn ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
   const clearTimeoutFn = options.clearTimeoutFn ?? ((handle: TimeoutHandle) => clearTimeout(handle));
   const exitFn = options.exitFn ?? ((code: number) => process.exit(code));
+  const keepAliveSessionFn = options.keepAliveSessionFn ?? keepAliveSession;
+  const keepaliveIntervalCron = options.keepaliveIntervalCron ?? DEFAULT_KEEPALIVE_INTERVAL_CRON;
+  const staleIssueNoteFn = options.staleIssueNoteFn ?? (() => formatStaleSourceIssueNote("scheduler", { now: nowFn }));
+
+  registerCurrentProcess("scheduler", { now: nowFn });
 
   let stopped = false;
   let idleTimer: TimeoutHandle | undefined;
   let job: Cron | undefined;
+  let keepaliveJob: Cron | undefined;
+  let dailyApplyJob: Cron | undefined;
+  let dailyTrackerJob: Cron | undefined;
+  let weeklyReviewJob: Cron | undefined;
+  let dailyMailJob: Cron | undefined;
+  let episodeIntakeJob: Cron | undefined;
+  let applicationDueJob: Cron | undefined;
+  // PANT-1910: rebuilds each line's daily top list when a new part of the
+  // owner's day starts (Config.dailyBrief.refreshesPerDay, four at most).
+  let schedulingJob: Cron | undefined;
+  let dailyBriefJob: Cron | undefined;
   let tracker: BackoffTracker | undefined;
+  // real-chrome-leak-proof-cleanup story (2026-09-15, owner's own real,
+  // live-reproduced incident). REAL ROOT CAUSE, half of it: GoFractional's
+  // session has been Cloudflare-blocked for over a week straight, meaning
+  // EVERY keepalive attempt for it -- every 10 minutes, unconditionally,
+  // for days -- fell through to real-chrome.ts's tier-3 self-heal and
+  // failed there too, hammering the one code path most exposed to the
+  // documented-but-rare Chrome-cleanup race this same incident exposed.
+  // Reuses the EXACT SAME BackoffTracker class the main scan cycle already
+  // uses for the identical reason (a source failing repeatedly backs off
+  // instead of getting hammered every cycle) -- a second, independent
+  // instance, since keepalive has its own cadence. This is real load
+  // reduction on top of (not instead of) real-chrome.ts's own now-
+  // verified-and-escalated cleanup — the owner's own explicit direction
+  // ("i need this to work as a long lived app") is served by BOTH: don't
+  // leak when you DO run, and don't keep running against something that's
+  // been dead for days.
+  let keepaliveTracker: BackoffTracker | undefined;
 
   function stop(): void {
     stopped = true;
     if (idleTimer !== undefined) clearTimeoutFn(idleTimer);
     job?.stop();
+    keepaliveJob?.stop();
+    dailyApplyJob?.stop();
+    dailyTrackerJob?.stop();
+    weeklyReviewJob?.stop();
+    dailyMailJob?.stop();
+    episodeIntakeJob?.stop();
+    applicationDueJob?.stop();
+    dailyBriefJob?.stop();
+    schedulingJob?.stop();
+  }
+
+  /**
+   * session-keepalive-refresh story. One keepalive pass across every real
+   * browser-session-auth target (session-keepalive.ts's KEEPALIVE_TARGETS)
+   * this config has enabled — a target with no matching enabled
+   * SourceConfig is silently skipped (nothing to keep alive). Each
+   * target's own failure is caught and logged individually, never
+   * aborting the others — same per-source isolation discipline as
+   * runCycle()'s own per-source error handling in runner.ts.
+   */
+  async function runKeepaliveCycle(config: Config): Promise<void> {
+    if (!keepaliveTracker) throw new Error("gigradar scheduler: internal error — runKeepaliveCycle invoked before a keepalive BackoffTracker was created");
+    for (const target of KEEPALIVE_TARGETS) {
+      const sourceConfig = config.sources.find((s) => s.id === target.sourceId && s.enabled);
+      if (!sourceConfig) continue;
+      // A source whose keepalive has been failing every attempt (e.g. a
+      // week-long Cloudflare block) backs off instead of getting hammered
+      // every 10 minutes forever -- see this file's own header comment on
+      // keepaliveTracker for the real incident this fixes.
+      if (keepaliveTracker.isInBackoff(target.sourceId)) continue;
+      try {
+        await keepAliveSessionFn(target, sourceConfig);
+        keepaliveTracker.recordSuccess(target.sourceId);
+        console.log(`gigradar scheduler: keepalive succeeded for "${target.sourceId}".`);
+      } catch (e) {
+        keepaliveTracker.recordFailure(target.sourceId);
+        console.warn(`gigradar scheduler: keepalive failed for "${target.sourceId}": ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
   }
 
   /** The one fatal error boundary: logs, stops any active timer/job, and exits non-zero. Never called for a per-source scan error — those stay inside runRadar()'s own errors[] and this module's per-cycle summary log. */
@@ -492,6 +594,25 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     console.error(`gigradar scheduler: fatal error — ${error instanceof Error ? error.message : String(error)}`);
     stop();
     exitFn(1);
+  }
+
+  /**
+   * Config is re-read at the start of every cycle, so the kill switch, the
+   * submit policy, caps and source changes made from the dashboard or the
+   * MCP server reach a running scheduler without a restart. (The cron
+   * expression and timezone are still fixed at activation.) If the reload
+   * fails, the cycle is skipped: running on the startup snapshot could
+   * submit after the owner engaged the kill switch.
+   */
+  function reloadConfigForCycle(): Config | null {
+    try {
+      return loadConfigFn();
+    } catch (e) {
+      console.warn(
+        `gigradar scheduler: config could not be reloaded, skipping this cycle (nothing scanned or submitted): ${e instanceof Error ? e.message : String(e)}`,
+      );
+      return null;
+    }
   }
 
   async function runCycle(config: Config): Promise<void> {
@@ -511,7 +632,15 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
       // claude-code-harness mode for every custom-llm/gmail-digest source's
       // real scheduled scan -- found live while verifying a new source
       // preset's Capture Login end to end).
-      const result = await runRadarFn(cycleConfig, {}, { credential: resolveLlmCredential() });
+      if (cycleConfig.content?.sources?.length) {
+        const imports = await refreshContentSources(cycleConfig.content.sources);
+        if (imports.errors.length) console.warn(`gigradar: ${imports.errors.length} content sources could not be imported`);
+      }
+      const result = await runRadarFn(cycleConfig, {}, {
+        credential: resolveLlmCredential(),
+        // Digest extraction can be in backoff independently of reading replies.
+        inboxSources: config.sources,
+      });
 
       const erroredIds = new Set(result.errors.map((e) => e.sourceId));
       for (const source of cycleConfig.sources as SourceConfig[]) {
@@ -564,22 +693,32 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
       // generic "Source fetch failed" -- a DIFFERENT (source, title)
       // dedupe key, so the two issue types never collide/mask each other
       // for the same source.
+      const staleNote = result.errors.length > 0 ? staleIssueNoteFn() : null;
       for (const e of result.errors) {
+        const message = staleNote ? `${e.message}\n\n${staleNote.messageSuffix}` : e.message;
         if (e.needsVerification) {
           await raiseIssue({
             severity: "warning",
             source: `runRadar:${e.sourceId}`,
-            title: "Needs human verification",
-            message: e.message,
-            context: { sourceId: e.sourceId, blockedUrl: e.blockedUrl },
+            title: e.outcome === "needs-sign-in" ? "Needs sign-in" : "Needs human verification",
+            message,
+            context: {
+              sourceId: e.sourceId,
+              blockedUrl: e.blockedUrl,
+              ...(e.outcome && { outcome: e.outcome, pageUrls: e.pageUrls, importCall: e.importCall }),
+              ...(staleNote ? staleNote.context : {}),
+            },
           });
         } else {
           await raiseIssue({
             severity: "warning",
             source: `runRadar:${e.sourceId}`,
             title: "Source fetch failed",
-            message: e.message,
-            context: { sourceId: e.sourceId },
+            message,
+            context: {
+              sourceId: e.sourceId,
+              ...(staleNote ? staleNote.context : {}),
+            },
           });
         }
       }
@@ -587,7 +726,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
       // auto-draft-on-scan epic: opt-in, off by default (config.autoDraftOnScan
       // unset/false is a no-op inside runAutoDraft() itself) — see that
       // function's own doc comment above for the full behavior.
-      await runAutoDraft(config, result.passed, stageApplicationFn, getDraftFn);
+      const applications = await runAutoDraft(config, result.passed, stageApplicationFn, getDraftFn);
 
       // notify-on-green-match story: opt-in, off by default (same no-op
       // pattern as runAutoDraft() above) — see that function's own doc
@@ -600,10 +739,25 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
       // its already-stored gigs from being re-tiered/archived against the
       // owner's real, current redKeywords/coreTitles. Only ever touches
       // status:"new" gigs (see maintenance.ts's own header comment).
-      const { retiered, archived } = runStaleGigMaintenance(config);
-      if (retiered > 0 || archived > 0) {
-        console.log(`gigradar scheduler: stale-gig maintenance — ${retiered} re-tiered, ${archived} archived (expired_unapplied).`);
+      const { retiered, rebanded, archived } = runStaleGigMaintenance(config);
+      if (retiered > 0 || rebanded > 0 || archived > 0) {
+        console.log(
+          `gigradar scheduler: stale-gig maintenance — ${retiered} re-tiered, ${rebanded} re-banded, ${archived} archived (expired_unapplied).`,
+        );
       }
+      // company-slot budgeting (#434): after this cycle's new, closed and
+      // archived roles, re-rank siblings at budgeted employers so a closed
+      // locked role hands its slot to the best waitlisted one.
+      rebalanceAllCompanySlots(config);
+      const summary = {
+        finishedAt: new Date(nowFn()).toISOString(),
+        found: result.results.length,
+        passed: result.passed.length,
+        failedSources: [...erroredIds],
+        skippedSources: skippedSourceIds,
+        applications,
+      };
+      console.log(`gigradar scheduler: sweep summary ${JSON.stringify(summary)}`);
     } catch (e) {
       // Anything that reaches here is, by construction, OUTSIDE runRadar()'s
       // own per-source try/catch (that function never throws for a single
@@ -629,19 +783,182 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
         timezone,
         catch: (err: unknown) => fatal(err), // defense-in-depth: runCycle() already catches everything itself, but a croner-internal fault would otherwise become a silent unhandled rejection.
       },
-      () => runCycle(config),
+      () => {
+        const cycleConfig = reloadConfigForCycle();
+        if (cycleConfig) return runCycle(cycleConfig);
+      },
     );
 
     console.log(
       `gigradar scheduler: scheduled — cron "${schedule}" in timezone "${timezone}", next run ${job.nextRun()?.toISOString() ?? "unknown"}.`,
     );
     options.onScheduled?.(job);
+
+    // session-keepalive-refresh story. Activated alongside the main scan
+    // job (same lifecycle, same "only runs once Config.schedule is set"
+    // gating) — unattended automated scanning is the whole reason a
+    // session needs to survive between capture and next use, so keepalive
+    // never runs on its own independent of the main scheduler being
+    // active. Own try/catch per target inside runKeepaliveCycle() means a
+    // croner-internal fault is the only thing `catch` here needs to guard.
+    const keepaliveBaseIntervalMs = deriveBaseIntervalMs(keepaliveIntervalCron, timezone);
+    keepaliveTracker = new BackoffTracker({ baseIntervalMs: keepaliveBaseIntervalMs, maxIntervalMs: maxBackoffMs, now: nowFn });
+
+    keepaliveJob = new Cron(
+      keepaliveIntervalCron,
+      { timezone, catch: (err: unknown) => console.warn(`gigradar scheduler: keepalive cycle's own croner job faulted (non-fatal): ${err instanceof Error ? err.message : String(err)}`) },
+      () => runKeepaliveCycle(config),
+    );
+    console.log(`gigradar scheduler: keepalive scheduled — cron "${keepaliveIntervalCron}" in timezone "${timezone}".`);
+    options.onKeepaliveScheduled?.(keepaliveJob);
+  }
+
+  function activateDailyApply(config: Config): void {
+    const time = config.apply?.dailyDrainTime;
+    if (!time || dailyApplyJob) return;
+    const timezone = config.profile.timezone;
+    const localDate = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short" });
+    const localTime = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    let attemptedDay: string | undefined;
+    dailyApplyJob = new Cron(
+      "* * * * *",
+      { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: daily apply drain failed:", error) },
+      () => {
+        const instant = new Date(nowFn());
+        const day = localDate.format(instant);
+        // Run on the first available tick at or after the configured time.
+        // This also catches a missed startup minute or a clock change.
+        if (stopped || attemptedDay === day || localTime.format(instant) < time) return;
+        if (!reloadConfigForCycle()?.apply?.dailyDrainTime) return;
+        attemptedDay = day;
+        return (options.runDailyApplyFn ?? runDailyApply)({ config: loadConfigFn, timezone, now: () => new Date(nowFn()).toISOString() });
+      },
+    );
+  }
+
+  function activateDailyTrackers(): void {
+    if (dailyTrackerJob) return;
+    let completedDay: string | undefined;
+    dailyTrackerJob = new Cron(
+      "* * * * *",
+      { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: application status sync failed:", error) },
+      async () => {
+        if (stopped) return;
+        const config = reloadConfigForCycle();
+        if (!config) return;
+        const instant = new Date(nowFn());
+        const timezone = config.profile.timezone;
+        const day = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short" }).format(instant);
+        if (day === completedDay) return;
+        const summary = await (options.runDailyTrackerSyncFn ?? runDailyTrackerSync)({
+          config,
+          timezone,
+          now: instant.toISOString(),
+        });
+        if (summary) completedDay = day;
+      },
+    );
+  }
+
+  // #294: every connected mailbox is read once a day, with or without a scan schedule.
+  function activateDailyMail(): void {
+    if (dailyMailJob) return;
+    let completedDay: string | undefined;
+    dailyMailJob = new Cron(
+      "* * * * *",
+      { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: daily mail sweep failed:", error) },
+      async () => {
+        if (stopped) return;
+        const config = reloadConfigForCycle();
+        if (!config) return;
+        const instant = new Date(nowFn());
+        const timezone = config.profile.timezone;
+        const day = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short" }).format(instant);
+        if (day === completedDay) return;
+        const summary = await (options.runDailyMailSweepFn ?? runDailyMailSweep)({
+          config,
+          timezone,
+          now: instant.toISOString(),
+        });
+        if (summary) completedDay = day;
+      },
+    );
+  }
+
+  // PANT-2180: Circleback and git episodes are read and consolidated once a
+  // day; the claim lives in the database, so a restart does not re-run it.
+  function activateEpisodeIntake(): void {
+    if (episodeIntakeJob) return;
+    episodeIntakeJob = new Cron(
+      "*/5 * * * *",
+      { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: episode intake failed:", error) },
+      async () => {
+        if (stopped) return;
+        const config = reloadConfigForCycle();
+        if (!config?.episodes) return;
+        const summary = await (options.runDailyEpisodeIntakeFn ?? runDailyEpisodeIntake)({
+          config,
+          timezone: config.profile.timezone,
+          now: new Date(nowFn()).toISOString(),
+        });
+        if (summary) console.log(`gigradar scheduler: episode intake ${JSON.stringify(summary)}`);
+      },
+    );
   }
 
   function idleTick(): void {
     if (stopped) return;
     try {
       const config = loadConfigFn();
+      activateDailyApply(config);
+      activateDailyTrackers();
+      activateDailyMail();
+      activateEpisodeIntake();
+      weeklyReviewJob ??= new Cron(
+        "* * * * *",
+        { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: weekly account review failed:", error) },
+        async () => {
+          const current = reloadConfigForCycle();
+          if (!stopped && current) {
+            await (options.runDueWeeklyReviewFn ?? runDueWeeklyReview)(current, new Date(nowFn()));
+          }
+        },
+      );
+      applicationDueJob ??= new Cron(
+        "0 9 * * *",
+        {
+          timezone: config.profile.timezone,
+          protect: true,
+          catch: (error: unknown) => console.warn("gigradar scheduler: daily application follow-ups failed:", error),
+        },
+        () => {
+          const current = reloadConfigForCycle();
+          if (!stopped && current) return runDailyApplicationDue(current.applicationDue ?? {}, nowFn(), notifyFn, { policy: current.assessmentPolicy, timezone: readDailyConfig(current).timezone });
+        },
+      );
+      schedulingJob ??= new Cron(
+        "*/15 * * * *",
+        { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: scheduling review failed:", error) },
+        async () => {
+          const current = reloadConfigForCycle();
+          if (stopped || !current) return;
+          await runSchedulingReview(current, { getConfig: loadConfigFn }, new Date(nowFn()).getTime());
+          if (!stopped) await runAssessmentReplies(current, { getConfig: loadConfigFn }, new Date(nowFn()).getTime());
+        },
+      );
+      dailyBriefJob ??= new Cron(
+        "* * * * *",
+        {
+          protect: true,
+          catch: (error: unknown) => console.warn("gigradar scheduler: daily brief refresh failed:", error),
+        },
+        () => {
+          const current = reloadConfigForCycle();
+          if (stopped || !current) return;
+          const rebuilt = (options.refreshDailyBriefsFn ?? refreshDueDailyBriefs)(current, { now: new Date(nowFn()) });
+          if (rebuilt.length) console.log(`gigradar scheduler: daily brief rebuilt for ${rebuilt.join(", ")}`);
+        },
+      );
       if (!config.schedule) {
         console.log(
           `gigradar scheduler: Config.schedule is unset — idling, rechecking in ${idleRecheckMs}ms. Set a cron expression in /config to start scheduled scans.`,
@@ -661,7 +978,15 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   return {
     stop,
     getJob: () => job,
+    getDailyApplyJob: () => dailyApplyJob,
+    getDailyTrackerJob: () => dailyTrackerJob,
+    getWeeklyReviewJob: () => weeklyReviewJob,
+    getDailyMailJob: () => dailyMailJob,
+    getEpisodeIntakeJob: () => episodeIntakeJob,
+    getDailyBriefJob: () => dailyBriefJob,
     getTracker: () => tracker,
+    getKeepaliveJob: () => keepaliveJob,
+    getKeepaliveTracker: () => keepaliveTracker,
   };
 }
 
@@ -676,6 +1001,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
 // in that same test process).
 async function main(): Promise<void> {
   await registerAllSources();
+  registerAllTrackers();
 
   startScheduler();
   startSidecarHealthCheck();

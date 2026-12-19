@@ -1,4 +1,244 @@
 entries:
+  - id: t-009
+    state: closed
+    kind: bug
+    title: "Real-Chrome cleanup unreliability + session-keepalive's 10-minute cadence combined into a genuine, app-crashing memory leak"
+    description: |
+      Owner's own real, live-reproduced incident (2026-09-15): "i literally
+      can't use the tool -- clicking causes no action... i'm not sure if
+      this is an issue with it having memory issues." Real, hard evidence:
+      the packaged gigradar.app process was not running at all (crashed or
+      killed by memory pressure); system free memory was ~138MB; 5 separate,
+      fully-alive orphaned real-Chrome instances (each with a full GPU/
+      network/storage/renderer/audio helper swarm) had accumulated over
+      3-4 days across multiple `gigradar-real-chrome-*` temp profiles plus
+      the persistent profile. Killing them recovered ~2GB of free memory
+      instantly.
+
+      Root cause: real-chrome.ts's own already-documented "process.kill()
+      doesn't reliably terminate the real Chrome process" quirk (its
+      belt-and-suspenders `pkill -f` sweep was assumed sufficient but
+      apparently isn't, 100% of the time) combined with
+      session-keepalive-refresh's 10-minute cadence across 3 sources --
+      GoFractional specifically has been Cloudflare-blocked for over a
+      week, meaning EVERY keepalive attempt for it fell through to
+      real-chrome.ts's own tier-3 self-heal and failed there too, hammering
+      the exact code path most exposed to the rare cleanup race roughly
+      144 times/day with zero backoff.
+
+      Owner's explicit direction: "i cannot make it a restart -- that's a
+      hack" / "i need this to work as a long lived app" -- ruled out a
+      periodic cleanup sweep or restart-based mitigation as the PRIMARY
+      fix; the cleanup itself had to become genuinely reliable, and a
+      known-dead session had to stop being retried indefinitely at full
+      frequency.
+    reporter: owner
+    reported_at: "2026-09-15T04:06:00Z"
+    priority: p0
+    severity: critical
+    linked_epic: real-chrome-leak-proof-cleanup
+    linked_story: verify-and-escalate-cleanup-plus-keepalive-backoff
+    closed_reason: "shipped -- real-chrome.ts's closeRealChrome() now schedules a delayed pgrep-based verification with escalation (a second pkill sweep) rather than trusting the synchronous sweep unconditionally; the scheduler's keepalive cycle now backs off a source whose keepalive keeps failing (reusing the same BackoffTracker class the main scan cycle already uses) instead of retrying it every 10 minutes forever. Both are additive to, not replacements for, real-chrome.ts's existing cleanup -- no restart/reaper band-aid."
+    closed_at: "2026-09-15T04:35:00Z"
+    state_history:
+      - state: inbox
+        at: "2026-09-15T04:06:00Z"
+      - state: clarified
+        at: "2026-09-15T04:10:00Z"
+      - state: prioritized
+        at: "2026-09-15T04:12:00Z"
+      - state: plan-ready
+        at: "2026-09-15T04:15:00Z"
+      - state: closed
+        at: "2026-09-15T04:35:00Z"
+
+  - id: t-008
+    state: closed
+    kind: bug
+    title: "Verification-copilot and profile-assist real-Chrome sessions discard the persistent Google login every time -- forces a full re-login on every use, and concurrent sessions spawn separate, unshared Chrome instances"
+    description: |
+      Owner's real, live, repeated complaint (2026-09-07 evening): "it seems
+      that it can get multiple browsers and multiple instances open at once
+      rather than shared login and one thing at a time" plus "i've
+      recaptured these 3 times today" plus confirmed "they are the same
+      google email for both -.- logged in through gauth" -- real, ongoing
+      wasted time, not a one-off.
+
+      Root cause, confirmed by direct code read:
+      - `src/lib/auth/real-chrome.ts`'s `spawnRealChrome()` defaults to a
+        SHARED persistent Chrome profile specifically so a Google/SSO login
+        carries over between sessions (see its own header comment,
+        product-review-followups epic, ateam-session-lifetime-blocker
+        story, 2026-08-30). That story ALSO found and fixed a real bug in
+        `src/lib/auth/session-capture.ts`: `browser.newContext()` always
+        creates a fresh, isolated context that does NOT actually inherit
+        the persistent profile's own cookies, even though the profile
+        itself is shared -- fixed there by reusing
+        `browser.contexts()[0]` (the profile's own real default context)
+        instead of calling `newContext()`.
+      - That fix was NEVER propagated to the other two real-chrome
+        consumers: `src/lib/auth/verification-copilot-session.ts`
+        (`openCopilotSession()`, ~line 127 -- the exact code path behind
+        the Issues page's "Open browser to help clear it" button the owner
+        used for gofractional) and `src/lib/auth/assist-session.ts`
+        (~line 212) both still unconditionally call
+        `browser.newContext({ storageState: ... })`, discarding the
+        persistent profile's real Google session every single time --
+        forcing a full fresh Google login on every use, regardless of a
+        prior successful login minutes earlier with the SAME account.
+      - Additionally, `session-capture.ts`, `verification-copilot-
+        session.ts`, and `assist-session.ts` each keep their OWN separate,
+        module-local concurrency tracking (a globalThis-pinned Map), with
+        NO cross-module awareness of each other. The only cross-module
+        coordination is Chrome's own `SingletonLock` file on the shared
+        profile directory (`real-chrome.ts`'s `isProfileLocked()`) -- if
+        any second real-chrome consumer (a different module, or the same
+        module for a different sourceId) tries to spawn while the first is
+        still live, `spawnRealChrome()` silently falls back to a fresh,
+        DISPOSABLE, unrelated Chrome process/profile instead of reusing or
+        queuing behind the first -- producing exactly the "multiple
+        browsers, multiple instances" the owner described, each with no
+        shared login state at all.
+      - Live-reproduced UI symptom from the owner's own screenshot: the
+        Issues page's VerificationCopilot flow got stuck showing
+        "gigradar session-capture: capture '...' has no open page" --
+        consistent with a tracked context/page reference going stale
+        across one of these fallback/orphan paths.
+
+      Needs a real fix, not a guess: (1) apply the same
+      `contexts()[0]`-reuse fix already proven in session-capture.ts to
+      verification-copilot-session.ts and assist-session.ts; (2) add real
+      cross-module coordination so a second concurrent real-chrome request
+      (any of the three modules, any sourceId) reuses the SAME already-live
+      persistent browser/attaches a new tab in it, rather than silently
+      degrading to a disposable, unshared instance.
+    reporter: owner
+    reported_at: "2026-09-07T21:15:00Z"
+    priority: p1
+    severity: major
+    linked_epic: real-chrome-session-sharing
+    linked_story: cross-module-real-chrome-registry
+    closed_reason: "shipped in PR #194 (also PR #193's unrelated nav-logo fix from the same session) -- verification-copilot-session.ts and assist-session.ts now reuse the persistent Chrome profile's real context (matching session-capture.ts's already-proven fix) instead of discarding it; all three real-chrome consumers now share one live browser via a new refcounted acquire/release registry instead of spawning competing instances on concurrent use. Live end-to-end human-login verification deliberately left to the owner's own real use."
+    closed_at: "2026-09-08T02:48:00Z"
+    state_history:
+      - state: inbox
+        at: "2026-09-07T21:15:00Z"
+      - state: clarified
+        at: "2026-09-07T21:16:00Z"
+      - state: prioritized
+        at: "2026-09-07T21:17:00Z"
+      - state: plan-ready
+        at: "2026-09-07T21:20:00Z"
+      - state: closed
+        at: "2026-09-08T02:48:00Z"
+
+  - id: t-007
+    state: clarified
+    kind: bug
+    title: "Today page's Full Roster renders all gigs unpaginated/unvirtualized -- real DOM scrollHeight of 221,770px against the owner's live 2042-gig dataset"
+    description: |
+      Discovered live 2026-09-07 while doing real post-release simman
+      verification of the consistent-gig-detail-access epic's
+      today-page-gig-detail-panel story (PR #192) against the actual
+      running v0.48.0 app with the owner's real 2042-gig database. A
+      simman vision-verify step against /today consistently failed with
+      "google 400: Unable to process in[put]" -- root-caused (NOT a bug in
+      PR #192's own logic) to simman's fullPage screenshot: with the
+      owner's real gig count, /today's Full Roster section renders every
+      matching gig as a DOM row with zero pagination/virtualization/
+      windowing, making document.documentElement.scrollHeight a genuinely
+      real 221,770px and the resulting fullPage PNG ~14.6MB -- large enough
+      that Gemini's vision API rejects it outright.
+
+      This is a real, independent finding, not a simman tooling problem:
+      any UI/vision tooling aside, rendering 2000+ full row DOMs
+      unconditionally on every /today load is itself a real performance
+      and scale concern for exactly the kind of large, healthy, real
+      gig database this app is supposed to reward (more sources/sweeps =
+      more real gigs = a proportionally worse Full Roster render). Confirmed
+      via a direct Playwright DOM/evidence check (not vision) that the
+      underlying feature itself (GigDetailPanel opening from a Picks card
+      or a Full Roster row, real external-link href present) works
+      correctly regardless -- this is purely about Full Roster's own
+      render-everything-unbounded structure.
+
+      Needs real design/plan: likely windowed/virtualized rendering
+      (react-window or similar) or real pagination/infinite-scroll for
+      Full Roster, sized to the owner's actual real gig volume, not a
+      guess at a page size.
+    reporter: "session self-diagnosis during v0.48.0 post-release simman verification"
+    reported_at: "2026-09-08T01:20:00Z"
+    priority: p2
+    severity: moderate
+    linked_epic: null
+    linked_story: null
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: "2026-09-08T01:20:00Z"
+      - state: clarified
+        at: "2026-09-08T01:21:00Z"
+
+  - id: t-005
+    state: clarified
+    kind: feature
+    title: "Decide whether 'Setup' and 'Config' nav tabs consolidate under the new settings gear icon, or coexist"
+    description: |
+      Owner's own explicit deferral (2026-09-07), alongside confirming the
+      new settings gear icon in the masthead (settings-gear-icon-in-masthead
+      story): "we'll figure out setup versus config and if it all goes to
+      the gear or not." The gear icon currently (additively) links to
+      /config, but the real, bigger question -- whether "Setup" and
+      "Config" should merge into one settings surface reachable only via
+      the gear, whether the nav tabs stay as-is alongside it, or some other
+      real consolidation -- is explicitly NOT decided yet. Needs the
+      owner's own direction before any further nav-cleanup work touches
+      Setup/Config.
+    reporter: owner
+    reported_at: "2026-09-07T23:29:00Z"
+    priority: p3
+    severity: minor
+    linked_epic: null
+    linked_story: null
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: "2026-09-07T23:29:00Z"
+      - state: clarified
+        at: "2026-09-07T23:30:00Z"
+
+  - id: t-006
+    state: clarified
+    kind: feature
+    title: "Turn the 'Chat' nav tab into a persistent hover/floating chat icon usable from any page and its content"
+    description: |
+      Owner's own explicit direction (2026-09-07), explicitly sequenced
+      AFTER other header cleanup: "chat should be a hover chat icon that
+      interacts with any page and content but we can do that after we get
+      the rest working." Currently "Chat" is a dedicated nav tab/page
+      (nav-header.tsx) rather than a persistent, page-aware floating
+      affordance. This is a real, deliberately-deferred feature request --
+      needs its own real /plan pass (not a quick patch) once the header
+      cleanup epic (header-layout-cleanup) is done, given the existing
+      "hover-contextual chat" mechanism referenced elsewhere in this
+      codebase (chat co-pilot self-tuning epic) may already provide a real
+      starting point worth checking before designing from scratch.
+    reporter: owner
+    reported_at: "2026-09-07T23:29:00Z"
+    priority: p3
+    severity: minor
+    linked_epic: null
+    linked_story: null
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: "2026-09-07T23:29:00Z"
+      - state: clarified
+        at: "2026-09-07T23:30:00Z"
+
   - id: t-001
     state: closed
     kind: bug
@@ -52,7 +292,7 @@ entries:
         at: "2026-09-07T18:30:00Z"
 
   - id: t-002
-    state: plan-ready
+    state: closed
     kind: bug
     title: "applyRankBucketAiOverlay() spawns one real `claude` CLI subprocess per gig per group, sequentially, with no timeout or cap -- a scan cycle can legitimately take tens of minutes"
     description: |
