@@ -86,6 +86,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.2.7",
     "electron": "^43.4.0",
+    "happy-dom": "^21.0.4",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.19.0",
     "typescript": "^5.6.0",

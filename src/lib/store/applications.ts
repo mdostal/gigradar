@@ -1,5 +1,5 @@
 import { evaluateCompanyCap } from "../apply/company-caps.js";
-import type { Config } from "../types.js";
+import type { Config, Gig } from "../types.js";
 import { listingIdentity } from "./listing-identity.js";
 export { listingIdentity } from "./listing-identity.js";
 import { createHash } from "node:crypto";
@@ -676,11 +676,24 @@ function gigForListing(
   return { key, created: made.inserted };
 }
 
+/** The stored gig any of these URLs names, however the URL is spelt: a gig whose URL names the job, or an application recorded with it as the ATS or board URL. */
+function storedGigForApplicationUrls(db: NonNullable<DbOption["db"]>, urls: { boardUrl: string | null; atsUrl: string | null }): string | undefined {
+  const wanted = jobIdentities(urls.boardUrl, urls.atsUrl);
+  const names = (...candidates: (string | null)[]) => [...jobIdentities(...candidates)].some((id) => wanted.has(id));
+  const gigs = db.prepare("SELECT key, url FROM gigs ORDER BY key").all() as unknown as { key: string; url: string }[];
+  const recorded = db.prepare("SELECT gig_key, ats_url, board_url FROM applications ORDER BY submitted_at, gig_key").all() as unknown as {
+    gig_key: string; ats_url: string | null; board_url: string | null;
+  }[];
+  return gigs.find((g) => names(g.url))?.key ?? recorded.find((a) => names(a.ats_url, a.board_url))?.gig_key;
+}
+
 /**
  * The gig to record an application against when the caller has a URL but
  * no gig key (a browser agent applying from a board gigradar does not
  * scan): the stored gig any of the URLs names, or a new one under the
- * `import` source. `title` is required for a new gig.
+ * `import` source. `title` is required for a new gig. Inserts; only
+ * record_application and the importers call it (check_submit uses
+ * resolveGigForApplicationUrls(), which never does).
  */
 export function gigForApplicationUrls(
   input: { boardUrl?: string | null; atsUrl?: string | null; title?: string | null; company?: string | null },
@@ -691,19 +704,39 @@ export function gigForApplicationUrls(
   const url = urls.boardUrl ?? urls.atsUrl;
   if (!url) throw new Error("give a gigKey, or the boardUrl or atsUrl the application was made on");
   return withTransaction(db, () => {
-    // The same job, however the URL is spelt: a gig whose URL names it, or an application recorded with it as the ATS or board URL.
-    const wanted = jobIdentities(urls.boardUrl, urls.atsUrl);
-    const names = (...candidates: (string | null)[]) => [...jobIdentities(...candidates)].some((id) => wanted.has(id));
-    const gigs = db.prepare("SELECT key, url FROM gigs ORDER BY key").all() as unknown as { key: string; url: string }[];
-    const recorded = db.prepare("SELECT gig_key, ats_url, board_url FROM applications ORDER BY submitted_at, gig_key").all() as unknown as {
-      gig_key: string; ats_url: string | null; board_url: string | null;
-    }[];
-    const found = gigs.find((g) => names(g.url))?.key ?? recorded.find((a) => names(a.ats_url, a.board_url))?.gig_key;
+    const found = storedGigForApplicationUrls(db, urls);
     if (found) return { key: found, created: false };
     const byUrl = gigsByListing(db);
     if (!input.title?.trim()) throw new Error("no stored gig matches that URL; give the job \"title\" (and \"company\") so one can be recorded");
     return gigForListing({ url, title: input.title, company: input.company }, byUrl, [], { db });
   });
+}
+
+/**
+ * gigForApplicationUrls() without the insert (PANT-3102): the stored gig the
+ * URLs name, or the gig gigForApplicationUrls() would record, unsaved, as
+ * `transient`. A question about a job writes nothing. `title` is required
+ * for a transient gig.
+ */
+export function resolveGigForApplicationUrls(
+  input: { boardUrl?: string | null; atsUrl?: string | null; title?: string | null; company?: string | null },
+  opts: DbOption = {},
+): { key: string } | { transient: Gig } {
+  const db = opts.db ?? getDb();
+  const urls = applicationUrls(input.atsUrl, input.boardUrl);
+  const url = urls.boardUrl ?? urls.atsUrl;
+  if (!url) throw new Error("give a gigKey, or the boardUrl or atsUrl the application was made on");
+  const found = storedGigForApplicationUrls(db, urls);
+  if (found) return { key: found };
+  const identity = listingIdentity(url);
+  if (!identity) throw new Error(`"url" must be the real http(s) listing or application URL`);
+  // The same lookups gigForListing() makes before it inserts.
+  const listed = gigsByListing(db).get(identity);
+  if (listed && getGig(listed, { db })) return { key: listed };
+  const externalId = createHash("sha256").update(identity).digest("hex").slice(0, 16);
+  if (getGig(gigKey("import", externalId), { db })) return { key: gigKey("import", externalId) };
+  if (!input.title?.trim()) throw new Error("no stored gig matches that URL; give the job \"title\" (and \"company\") so it can be judged");
+  return { transient: { sourceId: "import", externalId, title: input.title.trim(), company: input.company?.trim() || undefined, url } };
 }
 
 /** Count observed submissions across channels in the trailing 24 hours. */

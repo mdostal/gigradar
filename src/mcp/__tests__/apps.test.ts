@@ -2,22 +2,19 @@
 // Server side only: the ui:// resources, the open_* tools' metadata and
 // payloads, the inlined ext-apps runtime, and static checks on the view
 // code (untrusted text never goes through innerHTML; no submit path).
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { describe, expect, it } from "vitest";
 import { saveConfig } from "../../lib/config/save.js";
 import { recordScan, saveDraft, setDraftStatus } from "../../lib/store/index.js";
 import { APP_URIS } from "../apps/register.js";
-import { appHtml, inlineExtAppsBundle } from "../apps/html.js";
+import { appHtml, inlineExtAppsBundle, viewSource } from "../apps/html.js";
 import { copyReadyText, shortlistView } from "../apps/views.js";
 import { callTool, connectedClient, expectToolError, makeGig, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
 
 useIsolatedGigradarHome();
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const appJs = fs.readFileSync(path.resolve(here, "../apps/ui/app.js"), "utf8");
+// The whole view code as inlined: ui/screens/*.js plus the ui/app.js bootstrap.
+const appJs = viewSource();
 
 function seed(): void {
   saveConfig(validConfigDoc() as never);
@@ -179,7 +176,7 @@ describe("open_draft", () => {
   });
 });
 
-describe("app view code (ui/app.js)", () => {
+describe("app view code (viewSource(): ui/screens/*.js and ui/app.js)", () => {
   it("parses as JavaScript", () => {
     expect(() => new Function(appJs)).not.toThrow();
   });

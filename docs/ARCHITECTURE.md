@@ -526,7 +526,7 @@ test exists at all.
 1. **Real URLs only** — a `Gig.url` is the actual listing, never a disguised search page.
 2. **No silent zero** — auth/fetch failures surface as errors, not empty results.
 3. **Explainable rejections** — every dropped gig carries the reason(s) it failed the gate.
-4. **Submitting follows the owner's policy** — every application is staged as a draft first, and gigradar itself sends nothing except through `evaluateAutoFire()` under `Config.submitPolicy`; an agent applying by its own means asks the same engine through `check_submit`, which is advisory (which may be `manual`, `on-approval`, `graduated` or `auto`; see "Submit policy" below).
+4. **Submitting follows the owner's policy** — every application is staged as a draft first, and gigradar itself sends nothing except through `evaluateAutoFire()` under `Config.submitPolicy`; an agent applying by its own means asks the same engine through `check_submit`, which is advisory and creates nothing (which may be `manual`, `on-approval`, `graduated` or `auto`; see "Submit policy" below).
 5. **No fabricated data** — a source returns what the site actually shows; unknown fields stay unknown, not guessed.
 
 ### Deliberate exception: `linkedin.ts` and `robots.txt`
@@ -2174,6 +2174,16 @@ cycle; if that reload fails the cycle is skipped.
   `on-approval` reach "no SubmitAdapter registered" on the adapter channel;
   the agent channel (`check_submit` over MCP) is how an agent in T3 applies
   through a browser under the same policy.
+- **`check_submit` creates nothing** (PANT-3102). For a URL with no stored
+  gig, `resolveGigForApplicationUrls()` returns a transient gig instead of
+  inserting one; `assessGig()` (`src/lib/apply/assess.ts`, the same
+  deterministic gate/tier/band step a scan runs) judges it, and the
+  verdict runs `evaluateAutoFire()` and the company cap unchanged inside a
+  SQLite savepoint that is rolled back (`withRolledBackSavepoint()`). The
+  answer has `key: null` and `assessment` (`full`, or `title-only` with no
+  description), and no gig or `autofire_decisions` row is kept. A stored
+  gig's check still logs its decision. Only `record_application` and the
+  importers insert a gig for an applied URL (`gigForApplicationUrls()`).
 - Rule for contributors: do not add code, tests or docs that forbid a mode
   or make it unreachable from a surface. Guard the mechanism (everything
   goes through `evaluateAutoFire()`), not the owner's choice.
@@ -2621,14 +2631,46 @@ item's next state (`queueStateForStatus()`):
 applicant-tracking hosts to `greenhouse`, `lever`, `ashby`, `workable`,
 `smartrecruiters`, `linkedin.com/jobs` to `linkedin-easy-apply`, and
 anything else to its hostname). A config entry replaces the built-in
-default for its platform (`DEFAULT_PLATFORM_RATE_LIMITS`: LinkedIn Easy
-Apply, 40 a day); a platform with neither is uncapped; `perDay: 0` switches
-a platform off. This paces applications that are being sent. It is
-separate from `submitPolicy.dailyCap`, which caps recorded applications
-across all channels.
+default for its platform (`DEFAULT_PLATFORM_RATE_LIMITS` in
+`src/lib/apply/pacing.ts`: LinkedIn Easy Apply, 35 per UTC day with 3 held
+in reserve); a platform with neither is uncapped; `perDay: 0` switches
+a platform off. An entry may also set `reserveBuffer` (slots kept back from
+automation, so the automated cap is `perDay - reserveBuffer`) and
+`resetWindow` (`rolling-24h`, the default, or `utc-day` for a platform
+whose limit resets at 00:00 UTC). This paces applications that are being
+sent. It is separate from `submitPolicy.dailyCap`, which caps recorded
+applications across all channels.
 
-- **No counter.** `remainingToday()` is the cap minus the applications
-  sent on the platform in the rolling 24 hours, read from the log
+Two optional sections build on the cap (`src/lib/apply/pacing.ts`). Both
+are off until configured; without them the claim order and the daily
+drain are unchanged.
+
+- **`apply.pacing`** spreads each platform's daily cap over several runs
+  (`runsPerDay`, `slotTimes` in `profile.timezone`; default 4 runs at
+  08:00, 11:00, 14:00 and 17:00). `computeSlotBudget()` gives each slot its
+  share of the automated cap (`spreadAcrossRuns`), carrying an unused
+  share into later slots (`carryoverUnused`), and `runDailyApply({paced:
+  true})` drains no more than that (`drainApplyQueue({maxSubmitted})`,
+  stop reason `slot-budget`). Each slot claims its own durable key
+  (`YYYY-MM-DD#slot-N`), so a slot runs once. With `runAfterScan` (the
+  default) the paced run follows each scan cycle, after stale-gig
+  maintenance and auto-drafting; with `runAfterScan: false` the scheduler
+  fires it at the slot times instead. A paced run first calls
+  `rescoreAndPruneApplyQueue()`.
+- **`apply.ranking`** replaces the claim order (`DRAIN_ORDER`, or the
+  private pay floor) with `scoreQueueCandidate()`: a weighted mix of fit,
+  posted pay (full marks at `payAnchorAnnual`) and freshness, with a
+  decay after `staleDecayAfterDays`; a below-floor role still sinks and a
+  `needsCheck` item still leads. It also turns on
+  `rescoreAndPruneApplyQueue()` before a daily drain
+  (`rescoreBeforeApply`): waiting items are re-tiered and re-banded
+  against current criteria, and those that are closed, below the floor,
+  red, out of band, under `minFitScore` or stale past `evictAfterDays`
+  without a draft are parked as `skipped`.
+
+- **No counter.** `remainingToday()` is the automated cap minus the
+  applications sent on the platform in its window (the rolling 24 hours,
+  or the current UTC day), read from the log
   (`platformSubmissionTimes()`), so the count cannot drift and frees up as
   submissions age out. The platform's own limit does not care how an
   application was sent, so one entry per gig is counted from any of: an

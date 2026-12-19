@@ -21,10 +21,10 @@ import type { Config } from "../../lib/types.js";
 import { DEFAULT_LIST_LIMIT, READ_ONLY, listCursorSchema, listLimitSchema, paginateList, runTool, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD } from "../tool-kit.js";
 import { researchSummary } from "./research.js";
 
-/** Only the queue's own limits, the resume tailoring setting and the research gate are read, straight from the raw document: nothing here resolves a secret. */
-function applyConfig(): Pick<Config, "apply" | "applyProfile" | "researchGate"> {
-  const raw = readRawConfig() as Partial<Pick<Config, "apply" | "applyProfile" | "researchGate">> | undefined;
-  return { apply: raw?.apply, applyProfile: raw?.applyProfile, researchGate: raw?.researchGate };
+/** Only the queue's own limits, the timezone, the resume tailoring setting and the research gate are read, straight from the raw document: nothing here resolves a secret. */
+function applyConfig(): Pick<Config, "apply" | "applyProfile" | "researchGate"> & Partial<Pick<Config, "profile">> {
+  const raw = readRawConfig() as Partial<Pick<Config, "apply" | "applyProfile" | "researchGate" | "profile">> | undefined;
+  return { apply: raw?.apply, applyProfile: raw?.applyProfile, researchGate: raw?.researchGate, profile: raw?.profile };
 }
 
 const limit = z.number().int().min(1).max(500).optional().describe("Most rows to return. Default 100.");

@@ -430,3 +430,23 @@ export function withTransaction<T>(db: DatabaseSyncType, fn: () => T): T {
     inTransaction.delete(db);
   }
 }
+
+/**
+ * Runs `fn` inside a SAVEPOINT and always rolls back to it, keeping only
+ * the return value: a "what would happen" read through store functions
+ * that write (check_submit judging a gig it must not keep, PANT-3102).
+ * Opens a transaction when none is; store calls inside `fn` join it.
+ */
+export function withRolledBackSavepoint<T>(db: DatabaseSyncType, fn: () => T): T {
+  const outer = inTransaction.has(db);
+  db.exec("SAVEPOINT rolled_back_savepoint");
+  inTransaction.add(db);
+  try {
+    return fn();
+  } finally {
+    // Outside a transaction, releasing the rolled-back savepoint ends the one it opened.
+    db.exec("ROLLBACK TO rolled_back_savepoint");
+    db.exec("RELEASE rolled_back_savepoint");
+    if (!outer) inTransaction.delete(db);
+  }
+}
