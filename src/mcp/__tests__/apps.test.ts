@@ -8,7 +8,7 @@ import { saveConfig } from "../../lib/config/save.js";
 import { recordScan, saveDraft, setDraftStatus } from "../../lib/store/index.js";
 import { APP_URIS } from "../apps/register.js";
 import { appHtml, inlineExtAppsBundle, viewSource } from "../apps/html.js";
-import { copyReadyText, shortlistView } from "../apps/views.js";
+import { CORE_IGNORE_REASONS, copyReadyText, shortlistView } from "../apps/views.js";
 import { callTool, connectedClient, expectToolError, makeGig, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
 
 useIsolatedGigradarHome();
@@ -152,6 +152,20 @@ describe("open_gig", () => {
   it("is a tool error for an unknown key", async () => {
     seed();
     expect(expectToolError(await callTool("open_gig", { key: "braintrust:nope" }))).toMatch(/nope/);
+  });
+});
+
+describe("Ignore reason chips (PANT-3100)", () => {
+  it("shortlist and gig payloads carry the core chips, then config ignoreReasons", async () => {
+    saveConfig(validConfigDoc({ ignoreReasons: ["Hands-on coding role", "Not a fit"] }) as never);
+    recordScan([{ sourceId: "braintrust", gigs: [makeGig({ sourceId: "braintrust", externalId: "1", title: "A" })] }]);
+    const expected = [...CORE_IGNORE_REASONS, "Hands-on coding role"];
+    expect(structured(await callTool("open_shortlist", { view: "all" })).ignoreReasons).toEqual(expected);
+    expect(structured(await callTool("open_gig", { key: "braintrust:1" })).ignoreReasons).toEqual(expected);
+  });
+
+  it("without config the chips are the core presets", async () => {
+    expect((await shortlistView()).ignoreReasons).toEqual([...CORE_IGNORE_REASONS]);
   });
 });
 

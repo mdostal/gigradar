@@ -10,7 +10,12 @@ import { APP_URIS } from "../apps/register.js";
 /** A stand-in for the ext-apps App: no host, every tool call stays pending. */
 class FakeApp {
   ontoolresult: ((result: unknown) => void) | null = null;
-  callServerTool(): Promise<never> { return new Promise(() => {}); }
+  /** Every tool call the view made, in order. */
+  calls: { name: string; arguments: Record<string, unknown> }[] = [];
+  callServerTool(req: { name: string; arguments: Record<string, unknown> }): Promise<never> {
+    this.calls.push(req);
+    return new Promise(() => {});
+  }
   connect(): Promise<void> { return Promise.resolve(); }
   getHostContext(): null { return null; }
   updateModelContext(): Promise<void> { return Promise.resolve(); }
@@ -72,6 +77,7 @@ const SHORTLIST = {
   groupId: null,
   groups: [{ id: "g1", label: "Group one" }, { id: "g2", label: "Group two" }],
   rankBuckets: ["Top", "Maybe"],
+  ignoreReasons: ["Not a fit", "Other", "Owner reason"],
   glance: {
     tierCounts: { green: 2, yellow: 1, red: 0, none: 0 },
     newCount: 3,
@@ -122,6 +128,7 @@ const GIG = {
   rankBuckets: ["Top", "Maybe"],
   rankBucket: { bucket: "Maybe", confirmed: false },
   rankGroupId: "g1",
+  ignoreReasons: ["Not a fit", "Other", "Owner reason"],
   draftStatus: null,
   prep: {
     generatedAt: NOON,
@@ -224,5 +231,105 @@ describe("MCP App screens (DOM snapshots)", () => {
       expect(root.querySelector(".glance"), key).toBeNull();
       expect(root.textContent, key).not.toContain("Loading shortlist");
     }
+  });
+});
+
+// PANT-3100: every Ignore opens an inline reason strip; nothing is sent until a chip is chosen.
+describe("Ignore reason strip", () => {
+  function buttons(root: HTMLElement, selector = "button"): HTMLButtonElement[] {
+    return [...root.querySelectorAll(selector)] as unknown as HTMLButtonElement[];
+  }
+  function byText(root: HTMLElement, text: string, selector = "button"): HTMLButtonElement {
+    const found = buttons(root, selector).find((b) => b.textContent === text);
+    if (!found) throw new Error(`no button "${text}"`);
+    return found;
+  }
+  /** act() runs the tool call on a microtask. */
+  function flush(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  function strip(root: HTMLElement): HTMLElement | null {
+    return root.querySelector(".ignore-strip") as unknown as HTMLElement | null;
+  }
+  function stripIgnore(root: HTMLElement): HTMLButtonElement {
+    return byText(strip(root)!, "Ignore", ".row-actions button");
+  }
+  function typeNote(root: HTMLElement, text: string): void {
+    const input = root.querySelector(".ignore-note") as unknown as HTMLInputElement;
+    input.value = text;
+    input.dispatchEvent(new (input.ownerDocument.defaultView as unknown as typeof globalThis).Event("input"));
+  }
+
+  it("Gig detail: Ignore opens the strip with core then config chips; Ignore stays disabled until a chip is chosen", async () => {
+    const m = render("gig-detail", GIG);
+    expect(strip(m.root())).toBeNull();
+    byText(m.root(), "Ignore", ".detail-head .row-actions button").click();
+
+    const s = strip(m.root())!;
+    expect(s).not.toBeNull();
+    expect(buttons(s, ".chip").map((c) => c.textContent)).toEqual(["Not a fit", "Other", "Owner reason"]);
+    expect(buttons(s, ".chip").every((c) => c.getAttribute("aria-pressed") === "false")).toBe(true);
+    expect(stripIgnore(m.root()).disabled).toBe(true);
+    expect(stripIgnore(m.root()).getAttribute("aria-label")).toBe("Ignore (choose a reason first)");
+    stripIgnore(m.root()).click();
+    await flush();
+    expect(m.app.calls).toEqual([]);
+
+    byText(m.root(), "Owner reason", ".chip").click();
+    expect(byText(m.root(), "Owner reason", ".chip").getAttribute("aria-pressed")).toBe("true");
+    expect(stripIgnore(m.root()).disabled).toBe(false);
+    typeNote(m.root(), "  hands-on coding  ");
+    stripIgnore(m.root()).click();
+    await flush();
+    expect(m.app.calls).toEqual([
+      { name: "update_gig_status", arguments: { key: "boarda:1", status: "ignored", reason: "Owner reason: hands-on coding" } },
+    ]);
+  });
+
+  it("Gig detail: choosing 'ignored' in the status select opens the strip instead of saving; Cancel closes it", async () => {
+    const m = render("gig-detail", GIG);
+    const sel = m.root().querySelector(".detail-head select") as unknown as HTMLSelectElement;
+    sel.value = "ignored";
+    sel.dispatchEvent(new (sel.ownerDocument.defaultView as unknown as typeof globalThis).Event("change"));
+    expect(m.app.calls).toEqual([]);
+    expect(strip(m.root())).not.toBeNull();
+    byText(strip(m.root())!, "Cancel").click();
+    expect(strip(m.root())).toBeNull();
+    expect(m.app.calls).toEqual([]);
+  });
+
+  it("Shortlist: a row's 'ignored' status opens the strip and sends the chip alone when there's no note", async () => {
+    const m = render("shortlist", SHORTLIST);
+    const sel = m.root().querySelector("td[data-label=Status] select") as unknown as HTMLSelectElement;
+    sel.value = "ignored";
+    sel.dispatchEvent(new (sel.ownerDocument.defaultView as unknown as typeof globalThis).Event("change"));
+    expect(m.app.calls).toEqual([]);
+    const s = strip(m.root())!;
+    expect(s.textContent).toContain("Why ignore Fractional CTO?");
+    expect(buttons(s, ".chip").map((c) => c.textContent)).toEqual(["Not a fit", "Other", "Owner reason"]);
+    byText(m.root(), "Not a fit", ".chip").click();
+    stripIgnore(m.root()).click();
+    await flush();
+    expect(m.app.calls).toEqual([
+      { name: "update_gig_status", arguments: { key: "boarda:1", status: "ignored", reason: "Not a fit" } },
+    ]);
+  });
+
+  it("Shortlist: a bulk ignore sends one reason for every selected key", async () => {
+    const m = render("shortlist", SHORTLIST);
+    const all = m.root().querySelector("th.c-check input") as unknown as HTMLInputElement;
+    all.checked = true;
+    all.dispatchEvent(new (all.ownerDocument.defaultView as unknown as typeof globalThis).Event("change"));
+    byText(m.root(), "Ignore", ".bulk button").click();
+    expect(m.app.calls).toEqual([]);
+    expect(strip(m.root())!.textContent).toContain("Why ignore 2 selected gig(s)?");
+    expect(stripIgnore(m.root()).disabled).toBe(true);
+    byText(m.root(), "Other", ".chip").click();
+    typeNote(m.root(), "duplicate postings");
+    stripIgnore(m.root()).click();
+    await flush();
+    expect(m.app.calls).toEqual([
+      { name: "bulk_update_gig_status", arguments: { keys: ["boarda:1", "boardb:2"], status: "ignored", reason: "Other: duplicate postings" } },
+    ]);
   });
 });

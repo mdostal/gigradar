@@ -45,6 +45,8 @@ var state = {
   gigTab: "overview",
   draft: null,
   draftEdits: null,
+  // The open Ignore reason strip: { keys, bulk, label, chip, note }, or null.
+  ignore: null,
   busy: null,
   error: null,
   notice: null,
@@ -190,12 +192,14 @@ function fallbackCopy(textarea, done) {
 function go(screen) {
   state.history.push(state.screen);
   state.screen = screen;
+  state.ignore = null;
   state.error = null;
   state.notice = null;
 }
 
 function back() {
   state.screen = state.history.pop() || "shortlist";
+  state.ignore = null;
   state.error = null;
   state.notice = null;
   if (state.screen === "shortlist") return act("Refreshing", loadShortlist);
@@ -254,6 +258,82 @@ function setStatus(key, status, reload) {
       return reload();
     });
   });
+}
+
+// Ignoring a gig needs a reason (PANT-3100): every Ignore opens this inline
+// strip instead of calling the tool directly. Not a modal: a modal fights the
+// iframe's autoResize. The reason sent is the chip text, plus ": " and the
+// note when given; a bulk ignore sends the same reason for every key.
+
+/** Opens the Ignore strip for one gig (`keys` = [key]) or, with `bulk`, for the current selection. */
+function openIgnore(keys, label, bulk) {
+  state.ignore = { keys: keys, bulk: !!bulk, label: label, chip: null, note: "" };
+  render();
+}
+
+function ignoreReason(ig) {
+  var note = ig.note.trim();
+  return ig.chip + (note ? ": " + note : "");
+}
+
+function submitIgnore(reload) {
+  var ig = state.ignore;
+  if (!ig || !ig.chip) return;
+  var keys = ig.bulk ? Array.from(state.selected) : ig.keys;
+  if (!keys.length) return;
+  var reason = ignoreReason(ig);
+  return act("Ignoring", function () {
+    var call = ig.bulk
+      ? callTool("bulk_update_gig_status", { keys: keys, status: "ignored", reason: reason })
+      : callTool("update_gig_status", { key: keys[0], status: "ignored", reason: reason });
+    return call.then(function (r) {
+      state.ignore = null;
+      if (ig.bulk) {
+        state.selected.clear();
+        if (r && r.errors && r.errors.length) state.error = r.errors.length + " gig(s) failed: " + r.errors[0].message;
+      }
+      tellModel("the user ignored " + (ig.bulk ? keys.length + " gig(s)" : "gig " + keys[0]) + " (reason: " + reason + ").");
+      return reload();
+    });
+  });
+}
+
+/** The inline reason strip: chips, an optional note, Ignore (disabled until a chip is chosen) and Cancel. */
+function ignoreStrip(reasons, reload) {
+  var ig = state.ignore;
+  if (!ig) return null;
+  var label = ig.bulk ? state.selected.size + " selected gig(s)" : ig.label;
+  var ready = !!ig.chip;
+  return h("div", { class: "ignore-strip", role: "group", "aria-label": "Reason for ignoring " + label },
+    h("p", { class: "small" }, "Why ignore " + label + "?"),
+    h("div", { class: "chips" }, (reasons || []).map(function (text) {
+      var on = ig.chip === text;
+      return h("button", {
+        type: "button", class: "chip" + (on ? " active" : ""), "aria-pressed": on ? "true" : "false",
+        disabled: !!state.busy, onclick: function () { ig.chip = text; render(); },
+      }, text);
+    })),
+    h("input", {
+      type: "text", class: "ignore-note", placeholder: "Note (optional)", "aria-label": "Note (optional)",
+      maxlength: "1800", value: ig.note, disabled: !!state.busy,
+      oninput: function (e) { ig.note = e.target.value; },
+      onkeydown: function (e) { if (e.key === "Enter" && ig.chip) submitIgnore(reload); },
+    }),
+    h("div", { class: "row-actions" },
+      button("Ignore", function () { submitIgnore(reload); }, {
+        kind: "primary", disabled: !ready,
+        ariaLabel: ready ? "Ignore with reason: " + ignoreReason(ig) : "Ignore (choose a reason first)",
+        title: ready ? null : "Choose a reason first",
+      }),
+      button("Cancel", function () { state.ignore = null; render(); }, { kind: "ghost" })));
+}
+
+/** A status <select> whose "ignored" choice opens the reason strip instead of saving. */
+function statusSelect(key, label, status, reload) {
+  return select(STATUSES.map(function (s) { return { value: s, label: s }; }), status, function (s) {
+    if (s === "ignored") openIgnore([key], label, false);
+    else setStatus(key, s, reload);
+  }, "Status");
 }
 
 function confirmBucket(key, bucket, groupId, reload) {

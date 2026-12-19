@@ -25,12 +25,14 @@ function renderGig() {
       gig.remote === true ? badge("remote") : gig.remote === false ? badge("on-site") : null,
       gig.unavailableSince ? badge("delisted " + fmtDate(gig.unavailableSince), "warn") : null),
     h("div", { class: "row-actions" },
-      h("label", { class: "inline" }, "Status ", select(STATUSES.map(function (s) { return { value: s, label: s }; }), gig.status, function (s) { setStatus(gig.key, s, reload); }, "Status")),
+      h("label", { class: "inline" }, "Status ", statusSelect(gig.key, gig.title, gig.status, reload)),
+      gig.status !== "ignored" ? button("Ignore", function () { openIgnore([gig.key], gig.title, false); }, { kind: "ghost", title: "Ignore this gig (asks for a reason)" }) : null,
       v.rankBuckets.length ? h("label", { class: "inline" }, "Rank bucket ", bucketSelect(gig.key, v.rankBucket, v.rankBuckets, v.rankGroupId, reload)) : null,
       button("Open job page ↗", function () { openExternal(gig.url); }, { kind: "ghost" }),
       v.draftStatus
         ? button("Review draft (" + v.draftStatus + ")", function () { openDraft(gig.key); }, { kind: "primary" })
-        : button("Generate draft", function () { generateDraft(gig.key); }, { kind: "primary", disabled: v.tier === "red", title: v.tier === "red" ? "Red-tier gigs aren't drafted" : "Write an application draft (LLM; asks for approval)" })));
+        : button("Generate draft", function () { generateDraft(gig.key); }, { kind: "primary", disabled: v.tier === "red", title: v.tier === "red" ? "Red-tier gigs aren't drafted" : "Write an application draft (LLM; asks for approval)" })),
+    ignoreStrip(v.ignoreReasons, reload));
 
   var tabs = h("div", { class: "tabs", role: "tablist" },
     tabButton("overview", "Gate and description"),
