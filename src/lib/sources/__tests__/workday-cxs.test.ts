@@ -36,6 +36,17 @@ describe("workdayBoardFromUrl()", () => {
     expect(workdayBoardFromUrl(url)).toMatchObject({ origin: "https://acme.wd5.myworkdayjobs.com", tenant: "acme", site });
   });
 
+  it.each([
+    "https://wd5.myworkdaysite.com/recruiting/acme/Careers",
+    "https://wd5.myworkdaysite.com/en-US/recruiting/acme/Careers/job/Main-Campus/Role_JR1",
+    "https://wd5.myworkdaysite.com/wday/cxs/acme/Careers/jobs",
+  ])("reads the shared-host form %s and links openings under /recruiting (PANT-3060)", (url) => {
+    expect(workdayBoardFromUrl(url)).toMatchObject({
+      origin: "https://wd5.myworkdaysite.com", tenant: "acme", site: "Careers",
+      pageBase: "https://wd5.myworkdaysite.com/recruiting/acme/Careers",
+    });
+  });
+
   it("keeps the search and filters the address carries, and drops tracking", () => {
     const id = "a".repeat(32);
     expect(workdayBoardFromUrl(`https://acme.wd5.myworkdayjobs.com/Careers?q=adjunct&timeType=${id}&utm_source=mail`))
@@ -48,6 +59,8 @@ describe("workdayBoardFromUrl()", () => {
     "http://acme.wd5.myworkdayjobs.com/Careers",
     "https://acme.wd5.myworkdayjobs.com.evil.example/Careers",
     "https://boards.greenhouse.io/acme",
+    "https://wd5.myworkdaysite.com/recruiting/acme",
+    "https://wd5.myworkdaysite.com.evil.example/recruiting/acme/Careers",
     "not a url",
   ])("is undefined for %s", (url) => expect(workdayBoardFromUrl(url)).toBeUndefined());
 });
@@ -58,7 +71,7 @@ describe("fetchWorkdayOpenings()", () => {
     const gigs = await fetchWorkdayOpenings("college", BOARD, NOW);
     expect(gigs).toEqual([{
       sourceId: "college", externalId: "JR1", title: "Role 1", url: "https://acme.wd5.myworkdayjobs.com/Careers/job/Main-Campus/Role-1_JR1",
-      description: "Full time · Main Campus", employmentType: "full-time", postedAt: "2026-12-14",
+      description: "Full time · Main Campus", location: "Main Campus", employmentType: "full-time", postedAt: "2026-12-14",
     }]);
     // The apply side reads the same requisition from that address.
     expect(atsJobFromUrl(gigs[0]!.url)).toMatchObject({ ats: "workday", jobId: "JR1" });

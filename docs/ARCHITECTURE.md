@@ -21,7 +21,7 @@ gigradar is a **tool suite to find and interact with engagements**, not just a s
 ## Contracts (`src/lib/types.ts` is the source of truth)
 
 - **`Profile`** — who you are: roles (priority order), skills, timezone, optional home base.
-- **`Needs`** — your hard gate: `engagementProfiles` (a list of named rate/hours thresholds per engagement type — e.g. "Fractional/contract" at $250/hr with a weekly-hours cap, or "Full-time (700k+)" at $700,000/yr with none — a gig can match more than one profile, see `EngagementProfile` in `types.ts`), plus `freshStageOnly`, `remoteOnly`. Supersedes an older flat `minRate`/`highRate`/`maxHours`/`maxHoursAtHighRate`/`allowContractToHire` shape, still auto-migrated on read (`config/load.ts`'s `migrateNeedsEngagementProfiles()`).
+- **`Needs`** — your hard gate: `engagementProfiles` (a list of named rate/hours thresholds per engagement type — e.g. "Fractional/contract" at $250/hr with a weekly-hours cap, or "Full-time (700k+)" at $700,000/yr with none — a gig can match more than one profile, see `EngagementProfile` in `types.ts`), plus `freshStageOnly`, `remoteOnly`, and an optional `locations` list (regions you work from; a gig whose stated `location` names none of them fails, a placeless "Remote" / "3 Locations" or unstated one passes; a US name also covers US states by name and "City, ST" codes, every other region matches only as written — `matching/gate.ts`'s `locationVerdict()`). Supersedes an older flat `minRate`/`highRate`/`maxHours`/`maxHoursAtHighRate`/`allowContractToHire` shape, still auto-migrated on read (`config/load.ts`'s `migrateNeedsEngagementProfiles()`).
 - **`Source`** — `{ id, label, auth, fetch(cfg, profile, apiKey?) → Gig[] }`. Registered via `registerSource`. The optional `apiKey` is forwarded to every adapter uniformly; only `kind: "custom-llm"`/`"gmail-digest"` sources read it (see the `llm-custom-sources`/`email-digest-ingestion` epics).
 - **`Gig`** — normalized listing; **`url` is always a real per-listing page, never a search URL**; `stage` set where the source exposes it; optional `tier` stamped by the tiering module.
 - **`MatchResult`** — `{ gig, pass, reasons[], score, tier? }`. Always explainable.
@@ -2129,7 +2129,7 @@ cycle; if that reload fails the cycle is skipped.
   `chooseResume(gig, applyProfile, override)` is pure and returns the
   resume and a one-sentence reason. Order: the owner's pick for this gig
   (`resume_overrides` table), else the first `applyProfile.resumeRules`
-  entry whose title `pattern` or `keywords` match, else
+  entry whose title `pattern`, `roleFamily` or `keywords` match, else
   `defaultResumeId`, else the only stored resume. With several resumes and
   nothing that chooses one, the result is `none`: no fallback to the first
   stored resume. Rules are edited in Config (Resumes) and through the MCP
@@ -2153,12 +2153,18 @@ cycle; if that reload fails the cycle is skipped.
     step lists any file other than the chosen one, both before the policy
     check and again right before the click. Other drivers upload the file
     themselves and have no preselected resume to check.
+  A rule's `roleFamily` names a built-in family of titles
+  (`role-families.ts`, PANT-3062; today only `teaching`: faculty,
+  adjunct, lecturer, instructor, tutor and the like), so a whole kind of
+  role maps to a resume without a pattern and without a description.
+  Which resume a family gets is the owner's rule; the core ships none.
   Example with invented data (`resumeId` values come from `list_resumes`):
   ```json
   "applyProfile": {
     "resumeRules": [
       { "pattern": "\\b(ai|ml|agentic)\\b", "keywords": ["LLM", "agents"], "resumeId": "resume-ai", "note": "AI roles" },
-      { "pattern": "vp|head of|director", "resumeId": "resume-leadership" }
+      { "pattern": "vp|head of|director", "resumeId": "resume-leadership" },
+      { "roleFamily": "teaching", "resumeId": "resume-teaching" }
     ],
     "defaultResumeId": "resume-general"
   }
@@ -4575,6 +4581,14 @@ so it runs in vitest and CI.
   the question goes to `needs-answer`, the owner answers "No" or "None",
   and the same question must resolve from the saved answer with the
   requirement's status unchanged and nothing left open.
+- **Thin-listing evals** (`src/lib/evals/thin-listing/`, PANT-3062), run
+  on the built-in suite and reported as `thinListing`. On an isolated
+  database with a small seeded graph, a gig with no description, or one
+  whose description names nothing the graph backs, must fall back to the
+  stored resume (`tailoringFallbackReason()`), a no-description teaching
+  listing must get the teaching resume through its role family, and the
+  draft prompt must carry the thin-listing instruction. A listing the
+  graph backs must still be tailored and get no such instruction.
 
 ## The owner's private overlay
 

@@ -79,6 +79,17 @@ import type { StoredGig } from "../store/index.js";
 
 const SITE = "https://fractionus.com";
 const JOBS_URL = `${SITE}/jobs`;
+/**
+ * PANT-3060: `/jobs` holds two CMS lists. The open listings come 40 per page
+ * behind a Webflow `?cca22b44_page=N` "Next Page" link; the 100 most recent
+ * closed ones repeat unchanged on every page (live-checked 2026-12-18: pages
+ * 1 and 2 shared exactly those 100 closed cards and no open one). Reading
+ * page 1 alone therefore missed every open role past the first 40. The scan
+ * follows the next link up to this many pages, and stops early once a page
+ * adds no listing it has not already seen.
+ */
+const MAX_LIST_PAGES = 20;
+const NEXT_PAGE_RE = /<a href="(\?[^"]*)" aria-label="Next Page" class="w-pagination-next"/;
 
 interface FractionusItem {
   /** The `/jobs/<slug>` path's slug, also this Gig's stable externalId. */
@@ -88,6 +99,8 @@ interface FractionusItem {
   company?: string;
   /** e.g. "Remote" | "On-site" | "Hybrid" — the card's own work-arrangement badge, distinct from its separate location text. */
   arrangement?: string;
+  /** The card's location tag as written, e.g. "USA (Remote)", "UK (London)". */
+  location?: string;
   /** Already ISO "YYYY-MM-DD" text baked into the card's own data-date attribute's visible content — no relative-date math needed. */
   isoDate?: string;
   /** Card's own short description blurb, when present. */
@@ -121,11 +134,25 @@ function toPostedAt(isoDate: string | undefined): string | undefined {
   return ISO_DATE_RE.test(isoDate) ? isoDate : undefined;
 }
 
-/** "Remote" -> true, "On-site" -> false. "Hybrid" (genuinely mixed) or missing is left unknown rather than guessed — same convention as builtin.ts's toRemote(). */
-function toRemote(arrangement: string | undefined): boolean | undefined {
-  if (arrangement === "Remote") return true;
-  if (arrangement === "On-site") return false;
-  return undefined;
+const ARRANGEMENT_RE = /^(?:remote|hybrid|on-?site|in-?office)$/i;
+/** A location tag that is itself remote ("Remote", "USA (Remote)", "Remote - EU"). */
+const REMOTE_LOCATION_RE = /\bremote\b/i;
+
+/**
+ * The work arrangement and the location tag together decide remote
+ * (PANT-3060). "Hybrid" and "On-site" are not remote: a hybrid role still
+ * needs you in an office. "Remote" counts only when the location agrees: a
+ * "Remote" badge on a card whose location is a city ("UK (London)",
+ * "Canada (Toronto)") is the board's default label as often as a real remote
+ * role, so it is left unknown. A location tag saying remote with a "Hybrid"
+ * badge is contradictory and also left unknown.
+ */
+function toRemote(arrangement: string | undefined, location: string | undefined): boolean | undefined {
+  const a = arrangement?.toLowerCase().replace(/[^a-z]/g, "");
+  const locationRemote = location === undefined ? undefined : REMOTE_LOCATION_RE.test(location);
+  if (a === "hybrid" || a === "onsite" || a === "inoffice") return locationRemote ? undefined : false;
+  if (a === "remote") return locationRemote === false ? undefined : true;
+  return locationRemote ? true : undefined;
 }
 
 /**
@@ -149,7 +176,8 @@ const ISO_DATE_TEXT_RE = /data-date="[^"]*"\s+class="heading-style-h4-days[^"]*"
 const DESCRIPTION_RE = /heading-style-h4-2-copy-copy margin-top margin-xxsmall jd">([^<]*)<\/h2>/;
 // The card's two "category-link w-container" tags are always [location,
 // work-arrangement] IN THAT ORDER (confirmed against all 53 real cards
-// live-fetched while building this adapter) — distinct from the separate
+// live-fetched while building this adapter). Some cards carry only one tag,
+// either an arrangement ("Remote") or a location (PANT-3060) — distinct from the separate
 // "category-link-copy-c" tags (status/industry badges, one of which is now
 // read by parseStatusAndRate() below).
 const CATEGORY_LINK_RE = /blog-post4-header_category-link w-container">\s*<div class="text-block-32 text-size-tiny">([^<]*)<\/div>/g;
@@ -177,6 +205,16 @@ interface StatusAndRate {
   status: "open" | "closed" | undefined;
   rateMin?: number;
   rateMax?: number;
+  /**
+   * The price block's unit. Unset suffix means hourly (see parseStatusAndRate()).
+   * "day" has no `Rate` unit, so such a rate is never stored as one; its text
+   * goes into the description instead (`rateText`).
+   */
+  rateUnit?: "hour" | "day" | "month" | "year";
+  /** The price as the card shows it, e.g. "$2,200 - $2,800/day". */
+  rateText?: string;
+  /** The listing's off-site apply URL (detail page only). */
+  applyUrl?: string;
   weeklyHours?: number;
   employmentType?: "fractional";
 }
@@ -197,8 +235,13 @@ const FRACTIONAL_BLOCK_RE = /<div class="div-block-14 fracitonal">([\s\S]*?)<\/d
 // Only matches a <p> whose own text is purely numeric — real cards also
 // carry non-numeric "$"/dash/"*" <p> tags with the SAME "paragraph" class,
 // which this deliberately does not match.
-const PARA_MIN_RE = /<p class="paragraph">([0-9]+(?:\.[0-9]+)?)<\/p>/;
-const PARA_MAX_RE = /<p class="paragraph-2">([0-9]+(?:\.[0-9]+)?)<\/p>/;
+// Thousands carry a comma ("2,200"; PANT-3060).
+const PARA_MIN_RE = /<p class="paragraph">([0-9][0-9,]*(?:\.[0-9]+)?)<\/p>/;
+const PARA_MAX_RE = /<p class="paragraph-2">([0-9][0-9,]*(?:\.[0-9]+)?)<\/p>/;
+// The price block's unit suffix: empty on most cards, "/day" on some (live 2026-12-18).
+const PRICE_UNIT_RE = /<p class="paragraph hour[^"]*">([^<]*)<\/p>/;
+// Off-site apply link on a syndicated listing's detail page (a LinkedIn or ATS posting).
+const APPLY_URL_RE = /<a data-apply-url="(https?:\/\/[^"]+)"/;
 const FRACTIONAL_TEXT_RE = /<p class="paragraph fracitonal">([^<]*)<\/p>/;
 
 /**
@@ -210,26 +253,29 @@ function extractNumericRange(block: string | undefined): { min?: number; max?: n
   if (block === undefined) return {};
   const minRaw = PARA_MIN_RE.exec(block)?.[1];
   const maxRaw = PARA_MAX_RE.exec(block)?.[1];
-  const min = minRaw !== undefined ? Number(minRaw) : undefined;
-  const max = maxRaw !== undefined ? Number(maxRaw) : min;
+  const min = minRaw !== undefined ? Number(minRaw.replace(/,/g, "")) : undefined;
+  const max = maxRaw !== undefined ? Number(maxRaw.replace(/,/g, "")) : min;
   return { min, max };
 }
 
 /**
  * Pure parse, usable against EITHER a single card's own HTML fragment (the
  * list page) or a whole detail-page HTML document — see this section's own
- * header comment for why both share one parser. Always USD, always hourly —
- * every real rate observed across this story's live research sat in the
- * $50-$650 range (consistent with the site's own "$X-$Y/hr" meta-
- * description text), never annual/salaried; the detail page's own CONFIG
- * "Pay per Year or Per Hour" field was empty on every real listing fetched,
- * so it is never read as a signal here.
+ * header comment for why both share one parser. Always USD. The unit is the
+ * price block's own suffix `<p class="paragraph hour">`: empty on most cards
+ * (hourly, the site's own "$X-$Y/hr" meta text), but "/day" on some
+ * (PANT-3060, live 2026-12-18: "$2,200 - $2,800/day"), which the old
+ * always-hourly reading turned into a $2,200/hr gig.
  */
 function parseStatusAndRate(html: string): StatusAndRate {
   const statusText = STATUS_BADGE_RE.exec(html)?.[1]?.trim().toLowerCase();
   const status: StatusAndRate["status"] = statusText === undefined ? undefined : statusText === "active" ? "open" : "closed";
 
-  const price = extractNumericRange(PRICE_BLOCK_RE.exec(html)?.[1]);
+  const priceBlock = PRICE_BLOCK_RE.exec(html)?.[1];
+  const price = extractNumericRange(priceBlock);
+  const unitText = priceBlock !== undefined ? PRICE_UNIT_RE.exec(priceBlock)?.[1]?.trim().toLowerCase() ?? "" : "";
+  const rateUnit = price.min === undefined ? undefined : priceUnit(unitText);
+  const applyUrl = APPLY_URL_RE.exec(html)?.[1];
   const days = extractNumericRange(DAYS_BLOCK_RE.exec(html)?.[1]);
 
   const fractionalBlock = FRACTIONAL_BLOCK_RE.exec(html)?.[1];
@@ -239,9 +285,23 @@ function parseStatusAndRate(html: string): StatusAndRate {
     status,
     rateMin: price.min,
     rateMax: price.max,
+    rateUnit,
+    rateText: price.min === undefined ? undefined
+      : `$${price.min.toLocaleString("en-US")}${price.max !== undefined && price.max !== price.min ? ` - $${price.max.toLocaleString("en-US")}` : ""}${unitText || "/hr"}`,
+    applyUrl: applyUrl !== undefined ? decodeEntities(applyUrl) : undefined,
     weeklyHours: days.max,
     employmentType: fractionalText === "Fractional Contract" ? "fractional" : undefined,
   };
+}
+
+/** "" (the board's default) and "/hr" are hourly; an unknown suffix is undefined, never guessed. */
+function priceUnit(text: string): StatusAndRate["rateUnit"] {
+  const unit = text.replace(/^\/\s*/, "");
+  if (unit === "" || /^(?:hr|hour|h)$/.test(unit)) return "hour";
+  if (/^(?:day|d)$/.test(unit)) return "day";
+  if (/^(?:mo|month)$/.test(unit)) return "month";
+  if (/^(?:yr|year|annum)$/.test(unit)) return "year";
+  return undefined;
 }
 
 function parseCard(card: string): FractionusItem | null {
@@ -256,7 +316,9 @@ function parseCard(card: string): FractionusItem | null {
   const company = companyRaw ? decodeEntities(companyRaw).trim() : "";
 
   const categoryTags = [...card.matchAll(CATEGORY_LINK_RE)].map((m) => decodeEntities(m[1] ?? "").trim());
-  const arrangement = categoryTags.length === 2 ? categoryTags[1] : undefined;
+  const [first, second] = categoryTags;
+  const arrangement = second ?? (first !== undefined && ARRANGEMENT_RE.test(first) ? first : undefined);
+  const location = second !== undefined || (first !== undefined && !ARRANGEMENT_RE.test(first)) ? first : undefined;
 
   const isoDate = ISO_DATE_TEXT_RE.exec(card)?.[1]?.trim();
   const descriptionRaw = DESCRIPTION_RE.exec(card)?.[1];
@@ -267,6 +329,7 @@ function parseCard(card: string): FractionusItem | null {
     title: decodeEntities(title).trim(),
     company: company.length > 0 ? company : undefined,
     arrangement,
+    location: location || undefined,
     isoDate,
     description: descriptionRaw ? decodeEntities(descriptionRaw).trim() : undefined,
     statusAndRate: parseStatusAndRate(card),
@@ -306,15 +369,29 @@ async function fetchDetail(url: string): Promise<StatusAndRate | undefined> {
 const MAX_DETAIL_FETCHES_PER_SCAN = 15;
 const DETAIL_FETCH_CONCURRENCY = 3;
 
+/**
+ * Listings whose detail page was read and showed no off-site apply link: a
+ * native Fractionus listing never has one, so asking again every scan would
+ * spend the detail budget on the same pages. Kept for the life of the
+ * process (there is no stored per-gig "detail read" marker); a restart
+ * re-checks each once.
+ */
+const knownWithoutApplyUrl = new Set<string>();
+
 function selectDetailFetchCandidates(items: FractionusItem[], stored: ReadonlyMap<string, StoredGig>): FractionusItem[] {
   const eligible = items.filter((item) => {
-    if (item.statusAndRate.rateMin !== undefined) return false; // list card already has it — nothing to gain
     const g = stored.get(item.externalId);
     if (!g) return false;
     if (g.status === "archived" || g.status === "ignored") return false;
     return g.tier === "green" || g.tier === "yellow";
   });
-  return eligible.slice(0, MAX_DETAIL_FETCHES_PER_SCAN);
+  const lacksRate = (item: FractionusItem) => item.statusAndRate.rateMin === undefined;
+  // The off-site apply URL is on the detail page only; a card with its rate is fetched just for that, once.
+  const lacksApplyUrl = (item: FractionusItem) =>
+    stored.get(item.externalId)?.applyUrl === undefined && !knownWithoutApplyUrl.has(item.externalId);
+  // Gigs still missing a rate take the slots first.
+  return [...eligible.filter(lacksRate), ...eligible.filter((item) => !lacksRate(item) && lacksApplyUrl(item))]
+    .slice(0, MAX_DETAIL_FETCHES_PER_SCAN);
 }
 
 /** Fixed-size concurrency window, same shape as builtin.ts's own fetchDetailDescriptions(). */
@@ -323,7 +400,11 @@ async function fetchDetailsBounded(items: FractionusItem[]): Promise<Map<string,
   for (let i = 0; i < items.length; i += DETAIL_FETCH_CONCURRENCY) {
     const batch = items.slice(i, i + DETAIL_FETCH_CONCURRENCY);
     const batchResults = await Promise.all(batch.map((item) => fetchDetail(item.url)));
-    batch.forEach((item, idx) => results.set(item.externalId, batchResults[idx]));
+    batch.forEach((item, idx) => {
+      const detail = batchResults[idx];
+      results.set(item.externalId, detail);
+      if (detail && detail.applyUrl === undefined) knownWithoutApplyUrl.add(item.externalId);
+    });
   }
   return results;
 }
@@ -342,18 +423,26 @@ function mergeEnrichment(
   card: StatusAndRate,
   detail: StatusAndRate | undefined,
   stored: StoredGig | undefined,
-): Pick<Gig, "rate" | "weeklyHours" | "employmentType"> {
-  const rateMin = card.rateMin ?? detail?.rateMin;
-  const rateMax = card.rateMin !== undefined ? card.rateMax : detail?.rateMax;
-  const rate = rateMin !== undefined ? { min: rateMin, max: rateMax, unit: "hour" as const } : stored?.rate;
+): Enrichment {
+  const source = card.rateMin !== undefined ? card : detail?.rateMin !== undefined ? detail : undefined;
+  const unit = source?.rateUnit;
+  // A per-day rate has no `Rate` unit and is never converted (no guessed day length); its text goes to the description.
+  const rate = source && (unit === "hour" || unit === "month" || unit === "year")
+    ? { min: source.rateMin, max: source.rateMax, unit }
+    : source ? undefined : stored?.rate;
   return {
     rate,
+    rateText: source?.rateText,
+    applyUrl: detail?.applyUrl ?? stored?.applyUrl,
     weeklyHours: card.weeklyHours ?? detail?.weeklyHours ?? stored?.weeklyHours,
     employmentType: card.employmentType ?? detail?.employmentType ?? stored?.employmentType,
   };
 }
 
-function toGig(item: FractionusItem, enrichment: Pick<Gig, "rate" | "weeklyHours" | "employmentType">): Gig {
+type Enrichment = Pick<Gig, "rate" | "weeklyHours" | "employmentType" | "applyUrl"> & { rateText?: string };
+
+function toGig(item: FractionusItem, enrichment: Enrichment): Gig {
+  const description = [item.description, enrichment.rateText && `Rate: ${enrichment.rateText}`].filter(Boolean).join("\n\n");
   return {
     sourceId: "fractionus",
     externalId: item.externalId,
@@ -365,22 +454,24 @@ function toGig(item: FractionusItem, enrichment: Pick<Gig, "rate" | "weeklyHours
     rate: enrichment.rate,
     weeklyHours: enrichment.weeklyHours,
     employmentType: enrichment.employmentType,
-    remote: toRemote(item.arrangement),
+    remote: toRemote(item.arrangement, item.location),
+    location: item.location,
+    ...(enrichment.applyUrl && { applyUrl: enrichment.applyUrl }),
     postedAt: toPostedAt(item.isoDate),
-    description: item.description,
+    description: description || undefined,
     raw: item,
   };
 }
 
-async function fetchJobsHtml(): Promise<string> {
+async function fetchJobsHtml(url = JOBS_URL): Promise<string> {
   let res: Response;
   try {
-    res = await fetch(JOBS_URL, { headers: { accept: "text/html" } });
+    res = await fetch(url, { headers: { accept: "text/html" } });
   } catch (e) {
-    throw new Error(`fractionus: network error fetching ${JOBS_URL}: ${e instanceof Error ? e.message : String(e)}`);
+    throw new Error(`fractionus: network error fetching ${url}: ${e instanceof Error ? e.message : String(e)}`);
   }
   if (!res.ok) {
-    throw new Error(`fractionus: fetch failed for ${JOBS_URL}: HTTP ${res.status} ${res.statusText}`);
+    throw new Error(`fractionus: fetch failed for ${url}: HTTP ${res.status} ${res.statusText}`);
   }
   const html = await res.text();
   // Sanity check this is really Fractionus' own jobs page and not, say, an
@@ -388,7 +479,7 @@ async function fetchJobsHtml(): Promise<string> {
   // just against this page's own heading marker (there is no stable
   // container id on this site — confirmed by direct read of the raw HTML).
   if (!html.includes('class="heading-style-h2-6 jobs"')) {
-    throw new Error(`fractionus: unexpected response shape from ${JOBS_URL} (jobs-page heading not found)`);
+    throw new Error(`fractionus: unexpected response shape from ${url} (jobs-page heading not found)`);
   }
   return html;
 }
@@ -409,22 +500,34 @@ export const fractionusSource: Source = {
   // documented "cover-letter" default) rather than guessed, per this
   // story's own "leave it if it can't be determined" allowance.
   async fetch(_cfg: SourceConfig): Promise<Gig[]> {
-    const html = await fetchJobsHtml();
-    const cards = splitJobCards(html);
-    const items = cards.map(parseCard).filter((x): x is FractionusItem => x !== null);
-
-    // The page had job-list-item markers but every single one failed to
-    // yield a valid item — that's a real parsing break (markup drift), not
-    // a legitimately empty board. Throw instead of silently returning [] —
-    // matches builtin.ts's real two-tier throw/return-[] split exactly.
-    if (cards.length > 0 && items.length === 0) {
-      throw new Error(`fractionus: found ${cards.length} job card(s) but could not parse any of them`);
-    }
-
-    // Dedup by externalId within this single page (defensive, mirrors
-    // builtin.ts/braintrust.ts).
+    // Dedup by externalId across pages: the closed list repeats on every page.
     const byId = new Map<string, FractionusItem>();
-    for (const item of items) byId.set(item.externalId, item);
+    let pageUrl: string | undefined = JOBS_URL;
+    for (let page = 0; pageUrl !== undefined && page < MAX_LIST_PAGES; page++) {
+      // A later page that fails ends pagination; only the first page's failure fails the scan.
+      let html: string;
+      try {
+        html = await fetchJobsHtml(pageUrl);
+      } catch (e) {
+        if (page === 0) throw e;
+        break;
+      }
+      const cards = splitJobCards(html);
+      const items = cards.map(parseCard).filter((x): x is FractionusItem => x !== null);
+
+      // The page had job-list-item markers but every single one failed to
+      // yield a valid item — that's a real parsing break (markup drift), not
+      // a legitimately empty board. Throw instead of silently returning [] —
+      // matches builtin.ts's real two-tier throw/return-[] split exactly.
+      if (cards.length > 0 && items.length === 0) {
+        throw new Error(`fractionus: found ${cards.length} job card(s) but could not parse any of them`);
+      }
+      const before = byId.size;
+      for (const item of items) byId.set(item.externalId, item);
+      if (page > 0 && byId.size === before) break;
+      const next = NEXT_PAGE_RE.exec(html)?.[1];
+      pageUrl = next ? new URL(decodeEntities(next), JOBS_URL).toString() : undefined;
+    }
     const dedupedItems = [...byId.values()];
 
     // A card whose OWN status badge already says Closed/Filled is excluded

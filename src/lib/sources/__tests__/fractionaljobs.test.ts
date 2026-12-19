@@ -80,15 +80,16 @@ describe("fractionalJobsSource", () => {
     const plainRemote = gigs.find((g) => g.externalId === "growth-marketing-manager-at-allball");
     expect(plainRemote).toMatchObject({ company: "AllBall", remote: true });
 
-    // "Hybrid (...)" is genuinely mixed/ambiguous -> left unknown, never
-    // guessed true/false. Also exercises HTML-entity decoding in the title
+    // "Hybrid (...)" needs attendance at the named place -> remote: false,
+    // with the place kept on `location` for the location gate. Also exercises HTML-entity decoding in the title
     // ("&amp;" -> "&").
     const hybrid = gigs.find((g) => g.externalId === "commercial-finance-governance-director-at-reward-flight-finder");
     expect(hybrid).toMatchObject({
       company: "Reward Flight Finder",
       title: "Commercial Finance & Governance Director",
     });
-    expect(hybrid?.remote).toBeUndefined();
+    expect(hybrid?.remote).toBe(false);
+    expect(hybrid?.location).toMatch(/^Hybrid/);
 
     // "Onsite (...)" -> remote: false.
     const onsite = gigs.find((g) => g.externalId === "chief-marketing-officer-at-magic-plumbing");
@@ -310,19 +311,119 @@ describe("fractionalJobsSource: detail-page fetch + closed-detection", () => {
     expect(gigs[0]).toMatchObject({ weeklyHours: 20, rate: undefined });
   });
 
-  it("never fetches a detail page for a listing that hasn't cleared tiering yet — bounded/lazy, not automatic", async () => {
+  it("never fetches a detail page for a red-tiered listing whose description is already stored", async () => {
     const listHtml = jobsHomepageHtml(
       fractionalJobsCard({ slug: "cfo-advisor-at-a-saas-for-accounting-firms", company: "A SaaS For Accounting Firms", title: "CFO Advisor" }),
     );
     const fetchMock = vi.fn(async (url: string | URL) => {
       if (String(url) === "https://www.fractionaljobs.io/talent") return htmlResponse2(listHtml);
-      throw new Error(`unexpected fetch (should never fire for an untiered gig): ${String(url)}`);
+      throw new Error(`unexpected fetch (should never fire for this gig): ${String(url)}`);
     });
     global.fetch = fetchMock as unknown as typeof fetch;
 
+    recordScan([
+      {
+        sourceId: "fractionaljobs",
+        gigs: [
+          {
+            sourceId: "fractionaljobs",
+            externalId: "cfo-advisor-at-a-saas-for-accounting-firms",
+            title: "CFO Advisor",
+            url: "https://www.fractionaljobs.io/jobs/cfo-advisor-at-a-saas-for-accounting-firms",
+            description: "The full posting text, read on an earlier scan.",
+            tier: "red",
+          },
+        ],
+      },
+    ]);
+
     const gigs = await fractionalJobsSource.fetch(cfg2, profile2);
     expect(gigs).toHaveLength(1);
+    expect(gigs[0]?.description).toBe("The full posting text, read on an earlier scan.");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("fetches a new listing's detail page for its description, location and company facts, ignoring the page's boilerplate rich-text blocks", async () => {
+    const detailHtml = fs.readFileSync(path.join(fixturesDir, "fractionaljobs-job-detail-description.html"), "utf8");
+    const listHtml = jobsHomepageHtml(
+      fractionalJobsCard({ slug: "sales-lead-at-a-healthcare-compliance-saas", company: "A Healthcare Compliance SaaS", title: "Sales Lead" }),
+    );
+    global.fetch = vi.fn(async (url: string | URL) => {
+      const u = String(url);
+      if (u === "https://www.fractionaljobs.io/talent") return htmlResponse2(listHtml);
+      if (u === "https://www.fractionaljobs.io/jobs/sales-lead-at-a-healthcare-compliance-saas") return htmlResponse2(detailHtml);
+      throw new Error(`unexpected fetch: ${u}`);
+    }) as unknown as typeof fetch;
+
+    const [gig] = await fractionalJobsSource.fetch(cfg2, profile2);
+    expect(gig).toMatchObject({
+      location: "Remote (USA only)",
+      remote: true,
+      weeklyHours: 10,
+      rate: { min: 6000, max: 8000, unit: "month" },
+    });
+    expect(gig?.description).toMatch(/^The Company\nWe're a decades-old portfolio of technology products/);
+    expect(gig?.description).toContain("- Build our go-to-market plan for small hospitals");
+    expect(gig?.description).toContain("Industry: Healthtech");
+    expect(gig?.description).toContain("Company stage: Bootstrapped");
+    expect(gig?.description).not.toContain("How to Get in Touch");
+    expect(gig?.description).not.toContain("kept the name of the company private");
+    expect(gig?.description).not.toMatch(/<|&#x27;|\u200d/);
+  });
+
+  it("uses the card's own facts as the description until the detail page is read, then replaces them", async () => {
+    const card = fractionalJobsCard({
+      slug: "sales-lead-at-a-healthcare-compliance-saas",
+      company: "A Healthcare Compliance SaaS",
+      title: "Sales Lead",
+      moreInfoFields: ["10 hrs", " | ", "$6K - $8K / mo", " | ", "Remote (USA only)"],
+    }).replace('<div class="hide">', '<div class="hide"><div fs-cmsfilter-field="function">Sales</div>');
+    const listHtml = jobsHomepageHtml(card);
+    let detailOk = false;
+    global.fetch = vi.fn(async (url: string | URL) => {
+      const u = String(url);
+      if (u === "https://www.fractionaljobs.io/talent") return htmlResponse2(listHtml);
+      if (!detailOk) return htmlResponse2("", false, 503);
+      return htmlResponse2(fs.readFileSync(path.join(fixturesDir, "fractionaljobs-job-detail-description.html"), "utf8"));
+    }) as unknown as typeof fetch;
+
+    const first = await fractionalJobsSource.fetch(cfg2, profile2);
+    expect(first[0]?.description).toBe("Sales Lead at A Healthcare Compliance SaaS\nFunction: Sales\n10 hrs | $6K - $8K / mo | Remote (USA only)");
+    expect(first[0]?.location).toBe("Remote (USA only)");
+    recordScan([{ sourceId: "fractionaljobs", gigs: first.map((g) => ({ ...g, tier: "red" as const })) }]);
+
+    // The stored description is only the card summary, so the next scan still fetches the detail page.
+    detailOk = true;
+    const second = await fractionalJobsSource.fetch(cfg2, profile2);
+    expect(second[0]?.description).toMatch(/^The Company/);
+  });
+
+  it("still reads an old card summary as no description after the card changes (PANT-3060)", async () => {
+    const cardWith = (hours: string) => jobsHomepageHtml(fractionalJobsCard({
+      slug: "sales-lead-at-a-healthcare-compliance-saas", company: "A Healthcare Compliance SaaS", title: "Sales Lead",
+      moreInfoFields: [hours, " | ", "$6K - $8K / mo", " | ", "Remote (USA only)"],
+    }));
+    let listHtml = cardWith("10 hrs");
+    let detailOk = false;
+    global.fetch = vi.fn(async (url: string | URL) => {
+      if (String(url) === "https://www.fractionaljobs.io/talent") return htmlResponse2(listHtml);
+      if (!detailOk) return htmlResponse2("", false, 503);
+      return htmlResponse2(fs.readFileSync(path.join(fixturesDir, "fractionaljobs-job-detail-description.html"), "utf8"));
+    }) as unknown as typeof fetch;
+
+    const first = await fractionalJobsSource.fetch(cfg2, profile2);
+    recordScan([{ sourceId: "fractionaljobs", gigs: first.map((g) => ({ ...g, tier: "red" as const })) }]);
+
+    // The card changes and the detail page still fails: the summary follows the new card.
+    listHtml = cardWith("20 hrs");
+    const second = await fractionalJobsSource.fetch(cfg2, profile2);
+    expect(second[0]?.description).toContain("20 hrs");
+    recordScan([{ sourceId: "fractionaljobs", gigs: second.map((g) => ({ ...g, tier: "red" as const })) }]);
+
+    detailOk = true;
+    listHtml = cardWith("15 hrs");
+    const third = await fractionalJobsSource.fetch(cfg2, profile2);
+    expect(third[0]?.description).toMatch(/^The Company/);
   });
 
   it("caps the bounded detail-page fetch at MAX_DETAIL_FETCHES_PER_SCAN even when many listings are eligible", async () => {
@@ -345,6 +446,8 @@ describe("fractionalJobsSource: detail-page fetch + closed-detection", () => {
           externalId: slug,
           title: "Some Role",
           url: `https://www.fractionaljobs.io/jobs/${slug}`,
+          // Already described, so only the closed-detection budget applies.
+          description: "Read on an earlier scan.",
           tier: "green",
         })),
       },

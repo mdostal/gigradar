@@ -30,6 +30,7 @@ import { listIssues, resolveIssue, resolveIssuesForSource } from "../../lib/noti
 import { evaluateCodeFreshness } from "../../lib/status/code-freshness.js";
 import { addSource, setSourceEnabled, type AddSourceInput } from "../../lib/sources/add-source.js";
 import { customLlmSource } from "../../lib/sources/custom-llm-source.js";
+import { deleteRecipe } from "../../lib/sources/custom-source-recipe.js";
 import { MATCH_BOARDS, runBoardSetupCheck } from "../../lib/sources/match-board-check.js";
 import { KNOWN_SOURCES } from "../../lib/sources/origins.js";
 import { registerAllSources } from "../../lib/sources/register-all.js";
@@ -130,8 +131,15 @@ export async function testCustomSource(url: string, hint?: string): Promise<{ co
     kind: "custom-llm",
     settings: { url, ...(hint ? { hint } : {}) },
   };
-  const gigs = await customLlmSource.fetch(cfg, testProfile, credential);
-  return { count: gigs.length, titles: gigs.slice(0, 5).map((g) => g.title) };
+  // The throwaway id is shared by every test, so a recipe cached by an
+  // earlier test (another url or hint) must not be reused, nor left behind.
+  deleteRecipe(cfg.id);
+  try {
+    const gigs = await customLlmSource.fetch(cfg, testProfile, credential);
+    return { count: gigs.length, titles: gigs.slice(0, 5).map((g) => g.title) };
+  } finally {
+    deleteRecipe(cfg.id);
+  }
 }
 
 export function listIssuesView(open: boolean = true) {

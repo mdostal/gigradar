@@ -38,10 +38,16 @@ import { SOURCE_ORIGINS } from "./origins.js";
  *   (same approach as braintrust.ts/builtin.ts), and `Gig.url` is the real
  *   `/job/{slug}` permalink *constructed* from each card's own anchor href
  *   — a genuine per-listing URL, just never fetched by this adapter.
- * - The list view shows no `$`-denominated rate anywhere in a card (only a
- *   filter widget elsewhere on the page uses a rate range) — `Gig.rate` is
- *   left unset (unknown), never guessed, matching this repo's no-fabricated-
- *   data rule.
+ * - Re-checked live 2026-12-18 (logged out, headless Chromium): the card
+ *   now shows an hourly band ("$175-$250/hr", or "Est. $100-$150/hr" when
+ *   GoFractional estimated it), a location span beside the work-type badge
+ *   ("London, England, United Kingdom", or "Remote"), and the company in
+ *   `div.text-primary-light` (the older `.text-blue-400` is gone). The
+ *   page's Next.js flight data (`self.__next_f.push(...)` scripts) also
+ *   carries each job's `summary`, `location`, `locationType` and hourly
+ *   rates, keyed by the same slug as the card's href; the extractor reads
+ *   the summary from there as the description, and the rest only as a
+ *   fallback for what the card itself shows.
  * - Only the first page's ~20 cards are scraped (a "Next" pager exists but
  *   is not followed) — deliberately scoped down, matching builtin.ts's own
  *   single-page precedent; DOM-scraping brittleness is an accepted,
@@ -78,17 +84,54 @@ interface GoFractionalRawCard {
   workType: string | null;
   /** e.g. "5-20 hrs/week" or "40 hrs/week" (real observed shapes — a range or a single figure). */
   hours: string | null;
+  /** The span beside the work-type badge, e.g. "London, England, United Kingdom" or "Remote". */
+  location?: string | null;
+  /** e.g. "$175-$250/hr" or "Est. $100-$150/hr". */
+  rateText?: string | null;
+  /** The rest come from the page's flight data for this slug (see file-level comment). */
+  summary?: string | null;
+  /** "REMOTE" | "HYBRID" | "IN_OFFICE" (observed live). */
+  locationType?: string | null;
+  minHourlyRate?: number | null;
+  maxHourlyRate?: number | null;
+  ratesAreEstimated?: boolean | null;
 }
 
 /**
- * "Remote" -> true, "On-site" -> false. "Hybrid" (and anything unrecognized)
- * is genuinely ambiguous — left unset (unknown) rather than guessed, same
- * convention as builtin.ts's toRemote().
+ * "Remote" -> true; "On-site" and "Hybrid" -> false, because a hybrid role
+ * needs regular attendance at the listed place (kept on `Gig.location` for
+ * the location gate). Without a badge, the flight data's `locationType` is
+ * used the same way. Its separate `remote` boolean is not: live it read
+ * `true` on a HYBRID Denver role.
  */
-function toRemote(workType: string | null): boolean | undefined {
+function toRemote(workType: string | null, locationType: string | null | undefined): boolean | undefined {
   if (workType === "Remote") return true;
-  if (workType === "On-site") return false;
+  if (workType === "On-site" || workType === "Hybrid") return false;
+  if (locationType === "REMOTE") return true;
+  if (locationType === "HYBRID" || locationType === "IN_OFFICE") return false;
   return undefined;
+}
+
+const RATE_TEXT_RE = /^(Est\.\s*)?\$([\d,]+(?:\.\d+)?)(?:\s*[-–]\s*\$?([\d,]+(?:\.\d+)?))?\s*\/\s*(?:hr|hour)$/i;
+
+/** The card's hourly band, else the flight data's hourly rates. Only the hourly shape has been observed, so nothing else is parsed. */
+function toRate(card: GoFractionalRawCard): { rate?: Gig["rate"]; estimated: boolean } {
+  const m = card.rateText ? RATE_TEXT_RE.exec(card.rateText.trim()) : null;
+  if (m) {
+    const min = Number(m[2]!.replace(/,/g, ""));
+    const max = m[3] !== undefined ? Number(m[3].replace(/,/g, "")) : min;
+    return { rate: { min, max, unit: "hour" }, estimated: m[1] !== undefined || card.ratesAreEstimated === true };
+  }
+  const min = card.minHourlyRate ?? undefined;
+  const max = card.maxHourlyRate ?? undefined;
+  if (min === undefined && max === undefined) return { estimated: false };
+  return { rate: { min: min ?? max, max: max ?? min, unit: "hour" }, estimated: card.ratesAreEstimated === true };
+}
+
+function toDescription(card: GoFractionalRawCard, estimatedRate: boolean): string | undefined {
+  const summary = card.summary?.trim();
+  if (!summary) return undefined;
+  return estimatedRate ? `${summary}\n\nRate: GoFractional's estimate, not a figure posted by the company.` : summary;
 }
 
 const HOURS_RE = /^(\d+)(?:-(\d+))?\s*hrs\/week$/;
@@ -161,17 +204,22 @@ function toGig(card: GoFractionalRawCard, now: Date): Gig | null {
   const externalId = externalIdFromHref(card.href);
   if (!externalId || card.title.length === 0) return null; // can't build a valid Gig without a stable id and a title
 
+  const { rate, estimated } = toRate(card);
+  const location = card.location?.trim();
   return {
     sourceId: "gofractional",
     externalId,
     title: card.title,
-    company: card.company ?? undefined,
+    company: card.company || undefined,
     // The real per-listing permalink, constructed from the card's own
     // anchor href — never the /jobs search/listing page. Deliberately not
     // fetched (see file-level comment: Cloudflare-gates the detail page).
     url: `${ORIGIN_BASE}${card.href}`,
+    rate,
     weeklyHours: toWeeklyHours(card.hours),
-    remote: toRemote(card.workType),
+    description: toDescription(card, estimated),
+    ...(location ? { location } : {}),
+    remote: toRemote(card.workType, card.locationType),
     postedAt: toPostedAt(card.posted, now),
     raw: card,
   };
@@ -240,6 +288,39 @@ export async function isAuthenticatedGoFractional(page: Page): Promise<boolean> 
  * simulated DOM, only this plain-data shape.
  */
 const extractor = pageExtractor((doc): GoFractionalRawCard[] => {
+  // The page's Next.js flight data: every `self.__next_f.push([1, "..."])`
+  // string, joined. Job objects in it read `"slug":"<slug>",...,"vertical"`.
+  let flight = "";
+  for (const script of doc.querySelectorAll("script")) {
+    const m = /^\s*self\.__next_f\.push\((\[[\s\S]*\])\)\s*;?\s*$/.exec(script.textContent ?? "");
+    if (!m) continue;
+    try {
+      const chunk: unknown = JSON.parse(m[1]!);
+      if (Array.isArray(chunk) && typeof chunk[1] === "string") flight += chunk[1];
+    } catch {
+      // not a JSON push; skip it
+    }
+  }
+  const flightJob = (slug: string): string => {
+    const start = flight.indexOf(`"slug":"${slug}"`);
+    if (start < 0) return "";
+    const end = flight.indexOf('"vertical"', start);
+    return flight.slice(start, end > start ? end : start + 4000);
+  };
+  const flightString = (obj: string, key: string): string | null => {
+    const m = new RegExp(`"${key}":("(?:[^"\\\\]|\\\\.)*")`).exec(obj);
+    if (!m) return null;
+    try {
+      return JSON.parse(m[1]!) as string;
+    } catch {
+      return null;
+    }
+  };
+  const flightNumber = (obj: string, key: string): number | null => {
+    const m = new RegExp(`"${key}":(\\d+(?:\\.\\d+)?)`).exec(obj);
+    return m ? Number(m[1]) : null;
+  };
+
   const anchors = [...doc.querySelectorAll<HTMLAnchorElement>('a[href^="/job/"]')];
   return anchors.flatMap((anchor) => {
     const href = anchor.getAttribute("href")!.split(/[?#]/)[0]!;
@@ -254,7 +335,7 @@ const extractor = pageExtractor((doc): GoFractionalRawCard[] => {
       card = parent;
     }
 
-    const companyEl = card.querySelector(".text-blue-400");
+    const companyEl = card.querySelector(".text-blue-400, div.text-primary-light");
     const company = companyEl ? (companyEl.textContent ?? "").trim() : null;
     const postedEl = [...card.querySelectorAll("span")].find((s) => /^Posted /.test(s.textContent ?? ""));
     const posted = postedEl ? (postedEl.textContent ?? "").trim() : null;
@@ -263,8 +344,31 @@ const extractor = pageExtractor((doc): GoFractionalRawCard[] => {
     const workType = badge ? (badge.textContent ?? "").trim() : null;
     const hoursMatch = /(\d+(?:-\d+)?\s*hrs\/week)/.exec(card.textContent ?? "");
     const hours = hoursMatch ? hoursMatch[1]! : null;
+    // The location sits in a div just before the badge: an optional flag
+    // span, then the place text.
+    const locationBox = badge ? [...(badge.parentElement?.children ?? [])].find((el) => el.tagName === "DIV" && !el.contains(badge)) : undefined;
+    const locationSpans = locationBox ? [...locationBox.querySelectorAll("span")].filter((sp) => !sp.classList.contains("text-base")) : [];
+    const location = locationSpans.length > 0 ? (locationSpans[locationSpans.length - 1]!.textContent ?? "").trim() || null : null;
+    const rateEl = [...card.querySelectorAll("span")].find((sp) => /^(Est\.\s*)?\$[\d,.]+.*\/\s*(hr|hour)$/i.test((sp.textContent ?? "").trim()));
+    const rateText = rateEl ? (rateEl.textContent ?? "").trim() : null;
 
-    return [{ href, title, company, posted, workType, hours }];
+    const job = flightJob(href.slice("/job/".length));
+    const estimated = /"ratesAreEstimated":(true|false)/.exec(job)?.[1];
+    return [{
+      href,
+      title,
+      company,
+      posted,
+      workType,
+      hours,
+      location: location ?? flightString(job, "location"),
+      rateText,
+      summary: flightString(job, "summary"),
+      locationType: flightString(job, "locationType"),
+      minHourlyRate: flightNumber(job, "minHourlyRate"),
+      maxHourlyRate: flightNumber(job, "maxHourlyRate"),
+      ratesAreEstimated: estimated === undefined ? null : estimated === "true",
+    }];
   });
 });
 
@@ -275,6 +379,13 @@ const cardSchema = z.object({
   posted: z.string().nullable(),
   workType: z.string().nullable(),
   hours: z.string().nullable(),
+  location: z.string().nullable().optional(),
+  rateText: z.string().nullable().optional(),
+  summary: z.string().nullable().optional(),
+  locationType: z.string().nullable().optional(),
+  minHourlyRate: z.number().nullable().optional(),
+  maxHourlyRate: z.number().nullable().optional(),
+  ratesAreEstimated: z.boolean().nullable().optional(),
 });
 
 function normalizeCards(cards: GoFractionalRawCard[]): Gig[] {

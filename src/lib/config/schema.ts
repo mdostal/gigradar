@@ -3,6 +3,7 @@ import { ContentConfigSchema } from "../content/schema.js";
 import { ACCOUNT_SIGN_IN_METHODS } from "../accounts/sign-in.js";
 import { ASSESSMENT_KINDS } from "../assessments/kinds.js";
 import { BROKER_REF_PATTERN } from "./secret-fields.js";
+import { ROLE_FAMILIES } from "../apply/role-families.js";
 // zod schema for `Config` (src/lib/types.ts) — the source of truth this file
 // mirrors field-for-field. Keep the two in sync by hand; there's no
 // codegen step. `roleArea` and `schedule` are `.optional()` — never
@@ -61,6 +62,7 @@ export const NeedsSchema = z.object({
   engagementProfiles: z.array(EngagementProfileSchema).min(1),
   freshStageOnly: z.boolean(),
   remoteOnly: z.boolean(),
+  locations: z.array(z.string().min(1)).optional(),
 });
 
 /**
@@ -186,11 +188,12 @@ export const ResumeRuleSchema = z
   .object({
     pattern: z.string().optional(),
     keywords: z.array(z.string()).optional(),
+    roleFamily: z.enum(ROLE_FAMILIES).optional(),
     resumeId: z.string().min(1),
     note: z.string().optional(),
   })
-  .refine((r) => (r.pattern?.trim() ?? "") !== "" || (r.keywords ?? []).some((k) => k.trim() !== ""), {
-    message: "a resume rule needs a title pattern or at least one keyword",
+  .refine((r) => (r.pattern?.trim() ?? "") !== "" || (r.keywords ?? []).some((k) => k.trim() !== "") || r.roleFamily !== undefined, {
+    message: "a resume rule needs a title pattern, a role family or at least one keyword",
   })
   .refine((r) => r.pattern === undefined || r.pattern.trim() === "" || isValidRegex(r.pattern), {
     message: "the title pattern is not a valid regular expression",
