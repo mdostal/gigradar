@@ -8,11 +8,17 @@
 // ~/.local/share/gigradar and imported into the wrong store.
 //
 // applyInstallEnv() reads that same file into process.env so a CLI resolves
-// the data directory exactly as the services do. A variable already set in
-// the environment wins, as with .env (config/load.ts). Only the storage
-// variables are taken: the file also sets PATH, ports and service flags that
-// a one-off CLI must not inherit.
+// the data directory exactly as the services do. The storage variables are
+// one set: if the caller exported any of them, it chose its own store and
+// nothing comes from the file (taking GIGRADAR_DB_PATH alone would write
+// into the install's database while config and the vault key come from the
+// caller's store). Only the storage variables are taken: the file also sets
+// PATH, ports and service flags that a one-off CLI must not inherit. The
+// file is a shell file but is not run: if a storage value is not an
+// absolute path (`$STATE/xdg-data`, `~/data`), none is taken rather than
+// one taken literally.
 import fs from "node:fs";
+import path from "node:path";
 import dotenv from "dotenv";
 
 /** The env file deploy/systemd/run.sh sources before starting a service. */
@@ -28,10 +34,13 @@ export function installEnvPath(env: Record<string, string | undefined> = process
 
 /**
  * Copies the storage variables from the install's env file into `env`,
- * never overriding one already set. A missing or unreadable file is not an
- * error (a desktop or dev checkout has none). Returns the keys it set.
+ * unless any of them is already set there. A missing or unreadable file is
+ * not an error (a desktop or dev checkout has none), and neither is a
+ * storage value that is not an absolute path: then nothing is taken.
+ * Returns the keys it set.
  */
 export function applyInstallEnv(env: Record<string, string | undefined> = process.env, filePath = installEnvPath(env)): string[] {
+  if (STORAGE_ENV_KEYS.some((key) => env[key]?.trim())) return [];
   let text: string;
   try {
     text = fs.readFileSync(filePath, "utf8");
@@ -39,12 +48,12 @@ export function applyInstallEnv(env: Record<string, string | undefined> = proces
     return [];
   }
   const parsed = dotenv.parse(text.replace(/^\s*export\s+/gm, ""));
-  const applied: string[] = [];
-  for (const key of STORAGE_ENV_KEYS) {
+  const values = STORAGE_ENV_KEYS.flatMap((key) => {
     const value = parsed[key]?.trim();
-    if (!value || env[key]?.trim()) continue;
-    env[key] = value;
-    applied.push(key);
-  }
-  return applied;
+    return value ? [[key, value] as const] : [];
+  });
+  // All or nothing, for the same reason as above.
+  if (values.some(([, value]) => !path.isAbsolute(value))) return [];
+  for (const [key, value] of values) env[key] = value;
+  return values.map(([key]) => key);
 }
