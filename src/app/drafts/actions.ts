@@ -31,6 +31,7 @@ export async function updateDraftContentAction(
     return actionErr(e);
   }
   revalidatePath("/");
+  revalidatePath("/drafts");
   revalidatePath("/content");
   return actionOk({ gigKey });
 }
@@ -69,6 +70,7 @@ export async function setDraftStatusAction(
     return actionErr(e);
   }
   revalidatePath("/");
+  revalidatePath("/drafts");
   if (submit?.status === "submitted") revalidatePath("/");
   return actionOk({ gigKey, status: submit?.status === "submitted" ? "submitted" : status, ...(submit ? { submit } : {}) });
 }
@@ -90,6 +92,7 @@ export async function markSubmittedAction(gigKey: string): Promise<ActionResult<
     return actionErr(e);
   }
   revalidatePath("/");
+  revalidatePath("/drafts");
   return actionOk({ gigKey });
 }
 
