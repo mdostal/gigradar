@@ -72,7 +72,7 @@ function renderDraft() {
     d.content.sanitizedChanges ? h("p", { class: "muted" }, "Text normalized for delivery. Review the saved wording.") : null,
     h("div", { class: "badges" }, badge(d.status, statusKind), d.content.applicationShape ? badge(d.content.applicationShape) : null),
     h("div", { class: "row-actions" },
-      gig.url ? button("Open job page ↗", function () { openExternal(gig.url); }, { kind: "ghost" }) : null,
+      gig.url ? button("Open job page ↗", function () { openInT3Tab({ kind: "job", gigKey: v.gigKey }); }, { kind: "ghost" }) : null,
       state.history.indexOf("gig-detail") === -1 && state.screen === "draft-review" ? button("Open gig", function () { openGig(v.gigKey); }, { kind: "ghost" }) : null));
 
   var body;

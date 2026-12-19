@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **MCP App links open in a T3 side tab, never the system browser (#495).**
+  "Open job page" in Gig detail and Draft review and the Weekly review links
+  no longer call `app.openLink`, which in T3 desktop opened the desktop
+  browser outside the signed-in T3 tab. They ask the agent, through a chat
+  message built from ids only (gig key, episode id, reason, platform id, or
+  a review week and item ref, never a URL, title, company or page text), to
+  open the page in a T3 side tab. With no agent session the app says to
+  start it and press again.
 - **`npm run sources:import` uses the dashboard's data directory (#534).**
   On a systemd install the CLI reads `XDG_DATA_HOME`, `XDG_CONFIG_HOME`
   and `GIGRADAR_DB_PATH` from the `service.env` that the dashboard and MCP

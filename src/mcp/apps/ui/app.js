@@ -19,8 +19,10 @@
 //   host (T3 Code) asks the user before each one runs.
 // - Nothing here submits an application. "I submitted it" calls
 //   mark_draft_submitted, which only records the user's own submission.
-// - Job links open through app.openLink (outside the app), never by
-//   navigating this frame.
+// - Links never reach the system browser: openInT3Tab()
+//   (ui/components/openInT3Tab.js) sends the agent an ids-only chat message
+//   and the agent opens the page in a T3 side tab. No app.openLink, no
+//   window.open, no navigating this frame.
 
 var ext = globalThis.McpExtApps;
 var root = document.getElementById("root");
@@ -168,14 +170,6 @@ function tellModel(text) {
     var p = app.updateModelContext({ content: [{ type: "text", text: "GigRadar app: " + text }] });
     if (p && p.catch) p.catch(function () {});
   } catch (_e) { /* host without updateModelContext */ }
-}
-
-function openExternal(url) {
-  if (!url) return;
-  app.openLink({ url: url }).catch(function (e) {
-    state.error = "Couldn't open the link: " + (e && e.message ? e.message : e);
-    render();
-  });
 }
 
 function copyText(text, textarea) {
