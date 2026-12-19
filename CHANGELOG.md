@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **`record_application` keeps late evidence and date-only days (#501).**
+  Recording a gig again fills a confirmation, resume, answers or cover
+  letter nobody had and never replaces a known one. A date-only
+  `submittedAt` (`record_application`, `import_applications`) is stored at
+  the start of that day in `profile.timezone` with the new
+  `submitted_precision = 'day'`, instead of 00:00Z (the previous local day
+  west of UTC); a later instant on the same local day upgrades it. The
+  daily cap counts a day-precision application whenever its local day
+  overlaps the trailing 24 hours.
 - **`check_submit` duplicates, policy vs fit, and dry run (#475).** The
   prior-application check also matches a reworded title at the same
   employer within 90 days ("Senior Software Engineer, Platform" and
