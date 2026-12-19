@@ -112,7 +112,7 @@ export function registerInterviewTools(server: McpServer): void {
 
   server.registerTool("save_interview_round", {
     title: "Add or change an interview round",
-    description: "Add a round to an application (pass gigKey and type) or change one (pass roundId). A field left out is kept; null clears it. A time is stored with its zone. Adding a round moves the application's stage forward when the round shows it got further (never backward). Use ingest_interview_invite for a calendar invite.",
+    description: "Add a round to an application (pass gigKey and type) or change one (pass roundId). A field left out is kept; null clears it. A time is stored with its zone; a zone given before the time is known is kept, and an end time needs a start time. Adding a round moves the application's stage forward when the round shows it got further (never backward). Use ingest_interview_invite for a calendar invite.",
     inputSchema: {
       roundId: roundIdSchema.optional(),
       gigKey: gigKeySchema.optional(),

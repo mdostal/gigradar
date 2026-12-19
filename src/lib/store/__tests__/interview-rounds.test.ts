@@ -54,6 +54,20 @@ describe("interview rounds store", () => {
     expect(() => db.prepare("UPDATE interview_rounds SET starts_at = '2026-12-10T15:30:00.000Z' WHERE id = ?").run(round.id)).toThrow();
   });
 
+  it("keeps a zone given without a time, and refuses an end time with no start, on insert and on update", () => {
+    seed();
+    const db = temp.db();
+    const round = insertInterviewRound(KEY, { type: "recruiter", source: "manual", timeZone: "America/Chicago" }, { db });
+    expect(round).toMatchObject({ startsAt: null, endsAt: null, timeZone: "America/Chicago" });
+    expect(() => insertInterviewRound(KEY, { type: "recruiter", source: "manual", endsAt: "2026-12-10T16:30:00Z", timeZone: "UTC" }, { db }))
+      .toThrow(/end time needs a start time/);
+    expect(updateInterviewRound(round.id, { timeZone: "Europe/Prague" }, { db }).timeZone).toBe("Europe/Prague");
+    expect(() => updateInterviewRound(round.id, { endsAt: "2026-12-10T16:30:00Z" }, { db })).toThrow(/end time needs a start time/);
+    // Clearing the time clears its end, and keeps the zone.
+    updateInterviewRound(round.id, { startsAt: "2026-12-10T15:30:00Z", endsAt: "2026-12-10T16:30:00Z" }, { db });
+    expect(updateInterviewRound(round.id, { startsAt: null }, { db })).toMatchObject({ startsAt: null, endsAt: null, timeZone: "Europe/Prague" });
+  });
+
   it("refuses a round for a gig with no application", () => {
     seed(false);
     expect(() => insertInterviewRound(KEY, { type: "recruiter", source: "manual" }, { db: temp.db() })).toThrow(/No application recorded/);
@@ -66,7 +80,7 @@ describe("interview rounds store", () => {
     const updated = updateInterviewRound(round.id, { type: "recruiter", startsAt: "2026-12-11T17:00:00Z", timeZone: "Europe/Berlin", link: null }, { db, now: at(2) });
     expect(updated).toMatchObject({ type: "recruiter", startsAt: "2026-12-11T17:00:00.000Z", timeZone: "Europe/Berlin", link: null, notes: "first call", evidence: "mail:m1", updatedAt: at(2), createdAt: at(1) });
     const cleared = updateInterviewRound(round.id, { startsAt: null }, { db });
-    expect(cleared).toMatchObject({ startsAt: null, endsAt: null, timeZone: null });
+    expect(cleared).toMatchObject({ startsAt: null, endsAt: null, timeZone: "Europe/Berlin" });
     expect(() => updateInterviewRound(9999, { type: "panel" }, { db })).toThrow(/No interview round/);
   });
 
