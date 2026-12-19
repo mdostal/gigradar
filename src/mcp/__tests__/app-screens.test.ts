@@ -5,6 +5,7 @@
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
 import { appHtml, type AppName } from "../apps/html.js";
+import { APP_URIS } from "../apps/register.js";
 
 /** A stand-in for the ext-apps App: no host, every tool call stays pending. */
 class FakeApp {
@@ -203,6 +204,25 @@ describe("MCP App screens (DOM snapshots)", () => {
   it("each screen before its payload arrives", () => {
     for (const app of ["shortlist", "gig-detail", "draft-review", "weekly-review"]) {
       expect(snapshot(mount(app).root()), app).toMatchSnapshot();
+    }
+  });
+
+  it("an unknown data-app key shows the banner error, not the shortlist", () => {
+    for (const m of [mount("no-such-app"), render("no-such-app", SHORTLIST)]) {
+      const banner = m.root().querySelector(".banner-error");
+      expect(banner?.textContent).toBe("This view isn't available in this version.");
+      expect(m.root().querySelector(".glance")).toBeNull();
+      expect(m.root().textContent).not.toContain("Loading shortlist");
+    }
+  });
+
+  it("no registered app other than shortlist renders the shortlist screen", () => {
+    const fixtures: Record<string, unknown> = { "gig-detail": GIG, "draft-review": DRAFT_EDITABLE, "weekly-review": WEEKLY };
+    for (const key of Object.keys(APP_URIS)) {
+      if (key === "shortlist") continue;
+      const root = render(key, fixtures[key] ?? { generatedAt: NOON }).root();
+      expect(root.querySelector(".glance"), key).toBeNull();
+      expect(root.textContent, key).not.toContain("Loading shortlist");
     }
   });
 });
