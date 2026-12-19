@@ -166,6 +166,7 @@ CREATE TABLE IF NOT EXISTS gigs (
   apply_url         TEXT,               -- off-site apply URL a posting links to, when shown (PANT-1960); see db.ts's ensureColumn()
   location          TEXT,               -- where the board says the work is, as written, when shown (PANT-3060); see db.ts's ensureColumn()
   paywalled         INTEGER,            -- 1 when the board required payment to see or apply (PANT-1965), else NULL; see db.ts's ensureColumn()
+  visible_browser_only INTEGER,         -- 1 when the board's listing page sits behind a verification check (PANT-3142), else NULL; see db.ts's ensureColumn()
   board_match_score REAL,               -- the board's own resume match score (0-100), only for boards that rank against a stored resume (PANT-1961); never gates; see db.ts's ensureColumn()
   board_match_source TEXT,              -- the source id of the board that gave board_match_score (it differs from source_id when the board's listing merged into another source's gig)
   description       TEXT,
