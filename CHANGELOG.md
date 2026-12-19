@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **`check_submit` duplicates, policy vs fit, and dry run (#475).** The
+  prior-application check also matches a reworded title at the same
+  employer within 90 days ("Senior Software Engineer, Platform" and
+  "Senior Platform Engineer"), a gig with no company under the employer its
+  apply URL names, and URLs linked as one job with `aliasUrls` on
+  `check_submit` or `record_application` (a recruiter's LinkedIn repost and
+  the marketplace page). `check_submit` returns separate `policy` and `fit`
+  verdicts, and `dryRun` is always the saved policy's.
 - **Calendar holds from newsletters and past dates (#464).** Automated
   senders and list mail no longer become calendar placeholders. A proposed
   hold whose time is over is not listed as active and is never the "Next
