@@ -1,7 +1,10 @@
 // GigRadar MCP Apps: the Today screen (PANT-3094). Renders the open_today
-// payload: Needs-you issues, retainer and invoice alerts, plugin health.
-// Read-only: no actions. The stuck band (data-slot="stuck-band") is left
-// empty here and filled by a later story.
+// payload: the stuck band, Needs-you issues, retainer and invoice alerts,
+// plugin health.
+// The stuck band (PANT-3098, UI spec §1e) shows up to three stuckCard rows,
+// then a control for the rest. Its one action is Open gig, which switches to
+// Gig detail in place through the read-only open_gig: no write tool, no
+// app.openLink. Stuck issues are kept out of Needs you so each shows once.
 // Concatenated by src/mcp/apps/html.ts (viewSource()) into one function scope
 // with ui/app.js, which defines state, h(), callTool and the other shared
 // helpers used here. Plain browser JavaScript, no imports. Untrusted text
@@ -10,7 +13,7 @@
 function renderToday() {
   var v = state.today;
   if (!v) return h("p", { class: "muted" }, "Loading Today…");
-  var issues = v.openIssues || [];
+  var issues = (v.openIssues || []).filter(function (i) { return !isStuckIssue(i); });
   var alerts = v.alerts || [];
   var plugins = v.plugins || { plugins: [], activeCount: 0 };
   var issueCount = v.openIssuesCount != null ? v.openIssuesCount : issues.length;
@@ -65,10 +68,49 @@ function renderToday() {
       : h("p", { class: "empty" }, "No plugins registered."));
 
   return h("div", null, header,
-    // Filled by the stuck band story; stays empty until then.
-    h("div", { "data-slot": "stuck-band" }),
+    h("div", { "data-slot": "stuck-band" }, stuckBand(v.stuck)),
     needsYou, alertSection, pluginSection);
 }
+
+var STUCK_BAND_ROWS = 3;
+
+function isStuckIssue(issue) {
+  return !!(issue && issue.context && issue.context.kind === "stuck-application");
+}
+
+/** The band: "{glyph} N Stuck", up to three rows, then the overflow control. Null with nothing stuck. */
+function stuckBand(stuck) {
+  var items = (stuck && stuck.items) || [];
+  if (!items.length) return null;
+  var count = stuck.count != null ? stuck.count : items.length;
+  var all = !!state.todayStuckAll;
+  return h("section", { class: "section stuck-band", "aria-label": "Stuck applications" },
+    h("h2", { class: "stuck-band-head" }, statusChip("stuck", { prefix: fmtCount(count) })),
+    h("div", { class: "stuck-band-rows" }, (all ? items : items.slice(0, STUCK_BAND_ROWS)).map(function (item) {
+      return stuckCard(item, {
+        density: "row",
+        // A1: Open gig is the one action; a row whose gig is gone has none.
+        primary: item.gigFound === false ? null : "open-gig",
+        onAction: stuckAction,
+        busy: !!state.busy,
+      });
+    })),
+    !all && items.length > STUCK_BAND_ROWS ? stuckBandOverflow(count) : null);
+}
+
+function stuckAction(id, item) {
+  if (id === "open-gig" && item.gigKey) openGig(item.gigKey);
+}
+
+// The overflow control. Expands the rest in place until the Boards app ships;
+// d-boards-app-stuck-lights swaps this for "All N on Boards" calling the
+// read-only open_board_health.
+var stuckBandOverflow = function (count) {
+  return h("button", {
+    type: "button", class: "link", "data-action": "stuck-all",
+    onclick: function () { state.todayStuckAll = true; render(); },
+  }, "All " + fmtCount(count) + " in the list");
+};
 
 /** "12.5 of 20 h used (63%)" from a retainer burn summary. Shared with the Engagements screen. */
 function burnLine(burn) {
