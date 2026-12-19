@@ -89,7 +89,7 @@ submit it yourself. Otherwise pass the returned `tabId` to the next
    required answers that remain unresolved, and pause on a field with
    no verified answer. Save each answer the user gives with
    `remember_answer`; it is saved unconfirmed, even when the owner
-   typed it in the thread. Then call `request_answer_confirmation` with
+   typed it in the thread. Then call `get_answer_confirmation` with
    its topic and show the owner the returned `answer` verbatim and the
    `confirmPath`/`confirmUrl` link: the dashboard's Saved answers page
    (`/answers`) confirms it in one click or lets them edit it first.

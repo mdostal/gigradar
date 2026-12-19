@@ -2,7 +2,7 @@
 // form question, the unconfirmed ones (an agent's candidate) first, each with
 // a one-click Confirm and an edit that saves and confirms. Drafts and form
 // fills only reuse confirmed answers, so this is where an agent's candidate
-// becomes usable. `?topic=` (the link request_answer_confirmation hands the
+// becomes usable. `?topic=` (the link get_answer_confirmation hands the
 // agent to show in a thread) puts that answer on top.
 import { listAnswersForReview, normalizeTopic, type ApplicantAnswer } from "@/lib/apply/answer-memory";
 import { confirmAnswerAction, editAnswerAction } from "./actions";

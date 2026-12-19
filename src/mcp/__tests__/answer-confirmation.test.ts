@@ -13,7 +13,7 @@ const ANSWER = { topic: "Notice Period", question: "What is your notice period?"
 it("returns the exact saved answer and the dashboard link without confirming it", async () => {
   expect(parseJsonResult(await callTool("remember_answer", ANSWER))).toMatchObject({ savedBy: "agent" });
 
-  const request = parseJsonResult(await callTool("request_answer_confirmation", { topic: "notice-period", baseUrl: "http://127.0.0.1:3000/" }));
+  const request = parseJsonResult(await callTool("get_answer_confirmation", { topic: "notice-period", baseUrl: "http://127.0.0.1:3000/" }));
 
   expect(request).toEqual({
     topic: "notice-period",
@@ -34,17 +34,18 @@ it("offers no tool that can mark an answer owner-confirmed", async () => {
   const { client, close } = await connectedClient();
   try {
     const { tools } = await client.listTools();
-    for (const name of ["remember_answer", "request_answer_confirmation"]) {
+    for (const name of ["remember_answer", "get_answer_confirmation"]) {
       const schema = tools.find((t) => t.name === name)?.inputSchema.properties ?? {};
       expect(Object.keys(schema), name).not.toContain("savedBy");
     }
   } finally {
     await close();
   }
+  await callTool("remember_answer", ANSWER);
   await callTool("remember_answer", { ...ANSWER, savedBy: "owner" });
   expect(recallAnswers()[0]?.savedBy).toBe("agent");
 });
 
 it("says so when the topic is not saved", async () => {
-  expect(expectToolError(await callTool("request_answer_confirmation", { topic: "unknown-topic" }))).toMatch(/No saved answer/);
+  expect(expectToolError(await callTool("get_answer_confirmation", { topic: "unknown-topic" }))).toMatch(/No saved answer/);
 });

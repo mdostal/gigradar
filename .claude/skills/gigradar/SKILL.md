@@ -89,7 +89,7 @@ done something, save that with `remember_answer`, not in the graph: the
 graph only holds what they did.
 
 `remember_answer` always saves an unconfirmed candidate. To make it one
-drafts and form fills reuse, call `request_answer_confirmation` and show
+drafts and form fills reuse, call `get_answer_confirmation` and show
 the owner the exact `answer` and its link to the dashboard's Saved
 answers page (`/answers`), where they confirm or edit it. No tool can
 confirm it for them.

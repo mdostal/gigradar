@@ -1,7 +1,7 @@
 // Answer-memory tools (answer-memory story): the owner's confirmed answers
 // to recurring application-form questions, so an agent filling a form looks
 // the answer up here instead of asking again (or, worse, guessing).
-// An agent's save is always unconfirmed; request_answer_confirmation hands
+// An agent's save is always unconfirmed; get_answer_confirmation hands
 // the owner the exact answer and the dashboard link (/answers) where only
 // the owner confirms it. No tool here can mark an answer owner-confirmed.
 //
@@ -44,7 +44,7 @@ export function registerMemoryTools(server: McpServer): void {
     {
       title: "Save a form answer",
       description:
-        "Saves an unconfirmed agent answer. Saving an existing topic replaces it. Record the basis in `source`; this text does not establish owner confirmation, even when the owner stated the answer in the thread. To get it confirmed, call request_answer_confirmation and show the owner its answer and link.",
+        "Saves an unconfirmed agent answer. Saving an existing topic replaces it. Record the basis in `source`; this text does not establish owner confirmation, even when the owner stated the answer in the thread. To get it confirmed, call get_answer_confirmation and show the owner its answer and link.",
       inputSchema: {
         topic: z.string().min(1).describe('Short stable name for the fact, e.g. "work-authorization" or "home-address".'),
         question: z.string().min(1).describe("How forms phrase the question, including common variants, for matching."),
@@ -58,7 +58,7 @@ export function registerMemoryTools(server: McpServer): void {
   );
 
   server.registerTool(
-    "request_answer_confirmation",
+    "get_answer_confirmation",
     {
       title: "Ask the owner to confirm a saved answer",
       description:
