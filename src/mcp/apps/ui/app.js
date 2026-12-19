@@ -4,10 +4,10 @@
 // build step, no framework, no imports.
 //
 // This file is not a script on its own: viewSource() in html.ts concatenates
-// ui/screens/*.js and then this file, in a fixed order, inside one strict-mode
-// function, so the screens and the shared helpers here (state, h(), callTool,
-// banners, navigation) share one scope. The SCREENS table below picks the
-// screen by `data-app` on <html>.
+// ui/components/*.js, ui/screens/*.js and then this file, in a fixed order,
+// inside one strict-mode function, so the screens, the components and the
+// shared helpers here (state, h(), callTool, banners, navigation) share one
+// scope. The SCREENS table below picks the screen by `data-app` on <html>.
 //
 // Security rules for the view code:
 // - Gig titles, descriptions and draft text are untrusted (scraped from job
@@ -18,8 +18,10 @@
 //   host (T3 Code) asks the user before each one runs.
 // - Nothing here submits an application. "I submitted it" calls
 //   mark_draft_submitted, which only records the user's own submission.
-// - Job links open through app.openLink (outside the app), never by
-//   navigating this frame.
+// - Links never reach the system browser: openInT3Tab()
+//   (ui/components/openInT3Tab.js) sends the agent an ids-only chat message
+//   and the agent opens the page in a T3 side tab. No app.openLink, no
+//   window.open, no navigating this frame.
 
 var ext = globalThis.McpExtApps;
 var root = document.getElementById("root");
@@ -156,14 +158,6 @@ function tellModel(text) {
     var p = app.updateModelContext({ content: [{ type: "text", text: "GigRadar app: " + text }] });
     if (p && p.catch) p.catch(function () {});
   } catch (_e) { /* host without updateModelContext */ }
-}
-
-function openExternal(url) {
-  if (!url) return;
-  app.openLink({ url: url }).catch(function (e) {
-    state.error = "Couldn't open the link: " + (e && e.message ? e.message : e);
-    render();
-  });
 }
 
 function copyText(text, textarea) {

@@ -13,8 +13,8 @@
 //
 // The view code is several plain classic-script files (PANT-3092), joined by
 // viewSource() in the fixed order of VIEW_FILES inside one strict-mode
-// function so they share one scope: shared helpers first (none yet; later
-// ui/components/*.js go here), then ui/screens/*.js, then the bootstrap
+// function so they share one scope: shared helpers first (ui/components/*.js),
+// then ui/screens/*.js, then the bootstrap
 // ui/app.js, which holds state, h(), callTool, banners and the SCREENS
 // table. No imports between the files and no bundler.
 //
@@ -78,6 +78,7 @@ function escapeForInlineTag(code: string, tag: "script" | "style"): string {
  * top-level values the screens define must already be set).
  */
 const VIEW_FILES = [
+  "components/openInT3Tab.js",
   "screens/shortlist.js",
   "screens/gig.js",
   "screens/draft.js",

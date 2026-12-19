@@ -27,7 +27,7 @@ function renderGig() {
     h("div", { class: "row-actions" },
       h("label", { class: "inline" }, "Status ", select(STATUSES.map(function (s) { return { value: s, label: s }; }), gig.status, function (s) { setStatus(gig.key, s, reload); }, "Status")),
       v.rankBuckets.length ? h("label", { class: "inline" }, "Rank bucket ", bucketSelect(gig.key, v.rankBucket, v.rankBuckets, v.rankGroupId, reload)) : null,
-      button("Open job page ↗", function () { openExternal(gig.url); }, { kind: "ghost" }),
+      button("Open job page ↗", function () { openInT3Tab({ kind: "job", gigKey: gig.key }); }, { kind: "ghost" }),
       v.draftStatus
         ? button("Review draft (" + v.draftStatus + ")", function () { openDraft(gig.key); }, { kind: "primary" })
         : button("Generate draft", function () { generateDraft(gig.key); }, { kind: "primary", disabled: v.tier === "red", title: v.tier === "red" ? "Red-tier gigs aren't drafted" : "Write an application draft (LLM; asks for approval)" })));
