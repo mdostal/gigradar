@@ -36,6 +36,7 @@ vi.mock("@ai-sdk/anthropic", () => ({ createAnthropic: mockCreateAnthropic }));
 
 import { NoOutputGeneratedError } from "ai";
 import {
+  deleteRecipe,
   deriveRecipeAndExtract,
   extractWithRecipe,
   followPagination,
@@ -102,6 +103,25 @@ describe("readRecipe / writeRecipe: plain JSON file, isolated from config.json",
     writeRecipe("monster", FAKE_RECIPE);
 
     expect(fs.existsSync(path.join(dataDir, "gigradar", "config.json"))).toBe(false);
+  });
+});
+
+describe("recipe files: a source id that is not a plain file name (PANT-3060)", () => {
+  it.each(["../config", "a/b", "a\\b", "..", ""])("refuses %j instead of leaving the recipe directory", (id) => {
+    const outside = path.join(dataDir, "gigradar", "config.json");
+    fs.mkdirSync(path.dirname(outside), { recursive: true });
+    fs.writeFileSync(outside, "{}");
+    expect(() => deleteRecipe(id)).toThrow("Not a usable source id");
+    expect(() => writeRecipe(id, FAKE_RECIPE)).toThrow("Not a usable source id");
+    expect(readRecipe(id)).toBeUndefined();
+    expect(fs.existsSync(outside)).toBe(true);
+  });
+
+  it("deletes a plain id's recipe, and a missing one is fine", () => {
+    writeRecipe("monster", FAKE_RECIPE);
+    deleteRecipe("monster");
+    expect(readRecipe("monster")).toBeUndefined();
+    expect(() => deleteRecipe("monster")).not.toThrow();
   });
 });
 

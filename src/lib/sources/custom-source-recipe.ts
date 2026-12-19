@@ -103,7 +103,15 @@ export interface CustomSourceRecipe {
   derivedAt: string;
 }
 
+/**
+ * The recipe file of `sourceId`. The id can come from a form, so one that
+ * is not a plain file name ("../x", "a/b") is refused rather than joined
+ * into a path outside the recipe directory.
+ */
 function recipeFilePath(sourceId: string): string {
+  if (!sourceId || /[\\/\0]/.test(sourceId) || sourceId === "." || sourceId === "..") {
+    throw new Error(`Not a usable source id for a recipe file: ${JSON.stringify(sourceId)}`);
+  }
   return path.join(getDefaultDataDir(), "custom-source-recipes", `${sourceId}.json`);
 }
 
