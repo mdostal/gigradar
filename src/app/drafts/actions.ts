@@ -24,15 +24,17 @@ import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
 export async function updateDraftContentAction(
   gigKey: string,
   content: DraftContent,
-): Promise<ActionResult<{ gigKey: string }>> {
+): Promise<ActionResult<{ gigKey: string; saved: Pick<DraftContent, "coverText" | "answers"> }>> {
+  let saved: Pick<DraftContent, "coverText" | "answers">;
   try {
-    saveApplicantDraftEdit(gigKey, content);
+    saved = saveApplicantDraftEdit(gigKey, content);
   } catch (e) {
     return actionErr(e);
   }
   revalidatePath("/");
+  revalidatePath("/t3/drafts");
   revalidatePath("/content");
-  return actionOk({ gigKey });
+  return actionOk({ gigKey, saved });
 }
 
 export async function saveDraftVoiceExemplarAction(
@@ -69,6 +71,7 @@ export async function setDraftStatusAction(
     return actionErr(e);
   }
   revalidatePath("/");
+  revalidatePath("/t3/drafts");
   if (submit?.status === "submitted") revalidatePath("/");
   return actionOk({ gigKey, status: submit?.status === "submitted" ? "submitted" : status, ...(submit ? { submit } : {}) });
 }
@@ -90,6 +93,7 @@ export async function markSubmittedAction(gigKey: string): Promise<ActionResult<
     return actionErr(e);
   }
   revalidatePath("/");
+  revalidatePath("/t3/drafts");
   return actionOk({ gigKey });
 }
 

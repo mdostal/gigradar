@@ -115,9 +115,9 @@ you saw the site accept one you sent under the policy.
 
 ## What needs the local page
 
-Some steps need a person at the host machine. Run the **Local page**
-project action (`npm run dev`, `http://127.0.0.1:3000`) and send the
-user there for:
+Some steps need a person at the host machine. Run the **GigRadar**
+project action (`npm run t3:page`, which reuses a running dashboard) and
+send the user to its side tab for:
 
 - **Capture login** for a source, and the Google capture.
 - Connecting or disconnecting Gmail.

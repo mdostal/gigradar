@@ -20,6 +20,33 @@ Sources read:
   `project-settings`, `t3-json`, `secrets`, `workflows`, `browser`,
   `providers-claude`, `composer`.
 
+## GigRadar page in T3
+
+Run `npm run t3:install` to preview the MCP registration and page URL.
+Run `npm run t3:install -- --write` to apply both. For a supervised server
+on another port, prefix both commands with e.g. `GIGRADAR_PORT=4310`. The
+Linux systemd dashboard listens on `GIGRADAR_DASHBOARD_PORT`, 3917 by
+default, so use `GIGRADAR_PORT=3917` there.
+
+T3 reads a literal preview URL from `t3.json`, so a non-default port is
+written into that tracked file. Later runs without `GIGRADAR_PORT` keep the
+port already in it. Trade-off: while it differs from git,
+`scripts/update.sh` refuses to update. Reset with
+`GIGRADAR_PORT=3000 npm run t3:install -- --write`, update, then apply your
+port again. Keep the port change out of commits.
+
+Open or reload this checkout in T3 Code and choose **GigRadar** in project
+scripts. The side tab opens Today, Queue, Drafts, Pipeline and Issues,
+and keeps that workspace across reloads in the same tab. Links that would
+open a new T3 thread are hidden there. Save draft edits before approval;
+if the outbound check normalizes the text, the editor shows the stored
+version for review. Approval follows your existing submit
+policy and can send immediately. The launcher checks `/api/health`, reuses
+a healthy dashboard and runs Next on the same port only if refused. If a
+different service answers, choose a free port and repeat installation.
+Stop a development server from the script terminal. A supervised dashboard
+continues running independently.
+
 ## Decision in one paragraph
 
 GigRadar keeps its core: sources, the explainable gate, tiering and

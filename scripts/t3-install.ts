@@ -6,6 +6,7 @@
 // a copy of the old file next to it first. Then run "Restart agent session"
 // in T3.
 import fs from "node:fs";
+import { pageConfig } from "./t3-page.js";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -50,10 +51,20 @@ function main(): void {
   const existing = fs.existsSync(args.settings) ? fs.readFileSync(args.settings, "utf8") : undefined;
   const merged = mergeT3Settings(existing, manifest.name, entry);
 
+  const project = path.join(repo, "t3.json");
+  const page = pageConfig(fs.readFileSync(project, "utf8"), process.env.GIGRADAR_PORT);
+  console.log(`Open this project in T3 and run GigRadar for the side tab at ${page.previewUrl}`);
+  if (page.changed) {
+    if (args.write) fs.writeFileSync(project, page.text);
+    console.log(args.write ? "Updated t3.json. Reload the project." : "Dry run. Use --write to update t3.json.");
+    if (args.write && page.port !== "3000") {
+      console.log("t3.json now differs from git; scripts/update.sh refuses to update until you reset it with GIGRADAR_PORT=3000.");
+    }
+  }
   console.log(`T3 settings: ${args.settings}`);
   console.log(`mcpServers.${manifest.name} = ${JSON.stringify(entry, null, 2)}`);
   if (!merged.changed) {
-    console.log("Already registered: nothing to change.");
+    console.log("MCP server already registered.");
     return;
   }
   if (!args.write) {

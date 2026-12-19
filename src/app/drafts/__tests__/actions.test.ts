@@ -50,7 +50,7 @@ describe("updateDraftContentAction (AC1, AC2)", () => {
     const edited = { coverText: "My hand-edited version", answers: { "Why?": "Because I said so." } };
     const result = await updateDraftContentAction(GIG_KEY, edited);
 
-    expect(result).toEqual({ ok: true, data: { gigKey: GIG_KEY } });
+    expect(result).toEqual({ ok: true, data: { gigKey: GIG_KEY, saved: edited } });
     // Queried fresh from the store, not the in-memory `edited` value —
     // proves the edit actually persisted, not the original LLM output.
     expect(getDraft(GIG_KEY)?.content).toEqual({

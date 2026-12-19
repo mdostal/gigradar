@@ -24,15 +24,16 @@ export function saveApplicantDraftEdit(
   gigKey: string,
   edit: Pick<DraftContent, "coverText" | "answers">,
   { db = getDb() }: DbOption = {},
-): void {
-  withTransaction(db, () => {
+): Pick<DraftContent, "coverText" | "answers"> {
+  // Returns the stored wording: the outbound check may normalize the edit.
+  return withTransaction(db, () => {
     const draft = getDraft(gigKey, { db });
     if (!draft) throw new Error(`gigradar drafts: no draft found for gig "${gigKey}".`);
     if (draft.status !== "draft") throw new Error(`Cannot edit a draft with status "${draft.status}".`);
 
     const { coverText, answers } = draft.content;
     const changed = edit.coverText !== coverText || JSON.stringify(edit.answers) !== JSON.stringify(answers);
-    if (!changed && !draft.content.warnings) return;
+    if (!changed && !draft.content.warnings) return { coverText, answers };
     const checked = checkApplication(edit, getGig(gigKey, { db }), outboundSettings());
     edit = checked;
 
@@ -53,6 +54,7 @@ export function saveApplicantDraftEdit(
       originalWording: original,
       ...(draft.content.grounding ? { grounding: editedGrounding() } : {}),
     }, { db, now: draft.generatedAt });
+    return { coverText: checked.coverText, answers: checked.answers };
   });
 }
 

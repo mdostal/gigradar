@@ -54,12 +54,14 @@ test("rounds are added, written up and listed on the pipeline", async ({ page })
   await expect(first.getByText(/in answer memory as interview-/)).toBeVisible();
 
   // The pipeline lists the conversation with its next step and date: the
-  // recruiter round is done, so the panel round is what comes next.
+  // recruiter round is done, so the panel round is what comes next. Only the
+  // written-up recruiter round has happened, so the stage is Screen; the panel
+  // round still to come does not move it (PANT-3063).
   await page.getByRole("link", { name: "Pipeline", exact: true }).click();
   await expect(page).toHaveURL(/\/pipeline$/);
   const row = page.getByRole("row").filter({ hasText: "Fractional CTO at Umbrella" });
   await expect(row.getByText("Umbrella Health")).toBeVisible();
-  await expect(row.getByText("Interview", { exact: true })).toBeVisible();
+  await expect(row.getByText("Screen", { exact: true })).toBeVisible();
   await expect(row.getByText("Attend the panel round with Sam Ortiz")).toBeVisible();
   await expect(row.getByText("Tue, Mar 12, 2030, 2:00 PM EDT")).toBeVisible();
   await expect(row.getByRole("link", { name: "recruiter" })).toBeVisible();

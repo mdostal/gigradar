@@ -3,6 +3,8 @@
 // really registers, so neither drifts when a script or tool is renamed.
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { createServer } from "node:http";
+import { dashboardRunning, pageConfig } from "../../../scripts/t3-page.js";
 import { describe, expect, it } from "vitest";
 import { connectedClient, useIsolatedGigradarHome } from "./mcp-test-helpers.js";
 
@@ -42,6 +44,36 @@ describe("t3.json", () => {
     for (const script of t3.scripts) {
       if (script.icon) expect(["play", "test", "lint", "configure", "build", "debug"]).toContain(script.icon);
     }
+  });
+
+  it("keeps the GigRadar launcher and embedded preview on the installed port", () => {
+    const page = t3.scripts.find(script => script.name === "GigRadar");
+    expect(page).toMatchObject({ command: "npm run t3:page", autoOpenPreview: true, stopOnSettle: true });
+    const installed = pageConfig(read("t3.json"), "4310");
+    expect(installed.previewUrl).toBe("http://127.0.0.1:4310/?embed=janus&t3=1");
+    expect(pageConfig(installed.text)).toMatchObject({ changed: false, port: "4310" });
+    expect(pageConfig(read("t3.json")).changed).toBe(false);
+    expect(() => pageConfig(read("t3.json"), "65536")).toThrow("GIGRADAR_PORT");
+  });
+
+  it("only reuses a healthy dashboard and only starts on refusal", async () => {
+    let service = "gigradar";
+    const server = createServer((req, res) => {
+      res.setHeader("Connection", "close");
+      res.end(JSON.stringify({ service, ok: req.url === "/api/health" }));
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw new Error("Expected TCP");
+    const origin = `http://127.0.0.1:${addr.port}`;
+    try {
+      expect(await dashboardRunning(origin)).toBe(true);
+      service = "other";
+      await expect(dashboardRunning(origin)).rejects.toThrow("healthy GigRadar");
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+    expect(await dashboardRunning(origin)).toBe(false);
   });
 
   it("previews the local page on loopback only", () => {

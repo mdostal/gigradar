@@ -11,10 +11,11 @@
       "async": false
     },
     {
-      "name": "Local page",
-      "command": "npm run dev",
+      "name": "GigRadar",
+      "command": "npm run t3:page",
       "icon": "play",
-      "previewUrl": "http://127.0.0.1:3000",
+      "previewUrl": "http://127.0.0.1:3000/?embed=janus&t3=1",
+      "autoOpenPreview": true,
       "stopOnSettle": true
     },
     {
