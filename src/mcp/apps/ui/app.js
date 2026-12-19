@@ -139,6 +139,8 @@ var LEVELS = {
   critical: ["✕", "red"], error: ["✕", "red"], over_cap: ["✕", "red"], fail_closed: ["✕", "red"], overdue: ["✕", "red"],
   warning: ["⚠", "warn"], critical_95: ["⚠", "warn"], warning_75: ["⚠", "warn"], degraded: ["⚠", "warn"],
   info: ["ℹ", "muted"], unconfigured: ["○", "muted"],
+  ended: ["○", "muted"], paused: ["○", "muted"], void: ["○", "muted"], superseded: ["○", "muted"], waived: ["○", "muted"],
+  active: ["●", "green"], month_to_month: ["●", "green"],
   none: ["✓", "green"], connected: ["✓", "green"], paid: ["✓", "green"], signed: ["✓", "green"], completed: ["✓", "green"],
 };
 
@@ -344,6 +346,14 @@ var SCREENS = {
   "weekly-review": {
     render: function (payload, s) { s.weeklyReview = payload; },
     view: function () { return renderWeeklyReview(); },
+  },
+  "now-today": {
+    render: function (payload, s) { s.today = payload; },
+    view: function () { return renderToday(); },
+  },
+  engagements: {
+    render: function (payload, s) { s.engagements = payload; },
+    view: function () { return renderEngagements(); },
   },
 };
 

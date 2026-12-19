@@ -16,7 +16,7 @@ function renderToday() {
   var issueCount = v.openIssuesCount != null ? v.openIssuesCount : issues.length;
   var alertCount = v.retainerAlertCount != null ? v.retainerAlertCount : alerts.length;
 
-  var header = h("header", { class: "glance" },
+  var header = h("header", { class: "screen-head" },
     h("h1", null, "Today"),
     h("div", { class: "tiles" },
       tile("Needs you", issueCount, issueCount ? "warn" : null, null),
