@@ -47,3 +47,23 @@ export function linkedJobIdentities(ids: Iterable<string>, opts: DbOption = {}):
   }
   return all;
 }
+
+/**
+ * Removes the links between the URLs given, both ways: an alias stored by
+ * mistake. Links to other URLs stay. Returns how many links were removed.
+ */
+export function unlinkJobUrls(urls: readonly (string | null | undefined)[], opts: DbOption = {}): number {
+  const ids = [...jobIdentities(...urls)];
+  if (ids.length < 2) return 0;
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    const remove = db.prepare("DELETE FROM job_url_links WHERE identity = ? AND linked = ?");
+    let removed = 0;
+    for (const a of ids) {
+      for (const b of ids) {
+        if (a < b) removed += Number(remove.run(a, b).changes) | Number(remove.run(b, a).changes);
+      }
+    }
+    return removed;
+  });
+}

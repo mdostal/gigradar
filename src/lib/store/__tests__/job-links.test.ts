@@ -6,7 +6,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { jobIdentities } from "../../apply/job-url.js";
 import { closeDb, getDb } from "../db.js";
-import { linkedJobIdentities, linkJobUrls } from "../job-links.js";
+import { linkedJobIdentities, linkJobUrls, unlinkJobUrls } from "../job-links.js";
 
 const REPOST = "https://www.linkedin.com/jobs/view/3900000777/";
 const MARKET = "https://marketplace.example/jobs/northwind-staff-platform-42";
@@ -44,5 +44,13 @@ describe("linkJobUrls / linkedJobIdentities", () => {
   it("stores nothing for one URL, and an unlinked identity is only itself", () => {
     expect(linkJobUrls([REPOST], { db })).toBe(0);
     expect(linkedJobIdentities(ids(ATS), { db })).toEqual(new Set(ids(ATS)));
+  });
+
+  it("unlinks a wrong alias both ways and keeps the other links", () => {
+    linkJobUrls([REPOST, MARKET, ATS], { db });
+    expect(unlinkJobUrls([MARKET, REPOST], { db })).toBe(1);
+    expect(unlinkJobUrls([MARKET, REPOST], { db })).toBe(0);
+    expect(linkedJobIdentities(ids(MARKET), { db })).toEqual(new Set(ids(MARKET)));
+    expect(linkedJobIdentities(ids(REPOST), { db })).toEqual(new Set([...ids(REPOST), ...ids(ATS)]));
   });
 });

@@ -10,7 +10,7 @@ import { listApplicationCohorts } from "../../lib/store/application-cohorts.js";
 import { APPLICATION_STAGES } from "../../lib/store/application-stages.js";
 import { gigForApplicationUrls, importApplications, recordApplication } from "../../lib/store/applications.js";
 import { getGig } from "../../lib/store/gigs.js";
-import { linkJobUrls } from "../../lib/store/job-links.js";
+import { linkJobUrls, unlinkJobUrls } from "../../lib/store/job-links.js";
 import { readDailyBrief, readDailyBriefs } from "../../lib/daily/index.js";
 import { READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
 
@@ -81,6 +81,15 @@ export function registerApplicationTools(server: McpServer): void {
     if (aliasUrls?.length) linkJobUrls([getGig(key)?.url, details.atsUrl, details.boardUrl, ...aliasUrls]);
     return recorded;
   }));
+
+  server.registerTool("unlink_job_urls", {
+    title: "Remove a wrong job URL alias",
+    description: "Remove the alias links between the URLs given, stored by aliasUrls on check_submit or record_application, when they turn out not to be one job. Links to other URLs stay. Removing a link that is not there changes nothing. This local write sends nothing and leaves recorded applications as they are.",
+    inputSchema: {
+      urls: z.array(z.string().url()).min(2).max(11).describe("Two or more URLs that are not one job."),
+    },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ urls }) => runTool(() => ({ removed: unlinkJobUrls(urls) })));
 
   server.registerTool("import_applications", {
     title: "Import applications made elsewhere",
