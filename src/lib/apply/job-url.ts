@@ -248,3 +248,37 @@ export function applyTargetUrl(gig: { url: string; applyUrl?: string | null }): 
   const ats = gig.applyUrl ? resolveJobUrl(gig.applyUrl)?.ats : undefined;
   return ats?.url ?? gig.url;
 }
+
+/** Hosted ATSes whose subdomain is the employer: `acme.bamboohr.com`, `acme.recruitee.com`, `acme.applytojob.com`. */
+const SUBDOMAIN_ATS = /^([a-z0-9-]+)\.(?:bamboohr\.com|recruitee\.com|breezy\.hr|applytojob\.com|teamtailor\.com|jobs\.personio\.(?:de|com)|jobvite\.com|icims\.com|freshteam\.com|zohorecruit\.com|pinpointhq\.com|rippling-ats\.com)$/;
+
+/** Labels that are part of a careers site's host but never the employer: `careers.acme.com`, `acme.co.uk`. */
+const HOST_NOISE = new Set(["www", "careers", "career", "jobs", "job", "apply", "boards", "hire", "recruiting", "talent", "join", "work"]);
+const SECOND_LEVEL = new Set(["co", "com", "org", "net", "ac", "gov"]);
+
+/**
+ * The employer a job URL names, for a gig that has no company (#475): the
+ * board name on an ATS link (`boards.greenhouse.io/acme`, a Workday
+ * tenant), the subdomain on a hosted ATS (`acme.bamboohr.com`), or the
+ * domain of an employer's own careers page (`careers.acme.com`). Null for
+ * a job board or anything it cannot read: a board's host is the board,
+ * not the employer.
+ */
+export function companyFromJobUrl(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const resolved = resolveJobUrl(value);
+  if (!resolved) return null;
+  if (resolved.ats) return resolved.ats.board;
+  const url = parse(resolved.url)!;
+  const host = url.hostname.toLowerCase().replace(/^www\./, "");
+  if (boardChannel(url.href) !== host) return null;
+  const hosted = SUBDOMAIN_ATS.exec(host);
+  if (hosted) return HOST_NOISE.has(hosted[1]!) ? null : hosted[1]!;
+  if (/(^|\.)(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|smartrecruiters\.com|myworkdayjobs\.com)$/.test(host)) return null;
+  const labels = host.split(".");
+  if (labels.length < 2 || /^\d+$/.test(labels[labels.length - 1]!)) return null;
+  // The registrable label: the one before the public suffix ("acme" in careers.acme.com and acme.co.uk).
+  const suffixLength = labels.length > 2 && SECOND_LEVEL.has(labels[labels.length - 2]!) ? 2 : 1;
+  const label = labels[labels.length - 1 - suffixLength];
+  return label && !HOST_NOISE.has(label) ? label : null;
+}
