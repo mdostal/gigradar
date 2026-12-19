@@ -1049,7 +1049,10 @@ describe("applyOverview", () => {
 
     expect(overview.platforms).toMatchObject([{ platform: "greenhouse", parked: 1, queued: 0 }]);
     expect(overview.needsAnswer.map((n) => n.question)).toEqual([VISA]);
-    expect(overview.needsHuman).toEqual([]);
+    // PANT-3136: an application waiting on an answer is stuck, so it is listed with its parked row.
+    expect(overview.needsHuman).toMatchObject([{ gigKey: key, reason: "needs-answer", item: { state: "parked" } }]);
+    expect(overview.stuckCount).toBe(1);
+    expect(overview.blocked).toEqual([]);
   });
 });
 

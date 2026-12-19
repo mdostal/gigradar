@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **The apply overview lists stuck applications (#536).** The needs-a-human
+  list in `get_apply_overview` and on `/apply` is built from the stuck
+  detector plus every gig an open question holds, so it no longer reads
+  empty while an application waits on a check or an answer. The overview,
+  `open_today` and `get_source_health` each return the same `stuckCount`
+  for the same moment.
 - **Axial Search gigs carry a company (#533).** The source reads the
   employer from a stored listing's detail page (JobPosting
   `hiringOrganization`) when it names someone other than Axial Search,
