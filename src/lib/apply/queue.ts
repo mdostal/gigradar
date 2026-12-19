@@ -451,46 +451,4 @@ export function recordApplyResult(
   });
 }
 
-/** Hosts whose every posting goes through one known application flow. */
-const PLATFORM_HOSTS: [suffix: string, platform: string][] = [
-  ["greenhouse.io", "greenhouse"],
-  ["lever.co", "lever"],
-  ["ashbyhq.com", "ashby"],
-  ["apply.workable.com", "workable"],
-  ["smartrecruiters.com", "smartrecruiters"],
-  ["theladders.com", "ladders"],
-  // PANT-1963: a board-hosted application (Indeed Apply, ZipRecruiter
-  // 1-Click) is rate-limited per board, whatever its regional host.
-  ["indeed.com", "indeed"],
-  ["ziprecruiter.com", "ziprecruiter"],
-  ["dice.com", "dice"],
-  ["glassdoor.com", "glassdoor"],
-];
-
-/**
- * The platform id an application url belongs to, used as the queue's
- * `platform` and the rate-limit key: the known applicant-tracking hosts
- * (boards.greenhouse.io and job-boards.greenhouse.io -> "greenhouse",
- * jobs.lever.co -> "lever", jobs.ashbyhq.com -> "ashby",
- * apply.workable.com -> "workable", jobs.smartrecruiters.com ->
- * "smartrecruiters"), linkedin.com/jobs -> "linkedin-easy-apply", and
- * otherwise the hostname without "www.". "unknown" for something that is
- * not a url.
- */
-export function platformForUrl(url: string): string {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return "unknown";
-  }
-  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
-  if (!host) return "unknown";
-  for (const [suffix, platform] of PLATFORM_HOSTS) {
-    if (host === suffix || host.endsWith(`.${suffix}`)) return platform;
-  }
-  if ((host === "linkedin.com" || host.endsWith(".linkedin.com")) && /^\/jobs(\/|$)/.test(parsed.pathname)) {
-    return "linkedin-easy-apply";
-  }
-  return host;
-}
+export { platformForUrl } from "./platform-url.js";
