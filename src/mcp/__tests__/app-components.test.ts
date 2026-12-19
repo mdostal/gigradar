@@ -236,6 +236,16 @@ describe("component render", () => {
     expect(table.textContent).toContain("Text from ATS A:");
     expect(table.querySelector('tbody[data-platform="ATS B"] .limit-evidence')).toBeNull();
   });
+
+  it("limitRow renders a platform notice with markup as literal text (PANT-3120)", () => {
+    const notice = '<img src=x onerror="alert(1)"><script>steal()</script><b>Limit</b> of 25 reached.';
+    const row = c.limitRow({
+      platform: "ATS A", used: { n: 25 }, budget: { n: 25 }, left: { n: 0 }, state: "limit-closed", resetAt: "03:00",
+      budgetFrom: "learned", evidence: { foundAt: "Dec 1", kind: "hit", resetAt: "03:00", text: notice },
+    });
+    expect(row.querySelector("img, script, b")).toBeNull();
+    expect(row.textContent).toContain(notice);
+  });
 });
 
 describe("static rules for ui/components/ and ui/screens/", () => {
