@@ -416,7 +416,9 @@ export async function syncTracker(
   const result = applyTrackerRows(tracker, rows, "fetch", {
     ...opts, db, now, sentFrom: opts.sentFrom ?? sentFromAddress(config, sourceId),
     // A gig first found on the board is judged like a scanned one (PANT-3103).
-    assess: opts.assess ?? ((gig) => assessGig(gig, config)),
+    // A config with no groups to judge against stores it unassessed instead
+    // of refusing the sync.
+    assess: opts.assess ?? (Array.isArray(config.groups) ? (gig) => assessGig(gig, config) : undefined),
   });
   if (tracker.threads?.fetch) {
     try {
