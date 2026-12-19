@@ -3,11 +3,34 @@
 import { useState, useTransition } from "react";
 import { setDraftStatusAction, updateDraftContentAction } from "./actions";
 
-export function DraftEditor({ gigKey, coverText, answers }: {
+interface ReviewItem {
+  title: string;
+  warnings?: string[];
   gigKey: string;
   coverText: string;
   answers: Record<string, string>;
-}) {
+}
+
+export function DraftReview({ drafts }: { drafts: ReviewItem[] }) {
+  const [result, setResult] = useState("");
+  return (
+    <main className="mx-auto max-w-3xl space-y-4 p-4">
+      <h1 className="text-2xl font-bold">Drafts</h1>
+      <p>Save edits before approving. Approval may send immediately under your submit policy.</p>
+      <p role="status">{result}</p>
+      {!drafts.length && <p>No drafts awaiting review.</p>}
+      {drafts.map(draft => (
+        <section key={draft.gigKey} className="space-y-3 break-words rounded-lg border border-theme-surface-border p-4">
+          <h2 className="text-lg font-semibold">{draft.title}</h2>
+          {draft.warnings?.map(warning => <p key={warning}>{warning}</p>)}
+          <DraftEditor {...draft} onReview={setResult} />
+        </section>
+      ))}
+    </main>
+  );
+}
+
+function DraftEditor({ gigKey, title, coverText, answers, onReview }: ReviewItem & { onReview: (result: string) => void }) {
   const [cover, setCover] = useState(coverText);
   const [responses, setResponses] = useState(answers);
   const [message, setMessage] = useState("");
@@ -34,7 +57,11 @@ export function DraftEditor({ gigKey, coverText, answers }: {
         })}>Save edits</button>
         <button className={button} disabled={dirty} onClick={() => start(async () => {
           const result = await setDraftStatusAction(gigKey, "approved");
-          if (!result.ok) setMessage(result.error);
+          if (!result.ok) return setMessage(result.error);
+          const { submit } = result.data;
+          const detail = submit?.status === "failed" ? submit.error
+            : submit?.status === "not-submitted" ? submit.reasons.join(" ") : "";
+          onReview(`${title} — ${result.data.status}. ${detail}`);
         })}>Approve</button>
       </div>
       <p role="status">{message}</p>

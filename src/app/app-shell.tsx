@@ -48,7 +48,7 @@ export function AppShell({
       {startedInT3 && (
         <nav aria-label="GigRadar" className="flex flex-wrap gap-1 border-b border-theme-surface-border px-3 py-2">
           {[
-            ["/", "Today"], ["/apply", "Queue"], ["/drafts", "Drafts"],
+            ["/", "Today"], ["/apply", "Queue"], ["/t3/drafts", "Drafts"],
             ["/pipeline", "Pipeline"], ["/", "Issues"],
           ].map(([path, label]) => (
             <Link key={label} className="rounded px-3 py-2 text-sm font-medium hover:bg-theme-surface"
