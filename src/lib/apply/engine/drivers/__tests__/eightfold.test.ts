@@ -19,7 +19,9 @@ const replaced = withoutDialog(acknowledgement)
   .replace("avery-old-resume.pdf", "avery-example.pdf")
   .replace('<span class="resume-pending">Upload pending</span>', "");
 
-function replay({ afterUpload = "acknowledgement", outcome = "confirmation", handOff }: { afterUpload?: string; outcome?: string; handOff?: () => boolean } = {}) {
+function replay({ afterUpload = "acknowledgement", afterAccept = "replaced", outcome = "confirmation", handOff }: {
+  afterUpload?: string; afterAccept?: string; outcome?: string; handOff?: () => boolean;
+} = {}) {
   const actuator = createFixtureActuator({
     states: {
       posting: fixture("posting"),
@@ -35,7 +37,7 @@ function replay({ afterUpload = "acknowledgement", outcome = "confirmation", han
     transition(_state, action) {
       if (action.type === "click" && action.selector === '[id="apply-button"]') return "form";
       if (action.type === "upload") return afterUpload;
-      if (action.type === "click" && action.selector === '[id="privacy-accept"]') return "replaced";
+      if (action.type === "click" && action.selector === '[id="privacy-accept"]') return afterAccept;
       if (action.type === "click" && action.selector === '[id="submit-application"]') return outcome;
       return undefined;
     },
@@ -139,6 +141,14 @@ describe("Eightfold careers driver", () => {
     expect(outcome.submitAttempted).toBe(false);
     expect(decideSubmit).not.toHaveBeenCalled();
     expect(actuator.performed.some((a) => a.type === "click" && a.selector === '[id="submit-application"]')).toBe(false);
+  });
+
+  it("fails, without submitting, when the accepted dialog does not close", async () => {
+    const { result, actuator, decideSubmit } = replay({ afterAccept: "acknowledgement" });
+    const outcome = await result;
+    expect(outcome).toMatchObject({ status: "failed", reasons: ["the acknowledgement dialog did not close after it was accepted"], submitAttempted: false });
+    expect(actuator.performed.filter((a) => a.type === "click" && a.selector === '[id="privacy-accept"]')).toHaveLength(1);
+    expect(decideSubmit).not.toHaveBeenCalled();
   });
 
   it("stops for a person on any other notice, accepting nothing", async () => {
