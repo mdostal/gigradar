@@ -91,6 +91,14 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **BambooHR apply driver (#529).** `*.bamboohr.com/careers/<id>` pages
+  are filled by the apply engine. BambooHR's custom single-select fields
+  are opened and the option is clicked by its visible text (several only
+  where the field allows several), so a form no longer ends up with every
+  option or none chosen. A reCAPTCHA on submit is reported as needs-human
+  with the page left open for the owner, never retried headless. Success
+  is only BambooHR's own confirmation. `npm run eval:apply` has a
+  `bamboohr` case.
 - **Workday career sites as a source (#463).** A custom source whose URL is
   a `myworkdayjobs.com` site is read from its public JSON endpoint, with no
   browser, sign-in or LLM credential.
