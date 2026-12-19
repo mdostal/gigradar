@@ -14,6 +14,14 @@ All notable changes to this project are documented in this file.
   a review week and item ref, never a URL, title, company or page text), to
   open the page in a T3 side tab. With no agent session the app says to
   start it and press again.
+- **`npm run sources:import` uses the dashboard's data directory (#534).**
+  On a systemd install the CLI reads `XDG_DATA_HOME`, `XDG_CONFIG_HOME`
+  and `GIGRADAR_DB_PATH` from the `service.env` that the dashboard and MCP
+  server start with, then resolves the store with the same
+  `getDefaultDataDir()`. It no longer falls back to
+  `~/.local/share/gigradar` unless those variables are exported by hand.
+  If any of the three is already set in the shell, none is read from the
+  file, and values that are not absolute paths are not used.
 - **The apply overview lists stuck applications (#536).** The needs-a-human
   list in `get_apply_overview` and on `/apply` is built from the stuck
   detector plus every gig an open question holds, so it no longer reads
