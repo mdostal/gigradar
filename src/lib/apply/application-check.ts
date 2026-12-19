@@ -16,22 +16,35 @@
 //   "Staff Engineer (Remote)" and "Staff Engineer" are one), submitted
 //   within the window (90 days by default; a re-post after that is taken
 //   as a new opening).
+// - similar title (#475): the same employer and a reworded title
+//   (similarCompanyRole(): "Senior Platform Engineer" and "Senior Software
+//   Engineer, Platform"; "Acme Technologies" and "Acme"), within the window.
+//
+// A job URL also matches through the cross-board aliases stored with
+// linkJobUrls() (a recruiter's repost and the marketplace page it reposts).
+// A gig with no company is matched under the employer its apply or ATS URL
+// names (companyFromJobUrl()).
 //
 // The check is advisory: it reserves nothing, and recording an
 // application afterwards is never refused.
 import { getDb } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
-import { findDuplicateApplication, sameCompanyRole } from "./dedupe.js";
-import { jobIdentities, resolveJobUrl, type ResolvedJobUrl } from "./job-url.js";
+import { linkedJobIdentities } from "../store/job-links.js";
+import { findDuplicateApplication, sameCompanyRole, similarCompanyRole } from "./dedupe.js";
+import { companyFromJobUrl, jobIdentities, resolveJobUrl, type ResolvedJobUrl } from "./job-url.js";
 
 /** How many days an application to the same employer and title under another listing still counts. */
 export const PRIOR_APPLICATION_WINDOW_DAYS = 90;
 
 export interface PriorApplication {
   gigKey: string;
-  /** `same-job`: the same ATS job or listing (any age). `same-employer-title`: another listing of the same employer and title within the window. */
-  match: "same-job" | "same-employer-title";
-  /** What matched: an identity such as `greenhouse:4012345` or `linkedin:3900000001`, `gig` for the gig checked, or `company+title`. */
+  /**
+   * `same-job`: the same ATS job or listing, directly or through a stored alias (any age).
+   * `same-employer-title`: another listing of the same employer and title within the window.
+   * `similar-title`: the same employer and a reworded title within the window (#475).
+   */
+  match: "same-job" | "same-employer-title" | "similar-title";
+  /** What matched: an identity such as `greenhouse:4012345` or `linkedin:3900000001`, `gig` for the gig checked, `company+title` or `company+similar-title`. */
   matchedOn: string;
   channel: string;
   title: string;
@@ -61,7 +74,7 @@ export interface ApplicationCheckInput {
 export interface ApplicationCheck {
   /** True when any earlier application matched. */
   alreadyApplied: boolean;
-  /** Same-job matches first, then same employer and title; earliest first within each. */
+  /** Same-job matches first, then same employer and title, then similar title; earliest first within each. */
   priorApplications: PriorApplication[];
   /** What the URL resolved to; null when no URL was given. */
   resolved: ResolvedJobUrl | null;
@@ -88,6 +101,7 @@ interface Row {
   title: string;
   company: string | null;
   url: string;
+  apply_url: string | null;
 }
 
 const blank = (value: string | null | undefined): string | null => (value?.trim() ? value.trim() : null);
@@ -111,10 +125,10 @@ export function checkPriorApplication(input: ApplicationCheckInput, opts: Applic
     throw new Error("give a job url, a gig key, or a company and title to check");
   }
 
-  const gigs = db.prepare("SELECT key, url, title, company FROM gigs ORDER BY key").all() as unknown as {
-    key: string; url: string; title: string; company: string | null;
+  const gigs = db.prepare("SELECT key, url, apply_url, title, company FROM gigs ORDER BY key").all() as unknown as {
+    key: string; url: string; apply_url: string | null; title: string; company: string | null;
   }[];
-  const wanted = new Set(resolved?.identities ?? []);
+  let wanted = linkedJobIdentities(resolved?.identities ?? [], { db });
   let gig = gigKey ? gigs.find((g) => g.key === gigKey) : undefined;
   if (gigKey && !gig) throw new Error(`no gig with key "${gigKey}"`);
   if (!gig && wanted.size > 0) {
@@ -122,14 +136,16 @@ export function checkPriorApplication(input: ApplicationCheckInput, opts: Applic
     gig = gigs.find((g) => [...jobIdentities(g.url)].some((id) => wanted.has(id)));
     gigKey = gig?.key ?? null;
   }
-  if (gig) for (const id of jobIdentities(gig.url)) wanted.add(id);
-  const company = blank(input.company) ?? gig?.company ?? null;
+  if (gig) wanted = linkedJobIdentities([...wanted, ...jobIdentities(gig.url, gig.apply_url)], { db });
+  // A gig with no company is matched under the employer its URLs name.
+  const company = blank(input.company) ?? blank(gig?.company) ?? companyFromJobUrl(gig?.apply_url) ?? companyFromJobUrl(gig?.url) ??
+    companyFromJobUrl(resolved?.ats?.url ?? resolved?.url) ?? null;
   const title = blank(input.title) ?? gig?.title ?? null;
 
   const rows = db
     .prepare(
       `SELECT applications.gig_key, applications.channel, applications.submitted_at, applications.stage,
-              applications.ats_url, applications.board_url, gigs.title, gigs.company, gigs.url
+              applications.ats_url, applications.board_url, gigs.title, gigs.company, gigs.url, gigs.apply_url
        FROM applications JOIN gigs ON gigs.key = applications.gig_key
        ORDER BY applications.submitted_at, applications.gig_key`,
     )
@@ -137,6 +153,7 @@ export function checkPriorApplication(input: ApplicationCheckInput, opts: Applic
 
   const sameJob: PriorApplication[] = [];
   const sameTitle: PriorApplication[] = [];
+  const similarTitle: PriorApplication[] = [];
   const found = (row: Row, match: PriorApplication["match"], matchedOn: string): PriorApplication => ({
     gigKey: row.gig_key,
     match,
@@ -163,14 +180,18 @@ export function checkPriorApplication(input: ApplicationCheckInput, opts: Applic
     }
     // An unreadable date is treated as recent: the application still counts.
     const submitted = Number.isNaN(Date.parse(row.submitted_at)) ? new Date(nowMs).toISOString() : new Date(row.submitted_at).toISOString();
-    if (title && submitted > cutoff && sameCompanyRole({ company, role: title }, { company: row.company, role: row.title })) {
+    if (!title || submitted <= cutoff) continue;
+    const other = { company: blank(row.company) ?? companyFromJobUrl(row.ats_url) ?? companyFromJobUrl(row.apply_url) ?? companyFromJobUrl(row.url), role: row.title };
+    if (sameCompanyRole({ company, role: title }, other)) {
       sameTitle.push(found(row, "same-employer-title", "company+title"));
+    } else if (similarCompanyRole({ company, role: title }, other)) {
+      similarTitle.push(found(row, "similar-title", "company+similar-title"));
     }
   }
 
   // No gig named by URL, but an application recorded with this ATS or board URL: that application's gig is this job.
   if (!gigKey && sameJob.length > 0) gigKey = sameJob[0]!.gigKey;
-  const prior = [...sameJob, ...sameTitle];
+  const prior = [...sameJob, ...sameTitle, ...similarTitle];
   // The result log and the apply queue: a submitted attempt on this gig, or a copy another lane is sending right now.
   if (gigKey && title) {
     const dup = findDuplicateApplication({ gigKey, company, role: title }, { db, now: opts.now, windowDays });
@@ -198,6 +219,6 @@ export function checkPriorApplication(input: ApplicationCheckInput, opts: Applic
 export function describePriorApplication(p: PriorApplication): string {
   const what = `${p.title}${p.company ? ` at ${p.company}` : ""}`;
   const when = p.inFlight ? "in flight" : p.submittedAt ? `on ${p.submittedAt.slice(0, 10)}` : "earlier";
-  const why = p.match === "same-job" ? `same job (${p.matchedOn})` : "same employer and title";
+  const why = p.match === "same-job" ? `same job (${p.matchedOn})` : p.match === "similar-title" ? "same employer, similar title" : "same employer and title";
   return `already applied: ${what} via ${p.channel} ${when} [${why}, gig ${p.gigKey}]`;
 }

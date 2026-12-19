@@ -1130,6 +1130,16 @@ CREATE TABLE IF NOT EXISTS funnel_outcomes (
   PRIMARY KEY(batch_id, event_id)
 ) STRICT;
 
+-- Cross-board aliases (#475): two job identities (job-url.ts) known to be
+-- one job, such as a recruiter's LinkedIn repost and the marketplace page
+-- it reposts. Stored both ways; checkPriorApplication() follows the links.
+CREATE TABLE IF NOT EXISTS job_url_links (
+  identity TEXT NOT NULL,
+  linked TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (identity, linked)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS funnel_cursors (
   plugin TEXT PRIMARY KEY,
   cursor TEXT NOT NULL

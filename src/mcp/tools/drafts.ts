@@ -35,6 +35,7 @@ import { checkPriorApplication, describePriorApplication, type PriorApplication 
 import { evaluateAutoFire, evaluateSubmitFit, type SubmitFit } from "../../lib/apply/autofire.js";
 import type { ResolvedJobUrl } from "../../lib/apply/job-url.js";
 import { gigForApplicationUrls } from "../../lib/store/applications.js";
+import { linkJobUrls } from "../../lib/store/job-links.js";
 import { generatePrepPacket } from "../../lib/apply/prep.js";
 import { loadRelationshipHistory } from "../../lib/people/index.js";
 import { stageApplication } from "../../lib/apply/runner.js";
@@ -213,6 +214,8 @@ export interface CheckSubmitInput {
   company?: string;
   /** The job title, as the page shows it. */
   title?: string;
+  /** Other URLs of this same job that share no id with `url` (a recruiter's repost and the marketplace's own page); stored as aliases (#475). */
+  aliasUrls?: string[];
 }
 
 export interface SubmitPolicyVerdict {
@@ -261,9 +264,10 @@ export interface CheckSubmitResult {
  * must record it right after sending and before checking the next.
  */
 export function checkSubmit(input: CheckSubmitInput | string): CheckSubmitResult {
-  const { key: givenKey, url, company, title } = typeof input === "string" ? { key: input } as CheckSubmitInput : input;
+  const { key: givenKey, url, company, title, aliasUrls } = typeof input === "string" ? { key: input } as CheckSubmitInput : input;
   if (!givenKey && !url) throw new Error("check_submit: give the gig key, or the job url you are about to apply on");
-  if (givenKey) requireGig("check_submit", givenKey);
+  const given = givenKey ? requireGig("check_submit", givenKey) : undefined;
+  if (aliasUrls?.length) linkJobUrls([url ?? given?.url, ...aliasUrls]);
   const config = policyConfig("check_submit");
   const dryRun = config.submitPolicy?.dryRun === true;
   const check = checkPriorApplication({ gigKey: givenKey, url, company, title });
@@ -485,6 +489,7 @@ export function registerDraftTools(server: McpServer): void {
         url: z.string().url().optional().describe("The job URL you are about to apply on, from any channel."),
         title: z.string().trim().min(1).max(300).optional().describe("The job title as the page shows it."),
         company: z.string().trim().min(1).max(200).optional().describe("The employer as the page shows it."),
+        aliasUrls: z.array(z.string().url()).max(10).optional().describe("Other URLs of this same job that share no id with url, such as the marketplace's own page for a recruiter's LinkedIn repost. Stored as aliases, so a later check on any of them finds this application."),
       },
       annotations: WRITE,
     },
