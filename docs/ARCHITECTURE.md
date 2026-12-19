@@ -2410,11 +2410,17 @@ Greenhouse, is PANT-1857).
   - Submit goes through `decideSubmit` like every driver. Success is only
     the tool's thank-you screen; a closed notice is `closed`. A marketing or
     newsletter tick box is a declined consent.
-  - **Not live-verified.** The selectors follow invented fixtures
-    (`drivers/__fixtures__/fillout|typeform|tally/`); confirm them against a
-    live form. Tests: `drivers/__tests__/survey-forms.test.ts`. Evals: the
-    `fillout`, `typeform`, `typeform-unanswered` and `tally` engine
-    fixtures.
+  - A label that repeats on one screen (Fillout's "Full Name" under
+    "Reference 1:" and "Reference 2:") is not the applicant's: it only
+    matches a saved answer for the section-qualified label
+    (`exactAnswerLabel`), never a profile field.
+  - The selectors follow pages captured with the Playwright actuator from
+    each tool's own public template forms
+    (`drivers/__fixtures__/fillout|typeform|tally/`; each file's header
+    names its source and how its state was produced). Tests:
+    `drivers/__tests__/survey-forms.test.ts`. Evals: the `fillout`,
+    `typeform`, `typeform-unanswered` and `tally` engine fixtures, built
+    from the same captured screens.
 - **Adding a driver.** Implement `AtsDriver`, save a few pages of the ATS as
   HTML fixtures with invented applicant data, and test `snapshot()` and
   `plan()` against them and `runApplyItem()` through

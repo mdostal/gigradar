@@ -103,8 +103,10 @@ All notable changes to this project are documented in this file.
   widget to show the file as uploaded (a stuck upload becomes
   `needs-human` after `uploadWait.timeoutMs`) and count only the form's
   thank-you screen as submitted. `npm run eval:apply` gains `fillout`,
-  `typeform`, `typeform-unanswered` and `tally` cases. Not yet verified
-  against live forms.
+  `typeform`, `typeform-unanswered` and `tally` cases. Fixtures and eval
+  pages are captured from each tool's own public template forms. A label
+  repeated on one screen (a reference's "Full Name") is never filled from
+  the applicant's profile.
 
 - **Workday career sites as a source (#463).** A custom source whose URL is
   a `myworkdayjobs.com` site is read from its public JSON endpoint, with no
