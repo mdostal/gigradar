@@ -49,7 +49,7 @@ describe("braintrustSource", () => {
 
     const gigs = await braintrustSource.fetch(cfg, profile);
     expect(gigs.map(g => g.company)).toEqual(["Acme", undefined, undefined, undefined, undefined]);
-    expect(gigs[0].raw).toEqual(results[0]);
+    expect(gigs[0]?.raw).toEqual(results[0]);
   });
 
   it("normalizes real Braintrust listings into Gig[] with real per-listing urls", async () => {
