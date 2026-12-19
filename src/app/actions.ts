@@ -2,7 +2,7 @@
 
 import { mergeGigs, undoGigMerge } from "@/lib/store/gig-merges";
 import { revalidatePath } from "next/cache";
-import { getGig, getInterviewPrep, recordScanCycle, saveInterviewPrep, setRankBucket, setStatus } from "@/lib/store";
+import { getGig, getInterviewPrep, linkSourceRunsToCycle, recordScanCycle, saveInterviewPrep, setRankBucket, setStatus } from "@/lib/store";
 import type { GigStatus } from "@/lib/store";
 import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
 import { runRadar, stageApplication } from "@/lib/apply/runner";
@@ -366,7 +366,7 @@ export async function sweepNowAction(): Promise<ActionResult<SweepResult>> {
     // without this every configured source reports "no such registered
     // source" (live-reproduced on a clean `next start`, 7 of 7 sources).
     await registerAllSources();
-    const { passed, errors, newlyInsertedKeys } = await runRadar(config, {}, { credential: resolveLlmCredential() });
+    const { passed, errors, newlyInsertedKeys, sourceRunIds } = await runRadar(config, {}, { credential: resolveLlmCredential() });
     // status-strip-reflects-cycle-completion story: a manual "Sweep now"
     // is a real, complete cycle across every enabled source exactly like
     // the scheduler's own scheduled cycle (src/scheduler/index.ts's
@@ -375,10 +375,10 @@ export async function sweepNowAction(): Promise<ActionResult<SweepResult>> {
     // incompleteSourceIds is just runRadar()'s own real errors[], with no
     // backoff-skip concept to add. See store/scan-cycles.ts's own doc
     // comment for what this signal feeds.
-    recordScanCycle({
+    linkSourceRunsToCycle(sourceRunIds ?? [], recordScanCycle({
       sourcesTotal: config.sources.filter((s) => s.enabled).length,
       incompleteSourceIds: errors.map((e) => e.sourceId),
-    });
+    }));
     // real-app-diagnosability epic follow-up. A manual "Sweep now"'s own
     // per-source errors live inside a SUCCESSFUL ActionResult (`errors[]`
     // below) -- actionErr()'s own new logging (see that function's doc

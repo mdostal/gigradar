@@ -60,7 +60,7 @@ import { sendDesktopNotification } from "../lib/notify/desktop.js";
 import { raiseIssue, resolveIssuesForSource } from "../lib/notify/issues.js";
 import { registerAllSources } from "../lib/sources/register-all.js";
 import { registerAllTrackers } from "../lib/trackers/register-all.js";
-import { getDraft, gigKey, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
+import { getDraft, gigKey, linkSourceRunsToCycle, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
 import { KEEPALIVE_TARGETS, keepAliveSession } from "../lib/auth/session-keepalive.js";
 import { getSubmitAdapter } from "../lib/submit/adapter.js";
 import { formatStaleSourceIssueNote, registerCurrentProcess, type StaleSourceIssueNote } from "../lib/status/code-freshness.js";
@@ -676,10 +676,11 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
       // Never derives a NEW judgment about cycle health -- just persists
       // the exact same errored/skipped sets this function already computed
       // for backoff-tracking and issue-raising above.
-      recordScanCycle({
+      const cycleId = recordScanCycle({
         sourcesTotal: config.sources.filter((s) => s.enabled).length,
         incompleteSourceIds: [...skippedSourceIds, ...erroredIds],
       });
+      linkSourceRunsToCycle(result.sourceRunIds ?? [], cycleId);
 
       // notifications-epic: a source erroring isn't catastrophic (backoff
       // above already handles repeats), but the owner should be able to
