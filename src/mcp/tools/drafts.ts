@@ -377,7 +377,7 @@ export async function recordDraftSubmitted(
   }
   if (draft.status === "submitted") return withGig(draft);
   const now = new Date().toISOString();
-  markDraftSubmitted(key, { ...urls, now });
+  markDraftSubmitted(key, { ...urls, now, timeZone: ownerTimeZone() });
 
   // Concurrent advisory checks can both pass before either agent records a send.
   // Use the cap that authorized the send, even if the policy changed afterward.

@@ -488,7 +488,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
           coverLetterUsed: coverLetter?.source.slice("cover-letter:".length), answersUsed: null, confirmation: result.confirmation ?? null, submittedAt: nowIso(opts), sentFrom: sentFromAddress(config, gig.sourceId),
           // The ATS job and the board listing, so a later check finds this application from either (#367).
           ...splitJobUrls(result.landedUrl, item.url, gig.url) },
-        { db, allowInFlight: true, learnedFrom: "apply-engine" },
+        { db, allowInFlight: true, learnedFrom: "apply-engine", timeZone: config.profile?.timezone || "UTC" },
       );
     } catch (e) {
       result.reasons.push(`submitted, but the application record could not be written: ${e instanceof Error ? e.message : String(e)}`);

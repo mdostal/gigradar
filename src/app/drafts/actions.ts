@@ -1,5 +1,6 @@
 "use server";
 
+import { ownerTimeZone } from "@/lib/config/owner-zone";
 import { readResumeProfile } from "@/lib/config/resume-rules";
 import { getDb, withTransaction } from "@/lib/store/db";
 import { setResumeOverride } from "@/lib/store/resume-overrides";
@@ -85,7 +86,7 @@ export async function setDraftStatusAction(
  */
 export async function markSubmittedAction(gigKey: string): Promise<ActionResult<{ gigKey: string }>> {
   try {
-    markDraftSubmitted(gigKey);
+    markDraftSubmitted(gigKey, { timeZone: ownerTimeZone() });
   } catch (e) {
     return actionErr(e);
   }

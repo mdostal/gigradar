@@ -234,6 +234,8 @@ function localDayEnd(start: string, zone: string): number {
  * Record an observed submission once per gig. A retry keeps the original
  * evidence and fills only what nobody knew; a known time replaces an
  * unknown one, and an instant on the same local day refines a date-only one.
+ * Only a caller that passes `timeZone` can refine a date-only row: without
+ * the owner's zone the local day is unknown, so the row stays where it is.
  */
 export function recordApplication(
   details: ApplicationDetails,
@@ -244,7 +246,11 @@ export function recordApplication(
     /** Where this application was learned, for its first history row. Defaults to `manual`. */
     learnedFrom?: StageSource;
     evidence?: string | null;
-    /** The owner's zone (`profile.timezone`), the day a date-only `submittedAt` is read in. Defaults to UTC. */
+    /**
+     * The owner's zone (`profile.timezone`), the day a date-only `submittedAt`
+     * is read in (UTC when absent). A date-only row is refined by an instant
+     * only when this is given.
+     */
     timeZone?: string;
   } = {},
 ) {
@@ -265,7 +271,7 @@ export function recordApplication(
     // A date-only row takes an instant from its own local day, never another day's.
     if (existing && details.submittedAt && details.dateKnown !== false) {
       const refines = existing.date_known === 0 || (
-        existing.submitted_precision === "day" && submitted.precision === "instant" &&
+        existing.submitted_precision === "day" && submitted.precision === "instant" && opts.timeZone !== undefined &&
         localDay(submittedAt, zone) === localDay(existing.submitted_at, zone)
       );
       if (refines) {

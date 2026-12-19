@@ -12,7 +12,6 @@
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
-import { readRawConfig } from "../lib/config/save.js";
 import type { GigStatus } from "../lib/store/types.js";
 import type { MatchBand, Tier } from "../lib/types.js";
 
@@ -48,20 +47,13 @@ export const WRITE: ToolAnnotations = {
   openWorldHint: false,
 };
 
-/** Successful tool result: JSON-serializes `data` into the single text content block every tool here returns. */
-/**
- * The owner's `profile.timezone` from the raw config, the zone a date-only
- * submission and the daily cap's local days are read in; undefined when
- * the config has none (the store then uses UTC).
- */
-export function ownerTimeZone(): string | undefined {
-  const profile = readRawConfig().profile as { timezone?: unknown } | undefined;
-  return typeof profile?.timezone === "string" && profile.timezone.trim() ? profile.timezone : undefined;
-}
+/** The owner's zone for a date-only submission and the daily cap; never throws (src/lib/config/owner-zone.ts). */
+export { ownerTimeZone } from "../lib/config/owner-zone.js";
 
 /** A submission time with its offset, or a date-only day read in the owner's zone. */
 export const submittedAtSchema = z.union([z.iso.datetime({ offset: true }), z.iso.date()]);
 
+/** Successful tool result: JSON-serializes `data` into the single text content block every tool here returns. */
 export function toolOk(data: unknown): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
 }
