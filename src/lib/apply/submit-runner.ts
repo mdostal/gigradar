@@ -140,7 +140,7 @@ export async function attemptSubmit(key: string, config: Config, applyProfile: A
         sentFrom: sentFromAddress({ sources: config.sources, applyProfile }, gig.sourceId),
         ...splitJobUrls(gig.url),
       },
-      { requireDraft: true, allowInFlight: true, learnedFrom: "apply-engine" },
+      { requireDraft: true, allowInFlight: true, learnedFrom: "apply-engine", timeZone: config.profile?.timezone || "UTC" },
     );
     console.log(`${logPrefix}: auto-fired application for "${gig.title}" (${key}).`);
     return { status: "submitted", mode: decision.mode, confirmation: result?.confirmation ?? "" };

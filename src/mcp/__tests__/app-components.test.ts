@@ -155,6 +155,7 @@ describe("component render", () => {
       for (const density of ["card", "row", "timeline"]) {
         const el = c.stuckCard({ ...STUCK_ITEM, state }, { density, onAction });
         expect(el.getAttribute("data-state"), `${state}/${density}`).toBe(state);
+        expect(el.querySelector('[data-action="copy-link"]'), `${state}/${density}`).toBeNull();
         expect(expectChipsComplete(el), `${state}/${density}`).toBeGreaterThan(0);
       }
     }
@@ -271,7 +272,8 @@ describe("static rules for ui/components/ and ui/screens/", () => {
 
   it.each(componentFiles)("%s calls no tool and opens no link", (file) => {
     const src = read(file);
-    expect(src).not.toMatch(/callTool|callServerTool|openLink|window\.open|location\.|sendMessage/);
+    expect(src).not.toMatch(/callTool|callServerTool|openLink|window\.open|location\./);
+    if (file !== "components/openInT3Tab.js") expect(src).not.toContain("sendMessage");
   });
 
   it.each(screenFiles)("%s draws no status glyph, level color or count format of its own", (file) => {

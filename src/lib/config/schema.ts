@@ -232,6 +232,7 @@ export const ApplyProfileConfigSchema = z.object({
 
 /** Mirrors `SourceConfig` in src/lib/types.ts. `settings` is intentionally opaque — never raw secrets. `kind` absent (every hand-written adapter) is today's behavior, byte-identical (llm-custom-sources epic). */
 export const SourceConfigSchema = z.object({
+  assumeEngagementType: EngagementTypeSchema.optional(),
   id: z.string(),
   enabled: z.boolean(),
   kind: z.enum(["custom-llm", "gmail-digest", "imap-mailbox"]).optional(),
@@ -401,8 +402,38 @@ export const ScamAlertsConfigSchema = z.object({
   highRiskDomainDays: z.number().int().min(1).max(3650).default(90),
 }).strict();
 
+const inclusion = z.enum(["include", "exclude"]);
+const levelTerms = z.array(z.string().trim().min(1)).optional();
+
+// The MCP edit schema also accepts a masked threshold until sectionUpdate restores it.
+export function priorityLevelsSchema<T extends z.ZodTypeAny>(threshold: T) {
+  const level = z.object({
+    id: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+    label: z.string().trim().min(1).max(40),
+    engagement: z.object({
+      types: z.array(EngagementTypeSchema).min(1),
+      unknownType: inclusion,
+    }).strict().optional(),
+    rate: z.object({
+      atLeast: threshold,
+      unit: z.enum(["hour", "year"]),
+      compareAt: z.enum(["min", "upper-mid", "max"]).optional(),
+    }).strict().optional(),
+    unbanded: inclusion.optional(),
+    titleKeywords: levelTerms,
+    descriptionKeywords: levelTerms,
+    groupIds: levelTerms,
+  }).strict();
+  return z.array(level).max(10).refine(
+    (levels) => new Set(levels.map((entry) => entry.id)).size === levels.length,
+    "Priority level ids must be unique",
+  );
+}
+
 export const ApplyConfigSchema = z
   .object({
+    priorityLevels: priorityLevelsSchema(PrivateFloorSchema).optional(),
+    unleveled: z.enum(["drain-last", "hold"]).optional(),
     stuckAfterMinutes: z.number().int().min(1).optional(),
     companyCaps: z.record(z.string().trim().min(1), CompanyApplyCapSchema).optional(),
     useBuiltInCompanyCaps: z.boolean().optional(),

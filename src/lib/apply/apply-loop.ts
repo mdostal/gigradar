@@ -51,6 +51,7 @@ import { profileReuseNotice } from "../accounts/ats.js";
 import { raiseIssue } from "../notify/issues.js";
 import { writeBackOwnerAnswer, type CareerIngestReport } from "../career-graph/ingest.js";
 import { careerGraphRequirements } from "../career-graph/requirements.js";
+import { listStuckApplications, stuckMessage, type StuckItem } from "./stuck.js";
 import {
   applyTally,
   enqueueApplication,
@@ -489,7 +490,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
           coverLetterUsed: coverLetter?.source.slice("cover-letter:".length), answersUsed: null, confirmation: result.confirmation ?? null, submittedAt: nowIso(opts), sentFrom: sentFromAddress(config, gig.sourceId),
           // The ATS job and the board listing, so a later check finds this application from either (#367).
           ...splitJobUrls(result.landedUrl, item.url, gig.url) },
-        { db, allowInFlight: true, learnedFrom: "apply-engine" },
+        { db, allowInFlight: true, learnedFrom: "apply-engine", timeZone: config.profile?.timezone || "UTC" },
       );
     } catch (e) {
       result.reasons.push(`submitted, but the application record could not be written: ${e instanceof Error ? e.message : String(e)}`);
@@ -777,6 +778,25 @@ export interface ApplyPlatformOverview {
 }
 
 /**
+ * One application waiting on the owner: a stuck episode from
+ * listStuckApplications(), or a gig an open question is holding. `item` is
+ * its parked queue row when there is one, so the dashboard can requeue it.
+ */
+export interface NeedsHumanItem {
+  gigKey: string;
+  platform: string;
+  reason: StuckItem["reason"];
+  /** The core's own words for the reason, never page text. */
+  message: string;
+  since: string;
+  episodeStartedAt: string;
+  discoveryBoard?: string;
+  title: string;
+  url: string | null;
+  item: StoredApplyQueueItem | null;
+}
+
+/**
  * The direct and transferable experience the career graph holds on a
  * question's requirements. Empty (no key) when it holds none.
  */
@@ -839,23 +859,47 @@ export function applyOverview(config: ApplyPolicyConfig & Partial<Pick<Config, "
       return { ...link, url: gig?.url ?? null, title: gig?.title ?? link.gigKey };
     }),
   }));
-  const openQuestionGigs = new Set(needsAnswer.flatMap((n) => n.gigs.map((g) => `${g.gigKey}\u0000${g.platform}`)));
+  // PANT-3136: the same source as the stuck detector, so the overview, Today
+  // and the boards view count the same applications. An open question can
+  // hold a gig the detector has no evidence for yet; it waits on the owner too.
+  const stuck = listStuckApplications(now, config, { db: opts.db });
+  const needsHuman = new Map<string, NeedsHumanItem>();
+  const postingFor = (gigKey: string, platform: string) => {
+    const posting = queueByPosting.get(`${gigKey}\u0000${platform}`) ?? queue.find((i) => i.gigKey === gigKey && i.state === "parked") ?? null;
+    if (posting) return { title: posting.role, url: posting.url, item: posting.state === "parked" ? posting : null };
+    const gig = getGig(gigKey, { db: opts.db });
+    return { title: gig?.title ?? gigKey, url: gig?.url ?? null, item: null };
+  };
+  for (const episode of stuck) {
+    needsHuman.set(episode.gigKey, {
+      gigKey: episode.gigKey, platform: episode.platformId, reason: episode.reason, message: stuckMessage(episode.reason),
+      since: episode.since, episodeStartedAt: episode.episodeStartedAt,
+      ...(episode.discoveryBoard ? { discoveryBoard: episode.discoveryBoard } : {}),
+      ...postingFor(episode.gigKey, episode.platformId),
+    });
+  }
+  for (const question of needsAnswer) {
+    for (const link of question.gigs) {
+      if (needsHuman.has(link.gigKey)) continue;
+      needsHuman.set(link.gigKey, {
+        gigKey: link.gigKey, platform: link.platform, reason: "needs-answer", message: stuckMessage("needs-answer"),
+        since: question.createdAt, episodeStartedAt: question.createdAt, ...postingFor(link.gigKey, link.platform),
+      });
+    }
+  }
   return {
     companyHolds: activeCompanyHolds(opts),
     platforms: [...platforms.values()].sort((a, b) => a.platform.localeCompare(b.platform)),
     needsAnswer,
-    needsHuman: parked.filter((i) => i.lastStatus === "needs-human"),
+    /** Stuck applications right now: the count Today and the boards view show for the same moment. */
+    stuckCount: stuck.length,
+    /** Every stuck application plus every gig an open question holds, newest first. */
+    needsHuman: [...needsHuman.values()].sort((a, b) => b.since.localeCompare(a.since)),
     awaitingSend: parked.filter((i) => i.lastStatus === "filled"),
-    // Everything else that is parked, so nothing waits unseen: blocked or
-    // failed items, a duplicate waiting on its twin, and an application
-    // parked on a question that is no longer open (dismissed, or answered in
-    // a way the form did not accept).
-    blocked: parked.filter(
-      (i) =>
-        i.lastStatus !== "needs-human" &&
-        i.lastStatus !== "filled" &&
-        !(i.lastStatus === "needs-answer" && openQuestionGigs.has(`${i.gigKey}\u0000${i.platform}`)),
-    ),
+    // Everything else that is parked, so nothing waits unseen: failed items,
+    // a duplicate waiting on its twin, and a parked item the stuck detector
+    // holds no current evidence for.
+    blocked: parked.filter((i) => i.lastStatus !== "filled" && !needsHuman.has(i.gigKey)),
     /** Whether each application is to go out with a resume tailored to its listing. */
     tailorResumePerApplication: tailorsResumePerApplication(config),
     /** Applications sent this UTC day, on any platform, however they were recorded. */

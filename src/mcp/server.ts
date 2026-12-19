@@ -47,6 +47,7 @@ import { registerSchedulingTools } from "./tools/scheduling.js";
 import { registerCalendarPlaceholderTools } from "./tools/calendar-placeholders.js";
 import { registerMemoryTools } from "./tools/memory.js";
 import { registerOpsTools } from "./tools/ops.js";
+import { registerBoardHealthTools } from "./tools/board-health.js";
 import { registerPeopleTools } from "./tools/people.js";
 import { registerNetworkingTools } from "./tools/networking.js";
 import { registerResearchTools } from "./tools/research.js";
@@ -119,6 +120,7 @@ export function createServer(): McpServer {
   registerSchedulingTools(server);
   registerCalendarPlaceholderTools(server);
   registerOpsTools(server);
+  registerBoardHealthTools(server);
   registerConfigTools(server);
   registerAccountTools(server);
   registerMemoryTools(server);
