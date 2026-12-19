@@ -3,6 +3,25 @@ name: gigradar
 description: Run GigRadar from a T3 Code thread. Sweep sources, show the shortlist, explain a gate verdict, change criteria, review drafts, clear issues and interview the owner about their career through the GigRadar MCP server.
 ---
 
+## RULE 0 — the visible side-tab browser, never a headless one
+
+This sits above every other instruction for an agent driving GigRadar.
+
+- **Every page an agent works in opens in the owner's visible, signed-in
+  browser tab** (in T3 Code: the preview side tabs, via `preview_status` →
+  reuse the existing tab for that site → `preview_open`/`preview_navigate`).
+  Boards, trackers, Gmail, forms, assessments and scheduling pages all go there.
+- **Never use a headless browser** (Playwright, `run_scan`'s fetcher,
+  curl/WebFetch) to judge, sign in to, or work a signed-in or gated site.
+  A headless "verification challenge", "needs sign-in", 403, 429 or
+  timeout says nothing about the site. Open it in the side tab and read it.
+- **Verification checks, CAPTCHAs, 2FA and sign-ins:** open that page in a
+  visible side tab right away and leave it open, so the owner can clear it
+  next to you. Then continue in that same tab. Do not report it as a blocker
+  without the tab already open in front of them.
+- The owner and the agent can both drive the same side tab. Use it.
+- Never open browser windows on the owner's desktop.
+
 ## What you are driving
 
 GigRadar finds contract and fractional work, gates and tiers it against

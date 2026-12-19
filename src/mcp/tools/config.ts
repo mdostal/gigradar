@@ -27,7 +27,7 @@ import { ingestResumeFile, removeStoredResume } from "../../lib/documents/resume
 import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
 import { previewConfig, readRawConfig, saveConfig } from "../../lib/config/save.js";
 import { isRawSecretValue } from "../../lib/config/secret-fields.js";
-import { AutoFireRuleConfigSchema, GroupConfigSchema, NeedsSchema, PrivateFloorSchema, ProfileSchema, SubmitPolicySchema, engagementProfileSchema } from "../../lib/config/schema.js";
+import { ApplyConfigSchema, AutoFireRuleConfigSchema, DailyBriefConfigSchema, GroupConfigSchema, NeedsSchema, PrivateFloorSchema, ProfileSchema, SubmitPolicySchema, engagementProfileSchema } from "../../lib/config/schema.js";
 import { describeCron } from "../../lib/schedule/describe-cron.js";
 import { LEGACY_DEFAULT_SUBMIT_MODE } from "../../lib/apply/submit-policy.js";
 import { AGENT_KILL_SWITCH_CLEAR_ERROR, killSwitchPatch } from "../../lib/apply/kill-switch.js";
@@ -93,6 +93,8 @@ export const ConfigSectionEditsSchema = z
     profile: ProfileSchema.optional(),
     groups: z.array(McpGroupConfigSchema).min(1).optional(),
     schedule: z.string().optional(),
+    apply: ApplyConfigSchema.optional(),
+    dailyBrief: DailyBriefConfigSchema.optional(),
     autoDraftOnScan: z.boolean().optional(),
     notifyOnGreenMatch: z.boolean().optional(),
     autoPrepOnApply: z.boolean().optional(),

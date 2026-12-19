@@ -42,6 +42,7 @@ import { withBrowserSession, filterStorageStateToAllowlist, type StorageState } 
 import { sessionBackendFrom } from "./session-backend.js";
 import { persistCapturedSession, writeStorageStateAtomically } from "./session-capture.js";
 import { SOURCE_ORIGINS } from "../sources/origins.js";
+import { cdpUrlFrom } from "../trackers/extract.js";
 import { isAuthenticatedGoFractional } from "../sources/gofractional.js";
 import { isAuthenticatedATeam } from "../sources/ateam.js";
 import { isAuthenticatedWellfound } from "../sources/wellfound.js";
@@ -92,16 +93,18 @@ export async function keepAliveSession(target: KeepAliveTarget, cfg: SourceConfi
   }
 
   const sessionBackend = sessionBackendFrom(cfg);
+  const cdpUrl = cdpUrlFrom(cfg);
   const sessionStatePath = cfg.settings?.sessionStatePath;
-  if (sessionBackend === "local" && (typeof sessionStatePath !== "string" || sessionStatePath.length === 0)) {
+  if (sessionBackend === "local" && !cdpUrl && (typeof sessionStatePath !== "string" || sessionStatePath.length === 0)) {
     throw new Error(`${MODULE_PREFIX}: source "${target.sourceId}" is using the local session backend but has no settings.sessionStatePath configured.`);
   }
 
   await withBrowserSession(
     {
       sourceId: target.sourceId,
-      storageStatePathSetting: sessionBackend === "local" ? (sessionStatePath as string) : undefined,
+      storageStatePathSetting: sessionBackend === "local" && !cdpUrl ? (sessionStatePath as string) : undefined,
       sessionBackend,
+      cdpUrl,
       allowedOrigins: [...allowedOrigins],
       url: target.url,
       isAuthenticated: target.isAuthenticated,

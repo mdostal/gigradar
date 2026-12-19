@@ -50,8 +50,10 @@ import { runDailyMailSweep } from "./daily-mail.js";
 import { runDailyTrackerSync } from "./daily-trackers.js";
 import { startSidecarHealthCheck } from "./sidecar-health.js";
 import { evaluateAutoFire } from "../lib/apply/autofire.js";
+import { resolveApplyPacing } from "../lib/apply/pacing.js";
 import { attemptSubmit } from "../lib/apply/submit-runner.js";
 import { runRadar, stageApplication } from "../lib/apply/runner.js";
+import { annualPostedPay } from "../lib/daily/brief.js";
 import { loadConfig } from "../lib/config/load.js";
 import { resolveLlmCredential } from "../lib/config/env-store.js";
 import { sendDesktopNotification } from "../lib/notify/desktop.js";
@@ -365,8 +367,20 @@ export async function runAutoDraft(
   // to isGreenInBandForAnyGroup() so a gig that's a real green+in-band
   // match for a non-primary group is no longer silently skipped. See that
   // function's own doc comment above.
+  const bestFit = (gig: Gig): number => {
+    const scores = gig.matchedGroupScores ? Object.values(gig.matchedGroupScores).filter((n) => Number.isFinite(n)) : [];
+    if (scores.length > 0) return Math.max(...scores);
+    return typeof gig.matchScore === "number" && Number.isFinite(gig.matchScore) ? gig.matchScore : 0;
+  };
   const eligible = passed
     .filter((r) => isGreenInBandForAnyGroup(r.gig) && getDraftFn(gigKey(r.gig.sourceId, r.gig.externalId)) === undefined)
+    .sort((a, b) => {
+      const fitDiff = bestFit(b.gig) - bestFit(a.gig);
+      if (fitDiff !== 0) return fitDiff;
+      const payA = a.gig.rate ? annualPostedPay(a.gig.rate) ?? 0 : 0;
+      const payB = b.gig.rate ? annualPostedPay(b.gig.rate) ?? 0 : 0;
+      return payB - payA;
+    })
     .slice(0, AUTO_DRAFT_CAP);
 
   for (const r of eligible) {
@@ -699,6 +713,17 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
         }
       }
 
+      // Stale-gig rescore/maintenance runs BEFORE drafting and applying so
+      // newly-stale or re-tiered listings are pruned prior to spending LLM or
+      // daily apply quota on them. Uses the FULL config (not cycleConfig) so a
+      // source in backoff still has its stored gigs re-tiered/archived.
+      const { retiered, rebanded, archived } = runStaleGigMaintenance(config);
+      if (retiered > 0 || rebanded > 0 || archived > 0) {
+        console.log(
+          `gigradar scheduler: stale-gig maintenance — ${retiered} re-tiered, ${rebanded} re-banded, ${archived} archived (expired_unapplied).`,
+        );
+      }
+
       // auto-draft-on-scan epic: opt-in, off by default (config.autoDraftOnScan
       // unset/false is a no-op inside runAutoDraft() itself) — see that
       // function's own doc comment above for the full behavior.
@@ -709,18 +734,24 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
       // comment for the full behavior.
       await runNotifyOnGreenMatch(config, result.passed, result.newlyInsertedKeys, notifyFn);
 
-      // stale-tier-retier-and-archive story: piggybacks on this same
-      // 30-min cycle rather than a separate timer. Uses the FULL config
-      // (not cycleConfig) -- a source currently in backoff shouldn't stop
-      // its already-stored gigs from being re-tiered/archived against the
-      // owner's real, current redKeywords/coreTitles. Only ever touches
-      // status:"new" gigs (see maintenance.ts's own header comment).
-      const { retiered, rebanded, archived } = runStaleGigMaintenance(config);
-      if (retiered > 0 || rebanded > 0 || archived > 0) {
-        console.log(
-          `gigradar scheduler: stale-gig maintenance — ${retiered} re-tiered, ${rebanded} re-banded, ${archived} archived (expired_unapplied).`,
-        );
+      // Paced post-scan apply: when `config.apply.pacing` is configured with
+      // `runAfterScan` (default true), always execute paced apply AFTER the
+      // crawl/fetch + stale-maintenance/rescore + auto-draft sequence completes.
+      if (config.apply?.pacing && resolveApplyPacing(config).runAfterScan) {
+        try {
+          await (options.runDailyApplyFn ?? runDailyApply)({
+            config: loadConfigFn,
+            timezone: config.profile.timezone,
+            now: () => new Date(nowFn()).toISOString(),
+            paced: true,
+          });
+        } catch (e) {
+          console.warn(
+            `gigradar scheduler: post-scan paced apply failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`,
+          );
+        }
       }
+
       const summary = {
         finishedAt: new Date(nowFn()).toISOString(),
         found: result.results.length,
@@ -787,21 +818,50 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
 
   function activateDailyApply(config: Config): void {
     const time = config.apply?.dailyDrainTime;
-    if (!time || dailyApplyJob) return;
+    const hasStandalonePacing = Boolean(config.apply?.pacing && !resolveApplyPacing(config).runAfterScan);
+    if ((!time && !hasStandalonePacing) || dailyApplyJob) return;
     const timezone = config.profile.timezone;
     const localDate = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short" });
     const localTime = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
     let attemptedDay: string | undefined;
+    const attemptedSlots = new Set<string>();
     dailyApplyJob = new Cron(
       "* * * * *",
       { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: daily apply drain failed:", error) },
       () => {
+        if (stopped) return;
         const instant = new Date(nowFn());
         const day = localDate.format(instant);
+        const hhmm = localTime.format(instant);
+        const current = reloadConfigForCycle();
+        if (!current) return;
+
+        // Multi-slot paced drain when configured independently of scan cycles (`runAfterScan: false`).
+        if (current.apply?.pacing && !resolveApplyPacing(current).runAfterScan) {
+          const activePacing = resolveApplyPacing(current);
+          const slots = activePacing.slotTimes.slice(0, activePacing.runsPerDay);
+          let dueSlotIndex = 0;
+          for (let i = 0; i < slots.length; i += 1) {
+            if (hhmm >= slots[i]!) dueSlotIndex = i + 1;
+          }
+          if (dueSlotIndex === 0) return;
+          const slotKey = `${day}#slot-${dueSlotIndex}`;
+          if (attemptedSlots.has(slotKey)) return;
+          attemptedSlots.add(slotKey);
+          return (options.runDailyApplyFn ?? runDailyApply)({
+            config: loadConfigFn,
+            timezone,
+            now: () => new Date(nowFn()).toISOString(),
+            paced: true,
+            slotIndex: dueSlotIndex,
+            slotKey,
+          });
+        }
+
         // Run on the first available tick at or after the configured time.
         // This also catches a missed startup minute or a clock change.
-        if (stopped || attemptedDay === day || localTime.format(instant) < time) return;
-        if (!reloadConfigForCycle()?.apply?.dailyDrainTime) return;
+        const activeTime = current.apply?.dailyDrainTime;
+        if (!activeTime || attemptedDay === day || hhmm < activeTime) return;
         attemptedDay = day;
         return (options.runDailyApplyFn ?? runDailyApply)({ config: loadConfigFn, timezone, now: () => new Date(nowFn()).toISOString() });
       },

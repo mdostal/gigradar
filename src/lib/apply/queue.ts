@@ -39,10 +39,18 @@ import {
   type StoredApplyAttempt,
   type StoredApplyQueueItem,
 } from "../store/index.js";
-import type { Config, PlatformRateLimit } from "../types.js";
+import type { Config } from "../types.js";
 import { findDuplicateApplication, type DuplicateApplication } from "./dedupe.js";
+import {
+  DEFAULT_PLATFORM_RATE_LIMITS,
+  nextUtcDayResetIso,
+  resolveApplyRanking,
+  resolvePlatformRateLimit,
+  scoreQueueCandidate,
+  windowStartIso,
+} from "./pacing.js";
 
-import { privatePayPriority } from "./pay.js";
+export { DEFAULT_PLATFORM_RATE_LIMITS };
 
 const DAY_MS = 86_400_000;
 
@@ -53,44 +61,28 @@ const DAY_MS = 86_400_000;
  */
 export const MAX_DUPLICATES_PER_CALL = 100;
 
-/**
- * Daily caps that apply when the config sets none for a platform. A
- * `Config.apply.rateLimits` entry replaces the default for its platform; a
- * platform with neither is uncapped.
- */
-export const DEFAULT_PLATFORM_RATE_LIMITS: Readonly<Record<string, PlatformRateLimit>> = {
-  "linkedin-easy-apply": { perDay: 40 },
-};
-
-type ApplyConfigSource = Pick<Config, "apply"> & Partial<Pick<Config, "groups" | "sources">>;
+type ApplyConfigSource = Pick<Config, "apply"> & Partial<Pick<Config, "groups" | "sources" | "profile">>;
 
 function iso(value: string | undefined): string {
   return (value === undefined ? new Date() : new Date(value)).toISOString();
 }
 
-function minus24h(nowIso: string): string {
-  return new Date(Date.parse(nowIso) - DAY_MS).toISOString();
-}
-
-/** The platform's cap per rolling 24 hours: the config's, else the built-in default, else null (uncapped). */
+/** The platform's effective daily cap (after any configured reserveBuffer), else the built-in default, else null (uncapped). */
 export function platformDailyCap(platform: string, config: ApplyConfigSource): number | null {
-  const limits = config.apply?.rateLimits;
-  if (limits && Object.hasOwn(limits, platform)) return limits[platform]!.perDay;
-  return Object.hasOwn(DEFAULT_PLATFORM_RATE_LIMITS, platform) ? DEFAULT_PLATFORM_RATE_LIMITS[platform]!.perDay : null;
+  return resolvePlatformRateLimit(platform, config)?.effectivePerDay ?? null;
 }
 
 /**
- * How many more applications the platform's cap allows right now: the cap
- * minus the applications sent on the platform in the last 24 hours, read
- * from the result log and the recorded applications (there is no separate
- * counter; see platformSubmissionTimes() for exactly what counts). Never
- * below 0; null for an uncapped platform.
+ * How many more applications the platform's effective cap allows right now:
+ * the effective daily cap minus the applications sent on the platform in the
+ * current counting window (`rolling-24h` or `utc-day`), read from the result
+ * log and the recorded applications. Never below 0; null for an uncapped platform.
  */
 export function remainingToday(platform: string, config: ApplyConfigSource, opts: DbOption & { now?: string } = {}): number | null {
-  const cap = platformDailyCap(platform, config);
-  if (cap === null) return null;
-  const used = platformSubmissionTimes(platform, minus24h(iso(opts.now)), opts).length;
-  return Math.max(0, cap - used);
+  const limit = resolvePlatformRateLimit(platform, config);
+  if (!limit) return null;
+  const used = platformSubmissionTimes(platform, windowStartIso(iso(opts.now), limit.resetWindow), opts).length;
+  return Math.max(0, limit.effectivePerDay - used);
 }
 
 export interface NextApplyItemInput {
@@ -189,33 +181,61 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
       return { item: null, reason: "deferred" as const, detail: `${platform}: on hold until ${hold} after a rate limit`, availableAt: hold, recovered, duplicates: [] };
     }
 
-    const cap = platformDailyCap(platform, config);
+    const limit = resolvePlatformRateLimit(platform, config);
+    const cap = limit?.effectivePerDay ?? null;
     let capReached: Extract<NextApplyItemResult, { item: null }> | null = null;
-    if (cap !== null) {
-      const times = platformSubmissionTimes(platform, minus24h(now), { db });
+    if (limit && cap !== null) {
+      const times = platformSubmissionTimes(platform, windowStartIso(now, limit.resetWindow), { db });
       const inFlight = listApplyQueue({ platform, state: "running" }, { db }).length;
       if (times.length + inFlight >= cap) {
-        // A slot frees when enough of the oldest submissions have aged out of the window.
         const freeing = cap > 0 ? times[times.length - cap] : undefined;
+        const availableAt =
+          cap <= 0
+            ? null
+            : limit.resetWindow === "utc-day"
+              ? nextUtcDayResetIso(now)
+              : freeing
+                ? new Date(Date.parse(freeing) + DAY_MS).toISOString()
+                : null;
+        const windowLabel = limit.resetWindow === "utc-day" ? "today (UTC)" : "in the last 24 hours";
+        const bufferNote = limit.reserveBuffer > 0 ? ` (${limit.reserveBuffer} held in safety reserve out of ${limit.perDay})` : "";
         capReached = {
           item: null,
           reason: "cap-reached" as const,
           detail:
-            `${platform}: ${times.length} of ${cap} applications submitted (or interrupted and not yet verified) in the last 24 hours` +
+            `${platform}: ${times.length} of ${cap} applications submitted (or interrupted and not yet verified) ${windowLabel}${bufferNote}` +
             (inFlight > 0 ? `, ${inFlight} in progress` : ""),
-          availableAt: freeing ? new Date(Date.parse(freeing) + DAY_MS).toISOString() : null,
+          availableAt,
           recovered,
           duplicates: [],
         };
-        // perDay 0 switches the platform off altogether.
+        // perDay 0 (or reserveBuffer >= perDay) switches automated applies off altogether.
         if (cap <= 0) return capReached;
       }
     }
 
-    const priority = config.groups?.some((group) => group.needs.engagementProfiles.some((profile) => profile.privateFloor !== undefined))
-      ? (gigKey: string, needsCheck: boolean) => {
+    const hasPrivateFloor = Boolean(
+      config.groups?.some((group) => group.needs.engagementProfiles.some((profile) => profile.privateFloor !== undefined)),
+    );
+    const useCompositeRanking =
+      hasPrivateFloor ||
+      config.apply?.ranking !== undefined ||
+      (resolveApplyRanking(config).rescoreBeforeApply && (config.groups?.length ?? 0) > 0);
+    const nowMs = Date.parse(now);
+    const priority = useCompositeRanking
+      ? (gigKey: string, needsCheck: boolean, meta?: { payTop: number | null; hasDraft: boolean; createdAt: string }) => {
           const gig = getGig(gigKey, { db });
-          return needsCheck || !gig ? 0 : privatePayPriority(gig, config);
+          return scoreQueueCandidate(
+            {
+              payTop: meta?.payTop ?? null,
+              hasDraft: meta?.hasDraft ?? false,
+              createdAt: meta?.createdAt ?? now,
+              needsCheck,
+            },
+            gig,
+            config,
+            nowMs,
+          );
         }
       : undefined;
     const duplicates: SkippedDuplicate[] = [];

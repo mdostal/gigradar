@@ -1,5 +1,5 @@
 export async function probeDashboard(): Promise<"up" | "down"> {
-  const port = process.env.GIGRADAR_DASHBOARD_PORT ?? "3000";
+  const port = process.env.GIGRADAR_DASHBOARD_PORT ?? process.env.GIGRADAR_PORT ?? "3000";
   if (!/^\d{1,5}$/.test(port)) return "down";
 
   try {

@@ -185,6 +185,8 @@ function toPostedAt(postedText: string | undefined, now: Date): string | undefin
   return d.toISOString().slice(0, 10);
 }
 
+const JOBS_PAGE_TITLE_RE = /<title>AI Transformation Jobs(?:\s+[—–-]\s+Page\s+\d+)?\s*\|\s*Axial Search<\/title>/i;
+
 async function fetchJobsPage(page: number): Promise<string> {
   const url = page === 1 ? `${SITE}${JOBS_PATH}` : `${SITE}${JOBS_PATH}?page=${page}`;
   let res: Response;
@@ -199,8 +201,9 @@ async function fetchJobsPage(page: number): Promise<string> {
   const html = await res.text();
   // Sanity check this is really Axial's own jobs page and not, say, an
   // error/interstitial page — mirrors this project's other adapters' own
-  // shape checks, against this site's own real page <title>.
-  if (!html.includes("<title>AI Transformation Jobs | Axial Search</title>")) {
+  // shape checks, against this site's own real page <title> (page 2+
+  // appends " — Page N").
+  if (!JOBS_PAGE_TITLE_RE.test(html)) {
     throw new Error(`axialsearch: unexpected response shape from ${url} (jobs-page title not found)`);
   }
   return html;

@@ -111,6 +111,19 @@ function readCoverLetter(value: string | null): string | false | null {
   return value === "" ? false : value;
 }
 
+function parseAnswersUsed(value: string | null): Record<string, string> | null {
+  if (value === null) return null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, string>;
+    }
+    return { _raw: typeof parsed === "string" ? parsed : value };
+  } catch {
+    return { _raw: value };
+  }
+}
+
 function toApplication(row: ApplicationRow) {
   return {
     gigKey: row.gig_key,
@@ -118,7 +131,7 @@ function toApplication(row: ApplicationRow) {
     resumeUsed: row.resume_used,
     coverLetterUsed: readCoverLetter(row.cover_letter_used),
     answerSetUsed: row.answer_set_used,
-    answersUsed: row.answers_used === null ? null : JSON.parse(row.answers_used) as Record<string, string>,
+    answersUsed: parseAnswersUsed(row.answers_used),
     confirmation: row.confirmation,
     submittedAt: row.submitted_at,
     stage: row.stage as ApplicationStage,

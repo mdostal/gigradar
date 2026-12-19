@@ -174,6 +174,18 @@ describe("keepAliveSession", () => {
     expect(withBrowserSessionMock).not.toHaveBeenCalled();
   });
 
+  it("forwards settings.cdpUrl to withBrowserSession without requiring sessionStatePath", async () => {
+    const { page } = fakePage({ cookies: [], origins: [] });
+    withBrowserSessionMock.mockImplementation(async (options: WithBrowserSessionOptions & { cdpUrl?: string }, run: (p: unknown) => Promise<void>) => {
+      expect(options.cdpUrl).toBe("http://127.0.0.1:9222");
+      expect(options.storageStatePathSetting).toBeUndefined();
+      await run(page);
+    });
+    const cfg: SourceConfig = { id: "gofractional", enabled: true, settings: { cdpUrl: "http://127.0.0.1:9222" } };
+    await keepAliveSession(gofractionalTarget, cfg, 10);
+    expect(withBrowserSessionMock).toHaveBeenCalledTimes(1);
+  });
+
   it("propagates a real session failure (e.g. a genuinely expired/invalid session) the exact same way withBrowserSession() itself throws it", async () => {
     withBrowserSessionMock.mockRejectedValue(new Error("gigradar browser-session: session expired/invalid for source \"gofractional\""));
     const cfg: SourceConfig = { id: "gofractional", enabled: true, settings: { sessionStatePath: path.join(tmpDir, "gofractional-session.json") } };

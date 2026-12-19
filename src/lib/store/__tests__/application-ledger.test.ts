@@ -177,4 +177,13 @@ describe("backfill for a database from before the ledger", () => {
     closeDb();
     expect(listStageHistory({}, { db: getDb({ path: dbPath }) })).toHaveLength(7);
   });
+
+  it("tolerates legacy/malformed non-JSON text in applications.answers_used without crashing listApplications()", () => {
+    const key = seed("raw-answers");
+    record(key);
+    temp.db().prepare("UPDATE applications SET answers_used = ? WHERE gig_key = ?").run("phone=555-0100, sponsorship=No", key);
+    const ledger = listApplicationLedger({ db: temp.db() });
+    const row = ledger.find((a) => a.gigKey === key);
+    expect(row?.answersUsed).toEqual({ _raw: "phone=555-0100, sponsorship=No" });
+  });
 });

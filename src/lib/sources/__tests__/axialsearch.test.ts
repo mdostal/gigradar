@@ -147,6 +147,27 @@ describe("axialSearchSource", () => {
     expect(gigs).toHaveLength(3); // not 6 — the duplicate page's items collapsed
   });
 
+  it("accepts paginated page titles with '— Page N'", async () => {
+    const page2Html = page1Html.replace(
+      "<title>AI Transformation Jobs | Axial Search</title>",
+      "<title>AI Transformation Jobs — Page 2 | Axial Search</title>",
+    );
+    const emptyPage3Html =
+      "<!doctype html><html><head><title>AI Transformation Jobs — Page 3 | Axial Search</title></head><body></body></html>";
+    const fetchMock = vi.fn(async (url: string | URL) => {
+      const u = String(url);
+      if (u === "https://axialsearch.com/jobs") return htmlResponse(page1Html);
+      if (u === "https://axialsearch.com/jobs?page=2") return htmlResponse(page2Html);
+      if (u === "https://axialsearch.com/jobs?page=3") return htmlResponse(emptyPage3Html);
+      throw new Error(`unexpected url in test: ${u}`);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const gigs = await axialSearchSource.fetch(cfg, profile);
+    expect(gigs).toHaveLength(3);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it("leaves rate/employmentType unset for a salary-text shape it doesn't recognize, rather than guessing", async () => {
     const html =
       '<!doctype html><html><head><title>AI Transformation Jobs | Axial Search</title></head><body><a class="jr" href="/jobs/some-slug"><h3 class="jr-title">Some Role</h3><p class="jr-loc-wide">Remote</p><div class="jr-salary">Competitive</div><div class="jr-posted">Today</div></a></body></html>';

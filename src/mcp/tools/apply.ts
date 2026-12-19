@@ -15,10 +15,10 @@ import { APPLY_QUEUE_STATES, listApplyAttempts, listApplyQueue, listConsents, li
 import type { Config } from "../../lib/types.js";
 import { READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
 
-/** Only the queue's own limits are read, straight from the raw document: nothing here resolves a secret. */
-function applyConfig(): Pick<Config, "apply"> {
-  const raw = readRawConfig() as { apply?: Config["apply"] } | undefined;
-  return { apply: raw?.apply };
+/** Only the queue's own limits and timezone are read, straight from the raw document: nothing here resolves a secret. */
+function applyConfig(): Partial<Pick<Config, "apply" | "profile">> {
+  const raw = readRawConfig() as { apply?: Config["apply"]; profile?: Config["profile"] } | undefined;
+  return { apply: raw?.apply, profile: raw?.profile };
 }
 
 const limit = z.number().int().min(1).max(500).optional().describe("Most rows to return. Default 100.");

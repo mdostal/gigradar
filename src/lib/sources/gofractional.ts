@@ -6,6 +6,7 @@ import type { Gig, SourceConfig } from "../types.js";
 import { registerSource } from "./source.js";
 import { withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
+import { cdpUrlFrom } from "../trackers/extract.js";
 import { SOURCE_ORIGINS } from "./origins.js";
 
 /**
@@ -312,13 +313,15 @@ export const gofractionalSource: Source = {
   },
   async fetch(cfg: SourceConfig): Promise<Gig[]> {
     const sessionBackend = sessionBackendFrom(cfg);
-    const sessionStatePath = sessionBackend === "local" ? sessionStatePathFrom(cfg) : undefined;
+    const cdpUrl = cdpUrlFrom(cfg);
+    const sessionStatePath = sessionBackend === "local" && !cdpUrl ? sessionStatePathFrom(cfg) : undefined;
 
     const cards = await withBrowserSession(
       {
         sourceId: "gofractional",
         storageStatePathSetting: sessionStatePath,
         sessionBackend,
+        cdpUrl,
         allowedOrigins: [...ALLOWED_ORIGINS],
         url: JOBS_URL,
         isAuthenticated: isAuthenticatedGoFractional,

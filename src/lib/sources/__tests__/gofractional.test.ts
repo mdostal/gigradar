@@ -250,6 +250,19 @@ describe("gofractionalSource", () => {
     expect(withBrowserSessionMock).not.toHaveBeenCalled();
   });
 
+  it("forwards settings.cdpUrl to withBrowserSession without requiring settings.sessionStatePath", async () => {
+    const page = createFakePage();
+    const getOptions = stubWithBrowserSession(page);
+    const cdpCfg: SourceConfig = { id: "gofractional", enabled: true, settings: { cdpUrl: "http://127.0.0.1:9222" } };
+
+    const gigs = await gofractionalSource.fetch(cdpCfg, { name: "t", roles: [], skills: [], timezone: "UTC" });
+
+    expect(gigs).toHaveLength(REAL_CARDS.length);
+    const options = getOptions() as WithBrowserSessionOptions & { cdpUrl?: string };
+    expect(options?.cdpUrl).toBe("http://127.0.0.1:9222");
+    expect(options?.storageStatePathSetting).toBeUndefined();
+  });
+
   it("is registered with auth: browser-session", () => {
     expect(gofractionalSource.id).toBe("gofractional");
     expect(gofractionalSource.auth).toBe("browser-session");
