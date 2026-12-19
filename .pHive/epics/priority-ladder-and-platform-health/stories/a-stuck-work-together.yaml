@@ -148,7 +148,7 @@ steps:
     depends_on: [review]
 
 context:
-  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  codebase: "github.com/mdostal/gigradar (repo root; branch from dev)"
   key_files:
     - path: src/lib/store/stuck-work.ts
       purpose: "New: stuck_work store, transition table, lease, write-through"

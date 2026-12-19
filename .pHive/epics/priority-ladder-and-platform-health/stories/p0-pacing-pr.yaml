@@ -14,8 +14,9 @@ description: |
   rescore and prune) as one reviewed PR on dev, so slices B and F build on
   merged code instead of a dirty tree.
 
-  Context. The work lives only in the main checkout (/pantheon/code/gigradar,
-  branch dev, uncommitted). That tree has 35 dirty paths and mixes three
+  Context. The source is branch wip/pacing-source-1219 on GitHub: one
+  commit on 63732d95 holding the pacing/ranking files from a local working
+  tree (the funding files were left out). The original tree mixed three
   unrelated changes: pacing/ranking (this PR), a funding advisor, and
   several source/keepalive/ledger fixes. The WIP was written on top of
   commit 63732d95; origin/dev has since moved (8891b96c at plan time) and
@@ -26,11 +27,9 @@ description: |
   Design ref: design-discussion.md §10.9 ("The pacing PR owner"),
   review-architect.md (c), structured-outline.md Phase P0.
 
-  Work in a NEW worktree branched from current origin/dev
-  (/pantheon/code/worktrees/gigradar/feat-pacing-carve-out). Read the main
-  checkout only with `git -C /pantheon/code/gigradar diff -- <path>` and
-  `cat` of the untracked files. Never stash, reset, commit or edit in the
-  main checkout: the owner's other WIP lives there.
+  Work on a NEW branch from current origin/dev. Read the source with
+  `git diff wip/pacing-source-1219~1 wip/pacing-source-1219 -- <path>`.
+  Never merge or rebase wip/pacing-source-1219 itself; port the TAKE list.
 
   TAKE (whole file or every hunk):
     - src/lib/apply/pacing.ts (untracked, new): resolveApplyPacing,
@@ -104,8 +103,7 @@ description: |
       (default from structured-outline Part 8 item 15: whichever merges
       second rebases).
   DO NOT:
-    - Do not modify, stash, reset, commit or checkout anything in
-      /pantheon/code/gigradar; read it only.
+    - Do not merge, rebase or push to wip/pacing-source-1219; read it only.
     - Do not take any LEAVE path or hunk.
     - Do not add priority levels, rankKey or anything from slice B or F.
     - Do not change src/lib/apply/autofire.ts, submit-policy.ts or
@@ -120,7 +118,6 @@ description: |
 
 acceptance_criteria:
   - "A PR from a fresh worktree on current origin/dev contains every TAKE path and hunk listed in the description and none of the LEAVE paths (git diff --stat of the PR lists no funding, source, keepalive, ledger, dashboard-health, CLAUDE.md or SKILL.md path)."
-  - "git -C /pantheon/code/gigradar status --short shows the same 35 paths before and after the carve-out (the main checkout was only read)."
   - "src/lib/apply/__tests__/pacing.test.ts, src/lib/apply/__tests__/queue.test.ts and src/lib/config/__tests__/apply-schema.test.ts pass on the PR branch."
   - "claimNextApplyItem on the PR branch still applies dev's employer cap and company slot checks to every candidate (the existing company-slots and company-caps tests pass unchanged)."
   - "With no apply.pacing and no apply.ranking in config and no private floor, claim order equals DRAIN_ORDER (an existing queue test that asserts drain order passes unchanged)."
@@ -144,7 +141,7 @@ metric:
 
 steps:
   - id: research
-    description: "Read git -C /pantheon/code/gigradar diff for every TAKE path and cat the two untracked pacing files; diff each TAKE file's dev version between 63732d95 and origin/dev to list the conflicts (apply-queue.ts claim loop, types.ts ApplyConfig, schema.ts ApplyConfigSchema, apply-loop.ts, scheduler/index.ts, mcp/tools/apply.ts)."
+    description: "Read git diff wip/pacing-source-1219~1 wip/pacing-source-1219 for every TAKE path, including the two new pacing files; diff each TAKE file's dev version between 63732d95 and origin/dev to list the conflicts (apply-queue.ts claim loop, types.ts ApplyConfig, schema.ts ApplyConfigSchema, apply-loop.ts, scheduler/index.ts, mcp/tools/apply.ts)."
     agent: researcher
   - id: implement
     description: "In a new worktree off origin/dev, copy pacing.ts and pacing.test.ts, then port each TAKE hunk by hand onto dev's current code; take only the apply line of mcp/tools/config.ts; add the ARCHITECTURE and mcp-setup notes."
@@ -164,7 +161,7 @@ steps:
     depends_on: [review]
 
 context:
-  codebase: /pantheon/code/gigradar
+  codebase: "github.com/mdostal/gigradar (repo root; branch from dev)"
   key_files:
     - path: src/lib/apply/pacing.ts
       purpose: "WIP (untracked in the main checkout): slot pacing, reserve buffer, composite score, rescore and prune. Copied whole."
@@ -230,7 +227,6 @@ verification:
     - npm test
     - npm run typecheck
     - npm run eval:apply
-    - "git -C /pantheon/code/gigradar status --short"
     - "git diff --stat origin/dev...HEAD"
   manual: []
 

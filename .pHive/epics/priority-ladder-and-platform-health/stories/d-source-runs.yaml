@@ -98,7 +98,7 @@ steps:
     depends_on: [review]
 
 context:
-  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  codebase: "github.com/mdostal/gigradar (repo root; branch from dev)"
   key_files:
     - path: src/lib/store/source-runs.ts
       purpose: "New store module"

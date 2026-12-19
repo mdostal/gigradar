@@ -108,7 +108,7 @@ steps:
     depends_on: [review]
 
 context:
-  codebase: /pantheon/code/gigradar
+  codebase: "github.com/mdostal/gigradar (repo root; branch from dev)"
   key_files:
     - path: src/lib/status/daily-report.ts
       purpose: "getDailyReport and snapshots from d-daily-report: gains target, platformLimits, employerHolds."

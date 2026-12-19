@@ -105,7 +105,7 @@ steps:
     depends_on: [review]
 
 context:
-  codebase: /pantheon/code/gigradar
+  codebase: "github.com/mdostal/gigradar (repo root; branch from dev)"
   key_files:
     - path: .claude/skills/gigradar-apply/SKILL.md
       purpose: "The apply skill; work loop at ~55-105."

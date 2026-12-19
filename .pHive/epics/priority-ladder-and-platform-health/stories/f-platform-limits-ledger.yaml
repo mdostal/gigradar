@@ -133,7 +133,7 @@ steps:
     depends_on: [review]
 
 context:
-  codebase: /pantheon/code/gigradar
+  codebase: "github.com/mdostal/gigradar (repo root; branch from dev)"
   key_files:
     - path: src/lib/store/platform-limits.ts
       purpose: "NEW: observations store, bounds, expiry."

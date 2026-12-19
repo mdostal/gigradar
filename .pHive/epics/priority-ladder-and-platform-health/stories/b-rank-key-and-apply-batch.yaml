@@ -113,7 +113,7 @@ steps:
     depends_on: [review]
 
 context:
-  codebase: /pantheon/code/gigradar
+  codebase: "github.com/mdostal/gigradar (repo root; branch from dev)"
   key_files:
     - path: src/lib/store/apply-queue.ts
       purpose: "ClaimApplyItemInput (~220), DRAIN_ORDER (42), claim loop (~254-310); add rankKey and peekOrderedApplyItems."

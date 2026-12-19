@@ -94,7 +94,7 @@ steps:
     depends_on: [review]
 
 context:
-  codebase: /pantheon/code/gigradar
+  codebase: "github.com/mdostal/gigradar (repo root; branch from dev)"
   key_files:
     - path: src/mcp/apps/ui/components/levelPill.js
       purpose: "Shared pill component from s0-shared-components."

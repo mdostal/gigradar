@@ -120,7 +120,7 @@ steps:
     depends_on: [review]
 
 context:
-  codebase: /pantheon/code/gigradar
+  codebase: "github.com/mdostal/gigradar (repo root; branch from dev)"
   key_files:
     - path: src/lib/apply/queue.ts
       purpose: "Add effectivePlatformLimit; use it in remainingToday, nextApplyItem (~180-210) and the rate-limited hold (~383)."

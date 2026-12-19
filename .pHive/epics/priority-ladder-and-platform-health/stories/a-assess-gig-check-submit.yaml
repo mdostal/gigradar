@@ -105,7 +105,7 @@ steps:
     depends_on: [review]
 
 context:
-  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  codebase: "github.com/mdostal/gigradar (repo root; branch from dev)"
   key_files:
     - path: src/lib/apply/runner.ts
       purpose: "evaluateBatch (line 288); the per-gig gate, matchGroups and tier calls to extract"

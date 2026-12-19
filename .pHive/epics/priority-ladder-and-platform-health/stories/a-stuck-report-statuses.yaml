@@ -112,7 +112,7 @@ steps:
     depends_on: [review]
 
 context:
-  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  codebase: "github.com/mdostal/gigradar (repo root; branch from dev)"
   key_files:
     - path: src/mcp/tools/apply.ts
       purpose: "report_browser_apply registration (lines 116-139)"

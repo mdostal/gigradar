@@ -117,7 +117,7 @@ steps:
     depends_on: [review]
 
 context:
-  codebase: /pantheon/code/gigradar
+  codebase: "github.com/mdostal/gigradar (repo root; branch from dev)"
   key_files:
     - path: src/lib/apply/company-slots.ts
       purpose: "scoreRoles sort (~107), no-budget path (~137), holdback (~158-180), rationale text."

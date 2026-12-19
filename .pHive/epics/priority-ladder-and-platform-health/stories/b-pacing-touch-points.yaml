@@ -100,7 +100,7 @@ steps:
     depends_on: [review]
 
 context:
-  codebase: /pantheon/code/gigradar
+  codebase: "github.com/mdostal/gigradar (repo root; branch from dev)"
   key_files:
     - path: src/lib/apply/pacing.ts
       purpose: "rescoreAndPruneApplyQueue out-of-band rule (merged by p0-pacing-pr)."
