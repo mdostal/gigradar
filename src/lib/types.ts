@@ -1098,6 +1098,8 @@ export interface ScamAlertSummary {
 }
 
 export interface ApplyConfig {
+  /** Minutes without an outcome before an application needs attention. Defaults to 20. */
+  stuckAfterMinutes?: number;
   companyCaps?: Record<string, CompanyApplyCap>;
   useBuiltInCompanyCaps?: boolean;
   /** Best-fit role locking at capped employers (#434). */
