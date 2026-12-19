@@ -18,6 +18,8 @@ const EXPECTED = {
   list_inbox_mail: READ_ONLY,
   list_drafts: READ_ONLY,
   list_content: READ_ONLY,
+  list_avenues: READ_ONLY,
+  save_avenue: WRITE,
   search_content: READ_ONLY,
   add_content: WRITE_IDEMPOTENT,
   get_draft: READ_ONLY,

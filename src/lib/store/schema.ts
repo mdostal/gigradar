@@ -251,6 +251,13 @@ CREATE TABLE IF NOT EXISTS draft_phrase_removals (
   PRIMARY KEY (gig_key, phrase)
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS avenues (
+  starter_key TEXT UNIQUE,
+  id TEXT PRIMARY KEY,
+  revision INTEGER NOT NULL,
+  item TEXT NOT NULL
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS content_items (
   id TEXT PRIMARY KEY,
   hash TEXT NOT NULL,

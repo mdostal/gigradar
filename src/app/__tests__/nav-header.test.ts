@@ -13,11 +13,12 @@ import { NAV_LINKS } from "../nav-header";
 // page (it carries issues, connections, automation, drafts), and the rest
 // are the pages that still have no T3 equivalent.
 describe("NAV_LINKS", () => {
-  it("links to the 5 consolidated Next-Gen GigRadar surfaces, Today first", () => {
+  it("links to the 6 consolidated Next-Gen GigRadar surfaces, Today first", () => {
     expect(NAV_LINKS).toEqual([
       { href: "/", label: "Today" },
       { href: "/pipeline", label: "Pipeline" },
       { href: "/engagements", label: "Engagements" },
+      { href: "/avenues", label: "Other Avenues" },
       { href: "/profile", label: "Profile" },
       { href: "/settings", label: "Settings" },
     ]);

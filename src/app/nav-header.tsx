@@ -15,6 +15,7 @@ export const NAV_LINKS = [
   { href: "/", label: "Today" },
   { href: "/pipeline", label: "Pipeline" },
   { href: "/engagements", label: "Engagements" },
+  { href: "/avenues", label: "Other Avenues" },
   { href: "/profile", label: "Profile" },
   { href: "/settings", label: "Settings" },
 ] as const;
