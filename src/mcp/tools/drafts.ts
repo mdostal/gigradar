@@ -18,8 +18,9 @@ import { editedGrounding } from "../../lib/content/review.js";
 //   outside gigradar (by the user, or by an agent after check_submit).
 // The first three go through evaluateAutoFire(), so the kill switch, caps,
 // dry run and the audit log apply to them. check_submit is a decision, not
-// a lock: it reserves no slot under the cap, and an agent that applies by
-// its own means is trusted to ask first and to stop on "not allowed".
+// a lock: it reserves no slot under the cap and creates no gig, and an
+// agent that applies by its own means is trusted to ask first and to stop
+// on "not allowed".
 // mark_draft_submitted and record_application record what already
 // happened; they are not gated, because refusing to record a real
 // submission would make the audit trail wrong.
@@ -34,7 +35,9 @@ import { z } from "zod";
 import { checkPriorApplication, describePriorApplication, type PriorApplication } from "../../lib/apply/application-check.js";
 import { evaluateAutoFire, evaluateSubmitFit, type SubmitFit } from "../../lib/apply/autofire.js";
 import type { ResolvedJobUrl } from "../../lib/apply/job-url.js";
-import { gigForApplicationUrls } from "../../lib/store/applications.js";
+import { assessGig, assessedGig } from "../../lib/apply/assess.js";
+import { resolveGigForApplicationUrls } from "../../lib/store/applications.js";
+import { getDb, withRolledBackSavepoint } from "../../lib/store/db.js";
 import { linkJobUrls } from "../../lib/store/job-links.js";
 import { generatePrepPacket } from "../../lib/apply/prep.js";
 import { loadRelationshipHistory } from "../../lib/people/index.js";
@@ -50,7 +53,7 @@ import { ConfigSchema } from "../../lib/config/schema.js";
 import { raiseIssue } from "../../lib/notify/issues.js";
 import { countRecentApplications } from "../../lib/store/applications.js";
 import { getDraft, listAutoFireDecisions, listDrafts, markDraftSubmitted, saveDraft, setDraftStatus } from "../../lib/store/drafts.js";
-import { getGig } from "../../lib/store/gigs.js";
+import { ensureGig, getGig } from "../../lib/store/gigs.js";
 import { getInterviewPrep, saveInterviewPrep } from "../../lib/store/prep.js";
 import type { DraftStatus, StoredDraft, StoredGig } from "../../lib/store/types.js";
 import type { Config, MatchResult } from "../../lib/types.js";
@@ -238,8 +241,10 @@ export interface CheckSubmitResult {
   /** Every reason, policy first, then fit. */
   reasons: string[];
   hasSubmitAdapter: boolean;
-  /** The gig checked: the one given, the one the URL names, or one recorded for the URL now. Null when there is none. */
+  /** The gig checked: the one given or the one the URL names. Null when there is none, or the URL's job was judged as a transient gig (`assessment` set). */
   key: string | null;
+  /** Set when the URL names no stored gig: how much of the job the transient gig's assessment saw ("title-only" without a description). */
+  assessment?: "full" | "title-only";
   /** True when an earlier application to this job, or to the same employer and title within 90 days, was found. */
   alreadyApplied: boolean;
   priorApplications: PriorApplication[];
@@ -255,13 +260,15 @@ export interface CheckSubmitResult {
  * Asks whether an agent that fills the application form itself may send
  * this one now: first whether it was already applied to (#367), through
  * any channel, then the submit policy. A URL from any channel is resolved
- * to the employer ATS job where the URL says it; a URL gigradar has no gig
- * for gets one under the `import` source when the title is given, so the
- * policy can be asked and the application recorded against it. Records
- * the policy decision in the audit log like every other evaluation.
- * Nothing is reserved: the application counts toward the daily cap once
- * it is recorded (mark_draft_submitted / record_application), so the agent
- * must record it right after sending and before checking the next.
+ * to the employer ATS job where the URL says it. A URL gigradar has no gig
+ * for is judged as a transient gig (PANT-3102): assessGig() gives it a real
+ * gate, tier and band, and the policy is asked inside a savepoint that is
+ * rolled back, so no gig and no decision row is kept; record_application
+ * inserts the gig once the application is sent. A stored gig's decision is
+ * recorded in the audit log like every other evaluation. Nothing is
+ * reserved: the application counts toward the daily cap once it is recorded
+ * (mark_draft_submitted / record_application), so the agent must record it
+ * right after sending and before checking the next.
  */
 export function checkSubmit(input: CheckSubmitInput | string): CheckSubmitResult {
   const { key: givenKey, url, company, title, aliasUrls } = typeof input === "string" ? { key: input } as CheckSubmitInput : input;
@@ -275,7 +282,7 @@ export function checkSubmit(input: CheckSubmitInput | string): CheckSubmitResult
   const reasons = check.priorApplications.map(describePriorApplication);
   if (!key && check.resolved) {
     if (!check.title) {
-      const missing = "gigradar has no gig for this URL: give the job title and company so it can record one, then ask again";
+      const missing = "gigradar has no gig for this URL: give the job title and company so it can judge the job, then ask again";
       return {
         allowed: false, mode: null, dryRun, hasSubmitAdapter: false, key: null,
         policy: { allowed: false, reasons: [...reasons, missing] },
@@ -285,14 +292,35 @@ export function checkSubmit(input: CheckSubmitInput | string): CheckSubmitResult
       };
     }
     const r = check.resolved;
-    key = gigForApplicationUrls({
+    const resolved = resolveGigForApplicationUrls({
       boardUrl: r.boardUrl,
       atsUrl: r.boardUrl === null ? r.url : r.ats?.url ?? null,
       title: check.title,
       company: check.company,
-    }).key;
+    });
+    if ("transient" in resolved) {
+      const assessment = assessGig(resolved.transient, config);
+      const transient = assessedGig(resolved.transient, assessment);
+      // The policy engine reads a stored gig and logs its decision: store the
+      // transient gig, ask, and roll both back.
+      return withRolledBackSavepoint(getDb(), () => {
+        const { key: transientKey } = ensureGig(transient);
+        return { ...judgeSubmit(requireGig("check_submit", transientKey), config, check, reasons, dryRun), key: null, assessment: assessment.assessment };
+      });
+    }
+    key = resolved.key;
   }
-  const gig = requireGig("check_submit", key!);
+  return judgeSubmit(requireGig("check_submit", key!), config, check, reasons, dryRun);
+}
+
+/** check_submit's verdict on one stored gig, after the earlier-application check. */
+function judgeSubmit(
+  gig: StoredGig,
+  config: Config,
+  check: ReturnType<typeof checkPriorApplication>,
+  reasons: string[],
+  dryRun: boolean,
+): CheckSubmitResult {
   const companyCap = evaluateCompanyCap(gig.company ?? check.company, config, { excludeGigKey: gig.key });
   const decision = evaluateAutoFire(gig.key, config, { channel: "agent" });
   if (companyCap.reason && !decision.reasons.includes(companyCap.reason)) reasons.push(companyCap.reason);
@@ -483,7 +511,7 @@ export function registerDraftTools(server: McpServer): void {
     {
       title: "Check submit policy for a gig",
       description:
-        "Call before opening any application form you fill yourself. Pass the gig key, or the job URL from any channel (a LinkedIn post or repost, a Ladders/TalentHop/Jobgether listing, a board out-link, the employer's ATS page) with the title and company the page shows. Reports any earlier application to the same job (matched on the employer ATS job, the board listing or the stored gig, at any age), or to the same employer and title within 90 days, from every channel and imported history; then asks the submit policy and records the decision. A URL gigradar has no gig for gets one recorded (title required). allowed is false when it was already applied to. The verdict comes in two halves: policy (the owner's rules: kill switch, mode, approval, caps, dry run, an earlier application) and fit (the tier and rate checks the mode applies, a sane draft, a fresh listing); allowed needs both. dryRun is the saved policy's dry run, as get_submit_policy shows it. If allowed, submit the form, then record it at once with record_application (or mark_draft_submitted for a staged draft), passing the ATS and board URLs. If not allowed, stop before the final submit.",
+        "Call before opening any application form you fill yourself. Pass the gig key, or the job URL from any channel (a LinkedIn post or repost, a Ladders/TalentHop/Jobgether listing, a board out-link, the employer's ATS page) with the title and company the page shows. Reports any earlier application to the same job (matched on the employer ATS job, the board listing or the stored gig, at any age), or to the same employer and title within 90 days, from every channel and imported history; then asks the submit policy. It is side-effect free for the job: it creates nothing, no gig and no application. A URL gigradar has no gig for is judged as a transient gig (title required; key is null, and assessment says whether a description was there to judge or only the title), and nothing about it is kept; record_application stores the gig once you have applied. For a stored gig the decision goes to the submit audit log, and aliasUrls are stored as links. allowed is false when it was already applied to. The verdict comes in two halves: policy (the owner's rules: kill switch, mode, approval, caps, dry run, an earlier application) and fit (the tier and rate checks the mode applies, a sane draft, a fresh listing); allowed needs both. dryRun is the saved policy's dry run, as get_submit_policy shows it. If allowed, submit the form, then record it at once with record_application (or mark_draft_submitted for a staged draft), passing the ATS and board URLs. If not allowed, stop before the final submit.",
       inputSchema: {
         key: draftKeySchema.optional(),
         url: z.string().url().optional().describe("The job URL you are about to apply on, from any channel."),

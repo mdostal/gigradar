@@ -526,7 +526,7 @@ test exists at all.
 1. **Real URLs only** — a `Gig.url` is the actual listing, never a disguised search page.
 2. **No silent zero** — auth/fetch failures surface as errors, not empty results.
 3. **Explainable rejections** — every dropped gig carries the reason(s) it failed the gate.
-4. **Submitting follows the owner's policy** — every application is staged as a draft first, and gigradar itself sends nothing except through `evaluateAutoFire()` under `Config.submitPolicy`; an agent applying by its own means asks the same engine through `check_submit`, which is advisory (which may be `manual`, `on-approval`, `graduated` or `auto`; see "Submit policy" below).
+4. **Submitting follows the owner's policy** — every application is staged as a draft first, and gigradar itself sends nothing except through `evaluateAutoFire()` under `Config.submitPolicy`; an agent applying by its own means asks the same engine through `check_submit`, which is advisory and creates nothing (which may be `manual`, `on-approval`, `graduated` or `auto`; see "Submit policy" below).
 5. **No fabricated data** — a source returns what the site actually shows; unknown fields stay unknown, not guessed.
 
 ### Deliberate exception: `linkedin.ts` and `robots.txt`
@@ -2174,6 +2174,16 @@ cycle; if that reload fails the cycle is skipped.
   `on-approval` reach "no SubmitAdapter registered" on the adapter channel;
   the agent channel (`check_submit` over MCP) is how an agent in T3 applies
   through a browser under the same policy.
+- **`check_submit` creates nothing** (PANT-3102). For a URL with no stored
+  gig, `resolveGigForApplicationUrls()` returns a transient gig instead of
+  inserting one; `assessGig()` (`src/lib/apply/assess.ts`, the same
+  deterministic gate/tier/band step a scan runs) judges it, and the
+  verdict runs `evaluateAutoFire()` and the company cap unchanged inside a
+  SQLite savepoint that is rolled back (`withRolledBackSavepoint()`). The
+  answer has `key: null` and `assessment` (`full`, or `title-only` with no
+  description), and no gig or `autofire_decisions` row is kept. A stored
+  gig's check still logs its decision. Only `record_application` and the
+  importers insert a gig for an applied URL (`gigForApplicationUrls()`).
 - Rule for contributors: do not add code, tests or docs that forbid a mode
   or make it unreachable from a surface. Guard the mechanism (everything
   goes through `evaluateAutoFire()`), not the owner's choice.
