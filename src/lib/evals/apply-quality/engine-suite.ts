@@ -272,6 +272,32 @@ const fixtures: FormFixture[] = [
       },
     },
   },
+  {
+    id: "bamboohr",
+    platform: "bamboohr",
+    description: "A custom single-select with No before Yes, chosen by its visible option",
+    gig: { ...gig, url: "https://examplerobotics.bamboohr.com/careers/42" },
+    steps: [{
+      title: "Application",
+      fields: [
+        { id: "first_name", label: "First Name", kind: "text", required: true },
+        {
+          id: "authorization", label: "Are you legally authorized to work in the United States?",
+          kind: "select", required: true, options: ["No", "Yes"],
+        },
+        { id: "resume", label: "Resume", kind: "file", required: true },
+      ],
+    }],
+    expected: {
+      outcome: "submit",
+      resumeId: "ai-agentic",
+      answers: {
+        first_name: { value: "Jordan", source: "profile" },
+        authorization: { value: "Yes", source: "answer-memory" },
+        resume: { value: "ai-agentic", source: "resume" },
+      },
+    },
+  },
 ];
 
 export function loadEngineSuite(): EvalSuite {
