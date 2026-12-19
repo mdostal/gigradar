@@ -210,6 +210,9 @@ function ensureApplicationLedger(db: DatabaseSyncType): void {
   ensureColumn(db, "applications", "ats_url", "TEXT");
   ensureColumn(db, "applications", "board_url", "TEXT");
   ensureColumn(db, "applications", "tailored_resume_id", "INTEGER");
+  ensureColumn(db, "applications", "discovery_board", "TEXT");
+  ensureColumn(db, "applications", "apply_platforms", "TEXT");
+  ensureColumn(db, "applications", "tags_provenance", "TEXT CHECK (tags_provenance IN ('recorded', 'backfill-channel', 'backfill-url', 'backfill-source', 'unknown'))");
   withTransaction(db, () => {
     backfillStageHistory(db);
     repairUndatedMailRejections(db);

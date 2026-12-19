@@ -5,6 +5,7 @@ import { RECORDABLE_STAGES, recordApplicationStage } from "../../lib/store/appli
 import { readRawConfig } from "../../lib/config/save.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import type { PlatformAliases } from "../../lib/accounts/platforms.js";
 import { applyTally } from "../../lib/store/apply-attempts.js";
 import { listApplicationCohorts } from "../../lib/store/application-cohorts.js";
 import { APPLICATION_STAGES } from "../../lib/store/application-stages.js";
@@ -16,6 +17,11 @@ import { READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
 
 const coverLetterUsed = z.union([z.string().trim().min(1).max(200), z.literal(false)])
   .nullable().optional().describe("Identifier of the cover letter actually sent. Use false for no letter, or omit if unknown.");
+const discoveryBoard = z.string().trim().min(1).max(100).optional()
+  .describe("The board the job was found on, a platform id such as linkedin or wellfound. Omit to derive it from the channel and URLs.");
+const applyPlatforms = z.array(z.string().trim().min(1).max(100)).min(1).max(10).optional()
+  .describe("Where it was sent, entry hop first, as apply-platform ids such as greenhouse or linkedin-easy-apply. Omit to derive it from the channel and URLs.");
+const platformAliases = () => (readRawConfig() as { platformAliases?: PlatformAliases } | null | undefined)?.platformAliases;
 const answerSetUsed = z.string().trim().min(1).max(200).nullable().optional()
   .describe("Identifier of the answer set actually used. Supply a label without any answer text.");
 
@@ -72,12 +78,14 @@ export function registerApplicationTools(server: McpServer): void {
       confirmation: z.string().trim().min(1).nullable().describe("Observed confirmation text, URL or receipt reference, if available."),
       submittedAt: z.iso.datetime({ offset: true }).optional().describe("Submission time with timezone. Defaults to now."),
       sentFrom: z.string().trim().max(254).optional().describe("The email address the application was sent from, when known. Replies go there, so gigradar can say when no connected mailbox reads it."),
+      discoveryBoard,
+      applyPlatforms,
       aliasUrls: z.array(z.string().url()).max(10).optional().describe("Other URLs of this same job that share no id with the ones above, such as the marketplace's own page for a recruiter's LinkedIn repost. Stored as aliases, so a later check_submit on any of them finds this application."),
     },
     annotations: WRITE_IDEMPOTENT,
   }, ({ gigKey, title, company, aliasUrls, ...details }) => runTool(() => {
     const key = gigKey ?? gigForApplicationUrls({ atsUrl: details.atsUrl, boardUrl: details.boardUrl, title, company }).key;
-    const recorded = recordApplication({ ...details, gigKey: key });
+    const recorded = recordApplication({ ...details, gigKey: key }, { platformAliases: platformAliases() });
     if (aliasUrls?.length) linkJobUrls([getGig(key)?.url, details.atsUrl, details.boardUrl, ...aliasUrls]);
     return recorded;
   }));
@@ -111,10 +119,12 @@ export function registerApplicationTools(server: McpServer): void {
         confirmation: z.string().trim().min(1).nullable().optional(),
         stage: z.enum(APPLICATION_STAGES).optional().describe("Where it stands now, when known. Defaults to applied."),
         stageAt: z.iso.datetime({ offset: true }).optional().describe("When it reached that stage, when known."),
+        discoveryBoard,
+        applyPlatforms,
       })).min(1).max(500),
     },
     annotations: WRITE_IDEMPOTENT,
-  }, ({ applications }) => runTool(() => importApplications(applications)));
+  }, ({ applications }) => runTool(() => importApplications(applications, { platformAliases: platformAliases() })));
 
   server.registerTool("list_application_cohorts", {
     title: "List estimated application cohorts",

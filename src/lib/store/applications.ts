@@ -1,4 +1,6 @@
 import { evaluateCompanyCap } from "../apply/company-caps.js";
+import { deriveApplicationTags, type TagsProvenance } from "../accounts/application-tags.js";
+import type { PlatformAliases } from "../accounts/platforms.js";
 import type { Config, Gig } from "../types.js";
 import { listingIdentity } from "./listing-identity.js";
 export { listingIdentity } from "./listing-identity.js";
@@ -51,6 +53,39 @@ export interface ApplicationDetails {
    * that resume passed the grounding gate and was generated for this gig.
    */
   tailoredResumeId?: number | null;
+  /**
+   * The board it was found on (PANT-3110), a platform id. Stored as given;
+   * derived from the channel, URLs and gig source when omitted.
+   */
+  discoveryBoard?: string | null;
+  /** Where it was sent, platformForUrl() ids, entry hop first. Stored as given; derived when omitted. */
+  applyPlatforms?: readonly string[] | null;
+}
+
+/** The tag columns a record call writes: explicit values first, then derived ones; always `recorded`. */
+function recordedTags(
+  details: ApplicationDetails,
+  gig: { url: string; sourceId: string },
+  urls: { atsUrl: string | null; boardUrl: string | null },
+  aliases?: PlatformAliases,
+): { discovery_board: string; apply_platforms: string; tags_provenance: TagsProvenance } {
+  const derived = deriveApplicationTags({ channel: details.channel, ...urls }, gig, { aliases });
+  const given = (details.applyPlatforms ?? []).map((p) => p.trim()).filter(Boolean);
+  return {
+    discovery_board: details.discoveryBoard?.trim() || derived.discoveryBoard,
+    apply_platforms: JSON.stringify(given.length ? given : derived.applyPlatforms),
+    tags_provenance: "recorded",
+  };
+}
+
+function readApplyPlatforms(value: string | null): string[] | null {
+  if (value === null) return null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === "string") : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -95,6 +130,9 @@ interface ApplicationRow {
   ats_url: string | null;
   board_url: string | null;
   tailored_resume_id: number | null;
+  discovery_board: string | null;
+  apply_platforms: string | null;
+  tags_provenance: string | null;
   title: string;
   company: string | null;
   url: string;
@@ -178,6 +216,9 @@ function toApplication(row: ApplicationRow) {
     atsUrl: row.ats_url,
     boardUrl: row.board_url,
     tailoredResumeId: row.tailored_resume_id ?? null,
+    discoveryBoard: row.discovery_board ?? null,
+    applyPlatforms: readApplyPlatforms(row.apply_platforms ?? null),
+    tagsProvenance: (row.tags_provenance ?? null) as TagsProvenance | null,
     title: row.title,
     company: row.company,
     url: row.url,
@@ -194,6 +235,8 @@ export function recordApplication(
     /** Where this application was learned, for its first history row. Defaults to `manual`. */
     learnedFrom?: StageSource;
     evidence?: string | null;
+    /** `Config.platformAliases`, for deriving the tags. */
+    platformAliases?: PlatformAliases;
   } = {},
 ) {
   const db = opts.db ?? getDb();
@@ -216,20 +259,28 @@ export function recordApplication(
     const urls = applicationUrls(details.atsUrl, details.boardUrl);
     const tailoredResumeId = sentTailoredResume(db, details);
     if (existing && (existing.channel !== "unknown" || details.channel === "unknown")) {
-      // A retry never rewrites the evidence, but it may supply the address or URLs nobody knew.
+      // A retry never rewrites the evidence, but it may supply the address,
+      // URLs or tags nobody knew (tags only on a row that has none yet).
       const fill = {
         sent_from: existing.sent_from ?? sentFrom,
         ats_url: existing.ats_url ?? urls.atsUrl,
         board_url: existing.board_url ?? urls.boardUrl,
         tailored_resume_id: existing.tailored_resume_id ?? tailoredResumeId,
       };
+      const tags = existing.tags_provenance === null
+        ? recordedTags({ ...details, channel: existing.channel }, gig, { atsUrl: fill.ats_url, boardUrl: fill.board_url }, opts.platformAliases)
+        : undefined;
       if (
         fill.sent_from === existing.sent_from && fill.ats_url === existing.ats_url && fill.board_url === existing.board_url &&
-        fill.tailored_resume_id === existing.tailored_resume_id
+        fill.tailored_resume_id === existing.tailored_resume_id && !tags
       ) return toApplication(existing);
       db.prepare("UPDATE applications SET sent_from = ?, ats_url = ?, board_url = ?, tailored_resume_id = ? WHERE gig_key = ?")
         .run(fill.sent_from, fill.ats_url, fill.board_url, fill.tailored_resume_id, details.gigKey);
-      return toApplication({ ...existing, ...fill });
+      if (tags) {
+        db.prepare("UPDATE applications SET discovery_board = ?, apply_platforms = ?, tags_provenance = ? WHERE gig_key = ? AND tags_provenance IS NULL")
+          .run(tags.discovery_board, tags.apply_platforms, tags.tags_provenance, details.gigKey);
+      }
+      return toApplication({ ...existing, ...fill, ...tags });
     }
 
     const draft = db.prepare("SELECT status, submitted_at FROM application_drafts WHERE gig_key = ?")
@@ -242,8 +293,12 @@ export function recordApplication(
     }
 
     const effectiveDate = existing?.submitted_at ?? draft?.submitted_at ?? submittedAt;
-    db.prepare(`INSERT INTO applications (gig_key, channel, resume_used, answers_used, confirmation, submitted_at, date_known, sent_from, cover_letter_used, answer_set_used, ats_url, board_url, tailored_resume_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    const tags = recordedTags(details, gig, {
+      atsUrl: urls.atsUrl ?? existing?.ats_url ?? null,
+      boardUrl: urls.boardUrl ?? existing?.board_url ?? null,
+    }, opts.platformAliases);
+    db.prepare(`INSERT INTO applications (gig_key, channel, resume_used, answers_used, confirmation, submitted_at, date_known, sent_from, cover_letter_used, answer_set_used, ats_url, board_url, tailored_resume_id, discovery_board, apply_platforms, tags_provenance)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(gig_key) DO UPDATE SET channel = excluded.channel, resume_used = excluded.resume_used,
         answers_used = excluded.answers_used, confirmation = excluded.confirmation,
         cover_letter_used = coalesce(excluded.cover_letter_used, applications.cover_letter_used),
@@ -251,7 +306,9 @@ export function recordApplication(
         sent_from = coalesce(excluded.sent_from, applications.sent_from),
         ats_url = coalesce(excluded.ats_url, applications.ats_url),
         board_url = coalesce(excluded.board_url, applications.board_url),
-        tailored_resume_id = coalesce(excluded.tailored_resume_id, applications.tailored_resume_id)`).run(
+        tailored_resume_id = coalesce(excluded.tailored_resume_id, applications.tailored_resume_id),
+        discovery_board = excluded.discovery_board, apply_platforms = excluded.apply_platforms,
+        tags_provenance = excluded.tags_provenance`).run(
         details.gigKey,
         details.channel,
         details.resumeUsed,
@@ -265,6 +322,9 @@ export function recordApplication(
         urls.atsUrl,
         urls.boardUrl,
         tailoredResumeId,
+        tags.discovery_board,
+        tags.apply_platforms,
+        tags.tags_provenance,
       );
     if (!existing) {
       writeInitialStage(db, details.gigKey, {
@@ -485,6 +545,10 @@ export interface ImportedApplication {
   stage?: ApplicationStage;
   /** When it reached that stage, when known. */
   stageAt?: string;
+  /** The board it was found on, a platform id. Derived when omitted. */
+  discoveryBoard?: string | null;
+  /** Where it was sent, platformForUrl() ids, entry hop first. Derived when omitted. */
+  applyPlatforms?: readonly string[] | null;
 }
 
 export interface ImportedApplicationResult {
@@ -504,7 +568,10 @@ export interface ImportedApplicationResult {
  * All or nothing: one bad row rejects the whole batch. Importing the same
  * rows again changes nothing.
  */
-export function importApplications(rows: readonly ImportedApplication[], opts: DbOption = {}): ImportedApplicationResult[] {
+export function importApplications(
+  rows: readonly ImportedApplication[],
+  opts: DbOption & { platformAliases?: PlatformAliases } = {},
+): ImportedApplicationResult[] {
   const db = opts.db ?? getDb();
   return withTransaction(db, () => {
     const byUrl = gigsByListing(db);
@@ -539,7 +606,9 @@ export function importApplications(rows: readonly ImportedApplication[], opts: D
         sentFrom: row.sentFrom ?? null,
         atsUrl: urls.atsUrl,
         boardUrl: urls.boardUrl,
-      }, { db, learnedFrom: "import", evidence: row.url });
+        discoveryBoard: row.discoveryBoard,
+        applyPlatforms: row.applyPlatforms,
+      }, { db, learnedFrom: "import", evidence: row.url, platformAliases: opts.platformAliases });
       let stage = application.stage;
       if (recorded && row.stage && row.stage !== "applied") {
         stage = setApplicationStage(key, row.stage, { source: "import", at: row.stageAt, evidence: row.url }, { db }).to;

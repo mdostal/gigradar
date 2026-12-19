@@ -45,3 +45,6 @@ export function platformForUrl(url: string): string {
   }
   return host;
 }
+
+/** Every id `platformForUrl()` names for a known flow (not a bare host). */
+export const KNOWN_APPLY_PLATFORMS: ReadonlySet<string> = new Set([...PLATFORM_HOSTS.map(([, platform]) => platform), "linkedin-easy-apply"]);

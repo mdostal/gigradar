@@ -318,7 +318,15 @@ CREATE TABLE IF NOT EXISTS applications (
   -- whose row holds the exact Markdown, PDF and graph citations. NULL when
   -- the resume was a stored file or is unknown. Also added by db.ts's
   -- ensureColumn().
-  tailored_resume_id INTEGER
+  tailored_resume_id INTEGER,
+  -- Where it was found and where it was sent (PANT-3110): a platform id or
+  -- 'unknown', and a JSON array of platformForUrl() ids, entry hop first.
+  -- tags_provenance says what they were read from ('recorded' when set at
+  -- record time). channel stays the raw evidence. NULL on rows from before
+  -- them until the backfill. Also added by db.ts's ensureColumn().
+  discovery_board TEXT,
+  apply_platforms TEXT,
+  tags_provenance TEXT CHECK (tags_provenance IN ('recorded', 'backfill-channel', 'backfill-url', 'backfill-source', 'unknown'))
 ) STRICT;
 
 -- Preserve known submission dates from before application recording existed.
