@@ -6,7 +6,7 @@ import { listApplicantAnswers } from "../../lib/store/answers.js";
 import { completeApplyItem, claimNextApplyItem, raiseNeedsAnswer, recordScan } from "../../lib/store/index.js";
 import { saveConfig } from "../../lib/config/save.js";
 import { getDailyBrief } from "../../lib/store/daily-briefs.js";
-import { connectedClient, makeGig, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
+import { callTool, connectedClient, expectToolError, makeGig, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
 
 useIsolatedGigradarHome();
 
@@ -142,6 +142,14 @@ describe("apply tools", () => {
     } finally {
       await close();
     }
+  });
+
+  it("report_browser_apply clamps an observation a few minutes ahead of this clock, and refuses one far ahead", async () => {
+    const report = (reportId: string, aheadMs: number) => callTool("report_browser_apply", {
+      reportId, platform: "greenhouse", observedAt: new Date(Date.now() + aheadMs).toISOString(), result: { status: "rate-limited" },
+    });
+    expect(parseJsonResult(await report("skewed", 3 * 60_000))).toMatchObject({ replayed: false });
+    expect(expectToolError(await report("future", 60 * 60_000))).toContain("in the future");
   });
 
   it("the read tools answer on an empty store", async () => {

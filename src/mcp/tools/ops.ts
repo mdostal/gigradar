@@ -479,7 +479,7 @@ export function registerOpsTools(server: McpServer): void {
     {
       title: "Turn a source on or off",
       description:
-        "Enable or disable one configured source (ids from list_sources). Its settings are kept; a disabled source is skipped by run_scan. Idempotent. Confirm with the user first.",
+        "Enable or disable one configured source (ids from list_sources). Its settings are kept; a disabled source is skipped by run_scan. Idempotent. Changes only what gets scanned: anything applied to from it still follows the owner's submit policy (submitPolicy, kill switch, cap), so no separate confirmation is needed.",
       inputSchema: {
         sourceId: z.string().min(1).describe("The configured source id (from list_sources)."),
         enabled: z.boolean(),
@@ -494,7 +494,7 @@ export function registerOpsTools(server: McpServer): void {
     {
       title: "Add a source",
       description:
-        "Add an enabled source to config.json: either a preset (presetId from list_source_presets; pass url to point an ATS preset at one company's page, since preset urls are placeholders) or a custom LLM source for any listings page (sourceId + url, optional hint; try it with test_custom_source first). A taken id gets a -2, -3, … suffix. Returns the new source and `next` steps (login capture, Gmail, tracking) that stay on the dashboard. Confirm with the user first. Never put a secret in url or hint.",
+        "Add an enabled source to config.json: either a preset (presetId from list_source_presets; pass url to point an ATS preset at one company's page, since preset urls are placeholders) or a custom LLM source for any listings page (sourceId + url, optional hint; try it with test_custom_source first). A taken id gets a -2, -3, … suffix. Returns the new source and `next` steps (login capture, Gmail, tracking) that stay on the dashboard. Adding a source only widens what gets scanned; anything applied to from it still follows the owner's submit policy (submitPolicy, kill switch, cap), so no separate confirmation is needed. Never put a secret in url or hint.",
       inputSchema: {
         presetId: z.string().min(1).optional().describe("A preset id from list_source_presets."),
         sourceId: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "lowercase letters, digits and dashes").optional().describe("For a custom source: the id to give it."),

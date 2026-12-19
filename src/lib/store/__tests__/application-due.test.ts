@@ -89,13 +89,32 @@ it("nudges and marks quiet applications once, and closes only when the posting r
   expect(getGig(active, opts)?.status).toBe("interview");
 });
 
+it("leaves an applied stage alone when its posting closes, and closes it once when the owner opts in", () => {
+  const gigKey = seed("a");
+  const opts = { db: temp.db() };
+  const noGhost = { nudgeAfterDays: 0, ghostAfterDays: 0 };
+  const another = { sourceId: "board", externalId: "other", title: "Other", url: "https://example.test/jobs/other" };
+  recordScan([{ sourceId: "board", isFullScan: true, gigs: [another] }], { ...opts, now: "2026-06-01T00:00:00.000Z", closeApplications: false });
+  applyApplicationDueRules(noGhost, Date.parse("2026-06-02"), opts);
+  expect(listStageHistory({ gigKey }, opts).map((h) => h.toStage)).toEqual(["applied"]);
+
+  applyApplicationDueRules({ ...noGhost, closeWhenPostingCloses: true }, Date.parse("2026-06-02"), opts);
+  expect(getGig(gigKey, opts)?.status).not.toBe("applied");
+  // Another writer moves it back; the next daily runs leave that alone.
+  setStatus(gigKey, "applied", opts);
+  applyApplicationDueRules({ ...noGhost, closeWhenPostingCloses: true }, Date.parse("2026-06-03"), opts);
+  applyApplicationDueRules({ ...noGhost, closeWhenPostingCloses: true }, Date.parse("2026-06-04"), opts);
+  expect(listStageHistory({ gigKey }, opts).filter((h) => h.toStage === "expired")).toHaveLength(1);
+  expect(getGig(gigKey, opts)?.status).toBe("applied");
+});
+
 it("takes a late rejection over scan expiry and preserves explicit withdrawal", () => {
   const gigKey = seed("a");
   const opts = { db: temp.db() };
   const another = { sourceId: "board", externalId: "other", title: "Other", url: "https://example.test/jobs/other" };
   recordScan([{ sourceId: "board", isFullScan: true, gigs: [another] }], { ...opts, now: "2026-06-01T00:00:00.000Z", closeApplications: false });
   expect(getGig(gigKey, opts)).toMatchObject({ status: "applied", unavailableSince: "2026-06-01T00:00:00.000Z" });
-  applyApplicationDueRules({}, Date.parse("2026-06-02"), opts);
+  applyApplicationDueRules({ closeWhenPostingCloses: true }, Date.parse("2026-06-02"), opts);
   expect(listStageHistory({ gigKey }, opts).at(-1)).toMatchObject({ toStage: "expired" });
   recordInboxMessages("owner@example.test", [mail("old-rejection", "2026-02-10T00:00Z", "Your application was unsuccessful.")], opts);
   expect(listStageHistory({ gigKey }, opts).at(-1)).toMatchObject({

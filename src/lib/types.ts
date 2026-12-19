@@ -603,6 +603,12 @@ export interface Config {
     /** Days without movement. Zero disables the corresponding rule. */
     nudgeAfterDays?: number;
     ghostAfterDays?: number;
+    /**
+     * Close (stage `expired`) an application whose posting closed. Omitted
+     * => false: once applied, a closed posting does not change the stage.
+     * When true, each closure closes it once; a writer that moves it back
+     * afterwards is not overridden.
+     */
     closeWhenPostingCloses?: boolean;
   };
   /**
@@ -823,7 +829,8 @@ export interface AccountConfig {
   trackerIds?: string[];
   /**
    * Sign-in method, as a reference only. `credentialRef` is an
-   * "env:VAR_NAME" reference and is never resolved by the registry.
+   * "env:VAR_NAME" or a secrets-broker "pantheon:<tag selector>" reference
+   * and is never resolved by the registry.
    */
   signIn?: { method: AccountSignInMethod; note?: string; credentialRef?: string };
   /**

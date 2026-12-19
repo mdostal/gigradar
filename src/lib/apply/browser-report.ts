@@ -13,6 +13,8 @@ import {
 } from "../store/index.js";
 
 const DAY_MS = 86_400_000;
+/** How far ahead of this clock an observation may be: the browser's clock can run a few minutes fast. */
+const CLOCK_SKEW_MS = 10 * 60_000;
 
 interface BrowserReportBase {
   reportId: string;
@@ -41,8 +43,11 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
       .get(input.reportId) as { queue_id: number | null } | undefined;
     if (previous) return { queueId: previous.queue_id, replayed: true };
 
-    const observed = new Date(input.observedAt).toISOString();
-    if (observed > now) throw new Error("The report's observation time is in the future.");
+    const observedMs = Date.parse(input.observedAt);
+    const nowMs = Date.parse(now);
+    if (observedMs > nowMs + CLOCK_SKEW_MS) throw new Error("The report's observation time is in the future.");
+    // Small skew is the reporter's clock, not a future observation: clamp it to now.
+    const observed = new Date(Math.min(observedMs, nowMs)).toISOString();
     let queueId: number | null = null;
 
     if (input.status === "filled" || input.status === "needs-answer") {

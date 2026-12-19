@@ -96,12 +96,12 @@ The MCP tool `list_application_due` shows application deadlines, replies needed 
   "applicationDue": {
     "nudgeAfterDays": 7,
     "ghostAfterDays": 30,
-    "closeWhenPostingCloses": true
+    "closeWhenPostingCloses": false
   }
 }
 ```
 
-Set either day threshold to zero to turn that rule off. Deadline extraction uses labelled timestamps with an explicit offset, UTC or GMT. Mail can also specify a duration such as “complete the assessment within 48 hours”, measured from the message time.
+Set either day threshold to zero to turn that rule off. By default a posting that closes after you applied does not change the application's stage; set `closeWhenPostingCloses` to `true` to mark such applications expired (once per closure: if something later moves the application back, it stays). Deadline extraction uses labelled timestamps with an explicit offset, UTC or GMT. Mail can also specify a duration such as “complete the assessment within 48 hours”, measured from the message time.
 
 ### Today, per line of work
 

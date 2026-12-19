@@ -3000,7 +3000,10 @@ asked (`interview_round_questions`) and its own prep packet.
   hiring-manager, technical or panel round means `interview`; a round the
   company ended (`rejected`) closes an open application. The change goes
   through `setApplicationStage()`, so it is a history row with its source
-  and evidence like any other. A cancelled round changes nothing.
+  and evidence like any other. Only a round that has happened moves the
+  stage forward (its time has passed, it is written up, or its outcome is
+  `advanced`); a round still to come moves nothing until it is saved again
+  after that. A cancelled or missed (`no-show`) round changes nothing.
 - **Invites.** `parseCalendarInvite()` (`src/lib/inbox/interview-invite.ts`)
   reads the first event of an iCalendar text: UID, time and zone (`TZID`,
   a UTC time, or the calendar's `X-WR-TIMEZONE`; Outlook's Windows zone
@@ -3506,8 +3509,12 @@ network and public profile the owner keeps an account on: a platform id,
 the public profile and edit addresses, programs joined (free text with an
 optional date), the linked source and tracker ids, and the sign-in method.
 The sign-in method is a reference only (`password`, `google`, `sso`, …,
-an optional note, and an optional `credentialRef` that must be an
-`env:VAR_NAME` reference; `AccountConfigSchema` rejects anything else).
+an optional note, and an optional `credentialRef` that must be a
+reference: `env:VAR_NAME`, or a secrets-broker `pantheon:<tag selector>`
+such as `pantheon:provider=example-board,kind=password` (the shape the
+Pantheon secrets facade resolves); `AccountConfigSchema` rejects anything
+else, and saveConfig()'s raw-secret guard lets a broker reference through
+in `credentialRef` only, since nothing else resolves one).
 The section is optional; ids are unique.
 
 - **Platform descriptors** (`platforms.ts`, client-safe): the shipped
