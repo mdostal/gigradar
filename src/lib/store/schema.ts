@@ -16,6 +16,22 @@ CREATE TABLE IF NOT EXISTS tracker_runs (
 CREATE INDEX IF NOT EXISTS idx_tracker_runs_tracker ON tracker_runs(tracker_id, id);
 `;
 
+export const SOURCE_RUNS_SQL = `
+CREATE TABLE IF NOT EXISTS source_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_id TEXT NOT NULL,
+  cycle_id INTEGER,
+  ran_at TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'partial', 'headless-blocked', 'needs-sign-in', 'failed')),
+  fetched INTEGER,
+  new INTEGER,
+  passed INTEGER,
+  complete INTEGER CHECK (complete IN (0, 1)),
+  error_class TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_source_runs_source ON source_runs(source_id, ran_at);
+`;
+
 export const MARKET_FORENSICS_SCHEMA_SQL = `
 -- Market Forensics (analytics-only repost chain tracker + scam incident ledger).
 -- No person's name or email is stored; verified = 1 only with an evidence excerpt or URL.
@@ -355,6 +371,15 @@ CREATE INDEX IF NOT EXISTS idx_stage_history_stage ON application_stage_history(
 -- or why it could not run. The daily sync and the dashboard read the
 -- latest row per tracker. \`summary\` is counts and gig keys only.
 ${TRACKER_RUNS_SQL}
+
+-- One row per enabled source per runRadar() call: whether that board was
+-- read, how many gigs it gave, and whether the source says it read every
+-- page (\`complete\`, NULL when it can't tell). A headless 403/429 or a
+-- verification page is 'headless-blocked', never 'failed': it says nothing
+-- about the owner's signed-in board. \`error_class\` is a core string,
+-- never a raw message or page text. \`cycle_id\` points at scan_cycles
+-- when the caller recorded one.
+${SOURCE_RUNS_SQL}
 
 -- What a board's applications list said, and when (#302): the rows of one
 -- read, as JSON, whether gigradar fetched the page or the rows were
