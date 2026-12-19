@@ -20,7 +20,6 @@
 // answer, the owner's email): the agent types it. Nothing secret is ever an
 // answer, and outcomes carry no answer values.
 import { sweepStuck } from "../../lib/apply/stuck.js";
-import { peekRawConfig } from "../../lib/config/save.js";
 import { randomUUID } from "node:crypto";
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -30,7 +29,7 @@ import { runNextApplication, type ApplyLoopStep } from "../../lib/apply/apply-lo
 import { createT3PreviewActuator, revealOnHandOff, type T3PreviewActuator } from "../../lib/apply/engine/t3-preview-actuator.js";
 import { createPreviewRelay, type PreviewRelay, type RelayEvent } from "../../lib/apply/t3-relay.js";
 import { ConfigSchema } from "../../lib/config/schema.js";
-import { readRawConfig } from "../../lib/config/save.js";
+import { peekRawConfig, readRawConfig } from "../../lib/config/save.js";
 import type { Config } from "../../lib/types.js";
 import { runTool, WRITE_OPEN_WORLD } from "../tool-kit.js";
 

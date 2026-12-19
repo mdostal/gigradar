@@ -159,6 +159,8 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureDraftsSubmittingStatus(db);
   ensureApplicantAnswersTopicShape(db);
   ensureColumn(db, "applicant_answers", "saved_by", "TEXT CHECK (saved_by IN ('owner', 'agent'))");
+  ensureColumn(db, "issues", "dedupe_key", "TEXT");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_issues_open_key ON issues(dedupe_key) WHERE resolved_at IS NULL AND dedupe_key IS NOT NULL");
   ensureApplyQueueColumns(db);
   ensureApplicationLedger(db);
   ensureTrackerRunOutcomes(db);
@@ -235,8 +237,6 @@ function ensureApplyQueueColumns(db: DatabaseSyncType): void {
   ensureColumn(db, "apply_queue", "duplicate_of", "INTEGER REFERENCES apply_queue(id)");
   ensureColumn(db, "apply_attempts", "claim_seq", "INTEGER");
   // PANT-3096: browser reports keep what was reported (started/blocked evidence for the stuck detector).
-  ensureColumn(db, "issues", "dedupe_key", "TEXT");
-  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_issues_open_key ON issues(dedupe_key) WHERE resolved_at IS NULL AND dedupe_key IS NOT NULL");
   for (const column of ["gig_key", "status", "reason", "detail", "tab_url"]) ensureColumn(db, "apply_browser_reports", column, "TEXT");
   const cols = db.prepare("PRAGMA table_info(apply_queue)").all() as Array<{ name: string }>;
   if (!cols.some((c) => c.name === "needs_check")) {

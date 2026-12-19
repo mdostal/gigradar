@@ -14,6 +14,9 @@ import {
 import type { ApplyConfig } from "../types.js";
 import { episodeStartedAt, sweepStuck } from "./stuck.js";
 
+import { OWNER_MESSAGES, type BlockedReason } from "./blockers.js";
+export { BLOCKED_REASONS, type BlockedReason } from "./blockers.js";
+
 const DAY_MS = 86_400_000;
 /** How far ahead of this clock an observation may be: the browser's clock can run a few minutes fast. */
 const CLOCK_SKEW_MS = 10 * 60_000;
@@ -29,9 +32,6 @@ interface Posting {
   gigKey: string;
   postingUrl?: string;
 }
-
-import { OWNER_MESSAGES, type BlockedReason } from "./blockers.js";
-export { BLOCKED_REASONS, type BlockedReason } from "./blockers.js";
 
 type BrowserReport = BrowserReportBase & (
   | (Posting & { status: "filled" })

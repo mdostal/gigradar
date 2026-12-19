@@ -261,14 +261,14 @@ describe("browser evidence", () => {
 });
 
 it("shows a timeout before the first sweep without writing on any read", async () => {
-  saveConfig({ ...validConfigDoc(), apply: { stuckAfterMinutes: 1 } } as never);
+  saveConfig(validConfigDoc({ sources: [{ id: "example-board", enabled: true }], apply: { stuckAfterMinutes: 1 } }));
   const gigKey = seed();
   const db = getDb();
   db.prepare(`INSERT INTO apply_browser_reports(report_id,platform,gig_key,observed_at,status)
     VALUES ('late','p',?,?,'started')`).run(gigKey, new Date(Date.now() - 120_000).toISOString());
   const writes = () => db.prepare("SELECT total_changes() AS n").get()?.n;
   const before = writes();
-  for (const tool of ["get_status_summary", "list_issues", "open_today"]) {
+  for (const tool of ["get_status_summary", "list_issues", "open_today", "get_source_health"]) {
     const result = await callTool(tool);
     expect(JSON.stringify(result), tool).toContain("stuck-application");
     expect(writes(), tool).toBe(before);

@@ -17,7 +17,6 @@
 // (idempotent via the ES module cache), so the handlers work when called
 // from a test or another entry point too.
 import { currentIssues } from "../../lib/apply/stuck.js";
-import { peekRawConfig } from "../../lib/config/save.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
@@ -27,8 +26,8 @@ import { checkSessionReadiness, type SessionReadiness } from "../../lib/auth/ses
 import { resolveLlmCredential } from "../../lib/config/env-store.js";
 import { runApplicationHistoryImport } from "../../lib/history/run.js";
 import { loadConfig } from "../../lib/config/load.js";
-import { readRawConfig } from "../../lib/config/save.js";
-import { listIssues, resolveIssue, resolveIssuesForSource } from "../../lib/notify/issues.js";
+import { peekRawConfig, readRawConfig } from "../../lib/config/save.js";
+import { type StoredIssue, resolveIssue, resolveIssuesForSource } from "../../lib/notify/issues.js";
 import { evaluateCodeFreshness } from "../../lib/status/code-freshness.js";
 import { addSource, setSourceEnabled, type AddSourceInput } from "../../lib/sources/add-source.js";
 import { customLlmSource } from "../../lib/sources/custom-llm-source.js";
@@ -161,8 +160,7 @@ interface RawSource {
 }
 
 /** The raw config's sources[], shape-checked loosely (the raw document may be mid-setup). */
-function rawSources(): RawSource[] {
-  const raw = readRawConfig();
+function rawSources(raw = readRawConfig()): RawSource[] {
   const sources = Array.isArray(raw.sources) ? raw.sources : [];
   return sources.flatMap((s): RawSource[] => {
     if (typeof s !== "object" || s === null) return [];
@@ -221,17 +219,20 @@ export function addSourceView(input: AddSourceInput) {
  * contents) and its open-issue count, plus the last scan cycle.
  */
 export async function sourceHealth() {
-  const openIssues = listIssues({ open: true });
-  const sources: { id: string; label: string; enabled: boolean; session: SessionReadiness; openIssues: number }[] = [];
+  const config = peekRawConfig();
+  const openIssues = currentIssues(Date.now(), config);
+  const sources: { id: string; label: string; enabled: boolean; session: SessionReadiness; openIssues: number; stuckIssues: StoredIssue[] }[] = [];
   // Sequential on purpose, like src/app/config/config-data.ts's loop.
-  for (const s of rawSources()) {
+  for (const s of rawSources(config)) {
+    const stuckIssues = openIssues.filter(i => i.context?.kind === "stuck-application" && i.context.discoveryBoard === s.id);
     const session = await checkSessionReadiness({ id: s.id, enabled: s.enabled, settings: s.settings ?? {} } as SourceConfig);
     sources.push({
       id: s.id,
       label: labelFor(s.id),
       enabled: s.enabled,
       session,
-      openIssues: openIssues.filter((i) => i.context?.sourceId === s.id).length,
+      openIssues: openIssues.filter((i) => i.context?.sourceId === s.id).length + stuckIssues.length,
+      stuckIssues,
     });
   }
   return {

@@ -1,5 +1,4 @@
 import { currentIssues } from "../../lib/apply/stuck.js";
-import { peekRawConfig } from "../../lib/config/save.js";
 import { listInboxFollowups, listInboxLeads, listInboxOutcomes, listMailOutcomeHistory } from "../../lib/store/inbox-followups.js";
 import { evaluateScamAlertGate, getCounterpartyVerificationForGig } from "../../lib/forensics/counterparty-vet.js";
 import type { ScamAlertSummary } from "../../lib/types.js";
@@ -25,7 +24,7 @@ import {
   resolvePrimaryGroupId,
 } from "../../lib/config/raw-config-views.js";
 import { ConfigSchema } from "../../lib/config/schema.js";
-import { readRawConfig } from "../../lib/config/save.js";
+import { peekRawConfig, readRawConfig } from "../../lib/config/save.js";
 import { readDailyConfig } from "../../lib/daily/settings.js";
 import { evaluateCodeFreshness } from "../../lib/status/code-freshness.js";
 import { listAssessmentHistory } from "../../lib/store/assessments.js";
