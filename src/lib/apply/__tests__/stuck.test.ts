@@ -68,7 +68,7 @@ it("raises inside reporting, ranks first, dedupes and starts a fresh episode aft
   expect(currentIssues(now, {})).toHaveLength(1);
   expect(sweepStuck(now).resolved).toBe(1);
   blocked(later);
-  expect(listIssues()[0].dedupeKey).toBe("stuck:a:" + later);
+  expect(listIssues()[0]?.dedupeKey).toBe("stuck:a:" + later);
   expect(listIssues()).toHaveLength(3);
 });
 
