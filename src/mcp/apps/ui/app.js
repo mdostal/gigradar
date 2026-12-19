@@ -94,7 +94,10 @@ function fmtRate(rate) {
 
 function fmtDate(iso) {
   if (!iso) return "";
-  var d = new Date(iso);
+  // A bare YYYY-MM-DD is a calendar date: parse it as local midnight, since
+  // new Date() reads it as UTC midnight and shows the day before west of UTC.
+  var ymd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  var d = ymd ? new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3])) : new Date(iso);
   return isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
