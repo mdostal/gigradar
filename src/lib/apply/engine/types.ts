@@ -48,7 +48,12 @@ export interface FormQuestion {
   rateUnit?: "hourly" | "annual";
   /** Driver-specific selector for the control (or its container, for grouped controls). */
   selector: string;
-  /** What the page holds for this question at snapshot time, when the HTML shows it. */
+  /**
+   * What the page holds for this question at snapshot time, when the HTML shows it.
+   * For a file question: the name of the file the page shows as attached ("" when
+   * it shows none), set only by a driver that can read it. The engine then checks
+   * that an upload replaced it with the chosen file.
+   */
   currentValue?: string;
 }
 
@@ -77,6 +82,14 @@ export interface FormSnapshot {
    * platform id; `detail` the offer's wording, never page values.
    */
   profileReuse?: { portal: string; detail?: string };
+  /**
+   * A dialog the page holds the form behind (an upload stays pending until it
+   * is accepted) that the driver has recognised as the platform's standard
+   * notice: its text is the known wording. The engine clicks `selector` and
+   * records the acknowledgement as a consent with `text`. A dialog the driver
+   * does not recognise is a human-verification state, never this.
+   */
+  acknowledgement?: { selector: string; text: string };
 }
 
 interface FillActionBase {

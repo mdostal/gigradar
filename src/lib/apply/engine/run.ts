@@ -92,6 +92,8 @@ const TICK_KINDS = new Set<FormQuestion["kind"]>(["checkbox", "consent"]);
 /** How many times the form may reveal new questions after a fill before the attempt is abandoned. */
 const MAX_FILL_ROUNDS = 3;
 const MAX_ADVANCES = 15;
+/** How many recognised acknowledgement dialogs one fill round may accept. */
+const MAX_ACKNOWLEDGEMENTS = 3;
 const CONFIRMATION_MAX = 160;
 
 function sameChoice(a: string, b: string): boolean {
@@ -176,18 +178,34 @@ function nonFormOutcome(
   }
 }
 
+/** The file name a fileRef uploads as: its last path segment. */
+function fileName(fileRef: string): string {
+  return fileRef.split(/[/\\]/).at(-1) ?? fileRef;
+}
+
+/** An uploaded file the page names, but not yet as the chosen one (a prefilled file still shown, or the upload held). */
+function uploadNotShown(answer: ResolvedAnswer, after: FormSnapshot): boolean {
+  if (answer.question.kind !== "file") return false;
+  const now = after.questions.find((q) => q.id === answer.question.id);
+  return now?.currentValue !== undefined && now.currentValue !== fileName(answer.value);
+}
+
 /**
  * Every answered question must hold its answer after the fill. An action
  * that did not throw proves nothing: React can ignore a value, a click can
  * miss, a masked input can reject what was typed.
- * (A file input's content is not readable from the page, so uploads are not
- * checked here; the form's own errors cover a missing file.)
+ * (A file input's content is not readable from the page. An upload is checked
+ * only when the driver reads the attached file's name; otherwise the form's
+ * own errors cover a missing file.)
  */
 function fillErrors(filled: ResolvedAnswer[], after: FormSnapshot): string[] {
   const errors: string[] = [];
   for (const answer of filled) {
     const { kind, label } = answer.question;
-    if (kind === "file") continue;
+    if (kind === "file") {
+      if (uploadNotShown(answer, after)) errors.push(`"${label}": the page does not show the uploaded file`);
+      continue;
+    }
     const now = after.questions.find((q) => q.id === answer.question.id);
     // A question the form removed after it was answered has nothing left to check.
     if (!now) continue;
@@ -335,6 +353,10 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
 
     async function fillQuestions(): Promise<ApplyResult | undefined> {
       const appliedAnswers: ResolvedAnswer[] = [];
+      // A recognised acknowledgement already open sits in front of every field.
+      const blocked = await settleFill([]);
+      if (blocked) return blocked;
+      if (nonFormOutcome(form)) return stopOn(nonFormOutcome(form)!);
       // Fill in rounds: a form can reveal new (conditional) questions once earlier ones are answered.
       const seen = new Set<string>();
       for (let round = 0; ; round++) {
@@ -392,6 +414,8 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
         if (resume) result.resumeUsed = resume.source.slice("resume:".length);
 
         form = await read();
+        const unsettled = await settleFill(applied);
+        if (unsettled) return unsettled;
         const afterFill = nonFormOutcome(form);
         if (afterFill) return stopOn(afterFill);
         if (form.state !== "form") return finish("failed", ["the page left the form before anything was submitted"]);
@@ -412,6 +436,40 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
           ...(form.advance ? form.questions.map((q) => `field on step: "${fromPage(q.label)}"`) : []),
         ]);
       }
+    }
+
+    /**
+     * After a fill: accept the acknowledgements the driver recognised (a
+     * dialog that holds an upload), and give an upload the page names time
+     * to show as the chosen file. Leaves `form` as the page now is; a page
+     * that is not a form any more is the caller's to report.
+     */
+    async function settleFill(filled: ResolvedAnswer[]): Promise<ApplyResult | undefined> {
+      let acknowledged = 0;
+      for (let waited = 1; form.state === "form"; ) {
+        const ack = form.acknowledgement;
+        if (!ack) {
+          if (waited >= attempts || !filled.some((answer) => uploadNotShown(answer, form))) return undefined;
+          waited++;
+          await sleep(delayMs);
+          form = await read();
+          continue;
+        }
+        if (acknowledged === MAX_ACKNOWLEDGEMENTS) return finish("failed", ["the page kept asking for an acknowledgement"]);
+        acknowledged++;
+        await deps.actuator.perform({ type: "click", questionId: "", selector: ack.selector });
+        const consent: ConsentRecord = { questionId: "", text: ack.text, decision: "given", source: `rule:${selectedDriver.id}:standard-acknowledgement` };
+        result.consents.push(consent);
+        await deps.onConsent?.(consent, item);
+        for (let i = 1; ; i++) {
+          form = await read();
+          if (form.acknowledgement?.selector !== ack.selector || i >= attempts) break;
+          await sleep(delayMs);
+        }
+        if (form.acknowledgement?.selector === ack.selector) return finish("failed", ["the acknowledgement dialog did not close after it was accepted"]);
+        waited = 1;
+      }
+      return undefined;
     }
 
     const decision = await deps.decideSubmit(item);
