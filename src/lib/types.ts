@@ -320,6 +320,8 @@ export interface ResumeTailoringConfig {
 
 /** A source the user has enabled (a job platform / board / feed). */
 export interface SourceConfig {
+  /** Fallback for priority evaluation only. */
+  assumeEngagementType?: EngagementType;
   id: string;                 // matches a registered Source.id, OR any user-chosen id when kind is set
   enabled: boolean;
   /**
@@ -1097,7 +1099,22 @@ export interface ScamAlertSummary {
   checkedAt: string;
 }
 
+export interface PriorityLevel {
+  id: string;
+  label: string;
+  engagement?: { types: EngagementType[]; unknownType: "exclude" | "include" };
+  rate?: { atLeast: number; unit: "hour" | "year"; compareAt?: "min" | "upper-mid" | "max" };
+  unbanded?: "include" | "exclude";
+  titleKeywords?: string[];
+  descriptionKeywords?: string[];
+  groupIds?: string[];
+}
+
 export interface ApplyConfig {
+  /** First matching level wins. */
+  priorityLevels?: PriorityLevel[];
+  /** Defaults to drain-last. */
+  unleveled?: "drain-last" | "hold";
   /** Minutes without an outcome before an application needs attention. Defaults to 20. */
   stuckAfterMinutes?: number;
   companyCaps?: Record<string, CompanyApplyCap>;

@@ -91,6 +91,8 @@ export const VIEW_FILES = [
   "screens/gig.js",
   "screens/draft.js",
   "screens/weekly.js",
+  "screens/today.js",
+  "screens/engagements.js",
   "app.js",
 ] as const;
 

@@ -210,6 +210,8 @@ export function registerApps(server: McpServer): void {
           generatedAt: now.toISOString(),
           periodYm,
           openIssuesCount: openIssues.length,
+          // The same count get_apply_overview and get_source_health report (PANT-3136).
+          stuckCount: openIssues.filter((i) => i.context?.kind === "stuck-application").length,
           openIssues: openIssues.slice(0, 10),
           retainerAlertCount: alerts.length,
           alerts,

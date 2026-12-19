@@ -85,6 +85,13 @@ export interface ApplyDeps {
    * still shows the form with no errors. Defaults: 10 attempts, 1000 ms.
    */
   settle?: { attempts?: number; delayMs?: number; sleep?(ms: number): Promise<void> };
+  /**
+   * How long to wait for a form's upload widget to show a file as uploaded
+   * (questions with `uploadState`), re-reading every `delayMs`. Uses
+   * `settle.sleep`. Defaults: 60000 ms, 1000 ms. Past it the run stops as
+   * needs-human instead of hanging.
+   */
+  uploadWait?: { timeoutMs?: number; delayMs?: number };
 }
 
 const OPTION_KINDS = new Set<FormQuestion["kind"]>(["select", "multiselect", "radio"]);
@@ -395,6 +402,8 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
         const afterFill = nonFormOutcome(form);
         if (afterFill) return stopOn(afterFill);
         if (form.state !== "form") return finish("failed", ["the page left the form before anything was submitted"]);
+        const uploadStop = await awaitUploads(applied);
+        if (uploadStop) return uploadStop;
         const requiredUnmatched = unmatched.filter((q) => q.required);
         if (requiredUnmatched.length > 0) {
           for (const question of requiredUnmatched) await deps.onNeedsAnswer?.(question, item);
@@ -411,6 +420,40 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
           ...errors,
           ...(form.advance ? form.questions.map((q) => `field on step: "${fromPage(q.label)}"`) : []),
         ]);
+      }
+    }
+
+    /**
+     * A file put through a form's own upload widget is sent only once the
+     * widget says it is uploaded. Re-reads until then; a widget that never
+     * gets there stops the run as needs-human (an upload that hangs must not
+     * hang the run), one that reports a failure stops it as failed.
+     */
+    async function awaitUploads(applied: ResolvedAnswer[]): Promise<ApplyResult | undefined> {
+      const files = applied.filter((a) => a.question.kind === "file").map((a) => a.question.id);
+      if (files.length === 0) return undefined;
+      const timeoutMs = Math.max(0, deps.uploadWait?.timeoutMs ?? 60_000);
+      const stepMs = Math.max(1, deps.uploadWait?.delayMs ?? 1000);
+      const waiting = () => form.questions.filter((q) => files.includes(q.id) && q.uploadState !== undefined && q.uploadState !== "uploaded");
+      for (let waited = 0; ; waited += stepMs) {
+        const pending = waiting();
+        const failed = pending.filter((q) => q.uploadState === "failed");
+        if (failed.length > 0) {
+          return finish("failed", [...failed.map((q) => `the upload for "${fromPage(q.label)}" failed`), ...form.errors.map(fromPage)]);
+        }
+        if (pending.length === 0) return undefined;
+        if (waited >= timeoutMs) {
+          return finish("needs-human", pending.map((q) => `the upload for "${fromPage(q.label)}" did not finish within ${Math.round(timeoutMs / 1000)}s`));
+        }
+        await sleep(stepMs);
+        try {
+          form = await read();
+        } catch {
+          continue;
+        }
+        const outcome = nonFormOutcome(form);
+        if (outcome) return stopOn(outcome);
+        if (form.state !== "form") return finish("failed", ["the page left the form before anything was submitted"]);
       }
     }
 
