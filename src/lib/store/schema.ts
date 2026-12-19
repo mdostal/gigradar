@@ -318,7 +318,12 @@ CREATE TABLE IF NOT EXISTS applications (
   -- whose row holds the exact Markdown, PDF and graph citations. NULL when
   -- the resume was a stored file or is unknown. Also added by db.ts's
   -- ensureColumn().
-  tailored_resume_id INTEGER
+  tailored_resume_id INTEGER,
+  -- How precise a known submitted_at is (#501): 'instant', or 'day' for a
+  -- date-only value stored as the start of that day in profile.timezone.
+  -- date_known still says whether any date is known. Also added by db.ts's
+  -- ensureColumn(); rows from before it read as 'instant'.
+  submitted_precision TEXT NOT NULL DEFAULT 'instant' CHECK (submitted_precision IN ('instant','day'))
 ) STRICT;
 
 -- Preserve known submission dates from before application recording existed.
