@@ -52,10 +52,16 @@ function setUpFakeBrowser() {
     goto: vi.fn().mockResolvedValue(undefined),
     waitForLoadState: vi.fn().mockResolvedValue(undefined),
     content: vi.fn().mockResolvedValue("<html><body></body></html>"),
+    // Listing URLs are made absolute against the page's own address (PANT-3060).
+    url: vi.fn().mockReturnValue("https://jobs.example.com/search"),
     // deriveRecipeAndExtract() validates listItemSelector against the live
     // page via locator(...).count() before ever returning/caching a recipe
-    // -- resolve it here to simulate a real, valid CSS selector.
-    locator: vi.fn().mockReturnValue({ count: vi.fn().mockResolvedValue(1) }),
+    // -- resolve it here to simulate a real, valid CSS selector. The page
+    // shows no next-page control, so pagination stops after page one.
+    locator: vi.fn().mockReturnValue({
+      count: vi.fn().mockResolvedValue(1),
+      first: () => ({ isVisible: vi.fn().mockResolvedValue(false) }),
+    }),
   };
   const browser = { newPage: vi.fn().mockResolvedValue(page), close: vi.fn().mockResolvedValue(undefined) };
   launchMock.mockResolvedValue(browser);

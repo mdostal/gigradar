@@ -18,6 +18,7 @@ import { newResumeId, saveResume } from "@/lib/documents/resume-store";
 import { removeStoredResume } from "@/lib/documents/resume-ingest";
 import { extractProfile } from "@/lib/profile-ingestion/extract";
 import { customLlmSource } from "@/lib/sources/custom-llm-source";
+import { deleteRecipe } from "@/lib/sources/custom-source-recipe";
 import { workdayBoardFromUrl } from "@/lib/sources/workday-cxs";
 import { GOOGLE_SSO_LOGIN_URL, GOOGLE_SSO_ORIGINS, SOURCES_OFFERING_GOOGLE_SSO, resolveAllowedOrigins, resolveLoginUrl } from "@/lib/sources/origins";
 import { readSessionViaPortunus, PORTUNUS_SESSION_ACCOUNT } from "@/lib/auth/session-backend";
@@ -466,6 +467,9 @@ export async function testCustomSourceExtractionAction(
   };
 
   try {
+    // A test re-derives: a recipe cached for this id under an earlier url
+    // or hint would otherwise answer for the new ones (PANT-3060).
+    deleteRecipe(sourceId);
     const gigs = await customLlmSource.fetch(cfg, testProfile, credential);
     return actionOk({ count: gigs.length, titles: gigs.slice(0, 5).map((g) => g.title) });
   } catch (e) {

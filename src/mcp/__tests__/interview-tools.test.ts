@@ -47,14 +47,15 @@ describe("interview tools", () => {
     const added = parseJsonResult(await callTool("save_interview_round", {
       gigKey: KEY, type: "recruiter", startsAt: "2099-03-10T09:30", timeZone: "America/Chicago", people: [{ name: "Priya Raman" }], link: "https://meet.google.com/abc-defg-hij",
     })) as Saved;
-    expect(added).toMatchObject({ created: true, stage: { to: "screen" }, round: { type: "recruiter", startsAt: "2099-03-10T14:30:00.000Z", timeZone: "America/Chicago" } });
+    // A round still to come does not move the stage.
+    expect(added).toMatchObject({ created: true, stage: null, round: { type: "recruiter", startsAt: "2099-03-10T14:30:00.000Z", timeZone: "America/Chicago" } });
 
     const changed = parseJsonResult(await callTool("save_interview_round", { roundId: added.round.id, startsAt: "2099-03-11T10:00", link: null })) as Saved;
     expect(changed.round).toMatchObject({ startsAt: "2099-03-11T15:00:00.000Z", link: null, people: [{ name: "Priya Raman" }] });
 
     const pipeline = parseJsonResult(await callTool("list_pipeline")) as { gigKey: string; stage: string; nextStep: { kind: string; at: string; timeZone: string; label: string } }[];
     expect(pipeline).toHaveLength(1);
-    expect(pipeline[0]).toMatchObject({ gigKey: KEY, stage: "screen", nextStep: { kind: "attend", at: "2099-03-11T15:00:00.000Z", timeZone: "America/Chicago", label: "Attend the recruiter round with Priya Raman" } });
+    expect(pipeline[0]).toMatchObject({ gigKey: KEY, stage: "applied", nextStep: { kind: "attend", at: "2099-03-11T15:00:00.000Z", timeZone: "America/Chicago", label: "Attend the recruiter round with Priya Raman" } });
 
     expect(parseJsonResult(await callTool("list_interview_rounds", { gigKey: KEY }))).toMatchObject({ rounds: [expect.any(Object)], total: 1, nextCursor: null });
     expect(parseJsonResult(await callTool("list_interview_rounds", { gigKey: "exampleboard:none" }))).toEqual({ rounds: [], total: 0, nextCursor: null });
@@ -72,7 +73,7 @@ describe("interview tools", () => {
     const ics = (start: string) => ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:evt-1@calendar.example", `DTSTART;TZID=Europe/Berlin:${start}`, "SUMMARY:Technical interview",
       "ORGANIZER;CN=Dana Whitfield:mailto:dana@northwind.example", "ATTENDEE:mailto:applicant@mail.example", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
     const created = parseJsonResult(await callTool("ingest_interview_invite", { gigKey: KEY, ics: ics("20990310T160000") })) as Saved;
-    expect(created).toMatchObject({ created: true, stage: { to: "interview" }, round: { type: "technical", startsAt: "2099-03-10T15:00:00.000Z", timeZone: "Europe/Berlin", people: [{ name: "Dana Whitfield", email: "dana@northwind.example" }] } });
+    expect(created).toMatchObject({ created: true, stage: null, round: { type: "technical", startsAt: "2099-03-10T15:00:00.000Z", timeZone: "Europe/Berlin", people: [{ name: "Dana Whitfield", email: "dana@northwind.example" }] } });
     const moved = parseJsonResult(await callTool("ingest_interview_invite", { gigKey: KEY, ics: ics("20990312T170000") })) as Saved;
     expect(moved).toMatchObject({ created: false, round: { id: created.round.id, startsAt: "2099-03-12T16:00:00.000Z" } });
     expect(expectToolError(await callTool("ingest_interview_invite", { gigKey: KEY, ics: "hello" }))).toContain("no calendar event");

@@ -14,6 +14,16 @@ All notable changes to this project are documented in this file.
   `check_submit` or `record_application` (a recruiter's LinkedIn repost and
   the marketplace page). `check_submit` returns separate `policy` and `fit`
   verdicts, and `dryRun` is always the saved policy's.
+- **Tailoring and drafts on thin or teaching listings (PANT-3062).** The
+  sentence splitter no longer cuts at "C#/.NET" or at Asst./Assoc./Adj./
+  Dept./Mgr., so true resume lines are not flagged unsourced and the
+  tailored resume is not `blocked`. `tailor_resume` and the apply loop
+  send the resume the owner's rules pick (status `fallback`) when the
+  listing has no description or nothing in it the career graph backs,
+  instead of a skeleton. A resume rule can name `"roleFamily":
+  "teaching"` to map faculty, adjunct, lecturer and instructor listings
+  to a resume. Drafts for thin listings stay short and about the role.
+  `npm run eval:apply` covers these as `thin-listing` evals.
 - **Calendar holds from newsletters and past dates (#464).** Automated
   senders and list mail no longer become calendar placeholders. A proposed
   hold whose time is over is not listed as active and is never the "Next

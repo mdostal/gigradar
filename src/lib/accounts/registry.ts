@@ -1,6 +1,6 @@
 // Accounts registry (PANT-1941): server-side reads and writes. Every read
 // here works on the RAW config (readRawConfig()), never loadConfig(): an
-// account's `signIn.credentialRef` stays an "env:VAR_NAME" reference and a
+// account's `signIn.credentialRef` stays a reference ("env:" or "pantheon:") and a
 // source's settings are never resolved here (inspectSession() reads a
 // session file and returns only readiness and expiry). Writes go through
 // saveConfig(), so ConfigSchema validates every change.

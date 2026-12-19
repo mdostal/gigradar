@@ -194,6 +194,24 @@ describe("MCP list_accounts / update_account", () => {
       await close();
     }
   });
+
+  it("stores a secrets-broker reference as it is, and still refuses a value dressed as one", async () => {
+    expect(saveConfig(configDoc()).ok).toBe(true);
+    const brokerRef = "pantheon:provider=wellfound,kind=password";
+    const { client, close } = await connectedClient();
+    try {
+      const account = { ...testAccount, signIn: { method: "password", credentialRef: brokerRef } };
+      expect((await client.callTool({ name: "update_account", arguments: { account } })).isError).toBeFalsy();
+      expect((JSON.parse(text(await client.callTool({ name: "list_accounts", arguments: {} }))) as { accounts: unknown[] }).accounts).toEqual([account]);
+
+      const fake = await client.callTool({ name: "update_account", arguments: { account: { ...account, signIn: { method: "password", credentialRef: `pantheon:${SECRET_VALUE}` } } } });
+      expect(fake.isError).toBe(true);
+      expect(text(fake)).not.toContain(SECRET_VALUE);
+      expect(readRawConfig().accounts).toEqual([account]);
+    } finally {
+      await close();
+    }
+  });
 });
 
 describe("profile imports", () => {

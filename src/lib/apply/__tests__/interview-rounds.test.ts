@@ -32,18 +32,36 @@ function ics(event: string[], calendar: string[] = []): string {
 }
 
 describe("rounds and the application's stage", () => {
-  it("a recruiter round moves an applied application to screen; a technical round on to interview", () => {
+  it("a recruiter round that happened moves an applied application to screen; a technical round on to interview", () => {
     seed();
     const db = temp.db();
-    const first = addRound(KEY, { type: "recruiter", startsAt: "2026-12-08T10:00", timeZone: "America/Chicago" }, {}, { db });
+    const now = "2026-12-09T12:00:00.000Z";
+    const first = addRound(KEY, { type: "recruiter", startsAt: "2026-12-08T10:00", timeZone: "America/Chicago" }, {}, { db, now });
     expect(first.round).toMatchObject({ startsAt: "2026-12-08T16:00:00.000Z", timeZone: "America/Chicago", source: "manual" });
     expect(first.stage).toMatchObject({ from: "applied", to: "screen", changed: true });
     expect(getGig(KEY, { db })?.status).toBe("interview");
-    const second = addRound(KEY, { type: "technical" }, {}, { db });
+    const pending = addRound(KEY, { type: "technical" }, {}, { db, now });
+    expect(pending.stage).toBeNull();
+    const second = updateRound(pending.round.id, { outcome: "advanced" }, {}, { db, now });
     expect(second.stage).toMatchObject({ from: "screen", to: "interview" });
     const history = listStageHistory({ gigKey: KEY }, { db });
     expect(history.map((h) => h.toStage)).toEqual(["applied", "screen", "interview"]);
     expect(history[2]).toMatchObject({ learnedFrom: "manual", evidence: `interview-round:${second.round.id}` });
+  });
+
+  it("a round still to come moves nothing; it moves the stage once it is taken", () => {
+    seed();
+    const db = temp.db();
+    const upcoming = addRound(KEY, { type: "recruiter", startsAt: "2026-12-12T10:00:00Z", timeZone: "UTC" }, {}, { db, now: "2026-12-10T00:00:00.000Z" });
+    expect(upcoming.stage).toBeNull();
+    const unscheduled = addRound(OTHER, { type: "recruiter" }, {}, { db });
+    expect(unscheduled.stage).toBeNull();
+    expect(updateRound(unscheduled.round.id, { outcome: "no-show" }, {}, { db }).stage).toBeNull();
+    expect([stage(KEY), stage(OTHER)]).toEqual(["applied", "applied"]);
+    // Saved again after its time, or written up: now it happened.
+    expect(updateRound(upcoming.round.id, { notes: "went well" }, {}, { db, now: "2026-12-12T11:00:00.000Z" }).stage).toMatchObject({ to: "screen" });
+    recordDebrief(unscheduled.round.id, { outcome: null, notes: "short call" }, { db });
+    expect(stage(OTHER)).toBe("screen");
   });
 
   it("never moves an application backward, out of offer, or out of a closed stage", () => {
@@ -66,7 +84,7 @@ describe("rounds and the application's stage", () => {
     expect(cancelled.stage).toBeNull();
     expect(stage(OTHER)).toBe("applied");
     const round = addRound(KEY, { type: "technical" }, {}, { db }).round;
-    expect(updateRound(round.id, { outcome: "rejected" }, {}, { db }).stage).toMatchObject({ from: "interview", to: "rejected" });
+    expect(updateRound(round.id, { outcome: "rejected" }, {}, { db }).stage).toMatchObject({ from: "applied", to: "rejected" });
     expect(getGig(KEY, { db })).toMatchObject({ status: "archived", outcomeReason: "rejected" });
   });
 

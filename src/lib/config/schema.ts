@@ -2,6 +2,8 @@ import { APPLICATION_STAGES } from "../store/application-stages.js";
 import { ContentConfigSchema } from "../content/schema.js";
 import { ACCOUNT_SIGN_IN_METHODS } from "../accounts/sign-in.js";
 import { ASSESSMENT_KINDS } from "../assessments/kinds.js";
+import { BROKER_REF_PATTERN } from "./secret-fields.js";
+import { ROLE_FAMILIES } from "../apply/role-families.js";
 // zod schema for `Config` (src/lib/types.ts) — the source of truth this file
 // mirrors field-for-field. Keep the two in sync by hand; there's no
 // codegen step. `roleArea` and `schedule` are `.optional()` — never
@@ -60,6 +62,7 @@ export const NeedsSchema = z.object({
   engagementProfiles: z.array(EngagementProfileSchema).min(1),
   freshStageOnly: z.boolean(),
   remoteOnly: z.boolean(),
+  locations: z.array(z.string().min(1)).optional(),
 });
 
 /**
@@ -185,11 +188,12 @@ export const ResumeRuleSchema = z
   .object({
     pattern: z.string().optional(),
     keywords: z.array(z.string()).optional(),
+    roleFamily: z.enum(ROLE_FAMILIES).optional(),
     resumeId: z.string().min(1),
     note: z.string().optional(),
   })
-  .refine((r) => (r.pattern?.trim() ?? "") !== "" || (r.keywords ?? []).some((k) => k.trim() !== ""), {
-    message: "a resume rule needs a title pattern or at least one keyword",
+  .refine((r) => (r.pattern?.trim() ?? "") !== "" || (r.keywords ?? []).some((k) => k.trim() !== "") || r.roleFamily !== undefined, {
+    message: "a resume rule needs a title pattern, a role family or at least one keyword",
   })
   .refine((r) => r.pattern === undefined || r.pattern.trim() === "" || isValidRegex(r.pattern), {
     message: "the title pattern is not a valid regular expression",
@@ -430,8 +434,9 @@ export const AssessmentPolicySchema = z.object({
 
 /**
  * Mirrors `AccountConfig` in src/lib/types.ts (accounts registry, PANT-1941).
- * `signIn.credentialRef` only ever holds an "env:VAR_NAME" reference; the
- * method itself is a label, never a password.
+ * `signIn.credentialRef` only ever holds a reference, "env:VAR_NAME" or a
+ * secrets-broker "pantheon:<tag selector>" (BROKER_REF_PATTERN); the method
+ * itself is a label, never a password.
  */
 export const AccountConfigSchema = z
   .object({
@@ -460,7 +465,9 @@ export const AccountConfigSchema = z
         note: z.string().optional(),
         credentialRef: z
           .string()
-          .regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, 'Store a reference such as "env:BOARD_PASSWORD", never the value')
+          .refine((ref) => /^env:[A-Za-z_][A-Za-z0-9_]*$/.test(ref) || BROKER_REF_PATTERN.test(ref), {
+            message: 'Store a reference such as "env:BOARD_PASSWORD" or "pantheon:provider=example-board,kind=password", never the value',
+          })
           .optional(),
       })
       .strict()

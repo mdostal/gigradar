@@ -338,7 +338,7 @@ function AccountForm({
         </label>
         <label className="grid gap-1">
           <span className="text-theme-text-dim">Credential reference</span>
-          <input className={INPUT} value={draft.credentialRef} onChange={field("credentialRef")} placeholder="env:VAR_NAME" />
+          <input className={INPUT} value={draft.credentialRef} onChange={field("credentialRef")} placeholder="env:VAR_NAME or pantheon:provider=…,kind=…" />
         </label>
       </div>
       <label className="grid gap-1">

@@ -5,15 +5,16 @@ const stopWords = new Set("the a an and or of to in is for on with from that thi
 export const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 const terms = (text: string) => new Set(words(text).filter((word) => !stopWords.has(word)));
 
-// A period after one of these does not end a sentence: "Sr. Architect", "Acme Inc. in 2020".
-const ABBREVIATION = /(?:^|[\s(.])(?:sr|jr|dr|mr|mrs|ms|prof|st|inc|ltd|llc|co|corp|vs|e\.g|i\.e|[A-Z])\.$/i;
-// A period standing alone before a name that starts with one: "and .NET".
-const LEADING_DOT = /(?:^|\s)\.$/;
+// A period after one of these does not end a sentence: "Sr. Architect", "Acme Inc. in 2020", "Asst. Professor".
+const ABBREVIATION = /(?:^|[\s(.])(?:sr|jr|dr|mr|mrs|ms|prof|assoc|asst|adj|dept|mgr|st|inc|ltd|llc|co|corp|vs|e\.g|i\.e|[A-Z])\.$/i;
+// A period standing alone, or after a slash, before a name that starts with one: "and .NET", "C#/.NET".
+const LEADING_DOT = /(?:^|[\s/])\.$/;
 
 /**
  * `text` split into sentences, each one a verbatim (trimmed) piece of it.
  * Intl.Segmenter's breaks are rejoined where they cut a title or company
- * abbreviation ("Sr. Architect", "Acme Inc."), a dotted name (".NET") or a
+ * abbreviation ("Sr. Architect", "Acme Inc."), a dotted name (".NET",
+ * "C#/.NET"), a break with no space after the period ("ASP.NET") or a
  * sentence that carries on in lower case. Dotted names inside a word
  * (Node.js, Next.js) and version numbers (3.11, v2.0) never break.
  */
@@ -24,7 +25,9 @@ export function splitSentences(text: string): string[] {
     const previous = last?.trimEnd();
     // Carrying on in lower case only joins across a period on the same line, never after "?" or "!".
     const continues = !!previous && previous.endsWith(".") && !/\n/.test(last!.slice(previous.length)) && /^[ \t]*[\p{Ll}\p{N}]/u.test(segment);
-    if (previous && (ABBREVIATION.test(previous) || LEADING_DOT.test(previous) || continues)) {
+    // A sentence ends before a space: a break straight after the period is inside a word ("ASP.NET").
+    const glued = !!previous && previous === last && previous.endsWith(".") && /^\S/.test(segment);
+    if (previous && (ABBREVIATION.test(previous) || LEADING_DOT.test(previous) || continues || glued)) {
       sentences[sentences.length - 1] += segment;
     } else {
       sentences.push(segment);
