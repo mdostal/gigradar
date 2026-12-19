@@ -320,7 +320,7 @@ checkout. It adds four project actions:
 | Action | Runs | Notes |
 | --- | --- | --- |
 | Setup | `npm ci` | Runs when T3 creates a worktree, and finishes before the agent starts, so `npm run mcp` has its dependencies. |
-| Local page | `npm run dev` | Opens `http://127.0.0.1:3000` in T3's browser on desktop. Stops when the thread settles. |
+| GigRadar | `npm run t3:page` | Reuses a running dashboard on `GIGRADAR_PORT` (default 3000) or starts one, and opens the T3 workspace in a side tab. See [GigRadar page in T3](t3-integration.md#gigradar-page-in-t3). |
 | Test | `npm test` | |
 | Typecheck | `npm run typecheck` | |
 
