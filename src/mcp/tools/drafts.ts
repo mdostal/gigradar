@@ -315,7 +315,7 @@ export function checkSubmit(input: CheckSubmitInput | string): CheckSubmitResult
   if (dryRun && !decision.dryRun) policyReasons.push("dry run: the submit policy sends nothing");
   const policyAllowed = companyCap.allowed && !check.alreadyApplied && !scamGate.blocked && !dryRun &&
     (decision.fired || (decision.reasons.length > 0 && decision.reasons.every((r) => fit.reasons.includes(r))));
-  const policy: SubmitPolicyVerdict = { allowed: policyAllowed, reasons: policyAllowed ? decision.reasons : policyReasons };
+  const policy: SubmitPolicyVerdict = { allowed: policyAllowed, reasons: policyReasons };
   return {
     companyCap,
     allowed: companyCap.allowed && decision.fired && !check.alreadyApplied && !scamGate.blocked,
