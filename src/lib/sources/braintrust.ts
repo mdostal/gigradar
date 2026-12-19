@@ -16,28 +16,33 @@ import { registerSource } from "./source.js";
  * detail fetch): the list already carries every field this adapter maps —
  * title, employer, budget, hours, role, created — and the only thing the
  * detail endpoint adds is a long HTML `description`. Skipping it keeps one
- * scan at O(pages) requests instead of O(jobs), which matters once more role
- * ids are configured. `Gig.description` is optional; leaving it unset here
+ * scan at O(pages) requests instead of O(jobs), which matters once several role
+ * categories are scanned. `Gig.description` is optional; leaving it unset here
  * is "unknown", not fabricated.
  */
 
 const API_BASE = "https://app.usebraintrust.com/api/jobs/";
 const JOB_URL_BASE = "https://app.usebraintrust.com/jobs/";
 
-/**
- * Braintrust's own role taxonomy (from its public `/api/roles/` endpoint)
- * puts "Engineering" at id 5. That's the closest single category to
- * "tech/engineering-type roles"; callers can widen this via
- * `SourceConfig.settings.roleIds` (e.g. add 12 for "Data").
+/*
+ * Braintrust's job board is split into role categories (Engineering = 5,
+ * Design = 3, Marketing = 8, Data = 12, ...). With no `settings.roleIds`
+ * configured, this adapter reads the unfiltered `/api/jobs/` listing, which
+ * covers every category (confirmed live: the unfiltered list returns
+ * Engineering, Design, Marketing, Finance, HR and more in one paged feed).
+ * It used to default to Engineering only, so leadership, product and data
+ * roles were never seen. `settings.roleIds` narrows the scan to the listed
+ * categories; Braintrust's `/api/roles/` taxonomy endpoint now needs a
+ * signed-in session, so the ids are configured rather than discovered.
  */
-const DEFAULT_ROLE_IDS = [5];
 
 /**
- * Hard ceiling on pages followed per role id. Purely a runaway-loop guard
+ * Hard ceiling on pages followed per listing. Purely a runaway-loop guard
  * (a `next` cursor that never terminates would otherwise hang a scan
- * forever) — not expected to ever bind against Braintrust's real page counts.
+ * forever) — not expected to ever bind against Braintrust's real page
+ * counts (the all-categories listing was 9 pages of 20 when last checked).
  */
-const MAX_PAGES_PER_ROLE = 25;
+const MAX_PAGES_PER_LISTING = 50;
 
 interface BraintrustEmployer {
   name: string;
@@ -138,15 +143,17 @@ async function fetchJobsPage(url: string): Promise<BraintrustJobsPage> {
   return body;
 }
 
-async function fetchRole(roleId: number): Promise<BraintrustJobListItem[]> {
+/** Every job on one listing (all categories when `roleId` is undefined), following `next` to the end. */
+async function fetchListing(roleId: number | undefined): Promise<BraintrustJobListItem[]> {
+  const label = roleId === undefined ? "all-categories listing" : `role ${roleId}`;
   const items: BraintrustJobListItem[] = [];
-  let url: string | null = `${API_BASE}?role=${roleId}`;
+  let url: string | null = roleId === undefined ? API_BASE : `${API_BASE}?role=${roleId}`;
   let pages = 0;
   while (url) {
     pages += 1;
-    if (pages > MAX_PAGES_PER_ROLE) {
+    if (pages > MAX_PAGES_PER_LISTING) {
       throw new Error(
-        `braintrust: role ${roleId} exceeded ${MAX_PAGES_PER_ROLE} pages without a null "next" — aborting instead of looping forever`,
+        `braintrust: ${label} exceeded ${MAX_PAGES_PER_LISTING} pages without a null "next" — aborting instead of looping forever`,
       );
     }
     const page: BraintrustJobsPage = await fetchJobsPage(url);
@@ -158,12 +165,18 @@ async function fetchRole(roleId: number): Promise<BraintrustJobListItem[]> {
   return items;
 }
 
-function roleIdsFrom(cfg: SourceConfig): number[] {
+/**
+ * The configured role categories, or `undefined` for "every category".
+ * Accepts numbers or numeric strings (a hand-edited config may quote them);
+ * anything else is ignored, and an empty or unusable list means all.
+ */
+export function roleIdsFrom(cfg: SourceConfig): number[] | undefined {
   const configured = cfg.settings?.roleIds;
-  if (Array.isArray(configured) && configured.length > 0 && configured.every((n) => typeof n === "number")) {
-    return configured;
-  }
-  return DEFAULT_ROLE_IDS;
+  if (!Array.isArray(configured)) return undefined;
+  const ids = configured
+    .map((v) => (typeof v === "string" && v.trim() !== "" ? Number(v) : v))
+    .filter((v): v is number => typeof v === "number" && Number.isInteger(v) && v > 0);
+  return ids.length > 0 ? [...new Set(ids)] : undefined;
 }
 
 export const braintrustSource: Source = {
@@ -181,11 +194,13 @@ export const braintrustSource: Source = {
   applicationFormat: "form-fields",
   async fetch(cfg: SourceConfig): Promise<Gig[]> {
     const roleIds = roleIdsFrom(cfg);
-    // Dedup across role ids (a job can plausibly show up under more than one
-    // role) by Braintrust's own numeric id, keeping the last-fetched copy.
+    const listings: (number | undefined)[] = roleIds ?? [undefined];
+    // Dedup by Braintrust's own numeric job id, keeping the last-fetched
+    // copy: a job can show up under more than one configured role, and a
+    // paged listing can repeat a row when new jobs shift the pages mid-scan.
     const byId = new Map<number, BraintrustJobListItem>();
-    for (const roleId of roleIds) {
-      const items = await fetchRole(roleId);
+    for (const roleId of listings) {
+      const items = await fetchListing(roleId);
       for (const item of items) byId.set(item.id, item);
     }
     return [...byId.values()].map(toGig);

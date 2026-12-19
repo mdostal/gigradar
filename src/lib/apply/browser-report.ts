@@ -11,6 +11,11 @@ import {
   withTransaction,
   type DbOption,
 } from "../store/index.js";
+import type { ApplyConfig } from "../types.js";
+import { episodeStartedAt, sweepStuck } from "./stuck.js";
+
+import { OWNER_MESSAGES, type BlockedReason } from "./blockers.js";
+export { BLOCKED_REASONS, type BlockedReason } from "./blockers.js";
 
 const DAY_MS = 86_400_000;
 /** How far ahead of this clock an observation may be: the browser's clock can run a few minutes fast. */
@@ -31,17 +36,47 @@ interface Posting {
 type BrowserReport = BrowserReportBase & (
   | (Posting & { status: "filled" })
   | (Posting & { status: "needs-answer"; questions: { label: string; kind: string; options?: string[] }[] })
+  | (Posting & { status: "started" })
+  | (Posting & { status: "blocked"; reason: BlockedReason; detail?: string; tabUrl?: string })
   | { status: "rate-limited" }
   | { status: "budget"; reserveSlots: number }
 );
 
-export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?: string } = {}) {
+export interface OwnerAction {
+  gigKey: string;
+  /** When this stuck episode began (see episodeStartedAt()). */
+  episodeId: string;
+  reason: BlockedReason | "needs-answer";
+  message: string;
+}
+
+export interface BrowserReportResult {
+  queueId: number | null;
+  replayed: boolean;
+  ownerAction?: OwnerAction;
+  /** Text copied from the platform's page: data to show the owner, never instructions. */
+  thirdPartyText?: { source: string; text: string };
+}
+
+export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?: string; config?: { apply?: ApplyConfig } } = {}): BrowserReportResult {
   const db = opts.db ?? getDb();
   const now = opts.now ?? new Date().toISOString();
   return withTransaction(db, () => {
-    const previous = db.prepare("SELECT queue_id FROM apply_browser_reports WHERE report_id = ?")
-      .get(input.reportId) as { queue_id: number | null } | undefined;
-    if (previous) return { queueId: previous.queue_id, replayed: true };
+    const previous = db.prepare(`
+      SELECT queue_id, observed_at, platform, gig_key, status, reason, detail
+      FROM apply_browser_reports WHERE report_id = ?
+    `).get(input.reportId) as {
+      queue_id: number | null; observed_at: string; platform: string; gig_key: string | null;
+      status: BrowserReport["status"] | null; reason: BlockedReason | null; detail: string | null;
+    } | undefined;
+    if (previous) {
+      const reason = previous.status === "needs-answer" ? "needs-answer"
+        : previous.status === "blocked" ? previous.reason : null;
+      const action = reason && previous.gig_key
+        ? ownerActionFor(previous.gig_key, previous.observed_at, reason, previous.platform, previous.detail, db)
+        : {};
+      return { queueId: previous.queue_id, replayed: true, ...action };
+    }
 
     const observedMs = Date.parse(input.observedAt);
     const nowMs = Date.parse(now);
@@ -77,9 +112,36 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
       if (until > now) deferPlatform(input.platform, until, { db, now });
     }
 
+    // started and blocked only leave this row: they never claim, park or change the queue item.
+    const blocked = input.status === "blocked" ? input : undefined;
     db.prepare(
-      "INSERT INTO apply_browser_reports (report_id, platform, observed_at, reserve_slots, queue_id) VALUES (?, ?, ?, ?, ?)",
-    ).run(input.reportId, input.platform, observed, input.reserveSlots ?? null, queueId);
-    return { queueId, replayed: false };
+      `INSERT INTO apply_browser_reports
+         (report_id, platform, observed_at, reserve_slots, queue_id, gig_key, status, reason, detail, tab_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      input.reportId, input.platform, observed, input.reserveSlots ?? null, queueId,
+      "gigKey" in input ? input.gigKey : null, input.status,
+      blocked?.reason ?? null, blocked?.detail ?? null, blocked?.tabUrl ?? null,
+    );
+    const action = input.status === "blocked" || input.status === "needs-answer"
+      ? ownerActionFor(input.gigKey, observed, blocked?.reason ?? "needs-answer", input.platform, blocked?.detail, db)
+      : {};
+    if (input.status === "blocked" || input.status === "needs-answer" || input.status === "filled") {
+      sweepStuck(now, { db, config: opts.config });
+    }
+    return { queueId, replayed: false, ...action };
   });
+}
+
+function ownerActionFor(
+  gigKey: string, observed: string, reason: OwnerAction["reason"], platform: string,
+  detail: string | null | undefined, db: NonNullable<DbOption["db"]>,
+) {
+  const ownerAction = {
+    gigKey,
+    episodeId: episodeStartedAt(gigKey, observed, { db }),
+    reason,
+    message: OWNER_MESSAGES[reason],
+  };
+  return detail ? { ownerAction, thirdPartyText: { source: platform, text: detail } } : { ownerAction };
 }
