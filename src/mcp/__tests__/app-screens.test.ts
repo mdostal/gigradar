@@ -1,0 +1,335 @@
+// PANT-3092: renders the inlined MCP Apps view code under happy-dom and pins
+// the DOM of the four working screens with snapshots. The snapshots were taken
+// from the single-file app.js before it was split into ui/screens/*.js; the
+// split must leave them byte-identical. Fixtures are invented placeholders.
+import { Window } from "happy-dom";
+import { describe, expect, it } from "vitest";
+import { appHtml, type AppName } from "../apps/html.js";
+import { APP_URIS } from "../apps/register.js";
+
+/** A stand-in for the ext-apps App: no host, every tool call stays pending. */
+class FakeApp {
+  ontoolresult: ((result: unknown) => void) | null = null;
+  /** Every tool call the view made, in order. */
+  calls: { name: string; arguments: Record<string, unknown> }[] = [];
+  callServerTool(req: { name: string; arguments: Record<string, unknown> }): Promise<never> {
+    this.calls.push(req);
+    return new Promise(() => {});
+  }
+  connect(): Promise<void> { return Promise.resolve(); }
+  getHostContext(): null { return null; }
+  updateModelContext(): Promise<void> { return Promise.resolve(); }
+  openLink(): Promise<void> { return Promise.resolve(); }
+}
+
+/** The view script exactly as appHtml() inlines it (the last <script>). */
+function viewScript(app: string): string {
+  const scripts = [...appHtml(app as AppName).matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  return scripts[scripts.length - 1]?.[1] ?? "";
+}
+
+interface Mounted {
+  window: Window;
+  root: () => HTMLElement;
+  app: FakeApp;
+}
+
+function mount(app: string): Mounted {
+  const window = new Window({ url: "https://app.invalid/" });
+  const document = window.document;
+  document.documentElement.setAttribute("data-app", app);
+  document.body.innerHTML = '<main id="root" aria-live="polite"><p class="muted">Loading…</p></main>';
+  let instance: FakeApp | null = null;
+  const fakeGlobal = {
+    McpExtApps: {
+      App: class extends FakeApp {
+        constructor() { super(); instance = this; }
+      },
+    },
+  };
+  new Function("globalThis", "window", "document", "navigator", "Node", viewScript(app))(
+    fakeGlobal, window, document, window.navigator, window.Node,
+  );
+  if (!instance) throw new Error("the view code did not create an App");
+  return { window, app: instance, root: () => document.getElementById("root") as unknown as HTMLElement };
+}
+
+/** The root's markup plus the live state of every form field (not in the markup). */
+function snapshot(root: HTMLElement): string {
+  const fields = [...root.querySelectorAll("input, textarea, select, button")].map((el) => {
+    const f = el as HTMLInputElement;
+    return `${el.tagName.toLowerCase()} value=${JSON.stringify(f.value ?? null)} checked=${String(f.checked ?? null)} disabled=${String(f.disabled)}`;
+  });
+  return [root.outerHTML, ...fields].join("\n");
+}
+
+function render(app: string, payload: unknown): Mounted {
+  const m = mount(app);
+  m.app.ontoolresult?.({ structuredContent: payload });
+  return m;
+}
+
+const NOON = "2026-11-03T12:00:00.000Z";
+
+const SHORTLIST = {
+  view: "all",
+  filters: { tier: "green" },
+  groupId: null,
+  groups: [{ id: "g1", label: "Group one" }, { id: "g2", label: "Group two" }],
+  rankBuckets: ["Top", "Maybe"],
+  ignoreReasons: ["Not a fit", "Other", "Owner reason"],
+  glance: {
+    tierCounts: { green: 2, yellow: 1, red: 0, none: 0 },
+    newCount: 3,
+    openIssues: 1,
+    lastScanLabel: "Last sweep 2 h ago",
+    sourcesLabel: "3 sources",
+    profileLabel: "Profile set",
+  },
+  rows: [
+    {
+      key: "boarda:1", title: "Fractional CTO", company: "Example Co", sourceId: "boarda", url: "https://jobs.invalid/1",
+      tier: "green", band: "in-band", rankBucket: { bucket: "Top", confirmed: true }, status: "new",
+      matchScore: 0.91, boardMatchScore: 88, boardMatchSource: null, rate: { min: 150, max: 200, unit: "hour" },
+      weeklyHours: 20, remote: true, firstSeen: NOON, draftStatus: "draft", pick: true,
+      compAnomaly: { status: "below-floor" },
+      scamAlert: { verdict: "caution", userDisposition: null },
+    },
+    {
+      key: "boardb:2", title: "Data Engineer", company: null, sourceId: "boardb", url: "https://jobs.invalid/2",
+      tier: null, band: "near-band", rankBucket: { bucket: "Maybe", confirmed: false }, status: "applied",
+      matchScore: null, boardMatchScore: null, boardMatchSource: null, rate: null,
+      weeklyHours: null, remote: null, firstSeen: NOON, draftStatus: null, pick: false,
+    },
+  ],
+  total: 2,
+  truncatedFrom: 240,
+};
+
+const GIG = {
+  gig: {
+    key: "boarda:1", title: "Fractional CTO", company: "Example Co", sourceId: "boarda", url: "https://jobs.invalid/1",
+    firstSeen: NOON, rate: { min: 9000, max: 9000, unit: "month" }, weeklyHours: 15, remote: false, status: "new",
+    unavailableSince: NOON, compAnomaly: { status: "above-band" }, description: "Lead the platform team.\nShip the roadmap.",
+  },
+  tier: "yellow",
+  band: "near-band",
+  scamAlert: { verdict: "high_risk", userDisposition: null },
+  gate: {
+    pass: false,
+    groupLabel: "Group one",
+    rules: [
+      { id: "rate", label: "Rate floor", outcome: "pass", reason: "Rate meets the floor.", blocking: true },
+      { id: "remote", label: "Remote", outcome: "fail", reason: "On-site only.", blocking: true },
+      { id: "hours", label: "Hours", outcome: "skipped", reason: "No hours given.", blocking: false },
+      { id: "note", label: "Note", outcome: "info", reason: "Placeholder note.", blocking: false },
+    ],
+  },
+  rankBuckets: ["Top", "Maybe"],
+  rankBucket: { bucket: "Maybe", confirmed: false },
+  rankGroupId: "g1",
+  ignoreReasons: ["Not a fit", "Other", "Owner reason"],
+  draftStatus: null,
+  prep: {
+    generatedAt: NOON,
+    content: {
+      score: 7, recommendation: "Apply.", rationale: "Good overlap.",
+      topStrengths: ["Strength A"], keyGaps: ["Gap B"], predictedQuestions: ["Question C"], starlaStories: ["Story D"],
+    },
+  },
+};
+
+const DRAFT_EDITABLE = {
+  gigKey: "boarda:1",
+  copyText: "Hello\n\nWhy you?\nFit.",
+  draft: {
+    status: "draft",
+    generatedAt: NOON,
+    gig: { title: "Fractional CTO", company: "Example Co", sourceId: "boarda", url: "https://jobs.invalid/1" },
+    content: { coverText: "Hello", answers: { "Why you?": "Fit." }, warnings: ["too long"], applicationShape: "cover-letter" },
+  },
+};
+
+const DRAFT_APPROVED = {
+  gigKey: "boardb:2",
+  copyText: "Cover\n\nQ\nA",
+  draft: {
+    status: "approved",
+    generatedAt: NOON,
+    gig: { title: "Data Engineer", sourceId: "boardb" },
+    content: { coverText: "Cover", answers: { Q: "A" }, sanitizedChanges: true },
+  },
+};
+
+const WEEKLY = {
+  history: [{ slot: "2026-W44" }, { slot: "2026-W45" }],
+  review: {
+    slot: "2026-W45",
+    takenAt: NOON,
+    accounts: [
+      {
+        label: "Account one", platform: "boarda",
+        needsHuman: {
+          missing: ["profile"],
+          pages: [{ url: "https://boarda.invalid/me", label: "My page", tool: "capture_page", arguments: { accountId: "a1" } }],
+        },
+        changes: [{ url: "https://boarda.invalid/c", description: "Headline changed" }, { url: "not-a-url", description: "Local change" }],
+        findings: [{
+          field: "headline", kind: "mismatch",
+          observed: { source: { accountId: "a1", view: "public", url: "https://boarda.invalid/me" }, value: "Old" },
+          expected: { source: { config: "profile.headline" }, value: "New" },
+        }],
+        suggestions: [{ url: "https://boarda.invalid/edit", title: "Update headline", status: "open", proposedText: "New", prep: "Two minutes." }],
+      },
+    ],
+    improvementIdeas: [{ accountId: "a1", url: "https://boarda.invalid/idea", description: "An idea" }],
+  },
+};
+
+describe("MCP App screens (DOM snapshots)", () => {
+  it("shortlist", () => {
+    expect(snapshot(render("shortlist", SHORTLIST).root())).toMatchSnapshot();
+  });
+
+  it("gig-detail, overview and prep tabs", () => {
+    const m = render("gig-detail", GIG);
+    expect(snapshot(m.root())).toMatchSnapshot();
+    const prepTab = [...m.root().querySelectorAll("button[role=tab]")][1] as HTMLButtonElement;
+    prepTab.click();
+    expect(snapshot(m.root())).toMatchSnapshot();
+  });
+
+  it("draft-review, editable and approved", () => {
+    expect(snapshot(render("draft-review", DRAFT_EDITABLE).root())).toMatchSnapshot();
+    expect(snapshot(render("draft-review", DRAFT_APPROVED).root())).toMatchSnapshot();
+  });
+
+  it("weekly-review", () => {
+    expect(snapshot(render("weekly-review", WEEKLY).root())).toMatchSnapshot();
+  });
+
+  it("each screen before its payload arrives", () => {
+    for (const app of ["shortlist", "gig-detail", "draft-review", "weekly-review"]) {
+      expect(snapshot(mount(app).root()), app).toMatchSnapshot();
+    }
+  });
+
+  it("an unknown data-app key shows the banner error, not the shortlist", () => {
+    for (const m of [mount("no-such-app"), render("no-such-app", SHORTLIST)]) {
+      const banner = m.root().querySelector(".banner-error");
+      expect(banner?.textContent).toBe("This view isn't available in this version.");
+      expect(m.root().querySelector(".glance")).toBeNull();
+      expect(m.root().textContent).not.toContain("Loading shortlist");
+    }
+  });
+
+  it("no registered app other than shortlist renders the shortlist screen", () => {
+    const fixtures: Record<string, unknown> = { "gig-detail": GIG, "draft-review": DRAFT_EDITABLE, "weekly-review": WEEKLY };
+    for (const key of Object.keys(APP_URIS)) {
+      if (key === "shortlist") continue;
+      const root = render(key, fixtures[key] ?? { generatedAt: NOON }).root();
+      expect(root.querySelector(".glance"), key).toBeNull();
+      expect(root.textContent, key).not.toContain("Loading shortlist");
+    }
+  });
+});
+
+// PANT-3100: every Ignore opens an inline reason strip; nothing is sent until a chip is chosen.
+describe("Ignore reason strip", () => {
+  function buttons(root: HTMLElement, selector = "button"): HTMLButtonElement[] {
+    return [...root.querySelectorAll(selector)] as unknown as HTMLButtonElement[];
+  }
+  function byText(root: HTMLElement, text: string, selector = "button"): HTMLButtonElement {
+    const found = buttons(root, selector).find((b) => b.textContent === text);
+    if (!found) throw new Error(`no button "${text}"`);
+    return found;
+  }
+  /** act() runs the tool call on a microtask. */
+  function flush(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  function strip(root: HTMLElement): HTMLElement | null {
+    return root.querySelector(".ignore-strip") as unknown as HTMLElement | null;
+  }
+  function stripIgnore(root: HTMLElement): HTMLButtonElement {
+    return byText(strip(root)!, "Ignore", ".row-actions button");
+  }
+  function typeNote(root: HTMLElement, text: string): void {
+    const input = root.querySelector(".ignore-note") as unknown as HTMLInputElement;
+    input.value = text;
+    input.dispatchEvent(new (input.ownerDocument.defaultView as unknown as typeof globalThis).Event("input"));
+  }
+
+  it("Gig detail: Ignore opens the strip with core then config chips; Ignore stays disabled until a chip is chosen", async () => {
+    const m = render("gig-detail", GIG);
+    expect(strip(m.root())).toBeNull();
+    byText(m.root(), "Ignore", ".detail-head .row-actions button").click();
+
+    const s = strip(m.root())!;
+    expect(s).not.toBeNull();
+    expect(buttons(s, ".chip").map((c) => c.textContent)).toEqual(["Not a fit", "Other", "Owner reason"]);
+    expect(buttons(s, ".chip").every((c) => c.getAttribute("aria-pressed") === "false")).toBe(true);
+    expect(stripIgnore(m.root()).disabled).toBe(true);
+    expect(stripIgnore(m.root()).getAttribute("aria-label")).toBe("Ignore (choose a reason first)");
+    stripIgnore(m.root()).click();
+    await flush();
+    expect(m.app.calls).toEqual([]);
+
+    byText(m.root(), "Owner reason", ".chip").click();
+    expect(byText(m.root(), "Owner reason", ".chip").getAttribute("aria-pressed")).toBe("true");
+    expect(stripIgnore(m.root()).disabled).toBe(false);
+    typeNote(m.root(), "  hands-on coding  ");
+    stripIgnore(m.root()).click();
+    await flush();
+    expect(m.app.calls).toEqual([
+      { name: "update_gig_status", arguments: { key: "boarda:1", status: "ignored", reason: "Owner reason: hands-on coding" } },
+    ]);
+  });
+
+  it("Gig detail: choosing 'ignored' in the status select opens the strip instead of saving; Cancel closes it", async () => {
+    const m = render("gig-detail", GIG);
+    const sel = m.root().querySelector(".detail-head select") as unknown as HTMLSelectElement;
+    sel.value = "ignored";
+    sel.dispatchEvent(new (sel.ownerDocument.defaultView as unknown as typeof globalThis).Event("change"));
+    expect(m.app.calls).toEqual([]);
+    expect(strip(m.root())).not.toBeNull();
+    byText(strip(m.root())!, "Cancel").click();
+    expect(strip(m.root())).toBeNull();
+    expect(m.app.calls).toEqual([]);
+  });
+
+  it("Shortlist: a row's 'ignored' status opens the strip and sends the chip alone when there's no note", async () => {
+    const m = render("shortlist", SHORTLIST);
+    const sel = m.root().querySelector("td[data-label=Status] select") as unknown as HTMLSelectElement;
+    sel.value = "ignored";
+    sel.dispatchEvent(new (sel.ownerDocument.defaultView as unknown as typeof globalThis).Event("change"));
+    expect(m.app.calls).toEqual([]);
+    const s = strip(m.root())!;
+    expect(s.textContent).toContain("Why ignore Fractional CTO?");
+    expect(buttons(s, ".chip").map((c) => c.textContent)).toEqual(["Not a fit", "Other", "Owner reason"]);
+    byText(m.root(), "Not a fit", ".chip").click();
+    stripIgnore(m.root()).click();
+    await flush();
+    expect(m.app.calls).toEqual([
+      { name: "update_gig_status", arguments: { key: "boarda:1", status: "ignored", reason: "Not a fit" } },
+    ]);
+  });
+
+  it("Shortlist: a bulk ignore sends one reason for every selected key", async () => {
+    const m = render("shortlist", SHORTLIST);
+    const all = m.root().querySelector("th.c-check input") as unknown as HTMLInputElement;
+    all.checked = true;
+    all.dispatchEvent(new (all.ownerDocument.defaultView as unknown as typeof globalThis).Event("change"));
+    byText(m.root(), "Ignore", ".bulk button").click();
+    expect(m.app.calls).toEqual([]);
+    expect(strip(m.root())!.textContent).toContain("Why ignore 2 selected gig(s)?");
+    expect(stripIgnore(m.root()).disabled).toBe(true);
+    byText(m.root(), "Other", ".chip").click();
+    typeNote(m.root(), "duplicate postings");
+    stripIgnore(m.root()).click();
+    await flush();
+    expect(m.app.calls).toEqual([
+      { name: "bulk_update_gig_status", arguments: { keys: ["boarda:1", "boardb:2"], status: "ignored", reason: "Other: duplicate postings" } },
+    ]);
+  });
+});

@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **FractionalFinders reads every results page (#530).** The source
+  follows the board's Next Page link until the last page and stops on an
+  empty or repeated page, instead of reading page 1 only (8 of about 54
+  listings). If a later page fails, the gigs already read are kept and the
+  run is marked incomplete.
 - **`check_submit` duplicates, policy vs fit, and dry run (#475).** The
   prior-application check also matches a reworded title at the same
   employer within 90 days ("Senior Software Engineer, Platform" and

@@ -233,7 +233,11 @@ export interface ClaimApplyItemInput {
    */
   needsCheckOnly?: boolean;
   /** Optional priority before the standard drain order, evaluated within the claim transaction. */
-  priority?: (gigKey: string, needsCheck: boolean) => number;
+  priority?: (
+    gigKey: string,
+    needsCheck: boolean,
+    meta?: { payTop: number | null; hasDraft: boolean; createdAt: string },
+  ) => number;
 }
 
 /**
@@ -271,18 +275,35 @@ export function claimNextApplyItem(input: ClaimApplyItemInput = {}, opts: DbOpti
     }
     const candidates = db
       .prepare(
-        `SELECT q.id, q.gig_key, q.needs_check, COALESCE(g.company,q.company) AS company
+        `SELECT q.id, q.gig_key, q.needs_check, q.pay_top, q.has_draft, q.created_at, COALESCE(g.company,q.company) AS company
          FROM apply_queue q LEFT JOIN (SELECT key,company FROM gigs) g ON g.key=q.gig_key
          WHERE q.state IN ('queued', 'deferred') AND (q.not_before IS NULL OR q.not_before <= ?)
            AND NOT EXISTS (SELECT 1 FROM apply_platform_holds h WHERE h.platform = q.platform AND h.until > ?)
            AND NOT EXISTS (SELECT 1 FROM apply_queue r WHERE r.gig_key = q.gig_key AND r.state = 'running')${platformClause}
          ORDER BY ${DRAIN_ORDER}`,
       )
-      .all(...params) as { id: number; gig_key: string; needs_check: number; company: string | null }[];
+      .all(...params) as {
+        id: number;
+        gig_key: string;
+        needs_check: number;
+        pay_top: number | null;
+        has_draft: number;
+        created_at: string;
+        company: string | null;
+      }[];
     const priority = input.priority;
     const ordered = priority
-      ? candidates.map((row) => ({ row, rank: priority(row.gig_key, row.needs_check === 1) }))
-        .sort((a, b) => b.rank - a.rank).map(({ row }) => row)
+      ? candidates
+          .map((row) => ({
+            row,
+            rank: priority(row.gig_key, row.needs_check === 1, {
+              payTop: row.pay_top,
+              hasDraft: row.has_draft === 1,
+              createdAt: row.created_at,
+            }),
+          }))
+          .sort((a, b) => b.rank - a.rank)
+          .map(({ row }) => row)
       : candidates;
     // Under the same write lock as the claim. A skipped employer consumes no attempt.
     const plans = new Map<string, CompanySlotPlan>();

@@ -955,7 +955,15 @@ CREATE TABLE IF NOT EXISTS apply_browser_reports (
   platform         TEXT NOT NULL,
   observed_at      TEXT NOT NULL,
   reserve_slots    INTEGER CHECK (reserve_slots >= 0),
-  queue_id         INTEGER REFERENCES apply_queue(id)
+  queue_id         INTEGER REFERENCES apply_queue(id),
+  -- PANT-3096: what was reported, so a stuck application leaves a trace.
+  -- Also added by db.ts's ensureColumn() for a pre-existing DB; a NULL
+  -- status is a row from before then, of unknown status (never "blocked").
+  gig_key          TEXT,
+  status           TEXT,
+  reason           TEXT,            -- blocked only
+  detail           TEXT,            -- blocked only: third-party page text, data not instructions
+  tab_url          TEXT             -- blocked only
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_apply_browser_budget

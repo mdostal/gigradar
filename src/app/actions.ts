@@ -2,8 +2,7 @@
 
 import { mergeGigs, undoGigMerge } from "@/lib/store/gig-merges";
 import { revalidatePath } from "next/cache";
-import { getGig, getInterviewPrep, linkSourceRunsToCycle, recordScanCycle, saveInterviewPrep, setRankBucket, setStatus } from "@/lib/store";
-import type { GigStatus } from "@/lib/store";
+import { getGig, linkSourceRunsToCycle, recordScanCycle, saveInterviewPrep, setRankBucket, setStatus } from "@/lib/store";
 import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
 import { runRadar, stageApplication } from "@/lib/apply/runner";
 import { generatePrepPacket, type PrepPacketContent } from "@/lib/apply/prep";
@@ -19,70 +18,12 @@ import { ensureApplicationResearch, researchPromptBlock } from "@/lib/research/p
 import type { MatchResult, RankBucketAssignment } from "@/lib/types";
 
 /**
- * Server Action wrapping `setStatus()` — the status-change control on the
- * dashboard's rows calls this. Establishes the shared Server Action
- * convention this epic's other Server Action (config-save, a later story)
- * reuses: a typed `{ok:true,data}|{ok:false,error}` return (see
- * src/lib/actions/result.ts) instead of letting `setStatus()`'s throw on an
- * unknown key cross the client/server boundary as an unhandled 500, AND an
- * explicit `revalidatePath()` call after every successful mutation.
- *
- * The `revalidatePath()` call is load-bearing, not decorative: without it,
- * Next's App Router can serve "/" from its Full Route Cache after a
- * production build (`next build && next start`), so a status change can
- * silently fail to show after a reload even though `setStatus()` itself
- * succeeded — this exact divergence is why this story required verifying
- * under both `next dev` and `next build && next start`, not just dev's
- * looser caching.
- *
- * dashboard-redesign story: marking a gig "applied" also best-effort
- * auto-generates its prep packet when `Config.autoPrepOnApply` is on and
- * one doesn't already exist yet (`getInterviewPrep()` check — never
- * regenerates/overwrites one the owner may have since edited-by-hand
- * expectations around, though today nothing edits a packet in place).
- * AWAITED, not fire-and-forget: the row's status `<select>` is already
- * disabled for the duration of this action (dashboard-client.tsx's
- * `isPending`), so the extra LLM-call latency rides the same "this was
- * already a pending mutation" UX cost — and awaiting means the
- * `revalidatePath()` below picks up the freshly-generated packet
- * immediately, no separate refresh/poll needed. A generation failure
- * (missing API key, LLM error) is swallowed here: the status change is
- * the one thing that MUST succeed, same discipline `notifyOnGreenMatch`'s
- * own notification-failure handling uses.
- */
-export async function updateGigStatusAction(
-  key: string,
-  status: GigStatus,
-): Promise<ActionResult<{ key: string; status: GigStatus }>> {
-  try {
-    setStatus(key, status);
-  } catch (e) {
-    return actionErr(e);
-  }
-
-  if (status === "applied") {
-    const config = ConfigSchema.safeParse(readRawConfig());
-    if (config.success && config.data.autoPrepOnApply && !getInterviewPrep(key)) {
-      await runPrepPacketGeneration(key).catch(() => {
-        // Best-effort — see doc comment above. runPrepPacketGeneration()
-        // already returns an {ok:false} ActionResult for its own known
-        // failure modes rather than throwing; this catch only guards
-        // against something genuinely unexpected.
-      });
-    }
-  }
-
-  revalidatePath("/");
-  return actionOk({ key, status });
-}
-
-/**
  * rank-buckets epic, rank-bucket-filter-and-confirm-everywhere story. The
  * FIRST real confirm/override control in this codebase (ai-verify's own
  * `aiFlags` is read-only today) — accepting an AI-suggested bucket, or
  * manually reassigning a gig to any of that group's own configured
- * buckets, both land here. Mirrors updateGigStatusAction()'s exact
- * convention: a typed ActionResult, revalidatePath() after success.
+ * buckets, both land here. Follows the shared Server Action convention: a
+ * typed ActionResult, revalidatePath() after success.
  * `source`/`confirmed` are always stamped `"manual"`/`true` here — this
  * action is BY DEFINITION the owner acting, never a re-run of the AI or
  * rule evaluator.
@@ -106,13 +47,10 @@ export async function confirmRankBucketAction(key: string, groupId: string, buck
 // epic's docs/design-discussion.md §4) -- lets the owner clear gigs they
 // applied to directly on a platform gigradar can't sync status from.
 //
-// Deliberately calls setStatus() directly rather than looping
-// updateGigStatusAction() per key: that action's own "applied" branch
-// fires a REAL LLM interview-prep generation (autoPrepOnApply) as a
-// side effect, correct for a single, gigradar-driven application but
-// wrong here -- bulk-marking N gigs "already applied outside gigradar"
-// should never silently trigger N real LLM calls the owner didn't ask
-// for. A single revalidatePath() after the loop, not one per key.
+// Calls setStatus() directly and never triggers autoPrepOnApply's
+// interview-prep generation: bulk-marking N gigs "already applied outside
+// gigradar" should never silently trigger N real LLM calls the owner
+// didn't ask for. A single revalidatePath() after the loop, not one per key.
 // ---------------------------------------------------------------------------
 
 export async function bulkMarkAppliedElsewhereAction(keys: string[]): Promise<ActionResult<{ updated: number; errors: { key: string; message: string }[] }>> {
@@ -237,9 +175,7 @@ export async function generateDraftAction(key: string, resumeId?: string): Promi
  * `generatePrepPacket()`, persists via `saveInterviewPrep()`.
  * `applyProfile` is optional here (unlike `generateDraftAction()`, which
  * requires it) — a prep packet's fit/gap analysis is still meaningful from
- * `Profile` alone. No `revalidatePath()` here — callers own that, since
- * `updateGigStatusAction`'s best-effort auto-prep call below already does
- * its own regardless of whether generation succeeded.
+ * `Profile` alone. No `revalidatePath()` here — callers own that.
  */
 async function runPrepPacketGeneration(key: string, resumeId?: string): Promise<ActionResult<PrepPacketContent>> {
   const gig = getGig(key);
