@@ -30,11 +30,13 @@ function makeStore(name: string): { dataHome: string; configHome: string; dbPath
 }
 
 function runImport(env: Record<string, string>): { status: number | null; stderr: string } {
-  const base = Object.fromEntries(Object.entries(process.env).filter(([key]) => !(STORAGE_ENV_KEYS as readonly string[]).includes(key)));
+  const childEnv: NodeJS.ProcessEnv = { ...process.env, HOME: path.join(tmp, "home"), GIGRADAR_DISABLE_NOTIFICATIONS: "1" };
+  for (const key of STORAGE_ENV_KEYS) delete childEnv[key];
+  Object.assign(childEnv, env);
   const result = spawnSync(
     process.execPath,
     ["--experimental-sqlite", "--import", "tsx", "src/lib/sources/import-cli.ts", "--source", "gofractional", "--listings", listings],
-    { cwd: repoRoot, encoding: "utf8", env: { ...base, HOME: path.join(tmp, "home"), GIGRADAR_DISABLE_NOTIFICATIONS: "1", ...env } as NodeJS.ProcessEnv },
+    { cwd: repoRoot, encoding: "utf8", env: childEnv },
   );
   return { status: result.status, stderr: result.stderr };
 }
