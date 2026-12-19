@@ -156,6 +156,8 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "gigs", "board_match_score", "REAL");
   // PANT-1961: which board gave board_match_score; a merged board listing scores another source's gig.
   ensureColumn(db, "gigs", "board_match_source", "TEXT");
+  // PANT-3103: "title-only" when assessGig() judged a gig with no description; explain_gate shows why.
+  ensureColumn(db, "gigs", "assessment", "TEXT");
   ensureDraftsSubmittingStatus(db);
   ensureApplicantAnswersTopicShape(db);
   ensureColumn(db, "applicant_answers", "saved_by", "TEXT CHECK (saved_by IN ('owner', 'agent'))");

@@ -453,6 +453,7 @@ export async function runRadar(
         matchBand: flatMatchBand,
         matchedGroupBands: groupBands,
         matchedGroupProfileIds: groupProfileIds,
+        assessment: assessed.assessment,
         ...(Object.keys(aiFlags).length > 0 ? { aiFlags } : {}),
         ...(Object.keys(matchedRankBuckets).length > 0 ? { matchedRankBuckets } : {}),
         ...(flatRankBucket ? { rankBucket: flatRankBucket } : {}),

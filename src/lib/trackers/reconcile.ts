@@ -1,3 +1,4 @@
+import { assessGig } from "../apply/assess.js";
 import { TrackerCountGap, TrackerParseFailed } from "./count-gap.js";
 // The one reconciler every status tracker shares (#289): rows from a
 // board's applications page in, stage history out. It takes rows from
@@ -10,7 +11,7 @@ import { sentFromAddress } from "../apply/sent-from.js";
 import type { ApplicationStage } from "../store/application-stages.js";
 import { listingIdentity, recordApplication, recordApplicationEvent, setApplicationStage, setApplicationThread } from "../store/applications.js";
 import { getDb, withTransaction } from "../store/db.js";
-import { ensureGig, listGigAliases, listGigs, setOutcome, setStatus, type DbOption } from "../store/gigs.js";
+import { ensureGig, listGigAliases, listGigs, setOutcome, setStatus, type AssessOption, type DbOption } from "../store/gigs.js";
 import { recordTrackerRun, type TrackerRunSummary } from "../store/tracker-runs.js";
 import { saveTrackerSnapshot, type TrackerSnapshotVia } from "../store/tracker-snapshots.js";
 import type { StoredGig } from "../store/types.js";
@@ -196,7 +197,7 @@ export function recordParseFailedTrackerRun(trackerId: string, failure: TrackerP
   return result;
 }
 
-export interface ReconcileOptions extends DbOption {
+export interface ReconcileOptions extends DbOption, AssessOption {
   now?: string;
   /** The address the board account is registered to (#294), recorded on applications found there. */
   sentFrom?: string | null;
@@ -288,7 +289,7 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
           title: row.title.trim(),
           company: row.company.trim() || undefined,
           url: row.jobUrl ?? row.applicationUrl ?? tracker.listUrl,
-        }, { db, now });
+        }, { db, now, assess: opts.assess });
         gigKey = made.key;
         gigCreated = made.inserted;
         outcomeReason = null;
@@ -371,7 +372,7 @@ export function applyTrackerRows(tracker: StatusTracker, rows: readonly TrackerR
   return withTransaction(db, () => {
     // The snapshot holds what the page showed; what normalizeRow() derives is worked out again from it and `takenAt`.
     saveTrackerSnapshot({ trackerId: tracker.id, takenAt: readAt, via, rows }, { db });
-    const result = reconcileTrackerRows(tracker, normalized, { db, now: readAt, sentFrom: opts.sentFrom });
+    const result = reconcileTrackerRows(tracker, normalized, { db, now: readAt, sentFrom: opts.sentFrom, assess: opts.assess });
     result.outcome = "ok";
     recordTrackerRun({ trackerId: tracker.id, outcome: "ok", summary: summarizeTrackerSync(result), ranAt: readAt }, { db });
     return result;
@@ -412,7 +413,11 @@ export async function syncTracker(
   }
   const db = opts.db ?? getDb();
   const now = opts.now ?? new Date().toISOString();
-  const result = applyTrackerRows(tracker, rows, "fetch", { ...opts, db, now, sentFrom: opts.sentFrom ?? sentFromAddress(config, sourceId) });
+  const result = applyTrackerRows(tracker, rows, "fetch", {
+    ...opts, db, now, sentFrom: opts.sentFrom ?? sentFromAddress(config, sourceId),
+    // A gig first found on the board is judged like a scanned one (PANT-3103).
+    assess: opts.assess ?? ((gig) => assessGig(gig, config)),
+  });
   if (tracker.threads?.fetch) {
     try {
       const threads = await tracker.threads.fetch(source);

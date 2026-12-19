@@ -1330,7 +1330,21 @@ export interface Gig {
   rankBucket?: RankBucketAssignment;
   /** Every in-scope group's OWN `RankBucketAssignment` (`Record<groupId, RankBucketAssignment>`) — mirrors `matchedGroupBands`'s own per-group shape exactly. */
   matchedRankBuckets?: Record<string, RankBucketAssignment>;
+  /**
+   * a-imports-assessed (PANT-3103): what `assessGig()` had to judge.
+   * "title-only" when the gig had no description, so its tier, band and
+   * score come from the title alone; explain_gate shows that as a reason.
+   * Unset on a gig nothing assessed.
+   */
+  assessment?: GigAssessmentKind;
 }
+
+/** What a gig's assessment was based on: its description, or its title alone. */
+export type GigAssessmentKind = "full" | "title-only";
+
+/** The reason explain_gate gives for a title-only assessment. */
+export const TITLE_ONLY_ASSESSMENT_REASON =
+  "Title only: the listing had no description, so its tier, band and score were judged from the title alone.";
 
 /**
  * One LLM-drafted application: a cover message plus any structured answers

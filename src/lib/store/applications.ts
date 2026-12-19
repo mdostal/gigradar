@@ -8,7 +8,7 @@ import { sameCompanyRole } from "../apply/dedupe.js";
 import { jobIdentities, resolveJobUrl } from "../apply/job-url.js";
 import { getDb, withTransaction } from "./db.js";
 import { ensureTailoredResumeSchema, getTailoredResume, tailoredResumeIdFrom } from "./tailored-resumes.js";
-import { ensureGig, getGig, gigKey, setOutcome, setStatus, type DbOption } from "./gigs.js";
+import { ensureGig, getGig, gigKey, setOutcome, setStatus, type AssessOption, type DbOption } from "./gigs.js";
 import {
   gigStatusForStage,
   isApplicationStage,
@@ -455,6 +455,8 @@ export interface ImportedApplication {
   url: string;
   title: string;
   company?: string;
+  /** The listing's description, when the history has it: a new gig is judged on it (PANT-3103), else on the title alone. */
+  description?: string;
   /** With `externalId`, names the stored gig directly. Otherwise the gig is found by URL, or created under `import`. */
   sourceId?: string;
   externalId?: string;
@@ -504,7 +506,7 @@ export interface ImportedApplicationResult {
  * All or nothing: one bad row rejects the whole batch. Importing the same
  * rows again changes nothing.
  */
-export function importApplications(rows: readonly ImportedApplication[], opts: DbOption = {}): ImportedApplicationResult[] {
+export function importApplications(rows: readonly ImportedApplication[], opts: DbOption & AssessOption = {}): ImportedApplicationResult[] {
   const db = opts.db ?? getDb();
   return withTransaction(db, () => {
     const byUrl = gigsByListing(db);
@@ -523,7 +525,7 @@ export function importApplications(rows: readonly ImportedApplication[], opts: D
       // A row with one URL: an out-link or ATS link in it supplies the ATS URL, and a board listing the board URL.
       const fromUrl = resolveJobUrl(row.url);
       const urls = applicationUrls(row.atsUrl ?? fromUrl?.ats?.url, row.boardUrl ?? fromUrl?.boardUrl);
-      const { key, created: gigCreated } = gigForListing(row, byUrl, [urls.boardUrl, urls.atsUrl], { db });
+      const { key, created: gigCreated } = gigForListing(row, byUrl, [urls.boardUrl, urls.atsUrl], { db, assess: opts.assess });
 
       const recorded = !db.prepare("SELECT 1 FROM applications WHERE gig_key = ?").get(key);
       const application = recordApplication({
@@ -656,10 +658,10 @@ function gigsByListing(db: NonNullable<DbOption["db"]>): Map<string, string> {
  * and otherwise a new gig under the `import` source keyed by the URL.
  */
 function gigForListing(
-  row: { url: string; title: string; company?: string | null; sourceId?: string; externalId?: string },
+  row: { url: string; title: string; company?: string | null; description?: string | null; sourceId?: string; externalId?: string },
   byUrl: Map<string, string>,
   alsoUrls: (string | null)[],
-  opts: DbOption,
+  opts: DbOption & AssessOption,
 ): { key: string; created: boolean } {
   const db = opts.db ?? getDb();
   const identity = listingIdentity(row.url);
@@ -670,7 +672,11 @@ function gigForListing(
   if (key && getGig(key, { db })) return { key, created: false };
   const sourceId = row.sourceId ?? "import";
   const externalId = row.externalId ?? createHash("sha256").update(identity).digest("hex").slice(0, 16);
-  const made = ensureGig({ sourceId, externalId, title: row.title.trim(), company: row.company?.trim() || undefined, url: row.url }, { db });
+  const description = row.description?.trim() || undefined;
+  const made = ensureGig(
+    { sourceId, externalId, title: row.title.trim(), company: row.company?.trim() || undefined, url: row.url, ...(description && { description }) },
+    { db, assess: opts.assess },
+  );
   key = made.key;
   byUrl.set(identity, key);
   return { key, created: made.inserted };
@@ -697,7 +703,7 @@ function storedGigForApplicationUrls(db: NonNullable<DbOption["db"]>, urls: { bo
  */
 export function gigForApplicationUrls(
   input: { boardUrl?: string | null; atsUrl?: string | null; title?: string | null; company?: string | null },
-  opts: DbOption = {},
+  opts: DbOption & AssessOption = {},
 ): { key: string; created: boolean } {
   const db = opts.db ?? getDb();
   const urls = applicationUrls(input.atsUrl, input.boardUrl);
@@ -708,7 +714,7 @@ export function gigForApplicationUrls(
     if (found) return { key: found, created: false };
     const byUrl = gigsByListing(db);
     if (!input.title?.trim()) throw new Error("no stored gig matches that URL; give the job \"title\" (and \"company\") so one can be recorded");
-    return gigForListing({ url, title: input.title, company: input.company }, byUrl, [], { db });
+    return gigForListing({ url, title: input.title, company: input.company }, byUrl, [], { db, assess: opts.assess });
   });
 }
 

@@ -10,7 +10,8 @@ import { refreshQueuePay } from "./apply-queue.js";
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { matchGroups } from "../matching/group-match.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
-import type { Config, CompAnomaly, Gig, RankBucketAssignment } from "../types.js";
+import type { Config, CompAnomaly, Gig, GigAssessmentKind, RankBucketAssignment } from "../types.js";
+import type { GigAssessment } from "../apply/assess.js";
 import { getDb, withTransaction } from "./db.js";
 import { recordUndatedApplication, syncStageFromGigStatus, syncStageFromOutcome, writeStage, type StageChangeMeta, type StageSource } from "./application-stages.js";
 import type { GigFilter, GigStatus, OutcomeReason, ScanSummary, SourceScanBatch, StoredGig } from "./types.js";
@@ -57,6 +58,7 @@ interface GigRow {
   paywalled: number | null;
   board_match_score: number | null;
   board_match_source: string | null;
+  assessment: string | null;
   status: string;
   outcome_reason: string | null;
   outcome_source: StoredGig["outcomeSource"];
@@ -109,6 +111,7 @@ function toStoredGig(row: GigRow): StoredGig {
     ...(row.paywalled === 1 && { paywalled: true }),
     boardMatchScore: row.board_match_score ?? undefined,
     ...(row.board_match_score !== null && { boardMatchSource: row.board_match_source ?? row.source_id }),
+    ...(row.assessment !== null && { assessment: row.assessment as GigAssessmentKind }),
     status: row.status as GigStatus,
     outcomeSource: row.outcome_source ?? null,
     outcomeReason: (row.outcome_reason as OutcomeReason | null) ?? null,
@@ -281,6 +284,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     paywalled: gig.paywalled ? 1 : null,
     board_match_score: gig.boardMatchScore ?? null,
     board_match_source: gig.boardMatchScore !== undefined ? gig.sourceId : null,
+    assessment: gig.assessment ?? null,
     now,
   };
 
@@ -290,12 +294,12 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
          key, source_id, external_id, title, company, url, comp_anomaly, rate_min, rate_max, rate_unit,
          weekly_hours, remote, contract_to_hire, employment_type, stage, posted_at, description, raw, tier,
          matched_profile_ids, matched_group_ids, matched_group_tiers, ai_flags, match_score, matched_group_scores,
-         matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, closes_at, apply_url, location, board_match_score, board_match_source, paywalled, status, first_seen, last_seen, unavailable_since, reappeared_at
+         matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, closes_at, apply_url, location, board_match_score, board_match_source, paywalled, assessment, status, first_seen, last_seen, unavailable_since, reappeared_at
        ) VALUES (
          :key, :source_id, :external_id, :title, :company, :url, :comp_anomaly, :rate_min, :rate_max, :rate_unit,
          :weekly_hours, :remote, :contract_to_hire, :employment_type, :stage, :posted_at, :description, :raw, :tier,
          :matched_profile_ids, :matched_group_ids, :matched_group_tiers, :ai_flags, :match_score, :matched_group_scores,
-         :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, :closes_at, :apply_url, :location, :board_match_score, :board_match_source, :paywalled, 'new', :now, :now, NULL, NULL
+         :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, :closes_at, :apply_url, :location, :board_match_score, :board_match_source, :paywalled, :assessment, 'new', :now, :now, NULL, NULL
        )`,
     ).run(params);
     return { key, inserted: true, reappeared: false };
@@ -338,6 +342,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
          THEN board_match_score ELSE :board_match_score END,
        board_match_source = CASE WHEN :board_match_score IS NULL AND board_match_source IS NOT NULL AND board_match_source <> source_id
          THEN board_match_source ELSE :board_match_source END,
+       assessment = :assessment,
        last_seen = :now,
        unavailable_since = NULL,
        reappeared_at = CASE WHEN :was_unavailable THEN :now ELSE reappeared_at END
@@ -376,6 +381,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     paywalled: params.paywalled,
     board_match_score: params.board_match_score,
     board_match_source: params.board_match_source,
+    assessment: params.assessment,
     now: params.now,
     key: params.key,
     was_unavailable: wasUnavailable ? 1 : 0,
@@ -499,18 +505,45 @@ function flagClosedGig(db: DatabaseSync, gig: Gig, now: string, closeApplication
 }
 
 /**
+ * a-imports-assessed (PANT-3103): judges a gig the store is about to create.
+ * The tool layer passes `(gig) => assessGig(gig, config)`; the store never
+ * loads config itself, so without it the gig is stored unassessed.
+ */
+export interface AssessOption {
+  assess?: (gig: Gig) => GigAssessment;
+}
+
+/** `gig` stamped with its assessment, as a scan would store it before any AI step. */
+export function assessedGig(gig: Gig, a: GigAssessment): Gig {
+  return {
+    ...gig,
+    tier: a.tier,
+    matchedProfileIds: a.gate.matchedProfiles,
+    matchedGroupIds: a.matchedGroupIds,
+    matchedGroupTiers: a.groupTiers,
+    matchScore: a.score,
+    matchedGroupScores: a.groupScores,
+    matchBand: a.band,
+    matchedGroupBands: a.groupBands,
+    matchedGroupProfileIds: a.groupProfileIds,
+    assessment: a.assessment,
+  };
+}
+
+/**
  * Stores a gig that did not come from a scan (an application made
  * elsewhere, a row found on a board's tracker) if it is not stored yet.
  * Unlike `recordScan()` this never updates an existing row, never runs
  * delisting detection and records no scan: the gig is only there so an
  * application can refer to it.
  */
-export function ensureGig(gig: Gig, opts: DbOption & { now?: string } = {}): { key: string; inserted: boolean } {
+export function ensureGig(gig: Gig, opts: DbOption & AssessOption & { now?: string } = {}): { key: string; inserted: boolean } {
   const db = opts.db ?? getDb();
   const key = gigKey(gig.sourceId, gig.externalId);
   return withTransaction(db, () => {
     if (db.prepare("SELECT 1 FROM gigs WHERE key = ?").get(key)) return { key, inserted: false };
-    const stored = upsertOne(db, gig, opts.now ?? new Date().toISOString());
+    const toStore = opts.assess ? assessedGig(gig, opts.assess(gig)) : gig;
+    const stored = upsertOne(db, toStore, opts.now ?? new Date().toISOString());
     return { key: stored.key, inserted: stored.inserted };
   });
 }
