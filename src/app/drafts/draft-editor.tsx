@@ -30,12 +30,22 @@ export function DraftReview({ drafts }: { drafts: ReviewItem[] }) {
   );
 }
 
+type Wording = Pick<ReviewItem, "coverText" | "answers">;
+
+export function isDirty(saved: Wording, current: Wording): boolean {
+  return current.coverText !== saved.coverText
+    || Object.keys(saved.answers).some(key => current.answers[key] !== saved.answers[key]);
+}
+
 function DraftEditor({ gigKey, title, coverText, answers, onReview }: ReviewItem & { onReview: (result: string) => void }) {
+  // The last stored wording. A save adopts what the store kept, which the
+  // outbound check may have normalized, so Approve unlocks without a reload.
+  const [saved, setSaved] = useState({ coverText, answers });
   const [cover, setCover] = useState(coverText);
   const [responses, setResponses] = useState(answers);
   const [message, setMessage] = useState("");
   const [pending, start] = useTransition();
-  const dirty = cover !== coverText || Object.keys(answers).some(key => responses[key] !== answers[key]);
+  const dirty = isDirty(saved, { coverText: cover, answers: responses });
   const field = "block w-full rounded border border-theme-surface-border p-2 text-sm";
   const button = "rounded border border-theme-surface-border-strong px-3 py-2 disabled:opacity-50";
 
@@ -53,7 +63,12 @@ function DraftEditor({ gigKey, title, coverText, answers, onReview }: ReviewItem
       <div className="flex flex-wrap gap-2">
         <button className={button} disabled={!dirty} onClick={() => start(async () => {
           const result = await updateDraftContentAction(gigKey, { coverText: cover, answers: responses });
-          setMessage(result.ok ? "Saved" : result.error);
+          if (!result.ok) return setMessage(result.error);
+          const stored = result.data.saved;
+          setSaved(stored);
+          setCover(stored.coverText);
+          setResponses(stored.answers);
+          setMessage(isDirty(stored, { coverText: cover, answers: responses }) ? "Saved. Review the normalized text before approving." : "Saved");
         })}>Save edits</button>
         <button className={button} disabled={dirty} onClick={() => start(async () => {
           const result = await setDraftStatusAction(gigKey, "approved");

@@ -15,6 +15,7 @@ import { IssuesClient } from "./issues/issues-client";
 import { OpenInT3Link } from "./open-in-t3-link";
 import { HashDetails } from "./fallback/hash-details";
 import { SessionAlerts } from "./session-alerts";
+import { InsideT3, OutsideT3 } from "./t3-mode";
 
 // The minimal local fallback page (PANT-1559, docs/t3-integration.md "The
 // minimal local fallback page"), shown as "Today". Action first (needs you,
@@ -221,8 +222,15 @@ export default async function FallbackPage() {
           Ready to send
         </h2>
         <p className="text-sm text-theme-text-dim">
-          Approved drafts. Copy one into the real application form, then mark it submitted. Drafts are written and approved
-          from T3.
+          Approved drafts. Copy one into the real application form, then mark it submitted.{" "}
+          <OutsideT3>Drafts are written and approved from T3.</OutsideT3>
+          <InsideT3>
+            Edit and approve drafts in the{" "}
+            <Link className="underline hover:text-theme-text" href="/t3/drafts?embed=janus&t3=1">
+              Drafts
+            </Link>{" "}
+            tab.
+          </InsideT3>
         </p>
         <ApprovedDrafts items={approved} />
       </section>
