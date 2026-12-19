@@ -179,6 +179,14 @@ consent prompt covers every write.
 No app for metrics (visual replies cover it), setup (questions cover it)
 or issues (a list in the thread is enough; a fourth app can come later).
 
+Every registered app now renders in a thread (PANT-3094): Shortlist, Gig
+detail, Draft review, Weekly account review, **Today** (`open_today`:
+Needs-you issues, retainer and invoice alerts, plugin health) and
+**Engagements** (`open_engagements`: retainer burn, drift findings,
+contracts, invoices, obligations). Today and Engagements are read-only.
+`src/mcp/__tests__/app-screens.test.ts` renders each one from a fixture
+under happy-dom and fails on a throw or the banner error.
+
 Limits to design around, from `html-renders.md`: apps stay viewable after
 a turn but only respond while the agent session runs. They need Codex or
 Claude Code 2.1.301+. Navigating away from the app's own page stops it,
