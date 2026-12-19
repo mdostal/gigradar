@@ -158,7 +158,7 @@ export default async function ApplyPage() {
               <p className="mt-1 text-sm"><strong className="capitalize">{recommendation.choice}</strong> · {recommendation.reason}</p>
               {saved.override && <p className="mt-1 text-sm">Your choice · <strong className="capitalize">{saved.override}</strong></p>}
               <details className="mt-2">
-                <summary className="cursor-pointer text-sm">Change cover letter settings</summary>
+                <summary className="min-h-6 cursor-pointer py-0.5 text-sm">Change cover letter settings</summary>
                 <form action={saveLetterSettingsAction} className="mt-2 flex flex-wrap items-end gap-3">
                   <input type="hidden" name="id" value={item.id} />
                   <label className="grid gap-1 text-sm">Form
