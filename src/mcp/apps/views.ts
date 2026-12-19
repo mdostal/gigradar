@@ -23,6 +23,31 @@ import { getDraftView, type DraftView } from "../tools/drafts.js";
 import { gateViewFor, queryGigs, statusSummary, type GateView, type ListGigsArgs } from "../tools/gigs.js";
 import { notFound } from "../tool-kit.js";
 
+/**
+ * The Ignore strip's generic reason chips (PANT-3100). The owner's own
+ * reasons come from config `ignoreReasons` and follow these; nothing
+ * owner-specific belongs here.
+ */
+export const CORE_IGNORE_REASONS = [
+  "Not a fit",
+  "Pay or terms don't work",
+  "Location or hours don't work",
+  "Already applied elsewhere",
+  "Posting closed",
+  "Other",
+] as const;
+
+/** Core chips, then config `ignoreReasons` (trimmed, non-blank, de-duplicated). */
+export function ignoreReasonChips(raw: Record<string, unknown>): string[] {
+  const extra = Array.isArray(raw.ignoreReasons) ? raw.ignoreReasons : [];
+  const chips: string[] = [...CORE_IGNORE_REASONS];
+  for (const r of extra) {
+    const text = typeof r === "string" ? r.trim() : "";
+    if (text && !chips.includes(text)) chips.push(text);
+  }
+  return chips;
+}
+
 /** A shortlist table holds at most this many rows; the rest is reported as `truncatedFrom`. */
 export const SHORTLIST_ROW_LIMIT = 200;
 
@@ -66,6 +91,8 @@ export interface ShortlistView {
   groupId: string | null;
   groups: { id: string; label: string }[];
   rankBuckets: string[];
+  /** Reason chips for the Ignore strip: core presets, then config `ignoreReasons`. */
+  ignoreReasons: string[];
   glance: {
     tierCounts: Record<Tier | "none", number>;
     newCount: number;
@@ -149,6 +176,7 @@ export async function shortlistView(args: ShortlistArgs = {}, nowMs: number = Da
     groupId: args.groupId ?? null,
     groups: configGroups(raw),
     rankBuckets: extractRankBucketLabels(raw, rankGroupId),
+    ignoreReasons: ignoreReasonChips(raw),
     glance: {
       tierCounts,
       newCount,
@@ -171,6 +199,8 @@ export interface GigDetailView {
   rankBuckets: string[];
   rankBucket: RankBucketAssignment | null;
   rankGroupId: string | null;
+  /** Reason chips for the Ignore strip: core presets, then config `ignoreReasons`. */
+  ignoreReasons: string[];
   draftStatus: DraftStatus | null;
   prep: ReturnType<typeof getInterviewPrep> | null;
 }
@@ -190,6 +220,7 @@ export function gigDetailView(key: string, groupId?: string): GigDetailView {
     rankBuckets: rankGroupId ? extractRankBucketLabels(rawConfig, rankGroupId) : [],
     rankBucket: resolveDisplayRankBucket(found, rankGroupId ?? undefined) ?? null,
     rankGroupId,
+    ignoreReasons: ignoreReasonChips(rawConfig),
     draftStatus: getDraft(key)?.status ?? null,
     prep: getInterviewPrep(key) ?? null,
   };
