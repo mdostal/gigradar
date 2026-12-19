@@ -150,6 +150,24 @@ export function writeRecipe(sourceId: string, recipe: CustomSourceRecipe): void 
  * "zero matched elements" as the sole zero-case signal, and "every matched
  * element missing title or url" as the malformed-recipe signal.
  */
+/**
+ * A listing href made absolute against the page it was read from, without
+ * its fragment, so a relative and an absolute link to the same listing key
+ * the same gig (PANT-3060: they used to make duplicates, and each scan
+ * archived the other form as gone). `null` when it isn't an http(s) URL.
+ */
+export function absoluteListingUrl(href: string, pageUrl: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(href.trim(), pageUrl);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  url.hash = "";
+  return url.toString();
+}
+
 export async function extractWithRecipe(page: Page, sourceId: string, recipe: CustomSourceRecipe): Promise<Gig[] | null> {
   // A cached recipe's listItemSelector is trusted CSS by the time it reaches
   // here — deriveRecipeAndExtract() validates before ever writing one to
@@ -167,7 +185,8 @@ export async function extractWithRecipe(page: Page, sourceId: string, recipe: Cu
   const gigs: Gig[] = [];
   for (const item of items) {
     const title = (await item.locator(recipe.titleSelector).first().textContent().catch(() => null))?.trim();
-    const url = await item.locator(recipe.urlSelector).first().getAttribute("href").catch(() => null);
+    const href = await item.locator(recipe.urlSelector).first().getAttribute("href").catch(() => null);
+    const url = href ? absoluteListingUrl(href, page.url()) : null;
     if (!title || !url) continue;
 
     const gig: Gig = { sourceId, externalId: url, title, url };
@@ -185,27 +204,33 @@ export async function extractWithRecipe(page: Page, sourceId: string, recipe: Cu
 const MAX_PAGES = 5;
 
 /**
- * If `recipe.nextPageSelector` is set, clicks it and re-extracts via
+ * Tried when the recipe names no next-page control: the standard markup for
+ * one. A board without it is read as a single page, as before.
+ */
+export const GENERIC_NEXT_PAGE_SELECTOR = 'a[rel="next"], a[aria-label="Next"], a[aria-label="Next page"], button[aria-label="Next page"]';
+
+/**
+ * Clicks `recipe.nextPageSelector` (or `GENERIC_NEXT_PAGE_SELECTOR`) and re-extracts via
  * `extractWithRecipe()` (the SAME recipe, never a fresh LLM call) up to
  * `MAX_PAGES` times, merging results with `firstPageGigs` and deduping by
  * `externalId` (a listing plausibly repeated across pages). Returns
- * `firstPageGigs` unchanged when the recipe has no `nextPageSelector` —
+ * `firstPageGigs` unchanged when no next-page control is visible —
  * pagination is additive, never required.
  *
  * Stops (returning whatever's been collected so far, never throwing) the
  * moment the next-page control is absent/not visible, a click on it fails,
  * or a subsequent page's `extractWithRecipe()` call returns `null` (that
  * page no longer matches the recipe — likely the end of real results, not
- * a hard error worth aborting the whole fetch over).
+ * a hard error worth aborting the whole fetch over), or a page adds no
+ * listing not already seen (a control that doesn't really page).
  */
 export async function followPagination(page: Page, sourceId: string, recipe: CustomSourceRecipe, firstPageGigs: Gig[]): Promise<Gig[]> {
-  if (!recipe.nextPageSelector) return firstPageGigs;
-
+  const nextPageSelector = recipe.nextPageSelector ?? GENERIC_NEXT_PAGE_SELECTOR;
   const byExternalId = new Map<string, Gig>();
   for (const g of firstPageGigs) byExternalId.set(g.externalId, g);
 
   for (let pagesFollowed = 1; pagesFollowed < MAX_PAGES; pagesFollowed++) {
-    const nextLink = page.locator(recipe.nextPageSelector);
+    const nextLink = page.locator(nextPageSelector);
     const visible = await nextLink.first().isVisible().catch(() => false);
     if (!visible) break;
 
@@ -218,12 +243,17 @@ export async function followPagination(page: Page, sourceId: string, recipe: Cus
 
     const pageGigs = await extractWithRecipe(page, sourceId, recipe);
     if (!pageGigs) break;
+    let added = 0;
     for (const g of pageGigs) {
-      if (!byExternalId.has(g.externalId)) byExternalId.set(g.externalId, g);
+      if (!byExternalId.has(g.externalId)) {
+        byExternalId.set(g.externalId, g);
+        added++;
+      }
     }
+    if (added === 0) break;
   }
 
-  return [...byExternalId.values()];
+  return byExternalId.size === firstPageGigs.length ? firstPageGigs : [...byExternalId.values()];
 }
 
 /**
@@ -339,8 +369,11 @@ export async function deriveRecipeAndExtract(
     derivedAt: new Date().toISOString(),
   };
 
-  const gigs: Gig[] = parsed.listings.map((l) => {
-    const gig: Gig = { sourceId, externalId: l.url, title: l.title, url: l.url };
+  const pageUrl = page.url();
+  const gigs: Gig[] = parsed.listings.flatMap((l) => {
+    const url = absoluteListingUrl(l.url, pageUrl);
+    if (!url) return [];
+    const gig: Gig = { sourceId, externalId: url, title: l.title, url };
     if (l.company) gig.company = l.company;
     if (l.rateUnit && (l.rateMin !== undefined || l.rateMax !== undefined)) {
       gig.rate = { unit: l.rateUnit, ...(l.rateMin !== undefined && { min: l.rateMin }), ...(l.rateMax !== undefined && { max: l.rateMax }) };
@@ -351,7 +384,7 @@ export async function deriveRecipeAndExtract(
     if (l.postedAt) gig.postedAt = l.postedAt;
     const closesAt = normalizeClosesAt(l.closesAt);
     if (closesAt) gig.closesAt = closesAt;
-    return gig;
+    return [gig];
   });
 
   return { gigs, recipe };

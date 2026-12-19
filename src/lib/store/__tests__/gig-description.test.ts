@@ -15,3 +15,11 @@ it("keeps a stored description when a later scan has none, and takes a new one",
   scan({ ...card, description: "Run Kafka and Pulsar for the robot fleet." });
   expect(getGig("linkedin-feed:101", { db: temp.db() })?.description).toBe("Run Kafka and Pulsar for the robot fleet.");
 });
+
+it("keeps a stored company when a later scan lists the gig without one, and takes a new one (PANT-3060)", () => {
+  scan({ ...card, company: "Acme Robotics" } as typeof card);
+  scan(card);
+  expect(getGig("linkedin-feed:101", { db: temp.db() })?.company).toBe("Acme Robotics");
+  scan({ ...card, company: "Acme Robotics Inc." } as typeof card);
+  expect(getGig("linkedin-feed:101", { db: temp.db() })?.company).toBe("Acme Robotics Inc.");
+});

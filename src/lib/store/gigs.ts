@@ -307,7 +307,8 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
   // subset of `params` this UPDATE actually references — not the full insert shape.
   db.prepare(
     `UPDATE gigs SET
-       title = :title, company = :company, url = :url,
+       -- Likewise a scan that lists it without a company (a cached recipe with no company selector) keeps the stored one (PANT-3060).
+       title = :title, company = CASE WHEN coalesce(trim(:company), '') = '' THEN company ELSE :company END, url = :url,
        comp_anomaly = :comp_anomaly, rate_min = :rate_min, rate_max = :rate_max, rate_unit = :rate_unit,
        weekly_hours = :weekly_hours, remote = :remote, contract_to_hire = :contract_to_hire,
        employment_type = :employment_type,

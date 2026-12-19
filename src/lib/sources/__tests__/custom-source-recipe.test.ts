@@ -39,6 +39,7 @@ import {
   deriveRecipeAndExtract,
   extractWithRecipe,
   followPagination,
+  GENERIC_NEXT_PAGE_SELECTOR,
   readRecipe,
   writeRecipe,
   type CustomSourceRecipe,
@@ -122,8 +123,8 @@ describe("extractWithRecipe: pure Playwright selector walk, ZERO LLM calls", () 
     };
   }
 
-  function makeFakePage(items: ReturnType<typeof makeFakeItem>[]) {
-    return { locator: vi.fn().mockReturnValue({ all: vi.fn().mockResolvedValue(items) }) };
+  function makeFakePage(items: ReturnType<typeof makeFakeItem>[], url = "https://example.com/jobs") {
+    return { url: () => url, locator: vi.fn().mockReturnValue({ all: vi.fn().mockResolvedValue(items) }) };
   }
 
   it("extracts Gig[] via selectors, calling the LLM ZERO times", async () => {
@@ -163,6 +164,20 @@ describe("extractWithRecipe: pure Playwright selector walk, ZERO LLM calls", () 
     expect(gigs?.[0]?.title).toBe("Fractional CFO");
   });
 
+  it("makes a relative href absolute against the page and drops its fragment, so both forms key one gig", async () => {
+    const page = makeFakePage(
+      [makeFakeItem("Fractional CFO", "/jobs/1#apply"), makeFakeItem("Fractional CTO", "https://example.com/jobs/2"), makeFakeItem("Mail", "mailto:x@example.com")],
+      "https://example.com/jobs?page=1",
+    );
+
+    const gigs = await extractWithRecipe(page as never, "monster", FAKE_RECIPE);
+
+    expect(gigs?.map((g) => [g.externalId, g.url])).toEqual([
+      ["https://example.com/jobs/1", "https://example.com/jobs/1"],
+      ["https://example.com/jobs/2", "https://example.com/jobs/2"],
+    ]);
+  });
+
   it("omits company when the recipe has no companySelector", async () => {
     const recipeNoCompany: CustomSourceRecipe = { listItemSelector: ".job-card", titleSelector: "h3", urlSelector: "a", derivedAt: FAKE_RECIPE.derivedAt };
     const page = makeFakePage([makeFakeItem("Fractional CFO", "https://example.com/1")]);
@@ -180,6 +195,7 @@ function fakeRecipeResult(listings: unknown[], recipe: Record<string, unknown> |
 /** `locator(...).count()` resolves for every selector by default (simulates a real, valid CSS selector) -- pass a rejecting override to simulate the LLM reporting prose instead of a selector. */
 function fakePage(html: string, locatorCount: () => Promise<number> = () => Promise.resolve(1)) {
   return {
+    url: () => "https://example.com/jobs",
     content: vi.fn().mockResolvedValue(html),
     locator: vi.fn().mockReturnValue({ count: locatorCount }),
   };
@@ -197,6 +213,16 @@ function promptSentToLLM(): string {
 describe("deriveRecipeAndExtract: single-shot LLM call, raw HTML", () => {
   beforeEach(() => {
     mockGenerateText.mockResolvedValue(fakeRecipeResult([]));
+  });
+
+  it("makes each listing's url absolute against the page and drops a listing with no http(s) url", async () => {
+    mockGenerateText.mockResolvedValueOnce(
+      fakeRecipeResult([{ title: "Fractional CFO", url: "/jobs/1" }, { title: "Bad", url: "javascript:void(0)" }]),
+    );
+
+    const { gigs } = await deriveRecipeAndExtract(fakePage("<body></body>") as never, "monster", undefined, FAKE_CREDENTIAL);
+
+    expect(gigs).toEqual([{ sourceId: "monster", externalId: "https://example.com/jobs/1", title: "Fractional CFO", url: "https://example.com/jobs/1" }]);
   });
 
   it("returns both gigs and a recipe parsed from the mocked model's structured output", async () => {
@@ -342,7 +368,7 @@ describe("followPagination", () => {
           const items = (pagesOfItems[currentPage] ?? []).map(makeItem);
           return { all: vi.fn().mockResolvedValue(items) };
         }
-        if (selector === PAGINATED_RECIPE.nextPageSelector) {
+        if (selector === PAGINATED_RECIPE.nextPageSelector || selector === GENERIC_NEXT_PAGE_SELECTOR) {
           const isLastConfiguredPage = currentPage >= pagesOfItems.length - 1;
           const hasNext = isLastConfiguredPage ? (opts.hasNextOnLastConfiguredPage ?? false) : true;
           return { first: () => ({ isVisible: vi.fn().mockResolvedValue(hasNext), click: nextLinkClick }) };
@@ -350,12 +376,13 @@ describe("followPagination", () => {
         throw new Error(`unexpected page selector in test double: ${selector}`);
       }),
       waitForLoadState,
+      url: () => "https://example.com/jobs",
     };
 
     return { page, nextLinkClick, waitForLoadState };
   }
 
-  it("returns firstPageGigs unchanged (no navigation at all) when the recipe has no nextPageSelector", async () => {
+  it("returns firstPageGigs unchanged (no navigation at all) when no next-page control is visible", async () => {
     const recipeNoPagination: CustomSourceRecipe = { listItemSelector: ".job-card", titleSelector: "h3", urlSelector: "a", derivedAt: PAGINATED_RECIPE.derivedAt };
     const { page, nextLinkClick } = makeFakePaginationPage([[{ title: "A", href: "https://example.com/a" }]]);
     const firstPageGigs = [{ sourceId: "monster", externalId: "https://example.com/a", title: "A", url: "https://example.com/a" }];
@@ -377,6 +404,30 @@ describe("followPagination", () => {
     const result = await followPagination(page as never, "monster", PAGINATED_RECIPE, firstPageGigs);
 
     expect(result.map((g) => g.externalId).sort()).toEqual(["https://example.com/a", "https://example.com/b", "https://example.com/c"]);
+  });
+
+  it("falls back to a standard rel=next/aria-label control when the recipe names none", async () => {
+    const recipeNoPagination: CustomSourceRecipe = { listItemSelector: ".job-card", titleSelector: "h3", urlSelector: "a", derivedAt: PAGINATED_RECIPE.derivedAt };
+    const { page } = makeFakePaginationPage([[], [{ title: "B", href: "/b" }]]);
+    const firstPageGigs = [{ sourceId: "monster", externalId: "https://example.com/a", title: "A", url: "https://example.com/a" }];
+
+    const result = await followPagination(page as never, "monster", recipeNoPagination, firstPageGigs);
+
+    expect(page.locator).toHaveBeenCalledWith(GENERIC_NEXT_PAGE_SELECTOR);
+    expect(result.map((g) => g.externalId)).toEqual(["https://example.com/a", "https://example.com/b"]);
+  });
+
+  it("stops when a followed page adds no listing not already seen", async () => {
+    const { page, nextLinkClick } = makeFakePaginationPage(
+      [[], [{ title: "A", href: "https://example.com/a" }], [{ title: "C", href: "https://example.com/c" }]],
+      { hasNextOnLastConfiguredPage: true },
+    );
+    const firstPageGigs = [{ sourceId: "monster", externalId: "https://example.com/a", title: "A", url: "https://example.com/a" }];
+
+    const result = await followPagination(page as never, "monster", PAGINATED_RECIPE, firstPageGigs);
+
+    expect(nextLinkClick).toHaveBeenCalledTimes(1);
+    expect(result).toEqual(firstPageGigs);
   });
 
   it("stops when the next-page control is no longer visible", async () => {
