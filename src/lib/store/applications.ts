@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { sameCompanyRole } from "../apply/dedupe.js";
 import { jobIdentities, resolveJobUrl } from "../apply/job-url.js";
-import { getDb, withTransaction } from "./db.js";
+import { getDb, withRolledBackSavepoint, withTransaction } from "./db.js";
 import { ensureTailoredResumeSchema, getTailoredResume, tailoredResumeIdFrom } from "./tailored-resumes.js";
 import { ensureGig, getGig, gigKey, setOutcome, setStatus, type DbOption } from "./gigs.js";
 import {
@@ -509,16 +509,7 @@ export function importApplications(rows: readonly ImportedApplication[], opts: D
   return withTransaction(db, () => {
     const byUrl = gigsByListing(db);
     return rows.map((row, index) => {
-      const where = `import row ${index + 1}`;
-      const identity = listingIdentity(row.url);
-      if (!identity) throw new Error(`${where}: "url" must be the real http(s) listing or application URL`);
-      if (!row.title?.trim()) throw new Error(`${where}: "title" is required`);
-      if (!row.channel?.trim()) throw new Error(`${where}: "channel" is required`);
-      if (row.submittedAt !== undefined && Number.isNaN(Date.parse(row.submittedAt))) throw new Error(`${where}: "submittedAt" is not a date`);
-      if (row.stage !== undefined && !isApplicationStage(row.stage)) throw new Error(`${where}: unknown stage "${String(row.stage)}"`);
-      if ((row.sourceId === undefined) !== (row.externalId === undefined)) {
-        throw new Error(`${where}: "sourceId" and "externalId" go together`);
-      }
+      checkImportedApplication(row, index);
 
       // A row with one URL: an out-link or ATS link in it supplies the ATS URL, and a board listing the board URL.
       const fromUrl = resolveJobUrl(row.url);
@@ -547,6 +538,83 @@ export function importApplications(rows: readonly ImportedApplication[], opts: D
       return { gigKey: key, gigCreated, recorded, stage };
     });
   });
+}
+
+/** Throws, naming the row, when an import row cannot be recorded. */
+function checkImportedApplication(row: ImportedApplication, index: number): void {
+  const where = `import row ${index + 1}`;
+  if (!listingIdentity(row.url)) throw new Error(`${where}: "url" must be the real http(s) listing or application URL`);
+  if (!row.title?.trim()) throw new Error(`${where}: "title" is required`);
+  if (!row.channel?.trim()) throw new Error(`${where}: "channel" is required`);
+  if (row.submittedAt !== undefined && Number.isNaN(Date.parse(row.submittedAt))) throw new Error(`${where}: "submittedAt" is not a date`);
+  if (row.stage !== undefined && !isApplicationStage(row.stage)) throw new Error(`${where}: unknown stage "${String(row.stage)}"`);
+  if ((row.sourceId === undefined) !== (row.externalId === undefined)) {
+    throw new Error(`${where}: "sourceId" and "externalId" go together`);
+  }
+}
+
+/** One row of an application ledger, as `reconcileApplicationLedger()` reports it. */
+export interface LedgerRowReport {
+  /** Its position among the rows given, from 1. */
+  row: number;
+  url: string;
+  title: string;
+  company: string | null;
+  submittedAt: string | null;
+  /** `matched`: an application on record names it; `missing`: none does. */
+  status: "matched" | "missing";
+  /** How the application on record was found; null when missing. */
+  matchedBy: RecordedApplicationMatch["by"] | null;
+  /** The application on record it matched, or the one this run recorded for it; null in a dry run's missing rows. */
+  gigKey: string | null;
+  /** This run recorded it (never in a dry run). */
+  recorded: boolean;
+}
+
+export interface LedgerReconcileResult {
+  dryRun: boolean;
+  matched: number;
+  missing: number;
+  recorded: number;
+  rows: LedgerRowReport[];
+}
+
+/**
+ * Compares an application ledger (rows a bulk run or another tool wrote down
+ * as sent, #537) with the store: each row is matched to an application on
+ * record by URL, else by company and role (`findRecordedApplication()`). A
+ * matched row is left as it is, so a near-duplicate of a recorded application
+ * is never recorded twice. A missing row is recorded through
+ * `importApplications()` with its own date and `import` as where it was
+ * learned. Rows are taken in order, so a later row that repeats an earlier
+ * missing one matches it. A dry run reports the same outcome and keeps
+ * nothing. All or nothing: one bad row rejects the batch.
+ */
+export function reconcileApplicationLedger(
+  rows: readonly ImportedApplication[],
+  opts: DbOption & { dryRun?: boolean; windowDays?: number } = {},
+): LedgerReconcileResult {
+  const db = opts.db ?? getDb();
+  const dryRun = opts.dryRun === true;
+  rows.forEach(checkImportedApplication);
+  const reconcile = () => rows.map((row, index): LedgerRowReport => {
+    const base = { row: index + 1, url: row.url, title: row.title, company: row.company ?? null, submittedAt: row.submittedAt ?? null };
+    const match = findRecordedApplication(
+      { urls: [row.url, row.atsUrl, row.boardUrl], company: row.company, title: row.title, at: row.submittedAt },
+      { db, windowDays: opts.windowDays },
+    );
+    if (match) return { ...base, status: "matched", matchedBy: match.by, gigKey: match.gigKey, recorded: false };
+    const [imported] = importApplications([row], { db });
+    return { ...base, status: "missing", matchedBy: null, gigKey: dryRun ? null : imported!.gigKey, recorded: !dryRun && imported!.recorded };
+  });
+  const report = dryRun ? withRolledBackSavepoint(db, reconcile) : withTransaction(db, reconcile);
+  return {
+    dryRun,
+    matched: report.filter((r) => r.status === "matched").length,
+    missing: report.filter((r) => r.status === "missing").length,
+    recorded: report.filter((r) => r.recorded).length,
+    rows: report,
+  };
 }
 
 /** What an import may add to an application already on record: only fields nobody filled. */
