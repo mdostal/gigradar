@@ -2900,6 +2900,25 @@ the application's stage.
   `recordApplication()`, the apply loop, `attemptSubmit()`,
   `record_application` / `mark_draft_submitted` and imports. They are what
   `checkPriorApplication()` matches a later URL on.
+- **Where it was found and where it was sent** (PANT-3110,
+  `src/lib/accounts/application-tags.ts`). `channel` is free text and is
+  never changed; three more columns read it into fixed vocabularies.
+  `discovery_board` is a platform descriptor id or `unknown`.
+  `apply_platforms` is a JSON array of `platformForUrl()` ids, entry hop
+  first (`["talenthop","greenhouse"]`). `tags_provenance` says what they
+  were read from: `recorded` (written with the application),
+  `backfill-channel`, `backfill-url`, `backfill-source` or `unknown`.
+  `recordApplication()` (and `importApplications()`, `record_application`,
+  `import_applications`) stores the caller's `discoveryBoard` /
+  `applyPlatforms` first, and otherwise what the pure
+  `deriveApplicationTags(row, gig, {aliases})` reads: the channel
+  (`tracker:<id>`, `applied-<x>`, `a>b`, `a/b`, hosts, any case), then
+  the ATS or gig URL for the apply hop and the board or gig URL for the
+  board, then the gig's source. Nothing known gives `unknown` and `[]`;
+  the record is never refused for it. A retry fills the tags of a row
+  that has none and never overwrites them. `ensureColumn()` adds the
+  columns to an older database and leaves its rows NULL; filling those is
+  the backfill's job (PANT-3111).
 - **Migration.** `ensureApplicationLedger()` (`db.ts`) adds the two columns
   to an older database and `backfillStageHistory()` writes the history of
   every application that has none: `applied` at its submission time, then
@@ -3568,6 +3587,13 @@ The section is optional; ids are unique.
   A site that is not built in calls `registerPlatform()` from the user
   layer; a source id no descriptor claims gets a bare descriptor named after
   it, so a custom source still gets an account without a core edit.
+  A descriptor may list `aliases` (names a channel uses for it:
+  `angellist`, `wwr`, `linkedin-easy-apply`) and `hosts` beyond its
+  `home`. `resolveBoardId(nameOrHost, aliases?)` matches, case-insensitively,
+  an id, then an alias or source id, then a host (subdomains included),
+  then `Config.platformAliases`: `{ "<board id>": { "aliases": [...],
+  "hosts": [...] } }`, where the owner names boards no descriptor claims.
+  Nothing matched is `undefined`; the core lists no private board.
 - **Health** (`health.ts`, pure) is derived, never stored: the session of
   each linked source (`inspectSession()`: readiness and expiry), the last
   run of each linked tracker (`latestTrackerRuns()`, stale after
