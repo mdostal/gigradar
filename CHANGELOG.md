@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **`list_accounts` and `update_account` answer short (#557).** By
+  default `list_accounts` returns one row per account (id, platform,
+  sign-in method, overall health), invalid entries and missing-account
+  offers by platform, instead of the whole registry with every platform
+  descriptor (over 100K characters). Pass `id` for one account's entry,
+  health signals, program states and platform descriptor, or
+  `detail: true` for everything. `update_account` returns only the entry it
+  wrote, or `{id, removed}`. Workday is one entry whose `tenants` lists
+  every employer tenant; a second Workday entry is refused with the id to
+  extend.
 - **Axial Search gigs carry a company (#533).** The source reads the
   employer from a stored listing's detail page (JobPosting
   `hiringOrganization`) when it names someone other than Axial Search,

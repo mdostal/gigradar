@@ -247,7 +247,7 @@ describe("MCP list_accounts / update_account", () => {
     try {
       const account = { ...testAccount, signIn: { method: "password", credentialRef: brokerRef } };
       expect((await client.callTool({ name: "update_account", arguments: { account } })).isError).toBeFalsy();
-      expect((JSON.parse(text(await client.callTool({ name: "list_accounts", arguments: {} }))) as { accounts: unknown[] }).accounts).toEqual([account]);
+      expect((JSON.parse(text(await client.callTool({ name: "list_accounts", arguments: { id: account.id } }))) as { account: unknown }).account).toEqual(account);
 
       const fake = await client.callTool({ name: "update_account", arguments: { account: { ...account, signIn: { method: "password", credentialRef: `pantheon:${SECRET_VALUE}` } } } });
       expect(fake.isError).toBe(true);
