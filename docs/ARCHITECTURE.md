@@ -799,8 +799,9 @@ interactive filtering:
   surface it, render it as escaped text (React's default) or a JSON dump
   through `JSON.stringify()`, never as raw HTML.
 
-Each row's status <select> calls the `updateGigStatusAction` Server Action
-(below) on change.
+Each row's status <select> called the `updateGigStatusAction` Server Action
+(below) on change. That action lost its last caller and was deleted in
+PANT-3100; status changes now go through the MCP tools.
 
 ## Server Actions — the shared `{ok,error}` + `revalidatePath()` convention
 
@@ -812,7 +813,7 @@ action) for every Server Action in this app to follow, including
    `src/lib/actions/result.ts` exports `ActionResult<T> = { ok: true; data: T }
    | { ok: false; error: string }` plus `actionOk()`/`actionErr()` helpers. A
    Server Action wraps its mutation in try/catch and returns this shape —
-   e.g. `updateGigStatusAction` (`src/app/actions.ts`) catches `setStatus()`
+   e.g. the former `updateGigStatusAction` caught `setStatus()`
    throwing on an unknown key and returns `{ ok: false, error }` instead of
    letting Next surface an opaque unhandled 500 to the client. Callers always
    branch on `result.ok` rather than wrapping the call in their own
@@ -3829,6 +3830,23 @@ Not done yet: the scheduler does not drain the queue (PANT-1877), nothing
 enqueues matches automatically, the browser the runner opens has no saved
 sign-in session, and the runner has only been exercised against saved
 fixtures, not a live site.
+
+### Stuck applications
+
+`listStuckApplications` in `src/lib/apply/stuck.ts` derives one episode per gig
+from browser reports, attempt history and the queue. A `blocked` or
+`needs-answer` report, a parked `needs-answer` item, a `needs-human` attempt
+or an explicit T3 relay stop qualifies immediately. A `started` report or
+running attempt without an outcome qualifies after `apply.stuckAfterMinutes`
+(default 20, minimum 1). Open owner work pauses the timeout.
+
+A filled report, a submitted attempt or an application recorded for that gig
+at or after the episode start ends the episode. A reasoned ignore or abandoned
+owner work also clears the alert. The next sweep reconciles open error issues
+by `stuck:<gigKey>:<episodeStartedAt>`. Browser blocker reports and T3 handoffs
+trigger a sweep immediately. The scheduler sweeps every five minutes even
+when discovery is off. Read-only MCP views merge current evidence with saved
+issues without creating alerts. Only fixed messages reach desktop notifications.
 
 ## Public research gate (`src/lib/research/public-info.ts`, PANT-2754)
 

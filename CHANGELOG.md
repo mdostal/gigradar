@@ -14,6 +14,12 @@ All notable changes to this project are documented in this file.
   a review week and item ref, never a URL, title, company or page text), to
   open the page in a T3 side tab. With no agent session the app says to
   start it and press again.
+- **Axial Search gigs carry a company (#533).** The source reads the
+  employer from a stored listing's detail page (JobPosting
+  `hiringOrganization`) when it names someone other than Axial Search,
+  at most 15 pages a scan. A listing that names no employer is stored as
+  "Undisclosed client (via Axial Search)" instead of an empty company, so
+  per-employer caps, dedupe and the platform chart see it.
 - **FractionalFinders reads every results page (#530).** The source
   follows the board's Next Page link until the last page and stops on an
   empty or repeated page, instead of reading page 1 only (8 of about 54

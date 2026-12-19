@@ -1,8 +1,6 @@
 // GigRadar MCP Apps: openInT3Tab (PANT-3095). Every link in the apps asks the
 // agent to open the page in a visible T3 side tab; none reaches the system
-// browser. In T3 desktop app.openLink goes to shell.openExternal, which opens
-// the owner's desktop browser, outside the signed-in T3 tab where boards must
-// be worked (RULE 0).
+// browser. T3 desktop routes external links outside the signed-in tab (RULE 0).
 // Concatenated by src/mcp/apps/html.ts (viewSource()) into one function scope
 // with ui/app.js, which defines app, state and render() used here at click
 // time. Plain browser JavaScript, no imports.
@@ -15,8 +13,7 @@
 //   sent.
 // - This file is the only caller of app.sendMessage in the view code, and it
 //   calls no tool: the agent does the writes after reading the message.
-// - There is no Copy link: a copied URL can reach a browser that is not the
-//   signed-in T3 tab.
+// - Keep URLs out of the clipboard as well as chat.
 
 var T3_TAB_NO_SESSION = "The agent session isn't running. Start it, then press again.";
 var T3_TAB_NOT_SENT = "Not sent.";

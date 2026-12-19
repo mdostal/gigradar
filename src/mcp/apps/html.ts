@@ -13,10 +13,12 @@
 //
 // The view code is several plain classic-script files (PANT-3092), joined by
 // viewSource() in the fixed order of VIEW_FILES inside one strict-mode
-// function so they share one scope: shared helpers first (ui/components/*.js),
-// then ui/screens/*.js, then the bootstrap
-// ui/app.js, which holds state, h(), callTool, banners and the SCREENS
-// table. No imports between the files and no bundler.
+// function so they share one scope: the shared components first
+// (ui/components/*.js: h() and svg() in dom.js, the one STATUS table in
+// status.js, then the pure builders that read it, PANT-3093), then
+// ui/screens/*.js, then the bootstrap ui/app.js, which holds state,
+// callTool, banners and the SCREENS table. No imports between the files and
+// no bundler.
 //
 // Every app shares one document; `data-app` on <html> picks the screen
 // through SCREENS, and a key with no screen shows a banner error. Gig detail
@@ -77,7 +79,14 @@ function escapeForInlineTag(code: string, tag: "script" | "style"): string {
  * then the screens, then the bootstrap last (it renders on load, so the
  * top-level values the screens define must already be set).
  */
-const VIEW_FILES = [
+export const VIEW_FILES = [
+  "components/dom.js",
+  "components/status.js",
+  "components/levelPill.js",
+  "components/stuckCard.js",
+  "components/lightsTable.js",
+  "components/platformLevelChart.js",
+  "components/limitRow.js",
   "components/openInT3Tab.js",
   "screens/shortlist.js",
   "screens/gig.js",

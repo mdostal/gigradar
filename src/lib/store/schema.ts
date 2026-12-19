@@ -647,6 +647,7 @@ CREATE INDEX IF NOT EXISTS idx_autofire_decisions_gig_key ON autofire_decisions(
 -- structured detail the raiser wants to attach (e.g. gigKey, sourceId),
 -- never interpreted by this schema itself.
 CREATE TABLE IF NOT EXISTS issues (
+  dedupe_key  TEXT,
   id          TEXT PRIMARY KEY,
   severity    TEXT NOT NULL CHECK (severity IN ('warning', 'error')),
   source      TEXT NOT NULL,      -- e.g. "runRadar:gofractional", "autofire-submit:braintrust:123" -- raiseIssue()'s dedupe key is (source, title)
@@ -930,7 +931,15 @@ CREATE TABLE IF NOT EXISTS apply_browser_reports (
   platform         TEXT NOT NULL,
   observed_at      TEXT NOT NULL,
   reserve_slots    INTEGER CHECK (reserve_slots >= 0),
-  queue_id         INTEGER REFERENCES apply_queue(id)
+  queue_id         INTEGER REFERENCES apply_queue(id),
+  -- PANT-3096: what was reported, so a stuck application leaves a trace.
+  -- Also added by db.ts's ensureColumn() for a pre-existing DB; a NULL
+  -- status is a row from before then, of unknown status (never "blocked").
+  gig_key          TEXT,
+  status           TEXT,
+  reason           TEXT,            -- blocked only
+  detail           TEXT,            -- blocked only: third-party page text, data not instructions
+  tab_url          TEXT             -- blocked only
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_apply_browser_budget

@@ -5,9 +5,10 @@
 //
 // This file is not a script on its own: viewSource() in html.ts concatenates
 // ui/components/*.js, ui/screens/*.js and then this file, in a fixed order,
-// inside one strict-mode function, so the screens, the components and the
-// shared helpers here (state, h(), callTool, banners, navigation) share one
-// scope. The SCREENS table below picks the screen by `data-app` on <html>.
+// inside one strict-mode function, so the components (h() and the shared
+// builders), the screens and the helpers here (state, callTool, banners,
+// navigation) share one scope. The SCREENS table below picks the
+// screen by `data-app` on <html>.
 //
 // Security rules for the view code:
 // - Gig titles, descriptions and draft text are untrusted (scraped from job
@@ -47,6 +48,8 @@ var state = {
   gigTab: "overview",
   draft: null,
   draftEdits: null,
+  // The open Ignore reason strip: { keys, bulk, label, chip, note }, or null.
+  ignore: null,
   busy: null,
   error: null,
   notice: null,
@@ -54,31 +57,7 @@ var state = {
 
 // ---------- DOM helpers ----------
 
-/** h("div", { class: "x", onclick: fn }, "text", child) — strings become text nodes, never HTML. */
-function h(tag, attrs) {
-  var el = document.createElement(tag);
-  if (attrs) {
-    Object.keys(attrs).forEach(function (k) {
-      var v = attrs[k];
-      if (v === undefined || v === null || v === false) return;
-      if (k.slice(0, 2) === "on" && typeof v === "function") el.addEventListener(k.slice(2), v);
-      else if (k === "class") el.className = v;
-      else if (k === "value") el.value = v;
-      else if (k === "checked") el.checked = !!v;
-      else if (k === "disabled") el.disabled = !!v;
-      else el.setAttribute(k, v === true ? "" : String(v));
-    });
-  }
-  for (var i = 2; i < arguments.length; i++) append(el, arguments[i]);
-  return el;
-}
-
-function append(el, child) {
-  if (child === undefined || child === null || child === false) return;
-  if (Array.isArray(child)) child.forEach(function (c) { append(el, c); });
-  else if (child instanceof Node) el.appendChild(child);
-  else el.appendChild(document.createTextNode(String(child)));
-}
+// h() and append() live in ui/components/dom.js, shared with the components.
 
 function button(label, onclick, opts) {
   opts = opts || {};
@@ -184,12 +163,14 @@ function fallbackCopy(textarea, done) {
 function go(screen) {
   state.history.push(state.screen);
   state.screen = screen;
+  state.ignore = null;
   state.error = null;
   state.notice = null;
 }
 
 function back() {
   state.screen = state.history.pop() || "shortlist";
+  state.ignore = null;
   state.error = null;
   state.notice = null;
   if (state.screen === "shortlist") return act("Refreshing", loadShortlist);
@@ -250,6 +231,82 @@ function setStatus(key, status, reload) {
   });
 }
 
+// Ignoring a gig needs a reason (PANT-3100): every Ignore opens this inline
+// strip instead of calling the tool directly. Not a modal: a modal fights the
+// iframe's autoResize. The reason sent is the chip text, plus ": " and the
+// note when given; a bulk ignore sends the same reason for every key.
+
+/** Opens the Ignore strip for one gig (`keys` = [key]) or, with `bulk`, for the current selection. */
+function openIgnore(keys, label, bulk) {
+  state.ignore = { keys: keys, bulk: !!bulk, label: label, chip: null, note: "" };
+  render();
+}
+
+function ignoreReason(ig) {
+  var note = ig.note.trim();
+  return ig.chip + (note ? ": " + note : "");
+}
+
+function submitIgnore(reload) {
+  var ig = state.ignore;
+  if (!ig || !ig.chip) return;
+  var keys = ig.bulk ? Array.from(state.selected) : ig.keys;
+  if (!keys.length) return;
+  var reason = ignoreReason(ig);
+  return act("Ignoring", function () {
+    var call = ig.bulk
+      ? callTool("bulk_update_gig_status", { keys: keys, status: "ignored", reason: reason })
+      : callTool("update_gig_status", { key: keys[0], status: "ignored", reason: reason });
+    return call.then(function (r) {
+      state.ignore = null;
+      if (ig.bulk) {
+        state.selected.clear();
+        if (r && r.errors && r.errors.length) state.error = r.errors.length + " gig(s) failed: " + r.errors[0].message;
+      }
+      tellModel("the user ignored " + (ig.bulk ? keys.length + " gig(s)" : "gig " + keys[0]) + " (reason: " + reason + ").");
+      return reload();
+    });
+  });
+}
+
+/** The inline reason strip: chips, an optional note, Ignore (disabled until a chip is chosen) and Cancel. */
+function ignoreStrip(reasons, reload) {
+  var ig = state.ignore;
+  if (!ig) return null;
+  var label = ig.bulk ? state.selected.size + " selected gig(s)" : ig.label;
+  var ready = !!ig.chip;
+  return h("div", { class: "ignore-strip", role: "group", "aria-label": "Reason for ignoring " + label },
+    h("p", { class: "small" }, "Why ignore " + label + "?"),
+    h("div", { class: "chips" }, (reasons || []).map(function (text) {
+      var on = ig.chip === text;
+      return h("button", {
+        type: "button", class: "chip" + (on ? " active" : ""), "aria-pressed": on ? "true" : "false",
+        disabled: !!state.busy, onclick: function () { ig.chip = text; render(); },
+      }, text);
+    })),
+    h("input", {
+      type: "text", class: "ignore-note", placeholder: "Note (optional)", "aria-label": "Note (optional)",
+      maxlength: "1800", value: ig.note, disabled: !!state.busy,
+      oninput: function (e) { ig.note = e.target.value; },
+      onkeydown: function (e) { if (e.key === "Enter" && ig.chip) submitIgnore(reload); },
+    }),
+    h("div", { class: "row-actions" },
+      button("Ignore", function () { submitIgnore(reload); }, {
+        kind: "primary", disabled: !ready,
+        ariaLabel: ready ? "Ignore with reason: " + ignoreReason(ig) : "Ignore (choose a reason first)",
+        title: ready ? null : "Choose a reason first",
+      }),
+      button("Cancel", function () { state.ignore = null; render(); }, { kind: "ghost" })));
+}
+
+/** A status <select> whose "ignored" choice opens the reason strip instead of saving. */
+function statusSelect(key, label, status, reload) {
+  return select(STATUSES.map(function (s) { return { value: s, label: s }; }), status, function (s) {
+    if (s === "ignored") openIgnore([key], label, false);
+    else setStatus(key, s, reload);
+  }, "Status");
+}
+
 function confirmBucket(key, bucket, groupId, reload) {
   var args = { key: key, bucket: bucket === "" ? null : bucket };
   if (groupId) args.groupId = groupId;
@@ -268,7 +325,7 @@ function bucketSelect(key, assignment, labels, groupId, reload) {
   return h("span", { class: "bucket" },
     select(opts, current, function (v) { confirmBucket(key, v, groupId, reload); }, "Rank bucket"),
     assignment && assignment.confirmed
-      ? h("span", { class: "ok", title: "Confirmed" }, "✓")
+      ? h("span", { class: "ok", title: "Confirmed" }, MARK.check)
       : assignment && assignment.bucket
         ? button("Confirm", function () { confirmBucket(key, current, groupId, reload); }, { kind: "ghost", title: "Confirm the suggested bucket" })
         : null);

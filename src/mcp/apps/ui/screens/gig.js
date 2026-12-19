@@ -4,7 +4,7 @@
 // helpers used here. Plain browser JavaScript, no imports. Untrusted text
 // goes into the DOM through textContent or form values only.
 
-var OUTCOME_ICON = { pass: "✓", fail: "✗", skipped: "–", info: "i" };
+var OUTCOME_ICON = { pass: MARK.check, fail: "✗", skipped: "–", info: "i" };
 
 function renderGig() {
   var v = state.gig;
@@ -19,18 +19,20 @@ function renderGig() {
       v.tier ? badge(v.tier, v.tier) : badge("untiered"),
       badge(v.band, v.band === "in-band" ? null : "muted"),
       badge(fmtRate(gig.rate)),
-      gig.compAnomaly ? badge("⚠ " + gig.compAnomaly.status, "warn") : null,
+      gig.compAnomaly ? badge(MARK.warn + " " + gig.compAnomaly.status, "warn") : null,
       v.scamAlert ? badge(v.scamAlert.userDisposition === "dismissed" ? "Dismissed" : v.scamAlert.verdict === "high_risk" ? "🔴 Scam Alert" : v.scamAlert.verdict === "caution" ? "🟡 Caution / Verify" : "🟢 Verified", v.scamAlert.userDisposition === "dismissed" ? "muted" : "warn") : null,
       gig.weeklyHours ? badge(gig.weeklyHours + " h/wk") : null,
       gig.remote === true ? badge("remote") : gig.remote === false ? badge("on-site") : null,
       gig.unavailableSince ? badge("delisted " + fmtDate(gig.unavailableSince), "warn") : null),
     h("div", { class: "row-actions" },
-      h("label", { class: "inline" }, "Status ", select(STATUSES.map(function (s) { return { value: s, label: s }; }), gig.status, function (s) { setStatus(gig.key, s, reload); }, "Status")),
+      h("label", { class: "inline" }, "Status ", statusSelect(gig.key, gig.title, gig.status, reload)),
+      gig.status !== "ignored" ? button("Ignore", function () { openIgnore([gig.key], gig.title, false); }, { kind: "ghost", title: "Ignore this gig (asks for a reason)" }) : null,
       v.rankBuckets.length ? h("label", { class: "inline" }, "Rank bucket ", bucketSelect(gig.key, v.rankBucket, v.rankBuckets, v.rankGroupId, reload)) : null,
       button("Open job page ↗", function () { openInT3Tab({ kind: "job", gigKey: gig.key }); }, { kind: "ghost" }),
       v.draftStatus
         ? button("Review draft (" + v.draftStatus + ")", function () { openDraft(gig.key); }, { kind: "primary" })
-        : button("Generate draft", function () { generateDraft(gig.key); }, { kind: "primary", disabled: v.tier === "red", title: v.tier === "red" ? "Red-tier gigs aren't drafted" : "Write an application draft (LLM; asks for approval)" })));
+        : button("Generate draft", function () { generateDraft(gig.key); }, { kind: "primary", disabled: v.tier === "red", title: v.tier === "red" ? "Red-tier gigs aren't drafted" : "Write an application draft (LLM; asks for approval)" })),
+    ignoreStrip(v.ignoreReasons, reload));
 
   var tabs = h("div", { class: "tabs", role: "tablist" },
     tabButton("overview", "Gate and description"),
