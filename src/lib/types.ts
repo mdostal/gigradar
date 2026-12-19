@@ -587,6 +587,12 @@ export interface Config {
     /** Days without movement. Zero disables the corresponding rule. */
     nudgeAfterDays?: number;
     ghostAfterDays?: number;
+    /**
+     * Close (stage `expired`) an application whose posting closed. Omitted
+     * => false: once applied, a closed posting does not change the stage.
+     * When true, each closure closes it once; a writer that moves it back
+     * afterwards is not overridden.
+     */
     closeWhenPostingCloses?: boolean;
   };
   /**

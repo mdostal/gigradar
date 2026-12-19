@@ -10,7 +10,10 @@ import type { DbOption } from "./gigs.js";
 import { listNetworkingFollowUps } from "./networking.js";
 
 const DAY = 86_400_000;
-const defaults = { nudgeAfterDays: 7, ghostAfterDays: 30, closeWhenPostingCloses: true };
+// A closed posting leaves an application's stage alone unless the owner opts
+// in with closeWhenPostingCloses: a role that stops taking applicants has not
+// decided on the ones it has.
+const defaults = { nudgeAfterDays: 7, ghostAfterDays: 30, closeWhenPostingCloses: false };
 export type DueRules = NonNullable<Config["applicationDue"]>;
 
 interface Deadline {
@@ -186,10 +189,15 @@ export function applyApplicationDueRules(rules: DueRules, now: number, opts: DbO
     const waiting = new Set(listApplicationDue(rules, now, { db })
       .filter((item) => item.kind === "waiting").map((item) => item.gigKey));
     const ghostDays = rules.ghostAfterDays ?? defaults.ghostAfterDays;
+    const expiredSince = db.prepare(`SELECT 1 FROM application_stage_history
+      WHERE gig_key = ? AND kind = 'stage' AND to_stage = 'expired' AND at >= ?`);
     for (const app of activeApplications({ db })) {
       if (app.stage === "offer") continue;
       const closedAt = app.unavailableSince ?? app.postingClosedAt;
-      if ((rules.closeWhenPostingCloses ?? defaults.closeWhenPostingCloses) && closedAt && closedAt <= new Date(now).toISOString()) {
+      // One closure closes the application once: when another writer has
+      // moved it back since, that later word stands (no daily flip-flop).
+      if ((rules.closeWhenPostingCloses ?? defaults.closeWhenPostingCloses) && closedAt && closedAt <= new Date(now).toISOString()
+        && !expiredSince.get(app.gigKey, closedAt)) {
         setApplicationStage(app.gigKey, "expired", { source: "scan", at: closedAt, evidence: "Posting closed" }, { db });
       } else if (waiting.has(app.gigKey) && app.stage !== "ghosted" && ghostDays > 0 && Date.parse(app.lastMovementAt) + ghostDays * DAY <= now) {
         setApplicationStage(app.gigKey, "ghosted", { source: "automation", at: new Date(now).toISOString(), evidence: "No recent movement" }, { db });
