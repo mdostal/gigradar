@@ -44,6 +44,7 @@ import {
 } from "./engine/index.js";
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { configuredAsk, postedAsk, privatePayPriority } from "./pay.js";
+import { computeSlotBudget, type ApplyPolicyConfig } from "./pacing.js";
 import { nextApplyItem, platformDailyCap, platformForUrl, recordApplyResult, remainingToday } from "./queue.js";
 import { resolveSubmitMode } from "./submit-policy.js";
 import { profileReuseNotice } from "../accounts/ats.js";
@@ -612,13 +613,19 @@ export function resumeAfterHumanVerification(
 /**
  * Runs queued applications for one platform until there is nothing more to
  * do right now: the queue is empty, the daily cap is reached, the platform
- * said to stop for the day, or `max` items ran.
+ * said to stop for the day, `maxSubmitted` applications were submitted, or
+ * `max` items ran.
  */
 export async function drainApplyQueue(
-  opts: ApplyLoopOptions & { max?: number; /** Called after each item, so a caller can report progress as it happens. */ onStep?(step: Extract<ApplyLoopStep, { ran: true }>): void },
+  opts: ApplyLoopOptions & { max?: number; maxSubmitted?: number; /** Called after each item, so a caller can report progress as it happens. */ onStep?(step: Extract<ApplyLoopStep, { ran: true }>): void },
 ): Promise<{ steps: Extract<ApplyLoopStep, { ran: true }>[]; stopped: { reason: string; detail: string; availableAt: string | null } }> {
   const steps: Extract<ApplyLoopStep, { ran: true }>[] = [];
   const max = opts.max ?? 50;
+  const maxSubmitted = opts.maxSubmitted;
+  if (maxSubmitted !== undefined && maxSubmitted <= 0) {
+    return { steps, stopped: { reason: "slot-budget", detail: "slot submission budget is 0", availableAt: null } };
+  }
+  let submitted = 0;
   while (steps.length < max) {
     const step = await runNextApplication(opts);
     if (!step.ran) return { steps, stopped: { reason: step.reason, detail: step.detail, availableAt: step.availableAt } };
@@ -626,6 +633,12 @@ export async function drainApplyQueue(
     opts.onStep?.(step);
     if (step.result.status === "rate-limited") {
       return { steps, stopped: { reason: "rate-limited", detail: step.result.reasons[0] ?? "the platform said to stop for today", availableAt: step.deferredUntil } };
+    }
+    if (!step.ignored && step.result.status === "submitted") {
+      submitted += 1;
+      if (maxSubmitted !== undefined && submitted >= maxSubmitted) {
+        return { steps, stopped: { reason: "slot-budget", detail: `submitted ${submitted} of ${maxSubmitted} slot budget`, availableAt: null } };
+      }
     }
   }
   return { steps, stopped: { reason: "max", detail: `ran ${max} items`, availableAt: null } };
@@ -736,9 +749,23 @@ export interface ApplyPlatformOverview {
   parked: number;
   deferred: number;
   done: number;
-  /** Applications allowed per rolling day, or null for no cap. */
+  /** Effective automated applications allowed per window (after reserve buffer), or null for no cap. */
   dailyCap: number | null;
-  /** Left under the cap right now, or null for no cap. */
+  /** Configured hard daily cap before reserve buffer, or null for no cap. */
+  hardDailyCap: number | null;
+  /** Safety reserve slots kept back from `hardDailyCap`, or null for no cap. */
+  reserveBuffer: number | null;
+  /** Cap counting window (`rolling-24h` or `utc-day`), or null for no cap. */
+  resetWindow: "rolling-24h" | "utc-day" | null;
+  /** Configured daily apply runs for pacing. */
+  runsPerDay: number;
+  /** Current 1-based local daily slot index (`1..runsPerDay`). */
+  slotIndex: number;
+  /** Cumulative automated target through the current slot, or null for no cap. */
+  cumulativeTarget: number | null;
+  /** Recommended applications for the current slot (including unused carryover), or null for no cap. */
+  slotBudget: number | null;
+  /** Left under the effective daily cap right now, or null for no cap. */
   remainingToday: number | null;
   /** The platform told us to stop until this time, if it did. */
   holdUntil: string | null;
@@ -764,13 +791,14 @@ function careerGraphContext(question: string, opts: DbOption) {
 }
 
 /** Everything the dashboard and the MCP overview show: the queue by platform, what waits on the owner, and the tally. */
-export function applyOverview(config: Pick<Config, "apply" | "applyProfile">, opts: DbOption & { now?: string; sinceIso?: string } = {}) {
+export function applyOverview(config: ApplyPolicyConfig & Partial<Pick<Config, "applyProfile">>, opts: DbOption & { now?: string; sinceIso?: string; timezone?: string } = {}) {
   const now = opts.now ?? new Date().toISOString();
   const queue = listApplyQueue({}, { db: opts.db });
   const platforms = new Map<string, ApplyPlatformOverview>();
   const signals = new Map(listApplyPlatformSignals(now, { db: opts.db }).map((signal) => [signal.platform, signal]));
   for (const platform of new Set([...queue.map((item) => item.platform), ...signals.keys()])) {
     const signal = signals.get(platform);
+    const budget = computeSlotBudget({ platform, config, now, timezone: opts.timezone }, { db: opts.db });
     platforms.set(platform, {
       platform,
       queued: 0,
@@ -779,6 +807,13 @@ export function applyOverview(config: Pick<Config, "apply" | "applyProfile">, op
       deferred: 0,
       done: 0,
       dailyCap: platformDailyCap(platform, config),
+      hardDailyCap: budget.hardDailyCap,
+      reserveBuffer: budget.reserveBuffer,
+      resetWindow: budget.resetWindow,
+      runsPerDay: budget.runsPerDay,
+      slotIndex: budget.slotIndex,
+      cumulativeTarget: budget.cumulativeTarget,
+      slotBudget: budget.slotBudget,
       remainingToday: remainingToday(platform, config, { db: opts.db, now }),
       holdUntil: getPlatformHold(platform, { db: opts.db, now }),
       reserveSlots: signal?.reserveSlots ?? null,

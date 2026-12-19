@@ -629,8 +629,8 @@ export interface Config {
     carryOverDays?: number;
   };
   /**
-   * Opt-in: when true, marking a gig "applied" (dashboard's status change,
-   * updateGigStatusAction) best-effort auto-generates and persists its
+   * Opt-in: when true, marking a gig "applied" (the dashboard's former
+   * status-change action, removed in PANT-3100; nothing triggers it now) best-effort auto-generates and persists its
    * interview prep packet (generatePrepPacket()/saveInterviewPrep(), same
    * call the dashboard's own "Generate prep packet" button makes) if one
    * doesn't already exist — never regenerates an existing one, never blocks
@@ -648,6 +648,13 @@ export interface Config {
    * codebase does; dashboard-redesign story, product-review-followups epic.
    */
   autoPrepOnApply?: boolean;
+  /**
+   * Extra reason chips for the MCP Apps' Ignore strip, shown after the
+   * core generic presets (src/mcp/apps/views.ts). Each 1-80 characters, at
+   * most 20. Ignoring a gig through the status tools needs a reason; these
+   * are the owner's own common ones, so they live in config, not core.
+   */
+  ignoreReasons?: string[];
   /**
    * Opt-in, per-`(sourceId, tier)` real submission automation
    * (graduated-auto-fire-trust epic) — see `src/lib/apply/autofire.ts`'s
@@ -940,14 +947,56 @@ export interface SubmitPolicyConfig {
 
 /** A cap on applications to one platform. */
 export interface PlatformRateLimit {
-  /** Most applications submitted on the platform in any rolling 24 hours. 0 switches the platform off. */
+  /** Hard daily limit on the platform. 0 switches the platform off. */
   perDay: number;
+  /** Safety buffer kept in reserve out of `perDay` (e.g. perDay 35, reserveBuffer 3 => 32 effective/day). Omitted => 0. */
+  reserveBuffer?: number;
+  /** How the platform's daily allowance resets. Default "rolling-24h" ("utc-day" for LinkedIn Easy Apply). */
+  resetWindow?: "rolling-24h" | "utc-day";
+}
+
+/** Multi-run daily pacing settings (`Config.apply.pacing`). Every field is optional with 4x/day paced defaults. */
+export interface ApplyPacingConfig {
+  /** How many daily slices to spread each platform's effective daily budget across (1-12). Default 4. */
+  runsPerDay?: number;
+  /** Spread each platform's daily budget across runs instead of draining the whole day in one batch. Default true. */
+  spreadAcrossRuns?: boolean;
+  /** Carry unused budget from earlier slots in the same day forward into later slots (never exceeding effective daily cap). Default true. */
+  carryoverUnused?: boolean;
+  /** Run paced apply immediately after each scheduled crawl/scan + rescore cycle. Default true when pacing is enabled. */
+  runAfterScan?: boolean;
+  /** Local wall-clock times (HH:mm in profile.timezone) defining the daily slots, e.g. ["08:00", "11:00", "14:00", "17:00"]. */
+  slotTimes?: string[];
+}
+
+/** Continuous rescoring, freshness boost, and low-fit/stale eviction settings (`Config.apply.ranking`). */
+export interface ApplyRankingConfig {
+  /** Re-evaluate queued items' tier, rate band, fit score, and staleness before applying. Default true. */
+  rescoreBeforeApply?: boolean;
+  /** Newly-seen or posted roles within this many hours receive a freshness boost. Default 12. */
+  freshnessBoostHours?: number;
+  /** Relative weight for match fit score / tier in composite queue priority. Default 0.45. */
+  fitWeight?: number;
+  /** Relative weight for posted pay in composite queue priority. Default 0.30. */
+  payWeight?: number;
+  /** Relative weight for freshness in composite queue priority. Default 0.25. */
+  freshnessWeight?: number;
+  /** Annual posted pay that earns the full pay component; pay above it scores the same. Default 400000. */
+  payAnchorAnnual?: number;
+  /** Queue items older than this many days lose priority each day so fresher roles leapfrog them. Default 3. */
+  staleDecayAfterDays?: number;
+  /** Stale non-draft, non-top-fit queue items older than this many days are evicted from repeat apply. Default 7. */
+  evictAfterDays?: number;
+  /** Minimum fit score (0-1) for scored non-draft gigs before they are evicted from the apply queue. Default 0.35. */
+  minFitScore?: number;
+  /** Evict queued non-draft gigs whose tier is red or whose match band is out-of-band. Default true. */
+  evictRedAndOutOfBand?: boolean;
 }
 
 /**
  * Apply-queue settings (`Config.apply`). Separate from `submitPolicy`:
- * that decides whether an application is sent at all, this paces the ones
- * that are.
+ * that decides whether an application is sent at all, this paces and ranks
+ * the ones that are.
  */
 export interface CompanyApplyCap {
   maxApplications: number;
@@ -1057,9 +1106,9 @@ export interface ApplyConfig {
   dailyDrainTime?: string;
   /**
    * Daily caps keyed by platform id (see `platformForUrl()`), e.g.
-   * `{ "linkedin-easy-apply": { "perDay": 40 } }`. An entry here replaces
-   * the built-in default for that platform; a platform with neither is
-   * uncapped.
+   * `{ "linkedin-easy-apply": { "perDay": 35, "reserveBuffer": 3, "resetWindow": "utc-day" } }`.
+   * An entry here replaces the built-in default for that platform; a platform
+   * with neither is uncapped.
    */
   rateLimits?: Record<string, PlatformRateLimit>;
   /** How many times a queue item is tried before a `failed` result parks it. Omitted => 3. */
@@ -1070,6 +1119,10 @@ export interface ApplyConfig {
    * way the stored resume choice is sent when a tailored one is not ready.
    */
   tailorResumePerApplication?: boolean;
+  /** Multi-run pacing across the day (4x/day defaults). */
+  pacing?: ApplyPacingConfig;
+  /** Pre-apply rescoring, freshness boost, staleness decay, and low-fit eviction. */
+  ranking?: ApplyRankingConfig;
 }
 
 /**

@@ -234,6 +234,8 @@ function ensureApplyQueueColumns(db: DatabaseSyncType): void {
   ensureColumn(db, "apply_queue", "claim_seq", "INTEGER");
   ensureColumn(db, "apply_queue", "duplicate_of", "INTEGER REFERENCES apply_queue(id)");
   ensureColumn(db, "apply_attempts", "claim_seq", "INTEGER");
+  // PANT-3096: browser reports keep what was reported (started/blocked evidence for the stuck detector).
+  for (const column of ["gig_key", "status", "reason", "detail", "tab_url"]) ensureColumn(db, "apply_browser_reports", column, "TEXT");
   const cols = db.prepare("PRAGMA table_info(apply_queue)").all() as Array<{ name: string }>;
   if (!cols.some((c) => c.name === "needs_check")) {
     // The column and its backfill land together or not at all: a crash
@@ -426,5 +428,25 @@ export function withTransaction<T>(db: DatabaseSyncType, fn: () => T): T {
     throw e;
   } finally {
     inTransaction.delete(db);
+  }
+}
+
+/**
+ * Runs `fn` inside a SAVEPOINT and always rolls back to it, keeping only
+ * the return value: a "what would happen" read through store functions
+ * that write (check_submit judging a gig it must not keep, PANT-3102).
+ * Opens a transaction when none is; store calls inside `fn` join it.
+ */
+export function withRolledBackSavepoint<T>(db: DatabaseSyncType, fn: () => T): T {
+  const outer = inTransaction.has(db);
+  db.exec("SAVEPOINT rolled_back_savepoint");
+  inTransaction.add(db);
+  try {
+    return fn();
+  } finally {
+    // Outside a transaction, releasing the rolled-back savepoint ends the one it opened.
+    db.exec("ROLLBACK TO rolled_back_savepoint");
+    db.exec("RELEASE rolled_back_savepoint");
+    if (!outer) inTransaction.delete(db);
   }
 }

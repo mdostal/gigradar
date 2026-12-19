@@ -1,0 +1,507 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { startScheduler } from "../../../scheduler/index.js";
+import { runDailyApply } from "../../../scheduler/daily-apply.js";
+import { recordApplication } from "../../store/applications.js";
+import { closeDb, getDb } from "../../store/db.js";
+import { recordScan, setStatus } from "../../store/gigs.js";
+import {
+  enqueueApplication,
+  getApplyItem,
+  listApplyQueue,
+  saveDraft,
+} from "../../store/index.js";
+import type { Config, Gig } from "../../types.js";
+import { applyOverview, enqueueGigForApply } from "../apply-loop.js";
+import { createFixtureActuator } from "../engine/testing/fixture-actuator.js";
+import {
+  computeSlotBudget,
+  DEFAULT_APPLY_PACING,
+  DEFAULT_LINKEDIN_EASY_APPLY_LIMIT,
+  nextUtcDayResetIso,
+  rescoreAndPruneApplyQueue,
+  resolveApplyPacing,
+  resolveSlotIndex,
+  scoreQueueCandidate,
+} from "../pacing.js";
+import { nextApplyItem, platformDailyCap, remainingToday } from "../queue.js";
+import { rememberAnswer } from "../answer-memory.js";
+import type { FillAction } from "../engine/types.js";
+
+vi.mock("../../notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async () => undefined) }));
+
+const FIXTURES = path.resolve(import.meta.dirname, "../engine/drivers/__fixtures__/greenhouse");
+const fixture = (name: string) => fs.readFileSync(path.join(FIXTURES, `${name}.html`), "utf8");
+const SUBMIT = '[id="application-form"] [type="submit"]';
+
+let tmpDir: string;
+let db: DatabaseSync;
+let resumePath: string;
+
+beforeEach(() => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-apply-pacing-test-"));
+  vi.stubEnv("GIGRADAR_DB_PATH", path.join(tmpDir, "gigs.db"));
+  vi.stubEnv("XDG_DATA_HOME", tmpDir);
+  db = getDb();
+  resumePath = path.join(tmpDir, "alex-rivera-resume.pdf");
+  fs.writeFileSync(resumePath, "%PDF-1.4 test");
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  closeDb();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+function baseConfig(extra: Partial<Config> = {}): Config {
+  return {
+    profile: { name: "Alex Rivera", roles: ["Staff Engineer"], skills: ["TypeScript"], timezone: "America/Chicago" },
+    sources: [{ id: "src", name: "Source", type: "custom-api", enabled: true }],
+    groups: [
+      {
+        id: "main",
+        label: "Main",
+        roleArea: {
+          coreTitles: ["Staff Engineer", "Principal Engineer", "CTO"],
+          keywords: ["typescript", "distributed", "architecture"],
+          redKeywords: ["intern", "junior"],
+        },
+        needs: {
+          freshStageOnly: false,
+          remoteOnly: true,
+          engagementProfiles: [
+            {
+              id: "ft",
+              label: "Full-time",
+              types: ["full-time"],
+              rateUnit: "year",
+              minRate: 180_000,
+              highRate: 300_000,
+              maxHours: 40,
+              maxHoursAtHighRate: 40,
+            },
+          ],
+        },
+      },
+    ],
+    applyProfile: {
+      email: "alex@example.com",
+      phone: "+1 555 0100",
+      linkedInUrl: "https://www.linkedin.com/in/alex-rivera-example",
+      resumes: [{ id: "r1", label: "Main", path: resumePath }],
+    },
+    applicationTerms: { hourlyAsk: 140, hourlyFloor: 0, annualFloor: 0, annualAsk: 185_000, availableWeeklyHours: 40 },
+    submitPolicy: { default: "auto", dailyCap: 10 },
+    // The research gate (PANT-2754) has its own tests: off here.
+    researchGate: { applicationsMode: "off" },
+    ...extra,
+  } as unknown as Config;
+}
+
+function submitPage() {
+  return createFixtureActuator({
+    checkSelectors: true,
+    states: {
+      form: fixture("application-form"),
+      open: fixture("application-form-select-open"),
+      filled: fixture("application-form-filled"),
+      confirmation: fixture("confirmation"),
+    },
+    initial: "form",
+    transition: (state: string, action: FillAction) => {
+      if (state === "form" && action.type === "click" && action.questionId === "question_1004") return "open";
+      if (state === "open" && action.type === "click-option") return "form";
+      if (state === "form" && action.type === "check") return "filled";
+      if (state === "filled" && action.type === "click" && action.selector === SUBMIT) return "confirmation";
+      return undefined;
+    },
+  });
+}
+
+function rememberBasicAnswers(now: string) {
+  const answers = [
+    { topic: "legal-first-name", question: "First Name", answer: "Alex" },
+    { topic: "legal-last-name", question: "Last Name", answer: "Rivera" },
+    { topic: "work-authorization", question: "Are you legally authorized to work in the United States?", answer: "Yes" },
+    { topic: "visa-sponsorship", question: "Will you now or in the future require visa sponsorship?", answer: "No" },
+    { topic: "why-example-robotics", question: "Why do you want to work at Example Robotics?", answer: "I have run warehouse automation platforms for six years and want to do it at robot scale." },
+    { topic: "salary-expectation", question: "What are your salary expectations in USD? (numbers only)", answer: "$185,000" },
+    { topic: "example-robotics-privacy", question: "Candidate privacy I agree to the Example Robotics candidate privacy policy", answer: "Yes" },
+  ];
+  for (const a of answers) rememberAnswer({ ...a, savedBy: "owner" }, { db, now });
+}
+
+describe("empirical LinkedIn defaults & UTC-day reset window", () => {
+  it("reserves 3 slots out of 35 hard cap (32 effective) and resets at 00:00 UTC", () => {
+    expect(DEFAULT_LINKEDIN_EASY_APPLY_LIMIT).toEqual({
+      perDay: 35,
+      reserveBuffer: 3,
+      resetWindow: "utc-day",
+    });
+    const config = baseConfig();
+    expect(platformDailyCap("linkedin-easy-apply", config)).toBe(32);
+
+    // Record 10 submissions at 23:55 UTC (17:55 CT) on Dec 10.
+    for (let i = 1; i <= 10; i += 1) {
+      const gig: Gig = {
+        sourceId: "src",
+        externalId: `li-${i}`,
+        title: "Staff Engineer",
+        url: `https://www.linkedin.com/jobs/view/${i}`,
+      };
+      recordScan([{ sourceId: "src", gigs: [gig] }], { db, now: "2026-12-10T23:50:00.000Z" });
+      recordApplication(
+        { gigKey: `src:li-${i}`, channel: "linkedin-easy-apply", resumeUsed: null, answersUsed: null, confirmation: "ok", submittedAt: "2026-12-10T23:55:00.000Z" },
+        { db },
+      );
+    }
+
+    // At 23:59 UTC same UTC day: 22 remaining.
+    expect(remainingToday("linkedin-easy-apply", config, { db, now: "2026-12-10T23:59:00.000Z" })).toBe(22);
+    // At 00:00:01 UTC next UTC day: full 32 restored!
+    expect(remainingToday("linkedin-easy-apply", config, { db, now: "2026-12-11T00:00:01.000Z" })).toBe(32);
+    expect(nextUtcDayResetIso("2026-12-10T23:59:00.000Z")).toBe("2026-12-11T00:00:00.000Z");
+  });
+});
+
+describe("4x/day slot pacing & unused-budget carryover", () => {
+  it("resolves America/Chicago slot indices 1..4 across 08:00, 11:00, 14:00, 17:00 CT", () => {
+    const pacing = resolveApplyPacing(baseConfig());
+    expect(pacing.slotTimes).toEqual(DEFAULT_APPLY_PACING.slotTimes);
+    // Dec 10 is CST (UTC-6): 08:00 CT = 14:00Z, 11:00 CT = 17:00Z, 14:00 CT = 20:00Z, 17:00 CT = 23:00Z.
+    expect(resolveSlotIndex("2026-12-10T14:00:00.000Z", "America/Chicago", pacing)).toBe(1);
+    expect(resolveSlotIndex("2026-12-10T17:00:00.000Z", "America/Chicago", pacing)).toBe(2);
+    expect(resolveSlotIndex("2026-12-10T20:00:00.000Z", "America/Chicago", pacing)).toBe(3);
+    expect(resolveSlotIndex("2026-12-10T23:00:00.000Z", "America/Chicago", pacing)).toBe(4);
+  });
+
+  it("allocates 8 -> 16 -> 24 -> 32 cumulative targets with carryover and respects carryoverUnused=false", () => {
+    const config = baseConfig();
+    // Slot 1 (08:00 CT = 14:00Z), 0 used -> budget 8.
+    const s1 = computeSlotBudget({ platform: "linkedin-easy-apply", config, now: "2026-12-10T14:00:00.000Z" }, { db });
+    expect(s1).toMatchObject({ hardDailyCap: 35, reserveBuffer: 3, effectiveDailyCap: 32, slotIndex: 1, cumulativeTarget: 8, slotBudget: 8 });
+
+    // Suppose only 5 submitted in slot 1 -> slot 2 (11:00 CT = 17:00Z) carries over 3 unused -> 16 - 5 = 11.
+    for (let i = 1; i <= 5; i += 1) {
+      recordScan([{ sourceId: "src", gigs: [{ sourceId: "src", externalId: `s1-${i}`, title: "Staff", url: `https://www.linkedin.com/jobs/view/100${i}` }] }], {
+        db,
+        now: "2026-12-10T14:05:00.000Z",
+      });
+      recordApplication(
+        { gigKey: `src:s1-${i}`, channel: "linkedin-easy-apply", resumeUsed: null, answersUsed: null, confirmation: "ok", submittedAt: "2026-12-10T14:10:00.000Z" },
+        { db },
+      );
+    }
+    const s2Carry = computeSlotBudget({ platform: "linkedin-easy-apply", config, now: "2026-12-10T17:00:00.000Z" }, { db });
+    expect(s2Carry).toMatchObject({ usedToday: 5, remainingToday: 27, slotIndex: 2, cumulativeTarget: 16, slotBudget: 11 });
+
+    // With carryoverUnused=false, slot 2 stays capped at basePerSlot (8).
+    const noCarryConfig = baseConfig({ apply: { pacing: { carryoverUnused: false } } });
+    const s2NoCarry = computeSlotBudget({ platform: "linkedin-easy-apply", config: noCarryConfig, now: "2026-12-10T17:00:00.000Z" }, { db });
+    expect(s2NoCarry.slotBudget).toBe(8);
+
+    // With spreadAcrossRuns=false, full remainingToday (27) is available immediately.
+    const burstConfig = baseConfig({ apply: { pacing: { spreadAcrossRuns: false } } });
+    expect(computeSlotBudget({ platform: "linkedin-easy-apply", config: burstConfig, now: "2026-12-10T17:00:00.000Z" }, { db }).slotBudget).toBe(27);
+  });
+
+  it("exposes pacing fields in applyOverview", () => {
+    const config = baseConfig();
+    enqueueApplication(
+      { gigKey: "src:li-ov", platform: "linkedin-easy-apply", url: "https://www.linkedin.com/jobs/view/999", role: "Principal" },
+      { db, now: "2026-12-10T14:00:00.000Z" },
+    );
+    const overview = applyOverview(config, { db, now: "2026-12-10T17:00:00.000Z" });
+    expect(overview.platforms).toMatchObject([
+      {
+        platform: "linkedin-easy-apply",
+        dailyCap: 32,
+        hardDailyCap: 35,
+        reserveBuffer: 3,
+        resetWindow: "utc-day",
+        runsPerDay: 4,
+        slotIndex: 2,
+        cumulativeTarget: 16,
+        slotBudget: 16,
+      },
+    ]);
+  });
+});
+
+describe("freshness + fit ranking and pre-apply rescoring/eviction", () => {
+  it("ranks fresh high-fit listings ahead of stale lower-fit listings in nextApplyItem", () => {
+    const now = "2026-12-10T15:00:00.000Z";
+    const config = baseConfig();
+    recordScan(
+      [
+        {
+          sourceId: "src",
+          gigs: [
+            {
+              sourceId: "src",
+              externalId: "stale-mid",
+              title: "Staff Engineer",
+              url: "https://example.test/jobs/stale",
+              postedAt: "2026-12-04T15:00:00.000Z", // 6 days old
+              tier: "green",
+              matchBand: "in-band",
+              matchScore: 0.72,
+              rate: { min: 240_000, max: 260_000, unit: "year" },
+            },
+            {
+              sourceId: "src",
+              externalId: "fresh-high",
+              title: "Principal Engineer",
+              url: "https://example.test/jobs/fresh",
+              postedAt: "2026-12-10T12:00:00.000Z", // 3 hours old
+              tier: "green",
+              matchBand: "in-band",
+              matchScore: 0.9,
+              rate: { min: 260_000, max: 280_000, unit: "year" },
+            },
+          ],
+        },
+      ],
+      { db, now },
+    );
+    enqueueApplication(
+      { gigKey: "src:stale-mid", platform: "greenhouse", url: "https://example.test/jobs/stale", role: "Staff", payTop: 260_000 },
+      { db, now: "2026-12-04T16:00:00.000Z" },
+    );
+    enqueueApplication(
+      { gigKey: "src:fresh-high", platform: "greenhouse", url: "https://example.test/jobs/fresh", role: "Principal", payTop: 280_000 },
+      { db, now: "2026-12-10T12:30:00.000Z" },
+    );
+
+    const claimed = nextApplyItem({ platform: "greenhouse", config, now }, { db });
+    expect(claimed.item?.gigKey).toBe("src:fresh-high");
+
+    // Direct score check: fresh role significantly beats 6-day-old role even at equal fit & pay.
+    const freshScore = scoreQueueCandidate(
+      { payTop: 250_000, hasDraft: false, createdAt: now, needsCheck: false },
+      { sourceId: "src", externalId: "a", key: "src:a", title: "Staff", url: "u", firstSeen: now, lastSeen: now, status: "new", outcomeReason: null, outcomeNote: null, unavailableSince: null, reappearedAt: null, postedAt: "2026-12-10T13:00:00.000Z", tier: "green", matchBand: "in-band", matchScore: 0.8 },
+      config,
+      Date.parse(now),
+    );
+    const staleScore = scoreQueueCandidate(
+      { payTop: 250_000, hasDraft: false, createdAt: "2026-12-04T13:00:00.000Z", needsCheck: false },
+      { sourceId: "src", externalId: "b", key: "src:b", title: "Staff", url: "u", firstSeen: "2026-12-04T13:00:00.000Z", lastSeen: now, status: "new", outcomeReason: null, outcomeNote: null, unavailableSince: null, reappearedAt: null, postedAt: "2026-12-04T13:00:00.000Z", tier: "green", matchBand: "in-band", matchScore: 0.8 },
+      config,
+      Date.parse(now),
+    );
+    expect(freshScore).toBeGreaterThan(staleScore);
+  });
+
+  it("evicts low-fit, red-tier, out-of-band, closed, and stale items before apply while keeping fresh strong fits and drafted roles", () => {
+    const now = "2026-12-10T15:00:00.000Z";
+    const oldCreated = "2026-12-01T15:00:00.000Z"; // 9 days in queue (> 7d evictAfterDays)
+    const config = baseConfig();
+    recordScan(
+      [
+        {
+          sourceId: "src",
+          gigs: [
+            { sourceId: "src", externalId: "good", title: "Staff Engineer", url: "https://example.test/good", tier: "green", matchBand: "in-band", matchScore: 0.85, rate: { min: 240_000, max: 270_000, unit: "year" } },
+            { sourceId: "src", externalId: "red", title: "Junior Intern Engineer", url: "https://example.test/red", tier: "green", matchBand: "in-band", matchScore: 0.6, rate: { min: 240_000, max: 260_000, unit: "year" } },
+            { sourceId: "src", externalId: "oob", title: "Staff Engineer", url: "https://example.test/oob", tier: "green", matchBand: "in-band", matchScore: 0.7, rate: { min: 110_000, max: 130_000, unit: "year" } },
+            { sourceId: "src", externalId: "lowfit", title: "Staff Engineer", url: "https://example.test/lowfit", tier: "green", matchBand: "in-band", matchScore: 0.2, rate: { min: 240_000, max: 260_000, unit: "year" } },
+            { sourceId: "src", externalId: "stale", title: "Staff Engineer", url: "https://example.test/stale", tier: "green", matchBand: "in-band", matchScore: 0.55, rate: { min: 240_000, max: 260_000, unit: "year" } },
+            { sourceId: "src", externalId: "drafted-stale", title: "Staff Engineer", url: "https://example.test/drafted", tier: "green", matchBand: "in-band", matchScore: 0.55, rate: { min: 240_000, max: 260_000, unit: "year" } },
+            { sourceId: "src", externalId: "dismissed", title: "Staff Engineer", url: "https://example.test/dismissed", tier: "green", matchBand: "in-band", matchScore: 0.9, rate: { min: 260_000, max: 280_000, unit: "year" } },
+          ],
+        },
+      ],
+      { db, now },
+    );
+    setStatus("src:dismissed", "archived", { db });
+    saveDraft("src:drafted-stale", { coverText: "Custom owner draft", answers: {} }, { db, now: oldCreated });
+
+    const qGood = enqueueApplication({ gigKey: "src:good", platform: "linkedin-easy-apply", url: "https://example.test/good", role: "Staff" }, { db, now }).item;
+    const qRed = enqueueApplication({ gigKey: "src:red", platform: "linkedin-easy-apply", url: "https://example.test/red", role: "Junior" }, { db, now }).item;
+    const qOob = enqueueApplication({ gigKey: "src:oob", platform: "linkedin-easy-apply", url: "https://example.test/oob", role: "Staff" }, { db, now }).item;
+    const qLow = enqueueApplication({ gigKey: "src:lowfit", platform: "linkedin-easy-apply", url: "https://example.test/lowfit", role: "Staff" }, { db, now }).item;
+    const qStale = enqueueApplication({ gigKey: "src:stale", platform: "linkedin-easy-apply", url: "https://example.test/stale", role: "Staff" }, { db, now: oldCreated }).item;
+    const qDrafted = enqueueApplication({ gigKey: "src:drafted-stale", platform: "linkedin-easy-apply", url: "https://example.test/drafted", role: "Staff" }, { db, now: oldCreated }).item;
+    const qDismissed = enqueueApplication({ gigKey: "src:dismissed", platform: "linkedin-easy-apply", url: "https://example.test/dismissed", role: "Staff" }, { db, now }).item;
+
+    const report = rescoreAndPruneApplyQueue(config, { db, now });
+    expect(report.rescored).toBe(7);
+    expect(report.evicted.map((e) => e.gigKey).sort()).toEqual([
+      "src:dismissed",
+      "src:lowfit",
+      "src:oob",
+      "src:red",
+      "src:stale",
+    ]);
+
+    expect(getApplyItem(qGood.id, { db })?.state).toBe("queued");
+    expect(getApplyItem(qDrafted.id, { db })?.state).toBe("queued");
+    expect(getApplyItem(qDrafted.id, { db })?.hasDraft).toBe(true);
+    for (const evictedItem of [qRed, qOob, qLow, qStale, qDismissed]) {
+      expect(getApplyItem(evictedItem.id, { db })).toMatchObject({ state: "parked", lastStatus: "skipped" });
+    }
+  });
+});
+
+describe("paced runDailyApply & scheduler cycle ordering", () => {
+  it("paces submissions across 4 daily slots (2 per slot out of 8 effective) and evicts weak items before draining", async () => {
+    const cfg = baseConfig({
+      apply: {
+        rateLimits: { greenhouse: { perDay: 10, reserveBuffer: 2, resetWindow: "utc-day" } }, // effective = 8 -> 2/slot across 4 slots
+        pacing: { runsPerDay: 4, spreadAcrossRuns: true, carryoverUnused: true, slotTimes: ["08:00", "11:00", "14:00", "17:00"] },
+      },
+    });
+    const t1 = "2026-12-10T14:00:00.000Z"; // 08:00 CT (slot 1)
+    const t2 = "2026-12-10T17:00:00.000Z"; // 11:00 CT (slot 2)
+    rememberBasicAnswers(t1);
+
+    const gigs: Gig[] = [];
+    for (let i = 1; i <= 5; i += 1) {
+      gigs.push({
+        sourceId: "src",
+        externalId: `g-${i}`,
+        title: "Staff Engineer",
+        company: `Co ${i}`,
+        url: `https://job-boards.greenhouse.io/examplerobotics/jobs/400000${i}`,
+        tier: "green",
+        matchBand: "in-band",
+        matchScore: 0.8,
+        rate: { min: 180_000, max: 185_000, unit: "year" },
+      });
+    }
+    gigs.push({
+      sourceId: "src",
+      externalId: "g-bad",
+      title: "Junior Intern Engineer",
+      company: "Bad Co",
+      url: "https://job-boards.greenhouse.io/examplerobotics/jobs/4999999",
+      tier: "green",
+      matchBand: "in-band",
+      matchScore: 0.6,
+      rate: { min: 240_000, max: 270_000, unit: "year" },
+    });
+    recordScan([{ sourceId: "src", gigs }], { db, now: t1 });
+    for (const g of gigs) {
+      if (g.externalId !== "g-bad") {
+        saveDraft(`src:${g.externalId}`, { coverText: "Dear hiring team, I am excited to apply for this staff engineering role.", answers: {} }, { db, now: t1 });
+      }
+      enqueueGigForApply(`src:${g.externalId}`, { db, now: t1 });
+    }
+
+    // Slot 1: evicts g-bad, submits 2 out of 5 queued (leaves 3 queued).
+    await runDailyApply({
+      db,
+      timezone: "America/Chicago",
+      config: () => cfg,
+      now: () => t1,
+      paced: true,
+      openActuator: () => submitPage(),
+      settle: { attempts: 1, delayMs: 0 },
+    });
+    expect(listApplyQueue({ state: "done" }, { db })).toHaveLength(2);
+    expect(listApplyQueue({ state: "queued" }, { db })).toHaveLength(3);
+    expect(listApplyQueue({ state: "parked" }, { db })).toHaveLength(1);
+
+    // Re-running slot 1 is a no-op (durable per-slot claim).
+    await runDailyApply({
+      db,
+      timezone: "America/Chicago",
+      config: () => cfg,
+      now: () => "2026-12-10T14:30:00.000Z",
+      paced: true,
+      openActuator: () => submitPage(),
+      settle: { attempts: 1, delayMs: 0 },
+    });
+    expect(listApplyQueue({ state: "done" }, { db })).toHaveLength(2);
+
+    // Slot 2 (11:00 CT): submits 2 more (cumulative 4/8, leaves 1 queued).
+    await runDailyApply({
+      db,
+      timezone: "America/Chicago",
+      config: () => cfg,
+      now: () => t2,
+      paced: true,
+      openActuator: () => submitPage(),
+      settle: { attempts: 1, delayMs: 0 },
+    });
+    expect(listApplyQueue({ state: "done" }, { db })).toHaveLength(4);
+    expect(listApplyQueue({ state: "queued" }, { db })).toHaveLength(1);
+  });
+
+  it("runs scan -> auto-draft -> paced apply in strict order inside startScheduler when runAfterScan is true", async () => {
+    const order: string[] = [];
+    const cfg = baseConfig({
+      schedule: "0 8,11,14,17 * * *",
+      autoDraftOnScan: false,
+      apply: {
+        pacing: { runsPerDay: 4, runAfterScan: true, slotTimes: ["08:00", "11:00", "14:00", "17:00"] },
+      },
+    });
+
+    let scheduledJob: { trigger: () => Promise<void> } | undefined;
+    const handle = startScheduler({
+      loadConfigFn: () => cfg,
+      now: () => Date.parse("2026-12-10T14:00:00.000Z"),
+      runRadarFn: (async () => {
+        order.push("scan");
+        return { results: [], passed: [], errors: [], newlyInsertedKeys: [] };
+      }) as never,
+      runDailyApplyFn: async (opts) => {
+        order.push(opts.paced ? "paced-apply" : "unpaced-apply");
+      },
+      onScheduled: (job) => {
+        scheduledJob = job;
+      },
+    });
+    try {
+      await scheduledJob!.trigger();
+      expect(order).toEqual(["scan", "paced-apply"]);
+    } finally {
+      handle.stop();
+    }
+  });
+
+  it("fires standalone paced slots across the day when runAfterScan is false", async () => {
+    const cfg = baseConfig({
+      apply: {
+        pacing: { runsPerDay: 4, runAfterScan: false, slotTimes: ["08:00", "11:00", "14:00", "17:00"] },
+      },
+    });
+    const calls: Array<{ slotIndex?: number; slotKey?: string }> = [];
+    let nowMs = Date.parse("2026-12-10T13:59:00.000Z"); // 07:59 CT (before slot 1)
+    const handle = startScheduler({
+      loadConfigFn: () => cfg,
+      now: () => nowMs,
+      runDailyApplyFn: async (opts) => {
+        calls.push({ slotIndex: opts.slotIndex, slotKey: opts.slotKey });
+      },
+    });
+    try {
+      const job = handle.getDailyApplyJob()!;
+      await job.trigger();
+      expect(calls).toEqual([]);
+
+      nowMs = Date.parse("2026-12-10T14:00:00.000Z"); // 08:00 CT -> slot 1
+      await job.trigger();
+      await job.trigger(); // deduped
+      nowMs = Date.parse("2026-12-10T17:00:00.000Z"); // 11:00 CT -> slot 2
+      await job.trigger();
+      nowMs = Date.parse("2026-12-10T20:00:00.000Z"); // 14:00 CT -> slot 3
+      await job.trigger();
+      nowMs = Date.parse("2026-12-10T23:00:00.000Z"); // 17:00 CT -> slot 4
+      await job.trigger();
+
+      expect(calls).toEqual([
+        { slotIndex: 1, slotKey: "2026-12-10#slot-1" },
+        { slotIndex: 2, slotKey: "2026-12-10#slot-2" },
+        { slotIndex: 3, slotKey: "2026-12-10#slot-3" },
+        { slotIndex: 4, slotKey: "2026-12-10#slot-4" },
+      ]);
+    } finally {
+      handle.stop();
+    }
+  });
+});

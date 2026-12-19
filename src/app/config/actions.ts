@@ -42,17 +42,15 @@ function rawSourceConfigFor(rawSources: unknown, sourceId: string): SourceConfig
 
 /**
  * Server Action wrapping `saveConfig()` (config-write-path) — the config
- * form's Save button calls this. Reuses the EXACT same convention
- * `updateGigStatusAction` (src/app/actions.ts) established: the shared
+ * form's Save button calls this. Reuses the shared Server Action
+ * convention (src/lib/actions/result.ts): the shared
  * `ActionResult<T>` shape (src/lib/actions/result.ts) and an explicit
  * `revalidatePath()` call after every successful mutation, so a reload of
  * `/config` never serves a stale, pre-edit version from Next's Full Route
- * Cache under a production build (see that file's comment for the exact
- * failure mode this prevents — confirmed live under `next build && next
- * start` for the dashboard's own action; this route follows the same
- * discipline).
+ * Cache under a production build (see that file's header comment for the
+ * exact failure mode this prevents).
  *
- * Unlike `updateGigStatusAction`, there's no try/catch here: `saveConfig()`
+ * Unlike most actions, there's no try/catch here: `saveConfig()`
  * already returns `ActionResult<Config>` itself (it never throws for an
  * expected failure — a `ConfigSchema` validation failure or a write error
  * both come back as `{ok:false,error}`), so this action is a thin pass-

@@ -2,7 +2,7 @@
 // served as (PANT-1557). MCP Apps hosts (T3 Code, Claude, ...) render a
 // `ui://` resource in a sandboxed iframe with no network access by default,
 // so everything has to be inline: the styles (ui/app.css), the ext-apps
-// App runtime and our view code (ui/app.js).
+// App runtime and our view code (viewSource(), below).
 //
 // The ext-apps runtime ships as one ES module with its dependencies bundled
 // (`@modelcontextprotocol/ext-apps/app-with-deps`) and a single trailing
@@ -11,10 +11,20 @@
 // so no bundler or build step is needed and `npm run mcp` keeps working
 // straight from source with tsx.
 //
-// The three apps share one document; `data-app` on <html> picks the view
-// the app starts on. Gig detail and Draft review are also reachable inside
-// the Shortlist app (open a row, then its draft), which keeps the
-// sweep -> shortlist -> gig -> draft loop in one rendered app.
+// The view code is several plain classic-script files (PANT-3092), joined by
+// viewSource() in the fixed order of VIEW_FILES inside one strict-mode
+// function so they share one scope: the shared components first
+// (ui/components/*.js: h() and svg() in dom.js, the one STATUS table in
+// status.js, then the pure builders that read it, PANT-3093), then
+// ui/screens/*.js, then the bootstrap ui/app.js, which holds state,
+// callTool, banners and the SCREENS table. No imports between the files and
+// no bundler.
+//
+// Every app shares one document; `data-app` on <html> picks the screen
+// through SCREENS, and a key with no screen shows a banner error. Gig detail
+// and Draft review are also reachable inside the Shortlist app (open a row,
+// then its draft), which keeps the sweep -> shortlist -> gig -> draft loop in
+// one rendered app.
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -64,6 +74,32 @@ function escapeForInlineTag(code: string, tag: "script" | "style"): string {
   return code.replace(new RegExp(`</(${tag})`, "gi"), "<\\/$1");
 }
 
+/**
+ * The view code files under ui/, in concatenation order: shared helpers,
+ * then the screens, then the bootstrap last (it renders on load, so the
+ * top-level values the screens define must already be set).
+ */
+export const VIEW_FILES = [
+  "components/dom.js",
+  "components/status.js",
+  "components/levelPill.js",
+  "components/stuckCard.js",
+  "components/lightsTable.js",
+  "components/platformLevelChart.js",
+  "components/limitRow.js",
+  "screens/shortlist.js",
+  "screens/gig.js",
+  "screens/draft.js",
+  "screens/weekly.js",
+  "app.js",
+] as const;
+
+/** All the view code as the one script inlined into every app. */
+export function viewSource(): string {
+  const parts = VIEW_FILES.map((file) => `// ---- ui/${file} ----\n${fs.readFileSync(path.join(here, "ui", file), "utf8")}`);
+  return `(function () {\n"use strict";\n\n${parts.join("\n")}})();\n`;
+}
+
 const TITLES: Record<AppName, string> = {
   shortlist: "GigRadar shortlist",
   "gig-detail": "GigRadar gig",
@@ -76,7 +112,7 @@ const TITLES: Record<AppName, string> = {
 /** The full HTML document for one app. */
 export function appHtml(app: AppName): string {
   const css = fs.readFileSync(path.join(here, "ui", "app.css"), "utf8");
-  const js = fs.readFileSync(path.join(here, "ui", "app.js"), "utf8");
+  const js = viewSource();
   return [
     "<!doctype html>",
     `<html lang="en" data-app="${app}">`,
