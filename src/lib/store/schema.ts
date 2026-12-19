@@ -647,6 +647,7 @@ CREATE INDEX IF NOT EXISTS idx_autofire_decisions_gig_key ON autofire_decisions(
 -- structured detail the raiser wants to attach (e.g. gigKey, sourceId),
 -- never interpreted by this schema itself.
 CREATE TABLE IF NOT EXISTS issues (
+  dedupe_key  TEXT,
   id          TEXT PRIMARY KEY,
   severity    TEXT NOT NULL CHECK (severity IN ('warning', 'error')),
   source      TEXT NOT NULL,      -- e.g. "runRadar:gofractional", "autofire-submit:braintrust:123" -- raiseIssue()'s dedupe key is (source, title)
