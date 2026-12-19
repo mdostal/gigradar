@@ -137,6 +137,11 @@ export function writeRecipe(sourceId: string, recipe: CustomSourceRecipe): void 
   fs.writeFileSync(filePath, JSON.stringify(recipe, null, 2));
 }
 
+/** Drops a source's cached recipe so its next fetch re-derives one. A missing file is fine. */
+export function deleteRecipe(sourceId: string): void {
+  fs.rmSync(recipeFilePath(sourceId), { force: true });
+}
+
 /**
  * Pure Playwright selector walk against `recipe` — ZERO LLM calls. Returns
  * `null` (not `[]`) when the recipe looks stale: either `listItemSelector`
