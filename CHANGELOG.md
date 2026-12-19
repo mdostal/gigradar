@@ -102,6 +102,17 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Eightfold apply driver (#543).** Careers sites on Eightfold
+  (`*.eightfold.ai/careers` and employer domains that load Eightfold's app)
+  are filled by the apply engine. The prefilled resume is replaced with the
+  chosen one, and the replacement must show on the page before the run goes
+  on. The candidate-privacy dialog that holds a new upload is accepted only
+  when it is the standard notice, and recorded as a consent; any other
+  dialog is needs-human. An upload left held (the dialog never appeared in
+  a hidden tab) now fails the run instead of stalling it. Success is only
+  Eightfold's own confirmation. `npm run eval:apply` has an `eightfold`
+  case. The notice wording and page markup are not yet checked against a
+  live site.
 - **BambooHR apply driver (#529).** `*.bamboohr.com/careers/<id>` pages
   are filled by the apply engine. BambooHR's custom single-select fields
   are opened and the option is clicked by its visible text (several only

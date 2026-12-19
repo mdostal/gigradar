@@ -2290,8 +2290,16 @@ Greenhouse, is PANT-1857).
      `failed`. So does any answered question that does not hold its answer
      when read back: a text field still empty or holding something else, a
      choice or checkbox not showing the answer. An action that did not throw
-     proves nothing. (A file input cannot be read back; the form's own errors
-     cover a missing file.) If the fill revealed new questions, steps 4 and 5
+     proves nothing. (A file input cannot be read back. When the driver reads
+     the attached file's name the page shows, it sets `FormQuestion.shownFile`
+     and the upload must show as the chosen file's name, waiting
+     `deps.settle` for it; otherwise the form's own errors cover a missing
+     file.) Before reading back, a dialog the driver recognised as the
+     platform's standard notice (`FormSnapshot.acknowledgement`) is clicked
+     and recorded as a consent (`rule:<driver>:standard-acknowledgement`,
+     with the notice's text); it must then close, at most three a round. A
+     dialog the driver does not recognise is `human-verification`, so it is
+     never accepted. If the fill revealed new questions, steps 4 and 5
      repeat for them, at most three rounds, so a required question that only
      appears later is answered or stops the run.
   6. Ask `decideSubmit(item)`. Not allowed returns `filled` with the
@@ -2416,6 +2424,37 @@ Greenhouse, is PANT-1857).
     engine fixture (a No-before-Yes single-select in real Chromium).
   - Its markup is **not live-verified**: the fixtures under
     `drivers/__fixtures__/bamboohr/` are invented.
+- **Eightfold** (`drivers/eightfold.ts`, #543). It matches a tenant
+  careers page (`https://<tenant>.eightfold.ai/careers...`) or, on an
+  employer's own domain, a page that loads Eightfold's app (from
+  `eightfold.ai` or `vscdn.net`). Recognition is `matches()`'s job alone, so
+  a page read without its scripts (a trimmed T3 preview) still snapshots.
+  - The posting's "Apply" button advances to the form (`step: "posting"`).
+    Fields are read with Greenhouse's `readQuestions`; the resume upload is
+    read separately, with the name of the file the page shows as attached
+    (`shownFile`).
+  - Eightfold prefills the resume from an earlier application and holds a
+    new upload until a candidate-privacy dialog is accepted. In a hidden tab
+    the dialog does not render, and the run used to stall with no error.
+    The dialog is accepted (`acknowledgement`) only when its whole text is
+    the standard notice (`STANDARD_NOTICES`, any company name) and it has
+    exactly one Accept button. Any other dialog is `human-verification`
+    (`other`): the page is handed to the owner and nothing is accepted.
+  - The replacement is confirmed twice: the engine waits for the upload to
+    show as the chosen file, and `reviewErrors` refuses the submit while the
+    page shows any other file, a prefilled one with no resume chosen, or a
+    dialog still open. An upload still held (the dialog never appeared)
+    ends `failed`, never submitted.
+  - Only Eightfold's own confirmation counts as success: no form or submit
+    control left and a visible "thank you for applying" or "application
+    submitted" message.
+  - Tests: `drivers/__tests__/eightfold.test.ts`. Eval: the `eightfold`
+    engine fixture (a prefilled resume replaced through the notice in real
+    Chromium).
+  - Its markup and the notice wording are **not live-verified**: the
+    fixtures under `drivers/__fixtures__/eightfold/` are invented. A live
+    notice worded differently is handed to the owner, not accepted; add its
+    wording to `STANDARD_NOTICES` once confirmed.
 - **Adding a driver.** Implement `AtsDriver`, save a few pages of the ATS as
   HTML fixtures with invented applicant data, and test `snapshot()` and
   `plan()` against them and `runApplyItem()` through
