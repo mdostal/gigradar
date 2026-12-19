@@ -575,7 +575,10 @@ export interface ImportedApplicationResult {
  * All or nothing: one bad row rejects the whole batch. Importing the same
  * rows again changes nothing.
  */
-export function importApplications(rows: readonly ImportedApplication[], opts: DbOption = {}): ImportedApplicationResult[] {
+export function importApplications(
+  rows: readonly ImportedApplication[],
+  opts: DbOption & { /** The owner's zone, for a date-only `submittedAt`. */ timeZone?: string } = {},
+): ImportedApplicationResult[] {
   const db = opts.db ?? getDb();
   return withTransaction(db, () => {
     const byUrl = gigsByListing(db);
@@ -610,7 +613,7 @@ export function importApplications(rows: readonly ImportedApplication[], opts: D
         sentFrom: row.sentFrom ?? null,
         atsUrl: urls.atsUrl,
         boardUrl: urls.boardUrl,
-      }, { db, learnedFrom: "import", evidence: row.url });
+      }, { db, learnedFrom: "import", evidence: row.url, timeZone: opts.timeZone });
       let stage = application.stage;
       if (recorded && row.stage && row.stage !== "applied") {
         stage = setApplicationStage(key, row.stage, { source: "import", at: row.stageAt, evidence: row.url }, { db }).to;
@@ -662,7 +665,7 @@ export function enrichApplication(gigKey: string, fill: ApplicationEnrichment, o
     }
     const fields = filled.map(([field]) => field);
     if (row.date_known === 0 && fill.submittedAt && !Number.isNaN(Date.parse(fill.submittedAt))) {
-      setKnownSubmissionDate(db, row, new Date(fill.submittedAt).toISOString());
+      setKnownSubmissionDate(db, row, new Date(fill.submittedAt).toISOString(), "instant");
       fields.push("submittedAt");
     }
     return fields;
