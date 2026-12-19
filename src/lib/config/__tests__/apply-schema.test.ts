@@ -47,6 +47,7 @@ describe("Config.apply schema", () => {
         fitWeight: 0.45,
         payWeight: 0.3,
         freshnessWeight: 0.25,
+        payAnchorAnnual: 250_000,
         staleDecayAfterDays: 3,
         evictAfterDays: 7,
         minFitScore: 0.35,
@@ -70,6 +71,7 @@ describe("Config.apply schema", () => {
     ["out-of-range runsPerDay", { pacing: { runsPerDay: 0 } }],
     ["invalid pacing slotTime", { pacing: { slotTimes: ["25:99"] } }],
     ["out-of-range minFitScore", { ranking: { minFitScore: 1.5 } }],
+    ["a zero pay anchor", { ranking: { payAnchorAnnual: 0 } }],
     ["an unknown key", { rateLimit: {} }],
   ])("rejects %s", (_label, apply) => {
     expect(ApplyConfigSchema.safeParse(apply).success).toBe(false);

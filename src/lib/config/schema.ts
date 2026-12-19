@@ -346,6 +346,7 @@ export const ApplyRankingConfigSchema = z
     fitWeight: z.number().min(0).max(10).optional(),
     payWeight: z.number().min(0).max(10).optional(),
     freshnessWeight: z.number().min(0).max(10).optional(),
+    payAnchorAnnual: z.number().positive().optional(),
     staleDecayAfterDays: z.number().min(0).max(365).optional(),
     evictAfterDays: z.number().min(1).max(365).optional(),
     minFitScore: z.number().min(0).max(1).optional(),

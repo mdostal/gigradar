@@ -50,7 +50,10 @@ export async function runDailyApply(options: DailyApplyOptions): Promise<void> {
 
   const killSwitchedAtStart = initialConfig.autoFire?.killSwitch === true;
   let evictedCount = 0;
-  if (!killSwitchedAtStart && ranking.rescoreBeforeApply) {
+  // Rescoring and eviction come with pacing or ranking: a plain daily drain
+  // with neither configured leaves the queue as it is.
+  const pruneBeforeApply = isPaced || initialConfig.apply?.ranking !== undefined;
+  if (!killSwitchedAtStart && pruneBeforeApply && ranking.rescoreBeforeApply) {
     const rescored = rescoreAndPruneApplyQueue(initialConfig, { db, now: startedAt });
     evictedCount = rescored.evicted.length;
   }

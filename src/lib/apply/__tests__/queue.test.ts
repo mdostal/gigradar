@@ -214,6 +214,36 @@ describe("nextApplyItem", () => {
     ]);
   });
 
+  describe("composite ranking is opt-in", () => {
+    const groups = [{
+      id: "main", label: "Main",
+      needs: { freshStageOnly: false, remoteOnly: false, engagementProfiles: [] },
+    }] as unknown as Config["groups"];
+    /** A weak fit that pays more and a strong fit that pays less: DRAIN_ORDER and the composite score disagree. */
+    function firstClaim(apply?: Config["apply"]) {
+      const listing = { sourceId: "src", title: "Staff Engineer", url: "https://example.test/job" };
+      recordScan([{ sourceId: "src", gigs: [
+        { ...listing, externalId: "weak-paid", matchScore: 0.1 },
+        { ...listing, externalId: "strong", matchScore: 0.95 },
+      ] }], { db, now: at(-60) });
+      enqueue("weak-paid", "greenhouse", { payTop: 300 });
+      enqueue("strong", "greenhouse", { payTop: 100 });
+      return nextApplyItem({ platform: "greenhouse", config: { apply, groups } as Pick<Config, "apply" | "groups">, now: at(0) }, { db }).item?.gigKey;
+    }
+
+    it("keeps drain order with groups and no apply config", () => {
+      expect(firstClaim()).toBe("src:weak-paid");
+    });
+
+    it("keeps drain order with apply.pacing alone", () => {
+      expect(firstClaim({ pacing: { runsPerDay: 2 } })).toBe("src:weak-paid");
+    });
+
+    it("ranks by the composite score once apply.ranking is set", () => {
+      expect(firstClaim({ ranking: {} })).toBe("src:strong");
+    });
+  });
+
   it("stops at the platform's cap and says when a slot frees up", () => {
     const config = cfg({ rateLimits: { greenhouse: { perDay: 2 } } });
     for (const id of ["1", "2", "3", "4"]) enqueue(id);

@@ -42,7 +42,6 @@ import { privatePayPriority } from "./pay.js";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
-const PAY_ANCHOR_ANNUAL = 400_000;
 
 /**
  * Empirical LinkedIn Easy Apply default: observed hard cap is ~34-35/UTC day
@@ -71,6 +70,7 @@ export const DEFAULT_APPLY_RANKING: Readonly<Required<ApplyRankingConfig>> = {
   fitWeight: 0.45,
   payWeight: 0.30,
   freshnessWeight: 0.25,
+  payAnchorAnnual: 400_000,
   staleDecayAfterDays: 3,
   evictAfterDays: 7,
   minFitScore: 0.35,
@@ -162,6 +162,7 @@ export function resolveApplyRanking(config: ApplyPolicyConfig | undefined): Requ
     fitWeight: configured?.fitWeight ?? DEFAULT_APPLY_RANKING.fitWeight,
     payWeight: configured?.payWeight ?? DEFAULT_APPLY_RANKING.payWeight,
     freshnessWeight: configured?.freshnessWeight ?? DEFAULT_APPLY_RANKING.freshnessWeight,
+    payAnchorAnnual: configured?.payAnchorAnnual ?? DEFAULT_APPLY_RANKING.payAnchorAnnual,
     staleDecayAfterDays: configured?.staleDecayAfterDays ?? DEFAULT_APPLY_RANKING.staleDecayAfterDays,
     evictAfterDays: configured?.evictAfterDays ?? DEFAULT_APPLY_RANKING.evictAfterDays,
     minFitScore: configured?.minFitScore ?? DEFAULT_APPLY_RANKING.minFitScore,
@@ -380,7 +381,7 @@ export function scoreQueueCandidate(
 
   // 2. Pay component (0..1)
   const annualPay = gig?.rate ? annualPostedPay(gig.rate) : item.payTop ?? undefined;
-  const payPart = annualPay !== undefined && annualPay > 0 ? Math.min(1, annualPay / PAY_ANCHOR_ANNUAL) : 0;
+  const payPart = annualPay !== undefined && annualPay > 0 ? Math.min(1, annualPay / ranking.payAnchorAnnual) : 0;
 
   // 3. Freshness component + staleness decay
   const refTimeStr = gig?.postedAt ?? gig?.firstSeen ?? item.createdAt;

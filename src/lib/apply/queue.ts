@@ -44,11 +44,12 @@ import { findDuplicateApplication, type DuplicateApplication } from "./dedupe.js
 import {
   DEFAULT_PLATFORM_RATE_LIMITS,
   nextUtcDayResetIso,
-  resolveApplyRanking,
   resolvePlatformRateLimit,
   scoreQueueCandidate,
   windowStartIso,
 } from "./pacing.js";
+
+import { privatePayPriority } from "./pay.js";
 
 export { DEFAULT_PLATFORM_RATE_LIMITS };
 
@@ -217,10 +218,9 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
     const hasPrivateFloor = Boolean(
       config.groups?.some((group) => group.needs.engagementProfiles.some((profile) => profile.privateFloor !== undefined)),
     );
-    const useCompositeRanking =
-      hasPrivateFloor ||
-      config.apply?.ranking !== undefined ||
-      (resolveApplyRanking(config).rescoreBeforeApply && (config.groups?.length ?? 0) > 0);
+    // The composite score is opt-in through `apply.ranking`. Without it the
+    // order is dev's: the private pay floor when one is set, else DRAIN_ORDER.
+    const useCompositeRanking = config.apply?.ranking !== undefined;
     const nowMs = Date.parse(now);
     const priority = useCompositeRanking
       ? (gigKey: string, needsCheck: boolean, meta?: { payTop: number | null; hasDraft: boolean; createdAt: string }) => {
@@ -237,7 +237,12 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
             nowMs,
           );
         }
-      : undefined;
+      : hasPrivateFloor
+        ? (gigKey: string, needsCheck: boolean) => {
+            const gig = getGig(gigKey, { db });
+            return needsCheck || !gig ? 0 : privatePayPriority(gig, config);
+          }
+        : undefined;
     const duplicates: SkippedDuplicate[] = [];
     while (duplicates.length < MAX_DUPLICATES_PER_CALL) {
       // With the cap used up, only an item that may already have been sent is handed out, to be verified.

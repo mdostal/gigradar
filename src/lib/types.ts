@@ -974,6 +974,8 @@ export interface ApplyRankingConfig {
   payWeight?: number;
   /** Relative weight for freshness in composite queue priority. Default 0.25. */
   freshnessWeight?: number;
+  /** Annual posted pay that earns the full pay component; pay above it scores the same. Default 400000. */
+  payAnchorAnnual?: number;
   /** Queue items older than this many days lose priority each day so fresher roles leapfrog them. Default 3. */
   staleDecayAfterDays?: number;
   /** Stale non-draft, non-top-fit queue items older than this many days are evicted from repeat apply. Default 7. */
