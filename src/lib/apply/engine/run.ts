@@ -115,7 +115,7 @@ function sameText(a: string, b: string): boolean {
 
 /** The questions as they go into a result: no page values. */
 function withoutValues(questions: FormQuestion[]): FormQuestion[] {
-  return questions.map(({ currentValue: _currentValue, ...rest }) => rest);
+  return questions.map(({ currentValue: _currentValue, shownFile: _shownFile, ...rest }) => rest);
 }
 
 const EMAIL = /[^\s@<>()"',;]+@[^\s@<>()"',;]+\.[a-z]{2,}/gi;
@@ -187,7 +187,7 @@ function fileName(fileRef: string): string {
 function uploadNotShown(answer: ResolvedAnswer, after: FormSnapshot): boolean {
   if (answer.question.kind !== "file") return false;
   const now = after.questions.find((q) => q.id === answer.question.id);
-  return now?.currentValue !== undefined && now.currentValue !== fileName(answer.value);
+  return now?.shownFile !== undefined && now.shownFile !== fileName(answer.value);
 }
 
 /**

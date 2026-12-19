@@ -48,13 +48,14 @@ export interface FormQuestion {
   rateUnit?: "hourly" | "annual";
   /** Driver-specific selector for the control (or its container, for grouped controls). */
   selector: string;
+  /** What the page holds for this question at snapshot time, when the HTML shows it. */
+  currentValue?: string;
   /**
-   * What the page holds for this question at snapshot time, when the HTML shows it.
    * For a file question: the name of the file the page shows as attached ("" when
-   * it shows none), set only by a driver that can read it. The engine then checks
+   * it shows none). Set only by a driver that can read it; the engine then checks
    * that an upload replaced it with the chosen file.
    */
-  currentValue?: string;
+  shownFile?: string;
 }
 
 export type FormState = "form" | "confirmation" | "human-verification" | "closed" | "already-applied" | "rate-limited";

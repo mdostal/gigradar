@@ -71,9 +71,8 @@ describe("Eightfold careers driver", () => {
     expect(eightfoldDriver.matches(URL_EMPLOYER, "<html><body><form></form></body></html>")).toBe(false);
     expect(eightfoldDriver.matches("https://exampleobservatory.eightfold.ai/about")).toBe(false);
     expect(eightfoldDriver.matches("https://eightfold.ai.example.org/careers/job/563")).toBe(false);
-    expect(() => eightfoldDriver.snapshot(form, URL_EMPLOYER)).not.toThrow();
-    expect(() => eightfoldDriver.snapshot("<html><body><form><button type=submit>Go</button></form></body></html>", URL_EMPLOYER))
-      .toThrow(/not an Eightfold careers page/);
+    // Recognition is matches()'s job: a page read without its scripts (a trimmed T3 preview) still snapshots.
+    expect(eightfoldDriver.snapshot(form.replace(/<script[^>]*><\/script>/g, ""), URL_EMPLOYER).step).toBe("application");
   });
 
   it("reads the posting as a step behind its Apply button", () => {
@@ -90,7 +89,7 @@ describe("Eightfold careers driver", () => {
       "Resume", "First name", "Email", "Are you legally authorized to work in the United States?",
     ]);
     expect(snap.questions[0]).toMatchObject({
-      id: "resume", kind: "file", required: true, control: "native", selector: '[id="resume-upload"]', currentValue: "avery-old-resume.pdf",
+      id: "resume", kind: "file", required: true, control: "native", selector: '[id="resume-upload"]', shownFile: "avery-old-resume.pdf",
     });
   });
 

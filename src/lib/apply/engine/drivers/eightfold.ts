@@ -134,7 +134,7 @@ function resumeQuestion(document: Document, form: Element): { question: FormQues
         control: "native",
         selector: byId(id),
         // The attached file's name, "" when none: the engine checks an upload replaced it.
-        currentValue: shown[0] ?? "",
+        shownFile: shown[0] ?? "",
       },
     };
   }
@@ -149,7 +149,9 @@ function readForm(document: Document, form: Element): FormQuestion[] {
   const order = Array.from(form.querySelectorAll("input, textarea, select"));
   const at = (q: FormQuestion): number => {
     const el = q === resume.question ? resume.input : form.querySelector(q.selector);
-    return el ? order.indexOf(el) : order.length;
+    // A grouped question's selector is its container: place it by its first control.
+    const control = el?.matches("input, textarea, select") ? el : el?.querySelector("input, textarea, select");
+    return control ? order.indexOf(control) : order.length;
   };
   return [...questions, resume.question].sort((a, b) => at(a) - at(b));
 }
@@ -165,7 +167,6 @@ function readConfirmation(document: Document): string | undefined {
 function snapshot(html: string, url: string): FormSnapshot {
   if (!webUrl(url)) throw new Error(`${DRIVER_ID}: not a web page: ${url}`);
   const { document } = parseHTML(html);
-  if (!isTenantUrl(url) && !hasEightfoldAssets(document)) throw new Error(`${DRIVER_ID}: not an Eightfold careers page: ${url}`);
   const base = { driverId: DRIVER_ID, url, questions: [] as FormQuestion[], errors: [] as string[] };
 
   // Anything that needs a person comes first: it can sit on top of the form or a thank-you.
@@ -230,12 +231,12 @@ export const eightfoldDriver: AtsDriver = {
     const errors: string[] = [];
     if (!snap.submit) errors.push("Eightfold: the form shows no single submit control");
     if (snap.acknowledgement) errors.push("Eightfold: the privacy acknowledgement is still open");
-    const field = snap.questions.find((q) => q.kind === "file" && q.control === "native" && RESUME_LABEL.test(q.label) && q.currentValue !== undefined);
+    const field = snap.questions.find((q) => q.kind === "file" && q.control === "native" && RESUME_LABEL.test(q.label) && q.shownFile !== undefined);
     if (field) {
       const chosen = resume?.fileRef.split(/[/\\]/).at(-1);
       if (!chosen) {
-        if (field.currentValue) errors.push("Eightfold: the page shows a prefilled resume and no resume was chosen to replace it");
-      } else if (field.currentValue !== chosen) {
+        if (field.shownFile) errors.push("Eightfold: the page shows a prefilled resume and no resume was chosen to replace it");
+      } else if (field.shownFile !== chosen) {
         errors.push("Eightfold: the page does not show the chosen resume (the replacement was not confirmed)");
       }
     }
