@@ -273,7 +273,9 @@ function seedsOf(primary: string | undefined, extra: string[] = []): string[] {
 // --- Research runs ----------------------------------------------------------
 
 /**
- * Reads the live listing and the employer's public pages for a stored gig,
+ * Reads the live listing and the employer's public pages for a stored gig
+ * (for a `visibleBrowserOnly` gig, the employer's `applyUrl` in place of
+ * the board's page),
  * saves the gig dossier (at most 24h fresh) and the employer dossier
  * (cacheTtlHours), and saves any published application cap as a
  * research-sourced company policy (a manual or email-detected policy wins).
@@ -283,7 +285,12 @@ export async function researchEmployerAndGig(gigKey: string, opts: ResearchOptio
   if (!gig) throw new Error(`No gig "${gigKey}".`);
   const now = opts.now ?? new Date().toISOString();
   const settings = resolveResearchGate(opts.config);
-  const seeds = seedsOf(gig.url, opts.extraUrls);
+  // PANT-3142: a board page behind a verification check is never read
+  // headless; the employer's own application page stands in for it.
+  const seeds = seedsOf(gig.visibleBrowserOnly ? gig.applyUrl : gig.url, opts.extraUrls);
+  if (!seeds.length && gig.visibleBrowserOnly) {
+    throw new Error(`Gig "${gigKey}": the board's listing sits behind a verification check and no employer application link is known; open it in a visible browser.`);
+  }
   if (!seeds.length) throw new Error(`Gig "${gigKey}" has no public http(s) URL to research.`);
   const result = await crawl(seeds, settings.maxFollowLinks, opts.fetchPage ?? defaultFetchPage);
   const primary = seeds[0]!;
