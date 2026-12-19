@@ -97,7 +97,7 @@ function toGig(sourceId: string, board: WorkdayBoard, posting: Posting, now: num
     ...(/^full[- ]time$/i.test(posting.timeType?.trim() ?? "") && { employmentType: "full-time" as const }),
     ...(/\bremote\b/i.test(`${posting.remoteType ?? ""} ${posting.locationsText ?? ""}`) && { remote: true }),
     ...(postedAt && { postedAt }),
-    // "2 Locations" when there are several: still the board's own words, and the location gate lets a placeless value through.
+    // "2 Locations" when there are several: still the board's own words; the location gate reads it as naming no place.
     ...(location && { location }),
   };
 }

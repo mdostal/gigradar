@@ -34,6 +34,24 @@ describe("locationVerdict (PANT-3060)", () => {
     expect(locationVerdict("Anywhere (Remote)", allowed).outcome).toBe("pass");
     expect(locationVerdict(undefined, allowed).outcome).toBe("pass");
   });
+  it.each(["2 Locations", "7 Locations", "Multiple Locations", "Fully remote", "Remote / Hybrid"])(
+    "passes %s, which names no place", (location) => expect(locationVerdict(location, allowed).outcome).toBe("pass"));
+  it.each([
+    "Remote - US", "Remote (U.S.)", "US, CA, Santa Clara", "USA (Remote)", "Remote, United States of America",
+    "Tallahassee, Florida", "Santa Clara, CA", "Austin, TX (Hybrid)", "New York",
+  ])("reads %s as in the United States", (location) => {
+    expect(locationVerdict(location, allowed)).toMatchObject({ outcome: "pass", reason: expect.stringContaining("is in") });
+    expect(locationVerdict(location, ["US"]).outcome).toBe("pass");
+  });
+  it("reads US states only when the owner allows the United States", () => {
+    expect(locationVerdict("Santa Clara, CA", ["Canada"]).outcome).toBe("fail");
+    expect(locationVerdict("Tallahassee, Florida", ["UK"]).outcome).toBe("fail");
+  });
+  it("reads a state code only in the City, ST position", () => {
+    expect(locationVerdict("Chennai, IN", allowed).outcome).toBe("pass"); // the documented trade-off: IN is Indiana
+    expect(locationVerdict("Remote in India", allowed).outcome).toBe("fail");
+    expect(locationVerdict("Toronto, ON", allowed).outcome).toBe("fail");
+  });
 });
 
 describe("gate location rule", () => {

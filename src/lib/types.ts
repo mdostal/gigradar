@@ -84,9 +84,14 @@ export interface Needs {
   /**
    * Regions you can work from or for, as the boards write them ("USA",
    * "United States", "Canada"). Matched case-insensitively against a gig's
-   * `location`. A gig whose stated location names none of them fails the
-   * gate; a gig with no stated location, or one that only says "Remote" /
-   * "Anywhere" / "Worldwide", passes. Unset or empty turns the rule off.
+   * `location` as whole words. A gig whose stated location names none of
+   * them fails the gate; a gig with no stated location, or one that only
+   * says "Remote" / "Anywhere" / "Worldwide" / "3 Locations", passes. A US
+   * name ("USA", "United States", "US") also covers the other US spellings,
+   * the states by name ("Tallahassee, Florida") and "City, ST" state codes
+   * ("Santa Clara, CA"); every other region matches only as written, so
+   * list the countries or cities your boards use. Unset or empty turns the
+   * rule off.
    */
   locations?: string[];
 }
