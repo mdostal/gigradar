@@ -1,5 +1,5 @@
-// Workday career sites (<tenant>.wdN.myworkdayjobs.com/<site>) as a source
-// (#463). The page is a JavaScript app with nothing to read in its HTML, but
+// Workday career sites (<tenant>.wdN.myworkdayjobs.com/<site>, or
+// wdN.myworkdaysite.com/recruiting/<tenant>/<site>) as a source (#463). The page is a JavaScript app with nothing to read in its HTML, but
 // it loads its openings from a public JSON endpoint ("CXS") on the same host
 // that needs no sign-in: POST /wday/cxs/<tenant>/<site>/jobs. customLlmSource
 // uses this for any custom source whose url is a Workday site, so such a
@@ -10,6 +10,8 @@ import { PartialSourceFetchError } from "./source.js";
 
 const MODULE_PREFIX = "gigradar workday-cxs";
 const WORKDAY_HOST = /^([a-z0-9-]+)\.wd\d+\.myworkdayjobs\.com$/;
+/** The shared-host form; its openings come from the same CXS endpoint (checked live 2026-12-18 on hpe/Jobsathpe: 1667 openings, paged). */
+const WORKDAY_SITE_HOST = /^wd\d+\.myworkdaysite\.com$/;
 const LOCALE = /^[a-z]{2}(?:-[a-z]{2})?$/i;
 /** The endpoint refuses a larger page. */
 const PAGE_SIZE = 20;
@@ -27,23 +29,35 @@ export interface WorkdayBoard {
   searchText: string;
   /** The site's own filters, as its URL carries them (`?timeType=<id>&locations=<id>`). */
   appliedFacets: Record<string, string[]>;
+  /** What an opening's `externalPath` is appended to for its page; defaults to `<origin>/<site>`. */
+  pageBase?: string;
 }
 
 /** The Workday career site a URL points at, or undefined for any other page. */
 export function workdayBoardFromUrl(value: string): WorkdayBoard | undefined {
   const url = URL.parse(value);
   if (url?.protocol !== "https:") return undefined;
-  const tenant = WORKDAY_HOST.exec(url.hostname)?.[1];
-  if (!tenant) return undefined;
   const path = url.pathname.split("/").filter(Boolean);
-  const site = path[0] === "wday" ? (path[1] === "cxs" ? path[3] : undefined) : path.find((part, index) => index > 0 || !LOCALE.test(part));
-  if (!site || !/^[\w-]+$/.test(site)) return undefined;
+  let tenant = WORKDAY_HOST.exec(url.hostname)?.[1];
+  let site: string | undefined;
+  let pageBase: string | undefined;
+  if (tenant) {
+    site = path[0] === "wday" ? (path[1] === "cxs" ? path[3] : undefined) : path.find((part, index) => index > 0 || !LOCALE.test(part));
+  } else if (WORKDAY_SITE_HOST.test(url.hostname)) {
+    // /[<locale>/]recruiting/<tenant>/<site>[/...] or /wday/cxs/<tenant>/<site>/...
+    const rest = path[0] === "wday" && path[1] === "cxs" ? path.slice(1) : LOCALE.test(path[0] ?? "") ? path.slice(1) : path;
+    if (rest[0] !== "recruiting" && rest[0] !== "cxs") return undefined;
+    tenant = rest[1];
+    site = rest[2];
+    pageBase = `${url.origin}/recruiting/${tenant}/${site}`;
+  }
+  if (!tenant || !/^[\w-]+$/.test(tenant) || !site || !/^[\w-]+$/.test(site)) return undefined;
   const appliedFacets: Record<string, string[]> = {};
   for (const [name, id] of url.searchParams) {
     // A facet value is a Workday id (32 hex digits); anything else, such as utm_source, is not a filter.
     if (/^[0-9a-f]{32}$/i.test(id)) (appliedFacets[name] ??= []).push(id);
   }
-  return { origin: url.origin, tenant, site, searchText: url.searchParams.get("q") ?? "", appliedFacets };
+  return { origin: url.origin, tenant, site, searchText: url.searchParams.get("q") ?? "", appliedFacets, ...(pageBase && { pageBase }) };
 }
 
 const PageSchema = z.object({
@@ -72,16 +86,19 @@ function toGig(sourceId: string, board: WorkdayBoard, posting: Posting, now: num
   if (!title || !path || !/^\/[^/]/.test(path)) return undefined;
   const facts = [posting.timeType, posting.locationsText, posting.remoteType].map((fact) => fact?.trim()).filter(Boolean);
   const postedAt = posting.postedOn ? postedDate(posting.postedOn, now) : undefined;
+  const location = posting.locationsText?.trim();
   return {
     sourceId,
     // The requisition id the page's address ends in: it stays the same when the title or location is edited.
     externalId: /_([A-Za-z0-9-]+)$/.exec(path)?.[1] ?? path,
     title,
-    url: `${board.origin}/${board.site}${path}`,
+    url: `${board.pageBase ?? `${board.origin}/${board.site}`}${path}`,
     ...(facts.length > 0 && { description: facts.join(" · ") }),
     ...(/^full[- ]time$/i.test(posting.timeType?.trim() ?? "") && { employmentType: "full-time" as const }),
     ...(/\bremote\b/i.test(`${posting.remoteType ?? ""} ${posting.locationsText ?? ""}`) && { remote: true }),
     ...(postedAt && { postedAt }),
+    // "2 Locations" when there are several: still the board's own words, and the location gate lets a placeless value through.
+    ...(location && { location }),
   };
 }
 
