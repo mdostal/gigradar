@@ -16,20 +16,17 @@ import { isVerificationChallengeContent, VerificationChallengeError } from "../s
 import { customLlmSource } from "../sources/custom-llm-source.js";
 import { gmailDigestSource } from "../sources/gmail-digest-source.js";
 import { registerAllSources } from "../sources/register-all.js";
-import { gate } from "../matching/gate.js";
-import { EMPTY_ROLE_AREA_CONFIG, tier } from "../matching/tiering.js";
 import { COMP_ANOMALY_LLM_CAP, detectCompAnomaly, reconcileCompAnomaly } from "../matching/comp-anomaly.js";
-import { matchGroups } from "../matching/group-match.js";
-import { computeTier } from "../matching/score-tiering.js";
 import { applyAiVerification } from "../matching/ai-verify.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
 import { applyRankBucketAiOverlay, ruleOnlyRankBucketAssignment } from "../matching/rank-bucket-ai-overlay.js";
-import { getCompAnomaly, gigKey, listApplyQueue, listGigs, listGroupScores, recordScan, resolveGigKey, saveDraft } from "../store/index.js";
+import { getCompAnomaly, gigKey, listApplyQueue, listGigs, recordScan, resolveGigKey, saveDraft } from "../store/index.js";
 import type { DbOption, RecordScanOptions, SourceScanBatch } from "../store/index.js";
 import { loadConfig } from "../config/load.js";
 import { assertDraftPayEligible, draftPayTerms } from "./pay.js";
 import { researchPromptBlock } from "../research/public-info.js";
 import { generateDraft, resolveApplicationFormat } from "./draft.js";
+import { assessGig, scorePopulationsFor } from "./assess.js";
 
 /**
  * scan-pipeline-per-source-timeout story (usability-and-completeness-audit
@@ -313,12 +310,7 @@ export async function runRadar(
     // happens here (the one impure call site) rather than inside the pure
     // matchGroups()/computeTier() pipeline. A group not using percentile
     // mode never gets a DB query.
-    const scorePopulations: Record<string, number[]> = {};
-    for (const grp of scopedGroups) {
-      if (grp.tierScoring?.kind === "percentile") {
-        scorePopulations[grp.id] = listGroupScores(grp.id, storeOpts);
-      }
-    }
+    const scorePopulations = scorePopulationsFor(scopedGroups, storeOpts);
 
     // Dedup this source's own fetch by key (defends against a single fetch
     // call returning the same externalId twice) before gating and persisting.
@@ -348,10 +340,10 @@ export async function runRadar(
         }
       }
 
-      const gateResult = primaryGroup
-        ? gate(g, primaryGroup.needs, config.profile, primaryGroup.roleArea)
-        : { gig: g, pass: false, reasons: ["no group in scope for this source"], score: 0, matchedProfiles: [] };
-      const { matchedGroupIds: heuristicMatchedGroupIds, groupTiers, groupScores, groupBands, groupProfileIds } = matchGroups(g, scopedGroups, config.profile, scorePopulations);
+      // The synchronous gate, group match and flat tier (assess.ts); the
+      // async AI steps stay here, around it.
+      const assessed = assessGig(g, config, { groups: scopedGroups, scorePopulations });
+      const { gate: gateResult, matchedGroupIds: heuristicMatchedGroupIds, groupTiers, groupScores, groupBands, groupProfileIds } = assessed;
       // ai-match-verification epic: a second, LLM-driven check, spent only
       // on groups the heuristic ALREADY matched and that opted in via
       // GroupConfig.aiVerify — see matching/ai-verify.ts's header comment.
@@ -380,12 +372,8 @@ export async function runRadar(
       // tier result (customizable-tier-scoring epic: respects that group's
       // own tierScoring mode now, not always the keyword classifier) —
       // EMPTY_ROLE_AREA_CONFIG's "yellow" default when there's no primary
-      // group at all. Reuses groupScores[primaryGroup.id] (already
-      // computed by matchGroups() above) rather than a third gate() call.
-      const primaryTierResult =
-        primaryGroup && primaryGroup.tierScoring && primaryGroup.tierScoring.kind !== "keyword"
-          ? computeTier(groupScores[primaryGroup.id]!, primaryGroup.tierScoring, scorePopulations[primaryGroup.id] ?? [])
-          : tier(g, primaryGroup?.roleArea ?? EMPTY_ROLE_AREA_CONFIG);
+      // group at all. assessGig() computed it above.
+      const primaryTierResult = { tier: assessed.tier, reasons: assessed.tierReasons };
       // ai-verify-tier-integration story (config-rebuild-and-match-quality
       // epic): applyAiVerification()'s verdict used to be computed and
       // persisted (aiFlags, ai_flags DB column) but never actually
@@ -407,13 +395,13 @@ export async function runRadar(
       const flatReasons = aiDowngraded
         ? [...primaryTierResult.reasons, `⚠ AI verification: ${primaryAiFlag!.reason} (downgraded green → yellow)`]
         : primaryTierResult.reasons;
-      const flatScore = primaryGroup ? groupScores[primaryGroup.id]! : gateResult.score;
+      const flatScore = assessed.score;
       // rate-band-match-quality epic: same primary-group-anchoring
       // convention as flatTier/flatScore above -- "out-of-band" (not
       // undefined) when there's no primary group at all, since nothing
       // configured means nothing can be in-band, mirroring gateResult's
       // own fail-closed default in that same no-primary-group case above.
-      const flatMatchBand = primaryGroup ? groupBands[primaryGroup.id]! : "out-of-band";
+      const flatMatchBand = assessed.band;
       // rank-buckets epic: only groups that actually have rankBuckets
       // configured get an entry -- same sparse-entry convention aiFlags
       // already uses (a group with nothing to check has no entry at all,

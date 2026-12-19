@@ -89,7 +89,7 @@ describe("check_submit by URL", () => {
     expect(check.priorApplications.map((p) => [p.gigKey, p.match])).toEqual([[first, "same-employer-title"]]);
   });
 
-  it("a new job is checked against the policy, with a gig recorded for it", async () => {
+  it("a new job is checked against the policy as a transient gig, with nothing recorded (PANT-3102)", async () => {
     setup();
     await recordFirst();
     const check = parseJsonResult(await callTool("check_submit", {
@@ -97,7 +97,7 @@ describe("check_submit by URL", () => {
     })) as Check;
     expect(check.alreadyApplied).toBe(false);
     expect(check.priorApplications).toEqual([]);
-    expect(check.key).toMatch(/^import:/);
+    expect(check.key).toBeNull();
     expect(check.resolved).toMatchObject({ channel: "ashby", ats: { identity: "ashby:9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d" } });
   });
 
@@ -132,8 +132,11 @@ describe("no company read from a board URL (#475)", () => {
     }));
     const check = parseJsonResult(await callTool("check_submit", { url: "https://www.fractionaljobs.io/jobs/fractional-cto-at-health-startup", title: "Fractional CTO" })) as Check;
     expect(check.alreadyApplied).toBe(false);
-    const upwork = parseJsonResult(await callTool("check_submit", { url: "https://www.upwork.com/jobs/~0123456789", title: "Fractional CTO" })) as Check;
-    expect(getGig(upwork.key!)?.company ?? null).toBeNull();
+    const upwork = parseJsonResult(await callTool("record_application", {
+      boardUrl: "https://www.upwork.com/jobs/~0123456789", title: "Fractional CTO", channel: "upwork",
+      resumeUsed: null, answersUsed: null, confirmation: null,
+    })) as { gigKey: string };
+    expect(getGig(upwork.gigKey)?.company ?? null).toBeNull();
   });
 });
 

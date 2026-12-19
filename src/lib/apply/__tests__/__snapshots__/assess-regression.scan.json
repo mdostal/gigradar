@@ -1,0 +1,1600 @@
+{
+  "first": [
+    {
+      "key": "assess-fixture:1",
+      "pass": true,
+      "score": 0.493,
+      "tier": "green",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Hourly] $150/hr ≥ floor $100/hr",
+        "✓ matched profile: Hourly",
+        "✓ role/skill fit (33%)",
+        "✓ GREEN — title matches core title \"Fractional CTO\""
+      ],
+      "matchedProfiles": [
+        "hourly"
+      ],
+      "gigTier": "green",
+      "matchScore": 0.493,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "hourly"
+      ],
+      "matchedGroupIds": [
+        "kw",
+        "thr",
+        "pct"
+      ],
+      "matchedGroupTiers": {
+        "kw": "green",
+        "thr": "yellow",
+        "pct": "yellow"
+      },
+      "matchedGroupScores": {
+        "kw": 0.493,
+        "thr": 0.493,
+        "pct": 0.493
+      },
+      "matchedGroupBands": {
+        "kw": "in-band",
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "kw": [
+          "hourly"
+        ],
+        "thr": [
+          "hourly"
+        ],
+        "pct": [
+          "hourly"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture:2",
+      "pass": true,
+      "score": 0.61,
+      "tier": "green",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Hourly] $120/hr ≥ floor $100/hr",
+        "✓ matched profile: Hourly",
+        "✓ role/skill fit (100%)",
+        "✓ GREEN — title matches core title \"Platform Engineer\""
+      ],
+      "matchedProfiles": [
+        "hourly"
+      ],
+      "gigTier": "green",
+      "matchScore": 0.61,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "hourly"
+      ],
+      "matchedGroupIds": [
+        "kw",
+        "thr",
+        "pct"
+      ],
+      "matchedGroupTiers": {
+        "kw": "green",
+        "thr": "green",
+        "pct": "yellow"
+      },
+      "matchedGroupScores": {
+        "kw": 0.61,
+        "thr": 0.61,
+        "pct": 0.61
+      },
+      "matchedGroupBands": {
+        "kw": "in-band",
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "kw": [
+          "hourly"
+        ],
+        "thr": [
+          "hourly"
+        ],
+        "pct": [
+          "hourly"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture:3",
+      "pass": false,
+      "score": 0,
+      "tier": "red",
+      "matchBand": "near-band",
+      "reasons": [
+        "✗ [Hourly] $90/hr below floor $100/hr",
+        "✗ did not clear any applicable profile's rate/hours threshold",
+        "✗ no role/skill keyword match",
+        "✗ RED — title matches red keyword \"Sales\""
+      ],
+      "matchedProfiles": [],
+      "gigTier": "red",
+      "matchScore": 0,
+      "matchBandOnGig": "near-band",
+      "matchedProfileIds": [],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "kw": "red",
+        "thr": "red",
+        "pct": "yellow"
+      },
+      "matchedGroupScores": {
+        "kw": 0,
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "kw": "near-band",
+        "thr": "near-band",
+        "pct": "near-band"
+      },
+      "matchedGroupProfileIds": {
+        "kw": [],
+        "thr": [],
+        "pct": []
+      }
+    },
+    {
+      "key": "assess-fixture:4",
+      "pass": true,
+      "score": 0.483,
+      "tier": "green",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Salaried] $200,000/yr ≥ floor $150,000/yr",
+        "✓ matched profile: Salaried",
+        "✓ role/skill fit (33%)",
+        "✓ GREEN — keyword \"kubernetes\" matched in title/description"
+      ],
+      "matchedProfiles": [
+        "salaried"
+      ],
+      "gigTier": "green",
+      "matchScore": 0.483,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "salaried"
+      ],
+      "matchedGroupIds": [
+        "kw",
+        "thr",
+        "pct"
+      ],
+      "matchedGroupTiers": {
+        "kw": "green",
+        "thr": "yellow",
+        "pct": "yellow"
+      },
+      "matchedGroupScores": {
+        "kw": 0.483,
+        "thr": 0.483,
+        "pct": 0.483
+      },
+      "matchedGroupBands": {
+        "kw": "in-band",
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "kw": [
+          "salaried"
+        ],
+        "thr": [
+          "salaried"
+        ],
+        "pct": [
+          "salaried"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture:5",
+      "pass": false,
+      "score": 0,
+      "tier": "yellow",
+      "matchBand": "out-of-band",
+      "reasons": [
+        "✗ [Hourly] $60/hr below floor $100/hr",
+        "✗ did not clear any applicable profile's rate/hours threshold",
+        "✗ no role/skill keyword match",
+        "— YELLOW — no core title, red keyword, or green keyword matched; surfaced for manual review"
+      ],
+      "matchedProfiles": [],
+      "gigTier": "yellow",
+      "matchScore": 0,
+      "matchBandOnGig": "out-of-band",
+      "matchedProfileIds": [],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "kw": "yellow",
+        "thr": "red",
+        "pct": "yellow"
+      },
+      "matchedGroupScores": {
+        "kw": 0,
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "kw": "out-of-band",
+        "thr": "out-of-band",
+        "pct": "out-of-band"
+      },
+      "matchedGroupProfileIds": {
+        "kw": [],
+        "thr": [],
+        "pct": []
+      }
+    },
+    {
+      "key": "assess-fixture:6",
+      "pass": false,
+      "score": 0,
+      "tier": "green",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Hourly] $160/hr ≥ floor $100/hr",
+        "✓ matched profile: Hourly",
+        "✗ not remote",
+        "✓ role/skill fit (33%)",
+        "✓ GREEN — title matches core title \"Platform Engineer\""
+      ],
+      "matchedProfiles": [
+        "hourly"
+      ],
+      "gigTier": "green",
+      "matchScore": 0,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "hourly"
+      ],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "kw": "green",
+        "thr": "red",
+        "pct": "yellow"
+      },
+      "matchedGroupScores": {
+        "kw": 0,
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "kw": "in-band",
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "kw": [
+          "hourly"
+        ],
+        "thr": [
+          "hourly"
+        ],
+        "pct": [
+          "hourly"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture:7",
+      "pass": false,
+      "score": 0,
+      "tier": "yellow",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Salaried] rate not published — passing, confirm on the call",
+        "✓ matched profile: Salaried",
+        "✗ no role/skill keyword match",
+        "— YELLOW — no core title, red keyword, or green keyword matched; surfaced for manual review"
+      ],
+      "matchedProfiles": [
+        "salaried"
+      ],
+      "gigTier": "yellow",
+      "matchScore": 0,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "salaried"
+      ],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "kw": "yellow",
+        "thr": "red",
+        "pct": "yellow"
+      },
+      "matchedGroupScores": {
+        "kw": 0,
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "kw": "in-band",
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "kw": [
+          "salaried"
+        ],
+        "thr": [
+          "salaried"
+        ],
+        "pct": [
+          "salaried"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture:8",
+      "pass": false,
+      "score": 0,
+      "tier": "red",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Hourly] $110/hr ≥ floor $100/hr",
+        "✓ matched profile: Hourly",
+        "✗ no role/skill keyword match",
+        "✗ RED — title matches red keyword \"Nurse\""
+      ],
+      "matchedProfiles": [
+        "hourly"
+      ],
+      "gigTier": "red",
+      "matchScore": 0,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "hourly"
+      ],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "kw": "red",
+        "thr": "red",
+        "pct": "yellow"
+      },
+      "matchedGroupScores": {
+        "kw": 0,
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "kw": "in-band",
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "kw": [
+          "hourly"
+        ],
+        "thr": [
+          "hourly"
+        ],
+        "pct": [
+          "hourly"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture:10",
+      "pass": false,
+      "score": 0,
+      "tier": "green",
+      "matchBand": "out-of-band",
+      "reasons": [
+        "✗ [Hourly] 45 hrs/wk over cap 30 (raise-rate to unlock 40)",
+        "✗ did not clear any applicable profile's rate/hours threshold",
+        "✓ role/skill fit (33%)",
+        "✓ GREEN — title matches core title \"Fractional CTO\""
+      ],
+      "matchedProfiles": [],
+      "gigTier": "green",
+      "matchScore": 0,
+      "matchBandOnGig": "out-of-band",
+      "matchedProfileIds": [],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "kw": "green",
+        "thr": "red",
+        "pct": "yellow"
+      },
+      "matchedGroupScores": {
+        "kw": 0,
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "kw": "out-of-band",
+        "thr": "out-of-band",
+        "pct": "out-of-band"
+      },
+      "matchedGroupProfileIds": {
+        "kw": [],
+        "thr": [],
+        "pct": []
+      }
+    },
+    {
+      "key": "assess-fixture-scoped:1",
+      "pass": true,
+      "score": 0.493,
+      "tier": "yellow",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Hourly] $150/hr ≥ floor $100/hr",
+        "✓ matched profile: Hourly",
+        "✓ role/skill fit (33%)",
+        "score 0.493 >= yellow threshold 0.3, below green threshold 0.6"
+      ],
+      "matchedProfiles": [
+        "hourly"
+      ],
+      "gigTier": "yellow",
+      "matchScore": 0.493,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "hourly"
+      ],
+      "matchedGroupIds": [
+        "thr",
+        "pct"
+      ],
+      "matchedGroupTiers": {
+        "thr": "yellow",
+        "pct": "yellow"
+      },
+      "matchedGroupScores": {
+        "thr": 0.493,
+        "pct": 0.493
+      },
+      "matchedGroupBands": {
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "thr": [
+          "hourly"
+        ],
+        "pct": [
+          "hourly"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture-scoped:2",
+      "pass": true,
+      "score": 0.61,
+      "tier": "green",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Hourly] $120/hr ≥ floor $100/hr",
+        "✓ matched profile: Hourly",
+        "✓ role/skill fit (100%)",
+        "✓ GREEN — score 0.610 >= green threshold 0.6"
+      ],
+      "matchedProfiles": [
+        "hourly"
+      ],
+      "gigTier": "green",
+      "matchScore": 0.61,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "hourly"
+      ],
+      "matchedGroupIds": [
+        "thr",
+        "pct"
+      ],
+      "matchedGroupTiers": {
+        "thr": "green",
+        "pct": "yellow"
+      },
+      "matchedGroupScores": {
+        "thr": 0.61,
+        "pct": 0.61
+      },
+      "matchedGroupBands": {
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "thr": [
+          "hourly"
+        ],
+        "pct": [
+          "hourly"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture-scoped:3",
+      "pass": false,
+      "score": 0,
+      "tier": "red",
+      "matchBand": "near-band",
+      "reasons": [
+        "✗ [Hourly] $90/hr below floor $100/hr",
+        "✗ did not clear any applicable profile's rate/hours threshold",
+        "✗ no role/skill keyword match",
+        "✗ RED — score 0.000 below yellow threshold 0.3"
+      ],
+      "matchedProfiles": [],
+      "gigTier": "red",
+      "matchScore": 0,
+      "matchBandOnGig": "near-band",
+      "matchedProfileIds": [],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "thr": "red",
+        "pct": "yellow"
+      },
+      "matchedGroupScores": {
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "thr": "near-band",
+        "pct": "near-band"
+      },
+      "matchedGroupProfileIds": {
+        "thr": [],
+        "pct": []
+      }
+    },
+    {
+      "key": "assess-fixture-scoped:4",
+      "pass": true,
+      "score": 0.483,
+      "tier": "yellow",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Salaried] $200,000/yr ≥ floor $150,000/yr",
+        "✓ matched profile: Salaried",
+        "✓ role/skill fit (33%)",
+        "score 0.483 >= yellow threshold 0.3, below green threshold 0.6"
+      ],
+      "matchedProfiles": [
+        "salaried"
+      ],
+      "gigTier": "yellow",
+      "matchScore": 0.483,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "salaried"
+      ],
+      "matchedGroupIds": [
+        "thr",
+        "pct"
+      ],
+      "matchedGroupTiers": {
+        "thr": "yellow",
+        "pct": "yellow"
+      },
+      "matchedGroupScores": {
+        "thr": 0.483,
+        "pct": 0.483
+      },
+      "matchedGroupBands": {
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "thr": [
+          "salaried"
+        ],
+        "pct": [
+          "salaried"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture-scoped:5",
+      "pass": false,
+      "score": 0,
+      "tier": "red",
+      "matchBand": "out-of-band",
+      "reasons": [
+        "✗ [Hourly] $60/hr below floor $100/hr",
+        "✗ did not clear any applicable profile's rate/hours threshold",
+        "✗ no role/skill keyword match",
+        "✗ RED — score 0.000 below yellow threshold 0.3"
+      ],
+      "matchedProfiles": [],
+      "gigTier": "red",
+      "matchScore": 0,
+      "matchBandOnGig": "out-of-band",
+      "matchedProfileIds": [],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "thr": "red",
+        "pct": "yellow"
+      },
+      "matchedGroupScores": {
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "thr": "out-of-band",
+        "pct": "out-of-band"
+      },
+      "matchedGroupProfileIds": {
+        "thr": [],
+        "pct": []
+      }
+    },
+    {
+      "key": "assess-fixture-scoped:6",
+      "pass": false,
+      "score": 0,
+      "tier": "red",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Hourly] $160/hr ≥ floor $100/hr",
+        "✓ matched profile: Hourly",
+        "✗ not remote",
+        "✓ role/skill fit (33%)",
+        "✗ RED — score 0.000 below yellow threshold 0.3"
+      ],
+      "matchedProfiles": [
+        "hourly"
+      ],
+      "gigTier": "red",
+      "matchScore": 0,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "hourly"
+      ],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "thr": "red",
+        "pct": "yellow"
+      },
+      "matchedGroupScores": {
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "thr": [
+          "hourly"
+        ],
+        "pct": [
+          "hourly"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture-scoped:7",
+      "pass": false,
+      "score": 0,
+      "tier": "red",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Salaried] rate not published — passing, confirm on the call",
+        "✓ matched profile: Salaried",
+        "✗ no role/skill keyword match",
+        "✗ RED — score 0.000 below yellow threshold 0.3"
+      ],
+      "matchedProfiles": [
+        "salaried"
+      ],
+      "gigTier": "red",
+      "matchScore": 0,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "salaried"
+      ],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "thr": "red",
+        "pct": "yellow"
+      },
+      "matchedGroupScores": {
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "thr": [
+          "salaried"
+        ],
+        "pct": [
+          "salaried"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture-scoped:8",
+      "pass": false,
+      "score": 0,
+      "tier": "red",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Hourly] $110/hr ≥ floor $100/hr",
+        "✓ matched profile: Hourly",
+        "✗ no role/skill keyword match",
+        "✗ RED — score 0.000 below yellow threshold 0.3"
+      ],
+      "matchedProfiles": [
+        "hourly"
+      ],
+      "gigTier": "red",
+      "matchScore": 0,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "hourly"
+      ],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "thr": "red",
+        "pct": "yellow"
+      },
+      "matchedGroupScores": {
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "thr": [
+          "hourly"
+        ],
+        "pct": [
+          "hourly"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture-scoped:10",
+      "pass": false,
+      "score": 0,
+      "tier": "red",
+      "matchBand": "out-of-band",
+      "reasons": [
+        "✗ [Hourly] 45 hrs/wk over cap 30 (raise-rate to unlock 40)",
+        "✗ did not clear any applicable profile's rate/hours threshold",
+        "✓ role/skill fit (33%)",
+        "✗ RED — score 0.000 below yellow threshold 0.3"
+      ],
+      "matchedProfiles": [],
+      "gigTier": "red",
+      "matchScore": 0,
+      "matchBandOnGig": "out-of-band",
+      "matchedProfileIds": [],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "thr": "red",
+        "pct": "yellow"
+      },
+      "matchedGroupScores": {
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "thr": "out-of-band",
+        "pct": "out-of-band"
+      },
+      "matchedGroupProfileIds": {
+        "thr": [],
+        "pct": []
+      }
+    }
+  ],
+  "second": [
+    {
+      "key": "assess-fixture:1",
+      "pass": true,
+      "score": 0.493,
+      "tier": "green",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Hourly] $150/hr ≥ floor $100/hr",
+        "✓ matched profile: Hourly",
+        "✓ role/skill fit (33%)",
+        "✓ GREEN — title matches core title \"Fractional CTO\""
+      ],
+      "matchedProfiles": [
+        "hourly"
+      ],
+      "gigTier": "green",
+      "matchScore": 0.493,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "hourly"
+      ],
+      "matchedGroupIds": [
+        "kw",
+        "thr",
+        "pct"
+      ],
+      "matchedGroupTiers": {
+        "kw": "green",
+        "thr": "yellow",
+        "pct": "red"
+      },
+      "matchedGroupScores": {
+        "kw": 0.493,
+        "thr": 0.493,
+        "pct": 0.493
+      },
+      "matchedGroupBands": {
+        "kw": "in-band",
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "kw": [
+          "hourly"
+        ],
+        "thr": [
+          "hourly"
+        ],
+        "pct": [
+          "hourly"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture:2",
+      "pass": true,
+      "score": 0.61,
+      "tier": "green",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Hourly] $120/hr ≥ floor $100/hr",
+        "✓ matched profile: Hourly",
+        "✓ role/skill fit (100%)",
+        "✓ GREEN — title matches core title \"Platform Engineer\""
+      ],
+      "matchedProfiles": [
+        "hourly"
+      ],
+      "gigTier": "green",
+      "matchScore": 0.61,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "hourly"
+      ],
+      "matchedGroupIds": [
+        "kw",
+        "thr",
+        "pct"
+      ],
+      "matchedGroupTiers": {
+        "kw": "green",
+        "thr": "green",
+        "pct": "yellow"
+      },
+      "matchedGroupScores": {
+        "kw": 0.61,
+        "thr": 0.61,
+        "pct": 0.61
+      },
+      "matchedGroupBands": {
+        "kw": "in-band",
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "kw": [
+          "hourly"
+        ],
+        "thr": [
+          "hourly"
+        ],
+        "pct": [
+          "hourly"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture:3",
+      "pass": false,
+      "score": 0,
+      "tier": "red",
+      "matchBand": "near-band",
+      "reasons": [
+        "✗ [Hourly] $90/hr below floor $100/hr",
+        "✗ did not clear any applicable profile's rate/hours threshold",
+        "✗ no role/skill keyword match",
+        "✗ RED — title matches red keyword \"Sales\""
+      ],
+      "matchedProfiles": [],
+      "gigTier": "red",
+      "matchScore": 0,
+      "matchBandOnGig": "near-band",
+      "matchedProfileIds": [],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "kw": "red",
+        "thr": "red",
+        "pct": "red"
+      },
+      "matchedGroupScores": {
+        "kw": 0,
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "kw": "near-band",
+        "thr": "near-band",
+        "pct": "near-band"
+      },
+      "matchedGroupProfileIds": {
+        "kw": [],
+        "thr": [],
+        "pct": []
+      }
+    },
+    {
+      "key": "assess-fixture:4",
+      "pass": true,
+      "score": 0.483,
+      "tier": "green",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Salaried] $200,000/yr ≥ floor $150,000/yr",
+        "✓ matched profile: Salaried",
+        "✓ role/skill fit (33%)",
+        "✓ GREEN — keyword \"kubernetes\" matched in title/description"
+      ],
+      "matchedProfiles": [
+        "salaried"
+      ],
+      "gigTier": "green",
+      "matchScore": 0.483,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "salaried"
+      ],
+      "matchedGroupIds": [
+        "kw",
+        "thr",
+        "pct"
+      ],
+      "matchedGroupTiers": {
+        "kw": "green",
+        "thr": "yellow",
+        "pct": "red"
+      },
+      "matchedGroupScores": {
+        "kw": 0.483,
+        "thr": 0.483,
+        "pct": 0.483
+      },
+      "matchedGroupBands": {
+        "kw": "in-band",
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "kw": [
+          "salaried"
+        ],
+        "thr": [
+          "salaried"
+        ],
+        "pct": [
+          "salaried"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture:5",
+      "pass": false,
+      "score": 0,
+      "tier": "yellow",
+      "matchBand": "out-of-band",
+      "reasons": [
+        "✗ [Hourly] $60/hr below floor $100/hr",
+        "✗ did not clear any applicable profile's rate/hours threshold",
+        "✗ no role/skill keyword match",
+        "— YELLOW — no core title, red keyword, or green keyword matched; surfaced for manual review"
+      ],
+      "matchedProfiles": [],
+      "gigTier": "yellow",
+      "matchScore": 0,
+      "matchBandOnGig": "out-of-band",
+      "matchedProfileIds": [],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "kw": "yellow",
+        "thr": "red",
+        "pct": "red"
+      },
+      "matchedGroupScores": {
+        "kw": 0,
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "kw": "out-of-band",
+        "thr": "out-of-band",
+        "pct": "out-of-band"
+      },
+      "matchedGroupProfileIds": {
+        "kw": [],
+        "thr": [],
+        "pct": []
+      }
+    },
+    {
+      "key": "assess-fixture:6",
+      "pass": false,
+      "score": 0,
+      "tier": "green",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Hourly] $160/hr ≥ floor $100/hr",
+        "✓ matched profile: Hourly",
+        "✗ not remote",
+        "✓ role/skill fit (33%)",
+        "✓ GREEN — title matches core title \"Platform Engineer\""
+      ],
+      "matchedProfiles": [
+        "hourly"
+      ],
+      "gigTier": "green",
+      "matchScore": 0,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "hourly"
+      ],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "kw": "green",
+        "thr": "red",
+        "pct": "red"
+      },
+      "matchedGroupScores": {
+        "kw": 0,
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "kw": "in-band",
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "kw": [
+          "hourly"
+        ],
+        "thr": [
+          "hourly"
+        ],
+        "pct": [
+          "hourly"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture:7",
+      "pass": false,
+      "score": 0,
+      "tier": "yellow",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Salaried] rate not published — passing, confirm on the call",
+        "✓ matched profile: Salaried",
+        "✗ no role/skill keyword match",
+        "— YELLOW — no core title, red keyword, or green keyword matched; surfaced for manual review"
+      ],
+      "matchedProfiles": [
+        "salaried"
+      ],
+      "gigTier": "yellow",
+      "matchScore": 0,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "salaried"
+      ],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "kw": "yellow",
+        "thr": "red",
+        "pct": "red"
+      },
+      "matchedGroupScores": {
+        "kw": 0,
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "kw": "in-band",
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "kw": [
+          "salaried"
+        ],
+        "thr": [
+          "salaried"
+        ],
+        "pct": [
+          "salaried"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture:8",
+      "pass": false,
+      "score": 0,
+      "tier": "red",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Hourly] $110/hr ≥ floor $100/hr",
+        "✓ matched profile: Hourly",
+        "✗ no role/skill keyword match",
+        "✗ RED — title matches red keyword \"Nurse\""
+      ],
+      "matchedProfiles": [
+        "hourly"
+      ],
+      "gigTier": "red",
+      "matchScore": 0,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "hourly"
+      ],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "kw": "red",
+        "thr": "red",
+        "pct": "red"
+      },
+      "matchedGroupScores": {
+        "kw": 0,
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "kw": "in-band",
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "kw": [
+          "hourly"
+        ],
+        "thr": [
+          "hourly"
+        ],
+        "pct": [
+          "hourly"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture:10",
+      "pass": false,
+      "score": 0,
+      "tier": "green",
+      "matchBand": "out-of-band",
+      "reasons": [
+        "✗ [Hourly] 45 hrs/wk over cap 30 (raise-rate to unlock 40)",
+        "✗ did not clear any applicable profile's rate/hours threshold",
+        "✓ role/skill fit (33%)",
+        "✓ GREEN — title matches core title \"Fractional CTO\""
+      ],
+      "matchedProfiles": [],
+      "gigTier": "green",
+      "matchScore": 0,
+      "matchBandOnGig": "out-of-band",
+      "matchedProfileIds": [],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "kw": "green",
+        "thr": "red",
+        "pct": "red"
+      },
+      "matchedGroupScores": {
+        "kw": 0,
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "kw": "out-of-band",
+        "thr": "out-of-band",
+        "pct": "out-of-band"
+      },
+      "matchedGroupProfileIds": {
+        "kw": [],
+        "thr": [],
+        "pct": []
+      }
+    },
+    {
+      "key": "assess-fixture-scoped:1",
+      "pass": true,
+      "score": 0.493,
+      "tier": "yellow",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Hourly] $150/hr ≥ floor $100/hr",
+        "✓ matched profile: Hourly",
+        "✓ role/skill fit (33%)",
+        "score 0.493 >= yellow threshold 0.3, below green threshold 0.6"
+      ],
+      "matchedProfiles": [
+        "hourly"
+      ],
+      "gigTier": "yellow",
+      "matchScore": 0.493,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "hourly"
+      ],
+      "matchedGroupIds": [
+        "thr",
+        "pct"
+      ],
+      "matchedGroupTiers": {
+        "thr": "yellow",
+        "pct": "red"
+      },
+      "matchedGroupScores": {
+        "thr": 0.493,
+        "pct": 0.493
+      },
+      "matchedGroupBands": {
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "thr": [
+          "hourly"
+        ],
+        "pct": [
+          "hourly"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture-scoped:2",
+      "pass": true,
+      "score": 0.61,
+      "tier": "green",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Hourly] $120/hr ≥ floor $100/hr",
+        "✓ matched profile: Hourly",
+        "✓ role/skill fit (100%)",
+        "✓ GREEN — score 0.610 >= green threshold 0.6"
+      ],
+      "matchedProfiles": [
+        "hourly"
+      ],
+      "gigTier": "green",
+      "matchScore": 0.61,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "hourly"
+      ],
+      "matchedGroupIds": [
+        "thr",
+        "pct"
+      ],
+      "matchedGroupTiers": {
+        "thr": "green",
+        "pct": "yellow"
+      },
+      "matchedGroupScores": {
+        "thr": 0.61,
+        "pct": 0.61
+      },
+      "matchedGroupBands": {
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "thr": [
+          "hourly"
+        ],
+        "pct": [
+          "hourly"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture-scoped:3",
+      "pass": false,
+      "score": 0,
+      "tier": "red",
+      "matchBand": "near-band",
+      "reasons": [
+        "✗ [Hourly] $90/hr below floor $100/hr",
+        "✗ did not clear any applicable profile's rate/hours threshold",
+        "✗ no role/skill keyword match",
+        "✗ RED — score 0.000 below yellow threshold 0.3"
+      ],
+      "matchedProfiles": [],
+      "gigTier": "red",
+      "matchScore": 0,
+      "matchBandOnGig": "near-band",
+      "matchedProfileIds": [],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "thr": "red",
+        "pct": "red"
+      },
+      "matchedGroupScores": {
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "thr": "near-band",
+        "pct": "near-band"
+      },
+      "matchedGroupProfileIds": {
+        "thr": [],
+        "pct": []
+      }
+    },
+    {
+      "key": "assess-fixture-scoped:4",
+      "pass": true,
+      "score": 0.483,
+      "tier": "yellow",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Salaried] $200,000/yr ≥ floor $150,000/yr",
+        "✓ matched profile: Salaried",
+        "✓ role/skill fit (33%)",
+        "score 0.483 >= yellow threshold 0.3, below green threshold 0.6"
+      ],
+      "matchedProfiles": [
+        "salaried"
+      ],
+      "gigTier": "yellow",
+      "matchScore": 0.483,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "salaried"
+      ],
+      "matchedGroupIds": [
+        "thr",
+        "pct"
+      ],
+      "matchedGroupTiers": {
+        "thr": "yellow",
+        "pct": "red"
+      },
+      "matchedGroupScores": {
+        "thr": 0.483,
+        "pct": 0.483
+      },
+      "matchedGroupBands": {
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "thr": [
+          "salaried"
+        ],
+        "pct": [
+          "salaried"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture-scoped:5",
+      "pass": false,
+      "score": 0,
+      "tier": "red",
+      "matchBand": "out-of-band",
+      "reasons": [
+        "✗ [Hourly] $60/hr below floor $100/hr",
+        "✗ did not clear any applicable profile's rate/hours threshold",
+        "✗ no role/skill keyword match",
+        "✗ RED — score 0.000 below yellow threshold 0.3"
+      ],
+      "matchedProfiles": [],
+      "gigTier": "red",
+      "matchScore": 0,
+      "matchBandOnGig": "out-of-band",
+      "matchedProfileIds": [],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "thr": "red",
+        "pct": "red"
+      },
+      "matchedGroupScores": {
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "thr": "out-of-band",
+        "pct": "out-of-band"
+      },
+      "matchedGroupProfileIds": {
+        "thr": [],
+        "pct": []
+      }
+    },
+    {
+      "key": "assess-fixture-scoped:6",
+      "pass": false,
+      "score": 0,
+      "tier": "red",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Hourly] $160/hr ≥ floor $100/hr",
+        "✓ matched profile: Hourly",
+        "✗ not remote",
+        "✓ role/skill fit (33%)",
+        "✗ RED — score 0.000 below yellow threshold 0.3"
+      ],
+      "matchedProfiles": [
+        "hourly"
+      ],
+      "gigTier": "red",
+      "matchScore": 0,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "hourly"
+      ],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "thr": "red",
+        "pct": "red"
+      },
+      "matchedGroupScores": {
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "thr": [
+          "hourly"
+        ],
+        "pct": [
+          "hourly"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture-scoped:7",
+      "pass": false,
+      "score": 0,
+      "tier": "red",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Salaried] rate not published — passing, confirm on the call",
+        "✓ matched profile: Salaried",
+        "✗ no role/skill keyword match",
+        "✗ RED — score 0.000 below yellow threshold 0.3"
+      ],
+      "matchedProfiles": [
+        "salaried"
+      ],
+      "gigTier": "red",
+      "matchScore": 0,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "salaried"
+      ],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "thr": "red",
+        "pct": "red"
+      },
+      "matchedGroupScores": {
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "thr": [
+          "salaried"
+        ],
+        "pct": [
+          "salaried"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture-scoped:8",
+      "pass": false,
+      "score": 0,
+      "tier": "red",
+      "matchBand": "in-band",
+      "reasons": [
+        "✓ [Hourly] $110/hr ≥ floor $100/hr",
+        "✓ matched profile: Hourly",
+        "✗ no role/skill keyword match",
+        "✗ RED — score 0.000 below yellow threshold 0.3"
+      ],
+      "matchedProfiles": [
+        "hourly"
+      ],
+      "gigTier": "red",
+      "matchScore": 0,
+      "matchBandOnGig": "in-band",
+      "matchedProfileIds": [
+        "hourly"
+      ],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "thr": "red",
+        "pct": "red"
+      },
+      "matchedGroupScores": {
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "thr": "in-band",
+        "pct": "in-band"
+      },
+      "matchedGroupProfileIds": {
+        "thr": [
+          "hourly"
+        ],
+        "pct": [
+          "hourly"
+        ]
+      }
+    },
+    {
+      "key": "assess-fixture-scoped:10",
+      "pass": false,
+      "score": 0,
+      "tier": "red",
+      "matchBand": "out-of-band",
+      "reasons": [
+        "✗ [Hourly] 45 hrs/wk over cap 30 (raise-rate to unlock 40)",
+        "✗ did not clear any applicable profile's rate/hours threshold",
+        "✓ role/skill fit (33%)",
+        "✗ RED — score 0.000 below yellow threshold 0.3"
+      ],
+      "matchedProfiles": [],
+      "gigTier": "red",
+      "matchScore": 0,
+      "matchBandOnGig": "out-of-band",
+      "matchedProfileIds": [],
+      "matchedGroupIds": [],
+      "matchedGroupTiers": {
+        "thr": "red",
+        "pct": "red"
+      },
+      "matchedGroupScores": {
+        "thr": 0,
+        "pct": 0
+      },
+      "matchedGroupBands": {
+        "thr": "out-of-band",
+        "pct": "out-of-band"
+      },
+      "matchedGroupProfileIds": {
+        "thr": [],
+        "pct": []
+      }
+    }
+  ]
+}
