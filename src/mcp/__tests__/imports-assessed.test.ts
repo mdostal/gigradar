@@ -11,7 +11,8 @@ import { assessGig } from "../../lib/apply/assess.js";
 import { ConfigSchema } from "../../lib/config/schema.js";
 import { readRawConfig, saveConfig } from "../../lib/config/save.js";
 import { getGig } from "../../lib/store/index.js";
-import { TITLE_ONLY_ASSESSMENT_REASON, type StoredGig } from "../../lib/types.js";
+import type { StoredGig } from "../../lib/store/types.js";
+import { TITLE_ONLY_ASSESSMENT_REASON } from "../../lib/types.js";
 import { callTool, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
 
 useIsolatedGigradarHome();
