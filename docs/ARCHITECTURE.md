@@ -2658,14 +2658,46 @@ item's next state (`queueStateForStatus()`):
 applicant-tracking hosts to `greenhouse`, `lever`, `ashby`, `workable`,
 `smartrecruiters`, `linkedin.com/jobs` to `linkedin-easy-apply`, and
 anything else to its hostname). A config entry replaces the built-in
-default for its platform (`DEFAULT_PLATFORM_RATE_LIMITS`: LinkedIn Easy
-Apply, 40 a day); a platform with neither is uncapped; `perDay: 0` switches
-a platform off. This paces applications that are being sent. It is
-separate from `submitPolicy.dailyCap`, which caps recorded applications
-across all channels.
+default for its platform (`DEFAULT_PLATFORM_RATE_LIMITS` in
+`src/lib/apply/pacing.ts`: LinkedIn Easy Apply, 35 per UTC day with 3 held
+in reserve); a platform with neither is uncapped; `perDay: 0` switches
+a platform off. An entry may also set `reserveBuffer` (slots kept back from
+automation, so the automated cap is `perDay - reserveBuffer`) and
+`resetWindow` (`rolling-24h`, the default, or `utc-day` for a platform
+whose limit resets at 00:00 UTC). This paces applications that are being
+sent. It is separate from `submitPolicy.dailyCap`, which caps recorded
+applications across all channels.
 
-- **No counter.** `remainingToday()` is the cap minus the applications
-  sent on the platform in the rolling 24 hours, read from the log
+Two optional sections build on the cap (`src/lib/apply/pacing.ts`). Both
+are off until configured; without them the claim order and the daily
+drain are unchanged.
+
+- **`apply.pacing`** spreads each platform's daily cap over several runs
+  (`runsPerDay`, `slotTimes` in `profile.timezone`; default 4 runs at
+  08:00, 11:00, 14:00 and 17:00). `computeSlotBudget()` gives each slot its
+  share of the automated cap (`spreadAcrossRuns`), carrying an unused
+  share into later slots (`carryoverUnused`), and `runDailyApply({paced:
+  true})` drains no more than that (`drainApplyQueue({maxSubmitted})`,
+  stop reason `slot-budget`). Each slot claims its own durable key
+  (`YYYY-MM-DD#slot-N`), so a slot runs once. With `runAfterScan` (the
+  default) the paced run follows each scan cycle, after stale-gig
+  maintenance and auto-drafting; with `runAfterScan: false` the scheduler
+  fires it at the slot times instead. A paced run first calls
+  `rescoreAndPruneApplyQueue()`.
+- **`apply.ranking`** replaces the claim order (`DRAIN_ORDER`, or the
+  private pay floor) with `scoreQueueCandidate()`: a weighted mix of fit,
+  posted pay (full marks at `payAnchorAnnual`) and freshness, with a
+  decay after `staleDecayAfterDays`; a below-floor role still sinks and a
+  `needsCheck` item still leads. It also turns on
+  `rescoreAndPruneApplyQueue()` before a daily drain
+  (`rescoreBeforeApply`): waiting items are re-tiered and re-banded
+  against current criteria, and those that are closed, below the floor,
+  red, out of band, under `minFitScore` or stale past `evictAfterDays`
+  without a draft are parked as `skipped`.
+
+- **No counter.** `remainingToday()` is the automated cap minus the
+  applications sent on the platform in its window (the rolling 24 hours,
+  or the current UTC day), read from the log
   (`platformSubmissionTimes()`), so the count cannot drift and frees up as
   submissions age out. The platform's own limit does not care how an
   application was sent, so one entry per gig is counted from any of: an

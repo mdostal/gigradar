@@ -29,13 +29,49 @@ describe("Config.apply schema", () => {
     expect(ApplyConfigSchema.safeParse({ rateLimits: { lever: { perDay: 0 } } }).success).toBe(true);
   });
 
+  it("accepts reserveBuffer, resetWindow, pacing, and ranking settings", () => {
+    const apply = {
+      rateLimits: {
+        "linkedin-easy-apply": { perDay: 35, reserveBuffer: 3, resetWindow: "utc-day" as const },
+      },
+      pacing: {
+        runsPerDay: 4,
+        spreadAcrossRuns: true,
+        carryoverUnused: true,
+        runAfterScan: true,
+        slotTimes: ["08:00", "11:00", "14:00", "17:00"],
+      },
+      ranking: {
+        rescoreBeforeApply: true,
+        freshnessBoostHours: 12,
+        fitWeight: 0.45,
+        payWeight: 0.3,
+        freshnessWeight: 0.25,
+        payAnchorAnnual: 250_000,
+        staleDecayAfterDays: 3,
+        evictAfterDays: 7,
+        minFitScore: 0.35,
+        evictRedAndOutOfBand: true,
+      },
+    };
+    const result = ConfigSchema.safeParse({ ...EXAMPLE, apply });
+    expect(result.success).toBe(true);
+    expect(result.success && result.data.apply).toEqual(apply);
+  });
+
   it.each([
     ["a negative cap", { rateLimits: { lever: { perDay: -1 } } }],
     ["a fractional cap", { rateLimits: { lever: { perDay: 1.5 } } }],
+    ["a negative reserve buffer", { rateLimits: { lever: { perDay: 35, reserveBuffer: -1 } } }],
+    ["an invalid reset window", { rateLimits: { lever: { perDay: 35, resetWindow: "weekly" } } }],
     ["a cap that is not an object", { rateLimits: { lever: 40 } }],
     ["an unknown key on a limit", { rateLimits: { lever: { perDay: 5, perHour: 1 } } }],
     ["an empty platform id", { rateLimits: { "": { perDay: 5 } } }],
     ["a zero attempt maximum", { maxAttempts: 0 }],
+    ["out-of-range runsPerDay", { pacing: { runsPerDay: 0 } }],
+    ["invalid pacing slotTime", { pacing: { slotTimes: ["25:99"] } }],
+    ["out-of-range minFitScore", { ranking: { minFitScore: 1.5 } }],
+    ["a zero pay anchor", { ranking: { payAnchorAnnual: 0 } }],
     ["an unknown key", { rateLimit: {} }],
   ])("rejects %s", (_label, apply) => {
     expect(ApplyConfigSchema.safeParse(apply).success).toBe(false);

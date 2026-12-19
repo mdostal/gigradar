@@ -130,10 +130,12 @@ describe("private profile pay floor", () => {
 
 describe("platformDailyCap / remainingToday", () => {
   it("ships a default for LinkedIn Easy Apply and leaves every other platform uncapped", () => {
-    expect(DEFAULT_PLATFORM_RATE_LIMITS).toEqual({ "linkedin-easy-apply": { perDay: 40 } });
-    expect(platformDailyCap("linkedin-easy-apply", cfg())).toBe(40);
+    expect(DEFAULT_PLATFORM_RATE_LIMITS).toEqual({
+      "linkedin-easy-apply": { perDay: 35, reserveBuffer: 3, resetWindow: "utc-day" },
+    });
+    expect(platformDailyCap("linkedin-easy-apply", cfg())).toBe(32);
     expect(platformDailyCap("greenhouse", cfg())).toBeNull();
-    expect(remainingToday("linkedin-easy-apply", cfg(), { db, now: at(0) })).toBe(40);
+    expect(remainingToday("linkedin-easy-apply", cfg(), { db, now: at(0) })).toBe(32);
     expect(remainingToday("greenhouse", cfg(), { db, now: at(0) })).toBeNull();
   });
 
@@ -142,7 +144,7 @@ describe("platformDailyCap / remainingToday", () => {
     expect(platformDailyCap("linkedin-easy-apply", config)).toBe(25);
     expect(platformDailyCap("greenhouse", config)).toBe(3);
     // A platform the config does not mention keeps its default.
-    expect(platformDailyCap("linkedin-easy-apply", cfg({ rateLimits: { greenhouse: { perDay: 3 } } }))).toBe(40);
+    expect(platformDailyCap("linkedin-easy-apply", cfg({ rateLimits: { greenhouse: { perDay: 3 } } }))).toBe(32);
   });
 
   it("counts only submitted attempts on that platform in the rolling 24 hours, straight from the result log", () => {
@@ -210,6 +212,36 @@ describe("nextApplyItem", () => {
       "src:plain",
       "empty",
     ]);
+  });
+
+  describe("composite ranking is opt-in", () => {
+    const groups = [{
+      id: "main", label: "Main",
+      needs: { freshStageOnly: false, remoteOnly: false, engagementProfiles: [] },
+    }] as unknown as Config["groups"];
+    /** A weak fit that pays more and a strong fit that pays less: DRAIN_ORDER and the composite score disagree. */
+    function firstClaim(apply?: Config["apply"]) {
+      const listing = { sourceId: "src", title: "Staff Engineer", url: "https://example.test/job" };
+      recordScan([{ sourceId: "src", gigs: [
+        { ...listing, externalId: "weak-paid", matchScore: 0.1 },
+        { ...listing, externalId: "strong", matchScore: 0.95 },
+      ] }], { db, now: at(-60) });
+      enqueue("weak-paid", "greenhouse", { payTop: 300 });
+      enqueue("strong", "greenhouse", { payTop: 100 });
+      return nextApplyItem({ platform: "greenhouse", config: { apply, groups } as Pick<Config, "apply" | "groups">, now: at(0) }, { db }).item?.gigKey;
+    }
+
+    it("keeps drain order with groups and no apply config", () => {
+      expect(firstClaim()).toBe("src:weak-paid");
+    });
+
+    it("keeps drain order with apply.pacing alone", () => {
+      expect(firstClaim({ pacing: { runsPerDay: 2 } })).toBe("src:weak-paid");
+    });
+
+    it("ranks by the composite score once apply.ranking is set", () => {
+      expect(firstClaim({ ranking: {} })).toBe("src:strong");
+    });
   });
 
   it("stops at the platform's cap and says when a slot frees up", () => {

@@ -2,25 +2,61 @@ import { Cron } from "croner";
 import type { Browser, BrowserContext } from "playwright";
 import { drainApplyQueue, type ApplyLoopOptions } from "../lib/apply/apply-loop.js";
 import { createPlaywrightActuator, type PageLike } from "../lib/apply/engine/playwright-actuator.js";
+import {
+  computeSlotBudget,
+  rescoreAndPruneApplyQueue,
+  resolveApplyPacing,
+  resolveApplyRanking,
+  resolveSlotIndex,
+} from "../lib/apply/pacing.js";
 import { raiseIssue } from "../lib/notify/issues.js";
 import { getDb, listApplyQueue } from "../lib/store/index.js";
 import type { Config } from "../lib/types.js";
 
-interface DailyApplyOptions extends Pick<ApplyLoopOptions, "db" | "now" | "settle"> {
+export interface DailyApplyOptions extends Pick<ApplyLoopOptions, "db" | "now" | "settle"> {
   config: () => Config;
   timezone: string;
   openActuator?: ApplyLoopOptions["openActuator"];
+  /**
+   * When true, paces each platform to its current daily slot budget
+   * (`computeSlotBudget`) and claims a per-slot durable key
+   * (`YYYY-MM-DD#slot-N`) so multiple daily runs execute cleanly.
+   */
+  paced?: boolean;
+  /** Optional explicit 1-based daily slot index (`1..runsPerDay`) when `paced` is true. */
+  slotIndex?: number;
+  /** Optional custom durable claim key (defaults to `day` or `${day}#slot-${slotIndex}`). */
+  slotKey?: string;
 }
 
 export async function runDailyApply(options: DailyApplyOptions): Promise<void> {
   const now = options.now ?? (() => new Date().toISOString());
   const startedAt = now();
+  const initialConfig = options.config();
+  const pacing = resolveApplyPacing(initialConfig);
+  const ranking = resolveApplyRanking(initialConfig);
+  const isPaced = options.paced === true;
+  const slotIndex = isPaced
+    ? Math.min(pacing.runsPerDay, Math.max(1, Math.floor(options.slotIndex ?? resolveSlotIndex(startedAt, options.timezone, pacing))))
+    : undefined;
+
   const day = new Intl.DateTimeFormat("sv-SE", { timeZone: options.timezone, dateStyle: "short" }).format(new Date(startedAt));
+  const claimKey = options.slotKey ?? (isPaced ? `${day}#slot-${slotIndex}` : day);
   const db = options.db ?? getDb();
   // The durable claim prevents another scheduler process or a restart
-  // from draining the same local date again.
-  const claim = db.prepare("INSERT OR IGNORE INTO scheduled_apply_runs (local_day) VALUES (?)").run(day);
+  // from draining the same local date (or paced slot) again.
+  const claim = db.prepare("INSERT OR IGNORE INTO scheduled_apply_runs (local_day) VALUES (?)").run(claimKey);
   if (claim.changes === 0) return;
+
+  const killSwitchedAtStart = initialConfig.autoFire?.killSwitch === true;
+  let evictedCount = 0;
+  // Rescoring and eviction come with pacing or ranking: a plain daily drain
+  // with neither configured leaves the queue as it is.
+  const pruneBeforeApply = isPaced || initialConfig.apply?.ranking !== undefined;
+  if (!killSwitchedAtStart && pruneBeforeApply && ranking.rescoreBeforeApply) {
+    const rescored = rescoreAndPruneApplyQueue(initialConfig, { db, now: startedAt });
+    evictedCount = rescored.evicted.length;
+  }
 
   const waiting = () => listApplyQueue({ state: ["queued", "deferred", "running"] }, { db });
   const initial = waiting();
@@ -41,15 +77,34 @@ export async function runDailyApply(options: DailyApplyOptions): Promise<void> {
     return createPlaywrightActuator(page as unknown as PageLike);
   });
 
-  const summary = { submitted: 0, needsAnswer: 0, needsHuman: 0, deferred: 0 };
+  const summary = { submitted: 0, needsAnswer: 0, needsHuman: 0, deferred: 0, evicted: evictedCount };
   let stopped: "kill-switch" | "error" | undefined;
   try {
-    if (options.config().autoFire?.killSwitch) stopped = "kill-switch";
+    if (killSwitchedAtStart || options.config().autoFire?.killSwitch) stopped = "kill-switch";
     for (const [platform, max] of platformSizes) {
       if (stopped) break;
+      let maxSubmitted: number | undefined;
+      if (isPaced) {
+        const budget = computeSlotBudget(
+          { platform, config: options.config(), now: now(), timezone: options.timezone, slotIndex },
+          { db },
+        );
+        if (budget.slotBudget !== null) {
+          if (budget.slotBudget <= 0) continue;
+          maxSubmitted = budget.slotBudget;
+        }
+      }
       const outcome = await drainApplyQueue({
-        db, now, platform, max, openActuator, policyRetryAt, config: options.config, settle: options.settle,
-        lane: `scheduled-${process.pid}-${day}`,
+        db,
+        now,
+        platform,
+        max,
+        maxSubmitted,
+        openActuator,
+        policyRetryAt,
+        config: options.config,
+        settle: options.settle,
+        lane: `scheduled-${process.pid}-${claimKey}`,
         onStep: ({ result, ignored }) => {
           if (ignored) return;
           if (result.status === "submitted") summary.submitted++;
@@ -67,13 +122,15 @@ export async function runDailyApply(options: DailyApplyOptions): Promise<void> {
     await browser?.close().catch(() => undefined);
     const startingIds = new Set(initial.map(({ id }) => id));
     summary.deferred = waiting().filter(({ id }) => startingIds.has(id)).length;
-    const message = `Submitted: ${summary.submitted}. Needs answer: ${summary.needsAnswer}. Needs human: ${summary.needsHuman}. Deferred: ${summary.deferred}.`;
+    const slotSuffix = isPaced ? ` Slot ${slotIndex}/${pacing.runsPerDay}.` : "";
+    const evictedSuffix = summary.evicted > 0 ? ` Evicted: ${summary.evicted}.` : "";
+    const message = `Submitted: ${summary.submitted}. Needs answer: ${summary.needsAnswer}. Needs human: ${summary.needsHuman}. Deferred: ${summary.deferred}.${evictedSuffix}${slotSuffix}`;
     await raiseIssue({
       severity: stopped === "error" ? "error" : "warning",
-      source: `scheduled-apply:${day}`,
+      source: `scheduled-apply:${claimKey}`,
       title: "Daily apply queue summary",
       message: stopped ? `${message} Stopped by ${stopped === "error" ? "an error" : "the kill switch"}.` : message,
-      context: { ...summary, stopped },
+      context: { ...summary, ...(isPaced ? { paced: true, slotIndex, runsPerDay: pacing.runsPerDay } : {}), stopped },
     }, { db, now: now() });
   }
 }
