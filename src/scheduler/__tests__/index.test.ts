@@ -1293,7 +1293,7 @@ it("raises by the first five-minute tick after 20 minutes without a scan schedul
     const handle = start({ loadConfigFn: () => makeConfig(), now: () => now, onStuckScheduled: j => { job = j; } });
     const ticks = job.nextRuns(5, new Date(now));
     const count = () => getDb().prepare("SELECT count(*) AS n FROM issues WHERE dedupe_key LIKE 'stuck:%'").get()?.n;
-    expect(ticks[4].getTime() - now).toBe(25 * 60_000 - 1000);
+    expect(ticks[4]!.getTime() - now).toBe(25 * 60_000 - 1000);
     for (const tick of ticks) {
       now = tick.getTime();
       await job.trigger();
