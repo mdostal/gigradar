@@ -95,6 +95,8 @@ function baseConfig(extra: Partial<Config> = {}): Config {
     },
     applicationTerms: { hourlyAsk: 140, hourlyFloor: 0, annualFloor: 0, annualAsk: 185_000, availableWeeklyHours: 40 },
     submitPolicy: { default: "auto", dailyCap: 10 },
+    // The research gate (PANT-2754) has its own tests: off here.
+    researchGate: { applicationsMode: "off" },
     ...extra,
   } as unknown as Config;
 }
