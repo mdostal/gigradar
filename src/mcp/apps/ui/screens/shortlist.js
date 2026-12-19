@@ -83,9 +83,11 @@ function renderShortlist() {
     ? h("div", { class: "bulk" },
         h("span", null, n + " selected"),
         button("Applied elsewhere", function () { bulkStatus("applied", "Marking applied"); }, { title: "Set the selected gigs to applied" }),
-        button("Ignore", function () { bulkStatus("ignored", "Ignoring"); }, { kind: "ghost" }),
+        button("Ignore", function () { openIgnore([], null, true); }, { kind: "ghost", title: "Ignore the selected gigs (asks for a reason)" }),
         button("Clear selection", function () { state.selected.clear(); render(); }, { kind: "ghost" }))
     : null;
+
+  var strip = state.ignore && (!state.ignore.bulk || n) ? ignoreStrip(v.ignoreReasons, reload) : null;
 
   var allChecked = v.rows.length > 0 && v.rows.every(function (r) { return state.selected.has(r.key); });
   var table = v.rows.length
@@ -99,7 +101,7 @@ function renderShortlist() {
         h("tbody", null, v.rows.map(function (r) { return shortlistRow(r, v, reload); })))
     : h("p", { class: "empty" }, hasFilters() ? "No gigs match these filters." : "No gigs yet. Run a sweep.");
 
-  return h("div", null, header, controls, bulk, table,
+  return h("div", null, header, controls, bulk, strip, table,
     v.truncatedFrom ? h("p", { class: "muted small" }, "Showing the first " + v.rows.length + " of " + v.truncatedFrom + ". Narrow the filters to see the rest.") : null);
 }
 
@@ -141,9 +143,9 @@ function shortlistRow(r, v, reload) {
         r.pick ? badge("Top pick", "pick") : null,
         [r.company, r.sourceId, "seen " + fmtDate(r.firstSeen)].concat(scoreParts(r)).filter(Boolean).join(" · "))),
     h("td", { "data-label": "Tier" }, r.tier ? badge(r.tier, r.tier) : badge("untiered"), " ", badge(r.band, r.band === "in-band" ? null : "muted")),
-    h("td", { "data-label": "Rate" }, fmtRate(r.rate), r.compAnomaly ? badge("⚠ " + r.compAnomaly.status, "warn") : null, r.scamAlert ? badge(r.scamAlert.userDisposition === "dismissed" ? "Dismissed" : r.scamAlert.verdict === "high_risk" ? "🔴 Scam Alert" : r.scamAlert.verdict === "caution" ? "🟡 Caution" : "🟢 Verified", r.scamAlert.userDisposition === "dismissed" ? "muted" : "warn") : null, r.weeklyHours ? h("div", { class: "muted small" }, r.weeklyHours + " h/wk") : null),
+    h("td", { "data-label": "Rate" }, fmtRate(r.rate), r.compAnomaly ? badge(MARK.warn + " " + r.compAnomaly.status, "warn") : null, r.scamAlert ? badge(r.scamAlert.userDisposition === "dismissed" ? "Dismissed" : r.scamAlert.verdict === "high_risk" ? "🔴 Scam Alert" : r.scamAlert.verdict === "caution" ? "🟡 Caution" : "🟢 Verified", r.scamAlert.userDisposition === "dismissed" ? "muted" : "warn") : null, r.weeklyHours ? h("div", { class: "muted small" }, r.weeklyHours + " h/wk") : null),
     h("td", { "data-label": "Bucket" }, bucketSelect(r.key, r.rankBucket, v.rankBuckets, groupId, reload)),
-    h("td", { "data-label": "Status" }, select(STATUSES.map(function (s) { return { value: s, label: s }; }), r.status, function (s) { setStatus(r.key, s, reload); }, "Status")),
+    h("td", { "data-label": "Status" }, statusSelect(r.key, r.title, r.status, reload)),
     h("td", { "data-label": "Draft" }, r.draftStatus
       ? h("button", { type: "button", class: "link", onclick: function () { openDraft(r.key); }, disabled: !!state.busy }, r.draftStatus)
       : h("span", { class: "muted" }, "—")));

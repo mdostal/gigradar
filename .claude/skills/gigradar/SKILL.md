@@ -38,7 +38,7 @@ gigs.
 | Today's picks or a filtered list | `list_gigs` (`view: "today"`, or filters; returns `{ gigs, total, nextCursor }` with short rows — pass `cursor: nextCursor` to page and use `get_gig` for full descriptions), or `open_shortlist` |
 | One gig in full | `open_gig`, or `get_gig` for text only |
 | Why a gig passed or was rejected | `explain_gate`. Quote its reasons as they are. |
-| To mark gigs applied, skipped or merged | `update_gig_status`, `bulk_update_gig_status`, `merge_gigs` |
+| To mark gigs applied, skipped or merged | `update_gig_status`, `bulk_update_gig_status`, `merge_gigs` (setting `ignored` needs a `reason`, e.g. "Not a fit: hands-on coding role") |
 | A draft or a prep packet | `generate_draft`, `generate_prep_packet`, then `open_draft` |
 | To edit, approve or reject a draft | `update_draft_content`, `set_draft_status` |
 | To record something they sent themselves | `mark_draft_submitted`, or `record_application` when there is no draft |

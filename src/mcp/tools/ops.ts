@@ -16,6 +16,7 @@
 // process start; retry_source and run_scan also call registerAllSources()
 // (idempotent via the ES module cache), so the handlers work when called
 // from a test or another entry point too.
+import { currentIssues } from "../../lib/apply/stuck.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
@@ -25,8 +26,8 @@ import { checkSessionReadiness, type SessionReadiness } from "../../lib/auth/ses
 import { resolveLlmCredential } from "../../lib/config/env-store.js";
 import { runApplicationHistoryImport } from "../../lib/history/run.js";
 import { loadConfig } from "../../lib/config/load.js";
-import { readRawConfig } from "../../lib/config/save.js";
-import { listIssues, resolveIssue, resolveIssuesForSource } from "../../lib/notify/issues.js";
+import { peekRawConfig, readRawConfig } from "../../lib/config/save.js";
+import { type StoredIssue, resolveIssue, resolveIssuesForSource } from "../../lib/notify/issues.js";
 import { evaluateCodeFreshness } from "../../lib/status/code-freshness.js";
 import { addSource, setSourceEnabled, type AddSourceInput } from "../../lib/sources/add-source.js";
 import { customLlmSource } from "../../lib/sources/custom-llm-source.js";
@@ -37,6 +38,7 @@ import { registerAllSources } from "../../lib/sources/register-all.js";
 import { workdayBoardFromUrl } from "../../lib/sources/workday-cxs.js";
 import { mergeGigs, undoGigMerge } from "../../lib/store/gig-merges.js";
 import { getLastScanCycle, recordScanCycle } from "../../lib/store/scan-cycles.js";
+import { linkSourceRunsToCycle } from "../../lib/store/source-runs.js";
 import { latestTrackerRuns } from "../../lib/store/tracker-runs.js";
 import { TrackerRowsSchema } from "../../lib/trackers/extract.js";
 import { importTrackerRows, importTrackerThreads } from "../../lib/trackers/import.js";
@@ -53,12 +55,13 @@ import { MISSING_API_KEY_ERROR } from "./drafts.js";
 export async function runScan(trigger?: "t3-scheduled"): Promise<{ passedCount: number; newCount: number; errors: { sourceId: string; message: string }[]; sessionRefreshFailures?: string[] }> {
   await registerAllSources();
   const config = loadConfig();
-  const { passed, errors, newlyInsertedKeys } = await runRadar(config, {}, { credential: resolveLlmCredential() });
-  recordScanCycle({
+  const { passed, errors, newlyInsertedKeys, sourceRunIds } = await runRadar(config, {}, { credential: resolveLlmCredential() });
+  const cycleId = recordScanCycle({
     trigger,
     sourcesTotal: config.sources.filter((s) => s.enabled).length,
     incompleteSourceIds: errors.map((e) => e.sourceId),
   });
+  linkSourceRunsToCycle(sourceRunIds ?? [], cycleId);
   const sessionRefreshFailures: string[] = [];
   for (const target of KEEPALIVE_TARGETS) {
     const source = config.sources.find((candidate) =>
@@ -143,7 +146,7 @@ export async function testCustomSource(url: string, hint?: string): Promise<{ co
 }
 
 export function listIssuesView(open: boolean = true) {
-  return listIssues(open ? { open: true } : {});
+  return currentIssues(Date.now(), peekRawConfig(), open);
 }
 
 export function resolveIssueById(id: string): { id: string; resolved: true } {
@@ -159,8 +162,7 @@ interface RawSource {
 }
 
 /** The raw config's sources[], shape-checked loosely (the raw document may be mid-setup). */
-function rawSources(): RawSource[] {
-  const raw = readRawConfig();
+function rawSources(raw = readRawConfig()): RawSource[] {
   const sources = Array.isArray(raw.sources) ? raw.sources : [];
   return sources.flatMap((s): RawSource[] => {
     if (typeof s !== "object" || s === null) return [];
@@ -219,17 +221,20 @@ export function addSourceView(input: AddSourceInput) {
  * contents) and its open-issue count, plus the last scan cycle.
  */
 export async function sourceHealth() {
-  const openIssues = listIssues({ open: true });
-  const sources: { id: string; label: string; enabled: boolean; session: SessionReadiness; openIssues: number }[] = [];
+  const config = peekRawConfig();
+  const openIssues = currentIssues(Date.now(), config);
+  const sources: { id: string; label: string; enabled: boolean; session: SessionReadiness; openIssues: number; stuckIssues: StoredIssue[] }[] = [];
   // Sequential on purpose, like src/app/config/config-data.ts's loop.
-  for (const s of rawSources()) {
+  for (const s of rawSources(config)) {
+    const stuckIssues = openIssues.filter(i => i.context?.kind === "stuck-application" && i.context.discoveryBoard === s.id);
     const session = await checkSessionReadiness({ id: s.id, enabled: s.enabled, settings: s.settings ?? {} } as SourceConfig);
     sources.push({
       id: s.id,
       label: labelFor(s.id),
       enabled: s.enabled,
       session,
-      openIssues: openIssues.filter((i) => i.context?.sourceId === s.id).length,
+      openIssues: openIssues.filter((i) => i.context?.sourceId === s.id).length + stuckIssues.length,
+      stuckIssues,
     });
   }
   return {
@@ -437,7 +442,7 @@ export function registerOpsTools(server: McpServer): void {
     "list_issues",
     {
       title: "List issues",
-      description: `List the issues gigradar raised (source fetch failures, logins that need a human, …). Open issues only by default. Returns { issues, total, nextCursor } (up to ${DEFAULT_LIST_LIMIT} per page by default; pass cursor from nextCursor to page).`,
+      description: `List current stuck applications first, then other issues. A stuck: ID is derived until the next sweep. Clear the underlying blocker to resolve it. Open issues only by default. Returns { issues, total, nextCursor } (up to ${DEFAULT_LIST_LIMIT} per page by default; pass cursor from nextCursor to page).`,
       inputSchema: {
         open: z.boolean().optional().describe("true (default) for open issues only, false for every issue."),
         limit: listLimitSchema,
@@ -519,7 +524,7 @@ export function registerOpsTools(server: McpServer): void {
     {
       title: "Source health",
       description:
-        "Per configured source: whether its login session is connected, needs a login, or isn't needed, and how many open issues it has; plus the last scan cycle. Never returns session contents.",
+        "Per configured source: whether its login session is connected, needs a login, or isn't needed, its open issue count and stuck applications, plus the last scan cycle. Never returns session contents.",
       annotations: READ_ONLY,
     },
     () => runTool(sourceHealth),

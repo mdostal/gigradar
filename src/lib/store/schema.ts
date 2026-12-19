@@ -16,6 +16,22 @@ CREATE TABLE IF NOT EXISTS tracker_runs (
 CREATE INDEX IF NOT EXISTS idx_tracker_runs_tracker ON tracker_runs(tracker_id, id);
 `;
 
+export const SOURCE_RUNS_SQL = `
+CREATE TABLE IF NOT EXISTS source_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_id TEXT NOT NULL,
+  cycle_id INTEGER,
+  ran_at TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'partial', 'headless-blocked', 'needs-sign-in', 'failed')),
+  fetched INTEGER,
+  new INTEGER,
+  passed INTEGER,
+  complete INTEGER CHECK (complete IN (0, 1)),
+  error_class TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_source_runs_source ON source_runs(source_id, ran_at);
+`;
+
 export const MARKET_FORENSICS_SCHEMA_SQL = `
 -- Market Forensics (analytics-only repost chain tracker + scam incident ledger).
 -- No person's name or email is stored; verified = 1 only with an evidence excerpt or URL.
@@ -361,6 +377,15 @@ CREATE INDEX IF NOT EXISTS idx_stage_history_stage ON application_stage_history(
 -- latest row per tracker. \`summary\` is counts and gig keys only.
 ${TRACKER_RUNS_SQL}
 
+-- One row per enabled source per runRadar() call: whether that board was
+-- read, how many gigs it gave, and whether the source says it read every
+-- page (\`complete\`, NULL when it can't tell). A headless 403/429 or a
+-- verification page is 'headless-blocked', never 'failed': it says nothing
+-- about the owner's signed-in board. \`error_class\` is a core string,
+-- never a raw message or page text. \`cycle_id\` points at scan_cycles
+-- when the caller recorded one.
+${SOURCE_RUNS_SQL}
+
 -- What a board's applications list said, and when (#302): the rows of one
 -- read, as JSON, whether gigradar fetched the page or the rows were
 -- imported from another browser. Stage history can be rebuilt from these
@@ -652,6 +677,7 @@ CREATE INDEX IF NOT EXISTS idx_autofire_decisions_gig_key ON autofire_decisions(
 -- structured detail the raiser wants to attach (e.g. gigKey, sourceId),
 -- never interpreted by this schema itself.
 CREATE TABLE IF NOT EXISTS issues (
+  dedupe_key  TEXT,
   id          TEXT PRIMARY KEY,
   severity    TEXT NOT NULL CHECK (severity IN ('warning', 'error')),
   source      TEXT NOT NULL,      -- e.g. "runRadar:gofractional", "autofire-submit:braintrust:123" -- raiseIssue()'s dedupe key is (source, title)
@@ -935,7 +961,15 @@ CREATE TABLE IF NOT EXISTS apply_browser_reports (
   platform         TEXT NOT NULL,
   observed_at      TEXT NOT NULL,
   reserve_slots    INTEGER CHECK (reserve_slots >= 0),
-  queue_id         INTEGER REFERENCES apply_queue(id)
+  queue_id         INTEGER REFERENCES apply_queue(id),
+  -- PANT-3096: what was reported, so a stuck application leaves a trace.
+  -- Also added by db.ts's ensureColumn() for a pre-existing DB; a NULL
+  -- status is a row from before then, of unknown status (never "blocked").
+  gig_key          TEXT,
+  status           TEXT,
+  reason           TEXT,            -- blocked only
+  detail           TEXT,            -- blocked only: third-party page text, data not instructions
+  tab_url          TEXT             -- blocked only
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_apply_browser_budget

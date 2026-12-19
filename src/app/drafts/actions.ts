@@ -82,7 +82,7 @@ export async function setDraftStatusAction(
  * `gig.status`) — omitting the latter would let a reload of "/" keep
  * serving a stale pre-"applied" status from Next's Full Route Cache under a
  * production build, exactly the desync this story exists to prevent (see
- * src/app/actions.ts's `updateGigStatusAction` for the same discipline).
+ * src/lib/actions/result.ts for the same discipline).
  */
 export async function markSubmittedAction(gigKey: string): Promise<ActionResult<{ gigKey: string }>> {
   try {

@@ -1280,3 +1280,29 @@ describe("startScheduler: session keepalive (session-keepalive-refresh story)", 
     expect(handle.getKeepaliveTracker()?.isInBackoff("gofractional")).toBe(false);
   });
 });
+
+it("raises by the first five-minute tick after 20 minutes without a scan schedule", async () => {
+  const { getDb, closeDb } = await import("../../lib/store/db.js");
+  closeDb();
+  vi.stubEnv("GIGRADAR_DB_PATH", ":memory:");
+  try {
+    let now = Date.parse("2026-12-04T08:00:01Z");
+    getDb().prepare(`INSERT INTO apply_browser_reports(report_id,platform,gig_key,observed_at,status)
+      VALUES ('start','p','a',?,'started')`).run(new Date(now).toISOString());
+    let job!: Cron;
+    const handle = start({ loadConfigFn: () => makeConfig(), now: () => now, onStuckScheduled: j => { job = j; } });
+    const ticks = job.nextRuns(5, new Date(now));
+    const count = () => getDb().prepare("SELECT count(*) AS n FROM issues WHERE dedupe_key LIKE 'stuck:%'").get()?.n;
+    expect(ticks[4]!.getTime() - now).toBe(25 * 60_000 - 1000);
+    for (const tick of ticks) {
+      now = tick.getTime();
+      await job.trigger();
+      expect(count()).toBe(tick === ticks[4] ? 1 : 0);
+    }
+    handle.stop();
+    expect(job.isStopped()).toBe(true);
+  } finally {
+    closeDb();
+    vi.unstubAllEnvs();
+  }
+});

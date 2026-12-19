@@ -403,6 +403,7 @@ export const ScamAlertsConfigSchema = z.object({
 
 export const ApplyConfigSchema = z
   .object({
+    stuckAfterMinutes: z.number().int().min(1).optional(),
     companyCaps: z.record(z.string().trim().min(1), CompanyApplyCapSchema).optional(),
     useBuiltInCompanyCaps: z.boolean().optional(),
     companySlots: CompanySlotBudgetConfigSchema.optional(),
@@ -565,6 +566,8 @@ export const ConfigObjectSchema = z.object({
   dailyBrief: DailyBriefConfigSchema.optional(),
   // dashboard-redesign story: see types.ts's Config.autoPrepOnApply doc comment.
   autoPrepOnApply: z.boolean().optional(),
+  // PANT-3100: see types.ts's Config.ignoreReasons doc comment.
+  ignoreReasons: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
   autoFire: AutoFireConfigSchema.optional(),
   outbound: z.object({ asciiOnlyDomains: z.array(z.string().trim().regex(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i)).optional() }).optional(),
   historyImport: z.object({

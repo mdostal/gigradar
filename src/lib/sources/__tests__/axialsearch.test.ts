@@ -1,13 +1,14 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config, SourceConfig } from "../../types.js";
-import { axialSearchSource } from "../axialsearch.js";
+import { axialSearchSource, parseDetailCompany, UNDISCLOSED_CLIENT } from "../axialsearch.js";
 import { PartialSourceFetchError } from "../source.js";
 import { runRadar } from "../../apply/runner.js";
 import { openIsolatedDb } from "../../store/db.js";
-import { listGigs, recordScan } from "../../store/index.js";
+import { closeDb, listGigs, recordScan } from "../../store/index.js";
 
 // A recorded, sanitized fixture of real axialsearch.com/jobs responses,
 // captured live while building this adapter (owner's own direction,
@@ -79,9 +80,10 @@ describe("axialSearchSource", () => {
       employmentType: "full-time",
       postedAt: "2026-09-08", // "Today" against the frozen system time above
     });
-    // No company field exists anywhere on this board — see the adapter's
-    // own file-level comment.
-    expect(fullTimeToday?.company).toBeUndefined();
+    // The card names no employer and the listing was never stored, so no
+    // detail page is read: the gig says so explicitly (#533).
+    expect(fullTimeToday?.company).toBe(UNDISCLOSED_CLIENT);
+    expect(gigs.every((g) => g.company === UNDISCLOSED_CLIENT)).toBe(true);
     // Never the /jobs listing page itself — always the specific job's own permalink.
     expect(fullTimeToday?.url).not.toBe("https://axialsearch.com/jobs");
 
@@ -259,5 +261,110 @@ describe("axialSearchSource", () => {
     const existing = stored.find((g) => g.externalId === "existing-page2-gig");
     expect(existing?.status).not.toBe("expired");
     db.close();
+  });
+});
+
+function detailHtml(hiringOrganization: unknown): string {
+  const ld = { "@context": "https://schema.org", "@type": "JobPosting", title: "Director, AI Strategy", hiringOrganization };
+  // The real detail page also carries Axial's own Organization block first.
+  const org = { "@context": "https://schema.org", "@type": "Organization", name: "Axial Search" };
+  return `<html><head><script type="application/ld+json">${JSON.stringify(org)}</script><script type="application/ld+json">${JSON.stringify(ld)}</script></head><body></body></html>`;
+}
+
+describe("parseDetailCompany", () => {
+  it("reads the employer a JobPosting names", () => {
+    expect(parseDetailCompany(detailHtml({ "@type": "Organization", name: "Example Health &amp; Co" }))).toBe("Example Health & Co");
+  });
+
+  it("returns undefined when the hiring organization is Axial Search itself (every live listing today)", () => {
+    expect(parseDetailCompany(detailHtml({ "@type": "Organization", name: "Axial Search", sameAs: "https://axialsearch.com" }))).toBeUndefined();
+  });
+
+  it("returns undefined for a page with no JobPosting block or unreadable JSON", () => {
+    expect(parseDetailCompany("<html></html>")).toBeUndefined();
+    expect(parseDetailCompany('<script type="application/ld+json">{not json</script>')).toBeUndefined();
+  });
+});
+
+describe("axialSearchSource: company (#533)", () => {
+  const originalFetch = global.fetch;
+  let tmpDir: string;
+  const listingUrl = "https://axialsearch.com/jobs/director-ai-strategy-united-states-1";
+  const otherUrl = "https://axialsearch.com/jobs/fractional-head-of-ai-united-states-2";
+
+  beforeEach(() => {
+    closeDb();
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-axialsearch-company-test-"));
+    vi.stubEnv("GIGRADAR_DB_PATH", path.join(tmpDir, "gigs.db"));
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    vi.restoreAllMocks();
+    closeDb();
+    vi.unstubAllEnvs();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  function seed(externalIds: string[]): void {
+    recordScan([
+      {
+        sourceId: "axialsearch",
+        gigs: externalIds.map((externalId) => ({
+          sourceId: "axialsearch",
+          externalId,
+          title: "Seeded",
+          url: `https://axialsearch.com/jobs/${externalId}`,
+        })),
+      },
+    ]);
+  }
+
+  it("stores the employer a stored listing's detail page names, and says undisclosed for one that names none", async () => {
+    seed(["director-ai-strategy-united-states-1", "fractional-head-of-ai-united-states-2"]);
+    const fetchMock = vi.fn(async (url: string | URL) => {
+      const u = String(url);
+      if (u === "https://axialsearch.com/jobs") return htmlResponse(page1Html);
+      if (u === "https://axialsearch.com/jobs?page=2") return htmlResponse(EMPTY_PAGE_HTML);
+      if (u === listingUrl) return htmlResponse(detailHtml({ "@type": "Organization", name: "Example Health" }));
+      if (u === otherUrl) return htmlResponse(detailHtml({ "@type": "Organization", name: "Axial Search" }));
+      throw new Error(`unexpected url in test: ${u}`);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const gigs = await axialSearchSource.fetch(cfg, profile);
+    const byId = new Map(gigs.map((g) => [g.externalId, g]));
+    expect(byId.get("director-ai-strategy-united-states-1")?.company).toBe("Example Health");
+    expect(byId.get("fractional-head-of-ai-united-states-2")?.company).toBe(UNDISCLOSED_CLIENT);
+    // Never stored before, so no detail page read for it this scan.
+    expect(byId.get("director-product-austin-175")?.company).toBe(UNDISCLOSED_CLIENT);
+    expect(gigs.every((g) => typeof g.company === "string" && g.company.length > 0)).toBe(true);
+    const fetched = fetchMock.mock.calls.map((c) => String(c[0]));
+    expect(fetched).toContain(listingUrl);
+    expect(fetched).toContain(otherUrl);
+    expect(fetched).not.toContain("https://axialsearch.com/jobs/director-product-austin-175");
+
+    // Next scan: the stored employer is carried forward without another
+    // detail read, and the page that named no employer is not read again.
+    recordScan([{ sourceId: "axialsearch", gigs }]);
+    fetchMock.mockClear();
+    const again = await axialSearchSource.fetch(cfg, profile);
+    expect(again.find((g) => g.externalId === "director-ai-strategy-united-states-1")?.company).toBe("Example Health");
+    const fetchedAgain = fetchMock.mock.calls.map((c) => String(c[0]));
+    expect(fetchedAgain).not.toContain(listingUrl);
+    expect(fetchedAgain).not.toContain(otherUrl);
+  });
+
+  it("falls back to undisclosed when a detail page fails to load", async () => {
+    seed(["director-ai-strategy-united-states-1"]);
+    global.fetch = vi.fn(async (url: string | URL) => {
+      const u = String(url);
+      if (u === "https://axialsearch.com/jobs") return htmlResponse(page1Html);
+      if (u === "https://axialsearch.com/jobs?page=2") return htmlResponse(EMPTY_PAGE_HTML);
+      return htmlResponse("", false, 503);
+    }) as unknown as typeof fetch;
+
+    const gigs = await axialSearchSource.fetch(cfg, profile);
+    expect(gigs.find((g) => g.externalId === "director-ai-strategy-united-states-1")?.company).toBe(UNDISCLOSED_CLIENT);
   });
 });
