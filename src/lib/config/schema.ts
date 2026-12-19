@@ -60,6 +60,7 @@ export const NeedsSchema = z.object({
   engagementProfiles: z.array(EngagementProfileSchema).min(1),
   freshStageOnly: z.boolean(),
   remoteOnly: z.boolean(),
+  locations: z.array(z.string().min(1)).optional(),
 });
 
 /**

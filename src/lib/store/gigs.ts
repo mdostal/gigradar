@@ -53,6 +53,7 @@ interface GigRow {
   rank_bucket: string | null;
   closes_at: string | null;
   apply_url: string | null;
+  location: string | null;
   paywalled: number | null;
   board_match_score: number | null;
   board_match_source: string | null;
@@ -104,6 +105,7 @@ function toStoredGig(row: GigRow): StoredGig {
     rankBucket: row.rank_bucket !== null ? JSON.parse(row.rank_bucket) : undefined,
     closesAt: row.closes_at ?? undefined,
     applyUrl: row.apply_url ?? undefined,
+    location: row.location ?? undefined,
     ...(row.paywalled === 1 && { paywalled: true }),
     boardMatchScore: row.board_match_score ?? undefined,
     ...(row.board_match_score !== null && { boardMatchSource: row.board_match_source ?? row.source_id }),
@@ -275,6 +277,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     rank_bucket: gig.rankBucket === undefined ? null : JSON.stringify(gig.rankBucket),
     closes_at: gig.closesAt ?? null,
     apply_url: gig.applyUrl ?? null,
+    location: gig.location ?? null,
     paywalled: gig.paywalled ? 1 : null,
     board_match_score: gig.boardMatchScore ?? null,
     board_match_source: gig.boardMatchScore !== undefined ? gig.sourceId : null,
@@ -287,12 +290,12 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
          key, source_id, external_id, title, company, url, comp_anomaly, rate_min, rate_max, rate_unit,
          weekly_hours, remote, contract_to_hire, employment_type, stage, posted_at, description, raw, tier,
          matched_profile_ids, matched_group_ids, matched_group_tiers, ai_flags, match_score, matched_group_scores,
-         matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, closes_at, apply_url, board_match_score, board_match_source, paywalled, status, first_seen, last_seen, unavailable_since, reappeared_at
+         matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, closes_at, apply_url, location, board_match_score, board_match_source, paywalled, status, first_seen, last_seen, unavailable_since, reappeared_at
        ) VALUES (
          :key, :source_id, :external_id, :title, :company, :url, :comp_anomaly, :rate_min, :rate_max, :rate_unit,
          :weekly_hours, :remote, :contract_to_hire, :employment_type, :stage, :posted_at, :description, :raw, :tier,
          :matched_profile_ids, :matched_group_ids, :matched_group_tiers, :ai_flags, :match_score, :matched_group_scores,
-         :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, :closes_at, :apply_url, :board_match_score, :board_match_source, :paywalled, 'new', :now, :now, NULL, NULL
+         :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, :closes_at, :apply_url, :location, :board_match_score, :board_match_source, :paywalled, 'new', :now, :now, NULL, NULL
        )`,
     ).run(params);
     return { key, inserted: true, reappeared: false };
@@ -325,6 +328,8 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
        rank_bucket = :rank_bucket,
        closes_at = :closes_at,
        apply_url = :apply_url,
+       -- A scan whose card omits the location keeps the one a detail read found (PANT-3060).
+       location = coalesce(:location, location),
        paywalled = :paywalled,
        -- A score another board gave this gig (its listing merged here) stays
        -- when this source's own scan carries none (PANT-1961).
@@ -366,6 +371,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     rank_bucket: params.rank_bucket,
     closes_at: params.closes_at,
     apply_url: params.apply_url,
+    location: params.location,
     paywalled: params.paywalled,
     board_match_score: params.board_match_score,
     board_match_source: params.board_match_source,
