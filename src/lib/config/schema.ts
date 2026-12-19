@@ -319,10 +319,45 @@ export const SubmitPolicySchema = z
   })
   .strict();
 
+const HH_MM_REGEX = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
+
+export const PlatformRateLimitSchema = z
+  .object({
+    perDay: z.number().int().min(0),
+    reserveBuffer: z.number().int().min(0).optional(),
+    resetWindow: z.enum(["rolling-24h", "utc-day"]).optional(),
+  })
+  .strict();
+
+export const ApplyPacingConfigSchema = z
+  .object({
+    runsPerDay: z.number().int().min(1).max(12).optional(),
+    spreadAcrossRuns: z.boolean().optional(),
+    carryoverUnused: z.boolean().optional(),
+    runAfterScan: z.boolean().optional(),
+    slotTimes: z.array(z.string().regex(HH_MM_REGEX)).min(1).max(12).optional(),
+  })
+  .strict();
+
+export const ApplyRankingConfigSchema = z
+  .object({
+    rescoreBeforeApply: z.boolean().optional(),
+    freshnessBoostHours: z.number().min(0).max(168).optional(),
+    fitWeight: z.number().min(0).max(10).optional(),
+    payWeight: z.number().min(0).max(10).optional(),
+    freshnessWeight: z.number().min(0).max(10).optional(),
+    staleDecayAfterDays: z.number().min(0).max(365).optional(),
+    evictAfterDays: z.number().min(1).max(365).optional(),
+    minFitScore: z.number().min(0).max(1).optional(),
+    evictRedAndOutOfBand: z.boolean().optional(),
+  })
+  .strict();
+
 /**
- * Mirrors `ApplyConfig` in src/lib/types.ts: how the apply queue is drained
- * (src/lib/apply/queue.ts). `rateLimits` is keyed by platform id; `perDay: 0`
- * switches a platform off. Omitted => the built-in defaults.
+ * Mirrors `ApplyConfig` in src/lib/types.ts: how the apply queue is ranked,
+ * paced, and drained (src/lib/apply/queue.ts, src/lib/apply/pacing.ts).
+ * `rateLimits` is keyed by platform id; `perDay: 0` switches a platform off.
+ * Omitted => the built-in defaults.
  */
 export const CompanyApplyCapSchema = z.object({
   maxApplications: z.number().int().positive(),
@@ -370,10 +405,12 @@ export const ApplyConfigSchema = z
     companyCaps: z.record(z.string().trim().min(1), CompanyApplyCapSchema).optional(),
     useBuiltInCompanyCaps: z.boolean().optional(),
     companySlots: CompanySlotBudgetConfigSchema.optional(),
-    rateLimits: z.record(z.string().min(1), z.object({ perDay: z.number().int().min(0) }).strict()).optional(),
+    rateLimits: z.record(z.string().min(1), PlatformRateLimitSchema).optional(),
     maxAttempts: z.number().int().min(1).optional(),
     tailorResumePerApplication: z.boolean().optional(),
-    dailyDrainTime: z.string().regex(/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/).optional(),
+    dailyDrainTime: z.string().regex(HH_MM_REGEX).optional(),
+    pacing: ApplyPacingConfigSchema.optional(),
+    ranking: ApplyRankingConfigSchema.optional(),
   })
   .strict();
 
