@@ -237,6 +237,8 @@ function ensureApplyQueueColumns(db: DatabaseSyncType): void {
   ensureColumn(db, "apply_queue", "claim_seq", "INTEGER");
   ensureColumn(db, "apply_queue", "duplicate_of", "INTEGER REFERENCES apply_queue(id)");
   ensureColumn(db, "apply_attempts", "claim_seq", "INTEGER");
+  // PANT-3096: browser reports keep what was reported (started/blocked evidence for the stuck detector).
+  for (const column of ["gig_key", "status", "reason", "detail", "tab_url"]) ensureColumn(db, "apply_browser_reports", column, "TEXT");
   const cols = db.prepare("PRAGMA table_info(apply_queue)").all() as Array<{ name: string }>;
   if (!cols.some((c) => c.name === "needs_check")) {
     // The column and its backfill land together or not at all: a crash
