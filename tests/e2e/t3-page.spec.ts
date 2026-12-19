@@ -15,7 +15,7 @@ test("T3 workspace stays in one 720px tab through draft approval", async ({ page
     await expect(nav).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth), label).toBeLessThanOrEqual(720);
   }
-  const letter = page.getByLabel("Cover letter", { exact: true }).first();
+  const letter = page.getByRole("textbox", { name: "Cover letter", exact: true }).first();
   await letter.fill("Edited fixture letter");
   const approve = page.getByRole("button", { name: "Approve", exact: true }).first();
   await expect(approve).toBeDisabled();
