@@ -423,7 +423,19 @@ const DETAIL_FETCH_CONCURRENCY = 3;
 function needsDescription(item: FractionalJobsItem, g: StoredGig | undefined): boolean {
   if (!g) return true;
   if (g.status === "archived" || g.status === "ignored") return false;
-  return g.description === undefined || g.description === cardSummary(item);
+  return g.description === undefined || g.description === cardSummary(item) || g.description === storedCardSummary(g);
+}
+
+/**
+ * The card summary the stored gig was written with, rebuilt from its stored
+ * card (`raw`): a card edited since then no longer matches `cardSummary()`
+ * of the current card, and its old summary must still read as "no detail
+ * description yet", not as a real one.
+ */
+function storedCardSummary(g: StoredGig): string | undefined {
+  const raw = g.raw as Partial<FractionalJobsItem> | undefined;
+  if (!raw || typeof raw.title !== "string" || !Array.isArray(raw.cardFacts)) return undefined;
+  return cardSummary(raw as FractionalJobsItem);
 }
 
 function selectDetailFetchCandidates(items: FractionalJobsItem[], stored: ReadonlyMap<string, StoredGig>): FractionalJobsItem[] {

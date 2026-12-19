@@ -398,6 +398,34 @@ describe("fractionalJobsSource: detail-page fetch + closed-detection", () => {
     expect(second[0]?.description).toMatch(/^The Company/);
   });
 
+  it("still reads an old card summary as no description after the card changes (PANT-3060)", async () => {
+    const cardWith = (hours: string) => jobsHomepageHtml(fractionalJobsCard({
+      slug: "sales-lead-at-a-healthcare-compliance-saas", company: "A Healthcare Compliance SaaS", title: "Sales Lead",
+      moreInfoFields: [hours, " | ", "$6K - $8K / mo", " | ", "Remote (USA only)"],
+    }));
+    let listHtml = cardWith("10 hrs");
+    let detailOk = false;
+    global.fetch = vi.fn(async (url: string | URL) => {
+      if (String(url) === "https://www.fractionaljobs.io/talent") return htmlResponse2(listHtml);
+      if (!detailOk) return htmlResponse2("", false, 503);
+      return htmlResponse2(fs.readFileSync(path.join(fixturesDir, "fractionaljobs-job-detail-description.html"), "utf8"));
+    }) as unknown as typeof fetch;
+
+    const first = await fractionalJobsSource.fetch(cfg2, profile2);
+    recordScan([{ sourceId: "fractionaljobs", gigs: first.map((g) => ({ ...g, tier: "red" as const })) }]);
+
+    // The card changes and the detail page still fails: the summary follows the new card.
+    listHtml = cardWith("20 hrs");
+    const second = await fractionalJobsSource.fetch(cfg2, profile2);
+    expect(second[0]?.description).toContain("20 hrs");
+    recordScan([{ sourceId: "fractionaljobs", gigs: second.map((g) => ({ ...g, tier: "red" as const })) }]);
+
+    detailOk = true;
+    listHtml = cardWith("15 hrs");
+    const third = await fractionalJobsSource.fetch(cfg2, profile2);
+    expect(third[0]?.description).toMatch(/^The Company/);
+  });
+
   it("caps the bounded detail-page fetch at MAX_DETAIL_FETCHES_PER_SCAN even when many listings are eligible", async () => {
     const slugs = Array.from({ length: 20 }, (_, i) => `some-role-${i}-at-acme`);
     const listHtml = jobsHomepageHtml(slugs.map((slug) => fractionalJobsCard({ slug, company: "Acme", title: "Some Role" })).join(""));
