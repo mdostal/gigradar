@@ -298,6 +298,32 @@ const fixtures: FormFixture[] = [
       },
     },
   },
+  {
+    id: "eightfold",
+    platform: "eightfold",
+    description: "A prefilled resume replaced only once the candidate-privacy notice is accepted",
+    gig: { ...gig, url: "https://examplerobotics.eightfold.ai/careers/job/563" },
+    steps: [{
+      title: "Application",
+      fields: [
+        { id: "resume", label: "Resume", kind: "file", required: true },
+        { id: "first_name", label: "First Name", kind: "text", required: true },
+        {
+          id: "authorization", label: "Are you legally authorized to work in the United States?",
+          kind: "radio", required: true, options: ["No", "Yes"],
+        },
+      ],
+    }],
+    expected: {
+      outcome: "submit",
+      resumeId: "ai-agentic",
+      answers: {
+        resume: { value: "ai-agentic", source: "resume" },
+        first_name: { value: "Jordan", source: "profile" },
+        authorization: { value: "Yes", source: "answer-memory" },
+      },
+    },
+  },
 ];
 
 export function loadEngineSuite(): EvalSuite {
