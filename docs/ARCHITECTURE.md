@@ -2270,6 +2270,12 @@ Greenhouse, is PANT-1857).
      cover a missing file.) If the fill revealed new questions, steps 4 and 5
      repeat for them, at most three rounds, so a required question that only
      appears later is answered or stops the run.
+     When a driver reports an upload widget's state (`FormQuestion.uploadState`,
+     PANT-3128), the engine then waits for every answered file question to
+     read `uploaded`, re-reading the page every `deps.uploadWait.delayMs`
+     (default 1 s). A widget that shows an upload error returns `failed`; one
+     still not uploaded after `deps.uploadWait.timeoutMs` (default 60 s)
+     returns `needs-human`, so a stuck upload never hangs the run.
   6. Ask `decideSubmit(item)`. Not allowed returns `filled` with the
      decision's reasons. This is where the caller applies the owner's submit
      policy (`evaluateAutoFire()`, see "Submit policy" above); the engine has
@@ -2367,6 +2373,37 @@ Greenhouse, is PANT-1857).
     `indeed` and `ziprecruiter` engine fixtures. ZipRecruiter's fixture is
     its own apply form; the field-less 1-Click path is covered by the unit
     tests.
+- **Survey-tool forms: Fillout, Typeform and Tally**
+  (`drivers/survey-forms.ts`, PANT-3128). One spec-driven reader,
+  `createSurveyFormDriver(spec)`, backs `filloutDriver`, `typeformDriver`
+  and `tallyDriver`. A spec names where the tool keeps its question blocks,
+  titles, thank-you screen and upload widget.
+  - It matches https form URLs (`*.fillout.com/t/<id>`,
+    `(form.)typeform.com/to/<id>`, `tally.so/r|embed/<id>`) and, on another
+    page, a single embed of one (`data-fillout-id`, `data-tf-widget` /
+    `data-tf-live`, `data-tally-src`, or an iframe): `embeddedFormUrl` returns
+    its URL and the engine opens the form itself.
+  - Each screen's questions are read with their verbatim title (a tool's
+    question number and key hints are `aria-hidden` and left out), kind,
+    required flag and options. Custom `role="radio"` / `role="checkbox"`
+    widgets and comboboxes are read as choices; each option is clicked
+    through its own selector. A question the reader does not understand
+    throws, so the engine stops.
+  - Screens advance only with the form's own Next/OK/Continue/Start
+    button. A Skip control is never planned, a required question without
+    an answer stops the run as `needs-answer` before the form moves on, and
+    the engine fails a screen whose step id does not change.
+  - A file question carries the widget's `uploadState`; see step 5 of "The
+    run". `reviewErrors` also blocks the submit while a required file is
+    not shown as uploaded.
+  - Submit goes through `decideSubmit` like every driver. Success is only
+    the tool's thank-you screen; a closed notice is `closed`. A marketing or
+    newsletter tick box is a declined consent.
+  - **Not live-verified.** The selectors follow invented fixtures
+    (`drivers/__fixtures__/fillout|typeform|tally/`); confirm them against a
+    live form. Tests: `drivers/__tests__/survey-forms.test.ts`. Evals: the
+    `fillout`, `typeform`, `typeform-unanswered` and `tally` engine
+    fixtures.
 - **Adding a driver.** Implement `AtsDriver`, save a few pages of the ATS as
   HTML fixtures with invented applicant data, and test `snapshot()` and
   `plan()` against them and `runApplyItem()` through

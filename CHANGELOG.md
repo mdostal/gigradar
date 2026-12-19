@@ -91,6 +91,16 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Survey-tool application forms: Fillout, Typeform and Tally
+  (PANT-3128).** Apply drivers that read each screen's questions
+  (verbatim label, kind, required flag, options, custom choice widgets),
+  walk the form with its own Next button (never Skip), wait for the upload
+  widget to show the file as uploaded (a stuck upload becomes
+  `needs-human` after `uploadWait.timeoutMs`) and count only the form's
+  thank-you screen as submitted. `npm run eval:apply` gains `fillout`,
+  `typeform`, `typeform-unanswered` and `tally` cases. Not yet verified
+  against live forms.
+
 - **Workday career sites as a source (#463).** A custom source whose URL is
   a `myworkdayjobs.com` site is read from its public JSON endpoint, with no
   browser, sign-in or LLM credential.
