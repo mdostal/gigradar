@@ -119,6 +119,34 @@ function fmtDate(iso) {
   return isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+function fmtCents(cents) {
+  if (cents === undefined || cents === null) return "—";
+  return "$" + (Number(cents) / 100).toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+function fmtHours(n) {
+  return n === undefined || n === null ? "—" : String(Math.round(Number(n) * 10) / 10);
+}
+
+/** "month_to_month" -> "month to month". */
+function words(s) {
+  return s ? String(s).replace(/_/g, " ") : "—";
+}
+
+// A status or severity word and the glyph + badge kind it shows with, so a
+// status never relies on color alone (Today and Engagements).
+var LEVELS = {
+  critical: ["✕", "red"], error: ["✕", "red"], over_cap: ["✕", "red"], fail_closed: ["✕", "red"], overdue: ["✕", "red"],
+  warning: ["⚠", "warn"], critical_95: ["⚠", "warn"], warning_75: ["⚠", "warn"], degraded: ["⚠", "warn"],
+  info: ["ℹ", "muted"], unconfigured: ["○", "muted"],
+  none: ["✓", "green"], connected: ["✓", "green"], paid: ["✓", "green"], signed: ["✓", "green"], completed: ["✓", "green"],
+};
+
+function levelBadge(level, label) {
+  var l = LEVELS[level] || ["•", null];
+  return badge(l[0] + " " + (label || words(level)), l[1]);
+}
+
 // ---------- host calls ----------
 
 function resultText(result) {
