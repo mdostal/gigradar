@@ -78,10 +78,10 @@ describe("fractionusSource", () => {
     const oscar = gigs.find((g) => g.externalId === "fractional-senior-director-network-contracting-at-oscar");
     expect(oscar).toMatchObject({ company: "Oscar", remote: false, postedAt: "2026-08-08" });
 
-    // "Hybrid" arrangement is genuinely mixed -> left unknown, never guessed.
+    // "Hybrid" needs an office, so it is not remote (PANT-3060); the location tag is kept as written.
     const cedar = gigs.find((g) => g.externalId === "fractional-cfo-at-cedar");
-    expect(cedar).toMatchObject({ company: "Cedar", title: "Interim Chief Financial Officer", postedAt: "2026-08-06" });
-    expect(cedar?.remote).toBeUndefined();
+    expect(cedar).toMatchObject({ company: "Cedar", title: "Interim Chief Financial Officer", postedAt: "2026-08-06", remote: false, location: "UK (London)" });
+    expect(monzo?.location).toBe("UK (Remote)");
 
     const stripe = gigs.find((g) => g.externalId === "fractional-payment-advisory-partnerships-lead-at-stripe");
     expect(stripe).toMatchObject({ company: "Stripe", remote: true });
@@ -400,5 +400,103 @@ describe("fractionusSource: detail-enrichment + closed-detection", () => {
     // rate) but the bound caps the actual fetch count well below that.
     expect(detailFetchedUrls.size).toBe(15);
     expect(fetchMock).toHaveBeenCalledTimes(1 + 15);
+  });
+});
+
+// PANT-3060: trimmed from the live /jobs pages 1 and 2 and one syndicated
+// detail page (2026-12-18); card markup verbatim. Page 1 links to page 2;
+// both carry the same closed card, which repeats on every real page.
+describe("fractionusSource: pagination, rate units, location, apply URL (PANT-3060)", () => {
+  const page1 = fs.readFileSync(path.join(fixturesDir, "fractionus-jobs-page1.html"), "utf8");
+  const page2 = fs.readFileSync(path.join(fixturesDir, "fractionus-jobs-page2.html"), "utf8");
+  const applyDetail = fs.readFileSync(path.join(fixturesDir, "fractionus-job-detail-apply-url.html"), "utf8");
+  const originalFetch = global.fetch;
+  let tmpDir: string;
+
+  beforeEach(() => {
+    closeDb();
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-fractionus-pages-test-"));
+    vi.stubEnv("GIGRADAR_DB_PATH", path.join(tmpDir, "gigs.db"));
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    vi.restoreAllMocks();
+    closeDb();
+    vi.unstubAllEnvs();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  function pagedFetch(extra: Record<string, string> = {}) {
+    return vi.fn(async (url: string | URL) => {
+      const u = String(url);
+      if (u === "https://fractionus.com/jobs") return htmlResponse(page1);
+      if (u === "https://fractionus.com/jobs?cca22b44_page=2") return htmlResponse(page2);
+      if (extra[u] !== undefined) return htmlResponse(extra[u]!);
+      throw new Error(`unexpected fetch: ${u}`);
+    });
+  }
+
+  it("follows the Next Page link until it ends and drops the closed list that repeats on every page", async () => {
+    const fetchMock = pagedFetch();
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const gigs = await fractionusSource.fetch(cfg, profile);
+
+    expect(fetchMock.mock.calls.map((c) => String(c[0]))).toEqual([
+      "https://fractionus.com/jobs",
+      "https://fractionus.com/jobs?cca22b44_page=2",
+    ]);
+    expect(gigs.map((g) => g.externalId).sort()).toEqual([
+      "fractional-cfo-at-east-57th-street-partners-2",
+      "fractional-cfo-at-kingsley-green-recruitment",
+      "fractional-cfo-at-waterstone-human-capital",
+      "fractional-chief-medical-officer-health-tech-fractionus",
+      "fractional-controller-at-downeast-clothing",
+      "fractional-cto-at-fidarsi",
+      "fractional-director-partnerships-at-suitefit-llc",
+    ]);
+  });
+
+  it("reads a comma-grouped per-day price as a day rate: never stored as hourly, kept in the description", async () => {
+    global.fetch = pagedFetch() as unknown as typeof fetch;
+    const gigs = await fractionusSource.fetch(cfg, profile);
+    const cmo = gigs.find((g) => g.externalId === "fractional-chief-medical-officer-health-tech-fractionus");
+    expect(cmo?.rate).toBeUndefined();
+    expect(cmo?.description).toContain("Rate: $2,200 - $2,800/day");
+    expect(cmo).toMatchObject({ location: "USA (Remote)", remote: true });
+  });
+
+  it("derives remote from the work arrangement and the location together", async () => {
+    global.fetch = pagedFetch() as unknown as typeof fetch;
+    const byId = new Map((await fractionusSource.fetch(cfg, profile)).map((g) => [g.externalId, g]));
+    // A lone "Remote" tag is the arrangement, not a location.
+    expect(byId.get("fractional-cto-at-fidarsi")).toMatchObject({ remote: true });
+    expect(byId.get("fractional-cto-at-fidarsi")?.location).toBeUndefined();
+    // Hybrid is not remote.
+    expect(byId.get("fractional-cfo-at-kingsley-green-recruitment")).toMatchObject({ remote: false, location: "UK (London)" });
+    expect(byId.get("fractional-controller-at-downeast-clothing")).toMatchObject({ remote: false, location: "USA (Hybrid)" });
+    // A "Remote" badge on a city location, or a remote location with a Hybrid badge, is not trusted either way.
+    expect(byId.get("fractional-cfo-at-waterstone-human-capital")).toMatchObject({ location: "Canada (Toronto)" });
+    expect(byId.get("fractional-cfo-at-waterstone-human-capital")?.remote).toBeUndefined();
+    expect(byId.get("fractional-cfo-at-east-57th-street-partners-2")?.remote).toBeUndefined();
+  });
+
+  it("captures a syndicated listing's off-site data-apply-url from its detail page and keeps it on later scans", async () => {
+    const slug = "fractional-cto-at-fidarsi";
+    const detailUrl = `https://fractionus.com/jobs/${slug}`;
+    recordScan([{ sourceId: "fractionus", gigs: [{ sourceId: "fractionus", externalId: slug, title: "CTO", url: detailUrl, tier: "green" }] }]);
+    global.fetch = pagedFetch({ [detailUrl]: applyDetail }) as unknown as typeof fetch;
+
+    const gigs = await fractionusSource.fetch(cfg, profile);
+    const gig = gigs.find((g) => g.externalId === slug);
+    expect(gig?.applyUrl).toMatch(/^https:\/\/www\.linkedin\.com\/jobs\/view\/interim-director-/);
+
+    recordScan([{ sourceId: "fractionus", gigs }]);
+    const again = pagedFetch();
+    global.fetch = again as unknown as typeof fetch;
+    const next = await fractionusSource.fetch(cfg, profile);
+    expect(next.find((g) => g.externalId === slug)?.applyUrl).toBe(gig?.applyUrl);
+    expect(again).toHaveBeenCalledTimes(2); // both list pages; the stored apply URL needs no detail fetch
   });
 });
