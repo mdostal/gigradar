@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { describe, expect, it } from "vitest";
 import { saveConfig } from "../../lib/config/save.js";
+import { saveCounterpartyVerification } from "../../lib/forensics/counterparty-vet.js";
 import { recordScan, saveDraft, setDraftStatus } from "../../lib/store/index.js";
 import { APP_URIS } from "../apps/register.js";
 import { appHtml, inlineExtAppsBundle } from "../apps/html.js";
@@ -155,6 +156,20 @@ describe("open_gig", () => {
   it("is a tool error for an unknown key", async () => {
     seed();
     expect(expectToolError(await callTool("open_gig", { key: "braintrust:nope" }))).toMatch(/nope/);
+  });
+
+  it("carries the counterparty warning and its badge on the gig and its shortlist row (PANT-2905)", async () => {
+    seed();
+    saveCounterpartyVerification({
+      key: "entity:acme", domain: null, entityName: "Acme", verdict: "high_risk", riskScore: 85,
+      signals: [{ code: "fee", severity: "high_risk", label: "Asks for a fee", detail: "onboarding fee" }],
+      rdapCreatedAt: null, rdapCountry: null, checkedAt: "2026-12-19T00:00:00Z", userDisposition: null, dispositionNote: null, updatedAt: "2026-12-19T00:00:00Z",
+    });
+    const detail = structured(await callTool("open_gig", { key: "braintrust:1" }));
+    expect(detail.scamBadge).toEqual({ label: "Scam risk", tone: "danger", title: "Asks for a fee: onboarding fee" });
+    const rows = structured(await callTool("open_shortlist", { view: "all" })).rows as { key: string; scamBadge?: unknown }[];
+    expect(rows.find((r) => r.key === "braintrust:1")?.scamBadge).toEqual(detail.scamBadge);
+    expect(rows.find((r) => r.key === "braintrust:2")).not.toHaveProperty("scamBadge");
   });
 });
 
