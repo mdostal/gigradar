@@ -1,0 +1,196 @@
+id: b-levels-config-and-evaluator
+epic: priority-ladder-and-platform-health
+title: "Priority levels in config and a pure assignPriorityLevel evaluator, with level floors redacted"
+status: pending
+complexity: medium
+methodology: classic
+depends_on: []
+wave: W6
+action_id: B-01
+
+description: |
+  Objective: let the owner define an ordered list of priority levels in
+  Config.apply.priorityLevels and give core one pure function that says which
+  level a gig falls in and why, with no numbers in the reasons.
+
+  Context. A level is apply order, distinct from tier (kind of role), band
+  (rate against the gate floor) and rank bucket (shortlist grouping); rank
+  buckets stay untouched (review-architect.md (b)). The first matching level
+  wins. Hour and year never cross-convert (src/lib/matching/gate.ts
+  normalizeRate, ~line 423). This story ships config, the evaluator, a band
+  helper and redaction only. Nothing is persisted or ordered yet
+  (b-level-persistence and b-rank-key-and-apply-batch do that).
+
+  Interfaces (pre-decided, do not renegotiate):
+    PriorityLevel {
+      id: string; label: string;
+      engagement?: { types: EngagementType[]; unknownType: "exclude" | "include" };
+      rate?: { atLeast: number; unit: "hour" | "year"; compareAt?: "min" | "upper-mid" | "max" };  // default upper-mid
+      unbanded?: "include" | "exclude";
+      titleKeywords?: string[]; descriptionKeywords?: string[]; groupIds?: string[];
+    }
+    ApplyConfig.priorityLevels?: PriorityLevel[]     // ordered, top level first
+    ApplyConfig.unleveled?: "drain-last" | "hold"   // default drain-last
+    SourceConfig.assumeEngagementType?: EngagementType  // read ONLY by the evaluator
+    bandPoint(rate: Rate, compareAt: "min" | "upper-mid" | "max"): number | undefined   // src/lib/apply/pay.ts
+      upper-mid with both ends = min + 0.75 * (max - min); min only -> min; max only -> max
+    assignPriorityLevel(gig: Gig, config: Pick<Config, "apply" | "sources" | "groups">)
+      -> { levelId: string | null; reasons: string[]; cause?: UnleveledCause }   // src/lib/matching/priority-level.ts
+    UnleveledCause = "no-levels" | "title-only" | "no-rate" | "not-comparable" | "unknown-type" | "below-floors" | "no-match"
+      // set only when levelId is null. Rule: take the first level whose engagement,
+      // keyword and group filters all passed and report why its rate test failed
+      // (no-rate, not-comparable, below-floors); if no level passed its filters,
+      // report unknown-type when the type was unknown, else no-match. "no-levels"
+      // when none are configured. Read by b-level-ui's "no level, by cause".
+
+  Evaluator rules:
+    - Levels are tried in order; the first match wins; no match -> levelId null
+      with one reason per level tried.
+    - Engagement type is effectiveEngagementType(gig) (gate.ts ~284); when
+      undefined and the gig's source sets assumeEngagementType, use it and add
+      the reason "assumed <type> (source default)". Never write it to the gig.
+      Still unknown -> the level's unknownType decides.
+    - Rate: convert to the level's unit with the existing normalizeRate rules
+      (month -> hour only when weeklyHours is known). A rate in the other unit
+      is "not comparable" for that level: the level does not match, a reason
+      says so, and evaluation moves on. It is NOT treated as unbanded.
+    - A gig with no rate, or compAnomaly.status "flagged-unverified", is
+      unbanded; the level's `unbanded` decides (default exclude).
+    - titleKeywords / descriptionKeywords match case-insensitively on word
+      boundaries; groupIds restricts to gigs scoped to those groups.
+    - Reasons carry level labels and words only, never a number: e.g.
+      "clears <label> at the upper-mid of the posted band",
+      "below <label>'s floor", "rate not comparable for <label> (yearly vs hourly)".
+
+  DO:
+    - Add PriorityLevel, priorityLevels, unleveled to src/lib/types.ts and the
+      matching zod schemas to src/lib/config/schema.ts (strict objects,
+      label 1-40 chars, id slug, at most 10 levels, unique ids).
+    - Add assumeEngagementType to SourceConfig and SourceConfigSchema.
+    - Add bandPoint to src/lib/apply/pay.ts; leave the four existing pay
+      helpers (applicationPayUnit, configuredAsk, postedAsk, privatePayPriority)
+      unchanged.
+    - Create src/lib/matching/priority-level.ts with assignPriorityLevel.
+    - Redact rate.atLeast in get_config and propose_config_edit: extend
+      redactSecrets in src/mcp/tools/config.ts so a key `atLeast` under a path
+      containing `priorityLevels` shows "[redacted]", and accept "[redacted]"
+      back on save the way masked pay floors are (keep the stored value).
+    - Make save_config_section accept the apply section with priorityLevels
+      (the apply entry in ConfigSectionEditsSchema comes from p0-pacing-pr;
+      add it here if p0 merged without it).
+  DO NOT:
+    - Do not put any owner's level values, thresholds or keywords in core,
+      tests or docs; use invented fixtures (e.g. levels named "Top", "Mid").
+    - Do not change rank buckets, tiers, bands, gate floors or the four pay helpers.
+    - Do not persist levels, touch the queue or reorder anything.
+    - Do not cross-convert hour and year.
+    - Do not let a number reach a reason string, a log line or a tool result.
+    - Do not touch submit policy code; no submit mode may become unreachable.
+    - Do not resolve or return a secret; config tools keep working on the raw document.
+
+acceptance_criteria:
+  - "ConfigSchema accepts an apply.priorityLevels array with every optional field, rejects an unknown key, a duplicate id and more than 10 levels."
+  - "bandPoint returns min + 0.75 * (max - min) for upper-mid with both ends, min for min-only, max for max-only, and undefined for no rate."
+  - "assignPriorityLevel returns the first matching level in config order when two levels match."
+  - "A yearly rate evaluated against an hourly level does not match that level, adds a not-comparable reason, and evaluation continues to the next level."
+  - "A gig with a flagged-unverified comp anomaly is treated as unbanded."
+  - "A gig with unknown engagement type on a source with assumeEngagementType set is evaluated with the assumed type, carries an 'assumed ... (source default)' reason, and the gig object passed in is not mutated."
+  - "An unleveled result carries a cause from the UnleveledCause list (fixtures cover no-rate, not-comparable, unknown-type and below-floors)."
+  - "No reason string returned by assignPriorityLevel over the whole fixture set matches /[0-9]/ (privacy test)."
+  - "get_config and propose_config_edit show apply.priorityLevels[].rate.atLeast as [redacted]; saving the section back with [redacted] keeps the stored value."
+  - "npm test and npm run typecheck pass; npm run eval:apply exits 0."
+
+metric:
+  applies: false
+  justification: "Pure evaluator and config with no persisted output; the observable effect (share of the queue that gets a level) is measured by b-owner-level-config."
+
+steps:
+  - id: research
+    description: "Read effectiveEngagementType and normalizeRate in src/lib/matching/gate.ts, src/lib/apply/pay.ts, redactSecrets and the floor round-trip in src/mcp/tools/config.ts, and SourceConfigSchema in src/lib/config/schema.ts."
+    agent: researcher
+  - id: implement
+    description: "Add types and schemas, bandPoint, src/lib/matching/priority-level.ts, assumeEngagementType, and the atLeast redaction plus round-trip."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Write src/lib/matching/__tests__/priority-level.test.ts (units, compare points, unbanded, source assumption, first match, no-number reasons), a bandPoint case in the pay tests, schema cases in src/lib/config/__tests__/apply-schema.test.ts, and a redaction case in the config tool tests."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Plan-audit (owner values): confirm fixtures and docs hold no owner numbers; confirm reasons are number-free and atLeast is masked on every read path."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch after p0-pacing-pr has merged and grill point 2 has run on slice B."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/gigradar
+  key_files:
+    - path: src/lib/matching/priority-level.ts
+      purpose: "NEW: assignPriorityLevel."
+    - path: src/lib/apply/pay.ts
+      purpose: "Add bandPoint beside privatePayPriority; existing helpers unchanged."
+    - path: src/lib/matching/gate.ts
+      purpose: "effectiveEngagementType (~284) and normalizeRate (~423): reused, not changed."
+    - path: src/lib/types.ts
+      purpose: "PriorityLevel, ApplyConfig.priorityLevels/unleveled, SourceConfig.assumeEngagementType."
+    - path: src/lib/config/schema.ts
+      purpose: "ApplyConfigSchema and SourceConfigSchema (~234) additions."
+    - path: src/mcp/tools/config.ts
+      purpose: "redactSecrets and PRIVATE_KEY_PATTERN: mask rate.atLeast like the pay floors."
+  tech_stack: [typescript, zod, vitest]
+
+design_decisions:
+  - decision: "Levels are top-level Config.apply.priorityLevels, never per group; rank buckets are not extended."
+    rationale: "review-architect.md (b): rank buckets are per group, display-oriented, have no unit or OR, and are a shipped tool's semantics."
+  - decision: "A rate in the other unit is not comparable for that level, never unbanded."
+    rationale: "review-architect.md (b) Units; keeps the repo's never-cross-convert posture (gate.ts)."
+  - decision: "rate.atLeast is redacted on every agent read path, like the pay floors."
+    rationale: "An agent that can read a floor can leak it into an application (config.ts PRIVATE_KEY_PATTERN comment); grill H17."
+
+risks:
+  - severity: medium
+    description: "A reason template accidentally interpolates the threshold or the posted rate."
+    mitigation: "Privacy test runs every fixture through the evaluator and asserts no digit in any reason."
+  - severity: low
+    description: "Keyword matching is too generous and misplaces roles."
+    mitigation: "Word-boundary matching plus a reason naming the keyword hit; the owner reads the result in b-owner-level-config."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/review-architect.md
+    relevant_excerpt: "(b) Priority levels: Config.apply.priorityLevels; level shape; evaluator; units; upper-mid; unknown type; unleveled; reasons never carry numbers; get_config and propose_config_edit redact rate.atLeast."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "b-levels-config-and-evaluator: Interfaces and Rules; Acceptance: plan-audit passes (owner values stay private)."
+
+code_examples:
+  - path: src/mcp/tools/config.ts
+    description: "The existing private-key masking that atLeast joins."
+    snippet: |
+      const PRIVATE_KEY_PATTERN = /floor$/i;
+      export function redactSecrets(value: unknown, keyName = "", parentPath = ""): unknown {
+        if (PRIVATE_KEY_PATTERN.test(keyName) && value !== null && value !== undefined) return REDACTED;
+  - path: src/lib/matching/gate.ts
+    description: "Engagement type the evaluator reads (never written back)."
+    snippet: |
+      export function effectiveEngagementType(gig: Gig): EngagementType | undefined {
+        if (gig.contractToHire === true) return "contract-to-hire";
+        if (gig.employmentType) return gig.employmentType;
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - npm run eval:apply
+  manual: []
+
+cross_cutting:
+  - concern: security
+    action: "rate.atLeast masked as [redacted] in get_config and propose_config_edit; reasons carry labels only; plan-audit (owner values) recorded in cycle state."
+  - concern: rollback
+    action: "With apply.priorityLevels absent the evaluator returns null for every gig and nothing else reads it in this story."
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md §Match bands (line ~86): one paragraph defining level vs tier vs band vs rank bucket, with an invented example."
+  - concern: error_handling
+    action: "Invalid level config is rejected by zod at save time with the field path; the evaluator never throws on a malformed gig, it returns null with a reason."

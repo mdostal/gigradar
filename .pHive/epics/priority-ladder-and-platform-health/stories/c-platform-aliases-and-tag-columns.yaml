@@ -1,0 +1,170 @@
+id: c-platform-aliases-and-tag-columns
+epic: priority-ladder-and-platform-health
+title: "Platform aliases and hosts, three tag columns on applications, and deriveApplicationTags"
+status: pending
+complexity: large
+methodology: classic
+depends_on: []
+wave: W5
+action_id: C-1
+
+description: |
+  Objective: store where each new application was found (`discovery_board`) and
+  where it was sent (`apply_platforms`, entry hop first) with a provenance, using
+  a pure `deriveApplicationTags(row, gig)` over the platform registry extended
+  with aliases and hosts, so adding a board never needs a core edit.
+
+  Context. `applications.channel` holds free-form strings (`linkedin-feed`,
+  `tracker:<id>`, `applied-<x>`, `a>b`, `a/b`, case variants, hosts), so analytics
+  re-derives the platform at read time. Architect (e) fixes the vocabulary:
+  `discovery_board` is a `PlatformDescriptor.id` or `unknown`; `apply_platforms`
+  uses `platformForUrl()` ids (as `apply_queue.platform` does). The registry
+  (`src/lib/accounts/platforms.ts`) is module-level and owner aliases must not be
+  hardcoded, so config aliases are passed in rather than mutating the registry.
+
+  DO:
+  - Add `aliases?: readonly string[]` and `hosts?: readonly string[]` to
+    `PlatformDescriptor`, and fill them for built-in platforms where the id
+    differs from common spellings or hosts (generic public names only).
+  - Add `platformAliases?: Record<string, {aliases?: string[]; hosts?: string[]}>`
+    (keyed by platform id) to `Config` in `src/lib/types.ts` and
+    `src/lib/config/schema.ts`.
+  - Add `resolveBoardId(nameOrHost, configAliases?)` in
+    `src/lib/accounts/platforms.ts`: matches id, then registry aliases and hosts,
+    then config aliases, case-insensitively; returns the id or undefined.
+  - Create `src/lib/accounts/application-tags.ts` with pure
+    `deriveApplicationTags(row, gig, opts?: {aliases})` returning
+    `{discoveryBoard, applyPlatforms, provenance}` per architect (e):
+    `linkedin-feed` gives `linkedin`; `tracker:<id>` goes through
+    `platformForTracker`; `applied-<x>` gives apply platform x and discovery
+    `unknown`; `email-alerts` and `import` give discovery `unknown`; `a>b` and
+    `a/b` split into hops, `a` being discovery when it resolves to a board; the
+    gig URL through `platformForUrl` supplies the apply hop when the channel has
+    none. Provenance for the backfill is `backfill-channel`, `backfill-url`,
+    `backfill-source` or `unknown`.
+  - Add `discovery_board TEXT`, `apply_platforms TEXT` (JSON array) and
+    `tags_provenance TEXT CHECK (tags_provenance IN ('recorded','backfill-channel',
+    'backfill-url','backfill-source','unknown'))` to `applications` in
+    `schema.ts` and through `ensureColumn()`.
+  - `recordApplication()` and `importApplications()` set the three columns:
+    explicit `discoveryBoard` / `applyPlatforms` arguments first, then
+    derivation; rows written at record time carry provenance `recorded`. Add the
+    two optional arguments to `record_application` and `import_applications`
+    (`src/mcp/tools/applications.ts`), and pass `config.platformAliases`.
+
+  DO NOT:
+  - Do not modify, normalize or drop `channel`; it stays raw evidence.
+  - Do not hardcode any owner-private board, alias or employer; private aliases
+    come through `registerPlatform()` or `Config.platformAliases`.
+  - Do not backfill existing rows here (`c-backfill-application-tags`).
+  - Do not change analytics output (`get_analytics_scoreboard`,
+    `get_apply_tally`, `/applied`).
+  - Do not use real application history as fixtures; anonymize every channel
+    shape.
+  - Do not refuse `record_application` when tags can't be derived; store
+    `unknown`.
+
+acceptance_criteria:
+  - "deriveApplicationTags has a test for each live channel shape: linkedin-feed, tracker:<id>, applied-<x>, a>b, a/b, case variants, host versus id, email-alerts, import, and a channel naming no board."
+  - "A test registers a new platform through registerPlatform (and another through config platformAliases) and derives tags for it with no core edit."
+  - "The three columns exist in schema.ts with the provenance CHECK and are added by ensureColumn() to an existing database."
+  - "record_application with explicit discoveryBoard and applyPlatforms stores them as given with provenance 'recorded'; without them it stores derived values with provenance 'recorded' (tests)."
+  - "import_applications sets the three columns for each imported row (test)."
+  - "channel is byte-identical before and after for every recorded row (test)."
+  - "`npm test` and `npm run typecheck` pass."
+
+metric:
+  applies: true
+  name: applications.new_rows_with_null_tags
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "7d post-merge"
+  source:
+    kind: manual
+    ref: "On the owner's store: SELECT COUNT(*) FROM applications WHERE submitted_at >= '<merge date>' AND tags_provenance IS NULL."
+  verify_at: "7d post-merge"
+  owner: tester
+
+steps:
+  - id: research
+    description: "List every distinct channel shape in tests and code paths (not the owner's data); read platformForUrl, platformForTracker, the registry, and recordApplication/importApplications argument flow."
+    agent: researcher
+  - id: implement
+    description: "Descriptor fields, config key, resolveBoardId, deriveApplicationTags, columns, and both write paths with explicit arguments first."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Channel-shape fixtures, no-core-edit registration test, migration, record and import paths, channel untouched."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Boundary check: no owner aliases in core, adding a board needs no core edit, analytics unchanged."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; ships in the C PR."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  key_files:
+    - path: src/lib/accounts/platforms.ts
+      purpose: "PlatformDescriptor (52), registry and registerPlatform (454), platformForTracker (483)"
+    - path: src/lib/accounts/application-tags.ts
+      purpose: "New: deriveApplicationTags"
+    - path: src/lib/apply/queue.ts
+      purpose: "platformForUrl (455): apply-platform ids"
+    - path: src/lib/store/applications.ts
+      purpose: "recordApplication (188), importApplications (507), ImportedApplication (453)"
+    - path: src/mcp/tools/applications.ts
+      purpose: "record_application and import_applications arguments"
+    - path: src/lib/store/schema.ts
+      purpose: "applications columns"
+  tech_stack: "TypeScript, node:sqlite (json_each for apply_platforms), zod, vitest"
+
+design_decisions:
+  - decision: "Config aliases are passed into resolution, not written into the module registry."
+    rationale: "The registry is module-level; per-call config keeps tests isolated and the store config-free. This is how 'applied at registry load' is realised."
+  - decision: "Rows tagged at record time carry provenance 'recorded', explicit or derived."
+    rationale: "The backfill-* values mark rows filled after the fact; the backfill never overwrites a recorded value."
+  - decision: "apply_platforms is a JSON array, entry hop first."
+    rationale: "Architect (e); json_each is fine at this size."
+
+risks:
+  - severity: medium
+    description: "A channel shape in live history is missed and lands as unknown."
+    mitigation: "Unknown is honest and shown as its own chart row; the backfill dry run shows counts by provenance before any write."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/review-architect.md
+    relevant_excerpt: "(e) discovery_board is a PlatformDescriptor.id, or unknown. apply_platforms uses platformForUrl() ids. PlatformDescriptor gains aliases?: string[] and hosts?: string[]. Adding a board never needs a core edit."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "c-platform-aliases-and-tag-columns: tags_provenance CHECK IN ('recorded','backfill-channel','backfill-url','backfill-source','unknown'). channel is untouched."
+
+code_examples:
+  - path: src/lib/accounts/platforms.ts
+    note: "Registration point a user-layer board uses."
+    snippet: |
+      /** Adds a platform from the user layer. A duplicate id throws, like `registerTracker()`. */
+      export function registerPlatform(p: PlatformDescriptor): void {
+        if (registry.has(p.id)) throw new Error(`duplicate platform id: ...`);
+        registry.set(p.id, p);
+      }
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+
+cross_cutting:
+  - concern: data-migration
+    action: "Three nullable columns on applications in schema.ts and ensureColumn(); existing rows stay NULL until the backfill story."
+  - concern: documentation
+    action: "ARCHITECTURE.md ledger section (§2817): discovery_board, apply_platforms, provenance; platform registry aliases and hosts; Config.platformAliases in the config docs; docs/mcp-setup.md arguments for record_application and import_applications."
+  - concern: security
+    action: "No owner aliases or board accounts in core or fixtures."
+  - concern: rollback
+    action: "Revert the PR; the columns stay and go unread."

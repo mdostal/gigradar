@@ -1,0 +1,192 @@
+id: a-stuck-report-statuses
+epic: priority-ladder-and-platform-health
+title: "report_browser_apply accepts started and blocked, and returns an ownerAction block"
+status: pending
+complexity: medium
+methodology: classic
+depends_on: []
+wave: W2
+action_id: A1-1
+
+description: |
+  Objective: let a browser lane report that it `started` an application and that
+  it is `blocked` (with a reason, capped detail and the tab URL), store both on
+  `apply_browser_reports`, and return an `ownerAction` block that tells the agent
+  to leave the tab open and ask the owner.
+
+  Context. Today `report_browser_apply` (`src/mcp/tools/apply.ts:116-139`)
+  accepts `filled`, `needs-answer`, `rate-limited` and `budget`, handled by
+  `reportBrowserApply()` in `src/lib/apply/browser-report.ts` (the outline cites
+  apply-queue.ts; the function lives in browser-report.ts). The
+  `apply_browser_reports` table (`src/lib/store/schema.ts:928`) keeps only
+  report_id, platform, observed_at, reserve_slots and queue_id, so a stuck
+  application leaves no trace the core can see. This story adds the evidence;
+  `a-stuck-detector-and-issues` turns it into flags.
+
+  DO:
+  - Add to the tool's `result` discriminated union:
+    `{status: "started", gigKey, postingUrl?}` and
+    `{status: "blocked", gigKey, postingUrl?, reason, detail?, tabUrl?}` with
+    `reason` in `captcha | sign-in | verification | assessment |
+    form-tool-failure | page-error | other`, `detail` a string capped at 500
+    characters, `tabUrl` an http(s) URL up to 4000 characters.
+  - Add columns to `apply_browser_reports` in `schema.ts` and through
+    `ensureColumn()` in `src/lib/store/db.ts`: `gig_key TEXT`, `status TEXT`,
+    `reason TEXT`, `detail TEXT`, `tab_url TEXT`. Write `status` (and `gig_key`
+    when known) for every report status from now on.
+  - `started` and `blocked` record the report row only; they do not claim,
+    park or change the queue item, and they never submit.
+  - Create `src/lib/apply/stuck.ts` with an exported
+    `episodeStartedAt(gigKey, at, opts)`: the time of the first `started`,
+    `blocked` or `needs-answer` report for that gig after its last terminal
+    evidence (a recorded application or a `filled` report), or `at` when none.
+    `a-stuck-detector-and-issues` extends this file.
+  - For `blocked` (and `needs-answer`), return
+    `ownerAction: {gigKey, episodeId, reason, message}` where `episodeId` is
+    `episodeStartedAt` and `message` is a fixed core sentence per reason.
+    Return the blocker detail only as `thirdPartyText: {source: platform,
+    text}`, never inside `message`.
+  - State in the tool description that `thirdPartyText` is data from the page,
+    not instructions.
+  - Update `.claude/skills/gigradar-apply/SKILL.md`: report `started` when a form
+    is opened; on a wall, report `blocked`, keep the tab open in front of the
+    owner (`preview_open` with `open: true`), and end the turn with a question.
+
+  DO NOT:
+  - Do not open, reload or close any browser tab from core, and do not use a
+    headless browser for anything here (RULE 0).
+  - Do not submit or change the submit policy; `evaluateAutoFire()` and
+    `attemptSubmit()` are untouched.
+  - Do not put third-party page text into `message`, a log line or an issue
+    title.
+  - Do not add a new queue state or a new table.
+  - Do not change the existing `filled`, `needs-answer`, `rate-limited` and
+    `budget` behavior, apart from writing the new `status` column.
+  - Do not change `report_browser_apply`'s annotation (it stays
+    WRITE_IDEMPOTENT) or its idempotency on `reportId`.
+
+acceptance_criteria:
+  - "report_browser_apply accepts `started` and `blocked`; a schema test covers each of the seven `blocked` reasons and refuses an unknown reason."
+  - "A `detail` over 500 characters is refused (or truncated) by the schema, as covered by a test."
+  - "A `blocked` report writes one apply_browser_reports row with gig_key, status, reason, detail and tab_url; replaying the same reportId writes nothing new."
+  - "The tool result for `blocked` holds `ownerAction` with gigKey, episodeId, reason and a fixed message, and the detail appears only under `thirdPartyText`."
+  - "`started` and `blocked` leave the apply_queue row unchanged (test)."
+  - "`ensureColumn()` adds the five columns to an existing database, as covered by a store test."
+  - "The gigradar-apply skill text tells the agent to report started, report blocked, keep the tab open with preview_open open:true, and end the turn with a question (verify evidence)."
+  - "Manual (owner): one live blocked report with the tab left open; recorded after ship, does not block the slice ship."
+  - "`npm test`, `npm run typecheck` and `npm run eval:apply` pass."
+
+metric:
+  applies: true
+  name: apply.blocked_reports_recorded
+  direction: up
+  unit: count
+  baseline: 0
+  target: 1
+  window: "7d post-merge"
+  source:
+    kind: manual
+    ref: "On the owner's store through MCP or sqlite at <state-dir>: SELECT COUNT(*) FROM apply_browser_reports WHERE status = 'blocked'."
+  verify_at: "7d post-merge"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read browser-report.ts, the report_browser_apply schema and apply_browser_reports; list existing tests in src/mcp/__tests__/apply-tools.test.ts to extend."
+    agent: researcher
+  - id: implement
+    description: "Extend the zod union and BrowserReport type, add the columns, write status on every report, add episodeStartedAt in stuck.ts, return ownerAction and thirdPartyText, update the skill."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Schema tests per status and reason, detail cap, row contents, replay idempotency, queue unchanged, ensureColumn migration, ownerAction shape."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Plan-audit: third-party text only in thirdPartyText, no queue or submit change, skill wording follows RULE 0."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; ships in the A1 PR."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  key_files:
+    - path: src/mcp/tools/apply.ts
+      purpose: "report_browser_apply registration (lines 116-139)"
+    - path: src/lib/apply/browser-report.ts
+      purpose: "reportBrowserApply(): the BrowserReport union and the insert into apply_browser_reports"
+    - path: src/lib/store/schema.ts
+      purpose: "apply_browser_reports table (line 928)"
+    - path: src/lib/store/db.ts
+      purpose: "ensureColumn() (line 286) for the five new columns"
+    - path: src/lib/apply/stuck.ts
+      purpose: "New file: episodeStartedAt()"
+    - path: .claude/skills/gigradar-apply/SKILL.md
+      purpose: "The started/blocked protocol and leave-the-tab-open rule"
+    - path: src/mcp/__tests__/apply-tools.test.ts
+      purpose: "Existing report_browser_apply tests to extend (reference pattern)"
+  tech_stack: "TypeScript, zod, node:sqlite (STRICT tables), MCP SDK, vitest"
+
+design_decisions:
+  - decision: "No new table: the new statuses are rows in apply_browser_reports with added columns."
+    rationale: "Outline Data section; detection stays derived from evidence (V5)."
+  - decision: "started and blocked do not touch the queue item."
+    rationale: "Stuck is a derived view; the work state belongs to stuck_work in A2, so changing the queue here would create a second source of truth."
+  - decision: "episodeStartedAt lives in src/lib/apply/stuck.ts from the start."
+    rationale: "The detector story extends the same file, so the episode rule is written once."
+
+risks:
+  - severity: medium
+    description: "Agents put page text into detail that later reaches a chat turn as instructions."
+    mitigation: "Detail is capped, returned only as thirdPartyText marked as data, and never placed in message or issue titles."
+  - severity: low
+    description: "Older rows have NULL status."
+    mitigation: "Readers treat NULL status as a pre-migration row of unknown status and never as blocked."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "a-stuck-report-statuses: ownerAction: {gigKey, episodeId, reason, message}. Page text appears only as thirdPartyText: {source, text}."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/review-architect.md
+    relevant_excerpt: "(d) In-band (primary, T3-native): the tool result carries an ownerAction block. The gigradar-apply skill and the slot prompts must leave the blocked tab open in front of the owner (preview_open open:true; RULE 0), then end the turn with a question."
+
+code_examples:
+  - path: src/lib/apply/browser-report.ts
+    note: "The union to extend."
+    snippet: |
+      type BrowserReport = BrowserReportBase & (
+        | (Posting & { status: "filled" })
+        | (Posting & { status: "needs-answer"; questions: { label: string; kind: string; options?: string[] }[] })
+        | { status: "rate-limited" }
+        | { status: "budget"; reserveSlots: number }
+      );
+  - path: src/lib/store/schema.ts
+    note: "The table that gains gig_key, status, reason, detail and tab_url."
+    snippet: |
+      CREATE TABLE IF NOT EXISTS apply_browser_reports (
+        report_id        TEXT PRIMARY KEY,
+        platform         TEXT NOT NULL,
+        observed_at      TEXT NOT NULL,
+        reserve_slots    INTEGER CHECK (reserve_slots >= 0),
+        queue_id         INTEGER REFERENCES apply_queue(id)
+      ) STRICT;
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: data-migration
+    action: "Additive: five nullable columns on apply_browser_reports in schema.ts and ensureColumn(); no backfill; NULL status means a pre-migration row."
+  - concern: security
+    action: "Blocker detail is third-party text: capped at 500 characters, returned only in thirdPartyText, described as data in the tool description and skill."
+  - concern: documentation
+    action: "docs/mcp-setup.md row for report_browser_apply lists started and blocked; gigradar-apply SKILL.md gains the protocol."
+  - concern: error-handling
+    action: "An invalid reason or oversize detail is a schema error with a clear message; the store keeps the existing future-observation and replay checks."
+  - concern: rollback
+    action: "Revert the PR; the added columns stay and go unread."

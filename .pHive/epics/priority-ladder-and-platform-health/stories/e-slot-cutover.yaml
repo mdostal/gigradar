@@ -1,0 +1,147 @@
+id: e-slot-cutover
+epic: priority-ladder-and-platform-health
+title: "User layer: switch the slot runs to core ordering and reservations, watched, with the old prompts kept one clean day"
+status: pending
+complexity: medium
+methodology: classic
+depends_on: [e-parallel-run]
+wave: W8
+action_id: E-03
+
+description: |
+  Objective: move the owner's live slot runs onto core: queue imported into
+  apply_queue, prompts that take work from list_apply_batch and reserve
+  before applying, no hardcoded floors, and a scheduler unit that survives a
+  reboot.
+
+  USER-LAYER STORY. This story changes only the owner's internal tools repo
+  and his machine's scheduler unit, outside this repository. No file under
+  src/, docs/, tests or .claude/ in this repo changes. Its public filing text
+  must stay generic.
+
+  Context. Starts only after e-parallel-run's owner gate is approved.
+  Mitigation for cutover risk 2 (structured-outline Part 5): the first live
+  slot is watched with the boards view open, and the old prompts stay
+  available for one full clean day; switching back is a prompt edit in the
+  owner's tools repo.
+
+  Steps:
+    1. Import the owner's queue file into apply_queue through the existing
+       import tools (import_applications / import_tracker_rows /
+       enqueue_application as each row requires), deduplicated against
+       gigradar's ledger first.
+    2. Switch the slot prompts and their watchdogs to the skill's protocol
+       (e-apply-skill-and-docs): list_apply_batch, reserve_apply_slots,
+       report started/blocked, check_submit, submit under the owner's
+       policy, record_application, limit reporting.
+    3. Remove hardcoded pay floors and ordering rules from the prompts; the
+       owner's config holds them now.
+    4. Make the scheduler unit persistent (enabled to start at boot) on the
+       owner's machine.
+    5. Retire the interim board-check script once the daily report's board
+       check section covers the same boards for one day.
+    6. Watch the first live slot with open_board_health open in T3; keep the
+       old prompts for one full clean day, then archive them.
+
+  DO:
+    - Record the import counts (imported, duplicates skipped, unmatched) and
+      the first live slot's outcome in the verify record, as counts only.
+    - Keep every send under the owner's submit policy through check_submit
+      and record_application.
+  DO NOT:
+    - Do not edit anything in this repository for this story.
+    - Do not delete the old prompts before one full clean day of new slots.
+    - Do not write owner names, values, boards or employers into this story,
+      its verify record or its public filing.
+    - Do not bypass the submit policy, the kill switch or the caps.
+    - Do not use a headless or desktop browser for any board or form; RULE 0 holds.
+
+acceptance_criteria:
+  - "Every row of the owner's queue file is either in apply_queue, matched to an existing application, or listed as unmatched with a reason (import counts recorded)."
+  - "The new slot prompts contain no numeric pay floor and no ordering rule of their own."
+  - "The first live slot after the switch takes its items from list_apply_batch in order and holds a reservation for each item it worked (checked in apply_reservations)."
+  - "The scheduler unit is enabled to start at boot and survives one reboot (owner check)."
+  - "The old prompts remain available until one full day of new slots has run with no stuck item left unflagged and no overshoot, then are archived."
+  - "This story's commit to this repository, if any, touches only its own YAML."
+
+metric:
+  applies: true
+  name: cutover.slot_sends_outside_core
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "first 3 days after the switch"
+  source:
+    kind: manual
+    ref: "For each day in the window, count applications recorded by the slot runs (from the slot threads' record_application calls) whose gig has no consumed apply_reservations row for that local day"
+  verify_at: "epic close"
+  owner: tpm
+
+steps:
+  - id: research
+    description: "List the owner's current prompts, watchdogs, queue file and interim scripts in his tools repo; map each queue row shape to an import tool."
+    agent: researcher
+  - id: implement
+    description: "Import the queue, switch prompts and watchdogs, remove hardcoded floors, enable the scheduler unit at boot."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Run the first live slot watched in T3 with the boards view open; check reservations and recorded applications."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Owner gate: the first live slot watched and accepted; one clean day before the old prompts are archived."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Archive the old prompts and the interim board-check script; record the gate; the epic counts as shipped."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: "the owner's internal tools repo and scheduler unit (outside this repository)"
+  key_files:
+    - path: src/mcp/tools/apply.ts
+      purpose: "list_apply_batch and report_browser_apply, used as shipped; read, not edited."
+    - path: src/mcp/tools/pacing.ts
+      purpose: "reserve_apply_slots, used as shipped; read, not edited."
+  tech_stack: [mcp, t3-code, owner-prompts, systemd]
+
+design_decisions:
+  - decision: "Two manual gates: the read-only parallel run, then a watched first live slot."
+    rationale: "structured-outline Part 5 risk 2: the prompts have no tests and the owner's main lane runs through them."
+  - decision: "Claiming through t3_apply_start and the core board driver waits for that driver's first live proof."
+    rationale: "vertical-plan Step 7 NOT YET: until then the interim is the script plus started, check_submit and record_application."
+
+risks:
+  - severity: high
+    description: "The cutover stops or floods the main apply lane."
+    mitigation: "Approved parallel run first; reservations bound the day; the old prompts stay a clean day; switching back is one prompt edit."
+  - severity: low
+    description: "The scheduler unit dies on reboot."
+    mitigation: "Enabled at boot in this story; the stuck sweep's event path and 5-minute cron cover gaps."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "e-slot-cutover (user layer): import the queue file into apply_queue, switch prompts and watchdogs, remove the hardcoded floors, make the scheduler unit persistent, retire the interim board-check script once the report covers it. Manual (owner) gate: the first live slot is watched; old prompts kept for one clean day."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/design-discussion.md
+    relevant_excerpt: "§10.9: E ships when e-apply-skill-and-docs merges; the two user-layer stories close in the owner's internal tools repo, and the epic counts as shipped when their gates are recorded there."
+
+code_examples: []
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+  manual:
+    - "Owner gate: first live slot watched with open_board_health open in T3."
+    - "Owner check: the scheduler unit survives a reboot."
+
+cross_cutting:
+  - concern: rollback
+    action: "Old prompts kept for one full clean day; switching back is a prompt edit in the owner's tools repo."
+  - concern: migration
+    action: "The queue-file import uses existing import tools, deduplicated against the ledger; the import is run once and its counts recorded."
+  - concern: security
+    action: "No owner values in public text; every send still passes the owner's submit policy."

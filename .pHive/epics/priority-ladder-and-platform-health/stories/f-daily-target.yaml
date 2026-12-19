@@ -1,0 +1,200 @@
+id: f-daily-target
+epic: priority-ladder-and-platform-health
+title: "A daily application target enforced by transactional reservations, filled in level order"
+status: pending
+complexity: large
+methodology: classic
+depends_on: [p0-pacing-pr, b-rank-key-and-apply-batch]
+wave: W7
+action_id: F-03
+
+description: |
+  Objective: let the owner set how many applications to attempt per local
+  day, and enforce it with reservations so lanes that reserve can never
+  overshoot it, highest level first.
+
+  Context. The target is a work goal, separate from the submit-policy daily
+  cap (a safety ceiling the engine enforces on its own sends; design §9.2
+  open point (b)). Sends that happen are the smallest of the target, the
+  policy cap where it applies, each platform's budget and the employer caps
+  (§10.5). Enforcement is a reservation, not a read (§10.6). Without a
+  target, behavior is exactly slice B's: no reservation is ever written.
+
+  Config (types.ts + config/schema.ts, inside the merged apply.pacing):
+    apply.pacing.dailyTarget?: integer 1..500
+    apply.pacing.levelCeilings?: Record<levelId, integer 0..500>   // optional per-level maximum for the day
+
+  Data (new src/lib/store/apply-reservations.ts; table in src/lib/store/schema.ts):
+    apply_reservations(id INTEGER PK, gig_key TEXT NOT NULL, platform TEXT NOT NULL,
+      level_id TEXT NULL, local_day TEXT NOT NULL, lane TEXT NOT NULL,
+      created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('live','consumed','released','expired')))
+    UNIQUE INDEX on gig_key WHERE state = 'live'
+    DEFAULT_RESERVATION_MS = 30 minutes (core constant, no config)
+
+  Counting (one transaction, BEGIN IMMEDIATE via withTransaction):
+    used(day) = recorded submissions on the owner's local day (profile.timezone;
+                day-precision rows count on their local day)
+              + live, unexpired reservations for that day
+    A reservation is inserted only while used(day) < dailyTarget, the
+    platform's remaining budget (remainingToday minus its live reservations)
+    is above 0, and, if the gig's level has a ceiling, that level's used
+    count is below it. Expired live rows are flipped to 'expired' at the
+    start of the same transaction.
+
+  Interfaces:
+    reserveApplySlots({platform, gigKeys, lane}, opts) -> {reserved: [{gigKey, reservationId, expiresAt}],
+        refused: [{gigKey, limitType: 'daily-target' | 'platform-day' | 'level-ceiling', reason}]}
+    MCP reserve_apply_slots({platform, gigKeys (1-20)})   WRITE   (src/mcp/tools/pacing.ts)
+    Core claim: when dailyTarget is set, nextApplyItem reserves the claimed item inside the
+      claim transaction; recordApplyResult consumes it on submitted and releases it otherwise.
+    record_application consumes the live reservation for its gig (src/lib/store/applications.ts).
+    report_browser_apply needs-answer and blocked, and set_stuck_application_state abandoned,
+      release the gig's live reservation.
+    Work-together exemption: a gig whose stuck_work row is reopened or owner-cleared skips the
+      target and level-ceiling checks only (never the platform budget); its submission still counts.
+    list_apply_batch.target = {target, used, reserved, remaining, byLevel: [{levelId, used, ceiling?}]}
+    check_submit gains an advisory `pacing` block {target: {remaining}, platform: {remaining},
+      hasLiveReservation, workTogetherExempt, reasons}. The top-level `allowed` is unchanged.
+    Save warning: save_config_section(apply) and set_submit_policy return
+      warnings: ["daily target is above the submit-policy daily cap under <mode>; the day will stop at the cap"]
+      when dailyTarget exceeds resolveSubmitDailyCap (src/lib/apply/submit-policy.ts ~25) or any
+      graduated AutoFireRule.dailyCap. Never refused.
+    Refusals write apply_hold_events rows (limit_type 'daily-target'), from f-platform-limits-enforced
+      if merged; otherwise the write is skipped (table-exists guard).
+
+  DO:
+    - Fill the target in level order by construction: the core drain and
+      list_apply_batch already order by rankKey; a short top-level day
+      spills down to lower levels automatically.
+    - Add EXPECTED (reserve_apply_slots: WRITE) in annotations.test.ts, the
+      name in server.test.ts and a row in docs/mcp-setup.md.
+  DO NOT:
+    - Do not change src/lib/apply/autofire.ts, submit-policy.ts or
+      submit-runner.ts; the target can never raise the policy cap and no
+      submit mode becomes unreachable.
+    - Do not refuse record_application, ever; an un-reserved manual
+      application is recorded and counts toward the day.
+    - Do not make check_submit reserve anything or flip its top-level allowed.
+    - Do not write any reservation when dailyTarget is absent.
+    - Do not put owner target values in fixtures or docs; use invented numbers in tests only.
+    - Tests make no network calls.
+
+acceptance_criteria:
+  - "With dailyTarget absent, a full slice B drain fixture produces the same claims in the same order and apply_reservations stays empty."
+  - "With dailyTarget T and N concurrent reserveApplySlots callers (N >= 4, each asking for T items) on one database file, exactly T reservations are live and the rest are refused with daily-target."
+  - "A reservation older than its expires_at is flipped to expired at the next reserve call and its slot is reusable."
+  - "record_application for a reserved gig marks its reservation consumed; a needs-answer or blocked report releases it."
+  - "With a level ceiling C on the lowest level, no more than C of that level's items are reserved or claimed on one local day."
+  - "With too few top-level items, the remaining target is filled by the next level (spill-down test)."
+  - "A work-together gig is reservable after the target is reached, but not past the platform budget."
+  - "save_config_section(apply) and set_submit_policy return a warning, not an error, when the target exceeds the applicable policy cap."
+  - "check_submit returns the pacing block and its top-level allowed equals the slice B value for the same fixture."
+  - "autofire.ts, submit-policy.ts and submit-runner.ts are unchanged (git diff check); annotations pin reserve_apply_slots as WRITE; npm test and npm run typecheck pass; npm run eval:apply exits 0."
+
+metric:
+  applies: true
+  name: pacing.target_overshoot_days_reserving_lanes
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "14d post-merge"
+  source:
+    kind: sql
+    ref: "SELECT COUNT(*) FROM (SELECT local_day, COUNT(*) AS n FROM apply_reservations WHERE state = 'consumed' GROUP BY local_day) WHERE n > <configured dailyTarget read from get_config at verify time>"
+  verify_at: "14d post-merge"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read the merged apply.pacing schema, nextApplyItem/recordApplyResult in src/lib/apply/queue.ts, recordApplication in src/lib/store/applications.ts (~188), browser-report.ts, resolveSubmitDailyCap and the graduated rule cap in autofire.ts (~456), check_submit in src/mcp/tools/drafts.ts (~260-330)."
+    agent: researcher
+  - id: implement
+    description: "Add config fields, the reservations table and store, reserve_apply_slots, claim-time reservation, consume and release paths, the batch target block, the check_submit pacing block and the save warnings."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Concurrency test with several connections on one temp db file; absent-target identity; expiry; consume and release; ceilings; spill-down; work-together exemption; warnings; diff check; eval:apply."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Plan-audit (enforcement): zero overshoot across reserving lanes, record_application never refused, submit policy files unchanged."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/gigradar
+  key_files:
+    - path: src/lib/store/apply-reservations.ts
+      purpose: "NEW: reservation store and the counting transaction."
+    - path: src/lib/apply/queue.ts
+      purpose: "Claim-time reservation and consume/release in recordApplyResult."
+    - path: src/lib/store/applications.ts
+      purpose: "recordApplication (~188) consumes the gig's live reservation."
+    - path: src/mcp/tools/pacing.ts
+      purpose: "reserve_apply_slots beside the limit tools."
+    - path: src/mcp/tools/drafts.ts
+      purpose: "check_submit advisory pacing block (~260-330)."
+    - path: src/mcp/tools/config.ts
+      purpose: "Target-above-cap warnings on save_config_section and set_submit_policy."
+  tech_stack: [typescript, node-sqlite, zod, vitest]
+
+design_decisions:
+  - decision: "The target is a separate setting from the submit-policy cap and enforced by reservation."
+    rationale: "design §9.2 open point (b) and §10.6: they answer different questions; a read cannot stop parallel lanes from overshooting."
+  - decision: "check_submit reports the target and budget as an advisory block and leaves its top-level allowed unchanged."
+    rationale: "check_submit is advisory and reserves nothing (CLAUDE.md); lanes get the guarantee from reserve_apply_slots, and the skill tells them to stop on the block."
+  - decision: "One daily total; per-level values are ceilings only."
+    rationale: "design §10.6: filled in level order, a short top-level day spills down instead of leaving the day under target."
+
+risks:
+  - severity: medium
+    description: "Parallel lanes overshoot the target."
+    mitigation: "Counting and insert in one IMMEDIATE transaction; a multi-connection test pins zero overshoot."
+  - severity: medium
+    description: "The target and caps together stop the day early and the owner cannot see why."
+    mitigation: "Refusals write hold events; the save warns when the target exceeds the policy cap; f-daily-report-pacing shows the binding limit."
+  - severity: low
+    description: "A lane reserves and dies, holding slots."
+    mitigation: "Reservations expire after 30 minutes and are swept at the next reserve call."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/design-discussion.md
+    relevant_excerpt: "§10.6: the target counts recorded submissions plus live reservations on the local day; reserve_apply_slots inserts only while below target and budget in one transaction; zero overshoot across reserving lanes; work-together submits are exempt from the target check only."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "f-daily-target: Acceptance: plan-audit passes; the submit policy code is unchanged (diff check on autofire.ts, submit-policy.ts and submit-runner.ts)."
+
+code_examples:
+  - path: src/lib/apply/submit-policy.ts
+    description: "The policy cap the save warning compares against (read, never changed)."
+    snippet: |
+      export function resolveSubmitDailyCap(policy: SubmitPolicyConfig | undefined, override?: SubmitPolicyOverride): number {
+        return override?.dailyCap ?? policy?.dailyCap ?? DEFAULT_SUBMIT_DAILY_CAP;
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - npm run eval:apply
+    - "git diff --exit-code origin/dev -- src/lib/apply/autofire.ts src/lib/apply/submit-policy.ts src/lib/apply/submit-runner.ts"
+  manual:
+    - "Owner: one day of the core drain read against the daily report (recorded after ship; gates slice E only)."
+
+cross_cutting:
+  - concern: migration
+    action: "New table apply_reservations with a partial unique index on live gig_key; CREATE TABLE IF NOT EXISTS only."
+  - concern: rollback
+    action: "No dailyTarget means no reservation is written and claims follow slice B; a test pins it."
+  - concern: security
+    action: "reserve_apply_slots carries an accurate WRITE annotation; plan-audit recorded; record_application is never refused."
+  - concern: performance
+    action: "Counting is two indexed COUNT queries inside the claim transaction; trivial at single-user scale."
+  - concern: error_handling
+    action: "A reserve call with an unknown gig refuses that gig with a reason and continues with the rest; it never throws for one bad key."
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md §Apply queue (~2377) documents reservations and the target vs policy cap; docs/mcp-setup.md row for reserve_apply_slots and the new check_submit and list_apply_batch fields."

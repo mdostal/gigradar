@@ -65,3 +65,4 @@ src-tauri/test-signing.key
 .pHive/metrics/
 .pHive/session-effort.txt
 .pHive/cycle-state/
+.pHive/epics/priority-ladder-and-platform-health/docs/private/

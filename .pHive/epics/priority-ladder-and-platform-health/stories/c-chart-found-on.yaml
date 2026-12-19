@@ -1,0 +1,142 @@
+id: c-chart-found-on
+epic: priority-ladder-and-platform-health
+title: "Platform chart reads stored tags, with an Applied on | Found on toggle"
+status: pending
+complexity: medium
+methodology: classic
+depends_on: [c-platform-aliases-and-tag-columns, d-platform-chart]
+wave: W5
+action_id: C-3
+
+description: |
+  Objective: switch `platformLevelChartModel`'s rows from read-time dimensions to
+  the stored `discovery_board` and `apply_platforms` tags, add an **Applied on |
+  Found on** toggle and a collapsed found-by-applied table, and footnote rows
+  recorded before tagging.
+
+  Context. `d-platform-chart` built the model with a `groupBy` input and fed it
+  from `withApplicationDimensions()`. `c-platform-aliases-and-tag-columns` and
+  `c-backfill-application-tags` store tags with a provenance. This story changes
+  only the model's row source and the chart's controls; level segments come in
+  slice B.
+
+  DO:
+  - In `src/lib/metrics/platform-level-chart.ts`, build rows from
+    `apply_platforms` (`groupBy: "applied-on"`, one count per hop the
+    application went through, entry hop first) or `discovery_board`
+    (`groupBy: "found-on"`). A row with NULL tags falls back to the read-time
+    dimension and is counted in `recordedBeforeTagging`.
+  - Add `foundByApplied: [{found, applied, count}]` to the model.
+  - In the `platformLevelChart` component, add a two-button toggle (aria-pressed)
+    that switches `groupBy` by re-calling the read-only tool, a collapsed
+    `<details>` found-by-applied table, and the footnote "N applications were
+    recorded before tagging; their platform is inferred." when
+    `recordedBeforeTagging > 0`. Unknown stays its own last row in both
+    positions.
+  - Thread `groupBy` through `open_board_health` (and `open_daily_report` if
+    present) as an optional read-only input.
+
+  DO NOT:
+  - Do not change the model's output shape for existing fields; add fields only.
+  - Do not add level segments or colors (slice B).
+  - Do not change analytics tools' output.
+  - Do not use `innerHTML` or SVG strings.
+  - Do not change any tool's `readOnlyHint`.
+
+acceptance_criteria:
+  - "Model tests with tagged fixtures give the expected rows for applied-on and found-on, and an untagged row is counted in recordedBeforeTagging."
+  - "Render coverage passes for Boards in both toggle positions; Unknown is the last row in both."
+  - "The found-by-applied table renders collapsed and its cells match the model (test)."
+  - "The footnote appears only when recordedBeforeTagging is above zero (render test)."
+  - "The hidden data table still equals the bars in both positions (test)."
+  - "`npm test` and `npm run typecheck` pass."
+
+metric:
+  applies: true
+  name: chart.toggle_positions_rendering
+  direction: up
+  unit: count
+  baseline: 1
+  target: 2
+  window: "story integrate step"
+  source:
+    kind: manual
+    ref: "Render-coverage test for Boards: count groupBy positions (applied-on, found-on) that render with the hidden table equal to the bars."
+  verify_at: "story integrate step"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read the D model and component, the tag columns and provenance values, and where open_board_health builds the chart."
+    agent: researcher
+  - id: implement
+    description: "Tag-based rows with fallback, foundByApplied, toggle, collapsed table, footnote, groupBy input."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Model cases per groupBy, fallback counting, render in both positions, table parity, footnote."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Check additive model change, accessibility of the toggle, no innerHTML."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; ships in the C PR."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  key_files:
+    - path: src/lib/metrics/platform-level-chart.ts
+      purpose: "Model row source and new fields"
+    - path: src/mcp/apps/ui/components/platformLevelChart.js
+      purpose: "Toggle, found-by-applied table, footnote"
+    - path: src/mcp/apps/register.ts
+      purpose: "open_board_health gains an optional groupBy input"
+    - path: src/lib/accounts/application-tags.ts
+      purpose: "Tag vocabulary"
+  tech_stack: "TypeScript, SVG via createElementNS, vitest, happy-dom"
+
+design_decisions:
+  - decision: "Untagged rows fall back to read-time dimensions and are counted for a footnote."
+    rationale: "History before tagging stays visible and honest instead of vanishing into Unknown."
+  - decision: "The toggle re-calls the read-only tool."
+    rationale: "No consent prompt, and the model stays the single source of numbers."
+
+risks:
+  - severity: low
+    description: "Found on is mostly Unknown for old history."
+    mitigation: "Accepted by design (outline Part 3: discovery-board accuracy for old history is unknown by design)."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "c-chart-found-on: Chart rows come from stored tags, with the Applied on | Found on toggle and a collapsed found-by-applied table, plus the 'recorded before tagging' footnote."
+
+code_examples:
+  - path: src/mcp/apps/ui/app.js
+    note: "Element helper pattern for the toggle buttons (text only, attributes as an object)."
+    snippet: |
+      function h(tag, attrs) {
+        var el = document.createElement(tag);
+        if (attrs) {
+          Object.keys(attrs).forEach(function (k) {
+            var v = attrs[k];
+            if (v === undefined || v === null || v === false) return;
+            if (k.slice(0, 2) === "on" && typeof v === "function") el.addEventListener(k.slice(2), v);
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+
+cross_cutting:
+  - concern: accessibility
+    action: "Toggle buttons carry aria-pressed; the table is a real <table> inside <details>; the aria sentence names the grouping."
+  - concern: performance
+    action: "apply_platforms read with json_each over hundreds of rows; no caching."
+  - concern: documentation
+    action: "ARCHITECTURE.md metrics section: groupBy applied-on and found-on, the fallback and footnote."
+  - concern: rollback
+    action: "Revert the PR; the chart returns to read-time dimensions."

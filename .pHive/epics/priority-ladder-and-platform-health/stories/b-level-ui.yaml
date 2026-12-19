@@ -1,0 +1,150 @@
+id: b-level-ui
+epic: priority-ladder-and-platform-health
+title: "Show priority levels in the MCP Apps: pill and filter, chart and report segments, coverage by level, no-level by cause"
+status: pending
+complexity: medium
+methodology: classic
+depends_on: [b-level-persistence, d-platform-chart, d-daily-report]
+wave: W6
+action_id: B-05
+
+description: |
+  Objective: make the persisted priority level visible wherever the owner
+  reads gigs and outcomes in T3, using labels only.
+
+  Context. Slice 0 created the shared components (src/mcp/apps/ui/components/
+  levelPill.js, platformLevelChart.js) and the screen split
+  (src/mcp/apps/ui/screens/*.js); slice D built platformLevelChartModel
+  (src/lib/metrics/platform-level-chart.ts) and the daily report
+  (src/lib/status/daily-report.ts, screens/daily-report.js), both single
+  color until this story. Levels persist on gigs (b-level-persistence).
+  Everything renders as MCP App views in a T3 thread; there is no Next route.
+
+  Changes:
+    1. Shortlist and Gig detail (screens/shortlist.js, screens/gig.js): a
+       levelPill(level, {size}) per gig using the accent ramp (level index ->
+       --gr-level-N token in app.css), and a level filter (All, each level
+       label, No level). The open_shortlist / open_gig payloads gain
+       {levelId, levelLabel, levelIndex} per gig and nothing else about levels.
+    2. Chart: platformLevelChartModel receives `levels` (id, label, index from
+       Config.apply.priorityLevels) and splits each bar into level segments,
+       "No level" hatched and last within the bar; the hidden data table gains
+       one column per level. Unknown platform stays the last row.
+    3. Daily report section 1 uses the leveled chart; the summary tile
+       "Applied" shows a per-level breakdown in its title text.
+    4. Coverage by level: getBoardHealth's open-coverage predicate
+       (src/lib/status/board-health.ts) counts open gigs that hold a level when
+       levels are configured (instead of "green" from slice D); the boards
+       lights table shows coverage per level in its cause line.
+    5. "No level" broken out by cause: a collapsed row under the chart listing
+       counts per UnleveledCause (no-levels, title-only, no-rate,
+       not-comparable, unknown-type, below-floors, no-match) with plain-word
+       labels.
+
+  DO:
+    - Build every element with the shared components; data enters only
+      through textContent, form values and createElementNS.
+    - Add a privacy test: serialize every app payload for a fixture with
+      invented levels and assert it contains no rate threshold, no
+      rate.atLeast key and no digit inside any level reason.
+    - Extend the render-coverage test fixtures with levels and with none.
+  DO NOT:
+    - Do not use innerHTML anywhere (the static scan covers ui/screens and
+      ui/components).
+    - Do not format a glyph, color or count inside a screen; use STATUS,
+      levelPill and the chart component.
+    - Do not ship level thresholds, rates or owner labels in fixtures.
+    - Do not add a Next route or touch src/app; nothing under src/mcp imports src/app.
+    - Do not open the system browser; any "open" uses openInT3Tab.
+    - Do not change level assignment, ordering or the submit policy.
+
+acceptance_criteria:
+  - "With levels configured, open_shortlist and open_gig render a level pill with the level label for a leveled gig and a 'No level' pill otherwise; with no levels configured, no pill renders (render-coverage test under happy-dom)."
+  - "Selecting a level in the Shortlist filter shows only gigs with that levelId."
+  - "platformLevelChartModel with three invented levels returns per-level segment counts whose sum equals the unleveled single-color total for the same fixture, and the hidden table equals the bars."
+  - "The daily report chart and the boards view show identical data-metric values for one leveled fixture (parity test)."
+  - "With levels configured, a board with an open leveled gig is not 'fully worked'; with no levels configured the slice D green rule is unchanged."
+  - "The no-level breakdown lists one row per cause present in the fixture with the right counts."
+  - "The privacy test finds no threshold value, no atLeast key and no digit in any reason across all app payloads."
+  - "The no-innerHTML static scan passes; npm test and npm run typecheck pass."
+
+metric:
+  applies: false
+  justification: "Display-only story; the level data it renders is measured by b-level-persistence's reason metric and b-owner-level-config's unleveled-share metric."
+
+steps:
+  - id: research
+    description: "Read src/mcp/apps/ui/components/levelPill.js and platformLevelChart.js, screens/shortlist.js, screens/gig.js, screens/daily-report.js, src/lib/metrics/platform-level-chart.ts and the coverage predicate in src/lib/status/board-health.ts."
+    agent: researcher
+  - id: implement
+    description: "Add level fields to the payloads, the pill and filter, level segments in the chart model and component, the coverage predicate change, and the no-level-by-cause row."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Render coverage with and without levels, chart model test, parity test, coverage predicate test, privacy test, static no-innerHTML scan."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Impl-audit: payloads carry labels only; text enters via textContent; no system-browser path."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; owner takes T3 screenshots in light and dark (manual row recorded after ship)."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/gigradar
+  key_files:
+    - path: src/mcp/apps/ui/components/levelPill.js
+      purpose: "Shared pill component from s0-shared-components."
+    - path: src/mcp/apps/ui/components/platformLevelChart.js
+      purpose: "Shared chart: gains level segments."
+    - path: src/lib/metrics/platform-level-chart.ts
+      purpose: "platformLevelChartModel from d-platform-chart: gains levels input."
+    - path: src/mcp/apps/ui/screens/shortlist.js
+      purpose: "Pill and level filter."
+    - path: src/mcp/apps/ui/screens/gig.js
+      purpose: "Pill in Gig detail."
+    - path: src/lib/status/board-health.ts
+      purpose: "Coverage predicate reads the level when levels are configured."
+  tech_stack: [typescript, javascript, happy-dom, vitest]
+
+design_decisions:
+  - decision: "Payloads carry levelId, levelLabel and levelIndex only."
+    rationale: "Privacy rule: labels, never numbers, in reasons, chart labels and app payloads (structured-outline locked decisions)."
+  - decision: "Coverage switches from green to leveled only when levels are configured."
+    rationale: "d-board-health-model: until slice B a green gig counts as an open coverage gig; installs without levels keep that rule."
+
+risks:
+  - severity: low
+    description: "happy-dom renders differently from T3's iframe."
+    mitigation: "Owner screenshots in both themes after ship (manual row)."
+  - severity: low
+    description: "A level label chosen by the owner contains a number."
+    mitigation: "Labels are the owner's own text and allowed; the privacy test targets thresholds and generated reasons, not labels."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "b-level-ui: a level pill and filter in Shortlist and Gig detail (accent ramp, label only); level segments in the chart and the report; coverage by level; No level broken out by cause. Tests: render coverage; a privacy test that payloads carry labels only."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/ui-spec-work-together-and-daily-report.md
+    relevant_excerpt: "§2c: Priority levels not set: the chart and the target bar are a single color, with 'Set priority levels to break this down.'"
+
+code_examples: []
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+  manual:
+    - "Owner: open_shortlist and open_daily_report in a T3 thread, light and dark theme, screenshot recorded in the verify record."
+
+cross_cutting:
+  - concern: security
+    action: "Privacy test over every app payload; text only through textContent; no innerHTML (static scan)."
+  - concern: rollback
+    action: "No levels configured: no pill and no level filter render, chart and report stay single color with the set-levels hint, and coverage keeps the green rule."
+  - concern: documentation
+    action: "docs/t3-integration.md notes the level pill and filter; .claude/skills/gigradar/SKILL.md tells the agent to read level labels from the shortlist."
+  - concern: performance
+    action: "Chart model groups in one pass over the day's applications; no new query per gig."

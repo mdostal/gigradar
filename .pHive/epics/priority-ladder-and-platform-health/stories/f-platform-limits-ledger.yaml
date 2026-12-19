@@ -1,0 +1,199 @@
+id: f-platform-limits-ledger
+epic: priority-ladder-and-platform-health
+title: "Platform limit observations ledger: bounded, browser-only evidence of each platform's stated limits (no enforcement)"
+status: pending
+complexity: medium
+methodology: classic
+depends_on: [a-stuck-report-statuses]
+wave: W4
+action_id: F-01
+
+description: |
+  Objective: record every platform limit an agent sees in the owner's
+  visible browser (value, window, when found, the notice text as evidence,
+  the reset time) in a bounded ledger that agents can read, without
+  changing any budget yet.
+
+  Context. Ships with slice D (design §10.9). Enforcement is
+  f-platform-limits-enforced. Today a rate-limited browser report just holds
+  the platform for a flat day (src/lib/apply/browser-report.ts ~74-76) and
+  keeps no evidence. Rules come from design-discussion §10.3.
+
+  Data (additive, CREATE TABLE IF NOT EXISTS in src/lib/store/schema.ts):
+    platform_limit_observations(
+      id INTEGER PRIMARY KEY,
+      platform TEXT NOT NULL,
+      value INTEGER NULL,                       -- required for kind discovered; optional for hit
+      limit_window TEXT NOT NULL CHECK (limit_window IN ('day','week','month')),  -- API field: window
+      kind TEXT NOT NULL CHECK (kind IN ('discovered','hit')),
+      found_at TEXT NOT NULL,
+      reset_at TEXT NULL,
+      notice_text TEXT NOT NULL,                -- third-party text, capped at 1000 chars
+      feeder TEXT NOT NULL CHECK (feeder IN ('browser-report','agent-record')),
+      status TEXT NOT NULL CHECK (status IN ('valid','rejected','cleared','expired')),
+      status_reason TEXT NULL,                  -- why rejected / who cleared and why
+      status_changed_at TEXT NULL)
+    INDEX on (platform, kind, found_at DESC)
+
+  Store (new src/lib/store/platform-limits.ts):
+    recordPlatformLimitObservation(input, opts) -> {observation, accepted: boolean, rejectReason?}
+    clearPlatformLimitObservation(id, reason, opts)
+    listPlatformLimitObservations({platform?, includeInactive?}, opts)
+      // each row carries effectiveStatus: 'expired' when a hit's reset_at has
+      // passed or a discovered row is older than 30 days, else its stored status
+    latestValidObservation(platform, kind, window, now, opts)
+
+  Rules (design §10.3):
+    - Browser lanes only: the two feeders above. No code path from run_scan,
+      the scheduler, a source fetch or a headless 403/429 may call
+      recordPlatformLimitObservation.
+    - notice_text must be non-empty after trim. report_browser_apply with
+      status rate-limited and any of limit/window/resetAt but no noticeText is
+      refused with "notice text is required to record a limit". A rate-limited
+      report with none of the new fields behaves exactly as today (hold, no
+      observation).
+    - value is an integer 1..1000 (a hit is kind 'hit', never value 0).
+    - reset_at must be after found_at and within 8 days of it.
+    - A 'hit' needs an apply_attempts row on that platform that started in
+      the hour before found_at.
+    - Any bound failing: the row is stored with status 'rejected' and
+      status_reason, never discarded, and raiseIssue(severity 'warning',
+      source 'platform-limit:<platform>', title 'Platform limit observation rejected').
+    - A discovered value expires after 30 days; a hit expires at reset_at.
+
+  Tools (new src/mcp/tools/pacing.ts, registered in src/mcp/server.ts):
+    report_browser_apply rate-limited gains optional {limit, window, noticeText, resetAt}
+      (schema in src/mcp/tools/apply.ts; handling in browser-report.ts)
+    record_platform_limit({platform, value, window, noticeText, foundAt?, resetAt?})  WRITE
+      // kind 'discovered': a limit seen before it is hit
+    clear_platform_limit({observationId, reason})  WRITE (audited via status_reason)
+    get_apply_overview: each platform gains limits: {day?, week?, month?, hit?}
+      each {observationId, value, window, kind, foundAt, resetAt, effectiveStatus,
+            thirdPartyText: {source: "platform notice", text}}
+
+  DO:
+    - Add EXPECTED rows (record_platform_limit WRITE, clear_platform_limit
+      WRITE) in src/mcp/__tests__/annotations.test.ts, names in
+      src/mcp/__tests__/server.test.ts, rows in docs/mcp-setup.md.
+    - Cap notice text at 1000 chars on write; return it only inside thirdPartyText.
+    - Add a limitRow component test (src/mcp/apps/ui/components/limitRow.js
+      from slice 0) proving notice text with markup renders as text.
+  DO NOT:
+    - Do not change platformDailyCap, remainingToday, the claim or the
+      existing rate-limited hold (f-platform-limits-enforced does).
+    - Do not accept evidence from run_scan, the scheduler or any headless fetch.
+    - Do not guess a limit: no value is inferred from text by core.
+    - Do not render or return notice text outside thirdPartyText; never via innerHTML.
+    - Do not touch submit policy code; do not import src/app from src/mcp.
+    - Tests make no network calls.
+
+acceptance_criteria:
+  - "record_platform_limit with value 0, 1001, a non-integer, a reset before found_at or more than 8 days after it stores a row with status rejected and raises one warning issue each."
+  - "A hit with no apply attempt on that platform in the previous hour is stored rejected."
+  - "report_browser_apply rate-limited with limit but no noticeText is refused with the notice-text error; without any new field it holds the platform exactly as before and stores no observation."
+  - "A discovered observation older than 30 days lists with effectiveStatus expired; a hit past reset_at lists expired."
+  - "clear_platform_limit sets status cleared with the given reason and time; the row is kept."
+  - "get_apply_overview returns the latest observations per platform with notice text only inside thirdPartyText, capped at 1000 chars."
+  - "No function in src/lib/apply/runner.ts, src/scheduler or src/lib/sources calls recordPlatformLimitObservation (grep test)."
+  - "limitRow renders a notice containing markup as literal text (render test); annotations pin both new tools as WRITE; npm test and npm run typecheck pass."
+
+metric:
+  applies: true
+  name: limits.valid_observations_without_notice_text
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "14d post-merge"
+  source:
+    kind: sql
+    ref: "SELECT COUNT(*) FROM platform_limit_observations WHERE status = 'valid' AND TRIM(notice_text) = ''"
+  verify_at: "14d post-merge"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read src/lib/apply/browser-report.ts, the report_browser_apply schema in src/mcp/tools/apply.ts (~116-140), apply_browser_reports and apply_attempts in src/lib/store/schema.ts, raiseIssue in src/lib/notify/issues.ts, and limitRow.js from slice 0."
+    agent: researcher
+  - id: implement
+    description: "Add the table and store module, the report fields, the two tools in src/mcp/tools/pacing.ts, and the overview fields."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Store tests (useTempDb) per bound, refused feeders, rejected kept as evidence, expiry, clear; tool tests; grep test for feeders; limitRow render test; annotation and registration tests."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Impl-audit (third-party text): capped, returned only in thirdPartyText, rendered only via textContent."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch and ship with slice D."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/gigradar
+  key_files:
+    - path: src/lib/store/platform-limits.ts
+      purpose: "NEW: observations store, bounds, expiry."
+    - path: src/lib/apply/browser-report.ts
+      purpose: "rate-limited handling (~74-76) gains observation recording."
+    - path: src/mcp/tools/apply.ts
+      purpose: "report_browser_apply schema (~116-140) and get_apply_overview."
+    - path: src/mcp/tools/pacing.ts
+      purpose: "NEW: record_platform_limit, clear_platform_limit (reserve_apply_slots joins in f-daily-target)."
+    - path: src/lib/store/schema.ts
+      purpose: "New table beside apply_platform_holds (~920)."
+  tech_stack: [typescript, node-sqlite, zod, vitest]
+
+design_decisions:
+  - decision: "value is optional for a hit and required for discovered."
+    rationale: "A hit notice often says only 'limit reached'; a hit is kind hit, never value 0 (design §10.3)."
+  - decision: "Clearing is audited through status, status_reason and status_changed_at on the row itself."
+    rationale: "Keeps the evidence and its audit in one place; the outline's table had no audit columns, so two are added."
+  - decision: "The SQL column is limit_window; tool and TypeScript fields keep the name window."
+    rationale: "WINDOW is an SQLite keyword; a plain column name avoids quoting in every query."
+  - decision: "A rate-limited report without any new field keeps today's behavior."
+    rationale: "Existing slot-run prompts send that shape; refusing it would break the live lane before slice E."
+
+risks:
+  - severity: medium
+    description: "An agent misreads an upsell or weekly banner as a daily limit."
+    mitigation: "Bounds, the recent-attempt check for hits, a warning issue on rejection, and clear_platform_limit; nothing is enforced in this story."
+  - severity: medium
+    description: "Notice text is third-party content that could carry markup or prompt text."
+    mitigation: "Capped, stored as evidence, returned only in thirdPartyText, rendered only via textContent."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/design-discussion.md
+    relevant_excerpt: "§10.3 Learned platform limits: feeders (browser lanes only), bounds (1..1000, reset within 8 days, hit needs an attempt in the previous hour), window day/week/month, expiry (hit at resetAt, discovered after 30 days), warning issue on closure."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "f-platform-limits-ledger (ships with Phase D): no enforcement change in this story."
+
+code_examples:
+  - path: src/lib/apply/browser-report.ts
+    description: "Today's flat hold on a rate-limited report (kept; evidence is added beside it)."
+    snippet: |
+      } else if (input.status === "rate-limited") {
+        const until = new Date(Date.parse(observed) + DAY_MS).toISOString();
+        if (until > now) deferPlatform(input.platform, until, { db, now });
+      }
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+  manual: []
+
+cross_cutting:
+  - concern: migration
+    action: "New table platform_limit_observations via CREATE TABLE IF NOT EXISTS plus its index; no existing column changes."
+  - concern: error_handling
+    action: "Out-of-bounds observations are stored rejected and raise a warning issue; never thrown away, never thrown as an exception from the report path."
+  - concern: security
+    action: "Two new write tools with accurate WRITE annotations; third-party text only in thirdPartyText and textContent; impl-audit recorded."
+  - concern: rollback
+    action: "No enforcement reads the table in this story; reverting leaves an unread table."
+  - concern: documentation
+    action: "docs/mcp-setup.md rows for both tools and the new report fields; docs/ARCHITECTURE.md §Rate limits (~2614) describes the ledger and its bounds."

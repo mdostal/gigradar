@@ -1,0 +1,242 @@
+id: a-stuck-work-together
+epic: priority-ladder-and-platform-health
+title: "Work on it together: stuck_work state with a holder and lease, the resume bundle, and the Today band actions"
+status: pending
+complexity: large
+methodology: classic
+depends_on: [a-stuck-detector-and-issues, a-stuck-today-block, s0-open-in-t3-tab-helper]
+wave: W3
+action_id: A2-1
+
+description: |
+  Objective: let the owner and one agent finish a stuck application together in
+  the reused T3 tab, by storing the human-agent work state in a new `stuck_work`
+  table with a holder and a lease, exposing it through two write tools, and
+  adding the work-together actions to the Today band.
+
+  Context. A1 raises stuck flags from derived evidence. Whether the owner cleared
+  a CAPTCHA is a human event no report shows, so it must be stored (design
+  §9.1). Design §10.1 is the contract: one state list (`stuck | reopened |
+  owner-cleared | refused | submitted | abandoned`), the full transition table
+  (rows 1-12 and the four refused moves), the lease, the store precedence and the
+  write-through of terminal states. Design §10.2 is the reopen rule: reuse the tab
+  as is, ids-only chat message, third-party text only in `thirdPartyText`. UI spec
+  §1 gives the card states and buttons; design §10.2 removes Copy link.
+
+  DO:
+  - Add `stuck_work` in `src/lib/store/schema.ts` exactly as in the outline:
+    `id INTEGER PK, gig_key, episode_started_at, state CHECK IN
+    ('stuck','reopened','owner-cleared','refused','submitted','abandoned'),
+    holder NULL, lease_until NULL, blocker_json, tab_url NULL,
+    tab_url_checked_at NULL, refusal_code NULL, reason NULL, actor,
+    resolved_by NULL, history_json, updated_at,
+    UNIQUE(gig_key, episode_started_at)`.
+  - Create `src/lib/store/stuck-work.ts` with `transition(input)` enforcing every
+    row of the §10.1 table and refusing every illegal move with a clear error,
+    appending each transition to `history_json`, and writing `submitted` and
+    `abandoned` through to the queue item (`done`, `last_status` set) and the
+    issue (resolved) in one transaction. Undo (row 12) reverses all three and
+    re-raises the issue with the same episode key, requeuing the item as parked.
+  - Config: `apply.stuckLeaseMinutes` (core default 30),
+    `apply.stuckAutoAbandonDays` (core default 7) and
+    `apply.stuckAbandonReasons[]` in `src/lib/types.ts` and
+    `src/lib/config/schema.ts`.
+  - Create `src/mcp/tools/stuck.ts` and register it in `src/mcp/server.ts`:
+    - `resume_stuck_application({gigKey, episodeId, holder})` (WRITE): row 1 or
+      row 2; refused while another holder's lease is valid, naming the holder;
+      returns `ResumeBundle {gigKey, episodeId, gig, draft, answersSoFar,
+      blocker, tabUrl, prefill[], assessmentVerdict?, thirdPartyText[]}` with
+      prefill from `recallAnswers()` and the verdict from
+      `config.assessmentPolicy` for an `assessment` blocker;
+    - `set_stuck_application_state({gigKey, episodeId, state, holder?, reason?,
+      refusalCode?, note?})` (WRITE): rows 2-4, 6, 7, 10 and 12. `abandoned`
+      requires a reason.
+  - Wire the real reader into the detector: replace A1's injected
+    `workStateFor` with `stuck_work`; extend `sweepStuck` with row 9 (lease
+    lapse back to `stuck`, reason `lease-lapsed`, no re-notify) and row 11
+    (auto-abandon on posting closed or after `stuckAutoAbandonDays`, reason
+    `posting-closed` or `unattended`, plus a warning issue). A newer explicit
+    `blocked` or `needs-answer` report moves `owner-cleared` back to `reopened`
+    (row 4); a time-window event never does.
+  - `recordApplication()` auto-resolves the open episode it postdates (rows 5
+    and 8) and sets `resolved_by` to the channel, or `work-together` when the
+    holder recorded it.
+  - Queue claims (`claimNextApplyItem` in `src/lib/store/apply-queue.ts`) skip a
+    gig with an open row and a valid lease. `check_submit`
+    (`src/mcp/tools/drafts.ts`) keeps its verdict and adds an advisory
+    `workTogether: {holder, state}` field when such a row exists.
+  - Today band (`ui/screens/today.js`, `stuckCard`): **Work on this with me**
+    (`openInT3Tab({kind: "stuck", ...})`, then the client-only `asked` state),
+    **Check status** (read-only refresh), **I cleared it**, **Not cleared yet**,
+    **Abandon…** (inline strip: core chips plus `stuckAbandonReasons`, a note,
+    and an unchecked "Also ignore this gig (same reason)" that calls
+    `update_gig_status` as a second write) and **Undo** under Closed today. The
+    action sentence per (state, reason) comes from the read model.
+  - Update `.claude/skills/gigradar-apply/SKILL.md` with the reopen protocol:
+    call `resume_stuck_application`; run `preview_status`; if a tab for that host
+    is open, focus it without navigating or reloading; open `tabUrl` only when no
+    tab exists, and the gig's apply URL with a "form starts fresh" note when
+    `tabUrl` is dead; pre-fill; hand over; `check_submit` (stop on refusal or on
+    a `workTogether` field naming another holder, recording `refused` with its
+    code); submit; `record_application`; close the tab.
+
+  DO NOT:
+  - Do not store detection; a stuck episode with no row still displays `stuck`.
+  - Do not store the `asked` state.
+  - Do not put a URL, title, company or page text in any chat message; the
+    bundle returns third-party text only under `thirdPartyText`.
+  - Do not return any resolved secret in the bundle (credentials, session values,
+    env references resolved).
+  - Do not add a Copy link anywhere, call `app.openLink`, open the desktop
+    browser, or use a headless browser.
+  - Do not make `check_submit` refuse or reserve; it stays advisory. Do not refuse
+    `record_application`.
+  - Do not change `evaluateAutoFire()`, `attemptSubmit()`, `submit-policy.ts`,
+    the kill switch or the daily cap; a work-together submit still asks
+    `check_submit` and is recorded through `record_application`.
+  - Do not change the gig's pipeline status on abandon unless "Also ignore" is
+    ticked.
+
+acceptance_criteria:
+  - "A table-driven test covers every legal transition in design §10.1 rows 1-12 and refuses each of the four listed illegal moves with an error."
+  - "While a lease is valid, a second holder's resume_stuck_application is refused naming the holder, and claimNextApplyItem skips the gig (tests)."
+  - "After the lease lapses, sweepStuck returns the row to stuck with reason lease-lapsed and raises no new issue (test)."
+  - "With a row open, a time-window event raises nothing; a newer blocked report moves owner-cleared back to reopened (tests)."
+  - "refused is reachable only from owner-cleared, keeps tab_url, releases the lease, and returns to owner-cleared after a passing re-check (test)."
+  - "Abandon resolves the issue and moves the queue item to done in one transaction; Undo restores both and re-raises the same episode key (test)."
+  - "A record_application from another lane after the episode start sets the row to submitted with resolved_by naming that channel (test)."
+  - "check_submit returns its unchanged verdict plus a workTogether field when a leased row exists (test)."
+  - "A secret test shows the ResumeBundle holds no resolved secret; the openInT3Tab message test holds ids only."
+  - "An automated flow driven by a scripted blocked-report fixture goes stuck, reopened, owner-cleared, check_submit, record_application, submitted."
+  - "Both new tools appear in annotations.test.ts EXPECTED with the WRITE profile and in docs/mcp-setup.md."
+  - "Manual (owner): one live stuck flow end to end in a reused T3 tab; recorded after ship, gates only slice E."
+  - "`npm test`, `npm run typecheck` and `npm run eval:apply` pass."
+
+metric:
+  applies: true
+  name: stuck.episodes_submitted_via_work_together
+  direction: up
+  unit: count
+  baseline: 0
+  target: 1
+  window: "14d post-merge"
+  source:
+    kind: manual
+    ref: "On the owner's store: SELECT COUNT(*) FROM stuck_work WHERE state = 'submitted' AND resolved_by = 'work-together'."
+  verify_at: "14d post-merge"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Re-read design §10.1 and §10.2 and UI spec §1; read claimNextApplyItem, check_submit, recordApplication, sweepStuck, recallAnswers and the assessmentPolicy types; list every file this story writes."
+    agent: researcher
+  - id: implement
+    description: "Table and store with the transition table, config keys, the two tools, detector wiring (lapse, auto-abandon, paused window), record_application auto-resolve, claim skip, check_submit field, Today band actions, skill protocol."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "The full transition table, lease and lapse, paused window, refused path, abandon and Undo write-through, resolved_by from another lane, secret-free bundle, ids-only message, scripted blocked-fixture flow, annotations."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Plan-audit and impl-audit (recorded in cycle state): lease is the only lock, check_submit advisory, submit policy files unchanged, no secret or third-party text in messages."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; ships as the A2 PR."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  key_files:
+    - path: src/lib/store/stuck-work.ts
+      purpose: "New: stuck_work store, transition table, lease, write-through"
+    - path: src/lib/store/schema.ts
+      purpose: "stuck_work table"
+    - path: src/mcp/tools/stuck.ts
+      purpose: "New: resume_stuck_application, set_stuck_application_state"
+    - path: src/lib/apply/stuck.ts
+      purpose: "sweepStuck: real work-state reader, lapse, auto-abandon"
+    - path: src/lib/store/apply-queue.ts
+      purpose: "claimNextApplyItem (254) skips leased gigs"
+    - path: src/lib/store/applications.ts
+      purpose: "recordApplication auto-resolves the open episode"
+    - path: src/mcp/tools/drafts.ts
+      purpose: "check_submit adds the advisory workTogether field"
+    - path: src/mcp/apps/ui/screens/today.js
+      purpose: "Band actions through stuckCard"
+    - path: .claude/skills/gigradar-apply/SKILL.md
+      purpose: "Reopen protocol"
+    - path: src/lib/store/tracker-runs.ts
+      purpose: "Reference pattern for a small store module over one table"
+  tech_stack: "TypeScript, node:sqlite STRICT tables, zod, MCP SDK, plain browser JS MCP App, vitest, happy-dom"
+
+design_decisions:
+  - decision: "The lease is the only lock; check_submit stays advisory with a workTogether field."
+    rationale: "Design §10.1 and outline risk 4: the submit policy is out of bounds, and the lanes that matter (core drain, slot runs) both read the lease."
+  - decision: "UNIQUE(gig_key, episode_started_at) with an integer id."
+    rationale: "Grill R2-H6: a gig blocked again after a submit attempt starts a new episode and a new row, with history kept."
+  - decision: "The app never calls resume_stuck_application itself."
+    rationale: "UI spec §1c: one consent (the chat message), and reopened is true only when the agent actually acted."
+  - decision: "stuckAbandonReasons sits under apply with the other stuck timings."
+    rationale: "The outline lists it with apply.stuckLeaseMinutes and apply.stuckAutoAbandonDays; placement under apply keeps the stuck settings together."
+  - decision: "Store precedence: stuck_work, then apply_queue, then needs_answer, then issues."
+    rationale: "Design §10.1 (R2-P2)."
+
+risks:
+  - severity: high
+    description: "Two lanes act on one stuck gig."
+    mitigation: "Holder plus lease read in the same transaction as each write; claims skip; resume refused; check_submit advises (outline risk 4)."
+  - severity: medium
+    description: "The story exceeds the five-file single-session guide."
+    mitigation: "Implement in the step order above with the store and tests first; if the session runs long, the Today band actions and the skill text may land as a follow-up commit on the same PR."
+  - severity: medium
+    description: "Stored state and the derived view disagree."
+    mitigation: "A newer explicit blocked or needs-answer event wins and moves the row back to reopened (design §9.1)."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/design-discussion.md
+    relevant_excerpt: "§10.1 transition table rows 1-12 and refused moves; Holder and lease; Abandon is in auto-resolve; Store precedence (R2-P2)."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/design-discussion.md
+    relevant_excerpt: "§10.2 The tab is reused as is. The chat message carries ids only. Template: Work on stuck application {gigKey} episode {episodeId} ({reason} on {platformId}) with me."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/ui-spec-work-together-and-daily-report.md
+    relevant_excerpt: "§1b card states and buttons; §1d abandon and undo paths (Copy link removed by design §10.2)."
+
+code_examples:
+  - path: src/lib/store/apply-queue.ts
+    note: "The claim input whose claim must skip a leased stuck gig."
+    snippet: |
+      export interface ClaimApplyItemInput {
+        config?: Pick<Config, "apply">;
+        /** Claim only from this platform. Omitted: any platform. */
+        platform?: string;
+        /** Who is claiming; stored as the lease owner. */
+        lane?: string;
+  - path: src/mcp/tool-kit.ts
+    note: "The annotation profile both new tools use."
+    snippet: |
+      /** Writes local state; not idempotent (e.g. an LLM call that stores a fresh row, a state transition). */
+      export const WRITE: ToolAnnotations = {
+        readOnlyHint: false,
+        destructiveHint: false,
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: data-migration
+    action: "Additive CREATE TABLE IF NOT EXISTS stuck_work; no backfill; an episode with no row displays as stuck."
+  - concern: security
+    action: "Bundle never carries a resolved secret (sentinel test); third-party text only in thirdPartyText, capped and described as data; chat message ids only; plan-audit and impl-audit recorded in .pHive/cycle-state."
+  - concern: error-handling
+    action: "Illegal transitions throw a clear error the tool returns as an MCP error; the sweep skips a bad row and raises one warning issue."
+  - concern: performance
+    action: "Lease checks are single-row lookups on UNIQUE(gig_key, episode_started_at); no caching."
+  - concern: documentation
+    action: "ARCHITECTURE.md apply queue and stuck sections (§2377, §2787): stuck_work, lease, precedence; docs/mcp-setup.md rows for both tools; gigradar-apply SKILL.md reopen protocol; gigradar SKILL.md maps 'work on the stuck ones' to the flow."
+  - concern: rollback
+    action: "Revert the PR; stuck_work stays and goes unread; A1 flags keep working with the stubbed reader."

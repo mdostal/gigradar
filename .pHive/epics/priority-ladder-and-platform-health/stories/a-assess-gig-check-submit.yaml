@@ -1,0 +1,172 @@
+id: a-assess-gig-check-submit
+epic: priority-ladder-and-platform-health
+title: "Extract assessGig, and make check_submit side-effect free for unknown URLs"
+status: pending
+complexity: large
+methodology: classic
+depends_on: []
+wave: W2
+action_id: A1-7
+
+description: |
+  Objective: extract the deterministic per-gig assessment from the runner into
+  `assessGig(gig, config)`, and make `check_submit` judge an unknown URL as a
+  transient assessed gig without inserting it, so only `record_application`
+  inserts.
+
+  Context. `check_submit` (`src/mcp/tools/drafts.ts:~265-300`) calls
+  `gigForApplicationUrls()` (`src/lib/store/applications.ts:685`), which inserts a
+  new `import` gig when no stored gig matches. A question ("may I submit
+  this?") thus writes a row, and the new gig has no real tier. The runner's
+  `evaluateBatch()` (`src/lib/apply/runner.ts:288`, per-gig body ~330-420) holds
+  the gate, group matching and tier logic mixed with async AI steps. Grill H1 and
+  H4 settle the fix: a non-inserting resolve, a shared assessment, inserts only in
+  `record_application`. The non-green block under `graduated` stays as owner
+  policy.
+
+  DO:
+  - Create `assessGig(gig, config, opts?)` (in `src/lib/apply/assess.ts`)
+    returning `{gate, tier, band, groupTiers, assessment: "full" | "title-only"}`.
+    It runs the synchronous part of the per-gig evaluation: `gate()`,
+    `matchGroups()`, and the flat tier (`computeTier` for non-keyword tier
+    scoring, else `tier()`). `opts.scorePopulations` may be passed; when absent it
+    is read once with `listGroupScores`. `assessment` is `title-only` when the gig
+    has no description text.
+  - Make `evaluateBatch()` call `assessGig()` and keep the async steps
+    (`reconcileCompAnomaly`, `applyAiVerification`, rank-bucket overlay) around it
+    exactly as today.
+  - Add `resolveGigForApplicationUrls(input, opts)` next to
+    `gigForApplicationUrls()`, returning `{key} | {transient: Gig}` and never
+    inserting. `gigForApplicationUrls()` keeps inserting and is used only by
+    `record_application` and the importers.
+  - In `check_submit`, use the non-inserting resolve. For a transient gig, judge
+    fit and policy on `assessGig()`'s result inside a SAVEPOINT (insert the gig,
+    call `evaluateAutoFire()` and `evaluateCompanyCap()` unchanged, capture the
+    verdict, ROLLBACK TO the savepoint); return the same response shape, with
+    `key: null` and `assessment` set.
+  - Change `check_submit`'s description to say it is side-effect free and creates
+    nothing; keep its annotation accurate (read-only).
+  - Record an `eval:apply` baseline in the PR description.
+
+  DO NOT:
+  - Do not change gate, tier or band logic (`src/lib/matching/gate.ts`,
+    `tiering.ts`, `rank-bucket.ts`); this is an extraction.
+  - Do not change any scan output; a regression test pins it.
+  - Do not remove the non-green block under `graduated` or change
+    `evaluateAutoFire()`, `attemptSubmit()`, `submit-policy.ts` or the kill switch.
+  - Do not make `check_submit` reserve, insert or refuse `record_application`;
+    it stays advisory.
+  - Do not call an LLM or the network from `assessGig()`.
+  - Do not hardcode any owner criteria; all criteria come from config.
+
+acceptance_criteria:
+  - "`assessGig` exists, is synchronous, and returns gate, tier, band, groupTiers and assessment."
+  - "A runner regression test runs a fixture scan before and after the extraction and gets identical gate, tier, band and group-tier output for every gig."
+  - "check_submit on an unknown URL with a title leaves the gigs and autofire_decisions row counts unchanged (test) and returns a verdict built from assessGig."
+  - "check_submit on a gig with no description returns assessment 'title-only'."
+  - "record_application on the same unknown URL still inserts the gig (test)."
+  - "The non-green block under graduated still applies to a transient gig (test)."
+  - "check_submit's description says it is side-effect free; annotations.test.ts passes."
+  - "`npm run eval:apply` exits 0 and its baseline is recorded in the PR; `npm test` and `npm run typecheck` pass."
+
+metric:
+  applies: true
+  name: check_submit.gigs_inserted_per_call
+  direction: down
+  unit: count
+  baseline: 1
+  target: 0
+  window: "story integrate step"
+  source:
+    kind: manual
+    ref: "Tool test: count gigs rows before and after check_submit on an unknown URL with a title (1 inserted before, 0 after)."
+  verify_at: "story integrate step"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Map evaluateBatch's per-gig body into sync assessment versus async steps; read check_submit end to end and gigForApplicationUrls; note every caller of gigForApplicationUrls."
+    agent: researcher
+  - id: implement
+    description: "Capture the regression fixture output first, extract assessGig, rewire evaluateBatch, add resolveGigForApplicationUrls, switch check_submit, update its description."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Runner regression, no-insert tool test, title-only, record_application still inserts, graduated block, eval:apply baseline."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Plan-audit: submit policy files unchanged (diff check), extraction is behavior-preserving, check_submit annotation accurate."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; ships in the A1 PR with the eval baseline."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  key_files:
+    - path: src/lib/apply/runner.ts
+      purpose: "evaluateBatch (line 288); the per-gig gate, matchGroups and tier calls to extract"
+    - path: src/lib/apply/assess.ts
+      purpose: "New home of assessGig"
+    - path: src/lib/store/applications.ts
+      purpose: "gigForApplicationUrls (line 685) and the new resolveGigForApplicationUrls"
+    - path: src/mcp/tools/drafts.ts
+      purpose: "check_submit (~265-300)"
+    - path: src/lib/apply/__tests__/runner.test.ts
+      purpose: "Reference pattern for the runner regression test"
+    - path: src/lib/apply/autofire.ts
+      purpose: "Unchanged; evaluateAutoFire must still decide policy"
+  tech_stack: "TypeScript, node:sqlite, vitest, the apply-quality eval harness"
+
+design_decisions:
+  - decision: "assessGig is the synchronous, deterministic part only."
+    rationale: "The AI steps need credentials and network; check_submit and importers must be side-effect free and fast."
+  - decision: "A separate non-inserting resolve; the inserting one stays for record_application and imports."
+    rationale: "Grill H1: inserts happen only where an application is recorded."
+  - decision: "Response shape unchanged, key null for a transient gig."
+    rationale: "Agents already read check_submit's shape; a new field (assessment) is additive."
+
+risks:
+  - severity: high
+    description: "The extraction subtly changes scan output (order of operations around comp anomaly reconciliation)."
+    mitigation: "Regression test over a fixture scan, compared field by field, captured before the change."
+  - severity: medium
+    description: "evaluateAutoFire(gigKey, config) reads a stored gig and writes an autofire_decisions row."
+    mitigation: "Decided: for a transient gig, open a SAVEPOINT, insert the gig with its assessGig tier and band, call evaluateAutoFire and evaluateCompanyCap unchanged, capture the verdict, then ROLLBACK TO the savepoint. The gig and that advisory decision row are both undone, so check_submit leaves no row; autofire.ts is not edited. A test asserts the gigs and autofire_decisions counts are unchanged."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "a-assess-gig-check-submit: assessGig(gig, config): {gate, tier, band, groupTiers, assessment: 'full' | 'title-only'}. check_submit leaves the gig count unchanged."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/design-discussion.md
+    relevant_excerpt: "H1: a non-inserting resolve, a transient gig judged through assessGig, inserts only in record_application. The non-green block stays as owner policy."
+
+code_examples:
+  - path: src/mcp/tools/drafts.ts
+    note: "The insert this story removes from check_submit."
+    snippet: |
+      const r = check.resolved;
+      key = gigForApplicationUrls({
+        boardUrl: r.boardUrl,
+        atsUrl: r.boardUrl === null ? r.url : r.ats?.url ?? null,
+        title: check.title,
+        company: check.company,
+      }).key;
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/mcp-setup.md check_submit row: side-effect free; ARCHITECTURE.md submit policy section notes check_submit creates nothing."
+  - concern: performance
+    action: "assessGig reads the score population once per call; at single-user scale no cache is needed."
+  - concern: security
+    action: "Submit policy files are pinned unchanged by a diff check in review."
+  - concern: rollback
+    action: "Revert the PR; no schema change."

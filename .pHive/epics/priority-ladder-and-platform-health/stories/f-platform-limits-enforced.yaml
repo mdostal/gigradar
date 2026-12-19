@@ -1,0 +1,188 @@
+id: f-platform-limits-enforced
+epic: priority-ladder-and-platform-health
+title: "Enforce learned platform limits: lower-limit-wins budget, close until reset on a hit, and a hold event log"
+status: pending
+complexity: large
+methodology: classic
+depends_on: [p0-pacing-pr, f-platform-limits-ledger]
+wave: W7
+action_id: F-02
+
+description: |
+  Objective: make each platform's apply budget follow its stated limit (the
+  lower of the owner's setting and the latest valid observation), close a
+  platform until its stated reset after a hit, and write every refusal to a
+  hold event log the daily report can read.
+
+  Context. After p0-pacing-pr, src/lib/apply/queue.ts computes a platform's
+  cap from config through resolvePlatformRateLimit (perDay, reserveBuffer,
+  resetWindow) with a built-in default for platforms the owner did not set.
+  The ledger (f-platform-limits-ledger) stores observations but nothing
+  reads them yet. A rate-limited result today holds the platform for a flat
+  day (src/lib/apply/queue.ts ~383 for the engine path,
+  src/lib/apply/browser-report.ts ~74-76 for browser reports). Rules: design
+  §10.3 (a learned limit only lowers a budget), §10.4 (one clock per
+  limit), §10.5 item 4.
+
+  Interfaces (pre-decided):
+    effectivePlatformLimit(platform, config, opts: DbOption & {now}) -> null | {
+        hardPerDay: number;          // min(owner perDay or, only when the owner set none, the
+                                     //     built-in default; latest valid day-window observation value)
+        effectivePerDay: number;     // max(0, hardPerDay - reserveBuffer)
+        reserveBuffer: number; resetWindow: "rolling-24h" | "utc-day" | "platform-reset";
+        source: "config" | "learned" | "default"; observationId?: number;
+        learnedHigherIgnored?: number | null  // a learned value above the owner's, shown not used
+        week?: {limit, used}; month?: {limit, used};   // only when such an observation exists
+        closedUntil?: string }               // an open valid hit
+      // src/lib/apply/queue.ts; remainingToday, nextApplyItem and applyOverview call it.
+      // platformDailyCap(platform, config) stays config-only for callers without a db.
+    Clock rules (design §10.4, reconciled with the merged pacing code):
+      - open valid hit: closed until its reset_at.
+      - day budget: when the binding value is a learned day-window observation that
+        carries reset_at, count from the platform's reset time of day ("platform-reset");
+        otherwise the merged resetWindow (config, else the pacing default).
+      - week / month: rolling 7 / 30 days of recorded submissions, enforced only
+        when a valid observation for that window exists.
+    On a hit (engine result rate-limited or browser report with a valid hit observation):
+      deferPlatform(platform, reset_at) instead of now + 1 day when reset_at is valid;
+      the flat day hold stays only when no valid reset_at exists. Raise a warning issue
+      "Closed until <reset> by an observed limit" with the observationId in context.
+    apply_hold_events (new table, src/lib/store/apply-hold-events.ts):
+      (id INTEGER PK, at TEXT, gig_key TEXT NULL, platform TEXT NULL, employer_key TEXT NULL,
+       limit_type TEXT CHECK IN ('platform-hit','platform-day','platform-week','platform-month',
+         'daily-target','employer-cap','employer-open-at-once','employer-sibling'),
+       clock TEXT, reason_code TEXT, detail TEXT, dedupe_key TEXT UNIQUE)
+      recordHoldEvent(input, opts)   // INSERT OR IGNORE on dedupe_key =
+                                     // limit_type:platform:gig_key:window_start
+      listHoldEvents({localDay?, platform?, limitType?}, opts)
+      This story writes the four platform-* types from nextApplyItem refusals;
+      f-daily-target and f-employer-caps-by-level write theirs.
+
+  DO:
+    - Keep the owner's config as intent: a learned value never raises a budget
+      above it; record learnedHigherIgnored for the report.
+    - Use the built-in default only when the owner set no value for that platform.
+    - Return the effective limit, its source and any closure in get_apply_overview.
+    - Add the one-clock table as a parameterized test.
+  DO NOT:
+    - Do not change src/lib/apply/autofire.ts, submit-policy.ts or submit-runner.ts;
+      the submit-policy caps keep their own count (checkDailyCapNotExceeded).
+    - Do not read observations that are rejected, cleared or expired.
+    - Do not guess a limit or a reset from text in core.
+    - Do not add a daily target or employer-cap logic here.
+    - Do not let a headless fetch close a platform (only ledger rows from browser feeders count).
+    - Tests make no network calls.
+
+acceptance_criteria:
+  - "effectivePlatformLimit with only config, only a learned day observation, both (learned lower), both (learned higher) and neither returns hardPerDay and source config, learned, learned, config (with learnedHigherIgnored), and default or null respectively."
+  - "With no owner value for a platform that has a built-in default and a learned value below it, the learned value wins; above it, the default wins."
+  - "After a valid hit with reset_at R, the platform is unclaimable until R and claimable at R, not later (store test with a fixed clock)."
+  - "A hit without a valid reset_at keeps the flat one-day hold."
+  - "A valid hit raises one warning issue naming the observation id; a second report of the same hit does not raise another."
+  - "A week-window observation of N blocks claims once N submissions fall in the last 7 days; with no week observation no weekly limit applies."
+  - "Each platform refusal in nextApplyItem writes one apply_hold_events row per limit type, platform, gig and window, never duplicates."
+  - "The parameterized one-clock test covers every row of design §10.4 that this story owns."
+  - "autofire.ts, submit-policy.ts and submit-runner.ts are unchanged (git diff check); npm test, npm run typecheck pass; npm run eval:apply exits 0."
+
+metric:
+  applies: true
+  name: limits.closures_outlasting_reset
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "14d post-merge"
+  source:
+    kind: sql
+    ref: "SELECT COUNT(*) FROM apply_platform_holds h JOIN platform_limit_observations o ON o.platform = h.platform AND o.kind = 'hit' AND o.status = 'valid' AND o.reset_at IS NOT NULL WHERE h.until > o.reset_at AND o.found_at = (SELECT MAX(found_at) FROM platform_limit_observations WHERE platform = h.platform AND kind = 'hit' AND status = 'valid')"
+  verify_at: "14d post-merge"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read the merged resolvePlatformRateLimit/windowStartIso in src/lib/apply/pacing.ts, platformDailyCap/remainingToday/nextApplyItem/recordApplyResult in src/lib/apply/queue.ts, deferPlatform in src/lib/store/apply-queue.ts, browser-report.ts, and src/lib/store/platform-limits.ts."
+    agent: researcher
+  - id: implement
+    description: "Add effectivePlatformLimit, the hit-until-reset hold on both paths, the warning issue, the apply_hold_events table and store, and refusal writes in nextApplyItem."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Budget matrix, hold-until-reset, week/month windows, hold event dedupe, one-clock table, overview fields, submit-policy diff check, eval:apply."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Plan-audit (enforcement): lower limit wins, browser-only evidence, owner config never raised; verify the hold ends at reset and no later."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/gigradar
+  key_files:
+    - path: src/lib/apply/queue.ts
+      purpose: "Add effectivePlatformLimit; use it in remainingToday, nextApplyItem (~180-210) and the rate-limited hold (~383)."
+    - path: src/lib/apply/browser-report.ts
+      purpose: "Browser hit closes until reset_at instead of a flat day."
+    - path: src/lib/store/platform-limits.ts
+      purpose: "latestValidObservation from the ledger story."
+    - path: src/lib/store/apply-hold-events.ts
+      purpose: "NEW: hold event log."
+    - path: src/lib/apply/apply-loop.ts
+      purpose: "applyOverview reports the effective limit and its source."
+    - path: src/lib/store/schema.ts
+      purpose: "apply_hold_events table."
+  tech_stack: [typescript, node-sqlite, vitest]
+
+design_decisions:
+  - decision: "The lower limit wins; a learned value can only lower a budget, and the built-in default counts only when the owner set no value."
+    rationale: "design-discussion §9.2 open point (c) and §10.5 item 4: platform evidence is a real ceiling; the owner's config is his intent."
+  - decision: "Day-budget clock: the platform's reset when the binding learned observation has reset_at, else the merged resetWindow."
+    rationale: "design §10.4 names one clock per limit; the merged pacing code already defines rolling-24h and utc-day windows, and the carve-out keeps its interfaces. Grill point 2 may replace the fallback with the owner's local day."
+  - decision: "Hold events are deduplicated per limit type, platform, gig and window start."
+    rationale: "Claims retry many times a day; the report needs which limit stopped the day, not one row per retry."
+
+risks:
+  - severity: medium
+    description: "A misread notice closes a platform for a day or more."
+    mitigation: "Only valid ledger rows count (bounds, browser-only, recent attempt); every closure raises a warning with evidence; clear_platform_limit undoes it."
+  - severity: medium
+    description: "The merged pacing code differs from the WIP and the clock fallback no longer fits."
+    mitigation: "Grill point 2 runs before this story; acceptance is phrased on behavior."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/design-discussion.md
+    relevant_excerpt: "§10.4 one clock per limit type; §10.5 item 4: the platform budget is the minimum of rateLimits.perDay, the latest valid day-window observation, and the built-in default only when the owner set no value, plus any open hit and the week and month windows."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "f-platform-limits-enforced: a hit closes the platform until reset_at, replacing the flat 24-hour hold, and raises a warning issue naming the evidence; apply_hold_events records each refusal."
+
+code_examples:
+  - path: src/lib/apply/queue.ts
+    description: "dev's flat hold on an engine rate-limited result, replaced when a valid reset is known."
+    snippet: |
+      const rateLimited = result.status === "rate-limited";
+      const deferredUntil = rateLimited ? new Date(Date.parse(now) + DAY_MS).toISOString() : null;
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - npm run eval:apply
+    - "git diff --exit-code origin/dev -- src/lib/apply/autofire.ts src/lib/apply/submit-policy.ts src/lib/apply/submit-runner.ts"
+  manual: []
+
+cross_cutting:
+  - concern: migration
+    action: "New table apply_hold_events with a UNIQUE dedupe_key; CREATE TABLE IF NOT EXISTS only."
+  - concern: rollback
+    action: "With no valid observations effectivePlatformLimit equals the merged config/default cap and no hit hold is longer than today's; a test pins it."
+  - concern: error_handling
+    action: "A failed hold-event insert is logged without detail text and never blocks a claim; a malformed observation row is skipped with a warning issue."
+  - concern: performance
+    action: "One indexed lookup per platform per claim on platform_limit_observations (platform, kind, found_at DESC)."
+  - concern: security
+    action: "Plan-audit recorded in cycle state; no submit-policy file changes (diff check)."
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md §Rate limits (~2614): lower limit wins, the one-clock table, hold events."

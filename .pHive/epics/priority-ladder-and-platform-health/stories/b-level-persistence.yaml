@@ -1,0 +1,177 @@
+id: b-level-persistence
+epic: priority-ladder-and-platform-health
+title: "Persist each gig's priority level and reasons, recompute on config save, keep manual overrides"
+status: pending
+complexity: medium
+methodology: classic
+depends_on: [b-levels-config-and-evaluator, a-imports-assessed]
+wave: W6
+action_id: B-02
+
+description: |
+  Objective: store every gig's priority level and its number-free reasons
+  next to its tier, so ordering, employer caps, the chart and the report all
+  read one persisted value.
+
+  Context. assignPriorityLevel (b-levels-config-and-evaluator) is pure. This
+  story computes it in the scan runner beside the tiers, recomputes it for
+  stored gigs when the owner saves the apply section, and keeps a manual
+  override across rescans the same way upsertOne() in
+  src/lib/store/gigs.ts (~line 203-240) already keeps a manual rank bucket
+  and a manual comp anomaly. Title-only imports (a-imports-assessed sets
+  assessment "title-only") stay unleveled with that reason.
+
+  Data (additive):
+    gigs.priority_level TEXT NULL        -- a level id, or NULL
+    gigs.priority_reasons TEXT NULL      -- JSON {source: "rule" | "manual", reasons: string[], cause?: UnleveledCause, at: ISO}
+  Both columns go into the gigs CREATE TABLE in src/lib/store/schema.ts and
+  through ensureColumn() in src/lib/store/db.ts (next to rank_bucket, ~line 140).
+
+  Interfaces:
+    setPriorityLevel(key, {levelId, source, reasons}, opts)   // src/lib/store/gigs.ts
+    recomputePriorityLevels(config, opts): {updated: number, kept: number}
+      // every stored gig whose status is not archived; skips source "manual"
+    StoredGig.priorityLevel?: string | null; StoredGig.priorityReasons?: string[];
+    StoredGig.priorityLevelSource?: "rule" | "manual"; StoredGig.unleveledCause?: UnleveledCause
+    MCP tool set_priority_level({key, levelId: string | null, reason: string})
+      // write, idempotent; levelId must be a configured level id or null;
+      // stores source "manual"; reason required (1-200 chars, the owner's words)
+
+  DO:
+    - In src/lib/apply/runner.ts, call assignPriorityLevel once per passing gig
+      where tiers and rank buckets are computed (~line 417) and pass the
+      result to recordScan; a title-only assessment gives levelId null with
+      the reason "title-only import: not enough to place".
+    - In upsertOne(), keep an existing row whose priority_reasons.source is
+      "manual" (same pattern as existingManualRankBuckets).
+    - In src/mcp/tools/config.ts, after a successful save_config_section that
+      includes apply, call recomputePriorityLevels(loadedRawConfig) and
+      return {levelsRecomputed: n} in the tool result.
+    - Register set_priority_level in src/mcp/tools/gigs.ts beside
+      confirm_rank_bucket, with an EXPECTED row (WRITE_IDEMPOTENT) in
+      src/mcp/__tests__/annotations.test.ts, the name in
+      src/mcp/__tests__/server.test.ts, and a row in docs/mcp-setup.md.
+    - Return priorityLevel and priorityReasons on get_gig and list_gigs rows.
+  DO NOT:
+    - Do not change tiers, bands, rank buckets or gate verdicts.
+    - Do not order the queue by level (b-rank-key-and-apply-batch does).
+    - Do not store any number in priority_reasons; the manual reason is the
+      owner's free text and is stored as given, but never generated with numbers.
+    - Do not put owner level definitions in fixtures; use invented levels.
+    - Do not import src/app from src/mcp.
+    - Do not resolve secrets: the recompute reads the raw config document.
+    - Do not touch submit policy code.
+
+acceptance_criteria:
+  - "After a scan with two invented levels configured, every passing gig row has priority_level set to the matching level id or NULL, and priority_reasons is valid JSON with source rule."
+  - "A gig given a manual level through set_priority_level keeps that level and source manual after a rescan that would compute a different level."
+  - "save_config_section with a changed apply.priorityLevels recomputes rule-sourced levels for stored gigs, leaves manual ones, and returns levelsRecomputed."
+  - "set_priority_level rejects a levelId that is not configured and rejects an empty reason."
+  - "A title-only import stores priority_level NULL with the title-only reason."
+  - "SELECT COUNT(*) FROM gigs WHERE priority_reasons GLOB '*[0-9]*' AND json_extract(priority_reasons,'$.source')='rule' returns 0 over the test fixtures."
+  - "An existing database without the two columns opens, gains them through ensureColumn, and all existing gig tests pass."
+  - "annotations.test.ts pins set_priority_level as WRITE_IDEMPOTENT; npm test and npm run typecheck pass; npm run eval:apply exits 0."
+
+metric:
+  applies: true
+  name: levels.rule_reasons_with_digits
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "first scan post-merge"
+  source:
+    kind: sql
+    ref: "SELECT COUNT(*) FROM gigs WHERE priority_reasons GLOB '*[0-9]*' AND json_extract(priority_reasons,'$.source')='rule'  -- against the owner's live store, read through the MCP data home"
+  verify_at: "first cycle post-merge"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read upsertOne() manual preservation in src/lib/store/gigs.ts, the runner's tier/rank-bucket block (~410-440 in src/lib/apply/runner.ts), confirm_rank_bucket in src/mcp/tools/gigs.ts and save_config_section in src/mcp/tools/config.ts."
+    agent: researcher
+  - id: implement
+    description: "Add the columns, setPriorityLevel, recomputePriorityLevels, the runner call, upsertOne preservation, the save hook and set_priority_level."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Store tests with useTempDb() (src/lib/store/__tests__/apply-store-helpers.ts): rescan keeps manual, config save recomputes, title-only reason, migration on an old db; tool tests for set_priority_level; annotation and server registration tests."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Verify evidence: the manual override survives a rescan; no digits in rule reasons; tool annotations accurate."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; note the handoff that reverse-offer-outreach's candidate rule can now read levels."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/gigradar
+  key_files:
+    - path: src/lib/store/gigs.ts
+      purpose: "upsertOne manual preservation (~203-240); add setPriorityLevel and recomputePriorityLevels."
+    - path: src/lib/store/schema.ts
+      purpose: "gigs table: add the two columns."
+    - path: src/lib/store/db.ts
+      purpose: "ensureColumn for both columns, next to rank_bucket (~140)."
+    - path: src/lib/apply/runner.ts
+      purpose: "Compute the level beside tiers and rank buckets (~417)."
+    - path: src/mcp/tools/gigs.ts
+      purpose: "set_priority_level beside confirm_rank_bucket (~561)."
+    - path: src/mcp/tools/config.ts
+      purpose: "Recompute after save_config_section(apply)."
+  tech_stack: [typescript, node-sqlite, zod, vitest]
+
+design_decisions:
+  - decision: "The manual marker lives in priority_reasons JSON (source: manual), not a third column."
+    rationale: "Matches RankBucketAssignment.source and the comp-anomaly manual pattern; keeps the outline's two-column migration."
+  - decision: "A manual override is set through a new set_priority_level write tool mirroring confirm_rank_bucket."
+    rationale: "The outline requires a manual override that survives rescans but names no setter; without one the override is unreachable. confirm_rank_bucket is the existing precedent."
+  - decision: "Recompute runs synchronously inside save_config_section(apply)."
+    rationale: "Single-user stores hold thousands of gigs at most; the evaluator is pure and cheap."
+
+risks:
+  - severity: medium
+    description: "Recompute on every apply save could overwrite levels the owner expected to keep."
+    mitigation: "Manual rows are skipped; the tool result reports how many rows changed."
+  - severity: low
+    description: "Old rows from before this story have NULL levels until the next scan or save."
+    mitigation: "recomputePriorityLevels also runs once on the first save; b-owner-level-config's save triggers it."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/review-architect.md
+    relevant_excerpt: "Persistence: gigs.priority_level and gigs.priority_reasons via ensureColumn, computed in the runner next to tiers and recomputed by save_config_section(apply). A manual override is preserved on rescan, as with rank buckets."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "b-level-persistence: Tests: a rescan keeps the override; a config save recomputes."
+
+code_examples:
+  - path: src/lib/store/gigs.ts
+    description: "The preservation pattern to mirror for a manual level."
+    snippet: |
+      const existingManualRankBuckets: Record<string, RankBucketAssignment> = {};
+      if (existing?.matched_rank_buckets) {
+        const existingMap: Record<string, RankBucketAssignment> = JSON.parse(existing.matched_rank_buckets);
+        for (const [groupId, assignment] of Object.entries(existingMap)) {
+          if (assignment.source === "manual") existingManualRankBuckets[groupId] = assignment;
+        }
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - npm run eval:apply
+  manual: []
+
+cross_cutting:
+  - concern: migration
+    action: "gigs.priority_level TEXT and gigs.priority_reasons TEXT in schema.ts and ensureColumn(); no data migration beyond the recompute."
+  - concern: rollback
+    action: "With no levels configured every row stays NULL and nothing reads the columns yet; reverting leaves two unread columns."
+  - concern: security
+    action: "New write tool set_priority_level carries an accurate WRITE_IDEMPOTENT annotation; reasons hold no numbers."
+  - concern: documentation
+    action: "docs/mcp-setup.md row for set_priority_level; docs/ARCHITECTURE.md §86 notes the persisted level and manual override."
+  - concern: error_handling
+    action: "A malformed priority_reasons JSON on read is returned as no level with a warning issue, never a thrown read."

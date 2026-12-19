@@ -1,0 +1,159 @@
+id: a-stuck-today-block
+epic: priority-ladder-and-platform-health
+title: "Compact stuck band on Today, and no host-browser button for stuck issues on the fallback page"
+status: pending
+complexity: medium
+methodology: classic
+depends_on: [a-stuck-detector-and-issues, s0-today-engagements-renderers, s0-shared-components]
+wave: W2
+action_id: A1-3
+
+description: |
+  Objective: show stuck applications first on Today as a compact band of at most
+  three rows built with `stuckCard(item, {density: "row"})`, keep each stuck item
+  out of Today's Needs-you list so it appears once, and stop the fallback `/`
+  issues page from offering a host browser for stuck issues.
+
+  Context. `a-stuck-detector-and-issues` raises one `stuck-application` issue per
+  episode. `s0-today-engagements-renderers` left a `data-slot="stuck-band"` on
+  Today, and `s0-shared-components` provides `stuckCard` and `STATUS`. This is the
+  plain A1 form: the row's primary action is **Open gig**. A2 adds **Work on this
+  with me** and the other work-together buttons. The Boards screen arrives in
+  slice D, so the overflow link expands in place until then.
+
+  DO:
+  - Extend the `open_today` payload (`src/mcp/apps/register.ts:180-221`) with
+    `stuck: {count, items}` from `listStuckApplications`, each item joined with
+    its gig's title, company, apply platform and found-on board for display.
+    `open_today` is read-only: it never calls `sweepStuck`.
+  - In `ui/screens/today.js`, fill the stuck-band slot: a red band header
+    "N stuck", then up to three rows via `stuckCard(item, {density: "row"})`
+    (state chip, reason chip, platform, role, age, primary button), then
+    "All N in the list" which expands the rest in place. Leave a hook so
+    `d-boards-app-stuck-lights` can switch it to "All N on Boards" calling
+    read-only `open_board_health`.
+  - The row's primary button is **Open gig**, which switches to the Gig detail
+    screen in place through the read-only `get_gig` call the app already uses.
+  - Filter issues with `context.kind === "stuck-application"` out of Today's
+    Needs-you list.
+  - On `/`, in `src/app/issues/issues-client.tsx`, render stuck-kind issues with
+    the existing "Open in T3" prompt link (`src/app/open-in-t3-link.tsx`) only,
+    and never the verification co-pilot button "Open browser to help clear it"
+    (~line 487) or any other host-browser action.
+
+  DO NOT:
+  - Do not add Copy link, Work on this with me, I cleared it, Abandon or Undo in
+    this story (A2 owns them; design §10.2 removes Copy link entirely).
+  - Do not call `app.openLink` or any write tool from the band.
+  - Do not format glyphs, words, counts or colors in `today.js`; use `STATUS` and
+    `stuckCard`.
+  - Do not render third-party text in the row density (no evidence line).
+  - Do not change `open_today`'s `readOnlyHint`.
+  - Do not import `src/app` from `src/mcp`.
+
+acceptance_criteria:
+  - "open_today's payload holds `stuck.count` and `stuck.items`, and the text summary leads with the stuck count."
+  - "Render coverage passes for Today with a three-plus-item stuck fixture (three rows, then an 'All N in the list' control) and with an empty stuck list (no band)."
+  - "A filter test shows that no stuck item appears both in the band and in the Needs-you list."
+  - "The row's primary button opens Gig detail in place and calls no write tool and no app.openLink (static and render tests)."
+  - "A test of issues-client.tsx shows a stuck-kind issue renders the Open in T3 prompt link and not the 'Open browser to help clear it' button."
+  - "today.js contains no STATUS glyph literal (the s0-shared-components grep test passes)."
+  - "Manual (owner): Today screenshots in T3, light and dark; recorded after ship, does not block the slice ship."
+  - "`npm test` and `npm run typecheck` pass."
+
+metric:
+  applies: true
+  name: today.stuck_items_shown_twice
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "story integrate step"
+  source:
+    kind: manual
+    ref: "Render Today from a fixture with N stuck issues; count gig keys that appear both in the stuck band and in the Needs-you list."
+  verify_at: "story integrate step"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read today.js, stuckCard's row density, the open_today handler, and IssueRow plus verificationContext in issues-client.tsx."
+    agent: researcher
+  - id: implement
+    description: "Extend the open_today payload, render the band, filter Needs-you, and gate the / page's verification button off for stuck kinds."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Render coverage with and without stuck items, the no-duplicate filter test, the issues-client test, the static no-openLink check."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Check RULE 0 on both surfaces, shared-component use, and that the band carries no third-party text."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; ships in the A1 PR."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  key_files:
+    - path: src/mcp/apps/ui/screens/today.js
+      purpose: "Today screen; the stuck-band slot is filled here"
+    - path: src/mcp/apps/register.ts
+      purpose: "open_today handler (lines 180-221) gains the derived stuck payload (no writes)"
+    - path: src/mcp/apps/ui/components/stuckCard.js
+      purpose: "Row density used by the band"
+    - path: src/app/issues/issues-client.tsx
+      purpose: "Fallback / page: verification button (~line 487) must not render for stuck kinds"
+    - path: src/app/open-in-t3-link.tsx
+      purpose: "Existing Open in T3 prompt link component to reuse"
+    - path: src/lib/apply/stuck.ts
+      purpose: "listStuckApplications and sweepStuck"
+  tech_stack: "Plain browser JS MCP App, React/Next fallback page, vitest, happy-dom"
+
+design_decisions:
+  - decision: "In A1 the primary action is Open gig."
+    rationale: "Design §10.9 ships A1 as the plain flag; the work-together buttons need stuck_work from A2."
+  - decision: "Stuck issues are filtered out of Needs-you on Today."
+    rationale: "UI spec §1e: each item shows once per view."
+  - decision: "The / page shows only the Open in T3 prompt link for stuck kinds."
+    rationale: "Design §10.2: 'Open browser to help clear it' opens a browser on the host, which breaks RULE 0."
+
+risks:
+  - severity: low
+    description: "A stuck item's gig was deleted or deduped and the join finds nothing."
+    mitigation: "Render the row with the gig key and 'Gig not found'; never throw."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/ui-spec-work-together-and-daily-report.md
+    relevant_excerpt: "§1e Today shows a compact stuck band, stuckCard(item, {density:'row'}). At most 3 rows show. Today's Needs-you issue list filters out context.kind = 'stuck-application' issues."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "a-stuck-today-block: In A1 the row's primary action is Open gig. A2 adds Work on this with me. On the fallback / page, stuck-kind issues show only the existing Open in T3 prompt link."
+
+code_examples:
+  - path: src/app/issues/issues-client.tsx
+    note: "The guard that decides whether the verification co-pilot button renders; stuck kinds must never reach a host-browser action."
+    snippet: |
+      function verificationContext(
+        issue: StoredIssue,
+      ): { sourceId: string; blockedUrl: string } | null {
+        if (issue.title !== VERIFICATION_ISSUE_TITLE) return null;
+        const sourceId = issue.context?.sourceId;
+        const blockedUrl = issue.context?.blockedUrl;
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+
+cross_cutting:
+  - concern: documentation
+    action: "gigradar SKILL.md: map 'what is stuck / what do I need to do' to open_today; docs/mcp-setup.md: open_today now carries stuck items."
+  - concern: accessibility
+    action: "Band rows wrap at phone width (chips, role, full-width button); each state is glyph plus word."
+  - concern: security
+    action: "Display fields come from the store through textContent; the row density shows no third-party text."
+  - concern: rollback
+    action: "Revert the PR; Today returns to its s0 form."

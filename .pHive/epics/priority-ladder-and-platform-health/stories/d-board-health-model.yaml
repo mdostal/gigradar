@@ -1,0 +1,177 @@
+id: d-board-health-model
+epic: priority-ladder-and-platform-health
+title: "Board health model: one honest light per board, attested T3 visits, and get_board_health"
+status: pending
+complexity: large
+methodology: classic
+depends_on: [d-source-runs, a-stuck-detector-and-issues]
+wave: W4
+action_id: D-2
+
+description: |
+  Objective: add a pure `getBoardHealth(day, opts)` that gives each configured
+  board one light per day under rules that never show green without evidence,
+  plus `record_board_worked` for an agent to attest a T3-tab visit and read-only
+  `get_board_health`.
+
+  Context. `source_runs` (from `d-source-runs`) records headless scans per source.
+  Under RULE 0 a headless result says nothing about a signed-in board, so a
+  signed-in board can only turn green after an agent attests it worked the board
+  in the visible T3 tab. Sources map to boards through `platformForSource()`
+  (`src/lib/accounts/platforms.ts:473`); `PlatformDescriptor.signInUrl` marks a
+  signed-in board. Architect (e) and design U6 and V4 fix the rules.
+
+  DO:
+  - Attested visits are `source_runs` rows: add nullable columns
+    `attested_by TEXT`, `tab_url TEXT`, `listings_seen INTEGER` and
+    `last_listing_url TEXT` (in the `source_runs` DDL and through
+    `ensureColumn()`). A visit row has outcome `ok`, `attested_by = 'agent'`, and
+    `source_id` set to the source id, or `platform:<platformId>` when only a
+    platform is given.
+  - `record_board_worked({sourceId | platformId, tabUrl, listingsSeen,
+    lastListingUrl})` (WRITE) in a new `src/mcp/tools/board-health.ts`, registered
+    in `src/mcp/server.ts`. Refuse it without `tabUrl` and `listingsSeen`, or when
+    the `tabUrl` host matches none of the platform's `home`, `signInUrl` or known
+    hosts.
+  - `getBoardHealth(day, opts)` in a new `src/lib/status/board-health.ts`,
+    pure over injected readers, returning per board: `light` (`worked`,
+    `partial`, `not-worked`, `not-yet`, `no-data`), `fullyWorked` boolean, a
+    core `cause` string, a `fix` key (`open-in-t3-tab` or `retry-source`),
+    `crawled`, `applied` counts and `evidence: "agent-attested" | "headless"`.
+  - Light rules:
+    - A board with `signInUrl`, or any source on it with `auth != "none"`, is
+      `worked` only with an attested visit that day; a headless `ok` alone gives
+      `partial` with the cause "Open it in the T3 tab".
+    - A public board is `worked` on a headless `ok` with `complete = 1`.
+    - `fullyWorked` needs `complete = 1` (or an attested visit) and zero open
+      coverage gigs: status `new`, not unavailable, tier green (until slice B adds
+      levels), not deduped against an application. `complete = NULL` is never
+      fully worked.
+    - `not-yet` for today before the first time the configured scan `schedule`
+      fires and with no run or visit yet; `no-data` when no `source_runs` row
+      exists for the board at all.
+    - `not-worked` when the day has only `failed`, `headless-blocked` or
+      `needs-sign-in` runs and no visit.
+  - `get_board_health({day?})` (READ_ONLY) reads listStuckApplications (no writes) and
+    returns `getBoardHealth` plus the stuck count. The day is the owner's local day
+    in `profile.timezone`.
+
+  DO NOT:
+  - Do not run or open any browser, headless or visible, from this code.
+  - Do not let a headless success or failure turn a signed-in board green or red
+    by itself.
+  - Do not add per-level coverage (slice B) or hardcode any board list; boards
+    come from the registry and config.
+  - Do not store page text; `tab_url` and `last_listing_url` are URLs the agent
+    gives, length-capped at 4000.
+  - Do not name either tool with a read-only prefix unless it is read-only;
+    `record_board_worked` is WRITE, `get_board_health` is READ_ONLY.
+
+acceptance_criteria:
+  - "Unit tests produce each light (worked, partial, not-worked, not-yet, no-data) from fixtures."
+  - "A signed-in board with a headless ok run and no attested visit is not 'worked' (test)."
+  - "A board whose only runs have complete NULL is never fullyWorked; complete 0 is partial (tests)."
+  - "A public board with headless ok and complete 1 and no open coverage gigs is worked and fullyWorked (test)."
+  - "record_board_worked without tabUrl or listingsSeen, or with a tabUrl host foreign to the platform, is refused (tests); a valid call writes one attested row."
+  - "get_board_health and record_board_worked appear in annotations.test.ts EXPECTED (READ_ONLY and WRITE) and docs/mcp-setup.md."
+  - "`npm test` and `npm run typecheck` pass."
+
+metric:
+  applies: true
+  name: board_health.green_without_evidence
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "14d post-merge"
+  source:
+    kind: manual
+    ref: "For each day in the window, count signed-in boards with light 'worked' and no attested source_runs row that day, plus public boards 'worked' with no complete = 1 run."
+  verify_at: "14d post-merge"
+  owner: reviewer
+
+steps:
+  - id: research
+    description: "Read platforms.ts (PlatformDescriptor, platformForSource, registry hosts), source-runs.ts, the gig fields for coverage (status, unavailable_since, tier, dedupe), and the scheduler's schedule handling for the first scan time."
+    agent: researcher
+  - id: implement
+    description: "Visit columns, record_board_worked with evidence checks, pure getBoardHealth with injected readers, get_board_health reading derived stuck items."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Every light, the signed-in rule, complete NULL and 0, public green, evidence refusals, annotations and docs rows."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Verify evidence per light rule: no green without evidence; RULE 0 respected."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; ships in the D PR."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  key_files:
+    - path: src/lib/status/board-health.ts
+      purpose: "New: getBoardHealth and the light rules"
+    - path: src/mcp/tools/board-health.ts
+      purpose: "New: get_board_health, record_board_worked"
+    - path: src/lib/accounts/platforms.ts
+      purpose: "PlatformDescriptor (52), signInUrl (76), platformForSource (473)"
+    - path: src/lib/store/source-runs.ts
+      purpose: "Run and visit rows"
+    - path: src/lib/status/dashboard-health.ts
+      purpose: "Reference pattern for a pure status model in src/lib/status"
+    - path: src/mcp/__tests__/annotations.test.ts
+      purpose: "EXPECTED rows for the two tools"
+  tech_stack: "TypeScript, node:sqlite, zod, MCP SDK, vitest"
+
+design_decisions:
+  - decision: "Attested visits are source_runs rows with evidence columns, not a new table."
+    rationale: "The outline's migration list adds no visit table; one history per board keeps the light a single read over one table."
+  - decision: "A platform-only visit is keyed source_id = 'platform:<id>'."
+    rationale: "record_board_worked accepts a platformId without a source; the prefix cannot collide with a source id and maps back through the registry."
+  - decision: "Until slice B, an open coverage gig is a green one."
+    rationale: "Design V4 and vertical-plan decision 2."
+
+risks:
+  - severity: medium
+    description: "Signed-in boards stay partial because agents rarely attest."
+    mitigation: "Honest under RULE 0; the cause line says to open it in the T3 tab; the apply skill records a visit as a side effect of working a board (outline Part 7)."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/review-architect.md
+    relevant_excerpt: "(e) Health light rules: a board with signInUrl, or a source with auth != none: only an attested T3-tab visit counts toward green. A public board: a headless ok with complete = 1 counts. complete = NULL can be 'worked', never 'fully worked'."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/design-discussion.md
+    relevant_excerpt: "H19: record_board_worked carries tabUrl, listingsSeen and lastListingUrl, shown as 'agent-attested'."
+
+code_examples:
+  - path: src/lib/accounts/platforms.ts
+    note: "The mapping from source to board."
+    snippet: |
+      /** The platform a source reads. Falls back to a bare descriptor named after the source id. */
+      export function platformForSource(sourceId: string): PlatformDescriptor {
+        for (const p of registry.values()) if (p.sourceIds.includes(sourceId)) return p;
+        return registry.get(sourceId) ?? barePlatform(sourceId);
+      }
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+
+cross_cutting:
+  - concern: data-migration
+    action: "Four nullable evidence columns on source_runs (DDL and ensureColumn); no backfill."
+  - concern: security
+    action: "record_board_worked is a new write tool: URLs only, host-checked against the platform, length-capped; no page text stored."
+  - concern: error-handling
+    action: "A board with an unreadable row is shown as no-data with a cause, and the model raises one warning issue; it never throws."
+  - concern: performance
+    action: "One indexed read of source_runs per day; boards at most a few dozen."
+  - concern: documentation
+    action: "docs/mcp-setup.md rows for get_board_health and record_board_worked; gigradar-apply SKILL.md: call record_board_worked after working a board in the T3 tab; ARCHITECTURE.md light rules."
+  - concern: rollback
+    action: "Revert the PR; the columns stay and go unread."

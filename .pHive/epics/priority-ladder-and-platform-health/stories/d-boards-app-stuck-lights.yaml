@@ -1,0 +1,173 @@
+id: d-boards-app-stuck-lights
+epic: priority-ladder-and-platform-health
+title: "open_board_health: the Boards MCP App with full stuck cards and the lights table"
+status: pending
+complexity: large
+methodology: classic
+depends_on: [d-board-health-model, a-stuck-today-block]
+wave: W4
+action_id: D-3
+
+description: |
+  Objective: add the read-only app tool `open_board_health` and its `boards`
+  screen (`ui://gigradar/boards.html`), showing full stuck cards first, then one
+  light per board with its cause and fix, so the owner can see in a T3 thread
+  whether every board was worked and what is stuck.
+
+  Context. `getBoardHealth` and `get_board_health` come from
+  `d-board-health-model`; stuck items from `listStuckApplications`; components
+  (`stuckCard`, `lightsTable`, `STATUS`) from `s0-shared-components`. UI spec §1e
+  and §3: Boards owns the full stuck cards and the work-together flow, Today keeps
+  the compact band. The architect's tool name `open_board_health` is final
+  (design conflicts table). By wave order `a-stuck-work-together` (W3) has merged
+  before this story (W4); its handlers are reused, not copied.
+
+  DO:
+  - Add `boards` to `AppName` and `TITLES` in `src/mcp/apps/html.ts`, to
+    `APP_URIS` (`ui://gigradar/boards.html`) in `src/mcp/apps/register.ts`, and a
+    `boardsView()` builder in `src/mcp/apps/views.ts`.
+  - Register `open_board_health({day?})` with `annotations: READ_ONLY` and
+    `_meta.ui.resourceUri`. It reads derived stuck items from listStuckApplications (no writes) and returns
+    them (joined with stuck_work when present), the closed-today items and
+    `getBoardHealth`. Its text summary leads with the stuck count, then the light
+    counts.
+  - Add `ui/screens/boards.js`: the red band "N applications stuck. Each one
+    needs you.", the three oldest open cards in full via
+    `stuckCard(item, {density: "card"})`, "+N more" that expands in place, then
+    **Closed today** (collapsed one-line terminal cards, with **Undo** on
+    abandoned ones); then `lightsTable(model, {mode: "live"})` with glyph plus
+    word, the cause line, an optional 7-day strip, and per-board fixes:
+    **Open in T3 tab** and **Retry source** (the existing `retry_source` tool).
+  - Add a `board` kind to `openInT3Tab`: `{kind: "board", platformId}` with the
+    template "Open the {platformId} board in a T3 side tab, work it, then call
+    record_board_worked." (ids only).
+  - Stuck card buttons call the same handlers as the Today band (from
+    `a-stuck-work-together`); if `stuck_work` is absent, the card shows Open gig
+    only.
+  - Wire Today's overflow control to "All N on Boards", which switches screens in
+    place by calling read-only `open_board_health`.
+  - Add `open_board_health` to `apps` in `t3/gigradar-plugin.json`, a row in
+    `docs/mcp-setup.md`, the app in `docs/t3-integration.md`, and an `EXPECTED`
+    row in `src/mcp/__tests__/annotations.test.ts`.
+
+  DO NOT:
+  - Do not add a Next route, `next.config.js` change or
+    `public/pantheon-web-plugin.json` entry (architect (a)).
+  - Do not add Copy link, `app.openLink`, or any desktop-browser path.
+  - Do not render third-party text except muted through `textContent` in the
+    card's evidence line, prefixed "Text from {platform}:".
+  - Do not format glyphs, words, counts or colors in `boards.js`; use `STATUS`
+    and the components.
+  - Do not add the platform chart here (`d-platform-chart`).
+  - Do not import `src/app` from `src/mcp`.
+
+acceptance_criteria:
+  - "open_board_health is registered READ_ONLY with resourceUri ui://gigradar/boards.html, listed in t3/gigradar-plugin.json apps, annotations.test.ts EXPECTED and docs/mcp-setup.md."
+  - "The tool's text summary starts with the stuck count, then the light counts (test)."
+  - "Render coverage passes for boards with a full fixture (four stuck cards, closed-today items, every light) and an empty fixture (no stuck, no runs)."
+  - "With four open stuck items, three cards show in full and '+1 more' expands in place (render test)."
+  - "The no-HTML-string static scan and the screens grep test pass with boards.js included."
+  - "The board-kind openInT3Tab message holds only the platform id (unit test)."
+  - "Today's overflow control calls open_board_health (render test)."
+  - "Manual (owner): T3 screenshots at two widths and in two themes; recorded after ship, does not block the slice ship."
+  - "`npm test` and `npm run typecheck` pass."
+
+metric:
+  applies: true
+  name: apps.boards_render_failures
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "story integrate step"
+  source:
+    kind: manual
+    ref: "Render-coverage test for the boards key over its full and empty fixtures; count throws or banner errors."
+  verify_at: "story integrate step"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read register.ts and views.ts patterns for an app tool, the plugin manifest test, UI spec §1e and §3, and the A2 handlers in today.js."
+    agent: researcher
+  - id: implement
+    description: "AppName, APP_URIS, view builder, tool registration, boards.js screen, board kind in openInT3Tab, Today overflow wiring, manifest and docs."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Render coverage full and empty, overflow, static scans, message test, annotations and manifest tests."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Impl-audit: RULE 0 paths, shared components only, third-party text handling, no route added."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; ships in the D PR with the owner's screenshots attached when available."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  key_files:
+    - path: src/mcp/apps/register.ts
+      purpose: "APP_URIS and the open_* tool pattern (open_today at line 180)"
+    - path: src/mcp/apps/views.ts
+      purpose: "boardsView builder"
+    - path: src/mcp/apps/html.ts
+      purpose: "AppName and TITLES"
+    - path: src/mcp/apps/ui/screens/boards.js
+      purpose: "New screen"
+    - path: t3/gigradar-plugin.json
+      purpose: "apps list gains open_board_health"
+    - path: docs/t3-integration.md
+      purpose: "Apps list and RULE 0 open path"
+  tech_stack: "MCP Apps (ext-apps), plain browser JS, TypeScript, vitest, happy-dom"
+
+design_decisions:
+  - decision: "Tool name open_board_health, no Next route."
+    rationale: "Design conflicts table and architect (a); matches the recorded T3 decision and the plugin path."
+  - decision: "Boards owns the full cards; Today keeps the compact band; both share handlers."
+    rationale: "UI spec §1e: transitions cannot differ by view."
+  - decision: "Board fixes go through openInT3Tab with a board kind."
+    rationale: "RULE 0: signed-in boards are worked only in the visible T3 side tab; the message stays ids only."
+
+risks:
+  - severity: low
+    description: "happy-dom diverges from T3's iframe at narrow widths."
+    mitigation: "Manual screenshots at two widths (risk 14)."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/ui-spec-work-together-and-daily-report.md
+    relevant_excerpt: "§1e Boards owns the full cards: the 3 oldest open cards show in full, then '+N more [Show]', then Closed today."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "d-boards-app-stuck-lights: The tool's text summary leads with the stuck count, then the lights."
+
+code_examples:
+  - path: src/mcp/apps/register.ts
+    note: "Where the new key and URI go."
+    snippet: |
+      export const APP_URIS: Record<AppName, string> = {
+        shortlist: "ui://gigradar/shortlist.html",
+        "gig-detail": "ui://gigradar/gig-detail.html",
+        "draft-review": "ui://gigradar/draft-review.html",
+        "weekly-review": "ui://gigradar/weekly-review.html",
+        "now-today": "ui://gigradar/now-today.html",
+        engagements: "ui://gigradar/engagements.html",
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/mcp-setup.md row, docs/t3-integration.md apps list, t3/gigradar-plugin.json apps, gigradar SKILL.md maps 'are the boards worked / work on the stuck ones' to open_board_health."
+  - concern: security
+    action: "Third-party text only through textContent in the muted evidence line; ids-only board message; no-HTML-string scan."
+  - concern: accessibility
+    action: "Lights are glyph plus word; tables stack with data-label at phone width; buttons at least 44px tall."
+  - concern: performance
+    action: "One getBoardHealth call and one listStuckApplications read per open; no polling and no writes."
+  - concern: rollback
+    action: "Revert the PR; the manifest entry goes with it."

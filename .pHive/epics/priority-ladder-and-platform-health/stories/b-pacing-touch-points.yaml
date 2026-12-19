@@ -1,0 +1,166 @@
+id: b-pacing-touch-points
+epic: priority-ladder-and-platform-health
+title: "Level-aware prune, cross-platform interleaved daily drain, and a truthful list_apply_queue description"
+status: pending
+complexity: medium
+methodology: classic
+depends_on: [p0-pacing-pr, b-rank-key-and-apply-batch]
+wave: W6
+action_id: B-04
+
+description: |
+  Objective: make the three pieces of merged pacing code that still ignore
+  levels respect them: the pre-apply prune, the scheduled daily drain, and
+  the list_apply_queue tool description.
+
+  Context. These are the only three places in slice B that depend on the
+  shape p0-pacing-pr merged (review-architect.md (c), "three touch points").
+  Re-read the merged code first; grill point 2 records any reshape. Line
+  numbers below are from the WIP and will have moved.
+
+  1. Prune. rescoreAndPruneApplyQueue (src/lib/apply/pacing.ts, WIP
+     ~515-518) evicts a no-draft item whose band is out-of-band. Skip that
+     single rule for an item whose gig holds a priority level
+     (gigs.priority_level IS NOT NULL). Red tier, closed/unavailable,
+     below-private-floor, low fit and stale rules still apply.
+  2. Interleave. runDailyApply (src/scheduler/daily-apply.ts) drains platform
+     by platform today. Replace that loop: while any platform has slot budget
+     (computeSlotBudget when paced, remainingToday otherwise) and the kill
+     switch is off, call peekNextApplyItem for each platform, pick the
+     platform whose head item has the highest rankKey, and run
+     drainApplyQueue({platform, max: 1, maxSubmitted: 1}). Stop when no
+     platform has a sendable head item.
+       peekNextApplyItem(input: {platform, config, now}, opts): {item, rankKey} | null
+         // src/lib/store/apply-queue.ts; a thin wrapper over
+         // peekOrderedApplyItems from b-rank-key-and-apply-batch; writes nothing
+  3. Description. list_apply_queue (src/mcp/tools/apply.ts ~78) says "a gig
+     with a draft first, then highest pay, then oldest". Replace it with the
+     real order: level, then the pacing score, with a pointer to
+     list_apply_batch for "what goes next".
+
+  DO:
+    - Keep the per-slot durable claim key and the summary issue that the
+      merged runDailyApply writes.
+    - Count submissions per platform inside the loop so no platform exceeds
+      its slot or daily budget.
+    - Add the interleave and prune tests next to the merged pacing tests.
+  DO NOT:
+    - Do not change scoreQueueCandidate, the slot budget math or any pacing default.
+    - Do not drop the red, closed, floor, low-fit or stale eviction rules.
+    - Do not bypass drainApplyQueue: every send still goes through
+      runNextApplication -> evaluateAutoFire()/attemptSubmit(); the kill
+      switch still stops the loop at once.
+    - Do not open a headed or headless browser in tests; use the existing
+      fake actuator.
+    - Do not add a daily target (f-daily-target owns it).
+
+acceptance_criteria:
+  - "An out-of-band, no-draft queued item whose gig has a priority level is not evicted by rescoreAndPruneApplyQueue; the same item with no level is evicted as before."
+  - "A red-tier leveled item is still evicted."
+  - "With two platforms whose head items are level 1 on platform A and level 2 on platform B, runDailyApply sends A's item first, then B's (fake actuator, invented fixtures)."
+  - "With a platform budget of N, runDailyApply records at most N submitted attempts on that platform in one run, across any interleaving."
+  - "Engaging the kill switch between two items stops the run before the next claim."
+  - "peekNextApplyItem leaves apply_queue unchanged (row-for-row comparison before and after)."
+  - "The list_apply_queue description no longer mentions 'highest pay' and names level order and list_apply_batch."
+  - "npm test and npm run typecheck pass; npm run eval:apply exits 0."
+
+metric:
+  applies: true
+  name: apply.platform_budget_overshoot_days
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "7d post-merge"
+  source:
+    kind: manual
+    ref: "For each local day and platform in the window, compare submitted apply_attempts from the scheduled lane with the effective daily cap get_apply_overview reported; count platform-days where submitted exceeds the cap"
+  verify_at: "7d post-merge"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read the merged src/lib/apply/pacing.ts prune, src/scheduler/daily-apply.ts, drainApplyQueue in src/lib/apply/apply-loop.ts and peekOrderedApplyItems; note any reshape from the WIP in the grill point 2 record."
+    agent: researcher
+  - id: implement
+    description: "Add the level exemption to the prune, peekNextApplyItem, the interleaved loop, and the new tool description."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Prune exemption tests in src/lib/apply/__tests__/pacing.test.ts; interleave, budget and kill-switch tests in the daily-apply suite with the fake actuator; a description assertion in the apply tools test."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Verify evidence: budgets never exceeded; performance audit of O(platforms x queue) peeks per claim at a few hundred rows."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/gigradar
+  key_files:
+    - path: src/lib/apply/pacing.ts
+      purpose: "rescoreAndPruneApplyQueue out-of-band rule (merged by p0-pacing-pr)."
+    - path: src/scheduler/daily-apply.ts
+      purpose: "runDailyApply platform loop to replace with the interleave."
+    - path: src/lib/store/apply-queue.ts
+      purpose: "Add peekNextApplyItem over peekOrderedApplyItems."
+    - path: src/lib/apply/apply-loop.ts
+      purpose: "drainApplyQueue({max, maxSubmitted}) used one item at a time."
+    - path: src/mcp/tools/apply.ts
+      purpose: "list_apply_queue description (~78)."
+  tech_stack: [typescript, node-sqlite, croner, vitest]
+
+design_decisions:
+  - decision: "The interleave drains one item at a time on the platform with the best head rankKey."
+    rationale: "review-architect.md (c) touch point 2: level order must hold across platforms, not just inside each."
+  - decision: "Only the out-of-band eviction is exempted for leveled items."
+    rationale: "A level means the owner wants the role despite the band; the other rules describe roles nobody wants."
+
+risks:
+  - severity: medium
+    description: "p0-pacing-pr merged in a different shape and the touch points no longer exist as described."
+    mitigation: "Grill point 2 runs first; this story's acceptance is phrased on behavior, not on WIP line numbers."
+  - severity: low
+    description: "Per-claim peeks across platforms slow the daily run."
+    mitigation: "Single-user scale; performance-audit baseline recorded."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/review-architect.md
+    relevant_excerpt: "(c) Three touch points that need the WIP: the prune keeps out-of-band items with a level; runDailyApply interleaves with a read-only peekNextApplyItem; the list_apply_queue description."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "b-pacing-touch-points: Tests: budgets are never exceeded, and the best key wins across platforms. Performance audit baseline."
+
+code_examples:
+  - path: src/lib/apply/pacing.ts
+    description: "WIP eviction rule that gains the level exemption."
+    snippet: |
+      } else if (ranking.evictRedAndOutOfBand && band === "out-of-band") {
+        evictReason = "evicted before apply: gig rate is out-of-band";
+  - path: src/scheduler/daily-apply.ts
+    description: "dev's per-platform loop that the interleave replaces."
+    snippet: |
+      for (const [platform, max] of platformSizes) {
+        if (stopped) break;
+        const outcome = await drainApplyQueue({
+          db, now, platform, max, openActuator, policyRetryAt, config: options.config, settle: options.settle,
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - npm run eval:apply
+  manual: []
+
+cross_cutting:
+  - concern: performance
+    action: "Peek each platform per claim: O(platforms x queue); record the run time of a 300-row, 4-platform fixture as the performance baseline."
+  - concern: rollback
+    action: "With no levels configured the prune exemption never fires and the interleave orders by score only; behavior otherwise matches the merged pacing PR."
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md §Apply queue notes the interleave; the list_apply_queue description is corrected in code and in docs/mcp-setup.md."
+  - concern: error_handling
+    action: "An error on one item ends that item as today (drainApplyQueue semantics); the loop raises the existing summary issue."

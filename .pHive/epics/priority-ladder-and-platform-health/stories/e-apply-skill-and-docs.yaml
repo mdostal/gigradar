@@ -1,0 +1,153 @@
+id: e-apply-skill-and-docs
+epic: priority-ladder-and-platform-health
+title: "Rewrite the apply skill around list_apply_batch and reservations, and do the epic's final docs pass"
+status: pending
+complexity: medium
+methodology: classic
+depends_on: [b-rank-key-and-apply-batch, a-stuck-report-statuses, f-daily-target]
+wave: W8
+action_id: E-01
+
+description: |
+  Objective: make the gigradar-apply skill work from core's ordered batch
+  and reservations, with the started/blocked, work-together and
+  limit-reporting protocols, and bring the architecture, T3 and MCP docs
+  and the glossary in line with what the epic shipped.
+
+  Context. Today .claude/skills/gigradar-apply/SKILL.md ("Work one
+  application at a time", ~55-105) has the agent pick work itself, call
+  check_submit, submit and record. After slices A, B and F, core owns the
+  order (list_apply_batch), the day's budget (reserve_apply_slots), stuck
+  reporting (report_browser_apply started/blocked) and limit evidence
+  (rate-limited fields, record_platform_limit). Skills and docs only; no
+  code path changes.
+
+  Skill changes (.claude/skills/gigradar-apply/SKILL.md):
+    1. Start: call list_apply_batch (optionally per platform). Work items in
+       the order returned; never reorder by pay or by hand.
+    2. Before opening a form: reserve_apply_slots for the items about to be
+       worked; stop on any refusal and report its reason; skip, never wait.
+    3. Report report_browser_apply status started before filling.
+    4. On a CAPTCHA, sign-in, verification, assessment or broken form:
+       report blocked with the reason, leave the T3 tab open
+       (preview_open open:true), and end the turn with a question.
+    5. Work-together protocol (a-stuck-work-together): reuse the existing
+       tab with no reload, pre-fill, hand over, check_submit, submit,
+       record_application, close the tab.
+    6. check_submit before every submit; stop when allowed is false or the
+       pacing block says the target or platform budget is used, or when a
+       workTogether field says another lane holds the gig.
+    7. Limits: when a page states a limit, report it with the notice text
+       (rate-limited fields or record_platform_limit). Never report a
+       headless error as a limit.
+    8. Record each submission at once with record_application (never refused).
+  Keep the RULE 0 block: every page in the owner's visible T3 side tab,
+  never a headless browser, never the desktop browser.
+
+  Docs pass:
+    - docs/ARCHITECTURE.md: §Match bands (~86: level vs tier vs band vs rank
+      bucket), §Apply queue (~2377: rankKey, reservations, stuck work),
+      §Rate limits (~2614: learned limits, lower limit wins, one clock),
+      §Needs-answer (~2787: stuck detection and work state),
+      §Applications ledger (~2817: precision and tags). Fill only what earlier
+      stories left out; do not duplicate.
+    - docs/t3-integration.md: the boards and daily-report apps, the RULE 0
+      open path (openInT3Tab), the work-together flow.
+    - docs/mcp-setup.md: one row per tool added in this epic (check none is missing).
+    - .pHive/CONTEXT.md glossary: level, queue priority, tier, band, rank bucket,
+      daily target, reservation, platform limit observation, stuck work.
+
+  DO:
+    - Add a docs test or extend an existing one so every tool registered in
+      src/mcp/server.ts appears in docs/mcp-setup.md (if one exists, extend it).
+    - Keep skills generic: no owner names, values, boards he prefers or targets.
+  DO NOT:
+    - Do not change any file under src/ except a docs-coverage test.
+    - Do not describe any submit mode as forbidden or unreachable; submitting
+      follows the owner's submit policy.
+    - Do not tell agents to use a headless browser, curl or the desktop browser
+      for any board, form or mailbox.
+    - Do not put owner numbers, names or employer names in skills or docs.
+
+acceptance_criteria:
+  - "The gigradar-apply skill names list_apply_batch as the source of work order and reserve_apply_slots before opening a form, and contains no instruction to order by pay."
+  - "The skill states: report started before filling; on a blocker report blocked, leave the T3 tab open and end the turn with a question."
+  - "The skill contains the work-together steps in order: reuse the tab without reload, pre-fill, hand over, check_submit, submit, record_application, close."
+  - "The skill says to stop on a check_submit refusal, on the pacing block and on a workTogether field, and that record_application is never refused."
+  - "The skill keeps the RULE 0 block unchanged."
+  - "Every tool name registered by createServer() appears in docs/mcp-setup.md (docs-coverage test)."
+  - ".pHive/CONTEXT.md defines level, queue priority, tier, band, rank bucket, daily target, reservation, platform limit observation and stuck work."
+  - "A grep of the changed skills and docs finds no dollar sign and no owner value; npm test and npm run typecheck pass."
+
+metric:
+  applies: false
+  justification: "Skill and documentation story; its effect on live slot runs is measured by the e-parallel-run gate and e-slot-cutover's metric."
+
+steps:
+  - id: research
+    description: "Read .claude/skills/gigradar-apply/SKILL.md, the five ARCHITECTURE sections, docs/t3-integration.md, docs/mcp-setup.md and .pHive/CONTEXT.md against the merged tools of slices A, B, D and F."
+    agent: researcher
+  - id: implement
+    description: "Rewrite the skill's work loop; fill the docs gaps; add the glossary terms; add or extend the docs-coverage test."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Run the docs-coverage test, npm test and npm run typecheck; grep skills and docs for owner values and forbidden instructions."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Check the skill against RULE 0, the submit-policy rule (no mode forbidden) and the stop signals; check docs match the merged code."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; this merge is the epic's ship point for slice E."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/gigradar
+  key_files:
+    - path: .claude/skills/gigradar-apply/SKILL.md
+      purpose: "The apply skill; work loop at ~55-105."
+    - path: docs/ARCHITECTURE.md
+      purpose: "Sections at ~86, ~2377, ~2614, ~2787, ~2817."
+    - path: docs/t3-integration.md
+      purpose: "Apps and RULE 0 open path."
+    - path: docs/mcp-setup.md
+      purpose: "Tool table."
+    - path: .pHive/CONTEXT.md
+      purpose: "Glossary."
+  tech_stack: [markdown, vitest]
+
+design_decisions:
+  - decision: "Agents take work order from list_apply_batch and reserve before opening a form."
+    rationale: "Core owns order and the day's budget (slices B and F); reservations are the only overshoot guarantee (design §10.6)."
+  - decision: "The skill stops on advisory signals rather than core refusing record_application."
+    rationale: "check_submit stays advisory and record_application is never refused (CLAUDE.md submit policy)."
+
+risks:
+  - severity: medium
+    description: "Agents ignore the stop signals and send past the target."
+    mitigation: "Reservations bound reserving lanes; e-parallel-run checks the would-apply list before any live switch."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "e-apply-skill-and-docs: the apply skill works from list_apply_batch plus reserve_apply_slots, with the started/blocked protocol, the work-together protocol and limit reporting; a final pass over ARCHITECTURE, t3-integration, mcp-setup and the CONTEXT glossary."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/design-discussion.md
+    relevant_excerpt: "§10.5: for a browser lane check_submit reports the limits as advisory; the skills and prompts must stop on a refusal; record_application is never refused."
+
+code_examples: []
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+  manual: []
+
+cross_cutting:
+  - concern: documentation
+    action: "ARCHITECTURE sections ~86/~2377/~2614/~2787/~2817, docs/t3-integration.md, docs/mcp-setup.md, .claude/skills/gigradar*/SKILL.md and .pHive/CONTEXT.md updated in one pass."
+  - concern: security
+    action: "Skills keep RULE 0 and never instruct headless or desktop browsing; no owner values in public docs."
+  - concern: rollback
+    action: "Docs-only; reverting restores the old skill text. The live slot prompts are unaffected until e-slot-cutover."

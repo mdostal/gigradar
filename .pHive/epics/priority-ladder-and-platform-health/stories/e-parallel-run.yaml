@@ -1,0 +1,132 @@
+id: e-parallel-run
+epic: priority-ladder-and-platform-health
+title: "User layer: read-only parallel run of the new slot prompt beside the old one, approved by the owner"
+status: pending
+complexity: small
+methodology: classic
+depends_on: [e-apply-skill-and-docs, b-owner-level-config, f-platform-limits-enforced, f-daily-target, f-employer-caps-by-level]
+wave: W8
+action_id: E-02
+
+description: |
+  Objective: prove, without sending anything new, that a slot prompt driven
+  by core would apply in level order inside every budget, by running it
+  read-only next to the old prompt and having the owner approve the result.
+
+  USER-LAYER STORY. This story changes only the owner's internal tools repo
+  (his slot prompts and their scheduler entries), which lives outside this
+  repository. No file under src/, docs/, tests or .claude/ in this repo
+  changes. Its public filing text must stay generic.
+
+  Context. The owner's live apply lane runs as several slot runs a day from
+  prompts in his own tools repo; they read a queue file the core cannot see
+  (research-raw §TOP-1). Cutover risk 2 (structured-outline Part 5) is
+  mitigated by this gate: the new prompt calls only list_apply_batch, which
+  is read-only and reserves nothing, and posts its would-apply list to the
+  thread while the old prompt keeps sending. No global submitPolicy.dryRun is
+  used (architect H18). Grill point 3 runs before this story, with the
+  owner's level, target and cap config in place.
+
+  Steps:
+    1. In the owner's tools repo, add a new slot prompt variant that, per
+       slot, calls list_apply_batch for each platform it covers and posts the
+       ordered would-apply list (gig key, level label, platform, remaining
+       budget, target remaining) to its T3 thread. It calls no write tool.
+    2. Run it beside the old prompt for at least one full day of slots.
+    3. The owner compares, per slot, the would-apply list with the old
+       prompt's real sends: is the list in level order, inside each
+       platform's budget, inside the target and the employer caps?
+    4. The owner approves or lists what is wrong; fixes go back to core
+       stories, not into the prompt.
+
+  DO:
+    - Keep the old prompt sending unchanged during the run.
+    - Record the gate result (approved or not, date, slot count) in the
+      verify record and in the owner's tools repo.
+  DO NOT:
+    - Do not call reserve_apply_slots, report_browser_apply,
+      record_application or any other write tool from the new prompt.
+    - Do not edit anything in this repository for this story.
+    - Do not write owner names, values, boards or employers into this story,
+      its verify record or its public filing.
+    - Do not turn on submitPolicy.dryRun or change the kill switch.
+    - Do not open any page in a headless or desktop browser; RULE 0 holds.
+
+acceptance_criteria:
+  - "The new prompt's tool calls over the run contain only read-only tools (checked from the thread log)."
+  - "For every slot in the run, the posted would-apply list is in non-increasing level order."
+  - "No posted list exceeds the remaining platform budget or target that list_apply_batch reported for that slot."
+  - "The owner's approval (or rejection with reasons) is recorded with the date and the number of slots compared."
+  - "This story's commit to this repository, if any, touches only its own YAML."
+
+metric:
+  applies: true
+  name: cutover.parallel_run_order_violations
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "one full day of slots"
+  source:
+    kind: manual
+    ref: "From the new prompt's thread posts, count slots whose would-apply list breaks level order or exceeds a reported budget or target"
+  verify_at: "epic close"
+  owner: tpm
+
+steps:
+  - id: research
+    description: "Read the owner's current slot prompts in his tools repo and the merged list_apply_batch output shape."
+    agent: researcher
+  - id: implement
+    description: "Add the read-only prompt variant in the owner's tools repo and schedule it beside the old one."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Run one full day; collect the posted lists and the old prompt's sends."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Owner gate: the owner compares the lists and approves or rejects with reasons."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Record the gate result; on approval, e-slot-cutover may start."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: "the owner's internal tools repo (outside this repository)"
+  key_files:
+    - path: src/mcp/tools/apply.ts
+      purpose: "list_apply_batch (read-only), the only tool the new prompt calls; read, not edited."
+  tech_stack: [mcp, t3-code, owner-prompts]
+
+design_decisions:
+  - decision: "The dry run is a prompt that calls only read-only tools, not a global dry-run flag."
+    rationale: "review-architect.md H18: a global submitPolicy.dryRun would stop the old lane too."
+
+risks:
+  - severity: high
+    description: "The cutover stops the owner's main apply lane."
+    mitigation: "This read-only gate before any switch; unleveled items drain last; the old prompt keeps sending."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "e-parallel-run (user layer): the new prompt calls only list_apply_batch and posts its would-apply list while the old prompt still sends. Manual (owner) gate."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/vertical-plan.md
+    relevant_excerpt: "Grill point 3: before e-parallel-run, a grill on the cutover with the owner's level, target and cap config in place."
+
+code_examples: []
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+  manual:
+    - "Owner gate: one full day of read-only slots compared with the old prompt's sends and approved."
+
+cross_cutting:
+  - concern: rollback
+    action: "Nothing switches in this story; removing the new prompt variant restores the prior state."
+  - concern: security
+    action: "Read-only tools only; no owner values in public text."

@@ -1,0 +1,159 @@
+id: f-daily-report-pacing
+epic: priority-ladder-and-platform-health
+title: "Daily report sections 2-4: target progress with what stopped the day, platform limits with evidence, employer holds"
+status: pending
+complexity: medium
+methodology: classic
+depends_on: [d-daily-report, f-platform-limits-ledger, f-daily-target, f-employer-caps-by-level]
+wave: W7
+action_id: F-05
+
+description: |
+  Objective: fill the daily report's pacing sections from stored facts, so
+  the owner can see how much of the target went out, which limit stopped
+  the day, each platform's budget and where it came from, and which
+  employer roles were held and why.
+
+  Context. d-daily-report built getDailyReport(day) in
+  src/lib/status/daily-report.ts, the get_daily_report / open_daily_report
+  tools, day-close snapshots in daily_report_snapshots, and the
+  screens/daily-report.js view; until now sections 2-4 show only what dev
+  knew, marked "learned limits arrive with pacing" (UI spec §2c). Layout,
+  wording and empty states come from
+  ui-spec-work-together-and-daily-report.md §2a and §2c.
+
+  Model additions (getDailyReport, each number with known: boolean):
+    target: {target: number | null, applied, byLevel: [{levelId, levelLabel, count}],
+             overBy, stoppedBy: {limitType, platform?, until?, detail} | null}
+      // stoppedBy = the latest apply_hold_events row of the day whose limit
+      // type stopped further sends (never recomputed after the fact)
+    platformLimits: [{platform, used, budget, budgetFrom: "your setting" | "learned" |
+             "learned (lower than yours)" | "default" | null, left, state: "open" | "near" | "closed" | "unknown",
+             closedUntil?, learnedHigherIgnored?,
+             evidence?: {observationId, foundAt, kind, resetAt,
+                         thirdPartyText: {source: "platform notice", text}}}]
+    employerHolds: [{employerKey, employerLabel, cap: {kind, value, source}, roles:
+             [{gigKey, title, levelLabel?, state: "held" | "skipped", reason}]}]
+  The snapshot written at day close carries all three; a reconstruction of a
+  closed day reads apply_hold_events, platform_limit_observations and
+  apply_reservations.
+
+  View (screens/daily-report.js, shared components only):
+    - Section 2: hand-built SVG target bar (createElementNS), level segments
+      on the accent ramp, "No level" hatched, a target tick, "+N over target",
+      and the "Stopped by" line; "No daily target set. Ask me to set one."
+      when the target is null (that button uses the existing sendMessage path).
+    - Section 3: limitRow per platform with "Budget from", a collapsed
+      evidence row, notice text quoted, muted, length-capped, via textContent.
+      "? Limit unknown" with "—" for used and left when no limit is known.
+    - Section 4: employer holds grouped by employer with levelPill and reason.
+
+  DO:
+    - Read stopping causes from apply_hold_events; never infer them.
+    - Mark data-metric attributes on the tile and section 2 count from one
+      model field (parity with the summary tile).
+    - Extend the render-coverage fixtures: limit, target and cap fixtures,
+      and an empty day.
+  DO NOT:
+    - Do not use innerHTML; third-party text only via textContent.
+    - Do not show 0 for an unknown number; "—" with a word.
+    - Do not add write controls other than the existing ask-the-agent button.
+    - Do not import src/app from src/mcp; no Next route.
+    - Do not put employer names, owner targets or limits in fixtures (invented only).
+    - Do not change enforcement, ordering or the submit policy.
+
+acceptance_criteria:
+  - "For a fixture day with a target, three levels and one platform hit, the model's target.applied equals the count of recorded submissions that day and stoppedBy names the platform hit from apply_hold_events."
+  - "The summary tile count and section 2 count render from the same data-metric value (parity test)."
+  - "A platform with only config shows budgetFrom 'your setting' and no evidence row; a learned lower value shows 'learned (lower than yours)' with collapsed evidence."
+  - "Notice text containing markup renders as literal text inside the evidence row (render test)."
+  - "A platform with no limit known shows the unknown state with dashes, never 0."
+  - "Employer holds group by employer and each role shows its stored reason."
+  - "A closed day's snapshot and its reconstruction produce deep-equal sections 2-4 over fixtures."
+  - "The no-innerHTML static scan passes; render coverage passes for full and empty fixtures; npm test and npm run typecheck pass."
+
+metric:
+  applies: true
+  name: report.days_with_unexplained_stop
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "14d post-merge"
+  source:
+    kind: manual
+    ref: "For each closed day in the window, read get_daily_report; count days where applied is below a set target while stoppedBy is null"
+  verify_at: "14d post-merge"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read src/lib/status/daily-report.ts and its snapshot code, screens/daily-report.js, limitRow.js, levelPill.js, src/lib/store/apply-hold-events.ts, platform-limits.ts and apply-reservations.ts; read UI spec §2a and §2c."
+    agent: researcher
+  - id: implement
+    description: "Add the three model sections, include them in the snapshot and reconstruction, and render sections 2-4 with shared components."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Model tests over fixtures, snapshot vs reconstruction, render coverage with limit/target/cap fixtures and an empty day, textContent test, parity test, static scan."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Impl-audit: third-party text only in thirdPartyText and textContent; known flags honored; no write controls added."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; owner screenshots at two widths and two themes are recorded after ship."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/gigradar
+  key_files:
+    - path: src/lib/status/daily-report.ts
+      purpose: "getDailyReport and snapshots from d-daily-report: gains target, platformLimits, employerHolds."
+    - path: src/mcp/apps/ui/screens/daily-report.js
+      purpose: "Sections 2-4 rendering."
+    - path: src/mcp/apps/ui/components/limitRow.js
+      purpose: "Shared platform-limit row (slice 0)."
+    - path: src/lib/store/apply-hold-events.ts
+      purpose: "Source of stoppedBy and employer holds."
+    - path: src/lib/store/platform-limits.ts
+      purpose: "Evidence rows."
+  tech_stack: [typescript, javascript, happy-dom, vitest]
+
+design_decisions:
+  - decision: "stoppedBy is read from apply_hold_events, never recomputed."
+    rationale: "design §10.4: which limit stopped the day is a stored fact, so a past day reads the same later."
+  - decision: "Notice text travels only in thirdPartyText and renders only via textContent."
+    rationale: "Security cross-cutting concern: third-party text is data, never markup or instructions."
+
+risks:
+  - severity: low
+    description: "Report numbers drift from Boards or the target tool."
+    mitigation: "One model field per number; data-metric parity test; snapshots at day close."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/ui-spec-work-together-and-daily-report.md
+    relevant_excerpt: "§2a sections 2 Daily target, 3 Platform limits, 4 Employer holds; Budget from says which number won; §2c empty and unknown states."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "f-daily-report-pacing: Tests: render with limit, target and cap fixtures; notice text only through textContent; a snapshot carries the sections."
+
+code_examples: []
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+  manual:
+    - "Owner: open_daily_report in T3 at two widths and two themes, screenshots in the verify record (after ship)."
+
+cross_cutting:
+  - concern: security
+    action: "Impl-audit (third-party text) recorded; textContent only; no innerHTML (static scan)."
+  - concern: rollback
+    action: "With no target, no observations and no holds, sections 2-4 show the documented empty states; reverting restores the slice D placeholders."
+  - concern: performance
+    action: "Three indexed reads per report day; record report build time for a busy fixture day as the performance baseline."
+  - concern: documentation
+    action: "docs/t3-integration.md describes sections 2-4; .claude/skills/gigradar/SKILL.md maps 'why did today stop' to get_daily_report."

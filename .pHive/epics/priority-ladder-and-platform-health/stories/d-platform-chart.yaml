@@ -1,0 +1,160 @@
+id: d-platform-chart
+epic: priority-ladder-and-platform-health
+title: "Applications-by-platform chart model and accessible horizontal bar chart on Boards"
+status: pending
+complexity: medium
+methodology: classic
+depends_on: [d-boards-app-stuck-lights]
+wave: W4
+action_id: D-4
+
+description: |
+  Objective: add `platformLevelChartModel({rows, levels?, groupBy, range, day?})`
+  in `src/lib/metrics/` and render it on Boards as horizontal bars built with
+  `createElementNS`, with Unknown always last, a hidden data table equal to the
+  bars, and one color until priority levels exist.
+
+  Context. Analytics already derives a platform dimension per application at read
+  time (`withApplicationDimensions()` in
+  `src/lib/metrics/application-dimensions.ts:75`, used by
+  `get_analytics_scoreboard`). In slice D the chart reads those dimensions; slice
+  C switches it to stored tags and slice B adds level segments. The model takes
+  all three inputs from the start, so no later slice reworks it (vertical-plan
+  decision 1). The `platformLevelChart` component shell exists from
+  `s0-shared-components`.
+
+  DO:
+  - Create `src/lib/metrics/platform-level-chart.ts` exporting
+    `platformLevelChartModel({rows, levels?, groupBy: "applied-on" |
+    "found-on", range: {from, to}, day?})` returning
+    `{rows: [{key, label, total, segments: [{levelId | null, count}]}],
+    unknownLast: true, multiTagNote, totalApplications}`. In D, `rows` come
+    from `withApplicationDimensions()`'s `platform` bucket; only `applied-on` is
+    used; `levels` is absent, so every row has one segment.
+  - An application with several platforms counts once on each; the model sets
+    `multiTagNote` to say totals can exceed the number of applications.
+  - "Unknown" is its own row, always last, never merged into "Other".
+  - Days and ranges use the owner's local day in `profile.timezone`.
+  - Add `chart` (range default: the last 7 local days) to the
+    `open_board_health` payload and render it on Boards with the
+    `platformLevelChart` component: bars via `createElementNS`, the footer note,
+    a visually hidden `<table>` with the same numbers, and `role="img"` with an
+    aria sentence ("Applications by platform, last 7 days: ...").
+  - Single color (the accent token) until slice B; the legend says "Set priority
+    levels to break this down."
+
+  DO NOT:
+  - Do not add a second platform mapping; reuse `withApplicationDimensions` and
+    `platformForUrl` (grill H14).
+  - Do not change `get_analytics_scoreboard`, `/applied` or `get_apply_tally`
+    output.
+  - Do not add level colors, level segments or the Found on toggle (slices B
+    and C).
+  - Do not build SVG from strings or use `innerHTML`.
+  - Do not put pay amounts, owner thresholds or employer names in the chart or
+    fixtures.
+
+acceptance_criteria:
+  - "Model tests cover no levels, an application with two platforms (counted on both, multiTagNote set), and an application with no platform (Unknown row, last)."
+  - "Unknown is never merged into Other, even when it is the largest row (test)."
+  - "A render test asserts the hidden table's cells equal the bar values for one fixture."
+  - "The chart root has role='img' and an aria sentence; bars are created with createElementNS (static scan finds no SVG string)."
+  - "get_analytics_scoreboard and get_apply_tally return the same output before and after (regression test)."
+  - "`npm test` and `npm run typecheck` pass."
+
+metric:
+  applies: true
+  name: chart.hidden_table_mismatches
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "story integrate step"
+  source:
+    kind: manual
+    ref: "Render the Boards fixture; count rows where the hidden table value differs from the bar's data value."
+  verify_at: "story integrate step"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read application-dimensions.ts, listApplicationLedger, the platformLevelChart component shell, and the analytics scoreboard tests for the regression baseline."
+    agent: researcher
+  - id: implement
+    description: "Model module, payload field on open_board_health, chart rendering in the component and Boards."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Model cases, Unknown last, hidden-table parity, accessibility attributes, analytics regression."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Impl-audit: no innerHTML, no second mapping, no owner values."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; ships in the D PR."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  key_files:
+    - path: src/lib/metrics/platform-level-chart.ts
+      purpose: "New model"
+    - path: src/lib/metrics/application-dimensions.ts
+      purpose: "withApplicationDimensions (line 75): the D input"
+    - path: src/mcp/apps/ui/components/platformLevelChart.js
+      purpose: "Chart builder from s0-shared-components"
+    - path: src/mcp/apps/ui/screens/boards.js
+      purpose: "Chart placement under the lights"
+    - path: src/mcp/apps/register.ts
+      purpose: "open_board_health payload gains chart"
+    - path: src/mcp/tools/analytics.ts
+      purpose: "get_analytics_scoreboard, unchanged (regression)"
+  tech_stack: "TypeScript, SVG via createElementNS, vitest, happy-dom"
+
+design_decisions:
+  - decision: "One model with rows, levels and groupBy inputs from the start."
+    rationale: "Vertical-plan decision 1: C and B extend inputs without reworking the model."
+  - decision: "Multi-platform applications count on each platform with a footer note."
+    rationale: "Outline: the footer states the multi-tag rule, so totals are not mistaken for application counts."
+
+risks:
+  - severity: low
+    description: "Read-time dimensions disagree with the tags slice C stores."
+    mitigation: "c-chart-found-on switches the source and footnotes rows recorded before tagging."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "d-platform-chart: Unknown is always the last row, never merged into Other; the footer states the multi-tag rule; a hidden data table sits beside the chart; role='img' with an aria sentence. Single color until slice B."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/vertical-plan.md
+    relevant_excerpt: "D ships before C and B, so its chart starts plain: one bar per apply platform from the read-time dimensions, in a single color."
+
+code_examples:
+  - path: src/lib/metrics/application-dimensions.ts
+    note: "The D input: the platform bucket per application."
+    snippet: |
+      export function withApplicationDimensions(
+        applications: readonly ApplicationLedgerEntry[],
+        gigs: readonly StoredGig[],
+      ): AnalyticsApplication[] {
+        const gigsByKey = new Map(gigs.map((gig) => [gig.key, gig]));
+        const bucket = (value?: string | null) => [value?.trim() || "Unknown"];
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+
+cross_cutting:
+  - concern: accessibility
+    action: "role='img' with an aria sentence and a visually hidden data table; labels on a separate line at phone width."
+  - concern: security
+    action: "SVG built only with createElementNS; labels through textContent."
+  - concern: performance
+    action: "One pass over the ledger for the range; hundreds of rows."
+  - concern: documentation
+    action: "ARCHITECTURE.md metrics section: platformLevelChartModel and its multi-tag rule."
+  - concern: rollback
+    action: "Revert the PR; Boards renders without the chart."

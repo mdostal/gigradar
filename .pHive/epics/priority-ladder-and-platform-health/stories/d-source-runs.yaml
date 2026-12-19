@@ -1,0 +1,170 @@
+id: d-source-runs
+epic: priority-ladder-and-platform-health
+title: "source_runs: one row per source per scan, for the scheduler and run_scan"
+status: pending
+complexity: medium
+methodology: classic
+depends_on: []
+wave: W4
+action_id: D-1
+
+description: |
+  Objective: record one `source_runs` row per source per scan, written by the
+  runner for both scheduled scans and `run_scan`, with an outcome that never calls
+  a headless 403/429 a failure and a `complete` flag that is NULL unless the
+  source can say it read every page.
+
+  Context. `scan_cycles` (`src/lib/store/scan-cycles.ts`, `schema.ts:727`) keeps
+  one row per cycle, so nothing shows whether a given board was read on a given
+  day. Board health (`d-board-health-model`) needs per-source history. The model
+  is `tracker_runs` (`src/lib/store/tracker-runs.ts`, DDL in
+  `src/lib/store/schema.ts` `TRACKER_RUNS_SQL`). The runner's per-source loop is
+  in `runRadar()` (`src/lib/apply/runner.ts:~493`), and its errors carry
+  `needsVerification` and `outcome: "needs-sign-in"` (`SourceScanError`, line
+  164).
+
+  DO:
+  - Add `source_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT NOT
+    NULL, cycle_id INTEGER NULL, ran_at TEXT NOT NULL, outcome TEXT NOT NULL CHECK
+    (outcome IN ('ok','partial','headless-blocked','needs-sign-in','failed')),
+    fetched INTEGER, new INTEGER, passed INTEGER, complete INTEGER NULL,
+    error_class TEXT NULL) STRICT` with an index on `(source_id, ran_at)` in
+    `schema.ts`.
+  - Create `src/lib/store/source-runs.ts` with `recordSourceRun()` and
+    `listSourceRuns({sourceId?, since?, until?})`, following `tracker-runs.ts`;
+    export from `src/lib/store/index.ts`.
+  - In `runRadar()`, write one row per enabled source per call: counts from the
+    fetch, the gate and `recordScan`'s inserts. Map errors: a verification
+    challenge or HTTP 403/429 from a headless fetch gives `headless-blocked`; a
+    `needs-sign-in` outcome gives `needs-sign-in`; anything else gives `failed`
+    with a core `error_class` (never the raw message or page text).
+  - Add an optional `fetchWithCoverage?(cfg, profile, credential?):
+    Promise<{gigs: Gig[]; complete: boolean | null}>` to `Source`
+    (`src/lib/sources/source.ts`). The runner uses it when present and stores
+    `complete` as 1, 0 or NULL; otherwise it calls `fetch()` and stores NULL.
+  - Link rows to the cycle: `cycle_id` from `recordScanCycle()` where the caller
+    (`src/scheduler/index.ts`, `src/mcp/tools/ops.ts:56`) has it, else NULL.
+
+  DO NOT:
+  - Do not change any source adapter (board-adapter-fixes makes sources report
+    `complete`).
+  - Do not record `failed` for a headless 403/429 or a verification page; RULE 0
+    says a headless result says nothing about a signed-in board.
+  - Do not store page text, URLs with session tokens, or raw error messages.
+  - Do not change `scan_cycles`, `tracker_runs` or `adapter_runs`.
+  - Do not make tests hit the network; use fixture sources.
+
+acceptance_criteria:
+  - "source_runs exists in schema.ts with the outcome CHECK and complete as a nullable integer."
+  - "A runner test over two fixture sources writes exactly two rows per runRadar call, for both a scheduler-style and a run_scan-style caller."
+  - "A fixture source throwing an HTTP 403 or 429, or a VerificationChallengeError, writes outcome 'headless-blocked', never 'failed' (test)."
+  - "A needs-sign-in error writes 'needs-sign-in'; other errors write 'failed' with a core error_class and no raw message (test)."
+  - "A source with fetchWithCoverage returning complete true, false and null writes 1, 0 and NULL; a plain fetch source writes NULL (test)."
+  - "`npm test`, `npm run typecheck` and `npm run eval:apply` pass."
+
+metric:
+  applies: true
+  name: source_runs.rows_per_source_per_scan
+  direction: up
+  unit: ratio
+  baseline: 0
+  target: 1.0
+  window: "7d post-merge"
+  source:
+    kind: manual
+    ref: "On the owner's store: rows in source_runs for the last 7 days divided by (scan_cycles in those days times enabled sources)."
+  verify_at: "7d post-merge"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read runRadar's per-source loop and error handling, recordScanCycle callers, tracker-runs.ts, and how VerificationChallengeError and needs-sign-in reach SourceScanError."
+    agent: researcher
+  - id: implement
+    description: "DDL, source-runs.ts store, runner writes with the outcome mapping, optional fetchWithCoverage on Source, cycle_id wiring."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Rows per source per scan for both callers, each outcome mapping, complete values, no raw message stored."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Check RULE 0 outcome mapping, no adapter edits, no page text stored."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; ships in the D PR."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  key_files:
+    - path: src/lib/store/source-runs.ts
+      purpose: "New store module"
+    - path: src/lib/store/tracker-runs.ts
+      purpose: "Reference pattern"
+    - path: src/lib/store/schema.ts
+      purpose: "source_runs DDL beside TRACKER_RUNS_SQL"
+    - path: src/lib/apply/runner.ts
+      purpose: "runRadar per-source loop (~493) and SourceScanError (164)"
+    - path: src/lib/sources/source.ts
+      purpose: "Source interface gains optional fetchWithCoverage"
+    - path: src/mcp/tools/ops.ts
+      purpose: "run_scan caller (line 56)"
+  tech_stack: "TypeScript, node:sqlite STRICT tables, vitest"
+
+design_decisions:
+  - decision: "complete comes from an optional fetchWithCoverage method; NULL otherwise."
+    rationale: "Additive to the Source plugin contract; no existing adapter changes, and NULL honestly means 'can't tell' (architect (e))."
+  - decision: "Headless 403/429 and verification pages map to headless-blocked."
+    rationale: "RULE 0 and design U6: a headless result says nothing about a signed-in board."
+  - decision: "scan_cycles stays the cycle-level row."
+    rationale: "Grill P4: source_runs follows tracker_runs, scan_cycles stays cycle-level."
+
+risks:
+  - severity: low
+    description: "A per-source write slows a scan."
+    mitigation: "One insert per source per scan; negligible at single-user scale."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/review-architect.md
+    relevant_excerpt: "(e) Health history: a source_runs table modeled on tracker_runs; complete INTEGER NULL, where the source says whether it read every page, and NULL means it can't tell. Written by the runner for the scheduler and for run_scan."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "d-source-runs: a headless 403/429 maps to headless-blocked, never failed."
+
+code_examples:
+  - path: src/lib/store/tracker-runs.ts
+    note: "The pattern to follow."
+    snippet: |
+      // One row per run of a status tracker (#289). Counts, gig keys and a
+      // src/lib-authored error message only: never a row's text from the board,
+      // never a config value.
+      export type TrackerRunOutcome = "ok" | "partial" | "parse-failed" | "needs-sign-in" | "needs-human" | "failed";
+  - path: src/lib/apply/runner.ts
+    note: "The error shape the outcome mapping reads."
+    snippet: |
+      interface SourceScanError {
+        sourceId: string;
+        message: string;
+        needsVerification?: boolean;
+        blockedUrl?: string;
+        outcome?: "needs-sign-in";
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: data-migration
+    action: "Additive CREATE TABLE IF NOT EXISTS source_runs; no backfill; days before it existed read as no data."
+  - concern: error-handling
+    action: "A failed row insert is logged with a core string and never fails the scan."
+  - concern: performance
+    action: "Index (source_id, ran_at) for per-day reads by board health."
+  - concern: documentation
+    action: "ARCHITECTURE.md: source_runs beside scan_cycles and tracker_runs; Source.fetchWithCoverage in the Source contract."
+  - concern: rollback
+    action: "Revert the PR; the table stays and goes unread."

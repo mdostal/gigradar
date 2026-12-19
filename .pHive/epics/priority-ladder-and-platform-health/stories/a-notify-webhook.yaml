@@ -1,0 +1,147 @@
+id: a-notify-webhook
+epic: priority-ladder-and-platform-health
+title: "Optional env-referenced webhook for error-severity issues"
+status: pending
+complexity: small
+methodology: classic
+depends_on: [a-stuck-detector-and-issues]
+wave: W2
+action_id: A1-4
+
+description: |
+  Objective: add an optional `Config.notify.webhookUrl` held as an `env:VAR_NAME`
+  reference, resolved only in the sending process, that `raiseIssue()` POSTs to
+  for every new `error` issue, so a stuck flag reaches the owner even when the
+  MCP entry disables OS notifications.
+
+  Context. The T3 plugin entry sets `GIGRADAR_DISABLE_NOTIFICATIONS=1`
+  (`src/lib/t3/plugin.ts:12`), which silences desktop notifications from the MCP
+  process. Architect (d) gives three paths to the owner: the in-band
+  `ownerAction`, the scheduler's OS notification, and this optional webhook. The
+  config stores only the reference; CLAUDE.md forbids logging, returning or
+  serializing a resolved secret.
+
+  DO:
+  - Add `notify?: { webhookUrl?: string }` to `Config` in `src/lib/types.ts` and
+    the schema in `src/lib/config/schema.ts`, refined to the pattern
+    `^env:[A-Za-z_][A-Za-z0-9_]*$` with the message "Store a reference such as
+    env:GIGRADAR_WEBHOOK_URL, never the URL".
+  - Resolve the reference only inside the send path (a new
+    `src/lib/notify/webhook.ts`), reading `process.env` at send time; never pass
+    the resolved value back to a caller.
+  - Call it from `raiseIssue()` for a genuinely new (post-dedupe) issue with
+    severity `error`, whatever `GIGRADAR_DISABLE_NOTIFICATIONS` says. POST JSON
+    `{title, kind}` only (`kind` from `context.kind`, or null).
+  - Use a short timeout (5 seconds) and swallow every failure after one log line
+    that holds no URL ("gigradar notify: webhook POST failed (status N)").
+  - Keep `readRawConfig()`, `get_config` and the config UI showing the raw
+    `env:` reference.
+
+  DO NOT:
+  - Do not log, return, store or put in an error message the resolved URL or any
+    part of it (host included).
+  - Do not send the issue message, context values, gig keys, titles or any
+    third-party text in the body.
+  - Do not let a webhook failure, timeout or missing env var break or delay
+    `raiseIssue()` beyond the timeout.
+  - Do not call the webhook for `warning` issues or for deduped repeats.
+  - Do not make tests call the network; stub `fetch`.
+
+acceptance_criteria:
+  - "The schema refuses a raw URL in notify.webhookUrl and accepts an env: reference (test)."
+  - "With the env var set and fetch stubbed, a new error issue POSTs once with a body of exactly {title, kind}; a deduped repeat and a warning issue POST nothing."
+  - "With GIGRADAR_DISABLE_NOTIFICATIONS=1 the webhook still fires."
+  - "A secret test sets a sentinel URL and asserts it appears in no console output, no raiseIssue return value, no thrown error and no MCP tool result (get_config included)."
+  - "A rejected or timed-out POST leaves raiseIssue returning the issue id normally."
+  - "An unset env var skips the POST silently, with no log line naming the variable's value."
+  - "`npm test` and `npm run typecheck` pass."
+
+metric:
+  applies: true
+  name: notify.resolved_secret_leaks
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "story integrate step"
+  source:
+    kind: manual
+    ref: "Run the secret test: count occurrences of the sentinel webhook URL across captured logs, return values, errors and tool results."
+  verify_at: "story integrate step"
+  owner: reviewer
+
+steps:
+  - id: research
+    description: "Read loadConfig/readRawConfig in src/lib/config, an existing env: reference refinement in schema.ts (~line 601), and raiseIssue's send point."
+    agent: researcher
+  - id: implement
+    description: "Add the config key and refinement, webhook.ts sender with timeout and swallow, and the raiseIssue call for new error issues."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Schema refinement, POST body shape, dedupe and severity gates, disabled-notifications flag, failure swallow, sentinel secret test."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Plan-audit and impl-audit for secret handling: the resolved value is read only in webhook.ts and never leaves it."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; ships in the A1 PR."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  key_files:
+    - path: src/lib/notify/issues.ts
+      purpose: "raiseIssue(): call the webhook after the insert of a new error issue"
+    - path: src/lib/notify/webhook.ts
+      purpose: "New sender: resolve env ref at send time, POST, swallow"
+    - path: src/lib/notify/desktop.ts
+      purpose: "Reference pattern: best-effort sender that never throws"
+    - path: src/lib/config/schema.ts
+      purpose: "notify.webhookUrl with the env: refinement (pattern at ~line 601)"
+    - path: src/lib/types.ts
+      purpose: "Config.notify type"
+    - path: src/lib/t3/plugin.ts
+      purpose: "GIGRADAR_DISABLE_NOTIFICATIONS (line 12), which must not gate the webhook"
+  tech_stack: "TypeScript, zod, global fetch with AbortController, vitest"
+
+design_decisions:
+  - decision: "Body is {title, kind} only."
+    rationale: "The receiver may be a third-party relay; the title is a fixed core string for stuck issues and kind is an enum."
+  - decision: "Resolved in the sending process at send time."
+    rationale: "CLAUDE.md secret handling: only the process that needs the value reads it, and nothing echoes it."
+
+risks:
+  - severity: medium
+    description: "A future caller logs the fetch error object, which can carry the URL."
+    mitigation: "The sender logs only a fixed string and the status code; the sentinel test pins it."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/review-architect.md
+    relevant_excerpt: "(d) Optional Config.notify.webhookUrl: 'env:VAR' sink, called by raiseIssue for error severity whatever the desktop flag says. It stores only an env: reference and is resolved only in the sending process."
+  - path: CLAUDE.md
+    relevant_excerpt: "Never log, return, or serialize a resolved secret value, anywhere. config.json only ever stores env:VAR_NAME references."
+
+code_examples:
+  - path: src/lib/config/schema.ts
+    note: "Existing env: reference refinement to mirror."
+    snippet: |
+      .regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, 'Store a reference such as "env:CIRCLEBACK_API_KEY", never the key'),
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+
+cross_cutting:
+  - concern: security
+    action: "env: reference only; resolved in webhook.ts at send time; sentinel test across logs, returns, errors and tool results."
+  - concern: error-handling
+    action: "5-second timeout; any failure is swallowed after one log line holding no URL."
+  - concern: documentation
+    action: "ARCHITECTURE.md Secrets section and the notifications section: the webhook sink, its body, and that it ignores GIGRADAR_DISABLE_NOTIFICATIONS."
+  - concern: rollback
+    action: "Revert the PR; an unset notify block is inert."

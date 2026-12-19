@@ -1,0 +1,179 @@
+id: b-rank-key-and-apply-batch
+epic: priority-ladder-and-platform-health
+title: "Lexicographic rankKey on the claim hook, sendability before sort, and a read-only list_apply_batch"
+status: pending
+complexity: large
+methodology: classic
+depends_on: [p0-pacing-pr, b-level-persistence, a-stuck-detector-and-issues]
+wave: W6
+action_id: B-03
+
+description: |
+  Objective: make every core claim take work in priority-level order, with
+  the merged pacing score ordering items inside a level, and give slot runs
+  a read-only list_apply_batch that shows the same order.
+
+  Context. dev's claimNextApplyItem (src/lib/store/apply-queue.ts, hook at
+  ~236, claim loop ~254-310) sorts candidates by an optional numeric
+  `priority`, then runs employer caps and company slots per row. After
+  p0-pacing-pr the hook also passes `meta`. This story adds a separate
+  lexicographic key rather than a weight inside scoreQueueCandidate
+  (review-architect.md (c)). When no levels are configured the order is
+  exactly today's.
+
+  Interfaces (pre-decided):
+    ClaimApplyItemInput.rankKey?: (gigKey: string, needsCheck: boolean,
+        meta: {payTop: number | null; hasDraft: boolean; createdAt: string}) => readonly number[]
+      // compared element by element, higher first; ties fall back to DRAIN_ORDER.
+      // When rankKey is absent, priority and DRAIN_ORDER behave exactly as today.
+    buildRankKey(config, opts) in src/lib/apply/queue.ts returns
+      (gigKey, needsCheck, meta) => [needsCheck ? 1 : 0, floorBlocked ? 0 : 1, levelRank, score]
+      levelRank = levels.length - index for a leveled gig, 0 for unleveled
+      floorBlocked = privatePayPriority(gig, config) < 0
+      score = scoreQueueCandidate(meta + needsCheck, gig, config, nowMs)   // merged P0 function
+      With apply.unleveled = "hold", unleveled rows are filtered out (not claimed) and
+      reported by list_apply_batch with reason "unleveled: held by config".
+    Sendability filter BEFORE the sort: platform holds and not_before (SQL, as
+      today), open stuck_work leases (skip a gig whose stuck_work row is
+      reopened/owner-cleared with lease_until > now, if the table exists),
+      employer caps and company slots (existing loop), and the platform's
+      remainingToday() budget (caller). An unsendable item is skipped, never waited on.
+    list_apply_batch({platform?: string, limit?: 1-100 default 20})  // READ_ONLY
+      -> {items: [{gigKey, platform, levelId, levelLabel, rankKey, title, company, url}],
+          budgets: [{platform, remaining, cap, holdUntil}],
+          skipped: [{gigKey, reason}],
+          target: null}   // f-daily-target fills this later
+      It reads listStuckApplications(now) (a-stuck-detector-and-issues), writes nothing and reserves nothing.
+    peekOrderedApplyItems(input, opts) in src/lib/store/apply-queue.ts: the claim's
+      SQL, filter and sort with no write, shared by claimNextApplyItem and list_apply_batch.
+
+  DO:
+    - Add rankKey to ClaimApplyItemInput and the element-wise compare in the claim.
+    - Extract the candidate select + filter + sort into peekOrderedApplyItems so
+      the claim and the batch tool cannot drift.
+    - Build the key in src/lib/apply/queue.ts and pass it from nextApplyItem
+      when apply.priorityLevels has at least one level; otherwise pass today's priority.
+    - Register list_apply_batch in src/mcp/tools/apply.ts (READ_ONLY), with
+      the EXPECTED row in src/mcp/__tests__/annotations.test.ts, the name in
+      src/mcp/__tests__/server.test.ts and a row in docs/mcp-setup.md.
+  DO NOT:
+    - Do not fold the level into scoreQueueCandidate or change its weights.
+    - Do not change DRAIN_ORDER or the no-levels path.
+    - Do not reserve, claim, or write anything from list_apply_batch, and do not
+      call sweepStuck from it.
+    - Do not touch the pacing prune, runDailyApply or the list_apply_queue
+      description (b-pacing-touch-points).
+    - Do not change evaluateAutoFire(), attemptSubmit(), the kill switch or
+      the submit caps; claims only choose what is tried.
+    - Do not put owner levels in fixtures; tests make no network calls.
+
+acceptance_criteria:
+  - "With rankKey absent, claimNextApplyItem returns items in exactly the order an unchanged existing queue test expects."
+  - "With three invented levels, a lower-level item with a draft and higher pay is claimed after a higher-level item without a draft."
+  - "Within one level, items follow scoreQueueCandidate order."
+  - "A needsCheck item is claimed before any level; a floor-blocked item after every unblocked item."
+  - "Unleveled items are claimed after every leveled item under drain-last and never claimed under hold."
+  - "An item at an employer whose cap is used, or whose gig has an open leased stuck_work row, is skipped and the next item is claimed in the same call."
+  - "list_apply_batch returns items in the same order successive claims would take them, and the apply_queue table is byte-identical before and after the call (no lease, no state change)."
+  - "list_apply_batch is pinned READ_ONLY in annotations.test.ts; npm test and npm run typecheck pass; npm run eval:apply exits 0 and is no worse than the p0-pacing-pr baseline."
+
+metric:
+  applies: true
+  name: apply.batch_level_order_inversions
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "first 3 days post-merge"
+  source:
+    kind: manual
+    ref: "Call list_apply_batch with limit 100 on the live store; count adjacent item pairs where the second item's levelRank is higher than the first's"
+  verify_at: "first cycle post-merge"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read claimNextApplyItem and DRAIN_ORDER in src/lib/store/apply-queue.ts, nextApplyItem in src/lib/apply/queue.ts as merged by p0-pacing-pr, scoreQueueCandidate in src/lib/apply/pacing.ts, and sweepStuck from a-stuck-detector-and-issues."
+    agent: researcher
+  - id: implement
+    description: "Add rankKey and peekOrderedApplyItems, buildRankKey, the stuck_work lease skip, and list_apply_batch."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Store tests (useTempDb) for key compare, absent-key identity, skip-not-wait, unleveled drain-last and hold; tool test that list_apply_batch writes nothing; annotation and registration tests; npm run eval:apply."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Verify evidence: absent key gives today's order; the batch reserves nothing; performance audit of the per-claim peek at a few hundred queued rows."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch after grill point 2 has run against what p0-pacing-pr merged."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/gigradar
+  key_files:
+    - path: src/lib/store/apply-queue.ts
+      purpose: "ClaimApplyItemInput (~220), DRAIN_ORDER (42), claim loop (~254-310); add rankKey and peekOrderedApplyItems."
+    - path: src/lib/apply/queue.ts
+      purpose: "nextApplyItem builds today's priority (~210-220); add buildRankKey."
+    - path: src/lib/apply/pacing.ts
+      purpose: "scoreQueueCandidate (merged by p0-pacing-pr): the within-level score."
+    - path: src/mcp/tools/apply.ts
+      purpose: "Register list_apply_batch next to list_apply_queue."
+    - path: src/mcp/__tests__/annotations.test.ts
+      purpose: "EXPECTED row list_apply_batch: READ_ONLY."
+  tech_stack: [typescript, node-sqlite, zod, vitest]
+
+design_decisions:
+  - decision: "Ordering is rankKey = [needsCheck, notFloorBlocked, levelRank, score], compared lexicographically."
+    rationale: "review-architect.md (c): a weight inside the WIP score would couple every future weight change to the level ladder."
+  - decision: "Sendability is filtered before the sort; unsendable items are skipped, never waited on."
+    rationale: "Architect U2: a top-level item that cannot go now must not stall the lane."
+  - decision: "One shared peekOrderedApplyItems feeds both the claim and list_apply_batch."
+    rationale: "The batch shown to slot runs must equal what core would claim (risk 9 style drift)."
+
+risks:
+  - severity: medium
+    description: "Rebase collisions with p0-pacing-pr in apply-queue.ts and queue.ts."
+    mitigation: "Starts only after p0-pacing-pr merges; the dispatcher's rebase-order note applies."
+  - severity: low
+    description: "The stuck_work table does not exist yet if a-stuck-work-together has not merged."
+    mitigation: "The lease filter is guarded by a table-exists check and is a no-op without the table."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/review-architect.md
+    relevant_excerpt: "(c) Mechanism: ClaimApplyItemInput gains rankKey compared element by element; absent key behaves exactly as today; list_apply_batch reserves nothing."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "b-rank-key-and-apply-batch: sendability (holds, not_before, company caps, budget, open stuck_work leases) is filtered before the sort; list_apply_batch reads derived stuck items and writes nothing."
+
+code_examples:
+  - path: src/lib/store/apply-queue.ts
+    description: "Today's numeric sort, which rankKey generalizes."
+    snippet: |
+      const priority = input.priority;
+      const ordered = priority
+        ? candidates.map((row) => ({ row, rank: priority(row.gig_key, row.needs_check === 1) }))
+          .sort((a, b) => b.rank - a.rank).map(({ row }) => row)
+        : candidates;
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - npm run eval:apply
+  manual: []
+
+cross_cutting:
+  - concern: performance
+    action: "peekOrderedApplyItems computes one key per candidate per call: O(queue) per claim at hundreds of rows; record a performance-audit baseline (claim latency at 500 queued rows) in the PR."
+  - concern: rollback
+    action: "No levels configured means rankKey is not passed and claims follow today's priority/DRAIN_ORDER; a test pins it."
+  - concern: security
+    action: "list_apply_batch is READ_ONLY and returns level labels, never rate thresholds."
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md §Apply queue (~2377) documents rankKey and the skip rule; docs/mcp-setup.md gets the list_apply_batch row."
+  - concern: error_handling
+    action: "A gig row missing for a queued item gives levelRank 0 and score from meta only; the claim never throws on one bad row."

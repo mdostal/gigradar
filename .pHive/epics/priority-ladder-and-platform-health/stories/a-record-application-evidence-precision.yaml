@@ -1,0 +1,166 @@
+id: a-record-application-evidence-precision
+epic: priority-ladder-and-platform-health
+title: "record_application keeps late evidence, stores date-only submissions as day precision, and counts caps by local day"
+status: pending
+complexity: medium
+methodology: classic
+depends_on: []
+wave: W2
+action_id: A1-6
+
+description: |
+  Objective: fix three ledger bugs in `recordApplication()` with failing tests
+  first: a retry fills empty evidence without replacing known values, a date-only
+  submission is stored with `day` precision at the start of the owner's local day,
+  and cap counting counts a day-precision row on any window its local day
+  overlaps.
+
+  Context. In `src/lib/store/applications.ts`, the retry branch of
+  `recordApplication()` (~lines 216-231, the `existing && (existing.channel !==
+  "unknown" || ...)` block) only fills `sent_from`, `ats_url`, `board_url` and
+  `tailored_resume_id`, so a later record that brings a confirmation and a real
+  time is dropped. A date-only `submittedAt` becomes 00:00Z, which falls on the
+  previous local day west of UTC. `countRecentApplications()` (~line 710)
+  counts only rows with `date_known = 1` inside a trailing 24-hour window. The
+  existing `date_known` column (whether any date is known) stays; the new
+  `submitted_precision` says how precise a known date is.
+
+  DO:
+  - Write three failing tests first in
+    `src/lib/store/__tests__/application-ledger.test.ts` (or a new
+    `application-precision.test.ts` beside it), run them red, then fix:
+    1. A sync marks the gig applied and records a date only; a later record for
+       the same gig brings a confirmation and an instant. Expect the confirmation
+       stored and the time upgraded.
+    2. A record with no time after `setStatus(..., "applied")` must not turn the
+       observation time into a known instant.
+    3. A date-only `submittedAt` (YYYY-MM-DD) must land on that local day in
+       `profile.timezone`, not the previous one.
+  - In the retry branch, fill each of `confirmation`, `resume_used`,
+    `answers_used` and `cover_letter_used` only when the stored value is NULL;
+    never replace a known value.
+  - Add `applications.submitted_precision TEXT NOT NULL DEFAULT 'instant'
+    CHECK (submitted_precision IN ('instant','day'))` in `schema.ts` and through
+    `ensureColumn()` in `src/lib/store/db.ts`.
+  - Store a date-only value as the start of that day in `profile.timezone` with
+    precision `day`. A later instant on the same local day upgrades the row to
+    `instant` with that time; an instant on another day does not move it.
+  - In cap counting (`countRecentApplications` and its callers), count a
+    `day`-precision row whenever its local day overlaps the window.
+  - Pass the timezone in from the caller (config), not read inside the store from
+    a global.
+
+  DO NOT:
+  - Do not invent a time of day for a date-only record.
+  - Do not remove or repurpose `date_known`.
+  - Do not ever refuse `record_application` (CLAUDE.md); these changes only
+    affect what is stored.
+  - Do not change the submit policy, `evaluateAutoFire()` or `attemptSubmit()`.
+  - Do not rewrite stage history beyond what `setKnownSubmissionDate()` already
+    does.
+
+acceptance_criteria:
+  - "The three regression tests exist, fail on the pre-fix code (shown in the PR description or verify record), and pass after the fix."
+  - "A retry fills NULL confirmation, resume_used, answers_used and cover_letter_used, and a test shows a known value is never replaced."
+  - "submitted_precision exists in schema.ts and is added by ensureColumn() to an existing database; old rows read as 'instant'."
+  - "A date-only record in a timezone west of UTC is stored on its own local day with precision 'day'; a later same-day instant upgrades it to 'instant'."
+  - "countRecentApplications counts a day-precision row whose local day overlaps the window, as covered by a test at the window edge."
+  - "`npm test`, `npm run typecheck` and `npm run eval:apply` pass."
+
+metric:
+  applies: true
+  name: ledger.precision_regressions_failing
+  direction: down
+  unit: count
+  baseline: 3
+  target: 0
+  window: "story integrate step"
+  source:
+    kind: manual
+    ref: "Run the three named regression tests; count failures (3 before the fix, 0 after)."
+  verify_at: "story integrate step"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Trace recordApplication's retry branch, date_known handling, setKnownSubmissionDate, the setStatus applied path, and every caller of countRecentApplications (reserveApplicationSubmission included)."
+    agent: researcher
+  - id: implement
+    description: "Write the three tests red, then the retry fill, the precision column and storage rule, and the cap overlap rule."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Run the three regressions green plus the fill-never-replace test, migration test and window-edge cap test."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Verify evidence: red then green; record_application is never refused; no invented times."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; ships in the A1 PR."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  key_files:
+    - path: src/lib/store/applications.ts
+      purpose: "recordApplication (line 188), retry branch (~216-231), setKnownSubmissionDate (305), countRecentApplications (710), reserveApplicationSubmission (786)"
+    - path: src/lib/store/schema.ts
+      purpose: "applications table (~line 290) gains submitted_precision"
+    - path: src/lib/store/db.ts
+      purpose: "ensureColumn for submitted_precision"
+    - path: src/lib/store/__tests__/application-ledger.test.ts
+      purpose: "Existing ledger tests; reference pattern and home for the regressions"
+    - path: src/lib/apply/zoned-time.ts
+      purpose: "Existing timezone helpers to reuse for local-day boundaries"
+  tech_stack: "TypeScript, node:sqlite, Intl time zones, vitest"
+
+design_decisions:
+  - decision: "A retry fills NULL evidence and never replaces known evidence."
+    rationale: "Grill H11 narrowed the rule to exactly this."
+  - decision: "Day precision is stored at the start of the local day in profile.timezone."
+    rationale: "Grill H12: no invented time, and the row counts on its true local day."
+  - decision: "submitted_precision is added beside date_known."
+    rationale: "date_known answers 'is any date known'; precision answers 'how precise'; merging them would change existing readers."
+
+risks:
+  - severity: medium
+    description: "Cap counting changes for day-precision rows near a window edge and allows or blocks one more send."
+    mitigation: "The overlap rule counts conservatively (a row counts whenever its day overlaps), so it can only block, never over-send."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "a-record-application-evidence-precision: three failing tests come first; a new submitted_precision (instant | day) stores a date-only value as the start of the day in profile.timezone."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/design-discussion.md
+    relevant_excerpt: "H11: three failing tests first; a retry fills NULL evidence, never replaces known evidence. H12: submitted_precision, start of the local day, no invented time."
+
+code_examples:
+  - path: src/lib/store/applications.ts
+    note: "The retry branch that drops the late confirmation."
+    snippet: |
+      if (existing && (existing.channel !== "unknown" || details.channel === "unknown")) {
+        // A retry never rewrites the evidence, but it may supply the address or URLs nobody knew.
+        const fill = {
+          sent_from: existing.sent_from ?? sentFrom,
+          ats_url: existing.ats_url ?? urls.atsUrl,
+          board_url: existing.board_url ?? urls.boardUrl,
+          tailored_resume_id: existing.tailored_resume_id ?? tailoredResumeId,
+        };
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: data-migration
+    action: "Additive submitted_precision column with default 'instant' in schema.ts and ensureColumn(); no backfill of old rows."
+  - concern: documentation
+    action: "ARCHITECTURE.md ledger section (§2817): retry fill rule, submitted_precision, local-day cap counting."
+  - concern: error-handling
+    action: "An unparseable submittedAt keeps today's error; record_application is never refused for precision reasons."
+  - concern: rollback
+    action: "Revert the PR; the column stays and reads as 'instant'."

@@ -1,0 +1,143 @@
+id: a-imports-assessed
+epic: priority-ladder-and-platform-health
+title: "Imported and URL-created gigs get a real tier from assessGig"
+status: pending
+complexity: medium
+methodology: classic
+depends_on: [a-assess-gig-check-submit]
+wave: W2
+action_id: A1-8
+
+description: |
+  Objective: run `assessGig()` on every gig the import paths create, so no
+  imported gig lands at "yellow, score 0" without a reason, and a title-only gig
+  is labelled `assessment: "title-only"`.
+
+  Context. Gigs created outside a scan are inserted through `ensureGig()`
+  (`src/lib/store/gigs.ts:508`) with no gate or tier: by `gigForListing()`
+  (`src/lib/store/applications.ts:658`, used by `importApplications` and
+  `gigForApplicationUrls`) and by tracker reconciliation
+  (`src/lib/trackers/reconcile.ts:~285`, behind `import_tracker_rows`).
+  `import_source_snapshot` goes through `importSourceSnapshot()` in
+  `src/lib/apply/runner.ts:174`, which already evaluates through the runner and so
+  picks up `assessGig()` from the previous story; this story adds a test for it.
+  The store must not load config itself, so the assessment is passed in.
+
+  DO:
+  - Add an optional `assess?: (gig: Gig) => GigAssessment` to the options of
+    `gigForListing()`, `gigForApplicationUrls()`, `importApplications()` and the
+    tracker reconcile path that calls `ensureGig()`. When given, the new gig is
+    stored with the assessed tier, band and score in the same transaction.
+  - Pass `assess = (gig) => assessGig(gig, config)` from the tool layer:
+    `record_application` and `import_applications`
+    (`src/mcp/tools/applications.ts`) and `import_tracker_rows`
+    (`src/mcp/tools/ops.ts:317`).
+  - Store `assessment: "title-only"` with a reason for a gig with no description,
+    in the gig's existing reasons/notes field used by `explain_gate`.
+  - Add a test that `import_source_snapshot` output carries real tiers.
+
+  DO NOT:
+  - Do not re-assess gigs already stored at yellow 0 (deferred in the vertical
+    plan; a later story).
+  - Do not load config inside `src/lib/store`.
+  - Do not change gate or tier logic, or `assessGig()` itself.
+  - Do not call an LLM or the network on import.
+  - Do not change any tool's `readOnlyHint`.
+
+acceptance_criteria:
+  - "import_applications with a new listing URL and a description stores the gig with the tier, band and score assessGig returns (test)."
+  - "A title-only import stores assessment 'title-only' with a reason visible through explain_gate (test)."
+  - "import_tracker_rows that creates a gig stores an assessed tier (test)."
+  - "record_application for an unknown URL stores the new gig with an assessed tier (test)."
+  - "import_source_snapshot stores real tiers (test)."
+  - "No test finds a newly imported gig at yellow with score 0 and no reason."
+  - "`npm test`, `npm run typecheck` and `npm run eval:apply` pass."
+
+metric:
+  applies: true
+  name: imports.unassessed_yellow_zero
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "14d post-merge"
+  source:
+    kind: manual
+    ref: "Through list_gigs on the owner's store: count gigs first seen after the merge date under an import or tracker source with tier yellow, score 0 and no assessment reason."
+  verify_at: "14d post-merge"
+  owner: tester
+
+steps:
+  - id: research
+    description: "List every ensureGig call outside the scan path and the tool that reaches it; confirm importSourceSnapshot's path through evaluateBatch; find the field explain_gate reads reasons from."
+    agent: researcher
+  - id: implement
+    description: "Add the assess option, write tier/band/score on insert, pass assessGig from the three tools, label title-only."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "One test per import path plus title-only and the yellow-0 guard."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Check the store stays config-free, no logic change in assessGig, and no network on import."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; ships in the A1 PR."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  key_files:
+    - path: src/lib/store/applications.ts
+      purpose: "gigForListing (658), importApplications (507), gigForApplicationUrls (685)"
+    - path: src/lib/trackers/reconcile.ts
+      purpose: "ensureGig call (~285) behind import_tracker_rows"
+    - path: src/lib/store/gigs.ts
+      purpose: "ensureGig (508)"
+    - path: src/mcp/tools/applications.ts
+      purpose: "record_application (58) and import_applications (94) pass assess"
+    - path: src/mcp/tools/ops.ts
+      purpose: "import_tracker_rows (317) and import_source_snapshot (346)"
+    - path: src/lib/apply/assess.ts
+      purpose: "assessGig from a-assess-gig-check-submit"
+  tech_stack: "TypeScript, node:sqlite, vitest"
+
+design_decisions:
+  - decision: "The assessment is injected as a callback from the tool layer."
+    rationale: "src/lib/store stays config-free; the tools already hold the loaded config."
+  - decision: "Title-only gigs are labelled, not guessed."
+    rationale: "Grill H4: title-only imports stay unleveled with that reason later in slice B."
+
+risks:
+  - severity: low
+    description: "A caller forgets to pass assess and a gig lands unassessed."
+    mitigation: "The guard test over every import tool catches a missing callback."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "a-imports-assessed: gigForListing, gigForApplicationUrls and the import_applications, import_tracker_rows and import_source_snapshot tools run assessGig. A title-only gig carries assessment: 'title-only'."
+
+code_examples:
+  - path: src/lib/store/applications.ts
+    note: "The insert that today carries no tier."
+    snippet: |
+      const sourceId = row.sourceId ?? "import";
+      const externalId = row.externalId ?? createHash("sha256").update(identity).digest("hex").slice(0, 16);
+      const made = ensureGig({ sourceId, externalId, title: row.title.trim(), company: row.company?.trim() || undefined, url: row.url }, { db });
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/mcp-setup.md rows for import_applications and import_tracker_rows: new gigs are assessed; ARCHITECTURE.md ledger section notes title-only labelling."
+  - concern: data-migration
+    action: "None: uses existing gig columns; old yellow-0 imports are not touched (deferred)."
+  - concern: rollback
+    action: "Revert the PR; imports return to unassessed inserts."

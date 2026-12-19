@@ -1,0 +1,247 @@
+id: p0-pacing-pr
+epic: priority-ladder-and-platform-health
+title: "Carve the in-progress pacing and ranking work out of the main checkout into its own reviewed PR"
+status: pending
+complexity: large
+methodology: classic
+depends_on: []
+wave: W0
+action_id: P0-01
+
+description: |
+  Objective: land the uncommitted pacing and ranking work (multi-run slot
+  pacing, reserve buffer, reset window, composite queue score, pre-apply
+  rescore and prune) as one reviewed PR on dev, so slices B and F build on
+  merged code instead of a dirty tree.
+
+  Context. The work lives only in the main checkout (/pantheon/code/gigradar,
+  branch dev, uncommitted). That tree has 35 dirty paths and mixes three
+  unrelated changes: pacing/ranking (this PR), a funding advisor, and
+  several source/keepalive/ledger fixes. The WIP was written on top of
+  commit 63732d95; origin/dev has since moved (8891b96c at plan time) and
+  changed several of the same files (apply-queue.ts now runs employer caps
+  inside the claim loop; types.ts, config/schema.ts, apply-loop.ts,
+  scheduler/index.ts and mcp/tools/apply.ts all gained unrelated changes).
+  The carve-out is therefore a copy-and-rebase, not a cherry-pick.
+  Design ref: design-discussion.md §10.9 ("The pacing PR owner"),
+  review-architect.md (c), structured-outline.md Phase P0.
+
+  Work in a NEW worktree branched from current origin/dev
+  (/pantheon/code/worktrees/gigradar/feat-pacing-carve-out). Read the main
+  checkout only with `git -C /pantheon/code/gigradar diff -- <path>` and
+  `cat` of the untracked files. Never stash, reset, commit or edit in the
+  main checkout: the owner's other WIP lives there.
+
+  TAKE (whole file or every hunk):
+    - src/lib/apply/pacing.ts (untracked, new): resolveApplyPacing,
+      resolveApplyRanking, resolvePlatformRateLimit, windowStartIso,
+      nextUtcDayResetIso, resolveSlotIndex, computeSlotBudget,
+      scoreQueueCandidate, rescoreAndPruneApplyQueue, DEFAULT_APPLY_PACING,
+      DEFAULT_APPLY_RANKING, DEFAULT_PLATFORM_RATE_LIMITS.
+    - src/lib/apply/__tests__/pacing.test.ts (untracked, new).
+    - src/lib/apply/queue.ts: platformDailyCap/remainingToday via
+      resolvePlatformRateLimit and windowStartIso; cap-reached detail and
+      availableAt per reset window; composite `priority` built from
+      scoreQueueCandidate with the claim `meta`; DEFAULT_PLATFORM_RATE_LIMITS
+      re-exported from pacing.ts.
+    - src/lib/apply/__tests__/queue.test.ts: updated default-cap expectations.
+    - src/lib/apply/apply-loop.ts: drainApplyQueue `maxSubmitted` and the
+      `slot-budget` stop reason; ApplyPlatformOverview pacing fields
+      (hardDailyCap, reserveBuffer, resetWindow, runsPerDay, slotIndex,
+      cumulativeTarget, slotBudget); applyOverview takes ApplyPolicyConfig
+      and `timezone`.
+    - src/lib/store/apply-queue.ts: ClaimApplyItemInput.priority gains the
+      optional `meta` argument ({payTop, hasDraft, createdAt}); the claim
+      SELECT reads pay_top, has_draft, created_at.
+    - src/lib/types.ts: PlatformRateLimit.reserveBuffer/resetWindow,
+      ApplyPacingConfig, ApplyRankingConfig, ApplyConfig.pacing/ranking.
+    - src/lib/config/schema.ts: PlatformRateLimitSchema,
+      ApplyPacingConfigSchema, ApplyRankingConfigSchema, the HH_MM_REGEX
+      constant, ApplyConfigSchema.rateLimits/pacing/ranking.
+    - src/lib/config/__tests__/apply-schema.test.ts: the new accept/reject cases.
+    - src/scheduler/daily-apply.ts: `paced`, `slotIndex`, `slotKey` options;
+      per-slot durable claim key; pre-apply rescoreAndPruneApplyQueue;
+      per-platform computeSlotBudget -> drainApplyQueue({maxSubmitted}).
+    - src/scheduler/index.ts: stale-gig maintenance moved ahead of drafting;
+      paced post-scan apply when apply.pacing.runAfterScan; the slot cron in
+      activateDailyApply; the auto-draft eligible list sorted by best fit
+      then posted pay (decision: it is ranking work and lives in the same
+      scan cycle, so it ships here).
+    - src/mcp/tools/apply.ts: applyConfig() also reads `profile` (timezone)
+      from the raw config document.
+  TAKE PARTIAL:
+    - src/mcp/tools/config.ts: only `apply: ApplyConfigSchema.optional()` in
+      ConfigSectionEditsSchema and the ApplyConfigSchema import (slice B's
+      save_config_section("apply") needs it). Leave the `dailyBrief` line and
+      the DailyBriefConfigSchema import out.
+  LEAVE in the main checkout (each goes to its own PR, not this one):
+    - funding: src/lib/store/funding.ts, src/lib/store/__tests__/funding.test.ts,
+      src/mcp/tools/funding.ts, docs/funding-advisor-spec.md, the funding
+      exports in src/lib/store/index.ts, registerFundingTools in
+      src/mcp/server.ts, the funding rows in src/mcp/__tests__/annotations.test.ts,
+      src/mcp/__tests__/server.test.ts and docs/mcp-setup.md.
+    - sources and sessions: src/lib/auth/session-keepalive.ts (+ test),
+      src/lib/sources/gofractional.ts (+ test), src/lib/sources/axialsearch.ts (+ test).
+    - ledger: parseAnswersUsed in src/lib/store/applications.ts and its
+      case in src/lib/store/__tests__/application-ledger.test.ts.
+    - src/lib/status/dashboard-health.ts (port env fallback).
+    - RULE 0 text added to CLAUDE.md and the three .claude/skills/gigradar*/SKILL.md files.
+
+  DO:
+    - Port each TAKE hunk onto current dev by hand where dev moved, keeping
+      dev's employer-cap claim loop (evaluateCompanyCap/checkCompanySlot)
+      intact and adding the WIP's `meta` columns to dev's SELECT.
+    - Keep every WIP interface exactly as written (scoreQueueCandidate(item,
+      gig, config, nowMs), rescoreAndPruneApplyQueue, computeSlotBudget,
+      resolveSlotIndex, DEFAULT_APPLY_PACING). Reshaping is for this PR's
+      reviewers, not for the carve-out.
+    - Add a docs/ARCHITECTURE.md paragraph under "Rate limits" naming
+      apply.pacing and apply.ranking, and a mcp-setup note that
+      get_apply_overview now returns the slot fields.
+    - Run npm run eval:apply on the merged result and record its output
+      as the slice B baseline in the PR description.
+    - State in the PR which side rebases when this PR and slice A1 collide
+      (default from structured-outline Part 8 item 15: whichever merges
+      second rebases).
+  DO NOT:
+    - Do not modify, stash, reset, commit or checkout anything in
+      /pantheon/code/gigradar; read it only.
+    - Do not take any LEAVE path or hunk.
+    - Do not add priority levels, rankKey or anything from slice B or F.
+    - Do not change src/lib/apply/autofire.ts, submit-policy.ts or
+      submit-runner.ts; every send still goes through evaluateAutoFire() and
+      attemptSubmit(), and no submit mode becomes unreachable.
+    - Do not put owner-specific values in core defaults: if review finds a
+      built-in constant that encodes one person's setting, move it to config
+      with a neutral default.
+    - Do not resolve or log a secret; apply tools keep reading the raw
+      config document only.
+    - Do not add tests that call the network.
+
+acceptance_criteria:
+  - "A PR from a fresh worktree on current origin/dev contains every TAKE path and hunk listed in the description and none of the LEAVE paths (git diff --stat of the PR lists no funding, source, keepalive, ledger, dashboard-health, CLAUDE.md or SKILL.md path)."
+  - "git -C /pantheon/code/gigradar status --short shows the same 35 paths before and after the carve-out (the main checkout was only read)."
+  - "src/lib/apply/__tests__/pacing.test.ts, src/lib/apply/__tests__/queue.test.ts and src/lib/config/__tests__/apply-schema.test.ts pass on the PR branch."
+  - "claimNextApplyItem on the PR branch still applies dev's employer cap and company slot checks to every candidate (the existing company-slots and company-caps tests pass unchanged)."
+  - "With no apply.pacing and no apply.ranking in config and no private floor, claim order equals DRAIN_ORDER (an existing queue test that asserts drain order passes unchanged)."
+  - "src/lib/apply/autofire.ts, src/lib/apply/submit-policy.ts and src/lib/apply/submit-runner.ts are byte-identical to origin/dev on the PR branch."
+  - "npm test and npm run typecheck pass; npm run eval:apply exits 0 and its summary is pasted in the PR description as the slice B baseline."
+  - "The PR is merged to dev, and the PR description names which side rebases if it collides with slice A1."
+
+metric:
+  applies: true
+  name: apply.eval_apply_exit_code
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "story integrate step"
+  source:
+    kind: manual
+    ref: "On the merged dev commit run npm run eval:apply and read the process exit status (0 = pass); record the summary as the slice B baseline"
+  verify_at: "story integrate step"
+  owner: developer
+
+steps:
+  - id: research
+    description: "Read git -C /pantheon/code/gigradar diff for every TAKE path and cat the two untracked pacing files; diff each TAKE file's dev version between 63732d95 and origin/dev to list the conflicts (apply-queue.ts claim loop, types.ts ApplyConfig, schema.ts ApplyConfigSchema, apply-loop.ts, scheduler/index.ts, mcp/tools/apply.ts)."
+    agent: researcher
+  - id: implement
+    description: "In a new worktree off origin/dev, copy pacing.ts and pacing.test.ts, then port each TAKE hunk by hand onto dev's current code; take only the apply line of mcp/tools/config.ts; add the ARCHITECTURE and mcp-setup notes."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Run the pacing, queue, apply-schema, apply-loop, daily-apply and scheduler suites, then npm test, npm run typecheck and npm run eval:apply; fix port errors, never by editing the WIP's interfaces."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Check the PR's file list against TAKE/LEAVE, confirm the three submit-policy files are unchanged, confirm no owner-specific constants were added to core, and confirm the main checkout's status is unchanged."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Open the PR to dev with the eval:apply baseline and the rebase-order note; merge after review; tell the dispatcher so grill point 2 runs on slices B and F."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/gigradar
+  key_files:
+    - path: src/lib/apply/pacing.ts
+      purpose: "WIP (untracked in the main checkout): slot pacing, reserve buffer, composite score, rescore and prune. Copied whole."
+    - path: src/lib/store/apply-queue.ts
+      purpose: "ClaimApplyItemInput.priority hook (dev line ~236) and the claim loop that dev extended with employer caps; the WIP adds the meta argument."
+    - path: src/lib/apply/queue.ts
+      purpose: "platformDailyCap/remainingToday and the composite priority wiring."
+    - path: src/scheduler/daily-apply.ts
+      purpose: "Paced slot runs with per-slot durable claim keys."
+    - path: src/scheduler/index.ts
+      purpose: "Scan cycle ordering: maintenance, draft, paced apply; the slot cron."
+    - path: src/lib/types.ts
+      purpose: "PlatformRateLimit, ApplyPacingConfig, ApplyRankingConfig (dev ApplyConfig at ~1051)."
+    - path: src/lib/config/schema.ts
+      purpose: "ApplyConfigSchema (dev ~366) and the new pacing/ranking schemas."
+  tech_stack: [typescript, node-sqlite, zod, vitest, croner]
+
+design_decisions:
+  - decision: "The carve-out takes the WIP's interfaces exactly as written; any reshaping happens in this PR's own review."
+    rationale: "structured-outline Phase P0: slices B and F reference these names; the plan's ordering contract (rankKey) sits on dev's existing hook so it survives a reshape, and only three named B/F stories wait for this merge."
+  - decision: "The scheduler/index.ts auto-draft sort (best fit, then posted pay) ships in this PR."
+    rationale: "It is ranking work in the same scan cycle as the paced apply and stale maintenance reorder; splitting hunks inside one scheduler function invites a broken intermediate state."
+  - decision: "Only the apply entry of ConfigSectionEditsSchema is taken from mcp/tools/config.ts."
+    rationale: "Slice B recomputes levels on save_config_section(apply); the dailyBrief entry is an unrelated change."
+
+risks:
+  - severity: high
+    description: "Dev moved since the WIP was written; a careless port could drop dev's employer-cap checks from the claim loop or double-count budgets."
+    mitigation: "Port by hand onto dev's code, keep dev's evaluateCompanyCap/checkCompanySlot loop, and require the existing company-caps and company-slots suites to pass unchanged."
+  - severity: medium
+    description: "The WIP contains built-in numeric defaults (a platform default and a pay anchor) that may encode one person's observations rather than generic defaults."
+    mitigation: "Reviewer checks each constant; anything owner-specific moves to config with a neutral default, per the core/user-layer boundary in CLAUDE.md."
+  - severity: medium
+    description: "Touching the main checkout would destroy the owner's unrelated WIP (funding, sources)."
+    mitigation: "Read-only access via git diff and cat; acceptance checks that git status of the main checkout is unchanged."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "Phase P0: carve pacing.ts out of the main checkout's mixed dirty tree (35 paths) with its types, schema, queue priority meta and daily-apply slot claims; leave the funding and other changes for their own PRs."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/design-discussion.md
+    relevant_excerpt: "§10.9: B and F ship after p0-pacing-pr merges; the dispatcher assigns the pacing PR owner."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/review-architect.md
+    relevant_excerpt: "(c): the level is a separate lexicographic key on dev's hook; three touch points need the WIP, so it lands as its own PR first."
+
+code_examples:
+  - path: src/lib/store/apply-queue.ts
+    description: "Dev's hook today (line ~236); the WIP adds the optional meta argument."
+    snippet: |
+      /** Optional priority before the standard drain order, evaluated within the claim transaction. */
+      priority?: (gigKey: string, needsCheck: boolean) => number;
+  - path: src/lib/store/apply-queue.ts
+    description: "Dev's claim loop that the port must keep (employer caps run per ordered row)."
+    snippet: |
+      for (const row of ordered) {
+        const cap = evaluateCompanyCap(row.company, input.config ?? {}, { db, now, excludeGigKey: row.gig_key });
+        if (!cap.allowed) {
+          deferForCompany(row.id, cap.nextAvailableAt!, { db, now });
+          continue;
+        }
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - npm run eval:apply
+    - "git -C /pantheon/code/gigradar status --short"
+    - "git diff --stat origin/dev...HEAD"
+  manual: []
+
+cross_cutting:
+  - concern: migration
+    action: "No new tables or columns are known in the WIP; if the port finds one, add it with CREATE TABLE IF NOT EXISTS in src/lib/store/schema.ts and ensureColumn() in src/lib/store/db.ts."
+  - concern: rollback
+    action: "Every pacing and ranking knob is optional; with none set, claim order and caps match dev (pinned by an unchanged queue test). Rollback is reverting the PR."
+  - concern: security
+    action: "apply tools read only the raw config document (readRawConfig), never loadConfig(); no secret is resolved or logged."
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md Rate limits section names apply.pacing and apply.ranking; docs/mcp-setup.md notes the new get_apply_overview fields."
+  - concern: performance
+    action: "The composite priority runs per candidate inside the claim transaction; single-user queue sizes (hundreds of rows) keep it trivial. No new index."

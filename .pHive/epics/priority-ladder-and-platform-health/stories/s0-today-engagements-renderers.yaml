@@ -1,0 +1,152 @@
+id: s0-today-engagements-renderers
+epic: priority-ladder-and-platform-health
+title: "Today and Engagements screens, plus a render-coverage test for every registered app"
+status: pending
+complexity: medium
+methodology: classic
+depends_on: [s0-app-screen-split]
+wave: W1
+action_id: S0-3
+
+description: |
+  Objective: add the Today (`now-today`) and Engagements (`engagements`) screens
+  so `open_today` and `open_engagements` render in a T3 thread, and add a test
+  that renders every `APP_URIS` key from a fixture without throwing.
+
+  Context. Both tools are registered in `src/mcp/apps/register.ts:180-262` with
+  read-only annotations and payloads, but no screen exists for them. After
+  `s0-app-screen-split` they show the banner error instead of a wrong shortlist;
+  this story gives them real screens. The Today stuck band is added later by
+  `a-stuck-today-block`; this story leaves an empty, named slot for it.
+
+  DO:
+  - Add `src/mcp/apps/ui/screens/today.js` rendering the `open_today` payload
+    (`generatedAt`, `openIssuesCount`, `openIssues`, `retainerAlertCount`,
+    `alerts`, `plugins`) and `ui/screens/engagements.js` rendering the
+    `open_engagements` payload (`periodYm`, `engagements[]` with `burn`,
+    `driftFindings`, `contracts`, `invoices`, `obligations`).
+  - Register both in the `SCREENS` table and in `app.ontoolresult`.
+  - In Today, leave a container element `data-slot="stuck-band"` above the
+    Needs-you list, rendered empty.
+  - Add `happy-dom` as a devDependency (if `s0-app-screen-split` did not already)
+    and a render-coverage test that loads `appHtml(key)` for every key in
+    `APP_URIS`, feeds a fixture as the tool result, and asserts no throw and no
+    banner error.
+  - Keep fixtures invented: placeholder client names, generic amounts.
+
+  DO NOT:
+  - Do not change the `open_today` or `open_engagements` tool payloads, inputs or
+    `readOnlyHint` (the screen adapts to the payload, not the reverse).
+  - Do not add write actions to either screen in this story.
+  - Do not add stuck content to Today (that is `a-stuck-today-block`).
+  - Do not use `innerHTML` or any HTML-string writer; data goes through
+    `textContent`.
+  - Do not put any real client, employer or owner value in fixtures.
+  - Do not import `src/app` from `src/mcp`.
+
+acceptance_criteria:
+  - "`ui/screens/today.js` and `ui/screens/engagements.js` exist and are registered in `SCREENS` under the `now-today` and `engagements` keys."
+  - "A render-coverage test renders all six APP_URIS keys from six fixtures under happy-dom; none throws and none shows the banner error."
+  - "Today renders an empty element with `data-slot='stuck-band'` above the Needs-you list."
+  - "`happy-dom` is listed in devDependencies in package.json."
+  - "`src/mcp/__tests__/apps.test.ts` still passes."
+  - "Manual (owner): screenshots of open_today and open_engagements in a T3 thread in light and dark themes are attached to the PR; recorded after ship, does not block the slice ship."
+  - "`npm test` and `npm run typecheck` pass."
+
+metric:
+  applies: true
+  name: apps.registered_apps_rendering
+  direction: up
+  unit: ratio
+  baseline: 0.67
+  target: 1.0
+  window: "story integrate step"
+  source:
+    kind: manual
+    ref: "Render-coverage test output: keys rendering without throw or banner error divided by the number of APP_URIS keys (4 of 6 before, 6 of 6 after)."
+  verify_at: "story integrate step"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read the open_today and open_engagements handlers in register.ts for the exact payload fields; read the existing shortlist screen for the table and tile patterns in app.css."
+    agent: researcher
+  - id: implement
+    description: "Write today.js and engagements.js, register them, add happy-dom, and add the render-coverage test with six fixtures."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Run the render-coverage test for all six keys and the existing apps tests."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Check text-only rendering, no write actions, fixtures free of real data, and the stuck-band slot."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; attach the owner's T3 screenshots to the Slice 0 PR when available."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  key_files:
+    - path: src/mcp/apps/register.ts
+      purpose: "open_today (lines 180-221) and open_engagements (lines 223-262) payloads the screens render"
+    - path: src/mcp/apps/ui/screens/today.js
+      purpose: "New Today screen"
+    - path: src/mcp/apps/ui/screens/engagements.js
+      purpose: "New Engagements screen"
+    - path: src/mcp/apps/ui/screens/shortlist.js
+      purpose: "Reference pattern for tables and tiles (created by s0-app-screen-split)"
+    - path: src/mcp/__tests__/apps.test.ts
+      purpose: "Existing server-side app tests that must keep passing"
+    - path: package.json
+      purpose: "happy-dom devDependency"
+  tech_stack: "Plain browser JS in the inlined MCP App, vitest, happy-dom"
+
+design_decisions:
+  - decision: "The screens adapt to the existing payloads; no tool changes."
+    rationale: "The payloads already ship and are read by agents; changing them is out of scope for a render fix."
+  - decision: "happy-dom for render coverage."
+    rationale: "Chosen in the outline as the one new devDependency; manual T3 screenshots back it up (risk 14)."
+
+risks:
+  - severity: low
+    description: "happy-dom diverges from T3's iframe rendering."
+    mitigation: "Manual screenshots in light and dark (outline risk 14)."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "s0-today-engagements-renderers: Add a render-coverage test: every APP_URIS key renders its fixture without throwing, under happy-dom (a new devDependency). Six apps with six fixtures."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/vertical-plan.md
+    relevant_excerpt: "Slice 0: open_today and open_engagements render in a T3 thread instead of throwing."
+
+code_examples:
+  - path: src/mcp/apps/register.ts
+    note: "The open_today view model the Today screen renders."
+    snippet: |
+      const view = {
+        generatedAt: now.toISOString(),
+        periodYm,
+        openIssuesCount: openIssues.length,
+        openIssues: openIssues.slice(0, 10),
+        retainerAlertCount: alerts.length,
+        alerts,
+        plugins,
+      };
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/t3-integration.md: list Today and Engagements as rendering MCP Apps."
+  - concern: accessibility
+    action: "Tables use the existing stacked-card pattern at phone width with data-label; every status is glyph plus word."
+  - concern: performance
+    action: "None beyond today's payload size; render is a single pass over the payload."
+  - concern: rollback
+    action: "Revert the PR; both apps return to the banner error from s0-app-screen-split."

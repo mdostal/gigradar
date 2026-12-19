@@ -1,0 +1,144 @@
+id: c-backfill-application-tags
+epic: priority-ladder-and-platform-health
+title: "backfill_application_tags: a dry-run-first, fill-only, idempotent tag backfill over MCP"
+status: pending
+complexity: small
+methodology: classic
+depends_on: [c-platform-aliases-and-tag-columns]
+wave: W5
+action_id: C-2
+
+description: |
+  Objective: add the write tool `backfill_application_tags({dryRun = true})` that
+  fills empty tag columns on existing applications from `deriveApplicationTags`,
+  never overwrites a value, can run twice with no change, and returns counts by
+  provenance.
+
+  Context. `c-platform-aliases-and-tag-columns` tags new applications; older rows
+  have NULL `discovery_board`, `apply_platforms` and `tags_provenance`. It runs
+  through MCP, not a CLI, so it uses the T3 entry's data home and avoids the CLI
+  data-home problem (grill H6).
+
+  DO:
+  - Add `backfillApplicationTags({dryRun}, opts)` in
+    `src/lib/store/applications.ts` (or a small `application-tags-backfill.ts`
+    beside it): for each row with any NULL tag column, derive tags and fill only
+    the NULL columns, with provenance `backfill-channel`, `backfill-url`,
+    `backfill-source` or `unknown`. Rows with `tags_provenance = 'recorded'` are
+    skipped. One transaction for the real run.
+  - Return `{dryRun, scanned, filled, byProvenance: {...}, skipped}`; the dry run
+    computes the same numbers and writes nothing.
+  - Register `backfill_application_tags` in `src/mcp/tools/applications.ts`
+    with `annotations: WRITE_IDEMPOTENT` and `dryRun` defaulting to true; the
+    description says to show the dry-run counts to the owner before a real run.
+  - Add the `EXPECTED` row in `annotations.test.ts` and a row in
+    `docs/mcp-setup.md`.
+
+  DO NOT:
+  - Do not overwrite any non-NULL tag column or touch `channel`.
+  - Do not add a CLI entry point.
+  - Do not run the real backfill against the owner's store in any test or script.
+  - Do not change `get_analytics_scoreboard` or `get_apply_tally` output.
+  - Do not return application titles, companies or URLs in the result; counts
+    only.
+
+acceptance_criteria:
+  - "A dry run returns counts by provenance and leaves every applications row unchanged (test)."
+  - "A real run fills only NULL tag columns; a second real run returns filled 0 and changes nothing (test)."
+  - "A row with provenance 'recorded' and a partially filled row keep every existing value (test)."
+  - "get_analytics_scoreboard and get_apply_tally return identical output before and after a real run over fixtures (regression test)."
+  - "backfill_application_tags is WRITE_IDEMPOTENT in annotations.test.ts, defaults dryRun to true, and is listed in docs/mcp-setup.md."
+  - "Manual (owner): reads the dry-run counts on the live store through MCP before the real run."
+  - "`npm test` and `npm run typecheck` pass."
+
+metric:
+  applies: true
+  name: applications.rows_with_null_tag_provenance
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "first real run post-merge"
+  source:
+    kind: manual
+    ref: "On the owner's store after the real run: SELECT COUNT(*) FROM applications WHERE tags_provenance IS NULL."
+  verify_at: "first cycle post-merge"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read deriveApplicationTags, the analytics regression baseline, and the MCP tool pattern in applications.ts."
+    agent: researcher
+  - id: implement
+    description: "Backfill function with dry run and fill-only update, tool registration, annotation and docs rows."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Dry run writes nothing, second run no-op, never overwrites, analytics unchanged, annotations."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Check fill-only SQL (COALESCE or WHERE col IS NULL per column), idempotency, counts-only result."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; ships in the C PR; the owner runs the dry run after ship."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  key_files:
+    - path: src/lib/store/applications.ts
+      purpose: "Backfill function beside the ledger code"
+    - path: src/lib/accounts/application-tags.ts
+      purpose: "deriveApplicationTags from c-platform-aliases-and-tag-columns"
+    - path: src/mcp/tools/applications.ts
+      purpose: "Tool registration (pattern: record_application at line 58)"
+    - path: src/mcp/tools/analytics.ts
+      purpose: "get_analytics_scoreboard, unchanged (regression)"
+    - path: src/mcp/__tests__/annotations.test.ts
+      purpose: "EXPECTED row"
+  tech_stack: "TypeScript, node:sqlite, MCP SDK, vitest"
+
+design_decisions:
+  - decision: "MCP tool, not a CLI, dry run by default."
+    rationale: "Architect (e) and grill H6: inherits the T3 entry's data home; the owner reads counts first."
+  - decision: "WRITE_IDEMPOTENT."
+    rationale: "A second run with the same arguments ends in the same state."
+
+risks:
+  - severity: low
+    description: "A derivation bug writes wrong tags to history."
+    mitigation: "Dry run first with counts by provenance; fill-only means a later corrected run cannot fix filled rows, so the owner reads counts before the real run."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "c-backfill-application-tags: a write tool and idempotent. It fills NULLs only and returns counts by provenance. It runs over MCP, so it inherits the T3 entry's data home."
+
+code_examples:
+  - path: src/mcp/tool-kit.ts
+    note: "The annotation profile."
+    snippet: |
+      /** Writes local state; calling it twice with the same arguments ends in the same state. */
+      export const WRITE_IDEMPOTENT: ToolAnnotations = {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      };
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+
+cross_cutting:
+  - concern: data-migration
+    action: "The epic's only data migration: dry run first, NULL-only fills, idempotent, one transaction per real run."
+  - concern: rollback
+    action: "Filled values are distinguishable by backfill-* provenance and can be reset to NULL with one UPDATE if needed."
+  - concern: documentation
+    action: "docs/mcp-setup.md row; ARCHITECTURE.md ledger section notes the backfill and its provenance values."
+  - concern: security
+    action: "Result carries counts only; no titles, companies or URLs."

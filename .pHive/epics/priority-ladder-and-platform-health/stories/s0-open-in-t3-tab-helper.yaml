@@ -1,0 +1,176 @@
+id: s0-open-in-t3-tab-helper
+epic: priority-ladder-and-platform-health
+title: "openInT3Tab: every app link asks the agent to open a T3 side tab, never the system browser"
+status: pending
+complexity: small
+methodology: classic
+depends_on: [s0-app-screen-split]
+wave: W1
+action_id: S0-4
+
+description: |
+  Objective: add `openInT3Tab()` in `ui/components/`, which sends an ids-only chat
+  message through `app.sendMessage`, and move every link button in the MCP Apps
+  onto it, so no app path reaches the system browser.
+
+  Context. In T3 desktop, `app.openLink` reaches `shell.openExternal` and opens
+  the owner's desktop browser (T3 `McpAppFrame.tsx:306-311`), which breaks RULE 0:
+  signed-in sites are worked only in the visible T3 side tab. Today
+  `openExternal()` in `app.js` (~line 156) calls `app.openLink`, and it is used by
+  "Open job page" in Gig detail and Draft review and by `reviewLink()` in Weekly
+  review. Design §10.2 fixes the message rule: ids only, never a URL, title,
+  company or page text; the agent reads those through tools.
+
+  DO:
+  - Add `src/mcp/apps/ui/components/openInT3Tab.js` exporting
+    `openInT3Tab(target)` where `target` is one of:
+    `{kind: "job", gigKey}`,
+    `{kind: "stuck", gigKey, episodeId, reason, platformId}`, or
+    `{kind: "review-page", week, ref}` (Weekly review links).
+  - Build the message from a fixed template per kind using only those fields.
+    Stuck template: "Work on stuck application {gigKey} episode {episodeId}
+    ({reason} on {platformId}) with me." Job template: "Open the job page for gig
+    {gigKey} in a T3 side tab and leave it open." Review-page template: "Open
+    weekly review {week} link {ref} in a T3 side tab and leave it open."
+  - Validate each field against a strict pattern (gig keys and ids as stored,
+    `reason` from the blocked-reason enum, `platformId` matching
+    `^[a-z0-9][a-z0-9.-]{0,199}$`) and refuse to send otherwise.
+  - On a host refusal (no agent session), show the banner "The agent session
+    isn't running. Start it, then press again." On a declined consent, show
+    "Not sent." The screen state does not change on failure.
+  - Replace `openExternal()` and every call to it: "Open job page" in
+    `screens/gig.js` and `screens/draft.js`, and `reviewLink()` in
+    `screens/weekly.js` (pass the week and a stable per-item ref the view already
+    holds, such as `{accountId}:{surface}:{index}`).
+  - Update the link assertion in `src/mcp/__tests__/apps.test.ts` from "contains
+    app.openLink(" to "never contains app.openLink(", keeping the
+    `window.open`/`location.href` ban.
+  - Add a unit test that the message string for each kind contains only the
+    allowed fields (no URL, no `http`, no title or company from the fixture).
+
+  DO NOT:
+  - Do not call `app.openLink`, `window.open` or assign `location.href` anywhere
+    in the view code.
+  - Do not add a Copy link action to any stuck surface or to the job-page helper
+    (design §10.2).
+  - Do not put a URL, title, company, notice text or blocker detail in a message.
+  - Do not call any write tool from the helper; the agent does that after reading
+    the message.
+  - Do not change any MCP tool or its `readOnlyHint`.
+
+acceptance_criteria:
+  - "`ui/components/openInT3Tab.js` exists and is the only caller of `app.sendMessage` in the view code."
+  - "A static test over viewSource() finds no `app.openLink(`, `window.open(` or `location.href =`."
+  - "A unit test builds the message for job, stuck and review-page targets from fixtures that include a URL, a title and a company, and asserts the message holds only the allowed ids and none of those values."
+  - "A target with a field that fails its pattern is refused with a banner and no message is sent."
+  - "A rejected sendMessage shows 'The agent session isn't running. Start it, then press again.' and leaves the screen state unchanged."
+  - "Gig detail, Draft review and Weekly review link buttons call openInT3Tab."
+  - "`npm test` and `npm run typecheck` pass."
+
+metric:
+  applies: true
+  name: apps.system_browser_paths
+  direction: down
+  unit: count
+  baseline: 1
+  target: 0
+  window: "story integrate step"
+  source:
+    kind: manual
+    ref: "grep -c 'app.openLink(' over the concatenated view code returned by viewSource()."
+  verify_at: "story integrate step"
+  owner: reviewer
+
+steps:
+  - id: research
+    description: "List every openExternal call site in the split screens and what ids each has in scope; read the ext-apps App sendMessage signature and its rejection shape."
+    agent: researcher
+  - id: implement
+    description: "Write openInT3Tab.js with the three templates and validation, move the call sites, delete openExternal, flip the apps.test.ts link assertion."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Message-content unit tests per kind, validation refusal, host-refusal banner, and the static no-openLink scan."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Verify evidence that no path reaches the system browser and that no third-party text or URL can enter a message."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch with the other Slice 0 stories."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  key_files:
+    - path: src/mcp/apps/ui/app.js
+      purpose: "openExternal() (~line 156) calls app.openLink; it is removed"
+    - path: src/mcp/apps/ui/components/openInT3Tab.js
+      purpose: "New helper"
+    - path: src/mcp/apps/ui/screens/gig.js
+      purpose: "Open job page button (moved from app.js ~line 448)"
+    - path: src/mcp/apps/ui/screens/draft.js
+      purpose: "Open job page button (moved from app.js ~line 597)"
+    - path: src/mcp/apps/ui/screens/weekly.js
+      purpose: "reviewLink() (moved from app.js ~line 637)"
+    - path: src/mcp/__tests__/apps.test.ts
+      purpose: "The 'opens job links through the host' assertion flips to 'never calls app.openLink'"
+  tech_stack: "Plain browser JS, MCP Apps ext-apps runtime (app.sendMessage), vitest"
+
+design_decisions:
+  - decision: "Messages carry ids only; the agent reads URLs and text through tools."
+    rationale: "Design §10.2 and grill R2-H9: a sendMessage posts as the owner, so page text in it would reach the agent as an owner instruction."
+  - decision: "Weekly review links use a third kind, review-page, with the week and a per-item ref."
+    rationale: "The outline requires that no screen calls app.openLink; the review links point at signed-in account pages, so they follow RULE 0 too. The agent resolves the ref through get_weekly_review."
+  - decision: "No Copy link."
+    rationale: "Design §10.2: a copied URL can reach a browser that is not the signed-in T3 tab."
+
+risks:
+  - severity: medium
+    description: "T3 handles ui/message differently than assumed when no session runs."
+    mitigation: "Only the banner text changes; the flow does not (outline Part 7). The plugin epic's ui/open-preview later upgrades the button."
+  - severity: low
+    description: "One T3 consent dialog per click."
+    mitigation: "Accepted as the host's cost until the plugin epic lands (design §10.2)."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/design-discussion.md
+    relevant_excerpt: "§10.2: The chat message carries ids only: gigKey, the episode id, the reason enum and the apply-platform id. It never carries the tab URL, the title, the company or any page text."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "s0-open-in-t3-tab-helper: On a host refusal (no session), it shows the banner: The agent session isn't running. Start it, then press again."
+
+code_examples:
+  - path: src/mcp/apps/ui/app.js
+    note: "The function this story removes."
+    snippet: |
+      function openExternal(url) {
+        if (!url) return;
+        app.openLink({ url: url }).catch(function (e) {
+          state.error = "Couldn't open the link: " + (e && e.message ? e.message : e);
+          render();
+        });
+      }
+  - path: src/mcp/__tests__/apps.test.ts
+    note: "The assertion that flips."
+    snippet: |
+      it("opens job links through the host, not by navigating the frame", () => {
+        expect(appJs).toContain("app.openLink(");
+        expect(appJs).not.toMatch(/window\.open\(|location\.href\s*=/);
+      });
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/t3-integration.md: describe the RULE 0 open path (app button sends an ids-only message, the agent opens the T3 side tab); remove any text saying app links open through the host browser."
+  - concern: security
+    action: "Ids-only message enforced by field patterns and a unit test; no URL or third-party text can reach sendMessage."
+  - concern: error-handling
+    action: "Host refusal and declined consent each show a fixed banner; screen state is unchanged."
+  - concern: rollback
+    action: "Revert the PR; links return to app.openLink."

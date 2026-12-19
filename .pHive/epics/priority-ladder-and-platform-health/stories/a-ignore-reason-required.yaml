@@ -1,0 +1,160 @@
+id: a-ignore-reason-required
+epic: priority-ladder-and-platform-health
+title: "Ignoring a gig needs a reason, in both status tools and in the app"
+status: pending
+complexity: medium
+methodology: classic
+depends_on: [s0-app-screen-split]
+wave: W2
+action_id: A1-5
+
+description: |
+  Objective: refuse `ignored` without a reason on `update_gig_status` and
+  `bulk_update_gig_status`, give every Ignore button in the MCP Apps an inline
+  reason strip, and delete the dead `updateGigStatusAction`.
+
+  Context. Both tools (`src/mcp/tools/gigs.ts:512-538`) take an optional
+  `reason` that is stored as the gig's outcome note. Gigs dismissed with no reason
+  cannot be learned from, and a reasoned ignore is one of the stuck auto-resolve
+  paths. The tool rule and the app strip ship together (vertical-plan decision 3):
+  the tool rule alone would break the app's Ignore buttons, and the strip alone
+  enforces nothing. The store's `setStatus` (`src/lib/store/gigs.ts:705`) stays
+  as it is, so internal callers are unaffected.
+
+  DO:
+  - In both tool handlers, when `status === "ignored"` and `reason` is missing or
+    blank, throw "A reason is required to ignore a gig: pass reason (for example
+    'Not a fit: hands-on coding role')." The bulk tool refuses the whole call
+    before updating any gig. Update both descriptions to say so.
+  - Add an optional top-level `ignoreReasons?: string[]` to `Config`
+    (`src/lib/types.ts`, `src/lib/config/schema.ts`; each 1-80 characters, at
+    most 20).
+  - Expose the merged chip list to the app: core generic presets ("Not a fit",
+    "Pay or terms don't work", "Location or hours don't work", "Already applied
+    elsewhere", "Posting closed", "Other") followed by `ignoreReasons`, through
+    the shortlist and gig payloads in `src/mcp/apps/views.ts`.
+  - In `ui/screens/shortlist.js` and `ui/screens/gig.js`, replace each direct
+    Ignore call (moved from app.js ~272, 283, 357, 417, 446) with an inline reason
+    strip: chips, an optional note field, **Ignore** (disabled until a chip is
+    chosen) and **Cancel**. The reason sent is the chip text, plus ": " and the
+    note when given. A bulk ignore sends the same reason for every key.
+  - Delete `updateGigStatusAction` from `src/app/actions.ts` (no caller), its
+    describe block in `src/app/__tests__/actions.test.ts`, and the comments that
+    point to it (~lines 84, 110).
+
+  DO NOT:
+  - Do not change `setStatus` in the store or any non-tool caller.
+  - Do not require a reason for any status other than `ignored`.
+  - Do not hardcode the owner's own reasons in core; they come from config.
+  - Do not open a modal (it fights autoResize in the iframe); the strip is inline.
+  - Do not use `innerHTML` or any HTML-string writer.
+  - Do not change either tool's `readOnlyHint` (both stay WRITE_IDEMPOTENT).
+  - Do not edit the owner's sync script (user layer); it passes its own note.
+
+acceptance_criteria:
+  - "update_gig_status with status 'ignored' and no or blank reason returns an MCP error with the stated message and leaves the gig unchanged."
+  - "bulk_update_gig_status with status 'ignored' and no reason refuses the whole call and updates no gig."
+  - "Both tools accept 'ignored' with a reason and store it as the outcome note; other statuses still work without a reason."
+  - "The config schema accepts ignoreReasons and refuses an entry over 80 characters."
+  - "Render tests show the strip in Shortlist and Gig detail with core chips followed by config chips, Ignore disabled until a chip is chosen, and a bulk ignore sending one reason for all keys."
+  - "`grep -rn updateGigStatusAction src` finds nothing."
+  - "`npm test` and `npm run typecheck` pass."
+
+metric:
+  applies: true
+  name: gigs.ignored_without_reason_since_merge
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "14d post-merge"
+  source:
+    kind: manual
+    ref: "Through list_gigs on the owner's store: count gigs whose status changed to ignored after the merge date with an empty outcome note."
+  verify_at: "14d post-merge"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read updateGigStatus/bulkUpdateGigStatus helpers behind the two tools, every Ignore call site in the split screens, and views.ts payload builders."
+    agent: researcher
+  - id: implement
+    description: "Tool-layer refusal, config key, chip list in payloads, inline strip in both screens, delete the dead action and its tests."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Refusal on both tools, success with reason, schema test, strip render tests including bulk, grep for the deleted action."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Verify evidence: refused without a reason in both tools and in the app; store unchanged; no owner reasons in core."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; ships in the A1 PR."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  key_files:
+    - path: src/mcp/tools/gigs.ts
+      purpose: "update_gig_status and bulk_update_gig_status (lines 512-538)"
+    - path: src/mcp/apps/views.ts
+      purpose: "Shortlist and gig payloads gain the merged ignore chip list"
+    - path: src/mcp/apps/ui/screens/shortlist.js
+      purpose: "Row and bulk Ignore buttons get the strip"
+    - path: src/mcp/apps/ui/screens/gig.js
+      purpose: "Gig detail Ignore gets the strip"
+    - path: src/app/actions.ts
+      purpose: "Dead updateGigStatusAction (line 53) to delete"
+    - path: src/app/__tests__/actions.test.ts
+      purpose: "Its tests (from line 77) to delete"
+    - path: src/lib/config/schema.ts
+      purpose: "ignoreReasons schema"
+  tech_stack: "TypeScript, zod, MCP SDK, plain browser JS MCP App, vitest"
+
+design_decisions:
+  - decision: "The rule lives at the tool layer, not in setStatus."
+    rationale: "Outline: internal callers (sync, imports, auto-resolve) keep working; the rule targets agent and owner dismissals."
+  - decision: "Preset chips plus note, extended by config ignoreReasons."
+    rationale: "Design conflicts table: the UI designer's superset with the same server contract."
+  - decision: "ignoreReasons is a top-level Config key."
+    rationale: "It is about gig status, not the apply section; the outline leaves placement open."
+
+risks:
+  - severity: low
+    description: "An agent or script that ignored gigs without a reason starts failing."
+    mitigation: "The error message names the fix; the owner's sync script already passes a note (user layer)."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "a-ignore-reason-required: require reason when status === 'ignored', with a clear error. The tool layer only; store setStatus is unchanged."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/vertical-plan.md
+    relevant_excerpt: "The required ignore reason is one story, tool and app together."
+
+code_examples:
+  - path: src/mcp/tools/gigs.ts
+    note: "Today the reason is optional."
+    snippet: |
+      inputSchema: {
+        key: gigKeySchema,
+        status: z.enum(GIG_STATUS_VALUES).describe(`The new status. Must be exactly one of: ...`),
+        reason: z.string().max(2000).optional().describe("Optional: why (e.g. why it was ignored). Stored as the gig's outcome note."),
+      },
+      annotations: WRITE_IDEMPOTENT,
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/mcp-setup.md rows for both tools say a reason is required for ignored; gigradar SKILL.md notes it."
+  - concern: error-handling
+    action: "A clear MCP error naming the reason parameter; the bulk tool refuses before any write."
+  - concern: accessibility
+    action: "Chips are buttons with aria-pressed; the disabled Ignore button explains why in its label."
+  - concern: rollback
+    action: "Revert the PR; the deleted action had no caller."

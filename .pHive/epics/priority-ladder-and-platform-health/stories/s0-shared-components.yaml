@@ -1,0 +1,158 @@
+id: s0-shared-components
+epic: priority-ladder-and-platform-health
+title: "Shared MCP App components and the one STATUS table"
+status: pending
+complexity: medium
+methodology: classic
+depends_on: [s0-app-screen-split]
+wave: W1
+action_id: S0-2
+
+description: |
+  Objective: add `src/mcp/apps/ui/components/` with the one `STATUS` table and
+  pure DOM builders for the stuck card, lights table, platform chart, level pill
+  and limit row, so Today, Boards and the daily report can never format a status,
+  a level color or a count differently.
+
+  Context. The UI spec (`docs/ui-spec-work-together-and-daily-report.md` §0 and
+  §2d) requires one status vocabulary and one component set shared by three
+  screens that later stories build (A1 Today band, D Boards, D daily report, F
+  pacing sections). This story extracts them before any of those screens exist.
+  The components take plain models; the read models that feed them arrive later.
+
+  DO:
+  - Create `ui/components/status.js` holding `STATUS`: for each key, a glyph, a
+    word and a color token. Keys: `stuck`, `asked`, `reopened`, `owner-cleared`,
+    `refused`, `submitted`, `abandoned`; lights `worked`, `partial`,
+    `not-worked`, `not-yet`, `no-data`; limits `limit-open`, `limit-near`,
+    `limit-closed`, `limit-unknown`; `held`, `skipped`; outcomes `reply`,
+    `interview`, `rejection`. `refused` reads "Cleared, not allowed yet" with
+    the yellow token. Glyphs that platforms draw as emoji carry U+FE0E.
+  - Create `stuckCard.js` with densities `card`, `row` and `timeline`,
+    `lightsTable.js` with modes `live` and `day`, `platformLevelChart.js`,
+    `levelPill.js` and `limitRow.js`. Each is a pure builder
+    `(model, opts) => Element`.
+  - Put data into the DOM only through `textContent`, form values and
+    `createElementNS` (for SVG). Every state renders as glyph plus word in the same
+    element.
+  - Add the status color tokens and the level accent ramp to
+    `src/mcp/apps/ui/app.css` (levels use the accent ramp only, never green,
+    amber or red).
+  - Make `appHtml()` concatenate `ui/components/*.js` before `ui/screens/*.js`
+    in a fixed order.
+  - Add a component render test over fixtures, extend the no-HTML-string static
+    scan to `ui/components/` and `ui/screens/`, and add a grep test that fails if
+    a file under `ui/screens/` contains a status glyph literal, a level color
+    token or its own count formatting.
+
+  DO NOT:
+  - Do not build any screen here (Today band, Boards, daily report come later).
+  - Do not call any MCP tool from a component; components take a model and return
+    an Element.
+  - Do not put owner numbers, names or thresholds in fixtures or defaults; use
+    invented placeholder values.
+  - Do not use `innerHTML`, `outerHTML`, `insertAdjacentHTML` or SVG strings.
+  - Do not add any action that opens a URL; actions are passed in as callbacks.
+  - Do not use emoji anywhere.
+
+acceptance_criteria:
+  - "`src/mcp/apps/ui/components/` holds status.js, stuckCard.js, lightsTable.js, platformLevelChart.js, levelPill.js and limitRow.js."
+  - "`STATUS` contains every key listed in the description, and `STATUS.refused.word` is 'Cleared, not allowed yet' with the yellow token."
+  - "A render test builds each component over a fixture (stuckCard in all three densities, lightsTable in both modes) without throwing, and each state shows its glyph and word in one element."
+  - "The no-HTML-string static scan covers ui/components/ and ui/screens/ and passes."
+  - "A grep test fails if any file under ui/screens/ contains a STATUS glyph literal or a --gr-level token, and it passes on the current tree."
+  - "appHtml() concatenates components before screens."
+  - "`npm test` and `npm run typecheck` pass."
+
+metric:
+  applies: true
+  name: apps.screens_formatting_status_themselves
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "epic-close"
+  source:
+    kind: manual
+    ref: "Run the grep test from this story at epic close; count files under src/mcp/apps/ui/screens/ that contain a STATUS glyph literal or a level color token."
+  verify_at: "epic close"
+  owner: reviewer
+
+steps:
+  - id: research
+    description: "Read UI spec §0, §1b, §2a and §2d for every key, density and mode; read app.css for the existing --gr-* tokens and h() in app.js for the element helper the components reuse."
+    agent: researcher
+  - id: implement
+    description: "Write status.js and the five builders, add tokens and the level ramp to app.css, and add components to the concatenation order."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Component render tests over fixtures, the extended static scan and the screens grep test."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Check text-only data paths, glyph plus word on every state, U+FE0E on emoji-prone glyphs, and that no component calls a tool or opens a link."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch with the other Slice 0 stories."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  key_files:
+    - path: src/mcp/apps/ui/components/
+      purpose: "New folder for the shared builders and STATUS"
+    - path: src/mcp/apps/ui/app.css
+      purpose: "Existing --gr-* color tokens; gains status tokens and the level accent ramp"
+    - path: src/mcp/apps/html.ts
+      purpose: "Concatenation order: components before screens"
+    - path: src/mcp/apps/ui/app.js
+      purpose: "h() element helper the components reuse (reference pattern)"
+    - path: .pHive/epics/priority-ladder-and-platform-health/docs/ui-spec-work-together-and-daily-report.md
+      purpose: "The STATUS table, card anatomy and shared component list"
+  tech_stack: "Plain browser JS inlined into the MCP App document, CSS custom properties, vitest with happy-dom"
+
+design_decisions:
+  - decision: "One STATUS table; screens look up keys and never write their own glyph, word or color."
+    rationale: "UI spec §2d: no fact gets a second visual form, so Boards, Today and the report cannot disagree."
+  - decision: "Pure builders (model, opts) => Element with callbacks for actions."
+    rationale: "Keeps transitions in one handler set (UI spec §1e) and makes components testable without a host."
+  - decision: "Abandoned is never red."
+    rationale: "UI spec §0: it is a decision, not a failure."
+
+risks:
+  - severity: low
+    description: "Components are built before their real read models and drift from them."
+    mitigation: "Models are plain objects documented in each file's header; later stories add fields without changing existing ones."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/ui-spec-work-together-and-daily-report.md
+    relevant_excerpt: "§0 One status vocabulary: define one table, STATUS, in ui/components/status.js. Every chip, light and row reads from it, and no screen writes its own label."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "s0-shared-components: Each component is a pure DOM builder: (model, opts) => Element. Data enters only through textContent, form values and createElementNS."
+
+code_examples:
+  - path: src/mcp/apps/ui/app.js
+    note: "The banner pattern components should mirror: text content through h(), role attributes for status."
+    snippet: |
+      var status = state.busy
+        ? h("div", { class: "banner banner-busy", role: "status" }, state.busy + "…")
+        : state.error
+          ? h("div", { class: "banner banner-error", role: "alert" }, state.error, " ", h("button", { type: "button", class: "link", onclick: function () { state.error = null; render(); } }, "Dismiss"))
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+
+cross_cutting:
+  - concern: documentation
+    action: "Add a header comment to each component file describing its model shape; mention ui/components/ in the html.ts header."
+  - concern: security
+    action: "Third-party text (blocker detail, notice text) renders only through textContent, muted and prefixed 'Text from {platform}:'; the static scan covers ui/components/."
+  - concern: accessibility
+    action: "Every state is glyph plus word; the chart builder sets role='img' with an aria sentence and keeps a hidden data table; buttons are at least 44px tall at phone width."
+  - concern: rollback
+    action: "Revert the PR; nothing reads the components until later stories."

@@ -1,0 +1,256 @@
+name: priority-ladder-and-platform-health
+title: Priority levels, per-board health and daily report, stuck-application flags, and post-blast pacing
+target_codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+methodology: classic
+version_bump: minor
+sidecar_retention: committed
+git_flow:
+  base_branch: dev
+  branch_strategy: per-epic
+planning_team:
+  roster:
+  - researcher
+  - technical-writer
+  - architect
+  - ui-designer
+  - tpm
+tracking:
+  github_milestone: 'M7: priority levels, board health and pacing'
+  multica_project: gigradar
+stories:
+- id: p0-pacing-pr
+  title: Carve the in-progress pacing and ranking work out of the main checkout into its own reviewed PR
+  wave: W0
+  complexity: large
+  depends_on: []
+- id: s0-app-screen-split
+  title: Split the MCP Apps view code into per-screen files behind a renderer table
+  wave: W1
+  complexity: medium
+  depends_on: []
+- id: s0-open-in-t3-tab-helper
+  title: 'openInT3Tab: every app link asks the agent to open a T3 side tab, never the system browser'
+  wave: W1
+  complexity: small
+  depends_on:
+  - s0-app-screen-split
+- id: s0-shared-components
+  title: Shared MCP App components and the one STATUS table
+  wave: W1
+  complexity: medium
+  depends_on:
+  - s0-app-screen-split
+- id: s0-today-engagements-renderers
+  title: Today and Engagements screens, plus a render-coverage test for every registered app
+  wave: W1
+  complexity: medium
+  depends_on:
+  - s0-app-screen-split
+- id: a-assess-gig-check-submit
+  title: Extract assessGig, and make check_submit side-effect free for unknown URLs
+  wave: W2
+  complexity: large
+  depends_on: []
+- id: a-ignore-reason-required
+  title: Ignoring a gig needs a reason, in both status tools and in the app
+  wave: W2
+  complexity: medium
+  depends_on:
+  - s0-app-screen-split
+- id: a-imports-assessed
+  title: Imported and URL-created gigs get a real tier from assessGig
+  wave: W2
+  complexity: medium
+  depends_on:
+  - a-assess-gig-check-submit
+- id: a-notify-webhook
+  title: Optional env-referenced webhook for error-severity issues
+  wave: W2
+  complexity: small
+  depends_on:
+  - a-stuck-detector-and-issues
+- id: a-record-application-evidence-precision
+  title: record_application keeps late evidence, stores date-only submissions as day precision, and counts caps by local day
+  wave: W2
+  complexity: medium
+  depends_on: []
+- id: a-stuck-detector-and-issues
+  title: Derived stuck detector, one issue per stuck episode, auto-resolve and three triggers
+  wave: W2
+  complexity: large
+  depends_on:
+  - a-stuck-report-statuses
+- id: a-stuck-report-statuses
+  title: report_browser_apply accepts started and blocked, and returns an ownerAction block
+  wave: W2
+  complexity: medium
+  depends_on: []
+- id: a-stuck-today-block
+  title: Compact stuck band on Today, and no host-browser button for stuck issues on the fallback page
+  wave: W2
+  complexity: medium
+  depends_on:
+  - a-stuck-detector-and-issues
+  - s0-today-engagements-renderers
+  - s0-shared-components
+- id: a-stuck-work-together
+  title: 'Work on it together: stuck_work state with a holder and lease, the resume bundle, and the Today band actions'
+  wave: W3
+  complexity: large
+  depends_on:
+  - a-stuck-detector-and-issues
+  - a-stuck-today-block
+  - s0-open-in-t3-tab-helper
+- id: d-board-health-model
+  title: 'Board health model: one honest light per board, attested T3 visits, and get_board_health'
+  wave: W4
+  complexity: large
+  depends_on:
+  - d-source-runs
+  - a-stuck-detector-and-issues
+- id: d-boards-app-stuck-lights
+  title: 'open_board_health: the Boards MCP App with full stuck cards and the lights table'
+  wave: W4
+  complexity: large
+  depends_on:
+  - d-board-health-model
+  - a-stuck-today-block
+- id: d-daily-report
+  title: 'Daily report: getDailyReport, get_daily_report, open_daily_report and day-close snapshots'
+  wave: W4
+  complexity: large
+  depends_on:
+  - d-board-health-model
+  - d-platform-chart
+- id: d-platform-chart
+  title: Applications-by-platform chart model and accessible horizontal bar chart on Boards
+  wave: W4
+  complexity: medium
+  depends_on:
+  - d-boards-app-stuck-lights
+- id: d-source-runs
+  title: 'source_runs: one row per source per scan, for the scheduler and run_scan'
+  wave: W4
+  complexity: medium
+  depends_on: []
+- id: f-platform-limits-ledger
+  title: 'Platform limit observations ledger: bounded, browser-only evidence of each platform''s stated limits (no enforcement)'
+  wave: W4
+  complexity: medium
+  depends_on:
+  - a-stuck-report-statuses
+- id: c-backfill-application-tags
+  title: 'backfill_application_tags: a dry-run-first, fill-only, idempotent tag backfill over MCP'
+  wave: W5
+  complexity: small
+  depends_on:
+  - c-platform-aliases-and-tag-columns
+- id: c-chart-found-on
+  title: Platform chart reads stored tags, with an Applied on | Found on toggle
+  wave: W5
+  complexity: medium
+  depends_on:
+  - c-platform-aliases-and-tag-columns
+  - d-platform-chart
+- id: c-platform-aliases-and-tag-columns
+  title: Platform aliases and hosts, three tag columns on applications, and deriveApplicationTags
+  wave: W5
+  complexity: large
+  depends_on: []
+- id: b-level-persistence
+  title: Persist each gig's priority level and reasons, recompute on config save, keep manual overrides
+  wave: W6
+  complexity: medium
+  depends_on:
+  - b-levels-config-and-evaluator
+  - a-imports-assessed
+- id: b-level-ui
+  title: 'Show priority levels in the MCP Apps: pill and filter, chart and report segments, coverage by level, no-level by
+    cause'
+  wave: W6
+  complexity: medium
+  depends_on:
+  - b-level-persistence
+  - d-platform-chart
+  - d-daily-report
+- id: b-levels-config-and-evaluator
+  title: Priority levels in config and a pure assignPriorityLevel evaluator, with level floors redacted
+  wave: W6
+  complexity: medium
+  depends_on: []
+- id: b-owner-level-config
+  title: 'Owner config step: set the owner''s priority levels, gate floor and source engagement assumption (no core code)'
+  wave: W6
+  complexity: small
+  depends_on:
+  - b-level-persistence
+  - b-rank-key-and-apply-batch
+- id: b-pacing-touch-points
+  title: Level-aware prune, cross-platform interleaved daily drain, and a truthful list_apply_queue description
+  wave: W6
+  complexity: medium
+  depends_on:
+  - p0-pacing-pr
+  - b-rank-key-and-apply-batch
+- id: b-rank-key-and-apply-batch
+  title: Lexicographic rankKey on the claim hook, sendability before sort, and a read-only list_apply_batch
+  wave: W6
+  complexity: large
+  depends_on:
+  - p0-pacing-pr
+  - b-level-persistence
+  - a-stuck-detector-and-issues
+- id: f-daily-report-pacing
+  title: 'Daily report sections 2-4: target progress with what stopped the day, platform limits with evidence, employer holds'
+  wave: W7
+  complexity: medium
+  depends_on:
+  - d-daily-report
+  - f-platform-limits-ledger
+  - f-daily-target
+  - f-employer-caps-by-level
+- id: f-daily-target
+  title: A daily application target enforced by transactional reservations, filled in level order
+  wave: W7
+  complexity: large
+  depends_on:
+  - p0-pacing-pr
+  - b-rank-key-and-apply-batch
+- id: f-employer-caps-by-level
+  title: Employer caps rank siblings by priority level, carry a reason from the binding cause, and release a stuck top role
+  wave: W7
+  complexity: large
+  depends_on:
+  - b-level-persistence
+- id: f-platform-limits-enforced
+  title: 'Enforce learned platform limits: lower-limit-wins budget, close until reset on a hit, and a hold event log'
+  wave: W7
+  complexity: large
+  depends_on:
+  - p0-pacing-pr
+  - f-platform-limits-ledger
+- id: e-apply-skill-and-docs
+  title: Rewrite the apply skill around list_apply_batch and reservations, and do the epic's final docs pass
+  wave: W8
+  complexity: medium
+  depends_on:
+  - b-rank-key-and-apply-batch
+  - a-stuck-report-statuses
+  - f-daily-target
+- id: e-parallel-run
+  title: 'User layer: read-only parallel run of the new slot prompt beside the old one, approved by the owner'
+  wave: W8
+  complexity: small
+  depends_on:
+  - e-apply-skill-and-docs
+  - b-owner-level-config
+  - f-platform-limits-enforced
+  - f-daily-target
+  - f-employer-caps-by-level
+- id: e-slot-cutover
+  title: 'User layer: switch the slot runs to core ordering and reservations, watched, with the old prompts kept one clean
+    day'
+  wave: W8
+  complexity: medium
+  depends_on:
+  - e-parallel-run

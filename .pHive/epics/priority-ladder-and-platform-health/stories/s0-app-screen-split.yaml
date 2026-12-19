@@ -1,0 +1,167 @@
+id: s0-app-screen-split
+epic: priority-ladder-and-platform-health
+title: "Split the MCP Apps view code into per-screen files behind a renderer table"
+status: pending
+complexity: medium
+methodology: classic
+depends_on: []
+wave: W1
+action_id: S0-1
+
+description: |
+  Objective: split `src/mcp/apps/ui/app.js` into per-screen files selected by a
+  renderer table keyed by `data-app`, so no app falls through to the shortlist and
+  every later screen has a place to go, with the four working screens unchanged.
+
+  Context. All six registered MCP Apps share one inlined document built by
+  `appHtml()` in `src/mcp/apps/html.ts`; `data-app` on `<html>` names the start
+  screen. Today `render()` (app.js ~701-705) and `app.ontoolresult` (~741-754)
+  pick Weekly review, Gig and Draft, and send everything else to
+  `renderShortlist()`. That is why `open_today` (`now-today`) and
+  `open_engagements` (`engagements`) break: they render a shortlist screen over a
+  payload that is not a shortlist. This story is structural only. The Today and
+  Engagements renderers are `s0-today-engagements-renderers`.
+
+  DO:
+  - Create `src/mcp/apps/ui/screens/shortlist.js`, `gig.js`, `draft.js` and
+    `weekly.js`, moving the existing render functions and their private helpers
+    out of `app.js` without changing their output.
+  - Reduce `app.js` to the bootstrap: state, `h()`, host wiring, `callTool`,
+    banners and a `SCREENS` table of shape
+    `Record<AppKey, { render(payload, state): void }>` keyed by the `data-app`
+    values in `APP_URIS` (`src/mcp/apps/register.ts:43-50`).
+  - Make an unknown or not-yet-implemented key render the existing banner error
+    ("This view isn't available in this version"), never the shortlist.
+  - Change `appHtml()` to concatenate the files in a fixed, documented order
+    (shared helpers, then `screens/*.js` in a fixed list, then the bootstrap) into
+    the one inline `<script>`, still through `escapeForInlineTag`.
+  - Export a `viewSource()` helper from `html.ts` that returns the same
+    concatenated JS, so the static checks in `src/mcp/__tests__/apps.test.ts`
+    read the whole view code and not only `app.js`. Only the input of those
+    assertions changes; every assertion stays as written.
+  - Add a DOM snapshot test over fixtures for the four working screens, taken
+    before the move and compared after it.
+
+  DO NOT:
+  - Do not add a bundler, a build step, ES module imports between the files, or
+    any change to how `npm run mcp` starts (it runs from source with tsx).
+  - Do not change any screen's markup, text, classes or behavior.
+  - Do not add the Today or Engagements screens here, and do not touch
+    `openExternal` (that is `s0-open-in-t3-tab-helper`).
+  - Do not write data into the DOM through `innerHTML`, `outerHTML`,
+    `insertAdjacentHTML` or any other HTML-string writer.
+  - Do not import anything from `src/app` under `src/mcp`.
+  - Do not change any MCP tool, its `readOnlyHint`, or `t3/gigradar-plugin.json`.
+
+acceptance_criteria:
+  - "`src/mcp/apps/ui/screens/` holds shortlist.js, gig.js, draft.js and weekly.js, and `appHtml()` concatenates them in a fixed order into one inline script."
+  - "`app.js` selects the screen through a `SCREENS` table keyed by `data-app`; it has no default branch that calls `renderShortlist()`."
+  - "A test renders an unknown `data-app` key and gets the banner error, not the shortlist."
+  - "A DOM snapshot test over fixtures shows byte-identical DOM for shortlist, gig-detail, draft-review and weekly-review before and after the split."
+  - "Every assertion in `src/mcp/__tests__/apps.test.ts` is unchanged and passes, reading the concatenated view code through `viewSource()`."
+  - "No new runtime dependency and no build step: `npm run mcp` starts unchanged."
+  - "`npm test` and `npm run typecheck` pass."
+
+metric:
+  applies: true
+  name: apps.screens_falling_through_to_shortlist
+  direction: down
+  unit: count
+  baseline: 2
+  target: 0
+  window: "story integrate step"
+  source:
+    kind: manual
+    ref: "Run the new render test over every APP_URIS key; count keys whose rendered root is the shortlist screen while data-app is not 'shortlist'."
+  verify_at: "story integrate step"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read app.js end to end and list every function by the screen that uses it; mark shared helpers (h, button, banners, copyText, callTool) that stay in the bootstrap. Confirm how apps.test.ts reads the view code."
+    agent: researcher
+  - id: implement
+    description: "Capture the four DOM snapshots first, then move the screens into ui/screens/*.js, add the SCREENS table, change appHtml() to concatenate in a fixed order, and add viewSource()."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Snapshot comparison for the four screens, the unknown-key banner test, and the unchanged apps.test.ts assertions over viewSource()."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Check that no markup changed, no HTML-string path appeared, the concatenation order is fixed and documented, and npm run mcp needs no build."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; Slice 0 ships with s0-shared-components, s0-today-engagements-renderers and s0-open-in-t3-tab-helper."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  key_files:
+    - path: src/mcp/apps/ui/app.js
+      purpose: "The 779-line view file to split; render() and ontoolresult hold the fall-through to renderShortlist()"
+    - path: src/mcp/apps/html.ts
+      purpose: "appHtml() builds the single inlined document; gains the fixed-order concatenation and viewSource()"
+    - path: src/mcp/apps/register.ts
+      purpose: "APP_URIS (lines 43-50) is the authoritative list of data-app keys"
+    - path: src/mcp/__tests__/apps.test.ts
+      purpose: "Static checks on the view code (parse, no HTML strings, tool names, link path) that must keep passing"
+    - path: src/mcp/apps/ui/screens/
+      purpose: "New folder for shortlist.js, gig.js, draft.js, weekly.js"
+  tech_stack: "TypeScript (Node, tsx), plain ES5-style browser JS inlined into an MCP Apps ui:// resource, vitest"
+
+design_decisions:
+  - decision: "Plain concatenation of classic scripts in a fixed order, no modules and no bundler."
+    rationale: "html.ts already inlines the ext-apps runtime as a classic script precisely so npm run mcp needs no build step; the split keeps that contract."
+  - decision: "An unknown data-app key renders the banner error."
+    rationale: "Falling through to renderShortlist() is the bug that breaks open_today and open_engagements; an explicit error is honest and testable."
+  - decision: "The static checks read viewSource(), not app.js alone."
+    rationale: "After the split, app.js no longer holds the screens, so the same assertions must see the whole concatenated code to stay meaningful."
+
+risks:
+  - severity: medium
+    description: "A helper used by two screens is moved into one screen file and the other screen breaks at runtime only."
+    mitigation: "Shared helpers stay in the bootstrap section that is concatenated first; the snapshot test renders all four screens."
+  - severity: low
+    description: "happy-dom is not yet a dependency when the snapshot test is written."
+    mitigation: "If a DOM is needed before s0-today-engagements-renderers, add happy-dom here as the devDependency and note it; the later story reuses it."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "s0-app-screen-split: SCREENS: Record<AppKey, {render(payload, state): void}>. An unknown key renders the banner error, not the shortlist."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/design-discussion.md
+    relevant_excerpt: "Review conflicts: app.js restructuring, per-screen renderer table first and split into per-screen files; both (slice 0)."
+
+code_examples:
+  - path: src/mcp/apps/ui/app.js
+    note: "The fall-through this story removes (render(), ~line 701)."
+    snippet: |
+      function render() {
+        var screen;
+        if (state.screen === "weekly-review") screen = renderWeeklyReview();
+        else if (state.screen === "gig") screen = renderGig();
+        else if (state.screen === "draft") screen = renderDraft();
+        else screen = renderShortlist();
+  - path: src/mcp/apps/html.ts
+    note: "Today only app.js is read; this becomes the fixed-order concatenation."
+    snippet: |
+      export function appHtml(app: AppName): string {
+        const css = fs.readFileSync(path.join(here, "ui", "app.css"), "utf8");
+        const js = fs.readFileSync(path.join(here, "ui", "app.js"), "utf8");
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+
+cross_cutting:
+  - concern: documentation
+    action: "Update the header comment of src/mcp/apps/html.ts to describe the fixed concatenation order and the SCREENS table; update docs/t3-integration.md only where it describes app.js as one file."
+  - concern: error-handling
+    action: "An unknown data-app key renders the existing banner-error pattern with a fixed core string; no throw escapes render()."
+  - concern: security
+    action: "The no-HTML-string static check runs over viewSource(), which now includes ui/screens/."
+  - concern: rollback
+    action: "Revert the PR; no data or schema changes."

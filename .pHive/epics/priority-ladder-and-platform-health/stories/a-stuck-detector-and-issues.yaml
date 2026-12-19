@@ -1,0 +1,206 @@
+id: a-stuck-detector-and-issues
+epic: priority-ladder-and-platform-health
+title: "Derived stuck detector, one issue per stuck episode, auto-resolve and three triggers"
+status: pending
+complexity: large
+methodology: classic
+depends_on: [a-stuck-report-statuses]
+wave: W2
+action_id: A1-2
+
+description: |
+  Objective: add a pure `listStuckApplications(now, cfg)` that derives stuck
+  applications from four evidence sources, raise exactly one top-sorted issue per
+  stuck episode, auto-resolve it when the episode ends, and run the same
+  idempotent sweep from the reporting call, a 5-minute cron and agent reads.
+
+  Context. After `a-stuck-report-statuses`, blocked and started reports are
+  stored but nothing raises a flag. `raiseIssue()` in `src/lib/notify/issues.ts`
+  dedupes on `(source, title)` against open issues, which cannot tell two stuck
+  gigs apart. Stuck is a derived view (grill V5): no stored "stuck" state exists
+  in this story. The human work state (`stuck_work`) arrives in
+  `a-stuck-work-together`; here it is an injected stub.
+
+  DO:
+  - In `src/lib/apply/stuck.ts`, add `listStuckApplications(now, cfg, opts)`
+    returning `StuckItem {gigKey, episodeStartedAt, reason, platformId,
+    discoveryBoard?, since, source}`, the union of:
+    1. `blocked` or `needs-answer` rows in `apply_browser_reports` with no later
+       terminal evidence for that gig;
+    2. `started` reports and `apply_attempts` rows still `running` with no
+       outcome after `apply.stuckAfterMinutes` (core default 20);
+    3. T3 relay stops: `apply_attempts` rows with status `needs-human`, or
+       finished `failed`/`interrupted` with the relay-stopped reason, read from
+       the store only (the idle timer lives in `src/mcp/tools/t3-apply.ts`, and
+       `src/lib` must not import `src/mcp`);
+    4. `apply_queue` rows with state `parked` and `last_status` `needs-answer`.
+    Terminal evidence is a recorded application at or after the episode start, a
+    `filled` report, or a submitted attempt. Reuse `episodeStartedAt()`.
+  - Add `apply.stuckAfterMinutes` (integer, min 1) to `ApplyConfig` in
+    `src/lib/types.ts` and `ApplyConfigSchema` in `src/lib/config/schema.ts`.
+  - Add `issues.dedupe_key TEXT` in `schema.ts` and through `ensureColumn()`.
+    `raiseIssue()` accepts an optional `dedupeKey`; when given it dedupes on
+    open issues with that key instead of `(source, title)`. Stuck issues use
+    `stuck:<gigKey>:<episodeStartedAt>`, severity `error`, a fixed title
+    ("Application stuck"), a fixed message per reason, and
+    `context.kind = "stuck-application"` plus the StuckItem fields.
+  - `listIssues()` sorts open `stuck-application` issues first, then by
+    `raised_at` desc. The severity CHECK (`schema.ts:651`) is unchanged.
+  - Add `sweepStuck(now, opts): {raised, resolved}`: raises missing stuck issues
+    and resolves those whose episode ended. Auto-resolve fires on terminal
+    evidence, a recorded application that postdates the episode, the gig set to
+    `ignored` with a reason, or a work state of `abandoned`. A bad row is skipped
+    and raises one `warning` issue; the sweep never throws on it.
+  - Take an injected `workStateFor(gigKey, episodeStartedAt)` (default: none).
+    When it reports an open row, pause the time-window source (2) for that gig.
+    `a-stuck-work-together` supplies the real reader.
+  - Triggers: call `sweepStuck` inside `reportBrowserApply` for `blocked` and
+    `needs-answer` and inside `t3_apply_step` on a `needs-human` outcome (event
+    path); add a `new Cron("*/5 * * * *", ...)` in `src/scheduler/index.ts` next
+    to the keepalive job (time path). Read-only tools never call `sweepStuck`:
+    `get_status_summary` (`src/mcp/tools/gigs.ts:577`), `list_issues`
+    (`src/mcp/tools/ops.ts:437`) and `open_today` (`src/mcp/apps/register.ts:180`)
+    call the pure `listStuckApplications(now)` and merge its items with stored
+    issues by `dedupe_key`, so they are current between cron ticks without writing.
+
+  DO NOT:
+  - Do not store a "stuck" state anywhere; detection stays derived.
+  - Do not add a new issue severity or rebuild the issues table.
+  - Do not change `raiseIssue()` behavior for callers that pass no `dedupeKey`.
+  - Do not put page text, titles or company names into issue titles or
+    messages; the UI joins the gig for display.
+  - Do not open or drive a browser, and do not treat a headless error as stuck
+    evidence.
+  - Do not call `sweepStuck` (or anything that writes) from a tool annotated
+    `readOnlyHint: true`; read tools use `listStuckApplications` only, so their
+    annotations stay accurate (src/mcp/__tests__/annotations.test.ts).
+  - Do not add a second stuck detector for the daily brief or any other view.
+
+acceptance_criteria:
+  - "Unit tests show listStuckApplications returns an item for each of the four sources from fixtures, and none when terminal evidence follows."
+  - "Two sweeps over the same evidence raise one issue per episode (dedupe_key `stuck:<gigKey>:<episodeStartedAt>`), and a new blocked report after a recorded application raises a second issue with a new key."
+  - "raiseIssue without dedupeKey keeps (source, title) dedupe, as an existing-behavior test shows."
+  - "listIssues returns open stuck-application issues before every other open issue."
+  - "Each auto-resolve path is tested: terminal report, recorded application after the episode start, ignored with reason, and an injected abandoned work state."
+  - "With an injected open work row, the time-window source does not raise for that gig."
+  - "sweepStuck is idempotent: a second call returns {raised: 0, resolved: 0}."
+  - "A malformed evidence row is skipped and raises one warning issue; the sweep returns normally."
+  - "The event path raises within the reporting call; the scheduler registers a 5-minute cron; get_status_summary, list_issues and open_today show derived stuck items from listStuckApplications and write no rows (test: row counts unchanged after each read)."
+  - "`npm test`, `npm run typecheck` and `npm run eval:apply` pass."
+
+metric:
+  applies: true
+  name: stuck.time_path_worst_case_latency_minutes
+  direction: down
+  unit: minutes
+  baseline: null
+  target: 25
+  window: "story integrate step"
+  source:
+    kind: manual
+    ref: "Scheduler test with a fake clock: minutes from a started report with no outcome to the raised issue, using the core default stuckAfterMinutes of 20 plus the 5-minute cron."
+  verify_at: "story integrate step"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read issues.ts, the apply_attempts and apply_queue schemas, t3-apply.ts (T3_APPLY_IDLE_MS and how a stopped relay finishes its attempt), and the keepalive Cron block in scheduler/index.ts."
+    agent: researcher
+  - id: implement
+    description: "Write listStuckApplications and sweepStuck in stuck.ts, the dedupe_key column and raiseIssue option, the stuck-first sort, the config key, the event and cron triggers, and the derived reads in the three read-only tools."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Per-source detection, dedupe per episode, every auto-resolve path, paused time window, idempotence, bad-row warning, scheduler cron registration with a fake clock."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Plan-audit and verify evidence: three triggers, the latency bound, auto-resolve, no stored stuck state, no third-party text in issues."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; ships in the A1 PR."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/worktrees/gigradar/feat-priority-ladder-and-platform-health
+  key_files:
+    - path: src/lib/apply/stuck.ts
+      purpose: "Extended: listStuckApplications, sweepStuck (episodeStartedAt from a-stuck-report-statuses)"
+    - path: src/lib/notify/issues.ts
+      purpose: "raiseIssue dedupeKey option and listIssues stuck-first sort"
+    - path: src/lib/store/schema.ts
+      purpose: "issues table (line 649) gains dedupe_key; apply_attempts (946) and apply_queue (~830) are read"
+    - path: src/scheduler/index.ts
+      purpose: "5-minute Cron next to the keepalive job (~line 807)"
+    - path: src/mcp/tools/t3-apply.ts
+      purpose: "T3 relay idle stop and needs-human outcome (event path call site)"
+    - path: src/mcp/tools/gigs.ts
+      purpose: "get_status_summary (line 577) merges derived stuck items (no writes)"
+    - path: src/mcp/tools/ops.ts
+      purpose: "list_issues (line 437) merges derived stuck items (no writes)"
+  tech_stack: "TypeScript, node:sqlite, croner, vitest"
+
+design_decisions:
+  - decision: "Episode-scoped dedupe key stuck:<gigKey>:<episodeStartedAt>."
+    rationale: "Design §10.1 replaced the architect's stuck:<gigKey> so a gig blocked again after a submit attempt gets a fresh flag."
+  - decision: "Stuck ranks first by a sort rule, severity stays error."
+    rationale: "Architect (d): no CHECK-constraint rebuild on a STRICT table."
+  - decision: "Relay stops are read from apply_attempts, not from the MCP process."
+    rationale: "Core under src/lib cannot import src/mcp; the attempt row is the durable evidence."
+  - decision: "The work-state reader is injected and stubbed in A1."
+    rationale: "A1 ships before stuck_work exists (design §10.9); A2 wires the real reader without changing the detector."
+
+risks:
+  - severity: medium
+    description: "Noise on slow human-in-the-loop applies hitting the time window."
+    mitigation: "Window is config; A2 pauses it while a work row is open (outline risk 11)."
+  - severity: low
+    description: "The scheduler unit is not running after a reboot."
+    mitigation: "Event path, the 5-minute cron and derived reads still surface stuck items (risk 12)."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "a-stuck-detector-and-issues: StuckItem {gigKey, episodeStartedAt, reason, platformId, discoveryBoard?, since, source}. sweepStuck(now): {raised, resolved}, which is idempotent."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/review-architect.md
+    relevant_excerpt: "(d) Triggers and latency: event path (0 latency), 5-minute Cron next to the keepalive (worst case stuckAfterMinutes + 5), backstop on agent reads."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/design-discussion.md
+    relevant_excerpt: "§10.1 Key and episode: the issue dedupe key becomes stuck:<gigKey>:<episode_started_at>."
+
+code_examples:
+  - path: src/lib/notify/issues.ts
+    note: "Today's dedupe, which stays the default when no dedupeKey is given."
+    snippet: |
+      const existing = db
+        .prepare(`SELECT id FROM issues WHERE source = :source AND title = :title AND resolved_at IS NULL`)
+        .get({ source: input.source, title: input.title }) as { id: string } | undefined;
+      if (existing) return existing.id;
+  - path: src/scheduler/index.ts
+    note: "The keepalive Cron pattern to follow for the 5-minute sweep."
+    snippet: |
+      keepaliveJob = new Cron(
+        keepaliveIntervalCron,
+        { timezone, catch: (err: unknown) => console.warn(`gigradar scheduler: keepalive cycle's own croner job faulted (non-fatal): ...`) },
+        () => runKeepaliveCycle(config),
+      );
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: data-migration
+    action: "Additive issues.dedupe_key TEXT in schema.ts and ensureColumn(); NULL for existing rows; no backfill."
+  - concern: error-handling
+    action: "The sweep skips a bad row and raises one warning issue; it never throws on one row. raiseIssue keeps throw-on-missing semantics for resolveIssue."
+  - concern: performance
+    action: "The sweep reads indexed tables (idx_apply_attempts_gig_key, the reports index) at hundreds of rows; run on each trigger without caching."
+  - concern: security
+    action: "Issue titles and messages are fixed core strings; no third-party text."
+  - concern: documentation
+    action: "ARCHITECTURE.md needs-answer and stuck section (§2787): the derived detector, the four sources, the triggers; docs/mcp-setup.md notes that get_status_summary, list_issues and open_today show derived stuck items without writing."
+  - concern: rollback
+    action: "Revert the PR; dedupe_key stays and goes unread; the cron is removed with the code."

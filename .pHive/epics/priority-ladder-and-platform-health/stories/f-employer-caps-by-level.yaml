@@ -1,0 +1,179 @@
+id: f-employer-caps-by-level
+epic: priority-ladder-and-platform-health
+title: "Employer caps rank siblings by priority level, carry a reason from the binding cause, and release a stuck top role"
+status: pending
+complexity: large
+methodology: classic
+depends_on: [b-level-persistence]
+wave: W7
+action_id: F-04
+
+description: |
+  Objective: when an employer's cap allows fewer roles than it has open,
+  send the highest-level role first, and give every held or skipped sibling
+  a reason that names the real cause.
+
+  Context. Employer caps and role locking already ship on dev:
+  src/lib/apply/company-caps.ts (evaluateCompanyCap, preset/config/manual
+  caps) and src/lib/apply/company-slots.ts (scoreRoles sort ~107, the
+  "Employer has no budget" path ~137, holdback and immediateReleaseFitScore
+  ~158-180, owner pins). Levels persist on gigs (b-level-persistence).
+  Rules: design-discussion §10.7.
+
+  Changes (pre-decided):
+    1. One cap per employer, shared across levels. New optional
+       apply.defaultCompanyCap: CompanyApplyCap (maxApplications, windowDays)
+       applies to an employer with no preset, config or manual cap, labelled
+       source "default" ("your default"). Absent unless the owner sets it:
+       today's "no budget: every role may go" stays the default. The
+       open-at-once count stays the existing companySlots.defaultMaxOpenPerCompany.
+    2. "Open" counts (countOpenApplications in src/lib/store/company-slots.ts):
+       applications at stage applied, screen or interview in the window; a
+       live apply_reservations row for a gig at the employer (if the table
+       exists); a stuck_work row that still holds its slot (rule 6).
+    3. Ranking in scoreRoles: with apply.priorityLevels configured, sort by
+       (levelRank desc, fitScore desc, firstSeen, key); an unleveled sibling
+       ranks below every leveled one. With no levels configured, the sort is
+       exactly today's (fitScore, firstSeen, key). Holdback, reserved slots and
+       immediateReleaseFitScore keep working on fitScore within a level.
+       Owner pins (lockSource manual) still win over any ranking.
+    4. Agency and unknown employer: employerKind(companyKey) reads
+       companies.kind when that table/column exists (written by the
+       board-adapter-fixes epic), else returns "employer". kind "agency" ->
+       no cap across its postings, reason "not capped: agency posting, client
+       unknown". A gig with no company -> no cap, reason "not capped: employer unknown".
+    5. Reasons come from the binding cause (SlotRole.rationale):
+         "held: a higher-level role at this employer is open (<level label>)"
+         "held: this employer's cap is used by an application sent <date>; frees <date>"
+         "held: open-at-once limit reached"
+       Dates are ISO dates; no rates, thresholds or fit numbers in the text.
+    6. Stuck release: a locked role whose open stuck_work episode is older
+       than apply.stuckSlotHoldHours (core default 24) with no valid lease,
+       or which is abandoned, releases its slot; the next sibling becomes
+       claimable with the reason "released: the top role here is stuck (<title>)".
+    7. Every hold writes apply_hold_events (limit_type employer-cap,
+       employer-open-at-once or employer-sibling, employer_key set) when that
+       table exists.
+
+  DO:
+    - Add defaultCompanyCap and stuckSlotHoldHours to types.ts and
+      config/schema.ts (strict, positive integers).
+    - Keep get_company_slot_plan and lock_company_roles working; their output
+      gains levelId and levelLabel per role.
+    - Guard every read of apply_reservations, stuck_work and companies with a
+      table-exists check so this story merges in any order with them.
+  DO NOT:
+    - Do not add a cap per level; levels only rank siblings.
+    - Do not change the no-levels order, holdback math or pin semantics.
+    - Do not add employer names to defaults, fixtures or docs (use invented ones).
+    - Do not change src/lib/apply/autofire.ts, submit-policy.ts or submit-runner.ts.
+    - Do not cap an agency's postings or a company-less gig.
+    - Tests make no network calls.
+
+acceptance_criteria:
+  - "At an invented employer with a cap of one and a level-1 and a level-3 role open, the level-1 role is locked and the level-3 role is waitlisted with the higher-level-role reason naming the level label."
+  - "When a higher-level role arrives after the cap was spent, it is held with the cap-used reason naming the sent date and the free date."
+  - "An owner-pinned lower-level role keeps its lock over a higher-level sibling."
+  - "With no levels configured, planCompanySlots returns the same role order and rationale as before this story for the existing company-slots fixtures."
+  - "An unleveled sibling ranks below every leveled sibling."
+  - "An agency employer (fixture companies.kind agency) and a company-less gig are not capped and carry their not-capped reasons."
+  - "A locked role with a stuck episode older than stuckSlotHoldHours and no valid lease releases its slot; abandoning it releases at once; the next sibling becomes locked."
+  - "With apply.defaultCompanyCap unset, an employer with no cap stays unbudgeted ('every role may go')."
+  - "Every hold in the fixtures writes one apply_hold_events row with employer_key set; npm test and npm run typecheck pass; npm run eval:apply exits 0."
+
+metric:
+  applies: true
+  name: caps.held_siblings_without_reason
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "14d post-merge"
+  source:
+    kind: sql
+    ref: "SELECT COUNT(*) FROM company_role_locks WHERE slot_state = 'waitlisted' AND (rationale IS NULL OR TRIM(rationale) = '')"
+  verify_at: "14d post-merge"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read src/lib/apply/company-slots.ts (scoreRoles, budgetFor, plan), src/lib/apply/company-caps.ts, src/lib/store/company-slots.ts (countOpenApplications ~110) and the existing company-slots tests."
+    agent: researcher
+  - id: implement
+    description: "Add defaultCompanyCap, level-first ranking, the open count, agency and unknown-employer rules, binding-cause reasons, stuck release and hold events."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Extend src/mcp/__tests__/company-slots.test.ts (the existing planCompanySlots suite): level lock, late arrival, pins, no-levels identity, unleveled last, agency, no company, stuck release, default cap absent, hold events; eval:apply."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Plan-audit (enforcement) and performance audit of sibling ranking per claim; verify owner pins still win and both caps hold."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/gigradar
+  key_files:
+    - path: src/lib/apply/company-slots.ts
+      purpose: "scoreRoles sort (~107), no-budget path (~137), holdback (~158-180), rationale text."
+    - path: src/lib/apply/company-caps.ts
+      purpose: "evaluateCompanyCap and cap sources; add the default cap."
+    - path: src/lib/store/company-slots.ts
+      purpose: "countOpenApplications (~110): add reservations and holding stuck rows."
+    - path: src/lib/types.ts
+      purpose: "ApplyConfig.defaultCompanyCap, stuckSlotHoldHours."
+    - path: src/lib/config/schema.ts
+      purpose: "ApplyConfigSchema additions."
+  tech_stack: [typescript, node-sqlite, zod, vitest]
+
+design_decisions:
+  - decision: "One cap per employer shared across levels; levels only rank siblings."
+    rationale: "design §10.7 (R2-V3): a per-level cap would let one employer receive several applications the owner did not want."
+  - decision: "No levels configured means today's fitScore order exactly."
+    rationale: "Boundary rule: other installs keep their behavior (structured-outline Part 7, backward compatibility)."
+  - decision: "Agency detection reads companies.kind only when it exists, else treats every company as an employer."
+    rationale: "companies.kind is written by the board-adapter-fixes epic (structured-outline Part 9); this story must not block on it."
+
+risks:
+  - severity: medium
+    description: "Level-first ranking changes which role is locked at employers that already have locks."
+    mitigation: "Owner pins win; no-levels identity test; the change is visible in get_company_slot_plan with levels."
+  - severity: low
+    description: "Sibling ranking per claim adds latency."
+    mitigation: "Ranking already runs per claim; levels add one column read; performance-audit baseline recorded."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/design-discussion.md
+    relevant_excerpt: "§10.7 Employer caps by level: one cap per employer; what counts as open; default cap absent unless set; ranking (levelRank, fitScore); agency and missing employers; reasons from the binding cause; a stuck top role releases its slot."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "f-employer-caps-by-level: Tests: higher-level role locked, sibling waits with a reason; late arrival; owner pins win; agency and no-company; stuck release; no levels gives today's order."
+
+code_examples:
+  - path: src/lib/apply/company-slots.ts
+    description: "Today's sibling sort; levelRank goes in front only when levels are configured."
+    snippet: |
+      }).sort((a, b) => b.fitScore - a.fitScore || a.row.firstSeen.localeCompare(b.row.firstSeen) || a.row.key.localeCompare(b.row.key));
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - npm run eval:apply
+  manual: []
+
+cross_cutting:
+  - concern: rollback
+    action: "No levels, no defaultCompanyCap and no stuck rows means planCompanySlots behaves exactly as on dev; a test pins it."
+  - concern: performance
+    action: "Record the claim latency for an employer with 20 open roles as the performance-audit baseline."
+  - concern: error_handling
+    action: "A missing optional table (reservations, stuck_work, companies) is treated as empty; a malformed lock row is skipped with a warning issue."
+  - concern: security
+    action: "Plan-audit recorded; reasons carry labels and dates only, no rates or fit numbers."
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md §Apply queue notes level-ranked siblings and the default cap; get_company_slot_plan row in docs/mcp-setup.md mentions level fields."

@@ -1,0 +1,137 @@
+id: b-owner-level-config
+epic: priority-ladder-and-platform-health
+title: "Owner config step: set the owner's priority levels, gate floor and source engagement assumption (no core code)"
+status: pending
+complexity: small
+methodology: classic
+depends_on: [b-level-persistence, b-rank-key-and-apply-batch]
+wave: W6
+action_id: B-06
+
+description: |
+  Objective: put the owner's own priority levels and related settings into
+  his config through the existing config tools, so ordering reaches his
+  live queue; this story changes ONLY the owner's config, never src/.
+
+  OWNER-CONFIG STORY. No file under src/, docs/ or tests changes. All
+  values come from the git-ignored private values file the owner keeps
+  outside the tracked docs; none of them may be written into this story,
+  a commit message, a PR, an issue, a public filing or a log.
+
+  Changes, all through propose_config_edit (show the diff) and then
+  save_config_section after the owner approves:
+    1. apply.priorityLevels: the owner's levels, in his order, from the
+       private values file.
+    2. The full-time engagement profile's gate floor lowered to the owner's
+       lowest-level floor (owner answer Q1, recorded in design-discussion
+       §10 and structured-outline Part 8 item 10). This is his config edit,
+       not a core change.
+    3. assumeEngagementType on the source(s) the owner chooses (Q3 default:
+       the main full-time board source is assumed full-time; Part 8 item 13).
+    4. apply.unleveled stays at its default, drain-last.
+  Then read the result with the owner: the chart's "No level" share and the
+  lowest level's count (b-level-ui), and list_apply_batch's first page.
+
+  DO:
+    - Use propose_config_edit first and show every changed path to the owner;
+      floors and level thresholds display as [redacted], which is expected.
+    - Save only after the owner approves, then confirm levelsRecomputed in
+      the save result.
+    - Record the owner's reading (no-level share, lowest-level count, approval)
+      in the story's verify record as a percentage and a count only.
+  DO NOT:
+    - Do not edit any file under src/, docs/, tests or .claude/ for this story.
+    - Do not write any owner threshold, rate, keyword, source name or level
+      label into this YAML, the verify record, a PR, an issue or a public filing.
+    - Do not hand-edit config.json; use the MCP config tools only.
+    - Do not change submitPolicy, autoFire or the kill switch.
+    - Do not start slice E until the owner has read and approved the result.
+
+acceptance_criteria:
+  - "git diff for this story's commit (if any) touches no path under src/, docs/ or tests."
+  - "get_config shows apply.priorityLevels with the owner's level ids and labels, and every rate.atLeast as [redacted]."
+  - "save_config_section returned levelsRecomputed greater than 0."
+  - "list_apply_batch returns items in level order on the owner's live store."
+  - "The verify record contains the owner's reading of the no-level share and the lowest-level count, and his approval, with no thresholds or names."
+  - "Plan-audit passes: a grep of this story, its verify record and its filing text finds no owner number, no dollar sign and no source or employer name."
+
+metric:
+  applies: true
+  name: levels.unleveled_share_waiting_queue
+  direction: down
+  unit: ratio
+  baseline: null
+  target: 0.10
+  window: "first scan after the owner's level config is saved"
+  source:
+    kind: sql
+    ref: "SELECT AVG(g.priority_level IS NULL) FROM apply_queue q JOIN gigs g ON g.key = q.gig_key WHERE q.state IN ('queued','deferred')  -- owner's live store"
+  verify_at: "first cycle post-merge"
+  owner: tpm
+
+steps:
+  - id: research
+    description: "Owner and agent open the private values file together (never copied into this repo) and confirm which source(s) get the engagement assumption."
+    agent: researcher
+  - id: implement
+    description: "propose_config_edit for apply.priorityLevels, the full-time floor and assumeEngagementType; show the diff; save_config_section after approval."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Read get_config (redaction), list_apply_batch (order) and the leveled chart (no-level share, lowest-level count) on the live store."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Plan-audit (owner values stay private): scan the verify record and any filing text for numbers and names."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Record the owner's approval as the gate for slice E's parallel run."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: /pantheon/code/gigradar
+  key_files:
+    - path: src/mcp/tools/config.ts
+      purpose: "propose_config_edit and save_config_section, used as is (read, not edited)."
+    - path: src/mcp/tools/apply.ts
+      purpose: "list_apply_batch, used to read the result."
+  tech_stack: [mcp, owner-config]
+
+design_decisions:
+  - decision: "The gate floor change is the owner's config edit, not core code."
+    rationale: "Locked decision in structured-outline Part 1 and Part 8 item 10; core holds no owner criteria (CLAUDE.md core/user-layer boundary)."
+  - decision: "The engagement assumption goes on the owner's chosen source(s) by default."
+    rationale: "Part 8 item 13: without it most of the waiting queue has no level; drain-last keeps the lane moving if he declines."
+
+risks:
+  - severity: high
+    description: "Lowering the floor sends more full-time applications."
+    mitigation: "Level order sends them last; f-daily-target and employer caps bound the day; the submit policy is unchanged; the owner reads the lowest-level share before slice E."
+  - severity: medium
+    description: "An owner value leaks into a tracked file or a public filing."
+    mitigation: "Values live only in the private file and in config; plan-audit grep before the story closes."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/structured-outline.md
+    relevant_excerpt: "b-owner-level-config (owner-config, no core code): through propose_config_edit, the owner's levels, the full-time gate floor lowered to his lowest-level floor, the source engagement assumption; values come from the private file."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/design-discussion.md
+    relevant_excerpt: "§10.9: verify rows that need the owner are marked manual (owner); they gate only slice E."
+
+code_examples: []
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+  manual:
+    - "Owner reads the no-level share and the lowest-level count on the leveled chart and approves before e-parallel-run."
+
+cross_cutting:
+  - concern: security
+    action: "Plan-audit (owner values stay private) recorded in .pHive/cycle-state/priority-ladder-and-platform-health.yaml; thresholds show as [redacted] on every agent read."
+  - concern: rollback
+    action: "Revert by saving the previous apply and groups sections through save_config_section; propose_config_edit shows the restore diff first."
+  - concern: documentation
+    action: "None in the repo; the owner's reading lives in the verify record without numbers beyond a share and a count."
