@@ -133,6 +133,11 @@ interface RawConfigRead {
   rawBytes: string | null;
 }
 
+/** Read without creating a vault key or migrating plaintext on disk. */
+export function peekRawConfig(): Record<string, unknown> {
+  return readRawConfigDocument(getConfigPath(), true).document;
+}
+
 /**
  * Reads config.json fresh from disk, independent of and never routed
  * through load.ts's resolving reader (or the private helper it uses to
@@ -159,8 +164,8 @@ interface RawConfigRead {
  * (see save.test.ts). Only the standalone, externally-facing readRawConfig()
  * wrapper below (never followed by a write of its own) migrate-writes.
  */
-function readRawConfigDocument(configPath: string): RawConfigRead {
-  getOrCreateKey(() => hasAnyEncryptedConfigFile(configPath));
+function readRawConfigDocument(configPath: string, readOnly = false): RawConfigRead {
+  if (!readOnly) getOrCreateKey(() => hasAnyEncryptedConfigFile(configPath));
 
   let raw: string;
   try {

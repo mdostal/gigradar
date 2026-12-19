@@ -11,7 +11,8 @@ import {
   withTransaction,
   type DbOption,
 } from "../store/index.js";
-import { episodeStartedAt } from "./stuck.js";
+import type { ApplyConfig } from "../types.js";
+import { episodeStartedAt, sweepStuck } from "./stuck.js";
 
 const DAY_MS = 86_400_000;
 /** How far ahead of this clock an observation may be: the browser's clock can run a few minutes fast. */
@@ -57,7 +58,7 @@ export interface BrowserReportResult {
   thirdPartyText?: { source: string; text: string };
 }
 
-export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?: string } = {}): BrowserReportResult {
+export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?: string; config?: { apply?: ApplyConfig } } = {}): BrowserReportResult {
   const db = opts.db ?? getDb();
   const now = opts.now ?? new Date().toISOString();
   return withTransaction(db, () => {
@@ -125,6 +126,9 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
     const action = input.status === "blocked" || input.status === "needs-answer"
       ? ownerActionFor(input.gigKey, observed, blocked?.reason ?? "needs-answer", input.platform, blocked?.detail, db)
       : {};
+    if (input.status === "blocked" || input.status === "needs-answer" || input.status === "filled") {
+      sweepStuck(now, { db, config: opts.config });
+    }
     return { queueId, replayed: false, ...action };
   });
 }

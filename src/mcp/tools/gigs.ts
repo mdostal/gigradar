@@ -1,3 +1,5 @@
+import { currentIssues } from "../../lib/apply/stuck.js";
+import { peekRawConfig } from "../../lib/config/save.js";
 import { listInboxFollowups, listInboxLeads, listInboxOutcomes, listMailOutcomeHistory } from "../../lib/store/inbox-followups.js";
 import { evaluateScamAlertGate, getCounterpartyVerificationForGig } from "../../lib/forensics/counterparty-vet.js";
 import type { ScamAlertSummary } from "../../lib/types.js";
@@ -371,8 +373,14 @@ export async function statusSummary(groupId?: string) {
   const gigs = listGigs(groupId ? { groupId } : {});
   const cycle = getLastScanCycle();
   const scheduled = getLastScanCycle({ trigger: "t3-scheduled" });
+  const config = peekRawConfig();
+  const now = Date.now();
+  const keys = groupId ? new Set(gigs.map(g => g.key)) : null;
+  const stuckIssues = currentIssues(now, config).filter(i =>
+    i.context?.kind === "stuck-application" && (!keys || keys.has(String(i.context.gigKey))));
   return {
-    ...computeStatusStrip(gigs, readRawConfig(), Date.now(), cycle ?? null),
+    ...computeStatusStrip(gigs, config, now, cycle ?? null),
+    stuckIssues,
     operations: {
       dashboard: await probeDashboard(),
       lastSweepAt: cycle?.completedAt ?? null,

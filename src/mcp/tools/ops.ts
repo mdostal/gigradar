@@ -16,6 +16,8 @@
 // process start; retry_source and run_scan also call registerAllSources()
 // (idempotent via the ES module cache), so the handlers work when called
 // from a test or another entry point too.
+import { currentIssues } from "../../lib/apply/stuck.js";
+import { peekRawConfig } from "../../lib/config/save.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
@@ -143,7 +145,7 @@ export async function testCustomSource(url: string, hint?: string): Promise<{ co
 }
 
 export function listIssuesView(open: boolean = true) {
-  return listIssues(open ? { open: true } : {});
+  return currentIssues(Date.now(), peekRawConfig(), open);
 }
 
 export function resolveIssueById(id: string): { id: string; resolved: true } {

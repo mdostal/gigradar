@@ -19,6 +19,8 @@
 // A preview call's arguments can carry what is typed into the form (a saved
 // answer, the owner's email): the agent types it. Nothing secret is ever an
 // answer, and outcomes carry no answer values.
+import { sweepStuck } from "../../lib/apply/stuck.js";
+import { peekRawConfig } from "../../lib/config/save.js";
 import { randomUUID } from "node:crypto";
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -121,6 +123,9 @@ async function advance(sessionId: string, session: Session) {
   }
   sessions.delete(sessionId);
   if (event.kind === "error") throw new Error(`T3 apply run stopped: ${event.message}`);
+  if (event.value.step.ran && event.value.step.result.status === "needs-human") {
+    sweepStuck(Date.now(), { config: peekRawConfig() });
+  }
   return {
     sessionId,
     done: true,
