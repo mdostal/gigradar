@@ -356,7 +356,8 @@ export async function runApplyItem(item: ApplyItem, deps: ApplyDeps): Promise<Ap
       // A recognised acknowledgement already open sits in front of every field.
       const blocked = await settleFill([]);
       if (blocked) return blocked;
-      if (nonFormOutcome(form)) return stopOn(nonFormOutcome(form)!);
+      const behind = nonFormOutcome(form);
+      if (behind) return stopOn(behind);
       // Fill in rounds: a form can reveal new (conditional) questions once earlier ones are answered.
       const seen = new Set<string>();
       for (let round = 0; ; round++) {
