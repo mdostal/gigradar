@@ -1,0 +1,29 @@
+// get_board_health and record_board_worked through the real server (#506).
+import { describe, expect, it } from "vitest";
+import { listSourceRuns, recordSourceRun } from "../../lib/store/index.js";
+import { callTool, expectToolError, parseJsonResult, useIsolatedGigradarHome, validConfigDoc, writeHandEditedConfig } from "./mcp-test-helpers.js";
+
+useIsolatedGigradarHome();
+
+type Report = { day: string; stuck: number; boards: { platformId: string; light: string; evidence: string | null; fix: string | null }[] };
+
+describe("board health tools", () => {
+  it("a signed-in board read headless is partial until a T3-tab visit is recorded", async () => {
+    writeHandEditedConfig(validConfigDoc({ sources: [{ id: "wellfound", enabled: true }, { id: "off", enabled: false }] }));
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+    recordSourceRun({ sourceId: "wellfound", outcome: "ok", complete: true });
+
+    const before = parseJsonResult(await callTool("get_board_health", { day })) as Report;
+    expect(before.day).toBe(day);
+    expect(before.stuck).toBe(0);
+    expect(before.boards).toEqual([expect.objectContaining({ platformId: "wellfound", light: "partial", fix: "open-in-t3-tab" })]);
+    expect(listSourceRuns()).toHaveLength(1);
+
+    expectToolError(await callTool("record_board_worked", { sourceId: "wellfound", tabUrl: "https://example.com/", listingsSeen: 4 }));
+    expectToolError(await callTool("record_board_worked", { sourceId: "wellfound", listingsSeen: 4 }));
+    parseJsonResult(await callTool("record_board_worked", { sourceId: "wellfound", tabUrl: "https://wellfound.com/jobs", listingsSeen: 4 }));
+
+    const after = parseJsonResult(await callTool("get_board_health", { day })) as Report;
+    expect(after.boards[0]).toMatchObject({ light: "worked", evidence: "agent-attested" });
+  });
+});

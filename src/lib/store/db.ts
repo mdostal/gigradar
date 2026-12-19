@@ -275,6 +275,10 @@ function ensureApplyQueueColumns(db: DatabaseSyncType): void {
   ensureColumn(db, "assessment_requests", "reply_draft", "TEXT");
   ensureColumn(db, "assessment_requests", "reply_attempted_at", "TEXT");
   ensureColumn(db, "assessment_requests", "delivery_ref", "TEXT");
+  ensureColumn(db, "source_runs", "attested_by", "TEXT");
+  ensureColumn(db, "source_runs", "tab_url", "TEXT");
+  ensureColumn(db, "source_runs", "listings_seen", "INTEGER");
+  ensureColumn(db, "source_runs", "last_listing_url", "TEXT");
 }
 
 /**

@@ -27,7 +27,14 @@ CREATE TABLE IF NOT EXISTS source_runs (
   new INTEGER,
   passed INTEGER,
   complete INTEGER CHECK (complete IN (0, 1)),
-  error_class TEXT
+  error_class TEXT,
+  -- An agent-attested T3-tab visit (#506): 'agent', the tab and the last
+  -- listing it read (URLs the agent gives, never page text). Also added by
+  -- db.ts's ensureColumn() for a pre-existing DB.
+  attested_by TEXT,
+  tab_url TEXT,
+  listings_seen INTEGER,
+  last_listing_url TEXT
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_source_runs_source ON source_runs(source_id, ran_at);
 `;
