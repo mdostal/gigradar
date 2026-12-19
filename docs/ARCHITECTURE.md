@@ -84,6 +84,8 @@ way), and archives it (`status: "archived"`,
 `runNotifyOnGreenMatch()`.
 
 ## Match bands, rank buckets and gate reasons (`src/lib/matching/`)
+An apply priority level controls application order independently of a role’s tier, its pay band against the gate floor, and its shortlist rank bucket. For example, a “Top” level could select contract roles whose upper-mid posted rate clears a private hourly threshold. The first matching level wins. Unbanded roles require explicit inclusion, and unmatched roles default to drain-last.
+
 
 Three per-group signals sit beside the gate and tiering. None of them
 changes what `gate()` or `tier()` decide.
