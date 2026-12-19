@@ -383,7 +383,7 @@ policy would send before turning it on.
 
 ## MCP Apps
 
-Three apps, built to the [MCP Apps](https://github.com/modelcontextprotocol/ext-apps)
+These apps, built to the [MCP Apps](https://github.com/modelcontextprotocol/ext-apps)
 standard (`@modelcontextprotocol/ext-apps`), render below their tool call in
 a T3 Code thread on desktop, web and phone, in the host's light or dark
 theme. Each is a `ui://gigradar/*.html` resource served by the same MCP
@@ -394,6 +394,8 @@ server (`src/mcp/apps/`); the agent opens one by calling its `open_*` tool.
 | Shortlist | `open_shortlist` | See counts by tier, new gigs, open issues and the last scan; **Sweep now** (`run_scan`); switch Today/All; filter by group, tier, status, rank bucket and text; change a row's status (`update_gig_status`); tick rows and mark them **Applied elsewhere** (`bulk_update_gig_status`); confirm a rank bucket (`confirm_rank_bucket`); open a gig. |
 | Gig detail | `open_gig`, or a row in Shortlist | Read the JD and every gate rule with its pass/fail reason; set status and rank bucket; **Generate draft** (`generate_draft`); the prep packet tab (`generate_prep_packet`); open the job page outside the app. |
 | Draft review | `open_draft`, or Gig detail | Edit cover text and answers while the draft is `draft` (`update_draft_content`); **Approve** or **Reject** (`set_draft_status`); copy the ready text; open the job page; **I submitted it** (`mark_draft_submitted`). |
+| Today | `open_today` | Read only: open issues that need you, retainer and invoice alerts (hours used against the cap, drift findings) and plugin health. |
+| Engagements | `open_engagements` | Read only: each engagement's status, fee, retainer burn bar, drift findings, contracts, invoices and obligations. |
 
 - **Every write asks first.** App buttons call the tools in the table
   above. The `open_*` tools are read-only (the apps re-call them to refresh);
