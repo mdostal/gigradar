@@ -160,10 +160,10 @@ export function NowStrip({
 
           <Link
             href="/apply"
-            aria-label={`Apply queue: ${data.appliedToday} of ${data.dailyCap} sent today, ${data.submitMode} mode`}
             className="inline-flex items-center gap-1 rounded border border-theme-surface-border bg-theme-surface-raised min-h-7 px-2 py-0.5 text-theme-text"
-            title={`Submit policy: ${data.submitMode}`}
+            title={`Apply queue: ${data.appliedToday} of ${data.dailyCap} sent today, submit policy ${data.submitMode}`}
           >
+            <span className="sr-only">Apply queue:</span>
             <span className="font-theme-mono font-medium">
               {data.appliedToday}/{data.dailyCap}
             </span>
