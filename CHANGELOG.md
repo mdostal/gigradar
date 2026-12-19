@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Owner confirmation of saved answers (#535).** A new Saved answers page
+  (`/answers`, linked from Settings and Apply) lists answer memory with the
+  answers nobody has confirmed first, each with a one-click Confirm and an
+  edit that saves and confirms. Confirm is refused if the answer changed
+  after the page showed it. In a thread, the read-only
+  `get_answer_confirmation` MCP tool returns the exact stored answer and
+  the `/answers?topic=` link to show the owner. `remember_answer` still
+  saves only unconfirmed answers, and no MCP tool can confirm one.
+
 ### Fixed
 
 - **Axial Search gigs carry a company (#533).** The source reads the
