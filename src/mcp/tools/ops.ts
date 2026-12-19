@@ -162,7 +162,7 @@ interface RawSource {
 }
 
 /** The raw config's sources[], shape-checked loosely (the raw document may be mid-setup). */
-function rawSources(raw = readRawConfig()): RawSource[] {
+export function rawSources(raw = readRawConfig()): RawSource[] {
   const sources = Array.isArray(raw.sources) ? raw.sources : [];
   return sources.flatMap((s): RawSource[] => {
     if (typeof s !== "object" || s === null) return [];

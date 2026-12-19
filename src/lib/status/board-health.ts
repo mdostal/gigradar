@@ -214,5 +214,7 @@ export function getBoardHealth(day: string, opts: BoardHealthOptions): BoardHeal
       };
     }
   });
-  return { day, timeZone: opts.timeZone, boards, warnings: warnings.length ? [warnings.length === 1 ? warnings[0] : `${warnings.length} boards' health could not be read. Check their scan history.`] : [] };
+  // One warning however many boards failed.
+  const warning = warnings.length > 1 ? `${warnings.length} boards' health could not be read. Check their scan history.` : warnings[0];
+  return { day, timeZone: opts.timeZone, boards, warnings: warning ? [warning] : [] };
 }
