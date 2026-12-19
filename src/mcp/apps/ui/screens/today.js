@@ -3,8 +3,9 @@
 // plugin health.
 // The stuck band (PANT-3098, UI spec §1e) shows up to three stuckCard rows,
 // then a control for the rest. Its one action is Open gig, which switches to
-// Gig detail in place through the read-only open_gig: no write tool, no
-// app.openLink. Stuck issues are kept out of Needs you so each shows once.
+// Gig detail in place through the read-only open_gig: no write tool, and
+// no link opened outside the app. Stuck issues are kept out of Needs you so
+// each shows once.
 // Concatenated by src/mcp/apps/html.ts (viewSource()) into one function scope
 // with ui/app.js, which defines state, h(), callTool and the other shared
 // helpers used here. Plain browser JavaScript, no imports. Untrusted text
