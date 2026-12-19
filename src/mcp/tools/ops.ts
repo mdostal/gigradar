@@ -38,6 +38,7 @@ import { registerAllSources } from "../../lib/sources/register-all.js";
 import { workdayBoardFromUrl } from "../../lib/sources/workday-cxs.js";
 import { mergeGigs, undoGigMerge } from "../../lib/store/gig-merges.js";
 import { getLastScanCycle, recordScanCycle } from "../../lib/store/scan-cycles.js";
+import { linkSourceRunsToCycle } from "../../lib/store/source-runs.js";
 import { latestTrackerRuns } from "../../lib/store/tracker-runs.js";
 import { TrackerRowsSchema } from "../../lib/trackers/extract.js";
 import { importTrackerRows, importTrackerThreads } from "../../lib/trackers/import.js";
@@ -54,12 +55,13 @@ import { MISSING_API_KEY_ERROR } from "./drafts.js";
 export async function runScan(trigger?: "t3-scheduled"): Promise<{ passedCount: number; newCount: number; errors: { sourceId: string; message: string }[]; sessionRefreshFailures?: string[] }> {
   await registerAllSources();
   const config = loadConfig();
-  const { passed, errors, newlyInsertedKeys } = await runRadar(config, {}, { credential: resolveLlmCredential() });
-  recordScanCycle({
+  const { passed, errors, newlyInsertedKeys, sourceRunIds } = await runRadar(config, {}, { credential: resolveLlmCredential() });
+  const cycleId = recordScanCycle({
     trigger,
     sourcesTotal: config.sources.filter((s) => s.enabled).length,
     incompleteSourceIds: errors.map((e) => e.sourceId),
   });
+  linkSourceRunsToCycle(sourceRunIds ?? [], cycleId);
   const sessionRefreshFailures: string[] = [];
   for (const target of KEEPALIVE_TARGETS) {
     const source = config.sources.find((candidate) =>

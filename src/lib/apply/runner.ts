@@ -20,8 +20,10 @@ import { COMP_ANOMALY_LLM_CAP, detectCompAnomaly, reconcileCompAnomaly } from ".
 import { applyAiVerification } from "../matching/ai-verify.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
 import { applyRankBucketAiOverlay, ruleOnlyRankBucketAssignment } from "../matching/rank-bucket-ai-overlay.js";
-import { getCompAnomaly, gigKey, listApplyQueue, listGigs, recordScan, resolveGigKey, saveDraft } from "../store/index.js";
-import type { DbOption, RecordScanOptions, SourceScanBatch } from "../store/index.js";
+import { getCompAnomaly, gigKey, listApplyQueue, listGigs, listGroupScores, recordScan, resolveGigKey, saveDraft } from "../store/index.js";
+import type { DbOption, RecordScanOptions, SourceRunErrorClass, SourceRunInput, SourceRunOutcome, SourceScanBatch } from "../store/index.js";
+import { recordSourceRun } from "../store/source-runs.js";
+import { SessionAuthError } from "../auth/browser-session.js";
 import { loadConfig } from "../config/load.js";
 import { assertDraftPayEligible, draftPayTerms } from "./pay.js";
 import { researchPromptBlock } from "../research/public-info.js";
@@ -168,6 +170,32 @@ interface SourceScanError {
   importCall?: string;
 }
 
+/** "HTTP 403" / "answered HTTP 429" / "answered 403" in a source's own error message. */
+const HTTP_STATUS_IN_MESSAGE = /(?:\bHTTP\s+|\banswered\s+(?:HTTP\s+)?)([1-5]\d\d)\b/;
+
+/**
+ * The source_runs outcome and core error class for an error a source's
+ * fetch threw (#505). A verification page or a headless 403/429 is
+ * `headless-blocked`, never `failed`: a headless result says nothing about
+ * the owner's signed-in board. Reads the error's type and status code
+ * only; the message itself is never stored.
+ */
+export function classifySourceError(e: unknown): { outcome: SourceRunOutcome; errorClass: SourceRunErrorClass } {
+  if (e instanceof VerificationChallengeError) return { outcome: "headless-blocked", errorClass: "verification-challenge" };
+  if (e instanceof SessionAuthError || (typeof e === "object" && e !== null && (e as { outcome?: unknown }).outcome === "needs-sign-in")) {
+    return { outcome: "needs-sign-in", errorClass: "sign-in" };
+  }
+  if (e instanceof PartialSourceFetchError) return { outcome: "partial", errorClass: "partial-fetch" };
+  if (e instanceof SourceFetchTimeoutError) return { outcome: "failed", errorClass: "timeout" };
+  const status = typeof e === "object" && e !== null && typeof (e as { status?: unknown }).status === "number"
+    ? (e as { status: number }).status
+    : Number(HTTP_STATUS_IN_MESSAGE.exec(e instanceof Error ? e.message : String(e))?.[1] ?? NaN);
+  if (status === 403) return { outcome: "headless-blocked", errorClass: "http-403" };
+  if (status === 429) return { outcome: "headless-blocked", errorClass: "http-429" };
+  if (Number.isFinite(status)) return { outcome: "failed", errorClass: "http-error" };
+  return { outcome: "failed", errorClass: "error" };
+}
+
 export async function importSourceSnapshot(
   config: Config,
   sourceId: string,
@@ -266,10 +294,18 @@ export async function runRadar(
    * when every enabled source errored (recordScan() never ran).
    */
   newlyInsertedKeys: string[];
+  /**
+   * The `source_runs` rows this call wrote, one per enabled source (#505).
+   * A caller that records a scan cycle links them to it with
+   * `linkSourceRunsToCycle()`.
+   */
+  sourceRunIds?: number[];
 }> {
   const results: MatchResult[] = [];
   const errors: SourceScanError[] = [];
   const batches: SourceScanBatch[] = [];
+  // One source_runs row per enabled source, written once recordScan() has said which gigs were new.
+  const sourceRuns: (SourceRunInput & { keys?: Set<string> })[] = [];
   // rank-bucket-ai-overlay-timeout-and-cap story: counts only calls that
   // actually invoke the AI (see the call site below) — local to one
   // runRadar() invocation (one scan cycle), never module-scope state, so
@@ -491,7 +527,7 @@ export async function runRadar(
     // when a built-in source later takes the same id (an "indeed" config
     // added from the Indeed preset predates the built-in "indeed" source).
     const builtin = sc.kind === "custom-llm" || sc.kind === "gmail-digest" ? undefined : getSource(sc.id);
-    const src: Pick<Source, "id" | "fetch" | "incremental" | "pageExtractor" | "browserPreferred"> | undefined = builtin ?? (
+    const src: Pick<Source, "id" | "fetch" | "fetchWithCoverage" | "incremental" | "pageExtractor" | "browserPreferred"> | undefined = builtin ?? (
       sc.kind === "custom-llm" ? customLlmSource :
       sc.kind === "gmail-digest" ? {
         id: gmailDigestSource.id,
@@ -504,9 +540,23 @@ export async function runRadar(
           }),
       } : undefined
     );
-    if (!src) { errors.push({ sourceId: sc.id, message: "no such registered source" }); continue; }
+    if (!src) {
+      errors.push({ sourceId: sc.id, message: "no such registered source" });
+      sourceRuns.push({ sourceId: sc.id, outcome: "failed", errorClass: "unregistered-source" });
+      continue;
+    }
     let gigs: Gig[] = [];
     let isPartial = false;
+    // NULL unless the source says whether it read every page (Source.fetchWithCoverage).
+    let complete: boolean | null = null;
+    const fetchWithCoverage = src.fetchWithCoverage?.bind(src);
+    const fetchListings: Source["fetch"] = fetchWithCoverage
+      ? async (cfg, profile, credential) => {
+        const read = await fetchWithCoverage(cfg, profile, credential);
+        complete = read.complete;
+        return read.gigs;
+      }
+      : src.fetch.bind(src);
     try {
       // scan-pipeline-per-source-timeout story: raced against a 60s
       // deadline (see fetchWithTimeout's own doc comment above) so a
@@ -514,7 +564,7 @@ export async function runRadar(
       // it in this loop forever — see this story's progress_note for the
       // live-confirmed hang this fixes.
       gigs = runOpts.snapshot ?? await fetchWithTimeout(
-        { id: src.id, fetch: (cfg, profile, credential) => fetchSourceListings(src, cfg, profile, credential) },
+        { id: src.id, fetch: (cfg, profile, credential) => fetchSourceListings({ fetch: fetchListings, pageExtractor: src.pageExtractor, browserPreferred: src.browserPreferred }, cfg, profile, credential) },
         sc, config.profile, runOpts.credential,
       );
     } catch (e) {
@@ -525,6 +575,7 @@ export async function runRadar(
         // still report the source as incomplete in errors[].
         gigs = e.gigs;
         isPartial = true;
+        complete = false;
         errors.push({ sourceId: sc.id, message: e.message });
       } else {
         // A source that needs login throws — report it, don't fake zero results.
@@ -547,6 +598,7 @@ export async function runRadar(
         } else {
           errors.push({ sourceId: sc.id, message: e instanceof Error ? e.message : String(e) });
         }
+        sourceRuns.push({ sourceId: sc.id, ...classifySourceError(e) });
         continue;
       }
     }
@@ -556,12 +608,36 @@ export async function runRadar(
     // Mail digests are incremental and cannot tell us that a posting disappeared.
     // Partial fetches also cannot tell us that postings on unread pages disappeared.
     batches.push({ sourceId: sc.id, gigs: evaluated.gigs, isFullScan: runOpts.snapshot === undefined && !src.incremental && !isPartial });
+    sourceRuns.push({
+      sourceId: sc.id,
+      outcome: isPartial ? "partial" : "ok",
+      ...(isPartial && { errorClass: "partial-fetch" as const }),
+      fetched: gigs.length,
+      passed: evaluated.matches.filter((m) => m.pass).length,
+      complete,
+      keys: new Set(evaluated.gigs.map((g) => gigKey(g.sourceId, g.externalId))),
+    });
   }
 
   // Persist the scan + run delisting detection. Skipped when every enabled
   // source errored (nothing to record, no DB connection needs opening).
   const newlyInsertedKeys =
     batches.length > 0 ? recordScan(batches, { closeApplications: config.applicationDue?.closeWhenPostingCloses ?? false, ...storeOpts }).upserted.filter((u) => u.inserted).map((u) => u.key) : [];
+
+  // A failed insert never fails the scan; it is logged with a core string only.
+  const sourceRunIds: number[] = [];
+  const ranAt = storeOpts.now ?? new Date().toISOString();
+  for (const { keys, ...run } of sourceRuns) {
+    try {
+      sourceRunIds.push(recordSourceRun({
+        ...run,
+        ranAt,
+        ...(keys && { new: newlyInsertedKeys.filter((key) => keys.has(key)).length }),
+      }, storeOpts));
+    } catch {
+      console.error(`gigradar: could not record the source_runs row for "${run.sourceId}".`);
+    }
+  }
 
   const sweptMailboxes = new Set<string>();
   // Every connected mailbox (#294), Gmail or IMAP; each read lands in mailbox_runs as that mailbox's health.
@@ -624,7 +700,7 @@ export async function runRadar(
     }
   }
   const passed = results.filter((r) => r.pass).sort((a, b) => b.score - a.score);
-  return { results, passed, errors, newlyInsertedKeys };
+  return { results, passed, errors, newlyInsertedKeys, sourceRunIds };
 }
 
 /**
