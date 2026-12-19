@@ -440,7 +440,7 @@ export function registerOpsTools(server: McpServer): void {
     "list_issues",
     {
       title: "List issues",
-      description: `List the issues gigradar raised (source fetch failures, logins that need a human, …). Open issues only by default. Returns { issues, total, nextCursor } (up to ${DEFAULT_LIST_LIMIT} per page by default; pass cursor from nextCursor to page).`,
+      description: `List current stuck applications first, then other issues. A stuck: ID is derived until the next sweep. Clear the underlying blocker to resolve it. Open issues only by default. Returns { issues, total, nextCursor } (up to ${DEFAULT_LIST_LIMIT} per page by default; pass cursor from nextCursor to page).`,
       inputSchema: {
         open: z.boolean().optional().describe("true (default) for open issues only, false for every issue."),
         limit: listLimitSchema,
@@ -522,7 +522,7 @@ export function registerOpsTools(server: McpServer): void {
     {
       title: "Source health",
       description:
-        "Per configured source: whether its login session is connected, needs a login, or isn't needed, and how many open issues it has; plus the last scan cycle. Never returns session contents.",
+        "Per configured source: whether its login session is connected, needs a login, or isn't needed, its open issue count and stuck applications, plus the last scan cycle. Never returns session contents.",
       annotations: READ_ONLY,
     },
     () => runTool(sourceHealth),
