@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SourceConfig } from "../../types.js";
-import { braintrustSource } from "../braintrust.js";
+import { braintrustSource, roleIdsFrom } from "../braintrust.js";
 
 // Recorded, sanitized fixtures of a real `GET /api/jobs/?role=5` response
 // captured live from app.usebraintrust.com's public (no-login) job board
@@ -27,6 +27,12 @@ function jsonResponse(body: unknown, ok = true, status = 200): Response {
 }
 
 const cfg: SourceConfig = { id: "braintrust", enabled: true };
+const profile = { name: "t", roles: [], skills: [], timezone: "UTC" };
+
+/** A minimal list row in a given role category, built from a real fixture row. */
+function job(id: number, roleId: number, roleName: string): unknown {
+  return { ...page1.results[0], id, title: `Job ${id}`, role: { id: roleId, name: roleName } };
+}
 
 describe("braintrustSource", () => {
   const originalFetch = global.fetch;
@@ -44,12 +50,8 @@ describe("braintrustSource", () => {
     });
     global.fetch = fetchMock as unknown as typeof fetch;
 
-    const gigs = await braintrustSource.fetch(cfg, {
-      name: "t",
-      roles: [],
-      skills: [],
-      timezone: "UTC",
-    });
+    // The fixtures are a recorded role=5 listing, so narrow the scan to it.
+    const gigs = await braintrustSource.fetch({ ...cfg, settings: { roleIds: [5] } }, profile);
 
     // Followed pagination: page1 (4) + page2 (1) = 5, deduped by id.
     expect(gigs).toHaveLength(5);
@@ -87,6 +89,65 @@ describe("braintrustSource", () => {
     // Fetched page 2 by following `next` (upgraded from http:// to https://).
     const secondCallUrl = String(fetchMock.mock.calls[1]?.[0]);
     expect(secondCallUrl).toBe("https://app.usebraintrust.com/api/jobs/?page=2&role=5");
+  });
+
+  it("scans every category by default via the unfiltered listing", async () => {
+    const fetchMock = vi.fn(async (url: string | URL) => {
+      const u = String(url);
+      if (u.includes("page=2")) {
+        return jsonResponse({ count: 4, next: null, previous: null, results: [job(3, 18, "Finance & Accounting")] });
+      }
+      return jsonResponse({
+        count: 4,
+        next: "http://app.usebraintrust.com/api/jobs/?page=2",
+        previous: null,
+        // Job 2 repeats across pages (new postings shifted the listing mid-scan).
+        results: [job(1, 5, "Engineering"), job(2, 8, "Marketing"), job(2, 8, "Marketing")],
+      });
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const gigs = await braintrustSource.fetch(cfg, profile);
+
+    const calls = fetchMock.mock.calls.map((c) => String(c[0]));
+    expect(calls).toEqual([
+      "https://app.usebraintrust.com/api/jobs/",
+      "https://app.usebraintrust.com/api/jobs/?page=2",
+    ]);
+    expect(calls.some((u) => u.includes("role="))).toBe(false);
+    expect(gigs.map((g) => g.externalId).sort()).toEqual(["1", "2", "3"]);
+  });
+
+  it("fetches each configured category and de-duplicates an overlapping job by id", async () => {
+    const byRole: Record<string, unknown[]> = {
+      // Job 200 is listed under both Data and Product.
+      "12": [job(100, 12, "Data"), job(200, 12, "Data")],
+      "14": [job(200, 14, "Product"), job(300, 14, "Product")],
+      "22": [job(400, 22, "Leadership")],
+    };
+    const fetchMock = vi.fn(async (url: string | URL) => {
+      const role = new URL(String(url)).searchParams.get("role") ?? "";
+      return jsonResponse({ count: 0, next: null, previous: null, results: byRole[role] ?? [] });
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const gigs = await braintrustSource.fetch({ ...cfg, settings: { roleIds: [12, 14, 22] } }, profile);
+
+    expect(fetchMock.mock.calls.map((c) => String(c[0]))).toEqual([
+      "https://app.usebraintrust.com/api/jobs/?role=12",
+      "https://app.usebraintrust.com/api/jobs/?role=14",
+      "https://app.usebraintrust.com/api/jobs/?role=22",
+    ]);
+    const ids = gigs.map((g) => g.externalId).sort();
+    expect(ids).toEqual(["100", "200", "300", "400"]);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("reads roleIds from config, falling back to all categories", () => {
+    expect(roleIdsFrom(cfg)).toBeUndefined();
+    expect(roleIdsFrom({ ...cfg, settings: { roleIds: [] } })).toBeUndefined();
+    expect(roleIdsFrom({ ...cfg, settings: { roleIds: ["oops", null] } })).toBeUndefined();
+    expect(roleIdsFrom({ ...cfg, settings: { roleIds: [5, "12", 5] } })).toEqual([5, 12]);
   });
 
   it("throws (never returns []) when the fetch fails outright", async () => {
