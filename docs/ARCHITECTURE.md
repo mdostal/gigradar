@@ -3503,8 +3503,12 @@ network and public profile the owner keeps an account on: a platform id,
 the public profile and edit addresses, programs joined (free text with an
 optional date), the linked source and tracker ids, and the sign-in method.
 The sign-in method is a reference only (`password`, `google`, `sso`, …,
-an optional note, and an optional `credentialRef` that must be an
-`env:VAR_NAME` reference; `AccountConfigSchema` rejects anything else).
+an optional note, and an optional `credentialRef` that must be a
+reference: `env:VAR_NAME`, or a secrets-broker `pantheon:<tag selector>`
+such as `pantheon:provider=example-board,kind=password` (the shape the
+Pantheon secrets facade resolves); `AccountConfigSchema` rejects anything
+else, and saveConfig()'s raw-secret guard lets a broker reference through
+in `credentialRef` only, since nothing else resolves one).
 The section is optional; ids are unique.
 
 - **Platform descriptors** (`platforms.ts`, client-safe): the shipped

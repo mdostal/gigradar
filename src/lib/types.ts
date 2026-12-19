@@ -813,7 +813,8 @@ export interface AccountConfig {
   trackerIds?: string[];
   /**
    * Sign-in method, as a reference only. `credentialRef` is an
-   * "env:VAR_NAME" reference and is never resolved by the registry.
+   * "env:VAR_NAME" or a secrets-broker "pantheon:<tag selector>" reference
+   * and is never resolved by the registry.
    */
   signIn?: { method: AccountSignInMethod; note?: string; credentialRef?: string };
   /**
