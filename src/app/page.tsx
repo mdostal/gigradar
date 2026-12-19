@@ -72,7 +72,7 @@ function GigList({ gigs }: { gigs: ReturnType<typeof fallbackGigRows>["rows"] })
           >
             {gig.tier}
           </span>
-          <a href={gig.url} target="_blank" rel="noopener noreferrer" className="min-w-0 flex-1 font-medium text-theme-text hover:underline max-sm:line-clamp-2 max-sm:basis-[calc(100%-5rem)] sm:truncate">
+          <a href={gig.url} target="_blank" rel="noopener noreferrer" className="min-w-0 flex-1 py-0.5 font-medium text-theme-text hover:underline max-sm:line-clamp-2 max-sm:basis-[calc(100%-5rem)] sm:truncate">
             {gig.title}
           </a>
           {gig.compAnomaly && (
@@ -81,9 +81,9 @@ function GigList({ gigs }: { gigs: ReturnType<typeof fallbackGigRows>["rows"] })
             </span>
           )}
           {gig.scamAlert && <ScamAlertChip alert={gig.scamAlert} />}
-          <span className="truncate text-theme-text-dim">{gig.company ?? ""}</span>
-          <span className="font-theme-mono text-xs text-theme-text-dim">{gig.sourceId}</span>
-          <span className="font-theme-mono text-xs text-theme-text-dim">{gig.status}</span>
+          <span className="min-w-0 truncate text-xs text-theme-text-dim">
+            {[gig.company, gig.sourceId, gig.status].filter(Boolean).join(" · ")}
+          </span>
           <OpenInT3Link kind="gig" itemKey={gig.key} label={gig.title} />
         </li>
       ))}
