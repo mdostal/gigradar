@@ -21,6 +21,7 @@ vi.mock("@/lib/sources/custom-llm-source", () => ({
 import { getConfigPath } from "@/lib/config/load";
 import { setEnvVar } from "@/lib/config/env-store";
 import { testCustomSourceExtractionAction } from "../actions";
+import { readRecipe, writeRecipe } from "@/lib/sources/custom-source-recipe";
 
 let tmpDir: string;
 let keyTmpDir: string;
@@ -52,6 +53,21 @@ const FAKE_GIGS: Gig[] = [
 ];
 
 describe("testCustomSourceExtractionAction: success", () => {
+  it("drops a recipe cached for this id before fetching, so a changed url or hint re-derives (PANT-3060)", async () => {
+    setEnvVar("ANTHROPIC_API_KEY", "sk-ant-fake-test-key");
+    writeRecipe("monster", { listItemSelector: ".old", titleSelector: "h3", urlSelector: "a", derivedAt: "2026-01-01T00:00:00.000Z" });
+    let cachedDuringFetch: unknown = "unset";
+    fetchMock.mockImplementation(async () => {
+      cachedDuringFetch = readRecipe("monster");
+      return FAKE_GIGS;
+    });
+
+    const result = await testCustomSourceExtractionAction("monster", "https://example.com/other-jobs", "a new hint", "none", undefined);
+
+    expect(result.ok).toBe(true);
+    expect(cachedDuringFetch).toBeUndefined();
+  });
+
   it("returns {ok:true, data:{count, titles}} from customLlmSource.fetch(), writing nothing to config.json", async () => {
     setEnvVar("ANTHROPIC_API_KEY", "sk-ant-fake-test-key");
     fetchMock.mockResolvedValue(FAKE_GIGS);

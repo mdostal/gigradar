@@ -81,6 +81,19 @@ export interface Needs {
   engagementProfiles: EngagementProfile[];
   freshStageOnly: boolean;    // reject stale / already-proposed listings
   remoteOnly: boolean;
+  /**
+   * Regions you can work from or for, as the boards write them ("USA",
+   * "United States", "Canada"). Matched case-insensitively against a gig's
+   * `location` as whole words. A gig whose stated location names none of
+   * them fails the gate; a gig with no stated location, or one that only
+   * says "Remote" / "Anywhere" / "Worldwide" / "3 Locations", passes. A US
+   * name ("USA", "United States", "US") also covers the other US spellings,
+   * the states by name ("Tallahassee, Florida") and "City, ST" state codes
+   * ("Santa Clara, CA"); every other region matches only as written, so
+   * list the countries or cities your boards use. Unset or empty turns the
+   * rule off.
+   */
+  locations?: string[];
 }
 
 /** GREEN/YELLOW/RED role-area classification — see matching/tiering.ts. */
@@ -1096,6 +1109,13 @@ export interface Gig {
   compAnomaly?: CompAnomaly;
   weeklyHours?: number;
   remote?: boolean;
+  /**
+   * Where the board says the work is, as the board wrote it ("Remote (USA
+   * only)", "UK (London)", "Berlin, Germany"), when it shows one. Unset means
+   * the board did not say; never a guess. The gate reads it for
+   * `Needs.locations` (matching/gate.ts).
+   */
+  location?: string;
   contractToHire?: boolean;
   /**
    * A source's EXPLICIT engagement-type signal, when it has one (e.g.

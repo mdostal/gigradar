@@ -37,6 +37,7 @@ vi.mock("../../lib/trackers/wellfound.js", async (importOriginal) => {
 import { saveConfig } from "../../lib/config/save.js";
 import { listIssues, raiseIssue } from "../../lib/notify/issues.js";
 import { customLlmSource } from "../../lib/sources/custom-llm-source.js";
+import { readRecipe, writeRecipe } from "../../lib/sources/custom-source-recipe.js";
 import { ensureGig, getLastScanCycle, listApplicationLedger, listGigs } from "../../lib/store/index.js";
 import { registerTracker } from "../../lib/trackers/tracker.js";
 import { MISSING_API_KEY_ERROR } from "../tools/drafts.js";
@@ -304,6 +305,20 @@ describe("test_custom_source", () => {
     expect(result.titles).toHaveLength(5);
     expect(fetchSpy.mock.calls[0]?.[0]).toMatchObject({ kind: "custom-llm", settings: { url: "https://jobs.example.com/list", hint: "the table" } });
     expect(mocks.runRadar).not.toHaveBeenCalled();
+  });
+
+  it("re-derives on every test: drops a recipe left by an earlier test before fetching, and its own after", async () => {
+    mocks.credential.value = { kind: "api-key", provider: "anthropic", value: "sk-test" };
+    writeRecipe("mcp-test-custom-source", { listItemSelector: ".old", titleSelector: "h3", urlSelector: "a", derivedAt: "2026-01-01T00:00:00.000Z" });
+    let cachedDuringFetch: unknown = "unset";
+    vi.spyOn(customLlmSource, "fetch").mockImplementation(async (cfg) => {
+      cachedDuringFetch = readRecipe(cfg.id);
+      writeRecipe(cfg.id, { listItemSelector: ".new", titleSelector: "h3", urlSelector: "a", derivedAt: "2026-01-02T00:00:00.000Z" });
+      return [];
+    });
+    parseJsonResult(await callTool("test_custom_source", { url: "https://jobs.example.com/list", hint: "another hint" }));
+    expect(cachedDuringFetch).toBeUndefined();
+    expect(readRecipe("mcp-test-custom-source")).toBeUndefined();
   });
 
   it("refuses without an LLM key and rejects a non-URL", async () => {
