@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **Ladders gigs carry a description and the employer's apply link
+  (#542).** A Ladders scan reads each new listing's job page in the
+  signed-in session (at most 15 a scan, `settings.descriptionDetails`) and
+  stores its description and the employer's own application link
+  (`applyUrl`, unwrapped from Ladders' redirect). A card's own description
+  is kept when the feed shows one. A listing with neither is marked
+  title-only (`raw.ladders.description`). A job URL that lands on a
+  paid-upgrade offer marks the gig `paywalled`; the offer is never stored
+  as the application route.
 - **Axial Search gigs carry a company (#533).** The source reads the
   employer from a stored listing's detail page (JobPosting
   `hiringOrganization`) when it names someone other than Axial Search,
