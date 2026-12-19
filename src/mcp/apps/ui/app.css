@@ -88,6 +88,13 @@ div.tile { cursor: default; }
 .seg-btn { border: 0; background: transparent; padding: 6px 12px; min-height: 32px; cursor: pointer; }
 .seg-btn.active { background: var(--gr-accent); color: var(--gr-bg); font-weight: 600; }
 .bulk { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px; margin-bottom: 8px; border: 1px solid var(--gr-accent); border-radius: var(--gr-radius); }
+.ignore-strip { display: flex; flex-direction: column; gap: 8px; padding: 8px; margin-bottom: 8px; border: 1px solid var(--gr-accent); border-radius: var(--gr-radius); }
+.ignore-strip p { margin: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid var(--gr-border); background: var(--gr-bg-2); border-radius: 999px; padding: 4px 10px; min-height: 30px; cursor: pointer; }
+.chip.active { background: var(--gr-accent); color: var(--gr-bg); border-color: var(--gr-accent); font-weight: 600; }
+.chip:disabled { opacity: 0.55; cursor: default; }
+.ignore-note { border: 1px solid var(--gr-border); background: var(--gr-bg); border-radius: var(--gr-radius); padding: 5px 8px; min-height: 32px; }
 
 table.gigs, table.list { width: 100%; border-collapse: collapse; }
 .gigs th, .list th { text-align: left; font-size: 12px; font-weight: 600; color: var(--gr-text-2); border-bottom: 1px solid var(--gr-border); padding: 6px; }
@@ -130,10 +137,58 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; color: var(-
 .burn progress { flex: 0 1 200px; accent-color: var(--gr-accent); }
 .field > span { display: block; font-weight: 600; margin-bottom: 4px; }
 
+/* Shared components (ui/components/, PANT-3093). Status tones come from the
+   one STATUS table: every state is a glyph plus a word in one .st element. */
+.st { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; font-weight: 600; }
+.st-red { color: var(--gr-red); }
+.st-yellow { color: var(--gr-yellow); }
+.st-green { color: var(--gr-green); }
+.st-accent { color: var(--gr-accent); }
+.st-muted { color: var(--gr-text-2); }
+.st-text { color: var(--gr-text); }
+.chip { display: inline-block; font-size: 12px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--gr-border); color: var(--gr-text-2); white-space: nowrap; }
+.quoted { overflow-wrap: anywhere; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* The level accent ramp: one sequential step of the accent toward the
+   background per configured level (--gr-level-mix, set by levelPill.js).
+   Levels never use green, amber or red; "No level" is hatched and muted. */
+.gr-level { --gr-level: color-mix(in srgb, var(--gr-accent) var(--gr-level-mix, 100%), var(--gr-bg)); }
+.lvl-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--gr-accent); color: var(--gr-text); white-space: nowrap; margin-right: 4px; }
+.lvl-pill[data-level="none"] { border-color: var(--gr-border); color: var(--gr-text-2); }
+.lvl-label { font-weight: 400; color: var(--gr-text-2); }
+.lvl-swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: var(--gr-level); }
+.lvl-swatch.gr-level-none { background: repeating-linear-gradient(45deg, var(--gr-text-2) 0 1px, transparent 1px 3px); }
+
+.sc { margin-bottom: 8px; }
+.sc-line { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; }
+.sc-row, .sc-timeline, .sc-closed { border-bottom: 1px solid var(--gr-border); padding: 6px 0; }
+.sc-steps { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; margin-top: 4px; }
+.sc-action { font-weight: 600; }
+.sc-question { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.sc-answer { flex: 1 1 200px; border: 1px solid var(--gr-border); background: var(--gr-bg); border-radius: var(--gr-radius); padding: 5px 8px; min-height: 32px; }
+
+.lights-summary { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.lights-fix td { padding-top: 0; }
+
+.pc { margin: 0 0 10px; }
+.pc-head { font-weight: 600; margin-bottom: 6px; }
+.pc-row { display: grid; grid-template-columns: minmax(80px, 140px) 1fr 3.5em; gap: 8px; align-items: center; padding: 2px 0; }
+.pc-bar { width: 100%; height: 14px; display: block; }
+.pc-n { text-align: right; font-variant-numeric: tabular-nums; }
+.pc-plain { fill: var(--gr-accent); }
+rect.gr-level:not(.gr-level-none) { fill: var(--gr-level); }
+.pc-hatch-bg { fill: var(--gr-bg); }
+.pc-hatch-line { stroke: var(--gr-text-2); stroke-width: 1; }
+.pc-legend { display: flex; flex-wrap: wrap; gap: 4px; }
+
+.limit-table td { font-variant-numeric: tabular-nums; }
+.limit-evidence td { padding-top: 0; }
+
 /* Phone: the table turns into stacked cards; touch targets grow. */
 @media (max-width: 600px) {
   .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .btn, select, .seg-btn, input[type="search"] { min-height: 40px; }
+  .btn, select, .seg-btn, .chip, .ignore-note, input[type="search"] { min-height: 40px; }
   .gigs thead, .list thead { display: none; }
   .gigs, .gigs tbody, .gigs tr, .gigs td, .list, .list tbody, .list tr, .list td { display: block; width: 100%; }
   .gigs tr { position: relative; border: 1px solid var(--gr-border); border-radius: var(--gr-radius); margin-bottom: 8px; padding: 6px 6px 6px 36px; }
@@ -142,4 +197,7 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; color: var(-
   .gigs td.c-check { position: absolute; left: 8px; top: 10px; width: auto; }
   .gigs td[data-label]::before, .list td[data-label]::before { content: attr(data-label) ": "; color: var(--gr-text-2); font-size: 12px; }
   .row-actions .btn { flex: 1 1 auto; }
+  .sc .btn, .lights .btn, .sc-answer { min-height: 44px; }
+  .pc-row { grid-template-columns: 1fr 3.5em; }
+  .pc-row .pc-bar { grid-column: 1 / -1; grid-row: 2; }
 }

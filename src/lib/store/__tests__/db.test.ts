@@ -105,3 +105,18 @@ describe("ensureDraftsSubmittingStatus (pre-existing DB migration)", () => {
     expect(getDraft("src-a:1", { db: db2 })).toBeDefined();
   });
 });
+
+it("adds nullable browser evidence columns without reclassifying old reports", () => {
+  const old = new DatabaseSync(dbPath);
+  old.exec(`
+    CREATE TABLE apply_browser_reports (
+      report_id TEXT PRIMARY KEY, platform TEXT NOT NULL, observed_at TEXT NOT NULL,
+      reserve_slots INTEGER, queue_id INTEGER
+    ) STRICT;
+    INSERT INTO apply_browser_reports VALUES ('old', 'board', '2025-01-01T00:00:00.000Z', 3, NULL);
+  `);
+  old.close();
+  const db = getDb({ path: dbPath });
+  expect(db.prepare("SELECT reserve_slots, gig_key, status, reason, detail, tab_url FROM apply_browser_reports WHERE report_id='old'").get())
+    .toEqual({ reserve_slots: 3, gig_key: null, status: null, reason: null, detail: null, tab_url: null });
+});

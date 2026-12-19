@@ -799,8 +799,9 @@ interactive filtering:
   surface it, render it as escaped text (React's default) or a JSON dump
   through `JSON.stringify()`, never as raw HTML.
 
-Each row's status <select> calls the `updateGigStatusAction` Server Action
-(below) on change.
+Each row's status <select> called the `updateGigStatusAction` Server Action
+(below) on change. That action lost its last caller and was deleted in
+PANT-3100; status changes now go through the MCP tools.
 
 ## Server Actions — the shared `{ok,error}` + `revalidatePath()` convention
 
@@ -812,7 +813,7 @@ action) for every Server Action in this app to follow, including
    `src/lib/actions/result.ts` exports `ActionResult<T> = { ok: true; data: T }
    | { ok: false; error: string }` plus `actionOk()`/`actionErr()` helpers. A
    Server Action wraps its mutation in try/catch and returns this shape —
-   e.g. `updateGigStatusAction` (`src/app/actions.ts`) catches `setStatus()`
+   e.g. the former `updateGigStatusAction` caught `setStatus()`
    throwing on an unknown key and returns `{ ok: false, error }` instead of
    letting Next surface an opaque unhandled 500 to the client. Callers always
    branch on `result.ok` rather than wrapping the call in their own

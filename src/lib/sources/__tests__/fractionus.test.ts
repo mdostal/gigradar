@@ -94,12 +94,17 @@ describe("fractionusSource", () => {
     // that the list card never carries rate/hours/status — this same
     // fixture already had the real markup all along (see the fixture's own
     // "div-block-14 price"/"days"/"fracitonal" blocks), it just wasn't read
-    // until this story. cedar/estendio have a real price+days block ($75-
+    // until this story. cedar/estendio have a price+days block ($75-
     // $150/hr, 10-20 hrs/week); monzo/oscar/stripe have a "Fractional
     // Contract" block instead (no numeric hours, but a real employmentType
     // signal). All five are status "Active" (none excluded).
-    expect(cedar).toMatchObject({ rate: { min: 75, max: 150, unit: "hour" }, weeklyHours: 20 });
-    expect(estendio).toMatchObject({ rate: { min: 75, max: 150, unit: "hour" }, weeklyHours: 20 });
+    // PANT-3131: both price blocks carry the " * " estimate marker, so that
+    // band is Fractionus' guess, not a stated rate: no `rate`, text only.
+    expect(cedar).toMatchObject({ weeklyHours: 20 });
+    expect(estendio).toMatchObject({ weeklyHours: 20 });
+    expect(cedar?.rate).toBeUndefined();
+    expect(estendio?.rate).toBeUndefined();
+    expect(cedar?.description).toContain("Rate: $75 - $150/hr (Fractionus estimate, not stated by the poster)");
     expect(monzo).toMatchObject({ employmentType: "fractional" });
     expect(oscar).toMatchObject({ employmentType: "fractional" });
     expect(stripe).toMatchObject({ employmentType: "fractional" });
@@ -169,7 +174,7 @@ function fractionusCard(opts: {
   slug: string;
   title: string;
   status?: string;
-  price?: { min: number; max: number };
+  price?: { min: number; max: number; estimated?: boolean };
   days?: { min: number; max: number };
   fracitonal?: boolean;
 }): string {
@@ -178,7 +183,7 @@ function fractionusCard(opts: {
       ? `<div data-status-badge="true" class="w-layout-blockcontainer blog-post4-header_category-link-copy-c w-container"><div class="text-block-32 text-size-tiny">${opts.status}</div></div>`
       : "";
   const priceHtml = opts.price
-    ? `<div class="div-block-14 price"><p class="paragraph">$</p><p class="paragraph">${opts.price.min}</p><p class="paragraph dash"> - </p><p class="paragraph">$</p><p class="paragraph-2">${opts.price.max}</p><p class="paragraph hour w-dyn-bind-empty"></p></div>`
+    ? `<div class="div-block-14 price"><p class="paragraph">$</p><p class="paragraph">${opts.price.min}</p><p class="paragraph dash"> - </p><p class="paragraph">$</p><p class="paragraph-2">${opts.price.max}</p><p class="paragraph hour w-dyn-bind-empty"></p>${opts.price.estimated ? `<p data-tippy-content="Estimated from the job description" class="paragraph dash tippy"> * </p>` : ""}</div>`
     : "";
   const daysHtml = opts.days
     ? `<div class="div-block-14 days"><p class="paragraph">${opts.days.min}</p><p class="paragraph dash"> - </p><p class="paragraph-2">${opts.days.max}</p><p class="paragraph week w-dyn-bind-empty"></p><p class="paragraph week"> hrs/week</p></div>`
@@ -327,7 +332,9 @@ describe("fractionusSource: detail-enrichment + closed-detection", () => {
 
     const gigs = await fractionusSource.fetch(cfg2, profile2);
     const gig = gigs.find((g) => g.externalId === "fractional-cfo-at-find-great-people-fgp");
-    expect(gig).toMatchObject({ rate: { min: 75, max: 150, unit: "hour" }, weeklyHours: 20 });
+    // The detail page's $75-$150 band carries the " * " estimate marker (PANT-3131): hours are read, the band is not stored.
+    expect(gig).toMatchObject({ weeklyHours: 20 });
+    expect(gig?.rate).toBeUndefined();
     expect(fetchMock).toHaveBeenCalledTimes(2); // the list page, plus exactly one bounded detail-page fetch
   });
 
@@ -500,6 +507,47 @@ describe("fractionusSource: pagination, rate units, location, apply URL (PANT-30
     expect(cmo?.rate).toBeUndefined();
     expect(cmo?.description).toContain("Rate: $2,200 - $2,800/day");
     expect(cmo).toMatchObject({ location: "USA (Remote)", remote: true });
+  });
+
+  it("leaves a placeholder (estimated) band unbanded, keeps a stated band, and has no rate for a card without a price (PANT-3131)", async () => {
+    global.fetch = pagedFetch() as unknown as typeof fetch;
+    const gigs = await fractionusSource.fetch(cfg, profile);
+    const byId = (id: string) => gigs.find((g) => g.externalId === id);
+
+    // "$150 - $300 *" and "$75 - $150 *": Fractionus' own "Estimated from the job description" figures.
+    for (const id of ["fractional-director-partnerships-at-suitefit-llc", "fractional-cto-at-fidarsi"]) {
+      expect(byId(id)?.rate).toBeUndefined();
+      expect(byId(id)?.description).toContain("(Fractionus estimate, not stated by the poster)");
+    }
+    // Stated bands, no marker.
+    expect(byId("fractional-cfo-at-waterstone-human-capital")?.rate).toEqual({ min: 150, max: 175, unit: "hour" });
+    expect(byId("fractional-controller-at-downeast-clothing")?.rate).toEqual({ min: 80, max: 80, unit: "hour" });
+    expect(byId("fractional-cfo-at-waterstone-human-capital")?.description).not.toContain("estimate");
+  });
+
+  it("clears a band stored from an earlier scan once the card shows it is an estimate, and has no rate for a card with no price (PANT-3131)", async () => {
+    const listHtml = jobsPageHtml(
+      fractionusCard({ slug: "fractional-cfo-at-acme", title: "Fractional CFO", status: "Active", price: { min: 150, max: 300, estimated: true } }) +
+        fractionusCard({ slug: "fractional-coo-at-acme", title: "Fractional COO", status: "Active" }),
+    );
+    global.fetch = vi.fn(async (url: string | URL) => {
+      if (String(url) === "https://fractionus.com/jobs") return htmlResponse(listHtml);
+      throw new Error(`unexpected fetch: ${String(url)}`);
+    }) as unknown as typeof fetch;
+    recordScan([{
+      sourceId: "fractionus",
+      gigs: [{
+        sourceId: "fractionus", externalId: "fractional-cfo-at-acme", title: "Fractional CFO",
+        url: "https://fractionus.com/jobs/fractional-cfo-at-acme", rate: { min: 150, max: 300, unit: "hour" },
+      }],
+    }]);
+
+    const gigs = await fractionusSource.fetch(cfg, profile);
+    recordScan([{ sourceId: "fractionus", gigs }]);
+
+    expect(gigs.find((g) => g.externalId === "fractional-cfo-at-acme")?.rate).toBeUndefined();
+    expect(getGig("fractionus:fractional-cfo-at-acme")?.rate).toBeUndefined();
+    expect(gigs.find((g) => g.externalId === "fractional-coo-at-acme")?.rate).toBeUndefined();
   });
 
   it("derives remote from the work arrangement and the location together", async () => {
