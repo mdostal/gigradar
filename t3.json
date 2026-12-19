@@ -15,7 +15,8 @@
       "command": "npm run t3:page",
       "icon": "play",
       "previewUrl": "http://127.0.0.1:3000/?embed=janus&t3=1",
-      "stopOnSettle": false
+      "autoOpenPreview": true,
+      "stopOnSettle": true
     },
     {
       "name": "Test",
