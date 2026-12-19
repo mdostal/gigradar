@@ -197,7 +197,34 @@ describe("status writes", () => {
     expect(getGig("wellfound:9")?.status).toBe("applied");
   });
 
-  it("update_gig_status and bulk_update_gig_status keep an optional reason as the outcome note", async () => {
+  it("update_gig_status refuses 'ignored' with no or a blank reason and leaves the gig unchanged", async () => {
+    seedGigs();
+    for (const args of [{}, { reason: "" }, { reason: "   " }]) {
+      const message = expectToolError(await callTool("update_gig_status", { key: "braintrust:1", status: "ignored", ...args }));
+      expect(message).toContain("A reason is required to ignore a gig: pass reason (for example 'Not a fit: hands-on coding role').");
+    }
+    expect(getGig("braintrust:1")).toMatchObject({ status: "new", outcomeNote: null });
+  });
+
+  it("bulk_update_gig_status refuses 'ignored' with no reason before updating any gig", async () => {
+    seedGigs();
+    const message = expectToolError(await callTool("bulk_update_gig_status", { keys: ["braintrust:1", "wellfound:9"], status: "ignored" }));
+    expect(message).toContain("A reason is required to ignore a gig");
+    expect(getGig("braintrust:1")?.status).toBe("new");
+    expect(getGig("wellfound:9")?.status).toBe("new");
+  });
+
+  it("other statuses still need no reason", async () => {
+    seedGigs();
+    for (const status of ["applied", "interview", "archived", "new"]) {
+      parseJsonResult(await callTool("update_gig_status", { key: "braintrust:1", status }));
+      expect(getGig("braintrust:1")?.status).toBe(status);
+    }
+    parseJsonResult(await callTool("bulk_update_gig_status", { keys: ["wellfound:9"], status: "archived" }));
+    expect(getGig("wellfound:9")?.status).toBe("archived");
+  });
+
+  it("update_gig_status and bulk_update_gig_status keep the reason as the outcome note", async () => {
     seedGigs();
     const one = parseJsonResult(
       await callTool("update_gig_status", { key: "braintrust:1", status: "ignored", reason: "  Rate too low  " }),

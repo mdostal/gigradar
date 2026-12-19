@@ -1,0 +1,121 @@
+// GigRadar MCP Apps: applications by platform and priority level (PANT-3093,
+// UI spec §2a section 1). Boards and the daily report both draw it here, so a
+// platform's count can't differ between them.
+//
+// Horizontal stacked bars, one per platform, one segment per level, built with
+// createElementNS (no SVG strings). The figure has role="img" and an aria
+// sentence; a visually hidden table beside it holds the same numbers.
+//
+// Model: { rows: [row], levels: [level], footnote }
+//   row     { key, label, segments: [{ level, n }], total, known }
+//           key "unknown" is always drawn last, never merged into Other.
+//           total defaults to the sum of the segments; known false = "—".
+//   level   a levelPill() model, or null for "No level" (hatched)
+//   levels  the configured levels in order; empty or missing = priority
+//           levels not set: one plain bar per row and a "Set priority
+//           levels" note.
+//   footnote  e.g. the multi-tag rule ("An application on two platforms
+//             counts in each row."), shown under the chart.
+//
+// opts: { label } the aria/heading noun ("Applied by platform and level").
+// Each row's count carries data-metric="applied-{key}" and the overall total
+// data-metric="applied-total". Pure: no tool calls, no links.
+
+var chartSeq = 0;
+
+function chartRowTotal(row) {
+  if (row.total !== undefined && row.total !== null) return Number(row.total) || 0;
+  return (row.segments || []).reduce(function (sum, s) { return sum + (Number(s.n) || 0); }, 0);
+}
+
+function chartRows(model) {
+  var rows = ((model && model.rows) || []).slice();
+  var unknown = rows.filter(function (r) { return r.key === "unknown"; });
+  return rows.filter(function (r) { return r.key !== "unknown"; }).concat(unknown);
+}
+
+function chartBar(row, max, leveled, hatchId) {
+  var bar = svg("svg", { class: "pc-bar", viewBox: "0 0 100 10", preserveAspectRatio: "none", "aria-hidden": "true", focusable: "false" });
+  bar.appendChild(svg("defs", null,
+    svg("pattern", { id: hatchId, width: "3", height: "3", patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" },
+      svg("rect", { width: "3", height: "3", class: "pc-hatch-bg" }),
+      svg("line", { x1: "0", y1: "0", x2: "0", y2: "3", class: "pc-hatch-line" }))));
+  var x = 0;
+  var segments = leveled ? (row.segments || []) : [{ level: undefined, n: chartRowTotal(row) }];
+  segments.forEach(function (s) {
+    var n = Number(s.n) || 0;
+    if (n <= 0 || max <= 0) return;
+    var w = (100 * n) / max;
+    var rect = svg("rect", { x: x.toFixed(3), y: "0", width: w.toFixed(3), height: "10" });
+    if (!leveled) rect.setAttribute("class", "pc-plain");
+    else if (s.level) applyLevelColor(rect, s.level);
+    else { applyLevelColor(rect, null); rect.setAttribute("fill", "url(#" + hatchId + ")"); }
+    bar.appendChild(rect);
+    x += w;
+  });
+  return bar;
+}
+
+function chartLevelName(level) {
+  return level ? (level.short || level.label || "Level") : "No level";
+}
+
+function chartSentence(label, rows) {
+  var parts = rows.map(function (r) { return (r.label || r.key) + " " + fmtCount(chartRowTotal(r), r.known); });
+  return label + ": " + (parts.length ? parts.join(", ") : "no data") + ".";
+}
+
+function chartTable(rows, levels, leveled) {
+  var cols = leveled ? levels.concat([null]) : [];
+  return h("table", { class: "sr-only pc-table" },
+    h("thead", null, h("tr", null,
+      h("th", { scope: "col" }, "Platform"),
+      cols.map(function (l) { return h("th", { scope: "col" }, chartLevelName(l)); }),
+      h("th", { scope: "col" }, "Total"))),
+    h("tbody", null, rows.map(function (r) {
+      return h("tr", { "data-row": r.key },
+        h("th", { scope: "row" }, r.label || r.key),
+        cols.map(function (l) {
+          var n = (r.segments || []).filter(function (s) { return l ? s.level && s.level.id === l.id : !s.level; })
+            .reduce(function (sum, s) { return sum + (Number(s.n) || 0); }, 0);
+          return h("td", null, fmtCount(n, r.known));
+        }),
+        h("td", null, fmtCount(chartRowTotal(r), r.known)));
+    })));
+}
+
+/** platformLevelChart(model, { label }) => <figure class="pc"> */
+function platformLevelChart(model, opts) {
+  opts = opts || {};
+  model = model || {};
+  var label = opts.label || "Applied by platform and level";
+  var rows = chartRows(model);
+  var levels = model.levels || [];
+  var leveled = levels.length > 0;
+  var max = rows.reduce(function (m, r) { return Math.max(m, chartRowTotal(r)); }, 0);
+  var allKnown = rows.every(function (r) { return r.known !== false; });
+  var total = rows.reduce(function (sum, r) { return sum + chartRowTotal(r); }, 0);
+  var seq = ++chartSeq;
+
+  var chart = h("div", { class: "pc-chart", role: "img", "aria-label": chartSentence(label, rows) },
+    rows.map(function (r, i) {
+      return h("div", { class: "pc-row", "data-row": r.key },
+        h("span", { class: "pc-label" }, r.label || r.key),
+        chartBar(r, max, leveled, "pc-hatch-" + seq + "-" + i),
+        h("span", { class: "pc-n", "data-metric": "applied-" + r.key }, fmtCount(chartRowTotal(r), r.known)));
+    }));
+
+  var legend = leveled
+    ? h("p", { class: "pc-legend small" }, levels.concat([null]).map(function (l) { return levelPill(l); }))
+    : h("p", { class: "muted small" }, "Set priority levels to break this down.");
+
+  return h("figure", { class: "pc" },
+    h("figcaption", { class: "pc-head" },
+      h("span", null, label),
+      " ",
+      h("span", { class: "muted", "data-metric": "applied-total" }, fmtCount(total, allKnown ? true : false))),
+    rows.length ? chart : h("p", { class: "empty" }, statusChip("no-data")),
+    rows.length ? chartTable(rows, levels, leveled) : null,
+    rows.length ? legend : null,
+    model.footnote ? h("p", { class: "muted small pc-foot" }, model.footnote) : null);
+}
