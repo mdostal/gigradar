@@ -1,4 +1,5 @@
 import type { ResumeChoice } from "./apply/resume-choice.js";
+import type { RoleFamily } from "./apply/role-families.js";
 import type { DraftGrounding } from "./content/review.js";
 import type { ContentConfig } from "./content/schema.js";
 import type { ACCOUNT_SIGN_IN_METHODS } from "./accounts/sign-in.js";
@@ -205,6 +206,8 @@ export interface ResumeRule {
   pattern?: string;
   /** Whole words/phrases, case-insensitive, looked for in the title and the description. */
   keywords?: string[];
+  /** PANT-3062: a built-in role family (apply/role-families.ts) the gig title belongs to, e.g. "teaching". */
+  roleFamily?: RoleFamily;
   /** The `ResumeRecord.id` to use when this rule matches. */
   resumeId: string;
   /** Optional note shown in the reason ("AI roles get the agentic resume"). */

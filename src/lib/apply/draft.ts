@@ -104,6 +104,23 @@ export function buildApplicantDataBlock(profile: Profile, applyProfile: ApplyPro
   return lines.join("\n");
 }
 
+// PANT-3062: below this many characters of description a listing says too
+// little to tailor to (the same default as tailored resumes' minDescriptionChars).
+const THIN_LISTING_CHARS = 200;
+
+/** True when the listing's description is missing or too short to say what the role asks for. */
+export function isThinListing(gig: Pick<Gig, "description">): boolean {
+  return (gig.description ?? "").trim().length < THIN_LISTING_CHARS;
+}
+
+// A thin listing gives the model nothing to match, and it fills the gap by
+// reciting the resume; this keeps the letter about the role instead.
+const THIN_LISTING_INSTRUCTION =
+  " The listing says little about the role. Keep the application short and about this role and company as " +
+  "the title and company name describe them: pick the one or two pieces of the applicant's history that fit that " +
+  "kind of role best. Do not walk through the resume employer by employer or list skills, and do not guess at " +
+  "requirements the listing does not state.";
+
 /**
  * Builds the UNTRUSTED gig-listing content block — scraped, third-party
  * content, clearly delimited with explicit BEGIN/END markers and an
@@ -363,7 +380,8 @@ export async function generateDraft(
         (coverOnly
           ? ""
           : " Never output placeholders or fill-in blanks such as [Company Name], {{name}}, <insert ...> or TBD; " +
-            "leave a question unanswered rather than answer it with a placeholder."),
+            "leave a question unanswered rather than answer it with a placeholder.") +
+        (isThinListing(gig) ? THIN_LISTING_INSTRUCTION : ""),
     },
     {
       type: "text",
