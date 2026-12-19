@@ -53,8 +53,35 @@ fetched/new/passed counts, `complete` (1, 0 or NULL), a core
 (`linkSourceRunsToCycle()`). A headless 403/429 or a verification page is
 `headless-blocked`, never `failed`: a headless result says nothing about
 the owner's signed-in board. No page text, URL or raw error message is
-stored, and a failed insert never fails the scan. `tracker_runs` is the
+stored for a scan, and a failed insert never fails the scan. `tracker_runs` is the
 same shape for status trackers.
+
+**Board health (#506).** An agent that worked a board in the visible T3
+tab attests it with `record_board_worked`: a `source_runs` row with outcome
+`ok`, `attested_by = 'agent'`, the `tab_url`, `listings_seen` and
+`last_listing_url` it gives (URLs only, host-checked against the
+platform's home, sign-in and listed pages, capped at 4000 characters), and
+`source_id` set to the source, or `platform:<id>` for a platform-only
+visit. `getBoardHealth(day)` (`src/lib/status/board-health.ts`, pure over
+injected readers) gives each configured board (enabled sources grouped by
+`platformForSource()`) one light for the owner's local day:
+
+- A board with a `signInUrl`, or a source on it with `auth != "none"`, is
+  `worked` only with an attested visit that day. A headless `ok` alone is
+  `partial` ("Open it in the T3 tab"); a headless result never turns it
+  green or red by itself.
+- A public board is `worked` on a headless `ok` with `complete = 1`;
+  `complete` 0 or NULL, or a `partial` run, is `partial`.
+- `fullyWorked` needs a `worked` light and no open coverage gigs (`new`,
+  available, green, not already applied to), so an unknown completeness
+  is never fully worked.
+- `not-worked`: only `failed`, `headless-blocked` or `needs-sign-in` runs
+  and no visit, or a past day with nothing. `not-yet`: today before the
+  scan `schedule` first fires, with nothing yet. `no-data`: no row for the
+  board at all, or a row that could not be read (with one warning).
+
+`get_board_health` returns it with the stuck application count and
+writes nothing.
 
 The same module holds the apply loop's persistence (the apply queue, the
 result log, the needs-answer inbox and the consent log); see "Apply queue,

@@ -37,6 +37,11 @@ during an apply handoff if they take focus. If subagents lack preview
 access, keep their MCP work parallel and let the coordinator handle
 browser steps.
 
+After you work a board in a T3 tab (read its listings, applied or not),
+call `record_board_worked` with the source or platform id, the tab URL,
+how many listings you saw and the last listing's URL. It is the only
+evidence that turns a signed-in board green in `get_board_health`.
+
 ## Let gigradar fill a queued application in T3's browser
 
 For a queued application, `t3_apply_start` with its `platform` runs
