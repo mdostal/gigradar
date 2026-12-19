@@ -22,7 +22,7 @@ gigradar is a **tool suite to find and interact with engagements**, not just a s
 
 - **`Profile`** — who you are: roles (priority order), skills, timezone, optional home base.
 - **`Needs`** — your hard gate: `engagementProfiles` (a list of named rate/hours thresholds per engagement type — e.g. "Fractional/contract" at $250/hr with a weekly-hours cap, or "Full-time (700k+)" at $700,000/yr with none — a gig can match more than one profile, see `EngagementProfile` in `types.ts`), plus `freshStageOnly`, `remoteOnly`, and an optional `locations` list (regions you work from; a gig whose stated `location` names none of them fails, a placeless "Remote" / "3 Locations" or unstated one passes; a US name also covers US states by name and "City, ST" codes, every other region matches only as written — `matching/gate.ts`'s `locationVerdict()`). Supersedes an older flat `minRate`/`highRate`/`maxHours`/`maxHoursAtHighRate`/`allowContractToHire` shape, still auto-migrated on read (`config/load.ts`'s `migrateNeedsEngagementProfiles()`).
-- **`Source`** — `{ id, label, auth, fetch(cfg, profile, apiKey?) → Gig[] }`. Registered via `registerSource`. The optional `apiKey` is forwarded to every adapter uniformly; only `kind: "custom-llm"`/`"gmail-digest"` sources read it (see the `llm-custom-sources`/`email-digest-ingestion` epics).
+- **`Source`** — `{ id, label, auth, fetch(cfg, profile, apiKey?) → Gig[] }`. Registered via `registerSource`. The optional `apiKey` is forwarded to every adapter uniformly; only `kind: "custom-llm"`/`"gmail-digest"` sources read it (see the `llm-custom-sources`/`email-digest-ingestion` epics). An optional `fetchWithCoverage(cfg, profile, credential?) → { gigs, complete }` also says whether the source read every page (`complete` true, false, or null when it can't tell); the runner calls it instead of `fetch()` when present and stores `complete` on that scan's `source_runs` row (#505).
 - **`Gig`** — normalized listing; **`url` is always a real per-listing page, never a search URL**; `stage` set where the source exposes it; optional `tier` stamped by the tiering module.
 - **`MatchResult`** — `{ gig, pass, reasons[], score, tier? }`. Always explainable.
 - **`RoleAreaConfig`** — user-supplied `{ coreTitles, keywords, redKeywords }` (never hardcoded) driving the tiering classifier's green/yellow/red precedence: a title-match in `coreTitles` wins GREEN even over a `redKeywords` hit; unmatched is YELLOW, never a hard reject.
@@ -42,6 +42,19 @@ when its source *did* return results this scan but that gig didn't reappear
 returns with `closed: true` (a posting that says it no longer takes
 applications) is flagged on that scan whatever the source, and is never
 inserted if it was not already stored (PANT-1960, see "Ladders").
+
+**Scan history, three levels.** `scan_cycles` keeps one row per cycle
+(how many enabled sources, which did not refresh). `source_runs` (#505)
+keeps one row per enabled source per `runRadar()` call, written by the
+runner for scheduled scans, `run_scan`, "Sweep now" and Pantheon runs:
+outcome `ok | partial | headless-blocked | needs-sign-in | failed`, the
+fetched/new/passed counts, `complete` (1, 0 or NULL), a core
+`error_class`, and `cycle_id` once the caller has recorded the cycle
+(`linkSourceRunsToCycle()`). A headless 403/429 or a verification page is
+`headless-blocked`, never `failed`: a headless result says nothing about
+the owner's signed-in board. No page text, URL or raw error message is
+stored, and a failed insert never fails the scan. `tracker_runs` is the
+same shape for status trackers.
 
 The same module holds the apply loop's persistence (the apply queue, the
 result log, the needs-answer inbox and the consent log); see "Apply queue,
