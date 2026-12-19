@@ -198,8 +198,14 @@ describe("app view code (viewSource(): ui/screens/*.js and ui/app.js)", () => {
     for (const name of called) expect(name).not.toMatch(/kill_switch|autofire|auto_fire|save_config/);
   });
 
-  it("opens job links through the host, not by navigating the frame", () => {
-    expect(appJs).toContain("app.openLink(");
+  it("never reaches the system browser: no app.openLink, window.open or frame navigation", () => {
+    expect(appJs).not.toContain("app.openLink(");
     expect(appJs).not.toMatch(/window\.open\(|location\.href\s*=/);
+  });
+
+  it("sends chat messages only from ui/components/openInT3Tab.js", () => {
+    const files = appJs.split(/^\/\/ ---- ui\/(\S+) ----$/m);
+    const callers = files.flatMap((part, i) => (i % 2 === 1 && files[i + 1]?.includes("app.sendMessage(") ? [part] : []));
+    expect(callers).toEqual(["components/openInT3Tab.js"]);
   });
 });
