@@ -11,7 +11,7 @@ import { claimNextApplyItem, completeApplyItem, enqueueApplication, recoverStale
 import { closeDb, getDb } from "../../store/db.js";
 import { recordScan } from "../../store/gigs.js";
 import type { Gig } from "../../types.js";
-import { companyRoleKey, DEFAULT_DUPLICATE_WINDOW_DAYS, findDuplicateApplication, sameCompanyRole } from "../dedupe.js";
+import { companyRoleKey, DEFAULT_DUPLICATE_WINDOW_DAYS, findDuplicateApplication, sameCompanyRole, similarCompanyRole } from "../dedupe.js";
 
 describe("companyRoleKey", () => {
   const base = companyRoleKey("Example Robotics", "Staff Engineer");
@@ -476,5 +476,26 @@ describe("findDuplicateApplication", () => {
         queueId: own.id,
       });
     });
+  });
+});
+
+describe("similarCompanyRole (#475)", () => {
+  it.each([
+    [["Northwind Robotics", "Senior Software Engineer, Platform"], ["Northwind Robotics", "Senior Platform Engineer"]],
+    [["Northwind Technologies", "Staff Platform Engineer"], ["Northwind", "Staff Platform Engineering"]],
+    [["Northwind Labs", "Sr. Backend Engineer"], ["Northwind", "Senior Backend Engineers"]],
+    [["Northwind", "Engineering Manager, Data Platform"], ["Northwind AI", "Data Platform Engineering Mgr"]],
+  ])("matches %j and %j", ([ca, ra], [cb, rb]) => {
+    expect(similarCompanyRole({ company: ca!, role: ra! }, { company: cb!, role: rb! })).toBe(true);
+  });
+
+  it.each([
+    [["Northwind", "Product Manager"], ["Northwind", "Product Marketing Manager"]],
+    [["Northwind", "Senior Engineer"], ["Northwind", "Staff Engineer"]],
+    [["Northwind", "Senior Platform Engineer"], ["Southwind", "Senior Platform Engineer"]],
+    [["Northwind", "Frontend Engineer"], ["Northwind", "Backend Engineer"]],
+    [["", "Senior Platform Engineer"], ["", "Senior Platform Engineer"]],
+  ])("does not match %j and %j", ([ca, ra], [cb, rb]) => {
+    expect(similarCompanyRole({ company: ca!, role: ra! }, { company: cb!, role: rb! })).toBe(false);
   });
 });

@@ -250,7 +250,10 @@ export function applyTargetUrl(gig: { url: string; applyUrl?: string | null }): 
 }
 
 /** Hosted ATSes whose subdomain is the employer: `acme.bamboohr.com`, `acme.recruitee.com`, `acme.applytojob.com`. */
-const SUBDOMAIN_ATS = /^([a-z0-9-]+)\.(?:bamboohr\.com|recruitee\.com|breezy\.hr|applytojob\.com|teamtailor\.com|jobs\.personio\.(?:de|com)|jobvite\.com|icims\.com|freshteam\.com|zohorecruit\.com|pinpointhq\.com|rippling-ats\.com)$/;
+const HOSTED_ATS = "bamboohr\\.com|recruitee\\.com|breezy\\.hr|applytojob\\.com|teamtailor\\.com|jobs\\.personio\\.(?:de|com)|jobvite\\.com|icims\\.com|freshteam\\.com|zohorecruit\\.com|pinpointhq\\.com|rippling-ats\\.com";
+const SUBDOMAIN_ATS = new RegExp(`^([a-z0-9-]+)\\.(?:${HOSTED_ATS})$`);
+/** An ATS's own host, never an employer: `bamboohr.com`, `jobs.lever.co`. */
+const ATS_HOST = new RegExp(`^(?:[a-z0-9-]+\\.)*(?:${HOSTED_ATS}|greenhouse\\.io|lever\\.co|ashbyhq\\.com|workable\\.com|smartrecruiters\\.com|myworkdayjobs\\.com)$`);
 
 /** Labels that are part of a careers site's host but never the employer: `careers.acme.com`, `acme.co.uk`. */
 const HOST_NOISE = new Set(["www", "careers", "career", "jobs", "job", "apply", "boards", "hire", "recruiting", "talent", "join", "work"]);
@@ -274,7 +277,7 @@ export function companyFromJobUrl(value: string | null | undefined): string | nu
   if (boardChannel(url.href) !== host) return null;
   const hosted = SUBDOMAIN_ATS.exec(host);
   if (hosted) return HOST_NOISE.has(hosted[1]!) ? null : hosted[1]!;
-  if (/(^|\.)(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|smartrecruiters\.com|myworkdayjobs\.com)$/.test(host)) return null;
+  if (ATS_HOST.test(host)) return null;
   const labels = host.split(".");
   if (labels.length < 2 || /^\d+$/.test(labels[labels.length - 1]!)) return null;
   // The registrable label: the one before the public suffix ("acme" in careers.acme.com and acme.co.uk).
