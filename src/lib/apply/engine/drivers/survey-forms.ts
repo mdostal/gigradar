@@ -4,9 +4,11 @@
 // Fractional boards often send applicants to a survey-tool form instead of
 // an ATS. These forms show one question (or a few) per screen, use custom
 // choice widgets (role="radio" / role="checkbox" buttons, comboboxes) and
-// upload files through their own widget. One spec-driven reader backs all
-// three tools; a spec only says where a tool keeps its question blocks,
-// titles and upload widget.
+// upload files through their own widget. Each tool has its own screen reader
+// (where its questions, titles, errors, buttons and upload widget sit, read
+// from pages captured from the tools' own public template forms, see
+// __fixtures__/fillout, typeform and tally); the controls inside a question
+// are read, and planned, the same way for all three.
 //
 // What holds for every tool:
 // - A screen is walked with the form's own Next/OK button (`advance`) and
@@ -19,14 +21,24 @@
 // - The final screen's Submit is planned only through the engine's
 //   decideSubmit (the owner's submit policy); success is only the form's own
 //   thank-you screen.
-//
-// NOT LIVE-VERIFIED: the markup read here is written against invented
-// fixtures (__fixtures__/fillout, typeform, tally) that mirror what was seen
-// by hand on 2026-12-19. Confirm the selectors against a live form before
-// relying on them.
 import { parseHTML } from "linkedom";
 import type { AtsDriver, FillAction, FormQuestion, FormQuestionKind, FormSnapshot, ResolvedAnswer } from "../types.js";
 import { byId, clean, detectChallenge, isHidden, quote, readLabel, visible } from "./form-dom.js";
+
+/** What a tool's reader finds on the current screen. */
+interface Screen {
+  /** The tool's own thank-you screen is showing: its text, or "" when it shows none. */
+  thanks?: string;
+  questions: FormQuestion[];
+  errors: string[];
+  /** The form's own Next/OK/Start button. */
+  advance?: Element;
+  /** The form's own Submit button. */
+  submit?: Element;
+  step?: string;
+  /** Text that may say the form is closed (headings and notices). */
+  notices: string[];
+}
 
 export interface SurveyToolSpec {
   id: "fillout" | "typeform" | "tally";
@@ -35,23 +47,14 @@ export interface SurveyToolSpec {
   formUrl(url: URL): boolean;
   /** Attributes an embed snippet puts on the host page, and the form URL each value points at (undefined: not a form). */
   embedAttributes: Record<string, (value: string) => string | undefined>;
-  /** One question block on the current screen. */
-  block: string;
-  /** The attribute on a block that identifies its question. */
-  idAttribute: string;
-  /** The question's title inside a block. */
-  title: string;
-  /** The thank-you screen. */
-  thanks: string;
-  /** The upload widget's parts inside a file question's block. */
-  upload: { uploading: string; uploaded: string; failed: string };
+  read(document: Document, snapshot: SurveySnapshot): Screen;
 }
 
+/** Button texts that move to the next screen; a trailing arrow ("Next →") is decoration. */
 const NEXT = /^(?:next|ok|continue|start|begin|let's go|let’s go)$/i;
-const SUBMIT = /^(?:submit|submit application|send|send application|apply)$/i;
+const ARROWS = /[\s→›»✓✔]+$/u;
 /** A control that moves past a question without answering it. Never planned. */
 const SKIP = /\bskip\b/i;
-const THANKS = /\b(?:thank(?:s| you)\b|(?:response|application|submission) (?:has been |was )?(?:submitted|received|recorded))/i;
 const CLOSED = /\b(?:no longer accepting (?:responses|applications|submissions)|form (?:is|has been) closed|(?:this )?form is no longer available|closed for (?:new )?(?:responses|submissions))\b/i;
 const CONSENT = /\b(?:i agree|i consent|i acknowledge|terms|privacy policy|consent to)\b/i;
 const MARKETING = /\b(?:newsletter|marketing|promotional|product updates|special offers|from our partners)\b/i;
@@ -74,7 +77,7 @@ function shownText(el: Element): string {
   const walk = (node: Node) => {
     for (const child of Array.from(node.childNodes)) {
       if (child.nodeType === 3) text += child.textContent ?? "";
-      else if (child.nodeType === 1 && (child as Element).getAttribute("aria-hidden") !== "true") {
+      else if (child.nodeType === 1 && (child as Element).getAttribute("aria-hidden") !== "true" && (child as Element).localName !== "svg") {
         // Block elements read as separate words: "submitted." + "We will" is not "submitted.We will".
         const block = BLOCK_TAGS.has((child as Element).localName);
         if (block) text += " ";
@@ -95,94 +98,100 @@ function selectorFor(el: Element): string {
   return `${selectorFor(parent)} > ${el.localName}:nth-child(${Array.from(parent.children).indexOf(el) + 1})`;
 }
 
-function controlText(el: Element): string {
-  return clean(el.getAttribute("aria-label") || shownText(el) || el.getAttribute("value"));
-}
-
 /** A question title as readLabel reads it, leaving out the number and key hints a tool hides from screen readers. */
-function readTitle(el: Element | undefined): { text: string; required: boolean } {
+function readTitle(el: Element | null | undefined): { text: string; required: boolean } {
   if (!el) return readLabel(el);
   const copy = el.cloneNode(true) as Element;
   for (const hidden of Array.from(copy.querySelectorAll('[aria-hidden="true"]'))) hidden.remove();
   return readLabel(copy);
 }
 
-function nativeLabel(document: Document, input: Element): string {
-  const id = input.id;
-  const forLabel = id ? Array.from(document.querySelectorAll("label")).find((l) => l.getAttribute("for") === id) : undefined;
-  const label = forLabel ?? input.closest("label");
-  return label ? shownText(label) : clean(input.getAttribute("aria-label"));
+/** An option's text: what labels it (aria-labelledby, then <label for>), else its own visible text. */
+function optionText(document: Document, el: Element): string {
+  const ids = clean(el.getAttribute("aria-labelledby")).split(" ").filter(Boolean);
+  const labelled = ids.map((id) => document.querySelector(byId(id))).filter((l): l is Element => l !== null);
+  if (labelled.length > 0) return clean(labelled.map(shownText).join(" "));
+  const forLabel = el.id ? Array.from(document.querySelectorAll("label")).find((l) => l.getAttribute("for") === el.id) : undefined;
+  return clean((forLabel ? shownText(forLabel) : shownText(el)) || el.getAttribute("value"));
 }
 
-interface SurveySnapshot extends FormSnapshot {
+function enabled(el: Element): boolean {
+  return !el.hasAttribute("disabled") && el.getAttribute("aria-disabled") !== "true";
+}
+
+function buttonText(el: Element): string {
+  return clean(shownText(el).replace(ARROWS, ""));
+}
+
+export interface SurveySnapshot extends FormSnapshot {
   /** Per question: the selector of each option by its visible text, for custom and native choices. */
   optionSelectors?: Record<string, Record<string, string>>;
   /** Per multiselect question: the option texts currently ticked. */
   ticked?: Record<string, string[]>;
 }
 
-function readBlock(spec: SurveyToolSpec, document: Document, block: Element, snapshot: SurveySnapshot): FormQuestion {
-  const where = `${spec.label}: question`;
-  const qid = clean(block.getAttribute(spec.idAttribute));
-  if (!qid || !FORM_ID.test(qid)) throw new Error(`${where} without a usable id`);
-  const selector = `[${spec.idAttribute}=${quote(qid)}]`;
-  if (document.querySelectorAll(selector).length !== 1) throw new Error(`${where} "${qid}" is not unique on the page`);
+interface QuestionSource {
+  where: string;
+  id: string;
+  title: { text: string; required: boolean };
+  /** The question's own element (container of its controls). */
+  root: Element;
+  /** The question's selector; defaults to the control's own. */
+  selector?: string;
+  /** Controls inside root that are not the answer (a phone field's country picker). */
+  ignore?: string;
+  /** The upload widget's state, for a file question. */
+  upload?: (file: Element) => { state: NonNullable<FormQuestion["uploadState"]>; file?: string; error?: string };
+}
 
-  const titleEl = visible(block, spec.title)[0];
-  const natives = Array.from(block.querySelectorAll('input:not([type="hidden"]), textarea, select'));
-  const shownNatives = natives.filter((el) => !isHidden(el) || el.getAttribute("type") === "file");
-  let title = readTitle(titleEl);
-  if (!title.text && shownNatives.length === 1 && shownNatives[0]) {
-    title = readTitle(Array.from(document.querySelectorAll("label")).find((l) => l.getAttribute("for") === shownNatives[0]?.id));
-  }
-  const loneTick = visible(block, '[role="checkbox"]');
-  if (!title.text && shownNatives.length === 0 && loneTick.length === 1 && loneTick[0]) {
-    // A single tick box whose own text is the question ("Send me updates").
-    title = { text: controlText(loneTick[0]), required: loneTick[0].getAttribute("aria-required") === "true" };
-  }
+/** One question from its controls: a file widget, a set of choices, a combobox, or one native field. */
+function readQuestion(document: Document, snapshot: SurveySnapshot, source: QuestionSource): FormQuestion {
+  const { where, id: qid, title, root } = source;
   if (!title.text) throw new Error(`${where} "${qid}" has no label`);
-  const required = title.required || block.getAttribute("aria-required") === "true" || block.hasAttribute("data-required")
-    || shownNatives.some((el) => el.hasAttribute("required") || el.getAttribute("aria-required") === "true");
-  const base = { id: qid, label: title.text, required, selector };
+  const ignored = (el: Element) => source.ignore !== undefined && el.matches(source.ignore);
+  const natives = Array.from(root.querySelectorAll('input:not([type="hidden"]), textarea, select')).filter((el) => !ignored(el));
+  const shownNatives = natives.filter((el) => !isHidden(el) && el.getAttribute("role") !== "combobox");
+  const required = title.required || natives.some((el) => el.hasAttribute("required") || el.getAttribute("aria-required") === "true")
+    || visible(root, '[role="radiogroup"], [role="group"], fieldset').some((el) => el.getAttribute("aria-required") === "true");
+  const base = { id: qid, label: title.text, required, selector: source.selector ?? "" };
 
   const file = natives.find((el) => el.getAttribute("type") === "file");
   if (file) {
-    if (!file.id || document.querySelectorAll(byId(file.id)).length !== 1) throw new Error(`${where} "${qid}": file input without a unique id`);
-    const failed = visible(block, spec.upload.failed)[0];
-    const done = visible(block, spec.upload.uploaded)[0];
-    const uploadState: FormQuestion["uploadState"] = failed ? "failed"
-      : visible(block, spec.upload.uploading).length > 0 ? "uploading"
-      : done ? "uploaded" : "empty";
-    if (failed) snapshot.errors.push(`${title.text}: ${shownText(failed)}`);
+    if (!source.upload) throw new Error(`${where} "${qid}": a file input outside the tool's upload widget`);
+    const upload = source.upload(file);
+    if (upload.error) snapshot.errors.push(`${title.text}: ${upload.error}`);
+    const selector = file.id && document.querySelectorAll(byId(file.id)).length === 1 ? byId(file.id) : source.selector;
+    if (!selector) throw new Error(`${where} "${qid}": file input without a unique selector`);
     return {
-      ...base, kind: "file", control: "upload-widget", selector: byId(file.id), uploadState,
-      ...(uploadState === "uploaded" && done ? { currentValue: shownText(done) } : {}),
+      ...base, kind: "file", control: "upload-widget", selector, uploadState: upload.state,
+      ...(upload.state === "uploaded" && upload.file ? { currentValue: upload.file } : {}),
     };
   }
 
-  const customChoices = visible(block, '[role="radio"]');
-  const customTicks = visible(block, '[role="checkbox"]');
+  const customChoices = visible(root, '[role="radio"]');
+  const customTicks = visible(root, '[role="checkbox"]');
   const nativeRadios = shownNatives.filter((el) => el.getAttribute("type") === "radio");
   const nativeTicks = shownNatives.filter((el) => el.getAttribute("type") === "checkbox");
-  const choiceSets: [Element[], (el: Element) => string, (el: Element) => boolean][] = [
-    [customChoices, controlText, (el) => el.getAttribute("aria-checked") === "true"],
-    [nativeRadios, (el) => nativeLabel(document, el), (el) => el.hasAttribute("checked")],
-    [customTicks, controlText, (el) => el.getAttribute("aria-checked") === "true"],
-    [nativeTicks, (el) => nativeLabel(document, el), (el) => el.hasAttribute("checked")],
+  const choiceSets: [Element[], (el: Element) => boolean][] = [
+    [customChoices, (el) => el.getAttribute("aria-checked") === "true"],
+    [nativeRadios, (el) => el.hasAttribute("checked")],
+    [customTicks, (el) => el.getAttribute("aria-checked") === "true"],
+    [nativeTicks, (el) => el.hasAttribute("checked")],
   ];
   const sets = choiceSets.filter(([els]) => els.length > 0);
   if (sets.length > 1) throw new Error(`${where} "${qid}" mixes choice widgets`);
   const [set] = sets;
   if (set) {
-    const [els, text, on] = set;
+    const [els, on] = set;
     const tick = els === customTicks || els === nativeTicks;
     const native = els === nativeRadios || els === nativeTicks;
-    const options = els.map(text);
+    const options = els.map((el) => optionText(document, el));
     if (options.some((o) => !o) || new Set(options).size !== options.length) throw new Error(`${where} "${qid}": options without distinct text`);
     snapshot.optionSelectors ??= {};
     snapshot.optionSelectors[qid] = Object.fromEntries(els.map((el, i) => [options[i] as string, selectorFor(el)]));
-    const chosen = els.filter(on).map(text);
+    const chosen = els.filter(on).map((el) => optionText(document, el));
     const control = native ? "native" : "aria";
+    const selector = source.selector || selectorFor(root);
     if (tick && els.length === 1) {
       // One box: a yes/no tick, or a consent when it reads like one.
       const kind: FormQuestionKind = CONSENT.test(title.text) || CONSENT.test(options[0] ?? "") || MARKETING.test(title.text) ? "consent" : "checkbox";
@@ -192,26 +201,27 @@ function readBlock(spec: SurveyToolSpec, document: Document, block: Element, sna
     if (tick) {
       snapshot.ticked ??= {};
       snapshot.ticked[qid] = chosen;
-      return { ...base, kind: "multiselect", control, options, currentValue: chosen.join("; ") };
+      return { ...base, selector, kind: "multiselect", control, options, currentValue: chosen.join("; ") };
     }
-    return { ...base, kind: "radio", control, options, currentValue: chosen[0] ?? "" };
+    return { ...base, selector, kind: "radio", control, options, currentValue: chosen[0] ?? "" };
   }
 
-  const combobox = visible(block, '[role="combobox"]')[0];
+  // A combobox that opens a list (react-select); one that opens a date picker is a date field.
+  const combobox = natives.find((el) => el.getAttribute("role") === "combobox" && el.getAttribute("aria-haspopup") !== "dialog");
   if (combobox) {
-    const listbox = visible(document, '[role="listbox"]').find((lb) => block.contains(lb) || lb.id === combobox.getAttribute("aria-controls"));
+    const listbox = visible(document, '[role="listbox"]').find((lb) => root.contains(lb) || lb.id === combobox.getAttribute("aria-controls"));
     const options = listbox ? visible(listbox, '[role="option"]').map(shownText) : undefined;
-    const value = combobox.matches("input") ? clean(combobox.getAttribute("value")) : shownText(combobox);
-    const placeholder = clean(combobox.getAttribute("placeholder"));
+    const chosen = combobox.parentElement ? visible(combobox.parentElement.parentElement ?? combobox.parentElement, '[class*="singleValue"]')[0] : undefined;
     return {
       ...base, kind: "select", control: "combobox", selector: selectorFor(combobox),
       optionsSelector: '[role="listbox"]', ...(options ? { options } : {}),
-      currentValue: value === placeholder ? "" : value,
+      currentValue: chosen ? shownText(chosen) : clean(combobox.getAttribute("value")),
     };
   }
 
-  if (shownNatives.length !== 1 || !shownNatives[0]) throw new Error(`${where} "${qid}": unsupported widget`);
-  const input = shownNatives[0];
+  const fields = natives.filter((el) => !isHidden(el));
+  if (fields.length !== 1 || !fields[0]) throw new Error(`${where} "${qid}": unsupported widget`);
+  const input = fields[0];
   const inputSelector = selectorFor(input);
   if (input.localName === "select") {
     const opts = Array.from(input.querySelectorAll("option")).filter((o) => clean(o.getAttribute("value") ?? o.textContent) !== "");
@@ -222,16 +232,230 @@ function readBlock(spec: SurveyToolSpec, document: Document, block: Element, sna
   const format = limit && /^\d+$/.test(limit) ? { format: { maxLength: Number(limit) } } : {};
   if (input.localName === "textarea") return { ...base, kind: "textarea", control: "native", selector: inputSelector, ...format, currentValue: input.textContent ?? "" };
   const type = (input.getAttribute("type") ?? "text").toLowerCase();
-  const kinds: Record<string, FormQuestionKind> = { text: "text", email: "email", tel: "tel", url: "url", number: "number", date: "date", month: "month" };
-  const kind = kinds[type];
+  // Typeform names its text input "short_text"; Tally's number field is a decimal text input; its date field opens a picker.
+  const kinds: Record<string, FormQuestionKind> = { text: "text", short_text: "text", email: "email", tel: "tel", url: "url", number: "number", date: "date", month: "month" };
+  const kind: FormQuestionKind | undefined = input.getAttribute("role") === "combobox" ? "date"
+    : input.getAttribute("inputmode") === "decimal" ? "number" : kinds[type];
   if (!kind) throw new Error(`${where} "${qid}": unsupported input type "${type}"`);
   return { ...base, kind, control: "native", selector: inputSelector, ...format, currentValue: input.getAttribute("value") ?? "" };
 }
 
-function buttons(document: Document, pattern: RegExp): Element[] {
-  return visible(document, 'button, [role="button"], input[type="submit"]')
-    .filter((el) => !el.hasAttribute("disabled") && el.getAttribute("aria-disabled") !== "true")
-    .filter((el) => { const text = controlText(el); return pattern.test(text) && !SKIP.test(text); });
+/** Sorts a screen's buttons: Next-like text advances; on a screen with questions, the one other button submits. */
+function sortButtons(where: string, buttons: Element[], hasQuestions: boolean): Pick<Screen, "advance" | "submit"> {
+  const usable = buttons.filter((el) => enabled(el) && !SKIP.test(buttonText(el)));
+  const next = usable.filter((el) => NEXT.test(buttonText(el)));
+  const other = usable.filter((el) => !next.includes(el));
+  if (next.length > 1 || other.length > 1 || (next.length > 0 && other.length > 0)) throw new Error(`${where}: more than one Next or Submit control on the screen`);
+  if (next[0]) return { advance: next[0] };
+  // A screen without questions moves on only through a Next-like button: anything else there is not ours to press.
+  if (other[0] && hasQuestions) return { submit: other[0] };
+  return {};
+}
+
+// --- Fillout ---------------------------------------------------------------
+// The current page sits in #question-container: one div#widget-<id> per
+// widget, a question being a [data-cy=widget-with-label] with its title in
+// #<id>-label (a " *" span titled "Required question" marks it required) and
+// its error in #<id>-error-sub-label (role=alert, faded out with opacity-0
+// until shown). Widgets for later pages are preloaded, hidden, outside the
+// container. Files go through FilePond: its list item's
+// data-filepond-item-state says busy / processing-error / processing-complete.
+
+const FILLOUT_HIDDEN_ALERT = /\bopacity-0\b/;
+
+function filloutError(document: Document, qid: string, label: string): string | undefined {
+  const alert = document.querySelector(byId(`${qid}-error-sub-label`));
+  if (!alert || isHidden(alert) || FILLOUT_HIDDEN_ALERT.test(alert.getAttribute("class") ?? "")) return undefined;
+  // The alert starts with the question for screen readers ("What's your name?:"); the message follows it.
+  const copy = alert.cloneNode(true) as Element;
+  copy.querySelector("span")?.remove();
+  const message = shownText(copy);
+  return message ? `${label}: ${message}` : undefined;
+}
+
+function filloutUpload(block: Element) {
+  return (): ReturnType<NonNullable<QuestionSource["upload"]>> => {
+    const items = Array.from(block.querySelectorAll("li[data-filepond-item-state]"));
+    if (items.length === 0) return { state: "empty" };
+    const states = items.map((li) => li.getAttribute("data-filepond-item-state") ?? "");
+    const failed = items.find((li, i) => /error|invalid/.test(states[i] ?? ""));
+    if (failed) {
+      const status = block.querySelector('[role="status"]');
+      return { state: "failed", error: (status && shownText(status)) || "the upload failed" };
+    }
+    if (states.every((s) => s.includes("processing-complete"))) {
+      return { state: "uploaded", file: items.map((li) => clean(li.querySelector("legend")?.textContent)).join("; ") };
+    }
+    return { state: "uploading" };
+  };
+}
+
+function readFillout(document: Document, snapshot: SurveySnapshot): Screen {
+  const where = "Fillout: question";
+  const thanks = visible(document, '[data-cy="thank-you-widget"]')[0];
+  if (thanks) return { thanks: visible(thanks, "h1, h2, h3, p").map(shownText).find(Boolean) ?? "", questions: [], errors: [], notices: [] };
+
+  const container = visible(document, "#question-container")[0];
+  if (!container) return { questions: [], errors: [], notices: visible(document, "h1, h2, h3, p").map(shownText) };
+  const widgets = visible(container, '[id^="widget-"]');
+  const questions: FormQuestion[] = [];
+  const errors: string[] = [];
+  for (const widget of widgets) {
+    const block = widget.querySelector('[data-cy="widget-with-label"]');
+    if (!block || isHidden(block)) continue;
+    const qid = widget.id.slice("widget-".length);
+    if (!FORM_ID.test(qid)) throw new Error(`${where} without a usable id`);
+    const title = readTitle(document.querySelector(byId(`${qid}-label`)));
+    const error = filloutError(document, qid, title.text);
+    if (error) errors.push(error);
+    // A composite field (an address) holds one labelled input per part; each part is its own question.
+    const parts = visible(block, '[data-cy="with-label"]');
+    if (parts.length > 1) {
+      parts.forEach((part, n) => {
+        const control = part.querySelector("input:not([type=\"hidden\"]), textarea, select");
+        const label = clean(control?.getAttribute("aria-label"));
+        questions.push(readQuestion(document, snapshot, {
+          where, id: `${qid}.${n + 1}`, root: part,
+          title: { text: label, required: control?.getAttribute("aria-required") === "true" },
+        }));
+      });
+      continue;
+    }
+    questions.push(readQuestion(document, snapshot, {
+      where, id: qid, title, root: block,
+      selector: `[id=${quote(widget.id)}]`,
+      // The phone field's country picker keeps its default; the number is the answer.
+      ignore: 'select[aria-label="Phone number country"]',
+      upload: filloutUpload(block),
+    }));
+  }
+  return {
+    questions, errors,
+    ...sortButtons("Fillout", visible(container, 'button[data-cy="button-component"]'), questions.length > 0),
+    // The page has no step number: its widgets name it.
+    step: widgets.map((w) => w.id).join("+"),
+    notices: visible(container, "h1, h2, h3, p").map(shownText),
+  };
+}
+
+// --- Typeform --------------------------------------------------------------
+// Every block is in the page; the current one has data-qa-focused="true".
+// Its title is [data-qa~=block-title] (a "*" span labelled "This question is
+// required." marks it required), its error [data-qa~=error-message-visible].
+// It moves on with [data-qa~=ok-button-visible] (hidden while an error shows)
+// or, on the last question, [data-qa~=submit-button]. The welcome screen is
+// a block named "welcome-screen" with a start button. The thank-you screen
+// is rendered up front inside a hidden [data-qa=animate] element.
+
+function typeformUpload(block: Element) {
+  return (file: Element): ReturnType<NonNullable<QuestionSource["upload"]>> => {
+    const failed = file.id ? block.querySelector(byId(`${file.id}-upload-error`)) : null;
+    if (failed && !isHidden(failed)) return { state: "failed", error: shownText(failed) };
+    const remove = visible(block, 'button[aria-label^="Remove "]')[0];
+    if (remove) return { state: "uploaded", file: clean(remove.getAttribute("aria-label")?.slice("Remove ".length)) };
+    if (file.hasAttribute("disabled") || /\bUploading\b/.test(shownText(block))) return { state: "uploading" };
+    return { state: "empty" };
+  };
+}
+
+function readTypeform(document: Document, snapshot: SurveySnapshot): Screen {
+  const where = "Typeform: question";
+  const thanks = visible(document, '[data-qa~="thank-you-screen"]')[0];
+  if (thanks) return { thanks: shownText(thanks), questions: [], errors: [], notices: [] };
+
+  const focused = visible(document, '[data-qa-blockref][data-qa-focused="true"]');
+  if (focused.length !== 1 || !focused[0]) return { questions: [], errors: [], notices: visible(document, "h1, h2, h3, p").map(shownText) };
+  const block = focused[0];
+  const qid = clean(block.getAttribute("data-qa-blockref"));
+  if (qid === "welcome-screen") {
+    const start = visible(block, '[data-qa~="start-button"]').filter(enabled);
+    return { questions: [], errors: [], ...(start[0] ? { advance: start[0] } : {}), step: qid, notices: visible(block, "h1, h2, p").map(shownText) };
+  }
+  if (!FORM_ID.test(qid)) throw new Error(`${where} without a usable id`);
+  const question = readQuestion(document, snapshot, {
+    where, id: qid, root: block,
+    title: readTitle(visible(block, '[data-qa~="block-title"]')[0]),
+    selector: `[data-qa-blockref=${quote(qid)}]`,
+    upload: typeformUpload(block),
+  });
+  const errors = visible(block, '[data-qa~="error-message-visible"]').map(shownText).filter(Boolean);
+  const ok = visible(block, '[data-qa~="ok-button-visible"]').filter(enabled);
+  const submit = visible(block, '[data-qa~="submit-button"]').filter(enabled);
+  if (ok.length + submit.length > 1) throw new Error("Typeform: more than one Next or Submit control on the screen");
+  return {
+    questions: [question], errors,
+    ...(ok[0] ? { advance: ok[0] } : {}),
+    ...(submit[0] ? { submit: submit[0] } : {}),
+    step: qid,
+    notices: [],
+  };
+}
+
+// --- Tally -----------------------------------------------------------------
+// One <form> per page, with a <progress> saying "Page N of M" and flat
+// [data-block-type] blocks: a TITLE block's h3#label_<id> titles the control
+// labelled by it (aria-labelledby), choices sit in a fieldset labelled the
+// same way. Required fields carry `required`. Errors are div#error_<id>
+// (role=alert). One submit button reads "Next" or "Submit". After the last
+// page a role=status region says "Form submitted" and the form shows the
+// thank-you blocks without a button.
+
+function tallyUpload(block: Element) {
+  return (): ReturnType<NonNullable<QuestionSource["upload"]>> => {
+    const failed = visible(block, '[role="alert"]').map(shownText).find(Boolean);
+    if (failed) return { state: "failed", error: failed };
+    if (/\bUploading\b/.test(shownText(block))) return { state: "uploading" };
+    if (visible(block, 'button[aria-label="Delete"]').length > 0) {
+      return { state: "uploaded", file: visible(block, "[title]").map((el) => clean(el.getAttribute("title"))).join("; ") };
+    }
+    return { state: "empty" };
+  };
+}
+
+function readTally(document: Document, snapshot: SurveySnapshot): Screen {
+  const where = "Tally: question";
+  const form = visible(document, "form")[0];
+  const statuses = visible(document, '[role="status"]').map(shownText);
+  const buttons = form ? visible(form, 'button[type="submit"]') : [];
+  if (!form || (statuses.some((s) => /^form submitted\b/i.test(s)) && buttons.length === 0)) {
+    const heading = form ? visible(form, "h1, h2, h3").map(shownText).find(Boolean) : undefined;
+    return form || statuses.length ? { thanks: heading ?? statuses.find(Boolean) ?? "", questions: [], errors: [], notices: [] }
+      : { questions: [], errors: [], notices: visible(document, "h1, h2, h3, p").map(shownText) };
+  }
+
+  const titleOf = (control: Element) => {
+    const labelId = clean(control.getAttribute("aria-labelledby"));
+    const heading = labelId ? document.querySelector(byId(labelId)) : null;
+    return heading ? readTitle(heading) : { text: clean(control.getAttribute("aria-label")), required: false };
+  };
+  const questions: FormQuestion[] = [];
+  const errors: string[] = [];
+  const controls = visible(form, 'fieldset[aria-labelledby], input:not([type="hidden"]), textarea, select')
+    .filter((el) => el.localName === "fieldset" || !el.closest("fieldset"));
+  for (const control of controls) {
+    const labelId = clean(control.getAttribute("aria-labelledby"));
+    const qid = control.localName === "fieldset" || control.getAttribute("type") === "file" ? labelId.replace(/^label_/, "") : control.id;
+    if (!qid || !FORM_ID.test(qid)) throw new Error(`${where} without a usable id`);
+    const title = titleOf(control);
+    const block = control.closest("[data-block-type]");
+    const question = readQuestion(document, snapshot, {
+      where, id: qid, title,
+      root: control.localName === "fieldset" ? control : block ?? control,
+      selector: control.localName === "fieldset" ? `fieldset[aria-labelledby=${quote(labelId)}]`
+        : control.getAttribute("type") === "file" ? `input[type="file"][aria-labelledby=${quote(labelId)}]` : selectorFor(control),
+      ...(block && control.getAttribute("type") === "file" ? { upload: tallyUpload(block) } : {}),
+    });
+    questions.push(question);
+    const error = document.querySelector(byId(`error_${qid}`));
+    if (error && !isHidden(error) && shownText(error)) errors.push(`${question.label}: ${shownText(error)}`);
+  }
+  const progress = form.querySelector("progress");
+  return {
+    questions, errors,
+    ...sortButtons("Tally", buttons, questions.length > 0),
+    step: clean(progress?.getAttribute("aria-valuetext")) || questions.map((q) => q.id).join("+"),
+    notices: visible(form, "h1, h2, h3, p").map(shownText),
+  };
 }
 
 function snapshotFor(spec: SurveyToolSpec, html: string, url: string): SurveySnapshot {
@@ -242,28 +466,23 @@ function snapshotFor(spec: SurveyToolSpec, html: string, url: string): SurveySna
   const humanVerification = detectChallenge(document);
   if (humanVerification) return { ...snapshot, state: "human-verification", humanVerification };
 
-  const blocks = visible(document, spec.block);
-  const headings = visible(document, "h1, h2, h3, [role=status], [role=alert], p").map(shownText).filter(Boolean);
-  if (blocks.length === 0) {
-    const thanks = visible(document, spec.thanks)[0];
-    const thanksText = thanks ? clean(shownText(thanks)) : headings.find((t) => THANKS.test(t));
-    if (thanksText && buttons(document, SUBMIT).length === 0) return { ...snapshot, state: "confirmation", confirmationText: thanksText.slice(0, 200) };
-    if (headings.some((t) => CLOSED.test(t))) return { ...snapshot, state: "closed" };
-    const start = buttons(document, NEXT);
-    if (start.length === 1 && start[0]) return { ...snapshot, step: "welcome", advance: { selector: selectorFor(start[0]) } };
-    throw new Error(`${spec.label}: no question, Start button, thank-you screen or closed notice on the page`);
+  const screen = spec.read(document, snapshot);
+  if (screen.thanks !== undefined) {
+    return { ...snapshot, state: "confirmation", confirmationText: (screen.thanks || `${spec.label} thank-you screen`).slice(0, 200) };
   }
+  if (screen.questions.length === 0 && screen.notices.some((t) => CLOSED.test(t))) return { ...snapshot, state: "closed" };
 
-  snapshot.questions = blocks.map((block) => readBlock(spec, document, block, snapshot));
-  snapshot.step = snapshot.questions.map((q) => q.id).join("+");
-  snapshot.errors.push(...visible(document, '[role="alert"]').map(shownText).filter(Boolean).filter((e) => !snapshot.errors.some((s) => s.endsWith(e))));
-
-  const submit = buttons(document, SUBMIT);
-  const next = buttons(document, NEXT);
-  if (submit.length > 1 || next.length > 1) throw new Error(`${spec.label}: more than one Next or Submit control on the screen`);
-  if (submit[0]) snapshot.submit = { selector: selectorFor(submit[0]) };
-  else if (next[0]) snapshot.advance = { selector: selectorFor(next[0]) };
-  else throw new Error(`${spec.label}: the screen has no Next or Submit control`);
+  snapshot.questions = screen.questions;
+  snapshot.errors.push(...screen.errors);
+  if (screen.step !== undefined) snapshot.step = screen.step;
+  if (screen.submit) snapshot.submit = { selector: selectorFor(screen.submit) };
+  else if (screen.advance) snapshot.advance = { selector: selectorFor(screen.advance) };
+  // A tool can hide its button while an error shows: the errors are the answer then.
+  else if (snapshot.errors.length === 0) {
+    throw new Error(screen.questions.length === 0
+      ? `${spec.label}: no question, Start button, thank-you screen or closed notice on the page`
+      : `${spec.label}: the screen has no Next or Submit control`);
+  }
   return snapshot;
 }
 
@@ -373,11 +592,7 @@ export const filloutDriver = createSurveyFormDriver({
   label: "Fillout",
   formUrl: (url) => /^(?:[a-z0-9-]+\.)*fillout\.com$/i.test(url.hostname) && pathId(/^\/t\/[A-Za-z0-9_-]+\/?$/)(url),
   embedAttributes: { "data-fillout-id": idTo("https://forms.fillout.com/t/") },
-  block: "[data-fillout-question]",
-  idAttribute: "data-fillout-question",
-  title: "[data-fillout-title], legend, h2, h3",
-  thanks: "[data-fillout-ending]",
-  upload: { uploading: '[role="progressbar"], [data-upload-status="uploading"]', uploaded: '[data-upload-status="uploaded"]', failed: '[data-upload-status="error"]' },
+  read: readFillout,
 });
 
 export const typeformDriver = createSurveyFormDriver({
@@ -388,11 +603,7 @@ export const typeformDriver = createSurveyFormDriver({
     "data-tf-widget": idTo("https://form.typeform.com/to/"),
     "data-tf-live": idTo("https://form.typeform.com/to/"),
   },
-  block: '[data-qa-blockref][data-qa-focused="true"]',
-  idAttribute: "data-qa-blockref",
-  title: '[data-qa="block-title"], h1, h2',
-  thanks: '[data-qa="thank-you-screen-visible"]',
-  upload: { uploading: '[role="progressbar"], [data-qa="file-upload-progress"]', uploaded: '[data-qa="uploaded-file-name"]', failed: '[data-qa="file-upload-error"]' },
+  read: readTypeform,
 });
 
 export const tallyDriver = createSurveyFormDriver({
@@ -401,11 +612,7 @@ export const tallyDriver = createSurveyFormDriver({
   formUrl: (url) => /^tally\.so$/i.test(url.hostname) && pathId(/^\/(?:r|embed)\/[A-Za-z0-9_-]+\/?$/)(url),
   // The embed snippet's iframe carries the form URL in data-tally-src until Tally's script copies it to src.
   embedAttributes: { "data-tally-src": (value) => value },
-  block: "[data-tally-block]",
-  idAttribute: "data-tally-block",
-  title: "[data-tally-title], legend, h3",
-  thanks: "[data-tally-thanks]",
-  upload: { uploading: '[role="progressbar"], [data-tally-upload="uploading"]', uploaded: '[data-tally-upload="uploaded"]', failed: '[data-tally-upload="error"]' },
+  read: readTally,
 });
 
 export const SURVEY_FORM_DRIVERS: AtsDriver[] = [filloutDriver, typeformDriver, tallyDriver];
