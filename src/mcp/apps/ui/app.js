@@ -251,7 +251,7 @@ function bucketSelect(key, assignment, labels, groupId, reload) {
   return h("span", { class: "bucket" },
     select(opts, current, function (v) { confirmBucket(key, v, groupId, reload); }, "Rank bucket"),
     assignment && assignment.confirmed
-      ? h("span", { class: "ok", title: "Confirmed" }, "✓")
+      ? h("span", { class: "ok", title: "Confirmed" }, MARK.check)
       : assignment && assignment.bucket
         ? button("Confirm", function () { confirmBucket(key, current, groupId, reload); }, { kind: "ghost", title: "Confirm the suggested bucket" })
         : null);
