@@ -13,7 +13,7 @@ import { callTool, connectedClient, expectToolError, makeGig, useIsolatedGigrada
 
 useIsolatedGigradarHome();
 
-// The whole view code as inlined: ui/screens/*.js plus the ui/app.js bootstrap.
+// The whole view code as inlined: ui/components/*.js, ui/screens/*.js and the ui/app.js bootstrap.
 const appJs = viewSource();
 
 function seed(): void {
@@ -176,7 +176,7 @@ describe("open_draft", () => {
   });
 });
 
-describe("app view code (viewSource(): ui/screens/*.js and ui/app.js)", () => {
+describe("app view code (viewSource(): ui/components/*.js, ui/screens/*.js and ui/app.js)", () => {
   it("parses as JavaScript", () => {
     expect(() => new Function(appJs)).not.toThrow();
   });
