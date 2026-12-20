@@ -80,5 +80,18 @@ export default async function globalSetup(): Promise<void> {
   });
   const { saveCoverLetterSettings } = await import("../../src/lib/store/cover-letters");
   saveCoverLetterSettings(acme.id, { override: null, form: "optional upload", recipient: "", interested: false });
+  const { recordPlatformInboxSweep } = await import("../../src/lib/store/unified-inbox");
+  const { upsertPerson } = await import("../../src/lib/store/people");
+  const person = upsertPerson({ name: "Alex Example", role: "Recruiter" });
+  recordPlatformInboxSweep({
+    platformId: "braintrust", accountId: "fixture",
+    result: { authState: "ok", invites: [], threads: [{
+      source: "braintrust", accountId: "fixture", externalThreadId: "thread-1",
+      sender: "Alex", subject: "Availability", category: "direct-message", urgency: "normal",
+      unread: true, gigKey: "braintrust:e2e-5", applicationId: "braintrust:e2e-5", personId: String(person.id),
+      deepLink: "https://usebraintrust.com/messages/1",
+      messages: [{ sender: "Alex", direction: "inbound", sentAt: "2025-01-01T12:00:00Z", externalMessageId: "m1" }],
+    }] },
+  });
   closeDb();
 }

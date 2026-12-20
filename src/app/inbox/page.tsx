@@ -1,3 +1,4 @@
+import { latestMailboxRuns } from "@/lib/store/mailbox-runs";
 import Link from "next/link";
 import { loadAccountsView } from "@/lib/accounts/registry";
 import { readRawConfig } from "@/lib/config/save";
@@ -20,6 +21,7 @@ export default async function InboxPage({ searchParams }: {
   const filters = Object.fromEntries(Object.entries({ source, category, status }).filter(([, v]) => typeof v === "string"));
   const { health } = await loadAccountsView(readRawConfig());
   const accounts = new Map(health.map(h => [h.accountId, h.overall]));
+  const mail = new Map(latestMailboxRuns().map(({ last, lastOk }) => [last.mailbox ?? lastOk?.mailbox, last.outcome]));
   const now = Date.now();
   return <Queue threads={listUnifiedInbox()} filters={filters} now={now} context={t => {
     const key = t.gigKey ?? t.applicationId;
@@ -29,7 +31,8 @@ export default async function InboxPage({ searchParams }: {
     const pipeline = stage && ["assessment", "screen", "interview", "offer"].includes(stage) ? "/pipeline" : "/applied";
     const person = t.personId && getPerson(Number(t.personId));
     const auth = getPlatformInboxCursor(t.source, t.accountId)?.authState;
-    const badge = auth && auth !== "ok" ? auth : accounts.get(t.accountId) ?? auth ?? "unknown";
+    const badge = t.source === "email" ? mail.get(t.accountId) ?? "unknown"
+      : auth && auth !== "ok" ? auth : accounts.get(t.accountId) ?? auth ?? "unknown";
     return (
       <>
         <div className="flex flex-wrap items-center gap-3">

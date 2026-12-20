@@ -87,7 +87,7 @@ export function Queue({ threads, filters, now, context }: {
                 <span>{statuses[t.triage]}</span>
                 {overdue && <strong className="text-theme-warn-fg">Unanswered over 24h</strong>}
                 <time className="sm:ml-auto text-brand-text-dim" dateTime={t.lastMessageAt}>
-                  {t.lastMessageAt.slice(0, 16).replace("T", " ")} UTC
+                  {new Date(t.lastMessageAt).toUTCString()}
                 </time>
               </div>
               <h2 className="text-base font-semibold">{t.sender}{t.subject && ` · ${t.subject}`}</h2>
