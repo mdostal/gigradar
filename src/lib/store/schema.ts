@@ -162,6 +162,8 @@ CREATE TABLE IF NOT EXISTS gigs (
   rate_min          REAL,
   rate_max          REAL,
   comp_anomaly      TEXT,
+  priority_level    TEXT,
+  priority_reasons  TEXT,
   rate_unit         TEXT,               -- 'hour' | 'month' | 'year'
   weekly_hours      REAL,
   remote            INTEGER,            -- 0/1, nullable (unknown != false)

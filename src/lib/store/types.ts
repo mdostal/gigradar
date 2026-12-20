@@ -43,6 +43,10 @@ export type OutcomeReason = import("../inbox/classify.js").ClosureReason | "reje
  * `status` or `firstSeen` — see recordScan().
  */
 export interface StoredGig extends Gig {
+  priorityLevel?: string | null;
+  priorityReasons?: string[];
+  priorityLevelSource?: "rule" | "manual";
+  unleveledCause?: import("../matching/priority-level.js").UnleveledCause;
   /** `${sourceId}:${externalId}` — the store's primary key (see gigKey()). */
   key: string;
   status: GigStatus;
