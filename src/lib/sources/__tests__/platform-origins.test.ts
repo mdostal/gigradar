@@ -52,9 +52,9 @@ function allAllowlists(platforms = PLATFORM_ORIGINS): Record<string, readonly st
 function overlapsBetweenPlatforms(lists: Record<string, readonly string[]>): string[] {
   const ids = Object.keys(lists);
   const found: string[] = [];
-  for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
-    for (const hit of overlapping(lists[ids[i]], lists[ids[j]])) found.push(`${ids[i]}/${ids[j]}: ${hit}`);
-  }
+  ids.forEach((a, i) => {
+    for (const b of ids.slice(i + 1)) for (const hit of overlapping(lists[a] ?? [], lists[b] ?? [])) found.push(`${a}/${b}: ${hit}`);
+  });
   return found;
 }
 

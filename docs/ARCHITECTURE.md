@@ -3914,6 +3914,31 @@ The section is optional; ids are unique.
   A site that is not built in calls `registerPlatform()` from the user
   layer; a source id no descriptor claims gets a bare descriptor named after
   it, so a custom source still gets an account without a core edit.
+- **Fractional and executive portal catalogue** (PANT-3192): tier 1
+  (btg, catalant, operators, shiny, braintrust, gofractional, linkedin,
+  micro1, wellfound, contra, ateam) and tier 2 (solace, bluwave, chameleon,
+  cerius, ey-gignow, toptal, dialectica, begun, interimexecs) descriptors
+  carry `tier`, `inboxPages`, `openProjectPages` and `applicationPages`
+  where the platform has them, `signInMethods` (metadata only, the
+  `ACCOUNT_SIGN_IN_METHODS` vocabulary) and `ssoIdps`, the identity
+  providers it signs in with. A page is **verified** only when it is
+  `confirmed` and has a `checkedAt` date (`pageVerification()`); a sign-in
+  address is verified when `signInCheckedAt` is set. Each platform has one
+  origin allowlist in `PLATFORM_ORIGINS` (`src/lib/sources/origins.ts`,
+  beside `SOURCE_ORIGINS`), each origin with an optional `verifiedAt`.
+  `resolveAllowedOrigins()` reads it last (after `SOURCE_ORIGINS` and the
+  source's own `settings.allowedOrigins`), so a platform that is not a scan
+  source still resolves to its allowlist and no configured scope changes.
+  Identity-provider origins live in `SSO_IDP_ORIGINS`, keyed by IdP id
+  (`google`, `microsoft`, `linkedin`), never in a platform allowlist; an
+  IdP session is its own stored entry, injected beside a platform's
+  session and never merged into it. LinkedIn is the one IdP that is also a
+  platform (`SSO_IDP_PLATFORM`): its sign-in runs on www.linkedin.com, so
+  its IdP session is the linkedin platform's own. Tests fail if two
+  platforms' allowlists overlap or an IdP origin sits in another
+  platform's allowlist. Unverified addresses and origins are allowed;
+  `unverifiedEntries()` lists them and `list_accounts` reports them. Which
+  platforms the owner has accounts on stays in their `accounts` config.
 - **Health** (`health.ts`, pure) is derived, never stored: the session of
   each linked source (`inspectSession()`: readiness and expiry), the last
   run of each linked tracker (`latestTrackerRuns()`, stale after
@@ -3936,7 +3961,9 @@ The section is optional; ids are unique.
   by default (#557), since the whole registry with every platform
   descriptor runs past 100K characters: `list_accounts` returns one row per
   account (`summarizeAccounts()`: id, platform, sign-in method, overall
-  health) plus invalid entries and offers by platform; `{id}` returns that
+  health) plus invalid entries, offers by platform, and `unverified`, the
+  catalogue addresses and origins of the owner's accounts' platforms that
+  were not seen live; `{id}` returns that
   account's entry, health signals, program states and platform descriptor
   (`accountDetail()`); `{detail: true}` returns the whole view.
   `update_account` returns only the entry it wrote, or `{id, removed}`.
