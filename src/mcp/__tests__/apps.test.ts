@@ -70,6 +70,7 @@ describe("app resources", () => {
       expect(meta("open_draft")).toBe(APP_URIS["draft-review"]);
       expect(meta("get_weekly_review")).toBe(APP_URIS["weekly-review"]);
       expect(meta("open_board_health")).toBe("ui://gigradar/boards.html");
+      expect(meta("open_daily_report")).toBe("ui://gigradar/daily-report.html");
     } finally {
       await close();
     }
