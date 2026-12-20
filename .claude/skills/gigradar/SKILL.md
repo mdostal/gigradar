@@ -141,3 +141,6 @@ drafts and their copy-ready text stay readable.
   say it is cleared.
 - **Keep the user's data out of the repository.** Criteria, resumes
   and private sources belong in config, never in a commit.
+
+For “work on the stuck ones” use the gigradar-apply stuck application
+protocol, one episode at a time. Reuse the visible T3 tab. Keep chat to IDs.

@@ -4064,6 +4064,17 @@ fixtures, not a live site.
 
 ### Stuck applications
 
+The first work-together action creates one `stuck_work` row per gig and
+episode start. The holder renews a lease (`apply.stuckLeaseMinutes`, default
+30). Queue claims skip leased gigs. `check_submit` reports `workTogether`
+without changing its verdict. Read work state first, then queue, then
+needs_answer for questions and issues for display. Explicit new blocks
+reopen cleared work. Expiry releases the holder without another alert.
+Closure or inactivity (`apply.stuckAutoAbandonDays`, default 7) abandons
+with a warning. Submission and abandonment complete queue items and
+resolve the issue atomically. Undo parks the item and restores the same
+episode. `apply.stuckAbandonReasons` extends Today's presets.
+
 `listStuckApplications` in `src/lib/apply/stuck.ts` derives one episode per gig
 from browser reports, attempt history and the queue. A `blocked` or
 `needs-answer` report, a parked `needs-answer` item, a `needs-human` attempt

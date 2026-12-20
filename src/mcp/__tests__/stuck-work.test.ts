@@ -1,0 +1,111 @@
+import { beforeEach, expect, it, vi } from "vitest";
+import { changeWork, listStuckApplications, sweepStuck } from "../../lib/apply/stuck.js";
+import { reportBrowserApply } from "../../lib/apply/browser-report.js";
+import { saveConfig } from "../../lib/config/save.js";
+import { claimNextApplyItem, getDb, recordApplication, recordScan } from "../../lib/store/index.js";
+import { callTool, makeGig, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
+
+vi.mock("../../lib/notify/desktop.js", () => ({ sendDesktopNotification: vi.fn() }));
+useIsolatedGigradarHome();
+const gigKey = "example-board:1", holder = "thread-1";
+const at = (minutes: number) => new Date(Date.now() + minutes * 60000).toISOString();
+let episodeId: string;
+function block(observedAt: string) {
+  reportBrowserApply({ gigKey, reportId: observedAt, observedAt, platform: "example-board", status: "blocked",
+    reason: "captcha", detail: "Untrusted", tabUrl: "https://example.com/form?session=SENTINEL" }, { now: observedAt });
+}
+beforeEach(() => {
+  saveConfig(validConfigDoc({ submitPolicy: { default: "auto" } }));
+  recordScan([{ sourceId: "example-board", gigs: [{ ...makeGig({ sourceId: "example-board", externalId: "1" }), tier: "green", matchBand: "in-band" }] }]);
+  episodeId = at(-2);
+  getDb().prepare(`INSERT INTO apply_queue(gig_key,platform,url,role,created_at,updated_at)
+    VALUES (?,'example-board','url','role',?,?)`).run(gigKey, episodeId, episodeId);
+  block(episodeId);
+});
+const row = () => getDb().prepare("SELECT * FROM stuck_work").get();
+const queue = () => getDb().prepare("SELECT state,last_status FROM apply_queue").get();
+const issues = () => getDb().prepare("SELECT dedupe_key FROM issues WHERE resolved_at IS NULL").all();
+const move = (state: Parameters<typeof changeWork>[2]["state"], extra = {}) =>
+  changeWork(gigKey, episodeId, { via: "set", state, ...extra }, {}).work;
+const resume = () => move("reopened", { via: "resume", holder });
+const record = () => recordApplication({ gigKey, channel: "manual", answersUsed: null, resumeUsed: null, confirmation: null });
+
+it.each(["stuck","reopened","owner-cleared","refused"] as const)("abandon and Undo from %s", state => {
+  if (state !== "stuck") resume();
+  if (state === "owner-cleared" || state === "refused") move("owner-cleared");
+  if (state === "refused") move("refused", { holder, refusalCode: "cap" });
+  const original = issues();
+  expect(() => move("abandoned")).toThrow(/reason/);
+  move("abandoned", { reason: "Not a fit" });
+  expect(queue()).toMatchObject({ state: "done", last_status: "abandoned" });
+  expect(issues()).toEqual([]);
+  expect(listStuckApplications(Date.now())).toEqual([]);
+  expect(() => resume()).toThrow();
+  expect(() => move("owner-cleared")).toThrow();
+  move("stuck", { reason: "undo" });
+  expect(issues()).toEqual(original);
+  expect(queue()?.state).toBe("parked");
+  expect(resume().state).toBe("reopened");
+});
+
+it("requires a lease, renews, reopens and releases on refusal until recheck", () => {
+  expect(row()).toBeUndefined();
+  expect(() => move("owner-cleared")).toThrow();
+  expect(() => move("refused", { holder, refusalCode: "cap" })).toThrow();
+  resume();
+  resume();
+  expect(() => move("refused", { holder, refusalCode: "cap" })).toThrow();
+  move("owner-cleared");
+  expect(resume().state).toBe("owner-cleared");
+  move("reopened");
+  move("owner-cleared", { holder, note: "Form visible" });
+  expect(move("refused", { holder, refusalCode: "cap" })).toMatchObject({ holder: null, lease_until: null, tab_url: expect.stringContaining("/form") });
+  expect(move("owner-cleared", { holder }).state).toBe("owner-cleared");
+  expect(JSON.parse(String(row()?.history_json))).toHaveLength(8);
+});
+
+it("ignores timeouts, reopens on explicit evidence and lapses without notification", () => {
+  resume();
+  move("owner-cleared");
+  expect(sweepStuck(at(21)).raised).toBe(0);
+  expect(row()?.state).toBe("owner-cleared");
+  block(at(22));
+  expect(row()?.state).toBe("reopened");
+  expect(sweepStuck(at(31)).raised).toBe(0);
+  expect(row()).toMatchObject({ state: "stuck", reason: "lease-lapsed", holder: null });
+});
+
+it.each(["unattended","posting-closed"])("automatically abandons with warning for %s", reason => {
+  if (reason === "posting-closed") getDb().exec("UPDATE gigs SET unavailable_since=first_seen");
+  sweepStuck(at(7*1440));
+  expect(row()).toMatchObject({ state: "abandoned", reason });
+  expect(issues()[0]?.dedupe_key).toMatch(/^auto:/);
+  if (reason === "posting-closed") expect(() => move("stuck", { reason: "undo" })).toThrow(/closed/);
+});
+
+it.each([true,false])("records another lane, resumed=%s", resumed => {
+  if (resumed) resume();
+  record();
+  expect(row()).toMatchObject({ state: "submitted", resolved_by: "manual" });
+  expect(() => resume()).toThrow();
+  expect(issues()).toEqual([]);
+  block(at(1));
+  expect(listStuckApplications(at(2))[0]?.episodeStartedAt).not.toBe(episodeId);
+});
+
+it("scripted MCP handoff isolates text, skips claims, advises and records the holder", async () => {
+  const args = { gigKey, episodeId, holder };
+  const check = async () => parseJsonResult(await callTool("check_submit", { key: gigKey, route: "browser" })) as { allowed: boolean };
+  const before = await check();
+  const bundle = parseJsonResult(await callTool("resume_stuck_application", args)) as Record<string, unknown>;
+  const { thirdPartyText, ...trusted } = bundle;
+  expect(JSON.stringify(thirdPartyText)).toContain("Untrusted");
+  expect(JSON.stringify(trusted)).not.toMatch(/Untrusted|SENTINEL/);
+  expect(JSON.stringify(await callTool("resume_stuck_application", { ...args, holder: "other" }))).toContain(holder);
+  expect(claimNextApplyItem()).toBeNull();
+  expect(parseJsonResult(await callTool("set_stuck_application_state", { gigKey, episodeId, state: "owner-cleared" }))).toMatchObject({ state: "owner-cleared" });
+  expect(await check()).toMatchObject({ allowed: before.allowed, workTogether: { holder, state: "owner-cleared" } });
+  parseJsonResult(await callTool("record_application", { gigKey, holder, channel: "browser", answersUsed: null, resumeUsed: null, confirmation: null }));
+  expect(row()).toMatchObject({ state: "submitted", resolved_by: "work-together" });
+  expect(queue()?.state).toBe("done");
+});
