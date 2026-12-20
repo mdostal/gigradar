@@ -212,7 +212,6 @@ function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource
       if (released && !promoted && previous.get(row.key)?.slotState !== "locked") {
         rationale = `released: the top role here is stuck (${released[1]})`;
         promoted = true;
-
       }
       blocker ??= entry;
     } else if (!frozen && blocker && blocker.rank > entry.rank) {
@@ -288,7 +287,7 @@ export function checkCompanySlot(gigKey: string, company: string | null | undefi
   opts: Options & { plans?: Map<string, CompanySlotPlan>; allowHoldback?: boolean } = {}): CompanySlotGate {
   const companyKey = canonicalCompanyKey(company);
   const open = { allowed: true, companyKey, slotState: null, holdbackUntil: null, reason: null };
-  if (!companyKey) return { ...open, reason: "not capped: employer unknown" };
+  if (!companyKey) return open;
   if (!companySlotSettings(config).enabled) return open;
   const now = new Date(opts.now ?? Date.now()).toISOString();
   let slotPlan = opts.plans?.get(companyKey);
@@ -297,7 +296,7 @@ export function checkCompanySlot(gigKey: string, company: string | null | undefi
     opts.plans?.set(companyKey, slotPlan);
   }
   const role = slotPlan.roles.find((r) => r.gigKey === gigKey);
-  if (!slotPlan.budgeted) return role?.rationale.startsWith("not capped:") ? { ...open, reason: role.rationale } : open;
+  if (!slotPlan.budgeted) return open;
   if (!role) {
     // Claimed already: the cap counts it as reserved, so the slot it was claimed with is its own.
     if (slotPlan.inFlightGigKeys.includes(gigKey)) return { ...open, slotState: "locked" };

@@ -267,6 +267,8 @@ it("exempts agencies and gigs without employers", () => {
   getDb().prepare("UPDATE gigs SET company=NULL WHERE key=?").run(key);
   expect(planCompanySlots(employer, one)).toMatchObject({ budgeted: false,
     roles: [{ rationale: "not capped: agency posting, client unknown" }] });
+  expect(checkCompanySlot(key, null, one)).toMatchObject({ allowed: true, reason: null });
+  expect(checkCompanySlot("board:first", employer, one)).toMatchObject({ allowed: true, reason: null });
   expect(planCompanySlots("", one)).toMatchObject({ budgeted: false,
     roles: [{ gigKey: key, rationale: "not capped: employer unknown" }] });
 });
