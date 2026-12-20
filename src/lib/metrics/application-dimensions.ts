@@ -24,7 +24,7 @@ const PLATFORM_LABELS: Record<string, string> = {
 };
 const GENERIC_CHANNELS = new Set(["", "manual", "browser", "unknown"]);
 
-function platformLabel(id: string): string {
+export function platformLabel(id: string): string {
   return Object.hasOwn(PLATFORM_LABELS, id) ? PLATFORM_LABELS[id]! : id;
 }
 

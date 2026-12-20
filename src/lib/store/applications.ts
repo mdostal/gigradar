@@ -526,6 +526,8 @@ export function setApplicationThread(gigKey: string, thread: { lastInboundAt: st
 
 /** One application as the metrics read it. No answers, no confirmation text. */
 export interface ApplicationLedgerEntry {
+  discoveryBoard?: string | null;
+  applyPlatforms?: string[] | null;
   gigKey: string;
   sourceId: string;
   channel: string;
@@ -544,8 +546,9 @@ export interface ApplicationLedgerEntry {
 }
 
 export function listApplicationLedger(opts: DbOption = {}): ApplicationLedgerEntry[] {
-  const rows = (opts.db ?? getDb()).prepare(`SELECT a.gig_key, g.source_id, a.channel, a.resume_used, a.cover_letter_used, a.answer_set_used, a.submitted_at, a.stage, a.stage_updated_at, a.date_known, a.last_inbound_message_at, a.replied_since_inbound
+  const rows = (opts.db ?? getDb()).prepare(`SELECT a.gig_key, g.source_id, a.discovery_board, a.apply_platforms, a.channel, a.resume_used, a.cover_letter_used, a.answer_set_used, a.submitted_at, a.stage, a.stage_updated_at, a.date_known, a.last_inbound_message_at, a.replied_since_inbound
     FROM applications a JOIN gigs g ON g.key = a.gig_key ORDER BY a.submitted_at DESC, a.gig_key`).all() as unknown as {
+    discovery_board: string | null; apply_platforms: string | null;
     gig_key: string; source_id: string; channel: string; resume_used: string | null; submitted_at: string; stage: string; stage_updated_at: string | null; date_known: number;
     cover_letter_used: string | null; answer_set_used: string | null;
     last_inbound_message_at: string | null; replied_since_inbound: number | null;
@@ -554,6 +557,8 @@ export function listApplicationLedger(opts: DbOption = {}): ApplicationLedgerEnt
     gigKey: r.gig_key,
     sourceId: r.source_id,
     channel: r.channel,
+    discoveryBoard: r.discovery_board,
+    applyPlatforms: readApplyPlatforms(r.apply_platforms),
     resumeUsed: r.resume_used,
     coverLetterUsed: readCoverLetter(r.cover_letter_used),
     answerSetUsed: r.answer_set_used,

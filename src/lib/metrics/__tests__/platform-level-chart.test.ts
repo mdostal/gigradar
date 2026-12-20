@@ -24,3 +24,22 @@ it("uses local calendar boundaries across spring forward and excludes undated ap
   expect(platformLevelChartModel({ ...options, rows }).totalApplications).toBe(2);
   expect(platformLevelChartModel({ ...options, rows, day: "2026-03-09" }).totalApplications).toBe(1);
 });
+
+it("uses stored hops in entry order, counts each discovery once and infers only missing tags", () => {
+  const tagged = { ...row(["Wrong"]), discoveryBoard: "wellfound", applyPlatforms: ["lever", "ashby", "lever"] };
+  const rows = [tagged, tagged, { ...tagged, discoveryBoard: "unknown", applyPlatforms: [] },
+    { ...row(["Lever"]), discoveryBoard: null, applyPlatforms: null }, row([], "2025-01-01")];
+  const applied = platformLevelChartModel({ ...options, rows });
+  const found = platformLevelChartModel({ ...options, rows, groupBy: "found-on" });
+  expect(applied.rows.map(r => [r.label, r.total])).toEqual([["Lever", 3], ["Ashby", 2], ["Unknown", 1]]);
+  expect(found.rows.map(r => [r.label, r.total])).toEqual([["Wellfound", 2], ["Lever", 1], ["Unknown", 1]]);
+  for (const chart of [applied, found]) {
+    expect(chart.recordedBeforeTagging).toBe(1);
+    expect(chart.foundByApplied).toEqual([
+      { found: "Wellfound", applied: "Lever", count: 2 },
+      { found: "Wellfound", applied: "Ashby", count: 2 },
+      { found: "Lever", applied: "Lever", count: 1 },
+      { found: "Unknown", applied: "Unknown", count: 1 },
+    ]);
+  }
+});
