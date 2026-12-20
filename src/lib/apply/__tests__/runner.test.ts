@@ -624,3 +624,37 @@ describe("kind workday (#563)", () => {
     expect(getGig("harbor-adjunct:JR1042", { db })).toMatchObject({ title: "Adjunct Instructor, Computer Science" });
   });
 });
+
+it("persists rule decisions after a scan, including digit-free reasons and title-only rows", async () => {
+  const config = makeConfig();
+  config.apply = { priorityLevels: [
+    { id: "first", label: "First 123", titleKeywords: ["Backend"], unbanded: "include" },
+    { id: "second", label: "Second", unbanded: "include" },
+  ] };
+  nextGigs = [
+    { ...makeGig("a"), description: "Build services" },
+    { ...makeGig("b", "Pilot"), description: "Fly aircraft" },
+    makeGig("c"),
+  ];
+  expect((await runRadar(config, { db })).passed).toHaveLength(3);
+  expect(getGig("braintrust:a", { db })).toMatchObject({ priorityLevel: "first", priorityLevelSource: "rule" });
+  expect(getGig("braintrust:b", { db })).toMatchObject({ priorityLevel: "second", priorityLevelSource: "rule" });
+  expect(getGig("braintrust:c", { db })).toMatchObject({
+    priorityLevel: null, priorityLevelSource: "rule", unleveledCause: "title-only",
+    priorityReasons: ["title-only import: not enough to place"],
+  });
+  expect(db.prepare("SELECT COUNT(*) AS n FROM gigs WHERE priority_reasons GLOB '*[0-9]*' AND json_extract(priority_reasons,'$.source')='rule'").get()).toEqual({ n: 0 });
+});
+
+it("adds priority columns on reopen without losing existing gigs", async () => {
+  nextGigs = [makeGig("old")];
+  await runRadar(makeConfig(), { db });
+  db.exec("ALTER TABLE gigs DROP COLUMN priority_level; ALTER TABLE gigs DROP COLUMN priority_reasons");
+  closeDb();
+  db = getDb({ path: dbPath });
+  expect(db.prepare("SELECT priority_level, priority_reasons FROM gigs WHERE key='braintrust:old'").get())
+    .toEqual({ priority_level: null, priority_reasons: null });
+  db.exec("UPDATE gigs SET priority_level='bad', priority_reasons='{'");
+  expect(getGig("braintrust:old", { db })?.priorityLevel).toBeNull();
+  expect(db.prepare("SELECT severity FROM issues WHERE source='priority:braintrust:old'").get()).toEqual({ severity: "warning" });
+});
