@@ -310,3 +310,18 @@ describe("schema", () => {
     expect(names).toEqual(expect.arrayContaining(["unified_inbox_threads", "unified_inbox_messages", "platform_inbox_cursors"]));
   });
 });
+
+describe("gig merges", () => {
+  it("moves a thread's gig key to the kept gig and back on undo", async () => {
+    const { ensureGig } = await import("../gigs.js");
+    const { mergeGigs, undoGigMerge } = await import("../gig-merges.js");
+    const db = temp.db();
+    const keep = ensureGig({ sourceId: "board", externalId: "a", url: "https://jobs.example.test/a", title: "Interim CFO", company: "Example Labs" }, { db }).key;
+    const duplicate = ensureGig({ sourceId: "mirror", externalId: "b", url: "https://mirror.example.test/b", title: "Fractional controller", company: "Other Example" }, { db }).key;
+    sweep(result([thread("conv-1", [["m1", "2026-11-03T14:00:00Z", "inbound"]], { gigKey: duplicate })]));
+    const merge = mergeGigs(keep, duplicate, { db });
+    expect(only().gigKey).toBe(keep);
+    undoGigMerge(merge.id, { db });
+    expect(only().gigKey).toBe(duplicate);
+  });
+});
