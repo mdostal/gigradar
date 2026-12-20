@@ -80,5 +80,17 @@ export default async function globalSetup(): Promise<void> {
   });
   const { saveCoverLetterSettings } = await import("../../src/lib/store/cover-letters");
   saveCoverLetterSettings(acme.id, { override: null, form: "optional upload", recipient: "", interested: false });
+  const { recordPlatformInboxSweep, listUnifiedInbox } = await import("../../src/lib/store/unified-inbox");
+  const { saveInboxDraft } = await import("../../src/lib/store/inbox-actions");
+  recordPlatformInboxSweep({
+    platformId: "linkedin", accountId: "fixture",
+    result: { authState: "ok", threads: [], invites: [{
+      externalInviteId: "fixture", title: "Review project", receivedAt: "2026-12-01T00:00:00Z",
+      deepLink: "https://www.linkedin.com/messaging/thread/fixture?token=remove-me",
+    }] },
+  });
+  const [invite] = listUnifiedInbox({ source: "linkedin" });
+  saveInboxDraft(invite!.id, "Thanks for the invitation.");
+  process.env.E2E_INBOX_ID = String(invite!.id);
   closeDb();
 }
