@@ -444,6 +444,8 @@ export const ApplyConfigSchema = z
     priorityLevels: priorityLevelsSchema(PrivateFloorSchema).optional(),
     unleveled: z.enum(["drain-last", "hold"]).optional(),
     stuckAfterMinutes: z.number().int().min(1).optional(),
+    defaultCompanyCap: CompanyApplyCapSchema.optional(),
+    stuckSlotHoldHours: z.number().int().positive().optional(),
     companyCaps: z.record(z.string().trim().min(1), CompanyApplyCapSchema).optional(),
     useBuiltInCompanyCaps: z.boolean().optional(),
     companySlots: CompanySlotBudgetConfigSchema.optional(),

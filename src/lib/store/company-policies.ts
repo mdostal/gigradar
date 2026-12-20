@@ -33,7 +33,7 @@ export function activeCompanyHolds(opts: Options = {}, key?: string) {
 }
 
 export function countCompanyRollingApplications(companyKey: string, windowDays: number, now: string,
-  opts: DbOption & { excludeGigKey?: string } = {}) {
+  opts: DbOption & { excludeGigKey?: string; occupancy?: { held: Set<string>; released: Map<string, string> } } = {}) {
   const db = opts.db ?? getDb();
   const cutoff = new Date(Date.parse(now) - windowDays * DAY_MS).toISOString();
   const sent = db.prepare(`SELECT g.company,a.submitted_at FROM applications a JOIN gigs g ON g.key=a.gig_key
@@ -48,6 +48,8 @@ export function countCompanyRollingApplications(companyKey: string, windowDays: 
   const reservations = new Set(pending.filter(row => row.gig_key !== opts.excludeGigKey
     && canonicalCompanyKey(String(row.company ?? "")) === companyKey && !recorded.get(row.gig_key!))
     .map(row => row.gig_key));
+  for (const key of opts.occupancy?.held ?? []) if (key !== opts.excludeGigKey) reservations.add(key);
+  for (const key of opts.occupancy?.released.keys() ?? []) reservations.delete(key);
   const timestamps = sent.map(row => String(row.submitted_at));
   return { used: sent.length + reservations.size, inFlight: reservations.size, timestamps,
     oldestSubmittedAt: timestamps[0] ?? null };
