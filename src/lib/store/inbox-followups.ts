@@ -20,6 +20,7 @@ import { inviteFromMail, parseCalendarInvite } from "../inbox/interview-invite.j
 import { ingestInvite } from "../apply/interview-rounds.js";
 import { closeApplyItemsForRecordedSubmission } from "./apply-queue.js";
 import { getDb, withTransaction } from "./db.js";
+import { projectMailOutcomes } from "./unified-inbox.js";
 import { listGigs, setOutcome, setStatus, type DbOption } from "./gigs.js";
 import { toScamAlertSummary, verifyCounterpartySync } from "../forensics/counterparty-vet.js";
 import type { ScamAlertSummary } from "../types.js";
@@ -332,6 +333,13 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
       }
     }
   });
+  // The unified inbox reads what the sweep decided above and changes none of it (PANT-3193).
+  // A failure there must not fail the sweep; the next sweep projects again.
+  try {
+    projectMailOutcomes({ mailbox, messages }, { db });
+  } catch (e) {
+    console.warn(`unified inbox: mail projection failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
 }
 
 export function listInboxFollowups(gigs: Gig[], includeUnlinked = true, opts: DbOption = {}) {

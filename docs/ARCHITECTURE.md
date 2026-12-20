@@ -3921,6 +3921,68 @@ per-mailbox setting and off unless the owner turns it on.
   filed. No error shown or stored repeats a mail server's words or a
   credential.
 
+### Unified inbox (`src/lib/store/unified-inbox.ts`, PANT-3193)
+
+One queue for email and every portal's messages, project invites and
+status changes (epic PANT-3183). The dashboard's `/inbox`, the MCP tools
+and the Daily Brief read it; nothing in it sends.
+
+- **Platform inbox adapters** (`src/lib/inbox/platform-adapter.ts`). A
+  `PlatformInboxAdapter` is `{ platformId, fetchInbox(ctx) }`: given a
+  signed-in `page` or a `storageState` and an optional cursor, it returns
+  `{ threads, invites, nextCursor?, authState }`, where `authState` is
+  `ok`, `expired` or `challenge`. It is read-only by contract: it opens
+  and reads pages and never sends, clicks submit, accepts or declines an
+  invite, or edits a profile. `registerPlatformInboxAdapter()` refuses an
+  adapter that carries any method besides `fetchInbox`. Adapters come
+  built in or from the user layer.
+- **Types** (`src/lib/types.ts`): `UnifiedInboxThread`,
+  `UnifiedInboxMessage` and `PlatformInvite`. A thread carries its
+  source (`email` or a platform id), the account, the external thread id,
+  the sender, a category (direct message, project invite,
+  interview/scheduling, status update, board listing, FYI), an urgency,
+  unread, a deep link, and an optional gig key, application id and person
+  id. Its triage state (needs action, waiting, snoozed, done) is the
+  owner's and lives in the store.
+- **Tables.** `unified_inbox_threads` is keyed (source, account, external
+  thread id). `unified_inbox_messages` is keyed (source, account,
+  external thread id, external message id), so sweeping the same portal
+  again adds nothing. `platform_inbox_cursors` holds the cursor and the
+  last auth state per platform and account; a read whose session expired
+  or met a challenge keeps the previous cursor. An invite is stored as a
+  `project-invite` thread keyed `invite:<id>`.
+- **Triage across sweeps.** A new thread starts in `needs-action` when it
+  is actionable (message, invite, interview) and its last message is
+  inbound, and in `waiting` otherwise. A sweep never changes the owner's
+  triage, with one exception: a thread marked done goes back to the queue
+  when a message from the other side arrives that is newer than any seen
+  before. A snooze that has passed reads as `needs-action`.
+- **Email.** After every mail sweep `recordInboxMessages()` calls
+  `projectMailOutcomes()`, which reads what the sweep already decided in
+  `inbox_followups` (interviews, assessments, offers, rejections,
+  closures, confirmations, mail waiting on the owner) and writes one
+  `source: 'email'` thread per mail thread. It changes nothing the sweep
+  decided, and a failure there does not fail the sweep. Pitches, scams,
+  sent and unclassified mail are not projected.
+- **Notification dedupe** (`src/lib/inbox/platform-dedupe.ts`, pure). A
+  notification email is linked to the portal thread it announces
+  (`notification_of`) and shown inside that thread, not as a second item.
+  It is linked when one of its links (through click-tracking redirects)
+  points at the thread's page or carries the thread id on the platform's
+  domain. Without such a link, it is linked when its sender is on the
+  platform's domain, it arrived within 48 hours of a message in the
+  thread, and its subject names the thread's subject or sender. When two
+  threads fit, nothing is linked. Platform domains come from the
+  platform descriptor's `home`.
+- **Secrets.** No cookie, token or storageState value is written to these
+  tables or returned by the store. Only the listed fields are stored,
+  never an adapter's raw result. Deep links lose user info and
+  credential-bearing query parameters and fragments. Email links are kept
+  as origin + path only. Text that carries a JWT or a value from the
+  session the adapter read with is replaced by `[redacted]`, and a thread
+  id that carries such a value is refused. A cursor that looks like a
+  credential is not kept.
+
 ## Accounts registry (`src/lib/accounts/`, PANT-1941)
 
 The user-layer `accounts` section of `config.json` lists every board,
