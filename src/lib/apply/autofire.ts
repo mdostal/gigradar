@@ -500,7 +500,7 @@ export function evaluateAutoFire(
   }
 
   const hold = postingHold(gig, config, opts);
-  if (hold) return stop([refusal("gig", "scamScreen", hold)]);
+  if (hold) return stop([refusal("scam-alert", "scamScreen", hold)]);
 
   // Step 1: which mode does the owner's policy give this gig?
   const resolved = resolveSubmitMode(gig, config);

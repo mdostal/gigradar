@@ -25,7 +25,7 @@ export async function sendSchedulingReply(id: number, intent: SendIntent, opts: 
   if (!source) return "unavailable";
 
   const allowed = () => {
-    if (blockedReply({ db }, request.sender ?? "", request.gigKey)) return false;
+    if (blockedReply({ db }, request.sender ?? "", request.gigKey, request)) return false;
     const latest = config();
     if (latest.autoFire?.killSwitch || !latest.sources.some((s) => s.id === source.id && s.enabled && s.kind === source.kind)) return false;
     const policy = latest.schedulingPolicy;

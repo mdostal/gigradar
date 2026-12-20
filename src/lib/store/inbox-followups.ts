@@ -15,7 +15,7 @@ import type { Gig as LeadGig } from "../types.js";
 import { classifyMailOutcome, isBulkMail, matchMailOutcome, senderDomain, type MailOutcome } from "../inbox/outcomes.js";
 import { recordUndatedApplication } from "./application-stages.js";
 import { recordApplication, setApplicationStage } from "./applications.js";
-import { classifyInboxMessage, currentMessageText, type InboxMessage } from "../inbox/classify.js";
+import { classifyInboxMessage, currentMessageBody, currentMessageText, type InboxMessage } from "../inbox/classify.js";
 import { classifyReceipt } from "../inbox/receipts.js";
 import { inviteFromMail, parseCalendarInvite } from "../inbox/interview-invite.js";
 import { ingestInvite } from "../apply/interview-rounds.js";
@@ -157,7 +157,7 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
           }
         }
       }
-      const label = screen(message.sender, message.body, gig?.company, gig?.key);
+      const label = screen(message.sender, currentMessageBody(message), gig?.company, gig?.key);
       if (label !== "likely-scam" && sourceId && !terminal && !message.calendar && isSchedulingRequest(text)) {
         recordSchedulingRequest({
           channel: "mail", account: mailbox, threadId: message.threadId, messageId: message.id,

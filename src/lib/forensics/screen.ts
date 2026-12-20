@@ -30,7 +30,8 @@ export function knownScam(opts: DbOption, company?: string, sender = "", gigKey?
       address === m.person?.toLowerCase())));
 }
 
-export function blockedReply(opts: DbOption, sender: string, key?: string | null) {
+export function blockedReply(opts: DbOption, sender: string, key?: string | null, mail?: { account: string; threadId: string }) {
+  if (mail && (opts.db ?? getDb()).prepare("SELECT 1 FROM inbox_followups WHERE mailbox=? AND thread_id=? AND recruiter_label='likely-scam'").get(mail.account, mail.threadId)) return true;
   return knownScam(opts, key ? getGig(key, opts)?.company : undefined, sender, key);
 }
 

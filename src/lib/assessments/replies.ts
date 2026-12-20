@@ -68,7 +68,7 @@ export async function sendAssessmentReply(requestId: string, intent: AssessmentS
   const source = config().sources.find((s) => s.id === sourceId && s.enabled && s.kind === "gmail-digest");
   if (!source) return "unavailable";
   const allowed = () => {
-    if (blockedReply({ db }, request.sender ?? "", request.gigKey)) return false;
+    if (blockedReply({ db }, request.sender ?? "", request.gigKey, to)) return false;
     const latest = config();
     const current = findRequest(requestId, latest, { db });
     return Boolean(current && current.draft === to.draft && !current.replyState && policyAllows(latest, intent, current, sourceId));
