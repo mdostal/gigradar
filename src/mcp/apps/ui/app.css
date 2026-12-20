@@ -62,6 +62,8 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .btn-ghost { background: transparent; }
 .link { border: 0; background: none; padding: 0; color: var(--gr-accent); cursor: pointer; text-align: left; font-weight: 600; }
 .link:hover { text-decoration: underline; }
+button.link { min-height: 24px; }
+.gigs input[type="checkbox"] { width: 20px; height: 20px; margin: 0; }
 select, input[type="search"], textarea { border: 1px solid var(--gr-border); background: var(--gr-bg); border-radius: var(--gr-radius); padding: 5px 8px; min-height: 32px; }
 textarea { width: 100%; resize: vertical; line-height: 1.5; }
 :focus-visible { outline: 2px solid var(--gr-accent); outline-offset: 1px; }
@@ -112,6 +114,15 @@ table.gigs, table.list { width: 100%; border-collapse: collapse; }
 .badge-pick { color: var(--gr-accent); border-color: var(--gr-accent); }
 .badge-muted { color: var(--gr-text-2); }
 .badges { margin: 6px 0; }
+.flags { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
+.flags .badge { margin-right: 0; }
+.callout { border: 1px solid var(--gr-border); border-left-width: 4px; border-radius: var(--gr-radius); padding: 8px 12px; margin: 8px 0; background: var(--gr-bg-2); }
+.callout ul { margin: 4px 0 0; }
+.callout-warn { border-color: var(--gr-yellow); }
+.callout-warn strong { color: var(--gr-yellow); }
+code { font-size: 12px; overflow-wrap: anywhere; }
+details { margin: 6px 0; }
+summary { cursor: pointer; font-weight: 600; min-height: 24px; }
 
 .detail-head { margin-bottom: 10px; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
@@ -197,6 +208,7 @@ rect.gr-level:not(.gr-level-none) { fill: var(--gr-level); }
   .gigs td, .list td { border: 0; padding: 3px 0; }
   .list tr { border: 1px solid var(--gr-border); border-radius: var(--gr-radius); margin-bottom: 8px; padding: 6px; }
   .gigs td.c-check { position: absolute; left: 8px; top: 10px; width: auto; }
+  .gigs td.is-empty { display: none; }
   .gigs td[data-label]::before, .list td[data-label]::before { content: attr(data-label) ": "; color: var(--gr-text-2); font-size: 12px; }
   .row-actions .btn { flex: 1 1 auto; }
   .sc .btn, .lights .btn, .sc-answer { min-height: 44px; }

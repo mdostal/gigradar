@@ -1,9 +1,13 @@
 // `npm run apply:import-log -- <file.tsv|-> [--channel <default>] [--dry-run]`
 //
-// Imports a legacy application log (a tab-separated file with a header
-// row, as kept by hand or by an older tool) through importApplications(),
-// so those applications take part in the one-application-per-job check
-// (#367). Header names are matched case-insensitively, with aliases:
+// Imports a legacy application log or a bulk run's ledger (a tab-separated
+// file with a header row, as kept by hand or by an older tool) through
+// reconcileApplicationLedger(), so those applications take part in the
+// one-application-per-job check (#367), stats and follow-ups (#537). A row
+// already on record (by URL, then company and role) is left as it is; a
+// missing one is recorded with its own date. --dry-run lists the missing
+// rows and records nothing. Header names are matched case-insensitively,
+// with aliases:
 //
 //   url | link | job_url | listing_url        the listing or application URL (required)
 //   ats_url | apply_url | ats                  the employer ATS job URL
@@ -19,7 +23,7 @@
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { isApplicationStage } from "../store/application-stages.js";
-import { importApplications, type ImportedApplication, type ImportedApplicationResult } from "../store/applications.js";
+import { reconcileApplicationLedger, type ImportedApplication, type LedgerReconcileResult } from "../store/applications.js";
 import type { DbOption } from "../store/gigs.js";
 
 const COLUMNS: Record<string, keyof ImportedApplication> = {};
@@ -95,21 +99,23 @@ export function parseImportLogArgs(argv: string[]): ImportLogArgs {
   return { file, ...(channel ? { channel } : {}), dryRun };
 }
 
-/** Runs the import. Returns the parsed rows and, unless a dry run, what was recorded. */
+/** Runs the import. Returns the parsed rows and each row's match or, unless a dry run, what was recorded. */
 export function runImportLog(
   args: ImportLogArgs,
   io: { readFile(path: string): string; print(line: string): void } = { readFile: (p) => fs.readFileSync(p === "-" ? 0 : p, "utf8"), print: (l) => console.log(l) },
   opts: DbOption = {},
-): { rows: ImportedApplication[]; results: ImportedApplicationResult[] } {
+): { rows: ImportedApplication[]; report: LedgerReconcileResult } {
   const rows = parseLegacyLog(io.readFile(args.file), args.channel);
+  const report = reconcileApplicationLedger(rows, { ...opts, dryRun: args.dryRun });
   if (args.dryRun) {
-    io.print(`${rows.length} rows read; nothing imported (dry run).`);
-    return { rows, results: [] };
+    io.print(`${rows.length} rows: ${report.matched} already on record, ${report.missing} missing; nothing imported (dry run).`);
+    for (const r of report.rows.filter((row) => row.status === "missing")) {
+      io.print(`  line ${r.row + 1}: ${r.submittedAt?.slice(0, 10) ?? "no date"}  ${r.company ? `${r.company}, ` : ""}${r.title}  ${r.url}`);
+    }
+  } else {
+    io.print(`${rows.length} rows: ${report.recorded} recorded, ${report.matched} already on record.`);
   }
-  const results = importApplications(rows, opts);
-  const recorded = results.filter((r) => r.recorded).length;
-  io.print(`${rows.length} rows: ${recorded} recorded, ${rows.length - recorded} already on record, ${results.filter((r) => r.gigCreated).length} new gigs.`);
-  return { rows, results };
+  return { rows, report };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {

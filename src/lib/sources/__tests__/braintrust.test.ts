@@ -42,6 +42,16 @@ describe("braintrustSource", () => {
     vi.restoreAllMocks();
   });
 
+  it("uses only a nonblank employer name and keeps the original job", async () => {
+    const results = [{ name: "  Acme  " }, null, {}, { name: " " }, { name: 42 }]
+      .map((employer, id) => ({ ...page1.results[0], id: id + 1, employer }));
+    global.fetch = vi.fn(async () => jsonResponse({ results, next: null }));
+
+    const gigs = await braintrustSource.fetch(cfg, profile);
+    expect(gigs.map(g => g.company)).toEqual(["Acme", undefined, undefined, undefined, undefined]);
+    expect(gigs[0]?.raw).toEqual(results[0]);
+  });
+
   it("normalizes real Braintrust listings into Gig[] with real per-listing urls", async () => {
     const fetchMock = vi.fn(async (url: string | URL) => {
       const u = String(url);

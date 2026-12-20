@@ -205,11 +205,11 @@ export function AccountOffersBanner({ offers, onCreated }: { offers: readonly Ac
       open={offers.length <= 2}
       className="group rounded-md border border-theme-tier-yellow/40 bg-theme-tier-yellow/10 p-3 text-sm text-theme-text"
     >
-      <summary className="flex cursor-pointer list-none items-center gap-2 font-medium [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-6 cursor-pointer list-none items-center gap-2 font-medium [&::-webkit-details-marker]:hidden">
         <span aria-hidden="true" className="inline-block transition-transform duration-200 group-open:rotate-90 motion-reduce:transition-none">
           ›
         </span>
-        {offers.length} board{offers.length === 1 ? "" : "s"} you read from have no account entry
+        {offers.length} board{offers.length === 1 ? "" : "s"} you read from {offers.length === 1 ? "has" : "have"} no account entry
       </summary>
       <ul className="mt-2 space-y-1">
         {offers.map((o) => (

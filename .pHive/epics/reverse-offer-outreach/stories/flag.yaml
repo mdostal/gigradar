@@ -1,0 +1,17 @@
+id: flag
+epic: reverse-offer-outreach
+title: Explain why a recorded application qualifies for outreach
+status: pending
+depends_on: []
+description: |
+  As an owner I can select employee bounds, seniority phrases, engagement
+  types and optional priority IDs. Evaluate the rule in design section 1
+  against a submitted gig and sourced company evidence.
+acceptance_criteria:
+  - Missing config disables evaluation. Reject inverted bounds and empty required lists.
+  - Return stable reason codes for match, size needed or exclusion without private values.
+  - A matching title and priority cannot override missing or mismatched engagement.
+  - An unsubmitted gig never enters outreach. Application order and counts stay unchanged.
+verification:
+  - Table-test inclusive endpoints, straddling bands, unknown size, partial words, assumed engagement and priority mismatch.
+  - Compare the apply batch before and after enabling the rule on identical records.

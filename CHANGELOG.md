@@ -4,8 +4,27 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Owner confirmation of saved answers (#535).** A new Saved answers page
+  (`/answers`, linked from Settings and Apply) lists answer memory with the
+  answers nobody has confirmed first, each with a one-click Confirm and an
+  edit that saves and confirms. Confirm is refused if the answer changed
+  after the page showed it. In a thread, the read-only
+  `get_answer_confirmation` MCP tool returns the exact stored answer and
+  the `/answers?topic=` link to show the owner. `remember_answer` still
+  saves only unconfirmed answers, and no MCP tool can confirm one.
+
 ### Fixed
 
+- **`record_application` without a gig key files under the real board
+  (#564).** It matches a stored gig by URL, then the one stored gig with
+  the same company and role and no application yet, before creating one;
+  a new gig takes the configured source its board or ATS URL's host maps
+  to, and `import` only when none does, so board counts, board health, the
+  platform chart and dedupe see it. The reply's `gigMatch` says which gig
+  it matched or created and why. `check_submit` resolves a URL the same
+  way.
 - **`list_accounts` and `update_account` answer short (#557).** By
   default `list_accounts` returns one row per account (id, platform,
   sign-in method, overall health), invalid entries and missing-account
@@ -170,6 +189,15 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Ledger rows missing from the store (#537).** `import_applications`
+  takes `dryRun` and reports every row as matched (an application on
+  record by URL, then by company and role within 45 days) or missing;
+  `npm run apply:import-log -- <file> --dry-run` lists the missing rows by
+  line. A non-dry run records only the missing rows, with their original
+  date and `import` as where they were learned, so applications a bulk run
+  wrote to a ledger file reach stats, dedupe and follow-ups. A
+  near-duplicate of a recorded application is never recorded twice. The
+  tool now returns `{ dryRun, matched, missing, recorded, rows }`.
 - **Platform limits seen in the browser are recorded (PANT-3120, #520).**
   `record_platform_limit` stores a limit a platform states (per day, week
   or month) with the notice's exact text, and `report_browser_apply`

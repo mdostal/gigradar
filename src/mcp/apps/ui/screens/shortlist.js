@@ -141,12 +141,13 @@ function shortlistRow(r, v, reload) {
       h("button", { type: "button", class: "link", onclick: function () { openGig(r.key); }, disabled: !!state.busy }, r.title),
       h("div", { class: "muted small" },
         r.pick ? badge("Top pick", "pick") : null,
-        [r.company, r.sourceId, "seen " + fmtDate(r.firstSeen)].concat(scoreParts(r)).filter(Boolean).join(" · "))),
+        [r.company, r.sourceId, "seen " + fmtDate(r.firstSeen)].concat(scoreParts(r)).filter(Boolean).join(" · ")),
+      (r.compAnomaly || r.scamBadge) ? h("div", { class: "flags" }, advisoryBadges(r, r.scamBadge)) : null),
     h("td", { "data-label": "Tier" }, r.tier ? badge(r.tier, r.tier) : badge("untiered"), " ", badge(r.band, r.band === "in-band" ? null : "muted")),
-    h("td", { "data-label": "Rate" }, fmtRate(r.rate), r.compAnomaly ? badge(MARK.warn + " " + r.compAnomaly.status, "warn") : null, r.scamAlert ? badge(r.scamAlert.userDisposition === "dismissed" ? "Dismissed" : r.scamAlert.verdict === "high_risk" ? "🔴 Scam Alert" : r.scamAlert.verdict === "caution" ? "🟡 Caution" : "🟢 Verified", r.scamAlert.userDisposition === "dismissed" ? "muted" : "warn") : null, r.weeklyHours ? h("div", { class: "muted small" }, r.weeklyHours + " h/wk") : null),
-    h("td", { "data-label": "Bucket" }, bucketSelect(r.key, r.rankBucket, v.rankBuckets, groupId, reload)),
+    h("td", { "data-label": "Rate", class: r.rate ? null : "is-empty" }, fmtRate(r.rate), r.weeklyHours ? h("div", { class: "muted small" }, r.weeklyHours + " h/wk") : null),
+    h("td", { "data-label": "Bucket", class: (v.rankBuckets && v.rankBuckets.length) || (r.rankBucket && r.rankBucket.bucket) ? null : "is-empty" }, bucketSelect(r.key, r.rankBucket, v.rankBuckets, groupId, reload)),
     h("td", { "data-label": "Status" }, statusSelect(r.key, r.title, r.status, reload)),
-    h("td", { "data-label": "Draft" }, r.draftStatus
+    h("td", { "data-label": "Draft", class: r.draftStatus ? null : "is-empty" }, r.draftStatus
       ? h("button", { type: "button", class: "link", onclick: function () { openDraft(r.key); }, disabled: !!state.busy }, r.draftStatus)
       : h("span", { class: "muted" }, "—")));
 }

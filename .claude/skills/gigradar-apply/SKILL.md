@@ -92,9 +92,15 @@ submit it yourself. Otherwise pass the returned `tabId` to the next
 2. Call `list_answers` with the form's question and use a saved answer
    when it matches the actual field and its context. Ask only for
    required answers that remain unresolved, and pause on a field with
-   no verified answer. Save each answer the user confirms with
-   `remember_answer`. Draft prose alone does not establish a personal
-   fact.
+   no verified answer. Save each answer the user gives with
+   `remember_answer`; it is saved unconfirmed, even when the owner
+   typed it in the thread. Then call `get_answer_confirmation` with
+   its topic and show the owner the returned `answer` verbatim and the
+   `confirmPath`/`confirmUrl` link: the dashboard's Saved answers page
+   (`/answers`) confirms it in one click or lets them edit it first.
+   You cannot confirm an answer yourself, and only confirmed answers
+   are reused by drafts and form fills. Draft prose alone does not
+   establish a personal fact.
 3. Show the review page in the foreground. Verify the resume filename,
    required answers and validation state.
 4. Submitting follows the owner's submit policy. For a source with a

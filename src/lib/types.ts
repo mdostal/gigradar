@@ -946,6 +946,12 @@ export interface SubmitPolicyConfig {
   requireInBand?: boolean;
   /** Evaluate and log every decision, but send nothing. For testing a policy before turning it on. */
   dryRun?: boolean;
+  /**
+   * Priority levels (`apply.priorityLevels` ids) whose gigs pass the fit check
+   * of a mode, whatever their tier and band (PANT-3141). Only `graduated` and
+   * `auto` check fit. With no levels configured this does nothing.
+   */
+  eligibleLevels?: { graduated?: string[]; auto?: string[] };
 }
 
 /** A cap on applications to one platform. */
@@ -1163,6 +1169,21 @@ export interface AutoFireDecision {
   mode?: SubmitMode;
   /** True when every check passed but `submitPolicy.dryRun` held the submission back. */
   dryRun?: boolean;
+  /** One entry per refusal, in `reasons` order: the rule that refused and the config key that controls it (not persisted). */
+  refusals?: SubmitRefusal[];
+}
+
+/** The rules a submit decision can refuse on (PANT-3141). */
+export type SubmitRule =
+  | "gig" | "kill-switch" | "mode" | "approval" | "graduated-rule" | "graduation"
+  | "employer-cap" | "employer-slot" | "research" | "submit-adapter" | "fit-tier" | "fit-band"
+  | "draft" | "fresh" | "paywall" | "daily-cap" | "dry-run" | "already-applied" | "scam-alert";
+
+/** One refusal: the reason as worded in `reasons`, the rule behind it, and the config key that controls it (null for a fixed check no setting changes). */
+export interface SubmitRefusal {
+  rule: SubmitRule;
+  configKey: string | null;
+  reason: string;
 }
 
 export type Rate = { min?: number; max?: number; unit: "hour" | "month" | "year" };
