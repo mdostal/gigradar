@@ -33,6 +33,11 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_gig` | read-only | One gig by key, with its gate verdict (each rule's outcome and reason) against its primary group. |
 | `explain_gate` | read-only | Why a gig passed or was rejected by a group, rule by rule, in the gate's own words. |
 | `get_status_summary` | read-only | Sources configured and needing attention, profile completeness, last scan and current stuck applications. |
+| `list_unified_inbox` | read-only | Urgency-ranked compact page across email and portals. Filter by source, category or status and pass nextCursor as cursor. |
+| `get_inbox_thread` | read-only | Read excerpts and the pending draft by numeric id. |
+| `triage_inbox_item` | write, idempotent | Set status and snoozedUntil, link gigKey, applicationId (gig key) or personId, or shortlist a project invite with shortlist=true. |
+| `draft_inbox_reply` | write, idempotent | Save body by thread id. Open reviewUrl on the local dashboard (adjust port if needed). The owner copies and opens the verified thread, then pastes and sends manually. IMAP references require manual lookup. |
+| `sync_platform_sessions` | separate story #602 | Session import is tracked separately. |
 | `list_inbox_mail` | read-only | What the mail sweep found: application outcomes read from mail (each with its `gigKey`, or `match: "unmatched"`; receipts labelled `receipt`; newsletters never labelled interview or assessment) and recruiter leads, newest first. No mail link or mailbox address. |
 | `get_metrics` | read-only | The metrics rollups: status and outcome counts, the draft funnel, daily discovered and submitted series, and assessment invites by kind and policy verdict. |
 | `list_content` | read-only | List applicant library metadata. |
