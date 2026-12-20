@@ -152,6 +152,8 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "gigs", "location", "TEXT");
   // PANT-1965: the board required payment to see or apply; the gig is kept but never applied through the board.
   ensureColumn(db, "gigs", "paywalled", "INTEGER");
+  // PANT-3142: the board's listing page sits behind a verification check; it is never read headless.
+  ensureColumn(db, "gigs", "visible_browser_only", "INTEGER");
   // PANT-1961: the match score an aggregator board showed for this gig (0-100), shown beside gigradar's own score; never gates.
   ensureColumn(db, "gigs", "board_match_score", "REAL");
   // PANT-1961: which board gave board_match_score; a merged board listing scores another source's gig.
