@@ -82,25 +82,72 @@ function isStuckIssue(issue) {
 /** The band: "{glyph} N Stuck", up to three rows, then the overflow control. Null with nothing stuck. */
 function stuckBand(stuck) {
   var items = (stuck && stuck.items) || [];
-  if (!items.length) return null;
+  var closed = (stuck && stuck.closed) || [];
+  if (!items.length && !closed.length) return null;
   var count = stuck.count != null ? stuck.count : items.length;
   var all = !!state.todayStuckAll;
   return h("section", { class: "section stuck-band", "aria-label": "Stuck applications" },
     h("h2", { class: "stuck-band-head" }, statusChip("stuck", { prefix: fmtCount(count) })),
     h("div", { class: "stuck-band-rows" }, (all ? items : items.slice(0, STUCK_BAND_ROWS)).map(function (item) {
-      return stuckCard(item, {
-        density: "row",
-        // A1: Open gig is the one action; a row whose gig is gone has none.
-        primary: item.gigFound === false ? null : "open-gig",
-        onAction: stuckAction,
-        busy: !!state.busy,
-      });
+      var asked = item.state === "stuck" && state.askedIssue === item.issueId;
+      var row = asked ? Object.assign({}, item, { state: "asked", action: "Watch the thread, then check status when the tab is open." }) : item;
+      return h("div", null, stuckCard(row, {
+        density: "row", expanded: !!item.episodeId,
+        primary: item.episodeId ? undefined : "open-gig",
+        onAction: item.gigFound === false ? null : stuckAction, busy: !!state.busy,
+      }), state.abandon && state.abandon.issueId === item.issueId ? abandonStrip(item, stuck.abandonReasons) : null);
     })),
-    !all && items.length > STUCK_BAND_ROWS ? stuckBandOverflow(count) : null);
+    !all && items.length > STUCK_BAND_ROWS ? stuckBandOverflow(count) : null,
+    closed.length ? h("details", null, h("summary", null, "Closed today"),
+      closed.map(function (item) { return stuckCard(item, { onAction: stuckAction, busy: !!state.busy }); })) : null);
+}
+
+function refreshStuck() {
+  return callTool("open_today").then(function (view) { state.today = view; state.askedIssue = null; });
+}
+
+function saveWork(item, move, ignore) {
+  return act("Updating application", async function () {
+    await callTool("set_stuck_application_state", Object.assign({ gigKey: item.gigKey, episodeId: item.episodeId }, move));
+    state.abandon = null;
+    try {
+      if (ignore) await callTool("update_gig_status", { key: item.gigKey, status: "ignored", reason: move.reason });
+    } finally { await refreshStuck(); }
+  });
 }
 
 function stuckAction(id, item) {
-  if (id === "open-gig" && item.gigKey) openGig(item.gigKey);
+  if (id === "open-gig") return openGig(item.gigKey);
+  if (id === "check-status") return act("Checking status", refreshStuck);
+  if (id === "work-together" || id === "reopen-tab") {
+    return act("Asking the agent", async function () {
+      var sent = await openInT3Tab({ kind: "stuck", gigKey: item.gigKey, episodeId: item.episodeId,
+        platformId: item.applyPlatform, reason: item.blockerReason });
+      if (sent && id === "work-together") state.askedIssue = item.issueId;
+    });
+  }
+  if (id === "abandon") {
+    state.abandon = { issueId: item.issueId, reason: "", note: "", ignore: false };
+    return render();
+  }
+  if (id === "undo") return saveWork(item, { state: "stuck", reason: "undo" });
+  if (id === "cleared" || id === "not-cleared") return saveWork(item, { state: id === "cleared" ? "owner-cleared" : "reopened" });
+}
+
+function abandonStrip(item, extra) {
+  var a = state.abandon;
+  var reasons = ["Assessment not worth it", "Role closed", "Can't get past sign-in", "Not a fit after all", "Other…"].concat(extra || []);
+  return h("div", { class: "card" },
+    h("div", { class: "row-actions" }, reasons.map(function (reason) {
+      return h("button", { type: "button", class: "btn", "aria-pressed": String(a.reason === reason),
+        onclick: function () { a.reason = reason; render(); } }, reason);
+    })),
+    h("input", { placeholder: "Optional note", "aria-label": "Note", value: a.note, oninput: function (e) { a.note = e.target.value; } }),
+    h("label", null, h("input", { type: "checkbox", checked: a.ignore, onchange: function (e) { a.ignore = e.target.checked; } }), "Also ignore this gig (same reason)"),
+    h("button", { class: "btn btn-danger", disabled: !a.reason || !!state.busy, onclick: function () {
+      return saveWork(item, { state: "abandoned", reason: a.reason, note: a.note.trim() || undefined }, a.ignore);
+    } }, "Abandon"),
+    h("button", { class: "btn", onclick: function () { state.abandon = null; render(); } }, "Cancel"));
 }
 
 // The overflow control. Expands the rest in place until the Boards app ships;

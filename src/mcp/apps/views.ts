@@ -1,3 +1,7 @@
+import { getDb } from "../../lib/store/db.js";
+import { workFor, type WorkState } from "../../lib/store/stuck-work.js";
+import type { StuckItem } from "../../lib/apply/stuck.js";
+import type { Config } from "../../lib/types.js";
 // Data the three MCP Apps render (PANT-1557, story 4 of the T3 epic; see
 // docs/t3-integration.md's "MCP Apps" section). Each open_* tool returns one
 // of these views as structuredContent, and the app re-calls the same tool
@@ -261,7 +265,10 @@ export interface TodayStuckItem {
   issueId: string;
   kind: "stuck-application";
   gigKey: string;
-  state: "stuck";
+  state: WorkState;
+  episodeId: string;
+  blockerReason: string;
+  action: string;
   reason: string;
   applyPlatform: string | null;
   foundOn: string | null;
@@ -283,7 +290,7 @@ const STUCK_REASON_FOR: Record<string, string> = {
  * listStuckApplications() episodes, so `count` equals open_today's
  * stuckCount). Read-only: never sweeps or writes.
  */
-export function todayStuck(issues: StoredIssue[], now: number): { count: number; items: TodayStuckItem[] } {
+export function todayStuck(issues: StoredIssue[], now: number, config: Partial<Config> = {}) {
   const items = issues
     .filter((i) => i.context?.kind === "stuck-application")
     .map((issue): TodayStuckItem => {
@@ -292,11 +299,20 @@ export function todayStuck(issues: StoredIssue[], now: number): { count: number;
       const gig = gigKey ? getGig(gigKey) : undefined;
       const started = Date.parse(String(c.episodeStartedAt ?? c.since ?? ""));
       const reason = String(c.reason ?? "");
+      const work = workFor(c as unknown as StuckItem);
+      const state = work?.state ?? "stuck";
+      const action = {
+        stuck: "Ask the agent to reopen the form and fill in what it can.",
+        reopened: "Clear the " + reason + " in the T3 tab, then press I cleared it.",
+        "owner-cleared": "The agent is finishing the application.",
+        refused: "Submission paused (" + work?.refusal_code + "). Ask the agent to recheck when it clears.",
+        abandoned: "Abandoned", submitted: "Submitted",
+      }[state];
       return {
         issueId: issue.id,
         kind: "stuck-application",
         gigKey,
-        state: "stuck",
+        state, action, episodeId: String(c.episodeStartedAt), blockerReason: reason,
         reason: STUCK_REASON_FOR[reason] ?? reason,
         applyPlatform: typeof c.platformId === "string" ? c.platformId : null,
         foundOn: typeof c.discoveryBoard === "string" ? c.discoveryBoard : gig?.sourceId ?? null,
@@ -306,5 +322,15 @@ export function todayStuck(issues: StoredIssue[], now: number): { count: number;
         gigFound: !!gig,
       };
     });
-  return { count: items.length, items };
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: config.profile?.timezone || "UTC" });
+  const closed = getDb().prepare(`SELECT gig_key,episode_started_at,state,reason,updated_at FROM stuck_work
+    WHERE state IN ('submitted','abandoned') AND updated_at BETWEEN ? AND ? ORDER BY updated_at DESC`)
+    .all(new Date(now - 2*86400000).toISOString(), new Date(now).toISOString())
+    .filter(row => day.format(Date.parse(String(row.updated_at))) === day.format(now))
+    .map(row => ({
+      gigKey: row.gig_key, episodeId: row.episode_started_at, state: row.state,
+      role: getGig(String(row.gig_key))?.title,
+      action: row.state === "submitted" ? "Submitted" : "Abandoned (" + row.reason + ")",
+    }));
+  return { count: items.length, items, closed, abandonReasons: config.apply?.stuckAbandonReasons ?? [] };
 }

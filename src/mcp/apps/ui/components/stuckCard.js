@@ -119,7 +119,8 @@ function stuckRow(item, opts) {
       h("span", { class: "muted" }, stuckPlatform(item)),
       h("span", { class: "sc-who" }, stuckWho(item)),
       h("span", { class: "muted sc-age" }, fmtAge(item.ageMs))),
-    stuckButtons(item, opts, true));
+    opts.expanded ? h("span", { class: "small" }, item.action) : null,
+    stuckButtons(item, opts, !opts.expanded));
 }
 
 function stuckTimeline(item, opts) {
