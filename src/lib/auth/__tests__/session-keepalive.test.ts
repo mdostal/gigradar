@@ -3,7 +3,7 @@
 // fully mocked (no real Chromium launch, matching the tracker
 // tests' own convention) -- this file focuses on what's actually NEW
 // here: the dwell + re-save-regardless-of-tier write-back logic, and the
-// real per-source KEEPALIVE_TARGETS registry.
+// real per-source keepaliveTargets registry.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -27,7 +27,7 @@ vi.mock("../session-capture.js", async (importOriginal) => ({
 
 // Imported AFTER the mock is registered (vi.mock is hoisted by vitest).
 import { decrypt } from "../../security/vault.js";
-import { KEEPALIVE_TARGETS, keepAliveSession, DEFAULT_KEEPALIVE_DWELL_MS } from "../session-keepalive.js";
+import { keepaliveTargets, keepAliveSession, DEFAULT_KEEPALIVE_DWELL_MS } from "../session-keepalive.js";
 
 interface WithBrowserSessionOptions {
   sourceId: string;
@@ -62,13 +62,13 @@ afterEach(() => {
   fs.rmSync(tmpKeyDir, { recursive: true, force: true });
 });
 
-describe("KEEPALIVE_TARGETS", () => {
+describe("keepaliveTargets", () => {
   it("has exactly the real browser-session-auth sources this codebase has today", () => {
-    expect(KEEPALIVE_TARGETS.map((t) => t.sourceId).sort()).toEqual(["ateam", "gofractional", "wellfound"]);
+    expect(keepaliveTargets().filter(t => !t.probeOnly).map((t) => t.sourceId).sort()).toEqual(["ateam", "gofractional", "wellfound"]);
   });
 
   it("every target has a non-empty url and a real isAuthenticated function", () => {
-    for (const target of KEEPALIVE_TARGETS) {
+    for (const target of keepaliveTargets()) {
       expect(target.url.length).toBeGreaterThan(0);
       expect(typeof target.isAuthenticated).toBe("function");
     }
@@ -76,7 +76,7 @@ describe("KEEPALIVE_TARGETS", () => {
 });
 
 describe("keepAliveSession", () => {
-  const gofractionalTarget = KEEPALIVE_TARGETS.find((t) => t.sourceId === "gofractional")!;
+  const gofractionalTarget = keepaliveTargets().find((t) => t.sourceId === "gofractional")!;
 
   it("dwells for DEFAULT_KEEPALIVE_DWELL_MS by default, unattended, against the target's own real url/isAuthenticated pairing", async () => {
     const sessionStatePath = path.join(tmpDir, "gofractional-session.json");

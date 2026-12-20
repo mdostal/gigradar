@@ -1,3 +1,4 @@
+import { sessionAlerts } from "../../lib/store/session-health.js";
 import { DUE_PAGE_DEFAULT_LIMIT, listApplicationDue, pageApplicationDue } from "../../lib/store/application-due.js";
 import { ApplicationDueConfigSchema } from "../../lib/config/schema.js";
 import { readDailyConfig } from "../../lib/daily/settings.js";
@@ -69,17 +70,17 @@ export function registerApplicationTools(server: McpServer): void {
 
   server.registerTool("get_daily_brief", {
     title: "Read the daily brief per line of work",
-    description: "What is due next. For what happened on a day use get_daily_report. Read today's brief for each line of work (config group): the top new opportunities ranked by posted pay, fit and closing date, the actions due from the owner (questions, captchas, unsent forms, interviews, deadlines, replies, follow-ups) and what was sent, answered and rejected since yesterday. The top list is the stored one the scheduler rebuilds up to four times a day; this read never rebuilds or changes it.",
+    description: "What is due next. For what happened on a day use get_daily_report. Read today's brief for each line of work (config group): the top new opportunities ranked by posted pay, fit and closing date, the actions due from the owner (questions, captchas, unsent forms, interviews, deadlines, replies, follow-ups) and what was sent, answered and rejected since yesterday. Session alerts include a dashboard resyncUrl for guided capture. The top list is the stored one the scheduler rebuilds up to four times a day; this read never rebuilds or changes it.",
     inputSchema: {
       groupId: z.string().trim().min(1).optional().describe("One line of work (a config group id). Omit for every line."),
     },
     annotations: READ_ONLY,
   }, ({ groupId }) => runTool(() => {
     const config = readRawConfig();
-    if (groupId === undefined) return { lines: readDailyBriefs(config) };
+    if (groupId === undefined) return { lines: readDailyBriefs(config), sessionAlerts: sessionAlerts() };
     const brief = readDailyBrief(config, groupId);
     if (!brief) throw new Error(`No group "${groupId}" in config. Use get_config to list the groups.`);
-    return { lines: [brief] };
+    return { lines: [brief], sessionAlerts: sessionAlerts() };
   }));
 
   server.registerTool("get_apply_tally", {
