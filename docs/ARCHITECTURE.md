@@ -3454,6 +3454,10 @@ asked (`interview_round_questions`) and its own prep packet.
   and the applicant's own steps sort first. `/pipeline` and the
   `list_pipeline` tool show the same list.
 
+- **Boards** uses `platformLevelChartModel()` on the existing application
+  dimensions for seven local days ending on the selected day. Each dated
+  application counts once overall and once per distinct platform. Missing
+  platforms appear under Unknown at the end.
 - **Application positioning** (`/metrics`) uses the submission cohort for
   role family, seniority and advertised pay breakdowns. Title patterns
   estimate role family and seniority. Reply rates include recorded
