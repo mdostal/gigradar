@@ -1161,3 +1161,39 @@ export function reserveApplicationSubmission(
     return Number(result.changes) === 1;
   });
 }
+
+/** Count all ledger rows, grouping only proposed fills by the evidence used. */
+export function backfillApplicationTags(
+  { dryRun = true }: { dryRun?: boolean } = {},
+  opts: DbOption & { platformAliases?: PlatformAliases } = {},
+) {
+  const db = opts.db ?? getDb();
+  function scan() {
+    const rows = db.prepare(`SELECT a.gig_key, a.channel, a.ats_url, a.board_url,
+        a.discovery_board, a.apply_platforms, a.tags_provenance, g.url, g.source_id
+      FROM applications a LEFT JOIN gigs g ON g.key = a.gig_key`).all() as unknown as
+      (Pick<ApplicationRow, "gig_key" | "channel" | "ats_url" | "board_url" | "discovery_board" | "apply_platforms" | "tags_provenance">
+        & { url: string | null; source_id: string | null })[];
+    const update = dryRun ? undefined : db.prepare(`UPDATE applications SET
+      discovery_board = COALESCE(discovery_board, ?),
+      apply_platforms = COALESCE(apply_platforms, ?),
+      tags_provenance = COALESCE(tags_provenance, ?)
+      WHERE gig_key = ? AND tags_provenance IS NOT 'recorded'`);
+    const byProvenance = { "backfill-channel": 0, "backfill-url": 0, "backfill-source": 0, unknown: 0 };
+    let filled = 0;
+    for (const row of rows) {
+      if (row.tags_provenance === "recorded") continue;
+      if (row.discovery_board !== null && row.apply_platforms !== null && row.tags_provenance !== null) continue;
+      const tags = deriveApplicationTags(
+        { channel: row.channel, atsUrl: row.ats_url, boardUrl: row.board_url },
+        { url: row.url, sourceId: row.source_id },
+        { aliases: opts.platformAliases },
+      );
+      update?.run(tags.discoveryBoard, JSON.stringify(tags.applyPlatforms), tags.provenance, row.gig_key);
+      byProvenance[tags.provenance]++;
+      filled++;
+    }
+    return { dryRun, scanned: rows.length, filled, byProvenance, skipped: rows.length - filled };
+  }
+  return dryRun ? scan() : withTransaction(db, scan);
+}

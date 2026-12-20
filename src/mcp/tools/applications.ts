@@ -10,7 +10,7 @@ import { ConfigObjectSchema } from "../../lib/config/schema.js";
 import { applyTally } from "../../lib/store/apply-attempts.js";
 import { listApplicationCohorts } from "../../lib/store/application-cohorts.js";
 import { APPLICATION_STAGES } from "../../lib/store/application-stages.js";
-import { gigForApplicationUrls, reconcileApplicationLedger, recordApplication } from "../../lib/store/applications.js";
+import { backfillApplicationTags, gigForApplicationUrls, reconcileApplicationLedger, recordApplication } from "../../lib/store/applications.js";
 import { getGig } from "../../lib/store/gigs.js";
 import { configuredSourceHosts } from "../../lib/sources/source-for-url.js";
 import { linkJobUrls, unlinkJobUrls } from "../../lib/store/job-links.js";
@@ -50,6 +50,13 @@ function readSourceHosts() {
 }
 
 export function registerApplicationTools(server: McpServer): void {
+  server.registerTool("backfill_application_tags", {
+    title: "Backfill application tags",
+    description: "Preview missing discovery and apply tags in the local ledger. Show the dry-run counts by provenance to the owner before passing dryRun=false. Only NULL fields are filled. Recorded rows are skipped.",
+    inputSchema: { dryRun: z.boolean().default(true) },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ dryRun }) => runTool(() => backfillApplicationTags({ dryRun }, { platformAliases: platformAliases() })));
+
   server.registerTool("list_application_due", {
     title: "List application deadlines and follow-ups",
     description: "Read one page of the local time-ordered due list, including pre-start assessment briefings with the take/decline/ask verdict under the owner's assessment policy (and the drafted reply to a declined invite), deadlines, replies needed and networking follow-ups. An assessment invite read from mail is linked to its application by sender domain, company and role; one linked to none carries its `sender` and `subject`. Expired assessments (deadline passed, or undated and older than applicationDue.assessmentExpireAfterDays) and `waiting` rows (applications awaiting a response) are left out unless asked for; `omitted` counts them. Pass `nextCursor` back as `cursor` for the next page.",
