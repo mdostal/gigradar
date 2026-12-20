@@ -25,10 +25,14 @@ export function companyOccupancy(db: DatabaseSync, companyKey: string, now: stri
     }
   }
   if (hasTable(db, "stuck_work")) {
-    const rows = db.prepare(`SELECT s.gig_key,s.state,s.episode_started_at,s.lease_until,g.company,g.title
+    // Lease-only schemas cannot establish an episode's age. Keep the slot
+    // until there is explicit release evidence, such as abandonment.
+    const hasStart = db.prepare("PRAGMA table_info(stuck_work)").all().some(row => row.name === "episode_started_at");
+    const rows = db.prepare(`SELECT s.gig_key,s.state,${hasStart ? "s.episode_started_at" : "NULL"} AS episode_started_at,
+        s.lease_until,g.company,g.title
       FROM stuck_work s JOIN gigs g ON g.key=s.gig_key
       WHERE NOT EXISTS (SELECT 1 FROM applications WHERE gig_key=g.key)
-      ORDER BY s.episode_started_at DESC`).all();
+      ORDER BY episode_started_at DESC`).all();
     const seen = new Set<string>();
     for (const row of rows) {
       const key = String(row.gig_key);
@@ -36,7 +40,7 @@ export function companyOccupancy(db: DatabaseSync, companyKey: string, now: stri
       seen.add(key);
       const state = String(row.state);
       if (state === "submitted" || state === "refused") continue;
-      const expired = Date.parse(now) - Date.parse(String(row.episode_started_at)) > hours * 3_600_000;
+      const expired = row.episode_started_at != null && Date.parse(now) - Date.parse(String(row.episode_started_at)) > hours * 3_600_000;
       const leased = (state === "reopened" || state === "owner-cleared") && Date.parse(String(row.lease_until)) > Date.parse(now);
       if (state === "abandoned" || (expired && !leased)) {
         held.delete(key);
