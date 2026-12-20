@@ -16,7 +16,7 @@ import { MAX_VISIT_URL_LENGTH, recordBoardWorked, storeBoardHealthReaders } from
 import { READ_ONLY, WRITE, runTool } from "../tool-kit.js";
 import { rawSources } from "./ops.js";
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
+export const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Every configured board's light for the day (no stuck count): get_board_health and open_board_health share it. */
 export function boardHealthReport(args: { day?: string } = {}, now: Date = new Date()) {
