@@ -101,6 +101,21 @@ describe("recordApplication", () => {
     });
   });
 
+  it("fills missing tags and submission evidence together on a legacy retry", () => {
+    const db = temp.db();
+    const gigKey = seed("legacy", ATS);
+    db.prepare("INSERT INTO applications (gig_key, channel, submitted_at) VALUES (?, ?, ?)")
+      .run(gigKey, "Indeed>Lever", base.submittedAt);
+    recordApplication({
+      ...base, gigKey, channel: "manual", confirmation: "receipt-01", resumeUsed: "resume.pdf",
+    }, { db });
+    expect(row(gigKey)).toEqual({
+      channel: "Indeed>Lever", discovery_board: "indeed", apply_platforms: '["indeed","lever"]', tags_provenance: "recorded",
+    });
+    expect(db.prepare("SELECT confirmation, resume_used FROM applications WHERE gig_key = ?").get(gigKey))
+      .toEqual({ confirmation: "receipt-01", resume_used: "resume.pdf" });
+  });
+
   it("a retry fills tags on a row that has none and never changes recorded ones", () => {
     const key = seed("r5", ATS);
     recordApplication({ ...base, gigKey: key, channel: "linkedin-feed" }, { db: temp.db() });

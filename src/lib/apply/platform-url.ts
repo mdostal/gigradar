@@ -9,6 +9,10 @@ const PLATFORM_HOSTS: [suffix: string, platform: string][] = [
   ["ashbyhq.com", "ashby"],
   ["apply.workable.com", "workable"],
   ["smartrecruiters.com", "smartrecruiters"],
+  // PANT-3142: the remaining ATSes a board feed names as the employer's application page.
+  ["rippling.com", "rippling"],
+  ["rippling-ats.com", "rippling"],
+  ["breezy.hr", "breezy"],
   ["theladders.com", "ladders"],
   // PANT-1963: a board-hosted application (Indeed Apply, ZipRecruiter
   // 1-Click) is rate-limited per board, whatever its regional host.
@@ -24,7 +28,8 @@ const PLATFORM_HOSTS: [suffix: string, platform: string][] = [
  * (boards.greenhouse.io and job-boards.greenhouse.io -> "greenhouse",
  * jobs.lever.co -> "lever", jobs.ashbyhq.com -> "ashby",
  * apply.workable.com -> "workable", jobs.smartrecruiters.com ->
- * "smartrecruiters"), linkedin.com/jobs -> "linkedin-easy-apply", and
+ * "smartrecruiters", ats.rippling.com -> "rippling", <employer>.breezy.hr
+ * -> "breezy"), linkedin.com/jobs -> "linkedin-easy-apply", and
  * otherwise the hostname without "www.". "unknown" for something that is
  * not a url.
  */

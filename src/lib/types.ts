@@ -320,6 +320,8 @@ export interface ResumeTailoringConfig {
 
 /** A source the user has enabled (a job platform / board / feed). */
 export interface SourceConfig {
+  /** Fallback for priority evaluation only. */
+  assumeEngagementType?: EngagementType;
   id: string;                 // matches a registered Source.id, OR any user-chosen id when kind is set
   enabled: boolean;
   /**
@@ -1104,7 +1106,24 @@ export interface ScamAlertSummary {
   checkedAt: string;
 }
 
+export interface PriorityLevel {
+  id: string;
+  label: string;
+  engagement?: { types: EngagementType[]; unknownType: "exclude" | "include" };
+  rate?: { atLeast: number; unit: "hour" | "year"; compareAt?: "min" | "upper-mid" | "max" };
+  unbanded?: "include" | "exclude";
+  titleKeywords?: string[];
+  descriptionKeywords?: string[];
+  groupIds?: string[];
+}
+
 export interface ApplyConfig {
+  /** First matching level wins. */
+  priorityLevels?: PriorityLevel[];
+  /** Defaults to drain-last. */
+  unleveled?: "drain-last" | "hold";
+  /** Minutes without an outcome before an application needs attention. Defaults to 20. */
+  stuckAfterMinutes?: number;
   companyCaps?: Record<string, CompanyApplyCap>;
   useBuiltInCompanyCaps?: boolean;
   /** Best-fit role locking at capped employers (#434). */
@@ -1244,6 +1263,14 @@ export interface Gig {
    * an employer ATS link (`applyUrl`) is known to apply at instead.
    */
   paywalled?: boolean;
+  /**
+   * True when the board's own listing page (`url`) sits behind a bot or
+   * verification check (Himalayas; PANT-3142). Nothing reads that page
+   * headless: research reads the employer's `applyUrl` instead when one is
+   * known, and otherwise the page is left to the visible-browser path (the
+   * owner's own browser, the co-pilot).
+   */
+  visibleBrowserOnly?: boolean;
   description?: string;
   raw?: unknown;              // original payload for debugging
   /**

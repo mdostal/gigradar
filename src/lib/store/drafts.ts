@@ -109,7 +109,7 @@ export function setDraftStatus(gigKey: string, status: DraftStatus, opts: DbOpti
 /** Record a submission through the same transaction used for browser applications. */
 export function markDraftSubmitted(
   gigKey: string,
-  opts: DbOption & { now?: string; channel?: string; atsUrl?: string | null; boardUrl?: string | null } = {},
+  opts: DbOption & { now?: string; channel?: string; atsUrl?: string | null; boardUrl?: string | null; /** The owner's zone (#501). */ timeZone?: string } = {},
 ): void {
   recordApplication({
     gigKey,
@@ -120,7 +120,7 @@ export function markDraftSubmitted(
     answersUsed: null,
     confirmation: null,
     submittedAt: opts.now,
-  }, { db: opts.db, requireDraft: true });
+  }, { db: opts.db, requireDraft: true, timeZone: opts.timeZone });
 }
 
 /**

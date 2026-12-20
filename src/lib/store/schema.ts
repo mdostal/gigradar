@@ -16,6 +16,29 @@ CREATE TABLE IF NOT EXISTS tracker_runs (
 CREATE INDEX IF NOT EXISTS idx_tracker_runs_tracker ON tracker_runs(tracker_id, id);
 `;
 
+export const SOURCE_RUNS_SQL = `
+CREATE TABLE IF NOT EXISTS source_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_id TEXT NOT NULL,
+  cycle_id INTEGER,
+  ran_at TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'partial', 'headless-blocked', 'needs-sign-in', 'failed')),
+  fetched INTEGER,
+  new INTEGER,
+  passed INTEGER,
+  complete INTEGER CHECK (complete IN (0, 1)),
+  error_class TEXT,
+  -- An agent-attested T3-tab visit (#506): 'agent', the tab and the last
+  -- listing it read (URLs the agent gives, never page text). Also added by
+  -- db.ts's ensureColumn() for a pre-existing DB.
+  attested_by TEXT,
+  tab_url TEXT,
+  listings_seen INTEGER,
+  last_listing_url TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_source_runs_source ON source_runs(source_id, ran_at);
+`;
+
 export const MARKET_FORENSICS_SCHEMA_SQL = `
 -- Market Forensics (analytics-only repost chain tracker + scam incident ledger).
 -- No person's name or email is stored; verified = 1 only with an evidence excerpt or URL.
@@ -150,6 +173,7 @@ CREATE TABLE IF NOT EXISTS gigs (
   apply_url         TEXT,               -- off-site apply URL a posting links to, when shown (PANT-1960); see db.ts's ensureColumn()
   location          TEXT,               -- where the board says the work is, as written, when shown (PANT-3060); see db.ts's ensureColumn()
   paywalled         INTEGER,            -- 1 when the board required payment to see or apply (PANT-1965), else NULL; see db.ts's ensureColumn()
+  visible_browser_only INTEGER,         -- 1 when the board's listing page sits behind a verification check (PANT-3142), else NULL; see db.ts's ensureColumn()
   board_match_score REAL,               -- the board's own resume match score (0-100), only for boards that rank against a stored resume (PANT-1961); never gates; see db.ts's ensureColumn()
   board_match_source TEXT,              -- the source id of the board that gave board_match_score (it differs from source_id when the board's listing merged into another source's gig)
   description       TEXT,
@@ -319,6 +343,11 @@ CREATE TABLE IF NOT EXISTS applications (
   -- the resume was a stored file or is unknown. Also added by db.ts's
   -- ensureColumn().
   tailored_resume_id INTEGER,
+  -- How precise a known submitted_at is (#501): 'instant', or 'day' for a
+  -- date-only value stored as the start of that day in profile.timezone.
+  -- date_known still says whether any date is known. Also added by db.ts's
+  -- ensureColumn(); rows from before it read as 'instant'.
+  submitted_precision TEXT NOT NULL DEFAULT 'instant' CHECK (submitted_precision IN ('instant','day')),
   -- Where it was found and where it was sent (PANT-3110): a platform id or
   -- 'unknown', and a JSON array of platformForUrl() ids, entry hop first.
   -- tags_provenance says what they were read from ('recorded' when set at
@@ -363,6 +392,15 @@ CREATE INDEX IF NOT EXISTS idx_stage_history_stage ON application_stage_history(
 -- or why it could not run. The daily sync and the dashboard read the
 -- latest row per tracker. \`summary\` is counts and gig keys only.
 ${TRACKER_RUNS_SQL}
+
+-- One row per enabled source per runRadar() call: whether that board was
+-- read, how many gigs it gave, and whether the source says it read every
+-- page (\`complete\`, NULL when it can't tell). A headless 403/429 or a
+-- verification page is 'headless-blocked', never 'failed': it says nothing
+-- about the owner's signed-in board. \`error_class\` is a core string,
+-- never a raw message or page text. \`cycle_id\` points at scan_cycles
+-- when the caller recorded one.
+${SOURCE_RUNS_SQL}
 
 -- What a board's applications list said, and when (#302): the rows of one
 -- read, as JSON, whether gigradar fetched the page or the rows were
@@ -655,6 +693,7 @@ CREATE INDEX IF NOT EXISTS idx_autofire_decisions_gig_key ON autofire_decisions(
 -- structured detail the raiser wants to attach (e.g. gigKey, sourceId),
 -- never interpreted by this schema itself.
 CREATE TABLE IF NOT EXISTS issues (
+  dedupe_key  TEXT,
   id          TEXT PRIMARY KEY,
   severity    TEXT NOT NULL CHECK (severity IN ('warning', 'error')),
   source      TEXT NOT NULL,      -- e.g. "runRadar:gofractional", "autofire-submit:braintrust:123" -- raiseIssue()'s dedupe key is (source, title)

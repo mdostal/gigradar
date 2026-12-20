@@ -39,6 +39,7 @@ import { refreshContentSources } from "../lib/content/ingest.js";
 // here (matches electron-wrapper's own "terminal-launched, not a packaged
 // installer/service" scope discipline).
 import { runDueWeeklyReview } from "./weekly-review.js";
+import { sweepStuck } from "../lib/apply/stuck.js";
 import { Cron } from "croner";
 import { runDailyApplicationDue } from "./application-due.js";
 import { refreshDueDailyBriefs } from "../lib/daily/index.js";
@@ -62,7 +63,7 @@ import { sendDesktopNotification } from "../lib/notify/desktop.js";
 import { raiseIssue, resolveIssuesForSource } from "../lib/notify/issues.js";
 import { registerAllSources } from "../lib/sources/register-all.js";
 import { registerAllTrackers } from "../lib/trackers/register-all.js";
-import { getDraft, gigKey, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
+import { getDraft, gigKey, linkSourceRunsToCycle, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
 import { KEEPALIVE_TARGETS, keepAliveSession } from "../lib/auth/session-keepalive.js";
 import { getSubmitAdapter } from "../lib/submit/adapter.js";
 import { formatStaleSourceIssueNote, registerCurrentProcess, type StaleSourceIssueNote } from "../lib/status/code-freshness.js";
@@ -126,6 +127,7 @@ export interface SchedulerOptions {
   /** Cron pattern for the keepalive job. Defaults to DEFAULT_KEEPALIVE_INTERVAL_CRON; tests override with a fast-firing pattern or use onKeepaliveScheduled to .trigger() immediately. */
   keepaliveIntervalCron?: string;
   /** Test hook: called once the keepalive Cron job has been created, mirroring onScheduled above. No-op by default. */
+  onStuckScheduled?: (job: Cron) => void;
   onKeepaliveScheduled?: (job: Cron) => void;
   runDailyApplyFn?: typeof runDailyApply;
   /** Test seam for the once-a-day application-status sync (#289). */
@@ -529,6 +531,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   let stopped = false;
   let idleTimer: TimeoutHandle | undefined;
   let job: Cron | undefined;
+  let stuckJob: Cron | undefined;
   let keepaliveJob: Cron | undefined;
   let dailyApplyJob: Cron | undefined;
   let dailyTrackerJob: Cron | undefined;
@@ -563,6 +566,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     stopped = true;
     if (idleTimer !== undefined) clearTimeoutFn(idleTimer);
     job?.stop();
+    stuckJob?.stop();
     keepaliveJob?.stop();
     dailyApplyJob?.stop();
     dailyTrackerJob?.stop();
@@ -691,10 +695,11 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
       // Never derives a NEW judgment about cycle health -- just persists
       // the exact same errored/skipped sets this function already computed
       // for backoff-tracking and issue-raising above.
-      recordScanCycle({
+      const cycleId = recordScanCycle({
         sourcesTotal: config.sources.filter((s) => s.enabled).length,
         incompleteSourceIds: [...skippedSourceIds, ...erroredIds],
       });
+      linkSourceRunsToCycle(result.sourceRunIds ?? [], cycleId);
 
       // notifications-epic: a source erroring isn't catastrophic (backoff
       // above already handles repeats), but the owner should be able to
@@ -973,6 +978,18 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     if (stopped) return;
     try {
       const config = loadConfigFn();
+      // Applications can be reported even when periodic discovery is off.
+      if (!stuckJob) {
+        stuckJob = new Cron("*/5 * * * *", {
+          timezone: config.profile.timezone,
+          catch: (err: unknown) => console.warn("gigradar scheduler: stuck sweep failed", err),
+        }, () => {
+          if (stopped) return;
+          const latest = reloadConfigForCycle();
+          if (latest) sweepStuck(nowFn(), { config: latest });
+        });
+        options.onStuckScheduled?.(stuckJob);
+      }
       activateDailyApply(config);
       activateDailyTrackers();
       activateDailyMail();

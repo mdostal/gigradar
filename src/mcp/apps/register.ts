@@ -17,6 +17,8 @@
 // app's Approve calls set_draft_status, which sends the application only
 // under the "on-approval" mode. "I submitted it" calls mark_draft_submitted,
 // which records a submission made elsewhere and sends nothing itself.
+import { currentIssues } from "../../lib/apply/stuck.js";
+import { peekRawConfig } from "../../lib/config/save.js";
 import { RESOURCE_MIME_TYPE, registerAppResource, registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -24,7 +26,7 @@ import { computeOutcomeCounts, platformPullRates } from "../../lib/metrics/metri
 import { listApplicationLedger, listStageHistory } from "../../lib/store/applications.js";
 import { listGigs } from "../../lib/store/gigs.js";
 import { getWeeklyReview } from "../../lib/store/weekly-reviews.js";
-import { listIssues } from "../../lib/notify/issues.js";
+
 import {
   getRetainerBurn,
   listContracts,
@@ -190,7 +192,7 @@ export function registerApps(server: McpServer): void {
     },
     () =>
       runAppTool(() => {
-        const openIssues = listIssues({ open: true });
+        const openIssues = currentIssues(Date.now(), peekRawConfig());
         const engagements = listEngagements();
         const now = new Date();
         const periodYm = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
@@ -208,6 +210,8 @@ export function registerApps(server: McpServer): void {
           generatedAt: now.toISOString(),
           periodYm,
           openIssuesCount: openIssues.length,
+          // The same count get_apply_overview and get_source_health report (PANT-3136).
+          stuckCount: openIssues.filter((i) => i.context?.kind === "stuck-application").length,
           openIssues: openIssues.slice(0, 10),
           retainerAlertCount: alerts.length,
           alerts,
