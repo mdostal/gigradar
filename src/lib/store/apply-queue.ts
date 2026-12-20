@@ -1,3 +1,4 @@
+import { recordEmployerHold } from "./company-slots.js";
 import { evaluateCompanyCap } from "../apply/company-caps.js";
 import { checkCompanySlot, type CompanySlotPlan } from "../apply/company-slots.js";
 import type { Config } from "../types.js";
@@ -310,6 +311,7 @@ export function claimNextApplyItem(input: ClaimApplyItemInput = {}, opts: DbOpti
     for (const row of ordered) {
       const cap = evaluateCompanyCap(row.company, input.config ?? {}, { db, now, excludeGigKey: row.gig_key });
       if (!cap.allowed) {
+        if (cap.capReason && !cap.activeHold) recordEmployerHold(db, cap.companyKey, row.gig_key, now, "employer-cap", cap.capReason);
         deferForCompany(row.id, cap.nextAvailableAt!, { db, now });
         continue;
       }
