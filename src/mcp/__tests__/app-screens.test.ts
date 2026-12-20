@@ -626,7 +626,7 @@ describe("Boards", () => {
     });
     const root = render("boards", { ...BOARDS, chart }).root();
     const image = root.querySelector('.pc-chart[role="img"]')!;
-    expect(image.getAttribute("aria-label")).toBe("Applications by platform, last 7 days: Lever 2, Indeed 1, Unknown 1.");
+    expect(image.getAttribute("aria-label")).toBe("Applied on · Applications by platform, last 7 days: Lever 2, Indeed 1, Unknown 1.");
     const bars = [...image.querySelectorAll(".pc-row")].map(r =>
       [r.getAttribute("data-row"), r.querySelector("svg rect.pc-plain")?.getAttribute("data-count")]);
     expect(bars).toEqual([["lever", "2"], ["indeed", "1"], ["unknown", "1"]]);
@@ -635,6 +635,39 @@ describe("Boards", () => {
     expect(root.querySelector('[data-metric="applied-total"]')?.textContent).toBe("3");
     expect(root.querySelector(".pc-foot")?.textContent).toBe(chart.multiTagNote);
     expect(root.textContent).toContain("Set priority levels to break this down.");
+    expect(root.textContent).toContain("3 applications were recorded before tagging; their platform is inferred.");
+  });
+
+  it.each(["applied-on", "found-on"] as const)("renders %s and requests the other grouping for the selected day", async groupBy => {
+    const day = BOARDS.day;
+    const chart = platformLevelChartModel({
+      groupBy, range: { from: day, to: day },
+      rows: ["wellfound", "unknown", "unknown"].map(discoveryBoard => ({
+        submittedAt: day, dateKnown: true, dimensions: { platform: ["Ignored"] }, discoveryBoard,
+        applyPlatforms: discoveryBoard === "unknown" ? [] : ["lever", "ashby"],
+      })),
+    });
+    const m = render("boards", { ...BOARDS, chart });
+    const root = m.root();
+    const bars = [...root.querySelectorAll(".pc-row")].map(r =>
+      [r.getAttribute("data-row"), r.querySelector(".pc-plain")?.getAttribute("data-count")]);
+    expect(bars).toEqual(chart.rows.map(r => [r.key, String(r.total)]));
+    expect(bars.at(-1)).toEqual(["unknown", "2"]);
+    expect([...root.querySelectorAll(".pc-table tbody tr")].map(r =>
+      [r.getAttribute("data-row"), r.querySelector("td")?.textContent])).toEqual(bars);
+    const details = root.querySelector(".pc details")!;
+    expect(details.hasAttribute("open")).toBe(false);
+    expect([...details.querySelectorAll("tbody tr")].map(r => [...r.children].map(c => c.textContent)))
+      .toEqual(chart.foundByApplied.map(p => [p.found, p.applied, String(p.count)]));
+    expect(root.textContent).not.toContain("recorded before tagging");
+    const label = groupBy === "found-on" ? "Found on" : "Applied on";
+    expect(root.querySelector(".pc-chart")?.getAttribute("aria-label")).toContain(label);
+    expect(root.querySelector('.pc [aria-pressed="true"]')?.textContent).toBe(label);
+    root.querySelector<HTMLButtonElement>('.pc [aria-pressed="false"]')!.click();
+    await flush();
+    expect(m.app.calls).toEqual([{ name: "open_board_health", arguments: {
+      day, groupBy: groupBy === "found-on" ? "applied-on" : "found-on",
+    } }]);
   });
 
   function flush(): Promise<void> {
