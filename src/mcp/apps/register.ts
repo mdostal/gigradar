@@ -20,6 +20,7 @@
 import { lastSevenDays, platformLevelChartModel } from "../../lib/metrics/platform-level-chart.js";
 import { withApplicationDimensions } from "../../lib/metrics/application-dimensions.js";
 import { currentIssues, listStuckApplications } from "../../lib/apply/stuck.js";
+import { getDailyReport } from "../../lib/status/daily-report.js";
 import { DAY, boardHealthReport } from "../tools/board-health.js";
 import { peekRawConfig } from "../../lib/config/save.js";
 import { RESOURCE_MIME_TYPE, registerAppResource, registerAppTool } from "@modelcontextprotocol/ext-apps/server";
@@ -53,6 +54,7 @@ export const APP_URIS: Record<AppName, string> = {
   "now-today": "ui://gigradar/now-today.html",
   engagements: "ui://gigradar/engagements.html",
   boards: "ui://gigradar/boards.html",
+  "daily-report": "ui://gigradar/daily-report.html",
 };
 
 const APP_DESCRIPTIONS: Record<AppName, string> = {
@@ -63,6 +65,7 @@ const APP_DESCRIPTIONS: Record<AppName, string> = {
   "now-today": "GigRadar Now/Today pulse: open issues, retainer/invoice alerts, and plugin health.",
   engagements: "GigRadar Engagements: active retainers, hour-cap burn, contracts, invoices, and drift flags.",
   boards: "GigRadar Boards: every stuck application as a full card, the ones closed today, and each board's light for the day.",
+  "daily-report": "GigRadar daily report for one local day.",
 };
 
 /** Text for the model plus structuredContent for the app. The text stays short: the app shows the rows. */
@@ -232,6 +235,22 @@ export function registerApps(server: McpServer): void {
           view,
         );
       }),
+  );
+
+  registerAppTool(
+    server,
+    "open_daily_report",
+    {
+      title: "Open daily report",
+      description: "Show what happened on one local day. Use open_today or get_daily_brief for what is due next.",
+      inputSchema: { day: z.string().regex(DAY).optional().describe("Local YYYY-MM-DD, default today.") },
+      annotations: READ_ONLY,
+      _meta: { ui: { resourceUri: APP_URIS["daily-report"] } },
+    },
+    args => runAppTool(() => {
+      const report = getDailyReport(args.day);
+      return appResult(`Daily report for ${report.day} (${report.timezone}, ${report.state}).`, report);
+    }),
   );
 
   registerAppTool(

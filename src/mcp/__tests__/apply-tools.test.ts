@@ -31,6 +31,12 @@ describe("apply tools", () => {
       const again = parseJsonResult(await client.callTool({ name: "enqueue_application", arguments: { gigKey } })) as { created: boolean };
       expect(first).toMatchObject({ created: true, item: { platform: "greenhouse", state: "queued" } });
       expect(again.created).toBe(false);
+      const db = getDb();
+      const snapshot = () => [db.prepare("SELECT total_changes()").get(), db.prepare("SELECT * FROM apply_queue").all()];
+      const before = snapshot();
+      const batch = parseJsonResult(await client.callTool({ name: "list_apply_batch", arguments: { platform: "greenhouse" } }));
+      expect(batch).toMatchObject({ items: [{ gigKey, title: "Staff Platform Engineer" }], target: null });
+      expect(snapshot()).toEqual(before);
       expect(parseJsonResult(await client.callTool({ name: "list_apply_queue", arguments: { platform: "greenhouse" } }))).toMatchObject([{ gigKey, role: "Staff Platform Engineer" }]);
     } finally {
       await close();

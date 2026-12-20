@@ -1,0 +1,197 @@
+id: d-daily-report
+epic: priority-ladder-and-platform-health
+title: "Daily report: getDailyReport, get_daily_report, open_daily_report and day-close snapshots"
+status: in_progress
+complexity: large
+methodology: classic
+depends_on: [d-board-health-model, d-platform-chart]
+wave: W4
+action_id: D-5
+
+description: |
+  Objective: add a pure `getDailyReport(day)` composed only from existing read
+  models, a read-only `get_daily_report(day?)` and `open_daily_report` app that
+  step one local day at a time, and day-close snapshots so any past day renders
+  the same later.
+
+  Context. Design §9.3 and §10.8: the brief says what is due next; the report
+  says what happened on a day. The report counts nothing itself: it calls
+  `getBoardHealth`, `platformLevelChartModel`, `listStuckApplications` (joined
+  with `stuck_work` when present), `applyTally`
+  (`src/lib/store/apply-attempts.ts:342`), application stages and inbox outcomes
+  (`src/lib/store/inbox-followups.ts`). UI spec §2 gives the layout and the
+  empty and unknown states. Sections 2-4 (target, limits, employer holds) are
+  filled properly by `f-daily-report-pacing`; in D they show only what dev
+  already knows.
+
+  DO:
+  - Create `src/lib/status/daily-report.ts` with `getDailyReport(day, opts)`
+    returning `{day, timezone, state: "closed" | "in-progress", asOf,
+    reconstructed, summary, applied, target, limits, employerHolds, stuck,
+    boards, outcomes}`. Every number is `{value, known}`; an unknown number is
+    never 0.
+    - `applied` is `platformLevelChartModel` for that local day.
+    - `boards` is `getBoardHealth(day)`.
+    - `stuck` is one timeline per episode (state transitions in time order from
+      `stuck_work.history_json` when present, else the detection time only).
+    - `outcomes` lists replies, interviews and rejections that happened that day
+      from application stages and inbox outcomes, each with its applied date. The
+      section is `partial` when no `mailbox_runs` row with outcome `ok` falls on
+      that local day.
+    - `target`, `limits` and `employerHolds` show configured `rateLimits`,
+      active `apply_platform_holds`, and company-cap holds that day, each marked
+      "learned limits arrive with pacing".
+  - Add an optional `untilIso` to `applyTally()` so the report counts a local
+    day (from local midnight to the next) instead of a UTC day; existing callers
+    are unchanged.
+  - Add `daily_report_snapshots(day TEXT PRIMARY KEY, generated_at TEXT,
+    model_version INTEGER, model_json TEXT) STRICT` in `schema.ts`, a store module
+    `src/lib/store/daily-report-snapshots.ts`, and a scheduler job in
+    `src/scheduler/index.ts` that writes the snapshot when the owner's local day
+    closes (Cron at 00:05 in `profile.timezone` for the previous day). A closed day
+    with no snapshot is built from durable records and returned with
+    `reconstructed: true`. A record dated into a snapshotted day after the
+    snapshot appears as an "added after close" note, never silently.
+  - Add `get_daily_report({day?})` (READ_ONLY) in
+    `src/mcp/tools/board-health.ts` and the app tool `open_daily_report({day?})`
+    (READ_ONLY, `ui://gigradar/daily-report.html`) in `register.ts`, with
+    `daily-report` in `APP_URIS`, `AppName` and `TITLES`.
+  - Add `ui/screens/daily-report.js` with the UI spec §2a order (header with
+    timezone, Prev/Next/Today, summary tiles, sections 1-7), built only from the
+    shared components; Next is disabled on today; stepping days re-calls the
+    read-only tool; the screen calls no write tool. Mark comparable numbers with
+    `data-metric` on both Boards and the report.
+  - Separate the report from `get_daily_brief` in both tool descriptions and in
+    `.claude/skills/gigradar/SKILL.md` ("how did a day go" vs "what is due next").
+  - Add `open_daily_report` to `apps` in `t3/gigradar-plugin.json`, and rows in
+    `docs/mcp-setup.md`, `docs/t3-integration.md` and `annotations.test.ts`.
+
+  DO NOT:
+  - Do not add counting logic of its own; every number comes from a source model.
+  - Do not print 0 for an unknown number, and do not merge Unknown into Other.
+  - Do not call any write tool from the report screen, and do not add
+    `app.openLink` or a Copy link; "Work on it on Boards" switches screens in
+    place.
+  - Do not show owner values (targets, caps, rates) from code; they come from
+    config and the model only.
+  - Do not change `get_daily_brief` behavior.
+  - Do not render notice text other than through `textContent`.
+  - Do not import `src/app` from `src/mcp`.
+
+acceptance_criteria:
+  - "For today, `getDailyReport(today).boards` deep-equals `getBoardHealth(today)` and `.applied` deep-equals `platformLevelChartModel({day: today})` (test)."
+  - "A snapshot written at day close equals a reconstruction of the same day over fixtures (test)."
+  - "Tests cover an empty day, an in-progress day (state in-progress with asOf) and a day before source_runs existed (boards no-data, numbers unknown)."
+  - "An unknown number renders as a dash with a word, never 0 (render test)."
+  - "The outcomes section is marked partial on a day with no ok mailbox_runs row (test)."
+  - "A render-parity test compares every data-metric element between boards and daily-report for one fixture and finds them equal."
+  - "applyTally with untilIso counts only that window; existing callers' results are unchanged (test)."
+  - "get_daily_report and open_daily_report are READ_ONLY in annotations.test.ts, listed in docs/mcp-setup.md, and open_daily_report is in t3/gigradar-plugin.json apps."
+  - "Manual (owner): open_daily_report screenshots at two widths and two themes; recorded after ship, does not block the slice ship."
+  - "`npm test` and `npm run typecheck` pass."
+
+metric:
+  applies: true
+  name: daily_report.snapshot_reconstruction_diffs
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: "14d post-merge"
+  source:
+    kind: manual
+    ref: "For each snapshotted day in the window with no late records, compare model_json with a fresh reconstruction of that day; count days that differ."
+  verify_at: "14d post-merge"
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read UI spec §2 and §2c-§2d, design §10.8, applyTally and submissionsOnDay, inbox-followups outcome readers, mailbox_runs, application stage history, and the scheduler's daily job pattern."
+    agent: researcher
+  - id: implement
+    description: "Report model, applyTally untilIso, snapshot table, store and scheduler job, the two tools, the screen, data-metric marks, manifest and docs."
+    agent: developer
+    depends_on: [research]
+  - id: test
+    description: "Model equality for today, snapshot versus reconstruction, empty, in-progress and pre-history days, unknown rendering, partial mail, render parity, applyTally regression, annotations."
+    agent: tester
+    depends_on: [implement]
+  - id: review
+    description: "Impl-audit: no own counting, no zeros for unknowns, read-only screen, third-party text through textContent only."
+    agent: reviewer
+    depends_on: [test]
+  - id: integrate
+    description: "Commit to the epic branch; ships in the D PR together with f-platform-limits-ledger."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repo root; branch from dev)"
+  key_files:
+    - path: src/lib/status/daily-report.ts
+      purpose: "New: getDailyReport"
+    - path: src/lib/store/daily-report-snapshots.ts
+      purpose: "New: snapshot store"
+    - path: src/lib/store/apply-attempts.ts
+      purpose: "applyTally (342) gains optional untilIso"
+    - path: src/lib/store/inbox-followups.ts
+      purpose: "Inbox outcomes for section 7"
+    - path: src/scheduler/index.ts
+      purpose: "Day-close snapshot job"
+    - path: src/mcp/apps/ui/screens/daily-report.js
+      purpose: "New screen"
+    - path: src/mcp/tools/applications.ts
+      purpose: "get_daily_brief (line 34) description separated from the report"
+  tech_stack: "TypeScript, node:sqlite, croner, MCP Apps, plain browser JS, vitest, happy-dom"
+
+design_decisions:
+  - decision: "A separate screen from Boards, sharing components and read models."
+    rationale: "Design §9.3: Boards is right now; the report is a day."
+  - decision: "Day-close snapshots, reconstruction marked as such."
+    rationale: "Grill R2-H17: a past day must be reproducible and late records must not silently rewrite history."
+  - decision: "Local-day counting through an additive untilIso on applyTally."
+    rationale: "applyTally byDay groups by UTC day; the report's day is the owner's local day."
+  - decision: "Mail coverage from mailbox_runs."
+    rationale: "Design §10.8: a day with no mail sync marks outcomes partial; mailbox_runs already records each mail read."
+
+risks:
+  - severity: medium
+    description: "Three views show overlapping facts and drift."
+    mitigation: "One read model per fact, the model-equality test and the data-metric render-parity test (risk 9)."
+  - severity: low
+    description: "The scheduler is down at day close."
+    mitigation: "The next read reconstructs the day and marks it reconstructed."
+
+references:
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/design-discussion.md
+    relevant_excerpt: "§10.8 Past days are reproducible from a snapshot taken at day close. A closed day with no snapshot, read later, is built from the durable records and marked reconstructed."
+  - path: .pHive/epics/priority-ladder-and-platform-health/docs/ui-spec-work-together-and-daily-report.md
+    relevant_excerpt: "§2c The rule is that 0 means measured zero, and a dash with a word means not measured. The model carries known: boolean per number."
+
+code_examples:
+  - path: src/lib/store/apply-attempts.ts
+    note: "Counts by UTC day today; the report needs a local-day window."
+    snippet: |
+      export function applyTally(filter: { sinceIso?: string; byDay?: boolean } = {}, opts: DbOption = {}): ApplyTallyRow[] {
+        const db = opts.db ?? getDb();
+        const since = filter.sinceIso === undefined ? [] : [iso(filter.sinceIso)];
+        const after = since.length ? "WHERE t > ?" : "";
+
+verification:
+  commands:
+    - "npm test"
+    - "npm run typecheck"
+
+cross_cutting:
+  - concern: data-migration
+    action: "Additive daily_report_snapshots table; no backfill; old days reconstruct and show no-data or unknown where history is missing."
+  - concern: error-handling
+    action: "A failed snapshot write logs a core string and the day reconstructs on read; a bad source row is skipped with one warning issue."
+  - concern: performance
+    action: "Composes several models per read; at single-user scale record a performance-audit baseline for one report call."
+  - concern: security
+    action: "Notice text only through textContent; the screen is read-only; owner values only from config."
+  - concern: documentation
+    action: "docs/mcp-setup.md and docs/t3-integration.md rows; gigradar SKILL.md maps 'daily report / how did yesterday go' to open_daily_report and 'what do I need to do' to the brief and open_today; t3/gigradar-plugin.json apps."
+  - concern: rollback
+    action: "Revert the PR; the snapshot table stays and goes unread."

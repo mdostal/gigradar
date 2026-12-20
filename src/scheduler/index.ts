@@ -41,6 +41,7 @@ import { refreshContentSources } from "../lib/content/ingest.js";
 import { runDueWeeklyReview } from "./weekly-review.js";
 import { sweepStuck } from "../lib/apply/stuck.js";
 import { Cron } from "croner";
+import { closePreviousDay } from "../lib/status/daily-report.js";
 import { runDailyApplicationDue } from "./application-due.js";
 import { refreshDueDailyBriefs } from "../lib/daily/index.js";
 import { readDailyConfig } from "../lib/daily/settings.js";
@@ -543,6 +544,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   // owner's day starts (Config.dailyBrief.refreshesPerDay, four at most).
   let schedulingJob: Cron | undefined;
   let dailyBriefJob: Cron | undefined;
+  let reportJob: Cron | undefined;
   let tracker: BackoffTracker | undefined;
   // real-chrome-leak-proof-cleanup story (2026-09-15, owner's own real,
   // live-reproduced incident). REAL ROOT CAUSE, half of it: GoFractional's
@@ -575,6 +577,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     episodeIntakeJob?.stop();
     applicationDueJob?.stop();
     dailyBriefJob?.stop();
+    reportJob?.stop();
     schedulingJob?.stop();
   }
 
@@ -980,6 +983,10 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     try {
       const config = loadConfigFn();
       // Applications can be reported even when periodic discovery is off.
+      reportJob ??= new Cron("5 0 * * *", {
+        timezone: config.profile.timezone,
+        catch: () => console.warn("Daily report snapshot failed. The day will be reconstructed on read."),
+      }, () => { if (!stopped) closePreviousDay({ now: new Date(nowFn()) }); });
       if (!stuckJob) {
         stuckJob = new Cron("*/5 * * * *", {
           timezone: config.profile.timezone,

@@ -154,6 +154,9 @@ CREATE TABLE IF NOT EXISTS session_health (
   status TEXT NOT NULL CHECK(status IN ('live','expiring','expired','challenge')),
   checked_at TEXT NOT NULL
 ) STRICT;
+CREATE TABLE IF NOT EXISTS daily_report_snapshots (
+  day TEXT PRIMARY KEY, generated_at TEXT NOT NULL, model_version INTEGER NOT NULL, model_json TEXT NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS scheduled_apply_runs (
   local_day TEXT PRIMARY KEY
 );
@@ -314,6 +317,11 @@ CREATE TABLE IF NOT EXISTS application_drafts (
   submitted_at TEXT                -- ISO datetime, set when status -> 'submitted'
 ) STRICT;
 
+-- Where it was found and where it was sent (PANT-3110): a platform id or
+-- 'unknown', and a JSON array of platformForUrl() ids, entry hop first.
+-- tags_provenance says what they were read from ('recorded' when set at
+-- record time). channel stays the raw evidence. NULL on rows from before
+-- them until the backfill. Also added by db.ts's ensureColumn().
 CREATE TABLE IF NOT EXISTS applications (
   gig_key TEXT PRIMARY KEY REFERENCES gigs(key),
   channel TEXT NOT NULL,
@@ -355,7 +363,10 @@ CREATE TABLE IF NOT EXISTS applications (
   -- date-only value stored as the start of that day in profile.timezone.
   -- date_known still says whether any date is known. Also added by db.ts's
   -- ensureColumn(); rows from before it read as 'instant'.
-  submitted_precision TEXT NOT NULL DEFAULT 'instant' CHECK (submitted_precision IN ('instant','day'))
+  submitted_precision TEXT NOT NULL DEFAULT 'instant' CHECK (submitted_precision IN ('instant','day')),
+  discovery_board TEXT,
+  apply_platforms TEXT,
+  tags_provenance TEXT CHECK (tags_provenance IN ('recorded', 'backfill-channel', 'backfill-url', 'backfill-source', 'unknown'))
 ) STRICT;
 
 -- Preserve known submission dates from before application recording existed.
