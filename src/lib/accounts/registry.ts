@@ -16,7 +16,7 @@ import { latestProfileSnapshotTimes } from "../store/profile-snapshots.js";
 import { latestTrackerRuns } from "../store/tracker-runs.js";
 import { registerAllTrackers } from "../trackers/register-all.js";
 import { listTrackers, trackerSourceId } from "../trackers/tracker.js";
-import type { AccountConfig, SourceConfig } from "../types.js";
+import type { AccountConfig, AccountSignInMethod, SourceConfig } from "../types.js";
 import {
   accountHealth,
   DEFAULT_HEALTH_THRESHOLDS,
@@ -26,7 +26,8 @@ import {
   type TrackerSignalInput,
 } from "./health.js";
 import { missingAccountOffers, type AccountOffer } from "./offers.js";
-import { listPlatforms, type PlatformDescriptor } from "./platforms.js";
+import { WORKDAY_PLATFORM } from "./ats.js";
+import { getPlatform, listPlatforms, type PlatformDescriptor } from "./platforms.js";
 
 export interface AccountsView {
   /** The raw account entries, exactly as stored. */
@@ -126,17 +127,82 @@ export async function loadAccountsView(raw: Record<string, unknown>, opts: Accou
   };
 }
 
+/** One short row per account: what `list_accounts` returns by default. */
+export interface AccountSummaryRow {
+  id: string;
+  platform: string;
+  /** The sign-in method label only, never the reference. */
+  signIn?: AccountSignInMethod;
+  health: AccountHealth["overall"];
+}
+
+export interface AccountsSummary {
+  accounts: AccountSummaryRow[];
+  invalid: { index: number; error: string }[];
+  /** Platforms a source or tracker reads but no account covers, without the suggested entries. */
+  offers: { platform: string; label: string }[];
+}
+
+/**
+ * The short form of the registry (#557): one row per account and the
+ * offers by platform. The full view (every entry and platform descriptor)
+ * runs past 100K characters, too much for an agent's context.
+ */
+export function summarizeAccounts(view: AccountsView): AccountsSummary {
+  const health = new Map(view.health.map((h) => [h.accountId, h.overall]));
+  return {
+    accounts: view.accounts.map((a) => ({
+      id: a.id,
+      platform: a.platform,
+      ...(a.signIn ? { signIn: a.signIn.method } : {}),
+      health: health.get(a.id) ?? "unknown",
+    })),
+    invalid: view.invalid,
+    offers: view.offers.map((o) => ({ platform: o.platform, label: o.label })),
+  };
+}
+
+export interface AccountDetail {
+  account: AccountConfig;
+  health: AccountHealth | null;
+  programs: ObservedProgramState[];
+  /** The descriptor of the account's platform, or null for a platform gigradar does not know. */
+  platform: PlatformDescriptor | null;
+}
+
+/** Everything the registry knows about one account, or undefined for an unknown id. */
+export function accountDetail(view: AccountsView, id: string): AccountDetail | undefined {
+  const account = view.accounts.find((a) => a.id === id);
+  if (!account) return undefined;
+  return {
+    account,
+    health: view.health.find((h) => h.accountId === id) ?? null,
+    programs: view.programStates.find((p) => p.accountId === id)?.programs ?? [],
+    platform: view.platforms.find((p) => p.id === account.platform) ?? getPlatform(account.platform) ?? null,
+  };
+}
+
 export type AccountWrite = { ok: true; accounts: AccountConfig[] } | { ok: false; error: string };
 
 /**
  * Adds `account`, or replaces the entry with the same id. Invalid entries
  * already in the file are kept verbatim, so a write never drops a hand edit
- * (saveConfig() then reports them).
+ * (saveConfig() then reports them). Workday has one shape: a single entry
+ * whose `tenants` lists every employer tenant, so a second Workday entry
+ * under another id is refused with the id to extend instead.
  */
 export function upsertAccount(account: AccountConfig, raw: Record<string, unknown> = readRawConfig()): AccountWrite {
   const parsed = AccountConfigSchema.safeParse(account);
   if (!parsed.success) return { ok: false, error: z.prettifyError(parsed.error) };
   const list = Array.isArray(raw.accounts) ? [...raw.accounts] : [];
+  if (parsed.data.platform === WORKDAY_PLATFORM) {
+    const other = list.find((a): a is { id: string } =>
+      typeof a === "object" && a !== null && (a as { platform?: unknown }).platform === WORKDAY_PLATFORM && (a as { id?: unknown }).id !== account.id
+      && typeof (a as { id?: unknown }).id === "string");
+    if (other) {
+      return { ok: false, error: `Workday uses one account entry with a tenants list: add the tenant to "${other.id}" instead of creating "${account.id}".` };
+    }
+  }
   const at = list.findIndex((a) => typeof a === "object" && a !== null && (a as { id?: unknown }).id === account.id);
   if (at >= 0) list[at] = parsed.data;
   else list.push(parsed.data);

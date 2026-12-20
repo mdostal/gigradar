@@ -844,7 +844,8 @@ export interface AccountConfig {
   signIn?: { method: AccountSignInMethod; note?: string; credentialRef?: string };
   /**
    * For an ATS whose candidate accounts are per employer (Workday): the
-   * tenant hosts this account is on ("acme.wd5.myworkdayjobs.com").
+   * tenant hosts this account is on ("acme.wd5.myworkdayjobs.com"). The
+   * owner keeps one Workday entry and lists every tenant here.
    */
   tenants?: string[];
   notes?: string;
@@ -1256,6 +1257,14 @@ export interface Gig {
    * an employer ATS link (`applyUrl`) is known to apply at instead.
    */
   paywalled?: boolean;
+  /**
+   * True when the board's own listing page (`url`) sits behind a bot or
+   * verification check (Himalayas; PANT-3142). Nothing reads that page
+   * headless: research reads the employer's `applyUrl` instead when one is
+   * known, and otherwise the page is left to the visible-browser path (the
+   * owner's own browser, the co-pilot).
+   */
+  visibleBrowserOnly?: boolean;
   description?: string;
   raw?: unknown;              // original payload for debugging
   /**

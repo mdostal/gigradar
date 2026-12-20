@@ -1652,6 +1652,28 @@ three paths make one gig, not three.
   `/job/<slug>_<digits>` link. Links to paid services do not match that path
   and are never read as listings. A scan with zero cards throws, so a markup
   change shows up as a scan error, never as an empty result.
+- **Job pages** (`parseLaddersJobPage`, `mergeLaddersJobPages`, PANT-3143).
+  A card carries no description, so the scan reads each listing's job page
+  in the same session, at most `MAX_LADDERS_JOB_PAGES` (15) a scan
+  (`settings.descriptionDetails`). Each page is read once: `raw.ladders.page`
+  records that it was, and later scans carry its description, `applyUrl`
+  and `paywalled` forward from the stored gig.
+  - The description comes from the JobPosting JSON-LD, else the page's
+    description block, else the card's own text. A block in an offer
+    container, or a short upgrade teaser, does not count.
+    `raw.ladders.description` says which one was used (`page`, `card`) or
+    `title-only` when none was, the same case `assessGig()` reports as a
+    title-only assessment.
+  - The application link is the first Apply link whose target leaves
+    theladders.com, unwrapped from a Ladders redirect. It is stored as
+    `Gig.applyUrl`, so `applyTargetUrl()` applies at the employer's ATS.
+    A link whose label, target or container reads as an offer is skipped.
+  - A job URL that lands on an upgrade page (`/premium`, `/upgrade`,
+    `/pricing`, `/checkout`, ...), or a page with no description and no
+    application link whose headings sell an upgrade, is `upsell`. The gig
+    keeps its Ladders URL, is marked `paywalled`, and gets no `applyUrl`
+    from it, so `evaluateAutoFire()` refuses it unless an employer link is
+    known (PANT-1965).
 - **Alert emails** (`parseLaddersAlertEmail`). The Gmail digest source
   parses mail from `theladders.com` without the LLM. It handles new-match,
   "<Company> is hiring" and pay-band digests. A company-hiring email names
@@ -1863,6 +1885,21 @@ read-only.
 - **Employer ATS link.** The employer's ATS link becomes `Gig.applyUrl`
   wherever the board shows one: a card link, Himalayas'
   `applicationLink`, or a link in a feed description.
+- **Himalayas (PANT-3142).** Its apply button needs a sign-in, its
+  `applicationLink` often points back at Himalayas, and its pages sit
+  behind a verification check.
+  - Any `applicationLink` off himalayas.app (an ATS or the employer's own
+    careers page) becomes `Gig.applyUrl`; otherwise the first ATS link in
+    the description does. With neither, `raw.applyLink` says no direct
+    employer link was found.
+  - A Greenhouse, Lever, Workable, Ashby, Rippling, Breezy or
+    SmartRecruiters link is named in `raw.applyPlatform` (the
+    `platformForUrl()` id).
+  - Every Himalayas gig is `Gig.visibleBrowserOnly` (the
+    `gigs.visible_browser_only` column). Nothing reads such a board page
+    headless: `researchEmployerAndGig()` reads the employer's `applyUrl`
+    in its place, or reads nothing and says to open the listing in a
+    visible browser.
 - **Free-only.**
   - No source subscribes, starts a trial, enters payment details or clicks
     an upsell. The sources only GET pages and read them, and
@@ -2823,6 +2860,30 @@ drain are unchanged.
   the `not_before` of the platform's rate-limited items, so they are
   claimable at once. `recordApplyResult()` does not write `applications`; the caller that observed the submission records
   that with `recordApplication()`.
+- **Platform limits ledger** (`src/lib/store/platform-limits.ts`, table
+  `platform_limit_observations`, PANT-3120). A record of the limits a
+  platform states, as a person or an agent saw them in a browser. Only
+  two feeders write it: `report_browser_apply` with `rate-limited` and a
+  `noticeText` (a `hit`, feeder `browser-report`) and the MCP tool
+  `record_platform_limit` (a `discovered` limit, feeder `agent-record`).
+  `run_scan`, the scheduler, `src/lib/apply/runner.ts` and the sources
+  never call `recordPlatformLimitObservation()` (a test greps for it), so
+  a headless fetch can't become evidence. Every row keeps the notice's
+  text, trimmed and capped at 1000 characters; it is third-party text and
+  only ever leaves the store inside `thirdPartyText`. A value is never
+  read out of the text. Bounds: a value is an integer from 1 to 1000, a
+  `resetAt` falls after `foundAt` and at most 8 days later, and a hit needs
+  an apply attempt on that platform in the hour before it. A row that
+  fails a bound is still stored, as `rejected` with its reason, and raises
+  a warning issue (`platform-limit:<platform>`). A row stops counting
+  (`expired`, computed on read) 30 days after a `discovered` row was
+  found, and for a hit at its `resetAt` (or after its window without
+  one). `clear_platform_limit` marks a row `cleared` with a reason and
+  time, and keeps it. `get_apply_overview` returns the newest valid
+  day/week/month limit and hit per platform as `limits`. The ledger is
+  evidence only: `platformDailyCap()`, `remainingToday()`, the claim and
+  the rate-limited hold above don't read it, and a `rate-limited` report
+  without any of the new fields holds the platform exactly as before.
 
 ### Cross-channel dedupe (`src/lib/apply/dedupe.ts`)
 
@@ -3526,7 +3587,8 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
 An applicant tracking system's own candidate account lists every
 application sent through it, across employers. Two ship: **MyGreenhouse**
 (`mygreenhouse`, one account for every Greenhouse employer) and **Workday**
-(`workday`, one account per employer tenant, read one tenant's "My
+(`workday`, a separate sign-in per employer tenant, all listed on one
+account entry's `tenants`; read one tenant's "My
 Applications" page at a time). Lever has no candidate portal, so there is
 nothing to read.
 
@@ -3735,14 +3797,23 @@ The section is optional; ids are unique.
   `removeAccount()` is idempotent.
 - **Surfaces**: the `/config/accounts` page (`accounts-client.tsx`,
   `account-actions.ts`) and the MCP tools `list_accounts` (read-only) and
-  `update_account` (add/replace by id, or `removeId`). Both return the raw
-  entries, health, offers and platform descriptors, passed through
-  `redactSecrets()` as well.
+  `update_account` (add/replace by id, or `removeId`). Both answer short
+  by default (#557), since the whole registry with every platform
+  descriptor runs past 100K characters: `list_accounts` returns one row per
+  account (`summarizeAccounts()`: id, platform, sign-in method, overall
+  health) plus invalid entries and offers by platform; `{id}` returns that
+  account's entry, health signals, program states and platform descriptor
+  (`accountDetail()`); `{detail: true}` returns the whole view.
+  `update_account` returns only the entry it wrote, or `{id, removed}`.
+  Everything passes through `redactSecrets()` as well.
 
 - **ATS candidate accounts** (`ats.ts`, PANT-1962): platforms
-  `mygreenhouse` and `workday`. A Workday account lists the employer
-  tenants it is registered on in `tenants` (hosts such as
+  `mygreenhouse` and `workday`. Workday has one shape: a single account
+  entry whose `tenants` lists every employer tenant the owner is
+  registered on (hosts such as
   `acme.wd5.myworkdayjobs.com`, lowercased; anything else is refused).
+  `upsertAccount()` refuses a second Workday entry under another id and
+  names the entry to extend.
   `atsPortalForUrl()` says which portal (and tenant) an address belongs to
   and `atsAccountFor()` finds the covering account. Sign-in method
   `email-code` records that the portal emails a one-time code; the code is

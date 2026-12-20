@@ -6,6 +6,34 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **`list_accounts` and `update_account` answer short (#557).** By
+  default `list_accounts` returns one row per account (id, platform,
+  sign-in method, overall health), invalid entries and missing-account
+  offers by platform, instead of the whole registry with every platform
+  descriptor (over 100K characters). Pass `id` for one account's entry,
+  health signals, program states and platform descriptor, or
+  `detail: true` for everything. `update_account` returns only the entry it
+  wrote, or `{id, removed}`. Workday is one entry whose `tenants` lists
+  every employer tenant; a second Workday entry is refused with the id to
+  extend.
+- **Ladders gigs carry a description and the employer's apply link
+  (#542).** A Ladders scan reads each new listing's job page in the
+  signed-in session (at most 15 a scan, `settings.descriptionDetails`) and
+  stores its description and the employer's own application link
+  (`applyUrl`, unwrapped from Ladders' redirect). A card's own description
+  is kept when the feed shows one. A listing with neither is marked
+  title-only (`raw.ladders.description`). A job URL that lands on a
+  paid-upgrade offer marks the gig `paywalled`; the offer is never stored
+  as the application route.
+- **Himalayas gigs carry the employer's own application link (#541).**
+  An `applicationLink` off Himalayas (an ATS or the employer's careers
+  page), or an ATS link in the description, becomes the gig's apply link,
+  and Greenhouse, Lever, Workable, Ashby, Rippling, Breezy and
+  SmartRecruiters are named as the apply platform. A listing with no such
+  link says no direct link was found. Himalayas pages sit behind a
+  verification check, so they are never read headless: they are marked
+  for the visible-browser path, and research reads the employer's page
+  instead.
 - **MCP App links open in a T3 side tab, never the system browser (#495).**
   "Open job page" in Gig detail and Draft review and the Weekly review links
   no longer call `app.openLink`, which in T3 desktop opened the desktop
@@ -142,6 +170,16 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Platform limits seen in the browser are recorded (PANT-3120, #520).**
+  `record_platform_limit` stores a limit a platform states (per day, week
+  or month) with the notice's exact text, and `report_browser_apply`
+  stores a hit when a `rate-limited` report carries `noticeText` (with
+  optional `limit`, `window`, `resetAt`). Out-of-bounds values, resets and
+  hits with no recent attempt are kept as `rejected` and raise a warning
+  issue; rows expire after 30 days or at their reset, and
+  `clear_platform_limit` clears one with a reason. `get_apply_overview`
+  shows the latest per platform under `limits`. Nothing enforces these
+  yet: the caps and the rate-limited hold are unchanged.
 - **Survey-tool application forms: Fillout, Typeform and Tally
   (PANT-3128).** Apply drivers that read each screen's questions
   (verbatim label, kind, required flag, options, custom choice widgets),

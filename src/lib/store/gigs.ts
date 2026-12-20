@@ -56,6 +56,7 @@ interface GigRow {
   apply_url: string | null;
   location: string | null;
   paywalled: number | null;
+  visible_browser_only: number | null;
   board_match_score: number | null;
   board_match_source: string | null;
   assessment: string | null;
@@ -109,6 +110,7 @@ function toStoredGig(row: GigRow): StoredGig {
     applyUrl: row.apply_url ?? undefined,
     location: row.location ?? undefined,
     ...(row.paywalled === 1 && { paywalled: true }),
+    ...(row.visible_browser_only === 1 && { visibleBrowserOnly: true }),
     boardMatchScore: row.board_match_score ?? undefined,
     ...(row.board_match_score !== null && { boardMatchSource: row.board_match_source ?? row.source_id }),
     ...(row.assessment !== null && { assessment: row.assessment as GigAssessmentKind }),
@@ -282,6 +284,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     apply_url: gig.applyUrl ?? null,
     location: gig.location ?? null,
     paywalled: gig.paywalled ? 1 : null,
+    visible_browser_only: gig.visibleBrowserOnly ? 1 : null,
     board_match_score: gig.boardMatchScore ?? null,
     board_match_source: gig.boardMatchScore !== undefined ? gig.sourceId : null,
     assessment: gig.assessment ?? null,
@@ -294,12 +297,12 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
          key, source_id, external_id, title, company, url, comp_anomaly, rate_min, rate_max, rate_unit,
          weekly_hours, remote, contract_to_hire, employment_type, stage, posted_at, description, raw, tier,
          matched_profile_ids, matched_group_ids, matched_group_tiers, ai_flags, match_score, matched_group_scores,
-         matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, closes_at, apply_url, location, board_match_score, board_match_source, paywalled, assessment, status, first_seen, last_seen, unavailable_since, reappeared_at
+         matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, closes_at, apply_url, location, board_match_score, board_match_source, paywalled, visible_browser_only, assessment, status, first_seen, last_seen, unavailable_since, reappeared_at
        ) VALUES (
          :key, :source_id, :external_id, :title, :company, :url, :comp_anomaly, :rate_min, :rate_max, :rate_unit,
          :weekly_hours, :remote, :contract_to_hire, :employment_type, :stage, :posted_at, :description, :raw, :tier,
          :matched_profile_ids, :matched_group_ids, :matched_group_tiers, :ai_flags, :match_score, :matched_group_scores,
-         :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, :closes_at, :apply_url, :location, :board_match_score, :board_match_source, :paywalled, :assessment, 'new', :now, :now, NULL, NULL
+         :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, :closes_at, :apply_url, :location, :board_match_score, :board_match_source, :paywalled, :visible_browser_only, :assessment, 'new', :now, :now, NULL, NULL
        )`,
     ).run(params);
     return { key, inserted: true, reappeared: false };
@@ -336,6 +339,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
        -- A scan whose card omits the location keeps the one a detail read found (PANT-3060).
        location = coalesce(:location, location),
        paywalled = :paywalled,
+       visible_browser_only = :visible_browser_only,
        -- A score another board gave this gig (its listing merged here) stays
        -- when this source's own scan carries none (PANT-1961).
        board_match_score = CASE WHEN :board_match_score IS NULL AND board_match_source IS NOT NULL AND board_match_source <> source_id
@@ -379,6 +383,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     apply_url: params.apply_url,
     location: params.location,
     paywalled: params.paywalled,
+    visible_browser_only: params.visible_browser_only,
     board_match_score: params.board_match_score,
     board_match_source: params.board_match_source,
     assessment: params.assessment,

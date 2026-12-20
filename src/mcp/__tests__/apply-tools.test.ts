@@ -302,3 +302,39 @@ it("the overview, Today and the boards view count the same stuck applications (P
   const boards = parseJsonResult(await callTool("get_source_health")) as { stuckCount: number; sources: { stuckIssues: unknown[] }[] };
   expect([overview.stuckCount, today.stuckCount, boards.stuckCount, boards.sources.flatMap((s) => s.stuckIssues).length]).toEqual([2, 2, 2, 2]);
 });
+
+it("open_today carries the stuck band and keeps stuck issues out of Needs you (PANT-3098)", async () => {
+  saveConfig(validConfigDoc({ sources: [{ id: "example-board", enabled: true }] }));
+  recordScan([{ sourceId: "example-board", gigs: [
+    makeGig({ sourceId: "example-board", externalId: "4000003", title: "Staff Platform Engineer", company: "Example Robotics", url: "https://job-boards.greenhouse.io/examplerobotics/jobs/4000003" }),
+  ] }]);
+  const gigKey = "example-board:4000003";
+  const at = new Date(Date.now() - 5 * 60_000).toISOString();
+  const db = getDb();
+  db.prepare(`INSERT INTO apply_browser_reports(report_id,platform,gig_key,observed_at,status,reason)
+    VALUES ('band','greenhouse',?,?,'blocked','captcha')`).run(gigKey, at);
+  db.prepare(`INSERT INTO apply_browser_reports(report_id,platform,gig_key,observed_at,status,reason)
+    VALUES ('gone','greenhouse','example-board:missing',?,'blocked','sign-in')`).run(at);
+  const writes = () => db.prepare("SELECT total_changes() AS n").get()?.n;
+  const before = writes();
+
+  const result = await callTool("open_today");
+  expect(writes()).toBe(before);
+  expect((result.content as { text: string }[])[0]!.text).toMatch(/^Today pulse: 2 stuck application\(s\)/);
+  const view = result.structuredContent as {
+    stuckCount: number; openIssuesCount: number;
+    stuck: { count: number; items: Record<string, unknown>[] };
+    openIssues: { context: { kind?: string } | null }[];
+  };
+  expect(view.stuck.count).toBe(2);
+  expect(view.stuckCount).toBe(2);
+  const byKey = Object.fromEntries(view.stuck.items.map((i) => [i.gigKey, i]));
+  expect(byKey[gigKey]).toMatchObject({
+    kind: "stuck-application", state: "stuck", reason: "captcha", applyPlatform: "greenhouse", foundOn: "example-board",
+    role: "Staff Platform Engineer", company: "Example Robotics", gigFound: true,
+  });
+  expect(byKey[gigKey]!.ageMs as number).toBeGreaterThanOrEqual(5 * 60_000);
+  expect(byKey["example-board:missing"]).toMatchObject({ role: "example-board:missing", company: "Gig not found", gigFound: false, reason: "sign-in" });
+  expect(view.openIssues.filter((i) => i.context?.kind === "stuck-application")).toEqual([]);
+  expect(view.openIssuesCount).toBe(view.openIssues.length);
+});
