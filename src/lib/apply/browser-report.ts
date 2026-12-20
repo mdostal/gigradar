@@ -166,7 +166,7 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
       ? ownerActionFor(input.gigKey, observed, blocked?.reason ?? "needs-answer", input.platform, blocked?.detail, db)
       : {};
     if (input.status === "blocked" || input.status === "needs-answer" || input.status === "filled") {
-      sweepStuck(now, { db, config: opts.config });
+      sweepStuck(now, { db, config: opts.config, reporting: true });
     }
     return { queueId, replayed: false, ...action, ...(limitObservation ? { limitObservation } : {}) };
   });

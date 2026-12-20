@@ -80,10 +80,10 @@ function episodes(now: Clock, opts: DbOption, gigKey?: string) {
       (g.status = 'ignored' AND length(trim(g.outcome_note)) > 0) AS ignored
     FROM evidence e LEFT JOIN gigs g ON g.key = e.gig
     WHERE (? IS NULL OR e.gig = ?)
-      AND NOT EXISTS (SELECT 1 FROM stuck_work w WHERE w.gig_key=e.gig AND w.state='abandoned'
+      AND NOT EXISTS (SELECT 1 FROM stuck_work w WHERE w.gig_key=e.gig AND w.state='abandoned' AND w.updated_at<=?
         AND julianday(e.at)<=julianday(w.updated_at))
     ORDER BY julianday(at), e.status IN ('filled','submitted'), e.source = 'report'
-  `).all(gigKey ?? null, gigKey ?? null) as unknown as Evidence[];
+  `).all(gigKey ?? null, gigKey ?? null, new Date(now).toISOString()) as unknown as Evidence[];
   const current = new Map<string, StuckItem>();
   const ignored = new Set<string>();
   let malformed = false;
@@ -165,7 +165,7 @@ function issueFor(item: StuckItem) {
   };
 }
 
-export function sweepStuck(now: Clock, opts: DbOption & { config?: Settings } = {}) {
+export function sweepStuck(now: Clock, opts: DbOption & { config?: Settings; reporting?: boolean } = {}) {
   const db = opts.db ?? getDb();
   const stamp = { db, now: new Date(now).toISOString() };
   return withTransaction(db, () => {
@@ -174,7 +174,9 @@ export function sweepStuck(now: Clock, opts: DbOption & { config?: Settings } = 
       const work = workFor(item, db);
       const age = Date.parse(stamp.now) - Date.parse(work?.updated_at ?? item.since);
       const closed = postingClosed(item.gigKey, stamp.now, db);
-      if (closed || age >= (opts.config?.apply?.stuckAutoAbandonDays ?? 7) * 86400000) {
+      // A late browser observation must be replayable. Reporting raises
+      // flags and reopens work, but never finishes queue items itself.
+      if (!opts.reporting && (closed || age >= (opts.config?.apply?.stuckAutoAbandonDays ?? 7) * 86400000)) {
         const reason = closed ? "posting-closed" : "unattended";
         transition(item, { via: "sweep", state: "abandoned", reason }, stamp);
         persistIssue({ source: "apply", severity: "warning", title: "Application automatically abandoned",
