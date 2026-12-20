@@ -98,6 +98,7 @@ const SHORTLIST = {
       weeklyHours: 20, remote: true, firstSeen: NOON, draftStatus: "draft", pick: true,
       compAnomaly: { status: "below-floor" },
       scamAlert: { verdict: "caution", userDisposition: null },
+      scamBadge: { label: "Verify company", tone: "warn", title: "New domain: registered last week" },
     },
     {
       key: "boardb:2", title: "Data Engineer", company: null, sourceId: "boardb", url: "https://jobs.invalid/2",
@@ -119,6 +120,7 @@ const GIG = {
   tier: "yellow",
   band: "near-band",
   scamAlert: { verdict: "high_risk", userDisposition: null },
+  scamBadge: { label: "Scam risk", tone: "danger", title: "Asks for a fee: onboarding fee" },
   gate: {
     pass: false,
     groupLabel: "Group one",

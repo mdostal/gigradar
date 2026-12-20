@@ -68,7 +68,11 @@ function renderDraft() {
   var head = h("header", { class: "detail-head" },
     h("h1", null, gig.title || v.gigKey),
     h("p", { class: "muted" }, [gig.company, gig.sourceId, "drafted " + fmtDate(d.generatedAt)].filter(Boolean).join(" · ")),
-    d.content.warnings ? h("p", { class: "warn" }, d.content.warnings.join(", ")) : null,
+    d.content.warnings && d.content.warnings.length
+      ? h("div", { class: "callout callout-warn", role: "note" },
+          h("strong", null, d.content.warnings.length === 1 ? "Check before you send" : "Check these before you send"),
+          h("ul", null, d.content.warnings.map(function (w) { return h("li", null, w); })))
+      : null,
     d.content.sanitizedChanges ? h("p", { class: "muted" }, "Text normalized for delivery. Review the saved wording.") : null,
     h("div", { class: "badges" }, badge(d.status, statusKind), d.content.applicationShape ? badge(d.content.applicationShape) : null),
     h("div", { class: "row-actions" },

@@ -1,0 +1,16 @@
+id: pitch
+epic: reverse-offer-outreach
+title: Preview and approve a private pitch for one company
+status: pending
+depends_on: [candidates]
+description: |
+  As an owner I can select a linked role and recipient, preview how my
+  configured positioning and retainer address the role, revise the template
+  in private config, then approve or reject this company's pitch.
+acceptance_criteria:
+  - Positioning and retainer terms live only in owner config. Missing fields explain what to configure without invented copy.
+  - Only the local owner preview renders the draft before approval. Persist references and revisions only.
+  - A changed recipient, company, role or config invalidates approval. Reject closes without contacting anyone.
+verification:
+  - Generate synthetic sentinel values at test time. Assert preview contains them and database, logs, errors, config tool responses and diffs do not.
+  - Change terms between preview and approval and verify a fresh preview is required. Assert zero plugin calls.

@@ -182,3 +182,53 @@ export async function recallAnswersFromMemory(query?: string, opts: DbOption & P
   }
   return [...local, ...extra];
 }
+
+/**
+ * Every saved answer for the owner to review: the ones the owner has not
+ * confirmed first (an agent's candidate, or a row with no provenance), then
+ * the confirmed ones, each group by topic. Career-tree rules are left out:
+ * they are JSON for the tree, not answers to a form question.
+ */
+export function listAnswersForReview(opts: DbOption = {}): ApplicantAnswer[] {
+  return listApplicantAnswers(opts)
+    .filter((a) => a.category !== PROFILE_RULE_CATEGORY)
+    .sort((x, y) => Number(x.savedBy === "owner") - Number(y.savedBy === "owner") || x.topic.localeCompare(y.topic));
+}
+
+/**
+ * The owner confirms one saved answer from an owner surface (the dashboard's
+ * /answers page). No MCP tool calls this: an agent can save a candidate
+ * (remember_answer, always savedBy "agent") and send the owner to the page,
+ * but only the owner turns it into an owner-confirmed answer.
+ *
+ * `seen` is the answer text the owner was shown. Without `edited` the saved
+ * answer is confirmed as it stands, and only if it still reads exactly
+ * `seen`: an answer replaced after the page was rendered is never confirmed
+ * unseen. With `edited`, the owner's own text replaces the answer and is
+ * saved confirmed. Throws when the topic is not saved or the text changed.
+ */
+export function confirmAnswer(
+  topic: string,
+  input: { seen: string; edited?: string },
+  opts: DbOption & { now?: string } & Pick<MemoryOptions, "config" | "raise"> = {},
+): ApplicantAnswer {
+  const key = normalizeTopic(topic);
+  const current = listApplicantAnswers({ db: opts.db }).find((a) => a.topic === key);
+  if (!current) throw new Error(`answer memory: no saved answer for "${key}"`);
+  if (current.answer !== input.seen.trim()) {
+    throw new Error(`answer memory: the answer for "${key}" changed since it was shown; review it again`);
+  }
+  const edited = input.edited?.trim();
+  const changed = edited !== undefined && edited !== current.answer;
+  return rememberAnswer(
+    {
+      topic: key,
+      question: current.question,
+      answer: changed ? edited : current.answer,
+      category: current.category ?? undefined,
+      source: changed ? "owner (edited on /answers)" : "owner (confirmed on /answers)",
+      savedBy: "owner",
+    },
+    opts,
+  );
+}
