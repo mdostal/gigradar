@@ -1006,6 +1006,20 @@ CREATE INDEX IF NOT EXISTS idx_platform_limit_observations
 -- (dedupe_key = limit_type:platform:gig_key:window_start); a claim retried
 -- many times in one window writes one row. detail is our own words, never
 -- third-party page text.
+CREATE TABLE IF NOT EXISTS apply_reservations (
+  id INTEGER PRIMARY KEY,
+  gig_key TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  level_id TEXT,
+  local_day TEXT NOT NULL,
+  lane TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('live','consumed','released','expired'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_apply_live_gig ON apply_reservations(gig_key) WHERE state='live';
+CREATE INDEX IF NOT EXISTS idx_apply_live_expiry ON apply_reservations(expires_at) WHERE state='live';
+
 CREATE TABLE IF NOT EXISTS apply_hold_events (
   id           INTEGER PRIMARY KEY,
   at           TEXT NOT NULL,

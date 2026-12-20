@@ -991,6 +991,8 @@ export interface PlatformRateLimit {
 
 /** Multi-run daily pacing settings (`Config.apply.pacing`). Every field is optional with 4x/day paced defaults. */
 export interface ApplyPacingConfig {
+  dailyTarget?: number;
+  levelCeilings?: Record<string, number>;
   /** How many daily slices to spread each platform's effective daily budget across (1-12). Default 4. */
   runsPerDay?: number;
   /** Spread each platform's daily budget across runs instead of draining the whole day in one batch. Default true. */

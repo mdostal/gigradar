@@ -341,6 +341,8 @@ export const PlatformRateLimitSchema = z
 
 export const ApplyPacingConfigSchema = z
   .object({
+    dailyTarget: z.number().int().min(1).max(500).optional(),
+    levelCeilings: z.record(z.string().min(1), z.number().int().min(0).max(500)).optional(),
     runsPerDay: z.number().int().min(1).max(12).optional(),
     spreadAcrossRuns: z.boolean().optional(),
     carryoverUnused: z.boolean().optional(),
