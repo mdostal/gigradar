@@ -44,6 +44,7 @@ gigs.
 | To record something they sent themselves | `mark_draft_submitted`, or `record_application` when there is no draft |
 | Real status back from the boards | `reconcile_statuses`, or `list_trackers` with `import_tracker_rows` from a signed-in browser |
 | Numbers and charts | `get_metrics`, drawn as a T3 visual reply |
+| What is stuck, or what they need to do now | `open_today` (stuck applications first, with count and rows, then the other open issues; read only) |
 | What is waiting on them | `list_application_due`, `list_pipeline`, `list_issues` |
 | To clear or retry a problem | `resolve_issue`, `retry_source`, `get_source_health` |
 | The weekly account review | `get_weekly_review` |

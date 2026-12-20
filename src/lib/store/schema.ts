@@ -962,6 +962,31 @@ CREATE TABLE IF NOT EXISTS apply_platform_holds (
   updated_at TEXT NOT NULL
 ) STRICT;
 
+-- PANT-3120: what a platform's own page said about its limit, seen in the
+-- owner's visible browser (report_browser_apply or record_platform_limit).
+-- Evidence only: nothing reads it for a budget yet. A row out of bounds is
+-- kept with status 'rejected' and its reason; clearing is audited on the
+-- row (status 'cleared', status_reason, status_changed_at). The SQL column
+-- is limit_window because WINDOW is an SQLite keyword; the API says window.
+-- notice_text is third-party page text, capped at 1000 characters.
+CREATE TABLE IF NOT EXISTS platform_limit_observations (
+  id                INTEGER PRIMARY KEY,
+  platform          TEXT NOT NULL,
+  value             INTEGER,
+  limit_window      TEXT NOT NULL CHECK (limit_window IN ('day', 'week', 'month')),
+  kind              TEXT NOT NULL CHECK (kind IN ('discovered', 'hit')),
+  found_at          TEXT NOT NULL,
+  reset_at          TEXT,
+  notice_text       TEXT NOT NULL,
+  feeder            TEXT NOT NULL CHECK (feeder IN ('browser-report', 'agent-record')),
+  status            TEXT NOT NULL CHECK (status IN ('valid', 'rejected', 'cleared', 'expired')),
+  status_reason     TEXT,
+  status_changed_at TEXT
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_platform_limit_observations
+  ON platform_limit_observations(platform, kind, found_at DESC);
+
 -- Browser observations are retried by report ID. Budget readings expire and
 -- stay separate from the submission-based local rolling cap.
 CREATE TABLE IF NOT EXISTS apply_browser_reports (
