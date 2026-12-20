@@ -66,6 +66,7 @@ function renderShortlist() {
     v.groups.length > 1
       ? select([{ value: "", label: "All groups" }].concat(v.groups.map(function (x) { return { value: x.id, label: x.label }; })), f.groupId || "", function (x) { setFilter("groupId", x); }, "Group")
       : null,
+    levelFilter(v, f.levelId, function (x) { setFilter("levelId", x); }),
     select([{ value: "", label: "Any tier" }].concat(TIERS.map(function (t) { return { value: t, label: t }; })), f.tier || "", function (x) { setFilter("tier", x); }, "Tier"),
     select([{ value: "", label: "Any status" }].concat(STATUSES.map(function (s) { return { value: s, label: s }; })), f.status || "", function (x) { setFilter("status", x); }, "Status"),
     v.rankBuckets.length
@@ -107,7 +108,7 @@ function renderShortlist() {
 
 function hasFilters() {
   var f = state.filters;
-  return !!(f.tier || f.status || f.search || f.rankBucket || f.groupId);
+  return !!(f.levelId || f.tier || f.status || f.search || f.rankBucket || f.groupId);
 }
 
 function tile(label, count, kind, onclick) {
@@ -143,7 +144,7 @@ function shortlistRow(r, v, reload) {
         r.pick ? badge("Top pick", "pick") : null,
         [r.company, r.sourceId, "seen " + fmtDate(r.firstSeen)].concat(scoreParts(r)).filter(Boolean).join(" · ")),
       (r.compAnomaly || r.scamBadge) ? h("div", { class: "flags" }, advisoryBadges(r, r.scamBadge)) : null),
-    h("td", { "data-label": "Tier" }, r.tier ? badge(r.tier, r.tier) : badge("untiered"), " ", badge(r.band, r.band === "in-band" ? null : "muted")),
+    h("td", { "data-label": "Tier" }, gigLevelPill(v, r), " ", r.tier ? badge(r.tier, r.tier) : badge("untiered"), " ", badge(r.band, r.band === "in-band" ? null : "muted")),
     h("td", { "data-label": "Rate", class: r.rate ? null : "is-empty" }, fmtRate(r.rate), r.weeklyHours ? h("div", { class: "muted small" }, r.weeklyHours + " h/wk") : null),
     h("td", { "data-label": "Bucket", class: (v.rankBuckets && v.rankBuckets.length) || (r.rankBucket && r.rankBucket.bucket) ? null : "is-empty" }, bucketSelect(r.key, r.rankBucket, v.rankBuckets, groupId, reload)),
     h("td", { "data-label": "Status" }, statusSelect(r.key, r.title, r.status, reload)),

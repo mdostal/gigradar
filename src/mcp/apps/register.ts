@@ -127,6 +127,7 @@ export function registerApps(server: McpServer): void {
       inputSchema: {
         view: z.enum(["today", "all"]).optional().describe("\"today\" (default): today's picks first, the group's hide-out-of-band default. \"all\": every gig."),
         groupId: z.string().optional().describe("Scope to this GroupConfig.id. Omit for every group."),
+        levelId: z.string().optional().describe("Configured priority level id, or _none for No level."),
         tier: z.enum(GIG_TIER_VALUES).optional().describe("Start filtered to this tier."),
         status: z.enum(GIG_STATUS_VALUES).optional().describe("Start filtered to this pipeline status."),
         search: z.string().optional().describe("Start filtered by this title/company text."),
