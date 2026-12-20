@@ -441,7 +441,8 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
         const span = WINDOW_DAYS[name] * DAY_MS;
         const times = platformSubmissionTimes(platform, new Date(nowMs - span).toISOString(), { db });
         if (times.length + inFlight < w.limit) continue;
-        const freeing = times[times.length - w.limit];
+        // The slot frees when enough of the counted submissions age out; in-flight ones have no time yet.
+        const freeing = times[Math.max(0, times.length + inFlight - w.limit)];
         const detail = `${platform}: ${times.length} of ${w.limit} applications in the last ${WINDOW_DAYS[name]} days (limit from observation ${w.observationId})` +
           (inFlight > 0 ? `, ${inFlight} in progress` : "");
         reached.push({
