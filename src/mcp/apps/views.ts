@@ -19,6 +19,7 @@ import { getInterviewPrep } from "../../lib/store/prep.js";
 import type { DraftStatus, GigStatus, StoredGig } from "../../lib/store/types.js";
 import type { MatchBand, RankBucketAssignment, ScamAlertSummary, Tier } from "../../lib/types.js";
 import { evaluateScamAlertGate, getCounterpartyVerificationForGig } from "../../lib/forensics/counterparty-vet.js";
+import { scamAlertBadge, type ScamAlertBadge } from "../../lib/forensics/scam-alert-badge.js";
 import { getDraftView, type DraftView } from "../tools/drafts.js";
 import { gateViewFor, queryGigs, statusSummary, type GateView, type ListGigsArgs } from "../tools/gigs.js";
 import { notFound } from "../tool-kit.js";
@@ -68,6 +69,8 @@ export interface ShortlistRow {
   boardMatchSource: string | null;
   compAnomaly?: StoredGig["compAnomaly"];
   scamAlert?: ScamAlertSummary;
+  /** The badge the app shows for `scamAlert` (same text and tone as the dashboard). */
+  scamBadge?: ScamAlertBadge;
   rate: StoredGig["rate"] | null;
   weeklyHours: number | null;
   remote: boolean | null;
@@ -116,8 +119,13 @@ function configGroups(raw: Record<string, unknown>): { id: string; label: string
   });
 }
 
-function toRow(g: StoredGig, groupId: string | undefined, rankGroupId: string | undefined, drafts: Map<string, DraftStatus>, picks: Set<string>): ShortlistRow {
+/** The gig's counterparty warning and its badge, or nothing when there is no warning. */
+function scamFields(g: StoredGig): { scamAlert?: ScamAlertSummary; scamBadge?: ScamAlertBadge } {
   const scamAlert = evaluateScamAlertGate(getCounterpartyVerificationForGig(g)).warning ?? undefined;
+  return scamAlert ? { scamAlert, scamBadge: scamAlertBadge(scamAlert) } : {};
+}
+
+function toRow(g: StoredGig, groupId: string | undefined, rankGroupId: string | undefined, drafts: Map<string, DraftStatus>, picks: Set<string>): ShortlistRow {
   return {
     key: g.key,
     title: g.title,
@@ -132,7 +140,7 @@ function toRow(g: StoredGig, groupId: string | undefined, rankGroupId: string | 
     boardMatchScore: g.boardMatchScore ?? null,
     boardMatchSource: g.boardMatchScore !== undefined ? g.boardMatchSource ?? g.sourceId : null,
     ...(g.compAnomaly ? { compAnomaly: g.compAnomaly } : {}),
-    ...(scamAlert ? { scamAlert } : {}),
+    ...scamFields(g),
     rate: g.rate ?? null,
     weeklyHours: g.weeklyHours ?? null,
     remote: g.remote ?? null,
@@ -203,6 +211,8 @@ export interface GigDetailView {
   ignoreReasons: string[];
   draftStatus: DraftStatus | null;
   prep: ReturnType<typeof getInterviewPrep> | null;
+  scamAlert?: ScamAlertSummary;
+  scamBadge?: ScamAlertBadge;
 }
 
 /** The Gig detail app's payload: the gig (no `raw`), its per-rule gate verdict, rank bucket, draft status and prep packet. */
@@ -223,6 +233,7 @@ export function gigDetailView(key: string, groupId?: string): GigDetailView {
     ignoreReasons: ignoreReasonChips(rawConfig),
     draftStatus: getDraft(key)?.status ?? null,
     prep: getInterviewPrep(key) ?? null,
+    ...scamFields(found),
   };
 }
 

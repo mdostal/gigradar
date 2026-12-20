@@ -49,7 +49,7 @@ export function NavHeader({ issuesBadge = null }: { issuesBadge?: IssuesBadgeInf
                 href={link.href}
                 aria-current={active ? "page" : undefined}
                 className={[
-                  "flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium transition-colors motion-reduce:transition-none sm:px-2.5 sm:text-sm",
+                  "flex min-h-9 shrink-0 max-sm:min-h-11 items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium transition-colors motion-reduce:transition-none sm:px-2.5 sm:text-sm",
                   active
                     ? "bg-brand-accent/15 text-theme-text ring-1 ring-inset ring-brand-accent/40"
                     : "text-brand-text-dim hover:bg-brand-bg-elevated hover:text-brand-text",

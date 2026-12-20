@@ -34,15 +34,15 @@ export default async function ProfilePage() {
     <main className="mx-auto max-w-4xl p-4 sm:p-6">
       <h1 className="font-theme-heading text-2xl font-bold tracking-tight text-theme-text">Career profile</h1>
       <p className="my-2">
-        <a href="/profile/interview" className="underline">
+        <a href="/profile/interview" className="inline-block py-0.5 underline">
           Deepen it with a career interview
         </a>
         {" · "}
-        <a href="/profile/review" className="underline">
+        <a href="/profile/review" className="inline-block py-0.5 underline">
           Review what episodes added
         </a>
         {" · "}
-        <a href="/profile/growth" className="underline">
+        <a href="/profile/growth" className="inline-block py-0.5 underline">
           Career growth
         </a>
       </p>
