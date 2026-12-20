@@ -173,9 +173,13 @@ export function registerApplicationTools(server: McpServer): void {
     inputSchema: {
       gigKey: z.string().trim().min(1),
       stage: z.enum(RECORDABLE_STAGES),
+      scam: z.object({
+        reason: z.string().trim().min(1).max(500),
+        exposed: z.array(z.enum(["phone", "email", "resume", "address", "name", "id", "bank", "other", "unknown"])),
+      }).optional().describe("For withdrawn only. Give the scam reason and categories exposed, never the actual values."),
       at: z.iso.datetime({ offset: true }).optional().describe("When it happened, with timezone. Defaults to now."),
       note: z.string().trim().min(1).max(500).optional().describe("What backs it, such as where you withdrew. Never an answer or a secret."),
     },
     annotations: WRITE_IDEMPOTENT,
-  }, ({ gigKey, stage, at, note }) => runTool(() => recordApplicationStage(gigKey, stage, at, note)));
+  }, ({ gigKey, stage, at, note, scam }) => runTool(() => recordApplicationStage(gigKey, stage, at, note, { scam })));
 }
