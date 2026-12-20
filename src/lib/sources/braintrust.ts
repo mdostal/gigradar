@@ -1,3 +1,4 @@
+import { braintrustCompany } from "./braintrust-company.js";
 import type { Source } from "./source.js";
 import type { Gig, SourceConfig } from "../types.js";
 import { registerSource } from "./source.js";
@@ -108,7 +109,7 @@ function toGig(job: BraintrustJobListItem): Gig {
     sourceId: "braintrust",
     externalId: String(job.id),
     title: job.title,
-    company: job.employer?.name,
+    company: braintrustCompany(job),
     // The real per-listing page — confirmed live to 200 and to render the
     // matching job client-side, never a search/listing URL.
     url: `${JOB_URL_BASE}${job.id}/`,
