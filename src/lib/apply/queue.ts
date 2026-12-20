@@ -30,6 +30,7 @@ import {
   platformSubmissionTimes,
   recordHoldEvent,
   reconcileSubmittedApplyItems,
+  reconcileRecordedApplications,
   recoverStaleApplyItems,
   releaseStaleDuplicatePending,
   setPlatformHold,
@@ -388,6 +389,7 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
     markInterruptedAttempts(now, 0, { db, queueIds: recovered.map((i) => i.id) });
     markInterruptedAttempts(now, input.leaseMs ?? DEFAULT_APPLY_LEASE_MS, { db, detached: true });
     reconcileSubmittedApplyItems(now, { db });
+    reconcileRecordedApplications(now, { db });
     releaseStaleDuplicatePending(now, { db });
 
     const limit = effectivePlatformLimit(platform, config, { db, now });
