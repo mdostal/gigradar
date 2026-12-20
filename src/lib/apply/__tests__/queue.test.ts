@@ -9,7 +9,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordApplication } from "../../store/applications.js";
 import { closeDb, getDb } from "../../store/db.js";
-import { recordScan } from "../../store/gigs.js";
+import { recordScan, setPriorityLevel } from "../../store/gigs.js";
 import {
   enqueueApplication,
   extendApplyLease,
@@ -17,6 +17,8 @@ import {
   getApplyAttempt,
   getApplyItem,
   getPlatformHold,
+  markApplyItemNeedsCheck,
+  peekOrderedApplyItems,
   listApplyAttempts,
   listApplyQueue,
   startApplyAttempt,
@@ -30,6 +32,7 @@ import { findDuplicateApplication } from "../dedupe.js";
 import {
   DEFAULT_PLATFORM_RATE_LIMITS,
   nextApplyItem,
+  listApplyBatch,
   platformDailyCap,
   platformForUrl,
   recordApplyResult,
@@ -657,5 +660,61 @@ describe("platformForUrl", () => {
     ["not a url", "unknown"],
   ])("%s -> %s", (url, platform) => {
     expect(platformForUrl(url)).toBe(platform);
+  });
+});
+
+describe("priority claim and batch", () => {
+  const priorityLevels = ["oak", "ash", "elm"].map(id => ({ id, label: id.toUpperCase() }));
+  const now = at(0);
+  const platform = "greenhouse";
+  function add(id: string, levelId: string | null, draft = false, pay = 100000) {
+    const gig = { employmentType: "full-time" as const, sourceId: "src", externalId: id, company: "Firm " + id, title: id,
+      url: "https://example.test/jobs/" + id, rate: { unit: "year" as const, max: pay } };
+    recordScan([{ sourceId: "src", gigs: [gig] }], { db, now });
+    const item = enqueue(id, platform, { hasDraft: draft, payTop: pay });
+    setPriorityLevel(item.gigKey, { source: "manual", levelId, reasons: [] }, { db });
+    return item;
+  }
+
+  it("matches successive claims across checks, floor, levels, pacing and missing gigs", () => {
+    const config = {
+      ...cfg({ priorityLevels }),
+      groups: [{ id: "demo", label: "Demo", needs: { freshStageOnly: false, remoteOnly: false,
+        engagementProfiles: [{ id: "demo", label: "Demo", types: ["full-time" as const], rateUnit: "year" as const,
+          minRate: 90000, highRate: 150000, maxHours: 40, maxHoursAtHighRate: 40, privateFloor: 80000 }] } }],
+    };
+    add("low", "elm", true, 200000);
+    add("high", "oak");
+    add("plain", "ash");
+    add("draft", "ash", true);
+    add("below", "oak", true, 30000);
+    enqueue("missing");
+    markApplyItemNeedsCheck(add("check", null).id, { db });
+    const expected = ["check", "high", "draft", "plain", "low", "missing", "below"].map(id => "src:" + id);
+    const batch = listApplyBatch(config, {}, { db, now });
+    expect(batch.items.map(i => i.gigKey)).toEqual(expected);
+    expect(batch.items[1]).toMatchObject({ levelId: "oak", levelLabel: "OAK" });
+    expect(expected.map(() => nextApplyItem({ platform, config, now }, { db }).item?.gigKey)).toEqual(expected);
+  });
+
+  it("skips live leases, retries and unleveled holds before ranking, then stops at budget", () => {
+    const config = cfg({ priorityLevels, unleveled: "hold", rateLimits: { greenhouse: { perDay: 1 } } });
+    add("leased", "oak");
+    add("later", "oak");
+    add("none", null);
+    add("second", "elm");
+    add("first", "ash");
+    db.exec("CREATE TABLE IF NOT EXISTS stuck_work(gig_key TEXT, state TEXT, lease_until TEXT)");
+    db.prepare("INSERT INTO stuck_work(gig_key,state,lease_until) VALUES ('src:leased','owner-cleared',?)").run(at(1));
+    db.prepare("UPDATE apply_queue SET not_before=? WHERE gig_key='src:later'").run(at(1));
+    const rankKey = vi.fn(() => [1]);
+    peekOrderedApplyItems({ config, now, rankKey }, { db });
+    expect(rankKey).toHaveBeenCalledTimes(2);
+    const batch = listApplyBatch(config, {}, { db, now });
+    expect(batch.items.map(i => i.gigKey)).toEqual(["src:first"]);
+    expect(batch.skipped).toContainEqual({ gigKey: "src:none", reason: "unleveled: held by config" });
+    expect(batch.budgets).toEqual([{ platform, cap: 1, remaining: 1, holdUntil: null }]);
+    expect(nextApplyItem({ platform, config, now }, { db }).item?.gigKey).toBe("src:first");
+    expect(nextApplyItem({ platform, config, now }, { db }).item).toBeNull();
   });
 });

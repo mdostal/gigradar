@@ -20,6 +20,7 @@ import { inviteFromMail, parseCalendarInvite } from "../inbox/interview-invite.j
 import { ingestInvite } from "../apply/interview-rounds.js";
 import { closeApplyItemsForRecordedSubmission } from "./apply-queue.js";
 import { getDb, withTransaction } from "./db.js";
+import { projectMailOutcomes } from "./unified-inbox.js";
 import { listGigs, setOutcome, setStatus, type DbOption } from "./gigs.js";
 import { toScamAlertSummary, verifyCounterpartySync } from "../forensics/counterparty-vet.js";
 import type { ScamAlertSummary } from "../types.js";
@@ -332,6 +333,13 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
       }
     }
   });
+  // The unified inbox reads what the sweep decided above and changes none of it (PANT-3193).
+  // A failure there must not fail the sweep; the next sweep projects again.
+  try {
+    projectMailOutcomes({ mailbox, messages }, { db });
+  } catch (e) {
+    console.warn(`unified inbox: mail projection failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
 }
 
 export function listInboxFollowups(gigs: Gig[], includeUnlinked = true, opts: DbOption = {}) {
@@ -443,4 +451,17 @@ export function finishInboxLead(
     UPDATE inbox_followups SET lead_state = ?
     WHERE mailbox = ? AND message_id = ? AND lead_state = 'pending'
   `).run(state, lead.mailbox, lead.messageId).changes > 0;
+}
+
+/** Historical replies include threads since answered. Exclude message content and mailbox identifiers. */
+export function listDayMailEvents(start: string, end: string, opts: DbOption = {}) {
+  const db = opts.db ?? getDb();
+  return db.prepare(`SELECT gig_key AS gigKey, received_at AS receivedAt,
+      CASE WHEN mail_outcome IN ('interview','closed','rejection') THEN mail_outcome ELSE 'reply' END AS outcome
+    FROM inbox_followups WHERE received_at >= ? AND received_at < ? AND gig_key IS NOT NULL
+      AND (mail_outcome IN ('interview','closed','rejection','assessment','offer')
+        OR (kind='waiting-on-me' AND coalesce(mail_outcome,'') <> 'confirmation'))
+    ORDER BY received_at, gig_key`).all(Date.parse(start), Date.parse(end)) as {
+      gigKey: string; receivedAt: number; outcome: "interview" | "closed" | "rejection" | "reply";
+    }[];
 }

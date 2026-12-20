@@ -5,6 +5,7 @@ import { saveConfig } from "../../lib/config/save.js";
 import { enqueueGigForApply } from "../../lib/apply/apply-loop.js";
 import { checkCompanySlot, lockCompanyRoles, planCompanySlots, rebalanceAllCompanySlots } from "../../lib/apply/company-slots.js";
 import { nextApplyItem } from "../../lib/apply/queue.js";
+import { peekOrderedApplyItems } from "../../lib/store/apply-queue.js";
 import { getDb } from "../../lib/store/db.js";
 import { listApplyQueue, recordApplication, recordScan, saveDraft } from "../../lib/store/index.js";
 import { upsertCompany } from "../../lib/store/people.js";
@@ -293,6 +294,19 @@ it.each(["expired", "abandoned"])("releases a stuck lock when %s and counts a li
     { gigKey: next, slotState: "locked", rationale: "released: the top role here is stuck (Role first)" },
   ]);
   expect(checkCompanySlot(next, employer, config, { now }).allowed).toBe(true);
+});
+
+it("logs a spent employer cap on claim only, leaving ordered previews read-only", () => {
+  const sent = levelRole("third", 0.5);
+  const waiting = levelRole("first", 1);
+  enqueueGigForApply(waiting, { config: one });
+  recordApplication({ ...details, gigKey: sent, submittedAt: new Date().toISOString() });
+  const events = () => getDb().prepare("SELECT employer_key,limit_type FROM apply_hold_events").all();
+  const input = { platform: "greenhouse", config: one };
+  expect(peekOrderedApplyItems(input).skipped.map(row => row.gigKey)).toContain(waiting);
+  expect(events()).toEqual([]);
+  expect(nextApplyItem(input).item).toBeNull();
+  expect(events()).toEqual([{ employer_key: "fablequill", limit_type: "employer-cap" }]);
 });
 
 it("claims from twenty siblings", () => {

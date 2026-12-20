@@ -58,7 +58,7 @@ function boardsStuck(items, count) {
   var shown = all ? items : items.slice(0, BOARDS_STUCK_CARDS);
   var rest = items.length - shown.length;
   return h("section", { class: "section stuck-band", "aria-label": "Stuck applications" },
-    h("h2", { class: "stuck-band-head" }, fmtCount(count) + (count === 1 ? " application stuck." : " applications stuck.") + " Each one needs you."),
+    h("h2", { class: "stuck-band-head" }, h("span", { "data-metric": "stuck-open" }, fmtCount(count)), (count === 1 ? " application stuck." : " applications stuck.") + " Each one needs you."),
     h("div", { class: "boards-stuck" }, shown.map(function (item) { return stuckCard(item, boardsCardOpts(item)); })),
     rest > 0
       ? h("button", {
@@ -98,9 +98,11 @@ function boardsLightModel(b) {
     label: b.label,
     light: b.light,
     cause: b.cause,
-    crawl: fmtCount(b.crawled),
-    applied: { n: b.applied, known: b.applied != null },
-    openFit: { n: b.openCoverage, known: b.openCoverage != null },
+    crawl: b.light === "no-data" ? "— unknown" : fmtCount(b.crawled),
+    crawled: b.light === "no-data" ? null : b.evidence != null,
+    fullyWorked: b.light === "no-data" ? null : b.fullyWorked,
+    applied: { n: b.applied, known: b.light !== "no-data" && b.applied != null },
+    openFit: { n: b.openCoverage, known: b.light !== "no-data" && b.openCoverage != null },
     fix: b.fix ? BOARDS_FIX[b.fix] || null : null,
   };
 }

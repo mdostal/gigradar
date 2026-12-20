@@ -10,6 +10,14 @@ useIsolatedGigradarHome();
 type Report = { day: string; stuck: number; boards: { platformId: string; light: string; evidence: string | null; fix: string | null }[] };
 
 describe("board health tools", () => {
+  it("opens and reads the same day without saving a snapshot", async () => {
+    writeHandEditedConfig(validConfigDoc());
+    const args = { day: "2025-01-05" };
+    const report = parseJsonResult(await callTool("get_daily_report", args));
+    expect(report).toMatchObject({ ...args, reconstructed: true });
+    expect((await callTool("open_daily_report", args)).structuredContent).toEqual(report);
+    expect(getDb().prepare("SELECT * FROM daily_report_snapshots").all()).toEqual([]);
+  });
   it("charts the selected local week without changing either analytics result", async () => {
     writeHandEditedConfig(validConfigDoc());
     const at = "2026-03-10T04:59:00Z";

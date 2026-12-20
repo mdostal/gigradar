@@ -248,8 +248,10 @@ export const KNOWN_SOURCES: readonly { id: string; label: string; auth: "none" |
  * config-driven fallback second (`cfg.settings.allowedOrigins`) —
  * deliberately the identical shape, not a second invented pattern.
  *
- * Returns `undefined` (never throws) when neither the registry nor the
- * config has an answer — callers already have their own specific
+ * Third, the platform catalogue (`PLATFORM_ORIGINS`, PANT-3192), so a
+ * platform that is not a scan source still resolves to its own allowlist.
+ *
+ * Returns `undefined` (never throws) when none of the three has an answer — callers already have their own specific
  * "no origin allowlist registered" error for that case.
  */
 export function resolveAllowedOrigins(sourceId: string, cfg: SourceConfig): string[] | undefined {
@@ -260,7 +262,10 @@ export function resolveAllowedOrigins(sourceId: string, cfg: SourceConfig): stri
   if (Array.isArray(configured) && configured.length > 0 && configured.every((o) => typeof o === "string")) {
     return configured;
   }
-  return undefined;
+  // PANT-3192: a platform in the catalogue (PLATFORM_ORIGINS, below) that
+  // is not a hand-written adapter. Last, so an owner's configured list for a
+  // custom source keeps deciding, and only an id with no answer gains one.
+  return platformAllowlist(sourceId);
 }
 
 /** Same config-driven fallback shape as resolveAllowedOrigins() above, for the login URL Capture Login navigates to. */
@@ -316,3 +321,115 @@ export function resolveProfileUrl(sourceId: string, cfg: SourceConfig): string |
   const configured = cfg.settings?.profileUrl;
   return typeof configured === "string" && configured.length > 0 ? configured : undefined;
 }
+
+/**
+ * PANT-3192 (M6 unified inbox, story 2). An origin in the platform
+ * catalogue, marked the same way as an address: `verifiedAt` is the ISO
+ * date (YYYY-MM-DD) it was seen live; an entry without one is unverified.
+ * Unverified entries still work, and `list_accounts` reports them.
+ */
+export interface CatalogueOrigin {
+  origin: string;
+  verifiedAt?: string;
+}
+
+const seen = (origin: string, verifiedAt?: string): CatalogueOrigin => (verifiedAt ? { origin, verifiedAt } : { origin });
+
+/** A SOURCE_ORIGINS list in the catalogue's shape, all marked with one date. */
+const fromSource = (sourceId: string, verifiedAt?: string): readonly CatalogueOrigin[] =>
+  (SOURCE_ORIGINS[sourceId] ?? []).map((o) => seen(o, verifiedAt));
+
+/**
+ * One origin allowlist per platform of the fractional and executive
+ * portals (PANT-3192), beside SOURCE_ORIGINS and keyed by
+ * `PlatformDescriptor.id` (src/lib/accounts/platforms.ts). A platform that
+ * is not a scan source still gets one, so a session for it can be scoped
+ * and filtered the same way (`resolveAllowedOrigins()`).
+ *
+ * Rules a test holds (src/lib/sources/__tests__/platform-origins.test.ts):
+ *  - no two platforms' lists overlap, with each other or with
+ *    SOURCE_ORIGINS (exact-or-subdomain, as domainMatchesAllowlist() reads them);
+ *  - no identity-provider origin (SSO_IDP_ORIGINS below) appears in a
+ *    platform's list; Google/Microsoft/LinkedIn sign-in sessions are kept
+ *    as their own entries and never merged into a platform's state;
+ *  - an id also in SOURCE_ORIGINS has the identical list, and a custom-llm
+ *    preset (source-presets.ts) with `allowedOrigins` has the identical
+ *    list, so resolving through the catalogue changes no existing scope.
+ *
+ * Which of these the owner actually has accounts on lives in their own
+ * `accounts` config, never here.
+ */
+export const PLATFORM_ORIGINS: Record<string, readonly CatalogueOrigin[]> = {
+  // Tier 1.
+  btg: [seen("businesstalentgroup.com", "2026-12-20"), seen("businesstalentgroup.my.salesforce-sites.com")],
+  catalant: [seen("gocatalant.com", "2026-12-20"), seen("catalant.com")],
+  // getoperators.co was seen live 2026-12-20 ("hire a fractional executive"),
+  // but that it is the platform meant by "operators" is an assumption, so it
+  // stays unverified until the owner confirms it.
+  operators: [seen("getoperators.co")],
+  shiny: [seen("useshiny.com", "2026-12-20")],
+  braintrust: [seen("usebraintrust.com", "2026-12-20")],
+  gofractional: fromSource("gofractional"),
+  linkedin: [seen("linkedin.com", "2026-12-20")],
+  micro1: [seen("micro1.ai", "2026-12-20")],
+  wellfound: fromSource("wellfound", "2026-12-20"),
+  contra: [seen("contra.com", "2026-12-20")],
+  ateam: fromSource("ateam", "2026-12-20"),
+  // Tier 2.
+  // findsolace.ca redirects to hiresolace.com (seen live 2026-12-20).
+  solace: [seen("hiresolace.com", "2026-12-20"), seen("findsolace.ca", "2026-12-20")],
+  bluwave: [seen("bluwave.net", "2026-12-20")],
+  // Behind a bot checkpoint (HTTP 429) when probed; not seen.
+  chameleon: [seen("chameleoncollective.com")],
+  cerius: [seen("ceriusexecutives.com", "2026-12-20")],
+  // The GigNow pages under ey.com answered with an error page and
+  // gignow.ey.com did not resolve on 2026-12-20; the portal's host is not known.
+  "ey-gignow": [seen("ey.com")],
+  // Behind Cloudflare (HTTP 403) when probed; not seen.
+  toptal: [seen("toptal.com")],
+  // dialecticanet.com redirects to dialectica.io (seen live 2026-12-20).
+  dialectica: [seen("dialectica.io", "2026-12-20"), seen("dialecticanet.com", "2026-12-20")],
+  // begun.co did not answer on 2026-12-20 and begun.io is parked; not seen.
+  begun: [seen("begun.co")],
+  // Behind Cloudflare (HTTP 403) when probed; not seen.
+  interimexecs: [seen("interimexecs.com")],
+};
+
+/** A platform's allowlist as plain origins, or undefined for a platform with none. */
+export function platformAllowlist(platformId: string): string[] | undefined {
+  const list = PLATFORM_ORIGINS[platformId];
+  return list && list.length > 0 ? list.map((o) => o.origin) : undefined;
+}
+
+/** The identity providers a platform can sign in with. */
+export type SsoIdpId = "google" | "microsoft" | "linkedin";
+
+/**
+ * Identity-provider origins, keyed by IdP id and kept apart from every
+ * platform allowlist (PANT-3192). A platform descriptor names the IdPs it
+ * signs in with (`PlatformDescriptor.ssoIdps`); an IdP session is captured
+ * and stored as its own entry (`sso-<idp>`, PANT-3194) and injected next to
+ * a platform's session, never merged into it.
+ *
+ * `linkedin` is the one IdP that is also a platform: "Sign in with
+ * LinkedIn" runs on www.linkedin.com, inside the linkedin platform's own
+ * allowlist. Its IdP session is the linkedin platform's session, so
+ * SSO_IDP_PLATFORM records that, and the overlap test exempts only that pair.
+ */
+export const SSO_IDP_ORIGINS: Record<SsoIdpId, readonly CatalogueOrigin[]> = {
+  google: GOOGLE_SSO_ORIGINS.map((o) => seen(o, o === "accounts.google.com" ? "2026-12-20" : undefined)),
+  microsoft: [seen("login.microsoftonline.com", "2026-12-20"), seen("login.live.com", "2026-12-20")],
+  linkedin: [seen("www.linkedin.com", "2026-12-20")],
+};
+
+/** Where an IdP-scoped capture navigates. */
+export const SSO_IDP_LOGIN_URLS: Record<SsoIdpId, string> = {
+  google: GOOGLE_SSO_LOGIN_URL,
+  microsoft: "https://login.microsoftonline.com/",
+  linkedin: "https://www.linkedin.com/login",
+};
+
+/** An IdP that is also a platform, so its sign-in session is that platform's own. */
+export const SSO_IDP_PLATFORM: Partial<Record<SsoIdpId, string>> = { linkedin: "linkedin" };
+
+export const SSO_IDP_IDS = Object.keys(SSO_IDP_ORIGINS) as SsoIdpId[];

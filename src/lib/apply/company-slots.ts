@@ -96,7 +96,7 @@ const round = (n: number) => Math.round(n * 10_000) / 10_000;
  * Pay goes through effectiveAnnualPostedPay(), so a comp figure flagged as
  * an unverified anomaly (#432) counts as unknown, not as the top.
  */
-function scoreRoles(rows: SlotCandidateRow[], config: ConfigSource, opts: DbOption) {
+function scoreRoles(rows: SlotCandidateRow[], config: ConfigSource, opts: DbOption & { readOnly?: boolean }) {
   const levels = config.apply?.priorityLevels ?? [];
   const ranks = new Map(levels.map((level, i) => [level.id, { levelId: level.id, levelLabel: level.label, rank: levels.length - i }]));
   const pays = new Map(rows.map((row) => {
@@ -134,7 +134,7 @@ function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource
     : cap.remaining != null && cap.remaining <= openLeft ? { source: "cap" as const, remaining: cap.remaining }
     : maxOpen != null ? { source: "default-max-open" as const, remaining: openLeft } : null;
   const candidates = budget ? rows.filter(row => !occupancy.held.has(row.key) && !occupancy.released.has(row.key)) : rows;
-  const scored = scoreRoles(candidates, config, { db });
+  const scored = scoreRoles(candidates, config, { db, readOnly: opts.dryRun });
   if (!budget) {
     if (!opts.dryRun) {
       clearAutoCompanyRoleLocks(db, companyKey);
@@ -284,7 +284,7 @@ export interface CompanySlotGate {
  * spends nothing; claiming and firing do).
  */
 export function checkCompanySlot(gigKey: string, company: string | null | undefined, config: ConfigSource,
-  opts: Options & { plans?: Map<string, CompanySlotPlan>; allowHoldback?: boolean } = {}): CompanySlotGate {
+  opts: Options & { plans?: Map<string, CompanySlotPlan>; candidates?: () => Map<string, SlotCandidateRow[]>; dryRun?: boolean; allowHoldback?: boolean } = {}): CompanySlotGate {
   const companyKey = canonicalCompanyKey(company);
   const open = { allowed: true, companyKey, slotState: null, holdbackUntil: null, reason: null };
   if (!companyKey) return open;
@@ -292,7 +292,10 @@ export function checkCompanySlot(gigKey: string, company: string | null | undefi
   const now = new Date(opts.now ?? Date.now()).toISOString();
   let slotPlan = opts.plans?.get(companyKey);
   if (!slotPlan) {
-    slotPlan = planCompanySlots(companyKey, config, { db: opts.db, now });
+    const options = { db: opts.db, now, dryRun: opts.dryRun };
+    slotPlan = opts.candidates
+      ? plan(companyKey, opts.candidates().get(companyKey) ?? [], config, options)
+      : planCompanySlots(companyKey, config, options);
     opts.plans?.set(companyKey, slotPlan);
   }
   const role = slotPlan.roles.find((r) => r.gigKey === gigKey);

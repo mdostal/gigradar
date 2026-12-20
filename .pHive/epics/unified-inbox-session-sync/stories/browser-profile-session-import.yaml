@@ -1,0 +1,22 @@
+id: browser-profile-session-import
+epic: unified-inbox-session-sync
+title: "Import signed-in sessions from an existing browser profile into Portunus, one origin-scoped entry per platform"
+status: planned
+epic_story_number: 1
+complexity: large
+methodology: classic
+depends_on: [platform-descriptors-fractional-tier]
+github_issue: "#602"
+multica: PANT-3194
+
+why: |
+  `session-capture.ts` captures one site at a time in a fresh Chromium. When the owner is already signed in to many portals in one browser, there is no way to split that browser's state into per-platform sessions in Portunus without logging in again site by site.
+
+acceptance_criteria:
+  - "`gigradar auth sync-profile` CLI plus a `/config` action and the `sync_platform_sessions` MCP tool trigger the same flow"
+  - "First supported profile: the real Chrome gigradar already drives (`src/lib/auth/real-chrome.ts`), read over CDP (`attachToRealChrome`) with `context.storageState()`; the flow never decrypts a cookie database on disk"
+  - "For each configured platform, `filterStorageStateToAllowlist()` cuts the state to that platform's allowlist and stores it with `portunus session store <platformId> gigradar --ttl-seconds <n> --stdin` (or the local encrypted vault when the backend is `local`); a platform with zero matching auth cookies is skipped and reported, never stored empty"
+  - "SSO: each IdP's cookies are stored as their own entry (`portunus session store sso-<idp> gigradar`), and are loaded only by an interactive re-auth of a platform that names that IdP; they are never merged into a platform's stored state"
+  - "T3 Code preview browser profile: investigated in this story. T3's `preview_*` tools are callable only by the thread's agent (docs/t3-integration.md), and Chromium encrypts cookies at rest, so the story either delivers a supported path (for example T3 exposing a CDP endpoint or a storage export) or records why not in docs and ships Chrome only. Not verified yet: whether T3's browser exposes CDP"
+  - "Output is metadata only: platform, cookie count, domains matched, earliest auth-cookie expiry, live/stale/expired. A test asserts that no cookie name/value or token appears in CLI output, logs, MCP results or DB rows, and that HAR/tracing/console capture stay off"
+  - "Portunus is written through `--stdin` only; reads go through a 0600 tempfile deleted right after load (existing `session-backend.ts` behaviour, covered by a test)"
