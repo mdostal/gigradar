@@ -138,6 +138,8 @@ const EXPECTED = {
   t3_apply_start: WRITE_OPEN_WORLD,
   t3_apply_step: WRITE_OPEN_WORLD,
   answer_needed: WRITE_IDEMPOTENT,
+  resume_stuck_application: WRITE,
+  set_stuck_application_state: WRITE,
   record_application: WRITE_IDEMPOTENT,
   unlink_job_urls: WRITE_IDEMPOTENT,
   import_applications: WRITE_IDEMPOTENT,

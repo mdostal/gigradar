@@ -40,6 +40,7 @@ import { registerApplicationTools } from "./tools/applications.js";
 import { registerApplyTools } from "./tools/apply.js";
 import { registerPacingTools } from "./tools/pacing.js";
 import { registerConfigTools } from "./tools/config.js";
+import { registerStuckTools } from "./tools/stuck.js";
 import { registerDraftTools } from "./tools/drafts.js";
 import { registerGigTools } from "./tools/gigs.js";
 import { registerInterviewTools } from "./tools/interviews.js";
@@ -109,6 +110,7 @@ export function createServer(): McpServer {
   const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION });
   registerGigTools(server);
   registerDraftTools(server);
+  registerStuckTools(server);
   registerContentTools(server);
   registerAvenueTools(server);
   registerApplicationTools(server);
