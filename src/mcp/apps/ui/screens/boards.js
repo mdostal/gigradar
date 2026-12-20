@@ -98,9 +98,11 @@ function boardsLightModel(b) {
     label: b.label,
     light: b.light,
     cause: b.cause,
-    crawl: fmtCount(b.crawled),
-    applied: { n: b.applied, known: b.applied != null },
-    openFit: { n: b.openCoverage, known: b.openCoverage != null },
+    crawl: b.light === "no-data" ? "— unknown" : fmtCount(b.crawled),
+    crawled: b.light === "no-data" ? null : b.evidence != null,
+    fullyWorked: b.light === "no-data" ? null : b.fullyWorked,
+    applied: { n: b.applied, known: b.light !== "no-data" && b.applied != null },
+    openFit: { n: b.openCoverage, known: b.light !== "no-data" && b.openCoverage != null },
     fix: b.fix ? BOARDS_FIX[b.fix] || null : null,
   };
 }

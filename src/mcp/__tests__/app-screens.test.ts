@@ -289,6 +289,36 @@ const BOARDS = {
   warnings: [],
 };
 const BOARDS_EMPTY = { generatedAt: NOON, day: "2026-11-03", timeZone: "UTC", stuckCount: 0, stuck: [], closedToday: [], lights: { worked: 0, partial: 0, "not-worked": 0, "not-yet": 0, "no-data": 0 }, boards: [], warnings: [] };
+const unknown = { value: null, known: false };
+const reportChart = platformLevelChartModel({
+  rows: [{ submittedAt: BOARDS.day, dateKnown: true, dimensions: { platform: ["Example"] } }],
+  groupBy: "applied-on", range: { from: BOARDS.day, to: BOARDS.day },
+});
+const REPORT = {
+  day: BOARDS.day, timezone: "UTC", state: "in-progress", asOf: NOON, addedAfterClose: [],
+  summary: { applied: { value: 1, known: true }, replies: unknown, interviews: unknown, stuck: unknown },
+  applied: reportChart, target: { daily: unknown }, limits: { configured: [], active: [] },
+  boards: BOARDS, stuck: { rows: [] }, employerHolds: { rows: [] }, outcomes: { partial: true, rows: [] },
+};
+
+it("shows unknowns as words with dashes, disables Next today and reads a calendar day back", async () => {
+  const m = render("daily-report", REPORT);
+  expect(m.root().querySelectorAll(".tile-n")[2]?.textContent).toBe("— unknown");
+  const buttons = m.root().querySelectorAll<HTMLButtonElement>(".report-step button");
+  expect(buttons[1]?.disabled).toBe(true);
+  buttons[0]!.click();
+  await Promise.resolve();
+  expect(m.app.calls).toEqual([{ name: "get_daily_report", arguments: { day: "2026-11-02" } }]);
+});
+
+it("every shared metric matches Boards when all seven days' activity falls today", () => {
+  function metrics(root: HTMLElement) {
+    return [...root.querySelectorAll("[data-metric]")].map(el => [el.getAttribute("data-metric"), el.textContent]).sort();
+  }
+  const expected = metrics(render("boards", { ...BOARDS, chart: reportChart }).root());
+  expect(expected.length).toBeGreaterThan(5);
+  expect(metrics(render("daily-report", REPORT).root())).toEqual(expected);
+});
 
 /** One fixture per APP_URIS key: the render-coverage test renders each. */
 const FIXTURES: Record<AppName, unknown> = {
@@ -299,6 +329,7 @@ const FIXTURES: Record<AppName, unknown> = {
   "now-today": TODAY,
   engagements: ENGAGEMENTS,
   boards: BOARDS,
+  "daily-report": REPORT,
 };
 
 describe("MCP App screens (DOM snapshots)", () => {
