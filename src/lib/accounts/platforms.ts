@@ -435,14 +435,14 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "workday",
-    label: "Workday (one account per employer)",
+    label: "Workday (one entry, a tenant per employer)",
     home: "https://www.workday.com/",
     sourceIds: [],
     trackerIds: ["workday"],
     profilePages: [],
     // Each tenant's candidate home, <tenant>.wdN.myworkdayjobs.com/<site>/userHome,
     // sends a signed-out visitor to /<site>/login (checked live 2026-12-05).
-    // The tenants are on the account (`tenants`), not here.
+    // The tenants are on the one Workday account entry (`tenants`), not here.
     programPages: [],
     notificationPages: [],
   },

@@ -58,7 +58,7 @@ import { getInterviewPrep, saveInterviewPrep } from "../../lib/store/prep.js";
 import type { DraftStatus, StoredDraft, StoredGig } from "../../lib/store/types.js";
 import type { Config, MatchResult } from "../../lib/types.js";
 import { getSubmitAdapter } from "../../lib/submit/adapter.js";
-import { DEFAULT_LIST_LIMIT, DRAFT_KEY_DESCRIPTION, GIG_KEY_DESCRIPTION, READ_ONLY, WRITE, WRITE_OPEN_WORLD, listCursorSchema, listLimitSchema, notFound, paginateList, runTool } from "../tool-kit.js";
+import { DEFAULT_LIST_LIMIT, DRAFT_KEY_DESCRIPTION, GIG_KEY_DESCRIPTION, READ_ONLY, WRITE, WRITE_OPEN_WORLD, listCursorSchema, listLimitSchema, notFound, ownerTimeZone, paginateList, runTool } from "../tool-kit.js";
 
 /** Same wording as src/app/actions.ts's MISSING_API_KEY_ERROR, so the agent can relay the fix verbatim. */
 export const MISSING_API_KEY_ERROR =
@@ -377,14 +377,14 @@ export async function recordDraftSubmitted(
   }
   if (draft.status === "submitted") return withGig(draft);
   const now = new Date().toISOString();
-  markDraftSubmitted(key, { ...urls, now });
+  markDraftSubmitted(key, { ...urls, now, timeZone: ownerTimeZone() });
 
   // Concurrent advisory checks can both pass before either agent records a send.
   // Use the cap that authorized the send, even if the policy changed afterward.
   const allowed = listAutoFireDecisions(key).find((decision) => decision.allowed && decision.decidedAt <= now);
   const cap = allowed?.dailyCap;
   if (cap != null) {
-    const count = countRecentApplications(new Date().toISOString());
+    const count = countRecentApplications(new Date().toISOString(), { timeZone: ownerTimeZone() });
     if (count > cap) {
       await raiseIssue({
         severity: "warning",

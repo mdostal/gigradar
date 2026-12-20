@@ -78,3 +78,22 @@ describe("Config.apply schema", () => {
     expect(ConfigSchema.safeParse({ ...EXAMPLE, apply }).success).toBe(false);
   });
 });
+
+it("validates ordered priority levels, nested filters and source assumptions", () => {
+  const level = {
+    id: "top-tier", label: "Top", engagement: { types: ["contract"], unknownType: "include" },
+    rate: { unit: "hour", compareAt: "upper-mid", atLeast: 50 }, unbanded: "exclude",
+    titleKeywords: ["Pilot"], descriptionKeywords: ["flight"], groupIds: ["air"],
+  };
+  const valid = (priorityLevels: unknown[]) => ConfigSchema.safeParse({
+    ...EXAMPLE, sources: [{ id: "board", enabled: true, assumeEngagementType: "contract" }],
+    apply: { priorityLevels, unleveled: "hold" },
+  }).success;
+  expect(valid([level])).toBe(true);
+  expect(valid([level, level])).toBe(false);
+  expect(valid(Array.from({ length: 11 }, (_, i) => ({ ...level, id: "level-" + i })))).toBe(false);
+  for (const edit of [{ typo: true }, { id: "Not slug" }, { label: " " }, { label: "x".repeat(41) },
+    { rate: { ...level.rate, extra: true } }, { rate: { ...level.rate, atLeast: "[redacted]" } }]) {
+    expect(valid([{ ...level, ...edit }])).toBe(false);
+  }
+});

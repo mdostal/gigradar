@@ -1,7 +1,7 @@
 // The shared reconciler (#289), driven with a made-up board so nothing here
 // depends on one site's markup. All companies, titles and ids are invented.
 import { describe, expect, it } from "vitest";
-import { countRecentApplications, getGig, listApplicationLedger, listApplications, listGigs, listStageHistory, recordScan, setApplicationStage } from "../../store/index.js";
+import { countRecentApplications, getGig, listApplicationLedger, listApplications, listGigs, listStageHistory, recordApplication, recordScan, setApplicationStage } from "../../store/index.js";
 import { listApplicationDue } from "../../store/application-due.js";
 import { latestTrackerRuns } from "../../store/tracker-runs.js";
 import { reconcileTrackerRows, shouldMoveStage, summarizeTrackerSync, syncTracker } from "../reconcile.js";
@@ -211,6 +211,42 @@ describe("labels", () => {
     reconcileTrackerRows(board, [row({ jobId: "8001" }), row({ jobId: "8002", title: "Head of Data", appliedAt: "2026-12-04T08:00:00.000Z" })], { now: NOW });
     expect(listApplicationLedger()).toHaveLength(2);
     expect(countRecentApplications(NOW)).toBe(1);
+  });
+});
+
+describe("a date-only application (#501)", () => {
+  // West of UTC: 2026-12-10 starts at 06:00Z in Chicago. A board's
+  // <time datetime="2026-12-10"> reaches the reconciler as 00:00Z, which is
+  // 18:00 on Dec 9 there.
+  const timeZone = "America/Chicago";
+  const boardStamp = "2026-12-10T00:00:00.000Z";
+
+  function seedDayApplication(jobId: string): string {
+    const key = seedGig({ sourceId: "mail-digest", externalId: `m-${jobId}`, title: "Fractional CTO", company: "Northwind Robotics", url: `https://board.example.com/jobs/${jobId}-fractional-cto` });
+    recordApplication({ gigKey: key, channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: "2026-12-10" }, { timeZone });
+    return key;
+  }
+
+  function application(key: string) {
+    return listApplications().find((a) => a.gigKey === key);
+  }
+
+  it("a tracker sync in the owner's zone leaves the row on its own day and in the cap", async () => {
+    const key = seedDayApplication("4501");
+    registerTracker({ ...board, id: "dayboard", jobIdFromUrl: board.jobIdFromUrl, fetchApplications: async () => [row({ jobId: "4501", appliedAt: boardStamp })] });
+    const config = { sources: [{ id: "dayboard", enabled: true }], profile: { timezone: timeZone } } as never;
+
+    await syncTracker("dayboard", config, { now: "2026-12-10T20:00:00.000Z" });
+
+    expect(application(key)).toMatchObject({ submittedAt: "2026-12-10T06:00:00.000Z", submittedPrecision: "day" });
+    // The local day (06:00Z Dec 10 to 06:00Z Dec 11) overlaps a window ending at 05:00Z on Dec 11.
+    expect(countRecentApplications("2026-12-11T05:00:00.000Z", { timeZone })).toBe(1);
+  });
+
+  it("a caller without the owner's zone never moves a day row", () => {
+    const key = seedDayApplication("4502");
+    reconcileTrackerRows(board, [row({ jobId: "4502", appliedAt: boardStamp })], { now: "2026-12-10T20:00:00.000Z" });
+    expect(application(key)).toMatchObject({ submittedAt: "2026-12-10T06:00:00.000Z", submittedPrecision: "day" });
   });
 });
 
