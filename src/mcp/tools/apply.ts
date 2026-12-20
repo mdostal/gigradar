@@ -66,7 +66,7 @@ export function registerApplyTools(server: McpServer): void {
   server.registerTool("get_apply_overview", {
     title: "Read the apply queue overview",
     description:
-      "The apply loop at a glance: per platform the queued, running, parked, deferred and done counts with the daily cap, what is left today and any hold; the open questions waiting on the owner; applications that need a human (captcha, sign-in, code); forms filled but not sent; applications sent today (UTC); and the tally. `tailorResumePerApplication` true means every application is to carry a resume tailored to its listing: when you apply in a browser yourself, call tailor_resume for the gig, upload its file if it is ready, and record it (resumeUsed, or attach_tailored_resume).",
+      "The apply loop at a glance: per platform the queued, running, parked, deferred and done counts with the daily cap, what is left today and any hold; the open questions waiting on the owner; needsHuman: every stuck application (captcha, sign-in, code, an unanswered question, no outcome reported) plus every gig an open question holds, with stuckCount, the same count open_today and get_source_health show; forms filled but not sent; applications sent today (UTC); and the tally. `tailorResumePerApplication` true means every application is to carry a resume tailored to its listing: when you apply in a browser yourself, call tailor_resume for the gig, upload its file if it is ready, and record it (resumeUsed, or attach_tailored_resume).",
     inputSchema: {
       sinceIso: z.iso.datetime({ offset: true }).optional().describe("Only count attempts after this timestamp in the tally."),
     },
@@ -144,7 +144,7 @@ export function registerApplyTools(server: McpServer): void {
       ]),
     },
     annotations: WRITE_IDEMPOTENT,
-  }, ({ result, ...report }) => runTool(() => reportBrowserApply({ ...report, ...result })));
+  }, ({ result, ...report }) => runTool(() => reportBrowserApply({ ...report, ...result }, { config: applyConfig() })));
 
   server.registerTool("list_needs_answer", {
     title: "List questions waiting on the owner",

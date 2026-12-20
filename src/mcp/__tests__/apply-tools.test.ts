@@ -259,3 +259,46 @@ describe("browser evidence", () => {
       .toMatchObject({ ownerAction: { episodeId: later } });
   });
 });
+
+it("shows a timeout before the first sweep without writing on any read", async () => {
+  saveConfig(validConfigDoc({ sources: [{ id: "example-board", enabled: true }], apply: { stuckAfterMinutes: 1 } }));
+  const gigKey = seed();
+  const db = getDb();
+  db.prepare(`INSERT INTO apply_browser_reports(report_id,platform,gig_key,observed_at,status)
+    VALUES ('late','p',?,?,'started')`).run(gigKey, new Date(Date.now() - 120_000).toISOString());
+  const writes = () => db.prepare("SELECT total_changes() AS n").get()?.n;
+  const before = writes();
+  for (const tool of ["get_status_summary", "list_issues", "open_today", "get_source_health"]) {
+    const result = await callTool(tool);
+    expect(JSON.stringify(result), tool).toContain("stuck-application");
+    expect(writes(), tool).toBe(before);
+  }
+});
+
+it("the overview, Today and the boards view count the same stuck applications (PANT-3136)", async () => {
+  saveConfig(validConfigDoc({ sources: [{ id: "example-board", enabled: true }] }));
+  recordScan([{ sourceId: "example-board", gigs: [
+    makeGig({ sourceId: "example-board", externalId: "4000001", title: "Staff Platform Engineer", company: "Example Robotics", url: "https://job-boards.greenhouse.io/examplerobotics/jobs/4000001" }),
+    makeGig({ sourceId: "example-board", externalId: "4000002", title: "Platform Lead", company: "Example Logistics", url: "https://job-boards.greenhouse.io/examplelogistics/jobs/4000002" }),
+  ] }]);
+  const [blocked, asking] = ["example-board:4000001", "example-board:4000002"];
+  const at = new Date(Date.now() - 60_000).toISOString();
+  const db = getDb();
+  db.prepare(`INSERT INTO apply_browser_reports(report_id,platform,gig_key,observed_at,status,reason)
+    VALUES ('captcha','greenhouse',?,?,'blocked','captcha')`).run(blocked, at);
+  db.prepare(`INSERT INTO apply_queue(gig_key,platform,url,role,state,last_status,created_at,updated_at)
+    VALUES (?,'greenhouse','https://job-boards.greenhouse.io/examplelogistics/jobs/4000002','Platform Lead','parked','needs-answer',?,?)`).run(asking, at, at);
+  raiseNeedsAnswer({ question: QUESTION, kind: "select", options: ["Yes", "No"], gigKey: asking, platform: "greenhouse" });
+
+  const overview = parseJsonResult(await callTool("get_apply_overview")) as {
+    stuckCount: number; needsHuman: { gigKey: string; reason: string; item: { id: number } | null }[]; blocked: unknown[];
+  };
+  expect(overview.needsHuman.map(({ gigKey, reason }) => ({ gigKey, reason })).sort((a, b) => a.gigKey.localeCompare(b.gigKey)))
+    .toEqual([{ gigKey: blocked, reason: "captcha" }, { gigKey: asking, reason: "needs-answer" }]);
+  expect(overview.needsHuman.find((n) => n.gigKey === asking)?.item).not.toBeNull();
+  expect(overview.blocked).toEqual([]);
+
+  const today = (await callTool("open_today")).structuredContent as { stuckCount: number };
+  const boards = parseJsonResult(await callTool("get_source_health")) as { stuckCount: number; sources: { stuckIssues: unknown[] }[] };
+  expect([overview.stuckCount, today.stuckCount, boards.stuckCount, boards.sources.flatMap((s) => s.stuckIssues).length]).toEqual([2, 2, 2, 2]);
+});

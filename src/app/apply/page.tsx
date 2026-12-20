@@ -4,7 +4,7 @@
 // latest attempts. Reads local state only; the three forms post to the
 // server actions next door.
 import { PIPELINE_LINKS, SubNav } from "@/app/sub-nav";
-import { applyOverview } from "@/lib/apply/apply-loop";
+import { applyOverview, type NeedsHumanItem } from "@/lib/apply/apply-loop";
 import { readRawConfig } from "@/lib/config/save";
 import { listApplyAttempts, listApplyQueue, type StoredApplyQueueItem } from "@/lib/store";
 import type { Config } from "@/lib/types";
@@ -59,6 +59,39 @@ function ParkedList({ items, empty, action, canMarkSent = false }: { items: Stor
               <button type="submit" className={BUTTON}>{item.needsCheck ? "It was not sent: try again" : action}</button>
             </form>
           </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function NeedsHumanList({ items }: { items: NeedsHumanItem[] }) {
+  if (items.length === 0) return <p className="mt-2 text-brand-text-dim">No application is stuck or waiting on an answer.</p>;
+  return (
+    <ul className="mt-2 space-y-2">
+      {items.map((entry) => (
+        <li key={entry.gigKey} className="rounded-lg border border-brand-border p-3">
+          <p className="font-medium">
+            {entry.url ? <a className="text-brand-accent hover:underline" href={entry.url} target="_blank" rel="noreferrer">{entry.title}</a> : entry.title}
+            {entry.item?.company && <span className="text-brand-text-dim"> · {entry.item.company}</span>}
+            <span className="text-brand-text-dim"> · {entry.platform}</span>
+          </p>
+          <p className="mt-1 text-sm text-brand-text-dim">{entry.message}</p>
+          {entry.item?.needsCheck && (
+            <p className="mt-1 text-sm font-medium">This one may already have been sent. Check the site before choosing.</p>
+          )}
+          {entry.item && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              <form action={markSentAction}>
+                <input type="hidden" name="id" value={entry.item.id} />
+                <button type="submit" className={BUTTON}>It was sent: record it</button>
+              </form>
+              <form action={requeueApplyItemAction}>
+                <input type="hidden" name="id" value={entry.item.id} />
+                <button type="submit" className={BUTTON}>{entry.item.needsCheck ? "It was not sent: try again" : "Not sent: put back in the queue"}</button>
+              </form>
+            </div>
+          )}
         </li>
       ))}
     </ul>
@@ -234,8 +267,8 @@ export default async function ApplyPage() {
       </section>
 
       <section className="mt-8" aria-labelledby="needs-human-heading">
-        <h2 id="needs-human-heading" className="text-lg font-semibold">Needs you in the browser ({overview.needsHuman.length})</h2>
-        <ParkedList items={overview.needsHuman} empty="Nothing is stuck on a captcha, sign-in or code." action="Not sent: put back in the queue" canMarkSent />
+        <h2 id="needs-human-heading" className="text-lg font-semibold">Needs you ({overview.needsHuman.length})</h2>
+        <NeedsHumanList items={overview.needsHuman} />
       </section>
 
       <section className="mt-8" aria-labelledby="awaiting-send-heading">

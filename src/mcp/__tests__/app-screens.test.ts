@@ -1,7 +1,9 @@
 // PANT-3092: renders the inlined MCP Apps view code under happy-dom and pins
 // the DOM of the four working screens with snapshots. The snapshots were taken
 // from the single-file app.js before it was split into ui/screens/*.js; the
-// split must leave them byte-identical. Fixtures are invented placeholders.
+// split must leave them byte-identical. PANT-3094 adds the Today and
+// Engagements screens and a render-coverage test over every APP_URIS key.
+// Fixtures are invented placeholders.
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
 import { appHtml, type AppName } from "../apps/html.js";
@@ -188,6 +190,77 @@ const WEEKLY = {
   },
 };
 
+const TODAY = {
+  generatedAt: NOON,
+  periodYm: "2026-11",
+  openIssuesCount: 12,
+  openIssues: [
+    { id: "i1", severity: "error", source: "runRadar:boarda", title: "Board A sweep failed", message: "Timed out.", context: null, raisedAt: NOON, resolvedAt: null },
+    { id: "i2", severity: "warning", source: "profile", title: "Profile is stale", message: "Last edit 40 days ago.", context: null, raisedAt: NOON, resolvedAt: null },
+  ],
+  retainerAlertCount: 1,
+  alerts: [
+    {
+      engagementId: "e1",
+      clientName: "Client One",
+      findings: [{ code: "invoice_overdue", severity: "critical", message: "Invoice INV-1 is overdue.", engagementId: "e1", entityType: "invoice", entityId: "inv1" }],
+      burn: { engagementId: "e1", periodYm: "2026-11", includedHours: 18, changeOrderHours: 0, overageHours: 1, totalHours: 19, monthlyHoursCap: 20, percentUsed: 95, remainingHours: 1, warningLevel: "critical_95" },
+    },
+  ],
+  plugins: {
+    plugins: [
+      { id: "cardea", name: "Plugin A", tagline: "Tagline A", readOnly: true, failClosed: false, untrustedBoundary: true, capabilities: [], health: "connected", statusDetail: "Reachable." },
+      { id: "votum", name: "Plugin B", tagline: "Tagline B", readOnly: true, failClosed: true, untrustedBoundary: false, capabilities: [], health: "unconfigured", statusDetail: "Not set up." },
+    ],
+    activeCount: 1,
+    failClosedCount: 0,
+    checkedAt: NOON,
+  },
+};
+
+const ENGAGEMENTS = {
+  periodYm: "2026-11",
+  engagements: [
+    {
+      engagement: {
+        id: "e1", clientName: "Client One", rolodexIds: [], gigKey: null, status: "active", billingCadence: "monthly", billingDay: 1,
+        monthlyFeeCents: 500000, monthlyHoursCap: 20, noticeDays: 30, repoLinks: [], driveLinks: [], notes: null, createdAt: NOON, updatedAt: NOON,
+      },
+      burn: { engagementId: "e1", periodYm: "2026-11", includedHours: 12.5, changeOrderHours: 0, overageHours: 0, totalHours: 12.5, monthlyHoursCap: 20, percentUsed: 62.5, remainingHours: 7.5, warningLevel: "none" },
+      driftFindings: [{ code: "contract_unsigned", severity: "warning", message: "The SOW is not signed yet.", engagementId: "e1", entityType: "contract", entityId: "c2" }],
+      contracts: [
+        { id: "c1", engagementId: "e1", parentContractId: null, kind: "msa", version: 1, status: "signed", title: "Master agreement", effectiveDate: "2026-01-01", signedAt: NOON },
+        { id: "c2", engagementId: "e1", parentContractId: "c1", kind: "sow", version: 2, status: "sent", title: "Statement of work", effectiveDate: null, signedAt: null },
+      ],
+      invoices: [
+        { id: "inv1", engagementId: "e1", contractId: "c1", invoiceNumber: "INV-1", periodYm: "2026-10", amountCents: 500000, status: "overdue", provider: "manual", dueAt: "2026-11-01", driftFlags: [{ code: "late", severity: "critical", message: "Ten days late." }] },
+      ],
+      obligations: [{ id: "o1", contractId: "c1", kind: "testimonial", description: "Write a testimonial", dueDate: null, status: "pending" }],
+    },
+    {
+      engagement: {
+        id: "e2", clientName: "Client Two", rolodexIds: [], gigKey: null, status: "month_to_month", billingCadence: "hourly", billingDay: null,
+        monthlyFeeCents: 0, monthlyHoursCap: null, noticeDays: 14, repoLinks: [], driveLinks: [], notes: null, createdAt: NOON, updatedAt: NOON,
+      },
+      burn: { engagementId: "e2", periodYm: "2026-11", includedHours: 0, changeOrderHours: 0, overageHours: 0, totalHours: 0, monthlyHoursCap: null, percentUsed: null, remainingHours: null, warningLevel: "none" },
+      driftFindings: [],
+      contracts: [],
+      invoices: [],
+      obligations: [],
+    },
+  ],
+};
+
+/** One fixture per APP_URIS key: the render-coverage test renders each. */
+const FIXTURES: Record<AppName, unknown> = {
+  shortlist: SHORTLIST,
+  "gig-detail": GIG,
+  "draft-review": DRAFT_EDITABLE,
+  "weekly-review": WEEKLY,
+  "now-today": TODAY,
+  engagements: ENGAGEMENTS,
+};
+
 describe("MCP App screens (DOM snapshots)", () => {
   it("shortlist", () => {
     expect(snapshot(render("shortlist", SHORTLIST).root())).toMatchSnapshot();
@@ -210,8 +283,41 @@ describe("MCP App screens (DOM snapshots)", () => {
     expect(snapshot(render("weekly-review", WEEKLY).root())).toMatchSnapshot();
   });
 
+  it("now-today and engagements", () => {
+    expect(snapshot(render("now-today", TODAY).root())).toMatchSnapshot();
+    expect(snapshot(render("engagements", ENGAGEMENTS).root())).toMatchSnapshot();
+  });
+
+  it("now-today and engagements with empty payloads", () => {
+    const today = render("now-today", { generatedAt: NOON, periodYm: "2026-11", openIssuesCount: 0, openIssues: [], retainerAlertCount: 0, alerts: [], plugins: { plugins: [], activeCount: 0, failClosedCount: 0, checkedAt: NOON } }).root();
+    expect(today.textContent).toContain("Nothing needs you right now.");
+    const engagements = render("engagements", { periodYm: "2026-11", engagements: [] }).root();
+    expect(engagements.textContent).toContain("No engagements to show.");
+  });
+
+  it("Today has an empty stuck-band slot above the Needs-you list", () => {
+    const root = render("now-today", TODAY).root();
+    const slot = root.querySelector("[data-slot='stuck-band']");
+    expect(slot).not.toBeNull();
+    expect(slot?.childNodes.length).toBe(0);
+    const needsYou = [...root.querySelectorAll("h2")].find((el) => el.textContent === "Needs you");
+    expect(needsYou).toBeDefined();
+    // DOCUMENT_POSITION_FOLLOWING: the Needs-you heading comes after the slot.
+    expect(slot!.compareDocumentPosition(needsYou as unknown as Node) & 4).toBe(4);
+  });
+
+  it("every registered app renders its fixture with no throw and no banner error", () => {
+    const keys = Object.keys(APP_URIS) as AppName[];
+    expect(keys).toHaveLength(6);
+    for (const key of keys) {
+      const root = render(key, FIXTURES[key]).root();
+      expect(root.querySelector(".banner-error"), key).toBeNull();
+      expect(root.textContent, key).not.toMatch(/Loading/);
+    }
+  });
+
   it("each screen before its payload arrives", () => {
-    for (const app of ["shortlist", "gig-detail", "draft-review", "weekly-review"]) {
+    for (const app of ["shortlist", "gig-detail", "draft-review", "weekly-review", "now-today", "engagements"]) {
       expect(snapshot(mount(app).root()), app).toMatchSnapshot();
     }
   });
@@ -226,10 +332,9 @@ describe("MCP App screens (DOM snapshots)", () => {
   });
 
   it("no registered app other than shortlist renders the shortlist screen", () => {
-    const fixtures: Record<string, unknown> = { "gig-detail": GIG, "draft-review": DRAFT_EDITABLE, "weekly-review": WEEKLY };
-    for (const key of Object.keys(APP_URIS)) {
+    for (const key of Object.keys(APP_URIS) as AppName[]) {
       if (key === "shortlist") continue;
-      const root = render(key, fixtures[key] ?? { generatedAt: NOON }).root();
+      const root = render(key, FIXTURES[key]).root();
       expect(root.querySelector(".glance"), key).toBeNull();
       expect(root.textContent, key).not.toContain("Loading shortlist");
     }

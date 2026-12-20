@@ -159,6 +159,8 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureDraftsSubmittingStatus(db);
   ensureApplicantAnswersTopicShape(db);
   ensureColumn(db, "applicant_answers", "saved_by", "TEXT CHECK (saved_by IN ('owner', 'agent'))");
+  ensureColumn(db, "issues", "dedupe_key", "TEXT");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_issues_open_key ON issues(dedupe_key) WHERE resolved_at IS NULL AND dedupe_key IS NOT NULL");
   ensureApplyQueueColumns(db);
   ensureApplicationLedger(db);
   ensureTrackerRunOutcomes(db);
@@ -210,6 +212,7 @@ function ensureApplicationLedger(db: DatabaseSyncType): void {
   ensureColumn(db, "applications", "ats_url", "TEXT");
   ensureColumn(db, "applications", "board_url", "TEXT");
   ensureColumn(db, "applications", "tailored_resume_id", "INTEGER");
+  ensureColumn(db, "applications", "submitted_precision", "TEXT NOT NULL DEFAULT 'instant' CHECK (submitted_precision IN ('instant','day'))");
   withTransaction(db, () => {
     backfillStageHistory(db);
     repairUndatedMailRejections(db);
@@ -272,6 +275,10 @@ function ensureApplyQueueColumns(db: DatabaseSyncType): void {
   ensureColumn(db, "assessment_requests", "reply_draft", "TEXT");
   ensureColumn(db, "assessment_requests", "reply_attempted_at", "TEXT");
   ensureColumn(db, "assessment_requests", "delivery_ref", "TEXT");
+  ensureColumn(db, "source_runs", "attested_by", "TEXT");
+  ensureColumn(db, "source_runs", "tab_url", "TEXT");
+  ensureColumn(db, "source_runs", "listings_seen", "INTEGER");
+  ensureColumn(db, "source_runs", "last_listing_url", "TEXT");
 }
 
 /**
