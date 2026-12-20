@@ -2,7 +2,7 @@
 // Renders the open_board_health payload, in order: the red stuck band, the
 // three oldest stuck applications as full cards, "+N more" that expands the
 // rest in place, Closed today (one-line terminal cards), then one light per
-// board with its fix.
+// board with its fix and the seven-day platform chart.
 // Boards owns the full stuck cards; Today keeps the compact band and links
 // here through "All N on Boards". Both share stuckAction() from today.js.
 // Every glyph, status word, count and color comes from STATUS and the shared
@@ -47,7 +47,8 @@ function renderBoards() {
     h("section", { class: "section", "aria-label": "Board lights" },
       h("h2", null, "Board lights"),
       lightsTable({ boards: (v.boards || []).map(boardsLightModel) }, { mode: "live", onAction: boardsFixAction, busy: !!state.busy }),
-      (v.warnings || []).length ? h("ul", { class: "muted small" }, v.warnings.map(function (w) { return h("li", null, w); })) : null));
+      (v.warnings || []).length ? h("ul", { class: "muted small" }, v.warnings.map(function (w) { return h("li", null, w); })) : null),
+    v.chart ? platformLevelChart(v.chart, { label: "Applications by platform, last 7 days" }) : null);
 }
 
 /** The red band, the oldest cards in full, then "+N more" that shows the rest in place. Null with nothing stuck. */

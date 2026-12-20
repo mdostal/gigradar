@@ -1,5 +1,3 @@
-import { lastSevenDays, platformLevelChartModel } from "../../lib/metrics/platform-level-chart.js";
-import { withApplicationDimensions } from "../../lib/metrics/application-dimensions.js";
 // Registers gigradar's three MCP Apps (PANT-1557): Shortlist, Gig detail and
 // Draft review, built to the MCP Apps standard (ext-apps) so they render
 // inline in a T3 Code thread on desktop, web and phone, in light and dark.
@@ -19,6 +17,8 @@ import { withApplicationDimensions } from "../../lib/metrics/application-dimensi
 // app's Approve calls set_draft_status, which sends the application only
 // under the "on-approval" mode. "I submitted it" calls mark_draft_submitted,
 // which records a submission made elsewhere and sends nothing itself.
+import { lastSevenDays, platformLevelChartModel } from "../../lib/metrics/platform-level-chart.js";
+import { withApplicationDimensions } from "../../lib/metrics/application-dimensions.js";
 import { currentIssues, listStuckApplications } from "../../lib/apply/stuck.js";
 import { DAY, boardHealthReport } from "../tools/board-health.js";
 import { peekRawConfig } from "../../lib/config/save.js";

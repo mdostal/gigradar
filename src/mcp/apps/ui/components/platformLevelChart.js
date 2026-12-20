@@ -46,7 +46,7 @@ function chartBar(row, max, leveled, hatchId) {
     var n = Number(s.n) || 0;
     if (n <= 0 || max <= 0) return;
     var w = (100 * n) / max;
-    var rect = svg("rect", { x: x.toFixed(3), y: "0", width: w.toFixed(3), height: "10" });
+    var rect = svg("rect", { "data-count": n, x: x.toFixed(3), y: "0", width: w.toFixed(3), height: "10" });
     if (!leveled) rect.setAttribute("class", "pc-plain");
     else if (s.level) applyLevelColor(rect, s.level);
     else { applyLevelColor(rect, null); rect.setAttribute("fill", "url(#" + hatchId + ")"); }
@@ -94,7 +94,8 @@ function platformLevelChart(model, opts) {
   var leveled = levels.length > 0;
   var max = rows.reduce(function (m, r) { return Math.max(m, chartRowTotal(r)); }, 0);
   var allKnown = rows.every(function (r) { return r.known !== false; });
-  var total = rows.reduce(function (sum, r) { return sum + chartRowTotal(r); }, 0);
+  var total = model.totalApplications != null ? model.totalApplications : rows.reduce(function (sum, r) { return sum + chartRowTotal(r); }, 0);
+  var note = model.multiTagNote || model.footnote;
   var seq = ++chartSeq;
 
   var chart = h("div", { class: "pc-chart", role: "img", "aria-label": chartSentence(label, rows) },
@@ -114,8 +115,8 @@ function platformLevelChart(model, opts) {
       h("span", null, label),
       " ",
       h("span", { class: "muted", "data-metric": "applied-total" }, fmtCount(total, allKnown ? true : false))),
-    rows.length ? chart : h("p", { class: "empty" }, statusChip("no-data")),
+    rows.length ? chart : h("p", { class: "empty", role: "img", "aria-label": chartSentence(label, rows) }, statusChip("no-data")),
     rows.length ? chartTable(rows, levels, leveled) : null,
     rows.length ? legend : null,
-    model.footnote ? h("p", { class: "muted small pc-foot" }, model.footnote) : null);
+    note ? h("p", { class: "muted small pc-foot" }, note) : null);
 }
