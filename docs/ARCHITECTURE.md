@@ -2880,10 +2880,55 @@ drain are unchanged.
   found, and for a hit at its `resetAt` (or after its window without
   one). `clear_platform_limit` marks a row `cleared` with a reason and
   time, and keeps it. `get_apply_overview` returns the newest valid
-  day/week/month limit and hit per platform as `limits`. The ledger is
-  evidence only: `platformDailyCap()`, `remainingToday()`, the claim and
-  the rate-limited hold above don't read it, and a `rate-limited` report
-  without any of the new fields holds the platform exactly as before.
+  day/week/month limit and hit per platform as `limits`. Only valid rows
+  are read; rejected, cleared and expired rows never count.
+- **Lower limit wins** (`effectivePlatformLimit()`, PANT-3121). The day
+  budget starts from the config entry, or the built-in default when the
+  owner set none (`source: "config"` or `"default"`). The newest valid
+  `day` observation with a value replaces it only when it is lower
+  (`source: "learned"`, with its `observationId`); a higher one is ignored
+  and reported as `learnedHigherIgnored`. A learned value never raises the
+  owner's setting. With no valid observations the result is exactly
+  `resolvePlatformRateLimit()`, so turning the ledger off changes nothing.
+  The newest valid `week` and `month` observations add their own budgets,
+  counted over the last 7 and 30 days. `remainingToday()` is the smallest
+  remainder of the three (0 while a hit closes the platform), and
+  `get_apply_overview` returns the whole result per platform as
+  `effectiveLimit`, with `dailyCap` its `effectivePerDay`.
+  `platformDailyCap()` stays the config-only value.
+- **Closed until reset.** A valid hit with a `resetAt` closes the
+  platform until exactly that time (`setPlatformHold()`; a longer flat
+  hold is shortened to it) and raises one warning issue naming the
+  observation (dedupe `platform-limit-hit:<platform>:<resetAt>`, so a
+  second report of the same hit raises nothing). The claim also honours
+  an open hit recorded by `record_platform_limit` without a hold row, and
+  `recordApplyResult()` with `rate-limited` holds until the open hit's
+  reset. A hit without a valid reset keeps the flat one-day hold above.
+  The ledger is fed only by a person or an agent in a browser, so a
+  headless fetch never closes a platform.
+- **One clock per limit** (design §10.4). Every refusal says which clock
+  it was counted on:
+
+  | Limit | Clock | Frees at |
+  |---|---|---|
+  | valid hit with `resetAt` | `platform-reset` | the hit's `resetAt` |
+  | hold without an observation | `flat-24h` | 24 hours after the hit |
+  | day budget, `utc-day` | `utc-day` | next 00:00 UTC |
+  | day budget, `rolling-24h` | `rolling-24h` | 24 hours after the submission that frees the slot |
+  | learned day value with a `resetAt` | `platform-reset` | the next occurrence of that time of day |
+  | learned day value without one | the config/default window | as above |
+  | week observation | `rolling-7d` | 7 days after the freeing submission |
+  | month observation | `rolling-30d` | 30 days after the freeing submission |
+
+- **Hold events** (`src/lib/store/apply-hold-events.ts`, table
+  `apply_hold_events`). Each platform refusal in `nextApplyItem()` writes
+  one row per limit (`platform-hit`, `platform-day`, `platform-week`,
+  `platform-month`) with its clock, a reason code (`closed-until-reset`,
+  `rate-limited-hold`, `cap-reached`, `automation-off`) and our own
+  detail text. Rows dedupe on limit type, platform, gig and window
+  start, so the many retries in one window write one row.
+  `listHoldEvents({localDay, timezone})` reads a day's rows for the
+  daily report. A failed write is logged and never blocks the claim.
 
 ### Cross-channel dedupe (`src/lib/apply/dedupe.ts`)
 
