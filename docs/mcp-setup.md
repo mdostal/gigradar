@@ -85,7 +85,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_board_health` | read-only | One light per configured board for a day (the owner's local day, today by default): `worked`, `partial`, `not-worked`, `not-yet` or `no-data`, with `fullyWorked`, a cause, a fix (`open-in-t3-tab` or `retry-source`), crawled and applied counts and the evidence (`agent-attested` or `headless`), plus the stuck application count. A signed-in board is worked only after `record_board_worked`. Opens no browser. |
 | `record_board_worked` | write | Attest that you worked a board in the visible T3 tab: `sourceId` or `platformId`, `tabUrl`, `listingsSeen`, optional `lastListingUrl`. Refused without `tabUrl` or `listingsSeen`, or when the tab is not on that board. URLs and a count only, never page text. |
 | `get_config` | read-only | The raw config document. `env:` references come back as literal strings; any other secret-looking value is masked. |
-| `list_accounts` | read-only | The accounts registry: each board, network and public profile with its addresses, programs, linked sources and trackers, sign-in method (a reference only), health (session, tracker sync, source scan, profile snapshot), offers for platforms with no account, and the platform descriptors. Never a resolved secret. |
+| `list_accounts` | read-only | The accounts registry. By default one short row per account (id, platform, sign-in method, overall health), invalid entries, and platforms with no account. `id` returns one account's entry, health signals (session, tracker sync, source scan, profile snapshot), program states and platform descriptor; `detail: true` returns everything, which is large. Never a resolved secret. |
 | `import_profile_snapshot` | write | Import a dated JSON capture, saved profile HTML, or an unauthenticated website fetch. Returns changes from the previous capture of each view and differences between the latest views. |
 | `audit_profiles` | read-only | Check the latest captures against configuration, cited career history, and other profiles. Returns findings and text for manual edits. |
 | `get_weekly_review` | read-only | Open the latest or a dated weekly account review in the MCP App. |
@@ -213,7 +213,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `remove_resume` | write, idempotent, destructive | Delete one stored resume's file and record. Refused while the resume rules name it. |
 | `propose_config_edit` | read-only | Dry run of `save_config_section` with the same arguments: validates the edit and returns every value that would change (`path`, `before`, `after`; floors and secrets masked). Writes nothing; the agent shows the changes and saves only after the user approves. |
 | `save_config_section` | write | Replace whole sections: `profile`, `groups` (needs, role area, rates, rank buckets), `schedule` (cron), and the auto-draft / notify / auto-prep toggles. Validated before anything is written. |
-| `update_account` | write, idempotent | Add an account, replace the one with the same id, or remove one (`removeId`). `signIn.credentialRef` takes only a reference: `env:VAR_NAME` or a secrets-broker `pantheon:<tag selector>`. Never edits a profile on the platform. |
+| `update_account` | write, idempotent | Add an account, replace the one with the same id, or remove one (`removeId`). Returns only the entry written, or the id removed. Workday is one entry whose `tenants` lists every employer tenant. `signIn.credentialRef` takes only a reference: `env:VAR_NAME` or a secrets-broker `pantheon:<tag selector>`. Never edits a profile on the platform. |
 | `get_market_forensics` | read-only | Read the analytics-only Market Forensics report: ghosting as no response / all applications with disjoint cohorts (same-id relist with re-applications, multi-id repost, single posting) and age bands, pulled applications as `/metrics` counts them, repeat reposters (staffing agencies excluded), the owner's platform-harvester list and incident category counts. Every rate prints its denominator. `format: markdown` for a snapshot; `anonymize` (JSON and Markdown) replaces names with labels and exports incidents as category counts only. |
 | `sync_repost_chains` | write, idempotent | Rebuild repost chains into `repost_chains` and `repost_chain_members` (analytics-only, `analytics_only = 1`). One chain is one role by the cross-channel dedupe key (`companyRoleKey()`/`sameCompanyRole()`); it counts extra listing ids on one board and same-id relists, not copies on two boards or a merged gig's alias URLs. Preserves notes and manual/email-imported members. |
 | `list_scam_incidents` | read-only | List logged scam, platform-harvesting, impersonation, and ghost-repost incidents with filters and pagination. |
@@ -494,9 +494,9 @@ individually if you have several saved pages.
 
 ### Profile snapshots
 
-Call `list_accounts` and find the account's platform in `platforms`. Open the
-profile in the browser where you normally use that account. Evaluate the
-descriptor's `profileExtractorScript` in that tab's developer console, then
+Call `list_accounts` with the account's `id` and read its `platform`
+descriptor. Open the profile in the browser where you normally use that
+account. Evaluate the descriptor's `profileExtractorScript` in that tab's developer console, then
 send its JSON as `snapshot` with the configured `accountId`. If the platform
 uses separate pages for its public profile, preview card, or client view,
 capture each separately and pass `view: "public"`, `"preview"`, or `"client"`.

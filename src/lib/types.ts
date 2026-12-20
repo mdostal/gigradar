@@ -844,7 +844,8 @@ export interface AccountConfig {
   signIn?: { method: AccountSignInMethod; note?: string; credentialRef?: string };
   /**
    * For an ATS whose candidate accounts are per employer (Workday): the
-   * tenant hosts this account is on ("acme.wd5.myworkdayjobs.com").
+   * tenant hosts this account is on ("acme.wd5.myworkdayjobs.com"). The
+   * owner keeps one Workday entry and lists every tenant here.
    */
   tenants?: string[];
   notes?: string;

@@ -3549,7 +3549,8 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
 An applicant tracking system's own candidate account lists every
 application sent through it, across employers. Two ship: **MyGreenhouse**
 (`mygreenhouse`, one account for every Greenhouse employer) and **Workday**
-(`workday`, one account per employer tenant, read one tenant's "My
+(`workday`, a separate sign-in per employer tenant, all listed on one
+account entry's `tenants`; read one tenant's "My
 Applications" page at a time). Lever has no candidate portal, so there is
 nothing to read.
 
@@ -3758,14 +3759,23 @@ The section is optional; ids are unique.
   `removeAccount()` is idempotent.
 - **Surfaces**: the `/config/accounts` page (`accounts-client.tsx`,
   `account-actions.ts`) and the MCP tools `list_accounts` (read-only) and
-  `update_account` (add/replace by id, or `removeId`). Both return the raw
-  entries, health, offers and platform descriptors, passed through
-  `redactSecrets()` as well.
+  `update_account` (add/replace by id, or `removeId`). Both answer short
+  by default (#557), since the whole registry with every platform
+  descriptor runs past 100K characters: `list_accounts` returns one row per
+  account (`summarizeAccounts()`: id, platform, sign-in method, overall
+  health) plus invalid entries and offers by platform; `{id}` returns that
+  account's entry, health signals, program states and platform descriptor
+  (`accountDetail()`); `{detail: true}` returns the whole view.
+  `update_account` returns only the entry it wrote, or `{id, removed}`.
+  Everything passes through `redactSecrets()` as well.
 
 - **ATS candidate accounts** (`ats.ts`, PANT-1962): platforms
-  `mygreenhouse` and `workday`. A Workday account lists the employer
-  tenants it is registered on in `tenants` (hosts such as
+  `mygreenhouse` and `workday`. Workday has one shape: a single account
+  entry whose `tenants` lists every employer tenant the owner is
+  registered on (hosts such as
   `acme.wd5.myworkdayjobs.com`, lowercased; anything else is refused).
+  `upsertAccount()` refuses a second Workday entry under another id and
+  names the entry to extend.
   `atsPortalForUrl()` says which portal (and tenant) an address belongs to
   and `atsAccountFor()` finds the covering account. Sign-in method
   `email-code` records that the portal emails a one-time code; the code is
