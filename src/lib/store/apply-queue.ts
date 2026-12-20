@@ -41,14 +41,10 @@ export const DEFAULT_APPLY_LEASE_MS = 15 * 60_000;
 export const FAILED_RETRY_BACKOFF_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
 
-/** The order a platform's queue is drained in: a draft first, then highest pay, then oldest. */
+/** Stable tie-break order within a platform: a draft first, then highest pay, then oldest. */
 const DRAIN_ORDER = "has_draft DESC, pay_top DESC NULLS LAST, created_at ASC, id ASC";
 
-/** Refresh the pay sort key without changing a claim, lease or retry time. */
-export function refreshQueuePay(db: DatabaseSync, key: string, annualPay: number | null) {
-  db.prepare("UPDATE apply_queue SET pay_top = ? WHERE gig_key = ? AND state <> 'done' AND pay_top IS NOT ?")
-    .run(annualPay, key, annualPay);
-}
+export { refreshQueuePay } from "./queue-pay.js";
 
 interface ApplyQueueRow {
   id: number;
@@ -251,7 +247,7 @@ export interface ClaimApplyItemInput {
  * nothing is claimable. Candidates are `queued` items, and `deferred`
  * items whose hold has passed, with `not_before` null or not in the
  * future, on a platform with no active hold (deferPlatform()), whose gig
- * is not already running on another platform. The pick is a draft first,
+ * is not already running on another platform. Rank ties prefer a draft first,
  * then highest pay, then oldest. The item becomes `running`, its attempt
  * is counted and it carries a lease: keep it alive with extendApplyLease()
  * for work that may outlast `leaseMs`.
