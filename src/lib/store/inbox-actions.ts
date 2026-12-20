@@ -3,7 +3,7 @@ import { platformAllowlist } from "../sources/origins.js";
 import type { UnifiedInboxTriage } from "../types.js";
 import { getDb, withTransaction } from "./db.js";
 import { ensureGig, getGig } from "./gigs.js";
-import { getPerson } from "./people.js";
+import { ensurePeopleSchema, getPerson } from "./people.js";
 import { listUnifiedInbox, sanitizeDeepLink, setUnifiedInboxTriage, type StoredInboxThread } from "./unified-inbox.js";
 
 export function inboxThread(id: number) {
@@ -46,6 +46,8 @@ interface Triage {
 
 export function triageInboxItem(input: Triage) {
   const db = getDb();
+  // Schema readiness is cached per connection and must survive a failed link.
+  if (input.personId) ensurePeopleSchema(db);
   return withTransaction(db, () => {
     const { id, status, snoozedUntil, applicationId, personId } = input;
     const thread = inboxThread(id);

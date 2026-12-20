@@ -20,6 +20,8 @@ your MCP client (below) starts and stops the process for you.
 
 ## The tools
 
+Session import via `sync_platform_sessions` is tracked separately in #602.
+
 Every tool carries MCP `annotations`, and clients use `readOnlyHint` to
 decide whether to ask before a call. **read-only** tools change nothing.
 **write** tools change local state. **write, idempotent** tools end in the
@@ -37,7 +39,6 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_inbox_thread` | read-only | Read excerpts and the pending draft by numeric id. |
 | `triage_inbox_item` | write, idempotent | Set status and snoozedUntil, link gigKey, applicationId (gig key) or personId, or shortlist a project invite with shortlist=true. |
 | `draft_inbox_reply` | write, idempotent | Save body by thread id. Open reviewUrl on the local dashboard (adjust port if needed). The owner copies and opens the verified thread, then pastes and sends manually. IMAP references require manual lookup. |
-| `sync_platform_sessions` | separate story #602 | Session import is tracked separately. |
 | `list_inbox_mail` | read-only | What the mail sweep found: application outcomes read from mail (each with its `gigKey`, or `match: "unmatched"`; receipts labelled `receipt`; newsletters never labelled interview or assessment) and recruiter leads, newest first. No mail link or mailbox address. |
 | `get_metrics` | read-only | The metrics rollups: status and outcome counts, the draft funnel, daily discovered and submitted series, and assessment invites by kind and policy verdict. |
 | `list_content` | read-only | List applicant library metadata. |
