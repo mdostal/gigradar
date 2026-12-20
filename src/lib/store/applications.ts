@@ -1,3 +1,4 @@
+import { finishReservation } from "../store/apply-reservations.js";
 import { evaluateCompanyCap } from "../apply/company-caps.js";
 import { deriveApplicationTags, type TagsProvenance } from "../accounts/application-tags.js";
 import type { PlatformAliases } from "../accounts/platforms.js";
@@ -311,6 +312,7 @@ export function recordApplication(
       submittedAt: application.submittedAt,
       evidence: opts.evidence ?? details.confirmation ?? `recorded application (${application.channel})`,
     }, { db });
+    finishReservation(db, details.gigKey, "consumed");
     return application;
   });
 

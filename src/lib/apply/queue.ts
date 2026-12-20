@@ -57,6 +57,7 @@ import {
   windowStartIso,
 } from "./pacing.js";
 
+import { finishReservation, reservationPlan, sweepReservations } from "../store/apply-reservations.js";
 import { listStuckApplications } from "./stuck.js";
 import { privatePayPriority } from "./pay.js";
 
@@ -246,7 +247,7 @@ export function platformDayWindow(now: string, limit: Pick<EffectivePlatformLimi
  * Read from the result log and the recorded applications. Never below 0;
  * null for an uncapped platform.
  */
-export function remainingToday(platform: string, config: ApplyConfigSource, opts: DbOption & { now?: string } = {}): number | null {
+export function remainingToday(platform: string, config: ApplyConfigSource, opts: DbOption & { now?: string; readOnly?: boolean } = {}): number | null {
   const now = iso(opts.now);
   const limit = effectivePlatformLimit(platform, config, { ...opts, now });
   return remainingForLimit(platform, limit, now, opts);
@@ -359,11 +360,13 @@ function previewBatch(config: ApplyConfigSource, input: { platform?: string; lim
   { db, now }: { db: NonNullable<DbOption["db"]>; now: string }) {
   const snapshot = { db, now, readOnly: true };
   const queue = listApplyQueue({ platform: input.platform }, { db });
+  const plan = config.apply?.pacing?.dailyTarget ? reservationPlan(config, db, now) : null;
   const platforms = new Set(input.platform ? [input.platform] : queue.map(q => q.platform));
   const budgets = Array.from(platforms, platform => {
     const limit = effectivePlatformLimit(platform, config, snapshot);
     const left = remainingForLimit(platform, limit, now, snapshot);
-    const running = queue.filter(q => q.platform === platform && q.state === "running").length;
+    const running = queue.filter(q => q.platform === platform && q.state === "running" && !plan?.live.has(q.gigKey)).length
+      + (plan?.platformLive(platform) ?? 0);
     const holdUntil = [getPlatformHold(platform, snapshot), limit?.closedUntil].filter(Boolean).sort().at(-1) ?? null;
     return { platform, remaining: left === null ? null : Math.max(0, left - running),
       cap: limit?.effectivePerDay ?? null, holdUntil };
@@ -390,7 +393,8 @@ function previewBatch(config: ApplyConfigSource, input: { platform?: string; lim
     const used = taken.get(platform) ?? 0;
     const slots = employers.get(companyKey) ?? 0;
     const left = byPlatform.get(platform)!.remaining;
-    const reason = left !== null && used >= left && !countedCheck ? "platform cap reached"
+    const refusal = plan?.refusal(gigKey, left === null ? null : left - used);
+    const reason = refusal ? refusal.reason : left !== null && used >= left && !countedCheck ? "platform cap reached"
       : remaining !== null && slots >= remaining ? "company cap reached"
       : selected.has(gigKey) || selectedRoles.some(other => sameCompanyRole(item, other))
         || findDuplicateApplication({ gigKey, company, role: title, queueId: item.id }, snapshot)
@@ -401,6 +405,7 @@ function previewBatch(config: ApplyConfigSource, input: { platform?: string; lim
     }
     const levelLabel = config.apply?.priorityLevels?.find(l => l.id === levelId)?.label ?? null;
     items.push({ gigKey, platform, title, company, url, levelId, levelLabel, rankKey });
+    plan?.take(gigKey, platform);
     selected.add(gigKey);
     selectedRoles.push(item);
     taken.set(platform, used + 1);
@@ -413,7 +418,7 @@ function previewBatch(config: ApplyConfigSource, input: { platform?: string; lim
       skipped.push({ gigKey: stuck.gigKey, reason: stuck.reason });
     }
   }
-  return { items, budgets, skipped, target: null };
+  return { items, budgets, skipped, target: plan?.summary ?? null };
 }
 
 export interface NextApplyItemInput {
@@ -501,6 +506,7 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
   const now = iso(input.now);
   const { platform, config } = input;
   return withTransaction(db, () => {
+    if (config.apply?.pacing?.dailyTarget) sweepReservations(db, now);
     const recovered = recoverStaleApplyItems(now, { db, maxAttempts: config.apply?.maxAttempts });
     markInterruptedAttempts(now, 0, { db, queueIds: recovered.map((i) => i.id) });
     markInterruptedAttempts(now, input.leaseMs ?? DEFAULT_APPLY_LEASE_MS, { db, detached: true });
@@ -586,14 +592,27 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
       }
     }
 
+    const plan = config.apply?.pacing?.dailyTarget ? reservationPlan(config, db, now) : null;
+    const left = plan?.budget(platform) ?? null;
+    let pacingHold: string | undefined;
+    const skipReason = plan ? (item: StoredApplyQueueItem) => {
+      const refusal = plan.refusal(item.gigKey, left);
+      if (!refusal) return null;
+      pacingHold = refusal.reason;
+      plan.hold(platform, refusal);
+      return refusal.reason;
+    } : undefined;
     const ranking = queueRanking(config, { db, now });
     const duplicates: SkippedDuplicate[] = [];
     while (duplicates.length < MAX_DUPLICATES_PER_CALL) {
       // With the cap used up, only an item that may already have been sent is handed out, to be verified.
-      const item = claimNextApplyItem({ config, platform, lane: input.lane, leaseMs: input.leaseMs, now, needsCheckOnly: capReached !== null, ...ranking }, { db });
+      const item = claimNextApplyItem({ config, platform, lane: input.lane, leaseMs: input.leaseMs, now, needsCheckOnly: capReached !== null, skipReason, ...ranking }, { db });
       if (!item) break;
       const duplicateOf = findDuplicateApplication({ gigKey: item.gigKey, company: item.company, role: item.role, queueId: item.id }, { db, now });
-      if (!duplicateOf) return { item, reason: null, recovered, duplicates };
+      if (!duplicateOf) {
+        plan?.insert(item.gigKey, platform, input.lane ?? "core");
+        return { item, reason: null, recovered, duplicates };
+      }
 
       const attemptId = startApplyAttempt({ queueId: item.id, gigKey: item.gigKey, platform, lane: input.lane, claimSeq: item.claimSeq }, { db, now });
       const activity = duplicateOf.inFlight ? "An application is in progress" : "An application was already recorded";
@@ -625,6 +644,7 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
       return { ...capReached, duplicates };
     }
 
+    if (pacingHold) return { item: null, reason: "cap-reached" as const, detail: pacingHold, availableAt: null, recovered, duplicates };
     const waiting = listApplyQueue({ platform, state: ["queued", "deferred"] }, { db });
     const ready = waiting.filter((i) => i.notBefore === null || i.notBefore <= now);
     if (ready.length > 0) {
@@ -796,6 +816,9 @@ export function recordApplyResult(
       },
       { db, now },
     );
+    if (!outcome.ignored || result.status === "submitted") {
+      finishReservation(db, before.gigKey, result.status === "submitted" ? "consumed" : "released");
+    }
     // A rate limit is a fact about the platform, whoever saw it.
     const deferredCount = !deferredUntil ? 0
       : hit ? closePlatformUntilReset(before.platform, hit, { db, now })

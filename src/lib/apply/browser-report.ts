@@ -1,3 +1,4 @@
+import { finishReservation } from "../store/apply-reservations.js";
 // Browser agents report observations after the fact through MCP. The
 // report only changes local records. It never opens a browser or submits.
 import { enqueueGigForApply, recordApplyQuestion } from "./apply-loop.js";
@@ -161,6 +162,7 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
     }
 
     // started and blocked only leave this row: they never claim, park or change the queue item.
+    if (input.status === "blocked" || input.status === "needs-answer") finishReservation(db, input.gigKey, "released");
     const blocked = input.status === "blocked" ? input : undefined;
     db.prepare(
       `INSERT INTO apply_browser_reports
