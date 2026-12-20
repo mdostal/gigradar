@@ -29,6 +29,7 @@ import {
   markInterruptedAttempts,
   platformSubmissionTimes,
   reconcileSubmittedApplyItems,
+  reconcileRecordedApplications,
   recoverStaleApplyItems,
   releaseStaleDuplicatePending,
   startApplyAttempt,
@@ -175,6 +176,7 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
     markInterruptedAttempts(now, 0, { db, queueIds: recovered.map((i) => i.id) });
     markInterruptedAttempts(now, input.leaseMs ?? DEFAULT_APPLY_LEASE_MS, { db, detached: true });
     reconcileSubmittedApplyItems(now, { db });
+    reconcileRecordedApplications(now, { db });
     releaseStaleDuplicatePending(now, { db });
 
     const hold = getPlatformHold(platform, { db, now });

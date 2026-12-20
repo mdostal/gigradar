@@ -8,6 +8,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { sameCompanyRole } from "../apply/dedupe.js";
 import { jobIdentities, resolveJobUrl } from "../apply/job-url.js";
 import { utcToZonedTime, zonedTimeToUtc } from "../apply/zoned-time.js";
+import { closeApplyItemsForRecordedSubmission } from "./apply-queue.js";
 import { getDb, withRolledBackSavepoint, withTransaction } from "./db.js";
 import { ensureTailoredResumeSchema, getTailoredResume, tailoredResumeIdFrom } from "./tailored-resumes.js";
 import { ensureGig, getGig, gigKey, setOutcome, setStatus, type DbOption } from "./gigs.js";
@@ -261,6 +262,16 @@ export function recordApplication(
   const submittedAt = submitted.at;
 
   return withTransaction(db, () => {
+    const application = writeApplication();
+    // PANT-3180: a recorded submission closes the gig's queue rows on every platform.
+    closeApplyItemsForRecordedSubmission(details.gigKey, {
+      submittedAt: application.submittedAt,
+      evidence: opts.evidence ?? details.confirmation ?? `recorded application (${application.channel})`,
+    }, { db });
+    return application;
+  });
+
+  function writeApplication() {
     const gig = getGig(details.gigKey, { db });
     if (!gig) throw new Error(`No gig with key "${details.gigKey}"`);
 
@@ -357,7 +368,7 @@ export function recordApplication(
       setStatus(details.gigKey, "applied", { db });
     }
     return toApplication(db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as unknown as ApplicationRow);
-  });
+  }
 }
 
 /**
@@ -978,6 +989,16 @@ export function countRecentApplications(now: string, opts: DbOption & { timeZone
     WHERE submitted_at > ? AND submitted_at <= ? AND date_known = 1 AND submitted_precision = 'day'`)
     .all(new Date(end.getTime() - 3 * 86_400_000).toISOString(), end.toISOString()) as { submitted_at: string }[];
   return row.total + days.filter((day) => localDayEnd(day.submitted_at, zone) > Date.parse(cutoff)).length;
+}
+
+/** Which of `gigKeys` have a recorded application. */
+export function gigsWithRecordedApplication(gigKeys: string[], opts: DbOption = {}): Set<string> {
+  const unique = [...new Set(gigKeys)];
+  if (unique.length === 0) return new Set();
+  const db = opts.db ?? getDb();
+  const rows = db.prepare(`SELECT gig_key FROM applications WHERE gig_key IN (${unique.map(() => "?").join(", ")})`)
+    .all(...unique) as { gig_key: string }[];
+  return new Set(rows.map((row) => row.gig_key));
 }
 
 export function listApplications(opts: DbOption = {}) {

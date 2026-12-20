@@ -520,6 +520,60 @@ export function reconcileSubmittedApplyItems(now?: string, opts: DbOption = {}):
   });
 }
 
+/**
+ * An application for `gigKey` was recorded (by the owner, an agent's
+ * `record_application`, an import or a confirmation mail), so none of its
+ * queue rows may be sent again (PANT-3180). Every row for the gig, on any
+ * platform, that is not running and not already finished (or finished
+ * with `needsCheck` still set) moves to `done`/`submitted`, with a note
+ * carrying the submission time and the evidence. A running row is left to
+ * its lane: it is either the lane recording this very submission, or one
+ * whose late result applyOverview() keeps out of `awaitingSend`. Returns
+ * the rows it closed.
+ */
+export function closeApplyItemsForRecordedSubmission(
+  gigKey: string,
+  input: { submittedAt: string; evidence?: string | null },
+  opts: NowOption = {},
+): StoredApplyQueueItem[] {
+  const db = opts.db ?? getDb();
+  const now = iso(opts.now);
+  const evidence = input.evidence?.trim();
+  const note = `closed: an application for this gig was recorded as submitted at ${iso(input.submittedAt)}${evidence ? ` (evidence: ${evidence})` : ""}`;
+  return withTransaction(db, () => {
+    const rows = db
+      .prepare(
+        `SELECT id FROM apply_queue
+         WHERE gig_key = ? AND state <> 'running' AND (state <> 'done' OR needs_check = 1)
+           AND NOT (state = 'done' AND last_status IS 'submitted')
+         ORDER BY id`,
+      )
+      .all(gigKey) as unknown as { id: number }[];
+    return rows.map(({ id }) => finishAsSubmitted(db, id, now, note));
+  });
+}
+
+const FROM_APPLICATIONS = "the application this gig had recorded";
+
+/**
+ * Closes the queue rows of every gig that already has a recorded
+ * application (rows left open before PANT-3180). Run before every claim
+ * with reconcileSubmittedApplyItems().
+ */
+export function reconcileRecordedApplications(now?: string, opts: DbOption = {}): StoredApplyQueueItem[] {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    const gigs = db
+      .prepare(
+        `SELECT DISTINCT q.gig_key AS gig_key, a.submitted_at AS submitted_at FROM apply_queue q JOIN applications a ON a.gig_key = q.gig_key
+         WHERE q.state <> 'running' AND (q.state <> 'done' OR q.needs_check = 1) AND NOT (q.state = 'done' AND q.last_status IS 'submitted')
+         ORDER BY q.gig_key`,
+      )
+      .all() as unknown as { gig_key: string; submitted_at: string }[];
+    return gigs.flatMap((gig) => closeApplyItemsForRecordedSubmission(gig.gig_key, { submittedAt: gig.submitted_at, evidence: FROM_APPLICATIONS }, { db, now }));
+  });
+}
+
 /** Sets the sticky flag on an item that is not already known to be submitted. */
 function flagNeedsCheck(db: DatabaseSync, id: number): void {
   db.prepare("UPDATE apply_queue SET needs_check = 1 WHERE id = ? AND NOT (state = 'done' AND last_status IS 'submitted')").run(id);

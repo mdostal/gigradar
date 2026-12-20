@@ -18,6 +18,7 @@ import { classifyInboxMessage, currentMessageText, type InboxMessage } from "../
 import { classifyReceipt } from "../inbox/receipts.js";
 import { inviteFromMail, parseCalendarInvite } from "../inbox/interview-invite.js";
 import { ingestInvite } from "../apply/interview-rounds.js";
+import { closeApplyItemsForRecordedSubmission } from "./apply-queue.js";
 import { getDb, withTransaction } from "./db.js";
 import { listGigs, setOutcome, setStatus, type DbOption } from "./gigs.js";
 import { toScamAlertSummary, verifyCounterpartySync } from "../forensics/counterparty-vet.js";
@@ -280,6 +281,13 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
           // The confirmation came to this mailbox, so that is the address it was sent from.
           sentFrom: mailbox,
         }, { db, allowInFlight: true, preserveGigStatus: true, learnedFrom: "mail", evidence: `mail:${message.id}` });
+      } else if (outcome === "confirmation") {
+        // PANT-3180: the employer's receipt is evidence the application went
+        // out, so a row still parked as filled-but-unsent is closed with it.
+        closeApplyItemsForRecordedSubmission(gig.key, {
+          submittedAt: typeof current?.submitted_at === "string" ? current.submitted_at : at,
+          evidence: `mail:${message.id}`,
+        }, { db });
       }
       const scanExpiry = (current?.stage === "expired" && current.stage_source === "scan") ||
         (typeof current?.outcome_note === "string" && current.outcome_note.startsWith("Listing disappeared from "));
