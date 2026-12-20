@@ -18,6 +18,7 @@ vi.mock("../../auth/browser-session.js", () => ({
 import {
   feedUrlsFrom,
   FREE_BOARD_SOURCE_IDS,
+  NO_DIRECT_APPLY_LINK,
   hiringCafeReader,
   joobleReader,
   lensaReader,
@@ -122,8 +123,56 @@ describe("free-tier feeds (saved responses, no network)", () => {
       closesAt: new Date(1767175200 * 1000).toISOString(),
       applyUrl: "https://jobs.lever.co/northwind/0d9c8b7a-6f5e-4d3c-2b1a-0f9e8d7c6b5a",
     });
+    expect(gigs[0]!.raw).toMatchObject({ applyPlatform: "lever" });
     expect(gigs[1]).toMatchObject({ externalId: "vandelay-imports/fractional-cmo", employmentType: "full-time" });
     expect(gigs[1]!.applyUrl).toBeUndefined();
+  });
+
+  it("Himalayas: stores the employer's own application link, names a known ATS, and says when no link was found (PANT-3142)", () => {
+    const gigs = parseHimalayasFeed(fixture("free-board-himalayas-apply-links.json"));
+    const byId = Object.fromEntries(gigs.map((g) => [g.externalId, g]));
+    expect(gigs).toHaveLength(5);
+    // Every Himalayas page sits behind its verification check: none is read headless.
+    expect(gigs.every((g) => g.visibleBrowserOnly === true)).toBe(true);
+
+    expect(byId["globex-analytics/fractional-cfo"]).toMatchObject({
+      applyUrl: "https://ats.rippling.com/globex/jobs/5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d",
+      raw: { applyPlatform: "rippling" },
+    });
+    // An employer careers page that is not a known ATS is still the apply link, with no platform.
+    const umbrella = byId["umbrella-health/interim-head-of-data"]!;
+    expect(umbrella.applyUrl).toBe("https://careers.umbrella-health.example/openings/interim-head-of-data");
+    expect(umbrella.raw).not.toHaveProperty("applyPlatform");
+    expect(umbrella.raw).not.toHaveProperty("applyLink");
+    // Himalayas' own applicationLink is ignored; the ATS link in the description is used.
+    expect(byId["soylent-works/fractional-cto"]).toMatchObject({
+      applyUrl: "https://soylent-works.breezy.hr/p/0a1b2c3d4e5f-fractional-cto",
+      raw: { applyPlatform: "breezy" },
+    });
+    expect(byId["massive-dynamic/fractional-coo"]).toMatchObject({ raw: { applyPlatform: "smartrecruiters" } });
+
+    const hooli = byId["hooli/fractional-vp-sales"]!;
+    expect(hooli.applyUrl).toBeUndefined();
+    expect(hooli.raw).toMatchObject({ applyLink: NO_DIRECT_APPLY_LINK });
+    expect(hooli.raw).not.toHaveProperty("applyPlatform");
+  });
+
+  it("Himalayas: recognises every ATS the feed names as an apply platform (PANT-3142)", () => {
+    const links: Record<string, string> = {
+      greenhouse: "https://boards.greenhouse.io/acme/jobs/4012345",
+      lever: "https://jobs.lever.co/acme/0d9c8b7a-6f5e-4d3c-2b1a-0f9e8d7c6b5a",
+      workable: "https://apply.workable.com/acme/j/AB12CD34EF/",
+      ashby: "https://jobs.ashbyhq.com/acme/11112222-3333-4444-5555-666677778888",
+      rippling: "https://ats.rippling.com/acme/jobs/5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d",
+      breezy: "https://acme.breezy.hr/p/0a1b2c3d4e5f-role",
+      smartrecruiters: "https://jobs.smartrecruiters.com/Acme/744000012345678-role",
+    };
+    const jobs = Object.entries(links).map(([ats, link]) => ({
+      title: `Role via ${ats}`, applicationLink: link, guid: `https://himalayas.app/companies/acme/jobs/role-${ats}`,
+    }));
+    const gigs = parseHimalayasFeed(JSON.stringify({ jobs }));
+    expect(gigs.map((g) => (g.raw as { applyPlatform?: string }).applyPlatform)).toEqual(Object.keys(links));
+    expect(gigs.map((g) => g.applyUrl)).toEqual(Object.values(links).map((l) => new URL(l).href));
   });
 
   it("We Work Remotely: splits company from role, reads pay and the Ashby link, marks a subscription-gated item paywalled, skips the plan page", () => {

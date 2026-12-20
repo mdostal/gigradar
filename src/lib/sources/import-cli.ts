@@ -3,10 +3,14 @@ import { parseArgs } from "node:util";
 import { importSourceSnapshot } from "../apply/runner.js";
 import { resolveLlmCredential } from "../config/env-store.js";
 import { loadConfig } from "../config/load.js";
+import { applyInstallEnv } from "../store/install-env.js";
 import { registerAllSources } from "./register-all.js";
 import { getSource } from "./source.js";
 
 async function main(): Promise<void> {
+  // Same data directory, database and vault key as the dashboard and MCP
+  // server on a supervised install, without exporting XDG variables (#534).
+  applyInstallEnv();
   const { values } = parseArgs({
     options: {
       source: { type: "string" },

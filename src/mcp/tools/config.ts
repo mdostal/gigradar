@@ -27,7 +27,7 @@ import { ingestResumeFile, removeStoredResume } from "../../lib/documents/resume
 import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
 import { previewConfig, readRawConfig, saveConfig } from "../../lib/config/save.js";
 import { isRawSecretValue } from "../../lib/config/secret-fields.js";
-import { ApplyConfigSchema, AutoFireRuleConfigSchema, GroupConfigSchema, NeedsSchema, PrivateFloorSchema, ProfileSchema, SubmitPolicySchema, engagementProfileSchema } from "../../lib/config/schema.js";
+import { ApplyConfigSchema, AutoFireRuleConfigSchema, GroupConfigSchema, NeedsSchema, PrivateFloorSchema, ProfileSchema, SubmitPolicySchema, engagementProfileSchema, priorityLevelsSchema } from "../../lib/config/schema.js";
 import { describeCron } from "../../lib/schedule/describe-cron.js";
 import { LEGACY_DEFAULT_SUBMIT_MODE } from "../../lib/apply/submit-policy.js";
 import { AGENT_KILL_SWITCH_CLEAR_ERROR, killSwitchPatch } from "../../lib/apply/kill-switch.js";
@@ -50,6 +50,7 @@ const PRIVATE_KEY_PATTERN = /floor$/i;
  * REDACTED.
  */
 export function redactSecrets(value: unknown, keyName = "", parentPath = ""): unknown {
+  if (keyName === "atLeast" && parentPath.split(".").includes("priorityLevels")) return REDACTED;
   if (PRIVATE_KEY_PATTERN.test(keyName) && value !== null && value !== undefined) return REDACTED;
   if (Array.isArray(value)) return value.map((v) => redactSecrets(v, keyName, parentPath));
   if (typeof value === "object" && value !== null) {
@@ -93,7 +94,9 @@ export const ConfigSectionEditsSchema = z
     profile: ProfileSchema.optional(),
     groups: z.array(McpGroupConfigSchema).min(1).optional(),
     schedule: z.string().optional(),
-    apply: ApplyConfigSchema.optional(),
+    apply: ApplyConfigSchema.extend({
+      priorityLevels: priorityLevelsSchema(z.union([PrivateFloorSchema, z.literal(REDACTED)])).optional(),
+    }).optional(),
     autoDraftOnScan: z.boolean().optional(),
     notifyOnGreenMatch: z.boolean().optional(),
     autoPrepOnApply: z.boolean().optional(),
@@ -118,6 +121,18 @@ function sectionUpdate(edits: ConfigSectionEdits, tool: string): { update: Recor
     throw new Error(`${tool}: schedule "${parsed.data.schedule}" isn't a cron expression gigradar understands`);
   }
   const { groups, ...sections } = parsed.data;
+  const levels = sections.apply?.priorityLevels;
+  if (levels?.some((level) => level.rate?.atLeast === REDACTED)) {
+    const stored = ApplyConfigSchema.safeParse(readRawConfig().apply).data?.priorityLevels;
+    for (const [index, level] of levels.entries()) {
+      if (level.rate?.atLeast !== REDACTED) continue;
+      const saved = stored?.find((entry) => entry.id === level.id)?.rate;
+      if (!saved || saved.unit !== level.rate.unit) {
+        throw new Error(`${tool}: apply.priorityLevels.${index}.rate.atLeast requires a threshold for this level and unit`);
+      }
+      level.rate.atLeast = saved.atLeast;
+    }
+  }
   const currentGroups = groups ? z.array(GroupConfigSchema).safeParse(readRawConfig().groups).data : undefined;
   const restoredGroups = groups?.map((group) => ({
     ...group,
@@ -248,7 +263,7 @@ export function getSubmitPolicy(): SubmitPolicyView {
 export const SubmitPolicyEditsSchema = z
   .object({
     policy: SubmitPolicySchema.optional().describe(
-      "The whole submit policy; replaces the saved one. `default` is the mode for every gig: manual (never send), on-approval (send when the draft is approved), graduated (the per source/tier rules decide) or auto (send every drafted gig that passes the checks). `overrides` change the mode per sourceId/tier/groupId, first match wins. `dailyCap` caps applications per 24h, counted across every source and channel. `autoTiers` and `requireInBand` tune auto mode. `dryRun` logs decisions and sends nothing.",
+      "The whole submit policy; replaces the saved one. `default` is the mode for every gig: manual (never send), on-approval (send when the draft is approved), graduated (the per source/tier rules decide) or auto (send every drafted gig that passes the checks). `overrides` change the mode per sourceId/tier/groupId, first match wins. `dailyCap` caps applications per 24h, counted across every source and channel. `autoTiers` and `requireInBand` tune auto mode. `eligibleLevels.graduated` / `eligibleLevels.auto` list apply.priorityLevels ids whose gigs pass that mode's fit check whatever their tier and band. `dryRun` logs decisions and sends nothing.",
     ),
     graduatedRules: z.array(AutoFireRuleConfigSchema).optional().describe("The per source/tier rules for graduated mode; replaces the saved list."),
     killSwitch: z.boolean().optional().describe("true stops every automatic submission. An agent cannot pass false: only the owner turns the kill switch off, from the dashboard."),

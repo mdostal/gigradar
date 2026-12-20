@@ -40,7 +40,7 @@ import { z } from "zod";
 
 import { DRAFT_KEY_DESCRIPTION, GIG_STATUS_VALUES, GIG_TIER_VALUES, READ_ONLY, gigKeySchema, toolError } from "../tool-kit.js";
 import { appHtml, type AppName } from "./html.js";
-import { draftReviewView, gigDetailView, shortlistView } from "./views.js";
+import { draftReviewView, gigDetailView, shortlistView, todayStuck } from "./views.js";
 
 export const APP_URIS: Record<AppName, string> = {
   shortlist: "ui://gigradar/shortlist.html",
@@ -192,9 +192,13 @@ export function registerApps(server: McpServer): void {
     },
     () =>
       runAppTool(() => {
-        const openIssues = currentIssues(Date.now(), peekRawConfig());
-        const engagements = listEngagements();
         const now = new Date();
+        // Read-only: derives the stuck episodes, never calls sweepStuck.
+        const allIssues = currentIssues(now.getTime(), peekRawConfig());
+        const stuck = todayStuck(allIssues, now.getTime());
+        // Each stuck application shows once, in the band, not again under Needs you (PANT-3098).
+        const openIssues = allIssues.filter((i) => i.context?.kind !== "stuck-application");
+        const engagements = listEngagements();
         const periodYm = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
         const alerts = engagements
           .filter((e) => e.status !== "ended")
@@ -210,13 +214,16 @@ export function registerApps(server: McpServer): void {
           generatedAt: now.toISOString(),
           periodYm,
           openIssuesCount: openIssues.length,
+          // The same count get_apply_overview and get_source_health report (PANT-3136).
+          stuckCount: stuck.count,
+          stuck,
           openIssues: openIssues.slice(0, 10),
           retainerAlertCount: alerts.length,
           alerts,
           plugins,
         };
         return appResult(
-          `Today pulse: ${openIssues.length} open issue(s), ${alerts.length} retainer/invoice alert(s), ${plugins.activeCount} active plugin(s).`,
+          `Today pulse: ${stuck.count} stuck application(s), ${openIssues.length} other open issue(s), ${alerts.length} retainer/invoice alert(s), ${plugins.activeCount} active plugin(s).`,
           view,
         );
       }),

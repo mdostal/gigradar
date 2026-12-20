@@ -320,6 +320,8 @@ export interface ResumeTailoringConfig {
 
 /** A source the user has enabled (a job platform / board / feed). */
 export interface SourceConfig {
+  /** Fallback for priority evaluation only. */
+  assumeEngagementType?: EngagementType;
   id: string;                 // matches a registered Source.id, OR any user-chosen id when kind is set
   enabled: boolean;
   /**
@@ -842,7 +844,8 @@ export interface AccountConfig {
   signIn?: { method: AccountSignInMethod; note?: string; credentialRef?: string };
   /**
    * For an ATS whose candidate accounts are per employer (Workday): the
-   * tenant hosts this account is on ("acme.wd5.myworkdayjobs.com").
+   * tenant hosts this account is on ("acme.wd5.myworkdayjobs.com"). The
+   * owner keeps one Workday entry and lists every tenant here.
    */
   tenants?: string[];
   notes?: string;
@@ -943,6 +946,12 @@ export interface SubmitPolicyConfig {
   requireInBand?: boolean;
   /** Evaluate and log every decision, but send nothing. For testing a policy before turning it on. */
   dryRun?: boolean;
+  /**
+   * Priority levels (`apply.priorityLevels` ids) whose gigs pass the fit check
+   * of a mode, whatever their tier and band (PANT-3141). Only `graduated` and
+   * `auto` check fit. With no levels configured this does nothing.
+   */
+  eligibleLevels?: { graduated?: string[]; auto?: string[] };
 }
 
 /** A cap on applications to one platform. */
@@ -1097,7 +1106,22 @@ export interface ScamAlertSummary {
   checkedAt: string;
 }
 
+export interface PriorityLevel {
+  id: string;
+  label: string;
+  engagement?: { types: EngagementType[]; unknownType: "exclude" | "include" };
+  rate?: { atLeast: number; unit: "hour" | "year"; compareAt?: "min" | "upper-mid" | "max" };
+  unbanded?: "include" | "exclude";
+  titleKeywords?: string[];
+  descriptionKeywords?: string[];
+  groupIds?: string[];
+}
+
 export interface ApplyConfig {
+  /** First matching level wins. */
+  priorityLevels?: PriorityLevel[];
+  /** Defaults to drain-last. */
+  unleveled?: "drain-last" | "hold";
   /** Minutes without an outcome before an application needs attention. Defaults to 20. */
   stuckAfterMinutes?: number;
   companyCaps?: Record<string, CompanyApplyCap>;
@@ -1145,6 +1169,21 @@ export interface AutoFireDecision {
   mode?: SubmitMode;
   /** True when every check passed but `submitPolicy.dryRun` held the submission back. */
   dryRun?: boolean;
+  /** One entry per refusal, in `reasons` order: the rule that refused and the config key that controls it (not persisted). */
+  refusals?: SubmitRefusal[];
+}
+
+/** The rules a submit decision can refuse on (PANT-3141). */
+export type SubmitRule =
+  | "gig" | "kill-switch" | "mode" | "approval" | "graduated-rule" | "graduation"
+  | "employer-cap" | "employer-slot" | "research" | "submit-adapter" | "fit-tier" | "fit-band"
+  | "draft" | "fresh" | "paywall" | "daily-cap" | "dry-run" | "already-applied" | "scam-alert";
+
+/** One refusal: the reason as worded in `reasons`, the rule behind it, and the config key that controls it (null for a fixed check no setting changes). */
+export interface SubmitRefusal {
+  rule: SubmitRule;
+  configKey: string | null;
+  reason: string;
 }
 
 export type Rate = { min?: number; max?: number; unit: "hour" | "month" | "year" };
@@ -1239,6 +1278,14 @@ export interface Gig {
    * an employer ATS link (`applyUrl`) is known to apply at instead.
    */
   paywalled?: boolean;
+  /**
+   * True when the board's own listing page (`url`) sits behind a bot or
+   * verification check (Himalayas; PANT-3142). Nothing reads that page
+   * headless: research reads the employer's `applyUrl` instead when one is
+   * known, and otherwise the page is left to the visible-browser path (the
+   * owner's own browser, the co-pilot).
+   */
+  visibleBrowserOnly?: boolean;
   description?: string;
   raw?: unknown;              // original payload for debugging
   /**

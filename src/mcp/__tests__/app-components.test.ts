@@ -155,6 +155,7 @@ describe("component render", () => {
       for (const density of ["card", "row", "timeline"]) {
         const el = c.stuckCard({ ...STUCK_ITEM, state }, { density, onAction });
         expect(el.getAttribute("data-state"), `${state}/${density}`).toBe(state);
+        expect(el.querySelector('[data-action="copy-link"]'), `${state}/${density}`).toBeNull();
         expect(expectChipsComplete(el), `${state}/${density}`).toBeGreaterThan(0);
       }
     }
@@ -168,6 +169,14 @@ describe("component render", () => {
     expect([...timeline.querySelectorAll(".st")].map((e) => e.getAttribute("data-status"))).toEqual(["stuck", "reopened", "owner-cleared", "submitted"]);
     // Read-only without onAction: no buttons at all.
     expect(c.stuckCard(STUCK_ITEM, { density: "card" }).querySelector("button")).toBeNull();
+  });
+
+  it("stuckCard row: opts.primary replaces the state's primary action (Today's A1 Open gig), null drops it", () => {
+    const row = c.stuckCard(STUCK_ITEM, { density: "row", onAction, primary: "open-gig" });
+    expect([...row.querySelectorAll("button")].map((b) => b.getAttribute("data-action"))).toEqual(["open-gig"]);
+    expect(row.querySelector(".btn-primary")?.textContent).toBe("Open gig");
+    expect(c.stuckCard(STUCK_ITEM, { density: "row", onAction, primary: null }).querySelector("button")).toBeNull();
+    expect(c.stuckCard(STUCK_ITEM, { density: "row", onAction }).querySelector("button")?.getAttribute("data-action")).toBe("work-together");
   });
 
   it("lightsTable in live and day modes", () => {
@@ -236,6 +245,16 @@ describe("component render", () => {
     expect(table.textContent).toContain("Text from ATS A:");
     expect(table.querySelector('tbody[data-platform="ATS B"] .limit-evidence')).toBeNull();
   });
+
+  it("limitRow renders a platform notice with markup as literal text (PANT-3120)", () => {
+    const notice = '<img src=x onerror="alert(1)"><script>steal()</script><b>Limit</b> of 25 reached.';
+    const row = c.limitRow({
+      platform: "ATS A", used: { n: 25 }, budget: { n: 25 }, left: { n: 0 }, state: "limit-closed", resetAt: "03:00",
+      budgetFrom: "learned", evidence: { foundAt: "Dec 1", kind: "hit", resetAt: "03:00", text: notice },
+    });
+    expect(row.querySelector("img, script, b")).toBeNull();
+    expect(row.textContent).toContain(notice);
+  });
 });
 
 describe("static rules for ui/components/ and ui/screens/", () => {
@@ -261,7 +280,8 @@ describe("static rules for ui/components/ and ui/screens/", () => {
 
   it.each(componentFiles)("%s calls no tool and opens no link", (file) => {
     const src = read(file);
-    expect(src).not.toMatch(/callTool|callServerTool|openLink|window\.open|location\.|sendMessage/);
+    expect(src).not.toMatch(/callTool|callServerTool|openLink|window\.open|location\./);
+    if (file !== "components/openInT3Tab.js") expect(src).not.toContain("sendMessage");
   });
 
   it.each(screenFiles)("%s draws no status glyph, level color or count format of its own", (file) => {
