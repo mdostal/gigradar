@@ -339,10 +339,16 @@ export interface ApplyTallyRow {
  * once (once per day with `byDay`, under the platform it was first sent
  * on); every other status counts attempts.
  */
-export function applyTally(filter: { sinceIso?: string; byDay?: boolean } = {}, opts: DbOption = {}): ApplyTallyRow[] {
+export function applyTally(filter: { sinceIso?: string; untilIso?: string; byDay?: boolean } = {}, opts: DbOption = {}): ApplyTallyRow[] {
   const db = opts.db ?? getDb();
   const since = filter.sinceIso === undefined ? [] : [iso(filter.sinceIso)];
-  const after = since.length ? "WHERE t > ?" : "";
+  // Bounded windows include local midnight. Keep the legacy exclusive cursor.
+  const clauses = since.length ? [filter.untilIso ? "t >= ?" : "t > ?"] : [];
+  if (filter.untilIso !== undefined) {
+    clauses.push("t < ?");
+    since.push(iso(filter.untilIso));
+  }
+  const after = clauses.length ? "WHERE " + clauses.join(" AND ") : "";
   const group = filter.byDay ? "day, platform, status" : "platform, status";
   const rows = db
     .prepare(

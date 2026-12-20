@@ -35,7 +35,7 @@ describe("the T3 plugin manifest", () => {
     const names = new Set((await client.listTools()).tools.map((t) => t.name));
     await client.close();
 
-    expect(manifest.apps).toEqual(["open_shortlist", "open_gig", "open_draft", "open_today", "open_engagements", "open_board_health"]);
+    expect(manifest.apps).toEqual(["open_shortlist", "open_gig", "open_draft", "open_today", "open_engagements", "open_board_health", "open_daily_report"]);
     for (const name of [...manifest.apps, ...manifest.engagementTools, ...manifest.knowledgeGraphTools, ...manifest.browserApplyTools]) expect(names, name).toContain(name);
     // Every knowledge graph tool the server has is in the list.
     const graphTools = [...names].filter((n) => /career_(graph|node|nodes|interview|interviews)$|knowledge|deep_dive|corpus|interview_topic/.test(n));

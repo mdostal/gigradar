@@ -48,6 +48,8 @@ const EXPECTED = {
   open_today: READ_ONLY,
   open_engagements: READ_ONLY,
   open_board_health: READ_ONLY,
+  get_daily_report: READ_ONLY,
+  open_daily_report: READ_ONLY,
   update_gig_status: WRITE_IDEMPOTENT,
   bulk_update_gig_status: WRITE_IDEMPOTENT,
   resolve_comp_anomaly: WRITE_IDEMPOTENT,
