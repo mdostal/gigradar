@@ -53,6 +53,19 @@ function routes(id: Portal) {
   return pages;
 }
 
+function redirectState(current: URL, hosts: string[]) {
+    if (/\/(checkpoint|challenge|captcha|mfa|verify)\b/i.test(current.pathname)) return "challenge";
+    if (!allowed(current, hosts) || /\/(login|log-in|signin|sign-in|authwall|uas\/login)\b/i.test(current.pathname)) return "expired";
+}
+
+// Only hand off a catalogue URL. Never follow an arbitrary link from a message.
+async function genericDestination(page: Page, id: string, fallback: string) {
+  const links = await page.evaluate(() => Array.from(document.querySelectorAll("nav a[href]"))
+    .filter(a => /^(my inbox|inbox|messages)$/i.test(a.textContent?.trim() ?? ""))
+    .map(a => (a as HTMLAnchorElement).pathname));
+  return getPlatform(id)?.inboxPages?.find(p => links.includes(new URL(p.url).pathname))?.url ?? fallback;
+}
+
 async function scan(id: Portal, ctx: PlatformInboxContext, page: Page, hosts: string[], navigate: boolean) {
   const result = empty("ok");
   const pages = routes(id);
@@ -65,21 +78,23 @@ async function scan(id: Portal, ctx: PlatformInboxContext, page: Page, hosts: st
       const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
       const status = response?.status();
       if (status === 401) return empty("expired");
-      if (status === 429) return empty("challenge");
+      if (status === 403 || status === 429) return empty("challenge");
     }
-    const current = new URL(page.url());
-    if (/\/(checkpoint|challenge|captcha|mfa|verify)\b/i.test(current.pathname)) return empty("challenge");
-    if (!allowed(current, hosts) || /\/(login|log-in|signin|sign-in|authwall|uas\/login)\b/i.test(current.pathname)) return empty("expired");
+    const initial = redirectState(new URL(page.url()), hosts);
+    if (initial) return empty(initial);
     const selector = rowSelector(id);
     await page.locator(selector + ', input[type=password], .inbox-empty, #challenge-form').first()
       .waitFor({ state: "attached", timeout: 5000 }).catch(() => {});
     const actual = new URL(page.url());
-    if (!allowed(actual, hosts)) return empty("expired");
+    const redirected = redirectState(actual, hosts);
+    if (redirected) return empty(redirected);
     const snapshot = await page.evaluate(readPreview, selector);
     if (snapshot.authState !== "ok") return empty(snapshot.authState);
     const target = pages.find(p => p.url.replace(/\/$/, "") === (actual.origin + actual.pathname).replace(/\/$/, ""));
     if (!target || (navigate && target.surface !== surface) ||
-        !appendPreviews(result, id, ctx.accountId ?? id, actual, target.surface, snapshot)) drift ??= url;
+        !appendPreviews(result, id, ctx.accountId ?? id, actual, target.surface, snapshot)) {
+      drift ??= await genericDestination(page, id, target?.url ?? url);
+    }
     if (!navigate) break;
   }
   return drift ? handoff(ctx, id, drift, "layout", result) : result;
@@ -129,11 +144,7 @@ export async function fetchPortalInbox(id: string, ctx: PlatformInboxContext): P
   if (!platform) throw new Error("Unknown inbox platform");
   let url = platform.inboxPages?.[0]?.url ?? platform.home;
   if (ctx.page && allowed(new URL(ctx.page.url()), platformAllowlist(id) ?? [])) {
-    // Generic extraction is limited to matching a known navigation destination.
-    const links = await ctx.page.evaluate(() => Array.from(document.querySelectorAll("nav a[href]"))
-      .filter(a => /^(my inbox|inbox|messages)$/i.test(a.textContent?.trim() ?? ""))
-      .map(a => (a as HTMLAnchorElement).pathname));
-    url = platform.inboxPages?.find(p => links.includes(new URL(p.url).pathname))?.url ?? url;
+    url = await genericDestination(ctx.page, id, url);
   }
   return handoff(ctx, id, url, "unsupported");
 }

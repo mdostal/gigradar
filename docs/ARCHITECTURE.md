@@ -3936,6 +3936,18 @@ and the Daily Brief read it; nothing in it sends.
   invite, or edits a profile. `registerPlatformInboxAdapter()` refuses an
   adapter that carries any method besides `fetchInbox`. Adapters come
   built in or from the user layer.
+- **Portal reads** (`src/lib/inbox/portal-adapters.ts`, #604). Call
+  `fetchPortalInbox(platformId, ctx)` for built-ins, registered overrides
+  and the generic fallback. Supply the account ID and scoped storage state
+  for a sweep. A supplied tab reads only the current list. LinkedIn requires
+  storage state and a dedicated context in real Chrome. The process reserves
+  six hours between LinkedIn reads and fifteen minutes elsewhere, with up to
+  20% additional jitter. Defer `InboxRateLimit` until `retryAt` (epoch ms).
+  Persist scheduling across process restarts in the caller.
+  Treat `handoff` as incomplete coverage. Pass `onHandoff` to open the
+  requested visible browser or surface the returned request to the owner.
+  List previews never open threads. Signed-in selectors and addresses remain
+  tentative until the platform descriptor records live verification.
 - **Types** (`src/lib/types.ts`): `UnifiedInboxThread`,
   `UnifiedInboxMessage` and `PlatformInvite`. A thread carries its
   source (`email` or a platform id), the account, the external thread id,

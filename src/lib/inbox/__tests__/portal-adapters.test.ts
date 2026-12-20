@@ -109,3 +109,9 @@ it("reserves independent cooldowns with jitter before asynchronous work", async 
     random.mockRestore();
   }
 });
+
+it("checks the final address again after SPA hydration", async () => {
+  const page = fixture("https://contra.com/inbox", row("proposal"));
+  page.url = vi.fn().mockReturnValueOnce("https://contra.com/inbox").mockReturnValue("https://contra.com/login");
+  expect(await fetchPortalInbox("contra", { page })).toEqual({ authState: "expired", threads: [], invites: [] });
+});
