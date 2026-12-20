@@ -333,7 +333,7 @@ describe("list_inbox_mail", () => {
       outcomes: { outcome: string; gigKey: string | null }[]; outcomesTotal: number;
       leads: { state: string; gig: { title: string } }[]; leadsTotal: number;
     };
-    expect(view.outcomes).toEqual([expect.objectContaining({ outcome: "rejection", messageId: "rejection", gigKey: null })]);
+    expect(view.outcomes).toEqual([expect.objectContaining({ outcome: "rejection", messageId: "rejection", gigKey: null, match: "unmatched" })]);
     expect(view.outcomesTotal).toBe(1);
     expect(view.leads).toEqual([expect.objectContaining({ state: "pending", gig: expect.objectContaining({ title: "Staff Engineer" }) })]);
     expect(JSON.stringify(result)).not.toContain("owner@example.test");
@@ -341,6 +341,62 @@ describe("list_inbox_mail", () => {
 
     const unmatched = parseJsonResult(await callTool("list_inbox_mail", { unmatchedOnly: true })) as { outcomes: unknown[] };
     expect(unmatched.outcomes).toHaveLength(1);
+  });
+
+  it("links each outcome to its gig, labels a receipt a receipt and keeps newsletters out of interview and assessment (#556)", async () => {
+    seedGigs();
+    recordScan([{
+      sourceId: "example-board",
+      gigs: [
+        { ...makeGig({ sourceId: "example-board", externalId: "4000001", title: "Staff Platform Engineer", company: "Example Robotics", url: "https://job-boards.greenhouse.io/examplerobotics/jobs/4000001" }), tier: "green" },
+        { ...makeGig({ sourceId: "example-board", externalId: "northwind", title: "Head of Data", company: "Northwind", url: "https://jobs.lever.co/northwind/1111" }), tier: "green" },
+        { ...makeGig({ sourceId: "example-board", externalId: "contoso", title: "Growth Advisor", company: "Contoso", url: "https://contoso.example/careers/growth" }), tier: "green" },
+      ],
+    }]);
+    // Every message here is invented.
+    const at = (day: number) => Date.parse(`2026-11-${String(day).padStart(2, "0")}T00:00:00Z`);
+    recordInboxMessages("owner@example.test", [
+      {
+        id: "rejection", threadId: "t-rejection", receivedAt: at(2),
+        sender: "Example Robotics <no-reply@us.greenhouse-mail.io>", subject: "Update from Example Robotics",
+        body: "Thank you for your interest. Unfortunately we will not be moving forward with your application.\nRole: https://job-boards.greenhouse.io/examplerobotics/jobs/4000001",
+      },
+      {
+        id: "receipt", threadId: "t-receipt", receivedAt: at(3),
+        sender: "Acme Careers <careers@acme.example>", subject: "Thank you for applying for Fractional CTO at Acme",
+        body: "We received your application. If your background is a match, we'd like to schedule an interview with you.",
+      },
+      {
+        id: "interview", threadId: "t-interview", receivedAt: at(4),
+        sender: "Northwind <no-reply@hire.lever.co>", subject: "Interview invitation: Head of Data at Northwind",
+        body: "We'd like to schedule an interview with you. Please book a time that suits you.",
+      },
+      {
+        id: "assessment", threadId: "t-assessment", receivedAt: at(5),
+        sender: "Contoso Talent <talent@contoso.example>", subject: "Your Growth Advisor application at Contoso",
+        body: "Thanks for your interest in the role. Please complete the coding test within 5 days.",
+      },
+      {
+        id: "newsletter-list", threadId: "t-newsletter-list", receivedAt: at(6), mailingList: true,
+        sender: "Hiring Weekly <hello@hiringweekly.example>", subject: "Interview invitation season: Head of Data at Northwind",
+        body: "We'd like to invite you to interview practice. Please complete the coding test within 5 days to warm up.",
+      },
+      {
+        id: "newsletter-service", threadId: "t-newsletter-service", receivedAt: at(7),
+        sender: "Career Notes <careernotes@substack.com>", subject: "Could you share your availability for an interview?",
+        body: "Please book an interview with yourself this week, and complete the coding test within 5 days.",
+      },
+    ], {}, "gmail-digest");
+
+    const view = parseJsonResult(await callTool("list_inbox_mail", {})) as {
+      outcomes: { messageId: string; outcome: string; gigKey: string | null; match: string }[];
+    };
+    expect(view.outcomes.map(({ messageId, outcome, gigKey, match }) => ({ messageId, outcome, gigKey, match }))).toEqual([
+      { messageId: "assessment", outcome: "assessment", gigKey: "example-board:contoso", match: "matched" },
+      { messageId: "interview", outcome: "interview", gigKey: "example-board:northwind", match: "matched" },
+      { messageId: "receipt", outcome: "receipt", gigKey: "braintrust:1", match: "matched" },
+      { messageId: "rejection", outcome: "rejection", gigKey: "example-board:4000001", match: "matched" },
+    ]);
   });
 });
 

@@ -30,6 +30,8 @@ const EXPECTED = {
   list_sources: READ_ONLY,
   list_trackers: READ_ONLY,
   get_source_health: READ_ONLY,
+  get_board_health: READ_ONLY,
+  record_board_worked: WRITE,
   get_config: READ_ONLY,
   list_accounts: READ_ONLY,
   get_platform_watch_plan: READ_ONLY,

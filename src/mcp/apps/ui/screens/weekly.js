@@ -4,17 +4,21 @@
 // helpers used here. Plain browser JavaScript, no imports. Untrusted text
 // goes into the DOM through textContent or form values only.
 
-function reviewLink(url, label) {
+// An item with a page gets a button that asks the agent to open it in a T3
+// side tab (openInT3Tab). The message names the week and the item's ref
+// (`{accountId}:{surface}:{index}`), never its URL; the agent resolves the
+// ref through get_weekly_review.
+function reviewLink(url, label, week, ref) {
   return /^https?:\/\//i.test(url || "")
-    ? button(label, function () { openExternal(url); }, { kind: "ghost" })
+    ? button(label, function () { openInT3Tab({ kind: "review-page", week: week, ref: ref }); }, { kind: "ghost" })
     : label;
 }
 
-function reviewSource(reference) {
+function reviewSource(reference, week, ref) {
   var source = reference.source;
   var label = source.accountId ? source.accountId + " · " + source.view
     : source.config || (source.citations || []).join(", ") || source.checkedAt;
-  return h("p", {}, reviewLink(source.url, label), " · ", JSON.stringify(reference.value));
+  return h("p", {}, reviewLink(source.url, label, week, ref), " · ", JSON.stringify(reference.value));
 }
 
 function renderWeeklyReview() {
@@ -38,30 +42,32 @@ function renderWeeklyReview() {
     !review ? h("p", { class: "muted" }, "No review available.") : h("div", {},
       h("p", {}, "Captured ", review.takenAt.slice(0, 10)),
       review.accounts.map(function (account) {
+        var week = review.slot;
+        var ref = function (surface, index) { return account.accountId + ":" + surface + ":" + index; };
         return h("article", { class: "card" },
           h("h2", {}, account.label, " · ", account.platform),
           account.needsHuman ? h("details", { open: true },
             h("summary", {}, "Needs human capture"),
             account.needsHuman.missing.map(function (surface) { return h("p", {}, "Configure the " + surface + " page address."); }),
-            account.needsHuman.pages.map(function (page) {
-              return h("div", {}, reviewLink(page.url, page.label), h("code", {}, page.tool + "(" + JSON.stringify(page.arguments) + ")"));
+            account.needsHuman.pages.map(function (page, i) {
+              return h("div", {}, reviewLink(page.url, page.label, week, ref("page", i)), h("code", {}, page.tool + "(" + JSON.stringify(page.arguments) + ")"));
             })) : null,
           h("p", {}, account.changes.length + " changes · " + account.findings.length + " profile findings"),
-          account.changes.map(function (change) { return h("p", {}, reviewLink(change.url, change.description)); }),
+          account.changes.map(function (change, i) { return h("p", {}, reviewLink(change.url, change.description, week, ref("change", i))); }),
           account.findings.length ? h("details", {},
             h("summary", {}, "Profile findings"),
-            account.findings.map(function (finding) {
-              return h("div", {}, h("strong", {}, finding.field + " · " + finding.kind), reviewSource(finding.observed),
-                finding.expected ? reviewSource(finding.expected) : null);
+            account.findings.map(function (finding, i) {
+              return h("div", {}, h("strong", {}, finding.field + " · " + finding.kind), reviewSource(finding.observed, week, ref("observed", i)),
+                finding.expected ? reviewSource(finding.expected, week, ref("expected", i)) : null);
             })) : null,
-          h("ol", {}, account.suggestions.map(function (action) {
-            return h("li", {}, reviewLink(action.url, action.title), " · ", action.status,
+          h("ol", {}, account.suggestions.map(function (action, i) {
+            return h("li", {}, reviewLink(action.url, action.title, week, ref("suggestion", i)), " · ", action.status,
               h("p", {}, action.proposedText), h("p", { class: "muted" }, action.prep));
           })));
       }),
       review.improvementIdeas.length ? h("details", {},
         h("summary", {}, "GigRadar improvement ideas"),
-        review.improvementIdeas.map(function (idea) {
-          return h("p", {}, idea.accountId, " · ", reviewLink(idea.url, idea.description));
+        review.improvementIdeas.map(function (idea, i) {
+          return h("p", {}, idea.accountId, " · ", reviewLink(idea.url, idea.description, review.slot, idea.accountId + ":idea:" + i));
         })) : null));
 }

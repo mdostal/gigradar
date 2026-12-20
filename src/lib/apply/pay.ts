@@ -1,5 +1,5 @@
 import { effectiveEngagementType, normalizeRate, postedPayCeiling } from "../matching/gate.js";
-import type { Config, EngagementProfile, Gig } from "../types.js";
+import type { Config, EngagementProfile, Gig, Rate } from "../types.js";
 
 type PayConfig = Pick<Config, "applicationTerms" | "groups" | "sources">;
 type RateUnit = EngagementProfile["rateUnit"];
@@ -72,4 +72,12 @@ export function draftPayTerms(gig: Gig, config: PayConfig): DraftPayTerms | unde
   const annualAsk = configuredAsk(gig, config, "year");
   if (!config.applicationTerms && hourlyAsk === undefined && annualAsk === undefined) return undefined;
   return { hourlyAsk, annualAsk, availableWeeklyHours: config.applicationTerms?.availableWeeklyHours };
+}
+
+export function bandPoint(rate: Rate | undefined, compareAt: "min" | "upper-mid" | "max"): number | undefined {
+  if (rate?.min == null) return rate?.max;
+  if (rate.max == null) return rate.min;
+  if (compareAt === "min") return rate.min;
+  if (compareAt === "max") return rate.max;
+  return rate.min + 0.75 * (rate.max - rate.min);
 }

@@ -19,8 +19,10 @@
 //   host (T3 Code) asks the user before each one runs.
 // - Nothing here submits an application. "I submitted it" calls
 //   mark_draft_submitted, which only records the user's own submission.
-// - Job links open through app.openLink (outside the app), never by
-//   navigating this frame.
+// - Links never reach the system browser: openInT3Tab()
+//   (ui/components/openInT3Tab.js) sends the agent an ids-only chat message
+//   and the agent opens the page in a T3 side tab. No app.openLink, no
+//   window.open, no navigating this frame.
 
 var ext = globalThis.McpExtApps;
 var root = document.getElementById("root");
@@ -94,8 +96,41 @@ function fmtRate(rate) {
 
 function fmtDate(iso) {
   if (!iso) return "";
-  var d = new Date(iso);
+  // A bare YYYY-MM-DD is a calendar date: parse it as local midnight, since
+  // new Date() reads it as UTC midnight and shows the day before west of UTC.
+  var ymd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  var d = ymd ? new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3])) : new Date(iso);
   return isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function fmtCents(cents) {
+  if (cents === undefined || cents === null) return "—";
+  return "$" + (Number(cents) / 100).toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+function fmtHours(n) {
+  return n === undefined || n === null ? "—" : String(Math.round(Number(n) * 10) / 10);
+}
+
+/** "month_to_month" -> "month to month". */
+function words(s) {
+  return s ? String(s).replace(/_/g, " ") : "—";
+}
+
+// A status or severity word and the glyph + badge kind it shows with, so a
+// status never relies on color alone (Today and Engagements).
+var LEVELS = {
+  critical: ["✕", "red"], error: ["✕", "red"], over_cap: ["✕", "red"], fail_closed: ["✕", "red"], overdue: ["✕", "red"],
+  warning: ["⚠", "warn"], critical_95: ["⚠", "warn"], warning_75: ["⚠", "warn"], degraded: ["⚠", "warn"],
+  info: ["ℹ", "muted"], unconfigured: ["○", "muted"],
+  ended: ["○", "muted"], paused: ["○", "muted"], void: ["○", "muted"], superseded: ["○", "muted"], waived: ["○", "muted"],
+  active: ["●", "green"], month_to_month: ["●", "green"],
+  none: ["✓", "green"], connected: ["✓", "green"], paid: ["✓", "green"], signed: ["✓", "green"], completed: ["✓", "green"],
+};
+
+function levelBadge(level, label) {
+  var l = LEVELS[level] || ["•", null];
+  return badge(l[0] + " " + (label || words(level)), l[1]);
 }
 
 // ---------- host calls ----------
@@ -135,14 +170,6 @@ function tellModel(text) {
     var p = app.updateModelContext({ content: [{ type: "text", text: "GigRadar app: " + text }] });
     if (p && p.catch) p.catch(function () {});
   } catch (_e) { /* host without updateModelContext */ }
-}
-
-function openExternal(url) {
-  if (!url) return;
-  app.openLink({ url: url }).catch(function (e) {
-    state.error = "Couldn't open the link: " + (e && e.message ? e.message : e);
-    render();
-  });
 }
 
 function copyText(text, textarea) {
@@ -373,6 +400,14 @@ var SCREENS = {
   "weekly-review": {
     render: function (payload, s) { s.weeklyReview = payload; },
     view: function () { return renderWeeklyReview(); },
+  },
+  "now-today": {
+    render: function (payload, s) { s.today = payload; },
+    view: function () { return renderToday(); },
+  },
+  engagements: {
+    render: function (payload, s) { s.engagements = payload; },
+    view: function () { return renderEngagements(); },
   },
 };
 
