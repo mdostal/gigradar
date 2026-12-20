@@ -40,7 +40,7 @@ describe("Inbox queue", () => {
   });
 
   it("flags only actionable incoming messages strictly older than a day", () => {
-    const inbound = thread(1).messages[0];
+    const inbound = thread(1).messages[0]!;
     expect(render([thread(1)])).toContain("Unanswered over 24h");
     expect(render([
       thread(2, { messages: [{ ...inbound, sentAt: new Date(now - day).toISOString() }] }),
