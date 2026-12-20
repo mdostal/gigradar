@@ -115,6 +115,9 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "inbox_followups", "receipt", "INTEGER");
   // PANT-2895: optional non-blocking scam alert summary JSON attached to inbound mail.
   ensureColumn(db, "inbox_followups", "scam_alert_json", "TEXT");
+  ensureColumn(db, "inbox_followups", "recruiter_label", "TEXT");
+  ensureColumn(db, "board_message_threads", "recruiter_label", "TEXT");
+  db.exec("CREATE TABLE IF NOT EXISTS scam_templates (fingerprint TEXT PRIMARY KEY)");
   ensureColumn(db, "autofire_decisions", "allowed", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "autofire_decisions", "daily_cap", "INTEGER");
   ensureColumn(db, "scan_cycles", "trigger", "TEXT");

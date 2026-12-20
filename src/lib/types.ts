@@ -735,6 +735,7 @@ export interface Config {
    * Advisory by default (`mode: "warn"`): never blocks applying unless the user
    * explicitly opts in (`mode: "block-confirmed"` or per-domain/entity block).
    */
+  scamScreen?: import("./config/scam-screen.js").ScamScreen;
   scamAlerts?: ScamAlertsConfig;
   /**
    * Optional push path for error-severity issues (PANT-3099). `webhookUrl`

@@ -1,3 +1,4 @@
+import { postingHold } from "../forensics/screen.js";
 import { evaluateCompanyCap } from "./company-caps.js";
 import { activeCompanyHolds, deferForCompany } from "../store/company-policies.js";
 // The apply loop: the queue, the engine and the stores wired together.
@@ -366,6 +367,8 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   // unattended fill that nobody is watching helps no one, so nothing opens.
   const gig = getGig(item.gigKey, { db });
   if (!gig) return finish(stopped("skipped", `no gig with key "${item.gigKey}"`));
+  const hold = postingHold(gig, config, { db });
+  if (hold) return finish(stopped("blocked", hold));
   if (privatePayPriority(gig, config) < 0) return finish(stopped("skipped", "posted pay is below your configured pay floor"));
   if (opts.policyRetryAt) {
     const decision = evaluateAutoFire(item.gigKey, config, { db, now: nowIso(opts), channel: "agent" });
