@@ -17,6 +17,14 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **A recorded submission closes the gig's apply-queue rows (#596).**
+  `record_application`, and an "application received" mail import, finish
+  every open queue row for that gig, on any platform, as submitted. The
+  note gives the submission time and the evidence (the confirmation, or
+  `mail:<id>`). A row a lane is running is left to that lane. Before each
+  claim, parked rows behind an application recorded earlier are closed the
+  same way. `get_apply_overview` never lists a gig with a recorded
+  application under `awaitingSend`.
 - **`record_application` without a gig key files under the real board
   (#564).** It matches a stored gig by URL, then the one stored gig with
   the same company and role and no application yet, before creating one;
