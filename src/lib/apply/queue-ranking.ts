@@ -9,7 +9,7 @@ export type RankingOptions = DbOption & { now?: string; readOnly?: boolean };
 
 export function buildRankKey(config: ApplyConfigSource, opts: RankingOptions = {}): NonNullable<ClaimApplyItemInput["rankKey"]> {
   const levels = config.apply?.priorityLevels ?? [];
-  const nowMs = Date.parse(new Date(opts.now ?? Date.now()).toISOString());
+  const nowMs = new Date(opts.now ?? Date.now()).getTime();
   return (key, needsCheck, meta) => {
     const gig = getGig(key, opts);
     const index = levels.findIndex(level => level.id === gig?.priorityLevel);

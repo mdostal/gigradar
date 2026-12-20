@@ -26,6 +26,9 @@ describe("apply tools", () => {
     const gigKey = seed();
     const { client, close } = await connectedClient();
     try {
+      const description = (await client.listTools()).tools.find(t => t.name === "list_apply_queue")?.description;
+      expect(description).toMatch(/level order.*pacing score.*list_apply_batch/);
+      expect(description).not.toContain("highest pay");
       const first = parseJsonResult(await client.callTool({ name: "enqueue_application", arguments: { gigKey } })) as { created: boolean; item: { platform: string } };
       const again = parseJsonResult(await client.callTool({ name: "enqueue_application", arguments: { gigKey } })) as { created: boolean };
       expect(first).toMatchObject({ created: true, item: { platform: "greenhouse", state: "queued" } });
