@@ -557,8 +557,11 @@ const FROM_APPLICATIONS = "the application this gig had recorded";
 
 /**
  * Closes the queue rows of every gig that already has a recorded
- * application (rows left open before PANT-3180). Run before every claim
- * with reconcileSubmittedApplyItems().
+ * application and a parked (or needs-check) row, the rows no claim would
+ * look at again (left open before PANT-3180, or parked by a lane that was
+ * running when the application was recorded). Queued and deferred rows are
+ * left to the claim-time duplicate check, which logs them as duplicates.
+ * Run before every claim with reconcileSubmittedApplyItems().
  */
 export function reconcileRecordedApplications(now?: string, opts: DbOption = {}): StoredApplyQueueItem[] {
   const db = opts.db ?? getDb();
@@ -566,7 +569,7 @@ export function reconcileRecordedApplications(now?: string, opts: DbOption = {})
     const gigs = db
       .prepare(
         `SELECT DISTINCT q.gig_key AS gig_key, a.submitted_at AS submitted_at FROM apply_queue q JOIN applications a ON a.gig_key = q.gig_key
-         WHERE q.state <> 'running' AND (q.state <> 'done' OR q.needs_check = 1) AND NOT (q.state = 'done' AND q.last_status IS 'submitted')
+         WHERE q.state = 'parked' OR (q.state = 'done' AND q.needs_check = 1 AND q.last_status IS NOT 'submitted')
          ORDER BY q.gig_key`,
       )
       .all() as unknown as { gig_key: string; submitted_at: string }[];
