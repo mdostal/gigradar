@@ -1,0 +1,18 @@
+id: unified-inbox-dashboard
+epic: unified-inbox-session-sync
+title: "`/inbox` dashboard page: email and every portal in one urgency-ranked triage queue"
+status: planned
+epic_story_number: 7
+complexity: medium
+methodology: classic
+depends_on: [platform-inbox-contract-and-store]
+
+why: |
+  The owner needs one place to see who replied, where, when, and what to do next.
+
+acceptance_criteria:
+  - "New `/inbox` route reading the unified store: filter pills by source (All, Email, each platform with items), category and status (Unread, Needs action, Waiting, Snoozed, Done)"
+  - "Each thread links to its gig / pipeline stage / person record and shows the account's health badge"
+  - "Unanswered client or recruiter messages older than 24h are highlighted; ranking order: interview request > direct client/partner message > curated project invite > new matching listing > status/FYI"
+  - "Draft-reply and open-thread actions call story 8's flow; no send without approval"
+  - "Component tests plus one Playwright check (`--workers=2`, headless, `--disable-gpu`)"

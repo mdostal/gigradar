@@ -1,0 +1,18 @@
+id: platform-session-health-and-reauth
+epic: unified-inbox-session-sync
+title: "Probe every stored platform session on a schedule and raise expiring or revoked ones with a one-click re-sync"
+status: planned
+epic_story_number: 3
+complexity: medium
+methodology: classic
+depends_on: [platform-descriptors-fractional-tier]
+
+why: |
+  `session-keepalive.ts` keeps three scan sources alive and `session-readiness.ts` reads expiry passively. Platforms that are only inbox sources have no probe, so a dead session shows up as a failed morning sweep.
+
+acceptance_criteria:
+  - "Keepalive/probe targets come from the platform descriptors (an authenticated-page check per platform) instead of the hard-coded `KEEPALIVE_TARGETS` list; existing gofractional/ateam/wellfound behaviour is unchanged"
+  - "Each probe records live / expiring (within N days, owner-configurable) / expired / challenge, with time checked; never a cookie value"
+  - "Expiring and expired sessions appear in `/issues`, in `session-alerts.tsx`, and in `get_daily_brief`, each with a re-sync action that runs story 1's import for that platform or opens a guided capture"
+  - "One platform's probe failing never stops the others (same isolation as `runKeepaliveCycle()`)"
+  - "Probes run headless and never take over the owner's desktop"
