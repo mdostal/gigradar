@@ -5,6 +5,7 @@
 // judge a gig the same way. Synchronous: no LLM, no network. The AI steps
 // (comp anomaly reconciliation, AI verification, the rank-bucket overlay)
 // stay with the runner, around this call.
+import { assignPriorityLevel } from "../matching/priority-level.js";
 import { gate } from "../matching/gate.js";
 import { matchGroups } from "../matching/group-match.js";
 import { computeTier } from "../matching/score-tiering.js";
@@ -15,6 +16,8 @@ import type { Config, Gig, GigAssessmentKind, GroupConfig, MatchBand, MatchResul
 export interface AssessGigOptions extends DbOption {
   /** The groups to judge against. Defaults to the gig's source's `groupIds` scope, else every group. */
   groups?: GroupConfig[];
+  /** The scan runner waits for the final, verified group ids. */
+  deferPriority?: boolean;
   /** Score populations for "percentile" groups, by group id. Read once with listGroupScores() when absent. */
   scorePopulations?: Record<string, number[]>;
 }
@@ -36,6 +39,7 @@ export interface GigAssessment {
   groupProfileIds: Record<string, string[]>;
   /** "title-only" when the gig has no description text to judge. */
   assessment: GigAssessmentKind;
+  priorityAssignment?: Gig["priorityAssignment"];
 }
 
 /** The groups a source's gigs are judged against: its `groupIds`, else every group. */
@@ -67,6 +71,7 @@ export function assessGig(gig: Gig, config: Config, opts: AssessGigOptions = {})
     primaryGroup && primaryGroup.tierScoring && primaryGroup.tierScoring.kind !== "keyword"
       ? computeTier(groupScores[primaryGroup.id]!, primaryGroup.tierScoring, scorePopulations[primaryGroup.id] ?? [])
       : tier(gig, primaryGroup?.roleArea ?? EMPTY_ROLE_AREA_CONFIG);
+  const assessment = gig.description?.trim() ? "full" : "title-only";
   return {
     gate: gateResult,
     tier: primaryTierResult.tier,
@@ -79,7 +84,8 @@ export function assessGig(gig: Gig, config: Config, opts: AssessGigOptions = {})
     groupScores,
     groupBands,
     groupProfileIds,
-    assessment: gig.description?.trim() ? "full" : "title-only",
+    assessment,
+    priorityAssignment: opts.deferPriority ? undefined : assignPriorityLevel({ ...gig, matchedGroupIds, assessment }, config),
   };
 }
 

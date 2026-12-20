@@ -600,6 +600,7 @@ export function assessedGig(gig: Gig, a: GigAssessment): Gig {
     matchedGroupBands: a.groupBands,
     matchedGroupProfileIds: a.groupProfileIds,
     assessment: a.assessment,
+    priorityAssignment: a.priorityAssignment,
   };
 }
 

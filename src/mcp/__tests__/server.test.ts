@@ -277,6 +277,7 @@ describe("createServer: tool registration", () => {
         "set_application_stage",
         "set_company_cap",
         "set_draft_status",
+        "set_priority_level",
         "set_relationship_context",
         "set_scam_alert_disposition",
         "set_scheduling_policy",
