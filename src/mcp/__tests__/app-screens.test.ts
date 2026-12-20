@@ -379,7 +379,7 @@ describe("MCP App screens (DOM snapshots)", () => {
 
   it("every registered app renders its fixture with no throw and no banner error", () => {
     const keys = Object.keys(APP_URIS) as AppName[];
-    expect(keys).toHaveLength(7);
+    expect(keys).toHaveLength(8);
     for (const key of keys) {
       const root = render(key, FIXTURES[key]).root();
       expect(root.querySelector(".banner-error"), key).toBeNull();

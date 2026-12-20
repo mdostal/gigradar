@@ -1,10 +1,10 @@
 import { listDailyActivity } from "./activity.js";
-import { listInboxOutcomes } from "../store/inbox-followups.js";
+import { listDayMailEvents } from "../store/inbox-followups.js";
 import type { ApplicationLedgerEntry } from "../store/applications.js";
 import type { StoredGig } from "../store/types.js";
 import type { getDb } from "../store/db.js";
 import { listStuckApplications, type StuckItem } from "../apply/stuck.js";
-import { listIssues } from "../notify/issues.js";
+
 import type { ApplyConfig } from "../types.js";
 
 type Window = {
@@ -33,11 +33,10 @@ export function dayOutcomes(w: Window) {
   }
   for (const row of activity.replies) add(row.gigKey, row.stage === "interview" ? "Interview" : "Reply", row.at);
   for (const row of activity.rejections) add(row.gigKey, "Rejection", row.at);
-  for (const mail of listInboxOutcomes({ db })) {
-    if (!mail.gigKey || mail.outcome === "confirmation") continue;
+  for (const mail of listDayMailEvents(start, end, { db })) {
     const kind = mail.outcome === "interview" ? "Interview" :
       mail.outcome === "rejection" || mail.outcome === "closed" ? "Rejection" : "Reply";
-    add(mail.gigKey, kind, mail.receivedAt);
+    add(mail.gigKey, kind, new Date(mail.receivedAt).toISOString());
   }
   const rows = [...events.values()].sort((a, b) => a.at.localeCompare(b.at));
   function count(kind: string) {
@@ -52,10 +51,13 @@ export function dayStuck({ db, asOf, start, gigs, apply }: Window) {
   const live = listStuckApplications(asOf, { apply }, { db });
   const items = new Map(live.map(i => [key(i), { item: i, open: true }]));
   // A resolved notification preserves detection even after the detector clears.
-  for (const issue of listIssues({}, { db })) {
-    if (issue.context?.kind !== "stuck-application" || issue.raisedAt > asOf || (issue.resolvedAt && issue.resolvedAt < start)) continue;
-    const item = issue.context as unknown as StuckItem;
-    if (item.gigKey && item.episodeStartedAt && !items.has(key(item))) items.set(key(item), { item, open: false });
+  const issues = db.prepare(`SELECT context FROM issues WHERE dedupe_key GLOB 'stuck:*'
+    AND raised_at <= ? AND (resolved_at IS NULL OR resolved_at >= ?) AND json_valid(context)
+    ORDER BY raised_at`).all(asOf, start);
+  for (const issue of issues) {
+    const item = JSON.parse(String(issue.context)) as StuckItem | null;
+    if (typeof item?.gigKey !== "string" || !Number.isFinite(Date.parse(item.episodeStartedAt))) continue;
+    if (!items.has(key(item))) items.set(key(item), { item, open: false });
   }
   const roles = new Map(gigs.map(g => [g.key, g]));
   const history = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stuck_work'").get()
