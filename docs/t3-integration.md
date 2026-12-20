@@ -493,3 +493,12 @@ independently of either deadline.
 
 At 00:05 in the profile timezone the scheduler saves the previous day.
 A missed close shows as reconstructed. Late records leave the saved totals intact.
+
+### Priority levels in MCP Apps
+
+With priority levels configured, Shortlist and Gig detail show the saved
+label or **No level**. Choose a level in either view to filter the shortlist.
+Boards shows open work by level and the last seven days of applications.
+The daily report uses the same legend for one day. Expand **No level by cause**
+to see why applications lack a level. Without configured levels the charts
+use one color and board coverage counts open green gigs.

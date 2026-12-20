@@ -10,6 +10,7 @@ import { z } from "zod";
 import { getDailyReport } from "../../lib/status/daily-report.js";
 import { listStuckApplications } from "../../lib/apply/stuck.js";
 import { isValidTimeZone } from "../../lib/apply/zoned-time.js";
+import { displayLevels } from "../../lib/config/raw-config-views.js";
 import { peekRawConfig } from "../../lib/config/save.js";
 import { getSource } from "../../lib/sources/source.js";
 import { configuredBoards, getBoardHealth, localDay } from "../../lib/status/board-health.js";
@@ -31,7 +32,7 @@ export function boardHealthReport(args: { day?: string } = {}, now: Date = new D
     timeZone: zone,
     schedule: typeof raw.schedule === "string" ? raw.schedule : undefined,
     boards: configuredBoards(rawSources(raw), (id) => getSource(id)?.auth),
-    readers: storeBoardHealthReaders({ now: now.toISOString() }),
+    readers: storeBoardHealthReaders({ levels: displayLevels(raw), now: now.toISOString() }),
   });
 }
 

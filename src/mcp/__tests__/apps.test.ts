@@ -6,7 +6,7 @@ import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { describe, expect, it } from "vitest";
 import { saveConfig } from "../../lib/config/save.js";
 import { saveCounterpartyVerification } from "../../lib/forensics/counterparty-vet.js";
-import { recordScan, saveDraft, setDraftStatus } from "../../lib/store/index.js";
+import { recordApplication, recordScan, saveDraft, setDraftStatus } from "../../lib/store/index.js";
 import { APP_URIS } from "../apps/register.js";
 import { appHtml, inlineExtAppsBundle, viewSource } from "../apps/html.js";
 import { CORE_IGNORE_REASONS, copyReadyText, shortlistView } from "../apps/views.js";
@@ -243,4 +243,30 @@ describe("app view code (viewSource(): ui/components/*.js, ui/screens/*.js and u
     const callers = files.flatMap((part, i) => (i % 2 === 1 && files[i + 1]?.includes("app.sendMessage(") ? [part] : []));
     expect(callers).toEqual(["components/openInT3Tab.js"]);
   });
+});
+
+it("filters before paging and keeps private rules and numeric priority reasons out of every app", async () => {
+  seed();
+  const key = "braintrust:1";
+  const level = { id: "alpha", label: "Alpha", rate: { unit: "hour", atLeast: 876543 } };
+  expect(saveConfig(validConfigDoc({ apply: { priorityLevels: [level] } })).ok).toBe(true);
+  const { setPriorityLevel } = await import("../../lib/store/gigs.js");
+  setPriorityLevel(key, { source: "manual", levelId: level.id, reasons: ["choice 654321"] });
+  saveDraft(key, { coverText: "Hello", answers: {} });
+  recordApplication({ gigKey: key, channel: "manual", submittedAt: new Date().toISOString(), resumeUsed: null, answersUsed: null, confirmation: null });
+  let boardChart: unknown;
+  for (const name of ["open_shortlist", "open_gig", "open_draft", "open_today", "open_engagements", "open_board_health", "open_daily_report"]) {
+    const result = await callTool(name, name === "open_shortlist" ? { view: "all" } : ["open_gig", "open_draft"].includes(name) ? { key } : {});
+    const payload = structured(result);
+    expect(JSON.stringify(result), name).not.toMatch(/876543|atLeast|654321|priorityReasons|priorityAssignment/);
+    if (name === "open_board_health") boardChart = payload.chart;
+    if (name === "open_daily_report") {
+      expect(payload.applied).toMatchObject({ totals: [1, 0], levels: [{ id: "alpha", label: "Alpha", index: 0 }] });
+      expect(payload.applied).toEqual(boardChart);
+    }
+    if (name === "open_gig") expect(payload.gig).toMatchObject({ levelLabel: "Alpha", levelIndex: 0, levelId: "alpha" });
+  }
+  expect(structured(await callTool("open_shortlist", { view: "all", levelId: "alpha" })).rows)
+    .toEqual([expect.objectContaining({ key, levelLabel: "Alpha", levelIndex: 0, levelId: "alpha" })]);
+  expect(structured(await callTool("open_shortlist", { view: "all", levelId: "_none" })).total).toBe(2);
 });

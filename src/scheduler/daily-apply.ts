@@ -10,7 +10,8 @@ import {
   resolveSlotIndex,
 } from "../lib/apply/pacing.js";
 import { raiseIssue } from "../lib/notify/issues.js";
-import { getDb, listApplyQueue } from "../lib/store/index.js";
+import { reconcileApplyQueue, remainingToday } from "../lib/apply/queue.js";
+import { compareApplyRankKeys, getDb, listApplyQueue, peekNextApplyItem } from "../lib/store/index.js";
 import type { Config } from "../lib/types.js";
 
 export interface DailyApplyOptions extends Pick<ApplyLoopOptions, "db" | "now" | "settle"> {
@@ -81,25 +82,40 @@ export async function runDailyApply(options: DailyApplyOptions): Promise<void> {
   let stopped: "kill-switch" | "error" | undefined;
   try {
     if (killSwitchedAtStart || options.config().autoFire?.killSwitch) stopped = "kill-switch";
-    for (const [platform, max] of platformSizes) {
+    if (!stopped) reconcileApplyQueue(initialConfig, { db, now: startedAt });
+
+    // Freeze each allowance once. Recomputing a non-carryover slot after
+    // each send would grant the same slot's quota over and over.
+    const budgets = new Map<string, number>();
+    for (const platform of platformSizes.keys()) {
       if (stopped) break;
-      let maxSubmitted: number | undefined;
-      if (isPaced) {
-        const budget = computeSlotBudget(
-          { platform, config: options.config(), now: now(), timezone: options.timezone, slotIndex },
-          { db },
-        );
-        if (budget.slotBudget !== null) {
-          if (budget.slotBudget <= 0) continue;
-          maxSubmitted = budget.slotBudget;
-        }
+      const allowance = isPaced
+        ? computeSlotBudget({ platform, config: initialConfig, now: startedAt, timezone: options.timezone, slotIndex }, { db }).slotBudget
+        : remainingToday(platform, initialConfig, { db, now: startedAt });
+      budgets.set(platform, allowance ?? Infinity);
+    }
+
+    while (!stopped) {
+      const config = options.config();
+      if (config.autoFire?.killSwitch) {
+        stopped = "kill-switch";
+        break;
       }
+      const at = now();
+      let best: ReturnType<typeof peekNextApplyItem> = null;
+      for (const [platform, left] of budgets) {
+        if (left <= 0 || !platformSizes.get(platform)) continue;
+        const head = peekNextApplyItem({ platform, config, now: at }, { db });
+        if (head && (!best || compareApplyRankKeys(head.rankKey, best.rankKey) < 0)) best = head;
+      }
+      if (!best) break;
+      const platform = best.item.platform;
       const outcome = await drainApplyQueue({
         db,
         now,
         platform,
-        max,
-        maxSubmitted,
+        max: 1,
+        maxSubmitted: 1,
         openActuator,
         policyRetryAt,
         config: options.config,
@@ -107,11 +123,16 @@ export async function runDailyApply(options: DailyApplyOptions): Promise<void> {
         lane: `scheduled-${process.pid}-${claimKey}`,
         onStep: ({ result, ignored }) => {
           if (ignored) return;
-          if (result.status === "submitted") summary.submitted++;
-          else if (result.status === "needs-answer") summary.needsAnswer++;
+          if (result.status === "submitted") {
+            summary.submitted++;
+            budgets.set(platform, budgets.get(platform)! - 1);
+          } else if (result.status === "needs-answer") summary.needsAnswer++;
           else if (result.status === "needs-human") summary.needsHuman++;
         },
       });
+      // A lost race, cap or rate limit must not spin on the same head.
+      if (!outcome.steps.length || outcome.stopped.reason === "rate-limited") budgets.delete(platform);
+      else platformSizes.set(platform, platformSizes.get(platform)! - 1);
       if (outcome.stopped.reason === "kill-switch" || options.config().autoFire?.killSwitch) stopped = "kill-switch";
     }
   } catch (error) {

@@ -120,6 +120,7 @@ describe("createServer: tool registration", () => {
         "approve_warm_outreach",
         "attach_tailored_resume",
         "audit_profiles",
+        "backfill_application_tags",
         "bulk_update_gig_status",
         "bypass_research_gate",
         "check_board_setup",

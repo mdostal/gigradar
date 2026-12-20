@@ -2723,10 +2723,12 @@ item's next state (`queueStateForStatus()`):
 | `interrupted` (lease expired) | `queued` again, flagged `needsCheck` (sticky, below), until `maxAttempts`, then `parked` |
 | `rate-limited` | `deferred` until `not_before`; the attempt is not counted against the item |
 
-- **Drain order** (`claimNextApplyItem()`, one transaction): among `queued`
-  items, and `deferred` items whose hold has passed, with `not_before` null
-  or past: `has_draft DESC, pay_top DESC NULLS LAST, created_at ASC`. A
-  draft already written first, then highest pay, then oldest.
+- **Drain order**. The daily scheduler peeks at each platform with budget
+  left and drains one item from the best platform, then compares again.
+  With levels configured, verification and pay-floor checks take precedence,
+  then priority level and pacing score. Without levels, scoring remains
+  opt-in. Ties within a platform use draft, pay and age. Each claim checks
+  holds, eligibility and limits again in its transaction.
 - **Idempotent enqueue.** `enqueueApplication()` on a `(gig_key, platform)`
   already present changes no state, in whatever state the item is. A repeat
   only carries over a draft that now exists or a pay figure, since those
@@ -3275,8 +3277,11 @@ the application's stage.
   board, then the gig's source. Nothing known gives `unknown` and `[]`;
   the record is never refused for it. A retry fills the tags of a row
   that has none and never overwrites them. `ensureColumn()` adds the
-  columns to an older database and leaves its rows NULL; filling those is
-  the backfill's job (PANT-3111).
+  columns to an older database and leaves its rows NULL.
+  `backfill_application_tags` (PANT-3111) previews counts by derived
+  provenance by default. After owner review, `dryRun: false` fills only
+  NULL tag fields in one transaction, skipping recorded and complete rows.
+  It leaves the channel intact and returns counts only.
 - **Retries keep evidence** (#501). Recording a gig that already has an
   application never replaces a known value: `confirmation`,
   `resume_used`, `answers_used`, `cover_letter_used`, `sent_from`, the
