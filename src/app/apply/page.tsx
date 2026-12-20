@@ -222,6 +222,9 @@ export default async function ApplyPage() {
 
       <section className="mt-8" aria-labelledby="needs-answer-heading">
         <h2 id="needs-answer-heading" className="text-lg font-semibold">Questions for you ({overview.needsAnswer.length})</h2>
+        <p className="mt-1 text-sm text-brand-text-dim">
+          Answers an agent saved wait for you under <a href="/answers" className="underline">Saved answers</a>; only confirmed ones are reused.
+        </p>
         {overview.needsAnswer.length === 0 ? <p className="mt-2 text-brand-text-dim">No open questions.</p> : (
           <ul className="mt-2 space-y-3">
             {overview.needsAnswer.map((n) => (
