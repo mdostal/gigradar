@@ -250,6 +250,16 @@ message, and the loaded `Config` is never serialized/dumped wholesale
 anywhere in `src/lib/config/` — the single highest-stakes rule this module
 follows.
 
+`Config.notify.webhookUrl` (PANT-3099) follows the same convention outside
+`sources`: the schema accepts only an `env:VAR_NAME` reference. `loadConfig()`
+does not resolve it; `src/lib/notify/webhook.ts` reads the raw reference via
+`readRawConfig()` and resolves it from `process.env` at send time, in the
+process that sends. The resolved URL goes to `fetch` and nowhere else: never a
+log line (its one failure line is `gigradar notify: webhook POST failed
+(status N)`), a return value or an error. `get_config` and the config UI show
+the `env:` reference. A sentinel test (`src/lib/notify/__tests__/webhook.test.ts`)
+pins this across logs, returns, errors and MCP tool results.
+
 `.env` has one UI-writable var so far: `ANTHROPIC_API_KEY`, written via
 `src/lib/config/env-store.ts`'s `setEnvVar()`/read via `readEnvVar()` — see
 "Resume/link ingestion" below. `env-store.ts` deliberately DUPLICATES, not
@@ -5044,6 +5054,14 @@ an uncited negative or an unfilled placeholder (`hasUnresolvedPlaceholder()`:
 notifications (`src/lib/notify/desktop.ts`) for the process. `vitest.setup.ts`
 sets it for every test run; headless hosts such as a T3 plugin session set it
 and surface notifications their own way.
+
+The optional webhook sink (`Config.notify.webhookUrl`, see "Secrets" above)
+ignores that flag: every genuinely new (post-dedupe) `error` issue from
+`raiseIssue()`/`persistIssue()` POSTs JSON `{title, kind}` (`kind` from
+`context.kind`, or null) and nothing else, no message, context values or
+third-party text. Warnings and deduped repeats send nothing. The POST has a
+5-second timeout; a failure, timeout or unset env var never breaks issue
+raising. Omit `notify` and the sink is inert.
 
 The library uses lexical search over stored text, without an embedding index.
 Deleting an item removes its active text. Historical drafts can retain an

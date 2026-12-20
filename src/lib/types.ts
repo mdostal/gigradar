@@ -730,6 +730,13 @@ export interface Config {
    */
   scamAlerts?: ScamAlertsConfig;
   /**
+   * Optional push path for error-severity issues (PANT-3099). `webhookUrl`
+   * is only ever an `"env:VAR_NAME"` reference; `src/lib/notify/webhook.ts`
+   * resolves it at send time and POSTs `{title, kind}` for every new error
+   * issue, whatever `GIGRADAR_DISABLE_NOTIFICATIONS` says. Omitted => inert.
+   */
+  notify?: { webhookUrl?: string };
+  /**
    * Which app-icon option (favicon + in-app header mark) to render — an id
    * from `APP_ICONS` in src/lib/app-icons.ts. Omitted (or an id that no
    * longer exists) falls back to `DEFAULT_APP_ICON_ID` there, never an
