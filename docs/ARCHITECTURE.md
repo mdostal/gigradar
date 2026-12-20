@@ -2640,6 +2640,15 @@ Greenhouse, is PANT-1857).
 
 ## Apply queue, result log, needs-answer and consent stores
 
+With priority levels configured, claims compare `rankKey` descending by needs-check,
+above or unknown pay floor, level rank, then pacing score. Ties keep the SQL
+drain order. Without levels the existing optional numeric priority still applies.
+Claims skip active holds, future retries, leased stuck work, employer caps and
+slot holds before ranking. Exhausted platforms allow only eligible verification
+checks. Unleveled roles drain last within their floor band or wait under
+`apply.unleveled = "hold"`. `list_apply_batch` previews the same selection without
+leases, reservations or queue maintenance.
+
 Store tables plus two small modules in `src/lib/apply/` (PANT-1863,
 PANT-1868, PANT-1864, PANT-1865, and the store half of PANT-1838). They are
 the persistence under the apply loop: nothing here opens a browser or

@@ -197,6 +197,7 @@ describe("createServer: tool registration", () => {
         "list_application_cohorts",
         "list_application_due",
         "list_apply_attempts",
+        "list_apply_batch",
         "list_apply_queue",
         "list_avenues",
         "list_calendar_placeholders",

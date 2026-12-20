@@ -129,6 +129,7 @@ const EXPECTED = {
   get_company_slot_plan: READ_ONLY,
   lock_company_roles: WRITE_IDEMPOTENT,
   get_apply_overview: READ_ONLY,
+  list_apply_batch: READ_ONLY,
   list_apply_queue: READ_ONLY,
   list_needs_answer: READ_ONLY,
   list_apply_attempts: READ_ONLY,
