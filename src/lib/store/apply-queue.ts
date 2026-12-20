@@ -265,7 +265,8 @@ export function claimNextApplyItem(input: ClaimApplyItemInput = {}, opts: DbOpti
   const leaseExpiresAt = new Date(Date.parse(now) + (input.leaseMs ?? DEFAULT_APPLY_LEASE_MS)).toISOString();
   return withTransaction(db, () => {
     const { items } = orderedCandidates(input, db, now, true);
-    return items.length ? claimApplyItem(db, items[0].item.id, input.lane, now, leaseExpiresAt) : null;
+    const first = items[0];
+    return first ? claimApplyItem(db, first.item.id, input.lane, now, leaseExpiresAt) : null;
   });
 }
 
@@ -276,7 +277,7 @@ export function peekOrderedApplyItems(input: ClaimApplyItemInput = {}, opts: DbO
 
 function compareKeys(a: readonly number[], b: readonly number[]) {
   for (let i = 0; i < Math.min(a.length, b.length); i++) {
-    if (a[i] !== b[i]) return b[i] - a[i];
+    if (a[i] !== b[i]) return b[i]! - a[i]!;
   }
   return b.length - a.length;
 }
