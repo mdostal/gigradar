@@ -30,7 +30,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export type AppName = "shortlist" | "gig-detail" | "draft-review" | "weekly-review" | "now-today" | "engagements";
+export type AppName = "shortlist" | "gig-detail" | "draft-review" | "weekly-review" | "now-today" | "engagements" | "boards";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -94,6 +94,7 @@ export const VIEW_FILES = [
   "screens/weekly.js",
   "screens/today.js",
   "screens/engagements.js",
+  "screens/boards.js",
   "app.js",
 ] as const;
 
@@ -110,6 +111,7 @@ const TITLES: Record<AppName, string> = {
   "weekly-review": "GigRadar weekly account review",
   "now-today": "GigRadar Today & Now strip",
   engagements: "GigRadar Engagements, Contracts & Invoices",
+  boards: "GigRadar Boards",
 };
 
 /** The full HTML document for one app. */

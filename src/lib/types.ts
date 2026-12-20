@@ -342,8 +342,13 @@ export interface SourceConfig {
    * (src/lib/inbox/imap-sweep.ts). Settings: `imapHost`, `imapPort`
    * (default 993), `imapUser`, and `imapPassword`, which must be an
    * `"env:VAR"` reference.
+   *
+   * `"workday"` (#563): a Workday career site, routed to
+   * `workdaySourceFor()` (src/lib/sources/workday-source.ts). Settings:
+   * `host` (`<tenant>.wdN.myworkdayjobs.com`, or `wdN.myworkdaysite.com`
+   * with `tenant`), `site`, and optionally `searchText` and `appliedFacets`.
    */
-  kind?: "custom-llm" | "gmail-digest" | "imap-mailbox";
+  kind?: "custom-llm" | "gmail-digest" | "imap-mailbox" | "workday";
   /** Opaque per-source settings (session cookie ref, query, etc.). Never store raw secrets here in OSS — reference an env/keychain entry. */
   settings?: Record<string, unknown>;
   /**
@@ -612,6 +617,12 @@ export interface Config {
      * afterwards is not overridden.
      */
     closeWhenPostingCloses?: boolean;
+    /**
+     * Days after which an assessment invite with no deadline leaves the due
+     * list as expired (PANT-3179); one with a deadline expires when it
+     * passes. Omitted => 14. Zero keeps undated invites.
+     */
+    assessmentExpireAfterDays?: number;
   };
   /**
    * The daily brief (PANT-1910): per line of work (config group), the best
@@ -718,6 +729,13 @@ export interface Config {
    * explicitly opts in (`mode: "block-confirmed"` or per-domain/entity block).
    */
   scamAlerts?: ScamAlertsConfig;
+  /**
+   * Optional push path for error-severity issues (PANT-3099). `webhookUrl`
+   * is only ever an `"env:VAR_NAME"` reference; `src/lib/notify/webhook.ts`
+   * resolves it at send time and POSTs `{title, kind}` for every new error
+   * issue, whatever `GIGRADAR_DISABLE_NOTIFICATIONS` says. Omitted => inert.
+   */
+  notify?: { webhookUrl?: string };
   /**
    * Which app-icon option (favicon + in-app header mark) to render — an id
    * from `APP_ICONS` in src/lib/app-icons.ts. Omitted (or an id that no

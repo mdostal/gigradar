@@ -6,6 +6,18 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Workday career sites as a source (#563).** A source entry
+  `{ "kind": "workday", "settings": { "host": "<tenant>.wdN.myworkdayjobs.com", "site": "<site id>" } }`
+  (or host `wdN.myworkdaysite.com` with `tenant`; optional `searchText`
+  and `appliedFacets`) reads the site's public job list JSON, every page.
+  A refusal (401, 403, 429) or a web page served instead of the list is
+  reported as needing a browser (`headless-blocked`, with the list page
+  and the `import_source_snapshot` call), never as an empty board. The
+  source has a page extractor, so rows a signed-in or visible browser
+  reads from the list page, or the list JSON that page loaded, come in
+  through the snapshot import (`npm run sources:import -- --source <id>`).
+  The same needs-browser reporting applies to a custom source whose url
+  is a Workday site.
 - **Owner confirmation of saved answers (#535).** A new Saved answers page
   (`/answers`, linked from Settings and Apply) lists answer memory with the
   answers nobody has confirmed first, each with a one-click Confirm and an
@@ -25,6 +37,16 @@ All notable changes to this project are documented in this file.
   claim, parked rows behind an application recorded earlier are closed the
   same way. `get_apply_overview` never lists a gig with a recorded
   application under `awaitingSend`.
+- **`list_application_due` returns a short page (#593).** It returns
+  `{items, nextCursor, total, omitted}`: 25 rows by default (`limit` up to
+  100, `cursor` for the next page), cut short to stay under 40K characters.
+  `waiting` rows are left out unless `includeWaiting` is set. An assessment
+  invite read from mail with no gig is linked to the one open application
+  its sender domain, company and role name (`matchedBy`); one linked to none
+  carries its `sender` and `subject`. An assessment whose deadline passed,
+  or with no deadline and older than
+  `applicationDue.assessmentExpireAfterDays` (default 14, zero keeps
+  them), is expired and left out unless `includeExpired` is set.
 - **`record_application` without a gig key files under the real board
   (#564).** It matches a stored gig by URL, then the one stored gig with
   the same company and role and no application yet, before creating one;
@@ -197,6 +219,17 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Eightfold apply driver (#543).** Careers sites on Eightfold
+  (`*.eightfold.ai/careers` and employer domains that load Eightfold's app)
+  are filled by the apply engine. The prefilled resume is replaced with the
+  chosen one, and the replacement must show on the page before the run goes
+  on. The candidate-privacy dialog that holds a new upload is accepted only
+  when it is the standard notice, and recorded as a consent; any other
+  dialog is needs-human. An upload left held (the dialog never appeared in
+  a hidden tab) now fails the run instead of stalling it. Success is only
+  Eightfold's own confirmation. `npm run eval:apply` has an `eightfold`
+  case. The notice wording and page markup are not yet checked against a
+  live site.
 - **Ledger rows missing from the store (#537).** `import_applications`
   takes `dryRun` and reports every row as matched (an application on
   record by URL, then by company and role within 45 days) or missing;

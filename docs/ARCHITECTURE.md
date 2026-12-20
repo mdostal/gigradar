@@ -250,6 +250,16 @@ message, and the loaded `Config` is never serialized/dumped wholesale
 anywhere in `src/lib/config/` — the single highest-stakes rule this module
 follows.
 
+`Config.notify.webhookUrl` (PANT-3099) follows the same convention outside
+`sources`: the schema accepts only an `env:VAR_NAME` reference. `loadConfig()`
+does not resolve it; `src/lib/notify/webhook.ts` reads the raw reference via
+`readRawConfig()` and resolves it from `process.env` at send time, in the
+process that sends. The resolved URL goes to `fetch` and nowhere else: never a
+log line (its one failure line is `gigradar notify: webhook POST failed
+(status N)`), a return value or an error. `get_config` and the config UI show
+the `env:` reference. A sentinel test (`src/lib/notify/__tests__/webhook.test.ts`)
+pins this across logs, returns, errors and MCP tool results.
+
 `.env` has one UI-writable var so far: `ANTHROPIC_API_KEY`, written via
 `src/lib/config/env-store.ts`'s `setEnvVar()`/read via `readEnvVar()` — see
 "Resume/link ingestion" below. `env-store.ts` deliberately DUPLICATES, not
@@ -1958,6 +1968,23 @@ sign-in. The search text and filters in the URL are kept. At most 1000
 openings are read; a page that fails after others were read throws a
 `PartialSourceFetchError`. `customAuth: "browser-session"` opts out.
 
+**A Workday site by tenant and site id (#563).** `kind: "workday"` routes a
+source entry to `workdaySourceFor()` (`src/lib/sources/workday-source.ts`);
+no tenant is named in core. Settings (checked by the config schema,
+`src/lib/sources/workday-settings.ts`): `host` (`<tenant>.wdN.myworkdayjobs.com`,
+or `wdN.myworkdaysite.com` with `tenant`), `site`, and optionally
+`searchText` and `appliedFacets`. The scan reads the same JSON endpoint.
+A 401/403/429, or a web page in place of the list, throws a
+`VerificationChallengeError`: the runner reports it with the list page and
+the `import_source_snapshot` call, and `source_runs` records
+`headless-blocked`, never an empty board. The source's page extractor reads
+the list page's `a[data-automation-id="jobTitle"]` rows (with `locations`,
+`postedOn`, `remoteType` and `time`; these names were written against a
+hand-made fixture, not checked on a live page) in a signed-in browser or
+from saved HTML, and also accepts the endpoint's own rows (`{ jobPostings }`)
+read by the signed-in page. `settings.browserPreferred` with a `cdpUrl`
+reads the list page in that browser first.
+
 The biggest fix to this repo's core/user-layer boundary rule since it was
 written: an owner can point gigradar at **any** job site — Monster, a niche
 board, gun.io, anything — purely through `config.json`, with `kind:
@@ -2394,8 +2421,16 @@ Greenhouse, is PANT-1857).
      `failed`. So does any answered question that does not hold its answer
      when read back: a text field still empty or holding something else, a
      choice or checkbox not showing the answer. An action that did not throw
-     proves nothing. (A file input cannot be read back; the form's own errors
-     cover a missing file.) If the fill revealed new questions, steps 4 and 5
+     proves nothing. (A file input cannot be read back. When the driver reads
+     the attached file's name the page shows, it sets `FormQuestion.shownFile`
+     and the upload must show as the chosen file's name, waiting
+     `deps.settle` for it; otherwise the form's own errors cover a missing
+     file.) Before reading back, a dialog the driver recognised as the
+     platform's standard notice (`FormSnapshot.acknowledgement`) is clicked
+     and recorded as a consent (`rule:<driver>:standard-acknowledgement`,
+     with the notice's text); it must then close, at most three a round. A
+     dialog the driver does not recognise is `human-verification`, so it is
+     never accepted. If the fill revealed new questions, steps 4 and 5
      repeat for them, at most three rounds, so a required question that only
      appears later is answered or stops the run.
      When a driver reports an upload widget's state (`FormQuestion.uploadState`,
@@ -2563,6 +2598,37 @@ Greenhouse, is PANT-1857).
     engine fixture (a No-before-Yes single-select in real Chromium).
   - Its markup is **not live-verified**: the fixtures under
     `drivers/__fixtures__/bamboohr/` are invented.
+- **Eightfold** (`drivers/eightfold.ts`, #543). It matches a tenant
+  careers page (`https://<tenant>.eightfold.ai/careers...`) or, on an
+  employer's own domain, a page that loads Eightfold's app (from
+  `eightfold.ai` or `vscdn.net`). Recognition is `matches()`'s job alone, so
+  a page read without its scripts (a trimmed T3 preview) still snapshots.
+  - The posting's "Apply" button advances to the form (`step: "posting"`).
+    Fields are read with Greenhouse's `readQuestions`; the resume upload is
+    read separately, with the name of the file the page shows as attached
+    (`shownFile`).
+  - Eightfold prefills the resume from an earlier application and holds a
+    new upload until a candidate-privacy dialog is accepted. In a hidden tab
+    the dialog does not render, and the run used to stall with no error.
+    The dialog is accepted (`acknowledgement`) only when its whole text is
+    the standard notice (`STANDARD_NOTICES`, any company name) and it has
+    exactly one Accept button. Any other dialog is `human-verification`
+    (`other`): the page is handed to the owner and nothing is accepted.
+  - The replacement is confirmed twice: the engine waits for the upload to
+    show as the chosen file, and `reviewErrors` refuses the submit while the
+    page shows any other file, a prefilled one with no resume chosen, or a
+    dialog still open. An upload still held (the dialog never appeared)
+    ends `failed`, never submitted.
+  - Only Eightfold's own confirmation counts as success: no form or submit
+    control left and a visible "thank you for applying" or "application
+    submitted" message.
+  - Tests: `drivers/__tests__/eightfold.test.ts`. Eval: the `eightfold`
+    engine fixture (a prefilled resume replaced through the notice in real
+    Chromium).
+  - Its markup and the notice wording are **not live-verified**: the
+    fixtures under `drivers/__fixtures__/eightfold/` are invented. A live
+    notice worded differently is handed to the owner, not accepted; add its
+    wording to `STANDARD_NOTICES` once confirmed.
 - **Adding a driver.** Implement `AtsDriver`, save a few pages of the ATS as
   HTML fixtures with invented applicant data, and test `snapshot()` and
   `plan()` against them and `runApplyItem()` through
@@ -2918,10 +2984,55 @@ drain are unchanged.
   found, and for a hit at its `resetAt` (or after its window without
   one). `clear_platform_limit` marks a row `cleared` with a reason and
   time, and keeps it. `get_apply_overview` returns the newest valid
-  day/week/month limit and hit per platform as `limits`. The ledger is
-  evidence only: `platformDailyCap()`, `remainingToday()`, the claim and
-  the rate-limited hold above don't read it, and a `rate-limited` report
-  without any of the new fields holds the platform exactly as before.
+  day/week/month limit and hit per platform as `limits`. Only valid rows
+  are read; rejected, cleared and expired rows never count.
+- **Lower limit wins** (`effectivePlatformLimit()`, PANT-3121). The day
+  budget starts from the config entry, or the built-in default when the
+  owner set none (`source: "config"` or `"default"`). The newest valid
+  `day` observation with a value replaces it only when it is lower
+  (`source: "learned"`, with its `observationId`); a higher one is ignored
+  and reported as `learnedHigherIgnored`. A learned value never raises the
+  owner's setting. With no valid observations the result is exactly
+  `resolvePlatformRateLimit()`, so turning the ledger off changes nothing.
+  The newest valid `week` and `month` observations add their own budgets,
+  counted over the last 7 and 30 days. `remainingToday()` is the smallest
+  remainder of the three (0 while a hit closes the platform), and
+  `get_apply_overview` returns the whole result per platform as
+  `effectiveLimit`, with `dailyCap` its `effectivePerDay`.
+  `platformDailyCap()` stays the config-only value.
+- **Closed until reset.** A valid hit with a `resetAt` closes the
+  platform until exactly that time (`setPlatformHold()`; a longer flat
+  hold is shortened to it) and raises one warning issue naming the
+  observation (dedupe `platform-limit-hit:<platform>:<resetAt>`, so a
+  second report of the same hit raises nothing). The claim also honours
+  an open hit recorded by `record_platform_limit` without a hold row, and
+  `recordApplyResult()` with `rate-limited` holds until the open hit's
+  reset. A hit without a valid reset keeps the flat one-day hold above.
+  The ledger is fed only by a person or an agent in a browser, so a
+  headless fetch never closes a platform.
+- **One clock per limit** (design §10.4). Every refusal says which clock
+  it was counted on:
+
+  | Limit | Clock | Frees at |
+  |---|---|---|
+  | valid hit with `resetAt` | `platform-reset` | the hit's `resetAt` |
+  | hold without an observation | `flat-24h` | 24 hours after the hit |
+  | day budget, `utc-day` | `utc-day` | next 00:00 UTC |
+  | day budget, `rolling-24h` | `rolling-24h` | 24 hours after the submission that frees the slot |
+  | learned day value with a `resetAt` | `platform-reset` | the next occurrence of that time of day |
+  | learned day value without one | the config/default window | as above |
+  | week observation | `rolling-7d` | 7 days after the freeing submission |
+  | month observation | `rolling-30d` | 30 days after the freeing submission |
+
+- **Hold events** (`src/lib/store/apply-hold-events.ts`, table
+  `apply_hold_events`). Each platform refusal in `nextApplyItem()` writes
+  one row per limit (`platform-hit`, `platform-day`, `platform-week`,
+  `platform-month`) with its clock, a reason code (`closed-until-reset`,
+  `rate-limited-hold`, `cap-reached`, `automation-off`) and our own
+  detail text. Rows dedupe on limit type, platform, gig and window
+  start, so the many retries in one window write one row.
+  `listHoldEvents({localDay, timezone})` reads a day's rows for the
+  daily report. A failed write is logged and never blocks the claim.
 
 ### Cross-channel dedupe (`src/lib/apply/dedupe.ts`)
 
@@ -4943,6 +5054,14 @@ an uncited negative or an unfilled placeholder (`hasUnresolvedPlaceholder()`:
 notifications (`src/lib/notify/desktop.ts`) for the process. `vitest.setup.ts`
 sets it for every test run; headless hosts such as a T3 plugin session set it
 and surface notifications their own way.
+
+The optional webhook sink (`Config.notify.webhookUrl`, see "Secrets" above)
+ignores that flag: every genuinely new (post-dedupe) `error` issue from
+`raiseIssue()`/`persistIssue()` POSTs JSON `{title, kind}` (`kind` from
+`context.kind`, or null) and nothing else, no message, context values or
+third-party text. Warnings and deduped repeats send nothing. The POST has a
+5-second timeout; a failure, timeout or unset env var never breaks issue
+raising. Omit `notify` and the sink is inert.
 
 The library uses lexical search over stored text, without an embedding index.
 Deleting an item removes its active text. Historical drafts can retain an

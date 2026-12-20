@@ -8,12 +8,13 @@ import { getDb, withTransaction } from "./db.js";
 import type { DbOption } from "./gigs.js";
 
 import { listNetworkingFollowUps } from "./networking.js";
+import { matchAssessmentRequest, type AssessmentMatchSignal } from "./assessment-match.js";
 
 const DAY = 86_400_000;
 // A closed posting leaves an application's stage alone unless the owner opts
 // in with closeWhenPostingCloses: a role that stops taking applicants has not
 // decided on the ones it has.
-const defaults = { nudgeAfterDays: 7, ghostAfterDays: 30, closeWhenPostingCloses: false };
+const defaults = { nudgeAfterDays: 7, ghostAfterDays: 30, closeWhenPostingCloses: false, assessmentExpireAfterDays: 14 };
 export type DueRules = NonNullable<Config["applicationDue"]>;
 
 interface Deadline {
@@ -39,7 +40,7 @@ export function saveApplicationDeadline(gigKey: string, deadline: Deadline, opts
 
 function activeApplications(opts: DbOption) {
   return (opts.db ?? getDb()).prepare(`
-    SELECT a.gig_key AS gigKey, g.title, g.company, a.stage,
+    SELECT a.gig_key AS gigKey, g.title, g.company, a.stage, g.url, g.apply_url AS applyUrl,
       max(a.submitted_at, coalesce((
         SELECT max(h.at) FROM application_stage_history h WHERE h.gig_key = a.gig_key
           AND ((h.kind = 'stage' AND h.to_stage <> 'ghosted') OR (h.kind = 'event' AND h.event <> 'posting closed'))
@@ -67,7 +68,7 @@ function activeApplications(opts: DbOption) {
     WHERE g.status <> 'ignored' AND a.stage NOT IN ('withdrawn', 'rejected', 'expired')
   `).all() as unknown as {
     gigKey: string; title: string; company: string | null; stage: ApplicationStage;
-    lastMovementAt: string; unavailableSince: string | null;
+    url: string; applyUrl: string | null; lastMovementAt: string; unavailableSince: string | null;
     postingClosedAt: string | null; needsReply: number;
   }[];
 }
@@ -80,6 +81,17 @@ export interface ApplicationDueItem {
   kind: DeadlineKind | "needs-reply" | "waiting" | "networking-follow-up" | "weekly-review";
   at: string | null;
   quiet: boolean;
+  /**
+   * `expired`: an assessment whose deadline has passed, or with no deadline
+   * and older than `applicationDue.assessmentExpireAfterDays` (PANT-3179).
+   * Left out of the list unless asked for.
+   */
+  state?: "expired";
+  /** How an invite read from mail was linked to its application (PANT-3179). */
+  matchedBy?: AssessmentMatchSignal[];
+  /** For an invite linked to no application: who sent it and its subject, so a person can tell what it is. */
+  sender?: string | null;
+  subject?: string | null;
   source?: Deadline["source"];
   evidence?: string;
   requestId?: string;
@@ -93,7 +105,12 @@ export interface ApplicationDueItem {
   assessmentReply?: { draft: string; state: AssessmentRequestRow["replyState"]; decision: AssessmentRequestRow["decision"]; canSend: boolean };
 }
 
-export function listApplicationDue(rules: DueRules = {}, now = Date.now(), opts: DbOption & AssessmentPolicyContext = {}): ApplicationDueItem[] {
+export interface ApplicationDueOptions extends DbOption, AssessmentPolicyContext {
+  /** Keep expired assessments, marked `state: "expired"`. */
+  includeExpired?: boolean;
+}
+
+export function listApplicationDue(rules: DueRules = {}, now = Date.now(), opts: ApplicationDueOptions = {}): ApplicationDueItem[] {
   const db = opts.db ?? getDb();
   const applications = new Map(activeApplications({ db }).map((row) => [row.gigKey, row]));
   const deadlines = db.prepare(`SELECT gig_key AS gigKey, kind, due_at AS dueAt, source, evidence
@@ -107,16 +124,31 @@ export function listApplicationDue(rules: DueRules = {}, now = Date.now(), opts:
         AND sent.kind = 'sent' AND sent.received_at > message.received_at
     ))`).all() as unknown as (Omit<Deadline, "observedAt"> & { gigKey: string })[];
   const items: ApplicationDueItem[] = [];
+  const expireDays = rules.assessmentExpireAfterDays ?? defaults.assessmentExpireAfterDays;
+  const expired = (deadline: string | null, observedAt: string) => deadline
+    ? Date.parse(deadline) < now
+    : expireDays > 0 && Date.parse(observedAt) + expireDays * DAY <= now;
   const hasAction = new Set<string>();
   const briefed = new Set<string>();
   for (const request of listAssessmentRequests({ db, policy: opts.policy, timezone: opts.timezone })) {
-    const { gigKey, stage, company, source, evidence, briefing, verdict } = request;
-    if (request.status === "ignored" || stage === "withdrawn" || stage === "rejected" || stage === "expired") continue;
+    const { source, evidence, briefing, verdict } = request;
+    if (request.status === "ignored" || request.stage === "withdrawn" || request.stage === "rejected" || request.stage === "expired") continue;
     // A recorded decline (set_application_stage) or a sent reply settles the request.
     if (request.decision === "declined" || request.replyState === "sent") continue;
-    const title = request.title ?? briefing.format ?? "Assessment request";
+    // An invite read from mail with no gig is linked, when it names one, to an open application (PANT-3179).
+    const match = request.gigKey ? null : matchAssessmentRequest(request, applications.values());
+    const app = match ? applications.get(match.gigKey) : undefined;
+    const gigKey = app?.gigKey ?? request.gigKey;
+    const stage = app?.stage ?? request.stage;
+    const company = app?.company ?? request.company;
+    const title = app?.title ?? request.title ?? briefing.format ?? "Assessment request";
+    const state = expired(briefing.deadline, request.observedAt) ? "expired" as const : undefined;
+    if (state && !opts.includeExpired) continue;
     items.push({
       gigKey, title, company, stage, source, evidence, briefing, kind: "assessment",
+      ...(state ? { state } : {}),
+      ...(match ? { matchedBy: match.by } : {}),
+      ...(gigKey ? {} : { sender: request.sender, subject: request.subject }),
       // With no policy set every verdict is "ask"; the list then shows the invite as before.
       ...(opts.policy ? { verdict } : {}),
       requestId: assessmentRequestId(source, request.key), at: briefing.deadline, quiet: false,
@@ -153,7 +185,9 @@ export function listApplicationDue(rules: DueRules = {}, now = Date.now(), opts:
     if (!app || (deadline.kind === "scheduled" && Date.parse(deadline.dueAt) < now)) continue;
     const { gigKey, title, company, stage } = app;
     const { kind, dueAt: at, source, evidence } = deadline;
-    items.push({ gigKey, title, company, stage, kind, at, source, evidence, quiet: false });
+    const state = kind === "assessment" && Date.parse(at) < now ? "expired" as const : undefined;
+    if (state && !opts.includeExpired) continue;
+    items.push({ gigKey, title, company, stage, kind, at, source, evidence, quiet: false, ...(state ? { state } : {}) });
     hasAction.add(gigKey);
   }
   for (const { gigKey, title, company, stage, lastMovementAt, needsReply } of applications.values()) {
@@ -180,7 +214,83 @@ export function listApplicationDue(rules: DueRules = {}, now = Date.now(), opts:
       requestId: `weekly-review:${action.id}`,
     });
   }
-  return items.sort((a, b) => (a.at ?? "~").localeCompare(b.at ?? "~") || (a.gigKey ?? "").localeCompare(b.gigKey ?? "") || a.kind.localeCompare(b.kind));
+  return items.sort((a, b) => compareDue(dueSortKey(a), dueSortKey(b)));
+}
+
+const dueSortKey = (item: ApplicationDueItem): string[] => [item.at ?? "~", item.gigKey ?? "", item.kind, item.requestId ?? ""];
+const compareDue = (a: string[], b: string[]): number => {
+  for (let i = 0; i < a.length; i++) {
+    const order = a[i]!.localeCompare(b[i]!);
+    if (order) return order;
+  }
+  return 0;
+};
+
+/** The longest JSON a default page of the due list may take (PANT-3179), so an agent can read it whole. */
+export const DUE_PAGE_MAX_CHARS = 40_000;
+export const DUE_PAGE_DEFAULT_LIMIT = 25;
+
+export interface ApplicationDuePage {
+  items: ApplicationDueItem[];
+  /** Pass back as `cursor` for the next page; null on the last one. */
+  nextCursor: string | null;
+  /** Rows the filters kept, over all pages. */
+  total: number;
+  /** Rows the filters left out: quiet `waiting` rows and expired assessments. */
+  omitted: { waiting: number; expired: number };
+}
+
+/**
+ * One page of the due list (PANT-3179): `limit` rows after `cursor`, without
+ * `waiting` rows or expired assessments unless asked for. A page is cut short
+ * to stay under `DUE_PAGE_MAX_CHARS`; the cursor then starts at the first row
+ * left out. Pass the list with its expired rows so they can be counted.
+ */
+export function pageApplicationDue(all: ApplicationDueItem[], opts: {
+  limit?: number; cursor?: string | null; includeWaiting?: boolean; includeExpired?: boolean; maxChars?: number;
+} = {}): ApplicationDuePage {
+  const omitted = { waiting: 0, expired: 0 };
+  const kept = all.filter((item) => {
+    if (item.state === "expired" && !opts.includeExpired) return void omitted.expired++, false;
+    if (item.kind === "waiting" && !opts.includeWaiting) return void omitted.waiting++, false;
+    return true;
+  });
+  let start = 0;
+  if (opts.cursor) {
+    const after = decodeCursor(opts.cursor);
+    start = kept.findIndex((item) => compareDue(dueSortKey(item), after) > 0);
+    if (start < 0) start = kept.length;
+  }
+  const limit = Math.max(1, opts.limit ?? DUE_PAGE_DEFAULT_LIMIT);
+  const maxChars = opts.maxChars ?? DUE_PAGE_MAX_CHARS;
+  const items: ApplicationDueItem[] = [];
+  // Room for the page's own fields around the rows.
+  let size = 200;
+  for (const item of kept.slice(start, start + limit)) {
+    const length = JSON.stringify(item).length + 1;
+    if (items.length > 0 && size + length > maxChars) break;
+    items.push(item);
+    size += length;
+  }
+  const last = items.at(-1);
+  return {
+    items,
+    nextCursor: last && start + items.length < kept.length ? encodeCursor(dueSortKey(last)) : null,
+    total: kept.length,
+    omitted,
+  };
+}
+
+const encodeCursor = (key: string[]) => Buffer.from(JSON.stringify(key)).toString("base64url");
+
+function decodeCursor(cursor: string): string[] {
+  try {
+    const key = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as unknown;
+    if (Array.isArray(key) && key.length === 4 && key.every((part) => typeof part === "string")) return key;
+  } catch {
+    // Reported below.
+  }
+  throw new Error("Invalid cursor: pass the nextCursor of an earlier list_application_due page.");
 }
 
 export function applyApplicationDueRules(rules: DueRules, now: number, opts: DbOption = {}): void {

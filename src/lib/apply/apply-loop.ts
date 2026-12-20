@@ -45,7 +45,7 @@ import {
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { configuredAsk, postedAsk, privatePayPriority } from "./pay.js";
 import { computeSlotBudget, type ApplyPolicyConfig } from "./pacing.js";
-import { nextApplyItem, platformDailyCap, platformForUrl, recordApplyResult, remainingToday } from "./queue.js";
+import { effectivePlatformLimit, nextApplyItem, platformForUrl, recordApplyResult, remainingToday, type EffectivePlatformLimit } from "./queue.js";
 import { resolveSubmitMode } from "./submit-policy.js";
 import { profileReuseNotice } from "../accounts/ats.js";
 import { raiseIssue } from "../notify/issues.js";
@@ -752,7 +752,7 @@ export interface ApplyPlatformOverview {
   parked: number;
   deferred: number;
   done: number;
-  /** Effective automated applications allowed per window (after reserve buffer), or null for no cap. */
+  /** Effective automated applications allowed per day window (after reserve buffer), the lower of config and a learned limit (PANT-3121), or null for no day cap. */
   dailyCap: number | null;
   /** Configured hard daily cap before reserve buffer, or null for no cap. */
   hardDailyCap: number | null;
@@ -774,8 +774,16 @@ export interface ApplyPlatformOverview {
   holdUntil: string | null;
   reserveSlots: number | null;
   reserveObservedAt: string | null;
-  /** PANT-3120: the newest browser-seen limits in force, as evidence; no budget reads them yet. */
+  /** PANT-3120: the newest browser-seen limits in force, as evidence. */
   limits: PlatformLimits;
+  /**
+   * PANT-3121: the budget the claim enforces: the lower of the owner's
+   * setting and the newest valid day observation (source, and any learned
+   * value above the owner's shown as `learnedHigherIgnored`), the week and
+   * month windows, and `closedUntil` while an observed hit keeps the
+   * platform closed. Null when nothing limits the platform.
+   */
+  effectiveLimit: EffectivePlatformLimit | null;
 }
 
 /**
@@ -824,6 +832,7 @@ export function applyOverview(config: ApplyPolicyConfig & Partial<Pick<Config, "
   for (const platform of new Set([...queue.map((item) => item.platform), ...signals.keys(), ...limits.keys()])) {
     const signal = signals.get(platform);
     const budget = computeSlotBudget({ platform, config, now, timezone: opts.timezone }, { db: opts.db });
+    const effectiveLimit = effectivePlatformLimit(platform, config, { db: opts.db, now });
     platforms.set(platform, {
       platform,
       queued: 0,
@@ -831,7 +840,7 @@ export function applyOverview(config: ApplyPolicyConfig & Partial<Pick<Config, "
       parked: 0,
       deferred: 0,
       done: 0,
-      dailyCap: platformDailyCap(platform, config),
+      dailyCap: effectiveLimit?.effectivePerDay ?? null,
       hardDailyCap: budget.hardDailyCap,
       reserveBuffer: budget.reserveBuffer,
       resetWindow: budget.resetWindow,
@@ -844,6 +853,7 @@ export function applyOverview(config: ApplyPolicyConfig & Partial<Pick<Config, "
       reserveSlots: signal?.reserveSlots ?? null,
       reserveObservedAt: signal?.observedAt ?? null,
       limits: limits.get(platform) ?? {},
+      effectiveLimit,
     });
   }
   for (const item of queue) platforms.get(item.platform)![item.state] += 1;

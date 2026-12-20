@@ -803,6 +803,28 @@ export function deferPlatform(platform: string, until: string, opts: NowOption =
   });
 }
 
+/**
+ * Sets the platform's hold to end exactly at `until`, shorter or longer than
+ * any hold it had (PANT-3121): a valid observed hit closes the platform until
+ * its stated reset, not later. deferPlatform() only ever lengthens a hold.
+ * Returns how many items wait behind the hold.
+ */
+export function setPlatformHold(platform: string, until: string, opts: NowOption = {}): number {
+  const db = opts.db ?? getDb();
+  const untilIso = iso(until);
+  const now = iso(opts.now);
+  return withTransaction(db, () => {
+    db.prepare(
+      `INSERT INTO apply_platform_holds (platform, until, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(platform) DO UPDATE SET until = excluded.until, updated_at = excluded.updated_at`,
+    ).run(platform, untilIso, now);
+    const row = db
+      .prepare("SELECT COUNT(*) AS total FROM apply_queue WHERE platform = ? AND state IN ('queued', 'deferred')")
+      .get(platform) as { total: number };
+    return row.total;
+  });
+}
+
 /** When the platform's hold ends, or null when it has none in force at `now`. */
 export function getPlatformHold(platform: string, opts: NowOption = {}): string | null {
   const db = opts.db ?? getDb();
