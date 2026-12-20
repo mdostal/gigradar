@@ -1,3 +1,4 @@
+import { recruiterScreen } from "../forensics/recruiter.js";
 import { capEmployer, detectApplicationCapEmail } from "../inbox/cap-detect.js";
 import { freezeCompany } from "./company-policies.js";
 import { raiseIssue } from "../notify/issues.js";
@@ -68,6 +69,7 @@ export function linkedInboxMessageIds(mailbox: string, opts: DbOption = {}): Set
 
 export function recordInboxMessages(mailbox: string, messages: InboxMessage[], opts: DbOption = {}, sourceId?: string): void {
   if (messages.length === 0) return;
+  const screen = recruiterScreen(opts);
   const db = opts.db ?? getDb();
   recordNetworkingMail(mailbox, messages, (threadId) => mailThreadUrl(mailbox, threadId), { db });
   // Interview debriefs become episodes for the consolidation queue (PANT-2180).
@@ -155,7 +157,8 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
           }
         }
       }
-      if (sourceId && !terminal && !message.calendar && isSchedulingRequest(text)) {
+      const label = screen(message.sender, message.body, gig?.company, gig?.key);
+      if (label !== "likely-scam" && sourceId && !terminal && !message.calendar && isSchedulingRequest(text)) {
         recordSchedulingRequest({
           channel: "mail", account: mailbox, threadId: message.threadId, messageId: message.id,
           gigKey: gig?.key, sourceId, sender: message.sender, receivedAt: message.receivedAt, text,
@@ -181,6 +184,7 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         needsSubject ? message.subject.slice(0, 250) : null,
         message.receivedAt, classification.kind, classification.action, gig?.key ?? null, outcome,
         outcome === "other" && deadlines.length === 0 && !request ? null : domain ?? null);
+      db.prepare("UPDATE inbox_followups SET recruiter_label=? WHERE mailbox=? AND message_id=?").run(label, mailbox, message.id);
       const notice = saved.changes && detectApplicationCapEmail(message);
       if (notice) {
         const company = gig?.company || matchGig(message, gigs)?.company || capEmployer(message);
@@ -193,7 +197,7 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         }
       }
       if (sourceId !== undefined) {
-        const lead = outcome === "other" ? extractInboxLead(message, sourceId) : undefined;
+        const lead = label !== "likely-scam" && outcome === "other" ? extractInboxLead(message, sourceId) : undefined;
         saveSweepFields.run(classification.kind === "waiting-on-me" ? message.sender.slice(0, 250) : null,
           lead ? JSON.stringify(lead) : null, lead ? "pending" : null, mailbox, message.id);
       }
@@ -346,7 +350,7 @@ export function listInboxFollowups(gigs: Gig[], includeUnlinked = true, opts: Db
   const db = opts.db ?? getDb();
   const byKey = new Map(gigs.map((gig) => [gig.key, gig]));
   const rows = db.prepare(`
-    SELECT f.mailbox, f.message_id, f.thread_id, f.subject, f.received_at, f.action, f.gig_key, f.sender
+    SELECT f.mailbox, f.message_id, f.thread_id, f.subject, f.received_at, f.action, f.gig_key, f.sender, f.recruiter_label AS recruiterLabel
     FROM inbox_followups f
     WHERE f.kind = 'waiting-on-me' AND NOT EXISTS (
       SELECT 1 FROM inbox_followups later
@@ -356,7 +360,7 @@ export function listInboxFollowups(gigs: Gig[], includeUnlinked = true, opts: Db
       AND (later.received_at, later.message_id) > (f.received_at, f.message_id)
     )
     ORDER BY f.received_at DESC, f.message_id DESC
-  `).all() as { mailbox: string; message_id: string; thread_id: string; subject: string | null; received_at: number; action: string; gig_key: string | null; sender: string | null }[];
+  `).all() as { mailbox: string; message_id: string; thread_id: string; subject: string | null; received_at: number; action: string; recruiterLabel: string | null; gig_key: string | null; sender: string | null }[];
 
   return rows.flatMap((row) => {
     const gig = row.gig_key ? byKey.get(row.gig_key) : undefined;
@@ -366,6 +370,7 @@ export function listInboxFollowups(gigs: Gig[], includeUnlinked = true, opts: Db
       sender: row.sender,
       receivedAt: new Date(row.received_at).toISOString(),
       action: row.action,
+      recruiterLabel: row.recruiterLabel,
       gigKey: gig?.key ?? null,
       title: gig?.title ?? null,
       company: gig?.company ?? null,

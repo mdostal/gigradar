@@ -74,6 +74,7 @@ function activeApplications(opts: DbOption) {
 }
 
 export interface ApplicationDueItem {
+  recruiterLabel?: string | null;
   gigKey: string | null;
   title: string;
   company: string | null;
@@ -164,10 +165,10 @@ export function listApplicationDue(rules: DueRules = {}, now = Date.now(), opts:
   }
   const threads = db.prepare(`
     SELECT tracker_id AS trackerId, thread_id AS threadId, gig_key AS gigKey, counterpart, company,
-      url, last_message_at AS at
+      url, last_message_at AS at, recruiter_label AS recruiterLabel
     FROM board_message_threads WHERE direction = 'inbound'
   `).all() as unknown as {
-    trackerId: string; threadId: string; gigKey: string | null; counterpart: string;
+    trackerId: string; threadId: string; recruiterLabel: string | null; gigKey: string | null; counterpart: string;
     company: string | null; url: string; at: string;
   }[];
   for (const thread of threads) {
@@ -175,6 +176,7 @@ export function listApplicationDue(rules: DueRules = {}, now = Date.now(), opts:
     items.push({
       gigKey: thread.gigKey, title: app?.title ?? thread.counterpart, company: thread.company,
       stage: app?.stage ?? null, kind: "needs-reply", at: thread.at, source: "tracker",
+      recruiterLabel: thread.recruiterLabel,
       evidence: thread.url, quiet: false, requestId: JSON.stringify(["board-thread", thread.trackerId, thread.threadId]),
     });
     if (thread.gigKey) hasAction.add(thread.gigKey);

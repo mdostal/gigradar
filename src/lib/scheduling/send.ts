@@ -1,3 +1,4 @@
+import { blockedReply } from "../forensics/screen.js";
 import { readImapSchedulingReply } from "../inbox/imap-sweep.js";
 import { loadConfig } from "../config/load.js";
 import { getDb, withTransaction } from "../store/db.js";
@@ -24,6 +25,7 @@ export async function sendSchedulingReply(id: number, intent: SendIntent, opts: 
   if (!source) return "unavailable";
 
   const allowed = () => {
+    if (blockedReply({ db }, request.sender ?? "", request.gigKey)) return false;
     const latest = config();
     if (latest.autoFire?.killSwitch || !latest.sources.some((s) => s.id === source.id && s.enabled && s.kind === source.kind)) return false;
     const policy = latest.schedulingPolicy;
