@@ -167,7 +167,9 @@ export function matchNotificationEmail(
   if (byLink.length === 1) return { threadKey: byLink[0]!.thread.key, match: "deep-link" };
   if (byLink.length > 1) return undefined;
 
-  const domain = senderAddress(email.sender).match(/@([^@\s>]+)$/)?.[1]?.toLowerCase();
+  // The store may know only the sender's domain ("mail.example.test").
+  const address = senderAddress(email.sender);
+  const domain = (address.includes("@") ? address.match(/@([^@\s>]+)$/)?.[1] : /^[a-z\d-]+(?:\.[a-z\d-]+)+$/i.test(address) ? address : undefined)?.toLowerCase();
   if (!domain) return undefined;
   const windowMs = options.windowMs ?? DEFAULT_NOTIFICATION_WINDOW_MS;
   const named = `${email.subject}\n${senderDisplayName(email.sender)}`;
