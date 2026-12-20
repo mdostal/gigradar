@@ -232,6 +232,7 @@ describe("createServer: tool registration", () => {
         "mark_draft_submitted",
         "mark_scheduling_answered",
         "merge_gigs",
+        "open_board_health",
         "open_draft",
         "open_engagements",
         "open_gig",

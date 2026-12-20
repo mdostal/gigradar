@@ -20,9 +20,11 @@
 //   action   the one action sentence, chosen by the read model
 //   evidence third-party text: shown muted, capped, "Text from {platform}:"
 //
-// opts: { density, onAction, busy, primary }
+// opts: { density, onAction, busy, primary, secondary }
 //   primary overrides the state's primary action id (null: none). Today's A1
 //   band passes "open-gig" until the work-together buttons ship.
+//   secondary overrides the state's secondary action ids ([]: none). Boards
+//   passes [] for an episode with no stuck_work state, so it shows Open gig only.
 //   onAction(actionId, item, value) runs every button; with no onAction the
 //   card is read-only and draws no buttons. Action ids: work-together,
 //   check-status, cleared, reopen-tab, not-cleared, open-gig,
@@ -97,7 +99,8 @@ function stuckButtons(item, opts, primaryOnly) {
   var primary = opts.primary !== undefined ? opts.primary : set.primary;
   var buttons = [];
   if (primary) buttons.push(stuckButton(primary, item, opts, true));
-  if (!primaryOnly) set.secondary.forEach(function (id) { buttons.push(stuckButton(id, item, opts, false)); });
+  var secondary = Array.isArray(opts.secondary) ? opts.secondary : set.secondary;
+  if (!primaryOnly) secondary.forEach(function (id) { buttons.push(stuckButton(id, item, opts, false)); });
   return buttons.length ? h("div", { class: "row-actions sc-actions" }, buttons) : null;
 }
 
@@ -173,7 +176,7 @@ function stuckFullCard(item, opts) {
     stuckButtons(item, opts, false));
 }
 
-/** stuckCard(item, { density: "card" | "row" | "timeline", onAction, busy, primary }) => Element */
+/** stuckCard(item, { density: "card" | "row" | "timeline", onAction, busy, primary, secondary }) => Element */
 function stuckCard(item, opts) {
   opts = opts || {};
   item = item || {};
