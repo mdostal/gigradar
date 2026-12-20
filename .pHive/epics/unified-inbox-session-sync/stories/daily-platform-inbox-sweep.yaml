@@ -1,0 +1,20 @@
+id: daily-platform-inbox-sweep
+epic: unified-inbox-session-sync
+title: "Daily sweep of every live platform inbox, and a Platform Inboxes section in the Daily Brief"
+status: planned
+epic_story_number: 6
+complexity: medium
+methodology: classic
+depends_on: [portal-inbox-adapters-first-wave, platform-session-health-and-reauth]
+github_issue: "#607"
+multica: PANT-3199
+
+why: |
+  Adapters only help if they run unattended every morning beside the mail sweep.
+
+acceptance_criteria:
+  - "`src/scheduler/` runs the platform sweep with the daily mail run (`daily-mail.ts`): bounded concurrency, per-platform rate limit and jitter"
+  - "A platform whose session is expired or challenged is skipped and raised through story 3's alert; the rest of the sweep continues"
+  - "`get_daily_brief` and the morning notification gain a 'Platform inboxes & action required' section, ranked by the same urgency order as `/inbox`"
+  - "The sweep is idempotent (a second run the same day adds nothing new) and records per-platform counts and auth state for the daily report"
+  - "Scheduler tests cover isolation (one platform failing), dedupe across runs, and the brief section"

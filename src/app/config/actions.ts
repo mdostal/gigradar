@@ -20,6 +20,8 @@ import { extractProfile } from "@/lib/profile-ingestion/extract";
 import { customLlmSource } from "@/lib/sources/custom-llm-source";
 import { deleteRecipe } from "@/lib/sources/custom-source-recipe";
 import { workdayBoardFromUrl } from "@/lib/sources/workday-cxs";
+import { getPlatform } from "@/lib/accounts/platforms";
+import { probedVaultSession } from "@/lib/store/session-health";
 import { GOOGLE_SSO_LOGIN_URL, GOOGLE_SSO_ORIGINS, SOURCES_OFFERING_GOOGLE_SSO, resolveAllowedOrigins, resolveLoginUrl } from "@/lib/sources/origins";
 import { readSessionViaPortunus, PORTUNUS_SESSION_ACCOUNT } from "@/lib/auth/session-backend";
 import type { ActionResult } from "@/lib/actions/result";
@@ -123,7 +125,8 @@ export async function startCaptureAction(sourceId: string): Promise<ActionResult
   const raw = readRawConfig();
   const cfg = rawSourceConfigFor(raw.sources, sourceId);
 
-  const loginUrl = resolveLoginUrl(sourceId, cfg);
+  const platform = getPlatform(sourceId);
+  const loginUrl = resolveLoginUrl(sourceId, cfg) ?? platform?.signInUrl ?? platform?.home;
   if (!loginUrl) {
     return actionErr(
       new Error(`gigradar config: no login URL registered for source "${sourceId}" (see src/lib/sources/origins.ts, or set settings.loginUrl).`),
@@ -205,7 +208,9 @@ function withSessionStatePath(
  * never lets the user pick a backend ad hoc.
  */
 function rawSessionBackendFor(rawSources: unknown, sourceId: string) {
-  return sessionBackendFrom(rawSourceConfigFor(rawSources, sourceId));
+  const cfg = rawSourceConfigFor(rawSources, sourceId);
+  if (!cfg.settings?.sessionBackend && !cfg.settings?.sessionStatePath && getPlatform(sourceId) && probedVaultSession(sourceId)) return "portunus";
+  return sessionBackendFrom(cfg);
 }
 
 /**
@@ -292,7 +297,8 @@ export async function finishCaptureAction(
 export async function resolveEmbeddedCaptureLoginUrlAction(sourceId: string): Promise<ActionResult<{ loginUrl: string }>> {
   const raw = readRawConfig();
   const cfg = rawSourceConfigFor(raw.sources, sourceId);
-  const loginUrl = resolveLoginUrl(sourceId, cfg);
+  const platform = getPlatform(sourceId);
+  const loginUrl = resolveLoginUrl(sourceId, cfg) ?? platform?.signInUrl ?? platform?.home;
   if (!loginUrl) {
     return actionErr(
       new Error(`gigradar config: no login URL registered for source "${sourceId}" (see src/lib/sources/origins.ts, or set settings.loginUrl).`),

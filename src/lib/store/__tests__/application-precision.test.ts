@@ -98,11 +98,25 @@ describe("submitted_precision", () => {
     const dbFile = (temp.db().prepare("PRAGMA database_list").get() as { file: string }).file;
     const dbPath = path.join(path.dirname(dbFile), "gigs.db");
     const key = seed("m1");
-    record({ gigKey: key, submittedAt: "2026-12-10T15:00:00.000Z" });
-    temp.db().prepare("ALTER TABLE applications DROP COLUMN submitted_precision").run();
+    // Start with a legacy ledger. SQLite in Node 22.12 can fail to parse
+    // the commented schema during DROP COLUMN, before migration even runs.
+    const db = temp.db();
+    db.exec(`
+      DROP TABLE applications;
+      CREATE TABLE applications (
+        gig_key TEXT PRIMARY KEY REFERENCES gigs(key),
+        channel TEXT NOT NULL,
+        resume_used TEXT,
+        answers_used TEXT,
+        confirmation TEXT,
+        submitted_at TEXT NOT NULL
+      ) STRICT;
+    `);
+    db.prepare("INSERT INTO applications (gig_key, channel, submitted_at) VALUES (?, 'manual', ?)").run(key, "2026-12-10T15:00:00.000Z");
     closeDb();
 
     const reopened = getDb({ path: dbPath });
+    expect(reopened.prepare("SELECT submitted_precision FROM applications WHERE gig_key = ?").get(key)).toMatchObject({ submitted_precision: "instant" });
     expect(listApplications({ db: reopened })[0]).toMatchObject({ gigKey: key, submittedPrecision: "instant" });
   });
 });

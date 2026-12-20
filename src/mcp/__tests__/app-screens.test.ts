@@ -289,6 +289,36 @@ const BOARDS = {
   warnings: [],
 };
 const BOARDS_EMPTY = { generatedAt: NOON, day: "2026-11-03", timeZone: "UTC", stuckCount: 0, stuck: [], closedToday: [], lights: { worked: 0, partial: 0, "not-worked": 0, "not-yet": 0, "no-data": 0 }, boards: [], warnings: [] };
+const unknown = { value: null, known: false };
+const reportChart = platformLevelChartModel({
+  rows: [{ submittedAt: BOARDS.day, dateKnown: true, dimensions: { platform: ["Example"] } }],
+  groupBy: "applied-on", range: { from: BOARDS.day, to: BOARDS.day },
+});
+const REPORT = {
+  day: BOARDS.day, timezone: "UTC", state: "in-progress", asOf: NOON, addedAfterClose: [],
+  summary: { applied: { value: 1, known: true }, replies: unknown, interviews: unknown, stuck: { known: true, value: BOARDS.stuckCount } },
+  applied: reportChart, target: { daily: unknown }, limits: { configured: [], active: [] },
+  boards: BOARDS, stuck: { rows: [] }, employerHolds: { rows: [] }, outcomes: { partial: true, rows: [] },
+};
+
+it("shows unknowns as words with dashes, disables Next today and reads a calendar day back", async () => {
+  const m = render("daily-report", REPORT);
+  expect(m.root().querySelectorAll(".tile-n")[2]?.textContent).toBe("— unknown");
+  const buttons = m.root().querySelectorAll<HTMLButtonElement>(".report-step button");
+  expect(buttons[1]?.disabled).toBe(true);
+  buttons[0]!.click();
+  await Promise.resolve();
+  expect(m.app.calls).toEqual([{ name: "get_daily_report", arguments: { day: "2026-11-02" } }]);
+});
+
+it("every shared metric matches Boards when all seven days' activity falls today", () => {
+  function metrics(root: HTMLElement) {
+    return [...root.querySelectorAll("[data-metric]")].map(el => [el.getAttribute("data-metric"), el.textContent]).sort();
+  }
+  const expected = metrics(render("boards", { ...BOARDS, chart: reportChart }).root());
+  expect(expected.length).toBeGreaterThan(5);
+  expect(metrics(render("daily-report", REPORT).root())).toEqual(expected);
+});
 
 /** One fixture per APP_URIS key: the render-coverage test renders each. */
 const FIXTURES: Record<AppName, unknown> = {
@@ -299,6 +329,7 @@ const FIXTURES: Record<AppName, unknown> = {
   "now-today": TODAY,
   engagements: ENGAGEMENTS,
   boards: BOARDS,
+  "daily-report": REPORT,
 };
 
 describe("MCP App screens (DOM snapshots)", () => {
@@ -348,7 +379,7 @@ describe("MCP App screens (DOM snapshots)", () => {
 
   it("every registered app renders its fixture with no throw and no banner error", () => {
     const keys = Object.keys(APP_URIS) as AppName[];
-    expect(keys).toHaveLength(7);
+    expect(keys).toHaveLength(8);
     for (const key of keys) {
       const root = render(key, FIXTURES[key]).root();
       expect(root.querySelector(".banner-error"), key).toBeNull();
@@ -704,4 +735,46 @@ describe("Boards", () => {
     const labels = [...render("boards", BOARDS).root().querySelectorAll("button")].map((b) => b.textContent ?? "");
     expect(labels.some((l) => /copy link/i.test(l))).toBe(false);
   });
+});
+
+const testLevels = ["Alpha", "Beta", "Gamma"].map((label, index) => ({ id: label.toLowerCase(), label, index }));
+
+it("shows only configured labels or No level on both gig surfaces and forwards the selected id", async () => {
+  for (const fields of [{ levelId: "alpha", levelLabel: "Alpha", levelIndex: 0 }, { levelId: null, levelLabel: null, levelIndex: null }]) {
+    const shortlist = render("shortlist", { ...SHORTLIST, levels: testLevels, rows: [{ ...SHORTLIST.rows[0], ...fields }] });
+    const detail = render("gig-detail", { ...GIG, levels: testLevels, gig: { ...GIG.gig, ...fields } });
+    for (const m of [shortlist, detail]) {
+      expect(m.root().querySelector(".lvl-pill")?.textContent).toBe(fields.levelLabel ?? "No level");
+      expect(m.root().querySelectorAll('[aria-label="Priority level"] option')).toHaveLength(5);
+    }
+    const filter = shortlist.root().querySelector<HTMLSelectElement>('[aria-label="Priority level"]')!;
+    filter.value = "beta";
+    filter.dispatchEvent(new (filter.ownerDocument.defaultView!.Event)("change"));
+    await Promise.resolve();
+    expect(shortlist.app.calls[0]).toMatchObject({ name: "open_shortlist", arguments: { levelId: "beta" } });
+  }
+  for (const m of [render("shortlist", SHORTLIST), render("gig-detail", GIG)]) {
+    expect(m.root().querySelector('.lvl-pill, [aria-label="Priority level"]')).toBeNull();
+  }
+});
+
+it("matches leveled bars, table, application totals, causes and daily metrics", () => {
+  const options = { groupBy: "applied-on" as const, range: { from: BOARDS.day, to: BOARDS.day },
+    rows: ["alpha", "beta", "gamma", null, null, null].map((levelId, i) => ({
+      levelId, dateKnown: true, submittedAt: BOARDS.day, dimensions: { platform: i ? ["Example"] : ["Example", "Other"] },
+      unleveledCause: i === 5 ? "title-only" as const : "no-rate" as const,
+    })) };
+  const chart = platformLevelChartModel({ ...options, levels: testLevels });
+  expect(chart.rows.map(r => r.segments.reduce((n, s) => n + s.count, 0)))
+    .toEqual(platformLevelChartModel(options).rows.map(r => r.total));
+  const boards = render("boards", { ...BOARDS, chart }).root();
+  const daily = render("daily-report", { ...REPORT, applied: chart, summary: { ...REPORT.summary, applied: { value: 6, known: true } } }).root();
+  const metrics = (root: HTMLElement) => [...root.querySelectorAll("[data-metric]")].map(el => [el.getAttribute("data-metric"), el.textContent]).sort();
+  expect(metrics(daily)).toEqual(metrics(boards));
+  expect(daily.querySelector(".tile")?.getAttribute("title")).toBe("Alpha: 1, Beta: 1, Gamma: 1, No level: 3");
+  for (const root of [boards, daily]) {
+    expect([...root.querySelectorAll('.pc-row[data-row="example"] rect[data-count]')].map(el => el.getAttribute("data-count"))).toEqual(["1","1","1","3"]);
+    expect([...root.querySelectorAll('.pc-table [data-row="example"] td')].map(el => el.textContent)).toEqual(["1","1","1","3","6"]);
+    expect([...root.querySelectorAll(".pc details li")].map(el => el.textContent)).toEqual(["No rate listed: 2", "Title only: 1"]);
+  }
 });

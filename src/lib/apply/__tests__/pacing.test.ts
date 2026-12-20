@@ -11,6 +11,8 @@ import { recordScan, setStatus } from "../../store/gigs.js";
 import {
   enqueueApplication,
   getApplyItem,
+  peekNextApplyItem,
+  setPriorityLevel,
   listApplyQueue,
   saveDraft,
 } from "../../store/index.js";
@@ -295,6 +297,23 @@ describe("freshness + fit ranking and pre-apply rescoring/eviction", () => {
     expect(freshScore).toBeGreaterThan(staleScore);
   });
 
+  it("exempts an out-of-band gig only while it holds a level", () => {
+    const now = "2026-12-10T15:00:00.000Z";
+    const config = baseConfig();
+    const url = "https://example.test/exception";
+    recordScan([{ sourceId: "src", gigs: [{
+      sourceId: "src", externalId: "exception", title: "Staff Engineer", url,
+      tier: "green", matchBand: "out-of-band", matchScore: 0.8,
+      rate: { min: 110_000, max: 130_000, unit: "year" },
+    }] }], { db, now });
+    const gigKey = "src:exception";
+    enqueueApplication({ gigKey, platform: "example", url, role: "Staff" }, { db, now });
+    setPriorityLevel(gigKey, { levelId: "first", reasons: [], source: "manual" }, { db });
+    expect(rescoreAndPruneApplyQueue(config, { db, now }).evicted).toEqual([]);
+    setPriorityLevel(gigKey, { levelId: null, reasons: [], source: "manual" }, { db });
+    expect(rescoreAndPruneApplyQueue(config, { db, now }).evicted[0]?.reason).toContain("out-of-band");
+  });
+
   it("evicts low-fit, red-tier, out-of-band, closed, and stale items before apply while keeping fresh strong fits and drafted roles", () => {
     const now = "2026-12-10T15:00:00.000Z";
     const oldCreated = "2026-12-01T15:00:00.000Z"; // 9 days in queue (> 7d evictAfterDays)
@@ -327,7 +346,11 @@ describe("freshness + fit ranking and pre-apply rescoring/eviction", () => {
     const qDrafted = enqueueApplication({ gigKey: "src:drafted-stale", platform: "linkedin-easy-apply", url: "https://example.test/drafted", role: "Staff" }, { db, now: oldCreated }).item;
     const qDismissed = enqueueApplication({ gigKey: "src:dismissed", platform: "linkedin-easy-apply", url: "https://example.test/dismissed", role: "Staff" }, { db, now }).item;
 
+    for (const id of ["red", "lowfit", "stale", "dismissed"]) {
+      setPriorityLevel("src:" + id, { levelId: "first", reasons: [], source: "manual" }, { db });
+    }
     const report = rescoreAndPruneApplyQueue(config, { db, now });
+    expect(report.evicted.find(e => e.gigKey === "src:red")?.reason).toContain("red");
     expect(report.rescored).toBe(7);
     expect(report.evicted.map((e) => e.gigKey).sort()).toEqual([
       "src:dismissed",
@@ -347,6 +370,47 @@ describe("freshness + fit ranking and pre-apply rescoring/eviction", () => {
 });
 
 describe("paced runDailyApply & scheduler cycle ordering", () => {
+  it.each([false, true])("rechecks platform heads and slot allowances after each send (kill after first: %s)", async (kill) => {
+    const now = "2026-12-10T14:00:00.000Z";
+    rememberBasicAnswers(now);
+    const cfg = baseConfig({
+      apply: {
+        priorityLevels: ["first", "second", "third"].map(id => ({ id, label: id, unbanded: "include" as const })),
+        pacing: { runsPerDay: 2, spreadAcrossRuns: true, carryoverUnused: false },
+        rateLimits: { alpha: { perDay: 4 }, beta: { perDay: 2 } },
+      },
+    });
+    // Insert beta first. Its second item must wait for another slot.
+    const rows = [["beta", "second"], ["alpha", "third"], ["alpha", "first"], ["beta", "second"], ["alpha", "third"]] as const;
+    const gigs: Gig[] = rows.map((_, i) => ({
+      sourceId: "src", externalId: String(i), title: "Staff Engineer", company: "Example " + i,
+      url: "https://job-boards.greenhouse.io/examplerobotics/jobs/400000" + i,
+      tier: "green", matchBand: "in-band", matchScore: 0.85, rate: { min: 180_000, max: 185_000, unit: "year" },
+    }));
+    recordScan([{ sourceId: "src", gigs }], { db, now });
+    rows.forEach(([platform, levelId], i) => {
+      const key = "src:" + i;
+      setPriorityLevel(key, { levelId, reasons: [], source: "manual" }, { db });
+      saveDraft(key, { coverText: "Dear hiring team, I am excited to apply for this staff engineering role.", answers: {} }, { db, now });
+      enqueueGigForApply(key, { db, now, platform });
+    });
+    const snapshot = () => db.prepare("SELECT * FROM apply_queue ORDER BY id").all();
+    const before = snapshot();
+    expect(peekNextApplyItem({ platform: "alpha", config: cfg, now }, { db })?.item.gigKey).toBe("src:2");
+    expect(snapshot()).toEqual(before);
+
+    await runDailyApply({
+      db, timezone: "UTC", now: () => now, paced: true, slotIndex: 1,
+      config: () => kill && listApplyQueue({ state: "done" }, { db }).length
+        ? { ...cfg, autoFire: { killSwitch: true, rules: [] } } : cfg,
+      openActuator: () => submitPage(), settle: { attempts: 1, delayMs: 0 },
+    });
+    const attempts = db.prepare("SELECT gig_key, status FROM apply_attempts ORDER BY id").all();
+    expect(attempts).toEqual((kill ? ["src:2"] : ["src:2", "src:0", "src:1"])
+      .map(gig_key => ({ gig_key, status: "submitted" })));
+    expect(listApplyQueue({ state: "queued" }, { db }).every(item => item.attempts === 0)).toBe(true);
+  });
+
   it("paces submissions across 4 daily slots (2 per slot out of 8 effective) and evicts weak items before draining", async () => {
     const cfg = baseConfig({
       apply: {

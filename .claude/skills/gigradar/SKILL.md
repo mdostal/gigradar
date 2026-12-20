@@ -26,6 +26,7 @@ To work through the application queue in the browser, use the
    owner in each group.
 3. Call `open_shortlist` to render the Shortlist app in the thread. It
    leads on to Gig detail and Draft review, so the user can stay in it.
+   Read priority labels from the shortlist. Never infer a level from tier or pay.
 
 Report what needs the user first: open issues, items due, then new
 gigs.
@@ -45,6 +46,8 @@ gigs.
 | Real status back from the boards | `reconcile_statuses`, or `list_trackers` with `import_tracker_rows` from a signed-in browser |
 | Numbers and charts | `get_metrics`, drawn as a T3 visual reply |
 | What is stuck, or what they need to do now | `open_today` (stuck applications first, with count and rows, then the other open issues; read only) |
+| How did today or yesterday go? | `open_daily_report` for the local day, or `get_daily_report` for data |
+| What is due next? | `get_daily_brief` or `open_today` |
 | Are the boards worked, or to work on the stuck ones | `open_board_health` (every stuck application as a full card, closed today, one light per board with its fix; read only) |
 | What is waiting on them | `list_application_due`, `list_pipeline`, `list_issues` |
 | To clear or retry a problem | `resolve_issue`, `retry_source`, `get_source_health` |

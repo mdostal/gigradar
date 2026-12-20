@@ -572,6 +572,14 @@ export const MarketForensicsConfigSchema = z
 
 export const ConfigObjectSchema = z.object({
   applicationAnalytics: z.object({ minimumApplications: z.number().int().positive() }).optional(),
+  // PANT-3110: see types.ts's Config.platformAliases doc comment.
+  platformAliases: z.record(
+    z.string().trim().min(1).max(100),
+    z.strictObject({
+      aliases: z.array(z.string().trim().min(1).max(100)).max(50).optional(),
+      hosts: z.array(z.string().trim().min(1).max(253)).max(50).optional(),
+    }),
+  ).optional(),
   marketForensics: MarketForensicsConfigSchema.optional(),
   profile: ProfileSchema,
   sources: z.array(SourceConfigSchema),

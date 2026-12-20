@@ -550,6 +550,13 @@ export interface MarketForensicsConfig {
 
 export interface Config {
   applicationAnalytics?: { minimumApplications: number };
+  /**
+   * More names and hosts for platforms, keyed by platform id (PANT-3110):
+   * how this owner's application channels spell a board the registry does
+   * not know by that name. Used when tagging an application's discovery
+   * board and apply platforms; an id the registry lacks is a board too.
+   */
+  platformAliases?: Record<string, { aliases?: string[]; hosts?: string[] }>;
   marketForensics?: MarketForensicsConfig;
   content?: ContentConfig;
   /** Optional application compensation and availability preferences in USD. */

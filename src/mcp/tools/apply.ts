@@ -1,3 +1,4 @@
+import { listApplyBatch } from "../../lib/apply/queue.js";
 import { listCompanyCaps } from "../../lib/apply/company-caps.js";
 import { lockCompanyRoles, planCompanySlots } from "../../lib/apply/company-slots.js";
 import { CompanyApplyCapSchema } from "../../lib/config/schema.js";
@@ -15,7 +16,7 @@ import { z } from "zod";
 import { answerNeeded, applyOverview, CompanyCapBlocked, enqueueGigForApply, ResearchGateBlocked } from "../../lib/apply/apply-loop.js";
 import { ensureApplicationResearch } from "../../lib/research/public-info.js";
 import { BLOCKED_REASONS, reportBrowserApply } from "../../lib/apply/browser-report.js";
-import { readRawConfig } from "../../lib/config/save.js";
+import { peekRawConfig, readRawConfig } from "../../lib/config/save.js";
 import { LIMIT_WINDOWS, NOTICE_TEXT_MAX } from "../../lib/store/platform-limits.js";
 import { APPLY_QUEUE_STATES, listApplyAttempts, listApplyQueue, listConsents, listNeedsAnswer } from "../../lib/store/index.js";
 import type { Config } from "../../lib/types.js";
@@ -74,9 +75,19 @@ export function registerApplyTools(server: McpServer): void {
     annotations: READ_ONLY,
   }, ({ sinceIso }) => runTool(() => applyOverview(applyConfig(), { sinceIso })));
 
+  server.registerTool("list_apply_batch", {
+    title: "Preview the next applications",
+    description: "Show eligible applications in claim order, remaining platform budgets and reasons for skips. Reserves nothing.",
+    inputSchema: {
+      platform: z.string().trim().min(1).optional(),
+      limit: z.number().int().min(1).max(100).default(20),
+    },
+    annotations: READ_ONLY,
+  }, input => runTool(() => listApplyBatch(peekRawConfig() as Partial<Config>, input)));
+
   server.registerTool("list_apply_queue", {
     title: "List the apply queue",
-    description: "Queued applications in the order they will run (a gig with a draft first, then highest pay, then oldest), with each item's state and last result.",
+    description: "Queue state and last result for each application. Eligible applications run in configured priority level order, then by pacing score. Use list_apply_batch to see what goes next.",
     inputSchema: {
       state: z.enum(APPLY_QUEUE_STATES).optional().describe("Only items in this state."),
       platform: z.string().trim().min(1).optional().describe('Only this platform, e.g. "greenhouse".'),

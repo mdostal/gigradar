@@ -7,8 +7,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import { getDailyReport } from "../../lib/status/daily-report.js";
 import { listStuckApplications } from "../../lib/apply/stuck.js";
 import { isValidTimeZone } from "../../lib/apply/zoned-time.js";
+import { displayLevels } from "../../lib/config/raw-config-views.js";
 import { peekRawConfig } from "../../lib/config/save.js";
 import { getSource } from "../../lib/sources/source.js";
 import { configuredBoards, getBoardHealth, localDay } from "../../lib/status/board-health.js";
@@ -30,7 +32,7 @@ export function boardHealthReport(args: { day?: string } = {}, now: Date = new D
     timeZone: zone,
     schedule: typeof raw.schedule === "string" ? raw.schedule : undefined,
     boards: configuredBoards(rawSources(raw), (id) => getSource(id)?.auth),
-    readers: storeBoardHealthReaders({ now: now.toISOString() }),
+    readers: storeBoardHealthReaders({ levels: displayLevels(raw), now: now.toISOString() }),
   });
 }
 
@@ -40,6 +42,13 @@ export function boardHealthView(args: { day?: string } = {}, now: Date = new Dat
 }
 
 export function registerBoardHealthTools(server: McpServer): void {
+  server.registerTool("get_daily_report", {
+    title: "Read a daily report",
+    description: "What happened on one local day, including applications, stuck timelines, boards and replies. For what is due next use get_daily_brief.",
+    inputSchema: { day: z.string().regex(DAY).optional().describe("Local YYYY-MM-DD, default today.") },
+    annotations: READ_ONLY,
+  }, args => runTool(() => getDailyReport(args.day)));
+
   server.registerTool(
     "get_board_health",
     {

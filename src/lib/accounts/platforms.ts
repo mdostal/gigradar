@@ -52,6 +52,10 @@ export interface PlatformMcpConfig {
 }
 
 export interface PlatformDescriptor {
+  /** Optional visible account control for a read-only session probe. */
+  signedInSelector?: string;
+  /** Existing scan adapters refresh the session after dwelling on their projects page. */
+  refreshAdapter?: "gofractional" | "ateam" | "wellfound";
   /** Stable id; an account's `platform` field names it. */
   id: string;
   label: string;
@@ -78,6 +82,13 @@ export interface PlatformDescriptor {
   signInUrl?: string;
   /** Official MCP server published by the board, when one exists. */
   mcp?: PlatformMcpConfig;
+  /**
+   * Other names an application channel may use for this platform (PANT-3110),
+   * lower case: `linkedin-feed`, `a.team`. `resolveBoardId()` reads them.
+   */
+  aliases?: readonly string[];
+  /** Hosts that belong to this platform besides `home`'s, without `www.`. */
+  hosts?: readonly string[];
   /** PANT-3192: 1 or 2 for the fractional and executive portals in the catalogue. */
   tier?: 1 | 2;
   /** The platform's inbox or messages, where it has one. */
@@ -108,10 +119,12 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   {
     id: "linkedin",
     inboxVerification: { status: "unverified" },
+    signedInSelector: ".global-nav__me",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.linkedin),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.linkedin,
     label: "LinkedIn",
     home: "https://www.linkedin.com/",
+    aliases: ["linkedin-feed", "linkedin-easy-apply", "linkedin easy apply"],
     sourceIds: ["linkedin", "linkedin-feed"],
     trackerIds: ["linkedin"],
     publicProfilePattern: "https://www.linkedin.com/in/{handle}",
@@ -142,10 +155,13 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   {
     id: "wellfound",
     inboxVerification: { status: "unverified" },
+    refreshAdapter: "wellfound",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.wellfound),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.wellfound,
     label: "Wellfound",
     home: "https://wellfound.com/",
+    aliases: ["angellist", "angel.co"],
+    hosts: ["angel.co"],
     sourceIds: ["wellfound"],
     trackerIds: ["wellfound"],
     profilePages: [
@@ -174,10 +190,12 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     id: "gofractional",
     inboxVerification: { status: "unverified" },
     inboxPages: [page("Messages", "https://app.gofractional.com/messages", false)],
+    refreshAdapter: "gofractional",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.gofractional),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.gofractional,
     label: "GoFractional",
     home: "https://www.gofractional.com/",
+    aliases: ["go fractional"],
     sourceIds: ["gofractional"],
     trackerIds: ["gofractional"],
     // Checked live 2026-12-14: /talent/profile redirects to a marketing page; editor lives on app.gofractional.com/profile.
@@ -215,10 +233,13 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "ateam",
+    refreshAdapter: "ateam",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.ateam),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.ateam,
     label: "A.Team",
     home: "https://platform.a.team/",
+    aliases: ["a.team", "a-team"],
+    hosts: ["a.team"],
     sourceIds: ["ateam"],
     trackerIds: ["ateam"],
     publicProfilePattern: "https://platform.a.team/{handle}",
@@ -249,6 +270,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.braintrust,
     label: "Braintrust",
     home: "https://app.usebraintrust.com/",
+    hosts: ["usebraintrust.com"],
     sourceIds: ["braintrust"],
     trackerIds: ["braintrust"],
     // Checked live 2026-12-14.
@@ -274,6 +296,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     id: "fractionaljobs",
     label: "FractionalJobs",
     home: "https://www.fractionaljobs.io/",
+    aliases: ["fractional jobs", "fractionaljobs.io"],
     sourceIds: ["fractionaljobs"],
     trackerIds: ["fractionaljobs"],
     profilePages: [],
@@ -306,6 +329,8 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     id: "ladders",
     label: "Ladders",
     home: "https://www.theladders.com/",
+    aliases: ["theladders", "the ladders"],
+    hosts: ["theladders.com"],
     sourceIds: ["ladders"],
     trackerIds: [],
     profilePages: [page("Profile", "https://www.theladders.com/member/profile", false)],
@@ -353,6 +378,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.builtin),
     label: "BuiltIn",
     home: "https://builtin.com/",
+    aliases: ["built in", "built-in", "builtin-signed-in"],
     // PANT-1963: the signed-in source, its applied tracker and every address
     // added for them are unconfirmed (no Built In account was available).
     sourceIds: ["builtin", "builtin-signed-in"],
@@ -379,6 +405,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     id: "ziprecruiter",
     label: "ZipRecruiter",
     home: "https://www.ziprecruiter.com/",
+    aliases: ["zip recruiter"],
     sourceIds: ["ziprecruiter"],
     trackerIds: ["ziprecruiter"],
     profilePages: [page("Profile", "https://www.ziprecruiter.com/candidate/profile", false)],
@@ -435,6 +462,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     id: "weworkremotely",
     label: "We Work Remotely",
     home: "https://weworkremotely.com/",
+    aliases: ["wwr", "we work remotely"],
     sourceIds: ["weworkremotely"],
     trackerIds: [],
     profilePages: [],
@@ -478,6 +506,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     id: "hiringcafe",
     label: "Hiring Cafe",
     home: "https://hiring.cafe/",
+    aliases: ["hiring.cafe", "hiring cafe"],
     sourceIds: ["hiringcafe"],
     trackerIds: [],
     profilePages: [page("Profile", "https://hiring.cafe/profile", false)],
@@ -491,6 +520,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     label: "MyGreenhouse",
     // Sends a signed-out visitor to /users/sign_in (checked live 2026-12-05).
     home: "https://my.greenhouse.io/",
+    aliases: ["my greenhouse"],
     sourceIds: [],
     trackerIds: ["mygreenhouse"],
     profilePages: [],
@@ -803,6 +833,52 @@ export function platformForSource(sourceId: string): PlatformDescriptor {
 export function platformForTracker(trackerId: string, trackerSourceId?: string): PlatformDescriptor {
   for (const p of registry.values()) if (p.trackerIds.includes(trackerId)) return p;
   return platformForSource(trackerSourceId ?? trackerId);
+}
+
+/** Owner aliases from `Config.platformAliases`, keyed by platform id. */
+export type PlatformAliases = Record<string, { aliases?: readonly string[]; hosts?: readonly string[] }>;
+
+/** `value` as a bare lower-case host when it looks like one (`Jobs.Lever.co`, a URL), else undefined. */
+function hostOf(value: string): string | undefined {
+  let text = value;
+  if (text.includes("://")) {
+    try {
+      text = new URL(text).hostname;
+    } catch {
+      return undefined;
+    }
+  }
+  const host = text.replace(/^www\./, "").replace(/\/.*$/, "");
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) ? host : undefined;
+}
+
+const onHost = (host: string | undefined, hosts: readonly string[]) =>
+  host !== undefined && hosts.some((h) => host === h || host.endsWith(`.${h}`));
+
+/**
+ * The platform id a channel token or host names (PANT-3110): a registered
+ * id, then a registered platform's aliases, source ids and hosts (its
+ * `home` host included), then the owner's `configAliases`, whose keys are
+ * ids too. Case-insensitive. Undefined when nothing claims it. Config
+ * aliases are passed in, never written into the registry.
+ */
+export function resolveBoardId(nameOrHost: string, configAliases?: PlatformAliases): string | undefined {
+  const name = nameOrHost.trim().toLowerCase();
+  if (!name) return undefined;
+  if (registry.has(name)) return name;
+  const host = hostOf(name);
+  for (const p of registry.values()) {
+    if (p.aliases?.some((a) => a.toLowerCase() === name) || p.sourceIds.includes(name)) return p.id;
+  }
+  for (const p of registry.values()) {
+    const hosts = [...(p.hosts ?? []), ...(p.home ? [hostOf(p.home.toLowerCase())!] : [])].filter(Boolean);
+    if (onHost(host, hosts.map((h) => h.toLowerCase()))) return p.id;
+  }
+  for (const [id, extra] of Object.entries(configAliases ?? {})) {
+    if (id.toLowerCase() === name || extra.aliases?.some((a) => a.toLowerCase() === name)) return id;
+    if (onHost(host, (extra.hosts ?? []).map((h) => h.toLowerCase()))) return id;
+  }
+  return undefined;
 }
 
 /** Test seam: drop every user-layer registration. */

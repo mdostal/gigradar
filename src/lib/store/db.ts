@@ -246,6 +246,9 @@ function ensureApplicationLedger(db: DatabaseSyncType): void {
   ensureColumn(db, "applications", "ats_url", "TEXT");
   ensureColumn(db, "applications", "board_url", "TEXT");
   ensureColumn(db, "applications", "tailored_resume_id", "INTEGER");
+  ensureColumn(db, "applications", "discovery_board", "TEXT");
+  ensureColumn(db, "applications", "apply_platforms", "TEXT");
+  ensureColumn(db, "applications", "tags_provenance", "TEXT CHECK (tags_provenance IN ('recorded', 'backfill-channel', 'backfill-url', 'backfill-source', 'unknown'))");
   ensureColumn(db, "applications", "submitted_precision", "TEXT NOT NULL DEFAULT 'instant' CHECK (submitted_precision IN ('instant','day'))");
   withTransaction(db, () => {
     backfillStageHistory(db);

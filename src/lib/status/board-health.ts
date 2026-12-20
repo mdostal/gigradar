@@ -37,7 +37,7 @@ export interface BoardHealth {
   crawled: number;
   /** Applications sent that day to gigs from this board. */
   applied: number;
-  /** Green, yellow and red counts are slice B's; until then open green `new` gigs. */
+  /** Open leveled gigs, or green gigs without configured levels. */
   openCoverage: number;
   evidence: "agent-attested" | "headless" | null;
 }
@@ -47,8 +47,8 @@ export interface BoardHealthReaders {
   runs(sourceIds: readonly string[], since: string, until: string): StoredSourceRun[];
   /** Whether any row at all exists for these source ids. */
   hasAnyRun(sourceIds: readonly string[]): boolean;
-  /** Open coverage gigs on these sources: `new`, available, green, not already applied to. */
-  openCoverage(sourceIds: readonly string[]): number;
+  /** Open coverage gigs on these sources: `new`, available, eligible, not already applied to. */
+  openCoverage(sourceIds: readonly string[]): number | { label: string; count: number }[];
   /** Applications sent within `[since, until)` to gigs from these sources. */
   applied(sourceIds: readonly string[], since: string, until: string): number;
 }
@@ -79,7 +79,7 @@ export function localDay(at: string | Date | number, timeZone: string): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(at));
 }
 
-function nextDay(day: string): string {
+export function nextDay(day: string): string {
   const d = new Date(`${day}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + 1);
   return d.toISOString().slice(0, 10);
@@ -141,7 +141,14 @@ function boardHealth(board: BoardInput, start: string, end: string, nowMs: numbe
   const counts = { crawled, applied: readers.applied(board.sourceIds, start, end) };
 
   const worked = (evidence: BoardHealth["evidence"]): BoardHealth => {
-    const openCoverage = readers.openCoverage(board.sourceIds);
+    const coverage = readers.openCoverage(board.sourceIds);
+    if (Array.isArray(coverage)) {
+      const openCoverage = coverage.reduce((sum, l) => sum + l.count, 0);
+      const breakdown = coverage.map(l => `${l.label}: ${l.count}`).join(", ");
+      return result("worked", (openCoverage ? "Open" : "Worked") + " · " + breakdown, null,
+        { ...counts, fullyWorked: openCoverage === 0, openCoverage, evidence });
+    }
+    const openCoverage = coverage;
     return openCoverage === 0
       ? result("worked", "Worked", null, { ...counts, fullyWorked: true, openCoverage, evidence })
       : result("worked", `${openCoverage} open green gig${openCoverage === 1 ? "" : "s"} to work`, null, { ...counts, openCoverage, evidence });

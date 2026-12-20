@@ -1,3 +1,4 @@
+import { recordSessionHealth } from "../../lib/store/session-health.js";
 // The apply-loop MCP tools (PANT-1869): queue a gig, read the overview,
 // answer a waiting question. Real server over InMemoryTransport, real temp
 // store, invented data.
@@ -26,10 +27,19 @@ describe("apply tools", () => {
     const gigKey = seed();
     const { client, close } = await connectedClient();
     try {
+      const description = (await client.listTools()).tools.find(t => t.name === "list_apply_queue")?.description;
+      expect(description).toMatch(/level order.*pacing score.*list_apply_batch/);
+      expect(description).not.toContain("highest pay");
       const first = parseJsonResult(await client.callTool({ name: "enqueue_application", arguments: { gigKey } })) as { created: boolean; item: { platform: string } };
       const again = parseJsonResult(await client.callTool({ name: "enqueue_application", arguments: { gigKey } })) as { created: boolean };
       expect(first).toMatchObject({ created: true, item: { platform: "greenhouse", state: "queued" } });
       expect(again.created).toBe(false);
+      const db = getDb();
+      const snapshot = () => [db.prepare("SELECT total_changes()").get(), db.prepare("SELECT * FROM apply_queue").all()];
+      const before = snapshot();
+      const batch = parseJsonResult(await client.callTool({ name: "list_apply_batch", arguments: { platform: "greenhouse" } }));
+      expect(batch).toMatchObject({ items: [{ gigKey, title: "Staff Platform Engineer" }], target: null });
+      expect(snapshot()).toEqual(before);
       expect(parseJsonResult(await client.callTool({ name: "list_apply_queue", arguments: { platform: "greenhouse" } }))).toMatchObject([{ gigKey, role: "Staff Platform Engineer" }]);
     } finally {
       await close();
@@ -167,6 +177,7 @@ describe("apply tools", () => {
 
 describe("get_daily_brief (PANT-1910)", () => {
   it("returns each line's top list and actions, reads a dailyBrief setting, and stores nothing", async () => {
+    recordSessionHealth("contra", "portunus", "expiring");
     saveConfig(validConfigDoc({ dailyBrief: { size: 1 } }) as never);
     recordScan([{ sourceId: "example-board", gigs: [
       makeGig({ sourceId: "example-board", externalId: "1", title: "Fractional CTO", company: "Example Robotics", matchedGroupIds: ["g1"], matchedGroupScores: { g1: 0.9 }, rate: { min: 150, unit: "hour" }, closesAt: "2099-01-31" }),
@@ -176,6 +187,7 @@ describe("get_daily_brief (PANT-1910)", () => {
     const { client, close } = await connectedClient();
     try {
       const all = parseJsonResult(await client.callTool({ name: "get_daily_brief", arguments: {} })) as { lines: { localDay: string }[] };
+      expect(all).toMatchObject({ sessionAlerts: [{ sourceId: "contra", status: "expiring", resyncUrl: "/issues#session-contra" }] });
       expect(all.lines).toMatchObject([{
         line: { id: "g1", label: "Group 1" },
         timezone: "America/Chicago",

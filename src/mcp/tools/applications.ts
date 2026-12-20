@@ -1,3 +1,4 @@
+import { sessionAlerts } from "../../lib/store/session-health.js";
 import { DUE_PAGE_DEFAULT_LIMIT, listApplicationDue, pageApplicationDue } from "../../lib/store/application-due.js";
 import { ApplicationDueConfigSchema } from "../../lib/config/schema.js";
 import { readDailyConfig } from "../../lib/daily/settings.js";
@@ -5,10 +6,11 @@ import { RECORDABLE_STAGES, recordApplicationStage } from "../../lib/store/appli
 import { readRawConfig } from "../../lib/config/save.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { ConfigObjectSchema } from "../../lib/config/schema.js";
 import { applyTally } from "../../lib/store/apply-attempts.js";
 import { listApplicationCohorts } from "../../lib/store/application-cohorts.js";
 import { APPLICATION_STAGES } from "../../lib/store/application-stages.js";
-import { gigForApplicationUrls, reconcileApplicationLedger, recordApplication } from "../../lib/store/applications.js";
+import { backfillApplicationTags, gigForApplicationUrls, reconcileApplicationLedger, recordApplication } from "../../lib/store/applications.js";
 import { getGig } from "../../lib/store/gigs.js";
 import { configuredSourceHosts } from "../../lib/sources/source-for-url.js";
 import { linkJobUrls, unlinkJobUrls } from "../../lib/store/job-links.js";
@@ -18,6 +20,19 @@ import { assessFromSavedConfig } from "./assess-option.js";
 
 const coverLetterUsed = z.union([z.string().trim().min(1).max(200), z.literal(false)])
   .nullable().optional().describe("Identifier of the cover letter actually sent. Use false for no letter, or omit if unknown.");
+const discoveryBoard = z.string().trim().min(1).max(100).optional()
+  .describe("The board the job was found on, a platform id such as linkedin or wellfound. Omit to derive it from the channel and URLs.");
+const applyPlatforms = z.array(z.string().trim().min(1).max(100)).min(1).max(10).optional()
+  .describe("Where it was sent, entry hop first, as apply-platform ids such as greenhouse or linkedin-easy-apply. Omit to derive it from the channel and URLs.");
+function platformAliases() {
+  // Like ownerTimeZone(), optional config must never prevent recording.
+  try {
+    return ConfigObjectSchema.shape.platformAliases.safeParse(readRawConfig().platformAliases).data;
+  } catch {
+    return undefined;
+  }
+}
+
 const answerSetUsed = z.string().trim().min(1).max(200).nullable().optional()
   .describe("Identifier of the answer set actually used. Supply a label without any answer text.");
 
@@ -35,6 +50,13 @@ function readSourceHosts() {
 }
 
 export function registerApplicationTools(server: McpServer): void {
+  server.registerTool("backfill_application_tags", {
+    title: "Backfill application tags",
+    description: "Preview missing discovery and apply tags in the local ledger. Show the dry-run counts by provenance to the owner before passing dryRun=false. Only NULL fields are filled. Recorded rows are skipped.",
+    inputSchema: { dryRun: z.boolean().default(true) },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ dryRun }) => runTool(() => backfillApplicationTags({ dryRun }, { platformAliases: platformAliases() })));
+
   server.registerTool("list_application_due", {
     title: "List application deadlines and follow-ups",
     description: "Read one page of the local time-ordered due list, including pre-start assessment briefings with the take/decline/ask verdict under the owner's assessment policy (and the drafted reply to a declined invite), deadlines, replies needed and networking follow-ups. An assessment invite read from mail is linked to its application by sender domain, company and role; one linked to none carries its `sender` and `subject`. Expired assessments (deadline passed, or undated and older than applicationDue.assessmentExpireAfterDays) and `waiting` rows (applications awaiting a response) are left out unless asked for; `omitted` counts them. Pass `nextCursor` back as `cursor` for the next page.",
@@ -55,17 +77,17 @@ export function registerApplicationTools(server: McpServer): void {
 
   server.registerTool("get_daily_brief", {
     title: "Read the daily brief per line of work",
-    description: "Read today's brief for each line of work (config group): the top new opportunities ranked by posted pay, fit and closing date, the actions due from the owner (questions, captchas, unsent forms, interviews, deadlines, replies, follow-ups) and what was sent, answered and rejected since yesterday. The top list is the stored one the scheduler rebuilds up to four times a day; this read never rebuilds or changes it.",
+    description: "What is due next. For what happened on a day use get_daily_report. Read today's brief for each line of work (config group): the top new opportunities ranked by posted pay, fit and closing date, the actions due from the owner (questions, captchas, unsent forms, interviews, deadlines, replies, follow-ups) and what was sent, answered and rejected since yesterday. Session alerts include a dashboard resyncUrl for guided capture. The top list is the stored one the scheduler rebuilds up to four times a day; this read never rebuilds or changes it.",
     inputSchema: {
       groupId: z.string().trim().min(1).optional().describe("One line of work (a config group id). Omit for every line."),
     },
     annotations: READ_ONLY,
   }, ({ groupId }) => runTool(() => {
     const config = readRawConfig();
-    if (groupId === undefined) return { lines: readDailyBriefs(config) };
+    if (groupId === undefined) return { lines: readDailyBriefs(config), sessionAlerts: sessionAlerts() };
     const brief = readDailyBrief(config, groupId);
     if (!brief) throw new Error(`No group "${groupId}" in config. Use get_config to list the groups.`);
-    return { lines: [brief] };
+    return { lines: [brief], sessionAlerts: sessionAlerts() };
   }));
 
   server.registerTool("get_apply_tally", {
@@ -94,6 +116,8 @@ export function registerApplicationTools(server: McpServer): void {
       confirmation: z.string().trim().min(1).nullable().describe("Observed confirmation text, URL or receipt reference, if available."),
       submittedAt: submittedAtSchema.optional().describe("Submission time with timezone, or just its date (YYYY-MM-DD, read as that day in the profile's timezone) when the time is unknown. Defaults to now."),
       sentFrom: z.string().trim().max(254).optional().describe("The email address the application was sent from, when known. Replies go there, so gigradar can say when no connected mailbox reads it."),
+      discoveryBoard,
+      applyPlatforms,
       aliasUrls: z.array(z.string().url()).max(10).optional().describe("Other URLs of this same job that share no id with the ones above, such as the marketplace's own page for a recruiter's LinkedIn repost. Stored as aliases, so a later check_submit on any of them finds this application."),
     },
     annotations: WRITE_IDEMPOTENT,
@@ -101,7 +125,7 @@ export function registerApplicationTools(server: McpServer): void {
     const gigMatch = gigKey
       ? { key: gigKey, created: false, by: "gigKey" as const, sourceId: getGig(gigKey)?.sourceId ?? null, reason: "the gigKey given" }
       : gigForApplicationUrls({ atsUrl: details.atsUrl, boardUrl: details.boardUrl, title, company }, { sources: readSourceHosts(), assess: assessFromSavedConfig() });
-    const recorded = recordApplication({ ...details, gigKey: gigMatch.key }, { timeZone: ownerTimeZone() });
+    const recorded = recordApplication({ ...details, gigKey: gigMatch.key }, { timeZone: ownerTimeZone(), platformAliases: platformAliases() });
     if (aliasUrls?.length) linkJobUrls([getGig(gigMatch.key)?.url, details.atsUrl, details.boardUrl, ...aliasUrls]);
     return { ...recorded, gigMatch };
   }));
@@ -136,11 +160,13 @@ export function registerApplicationTools(server: McpServer): void {
         confirmation: z.string().trim().min(1).nullable().optional(),
         stage: z.enum(APPLICATION_STAGES).optional().describe("Where it stands now, when known. Defaults to applied."),
         stageAt: z.iso.datetime({ offset: true }).optional().describe("When it reached that stage, when known."),
+        discoveryBoard,
+        applyPlatforms,
       })).min(1).max(500),
       dryRun: z.boolean().optional().describe("List which rows have no matching application without recording any. Defaults to false."),
     },
     annotations: WRITE_IDEMPOTENT,
-  }, ({ applications, dryRun }) => runTool(() => reconcileApplicationLedger(applications, { dryRun, assess: assessFromSavedConfig(), timeZone: ownerTimeZone() })));
+  }, ({ applications, dryRun }) => runTool(() => reconcileApplicationLedger(applications, { dryRun, assess: assessFromSavedConfig(), timeZone: ownerTimeZone(), platformAliases: platformAliases() })));
 
   server.registerTool("list_application_cohorts", {
     title: "List estimated application cohorts",

@@ -5,7 +5,7 @@ import { readRawConfig } from "@/lib/config/save";
 import { scamAlertBadge } from "@/lib/forensics/scam-alert-badge";
 import type { ScamAlertSummary } from "@/lib/types";
 import { listIssues } from "@/lib/notify/issues";
-import { SOURCE_ORIGINS } from "@/lib/sources/origins";
+import { captureEligibleSourceIds } from "./issues/capture-eligible";
 import { getGig, listDrafts, listGigs } from "@/lib/store";
 import { ConfigClient } from "./config/config-client";
 import { loadConfigPageData } from "./config/config-data";
@@ -29,27 +29,6 @@ import { SessionAlerts } from "./session-alerts";
 // Single-user local app, no CDN: the scheduler writes gigs, drafts and
 // issues from outside any Next.js request, so every render reads the store.
 export const dynamic = "force-dynamic";
-
-/**
- * Sources that can offer an inline "Capture login" on an issue: every
- * `SOURCE_ORIGINS` source, or a custom source declared
- * `settings.customAuth: "browser-session"`. Read from the raw (unresolved)
- * config, never `loadConfig()` (CLAUDE.md, Secret handling).
- */
-function captureEligibleSourceIds(): string[] {
-  const raw = readRawConfig();
-  const sources = Array.isArray(raw.sources) ? raw.sources : [];
-  const ids: string[] = [];
-  for (const s of sources) {
-    if (typeof s !== "object" || s === null) continue;
-    const entry = s as Record<string, unknown>;
-    const id = typeof entry.id === "string" ? entry.id : undefined;
-    if (!id) continue;
-    const settings = typeof entry.settings === "object" && entry.settings !== null ? (entry.settings as Record<string, unknown>) : undefined;
-    if (id in SOURCE_ORIGINS || settings?.customAuth === "browser-session") ids.push(id);
-  }
-  return ids;
-}
 
 const sectionHeading = "font-theme-heading text-xl font-semibold tracking-tight text-theme-text";
 

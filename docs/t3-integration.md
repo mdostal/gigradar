@@ -483,3 +483,22 @@ known auth cookies to show their earliest persistent expiration on the
 dashboard up to seven days in advance. Portunus retention deadlines
 are shown when present in the vault record. A site can revoke access
 independently of either deadline.
+
+### Daily report
+
+| Question | Read-only tool |
+| --- | --- |
+| How did the day go? | `open_daily_report` or `get_daily_report` with optional local `day` (YYYY-MM-DD) |
+| What is due next? | `open_today` or `get_daily_brief` |
+
+At 00:05 in the profile timezone the scheduler saves the previous day.
+A missed close shows as reconstructed. Late records leave the saved totals intact.
+
+### Priority levels in MCP Apps
+
+With priority levels configured, Shortlist and Gig detail show the saved
+label or **No level**. Choose a level in either view to filter the shortlist.
+Boards shows open work by level and the last seven days of applications.
+The daily report uses the same legend for one day. Expand **No level by cause**
+to see why applications lack a level. Without configured levels the charts
+use one color and board coverage counts open green gigs.

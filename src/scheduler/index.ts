@@ -41,6 +41,7 @@ import { refreshContentSources } from "../lib/content/ingest.js";
 import { runDueWeeklyReview } from "./weekly-review.js";
 import { sweepStuck } from "../lib/apply/stuck.js";
 import { Cron } from "croner";
+import { closePreviousDay } from "../lib/status/daily-report.js";
 import { runDailyApplicationDue } from "./application-due.js";
 import { refreshDueDailyBriefs } from "../lib/daily/index.js";
 import { readDailyConfig } from "../lib/daily/settings.js";
@@ -64,7 +65,7 @@ import { raiseIssue, resolveIssuesForSource } from "../lib/notify/issues.js";
 import { registerAllSources } from "../lib/sources/register-all.js";
 import { registerAllTrackers } from "../lib/trackers/register-all.js";
 import { getDraft, gigKey, linkSourceRunsToCycle, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
-import { KEEPALIVE_TARGETS, keepAliveSession } from "../lib/auth/session-keepalive.js";
+import { keepaliveTargets, keepAliveSession, storedSource, probeSession } from "../lib/auth/session-keepalive.js";
 import { getSubmitAdapter } from "../lib/submit/adapter.js";
 import { formatStaleSourceIssueNote, registerCurrentProcess, type StaleSourceIssueNote } from "../lib/status/code-freshness.js";
 import type { ApplyProfileConfig, Config, Gig, MatchResult, SourceConfig } from "../lib/types.js";
@@ -85,7 +86,7 @@ export const DEFAULT_IDLE_RECHECK_MS = 60 * 60 * 1000; // 1 hour
 // follow-up). A fixed, internal cadence -- NOT owner-configurable like
 // Config.schedule, since this is an implementation detail of keeping an
 // already-captured session alive, not a scan the owner tunes. Every 10
-// minutes gives KEEPALIVE_TARGETS' own real dwell time (session-keepalive.
+// minutes gives keepaliveTargets' own real dwell time (session-keepalive.
 // ts's DEFAULT_KEEPALIVE_DWELL_MS) many more chances per hour to catch
 // whatever background refresh window a site's own client-side JS may use
 // than the 30-min main scan cycle alone ever did (that cycle's own
@@ -156,9 +157,9 @@ export interface SchedulerHandle {
   getDailyBriefJob: () => Cron | undefined;
   /** The active BackoffTracker, once activate() has run — undefined while idling. */
   getTracker: () => BackoffTracker | undefined;
-  /** The active keepalive Cron job, once activate() has run — undefined while idling. */
+  /** The active keepalive Cron job, once the scheduler has loaded a config. */
   getKeepaliveJob: () => Cron | undefined;
-  /** The active keepalive BackoffTracker, once activate() has run — undefined while idling. */
+  /** The active keepalive BackoffTracker, once the scheduler has loaded a config. */
   getKeepaliveTracker: () => BackoffTracker | undefined;
 }
 
@@ -522,7 +523,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   const setTimeoutFn = options.setTimeoutFn ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
   const clearTimeoutFn = options.clearTimeoutFn ?? ((handle: TimeoutHandle) => clearTimeout(handle));
   const exitFn = options.exitFn ?? ((code: number) => process.exit(code));
-  const keepAliveSessionFn = options.keepAliveSessionFn ?? keepAliveSession;
+  const keepAliveSessionFn = options.keepAliveSessionFn ?? probeSession;
   const keepaliveIntervalCron = options.keepaliveIntervalCron ?? DEFAULT_KEEPALIVE_INTERVAL_CRON;
   const staleIssueNoteFn = options.staleIssueNoteFn ?? (() => formatStaleSourceIssueNote("scheduler", { now: nowFn }));
 
@@ -543,6 +544,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   // owner's day starts (Config.dailyBrief.refreshesPerDay, four at most).
   let schedulingJob: Cron | undefined;
   let dailyBriefJob: Cron | undefined;
+  let reportJob: Cron | undefined;
   let tracker: BackoffTracker | undefined;
   // real-chrome-leak-proof-cleanup story (2026-09-15, owner's own real,
   // live-reproduced incident). REAL ROOT CAUSE, half of it: GoFractional's
@@ -575,35 +577,36 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     episodeIntakeJob?.stop();
     applicationDueJob?.stop();
     dailyBriefJob?.stop();
+    reportJob?.stop();
     schedulingJob?.stop();
   }
 
   /**
    * session-keepalive-refresh story. One keepalive pass across every real
-   * browser-session-auth target (session-keepalive.ts's KEEPALIVE_TARGETS)
-   * this config has enabled — a target with no matching enabled
-   * SourceConfig is silently skipped (nothing to keep alive). Each
+   * browser-session-auth target (session-keepalive.ts's keepaliveTargets)
+   * with a stored session, skipping explicitly disabled sources. Each
    * target's own failure is caught and logged individually, never
    * aborting the others — same per-source isolation discipline as
    * runCycle()'s own per-source error handling in runner.ts.
    */
   async function runKeepaliveCycle(config: Config): Promise<void> {
     if (!keepaliveTracker) throw new Error("gigradar scheduler: internal error — runKeepaliveCycle invoked before a keepalive BackoffTracker was created");
-    for (const target of KEEPALIVE_TARGETS) {
-      const sourceConfig = config.sources.find((s) => s.id === target.sourceId && s.enabled);
-      if (!sourceConfig) continue;
+    for (const target of keepaliveTargets()) {
       // A source whose keepalive has been failing every attempt (e.g. a
       // week-long Cloudflare block) backs off instead of getting hammered
       // every 10 minutes forever -- see this file's own header comment on
       // keepaliveTracker for the real incident this fixes.
       if (keepaliveTracker.isInBackoff(target.sourceId)) continue;
+      if (stopped) return;
       try {
+        const sourceConfig = await storedSource(target.sourceId, config.sources.find(s => s.id === target.sourceId));
+        if (!sourceConfig) continue;
         await keepAliveSessionFn(target, sourceConfig);
         keepaliveTracker.recordSuccess(target.sourceId);
         console.log(`gigradar scheduler: keepalive succeeded for "${target.sourceId}".`);
-      } catch (e) {
+      } catch {
         keepaliveTracker.recordFailure(target.sourceId);
-        console.warn(`gigradar scheduler: keepalive failed for "${target.sourceId}": ${e instanceof Error ? e.message : String(e)}`);
+        console.warn(`gigradar scheduler: keepalive failed for "${target.sourceId}"`);
       }
     }
   }
@@ -833,20 +836,21 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     );
     options.onScheduled?.(job);
 
-    // session-keepalive-refresh story. Activated alongside the main scan
-    // job (same lifecycle, same "only runs once Config.schedule is set"
-    // gating) — unattended automated scanning is the whole reason a
-    // session needs to survive between capture and next use, so keepalive
-    // never runs on its own independent of the main scheduler being
-    // active. Own try/catch per target inside runKeepaliveCycle() means a
-    // croner-internal fault is the only thing `catch` here needs to guard.
+  }
+
+  // Inbox-only accounts need health checks even when scan scheduling is off.
+  function activateKeepalive(timezone: string): void {
+    if (keepaliveJob) return;
     const keepaliveBaseIntervalMs = deriveBaseIntervalMs(keepaliveIntervalCron, timezone);
     keepaliveTracker = new BackoffTracker({ baseIntervalMs: keepaliveBaseIntervalMs, maxIntervalMs: maxBackoffMs, now: nowFn });
 
     keepaliveJob = new Cron(
       keepaliveIntervalCron,
-      { timezone, catch: (err: unknown) => console.warn(`gigradar scheduler: keepalive cycle's own croner job faulted (non-fatal): ${err instanceof Error ? err.message : String(err)}`) },
-      () => runKeepaliveCycle(config),
+      { timezone, protect: true, catch: (err: unknown) => console.warn(`gigradar scheduler: keepalive cycle's own croner job faulted (non-fatal): ${err instanceof Error ? err.message : String(err)}`) },
+      () => {
+        const current = reloadConfigForCycle();
+        if (!stopped && current) return runKeepaliveCycle(current);
+      },
     );
     console.log(`gigradar scheduler: keepalive scheduled — cron "${keepaliveIntervalCron}" in timezone "${timezone}".`);
     options.onKeepaliveScheduled?.(keepaliveJob);
@@ -979,6 +983,10 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     try {
       const config = loadConfigFn();
       // Applications can be reported even when periodic discovery is off.
+      reportJob ??= new Cron("5 0 * * *", {
+        timezone: config.profile.timezone,
+        catch: () => console.warn("Daily report snapshot failed. The day will be reconstructed on read."),
+      }, () => { if (!stopped) closePreviousDay({ now: new Date(nowFn()) }); });
       if (!stuckJob) {
         stuckJob = new Cron("*/5 * * * *", {
           timezone: config.profile.timezone,
@@ -1039,6 +1047,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
           if (rebuilt.length) console.log(`gigradar scheduler: daily brief rebuilt for ${rebuilt.join(", ")}`);
         },
       );
+      activateKeepalive(config.profile.timezone);
       if (!config.schedule) {
         console.log(
           `gigradar scheduler: Config.schedule is unset — idling, rechecking in ${idleRecheckMs}ms. Set a cron expression in /config to start scheduled scans.`,
