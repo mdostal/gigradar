@@ -245,13 +245,17 @@ it("keeps the no-level fit order and rationales and has no implicit budget", () 
 it("explains a late arrival by the sent and release dates, or the tighter open limit", () => {
   recordApplication({ ...details, gigKey: levelRole("third", 0.5), submittedAt: "2026-10-01T00:00:00.000Z" });
   getDb().exec("UPDATE applications SET stage='screen'");
-  levelRole("first", 1);
+  const pin = levelRole("first", 1);
   const now = "2026-10-02T00:00:00.000Z";
   expect(planCompanySlots(employer, one, { now }).roles[0]?.rationale)
     .toBe("held: this employer's cap is used by an application sent 2026-10-01; frees 2026-10-11");
   const config = { apply: { ...one.apply, companyCaps: { fablequill: { maxApplications: 3, windowDays: 10 } },
     companySlots: { ...one.apply.companySlots, defaultMaxOpenPerCompany: 1 } } };
   expect(planCompanySlots(employer, config, { now }).roles[0]?.rationale).toBe("held: open-at-once limit reached");
+  lockCompanyRoles([pin], config, { now });
+  expect(checkCompanySlot(pin, employer, config, { now }).allowed).toBe(false);
+  getDb().exec("UPDATE applications SET stage='rejected'");
+  expect(planCompanySlots(employer, config, { now }).roles[0]).toMatchObject({ lockSource: "manual", slotState: "locked" });
   expect(getDb().prepare("SELECT limit_type FROM apply_hold_events ORDER BY id").all())
     .toEqual([{ limit_type: "employer-cap" }, { limit_type: "employer-open-at-once" }]);
 });

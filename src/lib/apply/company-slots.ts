@@ -149,7 +149,7 @@ function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource
 
   const isPinned = (key: string) => {
     const lock = previous.get(key);
-    return lock?.lockSource === "manual" && lock.slotState === "locked";
+    return lock?.lockSource === "manual" && lock.slotState !== "released";
   };
   const pinned = scored.filter(({ row }) => isPinned(row.key));
   const rest = scored.filter(({ row }) => !isPinned(row.key));
@@ -166,9 +166,13 @@ function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource
   let reserveUsed = 0;
   // Better-fitting roles still inside their holdback: each keeps a reserved slot from the roles ranked below it.
   let reserveWaiting = 0;
+  const exhausted = cap.capReason ?? "held: open-at-once limit reached";
   for (const entry of pinned) {
-    roles.push({ levelId: entry.levelId, levelLabel: entry.levelLabel, gigKey: entry.row.key, title: entry.row.title, slotState: "locked", lockSource: "manual", slotRank: 0,
-      fitScore: entry.fitScore, fit: entry.fit, annualPay: entry.annualPay, holdbackUntil: null, rationale: "Locked by the owner" });
+    // Preserve the pin while capacity is exhausted. It takes precedence again on release.
+    const full = budget.remaining === 0;
+    roles.push({ levelId: entry.levelId, levelLabel: entry.levelLabel, gigKey: entry.row.key, title: entry.row.title,
+      slotState: full ? "waitlisted" : "locked", lockSource: "manual", slotRank: 0,
+      fitScore: entry.fitScore, fit: entry.fit, annualPay: entry.annualPay, holdbackUntil: null, rationale: full ? exhausted : "Locked by the owner" });
   }
   const released = [...occupancy.released].find(([key]) => previous.get(key)?.slotState === "locked");
   let promoted = false;
@@ -180,7 +184,9 @@ function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource
     const frozen = !settings.autoPromoteWaitlisted && previous.get(row.key)?.slotState === "waitlisted";
     let slotState: SlotState = "waitlisted";
     let rationale: string;
-    if (frozen) {
+    if (budget.remaining === 0) {
+      rationale = exhausted;
+    } else if (frozen) {
       rationale = "Waitlisted; automatic promotion is off";
     } else if (locked < free) {
       locked += 1;
@@ -190,14 +196,15 @@ function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource
       reserveUsed += 1;
       slotState = "locked";
       rationale = entry.fitScore >= settings.immediateReleaseFitScore
-        ? `Fit ${entry.fitScore} clears ${settings.immediateReleaseFitScore}: uses a reserved slot`
+        ? config.apply?.priorityLevels?.length ? "Strong fit uses a reserved slot"
+          : `Fit ${entry.fitScore} clears ${settings.immediateReleaseFitScore}: uses a reserved slot`
         : "Reserved slot released: no better-fitting sibling arrived within the holdback window";
     } else if (reserveUsed + reserveWaiting < reserved) {
       reserveWaiting += 1;
+      blocker ??= entry;
       rationale = `Next for a reserved slot once its holdback ends at ${until}, if no better-fitting sibling arrives`;
     } else {
       rationale = pinCount > 0 ? "The owner locked other roles at this employer"
-        : budget.remaining === 0 ? "No slots remaining at this employer"
         : reserveUsed < reserved ? "Slot reserved for a better-fitting sibling during the holdback window"
         : "A better-fitting sibling holds the slot";
     }
@@ -205,12 +212,9 @@ function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource
       if (released && !promoted && previous.get(row.key)?.slotState !== "locked") {
         rationale = `released: the top role here is stuck (${released[1]})`;
         promoted = true;
-      } else if (config.apply?.priorityLevels?.length && rationale.startsWith("Fit ")) {
-        rationale = "Strong fit uses a reserved slot";
+
       }
       blocker ??= entry;
-    } else if (!frozen && budget.remaining === 0) {
-      rationale = cap.capReason ?? "held: open-at-once limit reached";
     } else if (!frozen && blocker && blocker.rank > entry.rank) {
       rationale = `held: a higher-level role at this employer is open (${blocker.levelLabel})`;
     }
