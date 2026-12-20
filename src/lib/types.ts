@@ -342,8 +342,13 @@ export interface SourceConfig {
    * (src/lib/inbox/imap-sweep.ts). Settings: `imapHost`, `imapPort`
    * (default 993), `imapUser`, and `imapPassword`, which must be an
    * `"env:VAR"` reference.
+   *
+   * `"workday"` (#563): a Workday career site, routed to
+   * `workdaySourceFor()` (src/lib/sources/workday-source.ts). Settings:
+   * `host` (`<tenant>.wdN.myworkdayjobs.com`, or `wdN.myworkdaysite.com`
+   * with `tenant`), `site`, and optionally `searchText` and `appliedFacets`.
    */
-  kind?: "custom-llm" | "gmail-digest" | "imap-mailbox";
+  kind?: "custom-llm" | "gmail-digest" | "imap-mailbox" | "workday";
   /** Opaque per-source settings (session cookie ref, query, etc.). Never store raw secrets here in OSS — reference an env/keychain entry. */
   settings?: Record<string, unknown>;
   /**

@@ -6,6 +6,18 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Workday career sites as a source (#563).** A source entry
+  `{ "kind": "workday", "settings": { "host": "<tenant>.wdN.myworkdayjobs.com", "site": "<site id>" } }`
+  (or host `wdN.myworkdaysite.com` with `tenant`; optional `searchText`
+  and `appliedFacets`) reads the site's public job list JSON, every page.
+  A refusal (401, 403, 429) or a web page served instead of the list is
+  reported as needing a browser (`headless-blocked`, with the list page
+  and the `import_source_snapshot` call), never as an empty board. The
+  source has a page extractor, so rows a signed-in or visible browser
+  reads from the list page, or the list JSON that page loaded, come in
+  through the snapshot import (`npm run sources:import -- --source <id>`).
+  The same needs-browser reporting applies to a custom source whose url
+  is a Workday site.
 - **Owner confirmation of saved answers (#535).** A new Saved answers page
   (`/answers`, linked from Settings and Apply) lists answer memory with the
   answers nobody has confirmed first, each with a one-click Confirm and an

@@ -15,6 +15,7 @@ import { getSource, PartialSourceFetchError, type Source } from "../sources/sour
 import { isVerificationChallengeContent, VerificationChallengeError } from "../sources/verification-challenge.js";
 import { customLlmSource } from "../sources/custom-llm-source.js";
 import { gmailDigestSource } from "../sources/gmail-digest-source.js";
+import { workdaySourceFor } from "../sources/workday-source.js";
 import { registerAllSources } from "../sources/register-all.js";
 import { COMP_ANOMALY_LLM_CAP, detectCompAnomaly, reconcileCompAnomaly } from "../matching/comp-anomaly.js";
 import { applyAiVerification } from "../matching/ai-verify.js";
@@ -208,7 +209,7 @@ export async function importSourceSnapshot(
   }
   const source = config.sources.find((entry) => entry.id === sourceId);
   if (!source) throw new Error(`No configured source "${sourceId}".`);
-  const extractor = getSource(sourceId)?.pageExtractor;
+  const extractor = source.kind === "workday" ? workdaySourceFor(source).pageExtractor : getSource(sourceId)?.pageExtractor;
   if (!extractor) throw new Error(`Source "${sourceId}" has no page extractor.`);
 
   let listings = input.listings;
@@ -526,8 +527,18 @@ export async function runRadar(
     // PANT-1963: a config whose kind names its own adapter keeps it even
     // when a built-in source later takes the same id (an "indeed" config
     // added from the Indeed preset predates the built-in "indeed" source).
-    const builtin = sc.kind === "custom-llm" || sc.kind === "gmail-digest" ? undefined : getSource(sc.id);
-    const src: Pick<Source, "id" | "fetch" | "fetchWithCoverage" | "incremental" | "pageExtractor" | "browserPreferred"> | undefined = builtin ?? (
+    const builtin = sc.kind === "custom-llm" || sc.kind === "gmail-digest" || sc.kind === "workday" ? undefined : getSource(sc.id);
+    let workday: ReturnType<typeof workdaySourceFor> | undefined;
+    if (sc.kind === "workday") {
+      try {
+        workday = workdaySourceFor(sc);
+      } catch (e) {
+        errors.push({ sourceId: sc.id, message: e instanceof Error ? e.message : String(e) });
+        sourceRuns.push({ sourceId: sc.id, ...classifySourceError(e) });
+        continue;
+      }
+    }
+    const src: Pick<Source, "id" | "fetch" | "fetchWithCoverage" | "incremental" | "pageExtractor" | "browserPreferred"> | undefined = builtin ?? workday ?? (
       sc.kind === "custom-llm" ? customLlmSource :
       sc.kind === "gmail-digest" ? {
         id: gmailDigestSource.id,
