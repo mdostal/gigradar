@@ -61,6 +61,7 @@ import {
   getApplyItem,
   getGig,
   getPlatformHold,
+  gigsWithRecordedApplication,
   markApplyItemSent,
   requeueApplyItem,
   listApplicantAnswers,
@@ -857,6 +858,7 @@ export function applyOverview(config: ApplyPolicyConfig & Partial<Pick<Config, "
   }
   for (const item of queue) platforms.get(item.platform)![item.state] += 1;
   const parked = queue.filter((i) => i.state === "parked");
+  const recorded = gigsWithRecordedApplication(parked.map((i) => i.gigKey), { db: opts.db });
   const queueByPosting = new Map(queue.map((item) => [`${item.gigKey}\u0000${item.platform}`, item]));
   const needsAnswer = listNeedsAnswer({ status: "open" }, { db: opts.db }).map((question) => ({
     ...question,
@@ -905,7 +907,8 @@ export function applyOverview(config: ApplyPolicyConfig & Partial<Pick<Config, "
     stuckCount: stuck.length,
     /** Every stuck application plus every gig an open question holds, newest first. */
     needsHuman: [...needsHuman.values()].sort((a, b) => b.since.localeCompare(a.since)),
-    awaitingSend: parked.filter((i) => i.lastStatus === "filled"),
+    // PANT-3180: a gig whose application is recorded is never waiting to be sent.
+    awaitingSend: parked.filter((i) => i.lastStatus === "filled" && !recorded.has(i.gigKey)),
     // Everything else that is parked, so nothing waits unseen: failed items,
     // a duplicate waiting on its twin, and a parked item the stuck detector
     // holds no current evidence for.

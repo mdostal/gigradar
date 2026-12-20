@@ -29,6 +29,14 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **A recorded submission closes the gig's apply-queue rows (#596).**
+  `record_application`, and an "application received" mail import, finish
+  every open queue row for that gig, on any platform, as submitted. The
+  note gives the submission time and the evidence (the confirmation, or
+  `mail:<id>`). A row a lane is running is left to that lane. Before each
+  claim, parked rows behind an application recorded earlier are closed the
+  same way. `get_apply_overview` never lists a gig with a recorded
+  application under `awaitingSend`.
 - **`list_application_due` returns a short page (#593).** It returns
   `{items, nextCursor, total, omitted}`: 25 rows by default (`limit` up to
   100, `cursor` for the next page), cut short to stay under 40K characters.

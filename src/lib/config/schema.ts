@@ -693,6 +693,15 @@ export const ConfigObjectSchema = z.object({
         .optional(),
     })
     .optional(),
+  // Optional error-issue webhook (PANT-3099): see types.ts's Config.notify.
+  notify: z
+    .object({
+      webhookUrl: z
+        .string()
+        .regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, "Store a reference such as env:GIGRADAR_WEBHOOK_URL, never the URL")
+        .optional(),
+    })
+    .optional(),
   // Career Growth (PANT-2180): see types.ts's CareerGrowthConfig.
   careerGrowth: z
     .object({

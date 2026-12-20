@@ -63,6 +63,6 @@ it("matches literal whole words in both fields and checks group scope", () => {
   expect(place({ ...gig, matchedGroupIds: ["sea"] }, [rule]).levelId).toBeNull();
   expect(place(gig, []).cause).toBe("no-levels");
   expect(place({ ...gig, title: "" }, [mid]).levelId).toBeNull();
-  const imported = { ...gig, assessment: "title-only" };
+  const imported = { ...gig, assessment: "title-only" as const };
   expect(place(imported, [mid]).cause).toBe("title-only");
 });

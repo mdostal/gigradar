@@ -10,7 +10,7 @@ import { matchGroups } from "../matching/group-match.js";
 import { computeTier } from "../matching/score-tiering.js";
 import { EMPTY_ROLE_AREA_CONFIG, tier } from "../matching/tiering.js";
 import { listGroupScores, type DbOption } from "../store/gigs.js";
-import type { Config, Gig, GroupConfig, MatchBand, MatchResult, Tier } from "../types.js";
+import type { Config, Gig, GigAssessmentKind, GroupConfig, MatchBand, MatchResult, Tier } from "../types.js";
 
 export interface AssessGigOptions extends DbOption {
   /** The groups to judge against. Defaults to the gig's source's `groupIds` scope, else every group. */
@@ -35,7 +35,7 @@ export interface GigAssessment {
   groupBands: Record<string, MatchBand>;
   groupProfileIds: Record<string, string[]>;
   /** "title-only" when the gig has no description text to judge. */
-  assessment: "full" | "title-only";
+  assessment: GigAssessmentKind;
 }
 
 /** The groups a source's gigs are judged against: its `groupIds`, else every group. */
@@ -83,18 +83,5 @@ export function assessGig(gig: Gig, config: Config, opts: AssessGigOptions = {})
   };
 }
 
-/** `gig` stamped with its assessment, as a scan would store it before any AI step. */
-export function assessedGig(gig: Gig, a: GigAssessment): Gig {
-  return {
-    ...gig,
-    tier: a.tier,
-    matchedProfileIds: a.gate.matchedProfiles,
-    matchedGroupIds: a.matchedGroupIds,
-    matchedGroupTiers: a.groupTiers,
-    matchScore: a.score,
-    matchedGroupScores: a.groupScores,
-    matchBand: a.band,
-    matchedGroupBands: a.groupBands,
-    matchedGroupProfileIds: a.groupProfileIds,
-  };
-}
+/** `gig` stamped with its assessment (lives in the store, which stamps imported gigs on insert). */
+export { assessedGig } from "../store/gigs.js";
