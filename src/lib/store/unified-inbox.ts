@@ -584,6 +584,8 @@ interface StoredThreadRow {
 }
 
 export interface UnifiedInboxFilter {
+  id?: number;
+  summaryOnly?: boolean;
   triage?: readonly UnifiedInboxTriage[];
   source?: string;
   /** ISO time to evaluate snoozes against (tests). */
@@ -602,8 +604,8 @@ export function listUnifiedInbox(filter: UnifiedInboxFilter = {}, opts: DbOption
   const rows = db.prepare(`
     SELECT id, source, account_id, external_thread_id, sender, subject, category, urgency, unread, triage, snoozed_until,
       deep_link, last_message_at, gig_key, application_id, person_id
-    FROM unified_inbox_threads WHERE notification_of IS NULL ${filter.source ? "AND source = ?" : ""}
-  `).all(...(filter.source ? [filter.source] : [])) as unknown as StoredThreadRow[];
+    FROM unified_inbox_threads WHERE notification_of IS NULL AND (? IS NULL OR source = ?) AND (? IS NULL OR id = ?)
+  `).all(filter.source ?? null, filter.source ?? null, filter.id ?? null, filter.id ?? null) as unknown as StoredThreadRow[];
   const messagesOf = db.prepare(`
     SELECT external_message_id, sender, sent_at, direction, excerpt, deep_link FROM unified_inbox_messages WHERE thread_id = ? ORDER BY sent_at
   `);
@@ -612,7 +614,7 @@ export function listUnifiedInbox(filter: UnifiedInboxFilter = {}, opts: DbOption
   `);
   const out = rows.map((row): StoredInboxThread => {
     const snoozeOver = row.triage === "snoozed" && (!row.snoozed_until || row.snoozed_until <= now);
-    const messages = (messagesOf.all(row.id) as Array<{
+    const messages = (filter.summaryOnly ? [] : messagesOf.all(row.id) as Array<{
       external_message_id: string; sender: string; sent_at: string; direction: "inbound" | "outbound"; excerpt: string | null; deep_link: string | null;
     }>).map((m): UnifiedInboxMessage => ({
       externalMessageId: m.external_message_id,
@@ -640,7 +642,7 @@ export function listUnifiedInbox(filter: UnifiedInboxFilter = {}, opts: DbOption
       ...(row.gig_key ? { gigKey: row.gig_key } : {}),
       ...(row.application_id ? { applicationId: row.application_id } : {}),
       ...(row.person_id ? { personId: row.person_id } : {}),
-      notifications: (notificationsOf.all(row.id) as Array<{
+      notifications: (filter.summaryOnly ? [] : notificationsOf.all(row.id) as Array<{
         id: number; account_id: string; external_thread_id: string; deep_link: string; notification_match: NotificationMatch;
       }>).map((n) => ({
         id: n.id, accountId: n.account_id, externalThreadId: n.external_thread_id, deepLink: n.deep_link, match: n.notification_match,

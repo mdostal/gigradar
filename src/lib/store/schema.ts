@@ -1288,6 +1288,11 @@ CREATE INDEX IF NOT EXISTS idx_unified_inbox_notification ON unified_inbox_threa
 
 -- \`link_paths\`: JSON list of origin + path of the links an email carried
 -- (query strings and fragments dropped), read by the notification dedupe.
+CREATE TABLE IF NOT EXISTS inbox_reply_drafts (
+  thread_id INTEGER PRIMARY KEY REFERENCES unified_inbox_threads(id) ON DELETE CASCADE,
+  body TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS unified_inbox_messages (
   thread_id INTEGER NOT NULL REFERENCES unified_inbox_threads(id) ON DELETE CASCADE,
   source TEXT NOT NULL,
