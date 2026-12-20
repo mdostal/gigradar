@@ -77,7 +77,7 @@ it("ignores timeouts, reopens on explicit evidence and lapses without notificati
 
 it.each(["unattended","posting-closed"])("automatically abandons with warning for %s", reason => {
   if (reason === "posting-closed") getDb().exec("UPDATE gigs SET unavailable_since=first_seen");
-  sweepStuck(at(7*1440));
+  sweepStuck(at(reason === "posting-closed" ? 0 : 7 * 1440));
   expect(row()).toMatchObject({ state: "abandoned", reason });
   expect(issues()[0]?.dedupe_key).toMatch(/^auto:/);
   if (reason === "posting-closed") expect(() => move("stuck", { reason: "undo" })).toThrow(/closed/);
