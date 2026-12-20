@@ -19,10 +19,10 @@ export function expiryStatus(cfg: SourceConfig, inspection: {
   return deadline <= now + sessionWarningDays(cfg) * 86_400_000 ? "expiring" : "live";
 }
 
-export function recordSessionHealth(sourceId: string, status: SessionStatus, opts: DbOption = {}) {
-  (opts.db ?? getDb()).prepare(`INSERT INTO session_health VALUES (?, ?, ?)
-    ON CONFLICT(source_id) DO UPDATE SET status=excluded.status, checked_at=excluded.checked_at`)
-    .run(sourceId, status, new Date().toISOString());
+export function recordSessionHealth(sourceId: string, backend: "local" | "portunus" | "pantheon", status: SessionStatus, opts: DbOption = {}) {
+  (opts.db ?? getDb()).prepare(`INSERT INTO session_health VALUES (?, ?, ?, ?)
+    ON CONFLICT(source_id) DO UPDATE SET backend=excluded.backend, status=excluded.status, checked_at=excluded.checked_at`)
+    .run(backend, sourceId, status, new Date().toISOString());
 }
 
 export function sessionAlerts(opts: DbOption = {}) {
@@ -31,4 +31,9 @@ export function sessionAlerts(opts: DbOption = {}) {
       sourceId: string; status: Exclude<SessionStatus, "live">; checkedAt: string;
     }[];
   return rows.map(row => ({ ...row, resyncUrl: "/issues#session-" + encodeURIComponent(row.sourceId) }));
+}
+
+
+export function probedVaultSession(sourceId: string, opts: DbOption = {}) {
+  return !!(opts.db ?? getDb()).prepare("SELECT 1 FROM session_health WHERE source_id=? AND backend='portunus'").get(sourceId);
 }

@@ -127,17 +127,18 @@ export async function storedSource(sourceId: string, configured?: SourceConfig):
 }
 
 export async function probeSession(target: KeepAliveTarget, cfg: SourceConfig) {
+  const backend = sessionBackendFrom(cfg);
   try {
     await keepAliveSession(target, cfg);
-    recordSessionHealth(cfg.id, expiryStatus(cfg, await inspectSession(cfg)));
+    recordSessionHealth(cfg.id, backend, expiryStatus(cfg, await inspectSession(cfg)));
   } catch (error) {
     // Never retain the browser error, page text or storage state.
-    if (error instanceof VerificationChallengeError) recordSessionHealth(cfg.id, "challenge");
-    else if (error instanceof SessionAuthError) recordSessionHealth(cfg.id, "expired");
+    if (error instanceof VerificationChallengeError) recordSessionHealth(cfg.id, backend, "challenge");
+    else if (error instanceof SessionAuthError) recordSessionHealth(cfg.id, backend, "expired");
     else {
       const inspection = await inspectSession(cfg);
       if (inspection.readiness === "needs-login" || expiryStatus(cfg, inspection) === "expired") {
-        recordSessionHealth(cfg.id, "expired");
+        recordSessionHealth(cfg.id, backend, "expired");
       }
     }
     throw error;
