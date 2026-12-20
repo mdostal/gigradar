@@ -33,7 +33,9 @@ function host(url: string | null): string | undefined {
 }
 
 function signals(clue: AssessmentClue, domain: string | undefined, candidate: AssessmentMatchCandidate): AssessmentMatchSignal[] {
-  const text = words([clue.subject, clue.title, clue.company, clue.sender?.replace(/<[^<>]*>$/, "")].filter(Boolean).join(" "));
+  // The sender's display name may name the company; its address is the domain signal's.
+  const name = clue.sender?.match(/^(.*?)<[^<>]*>$/)?.[1];
+  const text = words([clue.subject, clue.title, clue.company, name].filter(Boolean).join(" "));
   const company = canonicalCompanyKey(candidate.company);
   const compact = company.replace(/[^\p{L}\p{N}]+/gu, "");
   const found: AssessmentMatchSignal[] = [];
