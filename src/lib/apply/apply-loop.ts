@@ -1,4 +1,5 @@
 import { evaluateCompanyCap } from "./company-caps.js";
+import { recordEmployerHold } from "../store/company-slots.js";
 import { activeCompanyHolds, deferForCompany } from "../store/company-policies.js";
 // The apply loop: the queue, the engine and the stores wired together.
 //
@@ -251,6 +252,9 @@ function enqueueKnownGig(gigKey: string, opts: EnqueueOptions) {
     { db: opts.db, now: opts.now },
   );
   if (cap.nextAvailableAt) {
+    if (cap.capReason && !cap.activeHold) {
+      recordEmployerHold(opts.db ?? getDb(), cap.companyKey, gigKey, opts.now ?? new Date().toISOString(), "employer-cap", cap.capReason);
+    }
     deferForCompany(result.item.id, cap.nextAvailableAt, opts);
     result.item = getApplyItem(result.item.id, opts)!;
   }

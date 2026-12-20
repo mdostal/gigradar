@@ -2640,6 +2640,16 @@ Greenhouse, is PANT-1857).
 
 ## Apply queue, result log, needs-answer and consent stores
 
+Employer slots share a rolling cap across all priority levels. An explicit
+policy or preset takes precedence over the optional `apply.defaultCompanyCap`
+(`maxApplications`, `windowDays`). Without either, only a configured
+`apply.companySlots.defaultMaxOpenPerCompany` limits concurrency. Agency
+postings and unknown employers are exempt. Owner pins take precedence, then
+configured levels in order, then fit, first seen and gig key. Unleveled roles
+come last. Without levels the fit order is unchanged. An abandoned role
+releases its slot immediately. Other stuck roles release after
+`apply.stuckSlotHoldHours` (default 24) once no valid lease remains.
+
 Store tables plus two small modules in `src/lib/apply/` (PANT-1863,
 PANT-1868, PANT-1864, PANT-1865, and the store half of PANT-1838). They are
 the persistence under the apply loop: nothing here opens a browser or
