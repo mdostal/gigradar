@@ -132,6 +132,11 @@ function detect(now: Clock, cfg: Settings, opts: Options) {
   return { items, malformed };
 }
 
+/** The core's own words for a stuck reason: never page text. */
+export function stuckMessage(reason: StuckItem["reason"]): string {
+  return messages[reason];
+}
+
 export function listStuckApplications(now: Clock, cfg: Settings = {}, opts: Options = {}): StuckItem[] {
   return detect(now, cfg, opts).items;
 }
